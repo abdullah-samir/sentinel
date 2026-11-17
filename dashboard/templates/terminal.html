@@ -64,8 +64,39 @@
         <button class="btn sm" type="submit" title="End the unlock and re-lock the terminal">Lock terminal</button>
       </form>
     </div>
-    <div id="term" style="height:70vh;background:#000;border-radius:8px;overflow:hidden"></div>
+    <div id="term" style="height:64vh;background:#000;border-radius:8px;overflow:hidden"></div>
+    <!-- Mobile control-key bar: phone keyboards have no Ctrl/Esc/arrows, so these
+         send the raw byte sequences over the terminal input channel. -->
+    <div id="keybar" aria-label="Terminal control keys">
+      <button type="button" class="kb" id="kb-ctrl" title="Sticky Ctrl — tap, then a letter on the keyboard">Ctrl</button>
+      <button type="button" class="kb" data-k="esc">Esc</button>
+      <button type="button" class="kb" data-k="tab">Tab</button>
+      <button type="button" class="kb" data-k="C" title="Ctrl-C — interrupt">^C</button>
+      <button type="button" class="kb" data-k="Z" title="Ctrl-Z — suspend">^Z</button>
+      <button type="button" class="kb" data-k="D" title="Ctrl-D — EOF / exit">^D</button>
+      <button type="button" class="kb" data-k="L" title="Ctrl-L — clear">^L</button>
+      <button type="button" class="kb" data-k="up" aria-label="Up">↑</button>
+      <button type="button" class="kb" data-k="down" aria-label="Down">↓</button>
+      <button type="button" class="kb" data-k="left" aria-label="Left">←</button>
+      <button type="button" class="kb" data-k="right" aria-label="Right">→</button>
+      <button type="button" class="kb" data-k="tilde">~</button>
+      <button type="button" class="kb" data-k="pipe">|</button>
+      <button type="button" class="kb" data-k="slash">/</button>
+      <button type="button" class="kb" data-k="dash">-</button>
+    </div>
   </div>
+
+  <style>
+    #keybar{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:4px;
+      -webkit-overflow-scrolling:touch;scrollbar-width:thin}
+    #keybar .kb{flex:0 0 auto;min-width:44px;height:42px;padding:0 12px;border-radius:9px;
+      background:#161d2b;color:#d7e3f4;border:1px solid #2a3850;cursor:pointer;
+      font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;line-height:40px;
+      -webkit-user-select:none;user-select:none;touch-action:manipulation}
+    #keybar .kb:active{background:#223049}
+    #keybar .kb.on{background:#22D3EE;color:#06121c;border-color:#22D3EE;font-weight:700}
+    @media (min-width:900px){ #keybar{flex-wrap:wrap;overflow-x:visible} }
+  </style>
 
   <script src="/static/vendor/xterm.js"></script>
   <script src="/static/vendor/xterm-addon-fit.js"></script>
@@ -106,9 +137,56 @@
       };
       ws.onerror = function () { setStatus('error', '#E5484D'); };
     }
-    term.onData(function (data) {
+    function sendData(data) {
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'input', data: data }));
+    }
+
+    // --- mobile control keys -----------------------------------------------
+    // "Ctrl" is a STICKY modifier: tap it, then type a letter on the soft
+    // keyboard and it is sent as the matching control character (so Ctrl-<any>
+    // works, not just the quick buttons). It auto-releases after one keystroke.
+    var ctrlArmed = false;
+    var ctrlBtn = document.getElementById('kb-ctrl');
+    function setCtrl(on) {
+      ctrlArmed = on;
+      if (ctrlBtn) ctrlBtn.classList.toggle('on', on);
+    }
+    function toCtrl(s) {
+      if (!s) return s;
+      var c = s.charCodeAt(0);
+      if (c >= 97 && c <= 122) c -= 96;        // a-z -> ^A..^Z (1..26)
+      else if (c >= 65 && c <= 90) c -= 64;    // A-Z -> ^A..^Z
+      else if (c === 32) c = 0;                // space -> ^@ (NUL)
+      else if (c >= 91 && c <= 95) c -= 64;    // [ \ ] ^ _ -> ^[ ^\ ^] ^^ ^_
+      else if (c === 63) c = 127;              // ? -> DEL
+      else return s;                           // not mappable: send unchanged
+      return String.fromCharCode(c) + s.slice(1);
+    }
+    term.onData(function (data) {
+      if (ctrlArmed) { setCtrl(false); data = toCtrl(data); }
+      sendData(data);
     });
+
+    var KEYS = {
+      esc: '\x1b', tab: '\t', C: '\x03', Z: '\x1a', D: '\x04', L: '\x0c',
+      up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D',
+      tilde: '~', pipe: '|', slash: '/', dash: '-'
+    };
+    var keybar = document.getElementById('keybar');
+    if (keybar) {
+      // pointerdown + preventDefault keeps the soft keyboard up and the terminal
+      // focused, so a tap doesn't dismiss the keyboard between keystrokes.
+      keybar.addEventListener('pointerdown', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.kb') : null;
+        if (!btn) return;                      // let swipes on the gaps scroll the bar
+        e.preventDefault();
+        if (btn.id === 'kb-ctrl') { setCtrl(!ctrlArmed); term.focus(); return; }
+        var seq = KEYS[btn.getAttribute('data-k')];
+        if (seq != null) sendData(seq);
+        term.focus();
+      });
+    }
+
     window.addEventListener('resize', function () { try { fit.fit(); } catch (e) {} sendResize(); });
     reconnectEl.addEventListener('click', connect);
     connect();

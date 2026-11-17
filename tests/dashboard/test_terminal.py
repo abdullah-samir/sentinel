@@ -156,6 +156,21 @@ def test_terminal_setup_then_open_renders_xterm(tmp_path):
     assert "/terminal/lock" in r.text              # lock button present when open
 
 
+def test_terminal_open_has_mobile_keybar(tmp_path):
+    # The open terminal ships the on-screen control-key bar so a phone keyboard
+    # (no Ctrl/Esc/arrows) can still send ^C/^Z/^D, Esc, Tab, arrows, and — via the
+    # sticky Ctrl modifier — Ctrl+<any letter>.
+    _, _, app = make_env(tmp_path, shell_enabled=True)
+    client = TestClient(app)
+    login(client)
+    unlock_terminal(client)
+    body = client.get("/terminal").text
+    assert 'id="keybar"' in body
+    assert 'id="kb-ctrl"' in body          # sticky Ctrl modifier
+    assert 'data-k="C"' in body and 'data-k="esc"' in body   # quick keys
+    assert "toCtrl" in body                # control-char mapping present
+
+
 def test_terminal_lock_relocks(tmp_path):
     _, _, app = make_env(tmp_path, shell_enabled=True)
     client = TestClient(app)
