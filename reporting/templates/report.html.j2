@@ -190,6 +190,30 @@
     {{ heat_svg | safe }}
   </div>
 
+  {% if chains %}
+  <section class="chains">
+    <h2>Attack chains</h2>
+    <p class="muted">Correlated across modules: each chain combines independent
+      evidence into a single higher-order exposure. Framed from existing findings
+      — no new claims.</p>
+    {% for c in chains %}
+    <div style="border:1px solid #24324A;border-radius:8px;padding:12px 14px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <span class="pill" style="background:{{ {'critical':'#FF4D5E','high':'#FF8A3D','medium':'#FFC24B','low':'#4BA3FF','info':'#8B98AB'}.get(c.severity,'#8B98AB') }};color:#0E1420">{{ c.severity }}</span>
+        {% if c.kev %}<span class="pill" style="background:#FF4D5E;color:#0E1420">KEV-backed</span>{% endif %}
+        <strong>{{ c.title }}</strong>
+      </div>
+      {% if c.narrative %}<div style="margin-bottom:8px">{{ c.narrative }}</div>{% endif %}
+      {% if c.evidence %}
+      <div class="muted" style="margin-bottom:4px">Evidence</div>
+      <ul class="mono" style="margin:0;padding-left:18px;font-size:12px">
+        {% for e in c.evidence %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% if prioritized %}
   <section class="prioritized">
     <h2>Prioritized exposures</h2>
