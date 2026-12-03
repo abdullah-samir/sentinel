@@ -262,10 +262,18 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
     technique = _TECHNIQUE_FLAG.get(scan_types[0] if scan_types else "",
                                     "-sS" if privileged else "-sT")
 
+    # Port-selection precedence (explicit full-port selection wins over a preset's
+    # top-ports): the all-ports flag -> -p- unconditionally; then an explicit
+    # custom -p spec (a deliberate narrowing); then a preset that itself selects
+    # all ports (e.g. "deep") -> -p-, so a lingering top_ports value never
+    # downgrades it; then an explicit top_ports; else the preset/default.
+    base_all_ports = base["ports"][0] == "all"
     if getattr(config, "nmap_all_ports", False):
         ports = ("all", None)
     elif (getattr(config, "nmap_port_spec", "") or "").strip():
         ports = ("custom", config.nmap_port_spec.strip())
+    elif base_all_ports:
+        ports = ("all", None)
     elif config.nmap_top_ports and config.nmap_top_ports > 0:
         ports = ("top", config.nmap_top_ports)
     else:

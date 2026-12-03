@@ -573,6 +573,29 @@ def test_port_selection_all_and_custom(tmp_path):
     assert "-p 22,80,443" in a2
 
 
+def test_all_ports_flag_precedence_over_top_ports(tmp_path):
+    # all-ports flag set -> -p- and NOT --top-ports, even with a top_ports value
+    a_set, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_all_ports=True, nmap_top_ports=1000), "10.0.0.5")
+    assert "-p-" in a_set and "--top-ports" not in a_set
+    # flag unset -> args unchanged (the top_ports value is honored as before)
+    a_unset, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_all_ports=False, nmap_top_ports=1000), "10.0.0.5")
+    assert "--top-ports 1000" in a_unset and "-p-" not in a_unset
+
+
+def test_all_ports_preset_not_downgraded_by_top_ports(tmp_path):
+    # a preset that selects all ports ("deep") must win over a lingering
+    # top_ports value -> -p-, not --top-ports
+    a, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_preset="deep", nmap_top_ports=1000), "10.0.0.5")
+    assert "-p-" in a and "--top-ports" not in a
+    # but an explicit custom -p spec still narrows the deep preset
+    a2, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_preset="deep", nmap_port_spec="22,80"), "10.0.0.5")
+    assert "-p 22,80" in a2 and "-p-" not in a2
+
+
 def test_version_intensity_only_when_sv_on(tmp_path):
     on, _ = ReconNmap()._build_args(
         make_ctx(tmp_path, nmap_fast=False, nmap_version_intensity=7), "10.0.0.5")
