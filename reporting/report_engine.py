@@ -189,7 +189,8 @@ def _decorate(f: dict) -> dict:
     return d
 
 
-def build_context(run: dict, diff: Optional[dict] = None) -> dict:
+def build_context(run: dict, diff: Optional[dict] = None, *,
+                  risk_escalation: bool = True) -> dict:
     findings = list(run.get("findings") or [])
     assets = list(run.get("assets") or [])
     stats = run.get("stats") or {}
@@ -197,8 +198,21 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
     by_sev = stats.get("findings_by_severity") or {}
     by_sev = {s: int(by_sev.get(s, 0)) for s in SEV_ORDER}
 
-    overall_score = risk.score(findings)
-    overall_grade = risk.grade_for_score(overall_score)
+    # P5: chain findings are EXCLUDED from the base score; their grade effect
+    # comes only through the documented overlay. factors accumulates what the
+    # overlay actually changed (for the footer); it stays empty on a run with no
+    # KEV-backed and no chain findings -> that run grades byte-identically.
+    overlay_factors: List[str] = []
+
+    def _grade(fs: List[dict]) -> str:
+        g, fac = risk.overlay_grade_for_findings(fs, enabled=risk_escalation)
+        for f in fac:
+            if f not in overlay_factors:
+                overlay_factors.append(f)
+        return g
+
+    overall_score = risk.score(risk.base_findings(findings))
+    overall_grade = _grade(findings)
 
     assets_by_ip = {a.get("ip"): a for a in assets if a.get("ip")}
 
@@ -223,12 +237,13 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
     for t in order:
         fs = [f for f in findings if (f.get("target") or "") == t]
         a = assets_by_ip.get(t)
-        sc = risk.score(fs)
+        sc = risk.score(risk.base_findings(fs))
+        hgrade = _grade(fs)
         hosts.append({
             "target": t,
             "has_asset": a is not None,
-            "grade": risk.grade_for_score(sc),
-            "grade_color": GRADE_COLOR.get(risk.grade_for_score(sc), "#8B98AB"),
+            "grade": hgrade,
+            "grade_color": GRADE_COLOR.get(hgrade, "#8B98AB"),
             "score": sc,
             "alive": bool(a.get("alive")) if a else False,
             "open_ports": (a.get("open_ports") or []) if a else [],
@@ -258,12 +273,13 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
     for a in assets:
         ip = a.get("ip")
         fs = [f for f in findings if (f.get("target") or "") == ip]
-        sc = risk.score(fs)
+        sc = risk.score(risk.base_findings(fs))
+        igrade = _grade(fs)
         inventory.append({
             "ip": ip, "alive": bool(a.get("alive")),
             "open_ports": a.get("open_ports") or [], "os_guess": a.get("os_guess", ""),
-            "grade": risk.grade_for_score(sc),
-            "grade_color": GRADE_COLOR.get(risk.grade_for_score(sc), "#8B98AB"),
+            "grade": igrade,
+            "grade_color": GRADE_COLOR.get(igrade, "#8B98AB"),
             "score": sc,
         })
 
@@ -297,6 +313,26 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
     vuln_dates = next((r["dates"] for r in prioritized if r.get("dates")), {})
     vuln_asof = ", ".join(f"{k.upper()} {vuln_dates.get(k) or 'unknown'}"
                           for k in ("nvd", "epss", "kev")) if prioritized else ""
+
+    # Attack chains (P5): additive, renders ONLY when chain findings exist.
+    # Ordered severity -> KEV-backed -> entity (the engine already emits in this
+    # order; sort defensively so the report is self-contained).
+    chains: List[dict] = []
+    for f in findings:
+        if "chain" not in (f.get("tags") or []):
+            continue
+        ev_lines = [ln[2:] for ln in str(f.get("evidence", "")).splitlines()
+                    if ln.startswith("- ")]
+        chains.append({
+            "rule": f.get("type", ""),
+            "title": f.get("title", ""),
+            "severity": str(f.get("severity", "") or "info"),
+            "target": f.get("target", ""),
+            "narrative": f.get("detail", ""),
+            "evidence": ev_lines,
+            "kev": "kev-backed" in (f.get("tags") or []),
+        })
+    chains.sort(key=lambda c: (-_sev_rank(c["severity"]), not c["kev"], c["target"]))
 
     # Compact data handed to the client JS, embedded as script-safe JSON.
     data_json = _safe_json({
@@ -334,6 +370,9 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
         "prioritized": prioritized,
         "vuln_asof": vuln_asof,
         "vuln_attribution": EPSS_ATTRIBUTION,
+        "chains": chains,
+        "overlay_factors": overlay_factors,
+        "overlay_text": risk.OVERLAY_TEXT,
         "empty": {"no_findings": findings_total == 0, "no_hosts_up": hosts_up == 0,
                   "all_skipped": all_skipped},
         "diff": diff,
@@ -413,7 +452,8 @@ def generate_report(ref: str, config, want_pdf: bool = False, want_md: bool = Fa
     against the previous same-workflow+target run is shown at the top."""
     run = load_run(ref, config)
     diff = history.diff_runs(run, history.previous_run(run, config, runs=runs))
-    context = build_context(run, diff=diff)
+    context = build_context(run, diff=diff,
+                            risk_escalation=bool(getattr(config, "correlate_risk_escalation", True)))
     run_id = run.get("run_id") or ref
     reports = config.reports_dir
     reports.mkdir(parents=True, exist_ok=True)
@@ -453,7 +493,8 @@ def generate_index(config, limit: Optional[int] = None, regenerate: bool = True,
         diff = history.diff_runs(run, history.previous_run(run, config, runs=runs))
         by_sev = (run.get("stats") or {}).get("findings_by_severity") or {}
         by_sev = {s: int(by_sev.get(s, 0)) for s in SEV_ORDER}
-        grade = risk.grade_for_score(risk.score(run.get("findings") or []))
+        esc = bool(getattr(config, "correlate_risk_escalation", True))
+        grade, _ = risk.overlay_grade_for_findings(run.get("findings") or [], enabled=esc)
         run_id = run.get("run_id", "")
         rows.append({
             "run_id": run_id, "workflow": run.get("workflow", ""),
@@ -462,7 +503,7 @@ def generate_index(config, limit: Optional[int] = None, regenerate: bool = True,
             "by_severity": by_sev, "diff": diff, "href": f"{run_id}.html",
         })
         if regenerate:
-            ctx = build_context(run, diff=diff)
+            ctx = build_context(run, diff=diff, risk_escalation=esc)
             (reports / f"{run_id}.html").write_text(render_html(ctx), encoding="utf-8")
             if want_md:
                 (reports / f"{run_id}.md").write_text(render_markdown(ctx), encoding="utf-8")

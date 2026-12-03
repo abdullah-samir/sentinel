@@ -406,6 +406,10 @@
   <footer>
     <div>Generated {{ generated_at }} · Sentinel v{{ version }}</div>
     <div class="formula">{{ formula }}</div>
+    {% if overlay_factors %}
+    <div class="formula">{{ overlay_text }}</div>
+    <div>Active escalation factors: {% for f in overlay_factors %}{{ f }}{% if not loop.last %}; {% endif %}{% endfor %}.</div>
+    {% endif %}
   </footer>
 
 </div>
