@@ -31,14 +31,13 @@ from typing import Dict, List, Optional, Tuple
 
 from core.schema import utcnow_iso
 from core.vuln.db import init_schema
+from core.vuln.match import EPSS_ATTRIBUTION
 
 log = logging.getLogger("sentinel.vuln.sync")
 
 EPSS_URL = "https://epss.cyentia.com/epss_scores-current.csv.gz"
 KEV_URL = ("https://www.cisa.gov/sites/default/files/feeds/"
            "known_exploited_vulnerabilities.json")
-EPSS_ATTRIBUTION = ("EPSS scores courtesy of the FIRST.org EPSS project "
-                    "(https://www.first.org/epss/) — see first.org for details.")
 
 # CVSS metric keys, best first (v4 -> v3.1 -> v3.0 -> v2).
 _CVSS_KEYS = ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2")

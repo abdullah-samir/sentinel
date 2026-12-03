@@ -26,6 +26,7 @@ from jinja2 import Environment, FileSystemLoader
 from markupsafe import escape
 
 from core.schema import SEVERITY_RANK, utcnow_iso
+from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
 from reporting import history, risk
 from reporting.remediation import remediation_for
 
@@ -274,6 +275,29 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
     all_skipped = (not assets) and bool(findings) and all(
         str(f.get("type", "")) in orch for f in findings)
 
+    # Prioritized exposures (P4): decode vuln findings (additive, tag-encoded).
+    # Renders only when present, so a run with none is byte-identical to before.
+    prioritized: List[dict] = []
+    for f in findings:
+        row = parse_vuln_finding(f)
+        if row:
+            prioritized.append(row)
+    prioritized.sort(key=lambda r: (0 if r["kev"] else 1,
+                                    -(r["epss"] if r["epss"] is not None else -1.0),
+                                    -(r["cvss"] if r["cvss"] is not None else -1.0),
+                                    r["cve"]))
+    for i, r in enumerate(prioritized, start=1):
+        r["prio"] = i
+        r["cvss_label"] = ("unknown" if r["cvss"] is None
+                           else f"{r['cvss']:.1f}" + (f" ({r['cvss_version']})"
+                                                      if r["cvss_version"] else ""))
+        r["epss_pct"] = ("—" if r["epss"] is None else f"{r['epss'] * 100:.1f}%")
+        r["percentile_pct"] = ("" if r["epss_percentile"] is None
+                               else f"{r['epss_percentile'] * 100:.0f}")
+    vuln_dates = next((r["dates"] for r in prioritized if r.get("dates")), {})
+    vuln_asof = ", ".join(f"{k.upper()} {vuln_dates.get(k) or 'unknown'}"
+                          for k in ("nvd", "epss", "kev")) if prioritized else ""
+
     # Compact data handed to the client JS, embedded as script-safe JSON.
     data_json = _safe_json({
         "run_id": run.get("run_id", ""),
@@ -307,6 +331,9 @@ def build_context(run: dict, diff: Optional[dict] = None) -> dict:
         "hosts": hosts,
         "all_findings": all_findings,
         "inventory": inventory,
+        "prioritized": prioritized,
+        "vuln_asof": vuln_asof,
+        "vuln_attribution": EPSS_ATTRIBUTION,
         "empty": {"no_findings": findings_total == 0, "no_hosts_up": hosts_up == 0,
                   "all_skipped": all_skipped},
         "diff": diff,

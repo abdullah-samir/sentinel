@@ -190,6 +190,39 @@
     {{ heat_svg | safe }}
   </div>
 
+  {% if prioritized %}
+  <section class="prioritized">
+    <h2>Prioritized exposures</h2>
+    <p class="muted">Potential CVE matches to verify, ranked by real-world risk:
+      KEV-listed first, then EPSS, then CVSS. EPSS and CVSS are independent signals
+      (never multiplied).</p>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead>
+        <tr style="text-align:left;color:#8B98AB;border-bottom:1px solid #24324A">
+          <th style="padding:6px 8px">#</th><th style="padding:6px 8px">CVE</th>
+          <th style="padding:6px 8px">CVSS</th><th style="padding:6px 8px">EPSS</th>
+          <th style="padding:6px 8px">KEV</th><th style="padding:6px 8px">Host : Port</th>
+          <th style="padding:6px 8px">Confidence</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in prioritized %}
+        <tr style="border-bottom:1px solid #1a2232">
+          <td style="padding:6px 8px">{{ v.prio }}</td>
+          <td style="padding:6px 8px" class="mono">{{ v.cve }}</td>
+          <td style="padding:6px 8px">{{ v.cvss_label }}</td>
+          <td style="padding:6px 8px">{{ v.epss_pct }}{% if v.percentile_pct %} <span class="muted">(pct {{ v.percentile_pct }})</span>{% endif %}</td>
+          <td style="padding:6px 8px">{% if v.kev %}<span class="pill" style="background:#FF4D5E;color:#0E1420">KEV{% if v.ransomware %} · ransomware{% endif %}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td style="padding:6px 8px" class="mono">{{ v.host }}{% if v.port %}:{{ v.port }}{% endif %}</td>
+          <td style="padding:6px 8px">{{ v.confidence }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">Vulnerability data as of {{ vuln_asof }}. {{ vuln_attribution }}
+      Entries are potential matches to verify, not confirmed-exploitable findings.</p>
+  </section>
+  {% endif %}
   <!-- Interactive controls (progressive enhancement; hidden if JS off / in print) -->
   <div class="controls">
     <input id="f-search" type="search" placeholder="Search hosts &amp; findings…" aria-label="Search hosts and findings">

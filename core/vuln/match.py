@@ -22,6 +22,10 @@ from core.vuln.version import in_range
 
 CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
 
+# EPSS asks for attribution wherever its scores are published (reports included).
+EPSS_ATTRIBUTION = ("EPSS scores courtesy of the FIRST.org EPSS project "
+                    "(https://www.first.org/epss/).")
+
 
 @dataclass
 class VulnMatch:
