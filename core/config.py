@@ -111,6 +111,13 @@ class Config:
     vuln_epss_threshold: float = 0.10              # non-KEV EPSS prob to surface individually
     vuln_cvss_threshold: float = 7.0               # non-KEV CVSS base to surface individually
 
+    # P5 correlation: a TERMINAL pass (after steps + the trigger queue drain)
+    # that joins facts/findings across modules into higher-order "chain" findings
+    # via workflows/correlations.yaml. Pure local analysis; never re-triggers.
+    correlate_enabled: bool = True                 # master switch for correlation
+    correlate_max_chains: int = 100                # cap on emitted chains per run
+    correlate_risk_escalation: bool = True         # KEV/chain grade overlay (documented)
+
     # --- derived paths (never serialized into run JSON) -------------------
     @property
     def results_dir(self) -> Path:
@@ -286,4 +293,20 @@ class Config:
                     setattr(cfg, attr, cast(raw))
                 except ValueError:
                     pass
+        # Scan Engine v2 (P5) correlation config
+        for env_key, attr in (("SENTINEL_CORRELATE_ENABLED", "correlate_enabled"),
+                              ("SENTINEL_CORRELATE_RISK_ESCALATION", "correlate_risk_escalation")):
+            raw = os.environ.get(env_key)
+            if raw is not None:
+                v = raw.strip().lower()
+                if v in ("1", "true", "yes", "on"):
+                    setattr(cfg, attr, True)
+                elif v in ("0", "false", "no", "off"):
+                    setattr(cfg, attr, False)
+        raw = os.environ.get("SENTINEL_CORRELATE_MAX_CHAINS")
+        if raw:
+            try:
+                cfg.correlate_max_chains = int(raw)
+            except ValueError:
+                pass
         return cfg

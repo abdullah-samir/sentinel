@@ -34,6 +34,7 @@ from typing import Dict, List, Optional, Tuple
 from core import registry
 from core.config import Config
 from core.context import RunContext
+from core.correlate import CorrelationConfigError, run_correlation
 from core.events import EventBus
 from core.hardware import build_hardware
 from core.kb import KnowledgeBase, RunKB, StepOutput, facts_from_step
@@ -414,6 +415,18 @@ def run_workflow(
             # step). A no-op while triggers.yaml ships empty.
             _project(name, fi_before, asset_before)
             _drive(spawn_depth=1)
+
+        # 6b. correlation — a TERMINAL pass after every step AND the entire
+        # trigger queue have drained, so it sees every fact/finding. It emits
+        # chain findings and NEVER feeds the trigger engine (no _drive after).
+        # A no-op (byte-identical run) when disabled or no rules match.
+        try:
+            run_correlation(ctx)
+        except CorrelationConfigError:
+            raise                               # a malformed ruleset fails loud
+        except Exception as e:  # noqa: BLE001 — correlation can't kill a run
+            log.error("correlation pass failed: %s", e)
+        store.save()
 
         # 7. finalize
         run.finished_at = utcnow_iso()
