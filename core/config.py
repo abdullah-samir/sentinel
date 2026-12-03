@@ -85,6 +85,17 @@ class Config:
     max_trigger_depth: int = 3             # hops: original modules = depth 0
     chain_wall_clock_seconds: int = 600    # overall wall-clock cap for the chain
 
+    # --- Scan Engine v2: detection engine (core/detect/, red.detect) ------
+    # Read-only template checks against discovered services. Bounded by a
+    # per-request timeout, a per-host rate cap, and a per-run request budget.
+    detect_templates_dir: str = "detections"   # template root (abs, or under root)
+    detect_timeout_seconds: float = 7.0        # per-request connect+read timeout
+    detect_max_redirects: int = 2              # same-host HTTP redirects followed
+    detect_max_body_bytes: int = 65536         # HTTP body captured (~64KB)
+    detect_per_host_interval_seconds: float = 0.5  # min gap between requests to a host
+    detect_max_requests: int = 300             # per-run total request budget
+    detect_evidence_bytes: int = 2048          # finding evidence cap (~2KB)
+
     # --- derived paths (never serialized into run JSON) -------------------
     @property
     def results_dir(self) -> Path:
@@ -212,6 +223,22 @@ class Config:
             if raw:
                 try:
                     setattr(cfg, attr, int(raw))
+                except ValueError:
+                    pass
+        # Scan Engine v2 detection config
+        tdir = os.environ.get("SENTINEL_DETECT_TEMPLATES_DIR")
+        if tdir:
+            cfg.detect_templates_dir = tdir
+        for env_key, attr, cast in (
+                ("SENTINEL_DETECT_TIMEOUT", "detect_timeout_seconds", float),
+                ("SENTINEL_DETECT_RATE_INTERVAL", "detect_per_host_interval_seconds", float),
+                ("SENTINEL_DETECT_MAX_REQUESTS", "detect_max_requests", int),
+                ("SENTINEL_DETECT_MAX_BODY_BYTES", "detect_max_body_bytes", int),
+                ("SENTINEL_DETECT_EVIDENCE_BYTES", "detect_evidence_bytes", int)):
+            raw = os.environ.get(env_key)
+            if raw:
+                try:
+                    setattr(cfg, attr, cast(raw))
                 except ValueError:
                     pass
         return cfg
