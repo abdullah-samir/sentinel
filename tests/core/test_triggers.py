@@ -53,10 +53,12 @@ def test_empty_file_is_empty_ruleset(tmp_path, registered):
 
 def test_shipped_triggers_yaml_loads(registered):
     # the shipped file must parse cleanly against the real registry; from P2 it
-    # ships detection rules (all firing the registered red.detect module)
+    # ships detection + vuln rules, every one targeting a registered module
     rules = load_rules(Config(), registered)
-    assert {r.id for r in rules} >= {"detect-web-service", "detect-tls-service"}
-    assert all(r.run == "red.detect" for r in rules)
+    by_id = {r.id: r for r in rules}
+    assert {"detect-web-service", "detect-tls-service", "vuln-match-service"} <= set(by_id)
+    assert by_id["vuln-match-service"].run == "blue.vuln_match"
+    assert all(r.run in registered for r in rules)
 
 
 def test_unregistered_run_module_rejected_at_load(tmp_path, registered):

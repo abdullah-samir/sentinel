@@ -39,3 +39,11 @@ full_audit:
 # see workflows/triggers.yaml — bounded by the P1 budgets.)
 web_audit:
   steps: [red.recon_nmap, red.detect]
+
+# Vuln audit (Scan Engine v2, Phase P4) — recon finds services, the detection
+# engine probes the web/TLS ones, and vuln_match maps discovered service versions
+# to CVEs from the LOCAL cache (run `sentinel vuln-sync` first; offline at scan
+# time), ranked KEV -> EPSS -> CVSS. With triggers on (default) any recon workflow
+# already chains into vuln_match; this is the explicit end-to-end demo.
+vuln_audit:
+  steps: [red.recon_nmap, red.detect, blue.vuln_match]

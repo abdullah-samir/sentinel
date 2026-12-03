@@ -45,10 +45,10 @@ def _registered():
 
 def test_shipped_triggers_validate_with_detect_registered():
     rules = load_rules(Config(root=REPO), registry.discover())
-    ids = {r.id for r in rules}
-    assert {"detect-web-service", "detect-tls-service"} <= ids
-    for r in rules:
-        assert r.run == "red.detect"
+    by_id = {r.id: r for r in rules}
+    assert {"detect-web-service", "detect-tls-service"} <= set(by_id)
+    assert by_id["detect-web-service"].run == "red.detect"
+    assert by_id["detect-tls-service"].run == "red.detect"
 
 
 def _fake_transport():

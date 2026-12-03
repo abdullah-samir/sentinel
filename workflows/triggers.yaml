@@ -29,6 +29,21 @@ rules:
     tags: [detect, web]
     max_fanout: 25
 
+  # Any service carrying version/CPE info -> match it against the local CVE cache
+  # (blue.vuln_match, offline). Emits `vuln` facts (not `service`), so no loop;
+  # bounded by the P1 budgets and in-run dedup. No-op when no cache is synced.
+  - id: vuln-match-service
+    when:
+      kind: service
+      any_of:
+        - version: {present: true}
+        - cpe: {present: true}
+    run: blue.vuln_match
+    target_from: host
+    port_from: port
+    tags: [vuln]
+    max_fanout: 50
+
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
     when:
