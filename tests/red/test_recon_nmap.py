@@ -236,7 +236,9 @@ def test_scan_emits_assets_and_findings(tmp_path, monkeypatch):
     fake = FakeScanner({"10.0.0.8": up, "10.0.0.9": down})
     monkeypatch.setattr(nmap, "PortScanner", lambda: fake)
 
-    ctx = make_ctx(tmp_path, nmap_fast=False)   # force full for -sV behavior
+    # single-pass path: one scan carries the full -sV args (two-phase is covered
+    # separately in the P3 tests below)
+    ctx = make_ctx(tmp_path, nmap_fast=False, nmap_two_phase=False)
     ReconNmap().run(ctx)
 
     # full-mode args, correct target
@@ -410,7 +412,7 @@ def test_findings_emit_without_version_in_fast_mode(tmp_path, monkeypatch):
     fake = FakeScanner({"10.0.0.8": up})
     monkeypatch.setattr(nmap, "PortScanner", lambda: fake)
 
-    ctx = make_ctx(tmp_path, nmap_fast=True)
+    ctx = make_ctx(tmp_path, nmap_fast=True, nmap_two_phase=False)   # single-pass fast args
     ReconNmap().run(ctx)
 
     assert "-sV" not in fake.calls[0]["arguments"]
@@ -672,3 +674,149 @@ def test_defensive_parse_missing_port_fields(tmp_path, monkeypatch):
     up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
     a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
     assert a.open_ports == [80] and a.ports[0]["service"] == ""   # tolerated, no crash
+
+
+# =========================================================================== #
+# Phase P3: two-phase recon (host discovery -> fast ports -> targeted -sV)
+# =========================================================================== #
+def _run_two_phase(tmp_path, monkeypatch, hosts, target="10.0.0.0/24", **cfg_over):
+    """Run recon (two-phase default on) against a canned dataset; return
+    (ctx, fake) so tests can inspect both results and the nmap call sequence."""
+    fake = FakeScanner(hosts)
+    monkeypatch.setattr(nmap, "PortScanner", lambda: fake)
+    ctx = make_ctx(tmp_path, target=target, **cfg_over)
+    ReconNmap().run(ctx)
+    return ctx, fake
+
+
+def _full_host(ip="10.0.0.8"):
+    tcp = {
+        23: {"state": "open", "name": "telnet", "product": "", "version": "", "extrainfo": ""},
+        80: {"state": "open", "name": "http", "product": "lighttpd", "version": "1.4", "extrainfo": ""},
+        22: {"state": "open", "name": "ssh", "product": "OpenSSH", "version": "9.2", "extrainfo": ""},
+        9999: {"state": "closed", "name": "", "product": "", "version": "", "extrainfo": ""},
+    }
+    return FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": ip})
+
+
+def test_two_phase_stage_sequence_and_sv_only_open_ports(tmp_path, monkeypatch):
+    # subnet -> stage 1 (-sn) runs; stage 2 is a no-version port scan; stage 3
+    # runs -sV against ONLY the stage-2 open ports.
+    ctx, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                               nmap_fast=False)
+    args = [c["arguments"] for c in fake.calls]
+    assert len(fake.calls) == 3
+    assert "-sn" in args[0].split()                       # stage 1: host discovery
+    assert "-sV" not in args[1].split()                   # stage 2: no version
+    assert ("--top-ports" in args[1]) and ("-sV" not in args[1])
+    assert "-sV" in args[2].split()                       # stage 3: version
+    # stage-3 -p list == the stage-2 OPEN set (sorted), closed 9999 excluded
+    assert "-p 22,23,80" in args[2]
+    assert "--top-ports" not in args[2]
+    assert fake.calls[2]["hosts"] == "10.0.0.8"           # targeted at the one host
+
+
+def _snapshot(ctx):
+    assets = sorted(ctx.store.assets(), key=lambda a: a.ip)
+    asset_view = [(a.ip, a.alive, tuple(a.open_ports), a.os_guess, a.device_type) for a in assets]
+    svc = sorted((f.target, f.title, f.severity, f.evidence)
+                 for f in ctx.store.findings() if f.type == "open_service")
+    return asset_view, svc
+
+
+def test_two_phase_parity_with_single_pass(tmp_path, monkeypatch):
+    # Same canned data, full mode: two-phase output == single-pass output.
+    hosts = {"10.0.0.8": _full_host()}
+    ctx_sp, _ = _run_two_phase(tmp_path / "sp", monkeypatch, hosts,
+                               nmap_fast=False, nmap_two_phase=False)
+    ctx_tp, _ = _run_two_phase(tmp_path / "tp", monkeypatch, hosts,
+                               nmap_fast=False, nmap_two_phase=True)
+    assert _snapshot(ctx_sp) == _snapshot(ctx_tp)
+    # and the open-port set is exactly the single-pass one
+    assert ctx_tp.store.assets()[0].open_ports == [22, 23, 80]
+
+
+def test_two_phase_all_ports_flag_uses_dash_p_in_stage2(tmp_path, monkeypatch):
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                             nmap_fast=False, nmap_all_ports=True)
+    stage2 = fake.calls[1]["arguments"]
+    assert "-p-" in stage2.split() and "--top-ports" not in stage2
+    # stage 3 still targets only the discovered open ports
+    assert "-p 22,23,80" in fake.calls[2]["arguments"]
+
+
+def test_two_phase_top_ports_preset_respected_in_stage2(tmp_path, monkeypatch):
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                             nmap_fast=False)        # default top-1000
+    assert "--top-ports 1000" in fake.calls[1]["arguments"]
+    assert "-p-" not in fake.calls[1]["arguments"].split()
+
+
+def test_two_phase_single_host_skips_discovery(tmp_path, monkeypatch):
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.5": _full_host("10.0.0.5")},
+                             target="10.0.0.5", nmap_fast=False)
+    assert all("-sn" not in c["arguments"].split() for c in fake.calls)   # no stage 1
+    assert "-sV" in fake.calls[-1]["arguments"]
+
+
+def test_two_phase_pn_skips_discovery(tmp_path, monkeypatch):
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                             nmap_fast=False, nmap_pn=True)
+    assert all("-sn" not in c["arguments"].split() for c in fake.calls)   # stage 1 skipped
+    assert all("-Pn" in c["arguments"].split() for c in fake.calls)       # -Pn carried
+
+
+def test_two_phase_subnet_only_live_hosts_reach_stage2(tmp_path, monkeypatch):
+    up = _full_host("10.0.0.8")
+    down = FakeHost(state="down", protocols={})
+    _, fake = _run_two_phase(tmp_path, monkeypatch,
+                             {"10.0.0.8": up, "10.0.0.9": down}, nmap_fast=False)
+    # stage 2 is targeted at the live host only, not the whole /24
+    assert fake.calls[1]["hosts"] == "10.0.0.8"
+
+
+def test_two_phase_host_with_no_open_ports_skips_stage3(tmp_path, monkeypatch):
+    # full mode, but the host has only a filtered port -> no stage-3 -sV, recorded
+    # up with no services, no crash.
+    filtered = FakeHost(state="up",
+                        protocols={"tcp": {80: {"state": "filtered", "name": "http"}}},
+                        addresses={"ipv4": "10.0.0.8"})
+    ctx, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": filtered},
+                               nmap_fast=False)
+    assert all("-sV" not in c["arguments"] for c in fake.calls)   # stage 3 skipped
+    assets = [a for a in ctx.store.assets() if a.kind == "host"]
+    assert [a.ip for a in assets] == ["10.0.0.8"]
+    assert assets[0].alive is True and assets[0].open_ports == []
+    assert [f for f in ctx.store.findings() if f.type == "open_service"] == []
+
+
+def test_two_phase_rustscan_backend_falls_back_to_nmap(tmp_path, monkeypatch):
+    monkeypatch.setattr(recon_mod, "which", lambda name: None)     # rustscan absent
+    ctx, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                               nmap_fast=False, nmap_fast_backend="rustscan")
+    # fell back to nmap staging cleanly: stage-2 nmap scan ran, asset produced
+    assert any("--top-ports" in c["arguments"] for c in fake.calls)
+    assert ctx.store.assets()[0].open_ports == [22, 23, 80]
+
+
+def test_two_phase_deterministic_sorted_hosts_and_ports(tmp_path, monkeypatch):
+    hosts = {
+        "10.0.0.20": _full_host("10.0.0.20"),
+        "10.0.0.3": _full_host("10.0.0.3"),
+        "10.0.0.11": _full_host("10.0.0.11"),
+    }
+    ctx, _ = _run_two_phase(tmp_path, monkeypatch, hosts, nmap_fast=False)
+    assert ctx.store.get("recon.hosts") == ["10.0.0.3", "10.0.0.11", "10.0.0.20"]
+    for a in ctx.store.assets():
+        assert a.open_ports == sorted(a.open_ports)
+
+
+def test_two_phase_scan_exception_recorded(tmp_path, monkeypatch):
+    class Boom:
+        def scan(self, **kw):
+            raise RuntimeError("nmap boom")
+    monkeypatch.setattr(nmap, "PortScanner", lambda: Boom())
+    ctx = make_ctx(tmp_path, nmap_fast=False)        # two-phase default on
+    ReconNmap().run(ctx)
+    errs = [f for f in ctx.store.findings() if f.type == "module_error"]
+    assert errs and "boom" in errs[0].detail

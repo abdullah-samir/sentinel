@@ -87,6 +87,24 @@ def _is_large_target(target: str) -> bool:
     return net.num_addresses >= LARGE_TARGET_HOSTS
 
 
+def _is_multi_host_target(target: str) -> bool:
+    """True when `target` is a range/subnet of more than one address. A single
+    IP, a /32-/128, or a hostname is single-host (host discovery adds nothing)."""
+    try:
+        net = ipaddress.ip_network(target, strict=False)
+    except ValueError:
+        return False                       # hostname / unparseable -> single host
+    return net.num_addresses > 1
+
+
+def _ip_sort_key(host: str):
+    """Deterministic ordering: numeric by IP where possible, else lexical."""
+    try:
+        return (0, int(ipaddress.ip_address(host)))
+    except ValueError:
+        return (1, host)
+
+
 # --------------------------------------------------------------------------- #
 # enriched parsing + unified device-type inference (pure, unit-testable)
 # --------------------------------------------------------------------------- #
@@ -356,6 +374,18 @@ def estimate_cost(config, target: str = "") -> dict:
     scripts = (getattr(config, "nmap_scripts", "") or "").lower()
     all_ports = bool(getattr(config, "nmap_all_ports", False)) or preset == "deep"
     large = _is_large_target(target)
+    # Two-phase recon applies to TCP scans (not UDP, not -sn host-discovery-only).
+    two_phase = (bool(getattr(config, "nmap_two_phase", True))
+                 and "udp" not in st and not getattr(config, "nmap_ping_only", False))
+
+    # Is a -sV version scan likely to run? (mirrors the auto fast/full defaults)
+    fast_mode = config.nmap_fast if config.nmap_fast is not None else large
+    if preset == "quick":
+        fast_mode = True
+    elif preset in ("standard", "thorough", "deep"):
+        fast_mode = False
+    version_likely = (bool(config.nmap_version) if config.nmap_version is not None
+                      else not fast_mode)
 
     very = slow = False
     if "udp" in st:
@@ -365,7 +395,11 @@ def estimate_cost(config, target: str = "") -> dict:
     if any(c in scripts for c in _INTRUSIVE_CATEGORIES):
         drivers.append("vuln/intrusive NSE scripts"); intrusive = True; slow = True
     if large:
-        drivers.append("large subnet"); slow = True
+        drivers.append("large subnet")
+        # Two-phase limits the slow -sV pass to open ports, so a large subnet no
+        # longer forces "slow" on its own; the port-state sweep is the cheap part.
+        if not two_phase:
+            slow = True
     inten = getattr(config, "nmap_version_intensity", None)
     try:
         if inten is not None and int(inten) >= 7:
@@ -374,14 +408,15 @@ def estimate_cost(config, target: str = "") -> dict:
         pass
     if getattr(config, "nmap_pn", False) and large:
         drivers.append("-Pn over a large subnet"); slow = True
+    if two_phase and version_likely:
+        drivers.append("two-phase recon (version scan limited to open ports)")
 
     if very:
         category = "very-slow"
     elif slow:
         category = "slow"
     else:
-        fast = config.nmap_fast if config.nmap_fast is not None else large
-        category = "fast" if (preset == "quick" or fast) else "moderate"
+        category = "fast" if (preset == "quick" or fast_mode) else "moderate"
     return {"category": category, "drivers": drivers, "intrusive": intrusive}
 
 
@@ -445,10 +480,59 @@ class ReconNmap(Module):
         plan = _resolve_plan(ctx.config, target, privileged)
         return " ".join(_args_from_plan(plan)), plan["fast"]
 
+    # --- staged-scan arg builders (two-phase, P3) -------------------------
+    def _discovery_args(self, plan: dict) -> str:
+        """Stage 1: nmap -sn -n host discovery only (ARP on-link / ping remote).
+        No -Pn here (stage 1 is skipped when -Pn is set)."""
+        parts = ["-sn", "-n", f"-T{plan['timing']}"]
+        if plan["timeout"] and plan["timeout"] > 0:
+            parts.append(f"--host-timeout {plan['timeout']}s")
+        return " ".join(parts)
+
+    def _fast_args(self, plan: dict) -> str:
+        """Stage 2: the SAME port scan as today for this privilege/preset — same
+        technique, same port selection (incl. -p- / top-ports), same timing —
+        but WITHOUT -sV / -O / NSE, so version detection never runs here."""
+        p = dict(plan)
+        p["version"] = False
+        p["os"] = False
+        p["scripts"] = ""
+        p["ping_only"] = False
+        return " ".join(_args_from_plan(p))
+
+    def _sv_args(self, plan: dict, ports_csv: str) -> str:
+        """Stage 3: -sV + the plan's enrichment (OS when privileged, NSE), limited
+        to the open ports found in stage 2 (nmap -p <sorted csv>)."""
+        p = dict(plan)
+        p["ports"] = ("custom", ports_csv)
+        p["ping_only"] = False
+        return " ".join(_args_from_plan(p))
+
+    def _scan(self, ctx, target: str, arguments: str, use_sudo: bool):
+        """One nmap subprocess via python-nmap (explicit args, never shell=True).
+        Raises on failure; callers isolate into a module_error finding."""
+        import nmap
+        scanner = nmap.PortScanner()
+        scanner.scan(hosts=target, arguments=arguments, sudo=use_sudo)
+        return scanner
+
+    @staticmethod
+    def _open_tcp_ports(scanner, host: str) -> List[int]:
+        """Sorted set of OPEN TCP ports for `host` in a scanner result. TCP only —
+        two-phase never touches UDP (left to the single-pass path)."""
+        try:
+            data = scanner[host]
+        except Exception:  # noqa: BLE001
+            return []
+        ports: List[int] = []
+        if "tcp" in data.all_protocols():
+            for raw_port, info in data["tcp"].items():
+                if info.get("state") == "open":
+                    ports.append(int(raw_port))
+        return sorted(set(ports))
+
     # --- run --------------------------------------------------------------
     def run(self, ctx) -> None:
-        import nmap
-
         target = (ctx.target or "").strip()
         if not target:
             ctx.store.add_finding(
@@ -461,6 +545,7 @@ class ReconNmap(Module):
 
         try:
             arguments, fast = self._build_args(ctx, target)
+            plan = _resolve_plan(ctx.config, target, self._privileged(ctx))
         except ValueError as e:
             ctx.log.warning("recon: invalid scan options: %s", e)
             ctx.store.add_finding(
@@ -468,6 +553,18 @@ class ReconNmap(Module):
                 target=target, title="Nmap recon skipped (invalid options)",
                 detail=str(e), tags=["recon", "skipped"])
             return
+
+        # Two-phase applies to TCP port scans only. A UDP technique or an explicit
+        # host-discovery-only (-sn) run stays on the single-pass path untouched.
+        if (bool(getattr(ctx.config, "nmap_two_phase", True))
+                and not plan["ping_only"] and plan["technique"] != "-sU"):
+            return self._run_two_phase(ctx, target, plan, fast)
+        return self._run_single_pass(ctx, target, arguments, fast)
+
+    # --- single-pass (the pre-P3 path; byte-identical when two-phase off) --
+    def _run_single_pass(self, ctx, target: str, arguments: str, fast: bool) -> None:
+        import nmap
+
         ctx.log.info("recon: scanning %s (%s mode) — nmap %s",
                      target, "fast" if fast else "full", arguments)
         if ctx.config.nmap_pn:
@@ -538,6 +635,116 @@ class ReconNmap(Module):
         # still finished cleanly and everything that completed is saved.
         ctx.log.info("recon: complete — %d host(s) up (of %d scanned), %d open service(s)",
                      up_count, len(hosts), svc_count)
+
+    # --- two-phase (P3): discover live hosts -> fast ports -> targeted -sV --
+    def _run_two_phase(self, ctx, target: str, plan: dict, fast: bool) -> None:
+        cfg = ctx.config
+        use_sudo = self._use_sudo(ctx)
+        pn = bool(cfg.nmap_pn)
+        full_args = " ".join(_args_from_plan(plan))   # for logging / error evidence
+
+        # Optional fast-backend seam. Only nmap is implemented; anything else
+        # (e.g. "rustscan") falls back to the nmap stage-2 scan with a notice —
+        # never crash, never add a dependency or sudoers entry.
+        backend = (getattr(cfg, "nmap_fast_backend", "nmap") or "nmap").strip().lower()
+        if backend != "nmap":
+            if backend == "rustscan" and which("rustscan") is None:
+                ctx.log.info("recon: fast backend 'rustscan' not installed — "
+                             "falling back to the nmap stage-2 port scan")
+            else:
+                ctx.log.info("recon: fast backend %r not available — using the nmap "
+                             "stage-2 port scan", backend)
+            backend = "nmap"
+
+        ctx.log.info("recon: two-phase scan of %s (%s mode) — host-discovery -> "
+                     "fast ports -> targeted -sV on open ports only",
+                     target, "fast" if fast else "full")
+        if use_sudo:
+            ctx.log.info("recon: privileged scan via scoped `sudo nmap` "
+                         "(dashboard is not root; SYN/OS need raw sockets)")
+
+        multi = _is_multi_host_target(target)
+        do_discovery = bool(getattr(cfg, "nmap_host_discovery", True)) and multi and not pn
+        if pn:
+            ctx.log.info("recon: -Pn active — stage 1 (host discovery) skipped; "
+                         "every address treated as up")
+        elif not multi:
+            ctx.log.info("recon: single-host target — stage 1 (host discovery) skipped")
+
+        live: Optional[List[str]] = None
+        try:
+            # --- Stage 1: host discovery (live-host gating) ---
+            if do_discovery:
+                disc = self._scan(ctx, target, self._discovery_args(plan), use_sudo)
+                live = sorted((h for h in disc.all_hosts() if disc[h].state() == "up"),
+                              key=_ip_sort_key)
+                ctx.log.info("recon: stage 1 — %d live host(s) of %d probed",
+                             len(live), len(disc.all_hosts()))
+                if not live:
+                    ctx.log.info("recon: complete (two-phase) — no live hosts to scan")
+                    return
+            # --- Stage 2: fast port discovery (no -sV/-O/NSE) ---
+            stage2_target = " ".join(live) if live is not None else target
+            s2 = self._scan(ctx, stage2_target, self._fast_args(plan), use_sudo)
+        except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
+            ctx.log.error("nmap scan failed: %s", e)
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_error", severity=Severity.LOW,
+                target=target, title="Nmap scan failed", detail=str(e),
+                evidence=f"nmap {full_args} {target}", tags=["recon", "error"])
+            return
+
+        s2_hosts = set(s2.all_hosts())
+        if live is not None:
+            candidates = [h for h in live if h in s2_hosts]       # keep live order (sorted)
+        else:
+            candidates = sorted((h for h in s2.all_hosts() if s2[h].state() == "up"),
+                                key=_ip_sort_key)
+
+        # Stage 3 runs only when the plan asks for enrichment beyond port state
+        # (version/OS/scripts). In pure fast mode there is nothing extra to learn,
+        # so the stage-2 result IS the answer (identical to today's fast scan).
+        needs_enrichment = bool(plan["version"] or plan["os"] or plan["scripts"])
+
+        up_count = dropped = svc_count = 0
+        discovered_hosts: List[str] = []
+        for host in candidates:
+            if s2[host].state() != "up":
+                continue
+            open_ports = self._open_tcp_ports(s2, host)
+            scanner_for_host = s2
+            if open_ports and needs_enrichment:
+                ports_csv = ",".join(str(p) for p in open_ports)
+                try:
+                    # --- Stage 3: targeted service/version on open ports only ---
+                    scanner_for_host = self._scan(ctx, host, self._sv_args(plan, ports_csv),
+                                                  use_sudo)
+                except Exception as e:  # noqa: BLE001 — isolate one host's -sV failure
+                    ctx.log.error("recon: stage-3 -sV scan of %s failed (%s); keeping "
+                                  "stage-2 port data", host, e)
+                    scanner_for_host = s2
+            emitted = self._record_host(ctx, scanner_for_host, host, pn)
+            if emitted is None:           # -Pn address with no genuine liveness
+                dropped += 1
+                continue
+            up_count += 1
+            svc_count += emitted
+            discovered_hosts.append(host)
+
+        # Feed discovered hosts + open ports forward to chained steps (as single-pass).
+        if discovered_hosts:
+            open_ports = {a.ip: list(a.open_ports)
+                          for a in ctx.store.assets()
+                          if a.ip in set(discovered_hosts) and a.open_ports}
+            ctx.store.set("recon.hosts", discovered_hosts)
+            ctx.store.set("recon.open_ports", open_ports)
+
+        if pn:
+            ctx.log.info('recon: under -Pn, "alive" = responded with >=1 open/closed port '
+                         "or a MAC; %d alive, %d no-response address(es) dropped",
+                         up_count, dropped)
+        ctx.log.info("recon: complete (two-phase) — %d host(s) up, %d open service(s)",
+                     up_count, svc_count)
 
     def _record_host(self, ctx, scanner, host: str, pn: bool):
         """Emit one Asset + per-service Findings for a host, or return None to
