@@ -48,6 +48,11 @@ class Config:
     nmap_version_intensity: Optional[int] = None  # 0-9; only sent when -sV is on
     nmap_os: Optional[bool] = None            # -O on/off (root-gated); None = default
     nmap_scripts: str = ""              # "" none | "default" | comma categories (safe,vuln,…)
+    # --- Scan Engine v2 (P3): two-phase recon (speed). Pure nmap, no new tool
+    # or privilege. Default on; byte-identical single-pass when disabled. ---
+    nmap_two_phase: bool = True         # split cheap port-discovery from -sV (open ports only)
+    nmap_host_discovery: bool = True    # stage 1 nmap -sn on ranges (auto-skip: single host / -Pn)
+    nmap_fast_backend: str = "nmap"     # stage-2 port engine; "rustscan" seam falls back to nmap
 
     # --- Wi-Fi scan tuning (red.wifi_scan reads these) --------------------
     # wifi_iface (above) "" / a non-present name -> auto-detect the RTL8188EUS
@@ -159,6 +164,19 @@ class Config:
             cfg.nmap_timing = timing
         if os.environ.get("SENTINEL_NMAP_PN") == "1":
             cfg.nmap_pn = True
+        # two-phase recon (P3): two-way bool env overrides, string backend
+        for env_key, attr in (("SENTINEL_RECON_TWO_PHASE", "nmap_two_phase"),
+                              ("SENTINEL_RECON_HOST_DISCOVERY", "nmap_host_discovery")):
+            raw = os.environ.get(env_key)
+            if raw is not None:
+                v = raw.strip().lower()
+                if v in ("1", "true", "yes", "on"):
+                    setattr(cfg, attr, True)
+                elif v in ("0", "false", "no", "off"):
+                    setattr(cfg, attr, False)
+        backend = os.environ.get("SENTINEL_RECON_FAST_BACKEND")
+        if backend:
+            cfg.nmap_fast_backend = backend.strip().lower()
         # Wi-Fi scan tuning
         raw = os.environ.get("SENTINEL_WIFI_SCAN_SECONDS")
         if raw:
