@@ -51,9 +51,12 @@ def test_empty_file_is_empty_ruleset(tmp_path, registered):
     assert load_rules(Config(), registered, path=_write(tmp_path, "rules:\n")) == []
 
 
-def test_shipped_triggers_yaml_loads_empty(registered):
-    # the file this phase ships must parse to zero rules against the real registry
-    assert load_rules(Config(), registered) == []
+def test_shipped_triggers_yaml_loads(registered):
+    # the shipped file must parse cleanly against the real registry; from P2 it
+    # ships detection rules (all firing the registered red.detect module)
+    rules = load_rules(Config(), registered)
+    assert {r.id for r in rules} >= {"detect-web-service", "detect-tls-service"}
+    assert all(r.run == "red.detect" for r in rules)
 
 
 def test_unregistered_run_module_rejected_at_load(tmp_path, registered):
