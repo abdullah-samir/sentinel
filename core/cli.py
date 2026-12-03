@@ -17,6 +17,7 @@ import logging
 import os
 import socket
 import sys
+from pathlib import Path
 from typing import Optional
 
 from core import registry
@@ -277,6 +278,33 @@ def cmd_wifi_check(args) -> int:
 # --------------------------------------------------------------------------
 # subcommands: dashboard (thin dispatch into the dashboard package)
 # --------------------------------------------------------------------------
+def cmd_vuln_sync(args) -> int:
+    """Build/refresh the local CVE cache (ONLINE, out-of-band). Never run during
+    a scan — blue.vuln_match only reads the cache this writes."""
+    from core.vuln import sync as vuln_sync   # late import (pulls in httpx only here)
+
+    config = Config.from_env()
+    db_path = Path(config.vuln_db_path)
+    if not db_path.is_absolute():
+        db_path = config.root / db_path
+    print(f"Sentinel vuln-sync -> {db_path}")
+    if os.environ.get("SENTINEL_NVD_API_KEY"):
+        print("  (using NVD API key from SENTINEL_NVD_API_KEY — never stored)")
+    report = vuln_sync.sync(
+        config, want_nvd=not args.no_nvd, want_epss=not args.no_epss,
+        want_kev=not args.no_kev,
+        nvd_years=[args.year] if args.year else None, log_fn=lambda m: print(f"  {m}"))
+    print("sources:")
+    for src in ("nvd", "epss", "kev", "epss_attribution"):
+        if src in report:
+            r = report[src]
+            extra = f" ({r.get('count')} records, data {r.get('data_date', '—')})" \
+                if r.get("status") == "ok" else f" — {r.get('error', '')}"
+            print(f"  {src}: {r.get('status', '?')}{extra}")
+    failed = [s for s, r in report.items() if r.get("status") not in ("ok", None)]
+    return 1 if failed else 0
+
+
 def cmd_dashboard(args) -> int:
     from dashboard.cli import dashboard
     return dashboard(host=args.host, port=args.port)
@@ -351,6 +379,16 @@ def build_parser() -> argparse.ArgumentParser:
     pwc = sub.add_parser("wifi-check",
                          help="verify the RTL8188EUS Wi-Fi monitor adapter + driver")
     pwc.set_defaults(func=cmd_wifi_check)
+
+    pv = sub.add_parser("vuln-sync",
+                        help="build/refresh the local CVE cache (ONLINE, out-of-band; "
+                             "needs internet). Not run during a scan.")
+    pv.add_argument("--no-nvd", action="store_true", help="skip the NVD CVE/CPE feeds")
+    pv.add_argument("--no-epss", action="store_true", help="skip the EPSS scores")
+    pv.add_argument("--no-kev", action="store_true", help="skip the CISA KEV catalog")
+    pv.add_argument("--year", type=int, metavar="YYYY",
+                    help="fetch only this NVD CVE year feed (faster partial build)")
+    pv.set_defaults(func=cmd_vuln_sync)
 
     pdash = sub.add_parser("dashboard", help="launch the web dashboard (needs auth)")
     pdash.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")

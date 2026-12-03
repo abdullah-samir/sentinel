@@ -101,6 +101,16 @@ class Config:
     detect_max_requests: int = 300             # per-run total request budget
     detect_evidence_bytes: int = 2048          # finding evidence cap (~2KB)
 
+    # --- Scan Engine v2 (P4): CVE matching + EPSS/KEV prioritization ------
+    # blue.vuln_match reads the local cache built offline by `sentinel vuln-sync`.
+    # All scan-time; no network. Thresholds pick which non-KEV CVEs surface
+    # individually (KEV always does). (env > stored > default.)
+    vuln_db_path: str = "data/state/vuln.sqlite"   # local cache (abs, or under root)
+    vuln_min_confidence: str = "medium"            # "high" | "medium" | "low"
+    vuln_max_findings_per_service: int = 10        # per-service cap; remainder -> rollup
+    vuln_epss_threshold: float = 0.10              # non-KEV EPSS prob to surface individually
+    vuln_cvss_threshold: float = 7.0               # non-KEV CVSS base to surface individually
+
     # --- derived paths (never serialized into run JSON) -------------------
     @property
     def results_dir(self) -> Path:
@@ -253,6 +263,23 @@ class Config:
                 ("SENTINEL_DETECT_MAX_REQUESTS", "detect_max_requests", int),
                 ("SENTINEL_DETECT_MAX_BODY_BYTES", "detect_max_body_bytes", int),
                 ("SENTINEL_DETECT_EVIDENCE_BYTES", "detect_evidence_bytes", int)):
+            raw = os.environ.get(env_key)
+            if raw:
+                try:
+                    setattr(cfg, attr, cast(raw))
+                except ValueError:
+                    pass
+        # Scan Engine v2 (P4) vuln config
+        vdb = os.environ.get("SENTINEL_VULN_DB")
+        if vdb:
+            cfg.vuln_db_path = vdb
+        mc = os.environ.get("SENTINEL_VULN_MIN_CONFIDENCE")
+        if mc:
+            cfg.vuln_min_confidence = mc.strip().lower()
+        for env_key, attr, cast in (
+                ("SENTINEL_VULN_MAX_PER_SERVICE", "vuln_max_findings_per_service", int),
+                ("SENTINEL_VULN_EPSS_THRESHOLD", "vuln_epss_threshold", float),
+                ("SENTINEL_VULN_CVSS_THRESHOLD", "vuln_cvss_threshold", float)):
             raw = os.environ.get(env_key)
             if raw:
                 try:
