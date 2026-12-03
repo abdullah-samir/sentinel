@@ -1,0 +1,28 @@
+# Sentinel Scan Engine v2 — trigger rules (DATA, not code).
+#
+# Phase P1 ships this file INTENTIONALLY EMPTY: the mechanism (knowledge base +
+# trigger engine + guardrails) is fully wired and tested, but no rule fires until
+# the modules the first rules will target (TLS/web/SMB probes) land in P2. With
+# no rules, every run behaves exactly as it does today — a strict no-op.
+#
+# A rule is validated at LOAD time and REJECTED if its `run` module is not
+# registered, its `when.kind` is unknown, or it is malformed. This is why P1
+# ships none: there is no module to point a rule at yet.
+#
+# Shape (for P2 — do not uncomment until the target module exists):
+#
+# rules:
+#   - id: tls_probe_on_https          # unique
+#     when:
+#       kind: service                 # host|service|web_app|tls_cert|wifi_ap|ble_device|observation
+#       match:                        # attribute conditions, ANDed; {in:[...]}, {eq:v}, {present:true}
+#         name: {in: [https, http-proxy, ssl]}
+#       # any_of: [ {port: {in: [443, 8443]}}, {name: {eq: https}} ]   # OR blocks (optional)
+#     run: red.tls_probe              # MUST be a registered module
+#     target_from: host               # which fact attribute becomes the task target (default per kind)
+#     port_from: port                 # which fact attribute becomes the task port
+#     options: {quick: true}          # static options handed to the module
+#     tags: [tls]
+#     max_fanout: 25                  # optional per-rule cap (0 = unlimited; still under global budget)
+
+rules: []
