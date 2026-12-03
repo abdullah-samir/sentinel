@@ -55,6 +55,7 @@ FACT_KINDS = (
     "wifi_ap",
     "ble_device",
     "observation",
+    "vuln",            # P4: a CVE matched to a host:port (key host|port|cve)
 )
 
 
@@ -118,6 +119,8 @@ def make_key(kind: str, attributes: Optional[Dict], source_module: str = "") -> 
         return f"{g('host')}|{g('port')}|{g('path')}"
     if kind == "tls_cert":
         return f"{g('host')}|{g('port')}"
+    if kind == "vuln":
+        return f"{g('host')}|{g('port')}|{g('cve')}"
     if kind == "wifi_ap":
         return g("bssid")
     if kind == "ble_device":
@@ -233,6 +236,7 @@ def facts_from_step(step_output: "StepOutput") -> List[Fact]:
             _put(sattrs, "name", _attr(pd, "service", ""))
             _put(sattrs, "product", _attr(pd, "product", ""))
             _put(sattrs, "version", _attr(pd, "version", ""))
+            _put(sattrs, "cpe", _attr(pd, "cpe", ""))      # P4: authoritative CPE if nmap gave one
             _put(sattrs, "state", _attr(pd, "state", ""))
             _put(sattrs, "banner", _attr(pd, "banner", ""))
             conf = 0.8 if sattrs.get("name") else 0.6

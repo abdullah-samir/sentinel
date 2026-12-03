@@ -172,3 +172,80 @@ def rank_matches(matches: List[VulnMatch]) -> List[VulnMatch]:
     for i, m in enumerate(ordered, start=1):
         m.rank = i
     return ordered
+
+
+# --------------------------------------------------------------------------- #
+# finding tag <-> struct (shared by blue.vuln_match and the report so the
+# machine-readable vuln metadata rides in tags — additive, no schema change)
+# --------------------------------------------------------------------------- #
+def asof_tag(dates: Dict[str, str]) -> str:
+    return "asof:" + ";".join(f"{k}={dates.get(k, '') or '-'}"
+                              for k in ("nvd", "epss", "kev"))
+
+
+def vuln_finding_tags(m: VulnMatch, port, dates: Dict[str, str]) -> List[str]:
+    """Build the tag list carrying a vuln finding's machine-readable fields."""
+    tags = ["vuln", f"cve:{m.cve}", f"conf:{m.confidence}", f"rank:{m.rank}"]
+    if port not in (None, ""):
+        tags.append(f"port:{port}")
+    tags.append(f"cvss:{'' if m.cvss_base is None else m.cvss_base}")
+    if m.cvss_version:
+        tags.append(f"cvssv:{m.cvss_version}")
+    tags.append(f"epss:{'' if m.epss is None else format(m.epss, '.5f')}")
+    if m.epss_percentile is not None:
+        tags.append(f"epsspct:{format(m.epss_percentile, '.5f')}")
+    if m.kev:
+        tags.append("kev")
+    if m.ransomware:
+        tags.append("ransomware")
+    if m.matched_cpe:
+        tags.append(f"cpe:{m.matched_cpe}")
+    tags.append(asof_tag(dates))
+    return tags
+
+
+def parse_vuln_finding(finding: Dict) -> Optional[Dict]:
+    """Decode an individual vuln finding (dict with tags/target) back into a row
+    for the report. Returns None for non-vuln or rollup findings (no ``cve:``)."""
+    tags = finding.get("tags") or []
+    if "vuln" not in tags or "vuln-rollup" in tags:
+        return None
+    kv: Dict[str, str] = {}
+    flags = set()
+    for t in tags:
+        if ":" in t:
+            k, _, v = t.partition(":")
+            kv[k] = v
+        else:
+            flags.add(t)
+    if "cve" not in kv:
+        return None
+
+    def num(key):
+        v = kv.get(key, "")
+        try:
+            return float(v) if v not in ("", None) else None
+        except ValueError:
+            return None
+
+    dates = {}
+    for part in (kv.get("asof", "")).split(";"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            dates[k] = "" if v == "-" else v
+    return {
+        "cve": kv.get("cve", ""),
+        "host": finding.get("target", ""),
+        "port": kv.get("port", ""),
+        "cvss": num("cvss"),
+        "cvss_version": kv.get("cvssv", ""),
+        "epss": num("epss"),
+        "epss_percentile": num("epsspct"),
+        "kev": "kev" in flags,
+        "ransomware": "ransomware" in flags,
+        "confidence": kv.get("conf", ""),
+        "rank": int(kv["rank"]) if kv.get("rank", "").isdigit() else 0,
+        "cpe": kv.get("cpe", ""),
+        "severity": str(finding.get("severity", "") or "info"),
+        "dates": dates,
+    }

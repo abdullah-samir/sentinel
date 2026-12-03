@@ -59,6 +59,7 @@ def test_dedup_by_identity_for_every_kind(tmp_path):
         "wifi_ap": {"bssid": "AA:BB:CC"},
         "ble_device": {"mac": "DE:AD:BE"},
         "observation": {"type": "t", "hash": "h"},
+        "vuln": {"host": "10.0.0.1", "port": 443, "cve": "CVE-2021-41773"},
     }
     assert set(samples) == set(FACT_KINDS)
     for kind, attrs in samples.items():

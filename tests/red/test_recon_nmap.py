@@ -820,3 +820,32 @@ def test_two_phase_scan_exception_recorded(tmp_path, monkeypatch):
     ReconNmap().run(ctx)
     errs = [f for f in ctx.store.findings() if f.type == "module_error"]
     assert errs and "boom" in errs[0].detail
+
+
+# =========================================================================== #
+# Phase P4: nmap CPE capture (additive — present only when nmap reports a CPE)
+# =========================================================================== #
+def test_port_detail_without_cpe_is_unchanged(tmp_path, monkeypatch):
+    # a port with no cpe field -> ports dict has NO 'cpe' key (byte-identical)
+    tcp = {80: {"state": "open", "name": "http", "product": "lighttpd",
+                "version": "1.4", "extrainfo": ""}}
+    up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
+    a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
+    assert "cpe" not in a.ports[0]
+
+
+def test_port_detail_captures_cpe_when_present(tmp_path, monkeypatch):
+    tcp = {443: {"state": "open", "name": "https", "product": "Apache httpd",
+                 "version": "2.4.49", "extrainfo": "",
+                 "cpe": "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"}}
+    up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
+    a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
+    assert a.ports[0]["cpe"] == "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"
+
+
+def test_cpe_list_takes_first_cpe_string(tmp_path, monkeypatch):
+    tcp = {443: {"state": "open", "name": "https", "product": "nginx", "version": "1.20",
+                 "cpe": ["cpe:2.3:a:nginx:nginx:1.20:*:*:*:*:*:*:*", "cpe:/o:linux:linux"]}}
+    up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
+    a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
+    assert a.ports[0]["cpe"] == "cpe:2.3:a:nginx:nginx:1.20:*:*:*:*:*:*:*"

@@ -188,15 +188,36 @@ def infer_device_type(open_ports, services=None, vendor: str = "",
     return _heur("Host", "low", "no open ports observed")
 
 
+def _first_cpe(info: dict) -> str:
+    """nmap's CPE for a port, if any. python-nmap may expose it as a string or a
+    list; return the first application/OS CPE string, else ''. Captured so
+    blue.vuln_match (P4) can match on the authoritative CPE."""
+    raw = info.get("cpe")
+    if not raw:
+        return ""
+    cands = raw if isinstance(raw, (list, tuple)) else [raw]
+    for c in cands:
+        s = str(c or "").strip()
+        if s.startswith("cpe:"):
+            return s
+    return ""
+
+
 def _port_detail(proto: str, port: int, info: dict) -> dict:
     name = info.get("name", "") or ""
     product = info.get("product", "") or ""
     version = info.get("version", "") or ""
     extrainfo = info.get("extrainfo", "") or ""
     banner = " ".join(x for x in (product, version, extrainfo) if x)
-    return {"port": int(port), "proto": proto, "state": info.get("state", "") or "",
-            "service": name, "product": product, "version": version,
-            "extrainfo": extrainfo, "banner": banner}
+    detail = {"port": int(port), "proto": proto, "state": info.get("state", "") or "",
+              "service": name, "product": product, "version": version,
+              "extrainfo": extrainfo, "banner": banner}
+    # Additive: only present when nmap actually reported a CPE, so ports without
+    # one serialize exactly as before (recon output unchanged by this capture).
+    cpe = _first_cpe(info)
+    if cpe:
+        detail["cpe"] = cpe
+    return detail
 
 
 def _parse_ssl_cert(output: str) -> dict:

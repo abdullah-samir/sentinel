@@ -15,11 +15,13 @@ matches to verify, carry a confidence, and state the data dates.
 """
 from core.vuln.db import SCHEMA_SQL, VulnDB, open_db
 from core.vuln.match import (CONFIDENCE_RANK, VulnMatch, match_service,
-                             rank_matches, service_cpe)
+                             parse_vuln_finding, rank_matches, service_cpe,
+                             vuln_finding_tags)
 from core.vuln.version import Version, in_range, parse_version, compare
 
 __all__ = [
     "SCHEMA_SQL", "VulnDB", "open_db",
     "Version", "in_range", "parse_version", "compare",
     "CONFIDENCE_RANK", "VulnMatch", "match_service", "rank_matches", "service_cpe",
+    "parse_vuln_finding", "vuln_finding_tags",
 ]
