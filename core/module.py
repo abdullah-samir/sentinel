@@ -27,6 +27,13 @@ class Manifest:
     enabled: bool = True
     phase: str = ""                                   # build-phase label, e.g. "1"
     display: str = ""                                 # human-friendly name for listings
+    # --- Scan Engine v2 (optional; additive, default-empty so every existing
+    # module and the contract test are unaffected). `produces`/`consumes` let the
+    # topological `resolve_order` sequence trigger-spawned tasks by data flow —
+    # distinct from `provides`/`depends_on`, which drive the named-workflow
+    # planner and are left untouched. ---
+    consumes: List[str] = field(default_factory=list)  # fact kinds/capabilities needed
+    produces: List[str] = field(default_factory=list)  # fact kinds/capabilities emitted
 
 
 class Module(ABC):
