@@ -9,13 +9,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from logging import Logger
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:  # avoid import cycles at runtime; these are just type hints
     from core.config import Config
     from core.store import Store
     from core.events import EventBus
     from core.hardware.base import Hardware
+    from core.kb import RunKB
 
 
 @dataclass
@@ -27,3 +28,9 @@ class RunContext:
     log: "Logger"
     hw: "Hardware"          # hw.display / hw.radio / hw.buttons (mock now)
     events: "EventBus"
+    # --- Scan Engine v2 (additive; default None so every existing construction
+    # and every existing module are unaffected) ---
+    kb: "Optional[RunKB]" = None       # per-run fact store (mirrors `store`)
+    trigger: Optional[Any] = None      # set only for a triggered follow-up task:
+                                       # carries {rule, port, options, depth, fact_*}
+                                       # a normal step leaves this None

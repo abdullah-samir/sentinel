@@ -76,6 +76,15 @@ class Config:
                                            # blue.esp_sensor stands down. Two-way env override:
                                            # SENTINEL_ESP_BRIDGE=1/true/on or =0/false/off.
 
+    # --- Scan Engine v2: trigger engine (core/triggers.py) ----------------
+    # All default-safe: triggers are ON but INERT while workflows/triggers.yaml
+    # ships empty, so a run behaves exactly as before. Budgets bound any future
+    # follow-up chain. (env > stored > default, parsed in from_env.)
+    triggers_enabled: bool = True          # master switch for the trigger engine
+    max_triggered_tasks: int = 50          # cap on follow-up tasks run per run
+    max_trigger_depth: int = 3             # hops: original modules = depth 0
+    chain_wall_clock_seconds: int = 600    # overall wall-clock cap for the chain
+
     # --- derived paths (never serialized into run JSON) -------------------
     @property
     def results_dir(self) -> Path:
@@ -188,4 +197,21 @@ class Config:
             elif v in ("0", "false", "no", "off"):
                 cfg.esp_bridge_enabled = False
             # anything else (unset handled above) leaves the dataclass default
+        # Scan Engine v2 trigger config
+        raw = os.environ.get("SENTINEL_TRIGGERS_ENABLED")
+        if raw is not None:
+            v = raw.strip().lower()
+            if v in ("1", "true", "yes", "on"):
+                cfg.triggers_enabled = True
+            elif v in ("0", "false", "no", "off"):
+                cfg.triggers_enabled = False
+        for env_key, attr in (("SENTINEL_MAX_TRIGGERED_TASKS", "max_triggered_tasks"),
+                              ("SENTINEL_MAX_TRIGGER_DEPTH", "max_trigger_depth"),
+                              ("SENTINEL_CHAIN_WALL_CLOCK_SECONDS", "chain_wall_clock_seconds")):
+            raw = os.environ.get(env_key)
+            if raw:
+                try:
+                    setattr(cfg, attr, int(raw))
+                except ValueError:
+                    pass
         return cfg

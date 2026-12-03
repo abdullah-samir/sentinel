@@ -6,25 +6,40 @@ Sequence (see CLAUDE.md "Orchestrator"):
   2. load the workflow's ordered steps
   3. validate each step is registered and its depends_on is satisfied earlier
   4. validate the target (IP/CIDR or hostname); empty is allowed
-  5. build RunResult + Store + RunContext
-  6. per step: availability check -> offensive gate -> run -> checkpoint save
+  5. build RunResult + Store + RunContext (+ per-run knowledge base)
+  6. per step: availability check -> offensive gate -> run -> checkpoint save,
+     then project emitted Assets/Findings into KB facts and evaluate triggers
   7. finalize stats + finished_at + save
+
+Scan Engine v2 (Phase P1): after each ORIGINAL step completes successfully, the
+orchestrator projects that step's emitted Assets/Findings into typed facts
+(``core.kb``) and asks the trigger engine (``core.triggers``) for bounded
+follow-up tasks, running survivors SEQUENTIALLY through the same module path and
+appending their results to the SAME RunResult. With ``workflows/triggers.yaml``
+shipped empty, nothing is proposed and a run behaves exactly as before. New
+events (fact_added / trigger_queued / trigger_skipped) ride the same EventBus but
+are NOT in the dashboard's topic allowlist, so the live view is unchanged.
 """
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import re
-from typing import List, Optional, Tuple
+from collections import deque
+from dataclasses import asdict, replace
+from typing import Dict, List, Optional, Tuple
 
 from core import registry
 from core.config import Config
 from core.context import RunContext
 from core.events import EventBus
 from core.hardware import build_hardware
+from core.kb import KnowledgeBase, RunKB, StepOutput, facts_from_step
 from core.schema import RunResult, SEVERITY_RANK, Severity, make_run_id, utcnow_iso
 from core.store import Store
+from core.triggers import TriggerEngine, TriggerGuardrails
 from core.workflows import steps_for
 
 log = logging.getLogger("sentinel.orchestrator")
@@ -106,6 +121,19 @@ def _sev_counts(store) -> dict:
     return counts
 
 
+def _asset_sig(asset) -> str:
+    """A cheap, comparable signature of an asset so the post-step projection can
+    tell which assets this step created or changed (add_asset merges in place)."""
+    try:
+        return json.dumps(asdict(asset), sort_keys=True, default=str)
+    except Exception:  # noqa: BLE001 — signature must never raise
+        return repr(asset)
+
+
+def _asset_sigs(store) -> Dict[str, str]:
+    return {a.ip: _asset_sig(a) for a in store.assets()}
+
+
 def run_workflow(
     workflow: str,
     target: Optional[str],
@@ -160,6 +188,20 @@ def run_workflow(
     )
     store = Store(run, config.results_dir / f"{run.run_id}.json")
     events = events or EventBus()
+
+    reg = registry.all_modules()
+    authorized_run = authorized or os.environ.get("SENTINEL_AUTHORIZED") == "1"
+
+    # --- Scan Engine v2: per-run knowledge base (+ trigger engine) --------
+    # Facts are isolated by run_id in a shared SQLite file; the one-active-run
+    # lock keeps this a single writer. The KB is exposed on ctx for future module
+    # use (P1 writes no facts from modules). Load/validate the ruleset up front so
+    # a malformed triggers.yaml fails loud (it ships empty, so this is a no-op).
+    triggers_on = bool(getattr(config, "triggers_enabled", True))
+    kb = KnowledgeBase(config.root / "data" / "state" / "kb.sqlite", events=events)
+    run_kb = RunKB(kb, run.run_id)
+    watermark = [0]                      # highest KB seq evaluated against triggers
+
     ctx = RunContext(
         target=norm_target,
         workflow=workflow,
@@ -168,105 +210,220 @@ def run_workflow(
         log=logging.getLogger("sentinel.run"),
         hw=build_hardware(config),
         events=events,
+        kb=run_kb,
     )
 
-    authorized_run = authorized or os.environ.get("SENTINEL_AUTHORIZED") == "1"
+    engine: Optional[TriggerEngine] = None
+    guard: Optional[TriggerGuardrails] = None
+    if triggers_on:
+        engine = TriggerEngine.load(config, reg)        # raises on a bad ruleset
+        guard = TriggerGuardrails(
+            launch_target=norm_target,
+            max_tasks=int(getattr(config, "max_triggered_tasks", 50)),
+            max_depth=int(getattr(config, "max_trigger_depth", 3)),
+            wall_clock_seconds=int(getattr(config, "chain_wall_clock_seconds", 600)),
+            authorized_run=authorized_run,
+            authorized_lab=bool(config.authorized_lab),
+            is_offensive=lambda name: bool(
+                reg.get(name) and reg[name].manifest.offensive),
+        )
 
-    log.info("run %s: workflow=%s target=%r steps=%s",
-             run.run_id, workflow, norm_target or "(none)", planned)
-    total = len(planned)
-    events.publish("run.start", {"run_id": run.run_id, "workflow": workflow,
-                                 "target": norm_target, "steps_total": total})
-    store.save()  # write an initial file immediately
+    # --- projection: a step's emitted Assets/Findings -> KB facts ---------
+    def _project(module_name: str, fi_before: int, asset_before: Dict[str, str]) -> None:
+        if not triggers_on:
+            return
+        new_findings = store.findings()[fi_before:]
+        changed = [a for a in store.assets()
+                   if asset_before.get(a.ip) != _asset_sig(a)]
+        for fact in facts_from_step(StepOutput(module=module_name, assets=changed,
+                                               findings=new_findings)):
+            try:
+                run_kb.add_fact(fact.kind, fact.attributes, key=fact.key,
+                                source_module=fact.source_module,
+                                confidence=fact.confidence)
+            except Exception as e:  # noqa: BLE001 — a KB hiccup can't break a run
+                log.debug("kb projection add failed (%s): %s", fact.kind, e)
 
-    # 6. execute each step
-    reg = registry.all_modules()
-    for index, name in enumerate(planned, 1):
-        # Cooperative stop: between steps, honor an operator abort. The current
-        # step (if any) has already finished; remaining steps do not run.
-        if should_stop is not None and should_stop():
-            log.warning("run %s: stop requested — skipping remaining %d step(s)",
-                        run.run_id, total - index + 1)
-            store.add_finding(
-                module="orchestrator", type="module_status", severity=Severity.INFO,
-                target=norm_target, title="Run stopped by operator",
-                detail=f"Stopped before step {name}; {total - index + 1} step(s) "
-                       "not run.", tags=["orchestrator", "stopped"])
-            store.save()
-            break
-        cls = reg[name]
+    # --- run one triggered follow-up task (same module path, same RunResult) #
+    def _run_triggered(task) -> None:
+        cls = reg.get(task.module)
+        if cls is None:
+            return
+        fi_before = len(store.findings())
+        asset_before = _asset_sigs(store)
+        t_ctx = replace(ctx, target=task.target, trigger={
+            "rule": task.rule_id, "port": task.port, "options": task.options,
+            "depth": task.depth, "fact_key": task.fact_key, "fact_kind": task.fact_kind})
         try:
             module = cls()
-        except Exception as e:  # noqa: BLE001 — a bad ctor can't kill the run
-            log.error("step %s failed to instantiate: %s", name, e)
+            ok, reason = module.is_available(t_ctx)
+            if not ok:
+                store.add_finding(
+                    module=task.module, type="skipped", severity=Severity.INFO,
+                    target=task.target, title=f"{task.module} skipped (triggered)",
+                    detail=f"skipped: {reason}",
+                    tags=["trigger", "skipped", f"rule:{task.rule_id}"])
+            else:
+                module.run(t_ctx)
+        except Exception as e:  # noqa: BLE001 — a triggered module can't kill the run
+            log.error("triggered %s raised: %s", task.module, e)
             store.add_finding(
-                module=name, type="module_error", severity=Severity.INFO,
-                target=norm_target, title=f"{name} failed to instantiate",
-                detail=str(e), tags=["orchestrator"],
-            )
-            store.save()
-            events.publish("step.skip", {"name": name, "index": index, "total": total,
-                                         "status": "error"})
-            continue
+                module=task.module, type="module_error", severity=Severity.LOW,
+                target=task.target, title=f"{task.module} errored (triggered)",
+                detail=str(e), tags=["trigger", "error", f"rule:{task.rule_id}"])
+        # Provenance: stamp this task's findings with additive tags old readers
+        # ignore (rule + depth); never alters existing module code or output shape.
+        for f in store.findings()[fi_before:]:
+            for tg in ("triggered", f"rule:{task.rule_id}", f"depth:{task.depth}"):
+                if tg not in f.tags:
+                    f.tags.append(tg)
+        store.save()
+        _project(task.module, fi_before, asset_before)
 
-        events.publish("step.start", {"name": name, "index": index, "total": total})
+    # --- drive the trigger chain from facts added since the last check -----
+    def _drive(spawn_depth: int) -> None:
+        if not (triggers_on and engine):
+            return
+        # Always advance the watermark past facts projected so far.
+        new_facts = kb.facts_since(run.run_id, watermark[0])
+        watermark[0] = kb.max_seq(run.run_id)
+        if not engine.rules:
+            return                        # P1 no-op: nothing to propose
+        fanout_by_rule = {r.id: r.max_fanout for r in engine.rules}
+        queue = deque(engine.propose(new_facts, spawn_depth))
+        while queue:
+            task = queue.popleft()
+            if guard.stopped_reason:
+                events.publish("trigger_skipped", {
+                    "rule": task.rule_id, "module": task.module, "target": task.target,
+                    "port": task.port, "depth": task.depth,
+                    "reason": guard.stopped_reason})
+                continue
+            if guard.already_evaluated(task):
+                continue                  # a (rule, fact) pair never re-fires
+            guard.mark_evaluated(task)
+            allow, reason = guard.check(task, fanout_by_rule.get(task.rule_id, 0))
+            if not allow:
+                events.publish("trigger_skipped", {
+                    "rule": task.rule_id, "module": task.module, "target": task.target,
+                    "port": task.port, "depth": task.depth, "reason": reason})
+                continue
+            guard.record(task)
+            events.publish("trigger_queued", {
+                "rule": task.rule_id, "module": task.module, "target": task.target,
+                "port": task.port, "depth": task.depth, "fact_key": task.fact_key})
+            _run_triggered(task)
+            # Facts this task added may spawn deeper tasks (bounded by budgets).
+            deeper = kb.facts_since(run.run_id, watermark[0])
+            watermark[0] = kb.max_seq(run.run_id)
+            for t2 in engine.propose(deeper, task.depth + 1):
+                queue.append(t2)
 
-        # availability
-        try:
-            ok, reason = module.is_available(ctx)
-        except Exception as e:  # noqa: BLE001 — is_available must never raise
-            ok, reason = False, f"is_available raised: {e}"
-        if not ok:
-            log.info("step %s skipped: %s", name, reason)
-            store.add_finding(
-                module=name, type="skipped", severity=Severity.INFO,
-                target=norm_target, title=f"{name} skipped",
-                detail=f"skipped: {reason}", tags=["orchestrator", "skipped"],
-            )
-            store.save()
-            events.publish("step.skip", {"name": name, "index": index, "total": total,
-                                         "status": "skipped", "reason": reason})
-            continue
+    try:
+        log.info("run %s: workflow=%s target=%r steps=%s",
+                 run.run_id, workflow, norm_target or "(none)", planned)
+        total = len(planned)
+        events.publish("run.start", {"run_id": run.run_id, "workflow": workflow,
+                                     "target": norm_target, "steps_total": total})
+        store.save()  # write an initial file immediately
 
-        # offensive double-gate
-        if cls.manifest.offensive and not (config.authorized_lab and authorized_run):
-            msg = ("offensive module refused: requires authorized_lab=True AND "
-                   "per-run authorization (--i-am-authorized / SENTINEL_AUTHORIZED=1)")
-            log.warning("step %s refused: %s", name, msg)
-            store.add_finding(
-                module=name, type="refused", severity=Severity.INFO,
-                target=norm_target, title=f"{name} refused (not authorized)",
-                detail=msg, tags=["orchestrator", "refused", "offensive"],
-            )
-            store.save()
-            events.publish("step.refuse", {"name": name, "index": index, "total": total,
-                                           "status": "refused"})
-            continue
+        # 6. execute each step
+        for index, name in enumerate(planned, 1):
+            # Cooperative stop: between steps, honor an operator abort. The current
+            # step (if any) has already finished; remaining steps do not run.
+            if should_stop is not None and should_stop():
+                log.warning("run %s: stop requested — skipping remaining %d step(s)",
+                            run.run_id, total - index + 1)
+                store.add_finding(
+                    module="orchestrator", type="module_status", severity=Severity.INFO,
+                    target=norm_target, title="Run stopped by operator",
+                    detail=f"Stopped before step {name}; {total - index + 1} step(s) "
+                           "not run.", tags=["orchestrator", "stopped"])
+                store.save()
+                break
+            cls = reg[name]
+            try:
+                module = cls()
+            except Exception as e:  # noqa: BLE001 — a bad ctor can't kill the run
+                log.error("step %s failed to instantiate: %s", name, e)
+                store.add_finding(
+                    module=name, type="module_error", severity=Severity.INFO,
+                    target=norm_target, title=f"{name} failed to instantiate",
+                    detail=str(e), tags=["orchestrator"],
+                )
+                store.save()
+                events.publish("step.skip", {"name": name, "index": index, "total": total,
+                                             "status": "error"})
+                continue
 
-        # run
-        log.info("step %s: running", name)
-        try:
-            module.run(ctx)
-        except Exception as e:  # noqa: BLE001 — a module error can't kill the run
-            log.error("step %s raised during run: %s", name, e)
-            store.add_finding(
-                module=name, type="module_error", severity=Severity.LOW,
-                target=norm_target, title=f"{name} errored",
-                detail=str(e), tags=["orchestrator", "error"],
-            )
-        store.save()  # checkpoint after each step
-        events.publish("step.done", {"name": name, "index": index, "total": total,
-                                     "status": "done",
-                                     "findings_by_severity": _sev_counts(store),
-                                     "assets": len(store.assets())})
+            events.publish("step.start", {"name": name, "index": index, "total": total})
 
-    # 7. finalize
-    run.finished_at = utcnow_iso()
-    run.compute_stats()
-    store.save()
-    events.publish("run.done", {"run_id": run.run_id,
-                                "findings_by_severity": run.stats.get("findings_by_severity", {}),
-                                "assets": run.stats.get("assets_total", 0),
-                                "findings_total": run.stats.get("findings_total", 0)})
-    log.info("run %s complete: %s", run.run_id, run.stats)
-    return store
+            # availability
+            try:
+                ok, reason = module.is_available(ctx)
+            except Exception as e:  # noqa: BLE001 — is_available must never raise
+                ok, reason = False, f"is_available raised: {e}"
+            if not ok:
+                log.info("step %s skipped: %s", name, reason)
+                store.add_finding(
+                    module=name, type="skipped", severity=Severity.INFO,
+                    target=norm_target, title=f"{name} skipped",
+                    detail=f"skipped: {reason}", tags=["orchestrator", "skipped"],
+                )
+                store.save()
+                events.publish("step.skip", {"name": name, "index": index, "total": total,
+                                             "status": "skipped", "reason": reason})
+                continue
+
+            # offensive double-gate
+            if cls.manifest.offensive and not (config.authorized_lab and authorized_run):
+                msg = ("offensive module refused: requires authorized_lab=True AND "
+                       "per-run authorization (--i-am-authorized / SENTINEL_AUTHORIZED=1)")
+                log.warning("step %s refused: %s", name, msg)
+                store.add_finding(
+                    module=name, type="refused", severity=Severity.INFO,
+                    target=norm_target, title=f"{name} refused (not authorized)",
+                    detail=msg, tags=["orchestrator", "refused", "offensive"],
+                )
+                store.save()
+                events.publish("step.refuse", {"name": name, "index": index, "total": total,
+                                               "status": "refused"})
+                continue
+
+            # run
+            log.info("step %s: running", name)
+            fi_before = len(store.findings())
+            asset_before = _asset_sigs(store)
+            try:
+                module.run(ctx)
+            except Exception as e:  # noqa: BLE001 — a module error can't kill the run
+                log.error("step %s raised during run: %s", name, e)
+                store.add_finding(
+                    module=name, type="module_error", severity=Severity.LOW,
+                    target=norm_target, title=f"{name} errored",
+                    detail=str(e), tags=["orchestrator", "error"],
+                )
+            store.save()  # checkpoint after each step
+            events.publish("step.done", {"name": name, "index": index, "total": total,
+                                         "status": "done",
+                                         "findings_by_severity": _sev_counts(store),
+                                         "assets": len(store.assets())})
+
+            # Scan Engine v2: project this step's output into facts, then evaluate
+            # and drive any follow-up triggers (depth 1 relative to this depth-0
+            # step). A no-op while triggers.yaml ships empty.
+            _project(name, fi_before, asset_before)
+            _drive(spawn_depth=1)
+
+        # 7. finalize
+        run.finished_at = utcnow_iso()
+        run.compute_stats()
+        store.save()
+        events.publish("run.done", {"run_id": run.run_id,
+                                    "findings_by_severity": run.stats.get("findings_by_severity", {}),
+                                    "assets": run.stats.get("assets_total", 0),
+                                    "findings_total": run.stats.get("findings_total", 0)})
+        log.info("run %s complete: %s", run.run_id, run.stats)
+        return store
+    finally:
+        kb.close()
