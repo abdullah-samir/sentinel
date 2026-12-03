@@ -1,28 +1,43 @@
 # Sentinel Scan Engine v2 — trigger rules (DATA, not code).
 #
-# Phase P1 ships this file INTENTIONALLY EMPTY: the mechanism (knowledge base +
-# trigger engine + guardrails) is fully wired and tested, but no rule fires until
-# the modules the first rules will target (TLS/web/SMB probes) land in P2. With
-# no rules, every run behaves exactly as it does today — a strict no-op.
+# These rules fire the read-only detection engine (red.detect) from `service`
+# facts discovered by recon. They are governed by the P1 trigger engine and its
+# guardrails: scope-lock (fail-closed), per-run task/depth/wall-clock budgets,
+# dedup, and the offensive-gate re-check. Chaining is controlled by
+# SENTINEL_TRIGGERS_ENABLED (default true) — set it false to restore pure,
+# port-only recon with no detection follow-up.
 #
-# A rule is validated at LOAD time and REJECTED if its `run` module is not
-# registered, its `when.kind` is unknown, or it is malformed. This is why P1
-# ships none: there is no module to point a rule at yet.
+# Rules fire ONLY from `service` facts (never from detect's own output kinds
+# web_app/tls_cert/observation), so a run cannot loop; P1 dedup/depth is the
+# backstop regardless. red.detect is non-offensive and claims no interface.
 #
-# Shape (for P2 — do not uncomment until the target module exists):
-#
-# rules:
-#   - id: tls_probe_on_https          # unique
-#     when:
-#       kind: service                 # host|service|web_app|tls_cert|wifi_ap|ble_device|observation
-#       match:                        # attribute conditions, ANDed; {in:[...]}, {eq:v}, {present:true}
-#         name: {in: [https, http-proxy, ssl]}
-#       # any_of: [ {port: {in: [443, 8443]}}, {name: {eq: https}} ]   # OR blocks (optional)
-#     run: red.tls_probe              # MUST be a registered module
-#     target_from: host               # which fact attribute becomes the task target (default per kind)
-#     port_from: port                 # which fact attribute becomes the task port
-#     options: {quick: true}          # static options handed to the module
-#     tags: [tls]
-#     max_fanout: 25                  # optional per-rule cap (0 = unlimited; still under global budget)
+# Matcher ops: {in: [...]}, {eq: v}, {present: true}. within `match` = AND;
+# `any_of` = OR across blocks.
 
-rules: []
+rules:
+  # Web services -> run the HTTP + TLS detection templates against host:port.
+  - id: detect-web-service
+    when:
+      kind: service
+      any_of:
+        - name: {in: [http, https, http-proxy, http-alt, https-alt, ssl, "ssl/http",
+                      http-mgmt, webcache]}
+        - port: {in: [80, 443, 8080, 8443, 8000, 8008, 8888, 8081, 3000, 5000]}
+    run: red.detect
+    target_from: host
+    port_from: port
+    tags: [detect, web]
+    max_fanout: 25
+
+  # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
+  - id: detect-tls-service
+    when:
+      kind: service
+      any_of:
+        - name: {in: [imaps, pop3s, smtps, ldaps, ftps, https-alt, ssl]}
+        - port: {in: [993, 995, 465, 636, 990, 989, 9443, 4443]}
+    run: red.detect
+    target_from: host
+    port_from: port
+    tags: [detect, tls]
+    max_fanout: 15

@@ -91,6 +91,12 @@ class DetectRunner:
         except (TypeError, ValueError):
             port_i = None
 
+        # In-run idempotency: if red.detect already probed this (host, port) this
+        # run (e.g. a triggered task before the planned web_audit step), skip —
+        # keeps findings single when triggers chain AND the workflow lists detect.
+        if self._already_probed(kb, host, port_i):
+            return self.stats
+
         # Gather applicable templates across protocols, honoring the intrusive gate.
         selected: List[Template] = []
         for proto in _PROTOCOLS:
@@ -231,6 +237,20 @@ class DetectRunner:
                                 source_module=self.module_name, confidence=0.6)
         except Exception as e:  # noqa: BLE001 — KB hiccup can't abort the module
             log.debug("detect: fact write failed: %s", e)
+
+    def _already_probed(self, kb, host: str, port) -> bool:
+        """True if THIS module already recorded a web_app/tls_cert fact for
+        (host, port) in this run — so a later invocation doesn't re-probe it."""
+        if kb is None or port is None:
+            return False
+        try:
+            for kind in ("web_app", "tls_cert"):
+                for f in kb.get_facts(kind, host=host, port=port):
+                    if f.source_module == self.module_name:
+                        return True
+        except Exception:  # noqa: BLE001 — a KB read hiccup never blocks probing
+            return False
+        return False
 
     def _skip(self, store, host, port, reason: str) -> None:
         self.stats.skipped += 1

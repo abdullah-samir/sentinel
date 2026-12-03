@@ -30,3 +30,12 @@ esp_monitor:
 # skipped (with a reason), never silently dropped. Adding a step is data, here.
 full_audit:
   steps: [red.recon_nmap, red.wifi_scan, blue.capture_tshark, blue.esp_sensor]
+
+# Web audit (Scan Engine v2, Phase P2) — recon finds services, then the detection
+# engine runs read-only TLS/HTTP templates against them. A direct demo of the
+# detection engine; recon_nmap discovers ports and red.detect probes the web/TLS
+# ones it found. (Separately, with SENTINEL_TRIGGERS_ENABLED=true (the default),
+# the P1 trigger engine makes any recon workflow chain into red.detect too —
+# see workflows/triggers.yaml — bounded by the P1 budgets.)
+web_audit:
+  steps: [red.recon_nmap, red.detect]
