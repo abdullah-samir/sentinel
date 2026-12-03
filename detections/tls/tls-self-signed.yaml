@@ -1,0 +1,26 @@
+id: tls-self-signed
+info:
+  name: TLS certificate is self-signed
+  severity: medium
+  description: >-
+    The certificate's subject equals its issuer (self-signed). It provides
+    encryption but no third-party identity assurance, so it cannot be
+    distinguished from a man-in-the-middle certificate.
+  remediation: >-
+    Replace with a certificate issued by a trusted CA (public or an internal CA
+    your clients trust).
+  tags: [tls, certificate, trust]
+match:
+  protocol: tls
+  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+matchers:
+  - type: cert_field
+    part: self_signed
+    values: [true]
+matchers_condition: and
+extractors:
+  - name: issuer
+    part: cert:issuer_cn
+  - name: subject
+    part: cert:subject_cn
+intrusive: false

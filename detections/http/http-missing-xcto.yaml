@@ -1,0 +1,26 @@
+id: http-missing-x-content-type-options
+info:
+  name: Missing X-Content-Type-Options header
+  severity: low
+  description: >-
+    The response did not include X-Content-Type-Options: nosniff, so browsers may
+    MIME-sniff responses and interpret them as a different content type than sent.
+  remediation: >-
+    Send X-Content-Type-Options: nosniff on all responses.
+  tags: [http, headers, hardening, mime]
+  references:
+    - https://developer.mozilla.org/docs/Web/HTTP/Headers/X-Content-Type-Options
+match:
+  protocol: http
+  port_hints: [80, 443, 8080, 8443, 8000]
+request:
+  method: GET
+  path: /
+matchers:
+  - type: status
+    values: [200, 301, 302, 403]
+  - type: header
+    part: x-content-type-options
+    negative: true
+matchers_condition: and
+intrusive: false

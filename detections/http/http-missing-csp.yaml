@@ -1,0 +1,27 @@
+id: http-missing-csp
+info:
+  name: Missing Content-Security-Policy header
+  severity: low
+  description: >-
+    The response did not include a Content-Security-Policy header, so the browser
+    has no server-defined policy limiting script/style/content sources — a key
+    defence-in-depth control against XSS and content injection.
+  remediation: >-
+    Define and send a Content-Security-Policy suited to the application.
+  tags: [http, headers, hardening, csp]
+  references:
+    - https://developer.mozilla.org/docs/Web/HTTP/Headers/Content-Security-Policy
+match:
+  protocol: http
+  port_hints: [80, 443, 8080, 8443, 8000]
+request:
+  method: GET
+  path: /
+matchers:
+  - type: status
+    values: [200, 301, 302, 403]
+  - type: header
+    part: content-security-policy
+    negative: true
+matchers_condition: and
+intrusive: false

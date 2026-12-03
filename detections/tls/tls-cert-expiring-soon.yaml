@@ -1,0 +1,24 @@
+id: tls-cert-expiring-soon
+info:
+  name: TLS certificate expiring soon
+  severity: medium
+  description: >-
+    The server's certificate is still valid but expires within 21 days. Without
+    timely renewal it will lapse and clients will begin rejecting connections.
+  remediation: >-
+    Renew the certificate now and verify automated renewal is working.
+  tags: [tls, certificate, expiry]
+match:
+  protocol: tls
+  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+matchers:
+  - type: cert_field
+    part: days_to_expiry
+    comparison: gt
+    values: [0]
+  - type: cert_field
+    part: days_to_expiry
+    comparison: le
+    values: [21]
+matchers_condition: and
+intrusive: false

@@ -1,0 +1,28 @@
+id: http-missing-hsts
+info:
+  name: Missing HSTS header (HTTPS)
+  severity: low
+  description: >-
+    The HTTPS response did not include a Strict-Transport-Security header, so a
+    browser is not told to always use HTTPS and may be downgraded to plaintext.
+  remediation: >-
+    Send Strict-Transport-Security with an appropriate max-age (and
+    includeSubDomains where applicable) on all HTTPS responses.
+  tags: [http, headers, hardening, hsts]
+  references:
+    - https://developer.mozilla.org/docs/Web/HTTP/Headers/Strict-Transport-Security
+match:
+  protocol: http
+  port_hints: [443, 8443, 9443]
+  service_hints: [https, ssl]
+request:
+  method: GET
+  path: /
+matchers:
+  - type: status
+    values: [200, 301, 302, 403]
+  - type: header
+    part: strict-transport-security
+    negative: true
+matchers_condition: and
+intrusive: false

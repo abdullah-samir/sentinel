@@ -1,0 +1,28 @@
+id: http-git-head-exposed
+info:
+  name: Exposed .git repository
+  severity: high
+  description: >-
+    /.git/HEAD is served and returns a Git ref, indicating the site's .git
+    directory is web-accessible. An attacker can often reconstruct source code
+    and secrets from an exposed repository.
+  remediation: >-
+    Block web access to the .git directory (server config) and do not deploy the
+    VCS metadata to the document root.
+  tags: [http, exposure, source-leak]
+  references:
+    - https://owasp.org/www-community/attacks/Source_Code_Disclosure
+match:
+  protocol: http
+  port_hints: [80, 443, 8080, 8443, 8000]
+request:
+  method: GET
+  path: /.git/HEAD
+matchers:
+  - type: status
+    values: [200]
+  - type: word
+    part: body
+    values: ["ref:"]
+matchers_condition: and
+intrusive: false

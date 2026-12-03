@@ -1,0 +1,26 @@
+id: http-apache-server-status
+info:
+  name: Exposed Apache /server-status page
+  severity: medium
+  description: >-
+    /server-status returns Apache's mod_status page, which discloses active
+    requests, client IPs, and server internals to unauthenticated visitors.
+  remediation: >-
+    Restrict mod_status to localhost/trusted networks, or disable it.
+  tags: [http, exposure, information-disclosure]
+  references:
+    - https://httpd.apache.org/docs/current/mod/mod_status.html
+match:
+  protocol: http
+  port_hints: [80, 443, 8080, 8443, 8000]
+request:
+  method: GET
+  path: /server-status
+matchers:
+  - type: status
+    values: [200]
+  - type: word
+    part: body
+    values: ["Apache Server Status"]
+matchers_condition: and
+intrusive: false

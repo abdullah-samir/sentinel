@@ -1,0 +1,26 @@
+id: http-missing-x-frame-options
+info:
+  name: Missing X-Frame-Options header
+  severity: low
+  description: >-
+    The response did not include X-Frame-Options (nor is framing restricted via
+    CSP frame-ancestors), leaving the page open to clickjacking via framing.
+  remediation: >-
+    Send X-Frame-Options DENY or SAMEORIGIN, or a CSP frame-ancestors directive.
+  tags: [http, headers, hardening, clickjacking]
+  references:
+    - https://developer.mozilla.org/docs/Web/HTTP/Headers/X-Frame-Options
+match:
+  protocol: http
+  port_hints: [80, 443, 8080, 8443, 8000]
+request:
+  method: GET
+  path: /
+matchers:
+  - type: status
+    values: [200, 301, 302, 403]
+  - type: header
+    part: x-frame-options
+    negative: true
+matchers_condition: and
+intrusive: false

@@ -1,0 +1,23 @@
+id: tls-cert-expired
+info:
+  name: TLS certificate expired
+  severity: high
+  description: >-
+    The server presented an X.509 certificate whose notAfter date is in the
+    past. Clients will reject it or warn, and it offers no identity assurance.
+  remediation: >-
+    Renew and deploy a currently-valid certificate; automate renewal (e.g.
+    ACME/Let's Encrypt) so it cannot lapse again.
+  tags: [tls, certificate, expiry]
+  references:
+    - https://www.rfc-editor.org/rfc/rfc5280
+match:
+  protocol: tls
+  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+matchers:
+  - type: cert_field
+    part: days_to_expiry
+    comparison: le
+    values: [0]
+matchers_condition: and
+intrusive: false

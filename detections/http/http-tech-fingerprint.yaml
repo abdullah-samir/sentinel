@@ -1,0 +1,28 @@
+id: http-tech-fingerprint
+info:
+  name: HTTP server/technology fingerprint
+  severity: info
+  description: >-
+    The response advertised its software via the Server and/or X-Powered-By
+    header. This is informational reconnaissance context, not a vulnerability.
+  remediation: >-
+    Optionally suppress or minimise version banners to reduce information leakage.
+  tags: [http, fingerprint, recon]
+match:
+  protocol: http
+  port_hints: [80, 443, 8080, 8443, 8000]
+request:
+  method: GET
+  path: /
+matchers:
+  - type: header
+    part: server
+  - type: header
+    part: x-powered-by
+matchers_condition: or
+extractors:
+  - name: server
+    part: header:server
+  - name: powered_by
+    part: header:x-powered-by
+intrusive: false

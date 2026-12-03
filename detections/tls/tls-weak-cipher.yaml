@@ -1,0 +1,20 @@
+id: tls-weak-cipher
+info:
+  name: Weak TLS cipher negotiated
+  severity: medium
+  description: >-
+    The negotiated cipher suite uses a cryptographically weak primitive
+    (RC4, DES/3DES, EXPORT, NULL, or MD5-based MAC). These are broken or badly
+    weakened and must not be used.
+  remediation: >-
+    Restrict the server to strong AEAD cipher suites (e.g. AES-GCM, ChaCha20)
+    and disable RC4, DES/3DES, EXPORT, NULL and MD5 ciphers.
+  tags: [tls, cipher, crypto]
+match:
+  protocol: tls
+  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+matchers:
+  - type: tls_cipher
+    pattern: "(?i)(rc4|_des_|3des|des-cbc|null|export|md5)"
+matchers_condition: and
+intrusive: false
