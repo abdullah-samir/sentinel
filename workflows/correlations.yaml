@@ -1,0 +1,113 @@
+# Sentinel — Scan Engine v2, Phase P5: correlation rules.
+#
+# A TERMINAL pass joins evidence ACROSS modules into higher-order "chain"
+# findings. Each rule is a conjunctive join: it fires once per distinct `join`
+# binding for which EVERY clause matches. Clauses select `finding`s (by module /
+# type / tags / where) or KB `fact`s (by kind / where); each supplies the join
+# key via `key`, and optional `bind` vars feed the `narrative`.
+#
+# Pure local analysis: no network, no re-triggering. Chains are framed only from
+# existing evidence (confidence/dates ride through the underlying findings).
+# Presence clauses only in P5 (no negation — a future extension).
+#
+# severity: a fixed value (info|low|medium|high|critical) or "escalate"
+#           (one band above the strongest constituent finding).
+
+rules:
+  # --- the unique cross-sensor chain: an ESP-observed active Wi-Fi attack whose
+  # target MAC matches an AP we actually saw on the wire. The offender MAC is
+  # read from the ESP detection's evidence ("... mac=AA:BB:CC:DD:EE:FF ...").
+  - id: esp_wifi_active_attack
+    name: Active Wi-Fi attack against an observed AP
+    join: bssid
+    severity: escalate
+    target_from: bssid
+    narrative: >-
+      ESP sensor observed an active {type} whose target MAC matches AP
+      "{ssid}" ({bssid}) seen during this assessment — treat as a live
+      wireless attack against that access point.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: [deauth_flood_src, deauth_flood_aggregate, evil_twin]
+        key: {bssid: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
+        bind: {type: type}
+        reason: ESP wireless-attack detection
+      - select: fact
+        kind: wifi_ap
+        key: {bssid: bssid}
+        bind: {ssid: ssid}
+        reason: AP observed on this network
+
+  # --- a KEV-listed CVE on a host that is also running a live service.
+  - id: kev_exposed_service
+    name: KEV-listed vulnerability on an exposed service
+    join: host
+    severity: critical
+    target_from: host
+    narrative: >-
+      Host {host} is running a service with a KEV-listed CVE ({cve}) — a
+      known-exploited vulnerability reachable on the network. Prioritize
+      patching or isolating this host.
+    clauses:
+      - select: finding
+        type: vuln
+        tags_all: [kev]
+        key: {host: target}
+        bind: {cve: "tag:cve"}
+        reason: KEV-listed CVE match
+      - select: fact
+        kind: service
+        key: {host: host}
+        reason: live service on the host
+
+  # --- a significant CVE on the same host:port as a concrete web/TLS weakness.
+  # (Individual vuln findings are already filtered to KEV / high-EPSS / high-CVSS
+  # by blue.vuln_match, so matching any `vuln` finding here is "a significant
+  # CVE"; `vuln_rollup` is excluded by type.)
+  - id: exploitable_web_service
+    name: Exploitable web service (CVE + concrete weakness)
+    join: host|port
+    severity: escalate
+    target_from: host
+    narrative: >-
+      {host}:{port} pairs a matched CVE ({cve}) with a concrete, independently
+      observed weakness (a missing security header, an exposed path, or a
+      weak/expired TLS configuration) — a realistic exploitation path, not an
+      isolated finding.
+    clauses:
+      - select: finding
+        type: vuln
+        key: {host: target, port: port}
+        bind: {cve: "tag:cve"}
+        reason: matched CVE on this service
+      - select: finding
+        module: red.detect
+        tags_any: [headers, exposure, tls]
+        key: {host: target, port: port}
+        reason: concrete web/TLS weakness
+  # NOTE (future): "high-EPSS" selection is implicit via vuln_match's own
+  # surfacing threshold; a numeric EPSS predicate could make it explicit.
+
+  # --- cleartext credentials captured on a host that ALSO exposes a sensitive
+  # path/endpoint — the captured login likely unlocks the exposed surface.
+  - id: cleartext_creds_exposure
+    name: Cleartext credentials alongside an exposed endpoint
+    join: host
+    severity: critical
+    target_from: host
+    narrative: >-
+      Cleartext credentials were captured for host {host}, which also exposes a
+      sensitive path/endpoint — the sniffed login plausibly unlocks that exposed
+      surface. Move the service to an encrypted channel and rotate credentials.
+    clauses:
+      - select: finding
+        module: blue.capture_tshark
+        type: cleartext_cred
+        key: {host: target}
+        reason: cleartext credentials observed in capture
+      - select: finding
+        module: red.detect
+        tags_any: [exposure]
+        key: {host: target}
+        reason: exposed path/endpoint on the same host
