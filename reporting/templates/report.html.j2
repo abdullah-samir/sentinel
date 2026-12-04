@@ -64,6 +64,17 @@
   .kpi{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:8px 12px;min-width:92px}
   .kpi .n{font-size:20px;font-weight:700}
   .kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+  .exec-summary{margin-bottom:18px}
+  .exec-summary h3{font-size:13px;margin:14px 0 6px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .exec-top{margin:0;padding-left:20px}
+  .exec-top li{margin:4px 0;line-height:1.5}
+  .exec-sev{display:inline-block;min-width:62px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+  .exec-sev[data-sev="critical"]{color:#e5484d}.exec-sev[data-sev="high"]{color:#f76808}
+  .exec-sev[data-sev="medium"]{color:#ffb224}.exec-sev[data-sev="low"]{color:#46a758}
+  .exec-sev[data-sev="info"]{color:var(--muted)}
+  .exec-kev{display:inline-block;background:#e5484d;color:#fff;border-radius:4px;padding:0 5px;font-size:10px;font-weight:700;margin-right:4px}
+  .exec-label{font-weight:600}
+  .exec-asof{font-size:11px;margin-top:10px}
   .badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .badge{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);
        border-radius:999px;padding:4px 11px;font-size:13px;background:var(--bg)}
@@ -183,6 +194,40 @@
     </div>
     <div>{{ donut_svg | safe }}</div>
   </div>
+
+  <!-- Executive summary (S7): always-render top block. Additive; the sections
+       below are unchanged. -->
+  <section class="panel exec-summary">
+    <h2>Executive summary</h2>
+    <div class="kpis exec-kpis">
+      <div class="kpi"><div class="n" style="color:{{ overall.color }}">{{ exec_summary.grade }}</div><div class="l">Overall grade</div></div>
+      <div class="kpi"><div class="n">{{ exec_summary.kev_count }}</div><div class="l">KEV exposures</div></div>
+      <div class="kpi"><div class="n">{{ exec_summary.chain_count }}</div><div class="l">Chains</div></div>
+      <div class="kpi"><div class="n">{{ exec_summary.findings_total }}</div><div class="l">Findings</div></div>
+    </div>
+    {% if exec_summary.top_risks %}
+    <h3>Top risks</h3>
+    <ol class="exec-top">
+      {% for r in exec_summary.top_risks %}
+      <li>
+        <span class="exec-sev" data-sev="{{ r.severity }}">{{ r.severity }}</span>
+        {% if r.kev %}<span class="exec-kev">KEV</span>{% endif %}
+        <span class="exec-label">{{ r.label }}</span>
+        {% if r.target %}<span class="muted">· {{ r.target }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="muted">No ranked CVE exposures this run.</p>
+    {% endif %}
+    {% if exec_summary.has_changes %}
+    <h3>Changes since last run</h3>
+    <p class="muted">{{ exec_summary.change_text }}</p>
+    {% endif %}
+    {% if exec_summary.data_as_of %}
+    <p class="muted exec-asof">Vulnerability data as of {{ exec_summary.data_as_of }}.</p>
+    {% endif %}
+  </section>
 
   <!-- Per-host risk heat strip -->
   <div class="heat">

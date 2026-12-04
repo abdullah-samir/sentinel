@@ -334,6 +334,47 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         })
     chains.sort(key=lambda c: (-_sev_rank(c["severity"]), not c["kev"], c["target"]))
 
+    # Executive summary (S7): an always-render top block assembled from the data
+    # already computed above — pure render, offline, no new inputs. Existing
+    # sections are unchanged; this only adds a new context key + a top block.
+    kev_count = sum(1 for r in prioritized if r.get("kev"))
+    _top: List[dict] = []
+    for r in prioritized:
+        _top.append({"kind": "cve", "label": r.get("cve", ""),
+                     "severity": str(r.get("severity", "info") or "info"),
+                     "kev": bool(r.get("kev")), "target": r.get("host", ""),
+                     "epss": r.get("epss"), "cvss": r.get("cvss")})
+    for c in chains:
+        _top.append({"kind": "chain", "label": c.get("title", "") or c.get("rule", ""),
+                     "severity": str(c.get("severity", "info") or "info"),
+                     "kev": bool(c.get("kev")), "target": c.get("target", ""),
+                     "epss": None, "cvss": None})
+    _top.sort(key=lambda t: (0 if t["kev"] else 1, -_sev_rank(t["severity"]),
+                             -(t["epss"] if t["epss"] is not None else -1.0),
+                             -(t["cvss"] if t["cvss"] is not None else -1.0),
+                             str(t["label"])))
+
+    _change_map = [
+        ("change_new_host", "new host"), ("change_new_service", "new service"),
+        ("change_service_version", "version change"), ("change_new_vuln", "new vuln"),
+        ("change_new_kev", "new KEV"), ("change_new_chain", "new chain"),
+        ("change_resolved_vuln", "resolved"),
+    ]
+    _change_counts: Dict[str, int] = {}
+    for f in findings:
+        t = str(f.get("type", ""))
+        _change_counts[t] = _change_counts.get(t, 0) + 1
+    change_text = ", ".join(f"{_change_counts[k]} {lbl}"
+                            for k, lbl in _change_map if _change_counts.get(k))
+    exec_summary = {
+        "grade": overall_grade, "score": overall_score,
+        "kev_count": kev_count, "chain_count": len(chains),
+        "findings_total": findings_total,
+        "top_risks": _top[:5],
+        "change_text": change_text, "has_changes": bool(change_text),
+        "data_as_of": vuln_asof,
+    }
+
     # Compact data handed to the client JS, embedded as script-safe JSON.
     data_json = _safe_json({
         "run_id": run.get("run_id", ""),
@@ -367,6 +408,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         "hosts": hosts,
         "all_findings": all_findings,
         "inventory": inventory,
+        "exec_summary": exec_summary,
         "prioritized": prioritized,
         "vuln_asof": vuln_asof,
         "vuln_attribution": EPSS_ATTRIBUTION,

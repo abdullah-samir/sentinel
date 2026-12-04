@@ -16,6 +16,22 @@
 
 Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{% if not loop.last %} · {% endif %}{% endfor %}
 
+## Executive summary
+
+- **Overall grade:** {{ exec_summary.grade }} · **KEV exposures:** {{ exec_summary.kev_count }} · **Chains:** {{ exec_summary.chain_count }} · **Findings:** {{ exec_summary.findings_total }}
+{% if exec_summary.top_risks %}
+**Top risks:**
+{% for r in exec_summary.top_risks %}
+{{ loop.index }}. [{{ r.severity }}]{% if r.kev %} (KEV){% endif %} {{ r.label | mdsan }}{% if r.target %} — {{ r.target | mdsan }}{% endif %}
+{% endfor %}
+{% endif %}
+{% if exec_summary.has_changes %}
+**Changes since last run:** {{ exec_summary.change_text | mdsan }}
+{% endif %}
+{% if exec_summary.data_as_of %}
+_Vulnerability data as of {{ exec_summary.data_as_of | mdsan }}._
+{% endif %}
+
 {% if empty.all_skipped %}
 > **All modules were skipped — nothing was assessed in this run.**
 {% elif empty.no_hosts_up %}
