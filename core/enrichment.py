@@ -81,17 +81,21 @@ class EnrichmentOptions:
     enabled_categories: FrozenSet[str] = frozenset({"detect", "cve_match", "passive_feed"})
     nse_categories: FrozenSet[str] = frozenset({"safe", "default"})
     tool_flags: Dict[str, bool] = field(default_factory=dict)
-    # Legacy switch: when True, category gating is OFF and EVERY rule fires
-    # (reproduces pre-v4 behavior for untagged/synthetic flows). Set only by
-    # ``legacy_options`` — never by a profile.
+    # Legacy marker: set True only by ``legacy_options`` (no profile anywhere).
+    # It does NOT widen gating — a legacy run fires exactly the pre-v4 rules via
+    # ``enabled_categories`` = BASE_CATEGORIES + any untagged rule. The flag's
+    # sole job is to tell the orchestrator to suppress stats["enrichment"], so a
+    # no-profile run's result JSON stays byte-identical to pre-v4.
     all_categories: bool = False
 
     def category_on(self, category: str) -> bool:
-        return self.all_categories or category in self.enabled_categories
+        return category in self.enabled_categories
 
     def rule_allowed(self, category: Optional[str]) -> bool:
-        """A rule with no category always fires (backward-compat); a tagged rule
-        fires only when its category is active for this run."""
+        """A rule with no category always fires (backward-compat for custom/
+        pre-v4 rules); a tagged rule fires only when its category is active for
+        this run. New v4-enrichment categories are OFF in a legacy run, so a
+        no-profile workflow never gains v4 behavior."""
         if not category:
             return True
         return self.category_on(category)
@@ -120,15 +124,17 @@ def options_for_profile(profile: str) -> EnrichmentOptions:
 
 
 def legacy_options(config=None) -> EnrichmentOptions:
-    """Pre-v4 behavior: gating OFF (every rule fires), budgets from the stored
-    config. Used when a run specifies no profile and the workflow declares none,
-    so existing/synthetic flows stay byte-identical."""
+    """Pre-v4 behavior: only the base (v2/v3) categories and untagged rules fire,
+    with budgets from the stored config. Used when a run specifies no profile and
+    the workflow declares none, so existing/synthetic flows stay byte-identical
+    AND never pick up a v4-enrichment rule. ``all_categories=True`` marks the run
+    legacy so the orchestrator omits stats["enrichment"] (byte-identical result)."""
     return EnrichmentOptions(
         profile="legacy",
         max_depth=int(getattr(config, "max_trigger_depth", 3) or 3),
         max_total_tasks=int(getattr(config, "max_triggered_tasks", 50) or 50),
         wall_clock_seconds=int(getattr(config, "chain_wall_clock_seconds", 600) or 600),
-        enabled_categories=ALL_CATEGORIES, all_categories=True)
+        enabled_categories=BASE_CATEGORIES, all_categories=True)
 
 
 def _clean_categories(values: Iterable[str], universe: FrozenSet[str]) -> FrozenSet[str]:

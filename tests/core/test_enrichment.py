@@ -41,13 +41,16 @@ def test_rule_allowed_untagged_always_fires():
     assert opts.rule_allowed("nse") is False      # tagged + disabled -> no
 
 
-def test_legacy_options_fires_everything_with_config_budgets():
+def test_legacy_options_fires_base_and_untagged_not_v4():
     cfg = Config(root="/tmp", max_triggered_tasks=7, max_trigger_depth=2,
                  chain_wall_clock_seconds=99)
     opts = legacy_options(cfg)
-    assert opts.all_categories is True
-    assert opts.rule_allowed("anything-untracked") is True
-    assert opts.rule_allowed("nse") is True
+    assert opts.all_categories is True            # legacy marker (suppresses stats)
+    assert opts.rule_allowed("") is True          # untagged / custom rule still fires
+    assert opts.rule_allowed("detect") is True    # base (pre-v4) categories fire
+    assert opts.rule_allowed("cve_match") is True
+    assert opts.rule_allowed("passive_feed") is False  # v4 enrichment OFF in legacy
+    assert opts.rule_allowed("nse") is False
     assert (opts.max_depth, opts.max_total_tasks, opts.wall_clock_seconds) == (2, 7, 99)
 
 
@@ -114,6 +117,8 @@ _RULE = (
     "    port_from: port\n"
     "    category: nse\n"
 )
+# Same rule with no category — a legacy/custom rule that always fires.
+_UNTAGGED_RULE = _RULE.replace("    category: nse\n", "")
 
 
 @pytest.fixture(autouse=True)
@@ -131,11 +136,11 @@ def _doubles():
         reg.pop("red.recprobe", None)
 
 
-def _cfg(tmp_path):
+def _cfg(tmp_path, rule: str = _RULE):
     wf = tmp_path / "workflows"
     wf.mkdir(parents=True, exist_ok=True)
     (wf / "workflows.yaml").write_text("probe_flow: {steps: [red.producer]}\n", encoding="utf-8")
-    (wf / "triggers.yaml").write_text(_RULE, encoding="utf-8")
+    (wf / "triggers.yaml").write_text(rule, encoding="utf-8")
     return Config(root=tmp_path)
 
 
@@ -151,10 +156,17 @@ def test_category_disabled_skips_rule(tmp_path):
     assert PROBE_RUNS == []                                # nse not enabled -> no fire
 
 
-def test_legacy_path_fires_everything(tmp_path):
-    # No options + workflow declares no profile -> legacy (every rule fires).
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path))
+def test_legacy_fires_untagged_rule(tmp_path):
+    # No options + no profile -> legacy. An UNTAGGED (custom/pre-v4) rule still fires.
+    orchestrator.run_workflow("probe_flow", "10.10.1.0/24",
+                              config=_cfg(tmp_path, _UNTAGGED_RULE))
     assert PROBE_RUNS == ["10.10.1.5"]
+
+
+def test_legacy_skips_v4_category_rule(tmp_path):
+    # A v4-enrichment-category rule does NOT fire on a legacy (no-profile) run.
+    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path, _RULE))
+    assert PROBE_RUNS == []
 
 
 def test_stats_enrichment_recorded_only_when_profiled(tmp_path):

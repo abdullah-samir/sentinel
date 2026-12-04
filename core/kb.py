@@ -94,6 +94,25 @@ def _clamp_confidence(value) -> float:
     return c
 
 
+# --- provenance (v4 E2) -----------------------------------------------------
+# Each fact records the SET of distinct source modules that contributed it
+# (attributes["sources"]). When a SECOND (or later) independent source agrees on
+# the same fact identity, confidence gets a small, bounded corroboration bump —
+# never reaching 1.0 (observed evidence is never treated as certainty).
+_CORROBORATION_BUMP = 0.1
+_CORROBORATION_CAP = 0.99
+
+
+def _merge_sources(prev_attrs: Dict, prev_source: str, new_source: str):
+    """Return (sorted distinct sources, added_a_new_distinct_source)."""
+    sources = list(prev_attrs.get("sources") or ([prev_source] if prev_source else []))
+    added = False
+    if new_source and new_source not in sources:
+        sources.append(new_source)
+        added = True
+    return sorted(sources), added
+
+
 def make_key(kind: str, attributes: Optional[Dict], source_module: str = "") -> str:
     """Derive the dedup key for a fact from its attributes (and, for
     observations, the source module). Mirrors the spec's key formulas:
@@ -412,6 +431,8 @@ class KnowledgeBase:
             ).fetchone()
 
             if existing is None:
+                if source_module:                     # record first contributor
+                    attrs = {**attrs, "sources": [source_module]}
                 seq = self._next_seq(cur)
                 cur.execute(
                     "INSERT INTO facts (run_id, kind, key, attributes, source_module, "
@@ -430,12 +451,22 @@ class KnowledgeBase:
                 merged_attrs = dict(prev.attributes)
                 higher = conf > prev.confidence
                 for k, v in attrs.items():
+                    if k == "sources":
+                        continue                       # provenance merged below, not here
                     if k not in merged_attrs or merged_attrs[k] in (None, ""):
                         merged_attrs[k] = v            # backfill missing/empty
                     elif higher and merged_attrs[k] != v:
                         merged_attrs[k] = v            # overwrite only if more confident
                     # else: keep the existing, higher-or-equal-confidence value
+                # provenance: union the contributing source modules; a NEW distinct
+                # source corroborating this fact earns a small bounded confidence bump.
+                sources, added_source = _merge_sources(prev.attributes, prev.source_module,
+                                                        source_module)
+                if sources:
+                    merged_attrs["sources"] = sources
                 new_conf = max(prev.confidence, conf)
+                if added_source and len(sources) >= 2:
+                    new_conf = min(_CORROBORATION_CAP, new_conf + _CORROBORATION_BUMP)
                 seq = self._next_seq(cur)
                 # Backfill source_module too, if it was empty before.
                 new_source = prev.source_module or source_module

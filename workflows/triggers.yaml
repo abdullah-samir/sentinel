@@ -63,8 +63,27 @@ rules:
     target_from: host
     port_from: port
     tags: [pd, web]
-    category: nse
+    category: detect
     max_fanout: 25
+
+  # (E2) A passively-observed, IN-SCOPE host -> actively recon it (nmap-style deep
+  # scan of a discovered live host). Fires ONLY on host facts a passive sensor
+  # marked in_scope:true (Zeek/capture/Suricata/Kismet) — recon's OWN host facts
+  # carry no in_scope marker, so this neither self-loops nor re-scans a host the
+  # recon STEP already covered. ACTIVE, so the P1 scope-lock (fail-closed) is a
+  # second gate: an out-of-scope observed host is never probed. Enrichment
+  # category `passive_feed` (on in standard+), so a legacy/no-profile run is
+  # unaffected. Dedup keys on (rule, host-fact), so recon runs once per host.
+  - id: recon-discovered-host
+    when:
+      kind: host
+      match:
+        in_scope: {eq: true}
+    run: red.recon_nmap
+    target_from: ip
+    tags: [recon, passive, passive_feed]
+    category: passive_feed
+    max_fanout: 50
 
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
