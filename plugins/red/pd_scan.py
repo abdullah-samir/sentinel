@@ -79,11 +79,13 @@ def _scheme_for(port: Optional[int], name: str) -> str:
     return ""
 
 
-def run_httpx(url: str, config) -> List[dict]:
+def run_httpx(url: str, config, vhost: Optional[str] = None) -> List[dict]:
     args = [_bin(config, "httpx_path", "httpx"), "-json", "-silent", "-no-color",
             "-timeout", str(int(getattr(config, "pd_timeout_seconds", 10) or 10)),
-            "-rate-limit", str(int(getattr(config, "pd_rate_limit", 150) or 150)),
-            "-u", url]
+            "-rate-limit", str(int(getattr(config, "pd_rate_limit", 150) or 150))]
+    if vhost:                                 # E4: vhost-aware probe (Host header)
+        args += ["-H", f"Host: {vhost}"]
+    args += ["-u", url]
     rc, out = _exec(args, timeout=int(getattr(config, "pd_timeout_seconds", 10) or 10) + 20)
     return parse_httpx(load_jsonl(out))
 
@@ -96,7 +98,7 @@ def run_tlsx(hostport: str, config) -> Dict[str, List[dict]]:
     return parse_tlsx(load_jsonl(out))
 
 
-def run_nuclei(url: str, config, *, gate_ok: bool) -> List[dict]:
+def run_nuclei(url: str, config, *, gate_ok: bool, vhost: Optional[str] = None) -> List[dict]:
     args = [_bin(config, "nuclei_path", "nuclei"), "-jsonl", "-silent",
             "-disable-update-check",
             "-t", str(templates_dir(config)),
@@ -104,6 +106,8 @@ def run_nuclei(url: str, config, *, gate_ok: bool) -> List[dict]:
             "-timeout", str(int(getattr(config, "pd_timeout_seconds", 10) or 10)),
             "-rate-limit", str(int(getattr(config, "pd_rate_limit", 150) or 150)),
             "-u", url]
+    if vhost:                             # E4: vhost-aware probe (Host header)
+        args += ["-H", f"Host: {vhost}"]
     if not gate_ok:                       # non-intrusive only unless gated
         args += ["-exclude-tags", ",".join(_EXCLUDE_TAGS)]
     rc, out = _exec(args, timeout=int(getattr(config, "pd_timeout_seconds", 10) or 10) + 40)
@@ -260,10 +264,52 @@ class PdScan(Module):
                     module=self.manifest.name, type="module_error", severity=Severity.LOW,
                     target=host, title="pd_scan probe failed", detail=str(e),
                     tags=["pd", "error"])
+        n_vhost = self._probe_vhosts(ctx, gate)       # E4: vhost-aware pass
         if not gate:
             ctx.log.info("pd_scan: intrusive/dos/fuzz templates excluded (gate closed)")
-        ctx.log.info("pd_scan: %d target(s) -> %d web, %d tls, %d vuln finding(s)",
-                     len(targets), n_web, n_tls, n_vuln)
+        ctx.log.info("pd_scan: %d target(s) -> %d web, %d tls, %d vuln, %d vhost finding(s)",
+                     len(targets), n_web, n_tls, n_vuln, n_vhost)
+
+    def _probe_vhosts(self, ctx, gate) -> int:
+        """E4: for any IN-SCOPE vhost web_app fact (from red.vhost_enum), probe the
+        IP with a Host: <vhost> header so virtual hosts are assessed too. A no-op
+        when no vhost facts exist (legacy/standard), keeping those runs unchanged."""
+        kb = getattr(ctx, "kb", None)
+        if kb is None:
+            return 0
+        seen = set()
+        n = 0
+        for f in kb.get_facts("web_app"):
+            a = f.attributes
+            vhost = a.get("vhost")
+            host = str(a.get("host", "") or "")
+            port = a.get("port")
+            if not vhost or not host or port in (None, ""):
+                continue
+            if not self._host_allowed(ctx, host, a):
+                continue
+            key = (host, str(port), vhost)
+            if key in seen:
+                continue
+            seen.add(key)
+            scheme = a.get("scheme") or _scheme_for(port, "") or "https"
+            url = f"{scheme}://{host}:{port}"
+            try:
+                for w in run_httpx(url, ctx.config, vhost=vhost):
+                    if self._dup_finding(ctx, "vhost_probe", host, []):
+                        continue
+                    ctx.store.add_finding(
+                        module=self.manifest.name, type="vhost_probe",
+                        severity=Severity.INFO, target=host,
+                        title=f"vhost {vhost} on {scheme}://{host}:{port}"
+                              + (f" — {w.get('server')}" if w.get("server") else ""),
+                        detail=f"title={w.get('title','')} status={w.get('status','')}",
+                        evidence=f"httpx Host:{vhost} status={w.get('status','')}",
+                        tags=["pd", "httpx", "vhost", f"vhost:{vhost}", f"port:{port}"])
+                    n += 1
+            except Exception as e:  # noqa: BLE001
+                ctx.log.error("pd_scan: vhost %s on %s failed: %s", vhost, host, e)
+        return n
 
     def _probe_httpx(self, ctx, host, port, scheme, url) -> int:
         n = 0

@@ -225,6 +225,9 @@ class DetectRunner:
                           "self_signed"):
                     if c.get(k) not in (None, ""):
                         attrs[k] = c.get(k)
+                san = c.get("subject_alt_names") or []      # E4: persist SAN for vhost discovery
+                if san:
+                    attrs["san"] = ",".join(str(s) for s in san if s)
                 kb.add_fact("tls_cert", attrs, source_module=self.module_name,
                             confidence=0.7)
             # one observation per matched template (never a `service` fact, so this

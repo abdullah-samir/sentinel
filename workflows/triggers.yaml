@@ -103,6 +103,30 @@ rules:
     category: nse
     max_fanout: 50
 
+  # (E4) A TLS certificate -> extract subject CN + SAN hostnames and, for the ones
+  # bound to an IN-SCOPE IP, add them as new virtual-host web_app targets
+  # (red.vhost_enum, scope-locked fail-closed, deduped). Category cert_discovery
+  # (deep/paranoid or launcher toggle). vhost_enum reads the whole KB, so firing
+  # once is enough; the known-vhost dedup makes extra firings no-ops.
+  - id: vhost-from-cert
+    when:
+      kind: tls_cert
+    run: red.vhost_enum
+    tags: [vhost, cert, cert_discovery]
+    category: cert_discovery
+    max_fanout: 25
+
+  # (E4) A DNS-named host -> add the name as an in-scope vhost on its own address.
+  - id: vhost-from-dns
+    when:
+      kind: host
+      match:
+        hostname: {present: true}
+    run: red.vhost_enum
+    tags: [vhost, dns, dns_discovery]
+    category: dns_discovery
+    max_fanout: 25
+
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
     when:

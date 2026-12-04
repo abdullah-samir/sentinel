@@ -192,6 +192,11 @@ class Config:
     nse_max_targets: int = 200                      # per-run service budget (advisory)
     nse_max_scripts: int = 20                       # max scripts per service:port
 
+    # --- Scan Engine v4 (E4): cert-SAN / DNS -> in-scope vhost targets (red.vhost_enum)
+    vhost_enum_enabled: bool = True                 # module master switch
+    vhost_max_targets: int = 100                    # per-run vhost-probe budget
+    vhost_timeout_seconds: int = 10                 # per-probe timeout
+
     # --- Scan Engine v3 (S5): baseline + change detection (core/baseline.py)
     baseline_enabled: bool = True                   # terminal diff vs the prior run
 
@@ -428,6 +433,9 @@ class Config:
         _env_int(cfg, "nse_timeout_seconds", "SENTINEL_NSE_TIMEOUT")
         _env_int(cfg, "nse_max_targets", "SENTINEL_NSE_MAX_TARGETS")
         _env_int(cfg, "nse_max_scripts", "SENTINEL_NSE_MAX_SCRIPTS")
+        _env_bool(cfg, "vhost_enum_enabled", "SENTINEL_VHOST_ENABLED")
+        _env_int(cfg, "vhost_max_targets", "SENTINEL_VHOST_MAX_TARGETS")
+        _env_int(cfg, "vhost_timeout_seconds", "SENTINEL_VHOST_TIMEOUT")
         _env_str(cfg, "httpx_path", "SENTINEL_HTTPX_PATH")
         _env_str(cfg, "tlsx_path", "SENTINEL_TLSX_PATH")
         _env_str(cfg, "nuclei_path", "SENTINEL_NUCLEI_PATH")
