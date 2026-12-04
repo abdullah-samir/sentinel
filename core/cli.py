@@ -15,7 +15,9 @@ import argparse
 import ipaddress
 import logging
 import os
+import shutil
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
@@ -321,6 +323,28 @@ def cmd_ids_update(args) -> int:
     return 1
 
 
+def cmd_pd_update(args) -> int:
+    """Refresh the local nuclei template cache (ONLINE, out-of-band). Never run
+    during a scan — red.pd_scan only reads the cache this writes."""
+    from core import projectdiscovery as pd
+
+    config = Config.from_env()
+    dest = pd.templates_dir(config)
+    binary = (getattr(config, "nuclei_path", "") or "nuclei").strip() or "nuclei"
+    if shutil.which(binary) is None:
+        print(f"error: {binary} not installed")
+        return 1
+    dest.mkdir(parents=True, exist_ok=True)
+    print(f"Sentinel pd-update -> {dest}")
+    rc = subprocess.run([binary, "-update-templates", "-update-template-dir", str(dest)],
+                        check=False).returncode
+    if rc == 0 and pd.templates_present(config):
+        print(f"  ok: templates cached under {dest}")
+        return 0
+    print(f"  error: nuclei template update failed (rc={rc}); prior cache kept")
+    return 1
+
+
 def cmd_dashboard(args) -> int:
     from dashboard.cli import dashboard
     return dashboard(host=args.host, port=args.port)
@@ -410,6 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
                           help="build/refresh the local Suricata IDS ruleset "
                                "(ONLINE, out-of-band; needs internet). Not run during a scan.")
     pids.set_defaults(func=cmd_ids_update)
+
+    ppd = sub.add_parser("pd-update",
+                         help="refresh the local nuclei template cache "
+                              "(ONLINE, out-of-band; needs internet). Not run during a scan.")
+    ppd.set_defaults(func=cmd_pd_update)
 
     pdash = sub.add_parser("dashboard", help="launch the web dashboard (needs auth)")
     pdash.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")

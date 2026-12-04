@@ -66,3 +66,10 @@ ids_monitor:
 # resulting kismetdb into wifi_ap facts that corroborate ESP deauth detections.
 kismet_monitor:
   steps: [blue.kismet_monitor]
+
+# Asset discovery (Scan Engine v3, S4) — recon finds services, then active
+# ProjectDiscovery recon (httpx/tlsx/nuclei, curated non-intrusive templates)
+# fingerprints the in-scope web ones and maps CVEs. Scope-locked fail-closed;
+# needs the nuclei template cache (run `sentinel pd-update` out-of-band first).
+asset_discovery:
+  steps: [red.recon_nmap, red.pd_scan]

@@ -1,0 +1,2 @@
+{"template-id":"CVE-2021-41773","info":{"name":"Apache 2.4.49 Path Traversal","severity":"high","tags":["cve","lfi","intrusive"],"classification":{"cve-id":["CVE-2021-41773"]}},"host":"10.10.1.5","matched-at":"https://10.10.1.5:8443/cgi-bin/"}
+{"template-id":"tech-detect","info":{"name":"Apache Detected","severity":"info","tags":["tech"]},"host":"10.10.1.5","matched-at":"https://10.10.1.5:8443/"}

@@ -1,0 +1,1 @@
+{"host":"10.10.1.5","port":8443,"subject_cn":"admin.lab.local","issuer_cn":"admin.lab.local","not_after":"2020-01-01T00:00:00Z","expired":true,"self_signed":true,"tls_version":"tls10","cipher":"TLS_AES_128"}

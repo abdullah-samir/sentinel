@@ -44,6 +44,25 @@ rules:
     tags: [vuln]
     max_fanout: 50
 
+  # (S4) Web services -> active ProjectDiscovery recon (httpx/tlsx/nuclei, curated
+  # non-intrusive templates). ACTIVE, so the P1 scope-lock (fail-closed) gates it:
+  # it never fires on a passively-observed out-of-scope host. Non-offensive
+  # (curated set), so no lab gate; bounded by pd_max_requests / pd_rate_limit.
+  # red.pd_scan stays silent when its binaries/templates are absent, so this rule
+  # adds nothing to a run that has not set up ProjectDiscovery.
+  - id: pd-scan-web-service
+    when:
+      kind: service
+      any_of:
+        - name: {in: [http, https, http-proxy, http-alt, https-alt, ssl, "ssl/http",
+                      http-mgmt, webcache]}
+        - port: {in: [80, 443, 8080, 8443, 8000, 8008, 8888, 8081, 3000, 5000]}
+    run: red.pd_scan
+    target_from: host
+    port_from: port
+    tags: [pd, web]
+    max_fanout: 25
+
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
     when:
