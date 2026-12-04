@@ -307,16 +307,18 @@
           <legend style="font-size:12px">Enrichment categories (untick to disable for this run)</legend>
           <div id="en_cat_boxes">
           {% for c in (all_categories or []) %}
-            <label style="font-size:12px;display:inline-block;margin-right:10px"><input type="checkbox" class="en-cat" value="{{ c }}" {{ 'checked' if c in enrichment.enabled_categories }}> {{ c }}</label>
+            <label style="font-size:12px;display:inline-block;margin-right:10px" title="{{ (category_help.get(c, '') if category_help is defined else '') }}"><input type="checkbox" class="en-cat" value="{{ c }}" {{ 'checked' if c in enrichment.enabled_categories }}> {{ c }}</label>
           {% endfor %}
           </div>
           <input type="hidden" name="en_categories" id="en_categories" value="{{ enrichment.enabled_categories | join(',') }}">
           <label style="font-size:12px;display:block;margin-top:6px">NSE script categories
-            <input type="text" name="en_nse_categories" value="{{ enrichment.nse_categories | join(',') }}" style="min-width:220px" placeholder="safe,default,discovery,vuln"></label>
+            <input type="text" id="en_nse_categories" name="en_nse_categories" value="{{ enrichment.nse_categories | join(',') }}" style="min-width:220px" placeholder="safe,default,discovery,vuln"></label>
           <div class="muted" style="font-size:11px">Intrusive / offensive categories still require the lab-authorization gate.</div>
+          <button type="button" id="en_reset" class="btn-ghost" style="margin-top:8px;font-size:12px">Reset to profile defaults</button>
         </fieldset>
       </div>
     </details>
+    <script id="en_presets" type="application/json">{{ profile_presets_json | default('{}') | safe }}</script>
     <script>
     (function(){
       var boxes = document.querySelectorAll('.en-cat');
@@ -324,6 +326,20 @@
       function sync(){ if(!hidden) return; var v=[]; boxes.forEach(function(b){ if(b.checked) v.push(b.value); }); hidden.value = v.join(','); }
       boxes.forEach(function(b){ b.addEventListener('change', sync); });
       var f = document.getElementById('scan-form'); if (f) f.addEventListener('submit', sync);
+      // E9: reset every enrichment knob to the selected profile's defaults.
+      var presets = {}; try { presets = JSON.parse(document.getElementById('en_presets').textContent || '{}'); } catch(e){}
+      function setField(name, val){ var el = document.querySelector('[name="'+name+'"]'); if (el && val != null) el.value = val; }
+      var btn = document.getElementById('en_reset'), prof = document.getElementById('en_profile');
+      if (btn) btn.addEventListener('click', function(){
+        var p = presets[prof ? prof.value : ''] || {};
+        if (p.max_depth != null) setField('en_max_depth', p.max_depth);
+        if (p.max_total_tasks != null) setField('en_max_total_tasks', p.max_total_tasks);
+        if (p.wall_clock_seconds != null) setField('en_wall_clock_seconds', p.wall_clock_seconds);
+        var cats = p.categories || [];
+        boxes.forEach(function(b){ b.checked = cats.indexOf(b.value) >= 0; });
+        setField('en_nse_categories', (p.nse_categories || []).join(','));
+        sync();
+      });
     })();
     </script>
     {% endif %}

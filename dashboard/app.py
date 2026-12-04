@@ -42,7 +42,8 @@ from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
                         default_route_iface)
 from core.store import Store
-from core.enrichment import ALL_CATEGORIES, PROFILES, resolve_options
+from core.enrichment import (ALL_CATEGORIES, CATEGORY_HELP, PROFILES,
+                             profile_presets_public, resolve_options)
 from core.workflows import load_workflows, profile_for
 from dashboard.auth import (
     RateLimiter, TERMINAL_MAX_AGE, csrf_ok, hash_password, make_session,
@@ -581,6 +582,8 @@ def create_app(core_config: Optional[Config] = None,
                       iface_choices=iface_choices,
                       profiles=PROFILES, profile=sel_profile, enrichment=enrichment,
                       all_categories=sorted(ALL_CATEGORIES),
+                      category_help=CATEGORY_HELP,
+                      profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
                       scan_estimate=_recon_estimate(core_config, prefill.get("target", "")),
                       discovery=_discovery_view())

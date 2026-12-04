@@ -36,6 +36,39 @@ NSE_CATEGORY_CHOICES: FrozenSet[str] = frozenset({"safe", "default", "discovery"
 
 DEFAULT_PROFILE = "standard"
 
+# Short per-category help (E9) for the launcher tooltips. One line each; every
+# ALL_CATEGORIES member is covered so the panel never shows an unexplained knob.
+CATEGORY_HELP: Dict[str, str] = {
+    "detect": "Service-type detection templates (headers, exposed paths, TLS).",
+    "cve_match": "Offline CVE matching on service product/version (EPSS/KEV).",
+    "passive_feed": "Feed passively-observed hosts/versions into recon + CVE match.",
+    "nse": "Nmap NSE deep enumeration per service type.",
+    "cert_discovery": "Pull in-scope vhost targets from TLS cert SAN/CN.",
+    "dns_discovery": "Pull in-scope vhost targets from DNS names.",
+    "vhost": "Probe discovered virtual hosts with a Host header.",
+    "cve_verify": "Actively verify a candidate CVE with a nuclei template (gated).",
+    "exploit_lookup": "Look up public-exploit availability (offline searchsploit).",
+    "device_enrich": "MAC -> vendor/device-type via offline OUI DB; rogue-device signal.",
+    "os_fingerprint": "Surface OS guess (recon -O / p0f) for matching + correlation.",
+    "fixpoint_loop": "Re-evaluate rules on new facts and iterate to a bounded fixpoint.",
+    "adaptive_depth": "Spend more depth on high-signal (KEV/confirmed/critical) hosts.",
+}
+
+
+def profile_presets_public() -> Dict[str, dict]:
+    """Profile -> {categories, nse_categories, budgets} for the launcher's
+    'reset to profile defaults' control (JSON-serialisable, sorted)."""
+    return {
+        name: {
+            "categories": sorted(p.categories),
+            "nse_categories": sorted(p.nse_categories),
+            "max_depth": p.max_depth,
+            "max_total_tasks": p.max_total_tasks,
+            "wall_clock_seconds": p.wall_clock_seconds,
+        }
+        for name, p in PROFILE_PRESETS.items()
+    }
+
 
 @dataclass(frozen=True)
 class ProfilePreset:
