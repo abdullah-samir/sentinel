@@ -36,6 +36,7 @@ from core.config import Config
 from core.context import RunContext
 from core.baseline import run_baseline
 from core.correlate import CorrelationConfigError, run_correlation
+from core.notify import run_alerts
 from core.events import EventBus
 from core.hardware import build_hardware
 from core.kb import KnowledgeBase, RunKB, StepOutput, facts_from_step
@@ -438,6 +439,16 @@ def run_workflow(
             run_baseline(ctx)
         except Exception as e:  # noqa: BLE001 — baseline can't kill a run
             log.error("baseline pass failed: %s", e)
+        store.save()
+
+        # 6d. alerting (S6 v3) — a TERMINAL pass after baseline. DEFAULT OFF:
+        # with no channel configured it is a strict no-op (sends nothing). Secrets
+        # are env-only and never logged/written. Failure-isolated; never re-
+        # triggers. A run with alerting off is byte-identical to before.
+        try:
+            run_alerts(ctx)
+        except Exception as e:  # noqa: BLE001 — alerting can't kill a run
+            log.error("alert pass failed: %s", e)
         store.save()
 
         # 7. finalize
