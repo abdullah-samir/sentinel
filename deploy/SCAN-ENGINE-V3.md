@@ -13,10 +13,26 @@ they are never invoked during a scan.
 
 | Module            | Binary        | Install                                             |
 |-------------------|---------------|-----------------------------------------------------|
-| blue.passive_intel| `zeek`        | `sudo apt install -y zeek` (or the OpenInfoSec repo) |
-| blue.ids_monitor  | `suricata`    | `sudo apt install -y suricata`                       |
-| blue.kismet_monitor| `kismet`     | `sudo apt install -y kismet` (adds the `kismet` group) |
+| blue.passive_intel| `zeek`        | NOT in Debian 13 (trixie) apt — use the OBS `security:zeek` repo (arm64 present); see **Zeek on trixie** below. Installs to `/opt/zeek/bin/zeek`. ✓ zeek **8.0.12** (2026-12-04) |
+| blue.ids_monitor  | `suricata`    | `sudo apt install -y suricata` ✓ suricata **7.0.10** (2026-12-04) |
+| blue.kismet_monitor| `kismet`     | NOT in trixie apt — add Kismet's own repo (kismetwireless.net/packages) or build from source, then `sudo usermod -aG kismet $USER` (re-login). ✗ not installed (2026-12-04) |
 | red.pd_scan       | `httpx`,`tlsx`,`nuclei`,`naabu` | ProjectDiscovery binaries — install from their GitHub releases, or `go install github.com/projectdiscovery/{httpx,tlsx,nuclei,naabu}/cmd/...@latest` |
+
+### Zeek on Debian 13 (trixie): OBS binary repo (arm64) — verified 2026-12-04
+`zeek` is not in the trixie base repos. The openSUSE Build Service publishes arm64
+Zeek packages for `Debian_13` (both the `zeek-7.0` and `zeek-8.0` LTS lines):
+```
+curl -fsSL https://download.opensuse.org/repositories/security:/zeek/Debian_13/Release.key -o /tmp/zeek-obs.asc
+sudo install -D -m644 /tmp/zeek-obs.asc /etc/apt/keyrings/zeek-obs.asc
+echo 'deb [signed-by=/etc/apt/keyrings/zeek-obs.asc] http://download.opensuse.org/repositories/security:/zeek/Debian_13/ /' \
+  | sudo tee /etc/apt/sources.list.d/security-zeek.list
+sudo apt-get update && sudo apt-get -y install zeek-8.0        # -> /opt/zeek/bin/zeek (8.0.12)
+```
+The binary is **not** on `PATH`; point Sentinel at it via the gitignored env file
+(the dashboard service reads it through `EnvironmentFile=`):
+```
+echo 'SENTINEL_ZEEK_PATH=/opt/zeek/bin/zeek' >> deploy/sentinel.env
+```
 
 ## Capabilities / privileges (least-privilege; no broad sudo)
 
@@ -27,7 +43,17 @@ they are never invoked during a scan.
   sudo setcap cap_net_raw,cap_net_admin=eip $(command -v suricata)
   ```
   Both read the default interface **read-only** (IDS mode only — Suricata is never
-  inline/IPS/NFQUEUE and never drops a packet).
+  inline/IPS/NFQUEUE and never drops a packet). Binaries: `/usr/bin/suricata` and
+  `/opt/zeek/bin/zeek` (zeek still loads its `/opt/zeek/lib` libraries under setcap).
+- **IMPORTANT — `is_available()` gates on euid, not on the capability.** The
+  availability pre-check in `blue.passive_intel` / `blue.ids_monitor` returns
+  "needs root or cap_net_raw" whenever `os.geteuid() != 0`; it does **not** inspect
+  the binary's `cap_net_raw`. So under the **non-root** `sentinel` dashboard user
+  these modules report *unavailable* even after `setcap` is applied — though a run as
+  root shows them `[available]`, and the capture subprocess itself would inherit the
+  capability. To run them unprivileged today, pass a **pcap** (`-r`, via the `*_pcap`
+  config) — pcap mode needs no capture permission — or run the scan as root. (A
+  capability-aware pre-check is a future code change.)
 - **Kismet monitor mode** reuses the EXISTING scoped sudo grant for `iw`/`ip`
   (`deploy/sudoers.d/sentinel-wifi` — already installed for `red.wifi_scan`). No
   new grant is required. It selects a monitor-capable USB adapter by capability,
