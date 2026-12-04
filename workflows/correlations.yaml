@@ -111,3 +111,27 @@ rules:
         tags_any: [exposure]
         key: {host: target}
         reason: exposed path/endpoint on the same host
+
+  # --- (S2) an IDS alert on a host that ALSO carries a KEV-listed CVE: the
+  # signature firing against a known-exploited vulnerability is a strong signal
+  # of active exploitation in progress.
+  - id: ids_alert_on_kev_host
+    name: Possible active exploitation of a known-exploited CVE
+    join: host
+    severity: critical
+    target_from: host
+    narrative: >-
+      An IDS alert fired against {host}, which also has a KEV-listed CVE matched
+      this run — treat as possible active exploitation of a known-exploited
+      vulnerability and investigate immediately.
+    clauses:
+      - select: finding
+        module: blue.ids_monitor
+        type: ids_alert
+        key: {host: target}
+        reason: IDS signature alert on the host
+      - select: finding
+        type: vuln
+        tags_all: [kev]
+        key: {host: target}
+        reason: KEV-listed CVE matched on the host

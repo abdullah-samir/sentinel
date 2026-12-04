@@ -1,0 +1,5 @@
+# Sentinel test fixture ruleset (a tiny subset; not a real ET Open ruleset).
+alert http any any -> any any (msg:"ET WEB_SERVER Apache Path Traversal"; sid:2034567; rev:3;)
+alert dns any any -> any any (msg:"ET INFO Observed DNS Query"; sid:2000001; rev:1;)
+# a comment line and a blank line below should not be counted
+

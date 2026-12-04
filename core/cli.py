@@ -305,6 +305,22 @@ def cmd_vuln_sync(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_ids_update(args) -> int:
+    """Build/refresh the local Suricata IDS ruleset (ONLINE, out-of-band). Never
+    run during a scan — blue.ids_monitor only reads the cache this writes."""
+    from core import suricata
+
+    config = Config.from_env()
+    dest = suricata.ruleset_dir(config)
+    print(f"Sentinel ids-update -> {dest}")
+    report = suricata.update_ruleset(config)
+    if report.get("status") == "ok":
+        print(f"  ok: {report.get('count')} rules, data {report.get('date')}")
+        return 0
+    print(f"  error: {report.get('error')} (prior cache kept: {report.get('kept_prior')})")
+    return 1
+
+
 def cmd_dashboard(args) -> int:
     from dashboard.cli import dashboard
     return dashboard(host=args.host, port=args.port)
@@ -389,6 +405,11 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--year", type=int, metavar="YYYY",
                     help="fetch only this NVD CVE year feed (faster partial build)")
     pv.set_defaults(func=cmd_vuln_sync)
+
+    pids = sub.add_parser("ids-update",
+                          help="build/refresh the local Suricata IDS ruleset "
+                               "(ONLINE, out-of-band; needs internet). Not run during a scan.")
+    pids.set_defaults(func=cmd_ids_update)
 
     pdash = sub.add_parser("dashboard", help="launch the web dashboard (needs auth)")
     pdash.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")

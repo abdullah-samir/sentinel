@@ -1,0 +1,4 @@
+{"event_type":"stats","stats":{"uptime":5}}
+{"event_type":"alert","src_ip":"10.10.1.9","dest_ip":"10.10.1.5","src_port":44321,"dest_port":80,"proto":"TCP","app_proto":"http","alert":{"signature":"ET WEB_SERVER Apache 2.4.49 Path Traversal CVE-2021-41773","signature_id":2034567,"category":"Web Application Attack","severity":1},"payload_printable":"GET /cgi-bin/.%2e/%2e%2e/etc/passwd HTTP/1.1"}
+{"event_type":"dns","src_ip":"10.10.1.9","dest_ip":"8.8.8.8","dns":{"rrname":"example.com"}}
+{"event_type":"alert","src_ip":"10.10.1.9","dest_ip":"8.8.8.8","src_port":5353,"dest_port":53,"proto":"UDP","alert":{"signature":"ET INFO Observed DNS Query","signature_id":2000001,"category":"Misc activity","severity":3}}

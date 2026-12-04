@@ -54,3 +54,9 @@ vuln_audit:
 # service facts feed vuln_match offline; active follow-ups stay scope-locked.
 passive_intel:
   steps: [blue.passive_intel]
+
+# IDS monitor (Scan Engine v3, S2) — Suricata in passive af-packet IDS mode
+# (never inline) over a pcap or a bounded live capture; eve.json alerts become
+# findings. Needs a ruleset cached by `sentinel ids-update` (out-of-band).
+ids_monitor:
+  steps: [blue.ids_monitor]
