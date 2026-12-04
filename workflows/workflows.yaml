@@ -60,3 +60,9 @@ passive_intel:
 # findings. Needs a ruleset cached by `sentinel ids-update` (out-of-band).
 ids_monitor:
   steps: [blue.ids_monitor]
+
+# Wireless monitor (Scan Engine v3, S3) — Kismet listens passively on a
+# capability-detected monitor adapter (never the uplink/SSH iface), parses the
+# resulting kismetdb into wifi_ap facts that corroborate ESP deauth detections.
+kismet_monitor:
+  steps: [blue.kismet_monitor]

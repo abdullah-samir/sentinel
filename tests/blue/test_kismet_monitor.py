@@ -1,0 +1,167 @@
+"""blue.kismet_monitor (S3): capability detection, wlan0/uplink refusal, claim +
+release + managed-restore on success AND error, busy adapter, parse-only emit,
+and corroboration of an ESP deauth via the existing esp_wifi chain. No radio."""
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+from core import registry
+from core.config import Config
+from core.correlate import evaluate, load_rules
+from core.kb import Fact, KnowledgeBase, RunKB
+from core.schema import RunResult
+from core.state import get_interface_registry
+from core.store import Store
+from plugins.blue import kismet_monitor as km
+from plugins.blue.kismet_monitor import KismetMonitor
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures" / "kismet" / "sample.kismet"
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _ctx(tmp_path, cfg, run_id="r1"):
+    run = RunResult(run_id=run_id, workflow="kismet_monitor", target="", started_at="t")
+    store = Store(run, tmp_path / f"{run_id}.json")
+    kbobj = KnowledgeBase(tmp_path / "kb.sqlite")
+    ctx = SimpleNamespace(target="", workflow="kismet_monitor", config=cfg, store=store,
+                          kb=RunKB(kbobj, run_id), trigger=None,
+                          log=logging.getLogger("t.km"))
+    return ctx, store, kbobj
+
+
+def test_registered_manifest():
+    mods = registry.discover()
+    assert "blue.kismet_monitor" in mods
+    m = mods["blue.kismet_monitor"].manifest
+    assert m.category == "blue" and m.offensive is False
+    assert "wifi_monitor" in m.requires_hw
+
+
+def test_is_available_parse_only(tmp_path):
+    cfg = Config(root=tmp_path); cfg.kismet_db = str(FIX)
+    ctx, _, _ = _ctx(tmp_path, cfg)
+    assert KismetMonitor().is_available(ctx)[0] is True
+
+
+def test_is_available_skip_no_binary(tmp_path, monkeypatch):
+    monkeypatch.setattr(km, "which", lambda _p: None)
+    ctx, _, _ = _ctx(tmp_path, Config(root=tmp_path))
+    ok, reason = KismetMonitor().is_available(ctx)
+    assert ok is False and "kismet" in reason.lower()
+
+
+def test_is_available_skip_no_adapter(tmp_path, monkeypatch):
+    monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
+    monkeypatch.setattr(km, "detect_adapter", lambda cfg: None)
+    ctx, _, _ = _ctx(tmp_path, Config(root=tmp_path))
+    ok, reason = KismetMonitor().is_available(ctx)
+    assert ok is False and "adapter" in reason.lower()
+
+
+def test_wlan0_uplink_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
+    monkeypatch.setattr(km, "detect_adapter", lambda cfg: "wlan0")
+    # wlan0 carries the default route -> interface_safety_check refuses it
+    monkeypatch.setattr(km, "default_route_iface", lambda: "wlan0")
+    monkeypatch.setattr(km, "ssh_iface", lambda: "")
+    ctx, store, _ = _ctx(tmp_path, Config(root=tmp_path))
+    ok, reason = KismetMonitor().is_available(ctx)
+    assert ok is False and "self-lockout" in reason.lower()
+
+
+def test_parse_only_run_emits(tmp_path):
+    cfg = Config(root=tmp_path); cfg.kismet_db = str(FIX)
+    ctx, store, kbobj = _ctx(tmp_path, cfg)
+    KismetMonitor().run(ctx)
+    aps = [a for a in store.assets() if a.kind == "wifi_ap"]
+    assert any(a.ip == "AA:BB:CC:DD:EE:FF" and a.ssid == "CorpWiFi" for a in aps)
+    assert any(f.type == "wireless_alert" and f.severity == "high"
+               for f in store.findings())
+    wifi_facts = kbobj.get_facts("r1", "wifi_ap")
+    assert any(f.attributes.get("bssid") == "AA:BB:CC:DD:EE:FF" for f in wifi_facts)
+
+
+def _live_cfg(tmp_path):
+    cfg = Config(root=tmp_path)
+    cfg.kismet_duration_seconds = 1
+    return cfg
+
+
+def _mock_live(monkeypatch, *, run_cmd_calls):
+    monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
+    monkeypatch.setattr(km, "detect_adapter", lambda cfg: "wlan1mon")
+    monkeypatch.setattr(km, "interface_safety_check",
+                        lambda iface, run_id=None, reg=None, config=None: (True, ""))
+
+    def fake_run_cmd(args, timeout=10):
+        run_cmd_calls.append(args)
+        return (0, "")
+    monkeypatch.setattr(km, "_run_cmd", fake_run_cmd)
+
+
+def test_live_run_claims_then_releases_and_restores(tmp_path, monkeypatch):
+    calls = []
+    _mock_live(monkeypatch, run_cmd_calls=calls)
+    monkeypatch.setattr(km, "_run_kismet",
+                        lambda args, logdir, *, duration: shutil.copy(
+                            FIX, Path(logdir) / "out.kismet"))
+    cfg = _live_cfg(tmp_path)
+    ctx, store, _ = _ctx(tmp_path, cfg)
+    KismetMonitor().run(ctx)
+
+    assert any(a.ip == "AA:BB:CC:DD:EE:FF" for a in store.assets())
+    reg = get_interface_registry(cfg)
+    assert reg.busy_reason("wlan1mon", "other") == ""     # released
+    # managed mode restored (an `iw ... set type managed` call was issued)
+    assert any("managed" in " ".join(c) for c in calls)
+
+
+def test_live_run_restores_on_error(tmp_path, monkeypatch):
+    calls = []
+    _mock_live(monkeypatch, run_cmd_calls=calls)
+
+    def boom(args, logdir, *, duration):
+        raise RuntimeError("kismet crashed")
+    monkeypatch.setattr(km, "_run_kismet", boom)
+    cfg = _live_cfg(tmp_path)
+    ctx, store, _ = _ctx(tmp_path, cfg)
+    KismetMonitor().run(ctx)
+
+    assert any(f.type == "module_error" for f in store.findings())
+    reg = get_interface_registry(cfg)
+    assert reg.busy_reason("wlan1mon", "other") == ""     # released even on error
+    assert any("managed" in " ".join(c) for c in calls)   # restored even on error
+
+
+def test_busy_adapter_no_leaked_claim(tmp_path, monkeypatch):
+    _mock_live(monkeypatch, run_cmd_calls=[])
+    monkeypatch.setattr(km, "_run_kismet",
+                        lambda args, logdir, *, duration: shutil.copy(
+                            FIX, Path(logdir) / "out.kismet"))
+    cfg = _live_cfg(tmp_path)
+    reg = get_interface_registry(cfg)
+    reg.claim("wlan1mon", "someone-else", label="other run")   # a live, different holder
+    ctx, store, _ = _ctx(tmp_path, cfg, run_id="r2")
+    KismetMonitor().run(ctx)
+
+    assert any(f.type == "skipped" and "busy" in f.detail.lower()
+               for f in store.findings())
+    # the other holder's claim is intact; ours never took hold
+    assert reg.reservations()["wlan1mon"]["run_id"] == "someone-else"
+
+
+def test_kismet_corroborates_esp_deauth_chain():
+    rules = load_rules(Config(root=REPO))
+    findings = [{"finding_id": "f", "module": "blue.esp_sensor", "type": "deauth_flood_src",
+                 "target": "AA:BB:CC:DD:EE:FF", "severity": "high",
+                 "title": "deauth", "evidence": "12x mac=AA:BB:CC:DD:EE:FF ch=6",
+                 "tags": ["wireless", "esp"]}]
+    facts = [Fact(run_id="r", kind="wifi_ap", key="AA:BB:CC:DD:EE:FF",
+                  attributes={"bssid": "AA:BB:CC:DD:EE:FF", "ssid": "CorpWiFi"})]
+    chains = [c for c in evaluate(rules, findings, facts)
+              if c.rule_id == "esp_wifi_active_attack"]
+    assert len(chains) == 1
+    assert "CorpWiFi" in chains[0].narrative
