@@ -299,6 +299,32 @@ def run_workflow(
         _project(task.module, fi_before, asset_before)
 
     # --- drive the trigger chain from facts added since the last check -----
+    # E7: fixpoint loop + adaptive depth, both profile-gated. With fixpoint_loop
+    # OFF the driver does a single hop (today's behavior — the deeper re-proposal
+    # below is skipped). With adaptive_depth ON, a low-signal host's chains are
+    # capped at adaptive_shallow_depth so budget is reallocated toward high-signal
+    # hosts (a KEV / confirmed-vuln / critical finding), never past max_depth.
+    fixpoint_on = bool(options.category_on("fixpoint_loop"))
+    adaptive_on = bool(options.category_on("adaptive_depth"))
+    adaptive_shallow = int(getattr(config, "adaptive_shallow_depth", 2) or 2)
+    _HIGH_SIGNAL_TAGS = ("kev", "cve-verified", "confirmed", "exploit-available")
+
+    def _high_signal(target: str) -> bool:
+        """A host earns deeper adaptive chaining when it already shows a KEV /
+        confirmed-vuln / public-exploit / critical finding."""
+        if not target:
+            return False
+        for f in store.findings():
+            if f.target != target:
+                continue
+            if str(getattr(f, "severity", "")) == "critical":
+                return True
+            for t in (f.tags or []):
+                tl = str(t).lower()
+                if any(h in tl for h in _HIGH_SIGNAL_TAGS):
+                    return True
+        return False
+
     def _drive(spawn_depth: int) -> None:
         if not (triggers_on and engine):
             return
@@ -332,9 +358,22 @@ def run_workflow(
                 "port": task.port, "depth": task.depth, "fact_key": task.fact_key})
             _run_triggered(task)
             # Facts this task added may spawn deeper tasks (bounded by budgets).
+            # Advance the watermark either way (today's behavior); only RE-PROPOSE
+            # deeper when the fixpoint loop is enabled for this run's profile.
             deeper = kb.facts_since(run.run_id, watermark[0])
             watermark[0] = kb.max_seq(run.run_id)
+            if not fixpoint_on:
+                continue                  # single hop (legacy/standard) == today
             for t2 in engine.propose(deeper, task.depth + 1):
+                # Adaptive, risk-driven depth: keep low-signal hosts shallow so the
+                # fixed global budget is spent on hosts that look dangerous.
+                if adaptive_on and t2.depth > adaptive_shallow and not _high_signal(t2.target):
+                    events.publish("trigger_skipped", {
+                        "rule": t2.rule_id, "module": t2.module, "target": t2.target,
+                        "port": t2.port, "depth": t2.depth,
+                        "reason": f"adaptive-depth: low-signal host capped at "
+                                  f"depth {adaptive_shallow}"})
+                    continue
                 queue.append(t2)
 
     try:
