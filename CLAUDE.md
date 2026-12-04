@@ -16,6 +16,27 @@ Portable, battery-powered **network-security assessment appliance** on a Raspber
 - **One maintainer** builds everything. The `red/blue/ml` folders are purely for
   **organization by role**, not access control.
 
+## ✅ IMPLEMENTED SINCE PHASE 0 (Scan Engine v2 + v3)
+The skeleton below is built, plus a full assess → correlate → report pipeline
+(818 tests green). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V3.md` for
+the authoritative, detailed list):
+- **v1/core:** two-phase `red.recon_nmap`, `blue.capture_tshark`, `red.wifi_scan`,
+  `blue.esp_sensor`; HTML/PDF reporting; FastAPI dashboard.
+- **v2:** per-run knowledge base (`core/kb.py`), scope-locked trigger engine
+  (`core/triggers.py` + `workflows/triggers.yaml`), `red.detect` templates,
+  `blue.vuln_match` (offline CVE match, KEV→EPSS→CVSS; cache via `sentinel
+  vuln-sync`), terminal correlation (`core/correlate.py` + `workflows/correlations.yaml`).
+- **v3:** `blue.passive_intel` (Zeek), `blue.ids_monitor` (Suricata),
+  `blue.kismet_monitor` (Kismet), `red.pd_scan` (ProjectDiscovery; `sentinel
+  pd-update`), `blue.ids_monitor` ruleset via `sentinel ids-update`, baseline/
+  change detection (`core/baseline.py`), alerting (`core/notify.py`), executive-
+  summary report section, remediation enrichment.
+- **Live-validated** on an authorized lab `/24` (2026-12-04): recon, triggers,
+  detect, vuln_match, baseline, report exec summary — scope-lock held. NVD CVE
+  sync is currently broken upstream (fkie-cad mirror 404; EPSS+KEV OK), and the
+  Zeek/Suricata/Kismet/PD tools are not installed on the Pi, so those remain
+  unit-tested only. Details + caveats in `README.md`.
+
 ---
 
 # DESIGN GOAL: EASY TO EXTEND

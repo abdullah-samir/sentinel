@@ -5,6 +5,12 @@ URL, in **full-control mode** (scans can be triggered remotely). It survives
 reboots. Because it is public, scan-capable, and unattended, **a long random
 admin password is mandatory** (see Security below).
 
+> **Scan Engine v3 sensors** (Zeek / Suricata / Kismet / ProjectDiscovery) have
+> their own optional-tool installs, least-privilege `setcap`/sudo notes, and the
+> out-of-band `vuln-sync` / `ids-update` / `pd-update` cache commands in
+> [`SCAN-ENGINE-V3.md`](SCAN-ENGINE-V3.md). They are optional: each module
+> skips-with-reason when its tool is absent.
+
 ## What gets installed
 - `sentinel-dashboard.service` — the FastAPI dashboard, as user `sentinel`, from
   the venv, bound to `127.0.0.1:8000`, `Restart=on-failure`. Reads ops flags from
