@@ -224,6 +224,7 @@ def run_workflow(
         hw=build_hardware(config),
         events=events,
         kb=run_kb,
+        enrichment=options,
     )
 
     engine: Optional[TriggerEngine] = None

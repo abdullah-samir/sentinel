@@ -186,6 +186,12 @@ class Config:
     nuclei_path: str = "nuclei"
     naabu_path: str = "naabu"
 
+    # --- Scan Engine v4 (E3): service-type NSE deep enumeration (red.nse_enum)
+    nse_enum_enabled: bool = True                   # module master switch
+    nse_timeout_seconds: int = 120                  # nmap --script host-group timeout
+    nse_max_targets: int = 200                      # per-run service budget (advisory)
+    nse_max_scripts: int = 20                       # max scripts per service:port
+
     # --- Scan Engine v3 (S5): baseline + change detection (core/baseline.py)
     baseline_enabled: bool = True                   # terminal diff vs the prior run
 
@@ -418,6 +424,10 @@ class Config:
         _env_int(cfg, "pd_timeout_seconds", "SENTINEL_PD_TIMEOUT")
         _env_int(cfg, "pd_max_requests", "SENTINEL_PD_MAX_REQUESTS")
         _env_str(cfg, "pd_templates_dir", "SENTINEL_PD_TEMPLATES_DIR")
+        _env_bool(cfg, "nse_enum_enabled", "SENTINEL_NSE_ENABLED")
+        _env_int(cfg, "nse_timeout_seconds", "SENTINEL_NSE_TIMEOUT")
+        _env_int(cfg, "nse_max_targets", "SENTINEL_NSE_MAX_TARGETS")
+        _env_int(cfg, "nse_max_scripts", "SENTINEL_NSE_MAX_SCRIPTS")
         _env_str(cfg, "httpx_path", "SENTINEL_HTTPX_PATH")
         _env_str(cfg, "tlsx_path", "SENTINEL_TLSX_PATH")
         _env_str(cfg, "nuclei_path", "SENTINEL_NUCLEI_PATH")

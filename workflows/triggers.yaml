@@ -85,6 +85,24 @@ rules:
     category: passive_feed
     max_fanout: 50
 
+  # (E3) Any service -> curated NSE deep enumeration (safe/default/discovery/vuln
+  # scripts for the service type; intrusive gated). ACTIVE -> scope-locked
+  # fail-closed. Enrichment category `nse` (deep/paranoid, or launcher toggle), so
+  # a legacy/standard run is unaffected. red.nse_enum selects scripts by service
+  # type/port and is a no-op for a service with no mapped scripts.
+  - id: nse-enum-service
+    when:
+      kind: service
+      any_of:
+        - name: {present: true}
+        - port: {present: true}
+    run: red.nse_enum
+    target_from: host
+    port_from: port
+    tags: [nse, enum]
+    category: nse
+    max_fanout: 50
+
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
     when:

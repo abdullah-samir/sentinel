@@ -34,3 +34,8 @@ class RunContext:
     trigger: Optional[Any] = None      # set only for a triggered follow-up task:
                                        # carries {rule, port, options, depth, fact_*}
                                        # a normal step leaves this None
+    # --- Scan Engine v4 (additive; default None) ---
+    enrichment: Optional[Any] = None   # the run's resolved EnrichmentOptions
+                                       # (profile, budgets, enabled_categories,
+                                       # nse_categories, tool_flags). None on a
+                                       # bare construction -> modules use defaults.
