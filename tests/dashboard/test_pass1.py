@@ -84,7 +84,7 @@ def test_launcher_passes_options_through(tmp_path, monkeypatch):
     captured = {}
 
     def fake_run(wf, target, config=None, authorized=False, events=None, run_id=None,
-                 should_stop=None):
+                 should_stop=None, **kwargs):
         captured["config"] = config
 
     monkeypatch.setattr(orch, "run_workflow", fake_run)

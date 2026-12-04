@@ -44,3 +44,14 @@ def steps_for(config, workflow: str) -> List[str]:
         return []
     steps = wf["steps"]
     return list(steps) if isinstance(steps, list) else []
+
+
+def profile_for(config, workflow: str) -> str:
+    """Return the enrichment profile a workflow declares (v4), or "" if none.
+    Additive: a workflow without a `profile:` key returns "" and the run falls
+    back to the stored/default profile (or legacy behavior)."""
+    wf = load_workflows(config).get(workflow)
+    if not isinstance(wf, dict):
+        return ""
+    prof = wf.get("profile", "")
+    return str(prof) if prof else ""

@@ -199,6 +199,10 @@ class Config:
     alert_smtp_from: str = ""                       # env: SENTINEL_ALERT_SMTP_FROM
     alert_smtp_to: str = ""                         # env: SENTINEL_ALERT_SMTP_TO
 
+    # --- Scan Engine v4: default enrichment profile (quick|standard|deep|
+    # paranoid) for CLI/manual runs without an explicit per-run profile.
+    default_profile: str = "standard"               # env: SENTINEL_PROFILE
+
     # --- derived paths (never serialized into run JSON) -------------------
     @property
     def results_dir(self) -> Path:
@@ -427,4 +431,5 @@ class Config:
         _env_str(cfg, "alert_smtp_user", "SENTINEL_ALERT_SMTP_USER")
         _env_str(cfg, "alert_smtp_from", "SENTINEL_ALERT_SMTP_FROM")
         _env_str(cfg, "alert_smtp_to", "SENTINEL_ALERT_SMTP_TO")
+        _env_str(cfg, "default_profile", "SENTINEL_PROFILE")
         return cfg

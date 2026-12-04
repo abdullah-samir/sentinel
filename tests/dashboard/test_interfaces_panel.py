@@ -198,7 +198,7 @@ def test_scan_picker_selection_reaches_run_config(tmp_path, monkeypatch):
     seen = {}
 
     def fake_run(wf, target, config=None, authorized=False, events=None, run_id=None,
-                 should_stop=None):
+                 should_stop=None, **kwargs):
         seen["wifi_iface"] = getattr(config, "wifi_iface", None)
 
     monkeypatch.setattr(orch, "run_workflow", fake_run)

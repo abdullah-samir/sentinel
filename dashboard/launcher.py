@@ -12,7 +12,9 @@ import json
 import re
 from typing import List, Tuple
 
-from core.workflows import load_workflows
+from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
+                             legacy_options, resolve_options)
+from core.workflows import load_workflows, profile_for
 from dashboard.manage import safe_path, valid_run_id
 
 # Per-module option groups. `key` is the form field; for most it is also the
@@ -218,13 +220,86 @@ def _parse_one(spec: dict, form: dict):
     return v
 
 
+# --- Scan Engine v4 enrichment knobs (per-run; routed through the SAME POST) --
+# Budget fields: form key -> (option key, min, max). Blank = use profile default.
+_ENRICH_BUDGETS = {
+    "en_max_depth": ("max_depth", 1, 50),
+    "en_max_total_tasks": ("max_total_tasks", 1, 100_000),
+    "en_wall_clock_seconds": ("wall_clock_seconds", 1, 86_400),
+}
+
+
+def _csv(raw):
+    """Parse a comma-separated form field; None when absent/blank (-> profile default)."""
+    if raw is None:
+        return None
+    raw = raw.strip()
+    if raw == "":
+        return None
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def parse_enrichment(form: dict) -> dict:
+    """Validated per-run enrichment overrides from the launcher form (raises
+    ValueError on bad input). Keys present only when the user set them, so an
+    absent field falls back to the profile default downstream."""
+    out: dict = {}
+    prof = (form.get("profile") or "").strip()
+    if prof:
+        if prof not in PROFILES:
+            raise ValueError(f"invalid profile {prof!r}")
+        out["profile"] = prof
+    for field_key, (opt_key, lo, hi) in _ENRICH_BUDGETS.items():
+        raw = (form.get(field_key) or "").strip()
+        if raw == "":
+            continue
+        try:
+            n = int(raw)
+        except (ValueError, TypeError):
+            raise ValueError(f"{opt_key} must be a whole number")
+        if n < lo or n > hi:
+            raise ValueError(f"{opt_key} must be between {lo} and {hi}")
+        out[opt_key] = n
+    cats = _csv(form.get("en_categories"))
+    if cats is not None:
+        bad = [c for c in cats if c not in ALL_CATEGORIES]
+        if bad:
+            raise ValueError(f"unknown enrichment category: {', '.join(bad)}")
+        out["enabled_categories"] = cats
+    nse = _csv(form.get("en_nse_categories"))
+    if nse is not None:
+        bad = [c for c in nse if c not in NSE_CATEGORY_CHOICES]
+        if bad:
+            raise ValueError(f"unknown NSE category: {', '.join(bad)}")
+        out["nse_categories"] = nse
+    return out
+
+
 def parse_options(config, workflow: str, form: dict) -> dict:
-    """Validated option values for `workflow` (raises ValueError on bad input)."""
+    """Validated option values for `workflow` (raises ValueError on bad input).
+    Includes the v4 enrichment knobs (profile + budgets + category selections),
+    which ride alongside the module options and are consumed by
+    ``enrichment_from_options`` (``config_from_options`` ignores them)."""
     opts = {}
     for _mod, specs in workflow_option_groups(config, workflow):
         for spec in specs:
             opts[spec["key"]] = _parse_one(spec, form)
+    opts.update(parse_enrichment(form))
     return opts
+
+
+def enrichment_from_options(core_config, workflow: str, options: dict):
+    """Build the per-run EnrichmentOptions from parsed launcher options.
+    Precedence: form profile+overrides > workflow's declared profile > default.
+    A workflow with no profile and no form profile -> legacy (every rule fires)."""
+    prof = options.get("profile") or profile_for(core_config, workflow)
+    if not prof:
+        return legacy_options(core_config)
+    overrides = {k: options[k] for k in
+                 ("max_depth", "max_total_tasks", "wall_clock_seconds",
+                  "enabled_categories", "nse_categories")
+                 if options.get(k) is not None}
+    return resolve_options(profile=prof, overrides=overrides, config=core_config)
 
 
 def config_from_options(core_config, options: dict):

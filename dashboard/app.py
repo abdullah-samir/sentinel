@@ -42,7 +42,8 @@ from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
                         default_route_iface)
 from core.store import Store
-from core.workflows import load_workflows
+from core.enrichment import ALL_CATEGORIES, PROFILES, resolve_options
+from core.workflows import load_workflows, profile_for
 from dashboard.auth import (
     RateLimiter, TERMINAL_MAX_AGE, csrf_ok, hash_password, make_session,
     make_terminal_token, new_csrf_token, read_session, read_terminal_token,
@@ -276,6 +277,7 @@ def create_app(core_config: Optional[Config] = None,
         if a run is already active. Shared by web triggers AND the scheduler, so
         both register in the same live-state and the lock guarantees one run."""
         run_config = launcher.config_from_options(core_config, options)
+        enrich = launcher.enrichment_from_options(core_config, workflow, options)
         run_id = make_run_id(workflow, target)
         live = run_state.try_start(workflow, target, run_id)   # atomic under shared lock
         if live is None:
@@ -285,7 +287,7 @@ def create_app(core_config: Optional[Config] = None,
         events = EventBus()
         for topic in _EVENT_TOPICS:
             events.subscribe(topic, live.on_event)
-        return run_id, run_config, events
+        return run_id, run_config, events, enrich
 
     def _scheduler_launch(workflow: str, target: str, options: dict):
         """Scheduler's launch fn: start a run in a background thread (visible in
@@ -293,9 +295,9 @@ def create_app(core_config: Optional[Config] = None,
         began = _begin_run(workflow, target, options)
         if began is None:
             return None
-        run_id, run_config, events = began
+        run_id, run_config, events, enrich = began
         threading.Thread(target=_bg_run, name=f"scan-{run_id}",
-                         args=(workflow, target, run_config, run_state, events, run_id),
+                         args=(workflow, target, run_config, run_state, events, run_id, enrich),
                          daemon=True).start()
         return run_id
 
@@ -458,9 +460,9 @@ def create_app(core_config: Optional[Config] = None,
         began = _begin_run(workflow, target, options)
         if began is None:
             return HTMLResponse("A scan is already in progress.", status_code=409)
-        run_id, run_config, events = began
+        run_id, run_config, events, enrich = began
         background_tasks.add_task(_bg_run, workflow, target, run_config, run_state,
-                                  events, run_id)
+                                  events, run_id, enrich)
         return RedirectResponse(f"/run/{run_id}/live", status_code=303)
 
     @app.post("/scan/stop")
@@ -566,11 +568,19 @@ def create_app(core_config: Optional[Config] = None,
         # with holder names); default to the configured monitor interface.
         iface_choices = interfaces_mod.monitor_interface_choices(
             core_config, iface_registry, default=core_config.wifi_iface)
+        # v4: resolve the workflow's enrichment profile so the launcher panel
+        # pre-fills budgets + active categories (all overridable per run).
+        prof_opts = prefill.get("options", {})
+        sel_profile = (prof_opts.get("profile")
+                       or profile_for(core_config, workflow) or core_config.default_profile)
+        enrichment = resolve_options(profile=sel_profile, config=core_config).as_dict()
         return render("scan.html", request, nav_active="scan", workflows=wfs,
                       workflow=workflow, prefill=prefill, active=run_state.current(),
                       option_groups=launcher.workflow_option_groups(core_config, workflow),
                       module_required=launcher.module_required(core_config, workflow),
                       iface_choices=iface_choices,
+                      profiles=PROFILES, profile=sel_profile, enrichment=enrichment,
+                      all_categories=sorted(ALL_CATEGORIES),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
                       scan_estimate=_recon_estimate(core_config, prefill.get("target", "")),
                       discovery=_discovery_view())
@@ -1393,7 +1403,7 @@ async def _close_quietly(ws: WebSocket) -> None:
 
 
 def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
-            events=None, run_id=None) -> None:
+            events=None, run_id=None, enrich=None) -> None:
     """Background scan runner. Passes the per-run config + shared EventBus +
     pre-assigned run_id to the orchestrator (authorized=False, so the offensive
     gate is NOT bypassed) and streams its logs into the live view. A cooperative
@@ -1404,7 +1414,7 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
     try:
         orchestrator.run_workflow(workflow, target, config=run_config,
                                   authorized=False, events=events, run_id=run_id,
-                                  should_stop=run_state.stop_requested)
+                                  should_stop=run_state.stop_requested, options=enrich)
     except Exception as e:  # noqa: BLE001
         log.error("dashboard-triggered run failed: %s", e)
         if live:

@@ -153,7 +153,7 @@ def test_due_schedule_triggers_orchestrator_and_registers_livestate(tmp_path, mo
     seen = {}
 
     def blocking_run(wf, target, config=None, authorized=False, events=None, run_id=None,
-                     should_stop=None):
+                     should_stop=None, **kwargs):
         seen["wf"] = wf
         seen["target"] = target
         started.set()

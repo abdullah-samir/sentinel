@@ -27,6 +27,7 @@ rules:
     target_from: host
     port_from: port
     tags: [detect, web]
+    category: detect
     max_fanout: 25
 
   # Any service carrying version/CPE info -> match it against the local CVE cache
@@ -42,6 +43,7 @@ rules:
     target_from: host
     port_from: port
     tags: [vuln]
+    category: cve_match
     max_fanout: 50
 
   # (S4) Web services -> active ProjectDiscovery recon (httpx/tlsx/nuclei, curated
@@ -61,6 +63,7 @@ rules:
     target_from: host
     port_from: port
     tags: [pd, web]
+    category: nse
     max_fanout: 25
 
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
@@ -74,4 +77,5 @@ rules:
     target_from: host
     port_from: port
     tags: [detect, tls]
+    category: detect
     max_fanout: 15

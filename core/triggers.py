@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from core.enrichment import ALL_CATEGORIES
 from core.kb import FACT_KINDS, Fact
 
 log = logging.getLogger("sentinel.triggers")
@@ -73,6 +74,7 @@ class Rule:
     options: Dict[str, Any] = field(default_factory=dict)
     tags: List[str] = field(default_factory=list)
     max_fanout: int = 0                        # 0 = unlimited (still under global budget)
+    category: str = ""                         # v4 enrichment category; "" = always fires
 
 
 @dataclass
@@ -201,11 +203,19 @@ def _validate_rule(raw: Any, registered) -> Rule:
     for key in ("target_from", "port_from"):
         if key in raw and not isinstance(raw[key], str):
             raise TriggerConfigError(f"rule {rid!r}: {key!r} must be a string")
+    category = raw.get("category", "") or ""
+    if not isinstance(category, str):
+        raise TriggerConfigError(f"rule {rid!r}: 'category' must be a string")
+    if category and category not in ALL_CATEGORIES:
+        raise TriggerConfigError(
+            f"rule {rid!r}: unknown category {category!r} "
+            f"(valid: {', '.join(sorted(ALL_CATEGORIES))})")
 
     return Rule(
         id=rid, when_kind=kind, run=run, match=match, any_of=any_of,
         target_from=raw.get("target_from", ""), port_from=raw.get("port_from", ""),
         options=options, tags=[str(t) for t in tags], max_fanout=max_fanout,
+        category=category,
     )
 
 

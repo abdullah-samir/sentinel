@@ -42,8 +42,9 @@ from core.hardware import build_hardware
 from core.kb import KnowledgeBase, RunKB, StepOutput, facts_from_step
 from core.schema import RunResult, SEVERITY_RANK, Severity, make_run_id, utcnow_iso
 from core.store import Store
+from core.enrichment import EnrichmentOptions, legacy_options, resolve_options
 from core.triggers import TriggerEngine, TriggerGuardrails
-from core.workflows import steps_for
+from core.workflows import profile_for, steps_for
 
 log = logging.getLogger("sentinel.orchestrator")
 
@@ -145,6 +146,7 @@ def run_workflow(
     events: Optional[EventBus] = None,
     run_id: Optional[str] = None,
     should_stop=None,
+    options: Optional[EnrichmentOptions] = None,
 ) -> Store:
     """Execute `workflow` against `target` and return the saved Store.
 
@@ -201,6 +203,14 @@ def run_workflow(
     # use (P1 writes no facts from modules). Load/validate the ruleset up front so
     # a malformed triggers.yaml fails loud (it ships empty, so this is a no-op).
     triggers_on = bool(getattr(config, "triggers_enabled", True))
+    # Scan Engine v4: resolve per-run enrichment options (NEVER mutate config).
+    # Precedence: explicit `options` > workflow's declared profile > default.
+    # A workflow with no profile falls back to legacy behavior (every rule
+    # fires, budgets from config) so pre-v4 / synthetic flows stay byte-identical.
+    if options is None:
+        wf_profile = profile_for(config, workflow)
+        options = (resolve_options(workflow_profile=wf_profile, config=config)
+                   if wf_profile else legacy_options(config))
     kb = KnowledgeBase(config.root / "data" / "state" / "kb.sqlite", events=events)
     run_kb = RunKB(kb, run.run_id)
     watermark = [0]                      # highest KB seq evaluated against triggers
@@ -220,11 +230,15 @@ def run_workflow(
     guard: Optional[TriggerGuardrails] = None
     if triggers_on:
         engine = TriggerEngine.load(config, reg)        # raises on a bad ruleset
+        # v4 category gating: keep only rules active for this run's profile.
+        # Untagged rules (category "") always fire; the legacy path enables all.
+        engine = TriggerEngine(
+            [r for r in engine.rules if options.rule_allowed(r.category)])
         guard = TriggerGuardrails(
             launch_target=norm_target,
-            max_tasks=int(getattr(config, "max_triggered_tasks", 50)),
-            max_depth=int(getattr(config, "max_trigger_depth", 3)),
-            wall_clock_seconds=int(getattr(config, "chain_wall_clock_seconds", 600)),
+            max_tasks=int(options.max_total_tasks),
+            max_depth=int(options.max_depth),
+            wall_clock_seconds=int(options.wall_clock_seconds),
             authorized_run=authorized_run,
             authorized_lab=bool(config.authorized_lab),
             is_offensive=lambda name: bool(
@@ -454,6 +468,11 @@ def run_workflow(
         # 7. finalize
         run.finished_at = utcnow_iso()
         run.compute_stats()
+        # v4: record the resolved profile + options in stats, but ONLY when a
+        # profile is actually in effect (not the legacy path) so pre-v4 /
+        # triggers-off runs keep a byte-identical result JSON.
+        if triggers_on and not options.all_categories:
+            run.stats["enrichment"] = options.as_dict()
         store.save()
         events.publish("run.done", {"run_id": run.run_id,
                                     "findings_by_severity": run.stats.get("findings_by_severity", {}),

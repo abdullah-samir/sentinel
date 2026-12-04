@@ -5,6 +5,7 @@
 # modules land (e.g. wireless_check once red.wifi_scan + ml.detector_deauth exist).
 
 quick_recon:
+  profile: quick
   steps: [red.recon_nmap]
 
 capture_only:
@@ -29,6 +30,7 @@ esp_monitor:
 # registry; a step whose hardware/interface is busy or absent is reported as
 # skipped (with a reason), never silently dropped. Adding a step is data, here.
 full_audit:
+  profile: paranoid
   steps: [red.recon_nmap, red.wifi_scan, blue.capture_tshark, blue.esp_sensor]
 
 # Web audit (Scan Engine v2, Phase P2) — recon finds services, then the detection
@@ -38,6 +40,7 @@ full_audit:
 # the P1 trigger engine makes any recon workflow chain into red.detect too —
 # see workflows/triggers.yaml — bounded by the P1 budgets.)
 web_audit:
+  profile: standard
   steps: [red.recon_nmap, red.detect]
 
 # Vuln audit (Scan Engine v2, Phase P4) — recon finds services, the detection
@@ -46,6 +49,7 @@ web_audit:
 # time), ranked KEV -> EPSS -> CVSS. With triggers on (default) any recon workflow
 # already chains into vuln_match; this is the explicit end-to-end demo.
 vuln_audit:
+  profile: deep
   steps: [red.recon_nmap, red.detect, blue.vuln_match]
 
 # Passive intel (Scan Engine v3, S1) — Zeek observes a pcap or a bounded live
@@ -73,3 +77,9 @@ kismet_monitor:
 # needs the nuclei template cache (run `sentinel pd-update` out-of-band first).
 asset_discovery:
   steps: [red.recon_nmap, red.pd_scan]
+
+# Deep assessment (Scan Engine v4, E1) — recon seed under the PARANOID profile:
+# every enrichment category + fixpoint loop + adaptive depth active (all bounded).
+deep_assessment:
+  profile: paranoid
+  steps: [red.recon_nmap]

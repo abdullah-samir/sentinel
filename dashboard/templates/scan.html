@@ -278,6 +278,56 @@
              placeholder="IP / CIDR / hostname (blank = auto-detected /24)" style="min-width:300px">
       <div class="muted" style="font-size:12px">Validated server-side. Offensive modules still require the lab-authorization gate.</div>
     </div>
+
+    {# Scan Engine v4 — enrichment profile + per-run knobs (overrides the profile) #}
+    {% if profiles is defined and profiles %}
+    <div style="margin-bottom:12px">
+      <label style="display:block;font-weight:600;font-size:13px">Enrichment profile</label>
+      <select id="en_profile" name="profile">
+        {% for p in profiles %}
+        <option value="{{ p }}" {{ 'selected' if p == profile }}>{{ p }}</option>
+        {% endfor %}
+      </select>
+      <span class="muted" style="font-size:12px">quick = recon only · standard = detect + CVE · deep/paranoid = full chained enrichment (all bounded).</span>
+    </div>
+    <details class="scan-enrich" style="margin-bottom:14px">
+      <summary style="cursor:pointer;font-weight:600;font-size:13px">Advanced / enrichment (per-run)</summary>
+      <div style="padding:8px 2px">
+        <fieldset style="border:1px solid var(--line,#333);border-radius:6px;padding:8px">
+          <legend style="font-size:12px">Loop budgets — absolute ceilings</legend>
+          <label style="font-size:12px">Max depth
+            <input type="number" name="en_max_depth" min="1" max="50" value="{{ enrichment.max_depth }}" style="width:70px"></label>
+          <label style="font-size:12px;margin-left:10px">Max total tasks
+            <input type="number" name="en_max_total_tasks" min="1" max="100000" value="{{ enrichment.max_total_tasks }}" style="width:90px"></label>
+          <label style="font-size:12px;margin-left:10px">Wall-clock (s)
+            <input type="number" name="en_wall_clock_seconds" min="1" max="86400" value="{{ enrichment.wall_clock_seconds }}" style="width:90px"></label>
+          <div class="muted" style="font-size:11px">The fixpoint loop never exceeds these; adaptive depth only reallocates within them.</div>
+        </fieldset>
+        <fieldset style="border:1px solid var(--line,#333);border-radius:6px;padding:8px;margin-top:8px">
+          <legend style="font-size:12px">Enrichment categories (untick to disable for this run)</legend>
+          <div id="en_cat_boxes">
+          {% for c in (all_categories or []) %}
+            <label style="font-size:12px;display:inline-block;margin-right:10px"><input type="checkbox" class="en-cat" value="{{ c }}" {{ 'checked' if c in enrichment.enabled_categories }}> {{ c }}</label>
+          {% endfor %}
+          </div>
+          <input type="hidden" name="en_categories" id="en_categories" value="{{ enrichment.enabled_categories | join(',') }}">
+          <label style="font-size:12px;display:block;margin-top:6px">NSE script categories
+            <input type="text" name="en_nse_categories" value="{{ enrichment.nse_categories | join(',') }}" style="min-width:220px" placeholder="safe,default,discovery,vuln"></label>
+          <div class="muted" style="font-size:11px">Intrusive / offensive categories still require the lab-authorization gate.</div>
+        </fieldset>
+      </div>
+    </details>
+    <script>
+    (function(){
+      var boxes = document.querySelectorAll('.en-cat');
+      var hidden = document.getElementById('en_categories');
+      function sync(){ if(!hidden) return; var v=[]; boxes.forEach(function(b){ if(b.checked) v.push(b.value); }); hidden.value = v.join(','); }
+      boxes.forEach(function(b){ b.addEventListener('change', sync); });
+      var f = document.getElementById('scan-form'); if (f) f.addEventListener('submit', sync);
+    })();
+    </script>
+    {% endif %}
+
     {% set mod_meta = {
       'red.recon_nmap': ('scan', 'Recon (nmap)'),
       'red.wifi_scan': ('wifi', 'Wi-Fi scan'),

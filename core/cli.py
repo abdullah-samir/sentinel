@@ -140,9 +140,14 @@ def cmd_run(args) -> int:
             return 2
         print(f"auto-detected target: {target}")
 
+    options = None
+    if getattr(args, "profile", None):
+        from core.enrichment import resolve_options
+        options = resolve_options(profile=args.profile, config=config)
+
     try:
         store = run_workflow(args.workflow, target, config=config,
-                             authorized=args.i_am_authorized)
+                             authorized=args.i_am_authorized, options=options)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -374,6 +379,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("run", help="execute a workflow")
     pr.add_argument("workflow", help="workflow name (see `sentinel workflows`)")
     pr.add_argument("--target", help="IP/CIDR/hostname; default = auto-detected local /24")
+    pr.add_argument("--profile", choices=["quick", "standard", "deep", "paranoid"],
+                    help="enrichment profile (overrides the workflow's default; v4)")
     pr.add_argument("--i-am-authorized", dest="i_am_authorized", action="store_true",
                     help="per-run confirmation required (with authorized_lab) for "
                          "offensive modules")

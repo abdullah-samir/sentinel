@@ -1,0 +1,175 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Scan Engine v4 — per-run enrichment options + scan profiles (E1 foundation).
+
+Every enrichment knob is a PER-RUN option, not just a global config value. One
+structured :class:`EnrichmentOptions` is resolved once per run (precedence:
+launcher form > profile default > stored config > built-in default) and threaded
+through the orchestrator via ``dataclasses.replace`` copies — the global Config
+is never mutated.
+
+Categories are tags that gate which trigger rules fire. A profile is a preset
+bundle of {budgets + active categories}. ``quick`` chains almost nothing;
+``paranoid`` turns everything on. Budgets (``max_depth``/``max_total_tasks``/
+``wall_clock_seconds``) are the ABSOLUTE ceilings the fixpoint loop (E7) runs
+under; adaptive depth only reallocates within them, never past them.
+
+Pure + dependency-free; safe to import anywhere.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Dict, FrozenSet, Iterable, Optional
+
+# --- category vocabulary ---------------------------------------------------
+# Base (v2) categories — what fires today under the default profile.
+BASE_CATEGORIES: FrozenSet[str] = frozenset({"detect", "cve_match"})
+# v4 enrichment categories added by E2–E7.
+ENRICH_CATEGORIES: FrozenSet[str] = frozenset({
+    "passive_feed", "nse", "cert_discovery", "dns_discovery", "vhost",
+    "cve_verify", "exploit_lookup", "device_enrich", "os_fingerprint",
+    "fixpoint_loop", "adaptive_depth",
+})
+ALL_CATEGORIES: FrozenSet[str] = BASE_CATEGORIES | ENRICH_CATEGORIES
+
+# NSE script categories a run may select (E3). Subset of nmap's safe-ish sets.
+NSE_CATEGORY_CHOICES: FrozenSet[str] = frozenset({"safe", "default", "discovery", "vuln"})
+
+DEFAULT_PROFILE = "standard"
+
+
+@dataclass(frozen=True)
+class ProfilePreset:
+    max_depth: int
+    max_total_tasks: int
+    wall_clock_seconds: int
+    categories: FrozenSet[str]
+    nse_categories: FrozenSet[str] = frozenset({"safe", "default"})
+
+
+# Ordered quick -> paranoid. ``standard`` reproduces today's budgets exactly
+# (3 / 50 / 600) and today's firing (detect + cve_match) so the default path is
+# byte-identical to pre-v4.
+PROFILE_PRESETS: Dict[str, ProfilePreset] = {
+    "quick": ProfilePreset(
+        max_depth=1, max_total_tasks=10, wall_clock_seconds=120,
+        categories=frozenset()),
+    "standard": ProfilePreset(
+        max_depth=3, max_total_tasks=50, wall_clock_seconds=600,
+        categories=frozenset({"detect", "cve_match", "passive_feed"})),
+    "deep": ProfilePreset(
+        max_depth=4, max_total_tasks=120, wall_clock_seconds=1200,
+        categories=frozenset({
+            "detect", "cve_match", "passive_feed", "nse", "cert_discovery",
+            "dns_discovery", "vhost", "cve_verify", "os_fingerprint",
+            "device_enrich", "fixpoint_loop", "adaptive_depth"}),
+        nse_categories=frozenset({"safe", "default", "discovery"})),
+    "paranoid": ProfilePreset(
+        max_depth=5, max_total_tasks=250, wall_clock_seconds=2400,
+        categories=ALL_CATEGORIES,
+        nse_categories=frozenset({"safe", "default", "discovery", "vuln"})),
+}
+PROFILES = tuple(PROFILE_PRESETS)   # ("quick", "standard", "deep", "paranoid")
+
+
+@dataclass
+class EnrichmentOptions:
+    """Resolved per-run enrichment knobs. Threaded read-only through the run."""
+    profile: str = DEFAULT_PROFILE
+    max_depth: int = 3
+    max_total_tasks: int = 50
+    wall_clock_seconds: int = 600
+    enabled_categories: FrozenSet[str] = frozenset({"detect", "cve_match", "passive_feed"})
+    nse_categories: FrozenSet[str] = frozenset({"safe", "default"})
+    tool_flags: Dict[str, bool] = field(default_factory=dict)
+    # Legacy switch: when True, category gating is OFF and EVERY rule fires
+    # (reproduces pre-v4 behavior for untagged/synthetic flows). Set only by
+    # ``legacy_options`` — never by a profile.
+    all_categories: bool = False
+
+    def category_on(self, category: str) -> bool:
+        return self.all_categories or category in self.enabled_categories
+
+    def rule_allowed(self, category: Optional[str]) -> bool:
+        """A rule with no category always fires (backward-compat); a tagged rule
+        fires only when its category is active for this run."""
+        if not category:
+            return True
+        return self.category_on(category)
+
+    def as_dict(self) -> dict:
+        """JSON-friendly snapshot for the result record / report."""
+        return {
+            "profile": self.profile,
+            "max_depth": self.max_depth,
+            "max_total_tasks": self.max_total_tasks,
+            "wall_clock_seconds": self.wall_clock_seconds,
+            "enabled_categories": sorted(self.enabled_categories),
+            "nse_categories": sorted(self.nse_categories),
+            "tool_flags": dict(sorted(self.tool_flags.items())),
+        }
+
+
+def options_for_profile(profile: str) -> EnrichmentOptions:
+    """Build EnrichmentOptions from a profile preset (unknown -> default)."""
+    name = profile if profile in PROFILE_PRESETS else DEFAULT_PROFILE
+    p = PROFILE_PRESETS[name]
+    return EnrichmentOptions(
+        profile=name, max_depth=p.max_depth, max_total_tasks=p.max_total_tasks,
+        wall_clock_seconds=p.wall_clock_seconds,
+        enabled_categories=p.categories, nse_categories=p.nse_categories)
+
+
+def legacy_options(config=None) -> EnrichmentOptions:
+    """Pre-v4 behavior: gating OFF (every rule fires), budgets from the stored
+    config. Used when a run specifies no profile and the workflow declares none,
+    so existing/synthetic flows stay byte-identical."""
+    return EnrichmentOptions(
+        profile="legacy",
+        max_depth=int(getattr(config, "max_trigger_depth", 3) or 3),
+        max_total_tasks=int(getattr(config, "max_triggered_tasks", 50) or 50),
+        wall_clock_seconds=int(getattr(config, "chain_wall_clock_seconds", 600) or 600),
+        enabled_categories=ALL_CATEGORIES, all_categories=True)
+
+
+def _clean_categories(values: Iterable[str], universe: FrozenSet[str]) -> FrozenSet[str]:
+    return frozenset(v for v in values if v in universe)
+
+
+def resolve_options(
+    *,
+    profile: Optional[str] = None,
+    workflow_profile: Optional[str] = None,
+    overrides: Optional[dict] = None,
+    config=None,
+) -> EnrichmentOptions:
+    """Resolve a run's EnrichmentOptions by precedence:
+    form (``profile`` + ``overrides``) > workflow's declared profile >
+    stored config ``default_profile`` > built-in DEFAULT_PROFILE.
+
+    ``overrides`` is an optional dict of per-knob launcher values:
+    ``max_depth``/``max_total_tasks``/``wall_clock_seconds`` (positive ints),
+    ``enabled_categories``/``nse_categories`` (iterables of valid tags),
+    ``tool_flags`` (dict). Invalid values are ignored here — the launcher
+    validates and rejects them before calling this.
+    """
+    chosen = (profile or workflow_profile
+              or getattr(config, "default_profile", None) or DEFAULT_PROFILE)
+    opts = options_for_profile(chosen)
+    ov = overrides or {}
+
+    changes: dict = {}
+    for key in ("max_depth", "max_total_tasks", "wall_clock_seconds"):
+        if key in ov and ov[key] is not None:
+            try:
+                v = int(ov[key])
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                changes[key] = v
+    if "enabled_categories" in ov and ov["enabled_categories"] is not None:
+        changes["enabled_categories"] = _clean_categories(ov["enabled_categories"], ALL_CATEGORIES)
+    if "nse_categories" in ov and ov["nse_categories"] is not None:
+        changes["nse_categories"] = _clean_categories(ov["nse_categories"], NSE_CATEGORY_CHOICES)
+    if "tool_flags" in ov and isinstance(ov["tool_flags"], dict):
+        changes["tool_flags"] = {str(k): bool(v) for k, v in ov["tool_flags"].items()}
+    return replace(opts, **changes) if changes else opts
