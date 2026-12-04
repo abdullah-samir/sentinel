@@ -205,6 +205,12 @@ class Config:
     exploitdb_path: str = ""                         # optional exploit-db checkout dir (gitignored)
     exploit_timeout_seconds: int = 30
 
+    # --- Scan Engine v4 (E6): device & OS enrichment (blue.device_enrich)
+    device_enrich_enabled: bool = True              # module master switch
+    oui_db_path: str = ""                            # IEEE/Wireshark OUI file (gitignored); "" -> skip
+    device_expected_vendors: str = ""               # CSV allow-list; unexpected -> rogue signal
+    p0f_path: str = "p0f"                            # optional passive OS fingerprinting (degrade if absent)
+
     # --- Scan Engine v3 (S5): baseline + change detection (core/baseline.py)
     baseline_enabled: bool = True                   # terminal diff vs the prior run
 
@@ -450,6 +456,10 @@ class Config:
         _env_str(cfg, "searchsploit_path", "SENTINEL_SEARCHSPLOIT_PATH")
         _env_str(cfg, "exploitdb_path", "SENTINEL_EXPLOITDB_PATH")
         _env_int(cfg, "exploit_timeout_seconds", "SENTINEL_EXPLOIT_TIMEOUT")
+        _env_bool(cfg, "device_enrich_enabled", "SENTINEL_DEVICE_ENRICH_ENABLED")
+        _env_str(cfg, "oui_db_path", "SENTINEL_OUI_DB_PATH")
+        _env_str(cfg, "device_expected_vendors", "SENTINEL_DEVICE_EXPECTED_VENDORS")
+        _env_str(cfg, "p0f_path", "SENTINEL_P0F_PATH")
         _env_str(cfg, "httpx_path", "SENTINEL_HTTPX_PATH")
         _env_str(cfg, "tlsx_path", "SENTINEL_TLSX_PATH")
         _env_str(cfg, "nuclei_path", "SENTINEL_NUCLEI_PATH")

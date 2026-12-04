@@ -155,6 +155,35 @@ rules:
     category: exploit_lookup
     max_fanout: 50
 
+  # (E6) A host with a MAC -> offline vendor/device-type enrichment + rogue-device
+  # signal (blue.device_enrich). Category device_enrich. Offline (no probing);
+  # produces observation facts only, so it never re-triggers a host/service rule.
+  - id: device-enrich-host
+    when:
+      kind: host
+      match:
+        mac: {present: true}
+    run: blue.device_enrich
+    target_from: ip
+    options: {mode: device}
+    tags: [device, device_enrich]
+    category: device_enrich
+    max_fanout: 100
+
+  # (E6) A host with an OS guess (recon -O / p0f) -> surface it as an `os` fact for
+  # vuln_match / detect / correlation. Category os_fingerprint.
+  - id: os-enrich-host
+    when:
+      kind: host
+      match:
+        os_guess: {present: true}
+    run: blue.device_enrich
+    target_from: ip
+    options: {mode: os}
+    tags: [os, os_fingerprint]
+    category: os_fingerprint
+    max_fanout: 100
+
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
     when:
