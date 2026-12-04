@@ -1,0 +1,1 @@
+{"id.orig_h":"10.10.1.9","id.resp_h":"10.10.1.5","id.resp_p":443,"version":"TLSv10","cipher":"TLS_RSA_WITH_AES_128_CBC_SHA","server_name":"shop.example.com","validation_status":"self signed certificate","subject":"CN=shop.example.com","issuer":"CN=shop.example.com"}

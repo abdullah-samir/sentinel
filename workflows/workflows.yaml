@@ -47,3 +47,10 @@ web_audit:
 # already chains into vuln_match; this is the explicit end-to-end demo.
 vuln_audit:
   steps: [red.recon_nmap, red.detect, blue.vuln_match]
+
+# Passive intel (Scan Engine v3, S1) — Zeek observes a pcap or a bounded live
+# capture on the default interface (read-only, never transmits) and emits
+# host/service/web_app/tls_cert facts + findings into the KB. Software-version
+# service facts feed vuln_match offline; active follow-ups stay scope-locked.
+passive_intel:
+  steps: [blue.passive_intel]

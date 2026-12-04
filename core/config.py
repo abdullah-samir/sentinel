@@ -20,6 +20,33 @@ def _default_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+# --- small env-override helpers (used by Config.from_env for the v3 keys) --
+def _env_str(cfg, attr: str, env_key: str) -> None:
+    raw = os.environ.get(env_key)
+    if raw is not None:
+        setattr(cfg, attr, raw)
+
+
+def _env_int(cfg, attr: str, env_key: str) -> None:
+    raw = os.environ.get(env_key)
+    if raw:
+        try:
+            setattr(cfg, attr, int(raw))
+        except ValueError:
+            pass
+
+
+def _env_bool(cfg, attr: str, env_key: str) -> None:
+    raw = os.environ.get(env_key)
+    if raw is None:
+        return
+    v = raw.strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        setattr(cfg, attr, True)
+    elif v in ("0", "false", "no", "off"):
+        setattr(cfg, attr, False)
+
+
 @dataclass
 class Config:
     root: Path = field(default_factory=_default_root)
@@ -117,6 +144,60 @@ class Config:
     correlate_enabled: bool = True                 # master switch for correlation
     correlate_max_chains: int = 100                # cap on emitted chains per run
     correlate_risk_escalation: bool = True         # KEV/chain grade overlay (documented)
+
+    # --- Scan Engine v3 (S1): Zeek passive intel (blue.passive_intel) ------
+    # PASSIVE: reads a pcap or bounded live capture on the default iface; never
+    # transmits/probes. in_scope marking from passive_intel_scope (empty = none).
+    passive_intel_duration_seconds: int = 60       # live capture cap (SIGINT stop)
+    passive_intel_max_bytes: int = 200000000       # advisory size cap (~200 MB)
+    passive_intel_max_records_per_log: int = 5000  # per-log parse cap
+    passive_intel_interface: str = ""              # "" -> default-route iface
+    passive_intel_scope: str = ""                  # CIDR/IP list; empty = no active follow-up
+    passive_intel_pcap: str = ""                   # read this pcap instead of live
+    zeek_path: str = "zeek"
+
+    # --- Scan Engine v3 (S2): Suricata IDS (blue.ids_monitor) --------------
+    ids_duration_seconds: int = 60
+    ids_max_bytes: int = 200000000
+    ids_max_records: int = 5000
+    ids_interface: str = ""                        # "" -> default-route iface
+    ids_scope: str = ""                            # HOME_NET; empty = no active follow-up
+    ids_pcap: str = ""                             # read this pcap instead of live
+    suricata_path: str = "suricata"
+    ids_ruleset_dir: str = "data/state/suricata-rules"  # gitignored cache
+
+    # --- Scan Engine v3 (S3): Kismet wireless (blue.kismet_monitor) --------
+    kismet_duration_seconds: int = 90
+    kismet_max_records: int = 5000
+    kismet_interface: str = ""                     # "" -> capability-detected adapter
+    kismet_path: str = "kismet"
+    kismet_db: str = ""                            # parse this kismetdb instead of a live run
+
+    # --- Scan Engine v3 (S4): ProjectDiscovery active recon (red.pd_scan) --
+    # ACTIVE: scope-locked + offensive-gated. Reads cached nuclei templates.
+    pd_enabled: bool = True
+    pd_rate_limit: int = 150                        # nuclei -rl requests/second
+    pd_timeout_seconds: int = 10                    # per-request timeout
+    pd_max_requests: int = 1000                     # per-run request budget (advisory)
+    pd_templates_dir: str = "data/state/nuclei-templates"  # gitignored cache
+    pd_use_naabu: bool = False                      # optional fast-port backend (off)
+    httpx_path: str = "httpx"
+    tlsx_path: str = "tlsx"
+    nuclei_path: str = "nuclei"
+    naabu_path: str = "naabu"
+
+    # --- Scan Engine v3 (S5): baseline + change detection (core/baseline.py)
+    baseline_enabled: bool = True                   # terminal diff vs the prior run
+
+    # --- Scan Engine v3 (S6): alerting (core/notify.py) --------------------
+    # DEFAULT OFF; secrets (webhook URL, SMTP creds) come from ENV only.
+    alert_enabled: bool = False
+    alert_webhook_url: str = ""                     # env: SENTINEL_ALERT_WEBHOOK_URL
+    alert_smtp_host: str = ""                       # env: SENTINEL_ALERT_SMTP_HOST
+    alert_smtp_port: int = 587
+    alert_smtp_user: str = ""                       # env: SENTINEL_ALERT_SMTP_USER
+    alert_smtp_from: str = ""                       # env: SENTINEL_ALERT_SMTP_FROM
+    alert_smtp_to: str = ""                         # env: SENTINEL_ALERT_SMTP_TO
 
     # --- derived paths (never serialized into run JSON) -------------------
     @property
@@ -309,4 +390,41 @@ class Config:
                 cfg.correlate_max_chains = int(raw)
             except ValueError:
                 pass
+        # Scan Engine v3 (S1-S6) config
+        _env_str(cfg, "passive_intel_interface", "SENTINEL_PASSIVE_IFACE")
+        _env_str(cfg, "passive_intel_scope", "SENTINEL_PASSIVE_SCOPE")
+        _env_str(cfg, "passive_intel_pcap", "SENTINEL_PASSIVE_PCAP")
+        _env_str(cfg, "zeek_path", "SENTINEL_ZEEK_PATH")
+        _env_int(cfg, "passive_intel_duration_seconds", "SENTINEL_PASSIVE_DURATION")
+        _env_int(cfg, "passive_intel_max_records_per_log", "SENTINEL_PASSIVE_MAX_RECORDS")
+        _env_str(cfg, "ids_interface", "SENTINEL_IDS_IFACE")
+        _env_str(cfg, "ids_scope", "SENTINEL_IDS_SCOPE")
+        _env_str(cfg, "ids_pcap", "SENTINEL_IDS_PCAP")
+        _env_str(cfg, "suricata_path", "SENTINEL_SURICATA_PATH")
+        _env_str(cfg, "ids_ruleset_dir", "SENTINEL_IDS_RULESET_DIR")
+        _env_int(cfg, "ids_duration_seconds", "SENTINEL_IDS_DURATION")
+        _env_int(cfg, "ids_max_records", "SENTINEL_IDS_MAX_RECORDS")
+        _env_str(cfg, "kismet_interface", "SENTINEL_KISMET_IFACE")
+        _env_str(cfg, "kismet_path", "SENTINEL_KISMET_PATH")
+        _env_str(cfg, "kismet_db", "SENTINEL_KISMET_DB")
+        _env_int(cfg, "kismet_duration_seconds", "SENTINEL_KISMET_DURATION")
+        _env_bool(cfg, "pd_enabled", "SENTINEL_PD_ENABLED")
+        _env_bool(cfg, "pd_use_naabu", "SENTINEL_PD_USE_NAABU")
+        _env_int(cfg, "pd_rate_limit", "SENTINEL_PD_RATE_LIMIT")
+        _env_int(cfg, "pd_timeout_seconds", "SENTINEL_PD_TIMEOUT")
+        _env_int(cfg, "pd_max_requests", "SENTINEL_PD_MAX_REQUESTS")
+        _env_str(cfg, "pd_templates_dir", "SENTINEL_PD_TEMPLATES_DIR")
+        _env_str(cfg, "httpx_path", "SENTINEL_HTTPX_PATH")
+        _env_str(cfg, "tlsx_path", "SENTINEL_TLSX_PATH")
+        _env_str(cfg, "nuclei_path", "SENTINEL_NUCLEI_PATH")
+        _env_str(cfg, "naabu_path", "SENTINEL_NAABU_PATH")
+        _env_bool(cfg, "baseline_enabled", "SENTINEL_BASELINE_ENABLED")
+        # S6 alerting — flag + channel settings (secrets) from ENV only.
+        _env_bool(cfg, "alert_enabled", "SENTINEL_ALERT_ENABLED")
+        _env_str(cfg, "alert_webhook_url", "SENTINEL_ALERT_WEBHOOK_URL")
+        _env_str(cfg, "alert_smtp_host", "SENTINEL_ALERT_SMTP_HOST")
+        _env_int(cfg, "alert_smtp_port", "SENTINEL_ALERT_SMTP_PORT")
+        _env_str(cfg, "alert_smtp_user", "SENTINEL_ALERT_SMTP_USER")
+        _env_str(cfg, "alert_smtp_from", "SENTINEL_ALERT_SMTP_FROM")
+        _env_str(cfg, "alert_smtp_to", "SENTINEL_ALERT_SMTP_TO")
         return cfg

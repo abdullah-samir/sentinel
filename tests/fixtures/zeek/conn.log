@@ -1,0 +1,3 @@
+{"id.orig_h":"10.10.1.9","id.resp_h":"10.10.1.5","id.resp_p":80,"proto":"tcp","service":"http"}
+{"id.orig_h":"10.10.1.9","id.resp_h":"10.10.1.5","id.resp_p":443,"proto":"tcp","service":"ssl"}
+{"id.orig_h":"10.10.1.9","id.resp_h":"8.8.8.8","id.resp_p":53,"proto":"udp","service":"dns"}

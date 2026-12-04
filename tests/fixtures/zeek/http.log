@@ -1,0 +1,1 @@
+{"id.orig_h":"10.10.1.9","id.resp_h":"10.10.1.5","id.resp_p":80,"method":"POST","host":"shop.example.com","uri":"/login","status_code":200,"server":"Apache/2.4.49","user_agent":"curl/8.0","username":"admin","password":"hunter2secret","cookie":"session=deadbeefcookie","authorization":"Basic YWRtaW46aHVudGVyMg=="}
