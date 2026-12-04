@@ -29,6 +29,7 @@ from pathlib import Path
 from shutil import which
 from typing import List, Optional, Tuple
 
+from core.caps import has_cap_net_raw, no_new_privs
 from core.module import Module, Manifest
 from core.registry import register
 from core.schema import Severity
@@ -39,13 +40,21 @@ def _zeek_path(config) -> str:
     return (getattr(config, "zeek_path", "") or "zeek").strip() or "zeek"
 
 
-def _capture_permitted() -> Tuple[bool, str]:
-    """Live capture needs root or cap_net_raw on the zeek binary. Injectable via
-    monkeypatch in tests so the result never depends on the test host."""
+def _capture_permitted(binary: str) -> Tuple[bool, str]:
+    """Whether live capture is permitted: root, or cap_net_raw on the zeek
+    binary with NoNewPrivileges not in force. (pcap-analyze mode needs no
+    capture permission and is handled earlier.) Returns the most specific
+    reason on failure. Module-level + binary-arg so tests can monkeypatch the
+    capability inputs without depending on the test host."""
     if os.geteuid() == 0:
         return (True, "")
-    return (False, "live capture needs root or cap_net_raw on zeek "
-                   "(use a pcap, or `setcap cap_net_raw,cap_net_admin+eip $(which zeek)`)")
+    if has_cap_net_raw(binary):
+        if no_new_privs():
+            return (False, "cap_net_raw set but NoNewPrivileges blocks it — remove "
+                           "NoNewPrivileges from the service unit, or run with a pcap or as root")
+        return (True, "")
+    return (False, "needs root or cap_net_raw on the zeek binary "
+                   "(use a pcap, or `setcap cap_net_raw,cap_net_admin+eip` the binary)")
 
 
 def _default_iface(config) -> Optional[str]:
@@ -118,16 +127,14 @@ class PassiveIntel(Module):
     )
 
     def is_available(self, ctx) -> Tuple[bool, str]:
-        if which(_zeek_path(ctx.config)) is None:
+        binary = _zeek_path(ctx.config)
+        if which(binary) is None:
             return (False, "zeek not installed")
         if _pcap_path(ctx):
             return (True, "")                # reading a pcap needs no capture privilege
         if _default_iface(ctx.config) is None:
             return (False, "no capture interface")
-        ok, why = _capture_permitted()
-        if not ok:
-            return (False, why)
-        return (True, "")
+        return _capture_permitted(binary)
 
     # --- scope ------------------------------------------------------------
     def _scope(self, ctx) -> List[str]:

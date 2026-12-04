@@ -25,6 +25,7 @@ from pathlib import Path
 from shutil import which
 from typing import List, Optional, Tuple
 
+from core.caps import has_cap_net_raw, no_new_privs
 from core.module import Module, Manifest
 from core.schema import Severity
 from core.registry import register
@@ -36,10 +37,19 @@ def _suricata_path(config) -> str:
     return (getattr(config, "suricata_path", "") or "suricata").strip() or "suricata"
 
 
-def _capture_permitted() -> Tuple[bool, str]:
+def _capture_permitted(binary: str) -> Tuple[bool, str]:
+    """Whether live IDS capture is permitted: root, or cap_net_raw on the
+    suricata binary with NoNewPrivileges not in force. (pcap mode is handled
+    earlier and needs no capture permission.)"""
     if os.geteuid() == 0:
         return (True, "")
-    return (False, "live IDS needs root or cap_net_raw on suricata")
+    if has_cap_net_raw(binary):
+        if no_new_privs():
+            return (False, "cap_net_raw set but NoNewPrivileges blocks it — remove "
+                           "NoNewPrivileges from the service unit, or run with a pcap or as root")
+        return (True, "")
+    return (False, "needs root or cap_net_raw on the suricata binary "
+                   "(use a pcap, or `setcap cap_net_raw,cap_net_admin+eip` the binary)")
 
 
 def _default_iface(config) -> Optional[str]:
@@ -116,18 +126,16 @@ class IdsMonitor(Module):
     )
 
     def is_available(self, ctx) -> Tuple[bool, str]:
-        if which(_suricata_path(ctx.config)) is None:
+        binary = _suricata_path(ctx.config)
+        if which(binary) is None:
             return (False, "suricata not installed")
         if not ruleset_present(ctx.config):
-            return (False, "no IDS ruleset cached (run `sentinel ids-update` out-of-band)")
+            return (False, "IDS ruleset missing — run `sentinel ids-update` (out-of-band)")
         if _pcap_path(ctx):
             return (True, "")
         if _default_iface(ctx.config) is None:
             return (False, "no capture interface")
-        ok, why = _capture_permitted()
-        if not ok:
-            return (False, why)
-        return (True, "")
+        return _capture_permitted(binary)
 
     def _scope(self, ctx) -> List[str]:
         raw = getattr(ctx.config, "ids_scope", "") or ""

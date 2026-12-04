@@ -71,6 +71,49 @@ def test_is_available_with_pcap_no_capperm(tmp_path, monkeypatch):
     assert ok is True                       # reading a pcap needs no capture privilege
 
 
+# --- S1 capability-aware availability (euid / cap_net_raw / NoNewPrivs) -------
+def _avail_ctx(tmp_path, monkeypatch, *, euid, cap, nnp):
+    monkeypatch.setattr(pi, "which", lambda _p: "/usr/bin/zeek")
+    monkeypatch.setattr(pi, "_default_iface", lambda _c: "eth0")
+    monkeypatch.setattr(pi.os, "geteuid", lambda: euid)
+    monkeypatch.setattr(pi, "has_cap_net_raw", lambda _p: cap)
+    monkeypatch.setattr(pi, "no_new_privs", lambda: nnp)
+    ctx, _, _ = _ctx(tmp_path, _cfg(tmp_path))
+    return ctx
+
+
+def test_avail_root_regression(tmp_path, monkeypatch):
+    # REGRESSION: euid 0 -> available regardless of cap / NoNewPrivs.
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=0, cap=False, nnp=True)
+    assert PassiveIntel().is_available(ctx) == (True, "")
+
+
+def test_avail_nonroot_with_cap(tmp_path, monkeypatch):
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=1000, cap=True, nnp=False)
+    assert PassiveIntel().is_available(ctx) == (True, "")
+
+
+def test_avail_nonroot_cap_but_nnp(tmp_path, monkeypatch):
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=1000, cap=True, nnp=True)
+    ok, why = PassiveIntel().is_available(ctx)
+    assert ok is False and "NoNewPrivileges" in why
+
+
+def test_avail_nonroot_no_cap(tmp_path, monkeypatch):
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=1000, cap=False, nnp=False)
+    ok, why = PassiveIntel().is_available(ctx)
+    assert ok is False and "cap_net_raw" in why
+
+
+def test_avail_pcap_overrides_missing_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(pi, "which", lambda _p: "/usr/bin/zeek")
+    monkeypatch.setattr(pi.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(pi, "has_cap_net_raw", lambda _p: False)
+    pcap = tmp_path / "x.pcap"; pcap.write_bytes(b"\xd4\xc3\xb2\xa1")
+    ctx, _, _ = _ctx(tmp_path, _cfg(tmp_path, passive_intel_pcap=str(pcap)))
+    assert PassiveIntel().is_available(ctx)[0] is True
+
+
 def test_pcap_run_emits_and_cleans_up(tmp_path, monkeypatch):
     seen = {}
 

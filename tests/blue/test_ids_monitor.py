@@ -77,6 +77,50 @@ def test_is_available_ok_with_pcap_and_ruleset(tmp_path, monkeypatch):
     assert ok is True
 
 
+# --- S2 capability-aware availability (euid / cap_net_raw / NoNewPrivs) -------
+def _avail_ctx(tmp_path, monkeypatch, *, euid, cap, nnp):
+    _seed_ruleset(tmp_path)
+    monkeypatch.setattr(im, "which", lambda _p: "/usr/bin/suricata")
+    monkeypatch.setattr(im, "_default_iface", lambda _c: "eth0")
+    monkeypatch.setattr(im.os, "geteuid", lambda: euid)
+    monkeypatch.setattr(im, "has_cap_net_raw", lambda _p: cap)
+    monkeypatch.setattr(im, "no_new_privs", lambda: nnp)
+    ctx, _, _ = _ctx(tmp_path, _cfg(tmp_path))
+    return ctx
+
+
+def test_avail_root_regression(tmp_path, monkeypatch):
+    # REGRESSION: euid 0 -> available regardless of cap / NoNewPrivs.
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=0, cap=False, nnp=True)
+    assert IdsMonitor().is_available(ctx) == (True, "")
+
+
+def test_avail_nonroot_with_cap(tmp_path, monkeypatch):
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=1000, cap=True, nnp=False)
+    assert IdsMonitor().is_available(ctx) == (True, "")
+
+
+def test_avail_nonroot_cap_but_nnp(tmp_path, monkeypatch):
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=1000, cap=True, nnp=True)
+    ok, why = IdsMonitor().is_available(ctx)
+    assert ok is False and "NoNewPrivileges" in why
+
+
+def test_avail_nonroot_no_cap(tmp_path, monkeypatch):
+    ctx = _avail_ctx(tmp_path, monkeypatch, euid=1000, cap=False, nnp=False)
+    ok, why = IdsMonitor().is_available(ctx)
+    assert ok is False and "cap_net_raw" in why
+
+
+def test_avail_ruleset_missing_reason(tmp_path, monkeypatch):
+    # binary + pcap present but no ruleset -> the ruleset reason is most specific.
+    monkeypatch.setattr(im, "which", lambda _p: "/usr/bin/suricata")
+    pcap = tmp_path / "c.pcap"; pcap.write_bytes(b"\xd4\xc3\xb2\xa1")
+    ctx, _, _ = _ctx(tmp_path, _cfg(tmp_path, ids_pcap=str(pcap)))
+    ok, why = IdsMonitor().is_available(ctx)
+    assert ok is False and "ruleset" in why.lower()
+
+
 def test_pcap_run_emits_and_cleans_up(tmp_path, monkeypatch):
     _seed_ruleset(tmp_path)
     seen = {}
