@@ -292,6 +292,49 @@
       Entries are potential matches to verify, not confirmed-exploitable findings.</p>
   </section>
   {% endif %}
+  {# Discovery & relationships (E8): additive; renders only when data exists. #}
+  {% if discovery.present %}
+  <section class="discovery">
+    <h2>Discovery &amp; relationships</h2>
+    {% if discovery.provenance %}
+    <h3 style="font-size:14px;margin:8px 0">How we found this</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead>
+        <tr style="text-align:left;color:#8B98AB;border-bottom:1px solid #24324A">
+          <th style="padding:6px 8px">Finding</th><th style="padding:6px 8px">Host</th>
+          <th style="padding:6px 8px">Discovery path</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in discovery.provenance %}
+        <tr style="border-bottom:1px solid #1a2232">
+          <td style="padding:6px 8px">{{ p.title }}</td>
+          <td style="padding:6px 8px" class="mono">{{ p.target }}</td>
+          <td style="padding:6px 8px">{{ p.chain }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if discovery.relationships %}
+    <h3 style="font-size:14px;margin:12px 0 8px">Asset relationships</h3>
+    <ul style="font-size:13px;margin:0;padding-left:18px">
+      {% for n in discovery.relationships.name_to_ip %}
+      <li><span class="mono">{{ n.name }}</span> → <span class="mono">{{ n.ip }}</span> (virtual host)</li>
+      {% endfor %}
+      {% for s in discovery.relationships.subnets %}
+      <li>Subnet <span class="mono">{{ s.subnet }}</span>: {{ s.hosts | length }} hosts
+          (<span class="mono">{{ s.hosts | join(', ') }}</span>)</li>
+      {% endfor %}
+      {% for v in discovery.relationships.vendors %}
+      <li>Vendor <strong>{{ v.vendor }}</strong> on {{ v.hosts | length }} hosts
+          (<span class="mono">{{ v.hosts | join(', ') }}</span>)</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <p class="muted">Attack-path graph visualization is planned for a future release.</p>
+  </section>
+  {% endif %}
   <!-- Interactive controls (progressive enhancement; hidden if JS off / in print) -->
   <div class="controls">
     <input id="f-search" type="search" placeholder="Search hosts &amp; findings…" aria-label="Search hosts and findings">

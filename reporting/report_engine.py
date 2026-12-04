@@ -28,6 +28,7 @@ from markupsafe import escape
 from core.schema import SEVERITY_RANK, utcnow_iso
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
 from reporting import history, risk
+from reporting.provenance import build_discovery
 from reporting.remediation import remediation_for
 
 log = logging.getLogger("sentinel.reporting")
@@ -413,6 +414,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         "vuln_asof": vuln_asof,
         "vuln_attribution": EPSS_ATTRIBUTION,
         "chains": chains,
+        "discovery": build_discovery(findings, assets),   # E8: provenance + relationships
         "overlay_factors": overlay_factors,
         "overlay_text": risk.OVERLAY_TEXT,
         "empty": {"no_findings": findings_total == 0, "no_hosts_up": hosts_up == 0,
