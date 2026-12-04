@@ -8,7 +8,45 @@ it keys on tags/title tokens any module can set, not on recon internals.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, Optional
+
+NVD_DETAIL_BASE = "https://nvd.nist.gov/vuln/detail/"
+_CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
+
+# Finding-TYPE -> {fix, risk}. Specific, actionable guidance per finding type
+# produced across the v2/v3 modules. Checked before the service-token match, so a
+# typed finding gets precise guidance; untyped service findings still fall through
+# to the service lookup below (fully backward-compatible).
+TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
+    "tls_expired": {
+        "fix": "Renew/replace the TLS certificate and automate renewal (e.g. ACME).",
+        "risk": "An expired certificate breaks trust and trains users to click through warnings."},
+    "tls_self_signed": {
+        "fix": "Replace the self-signed certificate with one from a trusted CA.",
+        "risk": "Self-signed certificates cannot be validated and are trivially spoofed."},
+    "tls_deprecated_protocol": {
+        "fix": "Disable SSLv3/TLS1.0/1.1; require TLS 1.2+ with modern ciphers.",
+        "risk": "Deprecated TLS versions are vulnerable to known downgrade/crypto attacks."},
+    "tls_untrusted": {
+        "fix": "Install a complete, trusted certificate chain from a recognized CA.",
+        "risk": "An untrusted chain prevents clients from verifying the server's identity."},
+    "ids_alert": {
+        "fix": "Investigate the alerting host and signature; contain it if confirmed.",
+        "risk": "An IDS signature fired — possible active intrusion or exploit attempt."},
+    "ids_notice": {
+        "fix": "Review the Zeek notice and confirm whether the behavior is expected.",
+        "risk": "Zeek flagged anomalous activity worth a human look."},
+    "wireless_alert": {
+        "fix": "Investigate the RF environment; locate the source of the wireless attack.",
+        "risk": "A wireless IDS alert (e.g. deauth/spoof) can indicate an active RF attack."},
+    "cleartext_cred": {
+        "fix": "Move the service to an encrypted channel (TLS/SSH) and ROTATE the exposed credentials.",
+        "risk": "Credentials observed in cleartext can be captured and replayed by anyone on-path."},
+    "pd_finding": {
+        "fix": "Review the matched nuclei template and remediate the reported exposure.",
+        "risk": "An active-recon template matched a misconfiguration or exposure."},
+}
 
 # canonical key -> {fix, risk}
 REMEDIATION: Dict[str, Dict[str, str]] = {
@@ -84,12 +122,67 @@ def _match(finding: dict) -> Optional[Dict[str, str]]:
     return None
 
 
+def _cve_of(finding: dict) -> str:
+    """The CVE id for a finding, from a ``cve:`` tag or the title/evidence."""
+    for t in (finding.get("tags") or []):
+        s = str(t)
+        if s.lower().startswith("cve:"):
+            return s.split(":", 1)[1].strip().upper()
+    for field in (finding.get("title", ""), finding.get("evidence", "")):
+        m = _CVE_RE.search(str(field))
+        if m:
+            return m.group(0).upper()
+    return ""
+
+
+def _product_of(finding: dict) -> str:
+    """A human product name from a ``cpe:`` tag (vendor:product), else generic."""
+    for t in (finding.get("tags") or []):
+        s = str(t)
+        if s.lower().startswith("cpe:"):
+            rest = s.split(":", 1)[1]
+            # matched_cpe is "vendor:product[:version]"; a full 2.3 URI is also tolerated
+            parts = [p for p in rest.replace("cpe:2.3:", "").split(":") if p and p != "*"]
+            # drop a leading part-letter like 'a'/'o'/'h'
+            if parts and parts[0] in ("a", "o", "h"):
+                parts = parts[1:]
+            if len(parts) >= 2:
+                return f"{parts[0]} {parts[1]}".replace("_", " ")
+            if parts:
+                return parts[0].replace("_", " ")
+    return "the affected software"
+
+
+def _vuln_remediation(finding: dict) -> Optional[Dict[str, str]]:
+    cve = _cve_of(finding)
+    if not cve:
+        return None
+    product = _product_of(finding)
+    link = f"{NVD_DETAIL_BASE}{cve}"
+    kev = "kev" in [str(t).lower() for t in (finding.get("tags") or [])]
+    risk = (f"{cve} affects {product}; "
+            + ("it is on CISA's Known-Exploited list — patch urgently."
+               if kev else "unpatched it may be exploitable."))
+    return {"fix": f"Upgrade {product} to a fixed version. Details: {link}", "risk": risk}
+
+
 def remediation_for(finding: dict) -> Optional[Dict[str, str]]:
     """Return {fix, risk} for a finding, or None when no guidance applies
-    (orchestration/status findings, or info-level with no known service)."""
+    (orchestration/status findings, or info-level with no known service).
+
+    Order: orchestration types -> CVE/vuln (upgrade + NVD link) -> per-type
+    guidance -> service-token lookup -> severity default. Structure is unchanged
+    ({fix, risk}); the enrichment only populates cases that were generic before."""
     ftype = str(finding.get("type", "")).lower()
     if ftype in _ORCH_TYPES:
         return None
+    tags = [str(t).lower() for t in (finding.get("tags") or [])]
+    if ftype == "vuln" or "vuln" in tags:
+        vuln = _vuln_remediation(finding)
+        if vuln:
+            return vuln
+    if ftype in TYPE_REMEDIATION:
+        return TYPE_REMEDIATION[ftype]
     specific = _match(finding)
     if specific:
         return specific
