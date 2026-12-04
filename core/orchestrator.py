@@ -34,6 +34,7 @@ from typing import Dict, List, Optional, Tuple
 from core import registry
 from core.config import Config
 from core.context import RunContext
+from core.baseline import run_baseline
 from core.correlate import CorrelationConfigError, run_correlation
 from core.events import EventBus
 from core.hardware import build_hardware
@@ -426,6 +427,17 @@ def run_workflow(
             raise                               # a malformed ruleset fails loud
         except Exception as e:  # noqa: BLE001 — correlation can't kill a run
             log.error("correlation pass failed: %s", e)
+        store.save()
+
+        # 6c. baseline + change detection (S3 v3) — a TERMINAL, OFFLINE pass
+        # after correlation. Diffs this run against the most recent prior run of
+        # the same target+workflow into info-level change findings. Failure-
+        # isolated; never re-triggers. No-op (byte-identical) when disabled or on
+        # a first run. Must run before finalize so changes are in the saved run.
+        try:
+            run_baseline(ctx)
+        except Exception as e:  # noqa: BLE001 — baseline can't kill a run
+            log.error("baseline pass failed: %s", e)
         store.save()
 
         # 7. finalize
