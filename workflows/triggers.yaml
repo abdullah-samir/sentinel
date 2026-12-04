@@ -127,6 +127,34 @@ rules:
     category: dns_discovery
     max_fanout: 25
 
+  # (E5) A version-based CVE candidate -> VERIFY it with a CVE-specific nuclei
+  # template (scope-locked; intrusive gated). A match upgrades the candidate to
+  # "confirmed (verified)". Category cve_verify. cve_verify emits vuln facts with
+  # the SAME host|port|cve key, so P1's (rule,fact-key) dedup stops any loop.
+  - id: cve-verify-vuln
+    when:
+      kind: vuln
+    run: red.cve_verify
+    target_from: host
+    port_from: port
+    options: {mode: verify}
+    tags: [cve-verify, vuln, cve_verify]
+    category: cve_verify
+    max_fanout: 50
+
+  # (E5) A CVE candidate -> OFFLINE public-exploit lookup (searchsploit). Adds a
+  # public-exploit-available signal beside EPSS/KEV. Category exploit_lookup.
+  - id: exploit-lookup-vuln
+    when:
+      kind: vuln
+    run: red.cve_verify
+    target_from: host
+    port_from: port
+    options: {mode: exploit}
+    tags: [exploit, vuln, exploit_lookup]
+    category: exploit_lookup
+    max_fanout: 50
+
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
   - id: detect-tls-service
     when:

@@ -197,6 +197,14 @@ class Config:
     vhost_max_targets: int = 100                    # per-run vhost-probe budget
     vhost_timeout_seconds: int = 10                 # per-probe timeout
 
+    # --- Scan Engine v4 (E5): CVE verification + exploit availability (red.cve_verify)
+    cve_verify_enabled: bool = True                 # nuclei verification of version CVEs
+    exploit_lookup_enabled: bool = True             # offline searchsploit lookup
+    cve_verify_max: int = 50                         # per-run CVE budget (advisory)
+    searchsploit_path: str = "searchsploit"
+    exploitdb_path: str = ""                         # optional exploit-db checkout dir (gitignored)
+    exploit_timeout_seconds: int = 30
+
     # --- Scan Engine v3 (S5): baseline + change detection (core/baseline.py)
     baseline_enabled: bool = True                   # terminal diff vs the prior run
 
@@ -436,6 +444,12 @@ class Config:
         _env_bool(cfg, "vhost_enum_enabled", "SENTINEL_VHOST_ENABLED")
         _env_int(cfg, "vhost_max_targets", "SENTINEL_VHOST_MAX_TARGETS")
         _env_int(cfg, "vhost_timeout_seconds", "SENTINEL_VHOST_TIMEOUT")
+        _env_bool(cfg, "cve_verify_enabled", "SENTINEL_CVE_VERIFY_ENABLED")
+        _env_bool(cfg, "exploit_lookup_enabled", "SENTINEL_EXPLOIT_LOOKUP_ENABLED")
+        _env_int(cfg, "cve_verify_max", "SENTINEL_CVE_VERIFY_MAX")
+        _env_str(cfg, "searchsploit_path", "SENTINEL_SEARCHSPLOIT_PATH")
+        _env_str(cfg, "exploitdb_path", "SENTINEL_EXPLOITDB_PATH")
+        _env_int(cfg, "exploit_timeout_seconds", "SENTINEL_EXPLOIT_TIMEOUT")
         _env_str(cfg, "httpx_path", "SENTINEL_HTTPX_PATH")
         _env_str(cfg, "tlsx_path", "SENTINEL_TLSX_PATH")
         _env_str(cfg, "nuclei_path", "SENTINEL_NUCLEI_PATH")
