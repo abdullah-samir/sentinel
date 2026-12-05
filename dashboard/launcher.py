@@ -285,6 +285,11 @@ def parse_options(config, workflow: str, form: dict) -> dict:
         for spec in specs:
             opts[spec["key"]] = _parse_one(spec, form)
     opts.update(parse_enrichment(form))
+    # L4: authorized scope (list of hosts/CIDRs). Present only when the form
+    # carries a `scope` field; validated here so an invalid entry is a 400.
+    if "scope" in form:
+        from core.scope import parse_scope
+        opts["scope"] = parse_scope(form.get("scope", ""))
     return opts
 
 
@@ -319,6 +324,8 @@ def config_from_options(core_config, options: dict):
     for k in _CONFIG_KEYS:
         if k in options:
             overrides[k] = options[k]
+    if "scope" in options:                    # L4 authorized scope (list)
+        overrides["scope"] = list(options["scope"] or [])
     return dataclasses.replace(core_config, **overrides)
 
 

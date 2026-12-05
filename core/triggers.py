@@ -350,8 +350,14 @@ class TriggerGuardrails:
     def __init__(self, *, launch_target: str, max_tasks: int, max_depth: int,
                  wall_clock_seconds: int, authorized_run: bool, authorized_lab: bool,
                  is_offensive, started_monotonic: Optional[float] = None,
-                 now_fn=time.monotonic) -> None:
+                 now_fn=time.monotonic, scope: Optional[List[str]] = None) -> None:
         self.launch_target = launch_target
+        # L4: an explicit authorized scope (list of hosts/CIDRs). When non-empty
+        # it REPLACES the single-launch-target scope-lock with an any-entry
+        # fail-closed membership check, so active follow-ups are bounded to the
+        # declared lab even for hosts discovered deep in the loop. Empty (the
+        # default) -> fall back to launch_target exactly as before.
+        self.scope = [s for s in (scope or []) if s]
         self.max_tasks = max_tasks
         self.max_depth = max_depth
         self.wall_clock_seconds = wall_clock_seconds
@@ -403,8 +409,13 @@ class TriggerGuardrails:
             return (False, f"budget: max_trigger_depth={self.max_depth} exceeded "
                            f"(task depth {task.depth})")
 
-        # Scope-lock (fail-closed).
-        ok, reason = scope_lock_ok(task.target, self.launch_target)
+        # Scope-lock (fail-closed). With an explicit L4 scope, bound to ANY of
+        # its entries; otherwise to the single launch target (pre-L4 behavior).
+        if self.scope:
+            from core.scope import scope_lock_ok_multi
+            ok, reason = scope_lock_ok_multi(task.target, self.scope)
+        else:
+            ok, reason = scope_lock_ok(task.target, self.launch_target)
         if not ok:
             return (False, reason)
 

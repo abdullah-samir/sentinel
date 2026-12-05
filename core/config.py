@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 
 def _default_root() -> Path:
@@ -231,6 +231,14 @@ class Config:
     # --- Scan Engine v4: default enrichment profile (quick|standard|deep|
     # paranoid) for CLI/manual runs without an explicit per-run profile.
     default_profile: str = "standard"               # env: SENTINEL_PROFILE
+
+    # --- Scan Engine L4: authorized scope (the one boundary for ACTIVE work).
+    # A list of hosts/CIDRs. DEFAULT EMPTY -> the guardrails fall back to the
+    # single launch target (byte-identical to pre-L4); a non-empty scope bounds
+    # every active follow-up to those networks (fail-closed). `lab_subnet` pins
+    # the "this network" preset when auto-detection is undesirable.
+    scope: List[str] = field(default_factory=list)  # env: SENTINEL_SCOPE (CSV)
+    lab_subnet: str = ""                             # env: SENTINEL_LAB_SUBNET
 
     # --- derived paths (never serialized into run JSON) -------------------
     @property
@@ -479,4 +487,12 @@ class Config:
         _env_str(cfg, "alert_smtp_from", "SENTINEL_ALERT_SMTP_FROM")
         _env_str(cfg, "alert_smtp_to", "SENTINEL_ALERT_SMTP_TO")
         _env_str(cfg, "default_profile", "SENTINEL_PROFILE")
+        _env_str(cfg, "lab_subnet", "SENTINEL_LAB_SUBNET")
+        scope_env = os.environ.get("SENTINEL_SCOPE")
+        if scope_env is not None:
+            from core.scope import parse_scope
+            try:
+                cfg.scope = parse_scope(scope_env)
+            except ValueError:
+                cfg.scope = []          # invalid env scope -> empty (fail-closed)
         return cfg

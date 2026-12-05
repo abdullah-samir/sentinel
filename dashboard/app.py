@@ -651,6 +651,19 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse(_recon_estimate(cfg, form.get("target", "")))
 
+    @app.get("/api/scan/this-network")
+    def api_this_network(request: Request):
+        """L4 'this network' preset: the lab subnet(s), excluding the uplink.
+        Read-only; the launcher fills the scope field from it."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        from core import scope as scope_mod
+        try:
+            nets = scope_mod.this_network(core_config)
+        except Exception:  # noqa: BLE001
+            nets = []
+        return JSONResponse({"scope": nets})
+
     @app.post("/api/scan/plan")
     async def api_scan_plan(request: Request):
         """Live L1/L3 plan preview + L2 health for the launcher as the goal,

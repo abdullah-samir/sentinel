@@ -352,6 +352,19 @@
       <div class="muted" style="font-size:12px">Validated server-side. Offensive modules still require the lab-authorization gate.</div>
     </div>
 
+    {# --- L4: authorized scope — the one boundary for ACTIVE work --------- #}
+    <div style="margin-bottom:14px">
+      <label style="display:block;font-weight:600;font-size:13px">Scope — your lab (where active modules may reach)</label>
+      <div class="chips" style="margin-bottom:6px">
+        <button type="button" class="chip-btn" id="scope_this_net">This network</button>
+        <button type="button" class="chip-btn" id="scope_this_host">This host (target)</button>
+        <button type="button" class="chip-btn" id="scope_clear">Clear</button>
+      </div>
+      <input id="scan_scope" name="scope" value="{{ prefill.options.get('scope', '') if prefill.options.get('scope') is string else (prefill.options.get('scope', []) | join(', ')) }}"
+             placeholder="one or more hosts/CIDRs, e.g. 10.10.1.0/24, 10.10.2.5 (blank = active modules have nothing in bounds)" style="min-width:380px">
+      <div class="muted" style="font-size:12px">Default empty — you declare it. Active follow-ups are confined here (fail-closed), even for hosts discovered deep in the scan. "This network" excludes the internet-facing uplink subnet.</div>
+    </div>
+
     {# Scan Engine v4 — enrichment profile + per-run knobs (overrides the profile) #}
     {% if profiles is defined and profiles %}
     <div style="margin-bottom:12px">
@@ -449,8 +462,33 @@
     {% else %}
     <p class="muted">This workflow has no tunable options.</p>
     {% endfor %}
-    <button class="btn primary" type="submit">Start scan</button>
+    <button class="btn primary" type="submit" {{ 'disabled' if active }}>
+      {{ 'Scan in progress…' if active else 'Start scan' }}</button>
   </form>
+
+  {# --- L4 scope presets ------------------------------------------------- #}
+  <script>
+  (function () {
+    "use strict";
+    var scopeEl = document.getElementById("scan_scope");
+    var tgtEl = document.getElementById("scan_target");
+    if (!scopeEl) return;
+    var thisNet = document.getElementById("scope_this_net");
+    var thisHost = document.getElementById("scope_this_host");
+    var clear = document.getElementById("scope_clear");
+    if (thisNet) thisNet.addEventListener("click", function () {
+      fetch("/api/scan/this-network", { headers: { "Accept": "application/json" } })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { scopeEl.value = (j && j.scope || []).join(", "); scopeEl.focus(); })
+        .catch(function () {});
+    });
+    if (thisHost) thisHost.addEventListener("click", function () {
+      scopeEl.value = (tgtEl && tgtEl.value.trim()) ? tgtEl.value.trim() : "";
+      scopeEl.focus();
+    });
+    if (clear) clear.addEventListener("click", function () { scopeEl.value = ""; scopeEl.focus(); });
+  })();
+  </script>
 
   {% if 'red.recon_nmap' in (option_groups | map(attribute=0) | list) %}
   <script>

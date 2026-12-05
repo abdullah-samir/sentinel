@@ -138,6 +138,29 @@ def _asset_sigs(store) -> Dict[str, str]:
     return {a.ip: _asset_sig(a) for a in store.assets()}
 
 
+def _empty_run_reason(run, scope) -> str:
+    """When a run produced no assets and only info-level findings (skips/notes),
+    explain why so the report can state it plainly. '' when the run found
+    something substantive."""
+    assets = getattr(run, "assets", None) or []
+    findings = getattr(run, "findings", None) or []
+    substantive = [f for f in findings
+                   if str(getattr(f, "severity", "") or "").lower() not in ("", "info")]
+    if assets or substantive:
+        return ""
+    if not scope:
+        return ("nothing assessed: no scope was declared, so active modules had "
+                "nothing in bounds")
+    # Scope was declared but nothing came back — tools absent or no live/in-scope hosts.
+    skips = [f for f in findings if "skip" in str(getattr(f, "type", "")).lower()
+             or "skipped" in str(getattr(f, "title", "")).lower()]
+    if skips:
+        return ("nothing assessed: every module skipped (required tools/adapters "
+                "absent) — install them and re-run")
+    return ("nothing assessed: no live, in-scope hosts responded within the "
+            f"declared scope {scope}")
+
+
 def run_workflow(
     workflow: str,
     target: Optional[str],
@@ -244,6 +267,7 @@ def run_workflow(
             authorized_lab=bool(config.authorized_lab),
             is_offensive=lambda name: bool(
                 reg.get(name) and reg[name].manifest.offensive),
+            scope=list(getattr(config, "scope", []) or []),   # L4 authorized scope
         )
 
     # --- projection: a step's emitted Assets/Findings -> KB facts ---------
@@ -513,6 +537,15 @@ def run_workflow(
         # triggers-off runs keep a byte-identical result JSON.
         if triggers_on and not options.all_categories:
             run.stats["enrichment"] = options.as_dict()
+        # L4: record the authorized scope and, when nothing substantive was
+        # produced, an honest reason — ONLY when a scope was explicitly declared
+        # (the new launcher path), so existing/CLI runs stay byte-identical.
+        run_scope = list(getattr(config, "scope", []) or [])
+        if run_scope:
+            run.stats["scope"] = run_scope
+            reason = _empty_run_reason(run, run_scope)
+            if reason:
+                run.stats["empty_reason"] = reason
         store.save()
         events.publish("run.done", {"run_id": run.run_id,
                                     "findings_by_severity": run.stats.get("findings_by_severity", {}),
