@@ -107,6 +107,39 @@ def test_parse_epss_accepts_gzip():
     assert date == "2026-11-30" and len(rows) == 2
 
 
+# fkie-cad aggregated feed: raw CVE objects under "cve_items" (no {"cve":..} wrap).
+FKIE_FIXTURE = {
+    "timestamp": "2026-12-05T01:00:15",
+    "cve_count": 2,
+    "feed_name": "CVE-2021",
+    "cve_items": [
+        {"id": "CVE-2021-41773",
+         "descriptions": [{"lang": "en", "value": "Apache HTTP Server path traversal"}],
+         "metrics": {"cvssMetricV31": [{"cvssData": {"version": "3.1", "baseScore": 7.5,
+                                                     "baseSeverity": "HIGH"}}]},
+         "configurations": [{"nodes": [{"cpeMatch": [
+             {"vulnerable": True,
+              "criteria": "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"}]}]}]},
+    ],
+}
+
+
+def test_parse_nvd_accepts_fkie_cve_items_shape():
+    cves, cpes = parse_nvd(FKIE_FIXTURE)
+    by_id = {c["id"]: c for c in cves}
+    assert by_id["CVE-2021-41773"]["cvss_base"] == 7.5
+    assert by_id["CVE-2021-41773"]["cvss_severity"] == "high"
+    http = [c for c in cpes if c["cve"] == "CVE-2021-41773"]
+    assert len(http) == 1 and http[0]["exact_version"] == "2.4.49"
+
+
+def test_parse_nvd_accepts_xz_compressed_feed():
+    import lzma
+    raw = lzma.compress(json.dumps(FKIE_FIXTURE).encode("utf-8"))
+    cves, _ = parse_nvd(raw)                              # xz magic auto-detected
+    assert {c["id"] for c in cves} == {"CVE-2021-41773"}
+
+
 def test_build_cache_populates_tables_and_meta(tmp_path):
     dbp = tmp_path / "vuln.sqlite"
     report = build_cache(dbp, nvd=NVD_FIXTURE, epss=EPSS_CSV, kev=KEV_JSON,

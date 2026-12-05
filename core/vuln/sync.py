@@ -119,8 +119,16 @@ def parse_nvd(payload) -> Tuple[List[Dict], List[Dict]]:
     obj = _as_json(payload)
     cves: List[Dict] = []
     cpes: List[Dict] = []
-    for wrap in (obj.get("vulnerabilities") or []):
-        cve = (wrap or {}).get("cve") or {}
+    # Two feed shapes: the official NVD 2.0 API nests each CVE under
+    # {"vulnerabilities":[{"cve":{...}}]}; the fkie-cad mirror lists the raw CVE
+    # objects directly under {"cve_items":[{...}]}. Normalise to a list of cves.
+    wrapped = obj.get("vulnerabilities")
+    if wrapped:
+        cve_objs = [((w or {}).get("cve") or {}) for w in wrapped]
+    else:
+        cve_objs = obj.get("cve_items") or []
+    for cve in cve_objs:
+        cve = cve or {}
         cid = cve.get("id")
         if not cid:
             continue
@@ -206,8 +214,11 @@ def parse_kev(payload) -> Tuple[List[Dict], str]:
 # payload coercion (bytes / gz / str / already-parsed)
 # --------------------------------------------------------------------------- #
 def _maybe_gunzip(data: bytes) -> bytes:
-    if len(data) >= 2 and data[0] == 0x1F and data[1] == 0x8B:
+    if len(data) >= 2 and data[0] == 0x1F and data[1] == 0x8B:           # gzip
         return gzip.decompress(data)
+    if len(data) >= 6 and data[:6] == b"\xfd7zXZ\x00":                   # xz (NVD feeds)
+        import lzma
+        return lzma.decompress(data)
     return data
 
 
@@ -395,15 +406,20 @@ def sync(config, *, fetch=fetch_http, want_nvd: bool = True, want_epss: bool = T
         key = os.environ.get("SENTINEL_NVD_API_KEY")   # env only; never persisted
         headers = {"apiKey": key} if key else None
         years = nvd_years or list(range(2002, _this_year() + 1))
-        merged: Dict = {"vulnerabilities": []}
+        merged: Dict = {"cve_items": []}
         got_any = False
         for yr in years:
-            url = ("https://raw.githubusercontent.com/fkie-cad/nvd-json-data-feeds/"
-                   f"main/CVE-{yr}/CVE-{yr}.json")
+            # fkie-cad publishes aggregated per-year NVD 2.0 feeds as xz-compressed
+            # release assets; the stable latest-download redirect avoids tag chasing
+            # and _maybe_gunzip transparently decompresses the .xz payload.
+            url = ("https://github.com/fkie-cad/nvd-json-data-feeds/releases/"
+                   f"latest/download/CVE-{yr}.json.xz")
             try:
                 say(f"vuln-sync: downloading NVD CVE-{yr} …")
                 obj = _as_json(fetch(url, headers=headers))
-                merged["vulnerabilities"].extend(obj.get("vulnerabilities") or [])
+                merged["cve_items"].extend(
+                    obj.get("cve_items")
+                    or [((w or {}).get("cve") or {}) for w in (obj.get("vulnerabilities") or [])])
                 got_any = True
             except Exception as e:  # noqa: BLE001
                 say(f"vuln-sync: NVD CVE-{yr} download failed: {e}")
