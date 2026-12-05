@@ -16,7 +16,8 @@ from core.module import Manifest, Module
 
 # --------------------------- pure: profiles + resolver ---------------------
 def test_profiles_present_and_standard_matches_today():
-    assert PROFILES == ("quick", "standard", "deep", "paranoid")
+    # L6 adds "max" after paranoid; the pre-L6 four keep their order.
+    assert PROFILES == ("quick", "standard", "deep", "paranoid", "max")
     std = options_for_profile("standard")
     # standard reproduces pre-v4 budgets + firing exactly
     assert (std.max_depth, std.max_total_tasks, std.wall_clock_seconds) == (3, 50, 600)

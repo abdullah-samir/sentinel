@@ -393,8 +393,10 @@ class TriggerGuardrails:
         if self.stopped_reason:
             return (False, self.stopped_reason)
 
-        # Global budgets (sticky): count, then wall-clock.
-        if self.tasks_run >= self.max_tasks:
+        # Global budgets (sticky): count, then wall-clock. A ceiling of <= 0
+        # means UNCAPPED (L6 "max"): the loop then terminates purely by
+        # convergence + dedup on the finite scope.
+        if self.max_tasks > 0 and self.tasks_run >= self.max_tasks:
             self.stopped_reason = (
                 f"budget: max_triggered_tasks={self.max_tasks} reached")
             return (False, self.stopped_reason)
@@ -404,8 +406,8 @@ class TriggerGuardrails:
                 f"budget: chain_wall_clock_seconds={self.wall_clock_seconds} exceeded")
             return (False, self.stopped_reason)
 
-        # Per-task depth budget.
-        if task.depth > self.max_depth:
+        # Per-task depth budget (<= 0 == uncapped).
+        if self.max_depth > 0 and task.depth > self.max_depth:
             return (False, f"budget: max_trigger_depth={self.max_depth} exceeded "
                            f"(task depth {task.depth})")
 

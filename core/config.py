@@ -243,6 +243,17 @@ class Config:
     scope: List[str] = field(default_factory=list)  # env: SENTINEL_SCOPE (CSV)
     lab_subnet: str = ""                             # env: SENTINEL_LAB_SUBNET
 
+    # --- Scan Engine L6: device self-preservation guard (the ONLY stop other
+    # than convergence for an uncapped "max" run). If free disk or memory crosses
+    # these floors mid-run, the run stops GRACEFULLY and says so — this protects
+    # the Pi from a runaway; it is not a strength cap.
+    min_free_disk_bytes: int = 300_000_000          # ~300 MB; env SENTINEL_MIN_FREE_DISK
+    min_free_mem_bytes: int = 120_000_000           # ~120 MB; env SENTINEL_MIN_FREE_MEM
+    # L6 credentialed checks: credentials (captured or configured) enable
+    # credentialed enumeration; absent -> those checks skip-with-reason. Kept out
+    # of the result/report; env SENTINEL_SCAN_CREDENTIALS only.
+    scan_credentials: str = ""
+
     # --- derived paths (never serialized into run JSON) -------------------
     @property
     def results_dir(self) -> Path:
@@ -491,6 +502,9 @@ class Config:
         _env_str(cfg, "alert_smtp_to", "SENTINEL_ALERT_SMTP_TO")
         _env_str(cfg, "default_profile", "SENTINEL_PROFILE")
         _env_str(cfg, "lab_subnet", "SENTINEL_LAB_SUBNET")
+        _env_int(cfg, "min_free_disk_bytes", "SENTINEL_MIN_FREE_DISK")
+        _env_int(cfg, "min_free_mem_bytes", "SENTINEL_MIN_FREE_MEM")
+        _env_str(cfg, "scan_credentials", "SENTINEL_SCAN_CREDENTIALS")
         scope_env = os.environ.get("SENTINEL_SCOPE")
         if scope_env is not None:
             from core.scope import parse_scope

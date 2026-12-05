@@ -32,7 +32,9 @@ ENRICH_CATEGORIES: FrozenSet[str] = frozenset({
 ALL_CATEGORIES: FrozenSet[str] = BASE_CATEGORIES | ENRICH_CATEGORIES
 
 # NSE script categories a run may select (E3). Subset of nmap's safe-ish sets.
-NSE_CATEGORY_CHOICES: FrozenSet[str] = frozenset({"safe", "default", "discovery", "vuln"})
+# "dos" is selectable only via the Advanced panel (an explicit override) and is
+# NEVER in any profile default — not even "max" — so it is excluded by default.
+NSE_CATEGORY_CHOICES: FrozenSet[str] = frozenset({"safe", "default", "discovery", "vuln", "dos"})
 
 DEFAULT_PROFILE = "standard"
 
@@ -77,6 +79,14 @@ class ProfilePreset:
     wall_clock_seconds: int
     categories: FrozenSet[str]
     nse_categories: FrozenSet[str] = frozenset({"safe", "default"})
+    # L6 "max" only: auto-authorize offensive/intrusive/exploit/credentialed work
+    # within scope (no per-run prompt), and request credentialed checks. Default
+    # False so every other profile (incl. paranoid) is unchanged.
+    auto_authorize: bool = False
+    credentialed: bool = False
+    # max_depth/max_total_tasks/wall_clock_seconds == 0 mean UNCAPPED (L6): the
+    # guardrails impose no ceiling and the loop terminates purely by convergence
+    # + dedup on a finite scope.
 
 
 # Ordered quick -> paranoid. ``standard`` reproduces today's budgets exactly
@@ -100,8 +110,18 @@ PROFILE_PRESETS: Dict[str, ProfilePreset] = {
         max_depth=5, max_total_tasks=250, wall_clock_seconds=2400,
         categories=ALL_CATEGORIES,
         nse_categories=frozenset({"safe", "default", "discovery", "vuln"})),
+    # L6 "max" — maximum strength, distinct from paranoid: ALL categories +
+    # fixpoint_loop + adaptive_depth (already in ALL_CATEGORIES), UNCAPPED
+    # depth/tasks/wall-clock (0 == no ceiling; convergence + dedup terminate it),
+    # auto-authorized within scope (no gate prompt), and credentialed checks
+    # requested. NSE = safe/default/discovery/vuln (dos stays Advanced-only).
+    "max": ProfilePreset(
+        max_depth=0, max_total_tasks=0, wall_clock_seconds=0,
+        categories=ALL_CATEGORIES,
+        nse_categories=frozenset({"safe", "default", "discovery", "vuln"}),
+        auto_authorize=True, credentialed=True),
 }
-PROFILES = tuple(PROFILE_PRESETS)   # ("quick", "standard", "deep", "paranoid")
+PROFILES = tuple(PROFILE_PRESETS)   # ("quick","standard","deep","paranoid","max")
 
 
 @dataclass
@@ -114,6 +134,11 @@ class EnrichmentOptions:
     enabled_categories: FrozenSet[str] = frozenset({"detect", "cve_match", "passive_feed"})
     nse_categories: FrozenSet[str] = frozenset({"safe", "default"})
     tool_flags: Dict[str, bool] = field(default_factory=dict)
+    # L6 "max": auto-authorize offensive/intrusive/exploit/credentialed work
+    # within scope (no per-run prompt) and request credentialed checks. Both
+    # default False so every other profile behaves exactly as before.
+    auto_authorize_in_scope: bool = False
+    credentialed: bool = False
     # Legacy marker: set True only by ``legacy_options`` (no profile anywhere).
     # It does NOT widen gating — a legacy run fires exactly the pre-v4 rules via
     # ``enabled_categories`` = BASE_CATEGORIES + any untagged rule. The flag's
@@ -135,7 +160,7 @@ class EnrichmentOptions:
 
     def as_dict(self) -> dict:
         """JSON-friendly snapshot for the result record / report."""
-        return {
+        d = {
             "profile": self.profile,
             "max_depth": self.max_depth,
             "max_total_tasks": self.max_total_tasks,
@@ -144,6 +169,13 @@ class EnrichmentOptions:
             "nse_categories": sorted(self.nse_categories),
             "tool_flags": dict(sorted(self.tool_flags.items())),
         }
+        # Only surface the L6 flags when set, so every other profile's result
+        # JSON / report stays byte-identical to before.
+        if self.auto_authorize_in_scope:
+            d["auto_authorize_in_scope"] = True
+        if self.credentialed:
+            d["credentialed"] = True
+        return d
 
 
 def options_for_profile(profile: str) -> EnrichmentOptions:
@@ -153,7 +185,8 @@ def options_for_profile(profile: str) -> EnrichmentOptions:
     return EnrichmentOptions(
         profile=name, max_depth=p.max_depth, max_total_tasks=p.max_total_tasks,
         wall_clock_seconds=p.wall_clock_seconds,
-        enabled_categories=p.categories, nse_categories=p.nse_categories)
+        enabled_categories=p.categories, nse_categories=p.nse_categories,
+        auto_authorize_in_scope=p.auto_authorize, credentialed=p.credentialed)
 
 
 def legacy_options(config=None) -> EnrichmentOptions:

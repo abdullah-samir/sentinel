@@ -31,6 +31,7 @@ from collections import deque
 from dataclasses import asdict, replace
 from typing import Dict, List, Optional, Tuple
 
+from core import readiness as _readiness
 from core import registry
 from core.config import Config
 from core.context import RunContext
@@ -138,6 +139,28 @@ def _asset_sigs(store) -> Dict[str, str]:
     return {a.ip: _asset_sig(a) for a in store.assets()}
 
 
+def _resource_stop(config) -> str:
+    """L6 device self-preservation guard. Returns a reason when free disk or
+    memory has crossed its floor (so an uncapped 'max' run stops gracefully),
+    else ''. Read-only; uses the readiness primitives (monkeypatchable)."""
+    try:
+        floor_disk = int(getattr(config, "min_free_disk_bytes", 0) or 0)
+        floor_mem = int(getattr(config, "min_free_mem_bytes", 0) or 0)
+        if floor_disk > 0:
+            free = _readiness._free_disk_bytes(config.root)
+            if free is not None and free < floor_disk:
+                return (f"device self-preservation: free disk {free} B below floor "
+                        f"{floor_disk} B — stopped gracefully")
+        if floor_mem > 0:
+            free = _readiness._free_mem_bytes()
+            if free is not None and free < floor_mem:
+                return (f"device self-preservation: free memory {free} B below floor "
+                        f"{floor_mem} B — stopped gracefully")
+    except Exception:  # noqa: BLE001 — the guard must never crash a run
+        return ""
+    return ""
+
+
 def _empty_run_reason(run, scope) -> str:
     """When a run produced no assets and only info-level findings (skips/notes),
     explain why so the report can state it plainly. '' when the run found
@@ -234,6 +257,13 @@ def run_workflow(
         wf_profile = profile_for(config, workflow)
         options = (resolve_options(workflow_profile=wf_profile, config=config)
                    if wf_profile else legacy_options(config))
+    # L6 "max": auto_authorize_in_scope removes the per-run prompt for
+    # offensive/intrusive/exploit/credentialed work — but ONLY when the lab is
+    # authorized (config.authorized_lab). Scope-lock still confines every active
+    # task to the declared scope, so this authorizes work already proven in
+    # bounds. With authorized_lab False (CLI default), the double gate is intact.
+    auto_auth = bool(getattr(options, "auto_authorize_in_scope", False))
+    effective_authorized_run = authorized_run or (auto_auth and bool(config.authorized_lab))
     kb = KnowledgeBase(config.root / "data" / "state" / "kb.sqlite", events=events)
     run_kb = RunKB(kb, run.run_id)
     watermark = [0]                      # highest KB seq evaluated against triggers
@@ -263,7 +293,7 @@ def run_workflow(
             max_tasks=int(options.max_total_tasks),
             max_depth=int(options.max_depth),
             wall_clock_seconds=int(options.wall_clock_seconds),
-            authorized_run=authorized_run,
+            authorized_run=effective_authorized_run,
             authorized_lab=bool(config.authorized_lab),
             is_offensive=lambda name: bool(
                 reg.get(name) and reg[name].manifest.offensive),
@@ -361,6 +391,13 @@ def run_workflow(
         queue = deque(engine.propose(new_facts, spawn_depth))
         while queue:
             task = queue.popleft()
+            # L6 self-preservation: a low-disk/low-memory signal stops the chain
+            # gracefully (sticky), regardless of the uncapped budgets.
+            if not guard.stopped_reason:
+                res = _resource_stop(config)
+                if res:
+                    guard.stopped_reason = res
+                    log.warning("run %s: %s", run.run_id, res)
             if guard.stopped_reason:
                 events.publish("trigger_skipped", {
                     "rule": task.rule_id, "module": task.module, "target": task.target,
@@ -422,6 +459,18 @@ def run_workflow(
                            "not run.", tags=["orchestrator", "stopped"])
                 store.save()
                 break
+            # L6 device self-preservation guard: stop gracefully (not a cap) if
+            # free disk/memory has crossed its floor mid-run.
+            res_stop = _resource_stop(config)
+            if res_stop:
+                log.warning("run %s: %s — skipping remaining %d step(s)",
+                            run.run_id, res_stop, total - index + 1)
+                store.add_finding(
+                    module="orchestrator", type="module_status", severity=Severity.INFO,
+                    target=norm_target, title="Run stopped (device self-preservation)",
+                    detail=res_stop, tags=["orchestrator", "stopped", "self-preservation"])
+                store.save()
+                break
             cls = reg[name]
             try:
                 module = cls()
@@ -456,8 +505,9 @@ def run_workflow(
                                              "status": "skipped", "reason": reason})
                 continue
 
-            # offensive double-gate
-            if cls.manifest.offensive and not (config.authorized_lab and authorized_run):
+            # offensive double-gate (L6 max: effective_authorized_run folds in
+            # auto_authorize_in_scope when the lab is authorized)
+            if cls.manifest.offensive and not (config.authorized_lab and effective_authorized_run):
                 msg = ("offensive module refused: requires authorized_lab=True AND "
                        "per-run authorization (--i-am-authorized / SENTINEL_AUTHORIZED=1)")
                 log.warning("step %s refused: %s", name, msg)
@@ -495,6 +545,20 @@ def run_workflow(
             # step). A no-op while triggers.yaml ships empty.
             _project(name, fi_before, asset_before)
             _drive(spawn_depth=1)
+
+        # 6a2. L6 credentialed checks: when the run requested them (max profile)
+        # but no credentials are configured/captured, record ONE honest skip —
+        # only when requested, so other profiles stay byte-identical.
+        if getattr(options, "credentialed", False):
+            from core.credentials import has_credentials
+            if not has_credentials(config, store):
+                store.add_finding(
+                    module="orchestrator", type="module_status", severity=Severity.INFO,
+                    target=norm_target, title="Credentialed checks skipped",
+                    detail="no credentials configured or captured — credentialed "
+                           "enumeration was skipped (set SENTINEL_SCAN_CREDENTIALS)",
+                    tags=["orchestrator", "skipped", "credentialed"])
+                store.save()
 
         # 6b. correlation — a TERMINAL pass after every step AND the entire
         # trigger queue have drained, so it sees every fact/finding. It emits
