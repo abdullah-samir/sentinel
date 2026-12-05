@@ -213,7 +213,9 @@ def test_trigger_calls_orchestrator_and_needs_csrf(tmp_path, monkeypatch):
                follow_redirects=False)
     assert r.status_code == 303
     assert calls and calls[0][0] == "quick_recon"
-    assert calls[0][2] is False          # dashboard never bypasses the offensive gate
+    # Lab authorization defaults ON (Settings toggle), so dashboard runs are
+    # authorized; offensive modules are still scope-locked + bounded.
+    assert calls[0][2] is True
 
 
 def test_second_concurrent_trigger_rejected(tmp_path, monkeypatch):

@@ -67,6 +67,11 @@
              {{ 'disabled' if pins.nmap_privileged or readonly }}>
       Privileged scan mode {% if pins.nmap_privileged %}<span class="muted">(env-pinned)</span>{% elif readonly %}<span class="muted">(read-only)</span>{% endif %}
       <span class="muted" style="font-size:12px">Allows the recon scans that need elevation (nmap SYN&nbsp;-sS, OS detection&nbsp;-O) by running nmap through the existing tightly-scoped sudo grant (nmap/iw/ip/airodump only — no root shell, no broad sudo, dashboard stays unprivileged). Off by default; privileged options are refused when this is off.</span></label>
+    <label><input type="checkbox" name="authorized_lab" value="1"
+             {{ 'checked' if cfg.authorized_lab }}
+             {{ 'disabled' if pins.authorized_lab }}>
+      Lab authorization — allow offensive modules {% if pins.authorized_lab %}<span class="muted">(env-pinned)</span>{% endif %}
+      <span class="muted" style="font-size:12px">Confirms this appliance runs only against networks you own or are authorized to test. When on (the default), offensive modules (intrusive NSE/nuclei templates, Wi-Fi attacks, nRF) may run from the dashboard; turn off to block them. Scope-lock and per-run bounds still apply. Scheduling offensive workflows stays disabled regardless.</span></label>
     <button class="btn primary" type="submit" style="align-self:flex-start">Save config</button>
   </form>
 </div>

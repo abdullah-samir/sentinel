@@ -27,7 +27,13 @@ _ENV_PINS = {
     "nmap_timeout": "SENTINEL_NMAP_TIMEOUT",
     "wifi_iface": "SENTINEL_WIFI_IFACE",
     "nmap_privileged": "SENTINEL_NMAP_PRIVILEGED",
+    "authorized_lab": "SENTINEL_AUTHORIZED_LAB",
 }
+
+# On this single-maintainer appliance the dashboard defaults to lab-authorized
+# (offensive modules allowed), controllable by the Settings toggle. The CLI keeps
+# its stricter double gate (needs --i-am-authorized / SENTINEL_AUTHORIZED too).
+_DEFAULT_AUTHORIZED_LAB = True
 
 _IFACE_RE = re.compile(r"^[A-Za-z0-9._:-]{0,32}$")   # "" = auto-detect
 
@@ -70,6 +76,10 @@ def apply_to(config, dash_config) -> None:
             setattr(config, field, data[field])
     if "nmap_privileged" in data and not env_pinned("nmap_privileged"):
         config.nmap_privileged = bool(data["nmap_privileged"])
+    # Lab authorization: env pin wins; else stored value; else the appliance
+    # default (authorized). This is what lets the dashboard run offensive modules.
+    if not env_pinned("authorized_lab"):
+        config.authorized_lab = bool(data.get("authorized_lab", _DEFAULT_AUTHORIZED_LAB))
 
 
 def discovery_prefs(config) -> Dict:
@@ -127,6 +137,8 @@ def update(config, dash_config, changes: Dict) -> Dict:
         data["target_discovery_mode"] = m
     if "nmap_privileged" in changes:
         data["nmap_privileged"] = bool(changes["nmap_privileged"])
+    if "authorized_lab" in changes:
+        data["authorized_lab"] = bool(changes["authorized_lab"])
     save(config, data)
     apply_to(config, dash_config)
     return data

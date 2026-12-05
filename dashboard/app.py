@@ -1135,10 +1135,12 @@ def create_app(core_config: Optional[Config] = None,
                            "nmap_top_ports": core_config.nmap_top_ports,
                            "nmap_timeout": core_config.nmap_timeout,
                            "wifi_iface": core_config.wifi_iface,
-                           "nmap_privileged": core_config.nmap_privileged},
+                           "nmap_privileged": core_config.nmap_privileged,
+                           "authorized_lab": core_config.authorized_lab},
                       pins={f: settings_mod.env_pinned(f)
                             for f in ("readonly", "nmap_timing", "nmap_top_ports",
-                                      "nmap_timeout", "wifi_iface", "nmap_privileged")},
+                                      "nmap_timeout", "wifi_iface", "nmap_privileged",
+                                      "authorized_lab")},
                       info={"version": _version(), "modules": modules, "runs": runs,
                             "free_gb": round(free / 1e9, 1) if free >= 0 else "?"},
                       discovery=settings_mod.discovery_prefs(core_config),
@@ -1223,6 +1225,10 @@ def create_app(core_config: Optional[Config] = None,
         # Privileged scan mode — readonly-blocked (ignored while read-only).
         if not dash_config.readonly:
             changes["nmap_privileged"] = checkbox("nmap_privileged")
+        # Lab authorization (allow offensive modules). Env-pinned value wins and
+        # the field is shown disabled, so only accept the form value when not pinned.
+        if not settings_mod.env_pinned("authorized_lab"):
+            changes["authorized_lab"] = checkbox("authorized_lab")
         try:
             settings_mod.update(core_config, dash_config, changes)
         except ValueError:
@@ -1408,15 +1414,18 @@ async def _close_quietly(ws: WebSocket) -> None:
 def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
             events=None, run_id=None, enrich=None) -> None:
     """Background scan runner. Passes the per-run config + shared EventBus +
-    pre-assigned run_id to the orchestrator (authorized=False, so the offensive
-    gate is NOT bypassed) and streams its logs into the live view. A cooperative
-    stop predicate lets the operator abort between steps; on finish/stop/error any
+    pre-assigned run_id to the orchestrator and streams its logs into the live
+    view. The offensive gate follows the appliance's lab-authorization setting
+    (run_config.authorized_lab, controlled in Settings; default authorized): when
+    it is off, offensive modules are refused exactly as before. A cooperative stop
+    predicate lets the operator abort between steps; on finish/stop/error any
     interface the run still holds is released (no stuck reservation)."""
     live = run_state.live()
     handle = attach_log_capture(live) if live else None
     try:
         orchestrator.run_workflow(workflow, target, config=run_config,
-                                  authorized=False, events=events, run_id=run_id,
+                                  authorized=bool(getattr(run_config, "authorized_lab", False)),
+                                  events=events, run_id=run_id,
                                   should_stop=run_state.stop_requested, options=enrich)
     except Exception as e:  # noqa: BLE001
         log.error("dashboard-triggered run failed: %s", e)

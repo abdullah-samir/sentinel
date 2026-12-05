@@ -118,4 +118,5 @@ def test_enrichment_options_carry_no_authorization(tmp_path):
                                      "en_categories": ",".join(sorted(ALL_CATEGORIES))})
     opts = launcher.enrichment_from_options(cfg, "vuln_audit", parsed)
     assert not hasattr(opts, "authorized_lab") and not hasattr(opts, "authorized")
-    assert cfg.authorized_lab is False                      # unchanged by the launcher
+    # Authorization is a config/Settings concern, never carried by launcher options.
+    assert "authorized" not in parsed and "authorized_lab" not in parsed
