@@ -141,34 +141,19 @@ def _estimate(profile: str, convergence: bool, n_steps: int) -> str:
             f"depth {opts.max_depth}, ~{opts.wall_clock_seconds // 60} min budget")
 
 
-def resolve_plan(
-    config,
-    goal: str,
-    *,
-    profile: Optional[str] = None,
-    target: str = "",
-    scope: Optional[List[str]] = None,
-    readiness: Optional[ReadinessProbe] = None,
+def _build_plan(
+    config, *, goal_key: str, title: str, description: str, workflow: str,
+    chosen_profile: str, target: str, scope: Optional[List[str]],
+    readiness: Optional[ReadinessProbe], missing_note: str,
 ) -> Plan:
-    """Resolve a goal into an honest, readiness-aware plan.
-
-    Precedence for the depth/profile: explicit ``profile`` arg (the launcher's
-    depth control) > the goal's default profile. The workflow's own declared
-    profile is only a fallback for the estimate when the goal names a workflow
-    that declares one. Pure: no I/O beyond reading workflows.yaml + the probe.
-    """
-    g = GOALS.get(goal)
-    if g is None:
-        raise ValueError(f"unknown goal: {goal!r}")
-
+    """Shared plan builder for both a goal and a raw workflow. Pure: reads only
+    workflows.yaml + the injected probe."""
     probe = readiness or _always_available
-    chosen_profile = profile or g.profile
     notes: List[str] = []
 
-    steps_names = steps_for(config, g.workflow)
+    steps_names = steps_for(config, workflow)
     if not steps_names:
-        notes.append(
-            f"workflow {g.workflow!r} is not available yet — no steps resolved")
+        notes.append(missing_note)
 
     steps: List[PlanStep] = []
     for name in steps_names:
@@ -191,7 +176,62 @@ def resolve_plan(
         notes.append("no scope declared — active modules have nothing in bounds")
 
     return Plan(
-        goal=g.key, title=g.title, description=g.description,
-        workflow=g.workflow, profile=chosen_profile,
+        goal=goal_key, title=title, description=description,
+        workflow=workflow, profile=chosen_profile,
         scope=list(scope or []), target=target,
         steps=steps, estimate=estimate, convergence=convergence, notes=notes)
+
+
+def resolve_plan(
+    config,
+    goal: str,
+    *,
+    profile: Optional[str] = None,
+    target: str = "",
+    scope: Optional[List[str]] = None,
+    readiness: Optional[ReadinessProbe] = None,
+) -> Plan:
+    """Resolve a goal into an honest, readiness-aware plan.
+
+    Precedence for the depth/profile: explicit ``profile`` arg (the launcher's
+    depth control) > the goal's default profile. Pure: no I/O beyond reading
+    workflows.yaml + the probe.
+    """
+    g = GOALS.get(goal)
+    if g is None:
+        raise ValueError(f"unknown goal: {goal!r}")
+    return _build_plan(
+        config, goal_key=g.key, title=g.title, description=g.description,
+        workflow=g.workflow, chosen_profile=profile or g.profile,
+        target=target, scope=scope, readiness=readiness,
+        missing_note=f"workflow {g.workflow!r} is not available yet — no steps resolved")
+
+
+def workflow_plan(
+    config,
+    workflow: str,
+    *,
+    profile: Optional[str] = None,
+    target: str = "",
+    scope: Optional[List[str]] = None,
+    readiness: Optional[ReadinessProbe] = None,
+) -> Plan:
+    """Build a readiness-aware plan for a RAW workflow (the launcher's Advanced
+    manual selection, with no goal). ``goal`` is "" on the returned plan."""
+    from core.workflows import profile_for
+    chosen = profile or profile_for(config, workflow) or getattr(
+        config, "default_profile", "") or "standard"
+    return _build_plan(
+        config, goal_key="", title=workflow, description="",
+        workflow=workflow, chosen_profile=chosen, target=target, scope=scope,
+        readiness=readiness,
+        missing_note=f"workflow {workflow!r} has no steps")
+
+
+def goal_for_workflow(workflow: str) -> Optional[str]:
+    """Reverse-map a workflow to the goal that owns it, if any (so the launcher
+    can highlight the right goal card when a workflow is selected manually)."""
+    for g in GOALS.values():
+        if g.workflow == workflow:
+            return g.key
+    return None

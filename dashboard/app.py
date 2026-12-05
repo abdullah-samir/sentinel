@@ -46,6 +46,7 @@ from core.store import Store
 from core.enrichment import (ALL_CATEGORIES, CATEGORY_HELP, PROFILES,
                              profile_presets_public, resolve_options)
 from core.workflows import load_workflows, profile_for
+from core import goals as goals_mod
 from dashboard.auth import (
     RateLimiter, TERMINAL_MAX_AGE, csrf_ok, hash_password, make_session,
     make_terminal_token, new_csrf_token, read_session, read_terminal_token,
@@ -566,6 +567,18 @@ def create_app(core_config: Optional[Config] = None,
                 if lj.get("workflow") in wfs:
                     workflow = lj["workflow"]
                 prefill = {"target": lj.get("target", ""), "options": lj.get("options", {})}
+        # L1/L3: a goal is the primary, human-facing entry point. A ?goal= picks
+        # the goal's workflow (when it exists) + its default depth; otherwise the
+        # selected goal is reverse-mapped from the chosen workflow.
+        goal_param = request.query_params.get("goal") or ""
+        goal_profile = ""
+        if goal_param in goals_mod.GOALS:
+            gw = goals_mod.GOALS[goal_param].workflow
+            if gw in wfs:
+                workflow = gw
+            goal_profile = goals_mod.GOALS[goal_param].profile
+        selected_goal = goal_param if goal_param in goals_mod.GOALS \
+            else (goals_mod.goal_for_workflow(workflow) or "")
         # Interface picker choices for interface-using workflows (free vs busy,
         # with holder names); default to the configured monitor interface.
         iface_choices = interfaces_mod.monitor_interface_choices(
@@ -573,9 +586,16 @@ def create_app(core_config: Optional[Config] = None,
         # v4: resolve the workflow's enrichment profile so the launcher panel
         # pre-fills budgets + active categories (all overridable per run).
         prof_opts = prefill.get("options", {})
-        sel_profile = (prof_opts.get("profile")
+        sel_profile = (prof_opts.get("profile") or goal_profile
                        or profile_for(core_config, workflow) or core_config.default_profile)
         enrichment = resolve_options(profile=sel_profile, config=core_config).as_dict()
+        # L3: honest, readiness-aware plan preview + appliance health strip.
+        plan = _scan_plan(selected_goal, workflow, sel_profile,
+                          prefill.get("target", ""), _scope_list(prefill.get("target", "")))
+        try:
+            health = readiness_mod.system_health(core_config)
+        except Exception:  # noqa: BLE001
+            health = {}
         return render("scan.html", request, nav_active="scan", workflows=wfs,
                       workflow=workflow, prefill=prefill, active=run_state.current(),
                       option_groups=launcher.workflow_option_groups(core_config, workflow),
@@ -587,7 +607,24 @@ def create_app(core_config: Optional[Config] = None,
                       profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
                       scan_estimate=_recon_estimate(core_config, prefill.get("target", "")),
-                      discovery=_discovery_view())
+                      discovery=_discovery_view(),
+                      goals=goals_mod.goals_public(), selected_goal=selected_goal,
+                      goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public()},
+                      available_workflows=wfs, plan=plan.as_dict(), health=health)
+
+    def _scope_list(target: str) -> list:
+        t = (target or "").strip()
+        return [t] if t else []
+
+    def _scan_plan(goal: str, workflow: str, profile: str, target: str, scope: list):
+        """Build the plan preview with the REAL readiness probe (L2). A goal with
+        a not-yet-built workflow degrades gracefully to a workflow plan."""
+        probe = readiness_mod.readiness_probe(core_config)
+        if goal in goals_mod.GOALS:
+            return goals_mod.resolve_plan(core_config, goal, profile=profile,
+                                          target=target, scope=scope, readiness=probe)
+        return goals_mod.workflow_plan(core_config, workflow, profile=profile,
+                                       target=target, scope=scope, readiness=probe)
 
     def _recon_estimate(cfg, target: str) -> dict:
         from plugins.red.recon_nmap import estimate_cost
@@ -613,6 +650,33 @@ def create_app(core_config: Optional[Config] = None,
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse(_recon_estimate(cfg, form.get("target", "")))
+
+    @app.post("/api/scan/plan")
+    async def api_scan_plan(request: Request):
+        """Live L1/L3 plan preview + L2 health for the launcher as the goal,
+        depth or target changes. Read-only; routes through the SAME resolver +
+        readiness probe a launch will use, so the preview is honest."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        form = await _parse_form(request)
+        goal = form.get("goal", "")
+        workflow = form.get("workflow", "")
+        profile = form.get("profile", "") or ""
+        target = form.get("target", "")
+        scope = _scope_list(target)
+        if goal and goal not in goals_mod.GOALS:
+            return JSONResponse({"error": "unknown goal"}, status_code=404)
+        if not goal and workflow not in load_workflows(core_config):
+            return JSONResponse({"error": "unknown workflow"}, status_code=404)
+        try:
+            plan = _scan_plan(goal, workflow, profile, target, scope)
+        except Exception:  # noqa: BLE001 — the preview must never 500
+            return JSONResponse({"error": "could not resolve plan"}, status_code=400)
+        try:
+            health = readiness_mod.system_health(core_config)
+        except Exception:  # noqa: BLE001
+            health = {}
+        return JSONResponse({"plan": plan.as_dict(), "health": health})
 
     # --- smart target discovery ------------------------------------------
     def _discovery_view() -> dict:

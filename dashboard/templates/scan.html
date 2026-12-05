@@ -136,16 +136,88 @@
   'full_audit': ('shield', 'Full Audit', 'Chained passive sweep across recon, Wi-Fi, capture and ESP.'),
   'wifi_scan': ('wifi', 'Wi-Fi scan', 'Passive 802.11 reconnaissance (airodump).'),
   'capture_only': ('activity', 'Packet capture', 'Passive capture + offline traffic analysis.'),
-  'esp_monitor': ('radio', 'ESP monitor', 'Ingest the ESP32-S3 wireless-attack detector.')
+  'esp_monitor': ('radio', 'ESP monitor', 'Ingest the ESP32-S3 wireless-attack detector.'),
+  'web_audit': ('shield-search', 'Web audit', 'Recon then read-only TLS/HTTP detection templates.'),
+  'vuln_audit': ('shield-search', 'Vulnerability audit', 'Recon, detection, then offline CVE matching (KEV/EPSS/CVSS).'),
+  'passive_intel': ('eye', 'Passive intel', 'Zeek observes traffic read-only — hosts, DNS, certs.'),
+  'ids_monitor': ('shield', 'IDS monitor', 'Suricata passive IDS over a capture (never inline).'),
+  'kismet_monitor': ('wifi', 'Wireless monitor', 'Kismet observe-only on a monitor adapter.'),
+  'asset_discovery': ('radar', 'Asset discovery', 'Recon then active ProjectDiscovery web recon (scope-locked).'),
+  'deep_assessment': ('radar', 'Deep assessment', 'Recon seed under the paranoid enrichment profile.'),
+  'watch': ('eye', 'Watch the network', 'Passive Zeek + Suricata + capture, observe-only.'),
+  'wireless_survey': ('wifi', 'Wireless survey', 'Kismet + adapter scan + ESP sensor, observe-only.')
 } %}
+{% macro humanize(name) %}{{ name.replace('_', ' ').replace('.', ' ')|title }}{% endmacro %}
+{% macro gib(n) %}{% if n is not none %}{{ '%.1f'|format(n / 1073741824) }} GB{% else %}—{% endif %}{% endmacro %}
 {% block content %}
 <h1>Launch a scan</h1>
 
+{# --- L2 appliance health strip ------------------------------------------- #}
+{% if health is defined and health %}
+<div class="panel" id="health-strip" style="padding:10px 14px">
+  <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;font-size:12px">
+    <span class="muted" style="font-weight:600">Appliance</span>
+    <span>Disk free: <strong id="h_disk">{{ gib(health.free_disk_bytes) }}</strong></span>
+    <span>Memory free: <strong id="h_mem">{{ gib(health.free_mem_bytes) }}</strong></span>
+    <span>Dashboard: <strong style="color:var(--green,#3fb950)">up</strong></span>
+    <span>Tunnel:
+      {% if health.tunnel_active is true %}<strong style="color:var(--green,#3fb950)">up</strong>
+      {% elif health.tunnel_active is false %}<strong style="color:var(--orange,#d29922)">down</strong>
+      {% else %}<strong class="muted">unknown</strong>{% endif %}</span>
+    {% if health.caches and health.caches.vuln %}
+    <span class="muted">CVE data: NVD {{ health.caches.vuln.nvd or '—' }} · EPSS {{ health.caches.vuln.epss or '—' }} · KEV {{ health.caches.vuln.kev or '—' }}</span>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{# --- Step 1: goal (the primary, human-facing entry point) ----------------- #}
+{% if goals is defined and goals %}
 <div class="panel">
-  <h2>Workflow</h2>
+  <h2>1 · What do you want to do?</h2>
   <div class="wf-grid stagger">
+    {% for g in goals %}
+      {% set buildable = g.workflow in (available_workflows or []) %}
+      <a class="wf-card {{ 'sel' if g.key == selected_goal }}"
+         href="/scan?goal={{ g.key }}"
+         aria-current="{{ 'true' if g.key == selected_goal else 'false' }}"
+         title="{{ 'Not available until its workflow ships' if not buildable else '' }}">
+        <span class="wf-ico">{{ icon(g.icon, 'ic-lg') }}</span>
+        <div class="wf-name">{{ g.title }}{% if not buildable %} <span class="muted" style="font-weight:400">· soon</span>{% endif %}</div>
+        <div class="wf-desc">{{ g.description }}</div>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{# --- L3 plan preview (honest, readiness-aware) ---------------------------- #}
+{% if plan is defined and plan %}
+<div class="panel" id="plan-preview">
+  <h2>Plan preview</h2>
+  <p class="muted" style="font-size:12px;margin-top:0">
+    Running <span class="mono" id="plan-workflow">{{ plan.workflow }}</span>
+    at depth <span class="mono" id="plan-profile">{{ plan.profile }}</span>.
+    Estimate: <strong id="plan-estimate">{{ plan.estimate }}</strong>
+  </p>
+  <ul class="sum-list" id="plan-steps" style="margin:8px 0">
+    {% for s in plan.steps %}
+    <li><span class="k">{{ wf_meta.get(s.module, (None, humanize(s.module)))[1] }}</span>
+      <span class="v">{% if s.available %}<span style="color:var(--green,#3fb950)">ready</span>{% else %}<span class="muted">will skip — {{ s.reason }}</span>{% endif %}</span></li>
+    {% else %}
+    <li class="muted">No steps resolved yet.</li>
+    {% endfor %}
+  </ul>
+  {% for n in plan.notes %}<div class="muted" style="font-size:12px">· {{ n }}</div>{% endfor %}
+</div>
+{% endif %}
+
+{# --- Advanced: pick a raw workflow directly (full control preserved) ------ #}
+<details class="panel" id="adv-workflows" {{ 'open' if not selected_goal }}>
+  <summary style="cursor:pointer;font-weight:600">Advanced: pick a specific workflow</summary>
+  <div class="wf-grid stagger" style="margin-top:12px">
     {% for wf in workflows %}
-      {% set m = wf_meta.get(wf, ('box', wf, 'Custom workflow.')) %}
+      {% set m = wf_meta.get(wf, ('box', humanize(wf), 'Workflow.')) %}
       <a class="wf-card {{ 'sel' if wf == workflow }}" href="/scan?workflow={{ wf }}"
          aria-current="{{ 'true' if wf == workflow else 'false' }}">
         <span class="wf-ico">{{ icon(m[0], 'ic-lg') }}</span>
@@ -156,7 +228,7 @@
   </div>
   <div class="muted" style="font-size:12px;margin-top:10px">Options below reflect the modules in
     <span class="mono">{{ workflow }}</span>.</div>
-</div>
+</details>
 
 {% if not readonly and discovery is defined %}
 <div class="panel">
@@ -270,10 +342,11 @@
   <div class="banner warn">A scan is already running —
     <a href="/run/{{ active.run_id }}/live">watch it live</a>. A new scan is rejected until it finishes.</div>
   {% endif %}
-  <form id="scan-form" method="post" action="/run/{{ workflow }}">
+  <form id="scan-form" method="post" action="/run/{{ workflow }}"
+        data-goal="{{ selected_goal }}" data-workflow="{{ workflow }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     <div style="margin-bottom:14px">
-      <label style="display:block;font-weight:600;font-size:13px">Target</label>
+      <label style="display:block;font-weight:600;font-size:13px">3 · Target</label>
       <input id="scan_target" name="target" value="{{ prefill.target }}"
              placeholder="IP / CIDR / hostname (blank = auto-detected /24)" style="min-width:300px">
       <div class="muted" style="font-size:12px">Validated server-side. Offensive modules still require the lab-authorization gate.</div>
@@ -282,7 +355,7 @@
     {# Scan Engine v4 — enrichment profile + per-run knobs (overrides the profile) #}
     {% if profiles is defined and profiles %}
     <div style="margin-bottom:12px">
-      <label style="display:block;font-weight:600;font-size:13px">Enrichment profile</label>
+      <label style="display:block;font-weight:600;font-size:13px">2 · How deep? (enrichment profile)</label>
       <select id="en_profile" name="profile">
         {% for p in profiles %}
         <option value="{{ p }}" {{ 'selected' if p == profile }}>{{ p }}</option>
@@ -614,4 +687,53 @@
   </script>
   {% endif %}
 </div>
+
+{# --- L3 live plan preview refresh (depth / target change) ----------------- #}
+{% if plan is defined and plan %}
+<script>
+(function () {
+  "use strict";
+  var form = document.getElementById("scan-form");
+  var panel = document.getElementById("plan-preview");
+  if (!form || !panel) return;
+  var prof = document.getElementById("en_profile");
+  var tgt = document.getElementById("scan_target");
+  var stepsEl = document.getElementById("plan-steps");
+  var estEl = document.getElementById("plan-estimate");
+  var profEl = document.getElementById("plan-profile");
+  var timer = null;
+  function esc(s){ var d=document.createElement("div"); d.textContent = s==null?"":String(s); return d.innerHTML; }
+  function render(plan) {
+    if (!plan) return;
+    if (profEl) profEl.textContent = plan.profile || "";
+    if (estEl) estEl.textContent = plan.estimate || "";
+    if (stepsEl) {
+      stepsEl.innerHTML = "";
+      (plan.steps || []).forEach(function (s) {
+        var li = document.createElement("li");
+        var v = s.available ? '<span style="color:var(--green,#3fb950)">ready</span>'
+                            : '<span class="muted">will skip — ' + esc(s.reason) + '</span>';
+        li.innerHTML = '<span class="k">' + esc(s.module) + '</span><span class="v">' + v + '</span>';
+        stepsEl.appendChild(li);
+      });
+      if (!(plan.steps || []).length) stepsEl.innerHTML = '<li class="muted">No steps resolved yet.</li>';
+    }
+  }
+  function refresh() {
+    var data = new URLSearchParams();
+    data.set("goal", form.getAttribute("data-goal") || "");
+    data.set("workflow", form.getAttribute("data-workflow") || "");
+    data.set("profile", prof ? prof.value : "");
+    data.set("target", tgt ? tgt.value : "");
+    fetch("/api/scan/plan", { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: data })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.plan) render(j.plan); })
+      .catch(function () {});
+  }
+  if (prof) prof.addEventListener("change", refresh);
+  if (tgt) tgt.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(refresh, 300); });
+})();
+</script>
+{% endif %}
 {% endblock %}
