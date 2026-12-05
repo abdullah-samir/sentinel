@@ -37,6 +37,7 @@ from core.config import Config
 from core.context import RunContext
 from core.events import EventBus
 from core.hardware import build_hardware
+from core import readiness as readiness_mod
 from core.schema import RunResult, make_run_id, utcnow_iso
 from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
@@ -1362,6 +1363,19 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(interfaces_mod.interfaces_panel(core_config, iface_registry))
+
+    @app.get("/api/readiness")
+    def api_readiness(request: Request):
+        """Read-only L2 readiness + appliance health for the launcher's plan
+        preview and health strip. Runs the REAL per-module runtime check (not
+        the always-True is_available) plus free disk/memory, service state and
+        the offline caches' data-dates. No scan, probe or network call."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        mods = {m: r.as_dict()
+                for m, r in readiness_mod.all_module_readiness(core_config).items()}
+        return JSONResponse({"modules": mods,
+                             "health": readiness_mod.system_health(core_config)})
 
     # --- themed error pages (HTML navigations only; API/XHR stay machine-readable) ---
     def _wants_html(request: Request) -> bool:

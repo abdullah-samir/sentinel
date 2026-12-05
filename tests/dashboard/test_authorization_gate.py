@@ -110,3 +110,21 @@ def test_settings_page_shows_toggle(tmp_path, monkeypatch):
     _login(c)
     body = c.get("/settings").text
     assert 'name="authorized_lab"' in body and "Lab authorization" in body
+
+
+# --- L2 readiness endpoint --------------------------------------------------
+def test_readiness_endpoint_requires_auth_and_reports(tmp_path, monkeypatch):
+    import core.readiness as R
+    monkeypatch.setattr(R, "_which", lambda p: "/usr/bin/nmap" if p == "nmap" else None)
+    monkeypatch.setattr(R, "_free_disk_bytes", lambda root: 9_000_000_000)
+    monkeypatch.setattr(R, "_free_mem_bytes", lambda: 2_000_000_000)
+    monkeypatch.setattr(R, "_service_active", lambda n: None)
+    _, _, app = _env(tmp_path)
+    c = TestClient(app)
+    assert c.get("/api/readiness").status_code == 401     # auth required
+    _login(c)
+    body = c.get("/api/readiness").json()
+    assert "modules" in body and "health" in body
+    assert body["modules"]["red.recon_nmap"]["ok"] is True
+    assert body["health"]["free_disk_bytes"] == 9_000_000_000
+    assert body["health"]["dashboard_active"] is True
