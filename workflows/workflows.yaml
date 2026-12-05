@@ -83,3 +83,18 @@ asset_discovery:
 deep_assessment:
   profile: paranoid
   steps: [red.recon_nmap]
+
+# Watch (Scan Engine L1) — the "watch the network" goal. PASSIVE only: Zeek
+# intel + Suricata IDS + a bounded wired capture, all observe-only. Active
+# follow-ups on anything observed stay scope-locked (fail-closed).
+watch:
+  profile: standard
+  steps: [blue.passive_intel, blue.ids_monitor, blue.capture_tshark]
+
+# Wireless survey (Scan Engine L1) — the "survey wireless" goal. Observe-only
+# radio: Kismet on a capability-detected monitor adapter (never the uplink),
+# an adapter Wi-Fi scan, and the ESP sensor. Serialized via the interface
+# registry; a busy/absent adapter is skipped with a reason.
+wireless_survey:
+  profile: standard
+  steps: [blue.kismet_monitor, red.wifi_scan, blue.esp_sensor]
