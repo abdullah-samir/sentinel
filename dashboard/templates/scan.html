@@ -345,6 +345,8 @@
   <form id="scan-form" method="post" action="/run/{{ workflow }}"
         data-goal="{{ selected_goal }}" data-workflow="{{ workflow }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="workflow" value="{{ workflow }}">
+    <input type="hidden" name="goal" value="{{ selected_goal }}">
     <div style="margin-bottom:14px">
       <label style="display:block;font-weight:600;font-size:13px">3 · Target</label>
       <input id="scan_target" name="target" value="{{ prefill.target }}"
@@ -462,6 +464,45 @@
     {% else %}
     <p class="muted">This workflow has no tunable options.</p>
     {% endfor %}
+    {# --- L5: alert me + schedule ---------------------------------------- #}
+    <fieldset style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:14px 0">
+      <legend class="muted" style="font-size:12px;padding:0 6px">Alerts &amp; scheduling</legend>
+      <label style="font-size:13px;display:block;margin-bottom:6px">
+        <input type="checkbox" id="alert_on" name="alert" value="1"
+               {{ 'checked' if prefill.options.get('alert_enabled') }}> Alert me on new:
+      </label>
+      <div style="margin:0 0 4px 18px">
+        {% for c in ['kev', 'chain', 'change'] %}
+        <label style="font-size:12px;margin-right:12px"><input type="checkbox" class="alert-cond" value="{{ c }}"
+          {{ 'checked' if (not prefill.options.get('alert_conditions')) or c in prefill.options.get('alert_conditions', []) }}> {{ c }}</label>
+        {% endfor %}
+      </div>
+      <input type="hidden" name="alert_conditions" id="alert_conditions" value="">
+      <div class="muted" style="font-size:11px;margin-left:18px">Sends via the webhook/SMTP channels configured in the environment (nothing sent if none). No secrets are stored or shown.</div>
+
+      <div style="margin-top:10px">
+        <label style="font-size:13px;font-weight:600;display:block">When</label>
+        <label style="font-size:12px;margin-right:12px"><input type="radio" name="when" value="now" checked> Run now</label>
+        <label style="font-size:12px"><input type="radio" name="when" value="schedule"> Schedule</label>
+        <div id="sched_fields" style="margin-top:8px;display:none">
+          <label style="font-size:12px">Repeat
+            <select id="sched_kind" name="kind" class="enh-select">
+              <option value="daily">daily</option>
+              <option value="weekly">weekly</option>
+            </select>
+          </label>
+          <label style="font-size:12px;margin-left:10px" id="sched_dow_wrap">Day
+            <select id="sched_dow" name="dow" class="enh-select">
+              {% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<option value="{{ loop.index0 }}">{{ d }}</option>{% endfor %}
+            </select>
+          </label>
+          <label style="font-size:12px;margin-left:10px">At
+            <input type="time" id="sched_at" name="at" value="02:00" style="width:110px"></label>
+          <div class="muted" style="font-size:11px">A scheduled scan stores this goal, depth and scope. Offensive workflows cannot be scheduled.</div>
+        </div>
+      </div>
+    </fieldset>
+
     <button class="btn primary" type="submit" {{ 'disabled' if active }}>
       {{ 'Scan in progress…' if active else 'Start scan' }}</button>
   </form>
@@ -487,6 +528,45 @@
       scopeEl.focus();
     });
     if (clear) clear.addEventListener("click", function () { scopeEl.value = ""; scopeEl.focus(); });
+  })();
+  </script>
+
+  {# --- L5 alert + schedule wiring ------------------------------------- #}
+  <script>
+  (function () {
+    "use strict";
+    var form = document.getElementById("scan-form");
+    if (!form) return;
+    var runWf = "{{ workflow }}";
+    var condBoxes = form.querySelectorAll(".alert-cond");
+    var condHidden = document.getElementById("alert_conditions");
+    function syncConds() {
+      if (!condHidden) return;
+      var v = [];
+      condBoxes.forEach(function (b) { if (b.checked) v.push(b.value); });
+      condHidden.value = v.join(",");
+    }
+    condBoxes.forEach(function (b) { b.addEventListener("change", syncConds); });
+    syncConds();
+
+    var schedFields = document.getElementById("sched_fields");
+    var kindSel = document.getElementById("sched_kind");
+    var dowWrap = document.getElementById("sched_dow_wrap");
+    function whenVal() {
+      var r = form.querySelector('input[name="when"]:checked');
+      return r ? r.value : "now";
+    }
+    function syncWhen() {
+      var sched = whenVal() === "schedule";
+      if (schedFields) schedFields.style.display = sched ? "block" : "none";
+      if (dowWrap && kindSel) dowWrap.style.display = (kindSel.value === "weekly") ? "inline" : "none";
+      // Set the action now (the confirm modal submits programmatically, which
+      // bypasses submit-event listeners) so scheduling routes to /schedule.
+      form.action = sched ? "/schedule" : ("/run/" + runWf);
+    }
+    form.querySelectorAll('input[name="when"]').forEach(function (r) { r.addEventListener("change", syncWhen); });
+    if (kindSel) kindSel.addEventListener("change", syncWhen);
+    syncWhen();
   })();
   </script>
 

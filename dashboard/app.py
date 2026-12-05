@@ -1175,7 +1175,8 @@ def create_app(core_config: Optional[Config] = None,
             options = launcher.parse_options(core_config, workflow, form)
             scheduler.create(workflow, form.get("target", ""), options,
                              form.get("kind", "interval"),
-                             every_hours=form.get("every_hours"), at=form.get("at"))
+                             every_hours=form.get("every_hours"), at=form.get("at"),
+                             dow=form.get("dow"))
         except ValueError as e:
             return HTMLResponse(f"Cannot schedule: {escape(str(e))}", status_code=400)
         return RedirectResponse("/schedule?msg=created", status_code=303)

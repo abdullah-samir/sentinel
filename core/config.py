@@ -221,6 +221,9 @@ class Config:
     # --- Scan Engine v3 (S6): alerting (core/notify.py) --------------------
     # DEFAULT OFF; secrets (webhook URL, SMTP creds) come from ENV only.
     alert_enabled: bool = False
+    # L5: which condition groups to alert on (subset of {"kev","chain","change"}).
+    # Empty = all (the notifier's default behaviour — regression-safe).
+    alert_conditions: List[str] = field(default_factory=list)
     alert_webhook_url: str = ""                     # env: SENTINEL_ALERT_WEBHOOK_URL
     alert_smtp_host: str = ""                       # env: SENTINEL_ALERT_SMTP_HOST
     alert_smtp_port: int = 587

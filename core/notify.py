@@ -85,6 +85,16 @@ def _send_email(smtp: Dict[str, str], subject: str, body: str) -> None:
 
 
 # --- condition evaluation --------------------------------------------------
+def _condition_group(kind: str) -> str:
+    """Map an internal alert-item kind to the user-facing group kev/chain/change."""
+    k = str(kind or "").lower()
+    if "kev" in k:
+        return "kev"
+    if "chain" in k:
+        return "chain"
+    return "change"             # new-high-vuln / baseline changes
+
+
 def _alert_items(ctx) -> List[dict]:
     """Alert-worthy items (deduped, deterministic). Prefers the S5 baseline
     summary; degrades to KEV + critical-chain over current findings."""
@@ -166,6 +176,12 @@ def run_alerts(ctx) -> None:
     if not channels:
         return                              # configured nothing -> strict no-op
     items = _alert_items(ctx)
+    # L5: honour a per-run condition selection (subset of kev/chain/change).
+    # Empty/unset -> all (today's behaviour).
+    selected = {str(c).strip().lower() for c in
+                (getattr(cfg, "alert_conditions", None) or []) if str(c).strip()}
+    if selected:
+        items = [i for i in items if _condition_group(i["kind"]) in selected]
     if not items:
         ctx.log.info("notify: alerting enabled but no condition met — nothing sent")
         return

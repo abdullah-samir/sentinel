@@ -49,6 +49,19 @@ def next_daily(at_hhmm: str, from_ts: float) -> float:
     return cand.timestamp()
 
 
+def next_weekly(at_hhmm: str, dow: int, from_ts: float) -> float:
+    """Next epoch for HH:MM on weekday ``dow`` (0=Mon .. 6=Sun), LOCAL tz,
+    strictly in the future."""
+    base = datetime.fromtimestamp(from_ts)
+    hh, mm = (int(x) for x in at_hhmm.split(":"))
+    cand = base.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    days_ahead = (int(dow) - cand.weekday()) % 7
+    cand += timedelta(days=days_ahead)
+    if cand <= base:
+        cand += timedelta(days=7)
+    return cand.timestamp()
+
+
 class Scheduler:
     def __init__(self, config, run_state, dash_config, lock, launch_fn,
                  clock=None, logger: Optional[logging.Logger] = None) -> None:
@@ -109,20 +122,33 @@ class Scheduler:
     def _compute_next(self, sched: dict, now: float) -> float:
         if sched.get("kind") == "daily":
             return next_daily(sched["at"], now)
+        if sched.get("kind") == "weekly":
+            return next_weekly(sched["at"], int(sched.get("dow", 0)), now)
         return now + int(sched["every_hours"]) * 3600
 
     # --- CRUD -------------------------------------------------------------
     def create(self, workflow: str, target: str, options: dict, kind: str,
-               every_hours=None, at=None) -> dict:
+               every_hours=None, at=None, dow=None) -> dict:
         with self.lock:
             if workflow not in self._known_workflows():
                 raise ValueError(f"unknown workflow: {workflow}")
             if self.is_offensive(workflow):
                 raise ValueError("offensive workflows cannot be scheduled from the dashboard")
             target = orchestrator.validate_target(target)        # ValueError on bad input
+            dow_val = None
             if kind == "daily":
                 if not valid_hhmm(at or ""):
                     raise ValueError("time must be HH:MM (24-hour)")
+                every_hours = None
+            elif kind == "weekly":
+                if not valid_hhmm(at or ""):
+                    raise ValueError("time must be HH:MM (24-hour)")
+                try:
+                    dow_val = int(dow)
+                except (TypeError, ValueError):
+                    raise ValueError("day of week must be 0 (Mon) .. 6 (Sun)")
+                if not (0 <= dow_val <= 6):
+                    raise ValueError("day of week must be 0 (Mon) .. 6 (Sun)")
                 every_hours = None
             else:
                 kind = "interval"
@@ -136,7 +162,7 @@ class Scheduler:
             now = self.clock()
             sched = {"id": uuid.uuid4().hex[:12], "workflow": workflow, "target": target,
                      "options": options or {}, "kind": kind, "every_hours": every_hours,
-                     "at": at, "last_run_id": "", "created_at": _iso(now)}
+                     "at": at, "dow": dow_val, "last_run_id": "", "created_at": _iso(now)}
             sched["next_run"] = self._compute_next(sched, now)
             self.schedules.append(sched)
             self._save()

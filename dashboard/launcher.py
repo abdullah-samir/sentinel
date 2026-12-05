@@ -290,7 +290,21 @@ def parse_options(config, workflow: str, form: dict) -> dict:
     if "scope" in form:
         from core.scope import parse_scope
         opts["scope"] = parse_scope(form.get("scope", ""))
+    # L5: alerting preference. The "alert" checkbox enables the existing notifier
+    # for this run/schedule; optional condition selection (kev/chain/change).
+    if "alert" in form:
+        opts["alert_enabled"] = _truthy(form.get("alert"))
+        conds = [c.strip().lower() for c in str(form.get("alert_conditions", "")).split(",")
+                 if c.strip().lower() in ("kev", "chain", "change")]
+        opts["alert_conditions"] = conds
+    # L5: carry the goal (metadata) so a scheduled scan stores the resolved goal.
+    if form.get("goal"):
+        opts["goal"] = str(form.get("goal"))
     return opts
+
+
+def _truthy(v) -> bool:
+    return str(v).strip().lower() in ("1", "true", "on", "yes")
 
 
 def enrichment_from_options(core_config, workflow: str, options: dict):
@@ -326,6 +340,10 @@ def config_from_options(core_config, options: dict):
             overrides[k] = options[k]
     if "scope" in options:                    # L4 authorized scope (list)
         overrides["scope"] = list(options["scope"] or [])
+    if "alert_enabled" in options:            # L5 alerting preference
+        overrides["alert_enabled"] = bool(options["alert_enabled"])
+    if "alert_conditions" in options:
+        overrides["alert_conditions"] = list(options["alert_conditions"] or [])
     return dataclasses.replace(core_config, **overrides)
 
 
