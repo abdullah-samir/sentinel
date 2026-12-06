@@ -145,6 +145,7 @@ class InterfaceRegistry:
         self._path = Path(path)
         self._lock = lock or threading.RLock()
         self._res: Dict[str, dict] = {}
+        self._mtime = None            # file mtime at last load/save (cross-process sync)
         self._load()
 
     @property
@@ -152,6 +153,12 @@ class InterfaceRegistry:
         return self._lock
 
     # --- persistence ------------------------------------------------------
+    def _file_mtime(self):
+        try:
+            return self._path.stat().st_mtime_ns
+        except OSError:
+            return None
+
     def _load(self) -> None:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -159,6 +166,15 @@ class InterfaceRegistry:
             data = {}
         if isinstance(data, dict):
             self._res = {k: v for k, v in data.items() if isinstance(v, dict)}
+        self._mtime = self._file_mtime()
+
+    def _maybe_reload(self) -> None:
+        """Re-read the file iff another PROCESS changed it since our last load/save.
+        The registry is file-backed precisely so the dashboard and the separate
+        supervisor/CLI processes coordinate; without this a release written by one
+        process is invisible to another (e.g. a torn-down AP shown as still busy)."""
+        if self._file_mtime() != self._mtime:
+            self._load()
 
     def _save(self) -> None:
         try:
@@ -166,6 +182,7 @@ class InterfaceRegistry:
             tmp = self._path.with_name(self._path.name + ".tmp")
             tmp.write_text(json.dumps(self._res, indent=2), encoding="utf-8")
             os.replace(tmp, self._path)
+            self._mtime = self._file_mtime()      # our own write: don't self-trigger a reload
         except OSError as e:  # a save failure must never crash a run
             log.warning("interface registry save failed (%s): %s", self._path, e)
 
@@ -185,12 +202,14 @@ class InterfaceRegistry:
         """Non-empty "busy" reason iff `iface` is held by a *different, alive*
         run. "" if free, held by a dead run, or held by `run_id` itself."""
         with self._lock:
+            self._maybe_reload()
             return self._busy(iface, run_id)
 
     def reservations(self) -> Dict[str, dict]:
         """Snapshot of current reservations, each annotated with `alive`. For
         read-only display — never mutates."""
         with self._lock:
+            self._maybe_reload()
             return {iface: {**r, "alive": pid_alive(r.get("pid"))}
                     for iface, r in self._res.items()}
 
@@ -206,6 +225,7 @@ class InterfaceRegistry:
         if mode not in VALID_MODES:
             mode = "monitor"
         with self._lock:
+            self._maybe_reload()
             reason = self._busy(iface, run_id)
             if reason:
                 return (False, reason)
@@ -218,6 +238,7 @@ class InterfaceRegistry:
         """Friendly name of an interface's *alive* holder, or "" if free/dead.
         Resolves the stored label, falling back to 'run <run_id>'."""
         with self._lock:
+            self._maybe_reload()
             r = self._res.get(iface)
             if not r or not pid_alive(r.get("pid")):
                 return ""
@@ -229,6 +250,7 @@ class InterfaceRegistry:
         forced release (used by the operator's "force-release" control). Returns
         True if a reservation was removed."""
         with self._lock:
+            self._maybe_reload()
             r = self._res.get(iface)
             if not r:
                 return False
@@ -244,6 +266,7 @@ class InterfaceRegistry:
         Returns the freed interfaces."""
         freed: List[str] = []
         with self._lock:
+            self._maybe_reload()
             for iface in list(self._res):
                 if self._res[iface].get("run_id") == run_id:
                     del self._res[iface]
@@ -262,6 +285,7 @@ class InterfaceRegistry:
         alive = is_alive or (lambda r: pid_alive(r.get("pid")))
         freed: List[str] = []
         with self._lock:
+            self._maybe_reload()
             for iface in list(self._res):
                 if not alive(self._res[iface]):
                     del self._res[iface]

@@ -75,6 +75,33 @@ def test_persistence_across_instances(tmp_path):
     assert reloaded.busy_reason("wlan1", "runB") != ""
 
 
+def test_cross_process_release_is_seen_by_a_live_instance(tmp_path):
+    # Two InterfaceRegistry objects on the SAME file model two processes (the
+    # dashboard and the mgmt-AP supervisor). A release by one must become visible
+    # to the other — otherwise a torn-down AP shows as "still busy" forever.
+    path = tmp_path / "data" / "state" / "interfaces.json"
+    supervisor = InterfaceRegistry(path)
+    dashboard = InterfaceRegistry(path)
+    supervisor.claim("wlan2", "mgmt-ap", mode="ap", label="management AP")
+    # the dashboard (separate instance) sees the reservation...
+    assert "wlan2" in dashboard.reservations()
+    assert dashboard.reservations()["wlan2"]["label"] == "management AP"
+    # ...and when the supervisor releases it, the dashboard reflects that live.
+    supervisor.release("wlan2", "mgmt-ap")
+    assert "wlan2" not in dashboard.reservations()       # no stale reservation
+
+
+def test_cross_process_claim_is_not_clobbered(tmp_path):
+    # A claim by one process must not be wiped when another process saves: the
+    # saver reloads the file first, so its write preserves the other's reservation.
+    path = tmp_path / "data" / "state" / "interfaces.json"
+    a = InterfaceRegistry(path)
+    b = InterfaceRegistry(path)
+    a.claim("wlan1", "runA", label="capture")
+    b.claim("wlan2", "runB", label="wifi scan")          # b was stale, but reloads on claim
+    assert set(a.reservations()) == {"wlan1", "wlan2"}   # neither reservation lost
+
+
 def test_corrupt_state_file_loads_empty(tmp_path):
     path = tmp_path / "data" / "state" / "interfaces.json"
     path.parent.mkdir(parents=True, exist_ok=True)
