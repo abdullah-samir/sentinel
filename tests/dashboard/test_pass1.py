@@ -70,13 +70,13 @@ def test_launcher_shows_workflow_appropriate_options(tmp_path):
     c = TestClient(app)
     login(c)
     recon = c.get("/scan?workflow=quick_recon").text
-    assert 'name="mode"' in recon and 'name="nmap_pn"' in recon and 'name="nmap_timing"' in recon
+    assert 'name="nmap_preset"' in recon and 'name="nmap_pn"' in recon and 'name="nmap_timing"' in recon
     assert 'name="capture_seconds"' not in recon
     cap = c.get("/scan?workflow=capture_only").text
     assert 'name="capture_seconds"' in cap and 'name="capture_filter"' in cap
-    assert 'name="mode"' not in cap
+    assert 'name="nmap_preset"' not in cap
     both = c.get("/scan?workflow=full_audit").text
-    assert 'name="mode"' in both and 'name="capture_seconds"' in both
+    assert 'name="nmap_preset"' in both and 'name="capture_seconds"' in both
 
 
 def test_launcher_passes_options_through(tmp_path, monkeypatch):
@@ -91,12 +91,12 @@ def test_launcher_passes_options_through(tmp_path, monkeypatch):
     c = TestClient(app)
     csrf = login(c)
     r = c.post("/run/quick_recon", data={
-        "target": "10.0.0.0/24", "csrf": csrf, "mode": "fast", "nmap_pn": "1",
+        "target": "10.0.0.0/24", "csrf": csrf, "nmap_preset": "quick", "nmap_pn": "1",
         "nmap_timeout": "120", "nmap_top_ports": "50", "nmap_timing": "2",
         "nmap_privileged": "1"}, follow_redirects=False)
     assert r.status_code == 303
     cfg = captured["config"]
-    assert cfg.nmap_fast is True and cfg.nmap_pn is True
+    assert cfg.nmap_preset == "quick" and cfg.nmap_pn is True
     assert cfg.nmap_timeout == 120 and cfg.nmap_top_ports == 50
     assert cfg.nmap_timing == "2" and cfg.nmap_privileged is True
 
@@ -177,11 +177,11 @@ def test_rerun_reconstructs_options(tmp_path, monkeypatch):
     c = TestClient(app)
     csrf = login(c)
     r = c.post("/run/quick_recon", data={"target": "10.1.2.0/24", "csrf": csrf,
-               "mode": "full", "nmap_timeout": "77"}, follow_redirects=False)
+               "nmap_preset": "standard", "nmap_timeout": "77"}, follow_redirects=False)
     run_id = r.headers["location"].rsplit("/run/", 1)[1].rsplit("/live", 1)[0]
     page = c.get(f"/scan?rerun={run_id}").text
     assert 'value="10.1.2.0/24"' in page                       # target prefilled
-    assert 'value="full" selected' in page or 'value="full"  selected' in page
+    assert 'value="standard" checked' in page                  # preset radio prefilled
     assert 'value="77"' in page                                # timeout prefilled
 
 

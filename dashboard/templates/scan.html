@@ -55,6 +55,7 @@
   <div style="margin-bottom:10px">
     <label style="display:block;font-weight:600;font-size:13px">{{ spec.label }}
       {% if spec.root %}<span class="muted">(requires root{{ ' — unavailable here' if root_locked }})</span>{% endif %}
+      {% if spec.from_settings %}<span class="muted" style="font-weight:400;font-size:11px;border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:4px">default from <a href="/settings">Settings</a></span>{% endif %}
     </label>
     {% if spec.kind == 'bool' %}
       <label style="font-weight:400"><input type="checkbox" name="{{ spec.key }}" value="1" {{ 'checked' if val }} {{ 'disabled' if root_locked }}> enable</label>
@@ -370,7 +371,7 @@
     {# Scan Engine v4 — enrichment profile + per-run knobs (overrides the profile) #}
     {% if profiles is defined and profiles %}
     <div style="margin-bottom:12px">
-      <label style="display:block;font-weight:600;font-size:13px">2 · How deep? (enrichment profile)</label>
+      <label style="display:block;font-weight:600;font-size:13px">2 · Enrichment depth (how much follow-up chaining)</label>
       <select id="en_profile" name="profile">
         {% for p in profiles %}
         <option value="{{ p }}" {{ 'selected' if p == profile }}>{{ p }}</option>

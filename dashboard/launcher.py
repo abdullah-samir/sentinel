@@ -17,23 +17,20 @@ from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
 from core.workflows import load_workflows, profile_for
 from dashboard.manage import safe_path, valid_run_id
 
-# Per-module option groups. `key` is the form field; for most it is also the
-# Config attribute (except "mode" -> nmap_fast). kind: bool|int|choice|text.
+# Per-module option groups. `key` is the form field and the Config attribute.
+# kind: bool|int|choice|text. The one scan-scope control is `nmap_preset`; the
+# Advanced per-field controls below it (-sV, top-ports, technique) override it.
 OPTION_GROUPS = {
     "red.recon_nmap": [
-        {"key": "nmap_preset", "label": "Preset", "kind": "choice", "default": "",
+        {"key": "nmap_preset", "label": "Nmap scan scope", "kind": "choice", "default": "",
          "group": "Preset", "impact": "varies",
-         "choices": [("", "Custom (use the fields below)"), ("quick", "Quick"),
-                     ("standard", "Standard"), ("thorough", "Thorough"),
-                     ("deep", "Deep — all ports")],
-         "help": "One-click profile. Advanced options below override it per field."},
-        {"key": "mode", "label": "Scan depth", "kind": "choice", "default": "auto",
-         "group": "Depth",
-         "choices": [("auto", "Auto (fast for /24+, full for one host)"),
-                     ("fast", "Fast (top-100, no version)"),
-                     ("full", "Full (top-1000 + service versions)")],
-         "help": "Fast skips version detection; full is slower but detailed.",
-         "impact": "fast → slower"},
+         "choices": [("", "Auto — sizes to target (fields below override)"),
+                     ("quick", "Quick (top-100, no version)"),
+                     ("standard", "Standard (top-1000 + versions)"),
+                     ("thorough", "Thorough (+ more scripts, higher intensity)"),
+                     ("deep", "Deep — all 65535 ports")],
+         "help": "The one scan-scope control. Auto picks fast for a /24+ and full "
+                 "for a single host; the Advanced fields below override it per field."},
         # --- host discovery ---
         {"key": "nmap_ping_only", "label": "Ping sweep only (-sn)", "kind": "bool",
          "default": False, "group": "Host discovery", "impact": "fast",
@@ -44,8 +41,9 @@ OPTION_GROUPS = {
         # --- port selection ---
         {"key": "nmap_top_ports", "label": "Top ports", "kind": "int",
          "default": 0, "min": 0, "max": 65535, "group": "Ports",
-         "impact": "more ports → slower",
-         "help": "0 = preset default (100 quick / 1000 standard). Else scan the N most common."},
+         "impact": "more ports → slower", "from_settings": True,
+         "help": "0 = scan-scope default (100 quick / 1000 standard). Else scan the N most "
+                 "common. Pre-filled from Settings → change to override for this run."},
         {"key": "nmap_all_ports", "label": "All 65535 ports (-p-)", "kind": "bool",
          "default": False, "group": "Ports", "impact": "very slow", "slow": True,
          "help": "Scan every TCP port. Very slow — use on one host, not a subnet."},
@@ -65,12 +63,14 @@ OPTION_GROUPS = {
          "help": "One technique at a time. SYN/UDP/ACK need raw sockets (root)."},
         {"key": "nmap_privileged", "label": "Privileged mode (-sS/-O)", "kind": "bool",
          "default": False, "group": "Scan technique", "root": True, "impact": "—",
-         "help": "Enable SYN + OS detection; only effective when the scanner runs as root."},
+         "from_settings": True,
+         "help": "Enable SYN + OS detection; only effective when the scanner runs as root. "
+                 "Pre-filled from Settings → change to override for this run."},
         # --- version detection ---
         {"key": "nmap_version", "label": "Service/version detection (-sV)", "kind": "choice",
          "default": "", "group": "Version detection", "impact": "slower",
-         "choices": [("", "Preset default"), ("on", "On (-sV)"), ("off", "Off")],
-         "help": "Probe open ports for the exact product/version."},
+         "choices": [("", "Scan-scope default"), ("on", "On (-sV)"), ("off", "Off")],
+         "help": "Probe open ports for the exact product/version. Overrides the scan scope."},
         {"key": "nmap_version_intensity", "label": "Version intensity (0–9)", "kind": "choice",
          "default": "", "group": "Version detection", "impact": "higher → slower",
          "requires": "nmap_version=on",
@@ -92,13 +92,16 @@ OPTION_GROUPS = {
          "help": "Nmap Scripting Engine. Vuln/intrusive scripts are slower and actively probe."},
         # --- timing ---
         {"key": "nmap_timing", "label": "Timing", "kind": "choice", "default": "4",
-         "group": "Timing", "impact": "T0 slow → T5 fastest",
+         "group": "Timing", "impact": "T0 slow → T5 fastest", "from_settings": True,
          "choices": [("0", "T0 — paranoid"), ("1", "T1 — sneaky"), ("2", "T2 — polite"),
                      ("3", "T3 — normal"), ("4", "T4 — aggressive"), ("5", "T5 — insane")],
-         "help": "nmap -T template (0 slowest/stealthiest, 5 fastest)."},
+         "help": "nmap -T template (0 slowest/stealthiest, 5 fastest). "
+                 "Pre-filled from Settings → change to override for this run."},
         {"key": "nmap_timeout", "label": "Per-host timeout (s)", "kind": "int",
          "default": 300, "min": 0, "max": 3600, "group": "Timing", "impact": "—",
-         "help": "nmap --host-timeout; 0 disables (a host can then run unbounded)."},
+         "from_settings": True,
+         "help": "nmap --host-timeout; 0 disables (a host can then run unbounded). "
+                 "Pre-filled from Settings → change to override for this run."},
     ],
     "red.wifi_scan": [
         {"key": "wifi_scan_seconds", "label": "Duration (s)", "kind": "int",
@@ -123,8 +126,8 @@ OPTION_GROUPS = {
     ],
 }
 
-# Config attributes copied straight from options (besides mode->nmap_fast and the
-# tristate/intensity transforms handled in config_from_options).
+# Config attributes copied straight from options (besides the tristate/intensity
+# transforms handled in config_from_options).
 _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_top_ports", "nmap_timing",
                 "nmap_privileged", "nmap_preset", "nmap_scan_type", "nmap_ping_only",
                 "nmap_all_ports", "nmap_port_spec", "nmap_scripts",
@@ -171,13 +174,9 @@ _DEFAULT_FROM_CONFIG = {
 
 def _resolve(spec: dict, config) -> dict:
     s = dict(spec)
-    if spec["key"] == "mode":
-        s["default"] = {None: "auto", True: "fast", False: "full"}.get(
-            getattr(config, "nmap_fast", None), "auto")
-    else:
-        attr = _DEFAULT_FROM_CONFIG.get(spec["key"])
-        if attr and hasattr(config, attr):
-            s["default"] = getattr(config, attr)
+    attr = _DEFAULT_FROM_CONFIG.get(spec["key"])
+    if attr and hasattr(config, attr):
+        s["default"] = getattr(config, attr)
     return s
 
 
@@ -324,8 +323,6 @@ def enrichment_from_options(core_config, workflow: str, options: dict):
 def config_from_options(core_config, options: dict):
     """Return a COPY of core_config with per-run overrides applied (no mutation)."""
     overrides = {}
-    if "mode" in options:
-        overrides["nmap_fast"] = {"auto": None, "fast": True, "full": False}.get(options["mode"])
     # tristate choices "" / "on" / "off" -> None / True / False
     _tri = {"": None, "on": True, "off": False}
     for k in ("nmap_version", "nmap_os"):
