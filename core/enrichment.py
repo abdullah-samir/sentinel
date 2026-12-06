@@ -31,10 +31,12 @@ ENRICH_CATEGORIES: FrozenSet[str] = frozenset({
 })
 ALL_CATEGORIES: FrozenSet[str] = BASE_CATEGORIES | ENRICH_CATEGORIES
 
-# NSE script categories a run may select (E3). Subset of nmap's safe-ish sets.
-# "dos" is selectable only via the Advanced panel (an explicit override) and is
-# NEVER in any profile default — not even "max" — so it is excluded by default.
-NSE_CATEGORY_CHOICES: FrozenSet[str] = frozenset({"safe", "default", "discovery", "vuln", "dos"})
+# NSE script categories a run may select (E3) — the FULL standard nmap set, with
+# per-category descriptions + a danger/gated model in core.nse. Dangerous/gated
+# categories (dos/exploit/brute/fuzzer/auth/external/intrusive) only actually run
+# when the offensive (lab-authorization) gate is open. The non-"max" profiles keep
+# a safe default set; the "max" profile (full_spectrum) enables them ALL.
+from core.nse import ALL_NSE_CATEGORIES as NSE_CATEGORY_CHOICES  # noqa: E402
 
 DEFAULT_PROFILE = "standard"
 
@@ -114,11 +116,13 @@ PROFILE_PRESETS: Dict[str, ProfilePreset] = {
     # fixpoint_loop + adaptive_depth (already in ALL_CATEGORIES), UNCAPPED
     # depth/tasks/wall-clock (0 == no ceiling; convergence + dedup terminate it),
     # auto-authorized within scope (no gate prompt), and credentialed checks
-    # requested. NSE = safe/default/discovery/vuln (dos stays Advanced-only).
+    # requested. NSE = EVERY category (including dos/exploit/brute/fuzzer) so
+    # full_spectrum runs the deepest possible NSE; they execute because "max"
+    # auto-authorizes the gate in scope.
     "max": ProfilePreset(
         max_depth=0, max_total_tasks=0, wall_clock_seconds=0,
         categories=ALL_CATEGORIES,
-        nse_categories=frozenset({"safe", "default", "discovery", "vuln"}),
+        nse_categories=NSE_CATEGORY_CHOICES,
         auto_authorize=True, credentialed=True),
 }
 PROFILES = tuple(PROFILE_PRESETS)   # ("quick","standard","deep","paranoid","max")

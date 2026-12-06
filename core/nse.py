@@ -12,11 +12,71 @@ only the subset the run enabled (``nse_categories``). Any script flagged
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, List, Optional
 
-# The NSE categories a Sentinel run may select (mirrors enrichment.NSE_CATEGORY_CHOICES).
+# The curated, service-aware catalog below only vets these four "safe-ish"
+# categories. Everything else runs as raw `nmap --script <category>` tokens,
+# gated behind the offensive (lab-authorization) gate — see plugins/red/nse_enum.
 NSE_CATEGORIES: FrozenSet[str] = frozenset({"safe", "default", "discovery", "vuln"})
+CURATED_NSE_CATEGORIES: FrozenSet[str] = NSE_CATEGORIES
+
+# The FULL standard nmap NSE category set, with launcher metadata + a safety model.
+#   danger: "" (safe) | "caution" | "danger"
+#   gated : requires the offensive gate before it will actually run
+# Ordered safe -> dangerous so the picker reads top-to-bottom by risk.
+NSE_CATEGORY_META: "OrderedDict[str, dict]" = OrderedDict([
+    ("safe",      {"desc": "Read-only checks that won't crash targets or flood bandwidth.",
+                   "danger": "", "gated": False}),
+    ("default",   {"desc": "The -sC default set: useful, safe, and reasonably quick.",
+                   "danger": "", "gated": False}),
+    ("discovery", {"desc": "Actively query services for more info (shares, dirs, SNMP, DNS).",
+                   "danger": "", "gated": False}),
+    ("version",   {"desc": "Extensions that refine service/version detection (runs under -sV).",
+                   "danger": "", "gated": False}),
+    ("broadcast", {"desc": "Find more hosts/services by broadcasting on the local network.",
+                   "danger": "", "gated": False}),
+    ("malware",   {"desc": "Detect malware, backdoors, and already-compromised hosts.",
+                   "danger": "caution", "gated": False}),
+    ("vuln",      {"desc": "Check for known vulnerabilities; a few probes are intrusive.",
+                   "danger": "caution", "gated": False}),
+    ("auth",      {"desc": "Test authentication: anonymous access and default/guessable creds.",
+                   "danger": "caution", "gated": True}),
+    ("external",  {"desc": "Sends target data to THIRD-PARTY services (whois, Shodan…). Privacy risk.",
+                   "danger": "caution", "gated": True}),
+    ("intrusive", {"desc": "May crash services, use heavy resources, or look hostile to an IDS.",
+                   "danger": "caution", "gated": True}),
+    ("brute",     {"desc": "Brute-force credential guessing — noisy and can lock accounts.",
+                   "danger": "danger", "gated": True}),
+    ("fuzzer",    {"desc": "Send malformed/random input to find bugs — can crash services; slow.",
+                   "danger": "danger", "gated": True}),
+    ("exploit",   {"desc": "Actively exploit vulnerabilities — can compromise or alter targets.",
+                   "danger": "danger", "gated": True}),
+    ("dos",       {"desc": "Denial-of-service checks — can crash or hang the target service.",
+                   "danger": "danger", "gated": True}),
+])
+ALL_NSE_CATEGORIES: FrozenSet[str] = frozenset(NSE_CATEGORY_META)
+
+
+def nse_category_meta_public() -> List[dict]:
+    """Ordered ``[{name, desc, danger, gated}]`` for the launcher's NSE picker."""
+    return [{"name": k, **v} for k, v in NSE_CATEGORY_META.items()]
+
+
+def permitted_categories(categories, *, gate_ok: bool) -> List[str]:
+    """The selected categories allowed to actually run: gated (dangerous/intrusive)
+    categories are dropped unless the offensive gate is open. Sorted + validated."""
+    cats = frozenset(categories or ()) & ALL_NSE_CATEGORIES
+    return sorted(c for c in cats if gate_ok or not NSE_CATEGORY_META[c]["gated"])
+
+
+def extra_categories(categories, *, gate_ok: bool) -> List[str]:
+    """Permitted categories OUTSIDE the curated catalog — run as raw nmap
+    ``--script <category>`` tokens alongside the vetted service-aware scripts, so
+    e.g. ``exploit``/``dos``/``brute`` genuinely execute (when the gate allows)."""
+    return [c for c in permitted_categories(categories, gate_ok=gate_ok)
+            if c not in CURATED_NSE_CATEGORIES]
 
 
 @dataclass(frozen=True)

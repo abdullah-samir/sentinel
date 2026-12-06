@@ -3,8 +3,8 @@
 {% block title %}Scan{% endblock %}
 {% macro field(spec) %}
   {% set val = prefill.options.get(spec.key, spec.default) %}
-  <div style="margin-bottom:12px">
-    <label for="f_{{ spec.key }}" style="display:block;font-weight:600;font-size:13px">{{ spec.label }}</label>
+  <div style="margin-bottom:12px" title="{{ spec.help }}{% if spec.impact %} · time impact: {{ spec.impact }}{% endif %}">
+    <label for="f_{{ spec.key }}" style="display:block;font-weight:600;font-size:13px;cursor:help">{{ spec.label }}</label>
     {% if spec.kind == 'bool' %}
       <label style="font-weight:400"><input type="checkbox" id="f_{{ spec.key }}" name="{{ spec.key }}" value="1" {{ 'checked' if val }}> enable</label>
     {% elif spec.key in ('wifi_scan_seconds', 'capture_seconds') %}
@@ -38,8 +38,8 @@
 {% endmacro %}
 {% macro iface_picker(spec) %}
   {% set val = prefill.options.get(spec.key, spec.default) %}
-  <div style="margin-bottom:12px">
-    <label for="f_{{ spec.key }}" style="display:block;font-weight:600;font-size:13px">{{ spec.label }}</label>
+  <div style="margin-bottom:12px" title="{{ spec.help }}">
+    <label for="f_{{ spec.key }}" style="display:block;font-weight:600;font-size:13px;cursor:help">{{ spec.label }}</label>
     <select id="f_{{ spec.key }}" name="{{ spec.key }}" class="enh-select">
       <option value="" {{ 'selected' if not val }}>Auto-detect (by chipset)</option>
       {% for c in iface_choices %}
@@ -52,8 +52,8 @@
 {% macro recon_control(spec) %}
   {% set val = prefill.options.get(spec.key, spec.default) %}
   {% set root_locked = spec.root and not privileged %}
-  <div style="margin-bottom:10px">
-    <label style="display:block;font-weight:600;font-size:13px">{{ spec.label }}
+  <div style="margin-bottom:10px" title="{{ spec.help }}{% if spec.impact %} · time impact: {{ spec.impact }}{% endif %}">
+    <label style="display:block;font-weight:600;font-size:13px;cursor:help">{{ spec.label }}
       {% if spec.root %}<span class="muted">(requires root{{ ' — unavailable here' if root_locked }})</span>{% endif %}
       {% if spec.from_settings %}<span class="muted" style="font-weight:400;font-size:11px;border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:4px">default from <a href="/settings">Settings</a></span>{% endif %}
     </label>
@@ -384,11 +384,11 @@
       <div style="padding:8px 2px">
         <fieldset style="border:1px solid var(--line,#333);border-radius:6px;padding:8px">
           <legend style="font-size:12px">Loop budgets — absolute ceilings</legend>
-          <label style="font-size:12px">Max depth
+          <label style="font-size:12px;cursor:help" title="How many enrichment hops deep a single host may be chased (0 in the max profile = uncapped; convergence + dedup still terminate it).">Max depth
             <input type="number" name="en_max_depth" min="1" max="50" value="{{ enrichment.max_depth }}" style="width:70px"></label>
-          <label style="font-size:12px;margin-left:10px">Max total tasks
+          <label style="font-size:12px;margin-left:10px;cursor:help" title="Hard ceiling on total triggered enrichment tasks for the whole run (0 in max = uncapped).">Max total tasks
             <input type="number" name="en_max_total_tasks" min="1" max="100000" value="{{ enrichment.max_total_tasks }}" style="width:90px"></label>
-          <label style="font-size:12px;margin-left:10px">Wall-clock (s)
+          <label style="font-size:12px;margin-left:10px;cursor:help" title="Overall wall-clock budget in seconds for the enrichment loop (0 in max = uncapped).">Wall-clock (s)
             <input type="number" name="en_wall_clock_seconds" min="1" max="86400" value="{{ enrichment.wall_clock_seconds }}" style="width:90px"></label>
           <div class="muted" style="font-size:11px">The fixpoint loop never exceeds these; adaptive depth only reallocates within them.</div>
         </fieldset>
@@ -400,9 +400,22 @@
           {% endfor %}
           </div>
           <input type="hidden" name="en_categories" id="en_categories" value="{{ enrichment.enabled_categories | join(',') }}">
-          <label style="font-size:12px;display:block;margin-top:6px">NSE script categories
-            <input type="text" id="en_nse_categories" name="en_nse_categories" value="{{ enrichment.nse_categories | join(',') }}" style="min-width:220px" placeholder="safe,default,discovery,vuln"></label>
-          <div class="muted" style="font-size:11px">Intrusive / offensive categories still require the lab-authorization gate.</div>
+          <div style="font-size:12px;font-weight:600;margin-top:10px">NSE script categories
+            <span class="muted" style="font-weight:400">— tick any; they all run together this run (hover for what each does)</span></div>
+          <div id="en_nse_boxes" style="margin-top:4px">
+          {% for m in (nse_category_meta or []) %}
+            <label title="{{ m.desc }}{% if m.gated %} — requires the lab-authorization gate{% endif %}" style="display:flex;align-items:center;gap:7px;font-size:12px;margin:3px 0;cursor:help">
+              <input type="checkbox" class="nse-cat" value="{{ m.name }}" {{ 'checked' if m.name in enrichment.nse_categories }}>
+              <span style="min-width:74px;font-family:monospace">{{ m.name }}</span>
+              {% if m.danger == 'danger' %}<span style="color:#ff6b6b;font-weight:700;font-size:10px;letter-spacing:.5px;min-width:78px">DANGEROUS</span>
+              {% elif m.danger == 'caution' %}<span style="color:var(--orange,#e0a030);font-weight:600;font-size:10px;letter-spacing:.5px;min-width:78px">CAUTION</span>
+              {% else %}<span style="min-width:78px"></span>{% endif %}
+              <span class="muted" style="font-size:11px">{{ m.desc }}</span>
+            </label>
+          {% endfor %}
+          </div>
+          <input type="hidden" name="en_nse_categories" id="en_nse_categories" value="{{ enrichment.nse_categories | join(',') }}">
+          <div class="muted" style="font-size:11px;margin-top:4px">Categories marked DANGEROUS/CAUTION actually run only when the lab-authorization gate is open; otherwise they're skipped with a reason. full_spectrum (max) ticks them all.</div>
           <button type="button" id="en_reset" class="btn-ghost" style="margin-top:8px;font-size:12px">Reset to profile defaults</button>
         </fieldset>
       </div>
@@ -412,8 +425,12 @@
     (function(){
       var boxes = document.querySelectorAll('.en-cat');
       var hidden = document.getElementById('en_categories');
-      function sync(){ if(!hidden) return; var v=[]; boxes.forEach(function(b){ if(b.checked) v.push(b.value); }); hidden.value = v.join(','); }
+      var nseBoxes = document.querySelectorAll('.nse-cat');
+      var nseHidden = document.getElementById('en_nse_categories');
+      function join(sel){ var v=[]; sel.forEach(function(b){ if(b.checked) v.push(b.value); }); return v.join(','); }
+      function sync(){ if(hidden) hidden.value = join(boxes); if(nseHidden) nseHidden.value = join(nseBoxes); }
       boxes.forEach(function(b){ b.addEventListener('change', sync); });
+      nseBoxes.forEach(function(b){ b.addEventListener('change', sync); });
       var f = document.getElementById('scan-form'); if (f) f.addEventListener('submit', sync);
       // E9: reset every enrichment knob to the selected profile's defaults.
       var presets = {}; try { presets = JSON.parse(document.getElementById('en_presets').textContent || '{}'); } catch(e){}
@@ -426,7 +443,8 @@
         if (p.wall_clock_seconds != null) setField('en_wall_clock_seconds', p.wall_clock_seconds);
         var cats = p.categories || [];
         boxes.forEach(function(b){ b.checked = cats.indexOf(b.value) >= 0; });
-        setField('en_nse_categories', (p.nse_categories || []).join(','));
+        var nse = p.nse_categories || [];
+        nseBoxes.forEach(function(b){ b.checked = nse.indexOf(b.value) >= 0; });
         sync();
       });
     })();

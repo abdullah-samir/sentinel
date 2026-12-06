@@ -166,6 +166,37 @@ def test_intrusive_runs_with_gate(tmp_path, monkeypatch):
     assert any(f.type == "nse_vuln" for f in store.findings())
 
 
+def test_extra_categories_run_as_raw_script_tokens_with_gate(tmp_path, monkeypatch):
+    # A dangerous category (exploit) the curated catalog has no script for must
+    # still run — as a raw `--script exploit` token — when the gate is open.
+    calls = []
+    _mock(monkeypatch, _SSL_XML, calls)
+    monkeypatch.setenv("SENTINEL_AUTHORIZED", "1")
+    cfg = _cfg(tmp_path, authorized_lab=True)
+    ctx, _ = _ctx(tmp_path, cfg, target="10.10.1.7",
+                  trigger={"rule": "nse-enum-service", "port": 443,
+                           "options": {"service": "https"}, "depth": 1},
+                  nse_cats=["safe", "exploit", "dos"])
+    NseEnum().run(ctx)
+    joined = " ".join(" ".join(a) for a in calls)
+    assert "exploit" in joined and "dos" in joined       # raw category tokens on the CLI
+
+
+def test_extra_dangerous_categories_withheld_without_gate(tmp_path, monkeypatch):
+    # Without the gate, exploit/dos are dropped; only the curated safe scripts run.
+    calls = []
+    _mock(monkeypatch, _SSL_XML, calls)
+    cfg = _cfg(tmp_path)                                 # authorized_lab False
+    ctx, _ = _ctx(tmp_path, cfg, target="10.10.1.7",
+                  trigger={"rule": "nse-enum-service", "port": 443,
+                           "options": {"service": "https"}, "depth": 1},
+                  nse_cats=["safe", "exploit", "dos"])
+    NseEnum().run(ctx)
+    joined = " ".join(" ".join(a) for a in calls)
+    assert "exploit" not in joined and "dos" not in joined
+    assert "ssl-cert" in joined                          # the safe curated scripts still run
+
+
 def test_standalone_scope_lock(tmp_path, monkeypatch):
     calls = []
     _mock(monkeypatch, _SSL_XML, calls)

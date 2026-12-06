@@ -45,6 +45,7 @@ from core.state import (get_interface_registry, interface_safety_check,
 from core.store import Store
 from core.enrichment import (ALL_CATEGORIES, CATEGORY_HELP, PROFILES,
                              profile_presets_public, resolve_options)
+from core.nse import nse_category_meta_public
 from core.workflows import load_workflows, profile_for
 from core import goals as goals_mod
 from dashboard.auth import (
@@ -604,6 +605,7 @@ def create_app(core_config: Optional[Config] = None,
                       profiles=PROFILES, profile=sel_profile, enrichment=enrichment,
                       all_categories=sorted(ALL_CATEGORIES),
                       category_help=CATEGORY_HELP,
+                      nse_category_meta=nse_category_meta_public(),
                       profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
                       scan_estimate=_recon_estimate(core_config, prefill.get("target", "")),

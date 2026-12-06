@@ -25,7 +25,8 @@ from shutil import which
 from typing import List, Optional, Tuple
 
 from core.module import Manifest, Module
-from core.nse import parse_nmap_xml, script_is_vuln, select_scripts
+from core.nse import (extra_categories, parse_nmap_xml, script_is_vuln,
+                      select_scripts)
 from core.registry import register
 from core.schema import Severity
 
@@ -159,16 +160,22 @@ class NseEnum(Module):
             targets = targets[:max_targets]
         max_scripts = int(getattr(cfg, "nse_max_scripts", 20) or 20)
 
+        # The extra (non-curated) categories the run enabled — exploit/dos/brute/
+        # fuzzer/auth/… — run as raw `nmap --script <category>` tokens, gated. They
+        # are the same for every target this run, so compute them once.
+        extra = extra_categories(cats, gate_ok=gate)
+
         n_findings = 0
         for host, port, name in targets:
-            scripts = select_scripts(name, port, cats, gate_ok=gate)
-            if not scripts:
-                continue
+            scripts = select_scripts(name, port, cats, gate_ok=gate)   # curated, vetted
             if len(scripts) > max_scripts:
                 scripts = scripts[:max_scripts]
+            spec = scripts + extra                     # mixed script-ids + categories
+            if not spec:
+                continue
             try:
-                xml = run_nse(host, port, scripts, cfg)
-                n_findings += self._emit(ctx, host, port, scripts, xml)
+                xml = run_nse(host, port, spec, cfg)
+                n_findings += self._emit(ctx, host, port, spec, xml)
             except Exception as e:  # noqa: BLE001 — never crash the run
                 ctx.log.error("nse_enum: %s:%s failed: %s", host, port, e)
                 ctx.store.add_finding(
