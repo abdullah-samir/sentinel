@@ -46,9 +46,12 @@ def _page(tmp_path):
 
 def test_options_ui_renders_all_groups(tmp_path):
     body = _page(tmp_path)
+    # "NSE scripts" is intentionally NOT a recon group: NSE selection lives only in
+    # the enrichment "NSE script categories" (service-aware red.nse_enum).
     for group in ("Host discovery", "Ports", "Scan technique", "Version detection",
-                  "OS detection", "NSE scripts", "Timing"):
+                  "OS detection", "Timing"):
         assert group in body, group
+    assert 'name="nmap_scripts"' not in body
     assert "Advanced options" in body
     # presets one-click
     assert 'name="nmap_preset"' in body
@@ -104,11 +107,10 @@ def test_estimate_endpoint_shows_categories_and_drivers(tmp_path):
                   data={"workflow": "quick_recon", "target": "10.0.0.5",
                         "nmap_all_ports": "1"}).json()
     assert allp["category"] == "very-slow" and "all 65535 ports" in allp["drivers"]
-    # vuln scripts -> intrusive flag
-    vuln = c.post("/api/scan/estimate",
-                  data={"workflow": "quick_recon", "target": "10.0.0.5",
-                        "nmap_scripts": "vuln"}).json()
-    assert vuln["intrusive"] is True
+    # NSE scripts are no longer a recon-inline launcher field (NSE lives in the
+    # enrichment "NSE script categories" that drives red.nse_enum); recon-level
+    # vuln-scripts -> intrusive is covered in tests/red/test_recon_nmap.py.
+    assert 'name="nmap_scripts"' not in c.get("/scan?workflow=quick_recon").text
 
 
 def test_estimate_endpoint_requires_auth(tmp_path):

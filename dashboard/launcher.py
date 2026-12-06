@@ -81,15 +81,11 @@ OPTION_GROUPS = {
          "group": "OS detection", "root": True, "impact": "slower",
          "choices": [("", "Preset default"), ("on", "On (-O) — root"), ("off", "Off")],
          "help": "Fingerprint the operating system. Needs root (raw packets)."},
-        # --- NSE scripts ---
-        {"key": "nmap_scripts", "label": "NSE scripts", "kind": "choice", "default": "",
-         "group": "NSE scripts", "impact": "slower (vuln = slow/intrusive)",
-         "choices": [("", "None"), ("default", "Default (-sC)"),
-                     ("default,safe", "Default + safe"),
-                     ("default,safe,discovery", "Default + safe + discovery"),
-                     ("vuln", "Vulnerability scripts — intrusive")],
-         "intrusive_choices": ["vuln"],
-         "help": "Nmap Scripting Engine. Vuln/intrusive scripts are slower and actively probe."},
+        # NSE scripts are NOT a recon-inline launcher control: NSE selection lives in
+        # ONE place — the "NSE script categories" enrichment option, which drives the
+        # service-aware red.nse_enum module. The recon scan still runs its scope/preset
+        # default scripts (Thorough/Deep include default,safe,discovery). The
+        # nmap_scripts Config field remains for presets + the CLI.
         # --- timing ---
         {"key": "nmap_timing", "label": "Timing", "kind": "choice", "default": "4",
          "group": "Timing", "impact": "T0 slow → T5 fastest", "from_settings": True,
@@ -130,7 +126,7 @@ OPTION_GROUPS = {
 # transforms handled in config_from_options).
 _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_top_ports", "nmap_timing",
                 "nmap_privileged", "nmap_preset", "nmap_scan_type", "nmap_ping_only",
-                "nmap_all_ports", "nmap_port_spec", "nmap_scripts",
+                "nmap_all_ports", "nmap_port_spec",
                 "capture_seconds", "capture_iface",
                 "capture_filter", "capture_max_packets",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface")
