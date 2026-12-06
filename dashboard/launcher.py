@@ -98,6 +98,24 @@ OPTION_GROUPS = {
          "from_settings": True,
          "help": "nmap --host-timeout; 0 disables (a host can then run unbounded). "
                  "Pre-filled from Settings → change to override for this run."},
+        # --- performance / detail ---
+        {"key": "nmap_min_rate", "label": "Min packet rate (--min-rate)", "kind": "int",
+         "default": 0, "min": 0, "max": 100000, "group": "Performance / detail",
+         "impact": "higher → faster, noisier",
+         "help": "Force nmap to send at least N packets/sec. 0 = nmap decides. Raising "
+                 "it speeds up a big scan but is louder and can stress slow links."},
+        {"key": "nmap_max_retries", "label": "Max retries (--max-retries)", "kind": "choice",
+         "default": "", "group": "Performance / detail", "impact": "higher → slower, thorougher",
+         "choices": [("", "nmap default")] + [(str(i), str(i)) for i in range(0, 11)],
+         "help": "How many times nmap re-probes a port before giving up. Lower = faster "
+                 "but can miss ports on a lossy network; higher = more thorough, slower."},
+        {"key": "nmap_traceroute", "label": "Trace route (--traceroute)", "kind": "bool",
+         "default": False, "group": "Performance / detail", "impact": "slightly slower",
+         "help": "Trace the network path to each host (adds hop/topology info to the run)."},
+        {"key": "nmap_reason", "label": "Show port-state reason (--reason)", "kind": "bool",
+         "default": False, "group": "Performance / detail", "impact": "—",
+         "help": "Record WHY each port is open/closed/filtered (the packet that decided it) "
+                 "as extra evidence."},
     ],
     "red.wifi_scan": [
         {"key": "wifi_scan_seconds", "label": "Duration (s)", "kind": "int",
@@ -127,6 +145,7 @@ OPTION_GROUPS = {
 _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_top_ports", "nmap_timing",
                 "nmap_privileged", "nmap_preset", "nmap_scan_type", "nmap_ping_only",
                 "nmap_all_ports", "nmap_port_spec",
+                "nmap_min_rate", "nmap_traceroute", "nmap_reason",
                 "capture_seconds", "capture_iface",
                 "capture_filter", "capture_max_packets",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface")
@@ -328,6 +347,10 @@ def config_from_options(core_config, options: dict):
     if "nmap_version_intensity" in options:
         v = options["nmap_version_intensity"]
         overrides["nmap_version_intensity"] = int(v) if str(v).strip() != "" else None
+    # max-retries "" -> None (nmap default), else int
+    if "nmap_max_retries" in options:
+        v = options["nmap_max_retries"]
+        overrides["nmap_max_retries"] = int(v) if str(v).strip() != "" else None
     for k in _CONFIG_KEYS:
         if k in options:
             overrides[k] = options[k]

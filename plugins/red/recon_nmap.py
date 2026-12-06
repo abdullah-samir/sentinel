@@ -335,6 +335,10 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
             "ping_only": bool(getattr(config, "nmap_ping_only", False)),
             "pn": bool(config.nmap_pn), "ports": ports, "version": version,
             "intensity": intensity, "os": os_on, "scripts": scripts,
+            "traceroute": bool(getattr(config, "nmap_traceroute", False)),
+            "reason": bool(getattr(config, "nmap_reason", False)),
+            "min_rate": getattr(config, "nmap_min_rate", 0),
+            "max_retries": getattr(config, "nmap_max_retries", None),
             "timing": config.nmap_timing or "4", "timeout": config.nmap_timeout}
 
 
@@ -380,6 +384,24 @@ def _args_from_plan(plan: dict) -> List[str]:
         parts.append("-sC")
     elif cats:
         parts.append(f"--script={','.join(cats)}")
+    if plan.get("traceroute"):
+        parts.append("--traceroute")
+    if plan.get("reason"):
+        parts.append("--reason")
+    try:
+        mr = int(plan.get("min_rate") or 0)
+        if mr > 0:
+            parts.append(f"--min-rate {mr}")
+    except (TypeError, ValueError):
+        pass
+    mx = plan.get("max_retries")
+    if mx is not None and str(mx) != "":
+        try:
+            n = int(mx)
+            if 0 <= n <= 10:
+                parts.append(f"--max-retries {n}")
+        except (TypeError, ValueError):
+            pass
     parts.append(timing)
     return parts + timeout
 

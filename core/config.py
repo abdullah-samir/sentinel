@@ -75,6 +75,10 @@ class Config:
     nmap_version_intensity: Optional[int] = None  # 0-9; only sent when -sV is on
     nmap_os: Optional[bool] = None            # -O on/off (root-gated); None = default
     nmap_scripts: str = ""              # "" none | "default" | comma categories (safe,vuln,…)
+    nmap_traceroute: bool = False       # --traceroute: trace the path to each host
+    nmap_reason: bool = False           # --reason: show why each port is in its state
+    nmap_min_rate: int = 0              # --min-rate N packets/sec (0 = unset); speeds big scans
+    nmap_max_retries: Optional[int] = None  # --max-retries N (None = nmap default); thoroughness
     # --- Scan Engine v2 (P3): two-phase recon (speed). Pure nmap, no new tool
     # or privilege. Default on; byte-identical single-pass when disabled. ---
     nmap_two_phase: bool = True         # split cheap port-discovery from -sV (open ports only)

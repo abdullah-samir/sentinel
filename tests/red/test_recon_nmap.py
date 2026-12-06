@@ -615,6 +615,18 @@ def test_nse_default_and_categories(tmp_path):
     assert "--script=safe,discovery" in a2
 
 
+def test_performance_detail_flags(tmp_path):
+    a, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_traceroute=True, nmap_reason=True,
+                 nmap_min_rate=500, nmap_max_retries=1), "10.0.0.5")
+    assert "--traceroute" in a and "--reason" in a
+    assert "--min-rate 500" in a and "--max-retries 1" in a
+    # defaults: none of the flags appear
+    b, _ = ReconNmap()._build_args(make_ctx(tmp_path), "10.0.0.5")
+    for flag in ("--traceroute", "--reason", "--min-rate", "--max-retries"):
+        assert flag not in " ".join(b)
+
+
 def test_ping_only_skips_port_scan(tmp_path):
     a, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_ping_only=True), "10.0.0.0/24")
     assert "-sn" in a and "--top-ports" not in a and "-sV" not in a
