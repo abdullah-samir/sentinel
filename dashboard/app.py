@@ -1408,7 +1408,9 @@ def create_app(core_config: Optional[Config] = None,
                                     status_code=303)
         log.info("mgmt-ap settings saved user=%s enabled=%s",
                  current_user(request), updates["mgmt_ap_enabled"])
-        tag = "mgmtwarn" if warnings else "mgmtsaved"
+        # A disable always succeeds (any blocking checks are downgraded in save_mgmt_ap);
+        # show a clean "saved" rather than an interface warning you can't act on while off.
+        tag = "mgmtwarn" if (warnings and updates["mgmt_ap_enabled"]) else "mgmtsaved"
         return RedirectResponse(f"/settings?msg={tag}#mgmt-ap", status_code=303)
 
     # --- JSON APIs (auth-required) ---------------------------------------

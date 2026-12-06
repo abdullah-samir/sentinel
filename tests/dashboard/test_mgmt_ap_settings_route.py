@@ -104,34 +104,56 @@ def test_enable_requires_password_present(tmp_path, monkeypatch):
     assert M.mgmt_ap_enabled(cfg) is True
 
 
-def test_wlan0_rejected(tmp_path, monkeypatch):
+def test_wlan0_rejected_when_enabling(tmp_path, monkeypatch):
+    # wlan0 is refused when ENABLING (a disable is never blocked — see below).
     cfg, app = make_env(tmp_path, monkeypatch=monkeypatch)
     c = TestClient(app)
     login(c)
-    r = c.post("/settings/mgmt_ap", data=_valid_form(_csrf(c), mgmt_ap_ifname="wlan0"),
+    r = c.post("/settings/mgmt_ap",
+               data=_valid_form(_csrf(c), mgmt_ap_enabled="1", mgmt_ap_ifname="wlan0"),
                follow_redirects=False)
     assert "mgmtinvalid" in r.headers["location"]
 
 
-def test_uplink_iface_rejected(tmp_path, monkeypatch):
-    # The chosen NIC currently carries the default route -> self-lockout, refused.
+def test_uplink_iface_rejected_when_enabling(tmp_path, monkeypatch):
+    # The chosen NIC currently carries the default route -> self-lockout, refused on enable.
     info = {"wlan1": {"exists": True, "ap_capable": True, "reserved_reason": ""}}
     cfg, app = make_env(tmp_path, monkeypatch=monkeypatch, iface_info=info,
                         uplink="wlan1")
     c = TestClient(app)
     login(c)
-    r = c.post("/settings/mgmt_ap", data=_valid_form(_csrf(c)), follow_redirects=False)
+    r = c.post("/settings/mgmt_ap", data=_valid_form(_csrf(c), mgmt_ap_enabled="1"),
+               follow_redirects=False)
     assert "mgmtinvalid" in r.headers["location"]
 
 
-def test_subnet_clash_with_p1_rejected(tmp_path, monkeypatch):
+def test_subnet_clash_with_p1_rejected_when_enabling(tmp_path, monkeypatch):
     # P1's default AP subnet is 10.42.0.0/24; the route folds it into the clash check.
     cfg, app = make_env(tmp_path, monkeypatch=monkeypatch)
     c = TestClient(app)
     login(c)
-    r = c.post("/settings/mgmt_ap", data=_valid_form(_csrf(c), mgmt_ap_ip="10.42.0.5"),
+    r = c.post("/settings/mgmt_ap",
+               data=_valid_form(_csrf(c), mgmt_ap_enabled="1", mgmt_ap_ip="10.42.0.5"),
                follow_redirects=False)
     assert "mgmtinvalid" in r.headers["location"]
+
+
+def test_disable_succeeds_even_when_iface_busy(tmp_path, monkeypatch):
+    # Repro of the reported bug: the AP is running on a dedicated adapter, so live
+    # discovery reports it busy / not-AP-capable. Turning the master switch OFF must
+    # still go through — the save is persisted as disabled, not refused.
+    busy = {"wlan2": {"exists": True, "ap_capable": False, "reserved_reason":
+                      "in use by management AP"}}
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch, iface_info=busy,
+                        shared=["10.42.1.0/24"], uplink="eth0")
+    c = TestClient(app)
+    login(c)
+    r = c.post("/settings/mgmt_ap",
+               data=_valid_form(_csrf(c), mgmt_ap_enabled="", mgmt_ap_ifname="wlan2"),
+               follow_redirects=False)
+    assert r.status_code == 303
+    assert "mgmtinvalid" not in r.headers["location"]   # NOT refused
+    assert M.mgmt_ap_enabled(cfg) is False              # persisted OFF
 
 
 def test_readonly_blocks_save(tmp_path, monkeypatch):

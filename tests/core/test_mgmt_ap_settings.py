@@ -153,3 +153,32 @@ def test_cannot_enable_without_psk_via_save(tmp_path):
                                           "mgmt_ap_ifname": "wlan1"})
     assert not ok and errs
     assert m.mgmt_ap_enabled(cfg) is False     # nothing persisted
+
+
+def test_disable_always_succeeds_even_when_iface_invalid(tmp_path):
+    # Repro: the AP is running on a dedicated adapter, so live discovery reports it
+    # busy / not-AP-capable. Turning the master switch OFF must NOT be blocked by
+    # that (or by the live AP's own subnet looking like a clash) — a disabled AP is
+    # a no-op that reserves nothing. The blocking errors downgrade to warnings.
+    cfg = _cfg(tmp_path)
+    ok, errs, warns, _ = m.save_mgmt_ap(
+        cfg, {"mgmt_ap_enabled": False, "mgmt_ap_ifname": "wlan2",
+              "mgmt_ap_password": "supersecret1"},
+        iface_info={"wlan2": {"exists": True, "ap_capable": False}},  # busy → not capable
+        shared_subnets=["10.42.1.0/24"],                              # live AP's own subnet
+        uplink_iface="wlan2")                                         # even if it looked like uplink
+    assert ok                                   # the disable went through
+    assert errs == []                           # nothing blocked it
+    assert warns                                # the would-be errors became advisories
+    assert m.mgmt_ap_enabled(cfg) is False      # persisted as OFF
+
+
+def test_enable_still_blocked_by_invalid_iface(tmp_path):
+    # The mirror of the above: ENABLING with a not-AP-capable interface is still refused.
+    cfg = _cfg(tmp_path)
+    ok, errs, _, _ = m.save_mgmt_ap(
+        cfg, {"mgmt_ap_enabled": True, "mgmt_ap_ifname": "wlan2",
+              "mgmt_ap_password": "supersecret1"},
+        iface_info={"wlan2": {"exists": True, "ap_capable": False}})
+    assert not ok and errs
+    assert m.mgmt_ap_enabled(cfg) is False

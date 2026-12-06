@@ -266,6 +266,15 @@ def save_mgmt_ap(config, updates: dict, *, iface_info: Optional[dict] = None,
         errors, warnings = validate_settings(
             merged, iface_info=iface_info, shared_subnets=shared_subnets,
             uplink_iface=uplink_iface)
+        # Turning the master switch OFF (or saving while already off) must NEVER be
+        # blocked: a disabled AP is a strict no-op that reserves nothing, so no stored
+        # value can cause harm — and some checks flip to "invalid" only because the AP
+        # is *currently running* (the chosen adapter reports busy / not-AP-capable, or
+        # the live AP's own subnet looks like a clash). Persist anyway, downgrading the
+        # blocking errors to advisory warnings so you can always disable it.
+        if errors and not bool(merged.get("mgmt_ap_enabled")):
+            warnings = errors + warnings
+            errors = []
         if errors:
             return False, errors, warnings, redacted(merged)
         path = mgmt_ap_path(config)
