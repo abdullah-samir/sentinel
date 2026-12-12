@@ -62,15 +62,21 @@
     {% elif spec.kind == 'int' %}
       <input type="number" name="{{ spec.key }}" value="{{ val }}" min="{{ spec.min }}" max="{{ spec.max }}" step="1">
     {% elif spec.key == 'nmap_scan_type' %}
-      <div class="seg">
+      {# multi-select: tick one or more; they run together (-sS -sU …). Boxes feed
+         a single hidden CSV field so _parse_form (first-value only) sees them all. #}
+      {% set selected = (val or '')|replace(' ', ',')|lower %}
+      <input type="hidden" name="nmap_scan_type" id="f_nmap_scan_type" value="{{ val }}">
+      <div class="seg" id="tech-boxes">
       {% for cval, clabel in spec.choices %}
         {% set opt_root = cval in (spec.root_choices or []) %}
         <span class="opt">
-          <input type="radio" id="st_{{ loop.index }}" name="nmap_scan_type" value="{{ cval }}" {{ 'checked' if cval|string == val|string }} {{ 'disabled' if opt_root and not privileged }}>
+          <input type="checkbox" class="tech-cat" id="st_{{ loop.index }}" data-val="{{ cval }}"
+                 {{ 'checked' if cval in selected.split(',') }} {{ 'disabled' if opt_root and not privileged }}>
           <label for="st_{{ loop.index }}">{{ clabel }}{% if opt_root and not privileged %} <span class="muted">(needs root)</span>{% endif %}</label>
         </span>
       {% endfor %}
       </div>
+      <div class="muted" style="font-size:12px">None ticked = auto. connect + syn can't combine.</div>
     {% elif spec.kind == 'choice' %}
       <select id="f_{{ spec.key }}" name="{{ spec.key }}" {{ 'disabled' if root_locked }}{% if spec.key not in ('nmap_version_intensity','nmap_os') %} class="enh-select"{% endif %} {% if spec.requires %}data-requires="{{ spec.requires }}"{% endif %}>
         {% for cval, clabel in spec.choices %}
@@ -105,7 +111,7 @@
 
     {# live, honest scope estimate (categories + drivers, never fake minutes) #}
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
-      <span class="muted" style="font-size:12px">Estimated scope:</span>
+      <span class="muted" style="font-size:12px" title="Whole-scan estimate: nmap recon + enrichment chaining + NSE + any passive capture, folding in every option you pick. Relative scope, not a clock.">Estimated scope (whole scan):</span>
       <span id="scan-estimate" class="est-badge cat-{{ scan_estimate.category }}"
             data-cat="{{ scan_estimate.category }}" data-intrusive="{{ '1' if scan_estimate.intrusive else '0' }}">
         <span class="dot"></span><span id="est-cat">{{ scan_estimate.category }}</span><span id="est-drivers" class="muted" style="font-weight:400">{% if scan_estimate.drivers %} · {{ scan_estimate.drivers|join(', ') }}{% endif %}</span><span id="est-intrusive">{% if scan_estimate.intrusive %} · <span style="color:var(--orange)">intrusive</span>{% endif %}</span>
@@ -605,6 +611,21 @@
       var inten = document.getElementById("f_nmap_version_intensity");
       if (ver && inten) inten.disabled = (ver.value !== "on");
     }
+    function syncTech(changed) {
+      // Mirror the technique checkboxes into the single hidden CSV field.
+      // connect + syn are mutually exclusive: ticking one unticks the other.
+      var hidden = document.getElementById("f_nmap_scan_type");
+      var boxes = document.querySelectorAll(".tech-cat");
+      if (!hidden || !boxes.length) return;
+      if (changed && changed.checked && (changed.getAttribute("data-val") === "connect"
+          || changed.getAttribute("data-val") === "syn")) {
+        var other = (changed.getAttribute("data-val") === "connect") ? "syn" : "connect";
+        boxes.forEach(function (b) { if (b.getAttribute("data-val") === other) b.checked = false; });
+      }
+      var vals = [];
+      boxes.forEach(function (b) { if (b.checked && !b.disabled) vals.push(b.getAttribute("data-val")); });
+      hidden.value = vals.join(",");
+    }
     function applyEstimate(e) {
       if (!e || e.error) return;
       var cat = document.getElementById("est-cat");
@@ -624,11 +645,15 @@
         headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: data })
         .then(function (r) { return r.json(); }).then(applyEstimate).catch(function () {});
     }
-    form.addEventListener("change", function () {
+    form.addEventListener("change", function (ev) {
       syncIntensity();
+      if (ev && ev.target && ev.target.classList && ev.target.classList.contains("tech-cat")) {
+        syncTech(ev.target);
+      }
       clearTimeout(timer); timer = setTimeout(refresh, 250);
     });
     syncIntensity();
+    syncTech(null);
   })();
   </script>
   {% endif %}

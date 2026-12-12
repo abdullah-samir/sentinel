@@ -110,11 +110,12 @@ def test_max_profile_is_uncapped_and_auto_authorized():
     assert m.auto_authorize_in_scope is True and m.credentialed is True
     assert m.category_on("fixpoint_loop") and m.category_on("adaptive_depth")
     assert m.enabled_categories == ALL_CATEGORIES
-    # full_spectrum deepens NSE to the FULL set, incl. the dangerous ones (they run
-    # because max auto-authorizes the gate in scope).
-    assert m.nse_categories == NSE_CATEGORY_CHOICES
+    # full_spectrum deepens NSE to every NON-crashing category by default; the
+    # crash/compromise tier stays OFF until the operator ticks it (but is selectable).
+    for c in ("safe", "discovery", "vuln", "auth", "intrusive", "malware"):
+        assert c in m.nse_categories
     for c in ("dos", "exploit", "brute", "fuzzer"):
-        assert c in m.nse_categories and c in NSE_CATEGORY_CHOICES
+        assert c not in m.nse_categories and c in NSE_CATEGORY_CHOICES
     assert "max" in PROFILES
 
 

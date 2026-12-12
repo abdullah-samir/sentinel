@@ -52,15 +52,16 @@ OPTION_GROUPS = {
          "impact": "varies",
          "help": "e.g. 22,80,443,8000-8100 — overrides top-ports when set."},
         # --- scan technique (single choice) ---
-        {"key": "nmap_scan_type", "label": "Technique", "kind": "choice", "default": "",
+        {"key": "nmap_scan_type", "label": "Technique(s)", "kind": "multichoice", "default": "",
          "group": "Scan technique", "impact": "UDP is very slow",
-         "choices": [("", "Auto (SYN if root, else TCP connect)"),
-                     ("connect", "TCP connect (-sT)"),
+         "choices": [("connect", "TCP connect (-sT)"),
                      ("syn", "SYN stealth (-sS) — root"),
                      ("udp", "UDP (-sU) — root, very slow"),
                      ("ack", "ACK / firewall map (-sA) — root")],
          "root_choices": ["syn", "udp", "ack"],
-         "help": "One technique at a time. SYN/UDP/ACK need raw sockets (root)."},
+         "help": "Tick one or more — they run together (e.g. SYN + UDP = -sS -sU). "
+                 "None ticked = auto (SYN if root, else TCP connect). connect and syn "
+                 "can't combine; SYN/UDP/ACK need raw sockets (root)."},
         {"key": "nmap_privileged", "label": "Privileged mode (-sS/-O)", "kind": "bool",
          "default": False, "group": "Scan technique", "root": True, "impact": "—",
          "from_settings": True,
@@ -224,6 +225,20 @@ def _parse_one(spec: dict, form: dict):
         if raw not in choices:
             raise ValueError(f"invalid {spec['label']}")
         return raw
+    if kind == "multichoice":
+        # A CSV/space-separated set (e.g. the technique checklist, synced into one
+        # hidden field). Validate each against the choices; return a de-duped CSV.
+        valid = {c[0] for c in spec["choices"] if c[0]}
+        vals, seen = [], set()
+        for v in re.split(r"[,\s]+", str(raw or "").strip()):
+            if not v:
+                continue
+            if v not in valid:
+                raise ValueError(f"invalid {spec['label']}")
+            if v not in seen:
+                seen.add(v)
+                vals.append(v)
+        return ",".join(vals)
     # text
     v = (raw if raw is not None else spec["default"]) or ""
     v = v.strip()
@@ -361,6 +376,105 @@ def config_from_options(core_config, options: dict):
     if "alert_conditions" in options:
         overrides["alert_conditions"] = list(options["alert_conditions"] or [])
     return dataclasses.replace(core_config, **overrides)
+
+
+# Passive/timed-window and active-web modules that add fixed cost on top of recon.
+_HEAVY_CAPTURE_STEPS = frozenset({
+    "blue.capture_tshark", "blue.passive_intel", "blue.ids_monitor",
+    "blue.kismet_monitor"})
+_ORDER = ("fast", "moderate", "slow", "very-slow")
+
+
+def global_estimate(core_config, workflow: str, options: dict, target: str = "") -> dict:
+    """Whole-scan scope estimate (not recon alone): folds nmap recon together with
+    the enrichment profile + chaining, the selected NSE categories, active CVE/web
+    verification, and any timed passive-capture modules in the workflow. Returns
+    {category, drivers, intrusive} — honest relative scope, never fake minutes.
+    Never raises (the estimate must not break the page)."""
+    from plugins.red.recon_nmap import estimate_cost
+    from core.nse import NSE_CATEGORY_META, DANGEROUS_NSE_CATEGORIES
+
+    try:
+        cfg = config_from_options(core_config, options)
+        base = estimate_cost(cfg, target or "")
+    except Exception:  # noqa: BLE001
+        base = {"category": "moderate", "drivers": [], "intrusive": False}
+    idx = _ORDER.index(base["category"]) if base.get("category") in _ORDER else 1
+    drivers = list(base.get("drivers", []))
+    intrusive = bool(base.get("intrusive"))
+
+    def bump(level: str):
+        nonlocal idx
+        idx = max(idx, _ORDER.index(level))
+
+    try:
+        steps = _steps(core_config, workflow)
+    except Exception:  # noqa: BLE001
+        steps = []
+
+    # Enrichment contributes only when the workflow actually enriches (a profile is
+    # in play). A no-profile/legacy workflow (quick_recon, full_audit) adds nothing.
+    enr = None
+    try:
+        if options.get("profile") or profile_for(core_config, workflow):
+            enr = enrichment_from_options(core_config, workflow, options)
+    except Exception:  # noqa: BLE001
+        enr = None
+    if enr is not None and getattr(enr, "profile", ""):
+        prof = enr.profile
+        cats = set(getattr(enr, "enabled_categories", ()) or ())
+        drivers.append(f"{prof} enrichment")
+        if prof == "deep":
+            bump("slow")
+        elif prof in ("paranoid", "max"):
+            bump("very-slow")
+        if "fixpoint_loop" in cats:
+            if (getattr(enr, "max_total_tasks", 1) or 0) == 0 or \
+               (getattr(enr, "wall_clock_seconds", 1) or 0) == 0:
+                drivers.append("uncapped enrichment (runs to convergence)")
+            else:
+                drivers.append("iterative enrichment (fixpoint loop)")
+            bump("slow")
+        if "nse" in cats:
+            nse = sorted(getattr(enr, "nse_categories", ()) or ())
+            if nse:
+                danger = [c for c in nse if c in DANGEROUS_NSE_CATEGORIES]
+                caution = [c for c in nse
+                           if NSE_CATEGORY_META.get(c, {}).get("danger") == "caution"]
+                label = "NSE: %d categor%s" % (len(nse), "y" if len(nse) == 1 else "ies")
+                if danger:
+                    label += " incl. %d crash-risk" % len(danger)
+                drivers.append(label)
+                bump("slow")
+                if danger:
+                    bump("very-slow")
+                    intrusive = True
+                elif caution:
+                    intrusive = True
+        if "cve_verify" in cats:
+            drivers.append("active CVE verification (nuclei)")
+            bump("slow")
+            intrusive = True
+        if "vhost" in cats:
+            drivers.append("virtual-host probing")
+        if {"cert_discovery", "dns_discovery"} & cats:
+            drivers.append("cert/DNS target discovery")
+        if getattr(enr, "credentialed", False):
+            drivers.append("credentialed checks")
+
+    if _HEAVY_CAPTURE_STEPS & set(steps):
+        drivers.append("timed passive capture")
+        bump("slow")
+    if "red.pd_scan" in steps:
+        drivers.append("active web probing (httpx/nuclei)")
+        bump("slow")
+        intrusive = True
+
+    seen: list = []
+    for d in drivers:
+        if d not in seen:
+            seen.append(d)
+    return {"category": _ORDER[idx], "drivers": seen, "intrusive": intrusive}
 
 
 # --- launch sidecar (for re-run prefill) ----------------------------------

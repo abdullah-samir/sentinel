@@ -267,16 +267,20 @@ _INTRUSIVE_CATEGORIES = {"vuln", "intrusive", "exploit", "brute", "dos"}
 
 
 def _validate_plan(scan_types: List[str], privileged: bool, explicit_os: bool) -> None:
-    """Reject genuinely-incompatible combos with a clear reason (never silently)."""
+    """Reject genuinely-incompatible combos with a clear reason (never silently).
+    Multiple techniques may run together (e.g. SYN + UDP = -sS -sU); the only hard
+    rule is that the two full-TCP methods (connect/syn) are mutually exclusive."""
     picked = [s for s in scan_types if s]
-    if len(picked) > 1:
-        raise ValueError("choose a single scan technique (got: %s)" % ", ".join(picked))
-    st = picked[0] if picked else ""
-    if st and st not in _TECHNIQUE_FLAG:
-        raise ValueError(f"unknown scan technique: {st!r}")
-    if st in _ROOT_TECHNIQUES and not privileged:
-        raise ValueError(f"the {st} scan technique ({_TECHNIQUE_FLAG[st]}) requires "
-                         "root/privileged mode")
+    for st in picked:
+        if st not in _TECHNIQUE_FLAG:
+            raise ValueError(f"unknown scan technique: {st!r}")
+        if st in _ROOT_TECHNIQUES and not privileged:
+            raise ValueError(f"the {st} scan technique ({_TECHNIQUE_FLAG[st]}) requires "
+                             "root/privileged mode")
+    tcp = [s for s in picked if s in ("connect", "syn")]
+    if len(tcp) > 1:
+        raise ValueError("pick at most one TCP technique (connect OR syn) — they can't "
+                         "run together; add udp/ack alongside if you want.")
     if explicit_os and not privileged:
         raise ValueError("OS detection (-O) requires root/privileged mode")
 
@@ -298,8 +302,15 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
     scan_types = [s for s in re.split(r"[,\s]+", raw_st) if s]
     explicit_os = config.nmap_os is True
     _validate_plan(scan_types, privileged, explicit_os)
-    technique = _TECHNIQUE_FLAG.get(scan_types[0] if scan_types else "",
-                                    "-sS" if privileged else "-sT")
+    if scan_types:
+        # de-dupe, preserve order; one or more techniques run together (-sS -sU …)
+        seen: List[str] = []
+        for s in scan_types:
+            if s not in seen:
+                seen.append(s)
+        techniques = [_TECHNIQUE_FLAG[s] for s in seen]
+    else:
+        techniques = ["-sS" if privileged else "-sT"]
 
     # Port-selection precedence (explicit full-port selection wins over a preset's
     # top-ports): the all-ports flag -> -p- unconditionally; then an explicit
@@ -331,7 +342,7 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
 
     scripts = (getattr(config, "nmap_scripts", "") or "").strip() or base.get("scripts", "")
 
-    return {"fast": fast, "technique": technique,
+    return {"fast": fast, "techniques": techniques,
             "ping_only": bool(getattr(config, "nmap_ping_only", False)),
             "pn": bool(config.nmap_pn), "ports": ports, "version": version,
             "intensity": intensity, "os": os_on, "scripts": scripts,
@@ -356,7 +367,7 @@ def _args_from_plan(plan: dict) -> List[str]:
             parts.append("-Pn")
         return parts + [timing] + timeout
 
-    parts = [plan["technique"]]
+    parts = list(plan["techniques"])
     if plan["pn"]:
         parts.append("-Pn")
     kind, val = plan["ports"]
@@ -599,8 +610,13 @@ class ReconNmap(Module):
 
         # Two-phase applies to TCP port scans only. A UDP technique or an explicit
         # host-discovery-only (-sn) run stays on the single-pass path untouched.
+        # Two-phase is a TCP flow (stage 3 narrows to open TCP ports). It applies
+        # only to a TCP-ONLY plan: any UDP technique (pure or mixed with TCP) stays
+        # single-pass so UDP is scanned across its own port range, not the TCP set.
+        udp_present = any(t == "-sU" for t in plan["techniques"])
+        tcp_present = any(t != "-sU" for t in plan["techniques"])
         if (bool(getattr(ctx.config, "nmap_two_phase", True))
-                and not plan["ping_only"] and plan["technique"] != "-sU"):
+                and not plan["ping_only"] and tcp_present and not udp_present):
             return self._run_two_phase(ctx, target, plan, fast)
         return self._run_single_pass(ctx, target, arguments, fast)
 

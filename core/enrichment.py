@@ -37,6 +37,7 @@ ALL_CATEGORIES: FrozenSet[str] = BASE_CATEGORIES | ENRICH_CATEGORIES
 # when the offensive (lab-authorization) gate is open. The non-"max" profiles keep
 # a safe default set; the "max" profile (full_spectrum) enables them ALL.
 from core.nse import ALL_NSE_CATEGORIES as NSE_CATEGORY_CHOICES  # noqa: E402
+from core.nse import DEFAULT_ON_NSE_CATEGORIES  # noqa: E402
 
 DEFAULT_PROFILE = "standard"
 
@@ -116,13 +117,14 @@ PROFILE_PRESETS: Dict[str, ProfilePreset] = {
     # fixpoint_loop + adaptive_depth (already in ALL_CATEGORIES), UNCAPPED
     # depth/tasks/wall-clock (0 == no ceiling; convergence + dedup terminate it),
     # auto-authorized within scope (no gate prompt), and credentialed checks
-    # requested. NSE = EVERY category (including dos/exploit/brute/fuzzer) so
-    # full_spectrum runs the deepest possible NSE; they execute because "max"
-    # auto-authorizes the gate in scope.
+    # requested. NSE = every NON-crashing category by default (safe/discovery/
+    # version/broadcast/malware/vuln/auth/external/intrusive); the crash/compromise
+    # tier (dos/exploit/brute/fuzzer) stays OFF until the operator ticks it, even
+    # here. They still EXECUTE when ticked because "max" auto-authorizes the gate.
     "max": ProfilePreset(
         max_depth=0, max_total_tasks=0, wall_clock_seconds=0,
         categories=ALL_CATEGORIES,
-        nse_categories=NSE_CATEGORY_CHOICES,
+        nse_categories=DEFAULT_ON_NSE_CATEGORIES,
         auto_authorize=True, credentialed=True),
 }
 PROFILES = tuple(PROFILE_PRESETS)   # ("quick","standard","deep","paranoid","max")

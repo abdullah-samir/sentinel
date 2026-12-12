@@ -65,14 +65,15 @@ def test_options_ui_has_descriptions_and_time_impact(tmp_path):
     assert "Nmap Scripting Engine" in body or "NSE" in body
 
 
-def test_technique_is_single_select_radios_with_root_flags(tmp_path):
+def test_technique_is_multi_select_checkboxes_with_root_flags(tmp_path):
     body = _page(tmp_path)
-    # single-select: radio buttons sharing the name (not checkboxes)
-    assert re.search(r'<input type="radio"[^>]*name="nmap_scan_type"', body)
+    # multi-select: checkboxes feeding one hidden CSV field (not radios)
+    assert re.search(r'<input type="hidden" name="nmap_scan_type"', body)
+    assert re.search(r'<input type="checkbox" class="tech-cat"[^>]*data-val="syn"', body)
     # root-only techniques flagged + disabled when the dashboard isn't root
     assert "needs root" in body
-    assert re.search(r'name="nmap_scan_type"[^>]*value="syn"[^>]*disabled', body) \
-        or re.search(r'value="syn"[^>]*disabled', body)
+    assert re.search(r'class="tech-cat"[^>]*data-val="syn"[^>]*disabled', body) \
+        or re.search(r'data-val="syn"[^>]*disabled', body)
 
 
 def test_root_required_and_intrusive_flagged(tmp_path):
@@ -92,6 +93,37 @@ def test_version_intensity_gated_to_sv(tmp_path):
 def test_estimate_box_rendered(tmp_path):
     body = _page(tmp_path)
     assert 'id="scan-estimate"' in body and "Estimated scope" in body
+    # the estimate is now whole-scan, not recon-only
+    assert "whole scan" in body.lower()
+
+
+def test_estimate_is_global_folds_in_enrichment(tmp_path):
+    """The whole-scan estimate folds enrichment chaining + the selected NSE
+    categories on top of nmap recon, not recon alone (max profile)."""
+    from dashboard import launcher
+    core_config, _, _ = make_env(tmp_path)
+    est = launcher.global_estimate(core_config, "full_spectrum",
+                                   {"profile": "max"}, "10.0.0.5")
+    joined = " ".join(est["drivers"]).lower()
+    assert "enrichment" in joined          # enrichment folded in
+    assert "nse" in joined                 # the selected NSE categories counted
+    assert est["category"] in ("slow", "very-slow")
+    assert est["intrusive"] is True        # caution-tier NSE (vuln/intrusive) -> intrusive
+    # a bare recon workflow with no profile adds no enrichment drivers
+    plain = launcher.global_estimate(core_config, "quick_recon", {}, "10.0.0.5")
+    assert not any("enrichment" in d.lower() for d in plain["drivers"])
+
+
+def test_estimate_multi_technique(tmp_path):
+    """Two techniques at once feed the estimate (UDP present -> very-slow)."""
+    _, _, app = make_env(tmp_path)
+    c = TestClient(app)
+    login_csrf(c)
+    est = c.post("/api/scan/estimate",
+                 data={"workflow": "quick_recon", "target": "10.0.0.5",
+                       "nmap_scan_type": "syn,udp"}).json()
+    assert est["category"] == "very-slow"
+    assert any("UDP" in d for d in est["drivers"])
 
 
 def test_estimate_endpoint_shows_categories_and_drivers(tmp_path):

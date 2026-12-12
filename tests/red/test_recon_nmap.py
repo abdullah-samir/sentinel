@@ -555,11 +555,24 @@ def test_root_only_technique_rejected_when_unprivileged(tmp_path, monkeypatch):
         ReconNmap()._build_args(make_ctx(tmp_path, nmap_scan_type="syn"), "10.0.0.5")
 
 
-def test_dual_technique_rejected(tmp_path, monkeypatch):
+def test_multiple_techniques_run_together(tmp_path, monkeypatch):
+    # SYN + UDP now run in one scan: -sS -sU both present.
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    a, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="syn,udp"), "10.0.0.5")
+    assert "-sS" in a and "-sU" in a
+    # ACK + UDP too
+    b, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="ack udp"), "10.0.0.5")
+    assert "-sA" in b and "-sU" in b
+
+
+def test_two_tcp_techniques_rejected(tmp_path, monkeypatch):
+    # connect + syn are both full-TCP methods and can't run together.
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     with pytest.raises(ValueError):
         ReconNmap()._build_args(
-            make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="syn,udp"), "10.0.0.5")
+            make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="connect,syn"), "10.0.0.5")
 
 
 def test_os_detection_requires_root(tmp_path, monkeypatch):

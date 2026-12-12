@@ -608,7 +608,7 @@ def create_app(core_config: Optional[Config] = None,
                       nse_category_meta=nse_category_meta_public(),
                       profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
-                      scan_estimate=_recon_estimate(core_config, prefill.get("target", "")),
+                      scan_estimate=_initial_estimate(workflow, prefill.get("target", "")),
                       discovery=_discovery_view(),
                       goals=goals_mod.goals_public(), selected_goal=selected_goal,
                       goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public()},
@@ -635,6 +635,14 @@ def create_app(core_config: Optional[Config] = None,
         except Exception:  # noqa: BLE001 — the estimate must never break the page
             return {"category": "moderate", "drivers": [], "intrusive": False}
 
+    def _initial_estimate(workflow: str, target: str) -> dict:
+        """Whole-scan estimate for the first page render (workflow defaults, no form
+        yet). The client re-estimates globally on the first option change."""
+        try:
+            return launcher.global_estimate(core_config, workflow, {}, target or "")
+        except Exception:  # noqa: BLE001 — the estimate must never break the page
+            return {"category": "moderate", "drivers": [], "intrusive": False}
+
     @app.post("/api/scan/estimate")
     async def api_scan_estimate(request: Request):
         """Live, honest scope estimate for the current options (categories +
@@ -648,10 +656,14 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"error": "unknown workflow"}, status_code=404)
         try:
             options = launcher.parse_options(core_config, workflow, form)
-            cfg = launcher.config_from_options(core_config, options)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
-        return JSONResponse(_recon_estimate(cfg, form.get("target", "")))
+        try:
+            est = launcher.global_estimate(core_config, workflow, options,
+                                           form.get("target", ""))
+        except Exception:  # noqa: BLE001 — the estimate must never break the page
+            est = {"category": "moderate", "drivers": [], "intrusive": False}
+        return JSONResponse(est)
 
     @app.get("/api/scan/this-network")
     def api_this_network(request: Request):

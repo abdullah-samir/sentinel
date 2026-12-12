@@ -57,6 +57,13 @@ NSE_CATEGORY_META: "OrderedDict[str, dict]" = OrderedDict([
                    "danger": "danger", "gated": True}),
 ])
 ALL_NSE_CATEGORIES: FrozenSet[str] = frozenset(NSE_CATEGORY_META)
+# Categories safe to enable by default: everything NOT in the crash/compromise
+# ("danger") tier. The dangerous ones — dos/exploit/brute/fuzzer — stay selectable
+# but OFF by default, even in the "max"/full_spectrum profile; the operator opts in.
+DEFAULT_ON_NSE_CATEGORIES: FrozenSet[str] = frozenset(
+    c for c, m in NSE_CATEGORY_META.items() if m["danger"] != "danger")
+# The crash/compromise tier, for UI + estimate (intrusive) reasoning.
+DANGEROUS_NSE_CATEGORIES: FrozenSet[str] = ALL_NSE_CATEGORIES - DEFAULT_ON_NSE_CATEGORIES
 
 
 def nse_category_meta_public() -> List[dict]:
