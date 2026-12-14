@@ -252,7 +252,13 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     overall_score = risk.score(risk.base_findings(findings))
     overall_grade = _grade(findings)
 
-    assets_by_ip = {a.get("ip"): a for a in assets if a.get("ip")}
+    # Only true IP HOSTS get per-host cards / inventory rows / a heat cell.
+    # Non-host assets — Wi-Fi APs & clients (keyed by BSSID/MAC) and the ESP sensor
+    # (keyed by esp:<dev>) — are intentionally not hosts; rendering them as hosts
+    # produced bogus "grade A, 0 ports" cards and pulled their findings onto a fake
+    # host. They fall through to the module-grouped scan_groups instead.
+    host_assets = [a for a in assets if str(a.get("kind", "host") or "host") == "host"]
+    assets_by_ip = {a.get("ip"): a for a in host_assets if a.get("ip")}
 
     def sort_findings(fs: List[dict]) -> List[dict]:
         return sorted(fs, key=lambda f: _sev_rank(f.get("severity", "info")), reverse=True)
@@ -275,7 +281,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     # ordered unique HOST targets: assets first, then any IP-like finding target.
     order: List[str] = []
     seen = set()
-    for a in assets:
+    for a in host_assets:
         ip = a.get("ip")
         if ip and ip not in seen:
             seen.add(ip)
@@ -359,7 +365,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
                     for f in sort_findings(findings)]
 
     inventory = []
-    for a in assets:
+    for a in host_assets:
         ip = a.get("ip")
         fs = [f for f in findings if (f.get("target") or "") == ip]
         sc = risk.score(risk.base_findings(fs))
@@ -372,7 +378,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
             "score": sc,
         })
 
-    hosts_up = int(stats.get("hosts_up", sum(1 for a in assets if a.get("alive"))))
+    hosts_up = int(stats.get("hosts_up", sum(1 for a in host_assets if a.get("alive"))))
     assets_total = int(stats.get("assets_total", len(assets)))
     findings_total = int(stats.get("findings_total", len(findings)))
 

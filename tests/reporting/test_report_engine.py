@@ -203,6 +203,28 @@ def _run(findings, assets=None, stats=None, **extra):
     return r
 
 
+def test_non_host_assets_are_not_rendered_as_host_cards(tmp_path):
+    # Wi-Fi AP / ESP-sensor assets (kind != host) must not get per-host cards,
+    # inventory rows, or heat cells (regression: they showed as "grade A, 0 ports").
+    findings = [
+        {"finding_id": "f-1", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "high", "target": "10.0.0.5", "title": "telnet", "detail": "",
+         "evidence": "", "tags": []},
+    ]
+    assets = [
+        {"ip": "10.0.0.5", "alive": True, "open_ports": [23], "kind": "host"},
+        {"ip": "AA:BB:CC:DD:EE:FF", "alive": True, "kind": "wifi_ap", "vendor": "Acme"},
+        {"ip": "esp:/dev/ttyACM0", "alive": True, "kind": "esp_sensor"},
+    ]
+    ctx = eng.build_context(_run(findings, assets))
+    assert [h["target"] for h in ctx["hosts"]] == ["10.0.0.5"]
+    assert [row["ip"] for row in ctx["inventory"]] == ["10.0.0.5"]
+    # the wireless/ESP ids never appear as host targets anywhere
+    blob = " ".join(h["target"] for h in ctx["hosts"]) + " " + \
+           " ".join(r["ip"] for r in ctx["inventory"])
+    assert "AA:BB:CC:DD:EE:FF" not in blob and "esp:/dev/ttyACM0" not in blob
+
+
 def test_scan_groups_group_non_host_findings_by_module(tmp_path):
     findings = [
         {"finding_id": "f-1", "module": "red.wifi_scan", "type": "open_wifi",

@@ -27,6 +27,20 @@ def test_out_of_scope_assets_dropped(tmp_path):
     assert ips == ["10.10.1.5"]
 
 
+def test_non_host_assets_exempt_from_scope_gate(tmp_path):
+    # Wi-Fi APs/clients (BSSID/MAC) and the ESP sensor (esp:<dev>) are not IP hosts;
+    # the IP scope gate must NOT drop them (regression: full_audit lost them all).
+    s = _store(tmp_path, scope=["10.10.1.0/24"])
+    s.add_asset(ip="AA:BB:CC:DD:EE:FF", kind="wifi_ap", vendor="Acme")
+    s.add_asset(ip="11:22:33:44:55:66", kind="wifi_client")
+    s.add_asset(ip="esp:/dev/ttyACM0", kind="esp_sensor", alive=True)
+    s.add_asset(ip="8.8.8.8")                         # out-of-scope IP host -> still dropped
+    kept = {(a.ip, a.kind) for a in s.assets()}
+    assert kept == {("AA:BB:CC:DD:EE:FF", "wifi_ap"),
+                    ("11:22:33:44:55:66", "wifi_client"),
+                    ("esp:/dev/ttyACM0", "esp_sensor")}
+
+
 def test_no_scope_keeps_everything(tmp_path):
     # A wireless/passive run declares no boundary -> nothing is filtered.
     s = _store(tmp_path, scope=[])

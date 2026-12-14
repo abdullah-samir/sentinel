@@ -245,7 +245,15 @@ def run_workflow(
     # run) -> no boundary -> no filtering.
     _eff_scope = list(getattr(config, "scope", []) or [])
     if not _eff_scope and norm_target:
-        _eff_scope = [norm_target]
+        # Only an IP/CIDR target is a valid asset-scope boundary. recon keys assets
+        # by the RESOLVED IP, so a hostname target would make every asset fail an
+        # [hostname] scope check and be silently dropped (empty host table). For a
+        # non-IP target, leave the boundary empty (no asset filtering) instead.
+        try:
+            ipaddress.ip_network(norm_target, strict=False)
+            _eff_scope = [norm_target]
+        except ValueError:
+            _eff_scope = []
     store.set_scope(_eff_scope)
     events = events or EventBus()
 

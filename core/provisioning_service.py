@@ -144,9 +144,12 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     from core.config import Config
-    from core.state import InterfaceRegistry
+    from core.state import get_interface_registry
     config = Config.from_env()
-    svc = ProvisioningService(config, registry=InterfaceRegistry(config))
+    # InterfaceRegistry(path) expects a filesystem path, not a Config — passing the
+    # Config raised TypeError before the try below and crash-looped the root service
+    # on every boot. Use the shared factory, exactly as mgmt_ap_service does.
+    svc = ProvisioningService(config, registry=get_interface_registry(config))
     sock = os.environ.get("SENTINEL_PROV_SOCKET", ipc.DEFAULT_SOCKET_PATH)
     try:
         svc.run(socket_path=sock)

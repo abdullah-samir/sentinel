@@ -142,11 +142,19 @@ class Store:
         """
         existing = next((a for a in self._run.assets if a.ip == ip), None)
         if existing is None:
-            # Scope gate: when a run boundary is declared, an out-of-scope ip
+            # Scope gate: when a run boundary is declared, an out-of-scope IP host
             # (public, other subnet, IPv6/multicast, or a bogus MAC-as-ip) is NOT
             # added to the inventory. It returns an ephemeral Asset so callers that
             # chain on the result keep working, but nothing out-of-scope is stored.
-            if not self._in_scope_ip(ip):
+            #
+            # Non-host assets are EXEMPT: Wi-Fi APs/clients (keyed by BSSID/MAC) and
+            # the ESP sensor (keyed by esp:<dev>) are intentionally not IP hosts, so
+            # the IP scope gate — which exists only to drop foreign IP *hosts* — must
+            # not silently delete them (that lost every wireless/ESP asset in
+            # full_audit). They are always recorded; the report routes them to their
+            # own non-host sections rather than the per-host inventory.
+            kind = str(fields.get("kind", "") or "host")
+            if kind == "host" and not self._in_scope_ip(ip):
                 ephemeral = Asset(ip=ip)
                 _apply_asset_fields(ephemeral, fields)
                 return ephemeral
