@@ -223,3 +223,37 @@ def test_shipped_rule_fires_on_service():
              attributes=attrs, source_module="blue.passive_intel", confidence=0.7)
     assert any(t.module == "red.nse_enum" and t.rule_id == "nse-enum-service"
                for t in eng.propose([f], 1))
+
+
+# --------------------------- never enumerate ourselves / ephemeral ----------
+def test_drop_target_appliance_own_ip(monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.10.1.99"})
+    assert NseEnum()._drop_target("10.10.1.99", 443, "https") is True   # self -> drop
+    assert NseEnum()._drop_target("10.10.1.7", 443, "https") is False   # peer -> keep
+
+
+def test_drop_target_unnamed_ephemeral(monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: set())
+    # unnamed ephemeral socket (the DNS-brute-against-ourselves noise) -> drop
+    assert NseEnum()._drop_target("10.10.1.7", 44640, "") is True
+    assert NseEnum()._drop_target("10.10.1.7", 38880, None) is True
+    # a NAMED high port is a real service -> keep
+    assert NseEnum()._drop_target("10.10.1.7", 32400, "plex") is False
+    # an unnamed WELL-KNOWN port is kept (only ephemeral unnamed dropped)
+    assert NseEnum()._drop_target("10.10.1.7", 445, "") is False
+
+
+def test_targets_skips_self_and_ephemeral(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.10.1.99"})
+    cfg = _cfg(tmp_path)
+    ctx, _ = _ctx(tmp_path, cfg, target="10.10.1.0/24", nse_cats=["safe"])
+    ctx.kb.add_fact("service", {"host": "10.10.1.99", "port": 53, "name": "domain"},
+                    source_module="blue.passive_intel")     # our own IP
+    ctx.kb.add_fact("service", {"host": "10.10.1.7", "port": 44640, "name": ""},
+                    source_module="blue.passive_intel")     # unnamed ephemeral
+    ctx.kb.add_fact("service", {"host": "10.10.1.7", "port": 443, "name": "https"},
+                    source_module="blue.passive_intel")     # real service
+    hosts = {(h, p) for h, p, _ in NseEnum()._targets(ctx)}
+    assert ("10.10.1.7", 443) in hosts
+    assert ("10.10.1.99", 53) not in hosts
+    assert ("10.10.1.7", 44640) not in hosts

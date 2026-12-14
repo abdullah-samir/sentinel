@@ -878,3 +878,131 @@ def test_cpe_list_takes_first_cpe_string(tmp_path, monkeypatch):
     up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
     a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
     assert a.ports[0]["cpe"] == "cpe:2.3:a:nginx:nginx:1.20:*:*:*:*:*:*:*"
+
+
+# --- UDP port cap: -sU across all 65535 ports never finishes --------------
+def test_udp_all_ports_is_capped(tmp_path, monkeypatch):
+    # The live failure: connect+udp with all-ports produced a bare `-p-` applied to
+    # -sU, so every host exhausted its timeout and reported 0 ports. Now TCP keeps
+    # full coverage (T:-) while UDP is bounded to the top-N common ports.
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="connect,udp",
+                 nmap_all_ports=True), "10.0.0.5")
+    assert "-sT" in args and "-sU" in args
+    assert "-p T:-,U:" in args            # per-protocol split
+    assert "-p-" not in args.replace("-p T:-", "")   # no bare all-ports for UDP
+
+
+def test_udp_only_all_ports_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="udp",
+                 nmap_all_ports=True), "10.0.0.5")
+    assert "-sU" in args and "-p U:" in args and "-p-" not in args
+
+
+def test_tcp_all_ports_unchanged_without_udp(tmp_path):
+    # No UDP technique -> the existing bare -p- is preserved (byte-identical).
+    args, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_all_ports=True), "10.0.0.5")
+    assert "-p-" in args and "U:" not in args
+
+
+def test_udp_top_ports_config_bounds_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="udp",
+                 nmap_all_ports=True, nmap_udp_top_ports=5), "10.0.0.5")
+    # exactly 5 UDP ports in the spec
+    seg = [p for p in args.split() if p.startswith("U:")][0]
+    assert len(seg[2:].split(",")) == 5
+
+
+def test_timing_insane_clamped_on_large_target(tmp_path):
+    # -T5 on a /24 drops packets and worsens UDP timeouts; clamp to -T4.
+    plan = recon_mod._resolve_plan(make_ctx(tmp_path, nmap_timing="5").config,
+                                   "10.0.0.0/24", privileged=False)
+    assert plan["timing"] == "4"
+    # ...but a single host keeps the operator's -T5
+    plan2 = recon_mod._resolve_plan(make_ctx(tmp_path, nmap_timing="5").config,
+                                    "10.0.0.5", privileged=False)
+    assert plan2["timing"] == "5"
+
+
+# --- never scan ourselves: --exclude + local-ip drop ----------------------
+def test_exclude_arg_for_cidr(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.0.0.9", "192.168.1.1"})
+    excl = ReconNmap()._exclude_arg("10.0.0.0/24")
+    assert excl.startswith(" --exclude ")
+    assert "10.0.0.9" in excl                  # our in-range IP
+    assert "10.0.0.0" in excl and "10.0.0.255" in excl  # network + broadcast
+    assert "192.168.1.1" not in excl           # out-of-range local IP not listed
+
+
+def test_exclude_arg_empty_for_single_host(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.0.0.9"})
+    assert ReconNmap()._exclude_arg("10.0.0.5") == ""
+
+
+def test_record_host_drops_appliance_own_ip(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.0.0.9"})
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    tcp = {22: {"state": "open", "name": "ssh"}}
+    hosts = {"10.0.0.9": FakeHost(state="up", protocols={"tcp": tcp},
+                                  addresses={"ipv4": "10.0.0.9"})}
+    ctx = make_ctx(tmp_path, target="10.0.0.0/24")   # RANGE scan -> self is noise
+    assert ReconNmap()._record_host(ctx, FakeScanner(hosts), "10.0.0.9", pn=False) is None
+    assert ctx.store.assets() == []            # self never recorded as an asset
+
+
+def test_record_host_allows_explicit_single_host_self_scan(tmp_path, monkeypatch):
+    # Explicitly scanning the appliance itself is a deliberate choice — allow it.
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.0.0.9"})
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    tcp = {22: {"state": "open", "name": "ssh"}}
+    hosts = {"10.0.0.9": FakeHost(state="up", protocols={"tcp": tcp},
+                                  addresses={"ipv4": "10.0.0.9"})}
+    ctx = make_ctx(tmp_path, target="10.0.0.9")      # single host == self
+    assert ReconNmap()._record_host(ctx, FakeScanner(hosts), "10.0.0.9", pn=False) == 1
+    assert [a.ip for a in ctx.store.assets()] == ["10.0.0.9"]
+
+
+# --- partial-result salvage: a killed scan keeps what it found -------------
+_PARTIAL_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<nmaprun scanner="nmap" args="nmap" start="1" version="7.94">\n'
+    '<hosthint><status state="up" reason="arp-response"/>'
+    '<address addr="10.0.0.1" addrtype="ipv4"/>'
+    '<address addr="AA:BB:CC:DD:EE:FF" addrtype="mac" vendor="TP-Link"/></hosthint>\n'
+    '<hosthint><status state="up" reason="arp-response"/>'
+    '<address addr="10.0.0.9" addrtype="ipv4"/></hosthint>\n'
+    '<host starttime="1" endtime="2"><status state="up" reason="arp-response"/>'
+    '<address addr="10.0.0.8" addrtype="ipv4"/>'
+    '<ports><port protocol="tcp" portid="22"><state state="open" reason="syn-ack"/>'
+    '<service name="ssh"/></port></ports></host>\n'
+    '<hosthint><status state="up"/><address addr="10.0.0.2" addrtype="ipv4"/></hosthint>\n'
+    # truncated here: no </nmaprun> (nmap was killed mid-scan)
+)
+
+
+def test_salvage_recovers_hosts_from_partial_xml(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.scope.local_ips", lambda: {"10.0.0.9"})
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    ctx = make_ctx(tmp_path, target="10.0.0.0/24")
+    n = ReconNmap()._salvage_partial(ctx, "10.0.0.0/24", _PARTIAL_XML, pn=False)
+    ips = {a.ip for a in ctx.store.assets()}
+    assert "10.0.0.1" in ips and "10.0.0.2" in ips     # ARP hosthints recovered
+    assert "10.0.0.8" in ips                            # completed <host> re-parsed
+    assert "10.0.0.9" not in ips                        # our own IP excluded
+    assert n >= 3
+
+
+def test_salvage_returns_zero_on_garbage(tmp_path):
+    ctx = make_ctx(tmp_path)
+    assert ReconNmap()._salvage_partial(ctx, "10.0.0.0/24", b"not xml at all", pn=False) == 0
+    assert ReconNmap()._salvage_partial(ctx, "10.0.0.0/24", None, pn=False) == 0
+
+
+def test_concise_error_hides_raw_xml():
+    assert "parseable" in recon_mod._concise_error(Exception("<?xml version='1.0'?><nmaprun>"))
+    assert recon_mod._concise_error(Exception("nmap not found")) == "nmap not found"

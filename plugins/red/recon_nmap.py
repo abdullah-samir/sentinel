@@ -45,6 +45,20 @@ from core.schema import Severity
 
 FAST_TOP_PORTS = 100
 FULL_TOP_PORTS = 1000
+
+# Common UDP service ports, roughly by real-world prevalence. A UDP scan (-sU) across
+# all 65535 ports can never finish under a per-host timeout, so when a UDP technique
+# meets an all-ports (-p-) selection we bound UDP to the top-N of this list while TCP
+# keeps full coverage. Deliberately excludes the ephemeral range (>=32768) — those are
+# transient client sockets, not services.
+UDP_TOP_PORTS = [
+    53, 67, 68, 69, 88, 111, 123, 135, 136, 137, 138, 139, 161, 162, 177, 192, 199,
+    389, 407, 427, 443, 445, 464, 497, 500, 514, 515, 518, 520, 593, 623, 626, 631,
+    749, 750, 996, 997, 998, 999, 1022, 1023, 1025, 1026, 1027, 1028, 1029, 1030,
+    1194, 1433, 1434, 1645, 1646, 1701, 1718, 1719, 1812, 1813, 1900, 2000, 2048,
+    2049, 2123, 2152, 2222, 3283, 3456, 4444, 4500, 5000, 5060, 5353, 5355, 5632,
+    9200, 10000, 11211, 17185, 20031, 30718, 31337,
+]
 LARGE_TARGET_HOSTS = 256   # /24 (or larger) => fast by default
 
 
@@ -128,6 +142,15 @@ def _truncate(s: str, limit: int = _SCRIPT_MAX) -> str:
     if len(s) <= limit:
         return s
     return s[:limit] + f"\n… [truncated {len(s) - limit} chars]"
+
+
+def _concise_error(e) -> str:
+    """A short, report-safe error string. A killed/timed-out nmap raises with the raw
+    (often 20 KB, bytes-repr) partial XML as its message; never put that in a finding."""
+    msg = str(e)
+    if "<?xml" in msg or "<nmaprun" in msg or "<hosthint" in msg or len(msg) > 300:
+        return "nmap produced no parseable output (interrupted, timed out, or crashed)."
+    return msg
 
 
 def _heur(label: str, confidence: str, why: str) -> dict:
@@ -344,6 +367,12 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
 
     scripts = (getattr(config, "nmap_scripts", "") or "").strip() or base.get("scripts", "")
 
+    # -T5 ("insane") drops packets and hurts UDP accuracy on a /24, worsening the
+    # host-timeout kills; clamp it to -T4 ("aggressive") for large targets.
+    timing = config.nmap_timing or "4"
+    if _is_large_target(target) and str(timing) == "5":
+        timing = "4"
+
     return {"fast": fast, "techniques": techniques,
             "ping_only": bool(getattr(config, "nmap_ping_only", False)),
             "pn": bool(config.nmap_pn), "ports": ports, "version": version,
@@ -352,7 +381,8 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
             "reason": bool(getattr(config, "nmap_reason", False)),
             "min_rate": getattr(config, "nmap_min_rate", 0),
             "max_retries": getattr(config, "nmap_max_retries", None),
-            "timing": config.nmap_timing or "4", "timeout": config.nmap_timeout}
+            "udp_top_ports": getattr(config, "nmap_udp_top_ports", 80),
+            "timing": timing, "timeout": config.nmap_timeout}
 
 
 def _args_from_plan(plan: dict) -> List[str]:
@@ -373,7 +403,23 @@ def _args_from_plan(plan: dict) -> List[str]:
     if plan["pn"]:
         parts.append("-Pn")
     kind, val = plan["ports"]
-    if kind == "all":
+    techs = plan["techniques"]
+    has_udp = "-sU" in techs
+    has_tcp = any(t in ("-sT", "-sS", "-sA") for t in techs)
+    if has_udp and kind == "all":
+        # -sU across all 65535 ports never completes under a per-host timeout (every
+        # host exhausts its budget and reports 0 ports). Keep TCP at all-ports but cap
+        # UDP to a bounded top-N list. nmap's -p takes a per-protocol split: T:<tcp>
+        # applies to TCP scan types, U:<udp> to -sU. Emit each protocol segment only
+        # when its scan type is present (nmap errors on T: ports without a TCP scan).
+        try:
+            udp_n = int(plan.get("udp_top_ports") or 80)
+        except (TypeError, ValueError):
+            udp_n = 80
+        udp_n = max(1, min(udp_n, len(UDP_TOP_PORTS)))
+        udp_csv = ",".join(str(p) for p in UDP_TOP_PORTS[:udp_n])
+        parts.append(f"-p T:-,U:{udp_csv}" if has_tcp else f"-p U:{udp_csv}")
+    elif kind == "all":
         parts.append("-p-")
     elif kind == "custom":
         parts.append(f"-p {val}")
@@ -566,10 +612,19 @@ class ReconNmap(Module):
 
     def _scan(self, ctx, target: str, arguments: str, use_sudo: bool):
         """One nmap subprocess via python-nmap (explicit args, never shell=True).
-        Raises on failure; callers isolate into a module_error finding."""
+        Raises on failure; callers isolate into a module_error finding. On failure
+        the raw (possibly truncated) nmap output is attached to the exception as
+        `_nmap_raw` so a caller can salvage the hosts nmap discovered before it died."""
         import nmap
         scanner = nmap.PortScanner()
-        scanner.scan(hosts=target, arguments=arguments, sudo=use_sudo)
+        try:
+            scanner.scan(hosts=target, arguments=arguments, sudo=use_sudo)
+        except Exception as e:  # noqa: BLE001
+            try:
+                e._nmap_raw = scanner.get_nmap_last_output()
+            except Exception:  # noqa: BLE001
+                e._nmap_raw = None
+            raise
         return scanner
 
     @staticmethod
@@ -626,6 +681,7 @@ class ReconNmap(Module):
     def _run_single_pass(self, ctx, target: str, arguments: str, fast: bool) -> None:
         import nmap
 
+        arguments = arguments + self._exclude_arg(target)   # never scan ourselves/edges
         ctx.log.info("recon: scanning %s (%s mode) — nmap %s",
                      target, "fast" if fast else "full", arguments)
         if ctx.config.nmap_pn:
@@ -640,13 +696,30 @@ class ReconNmap(Module):
             scanner = nmap.PortScanner()
             scanner.scan(hosts=target, arguments=arguments, sudo=use_sudo)
         except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
-            ctx.log.error("nmap scan failed: %s", e)
-            ctx.store.add_finding(
-                module=self.manifest.name, type="module_error",
-                severity=Severity.LOW, target=target, title="Nmap scan failed",
-                detail=str(e), evidence=f"nmap {arguments} {target}",
-                tags=["recon", "error"],
-            )
+            raw = None
+            try:
+                raw = scanner.get_nmap_last_output()
+            except Exception:  # noqa: BLE001
+                raw = getattr(e, "_nmap_raw", None)
+            recovered = self._salvage_partial(ctx, target, raw, bool(ctx.config.nmap_pn))
+            if recovered:
+                ctx.log.warning("recon: nmap interrupted — salvaged %d host(s) from "
+                                "partial output", recovered)
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                    target=target, title="Partial recon — nmap interrupted",
+                    detail=(f"nmap was interrupted (timeout or kill) before finishing; "
+                            f"recovered {recovered} live host(s) already discovered. "
+                            f"Results may be partial."),
+                    evidence=f"nmap {arguments} {target}", tags=["recon", "partial"])
+            else:
+                ctx.log.error("nmap scan failed: %s", _concise_error(e))
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="module_error",
+                    severity=Severity.LOW, target=target, title="Nmap scan failed",
+                    detail=_concise_error(e), evidence=f"nmap {arguments} {target}",
+                    tags=["recon", "error"],
+                )
             return
 
         # -sS appears iff the scan is privileged; privileged on-link scans use
@@ -734,9 +807,10 @@ class ReconNmap(Module):
 
         live: Optional[List[str]] = None
         try:
+            excl = self._exclude_arg(target)       # never probe ourselves/edges
             # --- Stage 1: host discovery (live-host gating) ---
             if do_discovery:
-                disc = self._scan(ctx, target, self._discovery_args(plan), use_sudo)
+                disc = self._scan(ctx, target, self._discovery_args(plan) + excl, use_sudo)
                 live = sorted((h for h in disc.all_hosts() if disc[h].state() == "up"),
                               key=_ip_sort_key)
                 ctx.log.info("recon: stage 1 — %d live host(s) of %d probed",
@@ -745,14 +819,40 @@ class ReconNmap(Module):
                     ctx.log.info("recon: complete (two-phase) — no live hosts to scan")
                     return
             # --- Stage 2: fast port discovery (no -sV/-O/NSE) ---
+            # When stage 1 ran, `live` already excludes us; when it didn't (e.g. -Pn),
+            # stage 2 scans the raw range, so apply --exclude there too.
             stage2_target = " ".join(live) if live is not None else target
-            s2 = self._scan(ctx, stage2_target, self._fast_args(plan), use_sudo)
+            stage2_args = self._fast_args(plan) + ("" if live is not None else excl)
+            s2 = self._scan(ctx, stage2_target, stage2_args, use_sudo)
         except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
-            ctx.log.error("nmap scan failed: %s", e)
-            ctx.store.add_finding(
-                module=self.manifest.name, type="module_error", severity=Severity.LOW,
-                target=target, title="Nmap scan failed", detail=str(e),
-                evidence=f"nmap {full_args} {target}", tags=["recon", "error"])
+            # Salvage any hosts nmap found before it died, AND keep the stage-1 live
+            # hosts (discovered before stage-2 failed) so downstream still has targets.
+            recovered = self._salvage_partial(ctx, target, getattr(e, "_nmap_raw", None),
+                                              pn)
+            existing = {a.ip for a in ctx.store.assets()}
+            salvaged_live = 0
+            for h in (live or []):
+                if h not in existing and not self._is_local_ip(ctx, h):
+                    ctx.store.add_asset(ip=h, alive=True)
+                    existing.add(h)
+                    salvaged_live += 1
+            total = recovered + salvaged_live
+            if total:
+                ctx.log.warning("recon: nmap interrupted — kept %d live host(s) from "
+                                "stage 1 + salvaged %d from partial output",
+                                salvaged_live, recovered)
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                    target=target, title="Partial recon — nmap interrupted",
+                    detail=(f"nmap was interrupted (timeout or kill) before finishing; kept "
+                            f"{total} live host(s) already discovered. Results may be partial."),
+                    evidence=f"nmap {full_args} {target}", tags=["recon", "partial"])
+            else:
+                ctx.log.error("nmap scan failed: %s", _concise_error(e))
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="module_error", severity=Severity.LOW,
+                    target=target, title="Nmap scan failed", detail=_concise_error(e),
+                    evidence=f"nmap {full_args} {target}", tags=["recon", "error"])
             return
 
         s2_hosts = set(s2.all_hosts())
@@ -818,6 +918,13 @@ class ReconNmap(Module):
         Default discovery already reports only live hosts, so nothing is dropped
         there. Returns the number of open-service findings emitted, or None when
         the host was dropped."""
+        # Never fold the appliance into a RANGE scan's results (its own listening
+        # services + ephemeral sockets are noise and spawn self-enumeration). An
+        # explicit single-host scan OF the appliance is a deliberate choice, so it
+        # is allowed through.
+        if self._is_local_ip(ctx, host) and _is_multi_host_target(ctx.target or ""):
+            ctx.log.debug("recon: skipping %s — the appliance's own address", host)
+            return None
         data = scanner[host]
 
         # MAC / vendor (populated by nmap's ARP on a privileged on-link scan)
@@ -920,3 +1027,116 @@ class ReconNmap(Module):
         ctx.log.info("recon: %s up, %d port(s), device=%s (%s)",
                      host, len(open_ports), device["device_type"], device["device_confidence"])
         return len(pending)
+
+    # --- partial-result salvage ------------------------------------------
+    def _salvage_partial(self, ctx, target: str, raw_output, pn: bool) -> int:
+        """Recover hosts from a killed/timed-out nmap's partial XML so a scan that
+        is interrupted mid-flight still yields its already-discovered hosts (instead
+        of discarding everything). Returns the number of hosts recovered. Parses both
+        completed <host> elements and ARP-discovered <hosthint> blocks. Never raises."""
+        recovered: set = set()
+        try:
+            if isinstance(raw_output, (bytes, bytearray)):
+                xml = raw_output.decode("utf-8", "replace")
+            else:
+                xml = str(raw_output or "")
+        except Exception:  # noqa: BLE001
+            return 0
+        if "<nmaprun" not in xml:
+            return 0
+        # 1) Re-parse completed <host> results: truncate to the last </host> and
+        #    close the document so python-nmap can parse the valid prefix.
+        try:
+            idx = xml.rfind("</host>")
+            if idx != -1:
+                # python-nmap's parser requires a <runstats><finished> element; a
+                # killed nmap never wrote one, so synthesise a minimal one before
+                # closing the document.
+                repaired = (xml[:idx + len("</host>")]
+                            + '\n<runstats><finished time="0" elapsed="0"/>'
+                            '<hosts up="0" down="0" total="0"/></runstats>\n</nmaprun>\n')
+                import nmap
+                s = nmap.PortScanner()
+                s.analyse_nmap_xml_scan(nmap_xml_output=repaired)
+                for host in s.all_hosts():
+                    try:
+                        if s[host].state() != "up" or self._is_local_ip(ctx, host):
+                            continue
+                        if self._record_host(ctx, s, host, pn) is not None:
+                            recovered.add(host)
+                    except Exception:  # noqa: BLE001 — one host must not abort salvage
+                        continue
+        except Exception as e:  # noqa: BLE001
+            ctx.log.debug("recon salvage: host re-parse failed: %s", e)
+        # 2) Recover ARP-discovered live hosts from <hosthint> blocks (these appear
+        #    before any <host> result, so they survive truncation). Regex is more
+        #    robust than an XML parser against a cut-off document.
+        try:
+            import re as _re
+            net_edge = self._network_edge_ips(target)
+            for block in _re.findall(r"<hosthint>.*?</hosthint>", xml, _re.DOTALL):
+                if 'state="up"' not in block:
+                    continue
+                mip = _re.search(r'addr="([0-9.]+)"\s+addrtype="ipv4"', block)
+                if not mip:
+                    continue
+                ip = mip.group(1)
+                if ip in recovered or ip in net_edge or self._is_local_ip(ctx, ip):
+                    continue
+                mmac = _re.search(r'addr="([0-9A-Fa-f:]+)"\s+addrtype="mac"'
+                                  r'(?:\s+vendor="([^"]*)")?', block)
+                mac = mmac.group(1) if mmac else ""
+                vendor = (mmac.group(2) if mmac and mmac.lastindex and mmac.group(2) else "")
+                ctx.store.add_asset(ip=ip, alive=True, mac=mac, vendor=vendor)
+                recovered.add(ip)
+        except Exception as e:  # noqa: BLE001
+            ctx.log.debug("recon salvage: hosthint parse failed: %s", e)
+        return len(recovered)
+
+    @staticmethod
+    def _network_edge_ips(target: str) -> set:
+        """The network + broadcast addresses of a CIDR target (never real hosts)."""
+        import ipaddress
+        try:
+            net = ipaddress.ip_network(target.strip(), strict=False)
+            if net.num_addresses > 2:
+                return {str(net.network_address), str(net.broadcast_address)}
+        except ValueError:
+            pass
+        return set()
+
+    @staticmethod
+    def _is_local_ip(ctx, ip: str) -> bool:
+        """True if `ip` belongs to this appliance (so recon never scans/records
+        itself). Fail-open: any error -> treat as non-local (never drop real hosts)."""
+        try:
+            from core.scope import local_ips
+            return ip in local_ips()
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _exclude_arg(target: str) -> str:
+        """`--exclude <csv>` of the appliance's own in-range IP(s) plus the CIDR
+        network + broadcast, so a RANGE scan never probes itself or the edge
+        addresses (the source of the 'scanner NSE-enumerates 10.10.1.99' noise).
+        '' for a single-host target or when nothing applies. Fail-open."""
+        try:
+            import ipaddress
+            net = ipaddress.ip_network(target.strip(), strict=False)
+            if net.num_addresses <= 2:
+                return ""                     # single host — nothing to exclude
+            excludes = {str(net.network_address), str(net.broadcast_address)}
+            try:
+                from core.scope import local_ips
+                for ip in local_ips():
+                    try:
+                        if ipaddress.ip_address(ip) in net:
+                            excludes.add(ip)
+                    except ValueError:
+                        continue
+            except Exception:  # noqa: BLE001
+                pass
+            return f" --exclude {','.join(sorted(excludes))}" if excludes else ""
+        except ValueError:
+            return ""

@@ -124,3 +124,27 @@ def test_config_scope_env(monkeypatch):
     assert cfg.scope == ["10.10.1.0/24", "10.10.2.5/32"]
     monkeypatch.setenv("SENTINEL_SCOPE", "garbage/99")
     assert Config.from_env().scope == []                     # invalid -> empty (fail-closed)
+
+
+# --- local_ips: the appliance's own addresses (so recon never scans itself) -
+def test_local_ips_parses_v4_v6_excludes_loopback(monkeypatch):
+    import types
+    v4 = ("1: lo    inet 127.0.0.1/8 scope host lo\n"
+          "2: wlan0    inet 10.10.1.99/24 brd 10.10.1.255 scope global wlan0\n")
+    v6 = ("1: lo    inet6 ::1/128 scope host \n"
+          "2: wlan0    inet6 fe80::1234/64 scope link \n")
+
+    def fake_run(args, **kw):
+        return types.SimpleNamespace(stdout=v4 if "-4" in args else v6)
+
+    monkeypatch.setattr(S.subprocess, "run", fake_run)
+    ips = S.local_ips()
+    assert "10.10.1.99" in ips and "fe80::1234" in ips
+    assert "127.0.0.1" not in ips and "::1" not in ips
+
+
+def test_local_ips_empty_on_failure(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("no ip tool")
+    monkeypatch.setattr(S.subprocess, "run", boom)
+    assert S.local_ips() == set()                            # fail-open: never raises

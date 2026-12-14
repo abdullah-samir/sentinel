@@ -108,7 +108,7 @@ class NseEnum(Module):
                     for f in kb.get_facts("service", host=host, port=port):
                         name = str(f.attributes.get("name", "") or "")
                         break
-            return [(host, port, name)]
+            return [] if self._drop_target(host, port, name) else [(host, port, name)]
 
         kb = getattr(ctx, "kb", None)
         out: List[Tuple[str, Optional[int], str]] = []
@@ -122,12 +122,38 @@ class NseEnum(Module):
                     continue
                 if not self._host_allowed(ctx, host, a):
                     continue
+                name = str(a.get("name", "") or "")
+                if self._drop_target(host, port, name):
+                    continue
                 k = (host, str(port))
                 if k in seen:
                     continue
                 seen.add(k)
-                out.append((host, port, str(a.get("name", "") or "")))
+                out.append((host, port, name))
         return out
+
+    _EPHEMERAL_FLOOR = 32768          # Linux default ip_local_port_range floor
+
+    def _drop_target(self, host: str, port, name: str) -> bool:
+        """True if (host, port, name) must NOT be NSE-enumerated:
+        - host is the appliance itself (never enumerate our own sockets), or
+        - an UNNAMED ephemeral port (>= 32768): a transient client socket with no
+          service name maps to no curated scripts, so only noisy host-level category
+          scripts (dns-brute/dns-blacklist) would run. A NAMED high port (e.g. Plex
+          32400) still carries a name and is kept, so no real service is dropped."""
+        try:
+            from core.scope import local_ips
+            if host in local_ips():
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        if not (name or "").strip():
+            try:
+                if port is not None and int(port) >= self._EPHEMERAL_FLOOR:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        return False
 
     def _host_allowed(self, ctx, host: str, attrs: dict) -> bool:
         from core.triggers import scope_lock_ok

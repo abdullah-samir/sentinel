@@ -100,6 +100,30 @@ def _iface_networks() -> List[Tuple[str, str]]:
     return out
 
 
+def local_ips() -> set:
+    """This appliance's own interface IP addresses (IPv4 + IPv6), so recon/NSE never
+    scan or enumerate the scanner itself. Loopback excluded. Empty set on any failure
+    (fail-open: a detection miss must never drop real hosts). Module-level so tests
+    monkeypatch it without a real host."""
+    out: set = set()
+    for fam in ("-4", "-6"):
+        try:
+            p = subprocess.run(["ip", "-o", fam, "addr", "show"], capture_output=True,
+                               text=True, timeout=5, check=False)
+        except Exception:  # noqa: BLE001
+            continue
+        for line in (p.stdout or "").splitlines():
+            parts = line.split()
+            # "<idx>: <iface> inet <ip>/<prefix> ..."
+            if len(parts) >= 4 and parts[2] in ("inet", "inet6"):
+                if parts[1] == "lo":
+                    continue
+                addr = parts[3].split("/")[0].split("%")[0].strip()
+                if addr and not addr.startswith("127.") and addr != "::1":
+                    out.add(addr)
+    return out
+
+
 def _uplink_iface() -> str:
     from core.state import default_route_iface, ssh_iface
     return (default_route_iface() or "") or (ssh_iface() or "")

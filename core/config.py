@@ -79,6 +79,9 @@ class Config:
     nmap_reason: bool = False           # --reason: show why each port is in its state
     nmap_min_rate: int = 0              # --min-rate N packets/sec (0 = unset); speeds big scans
     nmap_max_retries: Optional[int] = None  # --max-retries N (None = nmap default); thoroughness
+    nmap_udp_top_ports: int = 80         # cap UDP to the top-N common UDP ports when a UDP
+    #   technique meets all-ports (-p-): UDP across all 65535 ports never finishes under a
+    #   per-host timeout, so -sU is bounded to this many ports; TCP keeps full coverage.
     # --- Scan Engine v2 (P3): two-phase recon (speed). Pure nmap, no new tool
     # or privilege. Default on; byte-identical single-pass when disabled. ---
     nmap_two_phase: bool = True         # split cheap port-discovery from -sV (open ports only)
