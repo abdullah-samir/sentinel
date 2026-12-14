@@ -428,7 +428,17 @@ def create_app(core_config: Optional[Config] = None,
             run = report_engine.load_run(run_id, core_config)
         except FileNotFoundError:
             return HTMLResponse(f"Run not found: {escape(run_id)}", status_code=404)
-        return render("run.html", request, run_id=run_id, meta={
+        # Surface the pcap as a TOP-LEVEL download link (outside the report iframe):
+        # some mobile browsers refuse to start a download from a link inside an
+        # embedded document, so the in-report link alone is unreliable.
+        pcap_info = None
+        try:
+            pcap_path = Path(core_config.captures_dir) / f"{run_id}.pcap"
+            if pcap_path.is_file():
+                pcap_info = {"size_kb": round(pcap_path.stat().st_size / 1024, 1)}
+        except Exception:  # noqa: BLE001 — a missing pcap must never break the run page
+            pcap_info = None
+        return render("run.html", request, run_id=run_id, pcap=pcap_info, meta={
             "workflow": run.get("workflow", ""), "target": run.get("target", ""),
             "started_at": run.get("started_at", ""), "finished_at": run.get("finished_at", "")})
 

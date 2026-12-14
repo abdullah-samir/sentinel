@@ -15,6 +15,7 @@ Design rules:
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import math
@@ -48,6 +49,34 @@ GRADE_COLOR: Dict[str, str] = {
     "A": "#2DD4BF", "B": "#8FD16B", "C": "#F2C94C", "D": "#FF9B3D", "F": "#FF4D5E",
 }
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
+
+# Friendly section labels for findings not tied to a specific host (wireless,
+# capture, passive/IDS monitoring, sensors, orchestration notices). Falls back to
+# a prettified module id, so a new module needs no edit here to render sensibly.
+_MODULE_LABEL = {
+    "red.wifi_scan": "Wireless scan",
+    "red.nse_enum": "NSE service enumeration",
+    "red.detect": "Detection templates",
+    "red.pd_scan": "ProjectDiscovery scan",
+    "red.vhost_enum": "Virtual-host enumeration",
+    "blue.capture_tshark": "Traffic capture",
+    "blue.passive_intel": "Passive intelligence (Zeek)",
+    "blue.ids_monitor": "IDS alerts (Suricata)",
+    "blue.kismet_monitor": "Kismet wireless monitor",
+    "blue.esp_sensor": "ESP32 RF sensor",
+    "blue.dns_monitor": "DNS monitor",
+    "core.baseline": "Baseline change detection",
+    "core.correlate": "Cross-module correlation",
+}
+
+
+def _module_label(mod: str) -> str:
+    if mod in _MODULE_LABEL:
+        return _MODULE_LABEL[mod]
+    base = mod.split(".", 1)[-1] if "." in mod else mod
+    pretty = base.replace("_", " ").strip().capitalize()
+    return pretty or (mod or "Other findings")
+
 
 _LOGO_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">'
@@ -198,6 +227,14 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
 
     by_sev = stats.get("findings_by_severity") or {}
     by_sev = {s: int(by_sev.get(s, 0)) for s in SEV_ORDER}
+    # An interrupted run may never have finalized its stats block; if the severity
+    # tally is empty but findings exist, count them directly so the badges, donut
+    # and KPIs reflect what was actually collected instead of showing all-zero.
+    if sum(by_sev.values()) == 0 and findings:
+        for f in findings:
+            s = str(f.get("severity", "info") or "info").lower()
+            if s in by_sev:
+                by_sev[s] += 1
 
     # P5: chain findings are EXCLUDED from the base score; their grade effect
     # comes only through the documented overlay. factors accumulates what the
@@ -220,7 +257,22 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     def sort_findings(fs: List[dict]) -> List[dict]:
         return sorted(fs, key=lambda f: _sev_rank(f.get("severity", "info")), reverse=True)
 
-    # ordered unique host targets: assets first, then any other finding targets
+    orch = {"skipped", "refused", "module_status", "module_error", "scan_timeout"}
+
+    def _is_host_target(t: str) -> bool:
+        """A target that earns a per-host card: a real asset, or something that
+        parses as an IP address. Everything else (wireless BSSIDs, capture:wlan0,
+        esp:* sensors, a CIDR, bare module notices) is grouped by module into
+        scan_groups rather than spawning an anonymous 'scan-level' card."""
+        if t in assets_by_ip:
+            return True
+        try:
+            ipaddress.ip_address(t)
+            return True
+        except ValueError:
+            return False
+
+    # ordered unique HOST targets: assets first, then any IP-like finding target.
     order: List[str] = []
     seen = set()
     for a in assets:
@@ -230,7 +282,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
             order.append(ip)
     for f in findings:
         t = f.get("target") or ""
-        if t and t not in seen:
+        if t and t not in seen and _is_host_target(t):
             seen.add(t)
             order.append(t)
 
@@ -267,6 +319,42 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     # worst score first; among ties, real hosts (with assets) before scan-level
     hosts.sort(key=lambda h: (-h["score"], not h["has_asset"], h["target"]))
 
+    # Findings not tied to a host (wireless, capture, passive/IDS, sensors, CIDR
+    # notices, module skip/status/error) grouped BY MODULE into clearly labelled
+    # sections — so the wifi / capture / NSE / IDS results are easy to find
+    # instead of buried as anonymous per-pseudo-target "scan-level" cards.
+    _grouped: Dict[str, List[dict]] = {}
+    _gorder: List[str] = []
+    for f in sort_findings(findings):
+        t = f.get("target") or ""
+        if t and _is_host_target(t):
+            continue                       # already under its host card
+        mod = str(f.get("module", "") or "") or "(unknown)"
+        if mod not in _grouped:
+            _grouped[mod] = []
+            _gorder.append(mod)
+        _grouped[mod].append(f)
+    scan_groups = []
+    for mod in _gorder:
+        gfs = _grouped[mod]
+        gsev = {s: 0 for s in SEV_ORDER}
+        for f in gfs:
+            s = str(f.get("severity", "info") or "info").lower()
+            if s in gsev:
+                gsev[s] += 1
+        worst = next((s for s in SEV_ORDER if gsev[s]), "info")
+        scan_groups.append({
+            "module": mod,
+            "label": _module_label(mod),
+            "count": len(gfs),
+            "worst": worst,
+            "worst_color": SEVERITY_COLOR.get(worst, "#8B98AB"),
+            "notices_only": all(str(f.get("type", "")) in orch for f in gfs),
+            "findings": [_decorate(f) for f in sort_findings(gfs)],
+        })
+    # real-signal groups first (by worst severity); pure skip/status notices last.
+    scan_groups.sort(key=lambda g: (g["notices_only"], -_sev_rank(g["worst"]), g["label"]))
+
     all_findings = [dict(_decorate(f), host=(f.get("target") or "(unspecified)"))
                     for f in sort_findings(findings)]
 
@@ -288,7 +376,6 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     assets_total = int(stats.get("assets_total", len(assets)))
     findings_total = int(stats.get("findings_total", len(findings)))
 
-    orch = {"skipped", "refused", "module_status", "module_error", "scan_timeout"}
     all_skipped = (not assets) and bool(findings) and all(
         str(f.get("type", "")) in orch for f in findings)
 
@@ -350,6 +437,21 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
                      "severity": str(c.get("severity", "info") or "info"),
                      "kev": bool(c.get("kev")), "target": c.get("target", ""),
                      "epss": None, "cvss": None})
+    # Fallback: with no CVEs and no attack chains, surface the most severe raw
+    # findings (medium+) so the executive summary reflects what the scan actually
+    # found — open services, weak wifi auth, IDS alerts — instead of implying
+    # "nothing to report" when a run has real non-CVE risks.
+    if not _top:
+        for f in sort_findings(findings):
+            sev = str(f.get("severity", "info") or "info")
+            if _sev_rank(sev) < _sev_rank("medium"):
+                break                         # sorted desc: nothing medium+ remains
+            if str(f.get("type", "")) in orch:
+                continue                       # skip orchestration/status notices
+            _top.append({"kind": "finding",
+                         "label": f.get("title", "") or f.get("type", "") or "finding",
+                         "severity": sev, "kev": False,
+                         "target": f.get("target", ""), "epss": None, "cvss": None})
     _top.sort(key=lambda t: (0 if t["kev"] else 1, -_sev_rank(t["severity"]),
                              -(t["epss"] if t["epss"] is not None else -1.0),
                              -(t["cvss"] if t["cvss"] is not None else -1.0),
@@ -388,6 +490,11 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     })
 
     start, finish = run.get("started_at", ""), run.get("finished_at", "")
+    # A run is "interrupted" when a module reported partial results (recon salvage)
+    # or it never recorded a finish time — surfaced as a banner so a partial report
+    # is never mistaken for a clean, complete assessment.
+    interrupted = (bool(start) and not finish) or any(
+        "partial" in (f.get("tags") or []) for f in findings)
     return {
         "run": {
             "run_id": run.get("run_id", ""),
@@ -396,9 +503,12 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
             "started_at": start, "finished_at": finish,
             "duration": _duration(start, finish),
             "schema_version": run.get("schema_version", ""),
+            "interrupted": interrupted,
         },
         "stats": {"hosts_up": hosts_up, "assets_total": assets_total,
-                  "findings_total": findings_total, "by_severity": by_sev},
+                  "findings_total": findings_total, "by_severity": by_sev,
+                  "enrichment": stats.get("enrichment") or {},
+                  "scope": stats.get("scope") or {}},
         "overall": {"score": overall_score, "grade": overall_grade,
                     "color": GRADE_COLOR.get(overall_grade, "#8B98AB")},
         "badges": [{"sev": s, "count": by_sev[s], "color": SEVERITY_COLOR[s]}
@@ -407,8 +517,10 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         "heat_svg": _heat_svg([{"target": h["target"], "grade": h["grade"],
                                 "score": h["score"]} for h in hosts]),
         "hosts": hosts,
+        "scan_groups": scan_groups,
         "all_findings": all_findings,
         "inventory": inventory,
+        "interrupted": interrupted,
         "exec_summary": exec_summary,
         "prioritized": prioritized,
         "vuln_asof": vuln_asof,
@@ -615,6 +727,10 @@ def generate_index(config, limit: Optional[int] = None, regenerate: bool = True,
         })
         if regenerate:
             ctx = build_context(run, diff=diff, risk_escalation=esc)
+            # Carry the per-run extras (pcap link, run console, resource timeline,
+            # scan options) so the static <run_id>.html linked from the index is the
+            # SAME full report the dashboard serves — not a stripped-down copy.
+            ctx.update(_run_extras(run_id, config))
             (reports / f"{run_id}.html").write_text(render_html(ctx), encoding="utf-8")
             if want_md:
                 (reports / f"{run_id}.md").write_text(render_markdown(ctx), encoding="utf-8")

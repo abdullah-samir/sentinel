@@ -351,6 +351,11 @@
     <span id="f-count" class="muted"></span>
   </div>
 
+  {% if interrupted %}
+  <div class="banner warn">This run was interrupted before it finished — results may be
+    partial. A scan that timed out or was stopped keeps the hosts it had already
+    discovered, but coverage of the target is incomplete.</div>
+  {% endif %}
   {% if empty.all_skipped %}
   <div class="banner warn">All modules were skipped — nothing was assessed in this run.</div>
   {% elif empty.no_hosts_up %}
@@ -457,6 +462,45 @@
     {% endfor %}
   </div>
 
+  {# Findings not tied to a host — wireless, capture, passive/IDS, sensors and
+     scan notices — grouped by the module that produced them. #}
+  {% if scan_groups %}
+  <div class="sec">
+    <h2>Scan-level findings</h2>
+    <p class="muted">Results not bound to a single host (wireless, captured traffic,
+      passive monitoring, sensors) and scan notices, grouped by the module that
+      produced them.</p>
+    {% for g in scan_groups %}
+    <section class="host" data-module="{{ g.module }}">
+      <div class="hh">
+        <span class="ip">{{ g.label }}</span>
+        <span class="pill" style="background:{{ g.worst_color }};color:#0E1420">{{ g.worst }}</span>
+        <span class="muted">{{ g.count }} finding{{ '' if g.count == 1 else 's' }}</span>
+        <span class="muted mono" style="font-size:12px">{{ g.module }}</span>
+        {% if g.notices_only %}<span class="muted">notices</span>{% endif %}
+        <button type="button" class="collapse-btn" aria-label="Toggle group" aria-expanded="true">–</button>
+      </div>
+      <div class="host-body">
+        {% for f in g.findings %}
+        <div class="finding" data-fid="{{ f.finding_id }}" data-sev="{{ f.severity }}">
+          <span class="chip" style="background:{{ f.color }}">{{ f.severity }}</span>
+          <div class="f-body">
+            <div class="f-title">{{ f.title }}{% if f.target %} <span class="muted mono" style="font-size:12px">· {{ f.target }}</span>{% endif %}</div>
+            {% if f.detail %}<div class="f-detail">{{ f.detail }}</div>{% endif %}
+            {% if f.evidence %}<pre class="f-ev">{{ f.evidence }}</pre>{% endif %}
+            {% if f.remediation %}
+            <div class="remediation"><strong>Fix:</strong> {{ f.remediation.fix }}
+              <span class="risk">{{ f.remediation.risk }}</span></div>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   <!-- All findings -->
   <div class="sec">
     <h2>All findings</h2>
@@ -559,8 +603,12 @@
   <div class="sec">
     <h2>Captured traffic</h2>
     <p>Packet capture for this run: <strong>{{ pcap.size_kb }} KB</strong> —
-       <a href="/run/{{ pcap.run_id }}/capture">download pcap</a>
+       <a href="/run/{{ pcap.run_id }}/capture" target="_top"
+          download="{{ pcap.run_id }}.pcap">download pcap</a>
        (open in Wireshark / <span class="mono">tshark -r</span>).</p>
+    <p class="muted" style="font-size:12px">If the download does not start (some
+       mobile browsers block downloads inside an embedded report), use the
+       <strong>Download captured traffic</strong> button at the top of this run page.</p>
   </div>
   {% endif %}
 

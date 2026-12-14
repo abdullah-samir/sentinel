@@ -8,6 +8,12 @@
   <div class="muted" style="font-size:13px;margin-top:4px">
     {{ meta.workflow }} · target {{ meta.target or "—" }} ·
     {{ meta.started_at or "—" }} → {{ meta.finished_at or "—" }}</div>
+  {% if pcap %}
+  <p style="margin:10px 0 0">
+    <a class="btn sm" href="/run/{{ run_id }}/capture" download="{{ run_id }}.pcap">
+      Download captured traffic ({{ pcap.size_kb }} KB)</a>
+  </p>
+  {% endif %}
 </div>
 <div class="panel" style="padding:0;overflow:hidden">
   <!-- The report is a standalone HTML document; isolate it in an iframe to avoid

@@ -114,6 +114,49 @@ def test_resource_graph_renderer_segments_by_module():
     assert render_resource_svgs({}) is None
 
 
+def test_index_regenerate_keeps_report_extras(tmp_path):
+    # Regenerating the index must re-render each run's static HTML WITH its extras
+    # (pcap / console / resources / options) — not a stripped copy. Regression for
+    # the clicked-from-index report losing the new sections.
+    cfg, dc, app = make_env(tmp_path)
+    run_id = "2026-01-01_00-00_quick-recon_10-0-0-0-24_fff666"
+    seed_run(cfg, run_id)
+    (cfg.reports_dir / f"{run_id}.console.txt").write_text(
+        "recon: scanning 10.0.0.5\n", encoding="utf-8")
+    cfg.captures_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.captures_dir / f"{run_id}.pcap").write_bytes(b"\x00" * 4096)
+
+    report_engine.generate_index(cfg, regenerate=True)
+    html = (cfg.reports_dir / f"{run_id}.html").read_text(encoding="utf-8")
+    assert "Run console" in html and "recon: scanning 10.0.0.5" in html
+    assert "Captured traffic" in html and f"/run/{run_id}/capture" in html
+
+
+def test_run_page_has_top_level_pcap_download(tmp_path):
+    # The run page itself (outside the report iframe) must offer a reliable
+    # download link — some mobile browsers refuse in-iframe downloads.
+    cfg, dc, app = make_env(tmp_path)
+    c = TestClient(app)
+    login(c)
+    run_id = "2026-01-01_00-00_quick-recon_10-0-0-0-24_ggg777"
+    seed_run(cfg, run_id)
+    cfg.captures_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.captures_dir / f"{run_id}.pcap").write_bytes(b"\x00" * 3072)
+    html = c.get(f"/run/{run_id}").text
+    assert f'download="{run_id}.pcap"' in html
+    assert "Download captured traffic" in html and f"/run/{run_id}/capture" in html
+
+
+def test_run_page_no_pcap_link_without_capture(tmp_path):
+    cfg, dc, app = make_env(tmp_path)
+    c = TestClient(app)
+    login(c)
+    run_id = "2026-01-01_00-00_quick-recon_10-0-0-0-24_hhh888"
+    seed_run(cfg, run_id)
+    html = c.get(f"/run/{run_id}").text
+    assert "Download captured traffic" not in html
+
+
 def test_resource_sampler_writes_samples(tmp_path, monkeypatch):
     from dashboard import run_sampler
 

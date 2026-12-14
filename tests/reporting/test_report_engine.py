@@ -190,3 +190,95 @@ def test_missing_run_raises(tmp_path):
     cfg.results_dir.mkdir(parents=True)
     with pytest.raises(FileNotFoundError):
         eng.load_run("nope", cfg)
+
+
+# --- report completeness: new features are visible ------------------------
+def _run(findings, assets=None, stats=None, **extra):
+    r = {"schema_version": 1, "run_id": "r", "workflow": "full_spectrum",
+         "target": "10.0.0.0/24", "started_at": "2026-01-01T00:00:00Z",
+         "finished_at": "2026-01-01T00:05:00Z",
+         "findings": findings, "assets": assets or [],
+         "stats": stats if stats is not None else {}}
+    r.update(extra)
+    return r
+
+
+def test_scan_groups_group_non_host_findings_by_module(tmp_path):
+    findings = [
+        {"finding_id": "f-1", "module": "red.wifi_scan", "type": "open_wifi",
+         "severity": "medium", "target": "AA:BB:CC:00:11:22",
+         "title": "Open Wi-Fi network", "detail": "", "evidence": "", "tags": ["wifi"]},
+        {"finding_id": "f-2", "module": "blue.capture_tshark", "type": "capture_summary",
+         "severity": "info", "target": "capture:wlan0", "title": "1375 packets",
+         "detail": "", "evidence": "", "tags": ["capture"]},
+        {"finding_id": "f-3", "module": "red.nse_enum", "type": "module_status",
+         "severity": "info", "target": "10.0.0.0/24", "title": "skipped",
+         "detail": "", "evidence": "", "tags": []},
+        {"finding_id": "f-4", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "high", "target": "10.0.0.5", "title": "telnet", "detail": "",
+         "evidence": "", "tags": []},
+    ]
+    assets = [{"ip": "10.0.0.5", "alive": True, "open_ports": [23]}]
+    ctx = eng.build_context(_run(findings, assets))
+    # the real host stays a host card; non-host findings do NOT
+    assert [h["target"] for h in ctx["hosts"]] == ["10.0.0.5"]
+    labels = [g["label"] for g in ctx["scan_groups"]]
+    assert "Wireless scan" in labels and "Traffic capture" in labels
+    # real-signal group (wifi medium) before the pure-notice group (nse skipped)
+    assert labels.index("Wireless scan") < labels.index("NSE service enumeration")
+    nse = next(g for g in ctx["scan_groups"] if g["label"] == "NSE service enumeration")
+    assert nse["notices_only"] is True
+    # rendered section is present and labelled
+    html = eng.render_html(ctx)
+    assert "Scan-level findings" in html and "Wireless scan" in html
+
+
+def test_exec_top_risks_fallback_surfaces_severe_findings(tmp_path):
+    # No CVEs, no chains — but 2 medium findings must still rank in the summary.
+    findings = [
+        {"finding_id": "f-1", "module": "red.wifi_scan", "type": "open_wifi",
+         "severity": "medium", "target": "AA:BB:CC:00:11:22",
+         "title": "Open Wi-Fi network", "detail": "", "evidence": "", "tags": ["wifi"]},
+        {"finding_id": "f-2", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "info", "target": "10.0.0.5", "title": "ssh", "detail": "",
+         "evidence": "", "tags": []},
+    ]
+    ctx = eng.build_context(_run(findings, [{"ip": "10.0.0.5", "alive": True}]))
+    top = ctx["exec_summary"]["top_risks"]
+    assert top and top[0]["severity"] == "medium"
+    assert top[0]["kind"] == "finding"
+    # the info finding is NOT promoted (medium+ only)
+    assert all(t["severity"] == "medium" for t in top)
+    html = eng.render_html(ctx)
+    assert "No ranked CVE exposures this run." not in html
+
+
+def test_by_severity_fallback_when_stats_missing(tmp_path):
+    # An interrupted run never finalized stats -> count findings directly.
+    findings = [
+        {"finding_id": "f-1", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "high", "target": "10.0.0.5", "title": "telnet", "detail": "",
+         "evidence": "", "tags": []},
+        {"finding_id": "f-2", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "low", "target": "10.0.0.6", "title": "http", "detail": "",
+         "evidence": "", "tags": []},
+    ]
+    ctx = eng.build_context(_run(findings, stats={}))        # empty stats block
+    assert ctx["stats"]["by_severity"]["high"] == 1
+    assert ctx["stats"]["by_severity"]["low"] == 1
+
+
+def test_interrupted_flag_from_partial_tag_and_banner(tmp_path):
+    findings = [{"finding_id": "f-1", "module": "red.recon_nmap", "type": "module_status",
+                 "severity": "info", "target": "10.0.0.0/24",
+                 "title": "Partial recon — nmap interrupted", "detail": "",
+                 "evidence": "", "tags": ["recon", "partial"]}]
+    ctx = eng.build_context(_run(findings))
+    assert ctx["interrupted"] is True and ctx["run"]["interrupted"] is True
+    assert "interrupted before it finished" in eng.render_html(ctx)
+
+
+def test_interrupted_flag_from_missing_finish(tmp_path):
+    run = _run([], [])
+    run["finished_at"] = ""                                  # never finished
+    assert eng.build_context(run)["interrupted"] is True

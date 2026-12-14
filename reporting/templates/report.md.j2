@@ -2,6 +2,11 @@
 
 **Overall grade: {{ overall.grade }}** (risk score {{ overall.score }})
 
+{% if interrupted %}
+> **Run interrupted** — results may be partial. A scan that timed out or was
+> stopped keeps the hosts it had already discovered, but coverage is incomplete.
+
+{% endif %}
 | Field | Value |
 |---|---|
 | Run ID | `{{ run.run_id | mdsan }}` |
@@ -60,6 +65,20 @@ _Vulnerability data as of {{ exec_summary.data_as_of | mdsan }}._
 {% else %}
 _No hosts to report._
 {% endfor %}
+{% if scan_groups %}
+
+## Scan-level findings
+
+Results not bound to a single host (wireless, captured traffic, passive
+monitoring, sensors) and scan notices, grouped by the module that produced them.
+
+{% for g in scan_groups %}
+### {{ g.label | mdsan }} — {{ g.count }} finding{{ '' if g.count == 1 else 's' }} (`{{ g.module | mdsan }}`)
+{% for f in g.findings %}
+- **[{{ f.severity }}]** {{ f.title | mdsan }}{% if f.target %} ({{ f.target | mdsan }}){% endif %}{% if f.detail %} — {{ f.detail | mdsan }}{% endif %}
+{% endfor %}
+{% endfor %}
+{% endif %}
 
 ## All findings
 
