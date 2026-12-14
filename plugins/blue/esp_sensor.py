@@ -102,6 +102,35 @@ def _can_access(port: str) -> bool:
     return os.access(port, os.R_OK | os.W_OK)
 
 
+def _port_holder(port: str) -> str:
+    """Best-effort: the command name(s) of the process(es) holding `port`, via
+    fuser. Returns '' when the device is gone, fuser is absent, nothing holds it,
+    or anything goes wrong — this is a diagnostic hint, never a hard dependency."""
+    if not _serial_present(port):
+        return ""
+    import shutil
+    import subprocess
+    if shutil.which("fuser") is None:
+        return ""
+    try:
+        # `fuser -v` writes the holder table to stderr; names are best-effort.
+        out = subprocess.run(["fuser", "-v", port], capture_output=True, text=True,
+                             timeout=3)
+        names = []
+        for tok in (out.stderr + " " + out.stdout).split():
+            if tok.isalpha() and tok.lower() not in (
+                    "user", "pid", "access", "command", "kernel"):
+                names.append(tok)
+        # de-dupe, keep order, cap
+        seen: List[str] = []
+        for n in names:
+            if n not in seen:
+                seen.append(n)
+        return ", ".join(seen[:3])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _username() -> str:
     try:
         import getpass
@@ -352,8 +381,11 @@ class EspSensor(Module):
                 severity=Severity.INFO, target=f"esp:{source}",
                 title="ESP serial port busy",
                 detail=(f"The ESP serial port {port} is busy or unavailable — another "
-                        "reader (e.g. a serial monitor) may be attached, or the device "
-                        "was unplugged. Skipped this run cleanly without holding the port."),
+                        "reader (e.g. a serial monitor, `pio monitor`, or the dashboard "
+                        "ESP bridge) may be attached, or the device was unplugged. Skipped "
+                        "this run cleanly without holding the port."
+                        + (f" Held by: {_holder}." if (_holder := _port_holder(port)) else "")
+                        + f" To find the holder: `fuser -v {port}` or `lsof {port}`."),
                 evidence=read_error, tags=["esp", "wireless", "skipped"])
         elif read_error:
             ctx.store.add_finding(
