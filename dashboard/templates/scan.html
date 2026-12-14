@@ -76,7 +76,7 @@
         </span>
       {% endfor %}
       </div>
-      <div class="muted" style="font-size:12px">None ticked = auto. connect + syn can't combine.</div>
+      <div class="muted" style="font-size:12px">None ticked = auto. Only one of connect/syn/ack (all TCP); udp can be added.</div>
     {% elif spec.kind == 'choice' %}
       <select id="f_{{ spec.key }}" name="{{ spec.key }}" {{ 'disabled' if root_locked }}{% if spec.key not in ('nmap_version_intensity','nmap_os') %} class="enh-select"{% endif %} {% if spec.requires %}data-requires="{{ spec.requires }}"{% endif %}>
         {% for cval, clabel in spec.choices %}
@@ -613,14 +613,17 @@
     }
     function syncTech(changed) {
       // Mirror the technique checkboxes into the single hidden CSV field.
-      // connect + syn are mutually exclusive: ticking one unticks the other.
+      // nmap accepts only one TCP scan type: connect/syn/ack are mutually
+      // exclusive — ticking one unticks the other two. (udp combines freely.)
       var hidden = document.getElementById("f_nmap_scan_type");
       var boxes = document.querySelectorAll(".tech-cat");
       if (!hidden || !boxes.length) return;
-      if (changed && changed.checked && (changed.getAttribute("data-val") === "connect"
-          || changed.getAttribute("data-val") === "syn")) {
-        var other = (changed.getAttribute("data-val") === "connect") ? "syn" : "connect";
-        boxes.forEach(function (b) { if (b.getAttribute("data-val") === other) b.checked = false; });
+      var TCP = ["connect", "syn", "ack"];
+      if (changed && changed.checked && TCP.indexOf(changed.getAttribute("data-val")) !== -1) {
+        boxes.forEach(function (b) {
+          var v = b.getAttribute("data-val");
+          if (v !== changed.getAttribute("data-val") && TCP.indexOf(v) !== -1) b.checked = false;
+        });
       }
       var vals = [];
       boxes.forEach(function (b) { if (b.checked && !b.disabled) vals.push(b.getAttribute("data-val")); });

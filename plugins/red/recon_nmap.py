@@ -268,8 +268,9 @@ _INTRUSIVE_CATEGORIES = {"vuln", "intrusive", "exploit", "brute", "dos"}
 
 def _validate_plan(scan_types: List[str], privileged: bool, explicit_os: bool) -> None:
     """Reject genuinely-incompatible combos with a clear reason (never silently).
-    Multiple techniques may run together (e.g. SYN + UDP = -sS -sU); the only hard
-    rule is that the two full-TCP methods (connect/syn) are mutually exclusive."""
+    UDP (-sU) may run alongside one TCP method (e.g. SYN + UDP = -sS -sU), but nmap
+    accepts only ONE TCP scan type — connect (-sT), syn (-sS) and ack (-sA) are all
+    TCP scan types, so at most one of the three may be picked."""
     picked = [s for s in scan_types if s]
     for st in picked:
         if st not in _TECHNIQUE_FLAG:
@@ -277,10 +278,11 @@ def _validate_plan(scan_types: List[str], privileged: bool, explicit_os: bool) -
         if st in _ROOT_TECHNIQUES and not privileged:
             raise ValueError(f"the {st} scan technique ({_TECHNIQUE_FLAG[st]}) requires "
                              "root/privileged mode")
-    tcp = [s for s in picked if s in ("connect", "syn")]
+    tcp = [s for s in picked if s in ("connect", "syn", "ack")]
     if len(tcp) > 1:
-        raise ValueError("pick at most one TCP technique (connect OR syn) — they can't "
-                         "run together; add udp/ack alongside if you want.")
+        raise ValueError("nmap accepts only one TCP scan type — pick at most one of "
+                         f"connect/syn/ack (you picked {', '.join(tcp)}); udp can be "
+                         "added alongside.")
     if explicit_os and not privileged:
         raise ValueError("OS detection (-O) requires root/privileged mode")
 

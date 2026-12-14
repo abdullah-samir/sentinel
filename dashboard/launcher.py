@@ -60,8 +60,9 @@ OPTION_GROUPS = {
                      ("ack", "ACK / firewall map (-sA) — root")],
          "root_choices": ["syn", "udp", "ack"],
          "help": "Tick one or more — they run together (e.g. SYN + UDP = -sS -sU). "
-                 "None ticked = auto (SYN if root, else TCP connect). connect and syn "
-                 "can't combine; SYN/UDP/ACK need raw sockets (root)."},
+                 "None ticked = auto (SYN if root, else TCP connect). nmap accepts only "
+                 "one TCP scan type, so pick at most one of connect/syn/ack; udp can be "
+                 "added alongside. SYN/UDP/ACK need raw sockets (root)."},
         {"key": "nmap_privileged", "label": "Privileged mode (-sS/-O)", "kind": "bool",
          "default": False, "group": "Scan technique", "root": True, "impact": "—",
          "from_settings": True,

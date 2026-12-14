@@ -568,11 +568,15 @@ def test_multiple_techniques_run_together(tmp_path, monkeypatch):
 
 
 def test_two_tcp_techniques_rejected(tmp_path, monkeypatch):
-    # connect + syn are both full-TCP methods and can't run together.
+    # nmap accepts only ONE TCP scan type. connect/syn/ack are ALL TCP scan types,
+    # so any two of them together must be rejected before reaching nmap. (This is the
+    # regression for the live `-sT -sU -sA` failure: ack is a TCP type too, and the
+    # old check only guarded connect+syn.)
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    with pytest.raises(ValueError):
-        ReconNmap()._build_args(
-            make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type="connect,syn"), "10.0.0.5")
+    for combo in ("connect,syn", "connect,ack", "syn,ack", "connect,udp,ack", "syn,udp,ack"):
+        with pytest.raises(ValueError):
+            ReconNmap()._build_args(
+                make_ctx(tmp_path, nmap_privileged=True, nmap_scan_type=combo), "10.0.0.5")
 
 
 def test_os_detection_requires_root(tmp_path, monkeypatch):
