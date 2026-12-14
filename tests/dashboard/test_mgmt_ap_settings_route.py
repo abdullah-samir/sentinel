@@ -36,7 +36,7 @@ def make_env(tmp_path, *, readonly=False, monkeypatch=None, iface_info=None,
         info = dict(iface_info or IFACE_OK)
         monkeypatch.setattr(PD, "ap_capable_interfaces", lambda config=None: dict(info))
         monkeypatch.setattr(PD, "settings_discovery",
-                            lambda config=None: (dict(info), list(shared or [])))
+                            lambda config=None, exclude_names=(): (dict(info), list(shared or [])))
         # uplink is live; pin it so the self-lockout check is deterministic.
         monkeypatch.setattr(app_mod, "default_route_iface", lambda: uplink)
     return cfg, app

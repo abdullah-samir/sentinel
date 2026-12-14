@@ -69,6 +69,7 @@ from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
 from core import provisioning as prov_mod
+from core import provisioning_net as prov_net
 from core import mgmt_ap as mgmt_mod
 from reporting import history, risk, report_engine
 
@@ -1391,7 +1392,9 @@ def create_app(core_config: Optional[Config] = None,
         pw = form.get("ap_password", "")
         updates["ap_password"] = pw if pw else prov_mod.KEEP_SECRET
 
-        iface_info, shared = prov_disc.settings_discovery(core_config)
+        # Exclude provisioning's OWN AP profile so a re-save never self-clashes.
+        iface_info, shared = prov_disc.settings_discovery(
+            core_config, exclude_names=[prov_net.AP_CON_NAME])
         ok, errors, warnings, _ = prov_mod.save_provisioning(
             core_config, updates,
             iface_info=(iface_info or None), shared_subnets=shared)
@@ -1437,7 +1440,11 @@ def create_app(core_config: Optional[Config] = None,
         # Live facts for validation: AP-capability + reservations, existing shared
         # subnets PLUS P1's AP subnet (so the two hotspots never collide), and the
         # current uplink interface (never let the AP hijack it).
-        iface_info, shared = prov_disc.settings_discovery(core_config)
+        # Exclude our OWN AP profile from the clash scan — otherwise an already-
+        # provisioned hotspot (its sentinel-mgmt-ap NM profile still present) clashes
+        # with itself and can never be re-enabled.
+        iface_info, shared = prov_disc.settings_discovery(
+            core_config, exclude_names=[mgmt_mod.MGMT_AP_CON_NAME])
         p1_subnet = mgmt_mod.mgmt_ap_subnet({
             "mgmt_ap_ip": prov_mod.load_provisioning(core_config).get("ap_ip", ""),
             "mgmt_ap_prefix": prov_mod.load_provisioning(core_config).get("ap_prefix", 24),

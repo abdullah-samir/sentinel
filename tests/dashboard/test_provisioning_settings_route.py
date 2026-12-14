@@ -32,7 +32,7 @@ def make_env(tmp_path, *, readonly=False, monkeypatch=None, iface_info=None, sha
         monkeypatch.setattr(PD, "ap_capable_interfaces",
                             lambda config=None: dict(iface_info or IFACE_OK))
         monkeypatch.setattr(PD, "settings_discovery",
-                            lambda config=None: (dict(iface_info or IFACE_OK), list(shared or [])))
+                            lambda config=None, exclude_names=(): (dict(iface_info or IFACE_OK), list(shared or [])))
     return cfg, app
 
 

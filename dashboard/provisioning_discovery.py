@@ -76,14 +76,21 @@ def ap_capable_interfaces(config=None) -> dict:
     return info
 
 
-def existing_shared_subnets() -> list:
+def existing_shared_subnets(exclude_names=()) -> list:
     """List of subnets (``a.b.c.d/pre``) already served by a shared-mode connection,
-    so a new AP subnet can be checked for a clash. Read-only. [] on any failure."""
+    so a new AP subnet can be checked for a clash. Read-only. [] on any failure.
+
+    ``exclude_names``: connection names to skip — pass the caller's OWN AP profile
+    (e.g. ``sentinel-mgmt-ap``) so re-enabling an already-provisioned hotspot does
+    not clash with itself."""
+    exclude = set(exclude_names or ())
     subnets: list = []
     names: list[str] = []
     for line in _nmcli(["-f", "NAME", "connection", "show"]):
         names.append(_unescape(line))
     for name in names:
+        if name in exclude:
+            continue
         method = _nmcli(["-g", "ipv4.method", "connection", "show", name])
         if not method or method[0].strip() != "shared":
             continue
@@ -102,12 +109,15 @@ def existing_shared_subnets() -> list:
     return subnets
 
 
-def settings_discovery(config=None) -> tuple[dict, list]:
+def settings_discovery(config=None, exclude_names=()) -> tuple[dict, list]:
     """Convenience: ``(iface_info, shared_subnets)`` for the save route. Returns
     ``({}, [])`` on failure so a save still proceeds (interface check is then
-    deferred rather than wrongly blocking)."""
+    deferred rather than wrongly blocking).
+
+    ``exclude_names``: connection names the caller owns and should not clash against
+    (its own AP profile), forwarded to :func:`existing_shared_subnets`."""
     try:
-        return ap_capable_interfaces(config), existing_shared_subnets()
+        return ap_capable_interfaces(config), existing_shared_subnets(exclude_names)
     except Exception as e:  # noqa: BLE001
         log.debug("settings_discovery failed: %s", e)
         return {}, []
