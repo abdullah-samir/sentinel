@@ -24,6 +24,7 @@ import subprocess
 from shutil import which
 from typing import List, Optional, Tuple
 
+from core.gating import offensive_gate_ok
 from core.module import Manifest, Module
 from core.nse import (extra_categories, parse_nmap_xml, script_is_vuln,
                       select_scripts)
@@ -35,11 +36,11 @@ log = logging.getLogger("sentinel.red.nse_enum")
 _DEFAULT_CATEGORIES = frozenset({"safe", "default"})
 
 
-def _gate_ok(config) -> bool:
-    """The EXISTING offensive gate (same as red.detect / red.pd_scan): governs
-    intrusive NSE scripts only."""
-    return bool(getattr(config, "authorized_lab", False)) and \
-        os.environ.get("SENTINEL_AUTHORIZED") == "1"
+def _gate_ok(ctx) -> bool:
+    """The shared offensive gate (see core.gating): governs intrusive NSE scripts
+    only. Open under the max/full_spectrum profile in scope — without this,
+    full_spectrum logged 'gate closed' and withheld all intrusive NSE."""
+    return offensive_gate_ok(ctx)
 
 
 def _exec(args: List[str], *, timeout: int) -> Tuple[int, str]:
@@ -147,7 +148,7 @@ class NseEnum(Module):
             return
 
         cats = self._categories(ctx)
-        gate = _gate_ok(cfg)
+        gate = _gate_ok(ctx)
         targets = self._targets(ctx)
         if not targets:
             if not triggered:

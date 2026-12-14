@@ -238,6 +238,15 @@ def run_workflow(
         started_at=utcnow_iso(),
     )
     store = Store(run, config.results_dir / f"{run.run_id}.json")
+    # Effective asset-scope boundary: the declared L4 scope, else the run target.
+    # The store drops out-of-scope assets so passively-observed external hosts
+    # (public IPs, other subnets, IPv6/multicast, raw MACs) don't pollute the
+    # per-host report or baseline change-detection. Empty target (wireless/passive
+    # run) -> no boundary -> no filtering.
+    _eff_scope = list(getattr(config, "scope", []) or [])
+    if not _eff_scope and norm_target:
+        _eff_scope = [norm_target]
+    store.set_scope(_eff_scope)
     events = events or EventBus()
 
     reg = registry.all_modules()

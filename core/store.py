@@ -30,12 +30,59 @@ from core.schema import (
 log = logging.getLogger("sentinel.store")
 
 
+def _apply_asset_fields(asset: Asset, fields: Dict[str, Any]) -> None:
+    """Merge `fields` into `asset`: scalars overwrite on a non-empty value, list
+    fields union existing + new preserving order. Unknown fields are ignored."""
+    for key, value in fields.items():
+        if not hasattr(asset, key):
+            log.warning("asset has no field %r; ignoring", key)
+            continue
+        if value in (None, "", [], {}):
+            continue
+        current = getattr(asset, key)
+        if isinstance(current, list):
+            merged = list(current)
+            for item in (value if isinstance(value, (list, tuple, set)) else [value]):
+                if item not in merged:
+                    merged.append(item)
+            setattr(asset, key, merged)
+        else:
+            setattr(asset, key, value)
+
+
 class Store:
     def __init__(self, run: RunResult, path: Path) -> None:
         self._run = run
         self._path = Path(path)
         self._scratch: Dict[str, Any] = {}
         self._finding_seq = 0
+        # Scope-aware asset inventory + duplicate-finding suppression.
+        # `_scope` is the effective run boundary (config.scope, else the run
+        # target). When set, assets whose ip is not provably inside it are NOT
+        # recorded as first-class assets, so passively-observed external hosts
+        # (public IPs, other subnets, IPv6/multicast, raw MACs) stop polluting
+        # the per-host report and baseline change-detection. Empty -> no filter
+        # (e.g. a wireless/passive run with no IP target).
+        self._scope: List[str] = []
+        # Exact-duplicate guard: a module re-run under the fixpoint loop (or two
+        # triggers firing on the same fact) must not emit the same finding twice.
+        self._finding_keys: Dict[tuple, Finding] = {}
+
+    def set_scope(self, scope: Optional[List[str]]) -> None:
+        """Declare the effective run boundary for the asset inventory. Called once
+        by the orchestrator. Entries are CIDRs/IPs; empty disables filtering."""
+        self._scope = [s for s in (scope or []) if s]
+
+    def _in_scope_ip(self, ip: str) -> bool:
+        """True when `ip` is provably inside the declared scope. Fail-closed via
+        core.scope.in_scope (a MAC/hostname/out-of-range IP -> False)."""
+        if not self._scope:
+            return True
+        try:
+            from core.scope import in_scope
+            return in_scope(str(ip), self._scope)
+        except Exception:  # noqa: BLE001 — never let scoping crash a run
+            return True
 
     # --- run access -------------------------------------------------------
     @property
@@ -59,7 +106,16 @@ class Store:
         tags: Optional[List[str]] = None,
     ) -> Finding:
         """Append a Finding, auto-assigning id + timestamp. `severity` may be a
-        Severity enum or a string; it is normalized to canonical lowercase."""
+        Severity enum or a string; it is normalized to canonical lowercase.
+
+        Exact duplicates are suppressed: a second call with the same (module,
+        type, target, title, detail) returns the already-recorded finding instead
+        of appending a copy, so a module re-run by the fixpoint loop or fired by
+        two triggers can't double-report the same fact."""
+        key = (module, type, target, title, detail)
+        dup = self._finding_keys.get(key)
+        if dup is not None:
+            return dup
         self._finding_seq += 1
         finding = Finding(
             finding_id=f"f-{self._finding_seq:04d}",
@@ -74,6 +130,7 @@ class Store:
             tags=list(tags) if tags else [],
         )
         self._run.findings.append(finding)
+        self._finding_keys[key] = finding
         return finding
 
     # --- assets -----------------------------------------------------------
@@ -85,24 +142,18 @@ class Store:
         """
         existing = next((a for a in self._run.assets if a.ip == ip), None)
         if existing is None:
+            # Scope gate: when a run boundary is declared, an out-of-scope ip
+            # (public, other subnet, IPv6/multicast, or a bogus MAC-as-ip) is NOT
+            # added to the inventory. It returns an ephemeral Asset so callers that
+            # chain on the result keep working, but nothing out-of-scope is stored.
+            if not self._in_scope_ip(ip):
+                ephemeral = Asset(ip=ip)
+                _apply_asset_fields(ephemeral, fields)
+                return ephemeral
             existing = Asset(ip=ip)
             self._run.assets.append(existing)
 
-        for key, value in fields.items():
-            if not hasattr(existing, key):
-                log.warning("asset has no field %r; ignoring", key)
-                continue
-            if value in (None, "", [], {}):
-                continue
-            current = getattr(existing, key)
-            if isinstance(current, list):
-                merged = list(current)
-                for item in (value if isinstance(value, (list, tuple, set)) else [value]):
-                    if item not in merged:
-                        merged.append(item)
-                setattr(existing, key, merged)
-            else:
-                setattr(existing, key, value)
+        _apply_asset_fields(existing, fields)
         return existing
 
     def findings(self) -> List[Finding]:

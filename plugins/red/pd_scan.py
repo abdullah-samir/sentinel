@@ -27,6 +27,7 @@ import subprocess
 from shutil import which
 from typing import Dict, List, Optional, Tuple
 
+from core.gating import offensive_gate_ok
 from core.module import Manifest, Module
 from core.registry import register
 from core.schema import Severity
@@ -44,11 +45,11 @@ _CURATED_TAGS = ["cves", "exposures", "misconfiguration", "tech", "ssl"]
 _EXCLUDE_TAGS = ["intrusive", "dos", "fuzz", "fuzzing"]
 
 
-def _gate_ok(config) -> bool:
-    """The EXISTING offensive gate (same as red.detect): authorized lab AND
-    per-run authorization. Governs intrusive/dos/fuzz templates only."""
-    return bool(getattr(config, "authorized_lab", False)) and \
-        os.environ.get("SENTINEL_AUTHORIZED") == "1"
+def _gate_ok(ctx) -> bool:
+    """The shared offensive gate (see core.gating): authorized lab AND (explicit
+    per-run flag OR in-scope auto-authorization under max/full_spectrum). Governs
+    intrusive/dos/fuzz templates only."""
+    return offensive_gate_ok(ctx)
 
 
 def _exec(args: List[str], *, timeout: int) -> Tuple[int, str]:
@@ -237,7 +238,7 @@ class PdScan(Module):
             else:
                 ctx.log.info("pd_scan: triggered but unavailable (%s) — silent", why)
             return
-        gate = _gate_ok(cfg)
+        gate = _gate_ok(ctx)
         max_requests = int(getattr(cfg, "pd_max_requests", 1000) or 1000)
         targets = self._targets(ctx)
         if not targets:

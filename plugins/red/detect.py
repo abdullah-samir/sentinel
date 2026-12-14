@@ -18,6 +18,7 @@ import logging
 import os
 from typing import List, Optional, Tuple
 
+from core.gating import offensive_gate_ok
 from core.detect.loader import load_from_config
 from core.detect.runner import DetectRunner
 from core.detect.transport import RealTransport
@@ -34,12 +35,11 @@ def build_transport(config):
     return RealTransport()
 
 
-def _gate_ok(config) -> bool:
-    """Reproduce the EXISTING offensive gate for intrusive templates: authorized
-    lab AND per-run authorization (SENTINEL_AUTHORIZED=1). Same mechanism/wording
-    as the orchestrator — no new flag."""
-    return bool(getattr(config, "authorized_lab", False)) and \
-        os.environ.get("SENTINEL_AUTHORIZED") == "1"
+def _gate_ok(ctx) -> bool:
+    """The shared offensive gate for intrusive templates (see core.gating): lab
+    authorized AND (explicit per-run flag OR in-scope auto-authorization under the
+    max/full_spectrum profile)."""
+    return offensive_gate_ok(ctx)
 
 
 @register
@@ -114,7 +114,7 @@ class Detect(Module):
 
         transport = build_transport(ctx.config)
         runner = DetectRunner(templates, transport, ctx.config,
-                              gate_ok=_gate_ok(ctx.config),
+                              gate_ok=_gate_ok(ctx),
                               module_name=self.manifest.name)
         for host, port, service in targets:
             runner.probe_service(host, port, service, store=ctx.store,

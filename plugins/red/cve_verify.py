@@ -26,6 +26,7 @@ from shutil import which
 from typing import Dict, List, Optional, Tuple
 
 from core.exploits import search_cve
+from core.gating import offensive_gate_ok
 from core.module import Manifest, Module
 from core.projectdiscovery import load_jsonl, parse_nuclei, templates_dir, templates_present
 from core.registry import register
@@ -37,9 +38,10 @@ _HTTPS_PORTS = {443, 8443, 9443, 4443, 993, 995, 465, 636, 990, 989}
 _EXCLUDE_TAGS = ["intrusive", "dos", "fuzz", "fuzzing"]
 
 
-def _gate_ok(config) -> bool:
-    return bool(getattr(config, "authorized_lab", False)) and \
-        os.environ.get("SENTINEL_AUTHORIZED") == "1"
+def _gate_ok(ctx) -> bool:
+    """The shared offensive gate (see core.gating): authorized lab AND (explicit
+    per-run flag OR in-scope auto-authorization under max/full_spectrum)."""
+    return offensive_gate_ok(ctx)
 
 
 def _exec(args: List[str], *, timeout: int) -> Tuple[int, str]:
@@ -167,7 +169,7 @@ class CveVerify(Module):
             vulns = vulns[:budget]
 
         verify_ready = do_verify and which(_nuclei(cfg)) is not None and templates_present(cfg)
-        gate = _gate_ok(cfg)
+        gate = _gate_ok(ctx)
         n_conf = n_expl = 0
         for v in vulns:
             try:

@@ -188,9 +188,14 @@ def test_out_of_scope_trigger_rejected_failclosed(tmp_path):
     PRODUCED = [("8.8.8.8", 443, "https")]    # outside the launch CIDR
     cfg = _setup(tmp_path, rules=_HTTPS_RULE)
     bus, seen = _events()
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    # Two fail-closed layers now protect this. The out-of-scope service is emitted
+    # as an asset, so the store's scope gate drops it before it ever becomes a
+    # trigger candidate — the probe never runs and no out-of-scope asset leaks into
+    # the report/baseline. (The trigger's own scope-lock, exercised directly in
+    # tests/core/test_scope.py, remains the backstop for any non-asset source.)
     assert PROBE_RUNS == []
-    assert seen["skipped"] and "scope-lock" in seen["skipped"][0]["reason"]
+    assert all(a.ip != "8.8.8.8" for a in store.assets())
 
 
 def test_wireless_empty_scope_rejects_all_triggers(tmp_path):
