@@ -58,6 +58,7 @@ from dashboard.config import DashConfig, load_dash_config, save_dash_config
 from dashboard.esp_bridge import EspBridge
 from dashboard.live import attach_log_capture, detach_log_capture, sse
 from dashboard.manage import safe_path
+from dashboard.run_sampler import ResourceSampler
 from dashboard.schedule import Scheduler
 from dashboard.state import RunState
 from dashboard import assets as assets_mod
@@ -1569,6 +1570,14 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
     interface the run still holds is released (no stuck reservation)."""
     live = run_state.live()
     handle = attach_log_capture(live) if live else None
+    sampler = None
+    if run_id and live:
+        try:
+            sampler = ResourceSampler(live, run_config, run_id)
+            sampler.start()
+        except Exception as e:  # noqa: BLE001 — telemetry must never block a run
+            log.debug("resource sampler failed to start: %s", e)
+            sampler = None
     try:
         orchestrator.run_workflow(workflow, target, config=run_config,
                                   authorized=bool(getattr(run_config, "authorized_lab", False)),
@@ -1579,6 +1588,12 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
         if live:
             live.finalize(error=str(e))
     finally:
+        # Stop resource sampling and flush <run_id>.resources.json for the report.
+        if sampler is not None:
+            try:
+                sampler.stop_and_save()
+            except Exception as e:  # noqa: BLE001
+                log.warning("run %s: resource sampler stop failed: %s", run_id, e)
         # Safety net: free any interface this run still holds (a module's own
         # finally normally does this; this guarantees no stuck reservation even
         # on a stop/crash).

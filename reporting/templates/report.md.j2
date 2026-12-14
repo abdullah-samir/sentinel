@@ -83,6 +83,16 @@ _No findings were recorded in this run._
 _No hosts were found up in this run._
 {% endif %}
 
+{% if resource_graph %}
+## Resource usage over the run
+
+Run duration ~{{ resource_graph.duration_s }}s. Peak Pi resource use (the HTML report shows the full module-coloured timeline):
+
+| Metric | Peak | At end |
+|---|---|---|
+{% for g in resource_graph.metrics %}| {{ g.label | mdsan }} | {{ g.peak | mdsan }} | {{ g.last | mdsan }} |
+{% endfor %}
+{% endif %}
 {% if launch_options %}
 ## Scan options
 

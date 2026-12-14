@@ -512,7 +512,8 @@ def _run_extras(run_id: str, config) -> dict:
     """Load the per-run launcher options (<run_id>.launch.json), the persisted live
     console (<run_id>.console.txt), and whether a capture pcap exists — all written
     by the dashboard. Each is optional; the report sections render only when present."""
-    extras: dict = {"console_lines": [], "launch_options": [], "pcap": None}
+    extras: dict = {"console_lines": [], "launch_options": [], "pcap": None,
+                    "resource_graph": None}
     try:
         lp = Path(config.reports_dir) / f"{run_id}.launch.json"
         if lp.is_file():
@@ -541,6 +542,14 @@ def _run_extras(run_id: str, config) -> dict:
         pp = Path(config.captures_dir) / f"{run_id}.pcap"
         if pp.is_file():
             extras["pcap"] = {"run_id": run_id, "size_kb": pp.stat().st_size // 1024}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rp = Path(config.reports_dir) / f"{run_id}.resources.json"
+        if rp.is_file():
+            from reporting.resource_graph import render_resource_svgs
+            extras["resource_graph"] = render_resource_svgs(
+                json.loads(rp.read_text(encoding="utf-8")))
     except Exception:  # noqa: BLE001
         pass
     return extras

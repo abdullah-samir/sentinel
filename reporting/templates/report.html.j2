@@ -515,6 +515,30 @@
     {% endif %}
   </div>
 
+  {# Resource usage — Pi CPU/temp/RAM/load over the whole run, the line coloured
+     by the module running at each moment (see legend). Inline SVG, no JS. #}
+  {% if resource_graph %}
+  <div class="sec">
+    <h2>Resource usage over the run</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px">
+      {% for m in resource_graph.legend %}
+      <span class="badge" style="padding:3px 9px;font-size:12px">
+        <span style="display:inline-block;width:11px;height:3px;border-radius:2px;background:{{ m.color }}"></span>
+        <span class="mono">{{ m.step }}</span>
+      </span>
+      {% endfor %}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+      {% for g in resource_graph.metrics %}
+      <div>{{ g.svg | safe }}</div>
+      {% endfor %}
+    </div>
+    <p class="meta" style="margin-top:8px;color:var(--muted);font-size:12px">
+      Run duration ~{{ resource_graph.duration_s }}s. Each line is coloured by the
+      active module; the x-axis is elapsed time.</p>
+  </div>
+  {% endif %}
+
   {# Scan options — exactly what the launcher submitted for this run #}
   {% if launch_options %}
   <div class="sec">
