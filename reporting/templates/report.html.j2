@@ -515,6 +515,40 @@
     {% endif %}
   </div>
 
+  {# Scan options — exactly what the launcher submitted for this run #}
+  {% if launch_options %}
+  <div class="sec">
+    <h2>Scan options</h2>
+    <table class="sortable">
+      <thead><tr><th>Option</th><th>Value</th></tr></thead>
+      <tbody>
+        {% for o in launch_options %}
+        <tr><td>{{ o.label }}</td><td class="mono">{{ o.value }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {# Captured traffic — downloadable pcap when blue.capture_tshark wrote one #}
+  {% if pcap %}
+  <div class="sec">
+    <h2>Captured traffic</h2>
+    <p>Packet capture for this run: <strong>{{ pcap.size_kb }} KB</strong> —
+       <a href="/run/{{ pcap.run_id }}/capture">download pcap</a>
+       (open in Wireshark / <span class="mono">tshark -r</span>).</p>
+  </div>
+  {% endif %}
+
+  {# Run console — the live log the operator saw while the scan ran #}
+  {% if console_lines %}
+  <div class="sec">
+    <h2>Run console</h2>
+    <pre class="mono" style="max-height:420px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:12px;line-height:1.5;white-space:pre-wrap">{% for line in console_lines %}{{ line }}
+{% endfor %}</pre>
+  </div>
+  {% endif %}
+
   <footer>
     <div>Generated {{ generated_at }} · Sentinel v{{ version }}</div>
     <div class="formula">{{ formula }}</div>

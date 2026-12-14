@@ -83,6 +83,27 @@ _No findings were recorded in this run._
 _No hosts were found up in this run._
 {% endif %}
 
+{% if launch_options %}
+## Scan options
+
+| Option | Value |
+|---|---|
+{% for o in launch_options %}| {{ o.label | mdsan }} | `{{ o.value | mdsan }}` |
+{% endfor %}
+{% endif %}
+{% if pcap %}
+## Captured traffic
+
+Packet capture for this run: **{{ pcap.size_kb }} KB** — `/run/{{ pcap.run_id }}/capture` (open in Wireshark / `tshark -r`).
+{% endif %}
+{% if console_lines %}
+## Run console
+
+```
+{% for line in console_lines %}{{ line }}
+{% endfor %}```
+{% endif %}
+
 ---
 Generated {{ generated_at }} · Sentinel v{{ version }}
 

@@ -489,6 +489,63 @@ def render_index(context: dict) -> str:
     return _html_env.get_template("index.html.j2").render(**context)
 
 
+_OPTION_LABELS = {
+    "nmap_scan_type": "Scan technique(s)", "nmap_preset": "Nmap scan scope",
+    "nmap_top_ports": "Top ports", "nmap_port_spec": "Port spec",
+    "nmap_all_ports": "All 65535 ports", "nmap_timing": "Timing (-T)",
+    "nmap_version": "Version detection (-sV)", "nmap_version_intensity": "Version intensity",
+    "nmap_os": "OS detection (-O)", "nmap_privileged": "Privileged (-sS/-O)",
+    "nmap_pn": "Skip host discovery (-Pn)", "nmap_ping_only": "Host discovery only (-sn)",
+    "nmap_min_rate": "Min packet rate", "nmap_max_retries": "Max retries",
+    "nmap_traceroute": "Traceroute", "nmap_reason": "Port-state reason",
+    "nmap_timeout": "Host timeout (s)", "profile": "Enrichment profile",
+    "en_categories": "Enrichment categories", "en_nse_categories": "NSE categories",
+    "en_max_depth": "Max depth", "en_max_total_tasks": "Max tasks",
+    "en_wall_clock_seconds": "Wall-clock budget (s)", "capture_seconds": "Capture seconds",
+    "capture_iface": "Capture interface", "capture_filter": "Capture filter (BPF)",
+    "capture_max_packets": "Capture max packets", "scope": "Authorized scope",
+    "wifi_scan_seconds": "Wi-Fi scan seconds", "wifi_iface": "Wi-Fi interface",
+}
+
+
+def _run_extras(run_id: str, config) -> dict:
+    """Load the per-run launcher options (<run_id>.launch.json), the persisted live
+    console (<run_id>.console.txt), and whether a capture pcap exists — all written
+    by the dashboard. Each is optional; the report sections render only when present."""
+    extras: dict = {"console_lines": [], "launch_options": [], "pcap": None}
+    try:
+        lp = Path(config.reports_dir) / f"{run_id}.launch.json"
+        if lp.is_file():
+            data = json.loads(lp.read_text(encoding="utf-8"))
+            opts = data.get("options") or {}
+            rows = []
+            for k, v in opts.items():
+                if v in (None, "", [], {}):
+                    continue
+                if isinstance(v, (list, tuple)):
+                    v = ", ".join(str(x) for x in v)
+                if isinstance(v, bool):
+                    v = "yes" if v else "no"
+                rows.append({"label": _OPTION_LABELS.get(k, k.replace("_", " ")), "value": str(v)})
+            extras["launch_options"] = sorted(rows, key=lambda r: r["label"])
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        cp = Path(config.reports_dir) / f"{run_id}.console.txt"
+        if cp.is_file():
+            extras["console_lines"] = cp.read_text(encoding="utf-8",
+                                                   errors="replace").splitlines()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        pp = Path(config.captures_dir) / f"{run_id}.pcap"
+        if pp.is_file():
+            extras["pcap"] = {"run_id": run_id, "size_kb": pp.stat().st_size // 1024}
+    except Exception:  # noqa: BLE001
+        pass
+    return extras
+
+
 def generate_report(ref: str, config, want_pdf: bool = False, want_md: bool = False,
                     runs: Optional[List[dict]] = None) -> Tuple[Dict[str, Path], dict]:
     """Render a run to data/reports/<run_id>.{html,md,pdf}. HTML is always
@@ -499,6 +556,7 @@ def generate_report(ref: str, config, want_pdf: bool = False, want_md: bool = Fa
     context = build_context(run, diff=diff,
                             risk_escalation=bool(getattr(config, "correlate_risk_escalation", True)))
     run_id = run.get("run_id") or ref
+    context.update(_run_extras(run_id, config))
     reports = config.reports_dir
     reports.mkdir(parents=True, exist_ok=True)
 

@@ -43,6 +43,17 @@
     <span class="fcount" style="color:{{ sev_color[s] }}">{{ s }} <strong id="f-{{ s }}">0</strong></span>
     {% endfor %}
   </div>
+  {# Appliance resource monitor — the Pi 4 can throttle / brown out under a heavy
+     scan, so CPU / SoC temp / RAM / load are shown live while it runs. #}
+  <div class="statrow" id="resmon" style="margin-top:12px;gap:16px;flex-wrap:wrap;font-size:12px"
+       title="Live Raspberry Pi resource use while the scan runs">
+    <span class="muted">Pi:</span>
+    <span>CPU <strong id="r-cpu">—</strong></span>
+    <span>temp <strong id="r-temp">—</strong></span>
+    <span>RAM <strong id="r-mem">—</strong></span>
+    <span>load <strong id="r-load">—</strong></span>
+    <span>disk <strong id="r-disk">—</strong></span>
+  </div>
 </div>
 
 <div class="panel">
@@ -104,6 +115,9 @@
     var link=document.getElementById('reportlink'); if(link) link.style.display='inline-block';
     if(es){ es.close(); es=null; }
     setConn('idle','closed');
+    if(typeof resTimer!=='undefined'){ clearInterval(resTimer); }
+    refreshRes();        // one final sample showing the post-run state
+    resStopped=true;     // then stop (the pending fetch already fired)
   }
   function applySnapshot(s){
     if(!s) return;
@@ -136,6 +150,28 @@
   }
 
   setInterval(function(){ setText('elapsed', fmtDur(elapsedBase+(Date.now()-elapsedStart)/1000)); }, 1000);
+
+  // --- live Pi resource monitor (polls while the run is active) ---
+  var resStopped=false;
+  function pct(v){ return (v==null)?'—':(v+'%'); }
+  function refreshRes(){
+    if(resStopped) return;
+    fetch('/api/resources',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();})
+      .then(function(d){
+        setText('r-cpu', pct(d.cpu_percent));
+        setText('r-temp', (d.temp_c==null)?'—':(d.temp_c+'°C'));
+        setText('r-mem', pct(d.mem_percent));
+        setText('r-load', (d.load1==null)?'—':d.load1.toFixed(2));
+        setText('r-disk', pct(d.disk_percent));
+        var t=document.getElementById('r-temp');
+        if(t) t.style.color = (d.temp_c!=null && d.temp_c>=75) ? 'var(--red,#ff6b6b)'
+                            : (d.temp_c!=null && d.temp_c>=65) ? 'var(--orange,#e0a030)' : '';
+        var c=document.getElementById('r-cpu');
+        if(c) c.style.color = (d.cpu_percent!=null && d.cpu_percent>=90) ? 'var(--orange,#e0a030)' : '';
+      }).catch(function(){});
+  }
+  refreshRes(); var resTimer=setInterval(refreshRes, 3000);
+
   if(SNAP) applySnapshot(SNAP);
   connect();
 })();

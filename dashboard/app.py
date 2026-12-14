@@ -46,6 +46,7 @@ from core.store import Store
 from core.enrichment import (ALL_CATEGORIES, CATEGORY_HELP, PROFILES,
                              profile_presets_public, resolve_options)
 from core.nse import nse_category_meta_public
+from core.resources import read_resources
 from core.workflows import load_workflows, profile_for
 from core import goals as goals_mod
 from dashboard.auth import (
@@ -56,6 +57,7 @@ from dashboard.auth import (
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
 from dashboard.esp_bridge import EspBridge
 from dashboard.live import attach_log_capture, detach_log_capture, sse
+from dashboard.manage import safe_path
 from dashboard.schedule import Scheduler
 from dashboard.state import RunState
 from dashboard import assets as assets_mod
@@ -439,6 +441,36 @@ def create_app(core_config: Optional[Config] = None,
         except FileNotFoundError:
             return HTMLResponse("Run not found", status_code=404)
         return FileResponse(str(out["html"]), media_type="text/html")
+
+    @app.get("/run/{run_id}/capture")
+    def run_capture(run_id: str, request: Request):
+        """Download the run's captured traffic (pcap) if blue.capture_tshark wrote
+        one. The pcap is deterministically named <run_id>.pcap under captures/."""
+        if not current_user(request):
+            return login_redirect()
+        if not _RUN_ID_RE.match(run_id):
+            return HTMLResponse("Invalid run id", status_code=404)
+        pcap = Path(core_config.captures_dir) / f"{run_id}.pcap"
+        # Confine strictly to captures_dir (defence-in-depth against traversal).
+        try:
+            pcap.resolve().relative_to(Path(core_config.captures_dir).resolve())
+        except ValueError:
+            return HTMLResponse("Invalid run id", status_code=404)
+        if not pcap.is_file():
+            return HTMLResponse("No capture for this run", status_code=404)
+        return FileResponse(str(pcap), media_type="application/vnd.tcpdump.pcap",
+                            filename=f"{run_id}.pcap")
+
+    @app.get("/api/resources")
+    def api_resources(request: Request):
+        """Live appliance resource snapshot (CPU/mem/temp/load/disk) — polled by the
+        live run page so a heavy scan's pressure on the Pi is visible as it runs."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        try:
+            return JSONResponse(read_resources())
+        except Exception:  # noqa: BLE001 — monitoring must never 500
+            return JSONResponse({})
 
     # --- trigger a scan ---------------------------------------------------
     @app.post("/run/{workflow}")
@@ -1553,4 +1585,33 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
         detach_log_capture(handle)
         if live and not live.done:
             live.finalize()
+        # Persist the live console so the finished report can show it (the live
+        # LiveRun is in-memory only; this is the only record of the run's log).
+        if run_id and live:
+            try:
+                _save_console(run_config, run_id, live.log)
+            except Exception as e:  # noqa: BLE001 — never fail a run over this
+                log.warning("run %s: console persist failed: %s", run_id, e)
         run_state.finish()
+
+
+def _save_console(config: Config, run_id: str, entries) -> None:
+    """Write the run's live console lines to <run_id>.console.txt in reports_dir so
+    the report can embed them. One readable line per captured log/event entry."""
+    lines = []
+    for e in (entries or []):
+        if not isinstance(e, dict):
+            continue
+        msg = e.get("message")
+        if msg:
+            lines.append(str(msg))
+            continue
+        ev = e.get("event") or e.get("topic")
+        if ev:                      # a lifecycle event with no message -> compact label
+            step = e.get("step") or e.get("module") or e.get("name") or ""
+            lines.append(f"[{ev}] {step}".rstrip())
+    if not lines:
+        return
+    p = safe_path(config.reports_dir, f"{run_id}.console.txt")
+    Path(config.reports_dir).mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
