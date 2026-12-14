@@ -1,7 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The shared offensive gate: open via the explicit per-run flag OR via the
-max/full_spectrum profile's in-scope auto-authorization — the fix for the
-'gate closed' complaint where full_spectrum withheld all intrusive work."""
+"""The shared offensive gate: OPEN BY DEFAULT (this appliance is only used in an
+isolated, authorized lab), closed only on an explicit opt-out — authorized_lab
+False (SENTINEL_AUTHORIZED_LAB=0) or SENTINEL_AUTHORIZED=0."""
 import types
 
 from core.gating import offensive_gate_ok
@@ -18,20 +18,21 @@ def _ctx(authorized_lab, auto_auth):
 
 
 def test_closed_without_authorized_lab(monkeypatch):
+    # The one opt-out: authorized_lab False closes the whole offensive surface.
     monkeypatch.delenv("SENTINEL_AUTHORIZED", raising=False)
     assert offensive_gate_ok(_ctx(False, True)) is False
 
 
+def test_open_by_default_no_flag_no_auto(monkeypatch):
+    # Authorized-by-default: an authorized lab opens the gate with no per-run flag
+    # and no profile auto-authorization. (This is what the old gate withheld.)
+    monkeypatch.delenv("SENTINEL_AUTHORIZED", raising=False)
+    assert offensive_gate_ok(_ctx(True, False)) is True
+
+
 def test_open_via_auto_authorize_in_scope(monkeypatch):
-    # The max/full_spectrum path: lab authorized + profile auto-authorizes in scope,
-    # no SENTINEL_AUTHORIZED env needed. This is what 'gate closed' was blocking.
     monkeypatch.delenv("SENTINEL_AUTHORIZED", raising=False)
     assert offensive_gate_ok(_ctx(True, True)) is True
-
-
-def test_closed_when_lab_auth_but_no_flag_and_no_auto(monkeypatch):
-    monkeypatch.delenv("SENTINEL_AUTHORIZED", raising=False)
-    assert offensive_gate_ok(_ctx(True, False)) is False
 
 
 def test_open_via_explicit_flag(monkeypatch):
@@ -39,11 +40,17 @@ def test_open_via_explicit_flag(monkeypatch):
     assert offensive_gate_ok(_ctx(True, False)) is True
 
 
-def test_bare_config_backward_compatible(monkeypatch):
-    # A bare Config (no .config / no enrichment) behaves exactly as the old gate:
-    # authorized_lab AND SENTINEL_AUTHORIZED, never auto-authorized.
+def test_explicit_optout_env_closes_even_when_authorized(monkeypatch):
+    # SENTINEL_AUTHORIZED=0 is the per-run opt-out; it wins over authorized_lab.
+    monkeypatch.setenv("SENTINEL_AUTHORIZED", "0")
+    assert offensive_gate_ok(_ctx(True, True)) is False
+
+
+def test_bare_config_open_by_default(monkeypatch):
+    # A bare Config (no .config / no enrichment): open by default when authorized,
+    # closed on either opt-out.
     monkeypatch.delenv("SENTINEL_AUTHORIZED", raising=False)
-    assert offensive_gate_ok(_cfg(True)) is False
-    monkeypatch.setenv("SENTINEL_AUTHORIZED", "1")
     assert offensive_gate_ok(_cfg(True)) is True
     assert offensive_gate_ok(_cfg(False)) is False
+    monkeypatch.setenv("SENTINEL_AUTHORIZED", "0")
+    assert offensive_gate_ok(_cfg(True)) is False

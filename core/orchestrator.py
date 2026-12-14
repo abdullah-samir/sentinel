@@ -266,13 +266,16 @@ def run_workflow(
         wf_profile = profile_for(config, workflow)
         options = (resolve_options(workflow_profile=wf_profile, config=config)
                    if wf_profile else legacy_options(config))
-    # L6 "max": auto_authorize_in_scope removes the per-run prompt for
-    # offensive/intrusive/exploit/credentialed work — but ONLY when the lab is
-    # authorized (config.authorized_lab). Scope-lock still confines every active
-    # task to the declared scope, so this authorizes work already proven in
-    # bounds. With authorized_lab False (CLI default), the double gate is intact.
+    # Authorized-by-default: this appliance is only ever used in an isolated,
+    # authorized lab, so an authorized lab (config.authorized_lab, default True)
+    # green-lights offensive/intrusive/exploit/credentialed work WITHOUT a per-run
+    # flag. The explicit --i-am-authorized / SENTINEL_AUTHORIZED=1 and the profile's
+    # auto_authorize_in_scope remain supported but are no longer required. Opt out
+    # for a cautious run with authorized_lab=False (SENTINEL_AUTHORIZED_LAB=0).
+    # Scope-lock still confines every active task to the declared scope.
     auto_auth = bool(getattr(options, "auto_authorize_in_scope", False))
-    effective_authorized_run = authorized_run or (auto_auth and bool(config.authorized_lab))
+    effective_authorized_run = (
+        authorized_run or auto_auth or bool(getattr(config, "authorized_lab", True)))
     kb = KnowledgeBase(config.root / "data" / "state" / "kb.sqlite", events=events)
     run_kb = RunKB(kb, run.run_id)
     watermark = [0]                      # highest KB seq evaluated against triggers
@@ -514,11 +517,11 @@ def run_workflow(
                                              "status": "skipped", "reason": reason})
                 continue
 
-            # offensive double-gate (L6 max: effective_authorized_run folds in
-            # auto_authorize_in_scope when the lab is authorized)
+            # Offensive gate: open by default (authorized lab). Closed only on an
+            # explicit opt-out (authorized_lab=False / SENTINEL_AUTHORIZED_LAB=0).
             if cls.manifest.offensive and not (config.authorized_lab and effective_authorized_run):
-                msg = ("offensive module refused: requires authorized_lab=True AND "
-                       "per-run authorization (--i-am-authorized / SENTINEL_AUTHORIZED=1)")
+                msg = ("offensive module refused: authorization is disabled "
+                       "(authorized_lab=False / SENTINEL_AUTHORIZED_LAB=0)")
                 log.warning("step %s refused: %s", name, msg)
                 store.add_finding(
                     module=name, type="refused", severity=Severity.INFO,

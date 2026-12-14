@@ -237,8 +237,9 @@ def test_offensive_trigger_refused_unless_authorized(tmp_path):
     PRODUCED = [("10.10.1.5", 443, "https")]
     off_rule = _HTTPS_RULE.replace("run: red.recprobe", "run: red.offprobe")
     cfg = _setup(tmp_path, rules=off_rule)
+    cfg.authorized_lab = False                   # explicit opt-out (auth is on by default)
     bus, seen = _events()
-    # not authorized -> refused by the per-task offensive gate
+    # de-authorized -> refused by the per-task offensive gate
     orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
     assert PROBE_RUNS == []
     assert any("offensive module refused" in s["reason"] for s in seen["skipped"])

@@ -139,7 +139,7 @@ def test_triggered_emits_findings_and_facts(tmp_path, monkeypatch):
 def test_intrusive_withheld_without_gate(tmp_path, monkeypatch):
     calls = []
     _mock(monkeypatch, _SMB_VULN_XML, calls)
-    cfg = _cfg(tmp_path)                                 # authorized_lab False
+    cfg = _cfg(tmp_path, authorized_lab=False)           # explicit opt-out closes the gate
     ctx, store = _ctx(tmp_path, cfg, target="10.10.1.9",
                       trigger={"rule": "nse-enum-service", "port": 445,
                                "options": {"service": "microsoft-ds"}, "depth": 1},
@@ -186,7 +186,7 @@ def test_extra_dangerous_categories_withheld_without_gate(tmp_path, monkeypatch)
     # Without the gate, exploit/dos are dropped; only the curated safe scripts run.
     calls = []
     _mock(monkeypatch, _SSL_XML, calls)
-    cfg = _cfg(tmp_path)                                 # authorized_lab False
+    cfg = _cfg(tmp_path, authorized_lab=False)           # explicit opt-out closes the gate
     ctx, _ = _ctx(tmp_path, cfg, target="10.10.1.7",
                   trigger={"rule": "nse-enum-service", "port": 443,
                            "options": {"service": "https"}, "depth": 1},

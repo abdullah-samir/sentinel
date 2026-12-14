@@ -57,12 +57,23 @@ NSE_CATEGORY_META: "OrderedDict[str, dict]" = OrderedDict([
                    "danger": "danger", "gated": True}),
 ])
 ALL_NSE_CATEGORIES: FrozenSet[str] = frozenset(NSE_CATEGORY_META)
+# Categories that reach OUTSIDE the declared scope — inappropriate for an isolated
+# lab appliance: `external` sends target data to THIRD-PARTY INTERNET services (DNS
+# blacklists, Shodan, whois…) and `broadcast` sprays L2 discovery beyond the
+# authorized subnet. Kept out of the default-on set so the "max"/full_spectrum
+# profile no longer silently enables them.
+SCOPE_LEAKY_NSE_CATEGORIES: FrozenSet[str] = frozenset({"external", "broadcast"})
+# Internet/third-party categories that must NEVER run on this appliance, even if an
+# old saved profile or a launcher tick selects them (see permitted_categories).
+FORBIDDEN_NSE_CATEGORIES: FrozenSet[str] = frozenset({"external"})
 # Categories safe to enable by default: everything NOT in the crash/compromise
-# ("danger") tier. The dangerous ones — dos/exploit/brute/fuzzer — stay selectable
-# but OFF by default, even in the "max"/full_spectrum profile; the operator opts in.
+# ("danger") tier and NOT scope-leaky. The dangerous ones — dos/exploit/brute/
+# fuzzer — stay selectable but OFF by default, even in the "max"/full_spectrum
+# profile; the operator opts in (external never runs at all).
 DEFAULT_ON_NSE_CATEGORIES: FrozenSet[str] = frozenset(
-    c for c, m in NSE_CATEGORY_META.items() if m["danger"] != "danger")
-# The crash/compromise tier, for UI + estimate (intrusive) reasoning.
+    c for c, m in NSE_CATEGORY_META.items()
+    if m["danger"] != "danger" and c not in SCOPE_LEAKY_NSE_CATEGORIES)
+# The crash/compromise + scope-leaky tiers, for UI + estimate (intrusive) reasoning.
 DANGEROUS_NSE_CATEGORIES: FrozenSet[str] = ALL_NSE_CATEGORIES - DEFAULT_ON_NSE_CATEGORIES
 
 
@@ -73,8 +84,11 @@ def nse_category_meta_public() -> List[dict]:
 
 def permitted_categories(categories, *, gate_ok: bool) -> List[str]:
     """The selected categories allowed to actually run: gated (dangerous/intrusive)
-    categories are dropped unless the offensive gate is open. Sorted + validated."""
-    cats = frozenset(categories or ()) & ALL_NSE_CATEGORIES
+    categories are dropped unless the offensive gate is open, and the forbidden
+    internet/third-party categories (``external``) are dropped unconditionally —
+    an isolated-lab appliance never sends target data off-network. Sorted +
+    validated."""
+    cats = (frozenset(categories or ()) & ALL_NSE_CATEGORIES) - FORBIDDEN_NSE_CATEGORIES
     return sorted(c for c in cats if gate_ok or not NSE_CATEGORY_META[c]["gated"])
 
 

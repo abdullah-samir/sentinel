@@ -176,7 +176,7 @@ def test_rate_limit_passed_through(tmp_path, monkeypatch):
 
 # --- intrusive gate --------------------------------------------------------
 def test_intrusive_excluded_without_gate(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path)
+    cfg = _cfg(tmp_path, authorized_lab=False)       # explicit opt-out closes the gate
     _seed_templates(cfg)
     calls = []
     _mock_tools(monkeypatch, calls)

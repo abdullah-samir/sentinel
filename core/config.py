@@ -51,7 +51,9 @@ def _env_bool(cfg, attr: str, env_key: str) -> None:
 class Config:
     root: Path = field(default_factory=_default_root)
     wifi_iface: str = "wlan1"           # USB adapter; wlan0 is built-in
-    authorized_lab: bool = False        # offensive modules refuse unless True
+    authorized_lab: bool = True         # authorized-lab appliance: offensive/intrusive
+                                        # work is ON by default. Opt out with
+                                        # SENTINEL_AUTHORIZED_LAB=0 (or authorized_lab=False).
     use_mock_hardware: bool = True      # True until real hardware is wired
     nmap_privileged: bool = False       # True -> -sS/-O (needs root); else -sT
 
@@ -291,16 +293,16 @@ class Config:
     def from_env(cls) -> "Config":
         """Build a Config, letting environment variables override defaults.
 
-        Offensive modules are double-gated (see the orchestrator):
-          * SENTINEL_AUTHORIZED_LAB=1 asserts this appliance lives in an
-            isolated, authorized lab -> sets `authorized_lab` here.
-          * SENTINEL_AUTHORIZED=1 (or the `--i-am-authorized` run flag) is the
-            separate per-invocation confirmation, handled at run time.
-        Both must hold before an offensive module executes.
+        Authorization is ON by default (this appliance is only ever used in an
+        isolated, authorized lab): offensive/intrusive work runs without a
+        per-invocation flag. The old knobs still work for an explicit opt-OUT:
+          * SENTINEL_AUTHORIZED_LAB=0 (or authorized_lab=False) disables the
+            whole offensive surface for a cautious run.
+          * SENTINEL_AUTHORIZED=0 disables only the intrusive-script gate.
+        Scope-lock still confines every active task to the declared scope.
         """
         cfg = cls()
-        if os.environ.get("SENTINEL_AUTHORIZED_LAB") == "1":
-            cfg.authorized_lab = True
+        _env_bool(cfg, "authorized_lab", "SENTINEL_AUTHORIZED_LAB")
         iface = os.environ.get("SENTINEL_WIFI_IFACE")
         if iface:
             cfg.wifi_iface = iface
