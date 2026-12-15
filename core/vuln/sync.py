@@ -11,9 +11,9 @@ cache, so a failure in one source leaves that source's previous data intact.
 Parsers are pure (bytes/obj -> rows) and unit-tested against small saved
 fixtures; the HTTP fetcher is injected so tests never hit the network.
 
-Security: an NVD API key (SENTINEL_NVD_API_KEY) is read from the environment
-only by the fetcher and is NEVER written to the DB, logs, or memory. EPSS
-attribution is recorded in meta.
+Security: the CVE feeds come from the fkie-cad NVD mirror (GitHub release assets)
+and CISA/FIRST, none of which require authentication, so NO API key or credential
+is transmitted anywhere. EPSS attribution is recorded in meta.
 """
 from __future__ import annotations
 
@@ -403,8 +403,10 @@ def sync(config, *, fetch=fetch_http, want_nvd: bool = True, want_epss: bool = T
             fetch_report["kev"] = {"status": "download-failed", "error": str(e)}
             say(f"vuln-sync: KEV download failed (prior data kept): {e}")
     if want_nvd:
-        key = os.environ.get("SENTINEL_NVD_API_KEY")   # env only; never persisted
-        headers = {"apiKey": key} if key else None
+        # The CVE feeds come from the fkie-cad NVD mirror (GitHub release assets),
+        # which needs no auth — so NO api key is attached here. Sending the NVD
+        # apiKey to github.com would be useless and would leak the credential to a
+        # third party.
         years = nvd_years or list(range(2002, _this_year() + 1))
         merged: Dict = {"cve_items": []}
         got_any = False
@@ -416,7 +418,7 @@ def sync(config, *, fetch=fetch_http, want_nvd: bool = True, want_epss: bool = T
                    f"latest/download/CVE-{yr}.json.xz")
             try:
                 say(f"vuln-sync: downloading NVD CVE-{yr} …")
-                obj = _as_json(fetch(url, headers=headers))
+                obj = _as_json(fetch(url))
                 merged["cve_items"].extend(
                     obj.get("cve_items")
                     or [((w or {}).get("cve") or {}) for w in (obj.get("vulnerabilities") or [])])

@@ -28,11 +28,13 @@ def templates_dir(config) -> Path:
     return p if p.is_absolute() else config.root / p
 
 
-def load_templates(path) -> List[Template]:
+def load_templates(path, *, strict: bool = True) -> List[Template]:
     """Load every ``*.yaml`` template under ``path`` (recursively, sorted).
 
-    Raises :class:`TemplateError` on any malformed template or duplicate id.
-    Missing directory -> []."""
+    With ``strict`` (the default, used by tests/CI) a malformed template or a
+    duplicate id raises :class:`TemplateError` — fail loud. With ``strict=False``
+    (production, via :func:`load_from_config`) a bad file is logged and SKIPPED so
+    one broken template can't disable all detection. Missing directory -> []."""
     root = Path(path)
     if not root.exists() or not root.is_dir():
         return []
@@ -43,15 +45,21 @@ def load_templates(path) -> List[Template]:
     for fp in files:
         rel = str(fp.relative_to(root))
         try:
-            data = yaml.safe_load(fp.read_text(encoding="utf-8"))
-        except Exception as e:  # noqa: BLE001 — surface a clean load error
-            raise TemplateError(f"{rel}: failed to parse YAML: {e}")
-        if data in (None, "", {}, []):
-            continue                                 # empty file: skip, not an error
-        tmpl = parse_template(data, source=rel)
-        if tmpl.id in seen:
-            raise TemplateError(
-                f"duplicate template id {tmpl.id!r} in {rel} and {seen[tmpl.id]}")
+            try:
+                data = yaml.safe_load(fp.read_text(encoding="utf-8"))
+            except Exception as e:  # noqa: BLE001 — surface a clean load error
+                raise TemplateError(f"{rel}: failed to parse YAML: {e}")
+            if data in (None, "", {}, []):
+                continue                             # empty file: skip, not an error
+            tmpl = parse_template(data, source=rel)
+            if tmpl.id in seen:
+                raise TemplateError(
+                    f"duplicate template id {tmpl.id!r} in {rel} and {seen[tmpl.id]}")
+        except TemplateError:
+            if strict:
+                raise
+            log.error("detect: skipping bad template %s", rel)
+            continue
         seen[tmpl.id] = rel
         templates.append(tmpl)
     log.debug("detect: loaded %d template(s) from %s", len(templates), root)
@@ -59,4 +67,5 @@ def load_templates(path) -> List[Template]:
 
 
 def load_from_config(config) -> List[Template]:
-    return load_templates(templates_dir(config))
+    # Production: one broken user-added template must not disable ALL detection.
+    return load_templates(templates_dir(config), strict=False)

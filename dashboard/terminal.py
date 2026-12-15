@@ -41,6 +41,9 @@ class PtySession:
                 preexec_fn=os.setsid,           # own session + controlling tty
                 close_fds=True,
             )
+        except Exception:
+            os.close(self.master_fd)             # Popen failed: don't leak the master fd
+            raise
         finally:
             os.close(slave_fd)                   # child holds its own copy
 
@@ -65,8 +68,11 @@ class PtySession:
             pass
 
     def resize(self, rows: int, cols: int) -> None:
-        rows = max(1, min(int(rows), 1000))
-        cols = max(1, min(int(cols), 1000))
+        try:
+            rows = max(1, min(int(rows), 1000))
+            cols = max(1, min(int(cols), 1000))
+        except (TypeError, ValueError):
+            return                               # ignore a malformed resize frame
         try:
             fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ,
                         struct.pack("HHHH", rows, cols, 0, 0))

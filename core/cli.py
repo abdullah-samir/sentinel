@@ -296,7 +296,8 @@ def cmd_vuln_sync(args) -> int:
         db_path = config.root / db_path
     print(f"Sentinel vuln-sync -> {db_path}")
     if os.environ.get("SENTINEL_NVD_API_KEY"):
-        print("  (using NVD API key from SENTINEL_NVD_API_KEY — never stored)")
+        print("  (SENTINEL_NVD_API_KEY is set but not needed — the CVE feeds use "
+              "the fkie-cad mirror, which requires no auth; the key is not sent)")
     report = vuln_sync.sync(
         config, want_nvd=not args.no_nvd, want_epss=not args.no_epss,
         want_kev=not args.no_kev,

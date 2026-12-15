@@ -92,6 +92,22 @@ def test_bad_regex_rejected_at_load():
     assert "regex" in str(e.value)
 
 
+def test_nonstrict_skips_bad_and_keeps_good(tmp_path):
+    # Production (strict=False) must not let one broken template disable detection.
+    d = tmp_path / "det"
+    d.mkdir()
+    _write(d, "a_good.yaml", GOOD.replace("http-test", "good-1"))
+    _write(d, "b_bad.yaml", "id: x\ninfo: {name: x, severity: spicy}\n"
+                            "match: {protocol: http}\nmatchers: [{type: status, values: [1]}]")
+    _write(d, "c_unparseable.yaml", "key: [unterminated")
+    _write(d, "d_good.yaml", GOOD.replace("http-test", "good-2"))
+    ids = [t.id for t in load_templates(d, strict=False)]
+    assert ids == ["good-1", "good-2"]
+    # the same directory still fails loud under strict=True (tests/CI)
+    with pytest.raises(TemplateError):
+        load_templates(d, strict=True)
+
+
 def test_duplicate_id_rejected(tmp_path):
     d = tmp_path / "det"
     d.mkdir()
