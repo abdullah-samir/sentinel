@@ -267,6 +267,16 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && body.classList.contains("nav-open")) setOpen(false);
   });
+  // Trap Tab within the open mobile drawer so focus can't slip into the content
+  // behind the backdrop (mirrors the command-palette / confirm-modal traps).
+  side.addEventListener("keydown", function (e) {
+    if (e.key !== "Tab" || !body.classList.contains("nav-open")) return;
+    var f = side.querySelectorAll("a[href], button:not([disabled])");
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
 })();
 
 /* Post-login intro cleanup/skip. The overlay is already painted (armed by the
