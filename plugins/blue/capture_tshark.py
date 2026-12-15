@@ -35,6 +35,7 @@ import ipaddress
 import os
 import re
 import subprocess
+import tempfile
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -370,10 +371,20 @@ class CaptureTshark(Module):
             args += ["-Y", display_filter]
         for f in fields:
             args += ["-e", f]
+        # stderr -> a temp FILE, never a PIPE. tshark on a noisy/lossy pcap can emit
+        # >64KB of dissector warnings; a PIPE drained only AFTER the stdout loop
+        # would fill its buffer, block tshark's stderr write, stall stdout, and hang
+        # the read forever (the wait()-timeout is never reached). A file can't fill.
+        try:
+            errf = tempfile.TemporaryFile(mode="w+")
+        except Exception:  # noqa: BLE001
+            errf = None
         try:
             proc = subprocess.Popen(args, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True)
+                                    stderr=(errf or subprocess.DEVNULL), text=True)
         except Exception as e:  # noqa: BLE001
+            if errf is not None:
+                errf.close()
             ctx.log.warning("capture: tshark spawn failed: %s", e)
             return False
         try:
@@ -381,6 +392,17 @@ class CaptureTshark(Module):
             for line in proc.stdout:
                 on_row(line.rstrip("\n").split("\t"))
             proc.wait(timeout=timeout)
+            if proc.returncode != 0:
+                err = ""
+                if errf is not None:
+                    try:
+                        errf.seek(0)
+                        err = errf.read().strip()
+                    except Exception:  # noqa: BLE001
+                        err = ""
+                ctx.log.debug("capture: field pass skipped (%s): %s", fields, err[:160])
+                return False
+            return True
         except subprocess.TimeoutExpired:
             proc.kill()
             ctx.log.warning("capture: tshark read timed out")
@@ -392,11 +414,9 @@ class CaptureTshark(Module):
                 pass
             ctx.log.warning("capture: tshark read failed: %s", e)
             return False
-        if proc.returncode != 0:
-            err = (proc.stderr.read() if proc.stderr else "").strip()
-            ctx.log.debug("capture: field pass skipped (%s): %s", fields, err[:160])
-            return False
-        return True
+        finally:
+            if errf is not None:
+                errf.close()
 
     # --- summary ----------------------------------------------------------
     def _summarize(self, ctx, pcap: Path) -> Optional[Dict]:

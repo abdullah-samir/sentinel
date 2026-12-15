@@ -184,8 +184,13 @@ def discover_wifi(config, registry, seconds, iface: Optional[str] = None, *,
         return {"ok": False, "iface": iface, "seconds": seconds, "targets": [],
                 "error": busy}
 
-    outdir = Path(tempfile.mkdtemp(prefix="disc-", dir=str(_disc_base(config))))
+    # mkdtemp lives INSIDE the try so the finally always runs: if it raised (disk
+    # full / read-only), the claim above would otherwise leak forever (pid is the
+    # long-lived dashboard, so reset_dead never reaps it) and the exception would
+    # escape, violating the "Never raises" contract.
+    outdir = None
     try:
+        outdir = Path(tempfile.mkdtemp(prefix="disc-", dir=str(_disc_base(config))))
         mok, mmsg = set_mode_fn(iface, "monitor")   # idempotent if already monitor
         if not mok:
             return {"ok": False, "iface": iface, "seconds": seconds, "targets": [],
@@ -203,7 +208,8 @@ def discover_wifi(config, registry, seconds, iface: Optional[str] = None, *,
         except Exception:  # noqa: BLE001
             pass
         registry.release(iface, run_id)              # release (guaranteed)
-        shutil.rmtree(outdir, ignore_errors=True)
+        if outdir is not None:
+            shutil.rmtree(outdir, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #

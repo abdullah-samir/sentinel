@@ -28,6 +28,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import escape
@@ -776,7 +777,10 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"ok": False, "error": "CSRF validation failed"},
                                 status_code=403)
         seconds = form.get("seconds") or settings_mod.discovery_prefs(core_config)["seconds"]
-        result = discovery_mod.discover_wifi(core_config, iface_registry, seconds)
+        # airodump sweep blocks up to ~2 min; run it OFF the event loop so the live
+        # SSE stream, health polls, and /scan/stop stay responsive during discovery.
+        result = await run_in_threadpool(
+            discovery_mod.discover_wifi, core_config, iface_registry, seconds)
         return JSONResponse(result, status_code=200 if result["ok"] else 409)
 
     @app.post("/discover/nmap")
@@ -790,7 +794,9 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"ok": False, "error": "CSRF validation failed"},
                                 status_code=403)
         seconds = form.get("seconds") or settings_mod.discovery_prefs(core_config)["seconds"]
-        result = discovery_mod.discover_hosts(form.get("subnet", ""), seconds)
+        # nmap -sn sweep blocks for its duration; keep it off the event loop too.
+        result = await run_in_threadpool(
+            discovery_mod.discover_hosts, form.get("subnet", ""), seconds)
         return JSONResponse(result, status_code=200 if result["ok"] else 400)
 
     @app.get("/discover/targets")
