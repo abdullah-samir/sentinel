@@ -41,7 +41,8 @@ from core.notify import run_alerts
 from core.events import EventBus
 from core.hardware import build_hardware
 from core.kb import KnowledgeBase, RunKB, StepOutput, facts_from_step
-from core.schema import RunResult, SEVERITY_RANK, Severity, make_run_id, utcnow_iso
+from core.schema import (RunResult, SEVERITY_RANK, Severity, make_run_id,
+                         utcnow_iso, valid_run_id)
 from core.store import Store
 from core.enrichment import EnrichmentOptions, legacy_options, resolve_options
 from core.triggers import TriggerEngine, TriggerGuardrails
@@ -231,6 +232,12 @@ def run_workflow(
     norm_target = validate_target(target)
 
     # 5. build run state
+    # A caller-supplied run_id becomes a results-file path below, so it must be
+    # filesystem-safe. Defense-in-depth: reject a traversal/separator id and fall
+    # back to a freshly generated one rather than letting it escape results_dir.
+    if run_id and not valid_run_id(run_id):
+        log.warning("ignoring unsafe run_id %r; generating a safe one", run_id)
+        run_id = None
     run = RunResult(
         run_id=run_id or make_run_id(workflow, norm_target),
         workflow=workflow,

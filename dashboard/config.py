@@ -35,7 +35,7 @@ class DashConfig:
     # enable while the dashboard is reachable from an untrusted network / the
     # public tunnel. Enable with SENTINEL_DASH_SHELL=1 (env wins) or the stored
     # flag. It additionally refuses to operate in read-only mode.
-    shell_enabled: bool = True
+    shell_enabled: bool = False   # fail closed: the loader already defaults to off
     # Separate password gating the web terminal (RCE), independent of the login
     # password. "" = not set yet (the terminal prompts to set one on first use).
     # Scrypt hash, same scheme as the login password; never plaintext.
@@ -66,7 +66,12 @@ def save_dash_config(cfg: DashConfig) -> None:
             "shell_enabled": cfg.shell_enabled,
             "terminal_password_hash": cfg.terminal_password_hash}
     tmp = cfg.path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Create the temp file owner-only FROM THE START: a plain write_text() creates
+    # it under the process umask (often group/world-readable), briefly exposing the
+    # session-signing secret before the chmod below.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, indent=2))
     os.replace(tmp, cfg.path)
     try:
         os.chmod(cfg.path, 0o600)       # secrets: owner read/write only

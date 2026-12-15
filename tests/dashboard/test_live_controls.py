@@ -92,6 +92,58 @@ def test_stop_blocked_in_readonly(tmp_path):
     assert app.state.run_state.stop_requested() is False
 
 
+def test_stop_rejects_open_redirect(tmp_path):
+    # `next` must be a same-site PATH; protocol-relative / backslash forms that
+    # browsers resolve to another origin are reset to "/".
+    _, _, app = make_env(tmp_path)
+    app.state.run_state.try_start("wifi_scan", "", "run-redir")
+    c = TestClient(app)
+    csrf = login_csrf(c)
+    for evil in ("//evil.example", "/\\evil.example", "https://evil.example"):
+        r = c.post("/scan/stop", data={"csrf": csrf, "next": evil},
+                   follow_redirects=False)
+        assert r.status_code == 303
+        assert r.headers["location"].startswith("/?stopped="), evil
+
+
+def test_logout_requires_csrf(tmp_path):
+    _, _, app = make_env(tmp_path)
+    c = TestClient(app)
+    login_csrf(c)
+    assert c.post("/logout", data={}, follow_redirects=False).status_code == 403
+    csrf = re.search(r'name="csrf" value="([0-9a-f]+)"',
+                     c.get("/login").text).group(1)
+    r = c.post("/logout", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_invalid_run_id_rejected(tmp_path):
+    # the tightened run-id check (manage.valid_run_id) rejects a leading-dot id
+    # that the old permissive app regex accepted.
+    _, _, app = make_env(tmp_path)
+    c = TestClient(app)
+    login_csrf(c)
+    assert c.get("/run/.hidden/live", follow_redirects=False).status_code == 404
+
+
+def test_password_change_rotates_secret_and_invalidates_sessions(tmp_path):
+    cfg, dc, app = make_env(tmp_path)
+    old_secret = dc.secret
+    c = TestClient(app)
+    csrf = login_csrf(c)
+    old_session = c.cookies.get("sentinel_session")
+    new_pw = "brand-new-password-1234"
+    r = c.post("/settings/password",
+               data={"csrf": csrf, "current": PW, "new": new_pw, "confirm": new_pw},
+               follow_redirects=False)
+    assert r.status_code == 303
+    assert dc.secret != old_secret                     # secret rotated
+    # a stale session signed with the OLD secret no longer authenticates
+    stale = TestClient(app)
+    stale.cookies.set("sentinel_session", old_session)
+    assert stale.get("/", follow_redirects=False).headers["location"] == "/login"
+
+
 def test_stop_requires_csrf(tmp_path):
     _, _, app = make_env(tmp_path)
     app.state.run_state.try_start("wifi_scan", "", "run-csrf")

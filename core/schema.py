@@ -71,6 +71,18 @@ def make_run_id(workflow: str, target: str = "") -> str:
     return "_".join(parts)
 
 
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def valid_run_id(run_id) -> bool:
+    """True iff run_id is a non-empty, filesystem-safe id (no path separators, no
+    '..', leading alphanumeric). Gate a caller-supplied id with this before it is
+    used to build the results-file path."""
+    return (isinstance(run_id, str) and bool(run_id)
+            and ".." not in run_id and "/" not in run_id and "\\" not in run_id
+            and bool(RUN_ID_RE.match(run_id)))
+
+
 def coerce_severity(value) -> str:
     """Accept a Severity or a str; return the canonical lowercase string.
 

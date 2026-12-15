@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 from pathlib import Path
 from typing import Optional
@@ -103,7 +104,6 @@ def _sorted_rows(rows: list, sort: str, direction: str) -> list:
     if fn is None:
         return rows                      # unknown key -> default (newest-first) order
     return sorted(rows, key=fn, reverse=(direction != "asc"))
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _TEMPLATES = Path(__file__).parent / "templates"
 
 SESSION_COOKIE = "sentinel_session"
@@ -361,6 +361,11 @@ def create_app(core_config: Optional[Config] = None,
 
     @app.post("/logout")
     async def logout(request: Request):
+        # CSRF-protected like every other state-changing POST (the logout form
+        # carries the token) — stops a forced-logout cross-site POST.
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return HTMLResponse("CSRF validation failed.", status_code=403)
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(SESSION_COOKIE)
         return resp
@@ -423,7 +428,7 @@ def create_app(core_config: Optional[Config] = None,
     def run_view(run_id: str, request: Request):
         if not current_user(request):
             return login_redirect()
-        if not _RUN_ID_RE.match(run_id):
+        if not manage.valid_run_id(run_id):
             return HTMLResponse("Invalid run id", status_code=404)
         try:
             run = report_engine.load_run(run_id, core_config)
@@ -447,7 +452,7 @@ def create_app(core_config: Optional[Config] = None,
     def run_report(run_id: str, request: Request):
         if not current_user(request):
             return login_redirect()
-        if not _RUN_ID_RE.match(run_id):
+        if not manage.valid_run_id(run_id):
             return HTMLResponse("Invalid run id", status_code=404)
         try:
             out, _ = report_engine.generate_report(run_id, core_config)
@@ -461,7 +466,7 @@ def create_app(core_config: Optional[Config] = None,
         one. The pcap is deterministically named <run_id>.pcap under captures/."""
         if not current_user(request):
             return login_redirect()
-        if not _RUN_ID_RE.match(run_id):
+        if not manage.valid_run_id(run_id):
             return HTMLResponse("Invalid run id", status_code=404)
         pcap = Path(core_config.captures_dir) / f"{run_id}.pcap"
         # Confine strictly to captures_dir (defence-in-depth against traversal).
@@ -531,7 +536,9 @@ def create_app(core_config: Optional[Config] = None,
             log.warning("STOP requested by user=%s for run=%s (workflow=%s)",
                         current_user(request), current.get("run_id"), current.get("workflow"))
         back = form.get("next") or "/"
-        if not back.startswith("/"):
+        # Only a same-site absolute PATH. Reject protocol-relative ("//host") and
+        # backslash ("/\\host") forms, which browsers resolve to another origin.
+        if not back.startswith("/") or back.startswith(("//", "/\\")):
             back = "/"
         return RedirectResponse(f"{back}?stopped={1 if stopped else 0}", status_code=303)
 
@@ -543,7 +550,7 @@ def create_app(core_config: Optional[Config] = None,
         and return (e.g. after reconnecting over Tailscale)."""
         if not current_user(request):
             return login_redirect()
-        if not _RUN_ID_RE.match(run_id):
+        if not manage.valid_run_id(run_id):
             return HTMLResponse("Invalid run id", status_code=404)
         live = run_state.live()
         if run_state.is_active() and live and live.run_id == run_id and not live.done:
@@ -1313,10 +1320,18 @@ def create_app(core_config: Optional[Config] = None,
             return RedirectResponse("/settings?msg=tooshort", status_code=303)
         if new != form.get("confirm", ""):
             return RedirectResponse("/settings?msg=mismatch", status_code=303)
-        # Re-hash + persist atomically; session stays valid (secret unchanged).
+        # Re-hash + persist, and ROTATE the session-signing secret so every
+        # previously issued session cookie is invalidated (a password change must
+        # log out all other sessions). Re-issue THIS browser a fresh cookie signed
+        # with the new secret so the operator who just changed it stays logged in.
         dash_config.password_hash = hash_password(new)
+        dash_config.secret = secrets.token_hex(32)
         save_dash_config(dash_config)
-        return RedirectResponse("/settings?msg=pwchanged", status_code=303)
+        resp = RedirectResponse("/settings?msg=pwchanged", status_code=303)
+        resp.set_cookie(SESSION_COOKIE,
+                        make_session(dash_config.user, dash_config.secret),
+                        httponly=True, samesite="strict", max_age=43200)
+        return resp
 
     @app.post("/settings/terminal_password")
     async def settings_terminal_password(request: Request):
@@ -1494,7 +1509,7 @@ def create_app(core_config: Optional[Config] = None,
     def api_run(run_id: str, request: Request):
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        if not _RUN_ID_RE.match(run_id):
+        if not manage.valid_run_id(run_id):
             return JSONResponse({"error": "invalid run id"}, status_code=404)
         try:
             return JSONResponse(report_engine.load_run(run_id, core_config))
