@@ -366,6 +366,50 @@ def _scanner_ring(h: dict, x: float, y: float, r: float, scanner_ips) -> str:
             f'font-size="9" fill="{INK}" font-family="{FONT}">scanner</text>')
 
 
+# --- depth helpers (flat-fill only: no gradients/filters -> WeasyPrint-safe) - #
+def _lighten(hexc: str, amt: float) -> str:
+    """Blend #RRGGBB toward white by amt (0..1). Deterministic, ASCII-safe."""
+    try:
+        r, g, b = int(hexc[1:3], 16), int(hexc[3:5], 16), int(hexc[5:7], 16)
+    except (ValueError, IndexError):
+        return hexc
+
+    def _c(c):
+        return max(0, min(255, int(round(c + (255 - c) * amt))))
+    return f"#{_c(r):02X}{_c(g):02X}{_c(b):02X}"
+
+
+def _sheen(x: float, y: float, r: float, fill: str) -> str:
+    """Turn a flat disc into a lit orb: an off-centre white highlight blob plus a
+    bright rim-light drawn as an explicit top polyline (no arc sweep ambiguity).
+    Decorative (never a node, carries no <title>) and contained within r, so
+    node-radius checks are unaffected. Skipped for hollow nodes / tiny glyphs."""
+    if fill == "none" or r < 7:
+        return ""
+    hx, hy, hr = x - r * 0.30, y - r * 0.34, max(r * 0.30, 2.6)
+    rr = r - 1.3
+    pts = " ".join(
+        f"{_fmt(x + rr * math.cos(math.radians(a)))},"
+        f"{_fmt(y + rr * math.sin(math.radians(a)))}"
+        for a in (212, 240, 270, 300, 328))
+    return (f'<polyline points="{pts}" fill="none" stroke="{_lighten(fill, 0.6)}" '
+            f'stroke-width="1.4" stroke-opacity="0.6" stroke-linecap="round" '
+            f'stroke-linejoin="round"/>'
+            f'<circle cx="{_fmt(hx)}" cy="{_fmt(hy)}" r="{_fmt(hr)}" '
+            f'fill="#FFFFFF" fill-opacity="0.22"/>')
+
+
+def _risk_glow(x: float, y: float, r: float, h: dict) -> str:
+    """A soft coloured halo behind an elevated-risk (D/F) node, so the eye lands
+    on it first. Translucent fill, no filter."""
+    if h["grade"] not in ("D", "F"):
+        return ""
+    return (f'<circle cx="{_fmt(x)}" cy="{_fmt(y)}" r="{_fmt(r + 6)}" '
+            f'fill="{h["grade_color"]}" fill-opacity="0.10"/>'
+            f'<circle cx="{_fmt(x)}" cy="{_fmt(y)}" r="{_fmt(r + 2.5)}" '
+            f'fill="{h["grade_color"]}" fill-opacity="0.16"/>')
+
+
 # --- radial render ---------------------------------------------------------- #
 # tier params keyed by spoke count: (ring radii, cy, H, base_r, step, gap)
 def _tier(T: int):
@@ -399,8 +443,15 @@ def _radial_svg(scoped, spokes, gw, gw_assumed, primary, scanner_ips):
                + (f' ({_esc(gw["vendor"])})' if gw is not None and gw["vendor"] else '')
                if gw is not None else 'with no identified gateway'))
 
+    # faint orbit rings behind the spokes give the figure structure (a "radar"
+    # read) without implying a measured link.
+    orbits = [f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="{_fmt(r)}" fill="none" '
+              f'stroke="{GRID}" stroke-width="1" stroke-opacity="0.4"/>'
+              for k, r in enumerate(rings) if m[k] > 0]
+
     edges: List[str] = []
     nodes: List[str] = []
+    labels: List[str] = []
     idx = 0
     for k, r in enumerate(rings):
         mk = m[k]
@@ -421,80 +472,121 @@ def _radial_svg(scoped, spokes, gw, gw_assumed, primary, scanner_ips):
             slot_half = (2 * base_r + gap) / 2 - 2
             r_eff = min(base_r + min(h["port_count"], 8) * step, slot_half)
             r_eff = max(r_eff, base_r)
-            edges.append(f'<line x1="{_fmt(cx)}" y1="{_fmt(cy)}" x2="{_fmt(x)}" '
-                         f'y2="{_fmt(y)}" stroke="{GRID}" stroke-width="1.5"/>')
             fill, stroke, sw = _node_fill_stroke(h)
+            live = fill != "none"
+            # spoke: a soft teal haze under a crisp slate line (a down host gets
+            # only a dim dashed line). Both share the hub->node endpoints, so the
+            # ring geometry the tests read is unchanged.
+            if live:
+                edges.append(f'<line x1="{_fmt(cx)}" y1="{_fmt(cy)}" x2="{_fmt(x)}" '
+                             f'y2="{_fmt(y)}" stroke="{GRADE_COLOR["A"]}" '
+                             f'stroke-width="4" stroke-opacity="0.06"/>')
+                edges.append(f'<line x1="{_fmt(cx)}" y1="{_fmt(cy)}" x2="{_fmt(x)}" '
+                             f'y2="{_fmt(y)}" stroke="#35527D" stroke-width="1.2" '
+                             f'stroke-opacity="0.85"/>')
+            else:
+                edges.append(f'<line x1="{_fmt(cx)}" y1="{_fmt(cy)}" x2="{_fmt(x)}" '
+                             f'y2="{_fmt(y)}" stroke="{GRID}" stroke-width="1.2" '
+                             f'stroke-dasharray="3 4"/>')
+            nodes.append(_risk_glow(x, y, r_eff, h))
             nodes.append(_node_svg(h["shape"], x, y, r_eff, fill=fill, stroke=stroke,
                                    sw=sw, title=_node_title(h)))
+            nodes.append(_sheen(x, y, r_eff, fill))
             nodes.append(_scanner_ring(h, x, y, r_eff, scanner_ips))
             nodes.append(_risk_letter(h, x, y, r_eff))
             if labels_ok and r_eff >= 13:
                 octet = h["ip"].rsplit(".", 1)[-1]
-                tcol = MUTED if fill == "none" else BG
-                nodes.append(f'<text x="{_fmt(x)}" y="{_fmt(y + 3.5)}" '
-                             f'text-anchor="middle" font-size="10" fill="{tcol}" '
-                             f'font-family="{FONT}">{_esc(octet)}</text>')
-                if k == 0:
-                    lr = r + r_eff + 12
-                    lx = cx + lr * math.cos(theta)
-                    ly = cy + lr * math.sin(theta)
-                    cosv = math.cos(theta)
-                    anchor = ("start" if cosv > 0.34 else
-                              "end" if cosv < -0.34 else "middle")
-                    nodes.append(f'<text x="{_fmt(lx)}" y="{_fmt(ly + 3)}" '
-                                 f'text-anchor="{anchor}" font-size="10" '
-                                 f'fill="{MUTED}" font-family="{FONT}">'
-                                 f'{_esc(h["ip"])}</text>')
+                tcol = MUTED if not live else BG
+                labels.append(f'<text x="{_fmt(x)}" y="{_fmt(y + 3.5)}" '
+                              f'text-anchor="middle" font-size="10" '
+                              f'font-weight="600" fill="{tcol}" '
+                              f'font-family="{FONT}">{_esc(octet)}</text>')
 
     hub = _hub_svg(gw, gw_assumed, primary, cx, cy, scanner_ips)
-    svg = [f'<svg viewBox="0 0 {W} {H}" width="100%" '
+    stage = (f'<rect x="1" y="1" width="{W - 2}" height="{_fmt(H - 2)}" rx="18" '
+             f'fill="#0E1526" stroke="{GRID}" stroke-width="1" stroke-opacity="0.9"/>')
+    svg = [f'<svg viewBox="0 0 {W} {_fmt(H)}" width="100%" '
            f'style="max-width:760px;height:auto;display:block;margin:0 auto" '
-           f'preserveAspectRatio="xMidYMid meet" role="img" aria-label="{aria}">']
+           f'preserveAspectRatio="xMidYMid meet" role="img" aria-label="{aria}">',
+           stage]
+    svg.extend(orbits)
     svg.extend(edges)
     svg.append(hub)
     svg.extend(n for n in nodes if n)
+    svg.extend(labels)
     svg.append('</svg>')
     return "".join(svg), aria
 
 
+def _hub_label(cx, cy, top, tag, ip):
+    """A dark chip under the hub carrying the GW tag + IP, readable over glow."""
+    w = max(70, 7 + len(ip) * 6.6)
+    cy0 = cy + top
+    return (f'<rect x="{_fmt(cx - w / 2)}" y="{_fmt(cy0)}" width="{_fmt(w)}" '
+            f'height="30" rx="8" fill="{BG}" fill-opacity="0.72" stroke="{GRID}" '
+            f'stroke-width="1"/>'
+            f'<text x="{_fmt(cx)}" y="{_fmt(cy0 + 13)}" text-anchor="middle" '
+            f'font-size="11" font-weight="700" fill="{INK}" '
+            f'font-family="{FONT}">{tag}</text>'
+            f'<text x="{_fmt(cx)}" y="{_fmt(cy0 + 25)}" text-anchor="middle" '
+            f'font-size="10" fill="{MUTED}" font-family="{FONT}">{_esc(ip)}</text>')
+
+
 def _hub_svg(gw, gw_assumed, primary, cx, cy, scanner_ips):
     if gw is None:
-        w, h = 72, 30
-        out = (f'<rect x="{_fmt(cx - w / 2)}" y="{_fmt(cy - h / 2)}" width="{w}" '
-               f'height="{h}" rx="8" fill="none" stroke="{MUTED}" '
+        w, h = 86, 34
+        glow = (f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="48" fill="{MUTED}" '
+                f'fill-opacity="0.05"/>')
+        out = (glow +
+               f'<rect x="{_fmt(cx - w / 2)}" y="{_fmt(cy - h / 2)}" width="{w}" '
+               f'height="{h}" rx="9" fill="{BG}" fill-opacity="0.5" stroke="{MUTED}" '
                f'stroke-width="1.5" stroke-dasharray="5 4"/>'
-               f'<text x="{_fmt(cx)}" y="{_fmt(cy + 4)}" text-anchor="middle" '
-               f'font-size="11" fill="{MUTED}" font-family="{FONT}">'
+               f'<text x="{_fmt(cx)}" y="{_fmt(cy - 1)}" text-anchor="middle" '
+               f'font-size="11" font-weight="700" fill="{INK}" '
+               f'font-family="{FONT}">subnet</text>'
+               f'<text x="{_fmt(cx)}" y="{_fmt(cy + 12)}" text-anchor="middle" '
+               f'font-size="10" fill="{MUTED}" font-family="{FONT}">'
                f'{_esc(str(primary))}</text>')
         return out
     hd = 30
+    col = gw["grade_color"]
     pts = f'{_fmt(cx)},{_fmt(cy - hd)} {_fmt(cx + hd)},{_fmt(cy)} ' \
           f'{_fmt(cx)},{_fmt(cy + hd)} {_fmt(cx - hd)},{_fmt(cy)}'
     tag = "GW?" if gw_assumed else "GW"
-    out = (f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="38" fill="none" '
-           f'stroke="{INK}" stroke-width="1" opacity="0.45"/>'
-           f'<polygon points="{pts}" fill="{gw["grade_color"]}" stroke="{INK}" '
+    # layered translucent discs = a soft glow with no SVG filter
+    glow = "".join(
+        f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="{rr}" fill="{col}" '
+        f'fill-opacity="{op}"/>' for rr, op in ((66, "0.05"), (52, "0.08"),
+                                                (43, "0.13")))
+    ring = (f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="38" fill="none" '
+            f'stroke="{_lighten(col, 0.35)}" stroke-width="1.5" '
+            f'stroke-opacity="0.55"/>')
+    sheen = (f'<circle cx="{_fmt(cx - 9)}" cy="{_fmt(cy - 11)}" r="8" '
+             f'fill="#FFFFFF" fill-opacity="0.24"/>')
+    out = (glow + ring +
+           f'<polygon points="{pts}" fill="{col}" stroke="{_lighten(col, 0.4)}" '
            f'stroke-width="2"><title>{_node_title(gw)}</title></polygon>'
-           f'{_scanner_ring(gw, cx, cy, hd, scanner_ips)}'
-           f'<text x="{_fmt(cx)}" y="{_fmt(cy + 48)}" text-anchor="middle" '
-           f'font-size="11" font-weight="700" fill="{INK}" '
-           f'font-family="{FONT}">{tag}</text>'
-           f'<text x="{_fmt(cx)}" y="{_fmt(cy + 62)}" text-anchor="middle" '
-           f'font-size="11" fill="{MUTED}" font-family="{FONT}">'
-           f'{_esc(gw["ip"])}</text>')
+           + sheen
+           + _scanner_ring(gw, cx, cy, hd, scanner_ips)
+           + _hub_label(cx, cy, 40, tag, gw["ip"]))
     return out
 
 
 # --- single-node render ----------------------------------------------------- #
 def _single_svg(h, subnet, scanner_ips):
-    W, cx, cy, r = 760, 380.0, 74.0, 16.0
+    W, cx, cy, r = 760, 380.0, 74.0, 18.0
     aria = f'Network topology: single host {_esc(h["ip"])} on {_esc(subnet)}'
     fill, stroke, sw = _node_fill_stroke(h)
+    stage = (f'<rect x="1" y="1" width="{W - 2}" height="158" rx="18" '
+             f'fill="#0E1526" stroke="{GRID}" stroke-width="1" stroke-opacity="0.9"/>')
     parts = [f'<svg viewBox="0 0 {W} 160" width="100%" '
              f'style="max-width:760px;height:auto;display:block;margin:0 auto" '
              f'preserveAspectRatio="xMidYMid meet" role="img" aria-label="{aria}">',
+             stage,
+             _risk_glow(cx, cy, r, h),
              _node_svg(h["shape"], cx, cy, r, fill=fill, stroke=stroke, sw=sw,
                        title=_node_title(h)),
+             _sheen(cx, cy, r, fill),
              _scanner_ring(h, cx, cy, r, scanner_ips),
              _risk_letter(h, cx, cy, r),
              f'<text x="{_fmt(cx)}" y="{_fmt(cy + r + 22)}" text-anchor="middle" '

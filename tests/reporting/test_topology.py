@@ -135,8 +135,11 @@ def test_node_size_by_ports():
                            _host("10.10.1.6", ports=list(range(8))),
                            _host("10.10.1.7")], "10.10.1.0/24")
     assert 'r="18"' in m["topology_svg"]              # 0-port floors at base_r
-    radii = [float(r) for r in re.findall(r'<circle[^>]*r="([0-9.]+)"', m["topology_svg"])]
-    assert max(radii) <= 25.0                          # capped below slot/2
+    # measure the nodes themselves (titled circles), not decorative orbit rings
+    # / orb sheens, which legitimately sit outside the node radius
+    radii = [float(r) for r in
+             re.findall(r'<circle[^>]*r="([0-9.]+)"[^>]*><title>', m["topology_svg"])]
+    assert radii and max(radii) <= 25.0                # capped below slot/2
 
 
 def test_risk_letter_on_non_a():
