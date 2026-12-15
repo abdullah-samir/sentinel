@@ -37,6 +37,37 @@ Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{% if not loop.last %} �
 _Vulnerability data as of {{ exec_summary.data_as_of | mdsan }}._
 {% endif %}
 
+{% if topology and topology.present %}
+## Network map
+
+Subnet `{{ topology.subnet | mdsan }}` — gateway `{{ topology.gateway_ip | mdsan or "none identified" }}`{% if topology.gateway_assumed %} (assumed){% endif %} — {{ topology.host_count }} hosts{% if topology.maconly_count %}, +{{ topology.maconly_count }} link-layer device(s){% endif %}{% if topology.external_peers %}, +{{ topology.external_peers }} host(s) in other subnets{% endif %}.
+
+_{{ topology.caption | mdsan }}_
+
+**Device composition**
+
+| Family | Count |
+|---|---|
+{% for c in topology.composition_legend %}| {{ c.name | mdsan }} | {{ c.count }} |
+{% endfor %}
+{% if topology.exposure_rows %}
+**Service exposure**
+
+| Service | Hosts | Risk |
+|---|---|---|
+{% for r in topology.exposure_rows %}| {{ r.service | mdsan }} | {{ r.hosts }} | {{ r.risk | mdsan or "—" }} |
+{% endfor %}{% if topology.exposure_more %}
+_+{{ topology.exposure_more }} more services._
+{% endif %}{% endif %}
+
+**Host list**
+
+| IP | Device | Vendor | Grade | Ports |
+|---|---|---|---|---|
+{% for r in topology.fallback_rows %}| {{ r.ip | mdsan }} | {{ r.device | mdsan }} | {{ r.vendor | mdsan }} | {{ r.grade | mdsan }} | {{ r.ports | mdsan }} |
+{% endfor %}
+{% endif %}
+
 {% if empty.all_skipped %}
 > **All modules were skipped — nothing was assessed in this run.**
 {% elif empty.no_hosts_up %}

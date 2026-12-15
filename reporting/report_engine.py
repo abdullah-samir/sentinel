@@ -30,6 +30,7 @@ from core.schema import SEVERITY_RANK, utcnow_iso
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
 from reporting import history, risk
 from reporting.provenance import build_discovery
+from reporting.topology import build_network_map
 from reporting.remediation import remediation_for
 
 log = logging.getLogger("sentinel.reporting")
@@ -313,6 +314,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
             "hostname": a.get("hostname", "") if a else "",
             # enriched recon detail (all default-safe for old/other runs)
             "os_accuracy": a.get("os_accuracy") if a else None,
+            "kind": a.get("kind", "host") if a else "host",   # L3 filter for the map
             "device_type": a.get("device_type", "") if a else "",
             "device_confidence": a.get("device_confidence", "") if a else "",
             "device_reasoning": a.get("device_reasoning", "") if a else "",
@@ -495,6 +497,12 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         } for f in all_findings],
     })
 
+    discovery = build_discovery(findings, assets)     # E8: provenance + relationships
+    topology = build_network_map(
+        hosts, run.get("target", ""),
+        relationships=(discovery.get("relationships") or None),
+        scope=(stats.get("scope") if isinstance(stats.get("scope"), list) else None))
+
     start, finish = run.get("started_at", ""), run.get("finished_at", "")
     # A run is "interrupted" when a module reported partial results (recon salvage)
     # or it never recorded a finish time — surfaced as a banner so a partial report
@@ -532,7 +540,8 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         "vuln_asof": vuln_asof,
         "vuln_attribution": EPSS_ATTRIBUTION,
         "chains": chains,
-        "discovery": build_discovery(findings, assets),   # E8: provenance + relationships
+        "discovery": discovery,                           # E8: provenance + relationships
+        "topology": topology,                             # network map (may be None)
         "overlay_factors": overlay_factors,
         "overlay_text": risk.OVERLAY_TEXT,
         "empty": {"no_findings": findings_total == 0, "no_hosts_up": hosts_up == 0,

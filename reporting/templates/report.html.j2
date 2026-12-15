@@ -235,6 +235,49 @@
     {{ heat_svg | safe }}
   </div>
 
+  {% if topology and topology.present %}
+  <div class="sec">
+    <h2>Network map</h2>
+    {{ topology.topology_svg | safe }}
+    <p class="muted">{{ topology.caption }}</p>
+    <div class="badges" style="margin-top:10px">
+      <span class="muted" style="font-size:12px">Shapes = device:</span>
+      {% for s in topology.legend.shapes %}
+      <span class="badge">{{ s.glyph | safe }}{{ s.name }}</span>
+      {% endfor %}
+      <span class="muted" style="font-size:12px;margin-left:10px">Fill = risk grade:</span>
+      {% for g in topology.legend.grades %}
+      <span class="badge"><span class="dot" style="background:{{ g.color }}"></span>{{ g.grade }}</span>
+      {% endfor %}
+    </div>
+    {% if topology.composition_svg %}
+    <h2 style="margin-top:20px">Device composition</h2>
+    {{ topology.composition_svg | safe }}
+    <div class="badges" style="margin-top:8px">
+      {% for c in topology.composition_legend %}
+      <span class="badge">{{ c.glyph | safe }}{{ c.name }} ({{ c.count }})</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if topology.exposure_svg %}
+    <h2 style="margin-top:20px">Service exposure</h2>
+    {{ topology.exposure_svg | safe }}
+    {% if topology.exposure_more %}<p class="muted">+{{ topology.exposure_more }} more services</p>{% endif %}
+    {% endif %}
+    <details style="margin-top:14px">
+      <summary class="muted" style="cursor:pointer">Host list (text)</summary>
+      <table style="margin-top:8px">
+        <thead><tr><th>IP</th><th>Device</th><th>Vendor</th><th>Grade</th><th>Ports</th></tr></thead>
+        <tbody>
+        {% for r in topology.fallback_rows %}
+          <tr><td>{{ r.ip }}</td><td>{{ r.device }}</td><td>{{ r.vendor }}</td><td>{{ r.grade }}</td><td>{{ r.ports }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </div>
+  {% endif %}
+
   {% if chains %}
   <section class="chains">
     <h2>Attack chains</h2>
@@ -332,7 +375,7 @@
       {% endfor %}
     </ul>
     {% endif %}
-    <p class="muted">Attack-path graph visualization is planned for a future release.</p>
+    <p class="muted">See the Network map above for the subnet topology.</p>
   </section>
   {% endif %}
   <!-- Interactive controls (progressive enhancement; hidden if JS off / in print) -->

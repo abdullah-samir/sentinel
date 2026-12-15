@@ -127,6 +127,48 @@ def test_rich_markdown_render():
     assert "| Severity | Host | Title | Module | Evidence |" in md
 
 
+_MAP_RUN = {
+    "schema_version": 1, "run_id": "20260101T000000_full_audit_map000",
+    "workflow": "full_audit", "target": "10.10.1.0/24",
+    "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:02:00Z",
+    "findings": [
+        {"finding_id": "f-1", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "critical", "target": "10.10.1.9", "title": "telnet (23/tcp) open",
+         "detail": "cleartext", "evidence": "23/tcp telnet", "tags": ["port:23"]},
+    ],
+    "assets": [
+        {"ip": "10.10.1.1", "alive": True, "kind": "host", "open_ports": [53, 80],
+         "device_type": "Router / IoT gateway", "vendor": "TP-Link", "hostname": "gw"},
+        {"ip": "10.10.1.9", "alive": True, "kind": "host", "open_ports": [23],
+         "device_type": ""},
+        {"ip": "AA:BB:CC:DD:EE:FF", "alive": True, "kind": "wifi_ap", "vendor": "x"},
+    ],
+    "stats": {"hosts_up": 2, "scope": ["10.10.1.0/24"],
+              "findings_by_severity": {"critical": 1, "high": 0, "medium": 0,
+                                       "low": 0, "info": 0}},
+}
+
+
+def test_network_map_in_html_and_markdown():
+    ctx = eng.build_context(_MAP_RUN)
+    assert ctx["topology"] and ctx["topology"]["present"]
+    html = eng.render_html(ctx)
+    assert "Network map" in html
+    assert "10.10.1.1" in html                         # gateway IP surfaced
+    assert "Host list (text)" in html
+    assert "planned for a future release" not in html  # dead copy replaced
+    md = eng.render_markdown(ctx)
+    assert "## Network map" in md
+    assert "| IP | Device | Vendor | Grade | Ports |" in md
+
+
+def test_empty_run_has_no_network_map():
+    ctx = eng.build_context(EMPTY)
+    assert ctx["topology"] is None
+    assert "Network map" not in eng.render_html(ctx)
+    assert "## Network map" not in eng.render_markdown(ctx)
+
+
 # --- empty states ---------------------------------------------------------
 def test_empty_run_renders_cleanly():
     ctx = eng.build_context(EMPTY)
