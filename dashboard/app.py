@@ -505,15 +505,24 @@ def create_app(core_config: Optional[Config] = None,
         try:
             target = orchestrator.validate_target(form.get("target", ""))
         except ValueError as e:
-            return HTMLResponse(f"Invalid target: {escape(str(e))}", status_code=400)
+            # Themed page (keeps the sidebar + a way back) instead of a bare white
+            # one-liner that strands the user; the launcher also pre-validates the
+            # target client-side so a typo never reaches here or loses the form.
+            return error_page(request, 400, "Invalid target",
+                              f"That target didn't validate: {e}. Go back and check the IP, "
+                              f"CIDR, or hostname — or leave it blank to auto-detect.")
         # Per-run options -> a COPY of the config (global config/core untouched).
         try:
             options = launcher.parse_options(core_config, workflow, form)
         except ValueError as e:
-            return HTMLResponse(f"Invalid option: {escape(str(e))}", status_code=400)
+            return error_page(request, 400, "Invalid option",
+                              f"One of the scan options didn't validate: {e}. Head back to "
+                              f"the scan page and adjust it.")
         began = _begin_run(workflow, target, options)
         if began is None:
-            return HTMLResponse("A scan is already in progress.", status_code=409)
+            return error_page(request, 409, "Scan already running",
+                              "A scan is already in progress — only one runs at a time. "
+                              "Watch it live from the overview, then launch the next one.")
         run_id, run_config, events, enrich = began
         background_tasks.add_task(_bg_run, workflow, target, run_config, run_state,
                                   events, run_id, enrich)

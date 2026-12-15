@@ -117,3 +117,30 @@ def test_invalid_scope_rejected_at_launch(tmp_path, monkeypatch):
                data={"target": "10.10.1.0/24", "scope": "not a host", "csrf": csrf},
                follow_redirects=False)
     assert r.status_code == 400
+
+
+def test_bad_target_lands_on_themed_error_not_bare(tmp_path, monkeypatch):
+    # A mistyped target must render the themed error page (sidebar + a way back),
+    # not a bare white one-liner that strands the user with the form gone.
+    _, _, app = _env(tmp_path)
+    monkeypatch.setattr(orch, "run_workflow", lambda *a, **k: None)
+    c = TestClient(app)
+    csrf = _login(c)
+    r = c.post("/run/quick_recon", data={"target": "10.0.0.0/33", "csrf": csrf},
+               follow_redirects=False)
+    assert r.status_code == 400
+    assert "Invalid target" in r.text
+    assert 'class="errpage"' in r.text          # themed, not a bare string
+    assert 'href="/"' in r.text                 # a way back
+
+
+def test_concurrent_run_rejected_with_themed_409(tmp_path):
+    _, _, app = _env(tmp_path)
+    app.state.run_state.try_start("quick_recon", "10.0.0.0/24", "run-busy-1")
+    c = TestClient(app)
+    csrf = _login(c)
+    r = c.post("/run/quick_recon", data={"target": "10.0.0.0/24", "csrf": csrf},
+               follow_redirects=False)
+    assert r.status_code == 409
+    assert "already running" in r.text.lower()
+    assert 'class="errpage"' in r.text

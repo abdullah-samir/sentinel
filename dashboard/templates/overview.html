@@ -197,9 +197,9 @@
           <td>
             <a class="btn sm" href="/run/{{ r.run_id }}">View</a>
             {% if not readonly %}
-            <details class="rowactions"><summary>⋯</summary>
+            <a class="btn sm" href="/scan?rerun={{ r.run_id }}" title="Re-run this scan">{{ icon('refresh') }} Re-run</a>
+            <details class="rowactions"><summary class="btn sm" aria-label="More actions">{{ icon('more') }}</summary>
               <div class="pop">
-                <a class="btn sm" href="/scan?rerun={{ r.run_id }}">Re-run</a>
                 <div style="border:1px dashed var(--border);border-radius:8px;padding:8px">
                   <div class="muted" style="font-size:11px;margin-bottom:4px">Rename / tag</div>
                   <form method="post" action="/run/{{ r.run_id }}/rename" style="display:flex;flex-direction:column;gap:6px">
@@ -257,7 +257,16 @@
   }
   (function(){
     try{ var q=sessionStorage.getItem('sentinel_filter'); if(q){ document.getElementById('search').value=q; filterRuns(); } }catch(e){}
-    setTimeout(function(){ location.reload(); }, 10000);   // light auto-refresh (preserves ?sort)
+    // Light auto-refresh so a finished or scheduled run appears (preserves ?sort +
+    // the filter) — but NEVER reload mid-interaction: a reload would wipe a
+    // half-typed rename, close an open row menu, and drop ticked selections.
+    function busy(){
+      if(document.querySelector('details.rowactions[open]')) return true;
+      if(document.querySelector('.rowcheck:checked')) return true;
+      var a=document.activeElement;
+      return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
+    }
+    setInterval(function(){ if(!busy()) location.reload(); }, 10000);
   })();
 </script>
 {% endblock %}

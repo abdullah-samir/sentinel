@@ -133,10 +133,14 @@
       start();
     }, true);
     document.addEventListener("submit", function (e) {
+      // Bubble phase + this guard so a submission the form itself cancels — the
+      // scan confirm-modal gate, or an inline onsubmit=confirm() answered "no" —
+      // doesn't start a progress bar that then runs forever with no navigation.
+      if (e.defaultPrevented) return;
       var f = e.target; if (!f || f.tagName !== "FORM") return;
       if (f.target && f.target !== "_self") return;
       start();
-    }, true);
+    });
     window.addEventListener("pageshow", stop);              // bfcache restore
     window.addEventListener("beforeunload", function () { clearTimeout(timer); });
   })();

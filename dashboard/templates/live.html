@@ -24,7 +24,7 @@
 <div class="panel">
   <div class="statrow">
     <span id="spinner" class="spin"></span>
-    <strong id="status">running</strong>
+    <strong id="status" aria-live="polite">running</strong>
     <span id="conn" class="conn-pill is-connecting" role="status"><span class="cdot"></span>connecting</span>
     <span class="muted mono">{{ run_id }}</span>
     <span class="spacer" style="margin-left:auto"></span>
@@ -58,7 +58,7 @@
 
 <div class="panel">
   <h2>Live console</h2>
-  <div id="console"><div class="sk-skel" aria-hidden="true">
+  <div id="console" role="log" aria-live="polite" aria-relevant="additions" aria-label="Live scan log"><div class="sk-skel" aria-hidden="true">
     <div class="sk sk-line w80"></div><div class="sk sk-line w60"></div>
     <div class="sk sk-line w90"></div><div class="sk sk-line w40"></div>
   </div></div>
@@ -78,7 +78,7 @@
   var SNAP = JSON.parse(document.getElementById('snap').textContent || 'null');
   var elapsedBase = (SNAP && SNAP.eta) ? SNAP.eta.elapsed : 0;
   var elapsedStart = Date.now();
-  var seen = {}, es = null;
+  var seen = {}, es = null, elapsedTimer = null, lastError = null, finished = false;
 
   function setText(id,t){ var e=document.getElementById(id); if(e) e.textContent=t; }
   function setConn(state,label){
@@ -110,17 +110,33 @@
     box.appendChild(d); box.scrollTop=box.scrollHeight;
   }
   function finish(){
+    if(finished) return; finished=true;
     var sp=document.getElementById('spinner'); if(sp) sp.classList.add('stopped');
-    setText('status','complete');
-    var link=document.getElementById('reportlink'); if(link) link.style.display='inline-block';
+    // A run that threw reports its reason via the snapshot's `error` (captured in
+    // applySnapshot). Don't show a green "complete" + working report link when the
+    // scan actually failed — this is a security tool, the operator must know.
+    var failed = !!lastError;
+    var st=document.getElementById('status');
+    if(st){ st.textContent = failed ? 'failed' : 'complete'; if(failed) st.style.color='var(--red)'; }
+    if(failed){ var se=document.getElementById('step');
+      if(se){ se.textContent = 'error: '+lastError; se.style.color='var(--red)'; } }
+    var link=document.getElementById('reportlink');
+    if(link){ link.style.display='inline-block';
+      // On a phone the user has scrolled down to the console; bring the only way
+      // forward into view so the run doesn't feel like it stalled.
+      try{ link.scrollIntoView({block:'nearest', behavior:'smooth'}); }catch(e){} }
     if(es){ es.close(); es=null; }
     setConn('idle','closed');
-    if(typeof resTimer!=='undefined'){ clearInterval(resTimer); }
+    // freeze the elapsed clock at the real run duration (it was climbing forever)
+    if(elapsedTimer){ clearInterval(elapsedTimer); elapsedTimer=null; }
+    setText('elapsed', fmtDur(elapsedBase));
+    stopRes();
     refreshRes();        // one final sample showing the post-run state
     resStopped=true;     // then stop (the pending fetch already fired)
   }
   function applySnapshot(s){
     if(!s) return;
+    if(s.error) lastError = s.error;   // remember a failure reason for finish()
     if(s.eta){
       elapsedBase=s.eta.elapsed||0; elapsedStart=Date.now();
       document.getElementById('bar').style.width=Math.round((s.eta.fraction||0)*100)+'%';
@@ -149,10 +165,12 @@
     // EventSource auto-reconnects on transient errors; nothing to do in onerror.
   }
 
-  setInterval(function(){ setText('elapsed', fmtDur(elapsedBase+(Date.now()-elapsedStart)/1000)); }, 1000);
+  elapsedTimer = setInterval(function(){ setText('elapsed', fmtDur(elapsedBase+(Date.now()-elapsedStart)/1000)); }, 1000);
 
   // --- live Pi resource monitor (polls while the run is active) ---
-  var resStopped=false;
+  var resStopped=false, resTimer=null;
+  function startRes(){ if(resTimer||resStopped) return; refreshRes(); resTimer=setInterval(refreshRes,3000); }
+  function stopRes(){ if(resTimer){ clearInterval(resTimer); resTimer=null; } }
   function pct(v){ return (v==null)?'—':(v+'%'); }
   function refreshRes(){
     if(resStopped) return;
@@ -170,10 +188,19 @@
         if(c) c.style.color = (d.cpu_percent!=null && d.cpu_percent>=90) ? 'var(--orange,#e0a030)' : '';
       }).catch(function(){});
   }
-  refreshRes(); var resTimer=setInterval(refreshRes, 3000);
+  startRes();
 
   if(SNAP) applySnapshot(SNAP);
   connect();
+
+  // Release the SSE stream + resource poll while the tab is hidden (a phone over
+  // Tailscale is HTTP/1.1 with a 6-connection cap), and resume on return — but
+  // never reconnect a run that already finished. Mirrors esp_control's lifecycle.
+  window.addEventListener('pagehide', function(){ if(es){ es.close(); es=null; } stopRes(); });
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden){ if(es){ es.close(); es=null; } stopRes(); }
+    else if(!finished){ if(!es) connect(); startRes(); }
+  });
 })();
 </script>
 {% endblock %}

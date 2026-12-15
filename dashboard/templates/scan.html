@@ -53,14 +53,14 @@
   {% set val = prefill.options.get(spec.key, spec.default) %}
   {% set root_locked = spec.root and not privileged %}
   <div style="margin-bottom:10px" title="{{ spec.help }}{% if spec.impact %} · time impact: {{ spec.impact }}{% endif %}">
-    <label style="display:block;font-weight:600;font-size:13px;cursor:help">{{ spec.label }}
+    <label {% if spec.key != 'nmap_scan_type' %}for="f_{{ spec.key }}" {% endif %}style="display:block;font-weight:600;font-size:13px;cursor:help">{{ spec.label }}
       {% if spec.root %}<span class="muted">(requires root{{ ' — unavailable here' if root_locked }})</span>{% endif %}
       {% if spec.from_settings %}<span class="muted" style="font-weight:400;font-size:11px;border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-left:4px">default from <a href="/settings">Settings</a></span>{% endif %}
     </label>
     {% if spec.kind == 'bool' %}
-      <label style="font-weight:400"><input type="checkbox" name="{{ spec.key }}" value="1" {{ 'checked' if val }} {{ 'disabled' if root_locked }}> enable</label>
+      <label style="font-weight:400"><input type="checkbox" id="f_{{ spec.key }}" name="{{ spec.key }}" value="1" aria-label="{{ spec.label }}" {{ 'checked' if val }} {{ 'disabled' if root_locked }}> enable</label>
     {% elif spec.kind == 'int' %}
-      <input type="number" name="{{ spec.key }}" value="{{ val }}" min="{{ spec.min }}" max="{{ spec.max }}" step="1">
+      <input type="number" id="f_{{ spec.key }}" name="{{ spec.key }}" value="{{ val }}" min="{{ spec.min }}" max="{{ spec.max }}" step="1">
     {% elif spec.key == 'nmap_scan_type' %}
       {# multi-select: tick one or more; they run together (-sS -sU …). Boxes feed
          a single hidden CSV field so _parse_form (first-value only) sees them all. #}
@@ -84,7 +84,7 @@
         {% endfor %}
       </select>
     {% else %}
-      <input type="text" name="{{ spec.key }}" value="{{ val }}" {% if spec.maxlen %}maxlength="{{ spec.maxlen }}"{% endif %}>
+      <input type="text" id="f_{{ spec.key }}" name="{{ spec.key }}" value="{{ val }}" {% if spec.maxlen %}maxlength="{{ spec.maxlen }}"{% endif %}>
     {% endif %}
     <div class="muted" style="font-size:12px">{{ spec.help }} <em>· time impact: {{ spec.impact }}</em></div>
   </div>
@@ -325,6 +325,7 @@
   });
   var bg = document.getElementById("bgmon_list");
   if (bg) {
+    var bgTimer = null;
     function poll() {
       fetch("/discover/targets", { headers: { "Accept": "application/json" } })
         .then(function (r) { return r.json(); })
@@ -333,9 +334,15 @@
           bg.innerHTML = "";
           if (!ts.length) { bg.textContent = j.active ? "No targets yet…" : (j.note || "inactive"); return; }
           ts.forEach(function (t) { chip(t, bg); });
-        }).catch(function () {});
+        }).catch(function () { bg.textContent = "target feed unavailable — retrying…"; });
     }
-    poll(); setInterval(poll, 6000);
+    function startPoll() { if (!bgTimer) { poll(); bgTimer = setInterval(poll, 6000); } }
+    function stopPoll() { if (bgTimer) { clearInterval(bgTimer); bgTimer = null; } }
+    startPoll();
+    // don't keep hitting the Pi every 6s while the tab is backgrounded on a phone
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) stopPoll(); else startPoll();
+    });
   }
 })();
 </script>
@@ -355,30 +362,32 @@
     <input type="hidden" name="workflow" value="{{ workflow }}">
     <input type="hidden" name="goal" value="{{ selected_goal }}">
     <div style="margin-bottom:14px">
-      <label style="display:block;font-weight:600;font-size:13px">3 · Target</label>
+      <label for="scan_target" style="display:block;font-weight:600;font-size:13px">2 · Target</label>
       <input id="scan_target" name="target" value="{{ prefill.target }}"
-             placeholder="IP / CIDR / hostname (blank = auto-detected /24)" style="min-width:300px">
+             placeholder="IP / CIDR / hostname (blank = auto-detected /24)" style="width:100%;max-width:300px">
+      <div id="target_err" class="banner err" style="display:none;font-size:12px;margin:6px 0 0"></div>
       <div class="muted" style="font-size:12px">Validated server-side. Offensive modules still require the lab-authorization gate.</div>
     </div>
 
     {# --- L4: authorized scope — the one boundary for ACTIVE work --------- #}
     <div style="margin-bottom:14px">
-      <label style="display:block;font-weight:600;font-size:13px">Scope — your lab (where active modules may reach)</label>
+      <label for="scan_scope" style="display:block;font-weight:600;font-size:13px">Scope — your lab (where active modules may reach)</label>
       <div class="chips" style="margin-bottom:6px">
         <button type="button" class="chip-btn" id="scope_this_net">This network</button>
         <button type="button" class="chip-btn" id="scope_this_host">This host (target)</button>
         <button type="button" class="chip-btn" id="scope_clear">Clear</button>
       </div>
       <input id="scan_scope" name="scope" value="{{ prefill.options.get('scope', '') if prefill.options.get('scope') is string else (prefill.options.get('scope', []) | join(', ')) }}"
-             placeholder="one or more hosts/CIDRs, e.g. 10.10.1.0/24, 10.10.2.5 (blank = active modules have nothing in bounds)" style="min-width:380px">
+             placeholder="one or more hosts/CIDRs, e.g. 10.10.1.0/24, 10.10.2.5 (blank = active modules have nothing in bounds)" style="width:100%;max-width:380px">
       <div class="muted" style="font-size:12px">Default empty — you declare it. Active follow-ups are confined here (fail-closed), even for hosts discovered deep in the scan. "This network" excludes the internet-facing uplink subnet.</div>
+      <div id="scope_warn" class="banner warn" style="display:none;font-size:12px;margin:8px 0 0"></div>
     </div>
 
     {# Scan Engine v4 — enrichment profile + per-run knobs (overrides the profile) #}
     {% if profiles is defined and profiles %}
     <div style="margin-bottom:12px">
-      <label style="display:block;font-weight:600;font-size:13px">2 · Enrichment depth (how much follow-up chaining)</label>
-      <select id="en_profile" name="profile">
+      <label for="en_profile" style="display:block;font-weight:600;font-size:13px">3 · Enrichment depth (how much follow-up chaining)</label>
+      <select id="en_profile" name="profile" class="enh-select">
         {% for p in profiles %}
         <option value="{{ p }}" {{ 'selected' if p == profile }}>{{ p }}</option>
         {% endfor %}
@@ -396,7 +405,7 @@
             <input type="number" name="en_max_total_tasks" min="1" max="100000" value="{{ enrichment.max_total_tasks }}" style="width:90px"></label>
           <label style="font-size:12px;margin-left:10px;cursor:help" title="Overall wall-clock budget in seconds for the enrichment loop (0 in max = uncapped).">Wall-clock (s)
             <input type="number" name="en_wall_clock_seconds" min="1" max="86400" value="{{ enrichment.wall_clock_seconds }}" style="width:90px"></label>
-          <div class="muted" style="font-size:11px">The fixpoint loop never exceeds these; adaptive depth only reallocates within them.</div>
+          <div class="muted" style="font-size:11px">Depth = how many hops deep one host is chased; Max tasks = ceiling on total follow-up tasks; Wall-clock = overall time budget in seconds. The fixpoint loop never exceeds these; adaptive depth only reallocates within them. 0 (in the max profile) = uncapped.</div>
         </fieldset>
         <fieldset style="border:1px solid var(--line,#333);border-radius:6px;padding:8px;margin-top:8px">
           <legend style="font-size:12px">Enrichment categories (untick to disable for this run)</legend>
@@ -422,7 +431,7 @@
           </div>
           <input type="hidden" name="en_nse_categories" id="en_nse_categories" value="{{ enrichment.nse_categories | join(',') }}">
           <div class="muted" style="font-size:11px;margin-top:4px">Categories marked DANGEROUS/CAUTION actually run only when the lab-authorization gate is open; otherwise they're skipped with a reason. full_spectrum (max) ticks them all.</div>
-          <button type="button" id="en_reset" class="btn-ghost" style="margin-top:8px;font-size:12px">Reset to profile defaults</button>
+          <button type="button" id="en_reset" class="btn sm" style="margin-top:8px">Reset to profile defaults</button>
         </fieldset>
       </div>
     </details>
@@ -542,17 +551,40 @@
     var thisNet = document.getElementById("scope_this_net");
     var thisHost = document.getElementById("scope_this_host");
     var clear = document.getElementById("scope_clear");
+    var warn = document.getElementById("scope_warn");
+    var profEl = document.getElementById("en_profile");
+    var DEEP = { deep: 1, paranoid: 1, max: 1 };
+    function fire() { scopeEl.dispatchEvent(new Event("input", { bubbles: true })); }
+    // Warn when a deep/active depth is chosen but scope is empty: active follow-ups
+    // are fail-closed, so the scan would quietly do almost no active work.
+    function checkScope() {
+      if (!warn) return;
+      if (profEl && DEEP[profEl.value] && !scopeEl.value.trim()) {
+        warn.textContent = 'Depth "' + profEl.value + '" runs active follow-ups, but scope is empty — '
+          + 'set a scope (try "This network") or active modules will be skipped.';
+        warn.style.display = "block";
+      } else { warn.style.display = "none"; }
+    }
     if (thisNet) thisNet.addEventListener("click", function () {
       fetch("/api/scan/this-network", { headers: { "Accept": "application/json" } })
         .then(function (r) { return r.json(); })
-        .then(function (j) { scopeEl.value = (j && j.scope || []).join(", "); scopeEl.focus(); })
-        .catch(function () {});
+        .then(function (j) {
+          var sc = (j && j.scope) || [];
+          if (!sc.length) throw new Error("empty");
+          scopeEl.value = sc.join(", "); scopeEl.focus(); fire();
+        })
+        .catch(function () {
+          if (warn) { warn.textContent = "Could not read this network — enter the scope manually."; warn.style.display = "block"; }
+        });
     });
     if (thisHost) thisHost.addEventListener("click", function () {
       scopeEl.value = (tgtEl && tgtEl.value.trim()) ? tgtEl.value.trim() : "";
-      scopeEl.focus();
+      scopeEl.focus(); fire();
     });
-    if (clear) clear.addEventListener("click", function () { scopeEl.value = ""; scopeEl.focus(); });
+    if (clear) clear.addEventListener("click", function () { scopeEl.value = ""; scopeEl.focus(); fire(); });
+    scopeEl.addEventListener("input", checkScope);
+    if (profEl) profEl.addEventListener("change", checkScope);
+    checkScope();
   })();
   </script>
 
@@ -665,7 +697,7 @@
   <div class="modal-scrim" id="scan-modal" role="dialog" aria-modal="true" aria-labelledby="sum-title">
     <div class="modal">
       <h3 id="sum-title">Review scan</h3>
-      <div class="muted" style="font-size:13px">Confirm the options before launching.</div>
+      <div id="sum-sub" class="muted" style="font-size:13px">Confirm the options before launching.</div>
       <div id="sum-estimate" style="margin:14px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap"></div>
       <ul class="sum-list" id="sum-list"></ul>
       <div class="modal-actions">
@@ -684,6 +716,7 @@
       sel.dataset.enh = "1";
       var wrap = document.createElement("div"); wrap.className = "enh";
       sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel); sel.classList.add("enh-native");
+      sel.tabIndex = -1;   // keep it as the form field, but off the tab order (the trigger is focusable)
       var trig = document.createElement("button"); trig.type = "button"; trig.className = "enh-trigger";
       trig.setAttribute("aria-haspopup", "listbox"); trig.setAttribute("aria-expanded", "false");
       var lbl = document.createElement("span"); var car = document.createElement("span");
@@ -804,50 +837,141 @@
     var scanForm = document.getElementById("scan-form");
     var modal = document.getElementById("scan-modal");
     if (!scanForm || !modal) return;
-    var confirmed = false;
-    function pretty(name) {
-      return name.replace(/^nmap_/, "").replace(/^capture_/, "").replace(/^wifi_/, "")
-                 .replace(/_/g, " ").replace(/\b\w/g, function (m) { return m.toUpperCase(); });
-    }
+    var confirmed = false, lastFocus = null;
+    var titleEl = document.getElementById("sum-title");
+    var confirmBtn = document.getElementById("sum-confirm");
+    var cancelBtn = document.getElementById("sum-cancel");
+    // field names shown via explicit curated rows (or purely internal plumbing) —
+    // never dump them from the generic sweep below
+    var HANDLED = { csrf:1, target:1, workflow:1, goal:1, profile:1, scope:1,
+      en_categories:1, en_nse_categories:1, en_max_depth:1, en_max_total_tasks:1,
+      en_wall_clock_seconds:1, nmap_scan_type:1, alert:1, alert_conditions:1,
+      when:1, kind:1, dow:1, at:1 };
+    var LABELS = { nmap_preset:"nmap preset", nmap_version:"version detection",
+      nmap_version_intensity:"version intensity", nmap_os:"OS detection",
+      nmap_ports:"ports", nmap_timing:"timing", wifi_iface:"Wi-Fi interface",
+      wifi_scan_seconds:"Wi-Fi duration", wifi_scan_channel:"Wi-Fi channel",
+      capture_seconds:"capture duration" };
+    function whenMode() { var r = scanForm.querySelector('input[name="when"]:checked'); return r ? r.value : "now"; }
+    function pretty(name) { return LABELS[name] || name.replace(/^(nmap|wifi|capture)_/, "")
+        .replace(/_/g, " ").replace(/\b\w/g, function (m) { return m.toUpperCase(); }); }
     function fieldDisplay(el) {
       if (el.tagName === "SELECT") { var o = el.options[el.selectedIndex]; return o ? o.textContent.trim() : el.value; }
       if (el.type === "checkbox") return "on";
       return el.value;
     }
+    function countChecked(sel) { var n = 0;
+      document.querySelectorAll(sel).forEach(function (b) { if (b.checked) n++; }); return n; }
+    // Catch obvious target typos BEFORE the modal/round-trip (so the form isn't
+    // lost to a bad CIDR). Only hard-checks IPv4/CIDR shapes; hostnames/IPv6 and
+    // everything else pass through to the authoritative server validator.
+    function validTarget(v) {
+      v = (v || "").trim();
+      if (!v) return true;                 // blank = auto-detect
+      var m = v.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+      if (m) {
+        for (var i = 1; i <= 4; i++) if (+m[i] > 255) return false;
+        if (m[5] != null && +m[5] > 32) return false;
+        return true;
+      }
+      return !/\s/.test(v);                // a single target has no spaces
+    }
     function buildSummary() {
+      var scheduling = whenMode() === "schedule";
+      if (titleEl) titleEl.textContent = scheduling ? "Review schedule" : "Review scan";
+      var subEl = document.getElementById("sum-sub");
+      if (subEl) subEl.textContent = scheduling ? "Confirm the schedule before saving it." : "Confirm the options before launching.";
+      if (confirmBtn) confirmBtn.textContent = scheduling ? "Confirm & schedule" : "Confirm & launch";
       var list = document.getElementById("sum-list"); list.innerHTML = "";
       function row(k, v) {
+        if (v === "" || v == null) return;
         var li = document.createElement("li");
         var kk = document.createElement("span"); kk.className = "k"; kk.textContent = k;
         var vv = document.createElement("span"); vv.className = "v"; vv.textContent = v;
         li.appendChild(kk); li.appendChild(vv); list.appendChild(li);
       }
       var t = document.getElementById("scan_target");
-      row("Target", (t && t.value) ? t.value : "auto-detected /24");
+      row("Target", (t && t.value.trim()) ? t.value.trim() : "auto-detected /24");
+      var wf = scanForm.querySelector('input[name="workflow"]');
+      if (wf) row("Workflow", wf.value.replace(/_/g, " "));
+      var prof = document.getElementById("en_profile");
+      if (prof) row("Depth", prof.value);
+      var sc = document.getElementById("scan_scope");
+      row("Scope", (sc && sc.value.trim()) ? sc.value.trim() : "none (active modules skipped)");
+      if (document.querySelector(".en-cat")) row("Enrichment categories", countChecked(".en-cat") + " enabled");
+      if (document.querySelector(".nse-cat")) { var nnse = countChecked(".nse-cat");
+        row("NSE categories", nnse ? (nnse + " enabled") : "none"); }
+      var tech = document.getElementById("f_nmap_scan_type");
+      if (tech && tech.value) row("Scan technique", tech.value);
+      // user-set module options (nmap/wifi/capture); internals + group checkboxes skipped
       var done = {};
       Array.prototype.forEach.call(scanForm.elements, function (el) {
-        if (!el.name || el.name === "csrf" || el.name === "target") return;
+        if (!el.name || el.type === "hidden" || HANDLED[el.name]) return;
+        if (el.classList && (el.classList.contains("en-cat") || el.classList.contains("nse-cat")
+            || el.classList.contains("tech-cat") || el.classList.contains("alert-cond"))) return;
         if ((el.type === "radio" || el.type === "checkbox") && !el.checked) return;
-        var v = el.type === "checkbox" ? "on" : el.value;
-        if (v === "" || v == null) return;
         if (el.type === "radio" && done[el.name]) return;
+        var v = el.type === "checkbox" ? "on" : (el.value || "").trim();
+        if (v === "") return;
         done[el.name] = 1;
         row(pretty(el.name), fieldDisplay(el));
       });
+      var alertOn = document.getElementById("alert_on");
+      if (alertOn && alertOn.checked) {
+        var conds = []; scanForm.querySelectorAll(".alert-cond:checked").forEach(function (b) { conds.push(b.value); });
+        row("Alert me on", conds.length ? conds.join(", ") : "new findings");
+      }
+      if (scheduling) {
+        var kind = (document.getElementById("sched_kind") || {}).value || "daily";
+        var at = (document.getElementById("sched_at") || {}).value || "";
+        var dowSel = document.getElementById("sched_dow");
+        var dow = (kind === "weekly" && dowSel) ? (dowSel.options[dowSel.selectedIndex] || {}).text : "";
+        row("Schedule", kind + (dow ? (" (" + dow + ")") : "") + (at ? (" at " + at) : ""));
+      } else { row("When", "run now"); }
+      // estimate + (if present) the deep-depth/empty-scope reminder
       var se = document.getElementById("sum-estimate"); se.innerHTML = "";
+      var sw = document.getElementById("scope_warn");
+      if (sw && sw.style.display !== "none" && sw.textContent) {
+        var note = document.createElement("div"); note.className = "banner warn";
+        note.style.cssText = "font-size:12px;margin:0 0 4px"; note.textContent = sw.textContent;
+        se.appendChild(note);
+      }
       var est = document.getElementById("scan-estimate");
-      if (est) { se.appendChild(document.createTextNode("Estimated scope: "));
-        var clone = est.cloneNode(true); clone.removeAttribute("id"); se.appendChild(clone); }
+      if (est) {
+        var lbl = document.createElement("span"); lbl.className = "muted";
+        lbl.style.fontSize = "13px"; lbl.textContent = "Estimated scope: "; se.appendChild(lbl);
+        var clone = est.cloneNode(true); clone.removeAttribute("id"); se.appendChild(clone);
+      }
     }
+    function openModal() { lastFocus = document.activeElement; buildSummary();
+      modal.classList.add("open"); if (confirmBtn) confirmBtn.focus(); }
+    function closeModal() { modal.classList.remove("open");
+      if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} } }
     scanForm.addEventListener("submit", function (ev) {
       if (confirmed) return;
-      ev.preventDefault(); buildSummary(); modal.classList.add("open");
-      var cf = document.getElementById("sum-confirm"); if (cf) cf.focus();
+      ev.preventDefault();
+      var t = document.getElementById("scan_target");
+      var errBox = document.getElementById("target_err");
+      if (t && !validTarget(t.value)) {
+        if (errBox) { errBox.textContent = "That doesn't look like a valid IP, CIDR, or hostname — fix it, or leave it blank to auto-detect."; errBox.style.display = "block"; }
+        try { t.focus(); } catch (e) {}
+        return;                            // keep the form; don't open the modal
+      }
+      if (errBox) errBox.style.display = "none";
+      openModal();
     });
-    document.getElementById("sum-cancel").addEventListener("click", function () { modal.classList.remove("open"); });
-    document.getElementById("sum-confirm").addEventListener("click", function () { confirmed = true; scanForm.submit(); });
-    modal.addEventListener("click", function (e) { if (e.target === modal) modal.classList.remove("open"); });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape") modal.classList.remove("open"); });
+    if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
+    if (confirmBtn) confirmBtn.addEventListener("click", function () { confirmed = true; scanForm.submit(); });
+    modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(); });
+    // trap Tab within the dialog (only two controls) + Escape, mirroring the cmdk pattern
+    modal.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab" || !cancelBtn || !confirmBtn) return;
+      if (e.shiftKey && document.activeElement === cancelBtn) { e.preventDefault(); confirmBtn.focus(); }
+      else if (!e.shiftKey && document.activeElement === confirmBtn) { e.preventDefault(); cancelBtn.focus(); }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && modal.classList.contains("open")) closeModal();
+    });
   })();
   </script>
   {% endif %}

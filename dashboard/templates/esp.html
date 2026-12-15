@@ -29,7 +29,9 @@
   {% set st = esp.status %}
   <div class="cards">
     <div class="card">
-      <div class="n" style="color:{{ '#2DD4BF' if esp.alive else '#E5484D' }}">
+      {# alive=positive, busy=amber (transient, not a fault), silent=neutral grey —
+         matching the busy/silent pills; red is reserved for a real error. #}
+      <div class="n" style="color:{{ 'var(--grade-a)' if esp.alive else ('var(--sev-high)' if esp.busy else 'var(--muted)') }}">
         {{ 'ALIVE' if esp.alive else ('BUSY' if esp.busy else 'SILENT') }}
       </div>
       <div class="l">sensor</div>
