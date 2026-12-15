@@ -87,10 +87,31 @@ def test_standalone_reads_services_from_kb(tmp_path, templates_dir, monkeypatch)
     fake = FakeTransport(responses={
         ("http", "10.10.1.9", 443, "/"): Response("http", status=200, headers={})})
     monkeypatch.setattr(detect_mod, "build_transport", lambda config: fake)
-    ctx, store, kb, run_kb = _ctx(tmp_path, cfg, trigger=None)
+    # Launch target is the /24 that CONTAINS the KB service host, so scope-lock
+    # permits the active probe (detect never probes a host outside the launch scope).
+    ctx, store, kb, run_kb = _ctx(tmp_path, cfg, target="10.10.1.0/24", trigger=None)
     run_kb.add_fact("service", {"host": "10.10.1.9", "port": 443, "name": "https"})
     detect_mod.Detect().run(ctx)
     assert any(c["host"] == "10.10.1.9" for c in fake.calls)
+    kb.close()
+
+
+def test_standalone_skips_out_of_scope_kb_host(tmp_path, templates_dir, monkeypatch):
+    # A service fact for a host OUTSIDE the launch target (e.g. one a passive sensor
+    # observed) is never actively probed unless a sensor marked it in_scope.
+    cfg = _cfg(templates_dir)
+    fake = FakeTransport(responses={
+        ("http", "8.8.8.8", 443, "/"): Response("http", status=200, headers={})})
+    monkeypatch.setattr(detect_mod, "build_transport", lambda config: fake)
+    ctx, store, kb, run_kb = _ctx(tmp_path, cfg, target="10.10.1.0/24", trigger=None)
+    run_kb.add_fact("service", {"host": "8.8.8.8", "port": 443, "name": "https"})
+    detect_mod.Detect().run(ctx)
+    assert not any(c["host"] == "8.8.8.8" for c in fake.calls)
+    # but the same host passes once a sensor vouches it is in scope
+    run_kb.add_fact("service", {"host": "8.8.8.8", "port": 443, "name": "https",
+                                "in_scope": True})
+    detect_mod.Detect().run(ctx)
+    assert any(c["host"] == "8.8.8.8" for c in fake.calls)
     kb.close()
 
 

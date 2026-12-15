@@ -85,8 +85,20 @@ class Detect(Module):
             host = str(a.get("host", "") or "")
             if not host:
                 continue
+            if not self._host_allowed(ctx, host, a):
+                continue        # never ACTIVELY probe an out-of-scope host (e.g. one
+                                # a passive sensor merely observed outside the subnet)
             out.append((host, a.get("port"), str(a.get("name", "") or "")))
         return out
+
+    def _host_allowed(self, ctx, host: str, attrs: dict) -> bool:
+        """Probe only in-scope hosts. A host inside the launch target passes; a
+        passively-observed host passes only if a sensor marked it in_scope."""
+        from core.triggers import scope_lock_ok
+        ok, _ = scope_lock_ok(host, (ctx.target or "").strip())
+        if ok:
+            return True
+        return bool(attrs.get("in_scope"))
 
     # --- run --------------------------------------------------------------
     def run(self, ctx) -> None:

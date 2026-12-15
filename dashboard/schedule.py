@@ -120,11 +120,20 @@ class Scheduler:
         return False
 
     def _compute_next(self, sched: dict, now: float) -> float:
-        if sched.get("kind") == "daily":
-            return next_daily(sched["at"], now)
-        if sched.get("kind") == "weekly":
-            return next_weekly(sched["at"], int(sched.get("dow", 0)), now)
-        return now + int(sched["every_hours"]) * 3600
+        try:
+            if sched.get("kind") == "daily":
+                return next_daily(sched["at"], now)
+            if sched.get("kind") == "weekly":
+                return next_weekly(sched["at"], int(sched.get("dow", 0)), now)
+            return now + int(sched["every_hours"]) * 3600
+        except (KeyError, ValueError, TypeError) as e:
+            # A corrupt / hand-edited schedule must never crash boot — prime() runs
+            # this synchronously in start() before the (try/except-wrapped) loop
+            # thread exists. Park the bad entry a year out so it is effectively
+            # disabled until repaired, instead of raising out of start().
+            self.log.error("schedule %s: bad definition (%s); parking it ~1y ahead",
+                           sched.get("id"), e)
+            return now + 365 * 24 * 3600
 
     # --- CRUD -------------------------------------------------------------
     def create(self, workflow: str, target: str, options: dict, kind: str,

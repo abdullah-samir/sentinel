@@ -138,7 +138,14 @@ def serve(socket_path: str, handler: Callable[[dict], dict], *,
         pass
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        srv.bind(socket_path)
+        # bind() creates the socket node under the current umask; with a loose umask
+        # that briefly leaves it world-connectable until the chmod below. Force a
+        # tight umask so it is born owner-only, then chmod to the intended mode.
+        old_umask = os.umask(0o177)
+        try:
+            srv.bind(socket_path)
+        finally:
+            os.umask(old_umask)
         try:
             os.chmod(socket_path, mode)
         except OSError:

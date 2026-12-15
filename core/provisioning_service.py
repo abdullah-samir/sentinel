@@ -110,13 +110,18 @@ class ProvisioningService:
                 s = self.settings_fn()
                 ifn = str(s.get("ap_ifname", "wlan0"))
                 self.backend.ap_down()
-                nets = self.backend.scan(ifn)
-                pstate.set_networks(self.config, nets)
-                self.backend.ap_up(s)
-                self.monitor.set_ap_active(True)
-                if self._captive:
-                    net.write_captive_dns(self._captive, s.get("ap_ip", "10.42.0.1"),
-                                          s.get("friendly_hostname", "sentinel.local"))
+                try:
+                    nets = self.backend.scan(ifn)
+                    pstate.set_networks(self.config, nets)
+                finally:
+                    # ALWAYS bring the AP back, even if the scan raised — otherwise a
+                    # scan error strands the operator's phone with no provisioning AP
+                    # to reconnect to (self-lockout mid-rescan).
+                    self.backend.ap_up(s)
+                    self.monitor.set_ap_active(True)
+                    if self._captive:
+                        net.write_captive_dns(self._captive, s.get("ap_ip", "10.42.0.1"),
+                                              s.get("friendly_hostname", "sentinel.local"))
             finally:
                 self.monitor.resume()
 

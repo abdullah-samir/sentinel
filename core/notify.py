@@ -75,11 +75,19 @@ def _send_email(smtp: Dict[str, str], subject: str, body: str) -> None:
     msg["To"] = smtp["to"]
     msg.set_content(body)
     with smtplib.SMTP(smtp["host"], int(smtp["port"]), timeout=15) as server:
+        secure = False
         try:
             server.starttls()
+            secure = True
         except Exception:  # noqa: BLE001 — server may not support STARTTLS
             pass
         if smtp["user"] and smtp["password"]:
+            # Never send credentials over an unencrypted link: if STARTTLS failed,
+            # refuse rather than AUTH in cleartext. The caller catches this and skips
+            # the channel (logging only the exception type, never the secret).
+            if not secure:
+                raise RuntimeError("SMTP STARTTLS unavailable; refusing to send "
+                                   "credentials over an unencrypted connection")
             server.login(smtp["user"], smtp["password"])
         server.send_message(msg)
 

@@ -29,6 +29,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any, Optional
@@ -315,6 +316,15 @@ def mgmt_dns_conf(ap_ip: str, hostname: str = "sentinel.local") -> str:
     """A SINGLE-HOST dnsmasq snippet (NOT a captive catch-all): resolve only the
     friendly hostname to the AP IP for clients on this network. Normal DNS otherwise
     — this is a management network, not a captive portal."""
+    # Defense-in-depth: both values are written verbatim into a dnsmasq config file,
+    # so a newline or stray token (the hostname is only advisory-validated upstream)
+    # would inject arbitrary directives. Keep only DNS-name characters, and require a
+    # real IP; fall back to safe defaults rather than emit a poisoned snippet.
+    hostname = re.sub(r"[^A-Za-z0-9.-]", "", str(hostname or ""))[:253] or "sentinel.local"
+    try:
+        ap_ip = str(ipaddress.ip_address(str(ap_ip).strip()))
+    except ValueError:
+        ap_ip = "10.42.1.1"
     return (
         "# Sentinel management hotspot — single friendly-hostname entry (NOT captive).\n"
         f"address=/{hostname}/{ap_ip}\n"
