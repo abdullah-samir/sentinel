@@ -48,7 +48,11 @@ def diff_runs(current: dict, previous: Optional[dict]) -> dict:
 
     With no previous run this is a baseline: new/resolved are 0 (there is
     nothing to compare against), not "every finding is new"."""
-    cur_grade = risk.grade_for_score(risk.score(current.get("findings") or []))
+    # Grade via the SAME path the report headline uses (base score over non-chain
+    # findings + the KEV/chain overlay). The old raw risk.score() double-counted
+    # chain findings into the base and skipped the overlay, so the trend grade could
+    # disagree with the report's own grade for the very same run.
+    cur_grade = risk.overlay_grade_for_findings(current.get("findings") or [])[0]
     if previous is None:
         return {
             "has_previous": False, "previous_run_id": None,
@@ -59,7 +63,7 @@ def diff_runs(current: dict, previous: Optional[dict]) -> dict:
     prev = {finding_key(f) for f in _real_findings(previous)}
     new = cur - prev
     resolved = prev - cur
-    prev_grade = risk.grade_for_score(risk.score(previous.get("findings") or []))
+    prev_grade = risk.overlay_grade_for_findings(previous.get("findings") or [])[0]
     return {
         "has_previous": True, "previous_run_id": previous.get("run_id"),
         "new": len(new), "resolved": len(resolved),

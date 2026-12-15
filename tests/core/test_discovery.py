@@ -23,6 +23,18 @@ def test_cert_hostnames_cn_and_san_string_or_list():
     assert cert_hostnames(b) == ["one.lab.test", "two.lab.test"]
 
 
+def test_cert_hostnames_dn_subject_and_server_name():
+    # Zeek carries a DN-form subject ("CN=...") alongside a clean SNI server_name;
+    # the CN= label must be stripped and the bogus "cn=host" never leak through.
+    a = {"subject": "CN=shop.lab.test,O=Acme,C=US", "server_name": "shop.lab.test"}
+    assert cert_hostnames(a) == ["shop.lab.test"]
+    # CN need not be the first RDN.
+    b = {"subject": "O=Acme,CN=mail.lab.test"}
+    assert cert_hostnames(b) == ["mail.lab.test"]
+    # A raw un-parsed DN component must not survive as a hostname.
+    assert clean_hostname("cn=shop.lab.test") == ""
+
+
 def test_host_hostname():
     assert host_hostname({"hostname": "Box.Lab.Test."}) == "box.lab.test"
     assert host_hostname({"hostname": ""}) == ""

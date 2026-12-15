@@ -33,14 +33,27 @@ def clean_hostname(name: str) -> str:
     n = (name or "").strip().rstrip(".").lower()
     if n.startswith("*."):
         n = n[2:]
-    if not n or _is_ip(n) or "." not in n or " " in n or "/" in n:
+    # '=' catches an un-parsed DN component (e.g. 'cn=host') that would otherwise
+    # pass as a bogus hostname.
+    if not n or _is_ip(n) or "." not in n or " " in n or "/" in n or "=" in n:
         return ""
     return n
 
 
+def _subject_cn(raw: str) -> str:
+    """Extract the CN value from a DN subject like 'CN=shop.example.com,O=Acme'
+    (the CN RDN may not be first). Falls back to the first comma-component when the
+    string carries no 'CN=' label."""
+    for rdn in str(raw or "").split(","):
+        rdn = rdn.strip()
+        if rdn[:3].lower() == "cn=":
+            return rdn[3:].strip()
+    return str(raw or "").split(",")[0].strip()
+
+
 def cert_hostnames(attrs: Dict) -> List[str]:
-    """Hostnames from a tls_cert fact: subject CN + SAN (comma or list). Cleaned,
-    de-duplicated, deterministic order."""
+    """Hostnames from a tls_cert fact: SNI server_name + subject CN + SAN (comma or
+    list). Cleaned, de-duplicated, deterministic order."""
     out: List[str] = []
     seen: Set[str] = set()
 
@@ -50,9 +63,14 @@ def cert_hostnames(attrs: Dict) -> List[str]:
             seen.add(h)
             out.append(h)
 
-    for key in ("subject_cn", "subject", "common_name", "cn"):
+    # The clean SNI (Zeek carries server_name alongside a DN-form subject) first.
+    if attrs.get("server_name"):
+        _add(attrs["server_name"])
+    for key in ("subject_cn", "common_name", "cn"):
         if attrs.get(key):
-            _add(str(attrs[key]).split(",")[0] if key in ("subject",) else attrs[key])
+            _add(attrs[key])
+    if attrs.get("subject"):
+        _add(_subject_cn(attrs["subject"]))     # DN subject -> strip the CN= label
     san = attrs.get("san") or attrs.get("subject_alt_names") or []
     if isinstance(san, str):
         san = san.split(",")

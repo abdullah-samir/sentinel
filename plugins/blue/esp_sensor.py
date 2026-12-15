@@ -305,6 +305,14 @@ class EspSensor(Module):
             return (False, "ESP serial owned by the dashboard bridge")
         url = (getattr(cfg, "esp_url", "") or "").strip()
         try:
+            # Mirror run()'s transport choice: HTTP wins whenever esp_url is set, so
+            # a present-but-inaccessible serial node (e.g. the user not in dialout,
+            # cable still attached) must NOT hide a working HTTP endpoint and make
+            # the orchestrator skip a module that would actually have run over HTTP.
+            if url:
+                if _http_status_ok(url):
+                    return (True, "")
+                return (False, f"{url}/status did not respond")
             if _serial_present(port):
                 if _import_serial() is None:
                     return (False, "pyserial not installed (pip install pyserial)")
@@ -313,8 +321,6 @@ class EspSensor(Module):
                     return (False, f"{port} is present but not accessible — add "
                                    f"'{user}' to the dialout group: "
                                    f"sudo usermod -aG dialout {user} (then re-login)")
-                return (True, "")
-            if url and _http_status_ok(url):
                 return (True, "")
         except Exception as e:  # noqa: BLE001 — probe must never raise
             return (False, f"ESP sensor probe failed: {e}")
@@ -335,6 +341,7 @@ class EspSensor(Module):
         status: dict = {}
         raw_detections: List[dict] = []
         heartbeats = 0
+        polls = 0
         malformed = 0
         busy = False
         read_error = ""
@@ -342,7 +349,9 @@ class EspSensor(Module):
         try:
             if transport == "http":
                 ctx.log.info("esp_sensor: polling %s for %ds (HTTP)", url, duration)
-                status, raw_detections, heartbeats = _http_collect(url, duration)
+                # _http_collect returns the POLL count, not heartbeats (HTTP emits
+                # none). Binding it to `heartbeats` made alive unconditionally True.
+                status, raw_detections, polls = _http_collect(url, duration)
             else:
                 ctx.log.info("esp_sensor: reading %s @ %d for %ds (serial)",
                              port, baud, duration)
@@ -394,7 +403,13 @@ class EspSensor(Module):
                 title="ESP sensor read failed", detail=read_error,
                 evidence=transport, tags=["esp", "wireless", "error"])
 
-        alive = (not busy) and (heartbeats > 0 or bool(status) or bool(raw_detections))
+        # Liveness from REAL evidence. HTTP emits no heartbeats and always polls at
+        # least once, so poll count must not imply alive — require a /status reply
+        # or a detection. Serial still counts heartbeats.
+        if transport == "http":
+            alive = (not busy) and (bool(status) or bool(raw_detections))
+        else:
+            alive = (not busy) and (heartbeats > 0 or bool(status) or bool(raw_detections))
         self._record_source(ctx, transport, source, status, alive, heartbeats,
                             malformed, emitted, busy)
         ctx.log.info("esp_sensor: %s — %d detection(s) -> %d finding(s), %d heartbeat(s), "

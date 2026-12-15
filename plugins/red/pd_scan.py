@@ -297,8 +297,9 @@ class PdScan(Module):
             url = f"{scheme}://{host}:{port}"
             try:
                 for w in run_httpx(url, ctx.config, vhost=vhost):
-                    if self._dup_finding(ctx, "vhost_probe", host, []):
-                        continue
+                    # Distinct vhosts differ in title/evidence, so the Store's exact
+                    # duplicate suppression keeps each one — the old type+target-only
+                    # guard collapsed every vhost after the first on a shared IP.
                     ctx.store.add_finding(
                         module=self.manifest.name, type="vhost_probe",
                         severity=Severity.INFO, target=host,
@@ -342,8 +343,9 @@ class PdScan(Module):
                 "version": c.get("version", "")}, 0.7)
         n = 0
         for f in res.get("findings", []):
-            if self._dup_finding(ctx, f["type"], host, f.get("tags", [])):
-                continue
+            # Per-port titles differ (e.g. "(443/tcp)" vs "(8443/tcp)"), so the
+            # Store's exact-dup suppression keeps each — the old type+target-only
+            # guard dropped the same cert defect found on a second port.
             ctx.store.add_finding(
                 module=self.manifest.name, type=f["type"], severity=f["severity"],
                 target=host, title=f["title"], detail=f.get("detail", ""),
@@ -398,12 +400,6 @@ class PdScan(Module):
         tag = f"cve:{cve}"
         for f in ctx.store.findings():
             if f.type == "vuln" and f.target == host and tag in (f.tags or []):
-                return True
-        return False
-
-    def _dup_finding(self, ctx, ftype, host, tags) -> bool:
-        for f in ctx.store.findings():
-            if f.type == ftype and f.target == host:
                 return True
         return False
 
