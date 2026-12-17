@@ -898,6 +898,79 @@ def test_two_phase_pn_skips_discovery(tmp_path, monkeypatch):
     assert all("-Pn" in c["arguments"].split() for c in fake.calls)       # -Pn carried
 
 
+# --- UDP folded into two-phase (the connect,udp regression) ---------------
+def _udp_host(ip="10.0.0.8"):
+    """A host with open TCP AND open UDP services, for the merge path."""
+    tcp = {80: {"state": "open", "name": "http", "product": "nginx", "version": "1.2", "extrainfo": ""},
+           22: {"state": "open", "name": "ssh", "product": "OpenSSH", "version": "9", "extrainfo": ""}}
+    udp = {53: {"state": "open", "name": "domain", "product": "dnsmasq", "version": "2", "extrainfo": ""},
+           161: {"state": "open", "name": "snmp", "product": "", "version": "", "extrainfo": ""}}
+    return FakeHost(state="up", protocols={"tcp": tcp, "udp": udp}, addresses={"ipv4": ip})
+
+
+def test_mixed_tcp_udp_takes_two_phase_not_single_pass(tmp_path, monkeypatch):
+    # The regression: connect,udp + all-ports USED to force the heavy single pass
+    # (-sV/-O/--script across all 65535 ports). It must now go two-phase.
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
+                             nmap_fast=False, nmap_scan_type="connect,udp",
+                             nmap_all_ports=True, nmap_version=True, nmap_privileged=True)
+    assert len(fake.calls) == 3                               # staged, not single-pass
+    assert "-sn" in fake.calls[0]["arguments"].split()        # stage 1 discovery
+
+
+def test_mixed_tcp_udp_stage2_is_tcp_only(tmp_path, monkeypatch):
+    # Stage 2 (fast port state) must be TCP-only: no -sU, no -sV, across -p-.
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
+                             nmap_fast=False, nmap_scan_type="connect,udp",
+                             nmap_all_ports=True, nmap_version=True, nmap_privileged=True)
+    stage2 = fake.calls[1]["arguments"]
+    assert "-sU" not in stage2.split() and "-sV" not in stage2.split()
+    assert "-sT" in stage2.split() and "-p-" in stage2.split()
+
+
+def test_mixed_tcp_udp_stage3_folds_bounded_udp(tmp_path, monkeypatch):
+    # Stage 3 runs -sV on the OPEN TCP ports plus a BOUNDED UDP sweep in one call —
+    # never -p- on UDP, never a full-port heavy pass.
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
+                             nmap_fast=False, nmap_scan_type="connect,udp",
+                             nmap_all_ports=True, nmap_version=True, nmap_privileged=True)
+    stage3 = fake.calls[2]["arguments"]
+    assert "-sU" in stage3.split() and "-sV" in stage3.split()
+    assert "-p T:22,80,U:" in stage3            # TCP open ports + bounded UDP split
+    assert "U:-" not in stage3 and "-p-" not in stage3.split()   # UDP never all-ports
+
+
+def test_mixed_tcp_udp_merges_udp_services(tmp_path, monkeypatch):
+    # The merged asset carries BOTH the open TCP and open UDP ports, and a UDP
+    # open_service finding is emitted.
+    ctx, _ = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
+                            nmap_fast=False, nmap_scan_type="connect,udp",
+                            nmap_version=True, nmap_privileged=True)
+    asset = ctx.store.assets()[0]
+    assert set(asset.open_ports) >= {22, 80, 53, 161}
+    titles = [f.title for f in ctx.store.findings() if f.type == "open_service"]
+    assert any("/udp" in t for t in titles) and any("/tcp" in t for t in titles)
+
+
+def test_pure_udp_without_tcp_stays_single_pass(tmp_path, monkeypatch):
+    # A UDP-ONLY plan has no TCP stage to narrow, so it stays single-pass (one call).
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
+                             nmap_fast=False, nmap_scan_type="udp", nmap_privileged=True)
+    assert len(fake.calls) == 1
+    assert "-sU" in fake.calls[0]["arguments"].split()
+
+
+def test_sv_args_udp_only_host_drops_tcp_techniques(tmp_path):
+    # A host with no open TCP port but UDP requested: stage-3 args must be UDP-only
+    # (no bare -sT with no T: ports, which nmap rejects).
+    plan = recon_mod._resolve_plan(
+        make_ctx(tmp_path, nmap_scan_type="connect,udp", nmap_version=True).config,
+        "10.0.0.0/24", True)
+    args = ReconNmap()._sv_args(plan, "", include_udp=True)
+    assert "-sU" in args.split() and "-sT" not in args.split()
+    assert "-p U:" in args and "T:" not in args
+
+
 def test_two_phase_subnet_only_live_hosts_reach_stage2(tmp_path, monkeypatch):
     up = _full_host("10.0.0.8")
     down = FakeHost(state="down", protocols={})

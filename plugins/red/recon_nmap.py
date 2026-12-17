@@ -483,6 +483,18 @@ def _effective_host_timeout(plan: dict) -> int:
     return max(configured, max(floor // 2, 1))
 
 
+def _udp_top_csv(plan: dict) -> str:
+    """A bounded, comma-joined UDP top-N port list (never -p-). A -sU sweep across
+    all 65535 ports never finishes under a per-host timeout, so UDP is always capped
+    to the most prevalent services (configurable via `udp_top_ports`, default 80)."""
+    try:
+        n = int(plan.get("udp_top_ports") or 80)
+    except (TypeError, ValueError):
+        n = 80
+    n = max(1, min(n, len(UDP_TOP_PORTS)))
+    return ",".join(str(p) for p in UDP_TOP_PORTS[:n])
+
+
 def _args_from_plan(plan: dict) -> List[str]:
     """Build the nmap argument list from a resolved plan (list, never shell=True)."""
     timing = f"-T{plan['timing']}"
@@ -511,13 +523,21 @@ def _args_from_plan(plan: dict) -> List[str]:
         # UDP to a bounded top-N list. nmap's -p takes a per-protocol split: T:<tcp>
         # applies to TCP scan types, U:<udp> to -sU. Emit each protocol segment only
         # when its scan type is present (nmap errors on T: ports without a TCP scan).
-        try:
-            udp_n = int(plan.get("udp_top_ports") or 80)
-        except (TypeError, ValueError):
-            udp_n = 80
-        udp_n = max(1, min(udp_n, len(UDP_TOP_PORTS)))
-        udp_csv = ",".join(str(p) for p in UDP_TOP_PORTS[:udp_n])
+        udp_csv = _udp_top_csv(plan)
         parts.append(f"-p T:-,U:{udp_csv}" if has_tcp else f"-p U:{udp_csv}")
+    elif kind == "split":
+        # Two-phase stage-3 per-protocol split: open TCP ports (for -sV) alongside a
+        # bounded UDP top-N list. val = (tcp_csv, udp_csv). A protocol segment is
+        # emitted only when BOTH its csv is non-empty AND its scan type is present,
+        # so nmap never sees T:/U: ports without the matching -s* technique.
+        tcp_csv, udp_csv = val
+        segs = []
+        if tcp_csv and has_tcp:
+            segs.append(f"T:{tcp_csv}")
+        if udp_csv and has_udp:
+            segs.append(f"U:{udp_csv}")
+        if segs:
+            parts.append("-p " + ",".join(segs))
     elif kind == "all":
         parts.append("-p-")
     elif kind == "custom":
@@ -575,9 +595,12 @@ def estimate_cost(config, target: str = "") -> dict:
     scripts = (getattr(config, "nmap_scripts", "") or "").lower()
     all_ports = bool(getattr(config, "nmap_all_ports", False)) or preset == "deep"
     large = _is_large_target(target)
-    # Two-phase recon applies to TCP scans (not UDP, not -sn host-discovery-only).
+    # Two-phase recon runs whenever there is a TCP technique (UDP is folded into the
+    # per-host stage 3 as a bounded sweep, not the single-pass path), but not for a
+    # pure-UDP or -sn host-discovery-only run.
+    has_tcp_tech = (not st.strip()) or any(t in st for t in ("syn", "connect", "ack"))
     two_phase = (bool(getattr(config, "nmap_two_phase", True))
-                 and "udp" not in st and not getattr(config, "nmap_ping_only", False))
+                 and has_tcp_tech and not getattr(config, "nmap_ping_only", False))
 
     # Is a -sV version scan likely to run? (mirrors the auto fast/full defaults)
     fast_mode = config.nmap_fast if config.nmap_fast is not None else large
@@ -711,12 +734,26 @@ class ReconNmap(Module):
         p["ping_only"] = False
         return " ".join(_args_from_plan(p))
 
-    def _sv_args(self, plan: dict, ports_csv: str) -> str:
-        """Stage 3: -sV + the plan's enrichment (OS when privileged, NSE), limited
-        to the open ports found in stage 2 (nmap -p <sorted csv>)."""
+    def _sv_args(self, plan: dict, ports_csv: str, include_udp: bool = False) -> str:
+        """Stage 3: -sV + the plan's enrichment (OS when privileged, NSE), limited to
+        the open TCP ports found in stage 2 (nmap -p <sorted csv>). When the plan also
+        asked for UDP, a bounded UDP top-N sweep runs ALONGSIDE in the same per-host
+        call (a T:<open>,U:<bounded> split) instead of collapsing the whole run into a
+        slow single pass. `ports_csv` may be empty (host had no open TCP) — then only
+        the UDP sweep runs, and the TCP techniques are dropped so nmap gets no bare
+        T: ports."""
         p = dict(plan)
-        p["ports"] = ("custom", ports_csv)
         p["ping_only"] = False
+        tcp_techs = [t for t in plan["techniques"] if t != "-sU"]
+        udp_csv = _udp_top_csv(plan) if include_udp else ""
+        if include_udp and udp_csv:
+            techs = (list(tcp_techs) if ports_csv else [])
+            techs.append("-sU")
+            p["techniques"] = techs
+            p["ports"] = ("split", (ports_csv, udp_csv))
+        else:
+            p["techniques"] = tcp_techs                 # TCP-only -sV on open ports
+            p["ports"] = ("custom", ports_csv)
         return " ".join(_args_from_plan(p))
 
     def _scan(self, ctx, target: str, arguments: str, use_sudo: bool):
@@ -774,15 +811,16 @@ class ReconNmap(Module):
                 detail=str(e), tags=["recon", "skipped"])
             return
 
-        # Two-phase applies to TCP port scans only. A UDP technique or an explicit
-        # host-discovery-only (-sn) run stays on the single-pass path untouched.
-        # Two-phase is a TCP flow (stage 3 narrows to open TCP ports). It applies
-        # only to a TCP-ONLY plan: any UDP technique (pure or mixed with TCP) stays
-        # single-pass so UDP is scanned across its own port range, not the TCP set.
-        udp_present = any(t == "-sU" for t in plan["techniques"])
+        # Two-phase applies whenever there is a TCP technique. The flow runs the fast
+        # discovery + port-state stages TCP-only, then does -sV/-O/NSE on the open TCP
+        # ports; when the plan ALSO asked for UDP, a bounded UDP top-N sweep is folded
+        # into that per-host stage 3 (see _run_two_phase). This is the critical fix for
+        # the "hosts-up / 0-ports" regression: previously any UDP technique forced the
+        # single-pass path, which ran -sV/-O/--script across ALL 65535 ports in one go
+        # and timed out per host. Only a pure-UDP plan (no TCP) or -sn stays single-pass.
         tcp_present = any(t != "-sU" for t in plan["techniques"])
         if (bool(getattr(ctx.config, "nmap_two_phase", True))
-                and not plan["ping_only"] and tcp_present and not udp_present):
+                and not plan["ping_only"] and tcp_present):
             return self._run_two_phase(ctx, target, plan, fast)
         return self._run_single_pass(ctx, target, arguments, fast)
 
@@ -885,6 +923,12 @@ class ReconNmap(Module):
         use_sudo = self._use_sudo(ctx)
         pn = bool(cfg.nmap_pn)
         full_args = " ".join(_args_from_plan(plan))   # for logging / error evidence
+        # Stages 1-2 (host discovery + fast port state) are TCP-only; UDP (if asked)
+        # is folded into the per-host stage 3 as a bounded top-N sweep, so it never
+        # drives the cheap discovery pass across all UDP ports.
+        udp_present = any(t == "-sU" for t in plan["techniques"])
+        tcp_plan = dict(plan)
+        tcp_plan["techniques"] = [t for t in plan["techniques"] if t != "-sU"]
 
         # Optional fast-backend seam. Only nmap is implemented; anything else
         # (e.g. "rustscan") falls back to the nmap stage-2 scan with a notice —
@@ -919,7 +963,7 @@ class ReconNmap(Module):
             excl = self._exclude_arg(target)       # never probe ourselves/edges
             # --- Stage 1: host discovery (live-host gating) ---
             if do_discovery:
-                disc = self._scan(ctx, target, self._discovery_args(plan) + excl, use_sudo)
+                disc = self._scan(ctx, target, self._discovery_args(tcp_plan) + excl, use_sudo)
                 live = sorted((h for h in disc.all_hosts() if disc[h].state() == "up"),
                               key=_ip_sort_key)
                 ctx.log.info("recon: stage 1 — %d live host(s) of %d probed",
@@ -931,7 +975,7 @@ class ReconNmap(Module):
             # When stage 1 ran, `live` already excludes us; when it didn't (e.g. -Pn),
             # stage 2 scans the raw range, so apply --exclude there too.
             stage2_target = " ".join(live) if live is not None else target
-            stage2_args = self._fast_args(plan) + ("" if live is not None else excl)
+            stage2_args = self._fast_args(tcp_plan) + ("" if live is not None else excl)
             s2 = self._scan(ctx, stage2_target, stage2_args, use_sudo)
         except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
             # Salvage any hosts nmap found before it died, AND keep the stage-1 live
@@ -971,10 +1015,11 @@ class ReconNmap(Module):
             candidates = sorted((h for h in s2.all_hosts() if s2[h].state() == "up"),
                                 key=_ip_sort_key)
 
-        # Stage 3 runs only when the plan asks for enrichment beyond port state
-        # (version/OS/scripts). In pure fast mode there is nothing extra to learn,
-        # so the stage-2 result IS the answer (identical to today's fast scan).
-        needs_enrichment = bool(plan["version"] or plan["os"] or plan["scripts"])
+        # Stage 3 runs only when the plan asks for enrichment beyond TCP port state
+        # (version/OS/scripts) OR a UDP sweep was requested. In pure fast mode with no
+        # UDP there is nothing extra to learn, so the stage-2 result IS the answer
+        # (identical to today's fast scan).
+        needs_enrichment = bool(plan["version"] or plan["os"] or plan["scripts"] or udp_present)
 
         up_count = dropped = svc_count = 0
         discovered_hosts: List[str] = []
@@ -983,12 +1028,15 @@ class ReconNmap(Module):
                 continue
             open_ports = self._open_tcp_ports(s2, host)
             scanner_for_host = s2
-            if open_ports and needs_enrichment:
+            # Enrich a host when it has open TCP ports to -sV, OR UDP was asked for
+            # (a host with no open TCP can still have open UDP services worth finding).
+            if (open_ports or udp_present) and needs_enrichment:
                 ports_csv = ",".join(str(p) for p in open_ports)
                 try:
-                    # --- Stage 3: targeted service/version on open ports only ---
-                    scanner_for_host = self._scan(ctx, host, self._sv_args(plan, ports_csv),
-                                                  use_sudo)
+                    # --- Stage 3: targeted -sV on open TCP ports (+ bounded UDP) ---
+                    scanner_for_host = self._scan(
+                        ctx, host, self._sv_args(plan, ports_csv, include_udp=udp_present),
+                        use_sudo)
                 except Exception as e:  # noqa: BLE001 — isolate one host's -sV failure
                     ctx.log.error("recon: stage-3 -sV scan of %s failed (%s); keeping "
                                   "stage-2 port data", host, e)
