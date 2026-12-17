@@ -129,6 +129,19 @@ PROFILE_PRESETS: Dict[str, ProfilePreset] = {
 }
 PROFILES = tuple(PROFILE_PRESETS)   # ("quick","standard","deep","paranoid","max")
 
+# Profiles that WANT service/OS fingerprinting. The enrichment profile and the nmap
+# recon flags are otherwise disconnected, so picking a deep profile (e.g. "Full
+# spectrum" -> max) could still run a fast, version-less recon on a /24 — which
+# starves the ENTIRE version-dependent chain (vuln_match -> cve_verify ->
+# exploit_lookup, plus os_fingerprint). A deep/paranoid/max run therefore derives
+# -sV (and -O when privileged) ON unless the operator explicitly set them.
+RECON_FINGERPRINT_PROFILES = frozenset({"deep", "paranoid", "max"})
+
+
+def profile_wants_fingerprint(profile: str) -> bool:
+    """True when the profile should default recon to service/OS fingerprinting."""
+    return (profile or "").strip().lower() in RECON_FINGERPRINT_PROFILES
+
 
 @dataclass
 class EnrichmentOptions:

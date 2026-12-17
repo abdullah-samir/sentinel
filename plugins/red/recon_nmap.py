@@ -354,13 +354,17 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
     else:
         ports = base["ports"]
 
-    version = bool(config.nmap_version) if config.nmap_version is not None else bool(base["version"])
+    # Treat an empty string the same as None ("unset") — bool("") would wrongly
+    # read a blank field as an explicit "version off" and silently starve -sV.
+    _ver = config.nmap_version
+    version = bool(_ver) if _ver not in (None, "") else bool(base["version"])
     intensity = config.nmap_version_intensity
     if intensity is None:
         intensity = base.get("intensity")
 
-    if config.nmap_os is not None:
-        os_on = bool(config.nmap_os) and privileged
+    _os = config.nmap_os
+    if _os not in (None, ""):
+        os_on = bool(_os) and privileged
     else:
         base_os = base["os"]
         os_on = privileged if base_os is None else (bool(base_os) and privileged)

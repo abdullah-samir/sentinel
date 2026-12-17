@@ -13,7 +13,8 @@ import re
 from typing import List, Tuple
 
 from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
-                             legacy_options, resolve_options)
+                             legacy_options, profile_wants_fingerprint,
+                             resolve_options)
 from core.workflows import load_workflows, profile_for
 from dashboard.manage import safe_path, valid_run_id
 
@@ -449,6 +450,19 @@ def config_from_options(core_config, options: dict):
     for k in _CONFIG_KEYS:
         if k in options:
             overrides[k] = options[k]
+    # Enrichment profile -> recon depth (the master link). A deep/paranoid/max run
+    # NEEDS service versions (-sV) and OS (-O): without them vuln_match, cve_verify,
+    # exploit_lookup and os_fingerprint are all starved. Two-phase keeps -sV cheap
+    # (stage 3 probes only the open ports). Derive ONLY when the operator left the
+    # control unset (None) — an explicit on/off always wins. Mirrored for the CLI by
+    # recon reading these same flags; this is the dashboard/scheduler path.
+    if profile_wants_fingerprint(options.get("profile", "")):
+        if overrides.get("nmap_version") is None:
+            overrides["nmap_version"] = True
+        priv = overrides.get("nmap_privileged",
+                             getattr(core_config, "nmap_privileged", False))
+        if overrides.get("nmap_os") is None and priv:
+            overrides["nmap_os"] = True
     if "scope" in options:                    # L4 authorized scope (list)
         overrides["scope"] = list(options["scope"] or [])
     if "alert_enabled" in options:            # L5 alerting preference
