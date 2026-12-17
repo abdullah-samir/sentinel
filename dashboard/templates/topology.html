@@ -1,0 +1,396 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Topology{% endblock %}
+{% block content %}
+<div class="topology-page">
+  <div class="topology-header">
+    <div>
+      <h1>Network Topology (<span id="topology-heading-count">{{ hosts|length }}</span>)</h1>
+      <p class="topology-subtitle">
+        {% if run_meta %}Live map from run <code>{{ run_meta.run_id }}</code>
+          {% if run_meta.target %}· {{ run_meta.target }}{% endif %}
+        {% else %}No scans yet — run one to populate the map.{% endif %}
+      </p>
+    </div>
+    <div class="topology-controls" role="group" aria-label="Topology layout mode">
+      <input type="search" id="topology-filter" class="topology-filter"
+             placeholder="Filter IP / host…" aria-label="Filter hosts" autocomplete="off">
+      <button type="button" class="btn sm active" id="mode-rings" data-mode="rings">Core &amp; endpoints</button>
+      <button type="button" class="btn sm" id="mode-subnet" data-mode="subnet">Subnet paths</button>
+      <button type="button" class="btn sm" id="topology-refresh" title="Reload from the latest run">{{ icon('refresh') }}</button>
+    </div>
+  </div>
+
+  <div class="topology-panel">
+    <div class="radial-graph" id="radial-graph" {% if not hosts %}data-empty="1"{% endif %}>
+      <svg id="radial-svg" aria-label="Interactive network topology" role="img"></svg>
+
+      <!-- Sentinel probe core (always the centre) -->
+      <div class="radial-center" aria-hidden="true">
+        <div class="sentinel-core">
+          <div class="core-aura"></div>
+          <div class="core-ring core-ring-outer"></div>
+          <div class="core-ring core-ring-inner"></div>
+          <div class="core-hex">
+            <div class="core-hex-inner">
+              <div class="core-content">
+                <div class="core-status"><span class="core-status-dot"></span>SYSTEM ONLINE</div>
+                <div class="core-shield">{{ icon('shield') }}</div>
+                <div class="core-wordmark">SENTINEL</div>
+                <div class="core-divider"></div>
+                <div class="core-count" id="core-asset-count">{{ hosts|length }}</div>
+                <div class="core-label">ASSETS DISCOVERED</div>
+              </div>
+            </div>
+          </div>
+          <div class="core-orbit-dot core-orbit-dot-1"></div>
+          <div class="core-orbit-dot core-orbit-dot-2"></div>
+          <div class="core-orbit-dot core-orbit-dot-3"></div>
+          <div class="core-orbit-dot core-orbit-dot-4"></div>
+        </div>
+      </div>
+
+      <!-- Empty state -->
+      {% if not hosts %}
+      <div class="topology-empty">
+        <span class="topology-empty-ico">{{ icon('radar') }}</span>
+        <p>No hosts to map yet.</p>
+        <a class="btn sm primary" href="/scan">Start a scan</a>
+      </div>
+      {% endif %}
+
+      <!-- Server-rendered asset data (authoritative; role derived server-side) -->
+      <div id="radial-data" hidden>
+        {% for host in hosts %}
+        <div class="radial-device"
+             data-ip="{{ host.ip }}"
+             data-vendor="{{ host.vendor or 'Unknown vendor' }}"
+             data-hostname="{{ host.hostname or host.ip }}"
+             data-mac="{{ host.mac or '' }}"
+             data-device="{{ host.device_type or '' }}"
+             data-subnet="{{ host.subnet or '' }}"
+             data-ports="{{ host.open_ports|join(',') }}"
+             data-role="{{ host.role or 'endpoint' }}"></div>
+        {% endfor %}
+      </div>
+
+      <!-- Device popup -->
+      <div class="device-popup" id="device-popup" role="dialog" aria-live="polite" aria-label="Device detail">
+        <div class="popup-top">
+          <div class="popup-icon">{{ icon('server') }}</div>
+          <div>
+            <span class="popup-eyebrow" id="popup-role">DISCOVERED DEVICE</span>
+            <h3 id="popup-hostname">Device</h3>
+          </div>
+        </div>
+        <div class="popup-divider"></div>
+        <div class="popup-info"><span>IP ADDRESS</span><strong id="popup-ip" class="copyable">—</strong></div>
+        <div class="popup-info"><span>MANUFACTURER</span><strong id="popup-vendor">—</strong></div>
+        <div class="popup-info" id="popup-mac-row" hidden><span>MAC</span><strong id="popup-mac" class="copyable">—</strong></div>
+        <div class="popup-info" id="popup-dev-row" hidden><span>DEVICE</span><strong id="popup-dev">—</strong></div>
+        <div class="popup-info" id="popup-ports-row" hidden><span>OPEN PORTS</span><strong id="popup-ports">—</strong></div>
+        <div class="popup-info"><span>SUBNET</span><strong id="popup-subnet">—</strong></div>
+        <div class="popup-status"><span class="popup-status-dot"></span><span id="popup-status-text">Asset in inventory</span></div>
+      </div>
+    </div>
+
+    <div class="topology-legend">
+      <span><i class="legend-center"></i> Sentinel probe</span>
+      <span><i class="legend-gateway"></i> Gateway / first hop</span>
+      <span><i class="legend-device"></i> Discovered endpoint</span>
+      <span><i class="legend-line"></i> Inferred path (shared /24)</span>
+    </div>
+
+    <p class="topology-note">
+      Lines mean "shares this /24, routed via this gateway" — a logical grouping, not a measured L2 link.
+    </p>
+
+    <!-- Semantic fallback: a real table (works with JS off / screen readers) -->
+    <details class="topology-table-wrap"{% if not hosts %} hidden{% endif %}>
+      <summary>Host list ({{ hosts|length }})</summary>
+      <table class="stacktable topology-table">
+        <thead><tr><th>Role</th><th>IP</th><th>Hostname</th><th>Vendor</th><th>Device</th><th>Open ports</th></tr></thead>
+        <tbody>
+          {% for host in hosts %}
+          <tr>
+            <td>{{ host.role }}</td>
+            <td class="copyable">{{ host.ip }}</td>
+            <td>{{ host.hostname or '—' }}</td>
+            <td>{{ host.vendor or '—' }}</td>
+            <td>{{ host.device_type or '—' }}</td>
+            <td>{{ host.open_ports|join(', ') or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var graph = document.getElementById("radial-graph");
+  var svg = document.getElementById("radial-svg");
+  var popup = document.getElementById("device-popup");
+  var filterEl = document.getElementById("topology-filter");
+  var modeButtons = Array.prototype.slice.call(document.querySelectorAll("[data-mode]"));
+  var NS = "http://www.w3.org/2000/svg";
+
+  var hosts = [];
+  var pinnedIp = null;
+  var layoutMode = "rings";
+  var filter = "";
+  var redrawTimer = null;
+
+  function el(tag, attrs) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in (attrs || {})) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function loadFromDOM() {
+    hosts = Array.prototype.map.call(document.querySelectorAll(".radial-device"), function (d) {
+      var ports = (d.dataset.ports || "").split(",").filter(Boolean);
+      return {
+        ip: d.dataset.ip, vendor: d.dataset.vendor, hostname: d.dataset.hostname,
+        mac: d.dataset.mac || "", device: d.dataset.device || "",
+        subnet: d.dataset.subnet || "", ports: ports,
+        role: d.dataset.role || "endpoint"
+      };
+    });
+  }
+
+  function visible() {
+    if (!filter) return hosts;
+    var q = filter.toLowerCase();
+    return hosts.filter(function (h) {
+      return (h.ip || "").toLowerCase().indexOf(q) >= 0
+          || (h.hostname || "").toLowerCase().indexOf(q) >= 0
+          || (h.vendor || "").toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  function lastOctet(ip) { var p = (ip || "").split("."); return p.length === 4 ? p[3] : ip; }
+
+  function updateCounters(n) {
+    var a = document.getElementById("core-asset-count");
+    var b = document.getElementById("topology-heading-count");
+    if (a) a.textContent = n;
+    if (b) b.textContent = hosts.length;
+  }
+
+  function hidePopup() { pinnedIp = null; popup.classList.remove("visible"); clearHighlight(); }
+  function clearHighlight() {
+    svg.classList.remove("has-focus");
+    svg.querySelectorAll(".is-focused").forEach(function (x) { x.classList.remove("is-focused"); });
+  }
+  function setHighlight(group) {
+    svg.classList.add("has-focus");
+    svg.querySelectorAll(".is-focused").forEach(function (x) { x.classList.remove("is-focused"); });
+    if (group) {
+      group.classList.add("is-focused");
+      var lid = group.dataset.linkId;
+      if (lid) { var ln = svg.querySelector('[data-id="' + lid + '"]'); if (ln) ln.classList.add("is-focused"); }
+    }
+  }
+
+  function showPopup(h, cx, cy) {
+    document.getElementById("popup-role").textContent =
+      h.role === "core" ? "SENTINEL PROBE" : h.role === "gateway" ? "GATEWAY / FIRST HOP" : "DISCOVERED ENDPOINT";
+    document.getElementById("popup-hostname").textContent = h.hostname || h.ip;
+    document.getElementById("popup-ip").textContent = h.ip;
+    document.getElementById("popup-vendor").textContent = h.vendor || "Unknown vendor";
+    row("popup-mac-row", "popup-mac", h.mac);
+    row("popup-dev-row", "popup-dev", h.device);
+    row("popup-ports-row", "popup-ports", h.ports && h.ports.length ? h.ports.join(", ") : "");
+    document.getElementById("popup-subnet").textContent = h.subnet || "—";
+    document.getElementById("popup-status-text").textContent =
+      (h.ports && h.ports.length) ? (h.ports.length + " open port" + (h.ports.length === 1 ? "" : "s")) : "Asset in inventory";
+    popup.classList.add("visible");
+    var rect = graph.getBoundingClientRect();
+    var pw = popup.offsetWidth || 265, ph = popup.offsetHeight || 230;
+    var x = Math.max(10, Math.min(cx - rect.left + 16, rect.width - pw - 10));
+    var y = Math.max(10, Math.min(cy - rect.top + 16, rect.height - ph - 10));
+    popup.style.left = x + "px"; popup.style.top = y + "px";
+  }
+  function row(rowId, valId, val) {
+    var r = document.getElementById(rowId);
+    if (val) { r.hidden = false; document.getElementById(valId).textContent = val; } else { r.hidden = true; }
+  }
+
+  function renderNode(h, x, y, angle, linkId, big) {
+    var cls = ["radial-node", "role-" + h.role];
+    var g = el("g", { "class": cls.join(" "), tabindex: "0", role: "button",
+      "data-ip": h.ip, "data-link-id": linkId,
+      "aria-label": h.role + " " + h.ip });
+    g.appendChild(el("circle", { cx: x, cy: y, r: "15", fill: "transparent" }));
+    g.appendChild(el("circle", { cx: x, cy: y, r: big ? "6.5" : "5", "class": "radial-node-circle" }));
+
+    var dist = big ? 18 : 15, cos = Math.cos(angle), sin = Math.sin(angle);
+    var lg = el("g", { transform: "translate(" + (x + cos * dist) + "," + (y + sin * dist) + ")" });
+    var anchor = cos > 0.3 ? "start" : cos < -0.3 ? "end" : "middle";
+    var t = el("text", { x: 0, y: sin < -0.7 ? -6 : 4, "text-anchor": anchor, "class": "radial-node-label" });
+    // Dense subnets: endpoints show the last octet only; gateways/core show full IP.
+    t.textContent = (h.role === "endpoint" && hosts.length > 14) ? ("." + lastOctet(h.ip)) : h.ip;
+    lg.appendChild(t);
+    g.appendChild(lg);
+    svg.appendChild(g);
+
+    var bb = t.getBBox();
+    var pill = el("rect", { x: bb.x - 5, y: bb.y - 2, width: bb.width + 10, height: bb.height + 4, rx: "5", "class": "radial-label-bg" });
+    lg.insertBefore(pill, t);
+
+    if (pinnedIp === h.ip) setHighlight(g);
+    g.addEventListener("mouseenter", function (e) { if (!pinnedIp) { setHighlight(g); showPopup(h, e.clientX, e.clientY); } });
+    g.addEventListener("mousemove", function (e) { if (!pinnedIp) showPopup(h, e.clientX, e.clientY); });
+    g.addEventListener("mouseleave", function () { if (!pinnedIp) { popup.classList.remove("visible"); clearHighlight(); } });
+    g.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (pinnedIp === h.ip) { hidePopup(); return; }
+      pinnedIp = h.ip; setHighlight(g); showPopup(h, e.clientX, e.clientY);
+    });
+    g.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault(); pinnedIp = h.ip; setHighlight(g);
+        var r = graph.getBoundingClientRect(); showPopup(h, r.left + x, r.top + y);
+      }
+    });
+  }
+
+  // Tier endpoints across up to 3 concentric rings so a dense /24 stays readable.
+  function tiers(count, inner, outer) {
+    if (count <= 12) return [{ r: outer, cap: count }];
+    if (count <= 30) return [{ r: inner, cap: Math.ceil(count * 0.42) }, { r: outer, cap: count }];
+    var mid = (inner + outer) / 2;
+    return [{ r: inner, cap: Math.ceil(count / 3) }, { r: mid, cap: Math.ceil(count * 2 / 3) }, { r: outer, cap: count }];
+  }
+
+  function drawRings(list, cx, cy, w, h) {
+    var gateways = list.filter(function (x) { return x.role === "gateway"; });
+    var endpoints = list.filter(function (x) { return x.role !== "gateway" && x.role !== "core"; });
+    var hLimit = w / 2 - 95, vLimit = h / 2 - 44;
+    var outer = Math.max(150, Math.min(hLimit, vLimit));
+    var inner = Math.max(118, Math.min(outer * 0.56, 168));
+    var core = 92;
+
+    var gwRing = gateways.length ? inner : outer;
+    [gwRing, outer].forEach(function (r) { svg.appendChild(el("circle", { cx: cx, cy: cy, r: r, "class": "radial-ring-guide" })); });
+
+    gateways.forEach(function (hst, i) {
+      var ang = -Math.PI / 2 + (i / gateways.length) * Math.PI * 2;
+      place(hst, gwRing, ang, cx, cy, core, "gw" + i, true, true);
+    });
+
+    var segs = tiers(endpoints.length, inner, outer);
+    var idx = 0;
+    segs.forEach(function (seg, si) {
+      var from = si === 0 ? 0 : segs[si - 1].cap;
+      var slice = endpoints.slice(from, seg.cap);
+      var offset = -Math.PI / 2 + si * 0.22;
+      slice.forEach(function (hst, j) {
+        var ang = offset + (j / Math.max(1, slice.length)) * Math.PI * 2;
+        place(hst, seg.r, ang, cx, cy, core, "ep" + (idx++), false, false);
+      });
+    });
+  }
+
+  function place(h, radius, ang, cx, cy, core, linkId, trunk, big) {
+    var cos = Math.cos(ang), sin = Math.sin(ang);
+    var x = cx + radius * cos, y = cy + radius * sin;
+    svg.appendChild(el("line", { x1: cx + core * cos, y1: cy + core * sin, x2: x, y2: y,
+      "data-id": linkId, "class": "radial-link" + (trunk ? " radial-trunk" : "") }));
+    renderNode(h, x, y, ang, linkId, big);
+  }
+
+  function drawSubnets(list, cx, cy, w, h) {
+    var groups = {};
+    list.filter(function (x) { return x.role !== "core"; }).forEach(function (hst) {
+      var k = hst.subnet || "other"; (groups[k] = groups[k] || []).push(hst);
+    });
+    var subs = Object.keys(groups);
+    var leaf = Math.max(170, Math.min(w / 2 - 95, h / 2 - 46));
+    var hub = Math.max(125, Math.min(leaf * 0.58, 175)), core = 92;
+    subs.forEach(function (name, si) {
+      var ang = subs.length === 1 ? -Math.PI / 2 : -Math.PI / 2 + (si / subs.length) * Math.PI * 2;
+      var hx = cx + hub * Math.cos(ang), hy = cy + hub * Math.sin(ang);
+      svg.appendChild(el("line", { x1: cx + core * Math.cos(ang), y1: cy + core * Math.sin(ang), x2: hx, y2: hy, "class": "radial-link radial-trunk" }));
+      var members = groups[name];
+      var arc = subs.length === 1 ? Math.PI * 1.85 : Math.min(Math.PI * 0.85, (Math.PI * 2) / subs.length * 0.78);
+      var spread = members.length === 1 ? 0 : Math.min(arc, Math.max(0.22, members.length * 0.14));
+      members.forEach(function (hst, di) {
+        var t = members.length === 1 ? 0 : (di / (members.length - 1)) - 0.5;
+        var a = ang + t * spread, cos = Math.cos(a), sin = Math.sin(a);
+        var nx = cx + leaf * cos, ny = cy + leaf * sin;
+        svg.appendChild(el("line", { x1: hx, y1: hy, x2: nx, y2: ny, "data-id": "s" + si + "n" + di, "class": "radial-link" }));
+        renderNode(hst, nx, ny, a, "s" + si + "n" + di, hst.role === "gateway");
+      });
+      var hg = el("g", { "class": "radial-hub" });
+      hg.appendChild(el("circle", { cx: hx, cy: hy, r: "7", "class": "radial-hub-circle" }));
+      var lbl = el("text", { x: hx, y: Math.sin(ang) < -0.5 ? hy - 14 : hy + 18, "text-anchor": "middle", "class": "radial-hub-label" });
+      lbl.textContent = name + " (" + members.length + ")";
+      hg.appendChild(lbl); svg.appendChild(hg);
+    });
+  }
+
+  function draw() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var w = graph.clientWidth, h = graph.clientHeight;
+    if (!w || !h) return;
+    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+    var cx = w / 2, cy = h / 2;
+    var list = visible();
+    updateCounters(list.length);
+    if (!list.length) return;
+    if (layoutMode === "subnet") drawSubnets(list, cx, cy, w, h); else drawRings(list, cx, cy, w, h);
+  }
+
+  function scheduleRedraw() { clearTimeout(redrawTimer); redrawTimer = setTimeout(draw, 80); }
+
+  function setHosts(list) {
+    hosts = list || [];
+    hidePopup();
+    draw();
+    var det = document.querySelector(".topology-table-wrap");
+    if (det) det.hidden = !hosts.length;
+    graph.toggleAttribute("data-empty", !hosts.length);
+  }
+
+  // live refresh: pull the latest run's hosts; only redraw when the set changed.
+  function fingerprint(list) { return list.map(function (h) { return h.ip + ":" + h.role + ":" + (h.ports || []).join("|"); }).sort().join(";"); }
+  function liveRefresh() {
+    if (document.hidden) return;
+    fetch("/api/topology", { headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.hosts) return;
+        var fresh = d.hosts.map(function (h) {
+          return { ip: h.ip, vendor: h.vendor, hostname: h.hostname, mac: h.mac,
+                   device: h.device_type, subnet: h.subnet, ports: (h.open_ports || []).map(String), role: h.role };
+        });
+        if (fingerprint(fresh) !== fingerprint(hosts)) setHosts(fresh);
+      }).catch(function () {});
+  }
+
+  loadFromDOM();
+  modeButtons.forEach(function (b) {
+    b.addEventListener("click", function () {
+      layoutMode = b.dataset.mode;
+      modeButtons.forEach(function (x) { x.classList.toggle("active", x === b); });
+      hidePopup(); draw();
+    });
+  });
+  if (filterEl) filterEl.addEventListener("input", function () { filter = filterEl.value.trim(); hidePopup(); draw(); });
+  var refreshBtn = document.getElementById("topology-refresh");
+  if (refreshBtn) refreshBtn.addEventListener("click", liveRefresh);
+
+  svg.addEventListener("click", hidePopup);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") hidePopup(); });
+  window.addEventListener("resize", scheduleRedraw);
+  if ("ResizeObserver" in window) new ResizeObserver(scheduleRedraw).observe(graph);
+  window.addEventListener("load", draw);
+  draw();
+  setInterval(liveRefresh, 10000);   // keep the map current during a running scan
+})();
+</script>
+{% endblock %}

@@ -40,6 +40,8 @@ from core.context import RunContext
 from core.events import EventBus
 from core.hardware import build_hardware
 from core import readiness as readiness_mod
+from core import scope as scope_mod
+from core import topology_roles
 from core.schema import RunResult, make_run_id, utcnow_iso
 from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
@@ -618,6 +620,47 @@ def create_app(core_config: Optional[Config] = None,
                 live.remove_listener(loop, queue)
 
         return StreamingResponse(gen(), media_type="text/event-stream", headers=headers)
+
+    # --- network topology -------------------------------------------------
+    def _topology_payload(ref: str):
+        """(hosts, run_meta) for a run ref ('latest' or a run_id). hosts are L3
+        rows tagged with role/subnet via the shared derivation so the live page
+        and the PDF report agree. Missing run -> ([], None)."""
+        try:
+            run = report_engine.load_run(ref, core_config)
+        except FileNotFoundError:
+            return [], None
+        try:
+            scanner_ips = frozenset(scope_mod.local_ips())
+        except Exception:  # noqa: BLE001
+            scanner_ips = frozenset()
+        hosts = topology_roles.topology_hosts(run.get("assets") or [], scanner_ips)
+        meta = {"run_id": run.get("run_id", ""), "workflow": run.get("workflow", ""),
+                "target": run.get("target", ""),
+                "finished_at": run.get("finished_at", "") or run.get("started_at", "")}
+        return hosts, meta
+
+    @app.get("/topology")
+    def topology_page(request: Request):
+        if not current_user(request):
+            return login_redirect()
+        ref = request.query_params.get("run") or "latest"
+        if ref != "latest" and not manage.valid_run_id(ref):
+            ref = "latest"
+        hosts, meta = _topology_payload(ref)
+        subnet = hosts[0]["subnet"] if hosts else ""
+        return render("topology.html", request, nav_active="topology",
+                      hosts=hosts, run_meta=meta, subnet=subnet)
+
+    @app.get("/api/topology")
+    def api_topology(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        ref = request.query_params.get("run") or "latest"
+        if ref != "latest" and not manage.valid_run_id(ref):
+            return JSONResponse({"error": "invalid run id"}, status_code=400)
+        hosts, meta = _topology_payload(ref)
+        return JSONResponse({"hosts": hosts, "run": meta})
 
     # --- scan launcher ----------------------------------------------------
     @app.get("/scan")

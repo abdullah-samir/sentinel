@@ -728,3 +728,134 @@ html.intro-armed .intro-ov{display:flex;animation:introOut .55s var(--ease) 1.45
   filter:drop-shadow(0 0 6px var(--glow-soft));vector-effect:non-scaling-stroke}
 .spark .spark-area{fill:url(#sparkFill);opacity:.5}
 .spark .spark-dot{fill:var(--cyan)}
+
+/* ============================================================
+   PHASE 6 — network topology (scoped to .topology-page)
+   Interactive radial map. Flat-fill + opacity only (no heavy
+   filters); all colour from existing tokens.
+   ============================================================ */
+.topology-page .topology-header{display:flex;align-items:flex-start;justify-content:space-between;
+  gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.topology-page .topology-header h1{margin:0 0 4px}
+.topology-page .topology-subtitle{margin:0;color:var(--muted);font-size:14px}
+.topology-page .topology-subtitle code{font-family:var(--font-mono);font-size:12px;color:var(--ink-dim)}
+.topology-page .topology-controls{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.topology-page .topology-filter{background:var(--surface-1);border:1px solid var(--border);
+  border-radius:8px;color:var(--ink);padding:6px 10px;font-size:13px;min-width:150px}
+.topology-page .topology-filter:focus{outline:none;border-color:var(--cyan)}
+.topology-page .topology-controls .btn.sm.active{border-color:var(--cyan);color:var(--cyan);
+  background:linear-gradient(180deg,rgba(34,211,238,.16),rgba(34,211,238,.04));
+  box-shadow:0 0 16px -8px var(--glow)}
+.topology-page .topology-panel{background:linear-gradient(180deg,var(--surface-2),var(--surface-1));
+  border:1px solid var(--border);border-radius:var(--r-lg);padding:18px;box-shadow:var(--shadow-1)}
+.topology-page .radial-graph{position:relative;width:100%;height:min(74vh,720px);min-height:460px;
+  border-radius:var(--r);overflow:hidden;border:1px solid var(--hairline);
+  background:radial-gradient(circle at 50% 50%,rgba(34,211,238,.07),transparent 46%),var(--bg)}
+.topology-page #radial-svg{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1}
+
+.topology-page .radial-ring-guide{fill:none;stroke:rgba(34,211,238,.09);stroke-width:1;stroke-dasharray:3 7}
+.topology-page .radial-link{stroke:rgba(34,211,238,.2);stroke-width:1;
+  transition:opacity var(--dur) var(--ease),stroke var(--dur) var(--ease),stroke-width var(--dur) var(--ease)}
+.topology-page .radial-link.radial-trunk{stroke:rgba(167,139,250,.4);stroke-width:1.4}
+.topology-page #radial-svg.has-focus .radial-link{opacity:.14}
+.topology-page #radial-svg.has-focus .radial-link.is-focused{opacity:1;stroke:var(--cyan);stroke-width:1.6}
+
+.topology-page .radial-hub-circle{fill:var(--surface-3);stroke:var(--violet);stroke-width:1.6}
+.topology-page .radial-hub-label{font-family:var(--font-mono);font-size:11px;fill:#C4B5FD;pointer-events:none}
+
+.topology-page .radial-node{cursor:pointer;outline:none;transition:opacity var(--dur) var(--ease)}
+.topology-page .radial-node:focus-visible .radial-node-circle{stroke:#fff;stroke-width:2.5}
+.topology-page .radial-node-circle{fill:var(--surface-2);stroke:var(--cyan);stroke-width:1.6;
+  transition:fill var(--dur) var(--ease),stroke var(--dur) var(--ease)}
+/* role-coloured nodes (server-authoritative data-role) */
+.topology-page .radial-node.role-gateway .radial-node-circle{fill:rgba(167,139,250,.22);stroke:var(--violet);stroke-width:2}
+.topology-page .radial-node.role-core .radial-node-circle{fill:rgba(52,211,153,.25);stroke:var(--ok);stroke-width:2}
+.topology-page .radial-node:hover .radial-node-circle,
+.topology-page .radial-node.is-focused .radial-node-circle{fill:var(--cyan);stroke:var(--cyan-2)}
+.topology-page .radial-node.role-gateway:hover .radial-node-circle,
+.topology-page .radial-node.role-gateway.is-focused .radial-node-circle{fill:var(--violet);stroke:#DDD6FE}
+.topology-page .radial-node-label{font-family:var(--font-mono);font-size:11px;fill:var(--ink-dim);
+  pointer-events:none;transition:fill var(--dur) var(--ease)}
+.topology-page .radial-node.role-gateway .radial-node-label{fill:#DDD6FE}
+.topology-page .radial-node:hover .radial-node-label,
+.topology-page .radial-node.is-focused .radial-node-label{fill:#fff;font-weight:500}
+.topology-page .radial-label-bg{fill:rgba(10,14,22,.84);stroke:rgba(255,255,255,.07);stroke-width:.75;pointer-events:none}
+.topology-page #radial-svg.has-focus .radial-node{opacity:.35}
+.topology-page #radial-svg.has-focus .radial-node.is-focused{opacity:1}
+
+/* centre probe */
+.topology-page .radial-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;pointer-events:none}
+.topology-page .sentinel-core{position:relative;width:166px;height:166px;display:flex;align-items:center;justify-content:center}
+.topology-page .core-aura{position:absolute;inset:-14px;border-radius:50%;background:radial-gradient(circle,rgba(34,211,238,.18),transparent 70%)}
+.topology-page .core-ring{position:absolute;border-radius:50%;border:1px solid rgba(34,211,238,.18)}
+.topology-page .core-ring-outer{inset:-6px;border-style:dashed;opacity:.55}
+.topology-page .core-ring-inner{inset:4px;opacity:.4}
+.topology-page .core-hex{position:relative;width:144px;height:144px;border-radius:26px;
+  background:linear-gradient(180deg,var(--surface-3),var(--surface-1));
+  border:1px solid rgba(34,211,238,.45);box-shadow:var(--shadow-2),0 0 28px -8px var(--glow);
+  display:flex;align-items:center;justify-content:center;padding:10px}
+.topology-page .core-hex-inner{width:100%;height:100%;border-radius:19px;border:1px solid rgba(34,211,238,.14);
+  display:flex;align-items:center;justify-content:center;text-align:center}
+.topology-page .core-content{display:flex;flex-direction:column;align-items:center;gap:3px}
+.topology-page .core-status{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);
+  font-size:9px;letter-spacing:.08em;color:var(--ok)}
+.topology-page .core-status-dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.topology-page .core-shield{color:var(--cyan);line-height:1;margin-top:1px}
+.topology-page .core-shield svg{width:15px;height:15px}
+.topology-page .core-wordmark{font-family:var(--font-display);font-weight:700;font-size:12px;letter-spacing:.14em;color:var(--ink)}
+.topology-page .core-divider{width:34px;height:1px;background:var(--hairline);margin:2px 0}
+.topology-page .core-count{font-family:var(--font-display);font-weight:700;font-size:22px;line-height:1.05;color:var(--cyan-2)}
+.topology-page .core-label{font-size:8.5px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+.topology-page .core-orbit-dot{position:absolute;width:5px;height:5px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--glow)}
+.topology-page .core-orbit-dot-1{top:2px;left:50%;transform:translateX(-50%)}
+.topology-page .core-orbit-dot-2{right:2px;top:50%;transform:translateY(-50%)}
+.topology-page .core-orbit-dot-3{bottom:2px;left:50%;transform:translateX(-50%)}
+.topology-page .core-orbit-dot-4{left:2px;top:50%;transform:translateY(-50%)}
+
+/* empty state */
+.topology-page .topology-empty{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:10px;color:var(--muted);text-align:center}
+.topology-page .radial-graph:not([data-empty]) .topology-empty{display:none}
+.topology-page .topology-empty-ico svg{width:40px;height:40px;opacity:.5}
+
+/* popup */
+.topology-page .device-popup{position:absolute;z-index:10;width:265px;padding:14px;border-radius:var(--r);
+  background:linear-gradient(180deg,var(--surface-3),var(--surface-2));border:1px solid var(--border-strong);
+  box-shadow:var(--shadow-2),0 0 24px -10px var(--glow);opacity:0;pointer-events:none;transform:translateY(4px);
+  transition:opacity var(--dur-fast) var(--ease),transform var(--dur-fast) var(--ease)}
+.topology-page .device-popup.visible{opacity:1;pointer-events:auto;transform:none}
+.topology-page .popup-top{display:flex;align-items:center;gap:10px}
+.topology-page .popup-icon{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  background:rgba(34,211,238,.12);border:1px solid rgba(34,211,238,.25);color:var(--cyan);flex:none}
+.topology-page .popup-icon svg{width:18px;height:18px}
+.topology-page .popup-eyebrow{display:block;font-size:9.5px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+.topology-page .popup-top h3{margin:1px 0 0;font-size:14px;word-break:break-word}
+.topology-page .popup-divider{height:1px;background:var(--hairline);margin:10px 0}
+.topology-page .popup-info{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12px;margin-bottom:6px}
+.topology-page .popup-info span{color:var(--muted);font-size:10.5px;letter-spacing:.06em}
+.topology-page .popup-info strong{font-family:var(--font-mono);font-weight:500;color:var(--ink);text-align:right;word-break:break-all}
+.topology-page .popup-status{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:var(--ink-dim)}
+.topology-page .popup-status-dot{width:7px;height:7px;border-radius:50%;background:var(--cyan)}
+
+/* legend + note + table */
+.topology-page .topology-legend{display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-top:14px;font-size:12.5px;color:var(--ink-dim)}
+.topology-page .topology-legend span{display:inline-flex;align-items:center;gap:7px}
+.topology-page .legend-center{width:8px;height:8px;border-radius:2px;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.topology-page .legend-gateway{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--violet);background:rgba(167,139,250,.25)}
+.topology-page .legend-device{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--cyan);background:var(--surface-2)}
+.topology-page .legend-line{width:18px;height:1.5px;background:rgba(34,211,238,.45)}
+.topology-page .topology-note{margin:8px 0 0;font-size:12px;color:var(--muted)}
+.topology-page .topology-table-wrap{margin-top:14px}
+.topology-page .topology-table-wrap summary{cursor:pointer;color:var(--ink-dim);font-size:13px}
+.topology-page .topology-table{margin-top:10px;width:100%}
+
+@media (max-width:640px){
+  .topology-page .radial-graph{height:520px;min-height:420px}
+  .topology-page .sentinel-core{transform:scale(.82)}
+  .topology-page .radial-node-label{font-size:10px}
+}
+@media (prefers-reduced-motion:reduce){
+  .topology-page .radial-node,.topology-page .radial-link,
+  .topology-page .radial-node-circle,.topology-page .radial-node-label,
+  .topology-page .device-popup{transition:none}
+}

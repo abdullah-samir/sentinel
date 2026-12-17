@@ -29,6 +29,8 @@ BG = "#0E1420"
 INK = "#EAF0F8"
 MUTED = "#8B98AB"
 GRID = "#24324A"
+CYAN = "#22D3EE"       # live-edge accent, shared with the dashboard topology
+VIOLET = "#A78BFA"     # gateway/first-hop accent, shared with the dashboard
 GRADE_COLOR: Dict[str, str] = {
     "A": "#2DD4BF", "B": "#8FD16B", "C": "#F2C94C", "D": "#FF9B3D", "F": "#FF4D5E",
 }
@@ -91,7 +93,10 @@ def _slash24(addr) -> ipaddress.IPv4Network:
 
 _NET_WORDS = ("router", "gateway", "access point", "wap", "firewall",
               "switch", "bridge", "load balancer")
-_GW_WORDS = ("router", "gateway", "access point", "wap")
+# Gateway keywords: shared with the dashboard topology page via core so the two
+# views pick the same first-hop. (Importing a constant from core is safe — no
+# cycle; topology.py must only avoid importing report_engine.)
+from core.topology_roles import GW_WORDS as _GW_WORDS  # noqa: E402
 _SERVER_WORDS = ("server", "nas", "storage")
 _COMPUTER_WORDS = ("windows", "computer", "general-purpose", "workstation",
                    "raspberry", "single-board", "phone", "mobile")
@@ -558,7 +563,11 @@ def _hub_svg(gw, gw_assumed, primary, cx, cy, scanner_ips):
         f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="{rr}" fill="{col}" '
         f'fill-opacity="{op}"/>' for rr, op in ((66, "0.05"), (52, "0.08"),
                                                 (43, "0.13")))
-    ring = (f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="38" fill="none" '
+    # grade ring + an outer VIOLET first-hop accent that mirrors the dashboard's
+    # violet gateways (identity cue, independent of the grade-coloured fill).
+    ring = (f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="46" fill="none" '
+            f'stroke="{VIOLET}" stroke-width="1.2" stroke-opacity="0.5"/>'
+            f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="38" fill="none" '
             f'stroke="{_lighten(col, 0.35)}" stroke-width="1.5" '
             f'stroke-opacity="0.55"/>')
     sheen = (f'<circle cx="{_fmt(cx - 9)}" cy="{_fmt(cy - 11)}" r="8" '

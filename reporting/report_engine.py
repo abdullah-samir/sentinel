@@ -498,10 +498,17 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
     })
 
     discovery = build_discovery(findings, assets)     # E8: provenance + relationships
+    # Mark the Sentinel appliance itself as the 'core'/scanner node on the map.
+    try:
+        from core.scope import local_ips
+        scanner_ips = frozenset(local_ips())
+    except Exception:  # noqa: BLE001 — a probe hiccup must not break the report
+        scanner_ips = frozenset()
     topology = build_network_map(
         hosts, run.get("target", ""),
         relationships=(discovery.get("relationships") or None),
-        scope=(stats.get("scope") if isinstance(stats.get("scope"), list) else None))
+        scope=(stats.get("scope") if isinstance(stats.get("scope"), list) else None),
+        scanner_ips=scanner_ips)
 
     start, finish = run.get("started_at", ""), run.get("finished_at", "")
     # A run is "interrupted" when a module reported partial results (recon salvage)
