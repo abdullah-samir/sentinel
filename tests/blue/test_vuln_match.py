@@ -98,6 +98,36 @@ def test_missing_db_single_info_finding(tmp_path):
     kb.close()
 
 
+NOVER_ASSET = {"ip": "10.0.0.6", "alive": True, "open_ports": [22],
+               "ports": [{"port": 22, "proto": "tcp", "service": "ssh",
+                          "product": "", "version": "", "cpe": ""}]}
+
+
+def test_no_version_services_emit_one_visibility_finding(tmp_path):
+    # Services with no version/CPE (recon ran without -sV): instead of a silent
+    # empty result, emit ONE info finding explaining the gap.
+    cfg = _cfg(tmp_path, _cache(tmp_path))
+    ctx, store, kb = _ctx(tmp_path, cfg, assets=[NOVER_ASSET])
+    VulnMatch().run(ctx)
+    note = [f for f in store.findings()
+            if f.title == "CVE matching had no service versions to work with"]
+    assert len(note) == 1 and "no-version" in note[0].tags
+    assert "-sV" in note[0].detail
+    assert not [f for f in store.findings() if f.type == "vuln"]
+    kb.close()
+
+
+def test_matched_services_suppress_the_no_version_note(tmp_path):
+    # When at least one service matches, the no-version note is NOT emitted.
+    cfg = _cfg(tmp_path, _cache(tmp_path))
+    ctx, store, kb = _ctx(tmp_path, cfg, assets=[HTTP_ASSET, NOVER_ASSET])
+    VulnMatch().run(ctx)
+    assert [f for f in store.findings() if f.type == "vuln"]
+    assert not [f for f in store.findings()
+                if f.title == "CVE matching had no service versions to work with"]
+    kb.close()
+
+
 def test_matches_and_enriches_with_cvss_epss_kev(tmp_path):
     cfg = _cfg(tmp_path, _cache(tmp_path), vuln_min_confidence="high")
     ctx, store, kb = _ctx(tmp_path, cfg, assets=[HTTP_ASSET])

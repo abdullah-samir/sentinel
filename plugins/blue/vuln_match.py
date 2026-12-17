@@ -115,11 +115,15 @@ class VulnMatch(Module):
             min_conf = str(getattr(cfg, "vuln_min_confidence", "medium"))
             matched_services = 0
             total_cves = 0
+            considered = 0
+            no_version = 0
             for svc in self._services(ctx):
                 host, port = svc["host"], svc["port"]
                 if self._already_matched(ctx, host, port):
                     continue
+                considered += 1
                 if not (svc.get("cpe") or (svc.get("product") and svc.get("version"))):
+                    no_version += 1
                     continue                      # nothing reliable to match on
                 matches = match_service(
                     db, product=svc.get("product", ""), version=svc.get("version", ""),
@@ -130,8 +134,24 @@ class VulnMatch(Module):
                 n = self._emit(ctx, svc, ranked, dates, asof)
                 matched_services += 1
                 total_cves += n
-            ctx.log.info("vuln_match: %d service(s) matched, %d CVE finding(s) "
-                         "[%s]", matched_services, total_cves, asof)
+            # Explain an empty result instead of looking dead: the dominant reason
+            # cve_match produces nothing is services with no version/CPE to match on
+            # (recon ran without -sV). Surface it ONCE so the report says why.
+            if matched_services == 0 and no_version > 0:
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                    target=ctx.target or "(scan)",
+                    title="CVE matching had no service versions to work with",
+                    detail=(f"{no_version} in-scope service(s) carried no version/CPE, so "
+                            "no CVE could be matched. Enable service/version detection "
+                            "(-sV) or pick a deeper profile (deep/paranoid/max) so recon "
+                            "fingerprints services first."),
+                    evidence=f"{considered} service(s) considered, {no_version} without a "
+                             f"version; vuln data as of {asof}",
+                    tags=["vuln", "no-version"])
+            ctx.log.info("vuln_match: %d service(s) matched, %d CVE finding(s), "
+                         "%d without version [%s]", matched_services, total_cves,
+                         no_version, asof)
         finally:
             db.close()
 

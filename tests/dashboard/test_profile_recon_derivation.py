@@ -75,3 +75,33 @@ def test_empty_string_version_treated_as_unset(tmp_path):
     cfg.nmap_fast = False          # full mode base => version on
     plan = R._resolve_plan(cfg, "10.0.0.5", True)
     assert plan["version"] is True   # base (full) wins; "" is NOT a hard off
+
+
+# --- blank-input fallbacks -------------------------------------------------
+def test_blank_passive_ids_scope_default_to_authorized_scope(tmp_path):
+    base = Config(root=tmp_path)
+    cfg = launcher.config_from_options(
+        base, {"scope": ["10.10.1.0/24"], "passive_intel_scope": "", "ids_scope": ""})
+    assert cfg.passive_intel_scope == "10.10.1.0/24"
+    assert cfg.ids_scope == "10.10.1.0/24"
+
+
+def test_blank_scope_falls_back_to_target(tmp_path):
+    base = Config(root=tmp_path)
+    cfg = launcher.config_from_options(
+        base, {"scope": [], "passive_intel_scope": ""}, target="10.10.1.0/24")
+    assert cfg.scope == ["10.10.1.0/24"]
+    assert cfg.passive_intel_scope == "10.10.1.0/24"      # cascades to passive scope
+
+
+def test_explicit_passive_scope_wins_over_default(tmp_path):
+    base = Config(root=tmp_path)
+    cfg = launcher.config_from_options(
+        base, {"scope": ["10.10.1.0/24"], "passive_intel_scope": "192.168.0.0/24"})
+    assert cfg.passive_intel_scope == "192.168.0.0/24"
+
+
+def test_no_scope_no_target_leaves_passive_blank(tmp_path):
+    base = Config(root=tmp_path)
+    cfg = launcher.config_from_options(base, {"scope": [], "passive_intel_scope": ""})
+    assert cfg.scope == [] and cfg.passive_intel_scope == ""   # nothing to infer from

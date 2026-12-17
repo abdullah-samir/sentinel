@@ -291,7 +291,7 @@ def create_app(core_config: Optional[Config] = None,
         `credentials` is an optional per-run secret (user:pass): it is applied onto
         the in-memory run_config only and NEVER saved to the launch sidecar/report.
         The scheduler calls without it, so scheduled runs never carry a secret."""
-        run_config = launcher.config_from_options(core_config, options)
+        run_config = launcher.config_from_options(core_config, options, target=target)
         run_config = launcher.apply_credentials(run_config, credentials)
         enrich = launcher.enrichment_from_options(core_config, workflow, options)
         run_id = make_run_id(workflow, target)

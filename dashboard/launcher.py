@@ -431,8 +431,9 @@ def apply_credentials(run_config, credentials: str):
     return dataclasses.replace(run_config, scan_credentials=credentials)
 
 
-def config_from_options(core_config, options: dict):
-    """Return a COPY of core_config with per-run overrides applied (no mutation)."""
+def config_from_options(core_config, options: dict, target: str = ""):
+    """Return a COPY of core_config with per-run overrides applied (no mutation).
+    `target` (optional) lets blank scope fields fall back to the scanned network."""
     overrides = {}
     # tristate choices "" / "on" / "off" -> None / True / False
     _tri = {"": None, "on": True, "off": False}
@@ -465,6 +466,22 @@ def config_from_options(core_config, options: dict):
             overrides["nmap_os"] = True
     if "scope" in options:                    # L4 authorized scope (list)
         overrides["scope"] = list(options["scope"] or [])
+    # Blank-input fallbacks (user ask: "default inputs in case it's blank").
+    # 1) A blank authorized scope falls back to the scanned target, so active
+    #    follow-ups aren't silently fail-closed on a lab run (lab-auth is on by
+    #    default). Only fills when BOTH the field and config scope are empty.
+    eff_scope = overrides.get("scope", list(getattr(core_config, "scope", []) or []))
+    if not eff_scope and target.strip():
+        eff_scope = [target.strip()]
+        overrides["scope"] = eff_scope
+    # 2) Passive/IDS scope default to the authorized scope, so passive sensors mark
+    #    the lab in-scope (else passive_feed never fires). An explicit value wins.
+    scope_csv = ",".join(str(s) for s in eff_scope)
+    if scope_csv:
+        for k in ("passive_intel_scope", "ids_scope"):
+            cur = str(overrides.get(k, getattr(core_config, k, "")) or "").strip()
+            if not cur:
+                overrides[k] = scope_csv
     if "alert_enabled" in options:            # L5 alerting preference
         overrides["alert_enabled"] = bool(options["alert_enabled"])
     if "alert_conditions" in options:
