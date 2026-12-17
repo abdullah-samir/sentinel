@@ -63,6 +63,12 @@ class Config:
     nmap_fast: Optional[bool] = None
     nmap_top_ports: int = 0             # 0 = auto (100 fast / 1000 full); else override
     nmap_timeout: int = 300             # nmap --host-timeout seconds (0 disables)
+    # Breadth-aware floor for --host-timeout: a wide port sweep (-p- / >1024 ports)
+    # cannot finish in a small fixed per-host budget, so a configured positive
+    # host-timeout is RAISED (never lowered) to this floor for broad sweeps. This
+    # is why "deep"/all-ports runs no longer find hosts-up-but-0-ports on a /24.
+    # 0 disables the floor (expert: a broad sweep then keeps the raw host-timeout).
+    nmap_broad_timeout_floor: int = 1800
     nmap_timing: str = "4"              # nmap -T<timing> (0-5); 4 = aggressive
     nmap_pn: bool = False               # -Pn: skip host discovery (slow on big CIDRs)
     # --- full nmap option set (extends the above; presets map fast/full onto
@@ -314,7 +320,8 @@ class Config:
         if os.environ.get("SENTINEL_NMAP_FAST") is not None:
             cfg.nmap_fast = os.environ["SENTINEL_NMAP_FAST"] == "1"
         for env_key, attr in (("SENTINEL_NMAP_TOP_PORTS", "nmap_top_ports"),
-                              ("SENTINEL_NMAP_TIMEOUT", "nmap_timeout")):
+                              ("SENTINEL_NMAP_TIMEOUT", "nmap_timeout"),
+                              ("SENTINEL_NMAP_BROAD_TIMEOUT_FLOOR", "nmap_broad_timeout_floor")):
             raw = os.environ.get(env_key)
             if raw:
                 try:

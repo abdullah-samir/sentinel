@@ -99,7 +99,18 @@ OPTION_GROUPS = {
          "default": 300, "min": 0, "max": 3600, "group": "Timing", "impact": "—",
          "from_settings": True,
          "help": "nmap --host-timeout; 0 disables (a host can then run unbounded). "
+                 "Heads-up: a SMALL value silently TRUNCATES a wide port sweep "
+                 "(All-ports / deep) — hosts come back up but with 0 ports. For wide "
+                 "sweeps this is auto-raised to the floor below. "
                  "Pre-filled from Settings → change to override for this run."},
+        {"key": "nmap_broad_timeout_floor", "label": "Wide-sweep timeout floor (s)",
+         "kind": "int", "default": 1800, "min": 0, "max": 86400, "group": "Timing",
+         "impact": "protects wide sweeps", "from_settings": True,
+         "help": "For a wide port sweep (All-ports -p-, or >1024 ports) the per-host "
+                 "timeout is RAISED (never lowered) to at least this many seconds so a "
+                 "/24 actually finds services instead of hosts-up-but-0-ports. 0 = off "
+                 "(a wide sweep then keeps the raw per-host timeout). Narrow scans "
+                 "(top-100/1000) are unaffected."},
         # --- performance / detail ---
         {"key": "nmap_min_rate", "label": "Min packet rate (--min-rate)", "kind": "int",
          "default": 0, "min": 0, "max": 100000, "group": "Performance / detail",
@@ -144,7 +155,8 @@ OPTION_GROUPS = {
 
 # Config attributes copied straight from options (besides the tristate/intensity
 # transforms handled in config_from_options).
-_CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_top_ports", "nmap_timing",
+_CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
+                "nmap_top_ports", "nmap_timing",
                 "nmap_privileged", "nmap_preset", "nmap_scan_type", "nmap_ping_only",
                 "nmap_all_ports", "nmap_port_spec",
                 "nmap_min_rate", "nmap_traceroute", "nmap_reason",
@@ -180,7 +192,9 @@ def module_required(config, workflow: str) -> dict:
 # spec.key -> Config attr whose current value is the field's default (so Settings
 # changes to default scan options flow into the launcher).
 _DEFAULT_FROM_CONFIG = {
-    "nmap_pn": "nmap_pn", "nmap_timeout": "nmap_timeout", "nmap_top_ports": "nmap_top_ports",
+    "nmap_pn": "nmap_pn", "nmap_timeout": "nmap_timeout",
+    "nmap_broad_timeout_floor": "nmap_broad_timeout_floor",
+    "nmap_top_ports": "nmap_top_ports",
     "nmap_timing": "nmap_timing", "nmap_privileged": "nmap_privileged",
     "capture_seconds": "capture_seconds", "capture_iface": "capture_iface",
     "capture_filter": "capture_filter", "capture_max_packets": "capture_max_packets",

@@ -144,6 +144,77 @@ def test_timeout_disabled(tmp_path):
     assert "--host-timeout" not in args
 
 
+# --- arg construction: breadth-aware host-timeout floor -------------------
+# Root-cause regression: an All-ports (-p-) sweep under the fixed 300s host-timeout
+# truncated the port scan on a /24 -> hosts up but 0 ports. The floor raises (never
+# lowers) the per-host timeout for a wide sweep so services are actually found.
+def test_all_ports_raises_host_timeout_floor(tmp_path):
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=False, nmap_all_ports=True), "10.0.0.0/24")
+    assert "-p-" in args.split()
+    assert "--host-timeout 1800s" in args and "--host-timeout 300s" not in args
+
+
+def test_deep_preset_all_ports_raises_floor(tmp_path):
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_preset="deep"), "10.0.0.0/24")
+    assert "-p-" in args.split() and "--host-timeout 1800s" in args
+
+
+def test_broad_top_ports_raises_half_floor(tmp_path):
+    # >1024 ports is "broad" -> half the all-ports floor (900s), still >> 300s.
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=True, nmap_top_ports=5000), "10.0.0.0/24")
+    assert "--top-ports 5000" in args and "--host-timeout 900s" in args
+
+
+def test_narrow_top_ports_keeps_300(tmp_path):
+    # top-1000 is narrow (<=1024) -> configured 300s unchanged (no over-inflation).
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=False, nmap_top_ports=1000), "10.0.0.0/24")
+    assert "--top-ports 1000" in args and "--host-timeout 300s" in args
+
+
+def test_custom_broad_ports_raise_floor_narrow_does_not(tmp_path):
+    broad, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=True, nmap_port_spec="1-2000"), "10.0.0.0/24")
+    assert "--host-timeout 900s" in broad
+    narrow, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=True, nmap_port_spec="22,80,443"), "10.0.0.0/24")
+    assert "--host-timeout 300s" in narrow
+
+
+def test_floor_never_lowers_a_larger_configured_timeout(tmp_path):
+    # configured 3600 > 1800 floor -> keep 3600 (floor only ever raises).
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=False, nmap_all_ports=True,
+                 nmap_timeout=3600), "10.0.0.0/24")
+    assert "--host-timeout 3600s" in args
+
+
+def test_disabled_timeout_stays_disabled_even_for_all_ports(tmp_path):
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=False, nmap_all_ports=True,
+                 nmap_timeout=0), "10.0.0.0/24")
+    assert "--host-timeout" not in args
+
+
+def test_floor_zero_disables_floor_for_wide_sweep(tmp_path):
+    # Expert opt-out: floor=0 -> a wide sweep keeps the raw per-host timeout.
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=False, nmap_all_ports=True,
+                 nmap_broad_timeout_floor=0), "10.0.0.0/24")
+    assert "--host-timeout 300s" in args
+
+
+def test_two_phase_all_ports_stage2_carries_floored_timeout(tmp_path, monkeypatch):
+    # The real bug lived in stage-2 (-p- inherited there). It must carry the floor.
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                             nmap_fast=False, nmap_all_ports=True)
+    stage2 = fake.calls[1]["arguments"]
+    assert "-p-" in stage2.split() and "--host-timeout 1800s" in stage2
+
+
 # --- arg construction: privilege gating -----------------------------------
 def test_full_with_privileged_has_sv_and_o(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)

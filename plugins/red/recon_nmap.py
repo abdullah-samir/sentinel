@@ -382,15 +382,92 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
             "min_rate": getattr(config, "nmap_min_rate", 0),
             "max_retries": getattr(config, "nmap_max_retries", None),
             "udp_top_ports": getattr(config, "nmap_udp_top_ports", 80),
-            "timing": timing, "timeout": config.nmap_timeout}
+            "timing": timing, "timeout": config.nmap_timeout,
+            "broad_timeout_floor": getattr(config, "nmap_broad_timeout_floor", 1800)}
+
+
+# A top/custom port count above this is a "broad" sweep whose per-host scan does
+# not finish in a small fixed --host-timeout (see _effective_host_timeout). The
+# default fast/full sets (top-100 / top-1000) stay below it and keep 300s.
+_BROAD_PORT_THRESHOLD = 1024
+
+
+def _custom_port_count(spec: str) -> int:
+    """Approximate the number of ports a custom -p spec covers (ranges expanded).
+    Used ONLY to classify breadth for the host-timeout floor; a parse failure
+    returns 0 (treated as narrow, so a weird spec never inflates the timeout)."""
+    total = 0
+    for tok in str(spec or "").split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        # strip a protocol prefix like "T:" / "U:" nmap accepts in -p specs
+        if ":" in tok:
+            tok = tok.split(":", 1)[1]
+        if "-" in tok:
+            lo, _, hi = tok.partition("-")
+            try:
+                total += max(0, int(hi) - int(lo) + 1)
+            except (TypeError, ValueError):
+                return 0
+        elif tok.isdigit():
+            total += 1
+        else:
+            return 0
+    return total
+
+
+def _port_breadth(ports) -> str:
+    """Classify a plan's port selection as 'all' (-p-), 'broad' (>1024 ports), or
+    'narrow' (default top-100/1000, a small custom set). Decides the host-timeout
+    floor only — never the scan itself."""
+    kind, val = ports
+    if kind == "all":
+        return "all"
+    if kind == "top":
+        try:
+            return "broad" if int(val) > _BROAD_PORT_THRESHOLD else "narrow"
+        except (TypeError, ValueError):
+            return "narrow"
+    if kind == "custom":
+        return "broad" if _custom_port_count(val) > _BROAD_PORT_THRESHOLD else "narrow"
+    return "narrow"
+
+
+def _effective_host_timeout(plan: dict) -> int:
+    """The per-host --host-timeout to actually emit. A configured POSITIVE timeout
+    is RAISED (never lowered) to a floor adequate for the port breadth, so a wide
+    sweep is not silently truncated the way a fixed 300s budget truncates an
+    all-ports SYN sweep across a /24 (hosts come back up-but-0-ports). 0 (disabled)
+    stays disabled; a narrow sweep keeps the configured value unchanged."""
+    try:
+        configured = int(plan.get("timeout") or 0)
+    except (TypeError, ValueError):
+        configured = 0
+    if configured <= 0:
+        return configured                      # disabled stays disabled, any breadth
+    breadth = _port_breadth(plan.get("ports", ("top", 0)))
+    if breadth == "narrow":
+        return configured
+    try:
+        floor = int(plan.get("broad_timeout_floor") or 0)
+    except (TypeError, ValueError):
+        floor = 0
+    if floor <= 0:
+        return configured                      # floor disabled -> keep raw timeout
+    if breadth == "all":
+        return max(configured, floor)
+    # "broad" (>1024 ports but not -p-): half the all-ports floor, still >> 300s
+    return max(configured, max(floor // 2, 1))
 
 
 def _args_from_plan(plan: dict) -> List[str]:
     """Build the nmap argument list from a resolved plan (list, never shell=True)."""
     timing = f"-T{plan['timing']}"
     timeout = []
-    if plan["timeout"] and plan["timeout"] > 0:
-        timeout = [f"--host-timeout {plan['timeout']}s"]
+    eff_timeout = _effective_host_timeout(plan)
+    if eff_timeout and eff_timeout > 0:
+        timeout = [f"--host-timeout {eff_timeout}s"]
 
     if plan["ping_only"]:
         # -sn: host discovery only; nmap ignores ports/version/os/scripts here.
@@ -580,6 +657,16 @@ class ReconNmap(Module):
         exactly. Raises ValueError on an incompatible combo."""
         privileged = self._privileged(ctx)
         plan = _resolve_plan(ctx.config, target, privileged)
+        try:
+            configured = int(plan.get("timeout") or 0)
+        except (TypeError, ValueError):
+            configured = 0
+        effective = _effective_host_timeout(plan)
+        if configured > 0 and effective > configured:
+            ctx.log.info(
+                "recon: raised --host-timeout %ds -> %ds so the %s port sweep isn't "
+                "truncated (34-up/0-ports trap); tune with nmap_broad_timeout_floor",
+                configured, effective, _port_breadth(plan["ports"]))
         return " ".join(_args_from_plan(plan)), plan["fast"]
 
     # --- staged-scan arg builders (two-phase, P3) -------------------------
