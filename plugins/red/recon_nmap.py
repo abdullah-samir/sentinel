@@ -386,16 +386,28 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
             "broad_timeout_floor": getattr(config, "nmap_broad_timeout_floor", 1800)}
 
 
+_MAX_PORT = 65535
 # A top/custom port count above this is a "broad" sweep whose per-host scan does
 # not finish in a small fixed --host-timeout (see _effective_host_timeout). The
 # default fast/full sets (top-100 / top-1000) stay below it and keep 300s.
 _BROAD_PORT_THRESHOLD = 1024
+# A count this large is effectively a full-range sweep (-p-), so it gets the same
+# generous floor as 'all' rather than the half floor — e.g. '-p 1-65535' == '-p-'.
+_VERY_BROAD_PORTS = 32768
+
+
+def _safe_int(v) -> Optional[int]:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _custom_port_count(spec: str) -> int:
-    """Approximate the number of ports a custom -p spec covers (ranges expanded).
-    Used ONLY to classify breadth for the host-timeout floor; a parse failure
-    returns 0 (treated as narrow, so a weird spec never inflates the timeout)."""
+    """Approximate the number of ports a custom -p spec covers (ranges expanded,
+    OPEN-ENDED ranges resolved: '1-'/'-5000'/'-' span to the port bounds). Used
+    ONLY to classify breadth for the host-timeout floor; a genuinely unparseable
+    token returns 0 (treated as narrow, so a weird spec never inflates timeout)."""
     total = 0
     for tok in str(spec or "").split(","):
         tok = tok.strip()
@@ -404,12 +416,16 @@ def _custom_port_count(spec: str) -> int:
         # strip a protocol prefix like "T:" / "U:" nmap accepts in -p specs
         if ":" in tok:
             tok = tok.split(":", 1)[1]
+            tok = tok.strip()
+            if not tok:
+                continue                      # a bare "T:" segment contributes nothing
         if "-" in tok:
-            lo, _, hi = tok.partition("-")
-            try:
-                total += max(0, int(hi) - int(lo) + 1)
-            except (TypeError, ValueError):
+            lo_s, _, hi_s = tok.partition("-")
+            lo = 1 if lo_s.strip() == "" else _safe_int(lo_s)
+            hi = _MAX_PORT if hi_s.strip() == "" else _safe_int(hi_s)
+            if lo is None or hi is None:
                 return 0
+            total += max(0, hi - lo + 1)
         elif tok.isdigit():
             total += 1
         else:
@@ -417,20 +433,26 @@ def _custom_port_count(spec: str) -> int:
     return total
 
 
+def _breadth_from_count(n: int) -> str:
+    if n > _VERY_BROAD_PORTS:
+        return "all"                          # effectively a full-range sweep
+    if n > _BROAD_PORT_THRESHOLD:
+        return "broad"
+    return "narrow"
+
+
 def _port_breadth(ports) -> str:
-    """Classify a plan's port selection as 'all' (-p-), 'broad' (>1024 ports), or
-    'narrow' (default top-100/1000, a small custom set). Decides the host-timeout
-    floor only — never the scan itself."""
+    """Classify a plan's port selection as 'all' (-p- or a near-full range),
+    'broad' (>1024 ports), or 'narrow' (default top-100/1000, a small custom set).
+    Decides the host-timeout floor only — never the scan itself."""
     kind, val = ports
     if kind == "all":
         return "all"
     if kind == "top":
-        try:
-            return "broad" if int(val) > _BROAD_PORT_THRESHOLD else "narrow"
-        except (TypeError, ValueError):
-            return "narrow"
+        n = _safe_int(val)
+        return _breadth_from_count(n) if n is not None else "narrow"
     if kind == "custom":
-        return "broad" if _custom_port_count(val) > _BROAD_PORT_THRESHOLD else "narrow"
+        return _breadth_from_count(_custom_port_count(val))
     return "narrow"
 
 
@@ -665,7 +687,7 @@ class ReconNmap(Module):
         if configured > 0 and effective > configured:
             ctx.log.info(
                 "recon: raised --host-timeout %ds -> %ds so the %s port sweep isn't "
-                "truncated (34-up/0-ports trap); tune with nmap_broad_timeout_floor",
+                "truncated (hosts-up/0-ports trap); tune with nmap_broad_timeout_floor",
                 configured, effective, _port_breadth(plan["ports"]))
         return " ".join(_args_from_plan(plan)), plan["fast"]
 

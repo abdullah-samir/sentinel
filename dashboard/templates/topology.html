@@ -142,6 +142,9 @@
   var layoutMode = "rings";
   var filter = "";
   var redrawTimer = null;
+  // A specific historical run pins the view; blank = follow the latest run live.
+  var pinnedRun = {{ (pinned_run or "") | tojson }};
+  var apiUrl = pinnedRun ? ("/api/topology?run=" + encodeURIComponent(pinnedRun)) : "/api/topology";
 
   function el(tag, attrs) {
     var e = document.createElementNS(NS, tag);
@@ -360,7 +363,7 @@
   function fingerprint(list) { return list.map(function (h) { return h.ip + ":" + h.role + ":" + (h.ports || []).join("|"); }).sort().join(";"); }
   function liveRefresh() {
     if (document.hidden) return;
-    fetch("/api/topology", { headers: { "Accept": "application/json" } })
+    fetch(apiUrl, { headers: { "Accept": "application/json" } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d || !d.hosts) return;
@@ -390,7 +393,8 @@
   if ("ResizeObserver" in window) new ResizeObserver(scheduleRedraw).observe(graph);
   window.addEventListener("load", draw);
   draw();
-  setInterval(liveRefresh, 10000);   // keep the map current during a running scan
+  // Poll only when following the latest run; a pinned historical run never changes.
+  if (!pinnedRun) setInterval(liveRefresh, 10000);
 })();
 </script>
 {% endblock %}

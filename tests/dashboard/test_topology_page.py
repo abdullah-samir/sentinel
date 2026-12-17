@@ -129,6 +129,34 @@ def test_topology_bad_run_falls_back(tmp_path, monkeypatch):
     assert r.status_code == 200          # falls back to latest, no 500
 
 
+def test_topology_corrupt_run_degrades_not_500(tmp_path, monkeypatch):
+    cfg, dc, app = _env(tmp_path)
+    (cfg.results_dir / "2026-01-02_00-00_full-spectrum_x_bad999.json").write_text(
+        "{this is not valid json", encoding="utf-8")   # the only (newest) run
+    monkeypatch.setattr(scope_mod, "local_ips", lambda: set())
+    with TestClient(app) as c:
+        _login(c)
+        r = c.get("/topology")
+        j = c.get("/api/topology")
+    assert r.status_code == 200 and "topology-empty" in r.text   # not a 500
+    assert j.status_code == 200 and j.json()["hosts"] == []
+
+
+def test_topology_pins_live_refresh_to_specific_run(tmp_path, monkeypatch):
+    cfg, dc, app = _env(tmp_path)
+    rid = "2026-01-01_00-00_full-spectrum_10-10-1-0-24_abc123"
+    _seed(cfg, _ASSETS, run_id=rid)
+    monkeypatch.setattr(scope_mod, "local_ips", lambda: set())
+    with TestClient(app) as c:
+        _login(c)
+        pinned = c.get(f"/topology?run={rid}").text
+        latest = c.get("/topology").text
+    # A pinned run injects its id as pinnedRun (so refresh targets that run, not latest).
+    assert f'var pinnedRun = "{rid}"' in pinned
+    # The latest view follows live (empty pinnedRun).
+    assert 'var pinnedRun = ""' in latest
+
+
 # --- API contract ---------------------------------------------------------
 def test_api_topology_contract(tmp_path, monkeypatch):
     cfg, dc, app = _env(tmp_path)

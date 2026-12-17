@@ -628,7 +628,9 @@ def create_app(core_config: Optional[Config] = None,
         and the PDF report agree. Missing run -> ([], None)."""
         try:
             run = report_engine.load_run(ref, core_config)
-        except FileNotFoundError:
+        except Exception:  # noqa: BLE001 - a missing OR corrupt run must degrade, never 500
+            return [], None
+        if not isinstance(run, dict):
             return [], None
         try:
             scanner_ips = frozenset(scope_mod.local_ips())
@@ -649,8 +651,10 @@ def create_app(core_config: Optional[Config] = None,
             ref = "latest"
         hosts, meta = _topology_payload(ref)
         subnet = hosts[0]["subnet"] if hosts else ""
+        # Pin live-refresh to a specific historical run; blank = follow 'latest'.
+        pinned = ref if ref != "latest" else ""
         return render("topology.html", request, nav_active="topology",
-                      hosts=hosts, run_meta=meta, subnet=subnet)
+                      hosts=hosts, run_meta=meta, subnet=subnet, pinned_run=pinned)
 
     @app.get("/api/topology")
     def api_topology(request: Request):

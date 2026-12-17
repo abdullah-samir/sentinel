@@ -215,6 +215,38 @@ def test_two_phase_all_ports_stage2_carries_floored_timeout(tmp_path, monkeypatc
     assert "-p-" in stage2.split() and "--host-timeout 1800s" in stage2
 
 
+@pytest.mark.parametrize("spec", ["1-", "-65535", "T:1-", "1-65535"])
+def test_open_ended_and_full_range_custom_specs_get_all_floor(tmp_path, spec):
+    # A custom spec covering (nearly) all 65535 ports is the SAME scan as -p-,
+    # so it earns the full 1800s floor -- not the half floor, and never 300s.
+    # Open-ended ranges ('1-', '-65535', 'T:1-') must not silently parse to 0.
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=True, nmap_port_spec=spec), "10.0.0.0/24")
+    assert "--host-timeout 1800s" in args, (spec, args)
+
+
+def test_mid_open_range_is_broad_not_all(tmp_path):
+    # '40000-' spans ~25k ports: broad (900s), but not a full sweep (not 1800s).
+    args, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_fast=True, nmap_port_spec="40000-"), "10.0.0.0/24")
+    assert "--host-timeout 900s" in args
+
+
+def test_port_breadth_classifier_units():
+    # Direct unit coverage of the breadth classifier edge cases.
+    b = recon_mod._port_breadth
+    assert b(("all", None)) == "all"
+    assert b(("custom", "1-")) == "all"          # open-ended -> full range
+    assert b(("custom", "1-65535")) == "all"
+    assert b(("custom", "40000-")) == "broad"
+    assert b(("custom", "22,80,443")) == "narrow"
+    assert b(("custom", "T:")) == "narrow"        # bare protocol prefix -> 0 ports
+    assert b(("custom", "nonsense")) == "narrow"  # unparseable -> narrow, never crash
+    assert b(("top", 65535)) == "all"
+    assert b(("top", 5000)) == "broad"
+    assert b(("top", 100)) == "narrow"
+
+
 # --- arg construction: privilege gating -----------------------------------
 def test_full_with_privileged_has_sv_and_o(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
