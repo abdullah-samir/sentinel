@@ -151,6 +151,16 @@ OPTION_GROUPS = {
         {"key": "capture_max_packets", "label": "Max packets", "kind": "int",
          "default": 20000, "min": 1, "max": 10_000_000, "help": "Capture stop packet count."},
     ],
+    "blue.passive_intel": [
+        {"key": "passive_intel_interface", "label": "Capture interface", "kind": "text",
+         "default": "", "maxlen": 32, "pattern": r"^[A-Za-z0-9._:-]+$",
+         "help": "Interface Zeek reads passively. Blank = default-route iface. Live "
+                 "capture needs root or cap_net_raw on zeek — otherwise give a pcap."},
+        {"key": "passive_intel_pcap", "label": "Read from pcap (offline)", "kind": "text",
+         "default": "", "maxlen": 4096, "pattern": r"^[^\n\r\x00]*$",
+         "help": "Absolute path to a .pcap to analyze instead of live capture — the "
+                 "reliable way to run passive intel on a non-root appliance. Blank = live."},
+    ],
 }
 
 # Config attributes copied straight from options (besides the tristate/intensity
@@ -162,7 +172,14 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "nmap_min_rate", "nmap_traceroute", "nmap_reason",
                 "capture_seconds", "capture_iface",
                 "capture_filter", "capture_max_packets",
+                "passive_intel_interface", "passive_intel_pcap",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface")
+
+# Form fields that carry a SECRET: they must never be persisted (the launch
+# sidecar, the schedule store, the run JSON, the report) or echoed back. Kept
+# OFF the options dict by construction — handled only by credentials_from_form /
+# apply_credentials, and scrubbed defensively in save_launch.
+SECRET_FORM_FIELDS = ("scan_credentials",)
 
 
 def _steps(config, workflow: str) -> List[str]:
@@ -198,6 +215,8 @@ _DEFAULT_FROM_CONFIG = {
     "nmap_timing": "nmap_timing", "nmap_privileged": "nmap_privileged",
     "capture_seconds": "capture_seconds", "capture_iface": "capture_iface",
     "capture_filter": "capture_filter", "capture_max_packets": "capture_max_packets",
+    "passive_intel_interface": "passive_intel_interface",
+    "passive_intel_pcap": "passive_intel_pcap",
     "wifi_scan_seconds": "wifi_scan_seconds", "wifi_scan_channel": "wifi_scan_channel",
     "wifi_iface": "wifi_iface",
 }
@@ -365,6 +384,33 @@ def enrichment_from_options(core_config, workflow: str, options: dict):
     return resolve_options(profile=prof, overrides=overrides, config=core_config)
 
 
+def credentials_from_form(form: dict) -> str:
+    """The optional per-run credentials secret (user:pass) from the launch form, or
+    '' when absent/blank. Validated (length + user:pass shape) so a malformed value
+    is a 400, never a silent misconfig. The value NEVER enters the options dict —
+    the caller applies it onto the per-run Config via apply_credentials, so it is
+    not persisted to the launch sidecar, the schedule store, the run JSON, or the
+    report. Only used to flip core.credentials.has_credentials -> True so the
+    orchestrator's credentialed checks are not skipped at deep/paranoid/max depth."""
+    raw = (form.get("scan_credentials") or "").strip()
+    if not raw:
+        return ""
+    if len(raw) > 256:
+        raise ValueError("credentials are too long (max 256 characters)")
+    if ":" not in raw or not raw.split(":", 1)[0]:
+        raise ValueError("credentials must be in user:pass form")
+    return raw
+
+
+def apply_credentials(run_config, credentials: str):
+    """Return run_config with the per-run credentials secret applied (no mutation of
+    the passed config). '' leaves it unchanged. The secret lives ONLY on this
+    in-memory per-run Config, never on disk."""
+    if not credentials:
+        return run_config
+    return dataclasses.replace(run_config, scan_credentials=credentials)
+
+
 def config_from_options(core_config, options: dict):
     """Return a COPY of core_config with per-run overrides applied (no mutation)."""
     overrides = {}
@@ -500,9 +546,12 @@ def save_launch(config, run_id: str, workflow: str, target: str, options: dict) 
     if not p:
         return
     config.reports_dir.mkdir(parents=True, exist_ok=True)
+    # Defense-in-depth: a secret must never reach the sidecar even if a caller
+    # mistakenly folded one into options (credentials ride a separate path).
+    safe_opts = {k: v for k, v in (options or {}).items() if k not in SECRET_FORM_FIELDS}
     try:
         p.write_text(json.dumps({"workflow": workflow, "target": target,
-                                 "options": options}), encoding="utf-8")
+                                 "options": safe_opts}), encoding="utf-8")
     except OSError:
         pass
 

@@ -470,6 +470,7 @@
       'red.recon_nmap': ('scan', 'Recon (nmap)'),
       'red.wifi_scan': ('wifi', 'Wi-Fi scan'),
       'blue.capture_tshark': ('activity', 'Packet capture'),
+      'blue.passive_intel': ('eye', 'Passive intel (Zeek)'),
       'blue.esp_sensor': ('radio', 'ESP sensor')
     } %}
     {% for mod, specs in option_groups %}
@@ -498,6 +499,25 @@
     {% else %}
     <p class="muted">This workflow has no tunable options.</p>
     {% endfor %}
+    {# --- L6: per-run credentials (SECRET, never stored) ------------------ #}
+    <fieldset style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:14px 0">
+      <legend class="muted" style="font-size:12px;padding:0 6px">Credentials (optional)</legend>
+      <label for="scan_credentials" style="font-size:13px;display:block;margin-bottom:4px">
+        {{ icon('shield') }} Credentialed checks — <span class="muted">user:pass</span>
+      </label>
+      <input type="password" id="scan_credentials" name="scan_credentials"
+             autocomplete="new-password" spellcheck="false"
+             placeholder="user:pass — used only this run, never stored"
+             style="width:100%;max-width:360px"
+             value="">
+      <div class="muted" style="font-size:11px;margin-top:6px">
+        Unblocks authenticated enumeration when the chosen depth requests it
+        (deep / paranoid / max). It is <strong>not</strong> written to the report,
+        the re-run file, or any schedule, and never appears in logs. Scheduled scans
+        can't carry it.
+      </div>
+    </fieldset>
+
     {# --- L5: alert me + schedule ---------------------------------------- #}
     <fieldset style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:14px 0">
       <legend class="muted" style="font-size:12px;padding:0 6px">Alerts &amp; scheduling</legend>
@@ -676,6 +696,7 @@
     function refresh() {
       var data = new URLSearchParams(new FormData(form));
       data.set("workflow", workflow);
+      data.delete("scan_credentials");   // never transmit the secret on every keystroke
       fetch("/api/scan/estimate", { method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: data })
         .then(function (r) { return r.json(); }).then(applyEstimate).catch(function () {});
@@ -846,7 +867,7 @@
     var HANDLED = { csrf:1, target:1, workflow:1, goal:1, profile:1, scope:1,
       en_categories:1, en_nse_categories:1, en_max_depth:1, en_max_total_tasks:1,
       en_wall_clock_seconds:1, nmap_scan_type:1, alert:1, alert_conditions:1,
-      when:1, kind:1, dow:1, at:1 };
+      when:1, kind:1, dow:1, at:1, scan_credentials:1 };  // secret: never dumped
     var LABELS = { nmap_preset:"nmap preset", nmap_version:"version detection",
       nmap_version_intensity:"version intensity", nmap_os:"OS detection",
       nmap_ports:"ports", nmap_timing:"timing", wifi_iface:"Wi-Fi interface",
@@ -898,6 +919,8 @@
       if (prof) row("Depth", prof.value);
       var sc = document.getElementById("scan_scope");
       row("Scope", (sc && sc.value.trim()) ? sc.value.trim() : "none (active modules skipped)");
+      var cred = document.getElementById("scan_credentials");
+      if (cred && cred.value.trim()) row("Credentials", "provided (not stored)");
       if (document.querySelector(".en-cat")) row("Enrichment categories", countChecked(".en-cat") + " enabled");
       if (document.querySelector(".nse-cat")) { var nnse = countChecked(".nse-cat");
         row("NSE categories", nnse ? (nnse + " enabled") : "none"); }

@@ -280,12 +280,17 @@ def create_app(core_config: Optional[Config] = None,
         out.sort(key=lambda r: (r["phase"], r["name"]))
         return out
 
-    def _begin_run(workflow: str, target: str, options: dict):
+    def _begin_run(workflow: str, target: str, options: dict, credentials: str = ""):
         """Atomic check-and-set: claim the single run slot + register the LiveRun
         + wire the shared EventBus. Returns (run_id, run_config, events) or None
         if a run is already active. Shared by web triggers AND the scheduler, so
-        both register in the same live-state and the lock guarantees one run."""
+        both register in the same live-state and the lock guarantees one run.
+
+        `credentials` is an optional per-run secret (user:pass): it is applied onto
+        the in-memory run_config only and NEVER saved to the launch sidecar/report.
+        The scheduler calls without it, so scheduled runs never carry a secret."""
         run_config = launcher.config_from_options(core_config, options)
+        run_config = launcher.apply_credentials(run_config, credentials)
         enrich = launcher.enrichment_from_options(core_config, workflow, options)
         run_id = make_run_id(workflow, target)
         live = run_state.try_start(workflow, target, run_id)   # atomic under shared lock
@@ -514,11 +519,13 @@ def create_app(core_config: Optional[Config] = None,
         # Per-run options -> a COPY of the config (global config/core untouched).
         try:
             options = launcher.parse_options(core_config, workflow, form)
+            # Secret, kept OFF the options dict (never persisted/reported).
+            credentials = launcher.credentials_from_form(form)
         except ValueError as e:
             return error_page(request, 400, "Invalid option",
                               f"One of the scan options didn't validate: {e}. Head back to "
                               f"the scan page and adjust it.")
-        began = _begin_run(workflow, target, options)
+        began = _begin_run(workflow, target, options, credentials=credentials)
         if began is None:
             return error_page(request, 409, "Scan already running",
                               "A scan is already in progress — only one runs at a time. "
