@@ -113,6 +113,9 @@
   .finding{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--border)}
   .chip{flex:none;align-self:flex-start;color:#0E1420;font-weight:700;font-size:11px;
        text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:3px 8px;min-width:62px;text-align:center}
+  /* inline badge used for severity/KEV/device tags; each span sets its own bg+color */
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;
+       line-height:1.6;vertical-align:middle;white-space:nowrap}
   .f-title{font-weight:600}
   .f-detail{color:var(--muted);font-size:13px;margin-top:2px}
   pre.f-ev{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--border);
@@ -636,6 +639,30 @@
         {% for o in launch_options %}
         <tr><td>{{ o.label }}</td><td class="mono">{{ o.value }}</td></tr>
         {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {# Enrichment & scope — the follow-up-chaining config + the authorized boundary.
+     Always in the run JSON but previously never surfaced; matters most for CLI
+     runs that write no launcher sidecar (so have no Scan-options table above). #}
+  {% if stats.enrichment %}
+  {% set en = stats.enrichment %}
+  <div class="sec">
+    <h2>Enrichment &amp; scope</h2>
+    <table class="sortable">
+      <thead><tr><th>Setting</th><th>Value</th></tr></thead>
+      <tbody>
+        {% if en.profile %}<tr><td>Enrichment profile</td><td class="mono">{{ en.profile }}</td></tr>{% endif %}
+        {% if en.max_depth is not none %}<tr><td>Max depth</td><td class="mono">{{ en.max_depth }}{% if en.max_depth == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
+        {% if en.max_total_tasks is not none %}<tr><td>Max tasks</td><td class="mono">{{ en.max_total_tasks }}{% if en.max_total_tasks == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
+        {% if en.wall_clock_seconds is not none %}<tr><td>Wall-clock budget (s)</td><td class="mono">{{ en.wall_clock_seconds }}{% if en.wall_clock_seconds == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
+        {% if en.enabled_categories %}<tr><td>Enrichment categories</td><td class="mono">{{ en.enabled_categories | join(', ') }}</td></tr>{% endif %}
+        {% if en.nse_categories %}<tr><td>NSE categories</td><td class="mono">{{ en.nse_categories | join(', ') }}</td></tr>{% endif %}
+        {% if en.credentialed is defined %}<tr><td>Credentialed checks</td><td class="mono">{{ "yes" if en.credentialed else "no" }}</td></tr>{% endif %}
+        {% if en.auto_authorize_in_scope is defined %}<tr><td>Auto-authorize in-scope</td><td class="mono">{{ "yes" if en.auto_authorize_in_scope else "no" }}</td></tr>{% endif %}
+        {% if stats.scope %}<tr><td>Authorized scope</td><td class="mono">{{ stats.scope | join(', ') }}</td></tr>{% endif %}
       </tbody>
     </table>
   </div>

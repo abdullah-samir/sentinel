@@ -169,6 +169,101 @@ def test_empty_run_has_no_network_map():
     assert "## Network map" not in eng.render_markdown(ctx)
 
 
+# --- report-audit fixes ----------------------------------------------------
+_AUDIT_RUN = {
+    "schema_version": 1, "run_id": "20260101T010000_full_spectrum_audit0",
+    "workflow": "full_spectrum", "target": "10.10.1.0/24",
+    "started_at": "2026-01-01T01:00:00Z", "finished_at": "2026-01-01T01:05:00Z",
+    "findings": [
+        {"finding_id": "f-1", "module": "red.recon_nmap", "type": "open_service",
+         "severity": "high", "target": "10.10.1.5", "title": "SMB exposed",
+         "detail": "file sharing reachable", "evidence": "139/tcp netbios-ssn",
+         "tags": ["port:139"]},
+    ],
+    "assets": [
+        {"ip": "10.10.1.5", "alive": True, "kind": "host", "open_ports": [139]},
+        {"ip": "10.10.1.6", "alive": True, "kind": "host", "open_ports": [80]},
+        {"ip": "AA:BB:CC:DD:EE:01", "alive": True, "kind": "wifi_ap", "vendor": "x"},
+        {"ip": "AA:BB:CC:DD:EE:02", "alive": True, "kind": "wifi_client", "vendor": "y"},
+        {"ip": "esp:/dev/ttyACM0", "alive": True, "kind": "esp_sensor"},
+    ],
+    # stats.hosts_up inflated to ALL kinds (2 host + 3 non-host) — the report must
+    # reconcile the KPI to the 2 alive host-kind assets.
+    "stats": {"hosts_up": 5, "scope": ["10.10.1.0/24"],
+              "enrichment": {"profile": "max", "max_depth": 10, "max_total_tasks": 100,
+                             "wall_clock_seconds": 1000,
+                             "enabled_categories": ["detect", "cve_match", "nse"],
+                             "nse_categories": ["default", "vuln"],
+                             "credentialed": True},
+              "findings_by_severity": {"critical": 0, "high": 1, "medium": 0,
+                                       "low": 0, "info": 0}},
+}
+
+
+def test_hosts_up_counts_alive_host_kind_only():
+    # KPI reconciled with the host inventory (2), not stats.hosts_up (5, all kinds).
+    ctx = eng.build_context(_AUDIT_RUN)
+    assert ctx["stats"]["hosts_up"] == 2
+    assert len(ctx["inventory"]) == 2                 # inventory agrees
+
+
+def test_network_map_counts_link_layer_devices():
+    # The 3 non-host (no-IP) assets feed the map's maconly count + caption.
+    ctx = eng.build_context(_AUDIT_RUN)
+    assert ctx["topology"]["maconly_count"] == 3
+    assert "link-layer" in ctx["topology"]["caption"]
+    assert "+3 link-layer" in ctx["topology"]["caption"]
+
+
+def test_pill_badge_css_present_in_html():
+    # .pill badges (severity/KEV/device tags) must be styled in the self-contained
+    # report; the class lived only in the dashboard CSS, which the report never links.
+    html = eng.render_html(eng.build_context(_AUDIT_RUN))
+    assert ".pill{" in html
+
+
+def test_enrichment_and_scope_section_rendered():
+    ctx = eng.build_context(_AUDIT_RUN)
+    html = eng.render_html(ctx)
+    assert "Enrichment &amp; scope" in html
+    assert "Enrichment profile" in html and "max" in html
+    assert "10.10.1.0/24" in html                     # authorized scope shown
+    md = eng.render_markdown(ctx)
+    assert "## Enrichment & scope" in md
+    assert "Enrichment profile" in md
+
+
+def test_enrichment_section_absent_when_no_enrichment_stats():
+    run = {**_AUDIT_RUN, "stats": {k: v for k, v in _AUDIT_RUN["stats"].items()
+                                   if k != "enrichment"}}
+    html = eng.render_html(eng.build_context(run))
+    assert "Enrichment &amp; scope" not in html
+
+
+def test_markdown_finding_detail_not_glued_to_evidence():
+    # trim_blocks strips the newline after a block tag; the detail must render inline
+    # (not via {% if %}) so the evidence sub-bullet stays on its own line.
+    md = eng.render_markdown(eng.build_context(_AUDIT_RUN))
+    title_lines = [ln for ln in md.splitlines()
+                   if ln.lstrip().startswith("- **[") and "SMB exposed" in ln]
+    assert title_lines, "finding title line not found"
+    for ln in title_lines:
+        assert "- evidence:" not in ln                # not glued onto the title
+        assert "file sharing reachable" in ln         # detail folded inline (intended)
+    # the evidence is present as its own nested bullet
+    assert any(ln.strip().startswith("- evidence:") and "139/tcp" in ln
+               for ln in md.splitlines())
+
+
+def test_persisted_enrichment_option_labels_resolve():
+    # the launcher persists these NORMALIZED keys; each must have a real label
+    # (not the ugly lowercased k.replace fallback).
+    for k in ("enabled_categories", "nse_categories", "max_depth", "max_total_tasks",
+              "wall_clock_seconds", "goal"):
+        assert k in eng._OPTION_LABELS, k
+        assert eng._OPTION_LABELS[k] != k.replace("_", " ")
+
+
 # --- empty states ---------------------------------------------------------
 def test_empty_run_renders_cleanly():
     ctx = eng.build_context(EMPTY)

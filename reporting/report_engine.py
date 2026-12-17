@@ -380,7 +380,12 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
             "score": sc,
         })
 
-    hosts_up = int(stats.get("hosts_up", sum(1 for a in host_assets if a.get("alive"))))
+    # "Hosts up" counts ALIVE host-kind assets, reconciling the hero KPI with the
+    # Asset-inventory table and Network map (both host-kind). The stored stats.hosts_up
+    # counts every asset kind (wifi_ap/wifi_client/esp), which overcounts here; only
+    # fall back to it when there are no host-kind assets at all (e.g. a wifi-only run).
+    hosts_up = (sum(1 for a in host_assets if a.get("alive")) if host_assets
+                else int(stats.get("hosts_up", 0)))
     assets_total = int(stats.get("assets_total", len(assets)))
     findings_total = int(stats.get("findings_total", len(findings)))
 
@@ -504,11 +509,15 @@ def build_context(run: dict, diff: Optional[dict] = None, *,
         scanner_ips = frozenset(local_ips())
     except Exception:  # noqa: BLE001 — a probe hiccup must not break the report
         scanner_ips = frozenset()
+    # Link-layer-only devices (Wi-Fi APs/clients, ESP sensors) are non-host-kind and
+    # never enter `hosts`, so pass their count through for the map's "+N link-layer
+    # devices (no IP)" caption (which otherwise always reads zero).
+    non_host = max(0, len(assets) - len(host_assets))
     topology = build_network_map(
         hosts, run.get("target", ""),
         relationships=(discovery.get("relationships") or None),
         scope=(stats.get("scope") if isinstance(stats.get("scope"), list) else None),
-        scanner_ips=scanner_ips)
+        scanner_ips=scanner_ips, maconly_extra=non_host)
 
     start, finish = run.get("started_at", ""), run.get("finished_at", "")
     # A run is "interrupted" when a module reported partial results (recon salvage)
@@ -637,6 +646,14 @@ _OPTION_LABELS = {
     "passive_intel_pcap": "Passive pcap source", "passive_intel_scope": "Passive in-scope CIDRs",
     "ids_interface": "IDS monitor interface", "ids_pcap": "IDS pcap source",
     "ids_scope": "IDS HOME_NET", "profile": "Enrichment profile",
+    "goal": "Scan goal",
+    # The launcher's parse_options PERSISTS enrichment options under these
+    # normalized keys (not the en_* form-field names), so the report must label
+    # the normalized keys or they fall through to an ugly lowercased fallback.
+    "enabled_categories": "Enrichment categories", "nse_categories": "NSE categories",
+    "max_depth": "Max depth", "max_total_tasks": "Max tasks",
+    "wall_clock_seconds": "Wall-clock budget (s)",
+    # legacy/defensive: raw form-field names, in case an older sidecar used them.
     "en_categories": "Enrichment categories", "en_nse_categories": "NSE categories",
     "en_max_depth": "Max depth", "en_max_total_tasks": "Max tasks",
     "en_wall_clock_seconds": "Wall-clock budget (s)", "capture_seconds": "Capture seconds",

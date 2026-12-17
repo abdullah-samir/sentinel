@@ -209,12 +209,18 @@ def _dominant_24(l3: List[dict],
 def build_network_map(hosts: List[dict], run_target: str, *,
                       relationships: Optional[dict] = None,
                       scope: Optional[list] = None,
-                      scanner_ips: frozenset = frozenset()) -> Optional[dict]:
+                      scanner_ips: frozenset = frozenset(),
+                      maconly_extra: int = 0) -> Optional[dict]:
     """Return a dict of inline-SVG network visuals + text fallback, or None when
-    there is no L3 IPv4 host to draw (section omitted, like provenance)."""
+    there is no L3 IPv4 host to draw (section omitted, like provenance).
+
+    `maconly_extra` counts link-layer-only devices the caller holds that never
+    reach this host list (Wi-Fi APs/clients, ESP sensors — no IP), so the caption's
+    '+N link-layer devices (no IP)' reflects them instead of always reading zero."""
     l3, maconly = _l3_hosts(hosts or [])
     if not l3:
         return None
+    maconly += max(0, int(maconly_extra or 0))
 
     scope_nets = [n for n in (_network(c) for c in (scope or [])) if n is not None]
     primary = None

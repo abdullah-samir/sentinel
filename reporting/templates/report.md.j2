@@ -86,7 +86,7 @@ _+{{ topology.exposure_more }} more services._
 {% endif %}
 
 {% for f in h.findings %}
-- **[{{ f.severity }}]** {{ f.title | mdsan }}{% if f.detail %} — {{ f.detail | mdsan }}{% endif %}
+- **[{{ f.severity }}]** {{ f.title | mdsan }}{{ (" — " ~ (f.detail | mdsan)) if f.detail else "" }}
   - evidence: `{{ f.evidence | mdsan }}`
 {% if f.remediation %}  - fix: {{ f.remediation.fix | mdsan }} _{{ f.remediation.risk | mdsan }}_
 {% endif %}
@@ -150,6 +150,22 @@ Run duration ~{{ resource_graph.duration_s }}s. Peak Pi resource use (the HTML r
 |---|---|
 {% for o in launch_options %}| {{ o.label | mdsan }} | `{{ o.value | mdsan }}` |
 {% endfor %}
+{% endif %}
+{% if stats.enrichment %}
+{% set en = stats.enrichment %}
+## Enrichment & scope
+
+| Setting | Value |
+|---|---|
+{% if en.profile %}| Enrichment profile | `{{ en.profile | mdsan }}` |
+{% endif %}{% if en.max_depth is not none %}| Max depth | {{ en.max_depth }}{% if en.max_depth == 0 %} (uncapped){% endif %} |
+{% endif %}{% if en.max_total_tasks is not none %}| Max tasks | {{ en.max_total_tasks }}{% if en.max_total_tasks == 0 %} (uncapped){% endif %} |
+{% endif %}{% if en.wall_clock_seconds is not none %}| Wall-clock budget (s) | {{ en.wall_clock_seconds }}{% if en.wall_clock_seconds == 0 %} (uncapped){% endif %} |
+{% endif %}{% if en.enabled_categories %}| Enrichment categories | {{ en.enabled_categories | join(', ') | mdsan }} |
+{% endif %}{% if en.nse_categories %}| NSE categories | {{ en.nse_categories | join(', ') | mdsan }} |
+{% endif %}{% if en.credentialed is defined %}| Credentialed checks | {{ "yes" if en.credentialed else "no" }} |
+{% endif %}{% if stats.scope %}| Authorized scope | `{{ stats.scope | join(', ') | mdsan }}` |
+{% endif %}
 {% endif %}
 {% if pcap %}
 ## Captured traffic
