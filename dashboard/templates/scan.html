@@ -109,15 +109,6 @@
       </div>
     {% endfor %}
 
-    {# live, honest scope estimate (categories + drivers, never fake minutes) #}
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
-      <span class="muted" style="font-size:12px" title="Whole-scan estimate: nmap recon + enrichment chaining + NSE + any passive capture, folding in every option you pick. Relative scope, not a clock.">Estimated scope (whole scan):</span>
-      <span id="scan-estimate" class="est-badge cat-{{ scan_estimate.category }}"
-            data-cat="{{ scan_estimate.category }}" data-intrusive="{{ '1' if scan_estimate.intrusive else '0' }}">
-        <span class="dot"></span><span id="est-cat">{{ scan_estimate.category }}</span><span id="est-drivers" class="muted" style="font-weight:400">{% if scan_estimate.drivers %} · {{ scan_estimate.drivers|join(', ') }}{% endif %}</span><span id="est-intrusive">{% if scan_estimate.intrusive %} · <span style="color:var(--orange)">intrusive</span>{% endif %}</span>
-      </span>
-    </div>
-
     {% if not privileged %}
     <div class="banner warn" style="font-size:12px;margin:8px 0">
       Privileged options (SYN&nbsp;-sS, UDP&nbsp;-sU, OS&nbsp;-O) are off — enable
@@ -361,6 +352,25 @@
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     <input type="hidden" name="workflow" value="{{ workflow }}">
     <input type="hidden" name="goal" value="{{ selected_goal }}">
+
+    {# live, whole-scan scope estimate — top-level (folds recon + enrichment + NSE +
+       capture) and live-updates for EVERY workflow. The recon readout reflects the
+       derived -sV / -O / technique / ports the profile+preset+depth actually pick.
+       Guarded with `is defined` so a macro import-with-context (schedule.html) that
+       renders this block without the estimate context doesn't crash. #}
+    {% if scan_estimate is defined %}
+    <div id="scan-estimate-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px;padding:10px 12px;border:1px solid var(--border);border-radius:10px">
+      <span class="muted" style="font-size:12px;font-weight:600" title="Whole-scan estimate: nmap recon + enrichment chaining + NSE + any passive capture, folding in every option you pick. Relative scope, not a clock.">Estimated scope (whole scan):</span>
+      <span id="scan-estimate" class="est-badge cat-{{ scan_estimate.category }}"
+            data-cat="{{ scan_estimate.category }}" data-intrusive="{{ '1' if scan_estimate.intrusive else '0' }}">
+        <span class="dot"></span><span id="est-cat">{{ scan_estimate.category }}</span><span id="est-drivers" class="muted" style="font-weight:400">{% if scan_estimate.drivers %} · {{ scan_estimate.drivers|join(', ') }}{% endif %}</span><span id="est-intrusive">{% if scan_estimate.intrusive %} · <span style="color:var(--orange)">intrusive</span>{% endif %}</span>
+      </span>
+      <span id="est-recon" class="muted" style="font-size:12px;flex-basis:100%;margin:0">
+        {%- if scan_estimate.effective %}Recon: {{ scan_estimate.effective.techniques|join(' · ') }} · {{ scan_estimate.effective.ports }} · service detection {{ 'on' if scan_estimate.effective.version else 'off' }} · OS {{ 'on' if scan_estimate.effective.os else 'off' }}{% endif -%}
+      </span>
+    </div>
+    {% endif %}
+
     <div style="margin-bottom:14px">
       <label for="scan_target" style="display:block;font-weight:600;font-size:13px">2 · Target</label>
       <input id="scan_target" name="target" value="{{ prefill.target }}"
@@ -648,7 +658,8 @@
   })();
   </script>
 
-  {% if 'red.recon_nmap' in (option_groups | map(attribute=0) | list) %}
+  {# Whole-scan estimate updater — runs for EVERY workflow (not just recon). The
+     syncIntensity/syncTech helpers null-guard, so they're safe when no nmap panel. #}
   <script>
   (function () {
     "use strict";
@@ -693,6 +704,22 @@
       box.setAttribute("data-cat", e.category || "");
       box.setAttribute("data-intrusive", e.intrusive ? "1" : "0");
       box.className = "est-badge cat-" + (e.category || "moderate");
+      // Reflect the DERIVED recon settings (what -sV/-O/technique/ports resolve to
+      // under the chosen profile+preset+depth) — so the controls' effective state
+      // is visible even when a box shows the blank "scan-scope default".
+      var rec = document.getElementById("est-recon");
+      if (rec) {
+        var ef = e.effective;
+        if (ef && ef.techniques) {
+          rec.textContent = "Recon: " + ef.techniques.join(" \u00b7 ") + " \u00b7 "
+            + ef.ports + " \u00b7 service detection " + (ef.version ? "on" : "off")
+            + " \u00b7 OS " + (ef.os ? "on" : "off")
+            + (ef.intensity != null ? " \u00b7 intensity " + ef.intensity : "")
+            + (ef.scripts ? " \u00b7 NSE scripts" : "");
+        } else {
+          rec.textContent = "";   // non-recon workflow: no nmap readout
+        }
+      }
     }
     function refresh() {
       var data = new URLSearchParams(new FormData(form));
@@ -713,7 +740,6 @@
     syncTech(null);
   })();
   </script>
-  {% endif %}
 
   <!-- scan summary / confirm modal -->
   <div class="modal-scrim" id="scan-modal" role="dialog" aria-modal="true" aria-labelledby="sum-title">

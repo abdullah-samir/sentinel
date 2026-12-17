@@ -585,7 +585,18 @@ def global_estimate(core_config, workflow: str, options: dict, target: str = "")
     for d in drivers:
         if d not in seen:
             seen.append(d)
-    return {"category": _ORDER[idx], "drivers": seen, "intrusive": intrusive}
+    out = {"category": _ORDER[idx], "drivers": seen, "intrusive": intrusive}
+    # Effective recon settings (so the launcher reflects the derived -sV / -O /
+    # technique / ports the profile+preset+depth decide). Only when recon runs.
+    if "red.recon_nmap" in steps:
+        try:
+            from plugins.red.recon_nmap import effective_recon
+            eff = effective_recon(cfg, target or "")
+        except Exception:  # noqa: BLE001
+            eff = {}
+        if eff:
+            out["effective"] = eff
+    return out
 
 
 # --- launch sidecar (for re-run prefill) ----------------------------------

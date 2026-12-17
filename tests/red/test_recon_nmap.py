@@ -795,6 +795,25 @@ def test_estimator_is_honest_categories_not_minutes(tmp_path):
     assert isinstance(e["drivers"], list) and isinstance(e["intrusive"], bool)
 
 
+def test_effective_recon_summary_reflects_derived_state(tmp_path):
+    from plugins.red.recon_nmap import effective_recon
+    # full (version-on) mode -> readout says service detection on
+    full = effective_recon(make_ctx(tmp_path, nmap_fast=False).config, "10.0.0.5")
+    assert full["version"] is True and full["techniques"]
+    assert isinstance(full["ports"], str) and full["ports"]
+    # fast mode -> service detection off (nothing to version-match later)
+    fast = effective_recon(make_ctx(tmp_path, nmap_fast=True).config, "10.0.0.5")
+    assert fast["version"] is False
+    # OS only when privileged + requested
+    osd = effective_recon(
+        make_ctx(tmp_path, nmap_fast=False, nmap_privileged=True, nmap_os=True).config,
+        "10.0.0.5")
+    assert osd["os"] is True
+    # all-ports preset is reflected in the ports label
+    allp = effective_recon(make_ctx(tmp_path, nmap_all_ports=True).config, "10.0.0.5")
+    assert "all" in allp["ports"]
+
+
 def test_full_audit_default_is_not_deep(tmp_path):
     a, _ = ReconNmap()._build_args(make_ctx(tmp_path), "10.0.0.5")   # default config
     assert "-p-" not in a

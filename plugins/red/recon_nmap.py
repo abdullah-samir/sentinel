@@ -648,6 +648,45 @@ def estimate_cost(config, target: str = "") -> dict:
     return {"category": category, "drivers": drivers, "intrusive": intrusive}
 
 
+# Human-facing nmap flag -> label, for the launcher's effective-state readout.
+_TECH_LABEL = {"-sS": "SYN", "-sT": "connect", "-sA": "ACK", "-sU": "UDP",
+               "-sn": "ping-only"}
+
+
+def effective_recon(config, target: str = "") -> dict:
+    """Resolve the recon plan that WILL run under `config` and return a compact,
+    human-facing summary — so the launcher can REFLECT the derived -sV / -O /
+    technique / port state (which the profile + preset + depth decide) instead of
+    leaving the raw controls showing a blank 'scan-scope default'. Never raises."""
+    try:
+        privileged = bool(getattr(config, "nmap_privileged", False))
+        plan = _resolve_plan(config, target or "", privileged)
+    except Exception:  # noqa: BLE001 — a readout must never break the page
+        return {}
+    kind, val = plan.get("ports", ("top", 1000))
+    if kind == "all":
+        ports = "all 65535"
+    elif kind == "top":
+        ports = "top %s" % val
+    elif kind == "custom":
+        ports = "custom (%s)" % (val or "")
+    else:
+        ports = str(val or kind)
+    if plan.get("ping_only"):
+        techs = ["ping-only (no ports)"]
+    else:
+        techs = [_TECH_LABEL.get(t, t) for t in plan.get("techniques", [])]
+    return {
+        "version": bool(plan.get("version")),
+        "os": bool(plan.get("os")),
+        "techniques": techs,
+        "ports": ports,
+        "intensity": plan.get("intensity") if plan.get("version") else None,
+        "scripts": bool((plan.get("scripts") or "").strip()),
+        "timing": plan.get("timing") or "",
+    }
+
+
 @register
 class ReconNmap(Module):
     manifest = Manifest(

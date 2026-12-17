@@ -152,6 +152,51 @@ def test_estimate_endpoint_requires_auth(tmp_path):
     assert r.status_code == 401
 
 
+# --- estimate relocated to the top + reflects derived recon state ------------
+def test_estimate_bar_is_top_level_above_target(tmp_path):
+    body = _page(tmp_path)
+    assert 'id="scan-estimate-bar"' in body
+    # the whole-scan estimate sits ABOVE the target input (top of the form),
+    # no longer buried inside the nmap recon panel
+    assert body.index('id="scan-estimate-bar"') < body.index('id="scan_target"')
+
+
+def test_effective_recon_readout_rendered_for_recon(tmp_path):
+    body = _page(tmp_path)                       # quick_recon
+    assert 'id="est-recon"' in body
+    assert "service detection" in body           # the derived -sV state is shown
+    assert "OS o" in body                        # "OS on"/"OS off"
+
+
+def test_estimate_updater_runs_for_non_recon_workflow(tmp_path):
+    # the estimate script is no longer gated on recon — it ships (and live-updates)
+    # for EVERY workflow, so the top estimate bar is never dead.
+    body = _wifi_page(tmp_path)                   # wifi_scan: no nmap panel
+    assert 'id="scan-estimate"' in body
+    assert "/api/scan/estimate" in body          # updater present
+    assert '{% if' not in body                    # no leaked Jinja (gate removed)
+
+
+def test_global_estimate_effective_only_when_recon(tmp_path):
+    from dashboard import launcher
+    core_config, _, _ = make_env(tmp_path)
+    rec = launcher.global_estimate(core_config, "quick_recon", {}, "10.0.0.5")
+    assert "effective" in rec and "version" in rec["effective"]
+    assert rec["effective"]["techniques"]        # non-empty technique list
+    wifi = launcher.global_estimate(core_config, "wifi_scan", {}, "")
+    assert "effective" not in wifi               # no recon step -> no readout
+
+
+def test_estimate_endpoint_returns_effective(tmp_path):
+    _, _, app = make_env(tmp_path)
+    c = TestClient(app)
+    login_csrf(c)
+    est = c.post("/api/scan/estimate",
+                 data={"workflow": "quick_recon", "target": "10.0.0.5"}).json()
+    assert "effective" in est
+    assert set(est["effective"]) >= {"version", "os", "techniques", "ports"}
+
+
 # --- Priority 1 widgets: render + real submitting fields preserved -----------
 def _wifi_page(tmp_path):
     _, _, app = make_env(tmp_path)
