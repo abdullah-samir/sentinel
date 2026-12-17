@@ -127,6 +127,38 @@ rules:
     category: dns_discovery
     max_fanout: 25
 
+  # (E4b) FEED cert/dns discovery. An in-scope HTTPS service -> red.name_discovery
+  # grabs its TLS cert with tlsx (fallback: skips a host|port that already has a
+  # tls_cert fact, so it never duplicates red.detect's cert) and emits a tls_cert
+  # fact (CN+SAN) -> fires vhost-from-cert. Fires on `service` (never its own
+  # tls_cert/host output), scope-locked fail-closed. Category cert_discovery.
+  - id: name-cert-grab
+    when:
+      kind: service
+      any_of:
+        - name: {in: [https, https-alt, ssl, "ssl/http", imaps, pop3s, smtps, ldaps, ftps]}
+        - port: {in: [443, 8443, 9443, 4443, 993, 995, 465, 636, 990, 989]}
+    run: red.name_discovery
+    target_from: host
+    port_from: port
+    tags: [name, cert, cert_discovery]
+    category: cert_discovery
+    max_fanout: 25
+
+  # (E4b) Any in-scope host -> red.name_discovery reverse-DNS (PTR) resolves it to a
+  # name and merges that onto the host fact (key=ip, NO in_scope marker) -> fires
+  # vhost-from-dns. The merged fact can't re-trigger recon-discovered-host (needs
+  # in_scope:true) and the module dedups on per-run scratch, so no loop. Category
+  # dns_discovery.
+  - id: name-reverse-dns
+    when:
+      kind: host
+    run: red.name_discovery
+    target_from: ip
+    tags: [name, dns, dns_discovery]
+    category: dns_discovery
+    max_fanout: 50
+
   # (E5) A version-based CVE candidate -> VERIFY it with a CVE-specific nuclei
   # template (scope-locked; intrusive gated). A match upgrades the candidate to
   # "confirmed (verified)". Category cve_verify. cve_verify emits vuln facts with

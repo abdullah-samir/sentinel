@@ -212,6 +212,15 @@ class Config:
     vhost_max_targets: int = 100                    # per-run vhost-probe budget
     vhost_timeout_seconds: int = 10                 # per-probe timeout
 
+    # --- Scan Engine v4 (E4b): FEED cert/dns discovery (red.name_discovery) --
+    # Reverse-DNS in-scope hosts -> host(hostname) facts, and grab TLS certs on
+    # in-scope HTTPS services that still have no tls_cert fact -> tls_cert facts.
+    # Closes the gap where nothing resolved active-recon hosts to names and certs
+    # only appeared when pd_scan/passive Zeek happened to run.
+    name_discovery_enabled: bool = True             # module master switch
+    name_discovery_max_targets: int = 256           # per-run resolve/grab budget
+    name_discovery_timeout_seconds: int = 6         # per reverse-DNS / cert grab
+
     # --- Scan Engine v4 (E5): CVE verification + exploit availability (red.cve_verify)
     cve_verify_enabled: bool = True                 # nuclei verification of version CVEs
     exploit_lookup_enabled: bool = True             # offline searchsploit lookup
@@ -492,6 +501,9 @@ class Config:
         _env_bool(cfg, "vhost_enum_enabled", "SENTINEL_VHOST_ENABLED")
         _env_int(cfg, "vhost_max_targets", "SENTINEL_VHOST_MAX_TARGETS")
         _env_int(cfg, "vhost_timeout_seconds", "SENTINEL_VHOST_TIMEOUT")
+        _env_bool(cfg, "name_discovery_enabled", "SENTINEL_NAME_DISCOVERY_ENABLED")
+        _env_int(cfg, "name_discovery_max_targets", "SENTINEL_NAME_DISCOVERY_MAX_TARGETS")
+        _env_int(cfg, "name_discovery_timeout_seconds", "SENTINEL_NAME_DISCOVERY_TIMEOUT")
         _env_bool(cfg, "cve_verify_enabled", "SENTINEL_CVE_VERIFY_ENABLED")
         _env_bool(cfg, "exploit_lookup_enabled", "SENTINEL_EXPLOIT_LOOKUP_ENABLED")
         _env_int(cfg, "cve_verify_max", "SENTINEL_CVE_VERIFY_MAX")
