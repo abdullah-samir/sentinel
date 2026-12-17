@@ -160,6 +160,23 @@ OPTION_GROUPS = {
          "default": "", "maxlen": 4096, "pattern": r"^[^\n\r\x00]*$",
          "help": "Absolute path to a .pcap to analyze instead of live capture — the "
                  "reliable way to run passive intel on a non-root appliance. Blank = live."},
+        {"key": "passive_intel_scope", "label": "In-scope CIDR(s)", "kind": "text",
+         "default": "", "maxlen": 200, "pattern": r"^[0-9A-Fa-f:.,/\s-]*$",
+         "help": "CIDR/IP list marked in-scope among what Zeek passively observes. "
+                 "Blank = nothing in scope (observed hosts are never actively probed)."},
+    ],
+    "blue.ids_monitor": [
+        {"key": "ids_interface", "label": "Monitor interface", "kind": "text",
+         "default": "", "maxlen": 32, "pattern": r"^[A-Za-z0-9._:-]+$",
+         "help": "Interface Suricata watches. Blank = default-route iface. Live mode "
+                 "needs root or cap_net_raw on suricata — otherwise give a pcap."},
+        {"key": "ids_pcap", "label": "Read from pcap (offline)", "kind": "text",
+         "default": "", "maxlen": 4096, "pattern": r"^[^\n\r\x00]*$",
+         "help": "Absolute path to a .pcap to run the ruleset against offline. Blank = live."},
+        {"key": "ids_scope", "label": "HOME_NET CIDR(s)", "kind": "text",
+         "default": "", "maxlen": 200, "pattern": r"^[0-9A-Fa-f:.,/\s-]*$",
+         "help": "Suricata HOME_NET (the networks it defends). Blank = no active follow-up. "
+                 "Needs a cached ruleset first (run `sentinel ids-update`)."},
     ],
 }
 
@@ -172,7 +189,8 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "nmap_min_rate", "nmap_traceroute", "nmap_reason",
                 "capture_seconds", "capture_iface",
                 "capture_filter", "capture_max_packets",
-                "passive_intel_interface", "passive_intel_pcap",
+                "passive_intel_interface", "passive_intel_pcap", "passive_intel_scope",
+                "ids_interface", "ids_pcap", "ids_scope",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface")
 
 # Form fields that carry a SECRET: they must never be persisted (the launch
@@ -216,7 +234,8 @@ _DEFAULT_FROM_CONFIG = {
     "capture_seconds": "capture_seconds", "capture_iface": "capture_iface",
     "capture_filter": "capture_filter", "capture_max_packets": "capture_max_packets",
     "passive_intel_interface": "passive_intel_interface",
-    "passive_intel_pcap": "passive_intel_pcap",
+    "passive_intel_pcap": "passive_intel_pcap", "passive_intel_scope": "passive_intel_scope",
+    "ids_interface": "ids_interface", "ids_pcap": "ids_pcap", "ids_scope": "ids_scope",
     "wifi_scan_seconds": "wifi_scan_seconds", "wifi_scan_channel": "wifi_scan_channel",
     "wifi_iface": "wifi_iface",
 }

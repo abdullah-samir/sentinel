@@ -115,10 +115,25 @@ def test_passive_intel_options_flow_to_config(tmp_path):
     cfg, _, _ = _env(tmp_path)
     opts = launcher.parse_options(cfg, "vuln_audit",
                                   {"passive_intel_interface": "wlan0",
-                                   "passive_intel_pcap": "/data/cap.pcap"})
+                                   "passive_intel_pcap": "/data/cap.pcap",
+                                   "passive_intel_scope": "10.10.1.0/24"})
     run_cfg = launcher.config_from_options(cfg, opts)
     assert run_cfg.passive_intel_interface == "wlan0"
     assert run_cfg.passive_intel_pcap == "/data/cap.pcap"
+    assert run_cfg.passive_intel_scope == "10.10.1.0/24"
+
+
+def test_ids_monitor_options_flow_to_config(tmp_path):
+    cfg, _, _ = _env(tmp_path, steps="red.recon_nmap, blue.ids_monitor")
+    groups = dict(launcher.workflow_option_groups(cfg, "vuln_audit"))
+    assert "blue.ids_monitor" in groups
+    opts = launcher.parse_options(cfg, "vuln_audit",
+                                  {"ids_interface": "eth0", "ids_pcap": "/data/ids.pcap",
+                                   "ids_scope": "10.10.1.0/24"})
+    run_cfg = launcher.config_from_options(cfg, opts)
+    assert run_cfg.ids_interface == "eth0"
+    assert run_cfg.ids_pcap == "/data/ids.pcap"
+    assert run_cfg.ids_scope == "10.10.1.0/24"
 
 
 # --- the scan page renders the masked field + passive panel ---------------
