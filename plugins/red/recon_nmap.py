@@ -718,6 +718,33 @@ def effective_recon(config, target: str = "") -> dict:
     }
 
 
+def _scan_descriptor(plan: dict) -> str:
+    """Honest one-line description of what the resolved plan WILL actually do, for the
+    run log. The raw fast/full base flag alone is misleading once the depth/profile has
+    derived -sV / -O / all-ports / thorough-discovery on top of it — e.g. a /24 keeps
+    the 'fast' base sizing yet runs -p- + -sV + -O, so logging 'fast mode' reads as if
+    the scan were shallow when it is the heaviest one."""
+    kind, val = plan.get("ports", ("top", 0))
+    if kind == "all":
+        parts = ["all 65535 ports"]
+    elif kind == "top":
+        parts = [f"top-{val} ports"]
+    elif kind == "custom":
+        parts = ["custom ports"]
+    else:
+        parts = ["ports"]
+    techs = [_TECH_LABEL.get(t, t) for t in plan.get("techniques", [])]
+    if techs:
+        parts.append("/".join(techs))
+    if plan.get("version"):
+        parts.append("-sV")
+    if plan.get("os"):
+        parts.append("-O")
+    if plan.get("thorough_discovery"):
+        parts.append("thorough discovery")
+    return " + ".join(parts)
+
+
 @register
 class ReconNmap(Module):
     manifest = Manifest(
@@ -921,15 +948,15 @@ class ReconNmap(Module):
         if (bool(getattr(ctx.config, "nmap_two_phase", True))
                 and not plan["ping_only"] and tcp_present):
             return self._run_two_phase(ctx, target, plan, fast)
-        return self._run_single_pass(ctx, target, arguments, fast)
+        return self._run_single_pass(ctx, target, arguments, plan)
 
     # --- single-pass (the pre-P3 path; byte-identical when two-phase off) --
-    def _run_single_pass(self, ctx, target: str, arguments: str, fast: bool) -> None:
+    def _run_single_pass(self, ctx, target: str, arguments: str, plan: dict) -> None:
         import nmap
 
         arguments = arguments + self._exclude_arg(target)   # never scan ourselves/edges
-        ctx.log.info("recon: scanning %s (%s mode) — nmap %s",
-                     target, "fast" if fast else "full", arguments)
+        ctx.log.info("recon: scanning %s (%s) — nmap %s",
+                     target, _scan_descriptor(plan), arguments)
         if ctx.config.nmap_pn:
             ctx.log.info("recon: -Pn active — host discovery skipped; every address "
                          "is treated as up (slower on large CIDRs)")
@@ -1042,9 +1069,9 @@ class ReconNmap(Module):
                              "stage-2 port scan", backend)
             backend = "nmap"
 
-        ctx.log.info("recon: two-phase scan of %s (%s mode) — host-discovery -> "
-                     "fast ports -> targeted -sV on open ports only",
-                     target, "fast" if fast else "full")
+        ctx.log.info("recon: two-phase scan of %s (%s) — host-discovery -> "
+                     "port-state sweep -> targeted -sV on open ports only",
+                     target, _scan_descriptor(plan))
         if use_sudo:
             ctx.log.info("recon: privileged scan via scoped `sudo nmap` "
                          "(dashboard is not root; SYN/OS need raw sockets)")
