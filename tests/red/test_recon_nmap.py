@@ -1004,6 +1004,158 @@ def test_two_phase_truncated_stage3_preserves_ports_and_notes(tmp_path, monkeypa
     assert heal and "2" in heal[0].title
 
 
+def test_record_host_falls_back_when_stage3_omits_host(tmp_path):
+    # The stage-3 per-host scan returned a scanner that does NOT contain the host (it
+    # went down under the heavy -p- sweep). _record_host must NOT raise KeyError — it
+    # falls back to the stage-2 scanner so the host + its confirmed ports survive.
+    ctx = make_ctx(tmp_path)
+    stage3 = _scanner_one({22: {"state": "open", "name": "ssh"}}, ip="10.0.0.99")  # WRONG host
+    stage2 = _scanner_one({22: {"state": "open", "name": "ssh", "product": "OpenSSH"},
+                           6053: {"state": "open", "name": "x11"}}, ip="10.0.0.8")
+    emitted = ReconNmap()._record_host(ctx, stage3, "10.0.0.8", False, base_scanner=stage2)
+    a = ctx.store.assets()
+    assert len(a) == 1 and a[0].open_ports == [22, 6053]   # recorded from stage-2, not lost
+    assert emitted == 2
+
+
+def test_record_host_returns_none_when_host_missing_everywhere(tmp_path):
+    # Host absent from the stage-3 scanner AND no base scanner -> graceful None, no crash.
+    ctx = make_ctx(tmp_path)
+    stage3 = _scanner_one({22: {"state": "open"}}, ip="10.0.0.99")   # missing 10.0.0.8
+    assert ReconNmap()._record_host(ctx, stage3, "10.0.0.8", False) is None   # no KeyError
+    assert ctx.store.assets() == []
+
+
+def test_two_phase_per_host_error_isolated_not_whole_run(tmp_path, monkeypatch):
+    # A per-host error during stage-3 recording used to escape as a bare KeyError,
+    # crash recon ("red.recon_nmap errored") and lose EVERY later host. Now it is
+    # isolated: the bad host is skipped, later hosts are still scanned, no module_error
+    # is emitted, and a benign 'Skipped N host(s)' notice appears.
+    h8 = FakeHost(state="up", protocols={"tcp": {22: {"state": "open", "name": "ssh"}}},
+                  addresses={"ipv4": "10.0.0.8"})
+    h9 = FakeHost(state="up", protocols={"tcp": {80: {"state": "open", "name": "http"}}},
+                  addresses={"ipv4": "10.0.0.9"})
+    both = {"10.0.0.8": h8, "10.0.0.9": h9}
+    seq = iter([FakeScanner(both), FakeScanner(both),            # discovery, stage-2
+                FakeScanner(both), FakeScanner(both)])            # stage-3 per host
+    monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
+    orig = ReconNmap._record_host
+
+    def flaky(self, ctx, scanner, host, pn, base_scanner=None):
+        if host == "10.0.0.8":
+            raise RuntimeError("boom on one host")
+        return orig(self, ctx, scanner, host, pn, base_scanner=base_scanner)
+    monkeypatch.setattr(ReconNmap, "_record_host", flaky)
+
+    ctx = make_ctx(tmp_path, target="10.0.0.0/24", nmap_fast=False)
+    ReconNmap().run(ctx)                                          # must NOT raise
+    ips = {a.ip for a in ctx.store.assets()}
+    assert "10.0.0.9" in ips                                      # later host NOT lost
+    assert not [f for f in ctx.store.findings() if f.type == "module_error"]   # no crash
+    dropped = [f for f in ctx.store.findings()
+               if f.type == "module_status" and "Dropped" in f.title]
+    assert dropped and "1" in dropped[0].title                   # the bad host is reported
+    # honest wording: the dropped host's data is NOT claimed to be kept
+    assert "NOT in these results" in dropped[0].detail
+
+
+def test_resolve_plan_derives_min_rate_for_all_ports(tmp_path):
+    # All-ports (-p-) scans get a --min-rate floor (keeps the 65535-port SYN sweep from
+    # crawling under loss -> the per-host timeout can't truncate it to 0 TCP). Top-ports
+    # scans do not, and an explicit operator min-rate always wins.
+    cfg_all = make_ctx(tmp_path, nmap_all_ports=True).config
+    p_all = recon_mod._resolve_plan(cfg_all, "10.0.0.0/24", True)
+    assert p_all["min_rate"] == recon_mod._ALL_PORTS_MIN_RATE and p_all["min_rate_derived"]
+    assert "--min-rate" in ReconNmap()._fast_args(p_all)
+
+    cfg_top = make_ctx(tmp_path, nmap_all_ports=False).config
+    p_top = recon_mod._resolve_plan(cfg_top, "10.0.0.0/24", True)
+    assert p_top["min_rate"] == 0 and not p_top["min_rate_derived"]
+    assert "--min-rate" not in ReconNmap()._fast_args(p_top)
+
+    cfg_x = make_ctx(tmp_path, nmap_all_ports=True, nmap_min_rate=200).config
+    p_x = recon_mod._resolve_plan(cfg_x, "10.0.0.0/24", True)
+    assert p_x["min_rate"] == 200 and not p_x["min_rate_derived"]   # explicit wins
+
+
+def test_min_rate_scoped_to_tcp_all_ports_only(tmp_path):
+    # The all-ports --min-rate floor is for the TCP -p- sweep ONLY. Stage-3 (targeted
+    # open ports + bounded UDP top-N), pure-UDP scans, and ping-only runs must NOT carry
+    # it — forcing a rate on a bounded UDP sweep defeats nmap's UDP congestion control.
+    m = ReconNmap()
+    cfg = make_ctx(tmp_path, nmap_scan_type="syn,udp", nmap_all_ports=True,
+                   nmap_privileged=True).config
+    p = recon_mod._resolve_plan(cfg, "10.0.0.0/24", True)
+    tcp_plan = {**p, "techniques": [t for t in p["techniques"] if t != "-sU"]}
+    assert "--min-rate" in m._fast_args(tcp_plan)                         # stage-2: floored
+    assert "--min-rate" not in m._sv_args(p, "22,80", include_udp=True)   # stage-3 UDP: not
+    assert "--min-rate" not in m._sv_args(p, "22,80", include_udp=False)  # stage-3 TCP: not
+    # pure-UDP all-ports -> no TCP sweep to rescue -> never floored
+    cfg_u = make_ctx(tmp_path, nmap_scan_type="udp", nmap_all_ports=True,
+                     nmap_privileged=True).config
+    pu = recon_mod._resolve_plan(cfg_u, "10.0.0.0/24", True)
+    assert pu["min_rate"] == 0 and not pu["min_rate_derived"]
+    assert "--min-rate" not in " ".join(recon_mod._args_from_plan(pu))
+    # ping-only all-ports -> never floored
+    cfg_p = make_ctx(tmp_path, nmap_scan_type="syn", nmap_all_ports=True,
+                     nmap_ping_only=True, nmap_privileged=True).config
+    assert recon_mod._resolve_plan(cfg_p, "10.0.0.0/24", True)["min_rate"] == 0
+
+
+def test_effective_recon_reflects_min_rate_and_timing_clamp(tmp_path):
+    # The launcher must be able to show the derived min-rate and the T5->T4 clamp.
+    cfg = make_ctx(tmp_path, nmap_all_ports=True, nmap_privileged=True, nmap_timing="5").config
+    ef = recon_mod.effective_recon(cfg, "10.0.0.0/24")        # /24 is a large target
+    assert ef["timing"] == "4" and ef["timing_clamped"] is True
+    assert ef["min_rate"] == recon_mod._ALL_PORTS_MIN_RATE and ef["min_rate_derived"] is True
+
+
+def test_two_phase_stage3_dropped_emits_breadcrumb(tmp_path, monkeypatch):
+    # Stage-3 OMITS the host (it went down during enrichment) -> recorded from stage-2
+    # with ports but no versions. Expect a benign 'lost service/OS detail' breadcrumb
+    # (so a user sees WHY versions vary run-to-run), and NO module_error.
+    disc = _scanner_one(None)                                 # 10.0.0.8 up, discovery
+    stage2 = _scanner_one({22: {"state": "open", "name": "ssh"}})
+    stage3_missing = _scanner_one({22: {"state": "open"}}, ip="10.0.0.99")  # omits 10.0.0.8
+    seq = iter([disc, stage2, stage3_missing])
+    monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
+    ctx = make_ctx(tmp_path, nmap_fast=False)                 # version on -> stage 3 runs
+    ReconNmap().run(ctx)
+    a = ctx.store.assets()
+    assert len(a) == 1 and a[0].open_ports == [22]            # kept from stage-2
+    bc = [f for f in ctx.store.findings()
+          if f.type == "module_status" and "lost service/OS detail" in f.title]
+    assert bc and "1" in bc[0].title
+    assert not [f for f in ctx.store.findings() if f.type == "module_error"]
+
+
+def test_two_phase_incomplete_tcp_coverage_finding(tmp_path, monkeypatch):
+    # Under an all-ports TCP sweep, most live hosts returning 0 open TCP is the signature
+    # of a sweep that did not finish within the host-timeout -> emit the honest coverage
+    # caveat (the real reason TCP counts swing between runs), not an ESP-blaming notice.
+    hosts = {}
+    for ip, tcp in [("10.0.0.1", {}), ("10.0.0.2", {}), ("10.0.0.3", {}),
+                    ("10.0.0.4", {80: {"state": "open", "name": "http"}})]:
+        hosts[ip] = FakeHost(state="up", protocols=({"tcp": tcp} if tcp else {}),
+                             addresses={"ipv4": ip})
+    seq = iter([FakeScanner(hosts), FakeScanner(hosts)])      # discovery, stage-2 (fast: no stage 3)
+    monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
+    ctx = make_ctx(tmp_path, target="10.0.0.0/24", nmap_all_ports=True, nmap_fast=True)
+    ReconNmap().run(ctx)
+    cov = [f for f in ctx.store.findings()
+           if f.type == "module_status" and "TCP discovery may be incomplete" in f.title]
+    assert cov and "3/4" in cov[0].title
+    # does NOT fire on a healthy run where TCP came back
+    hosts2 = {ip: FakeHost(state="up", protocols={"tcp": {80: {"state": "open", "name": "http"}}},
+                           addresses={"ipv4": ip}) for ip in ("10.0.0.1", "10.0.0.2", "10.0.0.3")}
+    seq2 = iter([FakeScanner(hosts2), FakeScanner(hosts2)])
+    monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq2))
+    ctx2 = make_ctx(tmp_path, target="10.0.0.0/24", nmap_all_ports=True, nmap_fast=True)
+    ReconNmap().run(ctx2)
+    assert not [f for f in ctx2.store.findings()
+                if f.type == "module_status" and "TCP discovery may be incomplete" in f.title]
+
+
 def test_sv_args_raises_host_timeout_for_udp_and_os(tmp_path):
     m = ReconNmap()
     plan = recon_mod._resolve_plan(make_ctx(tmp_path, nmap_fast=False).config,

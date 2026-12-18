@@ -399,20 +399,39 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
     # -T5 ("insane") drops packets and hurts UDP accuracy on a /24, worsening the
     # host-timeout kills; clamp it to -T4 ("aggressive") for large targets.
     timing = config.nmap_timing or "4"
+    timing_clamped = False
     if _is_large_target(target) and str(timing) == "5":
         timing = "4"
+        timing_clamped = True            # reflected in the launcher so T5->T4 is visible
+
+    # Keep an all-ports (-p-) TCP sweep from crawling under packet loss / heavy concurrent
+    # load: without a floor, nmap's congestion control can slow the 65535-port SYN sweep to
+    # a crawl and the per-host timeout then truncates it to 0 open TCP — the dominant cause
+    # of the run-to-run TCP swings. A modest floor bounds it (tens of seconds/host on a LAN,
+    # measured). It applies ONLY to an actual all-ports TCP port scan — never a ping-only
+    # run, and never a UDP sweep (UDP is always a bounded top-N, where forcing a rate would
+    # only defeat nmap's UDP congestion control) — and only when the operator set none.
+    ping_only = bool(getattr(config, "nmap_ping_only", False))
+    has_tcp_scan = (not ping_only) and any(t in ("-sS", "-sT", "-sA") for t in techniques)
+    explicit_min_rate = int(getattr(config, "nmap_min_rate", 0) or 0)
+    min_rate = explicit_min_rate
+    min_rate_derived = False
+    if not explicit_min_rate and ports[0] == "all" and has_tcp_scan:
+        min_rate = _ALL_PORTS_MIN_RATE
+        min_rate_derived = True
 
     return {"fast": fast, "techniques": techniques, "privileged": bool(privileged),
-            "ping_only": bool(getattr(config, "nmap_ping_only", False)),
+            "ping_only": ping_only,
             "thorough_discovery": bool(getattr(config, "nmap_thorough_discovery", False)),
             "pn": bool(config.nmap_pn), "ports": ports, "version": version,
             "intensity": intensity, "os": os_on, "scripts": scripts,
             "traceroute": bool(getattr(config, "nmap_traceroute", False)),
             "reason": bool(getattr(config, "nmap_reason", False)),
-            "min_rate": getattr(config, "nmap_min_rate", 0),
+            "min_rate": min_rate, "min_rate_derived": min_rate_derived,
             "max_retries": getattr(config, "nmap_max_retries", None),
             "udp_top_ports": getattr(config, "nmap_udp_top_ports", 80),
-            "timing": timing, "timeout": config.nmap_timeout,
+            "timing": timing, "timing_clamped": timing_clamped,
+            "timeout": config.nmap_timeout,
             "broad_timeout_floor": getattr(config, "nmap_broad_timeout_floor", 1800)}
 
 
@@ -424,6 +443,10 @@ _BROAD_PORT_THRESHOLD = 1024
 # A count this large is effectively a full-range sweep (-p-), so it gets the same
 # generous floor as 'all' rather than the half floor — e.g. '-p 1-65535' == '-p-'.
 _VERY_BROAD_PORTS = 32768
+# Derived --min-rate floor for all-ports (-p-) scans when the operator sets none. Keeps
+# the 65535-port SYN sweep from crawling under loss so the per-host timeout cannot
+# truncate it to 0 TCP. Modest (gentle on a LAN); nmap still goes faster when it can.
+_ALL_PORTS_MIN_RATE = 1000
 
 
 def _safe_int(v) -> Optional[int]:
@@ -710,6 +733,9 @@ def effective_recon(config, target: str = "") -> dict:
         "intensity": plan.get("intensity") if plan.get("version") else None,
         "scripts": bool((plan.get("scripts") or "").strip()),
         "timing": plan.get("timing") or "",
+        "timing_clamped": bool(plan.get("timing_clamped")),
+        "min_rate": int(plan.get("min_rate") or 0),
+        "min_rate_derived": bool(plan.get("min_rate_derived")),
         "discovery": (
             ("thorough (ICMP + TCP SYN/ACK + UDP probes)" if plan.get("privileged")
              else "thorough (TCP SYN probes)") if plan.get("thorough_discovery")
@@ -851,6 +877,10 @@ class ReconNmap(Module):
         T: ports."""
         p = dict(plan)
         p["ping_only"] = False
+        # Stage 3 is a TARGETED scan of the few open TCP ports (+ a bounded UDP top-N),
+        # never a 65535-port sweep — so the all-ports --min-rate floor does not belong
+        # here; forcing a rate on the bounded -sU sweep only hurts UDP accuracy.
+        p["min_rate"] = 0
         tcp_techs = [t for t in plan["techniques"] if t != "-sU"]
         udp_csv = _udp_top_csv(plan) if include_udp else ""
         if include_udp and udp_csv:
@@ -1149,9 +1179,15 @@ class ReconNmap(Module):
 
         up_count = dropped = svc_count = 0
         self._stage3_restored = 0            # TCP ports a truncated stage-3 dropped
+        self._stage3_dropped = 0             # hosts stage-3 OMITTED -> recorded from stage-2
+        self._host_errors = 0                # hosts a per-host error forced us to skip
+        up_zero_tcp = 0                      # up hosts with zero open TCP (all-ports health)
         discovered_hosts: List[str] = []
         for host in candidates:
-            if s2[host].state() != "up":
+            try:
+                if s2[host].state() != "up":
+                    continue
+            except Exception:  # noqa: BLE001 — host unexpectedly absent from stage-2 result
                 continue
             open_ports = self._open_tcp_ports(s2, host)
             scanner_for_host = s2
@@ -1170,15 +1206,26 @@ class ReconNmap(Module):
                     scanner_for_host = s2
             # Backfill from stage-2 only when stage-3 actually ran (a different scanner);
             # when it fell back to s2 there is nothing extra to recover.
-            emitted = self._record_host(
-                ctx, scanner_for_host, host, pn,
-                base_scanner=(s2 if scanner_for_host is not s2 else None))
+            try:
+                emitted = self._record_host(
+                    ctx, scanner_for_host, host, pn,
+                    base_scanner=(s2 if scanner_for_host is not s2 else None))
+            except Exception as e:  # noqa: BLE001 — ONE host must never abort the run
+                # Final safety net: _record_host already falls back to stage-2 on a
+                # missing host, so this catches only truly unexpected per-host errors.
+                # Skip the host and keep going so every later host is still scanned.
+                ctx.log.warning("recon: recording %s failed (%s); skipping it so the "
+                                "rest of the run completes", host, e)
+                self._host_errors += 1
+                continue
             if emitted is None:           # -Pn address with no genuine liveness
                 dropped += 1
                 continue
             up_count += 1
             svc_count += emitted
             discovered_hosts.append(host)
+            if not open_ports:               # up, but the stage-2 TCP sweep found nothing
+                up_zero_tcp += 1
 
         # Feed discovered hosts + open ports forward to chained steps (as single-pass).
         if discovered_hosts:
@@ -1207,9 +1254,69 @@ class ReconNmap(Module):
                         "enrichment is not starved. To cut the truncation itself, raise the "
                         "per-host timeout, drop the UDP technique, or narrow the port range."),
                 evidence=f"stage3_restored={restored}", tags=["recon", "two-phase", "timeout"])
+        dropped3 = int(getattr(self, "_stage3_dropped", 0) or 0)
+        if dropped3:
+            # Breadcrumb for run-to-run variance: these hosts kept their fast-stage TCP
+            # ports but stage-3 omitted them, so they carry no service version / OS. This
+            # is WHY a host can show ports-without-versions, or enumerate more next run.
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                target=target,
+                title=f"{dropped3} host(s) lost service/OS detail (stage-3 did not complete)",
+                detail=("These hosts stopped responding during their targeted stage-3 scan, "
+                        "so recon kept the TCP ports confirmed in the fast stage but could "
+                        "not attach service versions or OS guesses. That is why they may "
+                        "show ports without versions, and why a later run can enumerate more "
+                        "on the same host. Re-running recon, narrowing the port range, or "
+                        "dropping the UDP technique usually recovers the detail."),
+                evidence=f"stage3_dropped={dropped3}", tags=["recon", "two-phase", "enrichment"])
+        herr = int(getattr(self, "_host_errors", 0) or 0)
+        if herr:
+            # Replaces the old failure mode: a per-host error used to escape as a bare
+            # KeyError, crash recon ("red.recon_nmap errored") and lose every later host.
+            # Now it is isolated per host — but the host IS dropped (nothing persisted), so
+            # say so honestly rather than claiming its data was kept.
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status", severity=Severity.LOW,
+                target=target,
+                title=f"Dropped {herr} host(s) after an unexpected scan error",
+                detail=("One or more hosts raised an unexpected error while their results "
+                        "were being recorded and were dropped from this run so the rest still "
+                        "completed. Their ports/services are NOT in these results. This is "
+                        "rare; if it recurs for the same host, capture the run log and re-scan "
+                        "that host on its own."),
+                evidence=f"host_errors={herr}", tags=["recon", "two-phase", "host-error"])
+        # Honest coverage caveat: under an all-ports (-p-) TCP sweep, most live hosts
+        # returning ZERO open TCP almost always means the 65535-port sweep did not finish
+        # within the per-host timeout (heavy concurrent load or dropped SYN-ACKs), not that
+        # the hosts have no TCP. This is the dominant cause of run-to-run port swings.
+        is_all_ports = (plan.get("ports") or (None,))[0] == "all"
+        has_tcp = any(t in ("-sS", "-sT") for t in (plan.get("techniques") or []))
+        if is_all_ports and has_tcp and up_count >= 3 and up_zero_tcp >= max(2, (up_count * 3) // 5):
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status", severity=Severity.LOW,
+                target=target,
+                title=(f"TCP discovery may be incomplete — {up_zero_tcp}/{up_count} live "
+                       "host(s) had 0 open TCP under an all-ports sweep"),
+                detail=("Most live hosts returned zero open TCP ports during the all-ports "
+                        "(-p-) SYN sweep, although hosts on a real network normally expose "
+                        "TCP services. This usually means the 65535-port sweep did not finish "
+                        "within the per-host timeout — common when the appliance is under a "
+                        "heavy concurrent enrichment run, or the network is dropping SYN-ACKs "
+                        "— and it is the main reason TCP results swing between runs. recon now "
+                        "sets a --min-rate floor for all-ports scans to keep the sweep bounded; "
+                        "if this persists, re-run recon on its own, lower the enrichment depth, "
+                        "or scan a narrower port range (top-ports instead of every port)."),
+                evidence=(f"up_zero_tcp={up_zero_tcp}/{up_count}; all_ports; "
+                          f"min_rate={plan.get('min_rate')}"),
+                tags=["recon", "two-phase", "coverage"])
         ctx.log.info("recon: complete (two-phase) — %d host(s) up, %d open service(s)"
-                     "%s", up_count, svc_count,
-                     f", restored {restored} from stage-3 timeout" if restored else "")
+                     "%s%s%s%s", up_count, svc_count,
+                     f", restored {restored} from stage-3 timeout" if restored else "",
+                     f", {dropped3} lost stage-3 detail" if dropped3 else "",
+                     f", dropped {herr} on per-host error" if herr else "",
+                     f", {up_zero_tcp}/{up_count} with 0 TCP (all-ports)"
+                     if (is_all_ports and has_tcp and up_zero_tcp) else "")
 
     def _record_host(self, ctx, scanner, host: str, pn: bool, base_scanner=None):
         """Emit one Asset + per-service Findings for a host, or return None to
@@ -1230,7 +1337,26 @@ class ReconNmap(Module):
         if self._is_local_ip(ctx, host) and _is_multi_host_target(ctx.target or ""):
             ctx.log.debug("recon: skipping %s — the appliance's own address", host)
             return None
-        data = scanner[host]
+        try:
+            data = scanner[host]
+        except Exception:  # noqa: BLE001
+            # The per-host stage-3 scan can OMIT a host that went down under the heavy
+            # stage-2 sweep (constrained IoT like an ESP often stops answering after a
+            # -p- SYN flood), so scanner[host] raises KeyError. Fall back to the stage-2
+            # scanner so the host and its confirmed-open ports survive — instead of a
+            # bare KeyError escaping to crash the whole recon module ("red.recon_nmap
+            # errored") and truncating every host after it in the loop.
+            if base_scanner is not None:
+                try:
+                    data = base_scanner[host]
+                    base_scanner = None      # recording FROM stage-2 now; no backfill left
+                    # Breadcrumb: this host kept its stage-2 TCP ports but lost stage-3
+                    # service/OS detail (see the post-loop 'lost service/OS detail' notice).
+                    self._stage3_dropped = getattr(self, "_stage3_dropped", 0) + 1
+                except Exception:  # noqa: BLE001
+                    return None
+            else:
+                return None
 
         # MAC / vendor (populated by nmap's ARP on a privileged on-link scan)
         addresses = data.get("addresses", {}) or {}

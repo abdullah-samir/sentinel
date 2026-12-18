@@ -372,7 +372,7 @@
         <span class="dot"></span><span id="est-cat">{{ scan_estimate.category }}</span><span id="est-drivers" class="muted" style="font-weight:400">{% if scan_estimate.drivers %} · {{ scan_estimate.drivers|join(', ') }}{% endif %}</span><span id="est-intrusive">{% if scan_estimate.intrusive %} · <span style="color:var(--orange)">intrusive</span>{% endif %}</span>
       </span>
       <span id="est-recon" class="muted" style="font-size:12px;flex-basis:100%;margin:0">
-        {%- if scan_estimate.effective %}Recon: {{ scan_estimate.effective.techniques|join(' · ') }} · {{ scan_estimate.effective.ports }} · service detection {{ 'on' if scan_estimate.effective.version else 'off' }} · OS {{ 'on' if scan_estimate.effective.os else 'off' }}{% endif -%}
+        {%- if scan_estimate.effective %}Recon: {{ scan_estimate.effective.techniques|join(' · ') }} · {{ scan_estimate.effective.ports }} · service detection {{ 'on' if scan_estimate.effective.version else 'off' }} · OS {{ 'on' if scan_estimate.effective.os else 'off' }}{% if scan_estimate.effective.timing %} · T{{ scan_estimate.effective.timing }}{% if scan_estimate.effective.timing_clamped %} (T5 capped){% endif %}{% endif %}{% if scan_estimate.effective.min_rate %} · min-rate {{ scan_estimate.effective.min_rate }}{% if scan_estimate.effective.min_rate_derived %} (auto for all-ports){% endif %}{% endif %}{% endif -%}
       </span>
     </div>
     {% endif %}
@@ -757,7 +757,9 @@
             + " \u00b7 OS " + (ef.os ? "on" : "off")
             + (ef.intensity != null ? " \u00b7 intensity " + ef.intensity : "")
             + (ef.scripts ? " \u00b7 NSE scripts" : "")
-            + (ef.thorough_discovery ? " \u00b7 thorough discovery" : "");
+            + (ef.thorough_discovery ? " \u00b7 thorough discovery" : "")
+            + (ef.timing ? " \u00b7 T" + ef.timing + (ef.timing_clamped ? " (T5 capped)" : "") : "")
+            + (ef.min_rate ? " \u00b7 min-rate " + ef.min_rate + (ef.min_rate_derived ? " (auto for all-ports)" : "") : "");
         } else {
           rec.textContent = "";   // non-recon workflow: no nmap readout
         }
