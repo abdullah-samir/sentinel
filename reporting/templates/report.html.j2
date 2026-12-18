@@ -158,6 +158,16 @@
     <div class="rid">{{ run.run_id }}</div>
   </header>
 
+  {# Shortcut to the interactive topology for THIS scan (root-relative + target=_top so
+     it breaks out of the report iframe; resolves when the dashboard serves the report).
+     Gated like the in-section link below: only shown when this run has a drawable map. #}
+  {% if topology and topology.present %}
+  <div style="margin:0 0 20px">
+    <a href="/topology?run={{ run.run_id }}" target="_top"
+       style="display:inline-block;border:1px solid var(--cyan);color:var(--cyan);border-radius:8px;padding:5px 12px;text-decoration:none;font-size:13px;font-weight:600">View interactive network topology</a>
+  </div>
+  {% endif %}
+
   {% if diff %}
   <div class="diff {{ 'changed' if diff.grade_changed else '' }}">
     {% if diff.has_previous %}
@@ -241,6 +251,9 @@
   {% if topology and topology.present %}
   <div class="sec">
     <h2>Network map</h2>
+    <p style="margin:0 0 12px"><a href="/topology?run={{ run.run_id }}" target="_top"
+       style="color:var(--cyan);font-weight:600;text-decoration:none">Open the interactive topology for this scan</a>
+       <span class="muted" style="font-size:12px">— explore hosts, roles and ports live.</span></p>
     {{ topology.topology_svg | safe }}
     <p class="muted">{{ topology.caption }}</p>
     <div class="badges" style="margin-top:10px">

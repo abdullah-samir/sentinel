@@ -169,6 +169,17 @@ def test_empty_run_has_no_network_map():
     assert "## Network map" not in eng.render_markdown(ctx)
 
 
+def test_topology_shortcut_gated_on_network_map():
+    # The report's 'View topology' shortcut(s) appear only when the run has a drawable
+    # map — both the header button and the in-section link are gated the same way, so a
+    # map-less report never dangles a button that leads to an empty topology page.
+    present = eng.render_html(eng.build_context(_MAP_RUN))
+    assert "View interactive network topology" in present     # header button present
+    assert present.count("/topology?run=") >= 2               # header + beside the map
+    empty = eng.render_html(eng.build_context(EMPTY))
+    assert "/topology?run=" not in empty                      # gated out, no dangling link
+
+
 # --- report-audit fixes ----------------------------------------------------
 _AUDIT_RUN = {
     "schema_version": 1, "run_id": "20260101T010000_full_spectrum_audit0",
