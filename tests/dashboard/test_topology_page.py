@@ -170,3 +170,44 @@ def test_api_topology_contract(tmp_path, monkeypatch):
     for key in ("ip", "vendor", "hostname", "mac", "role", "subnet", "open_ports"):
         assert key in h
     assert {x["role"] for x in data["hosts"]} == {"core", "gateway", "endpoint"}
+
+
+# --- run picker (view any past scan) --------------------------------------
+def test_topology_run_picker_selects_pinned_run(tmp_path, monkeypatch):
+    # The picker must show a <selected> option for the pinned run even when it is NOT
+    # among the newest 50 listed — else it would mislabel the view as 'Latest run (live)'
+    # while actually showing a pinned historical scan.
+    cfg, dc, app = _env(tmp_path)
+    monkeypatch.setattr(scope_mod, "local_ips", lambda: set())
+    # 55 runs, identical started_at -> run_rows sorts by run_id desc; r000 sorts LAST.
+    for i in range(55):
+        _seed(cfg, _ASSETS,
+              run_id=f"2026-02-01_00-00_full-spectrum_10-10-1-0-24_r{i:03d}")
+    old = "2026-02-01_00-00_full-spectrum_10-10-1-0-24_r000"   # outside the newest 50
+    with TestClient(app) as c:
+        _login(c)
+        pinned = c.get(f"/topology?run={old}").text
+        latest = c.get("/topology").text
+    # pinned view: exactly the pinned run's option is selected (not 'Latest')
+    assert re.search(rf'<option value="{re.escape(old)}"[^>]*selected', pinned)
+    assert re.search(r'<option value="latest"\s*>', pinned)      # Latest NOT selected
+    # latest view: the 'Latest run (live)' option is the selected one
+    assert re.search(r'<option value="latest"\s+selected', latest)
+
+
+def test_topology_run_picker_latest_selected_with_blank_run_ids(tmp_path, monkeypatch):
+    # A parseable run JSON missing run_id must not steal the 'selected' from Latest.
+    cfg, dc, app = _env(tmp_path)
+    monkeypatch.setattr(scope_mod, "local_ips", lambda: set())
+    _seed(cfg, _ASSETS, run_id="2026-03-01_00-00_full-spectrum_10-10-1-0-24_good01")
+    # a run file whose JSON has an empty run_id (filename differs so it still loads)
+    bad = {"schema_version": 1, "run_id": "", "workflow": "full_spectrum",
+           "target": "10.10.1.0/24", "started_at": "2026-03-02T00:00:00Z",
+           "finished_at": "2026-03-02T00:01:00Z", "findings": [], "assets": _ASSETS,
+           "stats": {"hosts_up": 1}}
+    (cfg.results_dir / "2026-03-02_00-00_blank.json").write_text(json.dumps(bad), "utf-8")
+    with TestClient(app) as c:
+        _login(c)
+        latest = c.get("/topology").text
+    assert re.search(r'<option value="latest"\s+selected', latest)
+    assert '<option value="" selected' not in latest     # the blank-id row never wins

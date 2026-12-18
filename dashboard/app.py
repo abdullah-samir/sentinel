@@ -654,7 +654,8 @@ def create_app(core_config: Optional[Config] = None,
         # Pin live-refresh to a specific historical run; blank = follow 'latest'.
         pinned = ref if ref != "latest" else ""
         return render("topology.html", request, nav_active="topology",
-                      hosts=hosts, run_meta=meta, subnet=subnet, pinned_run=pinned)
+                      hosts=hosts, run_meta=meta, subnet=subnet, pinned_run=pinned,
+                      runs=run_rows())
 
     @app.get("/api/topology")
     def api_topology(request: Request):

@@ -13,11 +13,28 @@
       </p>
     </div>
     <div class="topology-controls" role="group" aria-label="Topology layout mode">
+      {% if runs %}
+      {# Run picker: the /topology + /api/topology backend already keys off ?run=<id>,
+         so this just navigates there. 'Latest' follows the newest run (live refresh). #}
+      {% set shown = runs[:50] %}
+      <select id="topology-run" class="topology-filter" aria-label="Show which scan"
+              title="Show the topology for a past scan" style="min-width:210px">
+        <option value="latest" {{ 'selected' if not pinned_run }}>Latest run (live)</option>
+        {# A pinned run older than the newest 50 (reachable via a report link or deep link)
+           still needs its own selected option, else the picker would mislabel it 'Latest'. #}
+        {% if pinned_run and pinned_run not in shown|map(attribute='run_id')|list %}
+        <option value="{{ pinned_run }}" selected>{{ run_meta.target or '—' if run_meta }}{{ ' · ' ~ (run_meta.finished_at or '')[:16] | replace('T', ' ') if run_meta and run_meta.finished_at }} (pinned)</option>
+        {% endif %}
+        {% for r in shown if r.run_id %}
+        <option value="{{ r.run_id }}" {{ 'selected' if r.run_id == pinned_run }}>{{ r.target or '—' }} · {{ (r.started_at or '')[:16] | replace('T', ' ') }}{% if r.hosts_up %} · {{ r.hosts_up }} hosts{% endif %}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
       <input type="search" id="topology-filter" class="topology-filter"
              placeholder="Filter IP / host…" aria-label="Filter hosts" autocomplete="off">
       <button type="button" class="btn sm active" id="mode-rings" data-mode="rings">Core &amp; endpoints</button>
       <button type="button" class="btn sm" id="mode-subnet" data-mode="subnet">Subnet paths</button>
-      <button type="button" class="btn sm" id="topology-refresh" title="Reload from the latest run">{{ icon('refresh') }}</button>
+      <button type="button" class="btn sm" id="topology-refresh" title="{% if pinned_run %}Reload this scan{% else %}Reload from the latest run{% endif %}">{{ icon('refresh') }}</button>
     </div>
   </div>
 
@@ -386,6 +403,12 @@
   if (filterEl) filterEl.addEventListener("input", function () { filter = filterEl.value.trim(); hidePopup(); draw(); });
   var refreshBtn = document.getElementById("topology-refresh");
   if (refreshBtn) refreshBtn.addEventListener("click", liveRefresh);
+
+  // Run picker: navigate to the chosen scan (backend keys off ?run=<id>).
+  var runSel = document.getElementById("topology-run");
+  if (runSel) runSel.addEventListener("change", function () {
+    window.location = "/topology?run=" + encodeURIComponent(this.value);
+  });
 
   svg.addEventListener("click", hidePopup);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") hidePopup(); });
