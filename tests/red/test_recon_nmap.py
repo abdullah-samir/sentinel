@@ -814,6 +814,57 @@ def test_effective_recon_summary_reflects_derived_state(tmp_path):
     assert "all" in allp["ports"]
 
 
+def test_resolve_plan_reads_thorough_discovery(tmp_path):
+    from plugins.red.recon_nmap import _resolve_plan
+    plain = _resolve_plan(make_ctx(tmp_path).config, "10.0.0.0/24", True)
+    assert plain["thorough_discovery"] is False
+    thr = _resolve_plan(make_ctx(tmp_path, nmap_thorough_discovery=True).config,
+                        "10.0.0.0/24", True)
+    assert thr["thorough_discovery"] is True
+
+
+def test_discovery_args_thorough_adds_probes(tmp_path):
+    from plugins.red.recon_nmap import _resolve_plan, _THOROUGH_DISCOVERY_TCP_PORTS
+    mod = ReconNmap()
+    ps_flag = "-PS" + _THOROUGH_DISCOVERY_TCP_PORTS
+    plain = mod._discovery_args(_resolve_plan(make_ctx(tmp_path).config, "10.0.0.0/24", True))
+    assert "-sn" in plain.split() and ps_flag not in plain.split()
+    # PRIVILEGED: full multi-protocol probe mix (root/sudo has raw sockets)
+    thr_plan = _resolve_plan(make_ctx(tmp_path, nmap_thorough_discovery=True).config,
+                             "10.0.0.0/24", True)
+    thr = mod._discovery_args(thr_plan)
+    for flag in ("-sn", "-PE", "-PP", "-PM", ps_flag, "-PA80,443,3389"):
+        assert flag in thr.split(), flag
+    assert thr.count("--host-timeout") == 1
+
+
+def test_discovery_args_thorough_unprivileged_omits_root_only_probes(tmp_path):
+    """Regression: unprivileged nmap ABORTS on -PU ('only works if you are root —
+    QUITTING'), so the thorough set must drop every raw-socket probe and keep only
+    the TCP SYN ping (which nmap downgrades to a working TCP connect ping). Else a
+    deep/paranoid/max subnet scan on the default non-root dashboard yields 0 hosts."""
+    from plugins.red.recon_nmap import _resolve_plan, _THOROUGH_DISCOVERY_TCP_PORTS
+    mod = ReconNmap()
+    plan = _resolve_plan(make_ctx(tmp_path, nmap_thorough_discovery=True).config,
+                         "10.0.0.0/24", False)      # privileged=False
+    args = mod._discovery_args(plan)
+    toks = args.split()
+    # the one probe that works unprivileged is present...
+    assert ("-PS" + _THOROUGH_DISCOVERY_TCP_PORTS) in toks
+    # ...and NONE of the raw-socket probes that would abort/need root are present
+    for bad in ("-PU", "-PE", "-PP", "-PM", "-PA"):
+        assert not any(t.startswith(bad) for t in toks), bad
+    assert "-sn" in toks
+
+
+def test_effective_recon_reflects_thorough_discovery(tmp_path):
+    from plugins.red.recon_nmap import effective_recon
+    off = effective_recon(make_ctx(tmp_path).config, "10.0.0.5")
+    assert off["thorough_discovery"] is False and "default" in off["discovery"]
+    on = effective_recon(make_ctx(tmp_path, nmap_thorough_discovery=True).config, "10.0.0.5")
+    assert on["thorough_discovery"] is True and "thorough" in on["discovery"]
+
+
 def test_full_audit_default_is_not_deep(tmp_path):
     a, _ = ReconNmap()._build_args(make_ctx(tmp_path), "10.0.0.5")   # default config
     assert "-p-" not in a
@@ -894,6 +945,73 @@ def test_two_phase_all_ports_flag_uses_dash_p_in_stage2(tmp_path, monkeypatch):
     assert "-p-" in stage2.split() and "--top-ports" not in stage2
     # stage 3 still targets only the discovered open ports
     assert "-p 22,23,80" in fake.calls[2]["arguments"]
+
+
+def _scanner_one(tcp, ip="10.0.0.8", state="up"):
+    return FakeScanner({ip: FakeHost(state=state,
+                                     protocols={"tcp": tcp} if tcp else {},
+                                     addresses={"ipv4": ip})})
+
+
+def test_record_host_backfills_tcp_when_stage3_truncated(tmp_path):
+    # A truncated stage-3 returns the host "up" with an EMPTY tcp table; the stage-2
+    # base scanner still has the confirmed-open ports -> they must be restored.
+    ctx = make_ctx(tmp_path)
+    stage3 = _scanner_one({})                              # truncated: no tcp ports
+    stage2 = _scanner_one({22: {"state": "open", "name": "ssh", "product": "OpenSSH",
+                                "version": "9.2"},
+                           6053: {"state": "open", "name": "x11"},
+                           8266: {"state": "open", "name": "espeasy-p2p"}})
+    m = ReconNmap()
+    emitted = m._record_host(ctx, stage3, "10.0.0.8", False, base_scanner=stage2)
+    a = ctx.store.assets()
+    assert len(a) == 1 and a[0].open_ports == [22, 6053, 8266]   # all restored, sorted
+    assert emitted == 3 and m._stage3_restored == 3
+    titles = {f.title for f in ctx.store.findings() if f.type == "open_service"}
+    assert "ssh (22/tcp) open" in titles
+
+
+def test_record_host_no_backfill_when_stage3_complete(tmp_path):
+    # Stage-3 kept the ports (richer -sV data) -> nothing restored, no duplicates.
+    ctx = make_ctx(tmp_path)
+    full = {22: {"state": "open", "name": "ssh", "product": "OpenSSH", "version": "9.2"},
+            6053: {"state": "open", "name": "x11"}}
+    stage3 = _scanner_one(full)
+    stage2 = _scanner_one(full)
+    m = ReconNmap()
+    emitted = m._record_host(ctx, stage3, "10.0.0.8", False, base_scanner=stage2)
+    a = ctx.store.assets()
+    assert a[0].open_ports == [22, 6053]
+    assert emitted == 2 and getattr(m, "_stage3_restored", 0) == 0
+    assert len([f for f in ctx.store.findings() if f.type == "open_service"]) == 2  # no dupes
+
+
+def test_two_phase_truncated_stage3_preserves_ports_and_notes(tmp_path, monkeypatch):
+    # End-to-end: discovery -> stage-2 finds ports -> stage-3 truncates (empty tcp).
+    # The stage-2 ports must survive and a self-heal module_status finding appears.
+    disc = _scanner_one(None)                             # host up, discovery only
+    stage2 = _scanner_one({22: {"state": "open", "name": "ssh"},
+                           6053: {"state": "open", "name": "x11"}})
+    stage3 = _scanner_one({})                             # truncated enrichment pass
+    seq = iter([disc, stage2, stage3])
+    monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
+    ctx = make_ctx(tmp_path, nmap_fast=False)             # version on -> stage 3 runs
+    ReconNmap().run(ctx)
+    a = ctx.store.assets()
+    assert len(a) == 1 and a[0].open_ports == [22, 6053]   # NOT lost to the timeout
+    heal = [f for f in ctx.store.findings()
+            if f.type == "module_status" and "Recovered" in f.title]
+    assert heal and "2" in heal[0].title
+
+
+def test_sv_args_raises_host_timeout_for_udp_and_os(tmp_path):
+    m = ReconNmap()
+    plan = recon_mod._resolve_plan(make_ctx(tmp_path, nmap_fast=False).config,
+                                   "10.0.0.0/24", True)
+    assert "--host-timeout 300s" in m._sv_args({**plan, "os": False}, "22,80")   # TCP -sV
+    assert "--host-timeout 900s" in m._sv_args({**plan, "os": False}, "22,80",
+                                               include_udp=True)                 # UDP sweep
+    assert "--host-timeout 600s" in m._sv_args({**plan, "os": True}, "22,80")    # -O bump
 
 
 def test_two_phase_top_ports_preset_respected_in_stage2(tmp_path, monkeypatch):

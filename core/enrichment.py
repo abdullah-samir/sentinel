@@ -136,11 +136,28 @@ PROFILES = tuple(PROFILE_PRESETS)   # ("quick","standard","deep","paranoid","max
 # exploit_lookup, plus os_fingerprint). A deep/paranoid/max run therefore derives
 # -sV (and -O when privileged) ON unless the operator explicitly set them.
 RECON_FINGERPRINT_PROFILES = frozenset({"deep", "paranoid", "max"})
+# The deepest profiles mean "be thorough": sweep ALL TCP ports (not just the top-N,
+# which misses high service ports like ESPHome 6053/8266), and probe host discovery
+# every way (ICMP + TCP SYN/ACK + UDP), so ping-silent hosts are still found. Both are
+# derived ONLY when the operator left the control at its default — an explicit value
+# always wins, exactly like the -sV/-O derivation above.
+RECON_WIDE_PORT_PROFILES = frozenset({"paranoid", "max"})
+RECON_THOROUGH_DISCOVERY_PROFILES = frozenset({"deep", "paranoid", "max"})
 
 
 def profile_wants_fingerprint(profile: str) -> bool:
     """True when the profile should default recon to service/OS fingerprinting."""
     return (profile or "").strip().lower() in RECON_FINGERPRINT_PROFILES
+
+
+def profile_wants_wide_ports(profile: str) -> bool:
+    """True when the profile should default recon to an all-TCP-port sweep."""
+    return (profile or "").strip().lower() in RECON_WIDE_PORT_PROFILES
+
+
+def profile_wants_thorough_discovery(profile: str) -> bool:
+    """True when the profile should default recon to multi-probe host discovery."""
+    return (profile or "").strip().lower() in RECON_THOROUGH_DISCOVERY_PROFILES
 
 
 @dataclass

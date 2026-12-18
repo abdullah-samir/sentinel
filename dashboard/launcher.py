@@ -14,7 +14,8 @@ from typing import List, Tuple
 
 from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
                              legacy_options, profile_wants_fingerprint,
-                             resolve_options)
+                             profile_wants_thorough_discovery,
+                             profile_wants_wide_ports, resolve_options)
 from core.workflows import load_workflows, profile_for
 from dashboard.manage import safe_path, valid_run_id
 
@@ -39,6 +40,14 @@ OPTION_GROUPS = {
         {"key": "nmap_pn", "label": "Skip host discovery (-Pn)", "kind": "bool",
          "default": False, "group": "Host discovery", "impact": "much slower on a subnet",
          "help": "Treat every address as up — much slower on a large CIDR."},
+        {"key": "nmap_thorough_discovery", "label": "Thorough host discovery", "kind": "choice",
+         "default": "", "group": "Host discovery", "impact": "slightly slower discovery",
+         "choices": [("", "Auto — depth decides"), ("on", "Thorough (ICMP + TCP SYN/ACK + UDP)"),
+                     ("off", "Default (ARP / ping)")],
+         "help": "Stage 1 probes every common way a host answers, so one that drops "
+                 "ping or those two default ports is still found. Auto turns it on for "
+                 "deep/paranoid/max depths. ARP still runs on-link, so a local /24 loses "
+                 "nothing either way."},
         # --- port selection ---
         {"key": "nmap_top_ports", "label": "Top ports", "kind": "int",
          "default": 0, "min": 0, "max": 65535, "group": "Ports",
@@ -464,6 +473,35 @@ def config_from_options(core_config, options: dict, target: str = ""):
                              getattr(core_config, "nmap_privileged", False))
         if overrides.get("nmap_os") is None and priv:
             overrides["nmap_os"] = True
+    # Wide port sweep for the deepest profiles: "Everything/max" means every TCP
+    # port, not just the top-N (which misses high service ports like ESPHome
+    # 6053/8266 and starves the whole enrichment chain). Derive -p- ONLY when the
+    # operator left ports at the scan-scope default — an explicit all-ports / custom
+    # -p / top-ports value always wins. (Stage 3 now backfills stage-2 ports, so a
+    # wide sweep no longer risks losing them to a per-host timeout.)
+    if profile_wants_wide_ports(options.get("profile", "")):
+        _allp = bool(overrides.get("nmap_all_ports",
+                                   getattr(core_config, "nmap_all_ports", False)))
+        _spec = str(overrides.get("nmap_port_spec",
+                                  getattr(core_config, "nmap_port_spec", "")) or "").strip()
+        try:
+            _topn = int(overrides.get("nmap_top_ports",
+                                      getattr(core_config, "nmap_top_ports", 0)) or 0)
+        except (TypeError, ValueError):
+            _topn = 0
+        if not _allp and not _spec and _topn <= 0:
+            overrides["nmap_all_ports"] = True
+    # Host-discovery thoroughness (tristate "" auto / on / off). Auto derives from the
+    # profile — deep/paranoid/max probe every way (ICMP + TCP SYN/ACK + UDP) so a
+    # ping-silent host is still found; an explicit on/off always wins. Collapses to the
+    # plain bool the recon stage-1 plan reads.
+    _disc = str(options.get("nmap_thorough_discovery", "") or "").strip().lower()
+    if _disc in ("on", "true", "1"):
+        overrides["nmap_thorough_discovery"] = True
+    elif _disc in ("off", "false", "0"):
+        overrides["nmap_thorough_discovery"] = False
+    elif profile_wants_thorough_discovery(options.get("profile", "")):
+        overrides["nmap_thorough_discovery"] = True
     if "scope" in options:                    # L4 authorized scope (list)
         overrides["scope"] = list(options["scope"] or [])
     # Blank-input fallbacks (user ask: "default inputs in case it's blank").

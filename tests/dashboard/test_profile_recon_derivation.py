@@ -10,7 +10,9 @@ import pathlib
 import pytest
 
 from core.config import Config
-from core.enrichment import profile_wants_fingerprint
+from core.enrichment import (profile_wants_fingerprint,
+                             profile_wants_thorough_discovery,
+                             profile_wants_wide_ports)
 from dashboard import launcher
 from plugins.red import recon_nmap as R
 
@@ -57,6 +59,74 @@ def test_profile_wants_fingerprint_unit():
     assert profile_wants_fingerprint("max") and profile_wants_fingerprint("DEEP")
     assert not profile_wants_fingerprint("standard")
     assert not profile_wants_fingerprint("")
+
+
+# --- wide-port derivation: "Everything/max" means an all-TCP sweep ----------
+@pytest.mark.parametrize("profile", ["paranoid", "max"])
+def test_deepest_profiles_force_all_ports(tmp_path, profile):
+    cfg = _cfg(tmp_path, profile=profile)
+    assert cfg.nmap_all_ports is True
+
+
+@pytest.mark.parametrize("profile", ["quick", "standard", "deep", ""])
+def test_lighter_profiles_do_not_force_all_ports(tmp_path, profile):
+    # deep fingerprints + thoroughly discovers, but does NOT sweep all 65535 ports.
+    cfg = _cfg(tmp_path, profile=profile)
+    assert cfg.nmap_all_ports is False
+
+
+def test_explicit_top_ports_wins_over_wide_derivation(tmp_path):
+    cfg = _cfg(tmp_path, profile="max", nmap_top_ports=200)
+    assert cfg.nmap_all_ports is False and cfg.nmap_top_ports == 200
+
+
+def test_explicit_port_spec_wins_over_wide_derivation(tmp_path):
+    cfg = _cfg(tmp_path, profile="max", nmap_port_spec="22,80,443")
+    assert cfg.nmap_all_ports is False
+
+
+def test_settings_top_ports_wins_over_wide_derivation(tmp_path):
+    # A Settings-level top-ports (on core_config) counts as explicit -> no -p-.
+    base = Config(root=tmp_path)
+    base.nmap_top_ports = 65535
+    cfg = launcher.config_from_options(base, {"profile": "max", "nmap_privileged": True})
+    assert cfg.nmap_all_ports is False and cfg.nmap_top_ports == 65535
+
+
+def test_profile_wants_wide_ports_unit():
+    assert profile_wants_wide_ports("max") and profile_wants_wide_ports("PARANOID")
+    assert not profile_wants_wide_ports("deep")
+    assert not profile_wants_wide_ports("")
+
+
+# --- thorough-discovery derivation: find every host, every probe type -------
+@pytest.mark.parametrize("profile", ["deep", "paranoid", "max"])
+def test_deep_profiles_enable_thorough_discovery(tmp_path, profile):
+    cfg = _cfg(tmp_path, profile=profile)
+    assert cfg.nmap_thorough_discovery is True
+
+
+@pytest.mark.parametrize("profile", ["quick", "standard", ""])
+def test_shallow_profiles_leave_discovery_default(tmp_path, profile):
+    cfg = _cfg(tmp_path, profile=profile)
+    assert cfg.nmap_thorough_discovery is False
+
+
+def test_explicit_discovery_off_wins_over_profile(tmp_path):
+    cfg = _cfg(tmp_path, profile="max", nmap_thorough_discovery="off")
+    assert cfg.nmap_thorough_discovery is False
+
+
+def test_explicit_discovery_on_without_deep_profile(tmp_path):
+    cfg = _cfg(tmp_path, profile="quick", nmap_thorough_discovery="on")
+    assert cfg.nmap_thorough_discovery is True
+
+
+def test_profile_wants_thorough_discovery_unit():
+    assert profile_wants_thorough_discovery("deep")
+    assert profile_wants_thorough_discovery("MAX")
+    assert not profile_wants_thorough_discovery("standard")
+    assert not profile_wants_thorough_discovery("")
 
 
 # --- end-to-end: the derived flags make recon run -sV on open ports --------

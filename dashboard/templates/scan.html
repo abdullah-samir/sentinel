@@ -86,6 +86,12 @@
     {% else %}
       <input type="text" id="f_{{ spec.key }}" name="{{ spec.key }}" value="{{ val }}" {% if spec.maxlen %}maxlength="{{ spec.maxlen }}"{% endif %}>
     {% endif %}
+    {# Effective-state badge: when this control is left on its auto/default, show what
+       the chosen goal + depth will actually make it do, so the operator can SEE it is
+       already handled instead of re-selecting it. Filled live by applyEffective(). #}
+    {% if spec.key in ('nmap_version', 'nmap_os', 'nmap_scan_type', 'nmap_top_ports', 'nmap_timing', 'nmap_thorough_discovery') %}
+    <div><span class="eff-badge" data-eff-key="{{ spec.key }}" style="display:none;margin-top:5px;font-size:11px;color:var(--accent,#58a6ff);background:rgba(88,166,255,.10);border:1px solid var(--border);border-radius:5px;padding:1px 7px"></span></div>
+    {% endif %}
     <div class="muted" style="font-size:12px">{{ spec.help }} <em>· time impact: {{ spec.impact }}</em></div>
   </div>
 {% endmacro %}
@@ -668,6 +674,41 @@
     if (!form || !box) return;
     var workflow = "{{ workflow }}";
     var timer = null;
+    // The derived recon state for the CURRENT goal/depth (server-seeded so the first
+    // render is already correct), refreshed on every estimate. Drives the per-control
+    // "will run: …" badges so the operator sees a field is already handled by the goal
+    // instead of re-selecting it.
+    var lastEff = {% if scan_estimate is defined and scan_estimate.effective %}{{ scan_estimate.effective | tojson }}{% else %}{}{% endif %};
+
+    function applyEffective(ef) {
+      ef = ef || {};
+      function badge(k) { return document.querySelector('.eff-badge[data-eff-key="' + k + '"]'); }
+      function show(k, t) { var b = badge(k); if (b) { b.textContent = t; b.style.display = "inline-block"; } }
+      function hide(k) { var b = badge(k); if (b) b.style.display = "none"; }
+      // -sV / -O: reflect only while the control is on "auto" (""); an explicit on/off
+      // is already visible in the select itself.
+      var ver = document.getElementById("f_nmap_version");
+      if (ver) { ver.value === "" ? show("nmap_version", "will run: service detection " + (ef.version ? "ON" : "off")) : hide("nmap_version"); }
+      var osd = document.getElementById("f_nmap_os");
+      if (osd) { osd.value === "" ? show("nmap_os", "will run: OS detection " + (ef.os ? "ON" : "off")) : hide("nmap_os"); }
+      // technique(s): reflect when none ticked (auto picks SYN if root, else connect).
+      var tb = document.querySelectorAll(".tech-cat");
+      if (tb.length) {
+        var ticked = Array.prototype.some.call(tb, function (b) { return b.checked; });
+        (!ticked && ef.techniques && ef.techniques.length)
+          ? show("nmap_scan_type", "will run: " + ef.techniques.join(" + "))
+          : hide("nmap_scan_type");
+      }
+      // top ports: reflect when 0/blank (uses the scan-scope default).
+      var tp = document.getElementById("f_nmap_top_ports");
+      if (tp) { var v = (tp.value || "").trim(); ((v === "" || v === "0") && ef.ports) ? show("nmap_top_ports", "will run: " + ef.ports) : hide("nmap_top_ports"); }
+      // timing: reflect the EFFECTIVE value only when it differs (e.g. T5 -> T4 on a /24).
+      var tm = document.getElementById("f_nmap_timing");
+      if (tm && ef.timing != null) { String(tm.value) !== String(ef.timing) ? show("nmap_timing", "will run: T" + ef.timing + " on this target") : hide("nmap_timing"); }
+      // host discovery: reflect when on "auto" ("") — the depth decides thorough vs default.
+      var dsc = document.getElementById("f_nmap_thorough_discovery");
+      if (dsc) { (dsc.value === "" && ef.discovery) ? show("nmap_thorough_discovery", "will run: " + ef.discovery) : hide("nmap_thorough_discovery"); }
+    }
 
     function syncIntensity() {
       // --version-intensity applies only when -sV is on; grey it otherwise.
@@ -715,11 +756,14 @@
             + ef.ports + " \u00b7 service detection " + (ef.version ? "on" : "off")
             + " \u00b7 OS " + (ef.os ? "on" : "off")
             + (ef.intensity != null ? " \u00b7 intensity " + ef.intensity : "")
-            + (ef.scripts ? " \u00b7 NSE scripts" : "");
+            + (ef.scripts ? " \u00b7 NSE scripts" : "")
+            + (ef.thorough_discovery ? " \u00b7 thorough discovery" : "");
         } else {
           rec.textContent = "";   // non-recon workflow: no nmap readout
         }
       }
+      lastEff = (e && e.effective) ? e.effective : lastEff;
+      applyEffective(lastEff);
     }
     function refresh() {
       var data = new URLSearchParams(new FormData(form));
@@ -734,9 +778,11 @@
       if (ev && ev.target && ev.target.classList && ev.target.classList.contains("tech-cat")) {
         syncTech(ev.target);
       }
+      applyEffective(lastEff);   // instant badge toggle on control change (pre-fetch)
       clearTimeout(timer); timer = setTimeout(refresh, 250);
     });
     syncIntensity();
+    applyEffective(lastEff);     // seed badges from the server-rendered effective state
     syncTech(null);
   })();
   </script>

@@ -46,6 +46,31 @@ from core.schema import Severity
 FAST_TOP_PORTS = 100
 FULL_TOP_PORTS = 1000
 
+# Stage-1 "thorough" host discovery: probe every common way a live host answers,
+# not just nmap's default (ICMP echo + TCP SYN 443 + TCP ACK 80 + ICMP timestamp),
+# so a host that drops ICMP or those two ports is still found. A SUPERSET of the
+# default -sn probes, so it never finds FEWER hosts.
+#
+# PRIVILEGE MATTERS: the raw-socket probes (ICMP -PE/-PP/-PM, TCP ACK -PA, UDP -PU)
+# need root. Unprivileged nmap does not merely downgrade -PU — it ABORTS the whole
+# scan ("UDP Ping (-PU) only works if you are root ... QUITTING!"), which would yield
+# ZERO hosts. So the probe mix is privilege-aware: privileged (root / scoped sudo)
+# gets the full multi-protocol set; unprivileged gets TCP SYN pings only, which nmap
+# downgrades to a working TCP connect ping across many ports — still a superset of
+# the default -sn's two TCP probes, so it never finds fewer hosts. (ARP ping also
+# needs raw sockets; nmap uses it automatically on-link on the privileged path.)
+_THOROUGH_DISCOVERY_TCP_PORTS = (
+    "21,22,23,25,53,80,110,135,139,143,443,445,993,995,1723,3306,3389,5900,8080")
+_THOROUGH_DISCOVERY_PROBES_PRIV = [
+    "-PE", "-PP", "-PM",                                   # ICMP echo / timestamp / netmask
+    f"-PS{_THOROUGH_DISCOVERY_TCP_PORTS}",                 # TCP SYN ping
+    "-PA80,443,3389",                                      # TCP ACK ping (stateless-FW traversal)
+    "-PU53,67,123,135,137,138,161,500,520,631,1434",       # UDP ping (root only)
+]
+_THOROUGH_DISCOVERY_PROBES_UNPRIV = [
+    f"-PS{_THOROUGH_DISCOVERY_TCP_PORTS}",                 # TCP connect ping (no root needed)
+]
+
 # Common UDP service ports, roughly by real-world prevalence. A UDP scan (-sU) across
 # all 65535 ports can never finish under a per-host timeout, so when a UDP technique
 # meets an all-ports (-p-) selection we bound UDP to the top-N of this list while TCP
@@ -377,8 +402,9 @@ def _resolve_plan(config, target: str, privileged: bool) -> dict:
     if _is_large_target(target) and str(timing) == "5":
         timing = "4"
 
-    return {"fast": fast, "techniques": techniques,
+    return {"fast": fast, "techniques": techniques, "privileged": bool(privileged),
             "ping_only": bool(getattr(config, "nmap_ping_only", False)),
+            "thorough_discovery": bool(getattr(config, "nmap_thorough_discovery", False)),
             "pn": bool(config.nmap_pn), "ports": ports, "version": version,
             "intensity": intensity, "os": os_on, "scripts": scripts,
             "traceroute": bool(getattr(config, "nmap_traceroute", False)),
@@ -684,6 +710,11 @@ def effective_recon(config, target: str = "") -> dict:
         "intensity": plan.get("intensity") if plan.get("version") else None,
         "scripts": bool((plan.get("scripts") or "").strip()),
         "timing": plan.get("timing") or "",
+        "discovery": (
+            ("thorough (ICMP + TCP SYN/ACK + UDP probes)" if plan.get("privileged")
+             else "thorough (TCP SYN probes)") if plan.get("thorough_discovery")
+            else "default (ARP / ping)"),
+        "thorough_discovery": bool(plan.get("thorough_discovery")),
     }
 
 
@@ -760,8 +791,14 @@ class ReconNmap(Module):
     # --- staged-scan arg builders (two-phase, P3) -------------------------
     def _discovery_args(self, plan: dict) -> str:
         """Stage 1: nmap -sn -n host discovery only (ARP on-link / ping remote).
-        No -Pn here (stage 1 is skipped when -Pn is set)."""
+        No -Pn here (stage 1 is skipped when -Pn is set). When the plan asks for
+        thorough discovery, add the multi-probe mix (ICMP + TCP SYN/ACK + UDP) so a
+        host that only answers one probe type is still found — a SUPERSET of nmap's
+        default probes, so it never finds fewer hosts than the plain sweep."""
         parts = ["-sn", "-n", f"-T{plan['timing']}"]
+        if plan.get("thorough_discovery"):
+            parts.extend(_THOROUGH_DISCOVERY_PROBES_PRIV if plan.get("privileged")
+                         else _THOROUGH_DISCOVERY_PROBES_UNPRIV)
         if plan["timeout"] and plan["timeout"] > 0:
             parts.append(f"--host-timeout {plan['timeout']}s")
         return " ".join(parts)
@@ -797,6 +834,25 @@ class ReconNmap(Module):
         else:
             p["techniques"] = tcp_techs                 # TCP-only -sV on open ports
             p["ports"] = ("custom", ports_csv)
+        # The stage-3 ports are a short list (narrow breadth), so the host-timeout floor
+        # would leave it at the raw configured value — fine for a TCP-only -sV, but the
+        # UDP sweep + -O routinely exceed it, time the host out and (pre-backfill) erased
+        # its TCP table. Ports are now preserved regardless, but give enrichment room to
+        # FINISH: raise the per-host timeout toward the breadth floor when UDP or -O runs.
+        try:
+            configured = int(p.get("timeout") or 0)
+        except (TypeError, ValueError):
+            configured = 0
+        if configured > 0 and (p.get("os") or (include_udp and udp_csv)):
+            try:
+                floor = int(p.get("broad_timeout_floor") or 0)
+            except (TypeError, ValueError):
+                floor = 0
+            if floor > 0:
+                # UDP is the costly part -> half the all-ports floor; -O alone -> lighter.
+                want = (floor // 2 if (include_udp and udp_csv)
+                        else min(floor, max(configured * 2, 600)))
+                p["timeout"] = max(configured, want)
         return " ".join(_args_from_plan(p))
 
     def _scan(self, ctx, target: str, arguments: str, use_sudo: bool):
@@ -1065,6 +1121,7 @@ class ReconNmap(Module):
         needs_enrichment = bool(plan["version"] or plan["os"] or plan["scripts"] or udp_present)
 
         up_count = dropped = svc_count = 0
+        self._stage3_restored = 0            # TCP ports a truncated stage-3 dropped
         discovered_hosts: List[str] = []
         for host in candidates:
             if s2[host].state() != "up":
@@ -1084,7 +1141,11 @@ class ReconNmap(Module):
                     ctx.log.error("recon: stage-3 -sV scan of %s failed (%s); keeping "
                                   "stage-2 port data", host, e)
                     scanner_for_host = s2
-            emitted = self._record_host(ctx, scanner_for_host, host, pn)
+            # Backfill from stage-2 only when stage-3 actually ran (a different scanner);
+            # when it fell back to s2 there is nothing extra to recover.
+            emitted = self._record_host(
+                ctx, scanner_for_host, host, pn,
+                base_scanner=(s2 if scanner_for_host is not s2 else None))
             if emitted is None:           # -Pn address with no genuine liveness
                 dropped += 1
                 continue
@@ -1104,12 +1165,29 @@ class ReconNmap(Module):
             ctx.log.info('recon: under -Pn, "alive" = responded with >=1 open/closed port '
                          "or a MAC; %d alive, %d no-response address(es) dropped",
                          up_count, dropped)
-        ctx.log.info("recon: complete (two-phase) — %d host(s) up, %d open service(s)",
-                     up_count, svc_count)
+        restored = int(getattr(self, "_stage3_restored", 0) or 0)
+        if restored:
+            # Surface the self-heal so a user comparing runs sees WHY an earlier wide
+            # UDP/-O scan looked empty, and how to avoid the truncation next time.
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                target=target,
+                title=f"Recovered {restored} TCP port(s) from stage-3 timeout",
+                detail=("A targeted stage-3 scan (service/OS detection, plus the UDP sweep "
+                        "when UDP was requested) hit its per-host timeout on some hosts and "
+                        f"returned them with no TCP ports; recon restored {restored} "
+                        "confirmed-open TCP port(s) from the fast port-scan stage so "
+                        "enrichment is not starved. To cut the truncation itself, raise the "
+                        "per-host timeout, drop the UDP technique, or narrow the port range."),
+                evidence=f"stage3_restored={restored}", tags=["recon", "two-phase", "timeout"])
+        ctx.log.info("recon: complete (two-phase) — %d host(s) up, %d open service(s)"
+                     "%s", up_count, svc_count,
+                     f", restored {restored} from stage-3 timeout" if restored else "")
 
-    def _record_host(self, ctx, scanner, host: str, pn: bool):
+    def _record_host(self, ctx, scanner, host: str, pn: bool, base_scanner=None):
         """Emit one Asset + per-service Findings for a host, or return None to
-        drop it.
+        drop it. `base_scanner` (stage-2) backfills any open TCP port a truncated
+        stage-3 dropped, so enrichment truncation never erases a real service.
 
         Under -Pn there is no host discovery, so nmap marks *every* scanned
         address "up". An address is only kept when it shows genuine liveness —
@@ -1160,45 +1238,80 @@ class ReconNmap(Module):
 
         # One pass: collect open ports + pending findings, and note whether the
         # host answered any probe (an open OR closed port proves it is alive; a
-        # "filtered"/unanswered port does not).
-        open_ports = []
-        pending = []
-        port_details = []
+        # "filtered"/unanswered port does not). _ingest is shared with the stage-2
+        # backfill below so a port is processed identically wherever it came from.
+        open_ports: List[int] = []
+        pending: List[dict] = []
+        port_details: List[dict] = []
         scripts: dict = {}
         services: dict = {}
         responsive_port = False
+        seen: set = set()                      # (proto, port) already ingested
+
+        def _ingest(proto: str, raw_port, info: dict) -> None:
+            nonlocal responsive_port
+            state = info.get("state", "")
+            if state in ("open", "closed"):
+                responsive_port = True
+            if state != "open":
+                return
+            port = int(raw_port)
+            if (proto, port) in seen:          # richer stage-3 data already ingested
+                return
+            seen.add((proto, port))
+            open_ports.append(port)
+            name = info.get("name", "") or ""
+            product = info.get("product", "") or ""
+            version = info.get("version", "") or ""
+            extrainfo = info.get("extrainfo", "") or ""
+            port_details.append(_port_detail(proto, port, info))
+            services[port] = name
+            # per-port NSE output (present only when -sC/scripts ran)
+            pscripts = info.get("script") or {}
+            if isinstance(pscripts, dict):
+                for sid, out in pscripts.items():
+                    scripts[f"{sid} ({port}/{proto})"] = _truncate(out)
+            blob = " ".join(x for x in (name, product, version, extrainfo) if x).lower()
+            sev, reason = _classify(port, name, blob)
+            svc = " ".join(x for x in (product, version, extrainfo) if x)
+            tags = ["network", "open_service"] + ([name] if name else [])
+            pending.append(dict(
+                type="open_service", severity=sev, target=host,
+                title=f"{name or 'unknown'} ({port}/{proto}) open",
+                detail=reason, evidence=f"{port}/{proto} {name} {svc}".strip(),
+                tags=tags,
+            ))
+
         for proto in data.all_protocols():
             if proto not in ("tcp", "udp", "sctp"):
                 continue
             for raw_port, info in sorted(data[proto].items()):
-                state = info.get("state", "")
-                if state in ("open", "closed"):
-                    responsive_port = True
-                if state != "open":
-                    continue
-                port = int(raw_port)
-                open_ports.append(port)
-                name = info.get("name", "") or ""
-                product = info.get("product", "") or ""
-                version = info.get("version", "") or ""
-                extrainfo = info.get("extrainfo", "") or ""
-                port_details.append(_port_detail(proto, port, info))
-                services[port] = name
-                # per-port NSE output (present only when -sC/scripts ran)
-                pscripts = info.get("script") or {}
-                if isinstance(pscripts, dict):
-                    for sid, out in pscripts.items():
-                        scripts[f"{sid} ({port}/{proto})"] = _truncate(out)
-                blob = " ".join(x for x in (name, product, version, extrainfo) if x).lower()
-                sev, reason = _classify(port, name, blob)
-                svc = " ".join(x for x in (product, version, extrainfo) if x)
-                tags = ["network", "open_service"] + ([name] if name else [])
-                pending.append(dict(
-                    type="open_service", severity=sev, target=host,
-                    title=f"{name or 'unknown'} ({port}/{proto}) open",
-                    detail=reason, evidence=f"{port}/{proto} {name} {svc}".strip(),
-                    tags=tags,
-                ))
+                _ingest(proto, raw_port, info)
+
+        # Stage-2 TCP backfill. A timed-out stage-3 (its slow UDP / -O sweep hit the
+        # per-host --host-timeout) returns the host with an EMPTY tcp table, silently
+        # dropping the open TCP ports stage-2 already confirmed — the "hosts-up /
+        # 0-ports" trap that starves every downstream enrichment. Re-ingest any open
+        # TCP port the base (stage-2) scanner saw that the primary (stage-3) result
+        # lost, so enrichment truncation can never erase a real service. Stage-3's
+        # richer -sV/-O data still wins for the ports it kept (ingested first; the
+        # (proto,port) dedupe skips them here).
+        restored = 0
+        if base_scanner is not None:
+            try:
+                bdata = base_scanner[host]
+            except Exception:  # noqa: BLE001
+                bdata = None
+            if bdata is not None and "tcp" in bdata.all_protocols():
+                for raw_port, info in sorted(bdata["tcp"].items()):
+                    if info.get("state") == "open" and ("tcp", int(raw_port)) not in seen:
+                        _ingest("tcp", raw_port, info)
+                        restored += 1
+        if restored:
+            ctx.log.warning("recon: %s — stage-3 enrichment dropped %d confirmed TCP "
+                            "port(s) to its host-timeout; restored from stage-2 port scan",
+                            host, restored)
+            self._stage3_restored = getattr(self, "_stage3_restored", 0) + restored
 
         # host-level NSE scripts (e.g. smb-os-discovery) when scripts ran
         for hs in (data.get("hostscript") or []):

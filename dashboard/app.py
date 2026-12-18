@@ -723,7 +723,9 @@ def create_app(core_config: Optional[Config] = None,
                       nse_category_meta=nse_category_meta_public(),
                       profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
-                      scan_estimate=_initial_estimate(workflow, prefill.get("target", "")),
+                      scan_estimate=_initial_estimate(
+                          workflow, prefill.get("target", ""),
+                          {**(prefill.get("options", {}) or {}), "profile": sel_profile}),
                       discovery=_discovery_view(),
                       goals=goals_mod.goals_public(), selected_goal=selected_goal,
                       goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public()},
@@ -750,11 +752,14 @@ def create_app(core_config: Optional[Config] = None,
         except Exception:  # noqa: BLE001 — the estimate must never break the page
             return {"category": "moderate", "drivers": [], "intrusive": False}
 
-    def _initial_estimate(workflow: str, target: str) -> dict:
-        """Whole-scan estimate for the first page render (workflow defaults, no form
-        yet). The client re-estimates globally on the first option change."""
+    def _initial_estimate(workflow: str, target: str, options: dict = None) -> dict:
+        """Whole-scan estimate for the first page render. Seeded with the selected
+        profile (+ any prefilled options) so the DERIVED recon state (-sV / -O /
+        technique / ports) reflects the chosen goal/depth on the FIRST render — not
+        only after the first form change. The client re-estimates on every change."""
         try:
-            return launcher.global_estimate(core_config, workflow, {}, target or "")
+            return launcher.global_estimate(core_config, workflow, options or {},
+                                            target or "")
         except Exception:  # noqa: BLE001 — the estimate must never break the page
             return {"category": "moderate", "drivers": [], "intrusive": False}
 

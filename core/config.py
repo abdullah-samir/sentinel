@@ -94,6 +94,7 @@ class Config:
     # or privilege. Default on; byte-identical single-pass when disabled. ---
     nmap_two_phase: bool = True         # split cheap port-discovery from -sV (open ports only)
     nmap_host_discovery: bool = True    # stage 1 nmap -sn on ranges (auto-skip: single host / -Pn)
+    nmap_thorough_discovery: bool = False  # stage 1 multi-probe (ICMP+TCP SYN/ACK+UDP) vs plain -sn
     nmap_fast_backend: str = "nmap"     # stage-2 port engine; "rustscan" seam falls back to nmap
 
     # --- Wi-Fi scan tuning (red.wifi_scan reads these) --------------------
@@ -344,7 +345,8 @@ class Config:
             cfg.nmap_pn = True
         # two-phase recon (P3): two-way bool env overrides, string backend
         for env_key, attr in (("SENTINEL_RECON_TWO_PHASE", "nmap_two_phase"),
-                              ("SENTINEL_RECON_HOST_DISCOVERY", "nmap_host_discovery")):
+                              ("SENTINEL_RECON_HOST_DISCOVERY", "nmap_host_discovery"),
+                              ("SENTINEL_RECON_THOROUGH_DISCOVERY", "nmap_thorough_discovery")):
             raw = os.environ.get(env_key)
             if raw is not None:
                 v = raw.strip().lower()
