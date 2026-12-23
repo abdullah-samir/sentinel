@@ -47,7 +47,8 @@ NSE_CATEGORY_META: "OrderedDict[str, dict]" = OrderedDict([
                    "danger": "caution", "gated": False}),
     ("auth",      {"desc": "Test authentication: anonymous access and default/guessable creds.",
                    "danger": "caution", "gated": True}),
-    ("external",  {"desc": "Send data about your devices to other companies on the internet.",
+    ("external",  {"desc": "Look things up at other companies on the internet: sends them software "
+                           "versions and sometimes addresses. Needs internet.",
                    "danger": "caution", "gated": True}),
     ("intrusive", {"desc": "May crash services, use heavy resources, or look hostile to an IDS.",
                    "danger": "caution", "gated": True}),
@@ -67,32 +68,29 @@ ALL_NSE_CATEGORIES: FrozenSet[str] = frozenset(NSE_CATEGORY_META)
 # authorized subnet. Kept out of the default-on set so the "max"/full_spectrum
 # profile no longer silently enables them.
 SCOPE_LEAKY_NSE_CATEGORIES: FrozenSet[str] = frozenset({"external", "broadcast"})
-# Internet/third-party categories that must NEVER run on this appliance, even if an
-# old saved profile or a launcher tick selects them (see permitted_categories).
-FORBIDDEN_NSE_CATEGORIES: FrozenSet[str] = frozenset({"external"})
+# Internet/third-party categories: they run only for their own tick, with the gate open,
+# and only in red.nse_enum. No default, profile or other category ever brings them in, and
+# :func:`resolve_scripts` leaves them out unless its caller says ``external=True``.
+EXTERNAL_NSE_CATEGORIES: FrozenSet[str] = frozenset({"external"})
 # Categories safe to enable by default: everything NOT in the crash/compromise
 # ("danger") tier and NOT scope-leaky. The dangerous ones — dos/exploit/brute/
 # fuzzer — stay selectable but OFF by default, even in the "max"/full_spectrum
-# profile; the operator opts in (external never runs at all).
+# profile; the operator opts in (external likewise).
 DEFAULT_ON_NSE_CATEGORIES: FrozenSet[str] = frozenset(
     c for c, m in NSE_CATEGORY_META.items()
     if m["danger"] != "danger" and c not in SCOPE_LEAKY_NSE_CATEGORIES)
 
 
 def nse_category_meta_public() -> List[dict]:
-    """Ordered ``[{name, desc, danger, gated, never}]`` for the launcher's NSE picker;
-    ``never`` marks what does not run on this appliance even when it is chosen."""
-    return [{"name": k, **v, "never": k in FORBIDDEN_NSE_CATEGORIES}
-            for k, v in NSE_CATEGORY_META.items()]
+    """Ordered ``[{name, desc, danger, gated}]`` for the launcher's NSE picker."""
+    return [{"name": k, **v} for k, v in NSE_CATEGORY_META.items()]
 
 
 def permitted_categories(categories, *, gate_ok: bool) -> List[str]:
     """The selected categories allowed to actually run: gated (dangerous/intrusive)
-    categories are dropped unless the offensive gate is open, and the forbidden
-    internet/third-party categories (``external``) are dropped unconditionally —
-    an isolated-lab appliance never sends target data off-network. Sorted +
-    validated."""
-    cats = (frozenset(categories or ()) & ALL_NSE_CATEGORIES) - FORBIDDEN_NSE_CATEGORIES
+    categories, ``external`` among them, are dropped unless the offensive gate is
+    open. Sorted + validated."""
+    cats = frozenset(categories or ()) & ALL_NSE_CATEGORIES
     return sorted(c for c in cats if gate_ok or not NSE_CATEGORY_META[c]["gated"])
 
 
@@ -124,7 +122,7 @@ CRASH_TIER_NSE_CATEGORIES: FrozenSet[str] = frozenset({"dos", "fuzzer", "brute",
 # (those belong to one run-level pass, not one per host), and anything that can
 # disturb the target.
 RECON_EXCLUDED_NSE_CATEGORIES: FrozenSet[str] = (
-    FORBIDDEN_NSE_CATEGORIES | CRASH_TIER_NSE_CATEGORIES | frozenset({"broadcast", "intrusive"}))
+    EXTERNAL_NSE_CATEGORIES | CRASH_TIER_NSE_CATEGORIES | frozenset({"broadcast", "intrusive"}))
 
 # Scripts that are "safe" by category but wrong for a bounded per-host pass:
 # slow statistical probes, pre-rule scripts that hunt for NEW targets, spiders with
@@ -181,16 +179,18 @@ def _denied(sid: str, deny: Iterable[str]) -> bool:
 
 def resolve_scripts(selection: Iterable[str], *, exclude_categories: Iterable[str] = (),
                     deny: Iterable[str] = (),
-                    db: Optional[Dict[str, FrozenSet[str]]] = None) -> List[str]:
+                    db: Optional[Dict[str, FrozenSet[str]]] = None,
+                    external: bool = False) -> List[str]:
     """Explicit, sorted script ids for a `selection` of NSE categories and/or script
     ids (``*`` wildcards allowed), with every script that carries an excluded
     category — or matches the `deny` list — removed.
 
     A category the caller put in the selection is never also excluded (asking for
     ``vuln`` runs vuln scripts), and a script named outright bypasses the
-    exclusions and the deny list (it is an explicit choice) — EXCEPT the forbidden
-    categories (``external``), which never run on this appliance however they
-    were asked for. Returns ``[]`` when the script database is unavailable, and for
+    exclusions and the deny list (it is an explicit choice) — EXCEPT the scripts
+    that ask third parties on the internet (``external``): however they were asked for,
+    they are left out unless the caller passes ``external=True``, which it may only do
+    when the operator ticked that category. Returns ``[]`` when the script database is unavailable, and for
     a `selection` that is one bare string: its letters would be the tokens, and the
     ``*`` of ``"http-*"`` alone selects every script."""
     db = script_db() if db is None else db
@@ -199,13 +199,14 @@ def resolve_scripts(selection: Iterable[str], *, exclude_categories: Iterable[st
     tokens = [str(t).strip().lower() for t in (selection or []) if str(t).strip()]
     wanted_cats = {t for t in tokens if t in ALL_NSE_CATEGORIES}
     names = [t[:-4] if t.endswith(".nse") else t for t in tokens if t not in wanted_cats]
-    excluded = (_words(exclude_categories) - wanted_cats) | FORBIDDEN_NSE_CATEGORIES
+    blocked = frozenset() if external else EXTERNAL_NSE_CATEGORIES
+    excluded = (_words(exclude_categories) - wanted_cats) | blocked
     deny = _words(deny)
     exact = {n for n in names if "*" not in n and "?" not in n}
     globs = [n for n in names if n not in exact]
     out = set()
     for sid, cats in db.items():
-        if cats & FORBIDDEN_NSE_CATEGORIES:
+        if cats & blocked:
             continue
         if sid in exact:
             out.add(sid)          # named outright: the operator's explicit choice
@@ -228,7 +229,7 @@ def category_expression(selection: Iterable[str], exclude_categories: Iterable[s
     # Only real category words may reach the expression: anything else would make
     # nmap reject the whole selector — or, if crafted, change what it selects.
     excluded = sorted(((_words(exclude_categories) & ALL_NSE_CATEGORIES) - set(cats))
-                      | FORBIDDEN_NSE_CATEGORIES)
+                      | EXTERNAL_NSE_CATEGORIES)
     expr = "(" + " or ".join(cats) + ")"
     return f"{expr} and not ({' or '.join(excluded)})" if excluded else expr
 

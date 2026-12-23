@@ -12,7 +12,7 @@ surface, or ``SENTINEL_AUTHORIZED=0`` for just this intrusive-script gate.
 Scope-lock still confines every active task to the declared scope, so an open gate
 only green-lights work already proven in bounds. The crash/compromise tier
 (dos/exploit/brute/fuzzer) is controlled separately by the selected categories, not
-by this gate; third-party/internet scripts (``external``) are excluded entirely.
+by this gate; so are third-party/internet scripts (``external``), which need both.
 """
 from __future__ import annotations
 

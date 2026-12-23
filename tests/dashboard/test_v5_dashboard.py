@@ -1582,7 +1582,7 @@ def test_reports_can_be_saved_from_the_dashboard(tmp_path, monkeypatch):
     seed_run(cfg, "run-x")
     c, _ = login(app)
     page = c.get("/run/run-x").text
-    for fmt, kind in (("html", "text/html"), ("md", "text/markdown"),
+    for fmt, kind in (("html", "application/octet-stream"), ("md", "text/markdown"),
                       ("json", "application/json")):
         assert f'/run/run-x/export/{fmt}"' in page
         r = c.get(f"/run/run-x/export/{fmt}")

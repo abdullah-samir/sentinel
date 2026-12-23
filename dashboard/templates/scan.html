@@ -483,16 +483,16 @@
           <div id="en_nse_boxes" style="margin-top:4px">
           {% set nse_meta = nse_category_meta or [] %}
           {% for m in nse_meta %}
-            <label class="f-tick f-pick"{% if m.gated and not m.never %} title="Requires the lab-authorization gate"{% endif %}>
-              <input type="checkbox" class="nse-cat" value="{{ m.name }}" {{ 'disabled' if m.never else 'checked' if m.name in enrichment.nse_categories }}>
+            <label class="f-tick f-pick"{% if m.gated %} title="Requires the lab-authorization gate"{% endif %}>
+              <input type="checkbox" class="nse-cat" value="{{ m.name }}" {{ 'checked' if m.name in enrichment.nse_categories }}>
               <span class="mono">{{ m.name }}</span>
-              {% if m.never %}<b>NOT AVAILABLE</b>{% else %}<b class="{{ m.danger }}">{{ {'danger': 'DANGEROUS', 'caution': 'CAUTION'}.get(m.danger, '') }}</b>{% endif %}
-              <span class="muted">{{ m.desc }}{% if m.never %} They never run here.{% endif %}</span>
+              <b class="{{ m.danger }}">{{ {'danger': 'DANGEROUS', 'caution': 'CAUTION'}.get(m.danger, '') }}</b>
+              <span class="muted">{{ m.desc }}</span>
             </label>
           {% endfor %}
           </div>
-          <input type="hidden" name="en_nse_categories" id="en_nse_categories" value="{{ enrichment.nse_categories | reject('in', nse_meta | selectattr('never') | map(attribute='name') | list) | join(',') or 'none' }}">
-          <div class="muted" style="font-size:11px;margin-top:4px">{{ nse_meta | selectattr('gated') | rejectattr('never') | map(attribute='name') | join(', ') }}: only while the lab-authorization gate is open. Otherwise they are left out, and the scan says so.</div>
+          <input type="hidden" name="en_nse_categories" id="en_nse_categories" value="{{ enrichment.nse_categories | join(',') or 'none' }}">
+          <div class="muted" style="font-size:11px;margin-top:4px">{{ nse_meta | selectattr('gated') | map(attribute='name') | join(', ') }}: only while the lab-authorization gate is open. Otherwise they are left out, and the scan says so.</div>
           <button type="button" id="en_reset" class="btn sm" style="margin-top:8px">Reset to profile defaults</button>
         </fieldset>
       </div>

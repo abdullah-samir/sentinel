@@ -956,23 +956,26 @@ _SERVICES = [(21, "ftp"), (25, "smtp"), (53, "domain"), (80, "http"), (443, "htt
 
 @pytest.mark.parametrize("triggered", [False, True], ids=["step", "triggered"])
 @pytest.mark.parametrize("selection", _SELECTIONS, ids=lambda s: "+".join(s)[:40])
-def test_external_is_never_selected_by_any_route(tmp_path, nmap, kbs, selection, triggered):
+def test_external_runs_only_for_its_own_tick(tmp_path, nmap, kbs, selection, triggered):
     ctx, store = _ctx(tmp_path, kbs=kbs, nse_cats=selection)      # gate open (the default)
     for port, name in _SERVICES:
         _svc(ctx, "10.0.0.5", port, name)
     NseEnum().run(_task(ctx, "10.0.0.5", 80) if triggered else ctx)
     for term in nmap.all_terms():
         assert term in DB, f"not an explicit script id: {term!r}"
-        assert "external" not in DB[term], f"external script selected: {term}"
-    if selection == ["external"]:
-        assert nmap.calls == []                                   # see the fail-closed tests
+    asked = {t for t in nmap.all_terms() if "external" in DB[t]}
+    assert nmap.calls, "this selection has runnable scripts"      # the check is not vacuous
+    if "external" not in selection:
+        assert not asked, f"external script selected: {asked}"
     else:
-        assert nmap.calls, "this selection has runnable scripts"  # the check is not vacuous
+        assert {"vulners", "dns-blacklist", "http-open-proxy"} <= asked
+        assert ("http-proxy-brute" in asked) is ("brute" in selection)     # needs both ticks
 
 
-def test_external_only_selection_fails_closed(tmp_path, nmap, kbs, caplog):
+def test_external_only_selection_without_the_gate_fails_closed(tmp_path, nmap, kbs, caplog):
     caplog.set_level(logging.INFO, logger="t.nse")
-    ctx, store = _ctx(tmp_path, kbs=kbs, nse_cats=["external"])
+    ctx, store = _ctx(tmp_path, _cfg(tmp_path, authorized_lab=False), kbs=kbs,
+                      nse_cats=["external"])
     for port in (80, 8080, 8000):
         _svc(ctx, "10.0.0.5", port, "http")
     for port in (80, 8080, 8000):                  # a triggered run: one task per service
@@ -984,6 +987,39 @@ def test_external_only_selection_fails_closed(tmp_path, nmap, kbs, caplog):
     assert "no permitted NSE script" in f.detail and "external" in f.detail
     assert len(store.findings()) == 1
     assert len([r for r in caplog.records if "skipped" in r.getMessage()]) == 1
+
+
+def test_a_version_lookup_gets_its_own_call_with_version_detection(tmp_path, nmap, kbs):
+    # vulners says nothing without -sV, which is slow: running out of time there must not
+    # cost the host the results of the other scripts.
+    def reply(args):
+        said = {"vulners": "cpe:/a:x:y:1.0: CVE-2020-0001 9.8", "fingerprint-strings": "noise"} \
+            if "-sV" in args else {"http-title": "Hello"}
+        return _xml(args[-1], {80: said, 8080: {}})
+    nmap.default = reply
+    ctx, store = _ctx(tmp_path, kbs=kbs, nse_cats=["safe", "external"])
+    _svc(ctx, "10.0.0.5", 80, "http")
+    _svc(ctx, "10.0.0.5", 8080, "http")
+    NseEnum().run(ctx)
+    plain, lookup = [c for c in nmap.calls if "-sV" not in c], [c for c in nmap.calls if "-sV" in c]
+    (call,) = lookup
+    assert _terms(call) == ["vulners"] and _ports(call) == [80, 8080] and not _forced(call)
+    assert plain and "vulners" not in [t for c in plain for t in _terms(c)]
+    titles = [f.title for f in store.findings()]
+    assert "NSE vulners on 10.0.0.5:80" in titles and "NSE http-title on 10.0.0.5:80" in titles
+    assert not any("fingerprint-strings" in t for t in titles)     # started by -sV, not by us
+    before = len(nmap.calls)
+    NseEnum().run(ctx)
+    assert len(nmap.calls) == before                               # offered once per run
+
+
+def test_a_small_device_is_not_looked_up_on_the_internet(tmp_path, nmap, kbs, monkeypatch):
+    monkeypatch.setattr(NseEnum, "_known", lambda self, ctx, hosts: (set(), {"10.0.0.5"}))
+    ctx, _ = _ctx(tmp_path, kbs=kbs, nse_cats=["safe", "external"])
+    _svc(ctx, "10.0.0.5", 80, "http")
+    NseEnum().run(ctx)
+    assert nmap.calls and not any("external" in DB[t] for t in nmap.all_terms())
+    assert not any("-sV" in c for c in nmap.calls)
 
 
 def test_nothing_selected_runs_nothing(tmp_path, nmap, kbs):
@@ -1060,7 +1096,7 @@ def test_crash_tier_runs_only_for_the_category_the_operator_ticked(tmp_path, nma
     assert "ftp-brute" not in both and "dns-fuzz" not in both and "dicom-brute" not in both
     brute = terms_for(["safe", "brute"], "c")
     assert {"ftp-brute", "dicom-brute"} <= brute
-    assert "http-proxy-brute" not in brute         # brute, but external: never
+    assert "http-proxy-brute" not in brute         # brute, but also external, which nobody ticked
     assert not brute & {"http-slowloris", "dns-fuzz", "http-shellshock"}
 
 
@@ -1102,7 +1138,7 @@ def test_a_closed_gate_names_what_it_withheld_once(tmp_path, nmap, kbs):
     (first,) = store.findings()
     assert (first.type, first.severity, first.target) == ("refused", "info", "10.0.0.0/24")
     assert first.detail.startswith("refused (not authorized)")
-    assert first.detail.endswith(": auth, intrusive")    # `external` is no matter of the gate
+    assert first.detail.endswith(": auth, external, intrusive")
     NseEnum().run(_task(ctx, "10.0.0.9", 445))
     (check,) = store.findings()[1:]                      # only what is new
     assert (check.type, check.severity, check.target, check.title) == (

@@ -21,7 +21,7 @@ that is not set.
 | standard  | 3 / 50 / 600 s             | detect + CVE match, as before v4, + passive feed: a scan of the in-scope hosts that only Zeek or Suricata heard |
 | deep      | 4 / 200 / 1200 s           | + NSE, cert/DNS vhost discovery, CVE verify, device enrich, fixpoint loop, adaptive depth |
 | paranoid  | 5 / 500 / 2400 s           | everything, incl. exploit lookup + NSE vuln scripts |
-| max       | no limits                  | as paranoid, until nothing new turns up, with more kinds of NSE scripts (`dos`, `exploit`, `brute`, `fuzzer` only when ticked; `external` never) |
+| max       | no limits                  | as paranoid, until nothing new turns up, with more kinds of NSE scripts (`dos`, `exploit`, `brute`, `fuzzer`, `external` only when ticked) |
 
 Precedence for every knob: **launcher value > profile default > stored config >
 built-in default**. So every run has a profile, whoever starts it. Only code that calls

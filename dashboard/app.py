@@ -794,8 +794,10 @@ def create_app(core_config: Optional[Config] = None,
             return HTMLResponse("Run not found", status_code=404)
         return HTMLResponse(report_engine.render_html(context))
 
-    _EXPORTS = {"html": "text/html", "md": "text/markdown", "pdf": "application/pdf",
-                "json": "application/json"}
+    # The report's HTML is labelled as a file, not as a page: download managers take a
+    # text/html answer for the site's error page and refuse to save it.
+    _EXPORTS = {"html": "application/octet-stream", "md": "text/markdown",
+                "pdf": "application/pdf", "json": "application/json"}
 
     @app.get("/run/{run_id}/export/{fmt}")
     def run_export(run_id: str, fmt: str, request: Request):

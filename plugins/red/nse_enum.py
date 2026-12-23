@@ -13,7 +13,8 @@ categories, so ``--script intrusive`` also runs the scripts tagged ``dos`` /
 ``brute`` / ``external``. Every selection is resolved against nmap's own script
 database (core.nse.resolve_scripts) into an EXPLICIT list of script ids, and the
 policy is checked once more here, on the final list:
-  * ``external`` (third-party / internet lookups) never runs, however selected;
+  * ``external`` (third-party / internet lookups) runs only for its own tick with the gate
+    open, never on a small device, and is never implied by another category;
   * the crash tier (dos / fuzzer / brute / exploit) runs only for a category the
     operator ticked AND the gate allows — it is never implied by another category;
   * with the gate CLOSED, a script tagged with any gated category (``intrusive`` /
@@ -55,6 +56,10 @@ runs them on every port it is given (core.nse.must_be_forced). A service
 known to speak TLS also gets the TLS scripts. UDP services are left to recon: asked over
 TCP, as this module asks, they cannot answer.
 
+VERSIONS. A script that looks a version up (vulners) needs nmap to have found one, so it gets
+a call of its own with -sV: that probing is slow, and running out of time there must not cost
+the host its other results.
+
 EFFICIENCY. ONE nmap per host covers all of that host's services (the per-port
 design started one process per port), and a (host, port, script) is offered at
 most once per run, whether the module ran as a workflow step or as a triggered
@@ -84,7 +89,7 @@ from core.detect.targets import known_services
 from core.gating import offensive_gate_ok
 from core.module import Manifest, Module
 from core.nse import (ALL_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES,
-                      CURATED_NSE_CATEGORIES, FORBIDDEN_NSE_CATEGORIES,
+                      CURATED_NSE_CATEGORIES, EXTERNAL_NSE_CATEGORIES,
                       category_expression, must_be_forced, parse_nmap_xml,
                       permitted_categories, resolve_scripts, script_db, script_is_vuln,
                       select_scripts)
@@ -110,6 +115,7 @@ _MAX_PORTS_PER_CALL = 32
 # services gets n budgets, up to this multiple — never more than the per-port
 # design would have spent, and never unbounded.
 _BUDGET_MULTIPLE = 4
+_NEEDS_VERSION: FrozenSet[str] = frozenset({"vulners"})      # says nothing without -sV
 _WALL_MARGIN_SECONDS = 30            # nmap start-up + output, on top of its own timeouts
 _MAX_SELECTOR_CHARS = 100_000        # one argv string may not exceed 128 KiB on Linux
 _RC_TIMEOUT = 124                    # the subprocess wall clock ran out (as timeout(1))
@@ -303,8 +309,8 @@ def _read_expression(expr) -> Optional[Tuple[FrozenSet[str], FrozenSet[str]]]:
         return None
     selected = frozenset(m.group(1).split(" or "))
     excluded = frozenset(m.group(2).split(" or "))
-    if not selected <= (ALL_NSE_CATEGORIES - FORBIDDEN_NSE_CATEGORIES) \
-            or not FORBIDDEN_NSE_CATEGORIES <= excluded or selected & excluded:
+    if not selected <= (ALL_NSE_CATEGORIES - EXTERNAL_NSE_CATEGORIES) \
+            or not EXTERNAL_NSE_CATEGORIES <= excluded or selected & excluded:
         return None
     return selected, excluded
 
@@ -390,7 +396,8 @@ def _port_num(port) -> Optional[int]:
 
 
 def build_args(config, host: str, ports: List[int], selector: str,
-               script_timeout: int, host_timeout: int, held: bool = False) -> List[str]:
+               script_timeout: int, host_timeout: int, held: bool = False,
+               versions: bool = False) -> List[str]:
     """The nmap argv for one host. Explicit arg list, never shell=True. -Pn (host
     already known live). ``held``: the run keeps the host's address valid (ctx.hold), so
     --send-ip makes a privileged nmap use it instead of asking for it by broadcast, which
@@ -403,6 +410,8 @@ def build_args(config, host: str, ports: List[int], selector: str,
         args.append("--send-ip")
     if _ip_version(host) == 6:
         args.append("-6")
+    if versions:
+        args.append("-sV")
     args += ["-oX", "-", "--script", selector, *_SHOW_VERDICTS,
              "--script-timeout", f"{int(script_timeout)}s",
              "--host-timeout", f"{int(host_timeout)}s",
@@ -555,14 +564,16 @@ class NseEnum(Module):
     def _plan(self, ctx) -> _Plan:
         cats = frozenset(self._categories(ctx))
         gate = _gate_ok(ctx)
-        # Forbidden categories dropped always, gated ones unless the gate is open.
+        # Gated categories are dropped unless the gate is open.
         permitted = permitted_categories(cats, gate_ok=gate)
         extra = [c for c in permitted if c not in CURATED_NSE_CATEGORIES]
         host_cats = [c for c in extra if c not in _RUN_LEVEL_CATEGORIES]
         run_cats = [c for c in extra if c in _RUN_LEVEL_CATEGORIES]
-        # A crash-tier category nobody ticked (or the gate refused) is off for
-        # EVERY script this run, by whatever route the script was selected.
-        never = FORBIDDEN_NSE_CATEGORIES | (CRASH_TIER_NSE_CATEGORIES - frozenset(permitted))
+        external = "external" in permitted
+        # A crash-tier or internet category nobody ticked (or the gate refused) is off
+        # for EVERY script this run, by whatever route the script was selected.
+        never = ((EXTERNAL_NSE_CATEGORIES | CRASH_TIER_NSE_CATEGORIES)
+                 - frozenset(permitted))
         try:
             db = dict(script_db() or {})
         except Exception:  # noqa: BLE001 — an unreadable database is "no database"
@@ -578,16 +589,20 @@ class NseEnum(Module):
         # A run-level script acts on whatever answers a broadcast, in scope or not,
         # so the crash tier is never part of it — not even when ticked: a dos /
         # exploit script that cannot be scope-locked does not run from here.
-        run_level_never = FORBIDDEN_NSE_CATEGORIES | run_exclude
+        # Nor is a script that would tell a third party about them.
+        run_level_never = EXTERNAL_NSE_CATEGORIES | run_exclude
         if db:
             host_terms = _vetted(
-                resolve_scripts(host_cats, db=db, exclude_categories=host_exclude),
+                resolve_scripts(host_cats, db=db, exclude_categories=host_exclude,
+                                external=external),
                 db, per_host_never) if host_cats else []
             run_terms = _vetted(
                 resolve_scripts(run_cats, db=db, exclude_categories=run_exclude),
                 db, run_level_never) if run_cats else []
         else:
-            host_terms = _expression(host_cats, host_exclude, per_host_never)
+            # An expression cannot name the scripts, so none that asks third parties.
+            host_terms = _expression([c for c in host_cats if c not in EXTERNAL_NSE_CATEGORIES],
+                                     host_exclude, per_host_never | EXTERNAL_NSE_CATEGORIES)
             run_terms = _expression(run_cats, run_exclude, run_level_never)
         refused = tuple(sorted(c for c in cats if c not in permitted))
         return _Plan(cats=cats, gate=gate, db=db, never=never,
@@ -791,7 +806,7 @@ class NseEnum(Module):
         # Plan the work: per host, the services that still have scripts to be offered.
         work: List[Tuple[str, Dict[int, List[str]], Dict[str, List[int]]]] = []
         applicable = blocked = 0
-        withheld = set() if plan.gate else set(plan.refused) - FORBIDDEN_NSE_CATEGORIES
+        withheld = set() if plan.gate else set(plan.refused)
         undone: Dict[str, Tuple[str, str]] = {}
         for host, ports in groups.items():
             pending: Dict[int, List[str]] = {}
@@ -907,9 +922,13 @@ class NseEnum(Module):
         same ones."""
         force = {p: [t for t in terms if p in askers.get(t, ()) and must_be_forced(t, p)]
                  for p, terms in pending.items()}
-        plain = {p: [t for t in terms if t not in force[p]] for p, terms in pending.items()}
+        looked_up = {p: [t for t in terms if t in _NEEDS_VERSION and t not in force[p]]
+                     for p, terms in pending.items()}
+        plain = {p: [t for t in terms if t not in force[p] and t not in looked_up[p]]
+                 for p, terms in pending.items()}
         # (a port without any terms carries the run-level scripts)
         parts = [([p for p in sorted(pending) if plain[p] or not pending[p]], plain, False)]
+        parts.append(([p for p in sorted(pending) if looked_up[p]], looked_up, False))
         kinds: Dict[Tuple[str, ...], List[int]] = {}
         for p in sorted(pending):
             if force[p]:
@@ -947,15 +966,17 @@ class NseEnum(Module):
         if forced:
             selector = "+" + selector.replace(",", ",+")
         script_t, host_t, wall = _timeouts(cfg, len(ports))
+        versions = bool(_NEEDS_VERSION & set(terms))
         hold = getattr(ctx, "hold", None)
         args = build_args(cfg, host, ports, selector, script_t, host_t,
-                          held=bool(hold and hold.mac(host)))
+                          held=bool(hold and hold.mac(host)), versions=versions)
         ctx.log.info("nse_enum: %s port(s) %s — %d script term(s), script-timeout %ds, "
                      "host-timeout %ds", host, ",".join(str(p) for p in ports),
                      selector.count(",") + 1, script_t, host_t)
         rc, xml, err = _call(args, wall)
         meta = _meta(xml)
-        n = (self._emit(ctx, host, xml, meta, ports, askers)
+        n = (self._emit(ctx, host, xml, meta, ports, askers,
+                        only=frozenset(terms) if versions else None)
              + self._emit_prescan(ctx, meta.prescan))
         where = "port(s) " + ",".join(str(p) for p in ports)
         if rc == _RC_TIMEOUT:
@@ -1005,15 +1026,16 @@ class NseEnum(Module):
                                 "there", "unreachable")
 
     def _emit(self, ctx, host: str, xml: str, meta: _Meta, ports: List[int],
-              askers: Dict[str, List[int]]) -> int:
+              askers: Dict[str, List[int]], only: Optional[FrozenSet[str]] = None) -> int:
         """Script results -> observation facts + findings. A HOST-level result makes one
         finding without a port: an SMB hole is one hole, whether Windows was reached on 139,
         on 445 or on both. A script that found nothing (it returned false, or its text says
-        so) leaves no finding and no fact."""
+        so) leaves no finding and no fact. `only`: -sV also starts nmap's own version scripts;
+        what they say is recon's business."""
         n = 0
         for r in parse_nmap_xml(xml):
             sid = r.script_id
-            if not sid:
+            if not sid or (only is not None and sid not in only):
                 continue
             at = [r.port] if r.port is not None else (askers.get(sid) or ports)
             vuln = script_is_vuln(sid)

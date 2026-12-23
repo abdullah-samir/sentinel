@@ -18,8 +18,9 @@ import re
 import pytest
 
 from core import nse
-from core.nse import (ALL_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES, FORBIDDEN_NSE_CATEGORIES,
-                      RECON_DENIED_SCRIPTS, RECON_EXCLUDED_NSE_CATEGORIES, category_expression,
+from core.nse import (ALL_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES, DEFAULT_ON_NSE_CATEGORIES,
+                      EXTERNAL_NSE_CATEGORIES, RECON_DENIED_SCRIPTS,
+                      RECON_EXCLUDED_NSE_CATEGORIES, category_expression, permitted_categories,
                       resolve_scripts)
 
 
@@ -301,7 +302,7 @@ def test_resolver_contract_holds_for_random_selections():
         wanted = set(selection) & ALL_NSE_CATEGORIES
         named = {s for s in selection if s in DB}
         wild = [s for s in selection if "*" in s or "?" in s]
-        barred = (set(exclude) - wanted) | FORBIDDEN_NSE_CATEGORIES
+        barred = (set(exclude) - wanted) | EXTERNAL_NSE_CATEGORIES
         for sid, sc in DB.items():
             if "external" in sc:
                 expected = False                             # never, however it was asked for
@@ -378,12 +379,12 @@ def test_category_expression_is_made_of_words_nmap_can_parse():
 # the policy constants
 # --------------------------------------------------------------------------- #
 def test_policy_category_sets_are_sane():
-    assert FORBIDDEN_NSE_CATEGORIES == {"external"}
+    assert EXTERNAL_NSE_CATEGORIES == {"external"}
     assert CRASH_TIER_NSE_CATEGORIES == {"dos", "fuzzer", "brute", "exploit"}
-    for group in (FORBIDDEN_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES, RECON_EXCLUDED_NSE_CATEGORIES):
+    for group in (EXTERNAL_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES, RECON_EXCLUDED_NSE_CATEGORIES):
         assert isinstance(group, frozenset) and group <= ALL_NSE_CATEGORIES
     # the per-host pass must never reach out, broadcast, or disturb the target
-    assert FORBIDDEN_NSE_CATEGORIES <= RECON_EXCLUDED_NSE_CATEGORIES
+    assert EXTERNAL_NSE_CATEGORIES <= RECON_EXCLUDED_NSE_CATEGORIES
     assert CRASH_TIER_NSE_CATEGORIES <= RECON_EXCLUDED_NSE_CATEGORIES
     assert {"broadcast", "intrusive"} <= RECON_EXCLUDED_NSE_CATEGORIES
     # ... and must still be able to run what the scan profiles ask it for
@@ -391,9 +392,9 @@ def test_policy_category_sets_are_sane():
     # the crash tier is exactly what the launcher marks as dangerous + gated
     danger = {c for c, m in nse.NSE_CATEGORY_META.items() if m["danger"] == "danger"}
     assert danger == CRASH_TIER_NSE_CATEGORIES
-    assert all(nse.NSE_CATEGORY_META[c]["gated"] for c in CRASH_TIER_NSE_CATEGORIES | FORBIDDEN_NSE_CATEGORIES)
+    assert all(nse.NSE_CATEGORY_META[c]["gated"] for c in CRASH_TIER_NSE_CATEGORIES | EXTERNAL_NSE_CATEGORIES)
     assert not (CRASH_TIER_NSE_CATEGORIES & nse.DEFAULT_ON_NSE_CATEGORIES)
-    assert not (FORBIDDEN_NSE_CATEGORIES & nse.DEFAULT_ON_NSE_CATEGORIES)
+    assert not (EXTERNAL_NSE_CATEGORIES & nse.DEFAULT_ON_NSE_CATEGORIES)
 
 
 def test_recon_denied_scripts_are_plain_ids_or_prefix_wildcards():
@@ -505,3 +506,13 @@ def test_recon_policy_against_the_installed_script_database():
     assert not stale, stale
     for pattern in (d for d in RECON_DENIED_SCRIPTS if "*" in d):
         assert fnmatch.filter(db, pattern), f"{pattern} matches no script"
+
+
+def test_external_scripts_need_the_callers_word_as_well():
+    got = resolve_scripts(["external"], db=DB, external=True,
+                          exclude_categories=CRASH_TIER_NSE_CATEGORIES)
+    assert "vulners" in got and set(got) <= EXTERNAL
+    assert not any(DB[s] & CRASH_TIER_NSE_CATEGORIES for s in got)
+    assert "external" in permitted_categories(["external"], gate_ok=True)
+    assert permitted_categories(["external"], gate_ok=False) == []
+    assert "external" not in DEFAULT_ON_NSE_CATEGORIES

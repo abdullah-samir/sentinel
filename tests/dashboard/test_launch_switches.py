@@ -19,7 +19,6 @@ from core import orchestrator
 from core import scope as scope_mod
 from core.config import Config
 from core.enrichment import PROFILE_PRESETS, PROFILES, RETIRED_CATEGORIES
-from core.nse import FORBIDDEN_NSE_CATEGORIES
 from dashboard import discovery, launcher
 from dashboard.app import create_app
 from dashboard.auth import hash_password
@@ -183,8 +182,9 @@ def test_a_rerun_shows_its_plan_with_the_choices_it_had(site):
 
 
 @pytest.mark.parametrize("ticked, gate, says", [
-    ("external", True, ""),                                     # never runs, so costs nothing
-    ("safe,external", True, "NSE: 1 category"),
+    ("external", True, "NSE: 1 category"),
+    ("safe,external", True, "NSE: 2 categories"),
+    ("safe,external", False, "NSE: 1 category"),                # the lab gate leaves it out
     ("safe,broadcast", True, "NSE: 2 categories"),              # noisy, but it crashes nothing
     ("safe,dos,exploit", True, "NSE: 3 categories incl. 2 crash-risk"),
     ("safe,dos,auth", False, "NSE: 1 category"),                # the lab gate leaves them out
@@ -196,7 +196,7 @@ def test_the_estimate_counts_the_script_categories_that_may_run(site, monkeypatc
         site, "deep_assessment", "deep", untick=["cve_verify", "detect"],
         en_nse_categories=ticked)).estimate
     assert [d for d in est["drivers"] if d.startswith("NSE")] == ([says] if says else [])
-    assert est["intrusive"] is ("crash-risk" in says)
+    assert est["intrusive"] is ("crash-risk" in says or (gate and "external" in ticked))
 
 
 def test_a_retired_category_is_accepted_and_does_nothing(site):
@@ -334,21 +334,21 @@ def test_the_page_explains_the_alert_conditions(site):
 
 
 # --- what is not there --------------------------------------------------------------------
-def test_scripts_that_ask_other_companies_are_shown_as_not_available(site):
+def test_scripts_that_ask_other_companies_are_offered_but_not_ticked(site):
     body = page(site, "full_spectrum")
     boxes = {name: tag for tag, name in re.findall(
         r'(<input type="checkbox" class="nse-cat" value="(\w+)"[^>]*>)', body)}
-    assert {n for n, tag in boxes.items() if "disabled" in tag} == FORBIDDEN_NSE_CATEGORIES
+    assert not [n for n, tag in boxes.items() if "disabled" in tag]
+    assert "checked" in boxes["safe"] and "checked" not in boxes["external"]
     row = words(re.search(r'value="external".*?</label>', body, re.S).group(0))
-    assert "NOT AVAILABLE" in row
-    assert "Send data about your devices to other companies on the internet. They never run" in row
-    # a stored launch may hold it: accepted, but not offered again
+    assert "CAUTION" in row and "sends them software versions" in row
+    # once ticked, it is still ticked when the launch is repeated
     options = launcher.parse_options(site.cfg, "full_spectrum", sent_form(
         site, "full_spectrum", en_nse_categories="safe,external"))
     assert options["nse_categories"] == ["safe", "external"]
     launcher.save_launch(site.cfg, "run-ext", "full_spectrum", NET, options)
     again = page(site, "full_spectrum", rerun="run-ext")
-    assert _Form(again, "scan-form").fields["en_nse_categories"] == ["safe"]
+    assert _Form(again, "scan-form").fields["en_nse_categories"] == ["external,safe"]
 
 
 def test_no_page_asks_for_a_password_that_no_check_uses(site):
