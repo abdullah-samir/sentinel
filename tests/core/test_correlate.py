@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from core.config import Config
-from core.correlate import (Chain, CorrelationConfigError, evaluate, load_rules,
+from core.correlate import (CorrelationConfigError, evaluate, load_rules,
                             finding_identity)
 from core.kb import Fact
 
@@ -339,3 +339,51 @@ def test_finding_identity_includes_port():
     f = _finding("red.detect", "missing_security_header", "10.0.0.5",
                  title="Missing header (443/tcp)")
     assert finding_identity(f) == "red.detect|missing_security_header|10.0.0.5|443/tcp"
+
+
+def test_a_clause_can_leave_findings_out_by_tag(tmp_path):
+    text = """
+rules:
+  - id: r1
+    join: host
+    severity: high
+    target_from: host
+    clauses:
+      - {select: finding, type: vuln, tags_none: [maybe, rumour], key: {host: target}}
+      - {select: fact, kind: service, key: {host: host}}
+"""
+    rules = load_rules(_cfg(tmp_path), _write(tmp_path, text))
+    findings = [_finding("m", "vuln", "10.0.0.1", tags=["vuln", "maybe"]),
+                _finding("m", "vuln", "10.0.0.2", tags=["vuln"]),
+                _finding("m", "vuln", "10.0.0.3")]
+    facts = [_svc(f"10.0.0.{i}", 22) for i in (1, 2, 3)]
+    assert [c.target for c in evaluate(rules, findings, facts)] == ["10.0.0.2", "10.0.0.3"]
+    with pytest.raises(CorrelationConfigError):              # facts have no tags
+        load_rules(_cfg(tmp_path), _write(tmp_path, text.replace(
+            "select: finding, type: vuln", "select: fact, kind: host")))
+
+
+def test_the_strongest_evidence_speaks_for_its_clause(tmp_path):
+    rules = load_rules(_cfg(tmp_path), _write(tmp_path, """
+rules:
+  - id: r1
+    join: host
+    severity: escalate
+    target_from: host
+    narrative: "{cve}"
+    clauses:
+      - {select: finding, type: vuln, key: {host: target}, bind: {cve: "tag:cve"}, reason: CVE}
+      - {select: fact, kind: service, key: {host: host}, reason: live}
+"""))
+    findings = [_finding("a", "vuln", "10.0.0.1", severity="low", tags=["cve:CVE-1"]),
+                _finding("m", "vuln", "10.0.0.1", severity="medium", tags=["cve:CVE-2"]),
+                _finding("z", "vuln", "10.0.0.1", severity="medium", tags=["kev", "cve:CVE-3"])]
+    for order in (findings, findings[::-1]):
+        (chain,) = evaluate(rules, order, [_svc("10.0.0.1", 22)])
+        assert chain.narrative == "CVE-3, CVE-2, CVE-1"          # every one is named
+        assert (chain.severity, chain.kev, chain.target) == ("high", True, "10.0.0.1")
+        assert chain.evidence_lines[0].endswith("CVE (and 2 more)")
+        assert chain.evidence_lines[1].endswith("live")
+    many = [_finding("m", "vuln", "10.0.0.1", tags=[f"cve:CVE-{n}"]) for n in (1, 2, 3, 4, 5, 5)]
+    (chain,) = evaluate(rules, many, [_svc("10.0.0.1", 22)])
+    assert chain.narrative == "CVE-1, CVE-2, CVE-3 and 2 more"

@@ -1,2 +1,2 @@
-{"note":"Scan::Port_Scan","msg":"10.10.1.9 scanned 15 ports on 10.10.1.5","src":"10.10.1.9","dst":"10.10.1.5","p":80}
-{"note":"Zeek::SomethingUnmapped","msg":"an unmapped notice","src":"10.10.1.9"}
+{"note": "Scan::Port_Scan", "msg": "10.0.0.9 scanned 15 ports on 10.0.0.5", "src": "10.0.0.9", "dst": "10.0.0.5", "p": 80}
+{"note": "Zeek::SomethingUnmapped", "msg": "an unmapped notice", "src": "10.0.0.9"}

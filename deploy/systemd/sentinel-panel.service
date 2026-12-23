@@ -1,0 +1,35 @@
+[Unit]
+# The front panel: the 1.8 inch screen and the five buttons (display/README.md). A service
+# of its own, so that neither it nor the dashboard can take the other one down. NOT part of
+# `sentinel-ctl.sh install`: it is useful only on a Pi that has the panel.
+Description=Sentinel front panel (screen and buttons)
+Documentation=file:/home/sentinel/sentinel/display/README.md
+
+[Service]
+Type=simple
+User=sentinel
+Group=sentinel
+# The screen's bus, the pins, and the firmware's low-voltage flag (vcgencmd).
+SupplementaryGroups=spi gpio video
+WorkingDirectory=/home/sentinel/sentinel
+# SENTINEL_PANEL_READONLY=1 there makes the panel show everything and change nothing.
+EnvironmentFile=/home/sentinel/sentinel/deploy/sentinel.env
+ExecStart=/home/sentinel/sentinel/venv/bin/python -m display
+Restart=on-failure
+RestartSec=5
+# 69: no screen, no bus or no library for them. Trying again would not help. (75, another
+# program holds the pins, is tried again.)
+RestartPreventExitStatus=69
+# Only the panel itself is stopped: a scan that was started with its buttons goes on.
+KillMode=process
+TimeoutStopSec=10
+# Scans and the dashboard come first. The limit counts a scan started here as well; when it
+# is reached, the kernel ends the largest process, and the panel stays.
+Nice=10
+CPUWeight=50
+MemoryMax=768M
+OOMPolicy=continue
+# No NoNewPrivileges here: the scan uses the same sudo rule for nmap as every other scan.
+
+[Install]
+WantedBy=multi-user.target

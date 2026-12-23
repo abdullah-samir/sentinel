@@ -26,7 +26,7 @@ def test_type_specific_entries():
 def test_cve_finding_gets_upgrade_and_nvd_link():
     f = _f("vuln", tags=["vuln", "kev", "cve:CVE-2021-41773",
                          "cpe:apache:http_server:2.4.49"],
-           title="CVE-2021-41773 on 10.10.1.5")
+           title="CVE-2021-41773 on 10.77.1.5")
     r = remediation_for(f)
     assert "Upgrade" in r["fix"]
     assert "apache http server" in r["fix"].lower()

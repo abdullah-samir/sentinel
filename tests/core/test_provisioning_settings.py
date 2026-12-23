@@ -7,7 +7,10 @@ them from read-only discovery.
 """
 from __future__ import annotations
 
+import json
 import stat
+
+import pytest
 
 from core.config import Config
 from core import provisioning as P
@@ -62,7 +65,11 @@ def test_psk_length_bounds(tmp_path):
     ok, errors, _, _ = P.save_provisioning(cfg, _valid_updates(ap_password="x" * 64),
                                            iface_info=IFACE_OK)
     assert not ok and any("8–63" in e for e in errors)
-    ok, _, _, _ = P.save_provisioning(cfg, _valid_updates(ap_password="x" * 8),
+    # WPA2 would take 8, but a NEW password has to resist an offline attack as well
+    ok, errors, _, _ = P.save_provisioning(cfg, _valid_updates(ap_password="plum-tea"),
+                                           iface_info=IFACE_OK)
+    assert not ok and any("shorter than 12" in e for e in errors)
+    ok, _, _, _ = P.save_provisioning(cfg, _valid_updates(ap_password="plum-tea-otter"),
                                       iface_info=IFACE_OK)
     assert ok
 
@@ -172,3 +179,121 @@ def test_load_tolerates_corrupt_file(tmp_path):
     P.provisioning_path(cfg).write_text("{not json", encoding="utf-8")
     s = P.load_provisioning(cfg)                    # never raises -> defaults
     assert s["provisioning_enabled"] is False and s["ap_ssid"] == "Sentinel-Setup"
+
+
+# ── password strength ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("psk", [
+    "20261224202612", "aaaaaaaaaaaaaaaa", "abc123abc123", "abcdefghijklmn", "987654321098",
+    "qwertyuiopas", "Password123456", "raspberrypi42", "sentinel-2026", "a1b2c3d4",
+    "P@ssw0rd1234", "password1234!", "Sentinel2026!!", "wifi-password-1", "wifiwifi2026",
+    "adminadmin12", "asdfghjkl123", "welcome2home1", "abcd1234abcd", "123456789abc"])
+def test_easy_passwords_are_recognised(psk):
+    assert P.password_weakness(psk)
+
+
+@pytest.mark.parametrize("psk", ["plum-tea-otter", "correct horse 8+", "tG7#kq2Lw9zR",
+                                 "walnut-river-blue-7", "my home has 3 cats"])
+def test_good_passwords_pass(psk):
+    assert P.password_weakness(psk) == ""
+
+
+def test_hotspot_name_is_not_a_password():
+    assert P.password_weakness("LabBox-hotspot-1", "LabBox hotspot")
+    assert P.password_weakness("LabBox-hotspot-1", "Other") == ""
+    assert P.password_weakness("93847-a-29384-71", "a1") == ""       # one letter is no name
+
+
+def test_new_password_must_be_typeable(tmp_path):
+    ok, errors, _, _ = P.save_provisioning(
+        _cfg(tmp_path), _valid_updates(ap_password="grün-und-blau-42"), iface_info=IFACE_OK)
+    assert not ok and any("plain letters" in e for e in errors)
+
+
+def test_stored_weak_password_keeps_working_with_a_hint(tmp_path):
+    cfg = _cfg(tmp_path)
+    P.provisioning_path(cfg).write_text(json.dumps({"ap_password": "24681357"}))
+    # other settings can be saved, the feature can be enabled, and typing the same
+    # password again is not "new"
+    for pw in (P.KEEP_SECRET, "24681357"):
+        ok, errors, _, red = P.save_provisioning(
+            cfg, _valid_updates(ap_password=pw, provisioning_enabled=True),
+            iface_info=IFACE_OK)
+        assert ok, errors
+    assert P.load_provisioning(cfg)["ap_password"] == "24681357"
+    assert red["ap_password_weak"] and "24681357" not in str(red)
+    P.save_provisioning(cfg, _valid_updates(), iface_info=IFACE_OK)
+    assert P.redacted(P.load_provisioning(cfg))["ap_password_weak"] == ""
+
+
+# ── the adapter is remembered by its MAC ───────────────────────────────────────
+A, B = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
+
+
+def _info(**names):
+    return {n: {"exists": True, "ap_capable": True, "reserved_reason": "", "mac": m}
+            for n, m in names.items()}
+
+
+def test_saving_an_adapter_pins_its_mac(tmp_path):
+    cfg = _cfg(tmp_path)
+    P.save_provisioning(cfg, _valid_updates(ap_ifname="wlan1"),
+                        iface_info=_info(wlan0=A, wlan1=B))
+    s = P.load_provisioning(cfg)
+    assert (s["ap_ifname"], s["ap_iface_mac"]) == ("wlan1", B)
+    # discovery fails on a later save: the pin stays, as nothing says otherwise
+    P.save_provisioning(cfg, {"ap_ifname": "wlan1", "ap_ssid": "New"}, iface_info=None)
+    assert P.load_provisioning(cfg)["ap_iface_mac"] == B
+    # another adapter by name only: the old MAC must not stick to it
+    P.save_provisioning(cfg, {"ap_ifname": "wlan5"}, iface_info=None)
+    assert P.load_provisioning(cfg)["ap_iface_mac"] == ""
+
+
+def test_kept_choice_follows_the_adapter_and_not_the_name(tmp_path):
+    cfg = _cfg(tmp_path)
+    P.save_provisioning(cfg, _valid_updates(ap_ifname="wlan1"),
+                        iface_info=_info(wlan0=A, wlan1=B))
+    # after a reboot the names are swapped
+    ok, _, _, _ = P.save_provisioning(cfg, {"ap_ifname": P.KEEP_SECRET},
+                                      iface_info=_info(wlan0=B, wlan1=A))
+    s = P.load_provisioning(cfg)
+    assert ok and (s["ap_ifname"], s["ap_iface_mac"]) == ("wlan0", B)
+    # and with the adapter unplugged, whoever has its name now is not it
+    ok, errors, _, _ = P.save_provisioning(cfg, {"ap_ifname": P.KEEP_SECRET},
+                                           iface_info=_info(wlan0=A))
+    assert not ok and any("not found" in e for e in errors)
+    assert P.load_provisioning(cfg)["ap_iface_mac"] == B
+
+
+@pytest.mark.parametrize("updates", [
+    {"ap_password": "walnut-river-blue-7"}, {"provisioning_enabled": False}, {"ap_ssid": "New"}])
+def test_updates_without_an_adapter_keep_the_one_chosen(tmp_path, updates):
+    """What the front panel and a form without that field send. After a reboot the stored
+    name can belong to the uplink, which must not become the hotspot's adapter."""
+    cfg = _cfg(tmp_path)
+    P.save_provisioning(cfg, _valid_updates(ap_ifname="wlan1", provisioning_enabled=True),
+                        iface_info=_info(wlan0=A, wlan1=B))
+    ok, errors, _, _ = P.save_provisioning(cfg, updates, iface_info=_info(wlan0=B, wlan1=A))
+    s = P.load_provisioning(cfg)
+    assert ok, errors
+    assert (s["ap_ifname"], s["ap_iface_mac"]) == ("wlan0", B)
+    assert all(s[k] == v for k, v in updates.items())
+
+
+def test_updates_without_an_adapter_do_not_pin_one_nobody_chose(tmp_path):
+    cfg = _cfg(tmp_path)
+    P.save_provisioning(cfg, {"ap_ssid": "New"}, iface_info=_info(wlan0=A))
+    assert P.load_provisioning(cfg)["ap_iface_mac"] == ""
+
+
+# ── switching off ──────────────────────────────────────────────────────────────
+def test_switching_off_is_never_blocked_and_changes_nothing_else(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert P.save_provisioning(cfg, _valid_updates(provisioning_enabled=True),
+                               iface_info=IFACE_OK)[0]
+    ok, errors, warnings, _ = P.save_provisioning(
+        cfg, {"provisioning_enabled": False, "ap_ip": "nonsense", "ap_password": "short"},
+        iface_info={"wlan7": {"exists": True, "ap_capable": False}})
+    assert ok and not errors and warnings
+    s = P.load_provisioning(cfg)
+    assert s["provisioning_enabled"] is False
+    assert s["ap_ip"] == "10.42.0.1" and s["ap_password"] == "correct horse 8+"

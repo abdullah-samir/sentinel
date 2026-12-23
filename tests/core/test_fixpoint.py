@@ -17,7 +17,7 @@ PROBE_DEPTHS: list = []        # (host, depth) each chainprobe invocation
 class _Producer(Module):
     manifest = Manifest(name="red.producer", category="red", title="P",
                         description="emits initial https services")
-    EMIT = [("10.10.1.5", 443)]
+    EMIT = [("10.77.1.5", 443)]
 
     def is_available(self, ctx):
         return (True, "")
@@ -65,7 +65,7 @@ _RULE = (
 def _doubles():
     global PROBE_DEPTHS
     PROBE_DEPTHS = []
-    _Producer.EMIT = [("10.10.1.5", 443)]
+    _Producer.EMIT = [("10.77.1.5", 443)]
     _ChainProbe.CRIT_HOST = ""
     registry.discover()
     reg = registry._REG
@@ -93,7 +93,7 @@ def _opts(cats, *, max_depth=3, max_tasks=50, wall=600):
 
 
 def _run(tmp_path, opts):
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path), options=opts)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=_cfg(tmp_path), options=opts)
 
 
 def test_fixpoint_off_is_single_hop(tmp_path):
@@ -119,12 +119,12 @@ def test_fixpoint_terminates_on_cycle(tmp_path):
 
 
 def test_adaptive_depth_favors_high_signal_host(tmp_path):
-    _Producer.EMIT = [("10.10.1.5", 443), ("10.10.1.6", 443)]
-    _ChainProbe.CRIT_HOST = "10.10.1.5"                 # only .5 becomes high-signal
+    _Producer.EMIT = [("10.77.1.5", 443), ("10.77.1.6", 443)]
+    _ChainProbe.CRIT_HOST = "10.77.1.5"                 # only .5 becomes high-signal
     _run(tmp_path, _opts({"nse", "fixpoint_loop", "adaptive_depth"},
                          max_depth=4, max_tasks=100))
-    hi = max((d for h, d in PROBE_DEPTHS if h == "10.10.1.5"), default=0)
-    lo = max((d for h, d in PROBE_DEPTHS if h == "10.10.1.6"), default=0)
+    hi = max((d for h, d in PROBE_DEPTHS if h == "10.77.1.5"), default=0)
+    lo = max((d for h, d in PROBE_DEPTHS if h == "10.77.1.6"), default=0)
     assert hi > lo                                       # high-signal host chains deeper
     assert lo <= 2                                       # low-signal capped at adaptive_shallow (2)
     assert hi <= 4                                       # never past max_depth

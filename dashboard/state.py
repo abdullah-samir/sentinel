@@ -8,8 +8,9 @@ page refresh reflect the same progress.
 from __future__ import annotations
 
 import threading
-from typing import Optional
+from typing import Dict, Optional, Union
 
+from core.schema import NO_TIME, run_order
 from dashboard.live import LiveRun
 
 
@@ -21,7 +22,10 @@ class RunState:
         self._lock = lock or threading.RLock()
         self._active = False
         self._live: Optional[LiveRun] = None     # current or most-recent run
-        self._stop_requested = False             # operator asked to stop the run
+        # Asked to stop: by the operator (True), or the text of what else is ending the run.
+        self._stop_requested: Union[bool, str] = False
+        # run id -> {why, disk_full}: why its end could not be saved. Its file cannot tell.
+        self.not_saved: Dict[str, dict] = {}
 
     @property
     def lock(self):
@@ -46,16 +50,21 @@ class RunState:
             self._active = False
             self._stop_requested = False
 
-    def request_stop(self) -> bool:
+    def request_stop(self, cause: str = "") -> bool:
         """Ask the active run to stop (cooperative: the orchestrator checks this
-        between steps). Returns True if a run was active to stop."""
+        between steps). ``cause``: what is ending it, when that is not the operator.
+        Returns True if a run was active to stop."""
         with self._lock:
             if not self._active:
                 return False
-            self._stop_requested = True
+            self._stop_requested = cause or self._stop_requested or True
             return True
 
     def stop_requested(self) -> bool:
+        return bool(self.stop_signal())
+
+    def stop_signal(self) -> Union[bool, str]:
+        """The same for the engine, which puts a cause into the run's record."""
         with self._lock:
             return self._stop_requested
 
@@ -75,8 +84,22 @@ class RunState:
             if not self._active or self._live is None:
                 return None
             return {"workflow": self._live.workflow, "target": self._live.target,
-                    "run_id": self._live.run_id, "started_at": self._live.started_at}
+                    "run_id": self._live.run_id, "started_at": self._live.started_at,
+                    "elapsed": round(self._live.elapsed(), 1)}
 
     def live(self) -> Optional[LiveRun]:
         with self._lock:
             return self._live
+
+
+def is_running(run: dict, active: Optional[dict]) -> bool:
+    """Is `run`, a result or its line in a list, the one that the running scan writes?
+    `active` describes that scan, whoever started it (None: nothing is running). Every scan
+    names its result; without that name it is one without an end that began after the scan."""
+    if not active:
+        return False
+    named = active.get("result_id") or active.get("run_id")
+    if named:
+        return run.get("run_id") == named
+    return not run.get("finished_at") \
+        and NO_TIME < float(active.get("started_at") or 0) <= run_order(run)[0]

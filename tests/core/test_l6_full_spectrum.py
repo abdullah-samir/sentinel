@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import pytest
 
-from core import credentials, orchestrator, readiness, registry
+from core import orchestrator, readiness, registry
 from core.config import Config
 from core.enrichment import (ALL_CATEGORIES, PROFILE_PRESETS, PROFILES,
                             NSE_CATEGORY_CHOICES, options_for_profile)
 from core.module import Manifest, Module
-from core.triggers import TriggerGuardrails, TriggerTask
+from core.triggers import RUNAWAY_DEPTH, TriggerGuardrails, TriggerTask
 from core.workflows import profile_for, steps_for
 
 PROBE_DEPTHS: list = []
@@ -25,7 +25,7 @@ PROBE_DEPTHS: list = []
 class _Producer(Module):
     manifest = Manifest(name="red.producer", category="red", title="P",
                         description="emits initial https services")
-    EMIT = [("10.10.1.5", 443)]
+    EMIT = [("10.77.1.5", 443)]
 
     def is_available(self, ctx):
         return (True, "")
@@ -67,7 +67,7 @@ _RULE = (
 def _doubles():
     global PROBE_DEPTHS
     PROBE_DEPTHS = []
-    _Producer.EMIT = [("10.10.1.5", 443)]
+    _Producer.EMIT = [("10.77.1.5", 443)]
     registry.discover()
     reg = registry._REG
     for cls in (_Producer, _ChainProbe):
@@ -93,8 +93,7 @@ def _cfg(tmp_path, **over):
 
 # --- workflow + profile static facts ----------------------------------------
 def test_full_spectrum_includes_every_module():
-    from pathlib import Path
-    cfg = Config(root=Path("/home/sentinel/sentinel"))
+    cfg = Config()                                  # THIS checkout's workflows.yaml
     steps = steps_for(cfg, "full_spectrum")
     expected = {"red.recon_nmap", "red.detect", "red.nse_enum", "red.vhost_enum",
                 "blue.vuln_match", "red.cve_verify", "blue.device_enrich",
@@ -122,7 +121,7 @@ def test_max_profile_is_uncapped_and_auto_authorized():
 def test_paranoid_and_others_unchanged():
     # the regression anchor: paranoid keeps its exact budgets + no auto-authorize.
     p = PROFILE_PRESETS["paranoid"]
-    assert (p.max_depth, p.max_total_tasks, p.wall_clock_seconds) == (5, 250, 2400)
+    assert (p.max_depth, p.max_total_tasks, p.wall_clock_seconds) == (5, 500, 2400)
     assert p.auto_authorize is False and p.credentialed is False
     for name in ("quick", "standard", "deep", "paranoid"):
         o = options_for_profile(name)
@@ -132,23 +131,22 @@ def test_paranoid_and_others_unchanged():
 # --- convergence on an uncapped run (worst-case fan-out) --------------------
 def test_max_terminates_by_convergence_no_caps(tmp_path):
     cfg = _cfg(tmp_path)
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg,
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg,
                               options=options_for_profile("max"))
-    # Uncapped (0/0/0) yet it STOPS: each (rule,fact) fires once + (mod,target,port)
-    # dedup -> a finite scope converges. The chain emits a new port each hop, so a
-    # handful of hops happen then it drains (not an unbounded explosion).
-    assert PROBE_DEPTHS, "the chain should run at least once"
-    assert len(PROBE_DEPTHS) < 500, "uncapped run converged, did not explode"
-    # depth grew past paranoid's ceiling of 5 (truly uncapped) OR converged earlier;
-    # either way it terminated deterministically.
-    assert max(d for _, d in PROBE_DEPTHS) >= 1
+    # Uncapped (0/0/0) yet it STOPS. A chain over a finite scope converges through
+    # dedup; this probe emits a new port on every hop, which never converges, so the
+    # runaway ceiling ends it.
+    assert len(PROBE_DEPTHS) == RUNAWAY_DEPTH
+    # Truly uncapped: adaptive depth shares out a FINITE budget, so with none set it no
+    # longer holds the chain at two hops (it did: "max" could never go deeper).
+    assert max(d for _, d in PROBE_DEPTHS) > PROFILE_PRESETS["paranoid"].max_depth
 
 
 # --- the self-preservation guard stops gracefully ---------------------------
 def test_self_preservation_guard_stops(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, min_free_disk_bytes=10**15)     # impossible floor -> always "low"
     monkeypatch.setattr(readiness, "_free_disk_bytes", lambda root: 1000)
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg,
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg,
                               options=options_for_profile("max"))
     # the guard tripped: a stop finding is recorded and the chain did not run away
     assert len(PROBE_DEPTHS) < 500
@@ -166,9 +164,9 @@ def test_resource_stop_quiet_when_healthy(tmp_path, monkeypatch):
 # --- scope-lock still bounds active work under max --------------------------
 def test_scope_lock_holds_under_max():
     g = TriggerGuardrails(
-        launch_target="10.10.1.0/24", max_tasks=0, max_depth=0, wall_clock_seconds=0,
+        launch_target="10.77.1.0/24", max_tasks=0, max_depth=0, wall_clock_seconds=0,
         authorized_run=True, authorized_lab=True, is_offensive=lambda n: True,
-        scope=["10.10.1.0/24"])
+        scope=["10.77.1.0/24"])
     out = TriggerTask(rule_id="r", module="red.pd_scan", target="8.8.8.8",
                       port=443, options={}, depth=1, fact_key="f")
     ok, reason = g.check(out)
@@ -179,34 +177,30 @@ def test_max_auto_authorizes_offensive_in_scope():
     # effective authorization folds in auto_authorize when the lab is authorized,
     # so an offensive task passes with NO per-run prompt (authorized_run False here).
     g = TriggerGuardrails(
-        launch_target="10.10.1.0/24", max_tasks=0, max_depth=0, wall_clock_seconds=0,
+        launch_target="10.77.1.0/24", max_tasks=0, max_depth=0, wall_clock_seconds=0,
         authorized_run=True,                              # orchestrator folds auto_auth in
-        authorized_lab=True, is_offensive=lambda n: True, scope=["10.10.1.0/24"])
-    t = TriggerTask(rule_id="r", module="red.pd_scan", target="10.10.1.9",
+        authorized_lab=True, is_offensive=lambda n: True, scope=["10.77.1.0/24"])
+    t = TriggerTask(rule_id="r", module="red.pd_scan", target="10.77.1.9",
                     port=443, options={}, depth=1, fact_key="f")
     assert g.check(t)[0] is True
 
 
-# --- credentialed checks skip without creds ---------------------------------
-def test_credentialed_requires_creds(tmp_path):
-    assert credentials.has_credentials(Config(root=tmp_path)) is False
-    cfg = Config(root=tmp_path)
-    cfg.scan_credentials = "svc:secret"
-    assert credentials.has_credentials(cfg) is True
-
-
-def test_max_run_records_credentialed_skip(tmp_path):
-    cfg = _cfg(tmp_path)                                  # no scan_credentials
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg,
+# --- no check logs in to a device yet ---------------------------------------
+@pytest.mark.parametrize("credentials", ["", "svc:not-a-real-one"])
+def test_max_run_says_that_nothing_was_tested_with_credentials(tmp_path, credentials):
+    """Also when some are set: the note was missing then, as if they had been used."""
+    cfg = _cfg(tmp_path, scan_credentials=credentials)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg,
                                       options=options_for_profile("max"))
-    titles = [f.title for f in store.findings()]
-    assert any("Credentialed checks skipped" in t for t in titles)
+    note, = [f for f in store.findings() if f.title == "Credentialed checks skipped"]
+    assert "No check logs in to a device yet" in note.detail and "are not used" in note.detail
+    assert "not-a-real-one" not in store.path.read_text(encoding="utf-8")
 
 
 # --- regression: a non-max run never emits the L6 extras --------------------
 def test_standard_run_has_no_l6_extras(tmp_path):
     cfg = _cfg(tmp_path)
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg,
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg,
                                       options=options_for_profile("standard"))
     titles = [f.title for f in store.findings()]
     assert not any("Credentialed checks skipped" in t for t in titles)

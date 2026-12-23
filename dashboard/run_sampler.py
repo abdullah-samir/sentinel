@@ -2,7 +2,8 @@
 moment, so the finished report can draw a module-coloured timeline.
 
 A lightweight daemon thread samples core.resources.read_resources() every few
-seconds while the run executes and remembers ``live.current_step`` at each tick.
+seconds while the run executes and remembers the module at work at each tick (that of
+an automatic follow-up while one runs, else ``live.current_step``).
 On stop it writes ``<run_id>.resources.json`` next to the console/launch files.
 Everything here is best-effort: a sampling or write failure must never disturb a
 run (the report just omits the graph)."""
@@ -30,13 +31,13 @@ class ResourceSampler:
         self._stop = threading.Event()
         self._thread: "threading.Thread | None" = None
         self._samples: list = []
-        self._t0 = time.time()
+        self._t0 = time.monotonic()
 
     # --- lifecycle --------------------------------------------------------
     def start(self) -> None:
         if self._thread is not None:
             return
-        self._t0 = time.time()
+        self._t0 = time.monotonic()
         self._thread = threading.Thread(target=self._loop, name=f"res-{self.run_id}",
                                         daemon=True)
         self._thread.start()
@@ -65,9 +66,10 @@ class ResourceSampler:
         except Exception as e:  # noqa: BLE001
             log.debug("resource sample failed: %s", e)
             return
-        step = (getattr(self.live, "current_step", "") or "")
+        step = (getattr(self.live, "running_module", "")
+                or getattr(self.live, "current_step", "") or "")
         self._samples.append({
-            "t": round(time.time() - self._t0, 1),
+            "t": round(time.monotonic() - self._t0, 1),
             "step": step,
             "cpu": r.get("cpu_percent"),
             "temp": r.get("temp_c"),

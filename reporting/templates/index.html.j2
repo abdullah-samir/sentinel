@@ -48,9 +48,9 @@
     <tbody>
       {% for r in rows %}
       <tr>
-        <td class="mono">{{ r.started_at }}</td>
-        <td class="mono"><a href="{{ r.href }}">{{ r.run_id }}</a></td>
-        <td>{{ r.workflow }}</td>
+        <td class="mono">{{ r.started_at | when }}</td>
+        <td class="mono"><a href="{{ r.href }}">{{ r.run_id }}</a>{% if r.ended %}<div class="muted">{{ r.ended }}</div>{% endif %}</td>
+        <td>{{ r.workflow | workflow_title }}</td>
         <td class="mono">{{ r.target }}</td>
         <td><span class="gbadge" style="background:{{ r.grade_color }}">{{ r.grade }}</span></td>
         <td>
@@ -59,7 +59,7 @@
         </td>
         <td>
           {% if r.diff.has_previous %}
-            {{ r.diff.new }} new · {{ r.diff.resolved }} resolved{% if r.diff.grade_from != r.diff.grade_to %} · grade {{ r.diff.grade_from }}→{{ r.diff.grade_to }}{% endif %}
+            {{ r.diff.new }} new · {{ r.diff.resolved }} resolved{% if r.diff.first_checked %} · {{ r.diff.first_checked }} checked for the first time{% endif %}{% if r.diff.not_rechecked %} · {{ r.diff.not_rechecked }} not checked again{% endif %}{% if r.diff.grade_from != r.diff.grade_to %} · grade {{ r.diff.grade_from }}→{{ r.diff.grade_to }}{% endif %}
           {% else %}
             <span class="muted">baseline</span>
           {% endif %}
@@ -72,7 +72,7 @@
   <p class="muted">No runs recorded yet.</p>
   {% endif %}
 
-  <footer>Generated {{ generated_at }} · Sentinel v{{ version }}</footer>
+  <footer>Generated {{ generated_at | when }} · Sentinel v{{ version }}</footer>
 </div>
 </body>
 </html>

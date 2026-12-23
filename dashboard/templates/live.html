@@ -17,6 +17,15 @@
   .statrow{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin:10px 0}
   .fcount{font-family:var(--mono)}
   #reportlink{display:none}
+  #stage:empty,#chain:empty{display:none}
+  #stage,#chain{font-size:13px;margin-top:6px;word-break:break-word}
+  #steplist{list-style:none;margin:12px 0 0;padding:0;font-size:13px}
+  #steplist li{display:flex;gap:10px;align-items:baseline;padding:4px 0;border-top:1px solid var(--hairline)}
+  #steplist .sn{font-family:var(--mono);word-break:break-word}
+  #steplist .sr{color:var(--muted);flex:1;min-width:0;overflow-wrap:anywhere}
+  #steplist .st{margin-left:auto;white-space:nowrap;color:var(--ink-dim)}
+  #steplist .s-done .st{color:var(--green)} #steplist .s-error .st{color:var(--red)}
+  #steplist .s-skipped .st,#steplist .s-refused .st{color:var(--orange)}
 </style>
 
 <p style="margin:0 0 10px"><a href="/">&larr; Overview</a></p>
@@ -28,6 +37,13 @@
     <span id="conn" class="conn-pill is-connecting" role="status"><span class="cdot"></span>connecting</span>
     <span class="muted mono">{{ run_id }}</span>
     <span class="spacer" style="margin-left:auto"></span>
+    {% if not readonly and not snapshot.done %}
+    <form id="stopform" method="post" action="/scan/stop" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="/run/{{ run_id }}/live">
+      <button id="stopbtn" class="btn danger sm" type="submit" {{ 'disabled' if snapshot.stopping }}>{{ 'Stopping…' if snapshot.stopping else 'Stop scan' }}</button>
+    </form>
+    {% endif %}
     <a id="reportlink" class="btn primary" href="/run/{{ run_id }}">View report &rarr;</a>
   </div>
   <div class="statrow">
@@ -38,6 +54,10 @@
   </div>
   <div class="bar-wrap"><div id="bar"></div></div>
   <div id="step" class="muted" style="margin-top:8px">starting…</div>
+  <p id="fullhint" class="muted" style="margin:6px 0 0" hidden>Deleting old <a href="/runs">runs</a> frees up space.
+    <a href="/health">Health</a> shows how full the storage is.</p>
+  <div id="stage"></div>
+  <div id="chain" class="muted"></div>
   <div class="statrow" style="margin-top:12px">
     {% for s in sev_order %}
     <span class="fcount" style="color:{{ sev_color[s] }}">{{ s }} <strong id="f-{{ s }}">0</strong></span>
@@ -54,6 +74,7 @@
     <span>load <strong id="r-load">—</strong></span>
     <span>disk <strong id="r-disk">—</strong></span>
   </div>
+  <ul id="steplist" aria-label="Steps of this scan"></ul>
 </div>
 
 <div class="panel">
@@ -79,6 +100,7 @@
   var elapsedBase = (SNAP && SNAP.eta) ? SNAP.eta.elapsed : 0;
   var elapsedStart = Date.now();
   var seen = {}, es = null, elapsedTimer = null, lastError = null, finished = false;
+  var lastSeq = 0, outcome = '', outcomeWhy = '', saved = true;
 
   function setText(id,t){ var e=document.getElementById(id); if(e) e.textContent=t; }
   function setConn(state,label){
@@ -97,17 +119,23 @@
       case 'step.done': return (e.name||'step')+' done';
       case 'step.skip': return (e.name||'step')+' skipped'+(e.reason?(' ('+e.reason+')'):'');
       case 'step.refuse': return (e.name||'step')+' refused';
-      case 'run.done': return 'run complete';
+      case 'trigger_queued': return e.message || ('follow-up: '+(e.module||''));
+      case 'run.stopping': return 'stop requested - waiting for the current task to end';
+      case 'run.done': return e.status==='stopped' ? 'run stopped' : e.status==='error' ? 'run failed' : 'run complete';
       default: return e.event || '';
     }
   }
   function addLine(e){
     var seq = (e.seq!=null) ? e.seq : e._seq;
-    if(seq!=null){ if(seen[seq]) return; seen[seq]=1; }
+    if(seq!=null){ if(seen[seq]) return; seen[seq]=1; if(seq>lastSeq) lastSeq=seq; }
     var box=document.getElementById('console');
     var sk=box.querySelector('.sk-skel'); if(sk) sk.remove();   // clear skeleton on first line
+    // follow the newest line only while the reader is at the bottom
+    var follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     var d=document.createElement('div'); d.className='cline'; d.textContent=lineText(e);
-    box.appendChild(d); box.scrollTop=box.scrollHeight;
+    box.appendChild(d);
+    while(box.childElementCount>2000) box.removeChild(box.firstElementChild);
+    if(follow) box.scrollTop=box.scrollHeight;
   }
   function finish(){
     if(finished) return; finished=true;
@@ -115,13 +143,19 @@
     // A run that threw reports its reason via the snapshot's `error` (captured in
     // applySnapshot). Don't show a green "complete" + working report link when the
     // scan actually failed — this is a security tool, the operator must know.
-    var failed = !!lastError;
+    var failed = !!lastError || outcome==='error', stopped = outcome==='stopped';
     var st=document.getElementById('status');
-    if(st){ st.textContent = failed ? 'failed' : 'complete'; if(failed) st.style.color='var(--red)'; }
+    if(st){ st.textContent = failed ? 'failed' : stopped ? 'stopped early' : outcome==='gone' ? 'ended' : 'complete';
+      if(failed) st.style.color='var(--red)'; else if(stopped) st.style.color='var(--orange)'; }
+    var sf=document.getElementById('stopform'); if(sf) sf.style.display='none';
+    setText('stage',''); setText('chain','');
+    if(stopped && outcomeWhy) setText('step', outcomeWhy);
     if(failed){ var se=document.getElementById('step');
-      if(se){ se.textContent = 'error: '+lastError; se.style.color='var(--red)'; } }
+      if(se){ se.textContent = 'error: '+(lastError||outcomeWhy||(saved?'see the report':'see the log')); se.style.color='var(--red)'; } }
     var link=document.getElementById('reportlink');
     if(link){ link.style.display='inline-block';
+      // it failed before anything was scanned: there is no report to open
+      if(!saved){ link.textContent='Back to the scan form'; link.href='/scan'; }
       // On a phone the user has scrolled down to the console; bring the only way
       // forward into view so the run doesn't feel like it stalled.
       try{ link.scrollIntoView({block:'nearest', behavior:'smooth'}); }catch(e){} }
@@ -134,9 +168,41 @@
     refreshRes();        // one final sample showing the post-run state
     resStopped=true;     // then stop (the pending fetch already fired)
   }
+  function dur(n){ return n==null ? '' : n<60 ? (Math.round(n*10)/10)+'s' : fmtDur(n); }
+  var stepsKey='';
+  function drawSteps(list){
+    var key=JSON.stringify(list||[]); if(key===stepsKey) return; stepsKey=key;
+    var ul=document.getElementById('steplist'); if(!ul) return;
+    ul.textContent='';
+    (list||[]).forEach(function(x){
+      var li=document.createElement('li'); li.className='s-'+String(x.status||'').replace(/[^a-z-]/g,'');
+      [['sn',x.module||''],['sr',x.reason||''],['st',(x.status||'')+(x.seconds!=null?' · '+dur(x.seconds):'')]]
+        .forEach(function(c){ var e=document.createElement('span'); e.className=c[0]; e.textContent=c[1]; li.appendChild(e); });
+      ul.appendChild(li);
+    });
+  }
+  function drawChain(c){
+    if(!c || (!c.ran && !c.current && !Object.keys(c.skipped||{}).length)){ setText('chain',''); return; }
+    var held=Object.keys(c.skipped||{}).map(function(k){ return [k,c.skipped[k]]; })
+      .sort(function(a,b){ return b[1]-a[1]; }).slice(0,3)
+      .map(function(p){ return p[1]+' '+p[0]; });
+    setText('chain', 'Automatic follow-ups: '+c.ran+' run'+(c.current?', now '+c.current:'')
+      +(held.length?'. Not run: '+held.join(', '):''));
+  }
+  function setStopping(on){
+    var b=document.getElementById('stopbtn'); if(b){ b.disabled=!!on; b.textContent=on?'Stopping…':'Stop scan'; }
+    if(!finished) setText('status', on ? 'stopping' : 'running');
+  }
   function applySnapshot(s){
     if(!s) return;
     if(s.error) lastError = s.error;   // remember a failure reason for finish()
+    if(s.gone){ outcome='gone'; finish(); return; }
+    if(s.done){ outcome=s.status||''; outcomeWhy=s.reason||''; saved=s.saved!==false;
+      document.getElementById('fullhint').hidden=!s.disk_full; }
+    if(s.stopping!=null) setStopping(s.stopping);
+    if(s.steps) drawSteps(s.steps);
+    drawChain(s.chain);
+    setText('stage', s.stage ? ((s.stage.label||('Stage '+s.stage.n))+(s.stage.text?': '+s.stage.text:'')) : '');
     if(s.eta){
       elapsedBase=s.eta.elapsed||0; elapsedStart=Date.now();
       document.getElementById('bar').style.width=Math.round((s.eta.fraction||0)*100)+'%';
@@ -144,7 +210,8 @@
       else if(s.eta.state==='estimating') setText('eta','estimating…');
       else if(s.eta.remaining!=null) setText('eta','~ '+fmtDur(s.eta.remaining)+' remaining (estimated)');
     }
-    setText('step', s.current_step ? ('current: '+s.current_step) : (s.done?'':'starting…'));
+    var busy=s.activity||s.current_step;      // after a step's end: its follow-up checks
+    setText('step', s.done ? '' : busy ? ('current: '+busy) : 'starting…');
     setText('steps', (s.steps_done||0)+' / '+(s.steps_total||'?')+' steps');
     setText('hosts', (s.hosts_done||0)+' hosts');
     if(s.findings){ ['critical','high','medium','low','info'].forEach(function(k){ setText('f-'+k, s.findings[k]||0); }); }
@@ -154,13 +221,15 @@
   function connect(){
     if(!window.EventSource){ document.getElementById('nojs').style.display='block'; setConn('idle','no live'); return; }
     setConn('connecting','connecting');
-    es=new EventSource('/events/'+encodeURIComponent(RUN_ID));
+    // only the lines this page does not have yet (coming back from another tab
+    // would otherwise fetch the whole log again)
+    es=new EventSource('/events/'+encodeURIComponent(RUN_ID)+(lastSeq?'?since='+lastSeq:''));
     es.addEventListener('open', function(){ setConn('connected','live'); });
     es.addEventListener('error', function(){ setConn(es && es.readyState===2 ? 'idle' : 'reconnecting', es && es.readyState===2 ? 'offline' : 'reconnecting'); });
     ['snapshot','tick'].forEach(function(t){
       es.addEventListener(t,function(ev){ try{ applySnapshot(JSON.parse(ev.data)); }catch(e){} }); });
-    ['run.start','step.start','step.done','step.skip','step.refuse','run.done','log'].forEach(function(t){
-      es.addEventListener(t,function(ev){ try{ var d=JSON.parse(ev.data); d.event=t; addLine(d); }catch(e){} }); });
+    ['run.start','step.start','step.done','step.skip','step.refuse','trigger_queued','run.stopping','run.done','log'].forEach(function(t){
+      es.addEventListener(t,function(ev){ try{ var d=JSON.parse(ev.data); d.event=t; addLine(d); if(t==='run.stopping') setStopping(true); }catch(e){} }); });
     es.addEventListener('done',function(ev){ try{ applySnapshot(JSON.parse(ev.data)); }catch(e){} finish(); });
     // EventSource auto-reconnects on transient errors; nothing to do in onerror.
   }
@@ -190,8 +259,20 @@
   }
   startRes();
 
+  // Stop: stay on this page, show at once that it was heard.
+  var stopForm=document.getElementById('stopform');
+  if(stopForm && window.fetch) stopForm.addEventListener('submit', function(e){
+    e.preventDefault();
+    if(!confirm('Stop this scan? What it found so far is kept.')) return;
+    setStopping(true);
+    fetch('/scan/stop',{method:'POST',headers:{'Accept':'application/json'},
+                        body:new URLSearchParams(new FormData(stopForm))})
+      .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
+      .catch(function(){ setStopping(false); setText('step','The stop request did not get through. Try again.'); });
+  });
+
   if(SNAP) applySnapshot(SNAP);
-  connect();
+  if(!finished) connect();
 
   // Release the SSE stream + resource poll while the tab is hidden (a phone over
   // Tailscale is HTTP/1.1 with a 6-connection cap), and resume on return — but

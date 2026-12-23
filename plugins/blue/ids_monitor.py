@@ -4,9 +4,14 @@
 PASSIVE IDS only: Suricata runs in af-packet IDS mode (or offline ``-r`` on a
 pcap) — NEVER inline/IPS/NFQUEUE, so it only observes and never drops a packet.
 ``eve.json`` alerts are parsed by :mod:`core.suricata` into findings +
-host/service/observation facts. HOME_NET is set from the authorized scope; every
-fact is marked ``in_scope`` (externals are observed, never auto-probed — active
-follow-ups stay gated by the P1 scope-lock on the launch target).
+host/service/observation facts. HOME_NET is set from the authorized scope. Only
+hosts inside the run's boundary are recorded; every fact is marked ``in_scope``
+(from ``ids_scope``) and active follow-ups stay gated by the P1 scope-lock.
+
+``ids_duration_seconds`` is time spent INSPECTING traffic: the clock starts when the
+engine reports it is running, not while it is still loading rules. Every run ends with
+a coverage note (time, packets, rules). An engine that failed, had no rules, saw no
+packets or does not say what it did is reported as such: "0 alerts" from it means nothing.
 
 Needs a cached ruleset (built out-of-band by ``sentinel ids-update``); without
 one, or without the suricata binary, it skips with a reason. The subprocess
@@ -18,7 +23,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import time
 from pathlib import Path
@@ -26,11 +30,13 @@ from shutil import which
 from typing import List, Optional, Tuple
 
 from core.caps import has_cap_net_raw, no_new_privs
+from core.hostdisc import PASSIVE
 from core.module import Module, Manifest
 from core.schema import Severity
 from core.registry import register
-from core.suricata import (load_eve, parse_eve, ruleset_dir, ruleset_meta,
-                           ruleset_present)
+from core.scope import sensor_filter
+from core.sensor import EngineRun, record_coverage, run_engine
+from core.suricata import EveLog, parse_eve, read_eve, ruleset_dir, ruleset_present
 
 
 def _suricata_path(config) -> str:
@@ -90,24 +96,16 @@ def _rules_arg(config) -> Optional[str]:
     return str(rules[0]) if rules else None
 
 
-def _run_suricata(args: List[str], logdir: Path, *, timeout: int, live: bool) -> None:
-    """Run Suricata writing eve.json into ``logdir``. Live: SIGINT after
-    ``timeout`` (Suricata flushes on SIGINT). Offline ``-r``: bounded blocking
-    run. Module-level so tests monkeypatch it. Never raises on a non-zero exit."""
-    if not live:
-        subprocess.run(args, cwd=str(logdir), capture_output=True, text=True,
-                       timeout=timeout + 30, check=False)
-        return
-    proc = subprocess.Popen(args, cwd=str(logdir), stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.send_signal(signal.SIGINT)
-        try:
-            proc.wait(timeout=12)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+def _run_suricata(args: List[str], logdir: Path, *, timeout: int, live: bool,
+                  should_stop=None) -> Optional[EngineRun]:
+    """Run Suricata writing eve.json into ``logdir``. Live: inspect for ``timeout``
+    seconds counted from "Engine started" (loading 50,000 rules takes a Pi half a
+    minute), then SIGINT (Suricata flushes on it). Offline ``-r``: a bounded run to
+    completion. Module-level so tests monkeypatch it (returning None = nothing known
+    about the run). Never raises."""
+    return run_engine(args, logdir, seconds=timeout, live=live, ready=r"engine started",
+                      ready_limit=180, ready_logs=("suricata.log",),
+                      should_stop=should_stop)
 
 
 @register
@@ -181,12 +179,13 @@ class IdsMonitor(Module):
             ctx.log.info("ids_monitor: reading pcap %s", pcap)
 
         try:
-            _run_suricata(args, logdir, timeout=duration, live=live)
-            events = load_eve(logdir / "eve.json", max_records=max_records)
-            result = parse_eve(events, scope=self._scope(ctx), max_records=max_records)
+            engine = _run_suricata(args, logdir, timeout=duration, live=live,
+                                   should_stop=getattr(ctx, "should_stop", None))
+            eve = read_eve(logdir / "eve.json", max_alerts=max_records)
+            result = parse_eve(eve.alerts, scope=self._scope(ctx), max_records=max_records,
+                               hosts=sensor_filter(ctx, ",".join(self._scope(ctx))))
             self._emit(ctx, result)
-            ctx.log.info("ids_monitor: %d alert(s) from %d host(s)",
-                         len(result.findings), len(result.hosts))
+            self._report_coverage(ctx, engine, eve, result, live)
         except Exception as e:  # noqa: BLE001
             ctx.log.error("ids_monitor failed: %s", e)
             ctx.store.add_finding(
@@ -199,10 +198,14 @@ class IdsMonitor(Module):
     def _emit(self, ctx, result) -> None:
         kb = getattr(ctx, "kb", None)
         mod = self.manifest.name
+        known = {a.ip for a in ctx.store.assets()}
         for h in result.hosts:
-            ctx.store.add_asset(ip=h["ip"], alive=True,
-                                extra={"in_scope": h.get("in_scope", False),
-                                       "observed_by": "ids_monitor"})
+            fields: dict = {"alive": True,
+                            "extra": {"in_scope": h.get("in_scope", False)}}
+            if h["ip"] not in known:
+                fields["discovered_by"] = [PASSIVE]
+                fields["extra"]["observed_by"] = "ids_monitor"
+            ctx.store.add_asset(ip=h["ip"], **fields)
             if kb is not None:
                 self._fact(kb, "host", {"ip": h["ip"], "in_scope": bool(h.get("in_scope")),
                                         "observed": "ids"}, mod, 0.6)
@@ -210,6 +213,7 @@ class IdsMonitor(Module):
             if kb is not None:
                 self._fact(kb, "service", {"host": s["host"], "port": s["port"],
                                            "proto": s.get("proto", "tcp"),
+                                           "name": s.get("name", ""),
                                            "in_scope": bool(s.get("in_scope")),
                                            "observed": "ids"}, mod, 0.5)
         for f in result.findings:
@@ -223,6 +227,66 @@ class IdsMonitor(Module):
                     "type": f["type"], "hash": f.get("evidence", ""),
                     "severity": f.get("severity", "info"), "target": f.get("target", ""),
                     "observed": "ids"}, mod, 0.5)
+
+    def _report_coverage(self, ctx, engine: Optional[EngineRun], eve: EveLog, result,
+                         live: bool) -> None:
+        """Say how much traffic the engine really looked at. ``engine`` None = nothing is
+        known about how Suricata ran."""
+        mod = self.manifest.name
+        failure = engine.describe() if engine is not None else ""
+        if not failure and not eve.present and not (engine and engine.stopped):
+            failure = "it wrote no event log"
+        if not failure and eve.rules == 0:
+            failure = "it had no rules to alert on (run `sentinel ids-update`)"
+        # An alert proves that the engine worked. Without one only its own counters tell
+        # a quiet network from an engine that looked at nothing.
+        title, doubt = f"IDS coverage: {eve.total} alert(s)", ""
+        if not failure and not eve.total:
+            if eve.packets is None:
+                title, doubt = "IDS coverage unknown", "the engine did not say what it inspected"
+            elif eve.packets == 0:
+                title, doubt = "IDS saw no traffic", "no packet reached the engine"
+        seconds = round(engine.seconds) if engine is not None else None
+        ctx.log.info("ids_monitor: %d alert(s) from %d host(s)%s%s", result.alerts,
+                     len(result.hosts),
+                     f", {eve.packets} packet(s) inspected" if eve.packets is not None else "",
+                     f" in {seconds} s" if seconds is not None else "")
+        record_coverage(
+            ctx.store, "suricata", ok=not (failure or doubt), failure=failure, seconds=seconds,
+            startup_seconds=round(engine.startup_seconds) if engine is not None else None,
+            packets=eve.packets, packets_lost=eve.packets_lost, rules=eve.rules,
+            alerts=eve.total, alerts_reported=result.alerts - result.own,
+            own_alerts=result.own, alerts_dropped=eve.dropped)
+        if failure:
+            ctx.log.error("ids_monitor: suricata failed: %s", failure)
+            ctx.store.add_finding(
+                module=mod, type="module_error", severity=Severity.LOW,
+                target="(ids_monitor)", title="IDS incomplete: Suricata failed",
+                detail=f"Suricata did not do its work: {failure}. The absence of alerts "
+                       "in this run does not mean there was nothing to alert on.",
+                tags=["ids", "suricata", "error"])
+            return
+        parts = []
+        if seconds is not None:
+            parts.append(f"traffic inspected for {seconds} s" if live
+                         else f"a saved capture inspected in {seconds} s")
+        for text, n in (("{n} packet(s)", eve.packets), ("{n} rule(s) loaded", eve.rules),
+                        ("{n} packet(s) lost before inspection", eve.packets_lost or None)):
+            if n is not None:
+                parts.append(text.format(n=n))
+        parts.append(f"{eve.total} alert(s)")
+        if result.own:
+            parts.append(f"{result.own} of them set off by this appliance's own traffic "
+                         "and not listed")
+        if eve.dropped:
+            parts.append(f"only the first {len(eve.alerts)} alerts were read (ids_max_records)")
+        if doubt:
+            parts.append(f"{doubt}, so this says nothing about the network")
+        ctx.store.add_finding(
+            module=mod, type="module_status", severity=Severity.INFO,
+            target="(ids_monitor)", title=title,
+            detail="Suricata: " + "; ".join(parts) + ".",
+            tags=["ids", "suricata", "summary"])
 
     @staticmethod
     def _fact(kb, kind, attrs, mod, conf) -> None:

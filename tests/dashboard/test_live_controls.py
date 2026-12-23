@@ -2,13 +2,18 @@
 release. No real scans run — the orchestrator is stubbed where needed."""
 from __future__ import annotations
 
+import json
 import re
 import threading
+import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core import orchestrator as orch
+from core import readiness, registry
 from core.config import Config
+from core.module import Manifest, Module
 from core.state import get_interface_registry
 from dashboard import app as app_mod
 from dashboard.app import create_app
@@ -48,9 +53,52 @@ def test_global_indicator_shows_active_run_on_any_page(tmp_path):
     for path in ("/", "/settings", "/modules"):          # pages that don't pass active
         body = c.get(path).text
         assert "Scan running" in body, path
-        assert "full_audit" in body and "10.0.0.0/24" in body
+        assert "Full audit &rarr; 10.0.0.0/24" in body
         assert "/run/run-ind-1/live" in body             # link to the live view
         assert "/scan/stop" in body                      # stop control present
+
+
+def test_a_scan_started_elsewhere_is_shown_and_keeps_others_out(tmp_path, monkeypatch):
+    """The front panel's button and `sentinel run` scan in a process of their own."""
+    cfg, _, app = make_env(tmp_path)
+    monkeypatch.setattr(orch, "run_workflow", lambda *a, **k: pytest.fail("a second scan"))
+    c = TestClient(app)
+    csrf = login_csrf(c)
+    held, release = threading.Event(), threading.Event()
+
+    def panel():
+        with readiness.run_lock(cfg, "quick_recon", "10.0.0.0/24"):
+            readiness.name_run(cfg, "run-panel")
+            held.set()
+            release.wait(20)
+    t = threading.Thread(target=panel)
+    t.start()
+    try:
+        assert held.wait(5)
+        active = c.get("/api/status").json()["active"]
+        assert (active["workflow"], active["target"], active["run_id"]) == (
+            "quick_recon", "10.0.0.0/24", "")                  # "": nothing to watch here
+        assert active["result_id"] == "run-panel"              # but this file is being written
+        assert abs(active["started_at"] - time.time()) < 30
+        for path in ("/", "/settings", "/scan"):
+            body = c.get(path).text
+            assert "Scan running" in body and "Started outside the dashboard." in body, path
+            assert "/run//live" not in body and 'data-run="outside"' in body
+            assert re.search(r'id="li-stop" >', body)              # anyone's can be stopped
+        r = c.post("/run/wifi_scan", data={"csrf": csrf, "target": "10.0.0.0/24"})
+        assert r.status_code == 409 and "started outside the dashboard" in r.text
+        assert "quick_recon on 10.0.0.0/24" in r.text
+        assert app.state.run_state.is_active() is False
+        r = c.post("/scan/stop", data={"csrf": csrf}, headers={"Accept": "application/json"})
+        assert r.json()["ok"] is True and r.json()["active"]["stop_requested"] is True
+        assert readiness.active_run(cfg)["stop_requested"] is True
+        body = c.get("/").text
+        assert "Stopping" in body and re.search(r'id="li-stop" hidden', body)
+    finally:
+        release.set()
+        t.join()
+    assert c.get("/api/status").json()["active"] is None
+    assert "Scan running" not in c.get("/").text
 
 
 def test_global_indicator_absent_when_idle(tmp_path):
@@ -80,6 +128,45 @@ def test_stop_route_requests_stop(tmp_path):
     r = c.post("/scan/stop", data={"csrf": csrf, "next": "/"}, follow_redirects=False)
     assert r.status_code == 303 and "stopped=1" in r.headers["location"]
     assert app.state.run_state.stop_requested() is True
+
+
+def test_a_stop_from_the_front_panel_shows_in_the_dashboard(tmp_path):
+    cfg, _, app = make_env(tmp_path)
+    state = app.state.run_state
+    live = state.try_start("full_audit", "10.0.0.0/24", "run-stop-2")
+    c = TestClient(app)
+    login_csrf(c)
+    with readiness.run_lock(cfg, "full_audit", "10.0.0.0/24"):       # the dashboard's own scan
+        assert c.get("/api/status").json()["active"]["stop_requested"] is False
+        readiness.ask_to_stop(cfg)
+        assert c.get("/api/status").json()["active"]["stop_requested"] is True
+    assert state.stop_requested() and live.snapshot()["stopping"] is True
+
+
+def test_a_scan_that_ends_with_the_service_is_not_put_down_to_the_operator(
+        tmp_path, monkeypatch):
+    class Idle(Module):
+        manifest = Manifest(name="ml.idle", category="ml", title="Idle", description="")
+
+        def is_available(self, ctx):
+            return True, ""
+
+        def run(self, ctx):
+            ctx.store.add_finding(self.manifest.name, "note", "info", "", "It ran")
+
+    monkeypatch.setitem(registry._REG, "ml.idle", Idle)
+    cfg, _, app = make_env(tmp_path)
+    (tmp_path / "workflows" / "workflows.yaml").write_text(
+        "idle: { steps: [ml.idle] }\n", encoding="utf-8")
+    state = app.state.run_state
+    state.try_start("idle", "", "run-service")
+    app.state.begin_shutdown()
+    app_mod._bg_run("idle", "", cfg, state, None, "run-service")
+    run = json.loads((cfg.results_dir / "run-service.json").read_text(encoding="utf-8"))
+    assert run["stats"]["status"] == "stopped" and run["stats"]["status_reason"] == (
+        "the dashboard service was stopped before ml.idle; 1 step(s) not run")
+    assert "operator" not in json.dumps(run)
+    assert state.stop_requested() is False               # and the next scan starts afresh
 
 
 def test_stop_blocked_in_readonly(tmp_path):

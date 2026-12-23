@@ -6,15 +6,19 @@ and turns it into wifi_ap facts, client observations, and findings from Kismet
 alerts (deauth floods, spoofed APs, …). Tolerant of missing tables/columns and
 of both the real (dotted) Kismet device-JSON keys and a simplified flat form (so
 fixtures stay small). Caps records; deterministic order; opened READ-ONLY.
+
+Only a device Kismet itself classed as an access point is one. Kismet also lists
+phones, laptops, sensors and wired machines it saw behind an AP; those are clients.
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 log = logging.getLogger("sentinel.kismetdb")
 
@@ -33,6 +37,13 @@ ALERT_SEVERITY: Dict[str, str] = {
     "KARMAOUI": "high",
 }
 DEFAULT_ALERT_SEVERITY = "low"
+
+
+# Kismet's device types that beacon a network. "Wi-Fi WDS" alone is a bridge link, and
+# "Wi-Fi Device" is a radio whose role was never seen.
+_AP_TYPES = frozenset({"wi-fi ap", "wi-fi wds ap"})
+_MAC_RE = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
+_ZERO_MACS = frozenset({"00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"})
 
 
 @dataclass
@@ -78,6 +89,44 @@ def _dev_get(dev: dict, *keys, default=""):
             if k in d11 and d11[k] not in (None, ""):
                 return d11[k]
     return default
+
+
+def _record(dev: dict, name: str) -> dict:
+    value = _dev_get(dev, name, default=None)
+    return value if isinstance(value, dict) else {}
+
+
+def _ssid(dev: dict) -> str:
+    """The network name an AP beacons, or '' for a hidden one. The device's common name
+    is only a stand-in: without a name Kismet puts the MAC address there."""
+    beacon = _record(dev, "dot11.device.last_beaconed_ssid_record")
+    name = beacon.get("dot11.advertisedssid.ssid")
+    if not name and not beacon.get("dot11.advertisedssid.cloaked"):
+        old = _dev_get(dev, "ssid", "dot11.device.last_beaconed_ssid")
+        name = old if isinstance(old, str) and old else \
+            _dev_get(dev, "kismet.device.base.commonname", "kismet.device.base.name")
+    name = str(name or "").strip()
+    return "" if _MAC_RE.fullmatch(name) else name
+
+
+def _encryption(dev: dict) -> str:
+    """The AP's encryption as Kismet words it ("WPA2-PSK", …), "OPEN" for none, or ''
+    when it does not know: unknown must never read as open."""
+    beacon = _record(dev, "dot11.device.last_beaconed_ssid_record")
+    text = str(_dev_get(dev, "crypt", "encryption", "kismet.device.base.crypt")
+               or beacon.get("dot11.advertisedssid.crypt_string") or "").strip()
+    if text.lower() in ("open", "none"):
+        return "OPEN"
+    return "" if text.lower() == "unknown" else text
+
+
+def _signal(dev: dict) -> str:
+    signal = _record(dev, "kismet.device.base.signal")
+    for key in ("kismet.common.signal.last_signal", "kismet.common.signal.max_signal"):
+        value = signal.get(key)
+        if isinstance(value, (int, float)) and value < 0:
+            return str(int(value))
+    return ""
 
 
 def parse_kismetdb(path, *, scope=(), max_records: int = 5000) -> KismetResult:
@@ -127,24 +176,30 @@ def _read_devices(conn, res: KismetResult, max_records: int) -> None:
             continue                      # not a Wi-Fi device
         n += 1
         dev = _loads(r["device"]) if "device" in sel else {}
-        bssid = str(r["devmac"] or "")
+        mac = str(r["devmac"] or "").upper()
+        if not mac or mac in _ZERO_MACS:
+            continue
         dtype = str(r["type"] if "type" in sel else "") or str(
             _dev_get(dev, "kismet.device.base.type"))
-        ssid = str(_dev_get(dev, "ssid", "dot11.device.last_beaconed_ssid",
-                            "kismet.device.base.name"))
-        channel = str(_dev_get(dev, "channel", "kismet.device.base.channel"))
-        crypt = str(_dev_get(dev, "crypt", "encryption",
-                            "dot11.device.last_bssid_crypt"))
-        first_seen = r["first_time"] if "first_time" in sel else ""
-        last_seen = r["last_time"] if "last_time" in sel else ""
-        if "client" in dtype.lower() or "station" in dtype.lower():
-            res.clients.append({"mac": bssid, "type": dtype, "channel": channel,
-                                "first_seen": first_seen, "last_seen": last_seen})
+        row = {
+            "type": dtype, "channel": str(_dev_get(dev, "channel",
+                                                   "kismet.device.base.channel")),
+            "vendor": _vendor(dev), "signal": _signal(dev),
+            "first_seen": r["first_time"] if "first_time" in sel else "",
+            "last_seen": r["last_time"] if "last_time" in sel else ""}
+        if dtype.strip().lower() in _AP_TYPES:
+            res.wifi_aps.append({"bssid": mac, "ssid": _ssid(dev),
+                                 "encryption": _encryption(dev), **row})
         else:
-            res.wifi_aps.append({
-                "bssid": bssid, "ssid": ssid, "channel": channel,
-                "encryption": crypt, "type": dtype or "Wi-Fi AP",
-                "first_seen": first_seen, "last_seen": last_seen})
+            joined = str(_dev_get(dev, "dot11.device.last_bssid")).upper()
+            res.clients.append({
+                "mac": mac, "bssid": "" if joined in _ZERO_MACS or joined == mac else joined,
+                **row})
+
+
+def _vendor(dev: dict) -> str:
+    name = str(_dev_get(dev, "kismet.device.base.manuf")).strip()
+    return "" if name.lower() == "unknown" else name
 
 
 def _read_alerts(conn, res: KismetResult, max_records: int) -> None:

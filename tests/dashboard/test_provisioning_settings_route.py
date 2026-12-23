@@ -1,13 +1,14 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Phase P1 — the dashboard provisioning SETTINGS route (auth + CSRF + readonly).
 
-Discovery (nmcli) is monkeypatched so no real networking happens; the route only
+Discovery (nmcli, systemd) is monkeypatched so no real networking happens; the route only
 persists config and never changes the Pi.
 """
 from __future__ import annotations
 
 import re
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core.config import Config
@@ -33,6 +34,7 @@ def make_env(tmp_path, *, readonly=False, monkeypatch=None, iface_info=None, sha
                             lambda config=None: dict(iface_info or IFACE_OK))
         monkeypatch.setattr(PD, "settings_discovery",
                             lambda config=None, exclude_names=(): (dict(iface_info or IFACE_OK), list(shared or [])))
+        monkeypatch.setattr(PD, "unit_states", lambda units=(): {})
     return cfg, app
 
 
@@ -120,6 +122,46 @@ def test_subnet_clash_rejected(tmp_path, monkeypatch):
     assert "provinvalid" in r.headers["location"]
 
 
+def test_page_shows_what_the_services_really_do(tmp_path, monkeypatch):
+    _, app = make_env(tmp_path, monkeypatch=monkeypatch)
+    monkeypatch.setattr(PD, "service_status", lambda config=None: {
+        "provisioning": {"label": "ON, BUT NOT INSTALLED", "level": "warn", "notes": ["n-1"]},
+        "mgmt": {"label": "NO HOTSPOT", "level": "warn", "notes": ["n-2"]}})
+    c = TestClient(app)
+    login(c)
+    body = c.get("/settings").text
+    first, second = body.split('id="provisioning"')[1].split('id="mgmt-ap"')
+    assert "ON, BUT NOT INSTALLED" in first and "n-1" in first
+    assert "NO HOTSPOT" in second and "n-2" in second
+
+
+def test_form_without_the_adapter_keeps_it_by_its_mac(tmp_path, monkeypatch):
+    """The numbers were dealt out anew: the stored name is another adapter's by now."""
+    now = {"wlan0": "02:00:00:00:00:0b", "wlan1": "02:00:00:00:00:0a"}
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch, iface_info={
+        n: dict(IFACE_OK["wlan0"], mac=m) for n, m in now.items()})
+    P.save_provisioning(cfg, {"ap_ifname": "wlan1"}, iface_info={
+        "wlan1": dict(IFACE_OK["wlan0"], mac=now["wlan0"])})
+    c = TestClient(app)
+    login(c)
+    form = _valid_form(_csrf(c), ap_ssid="Renamed")
+    del form["ap_ifname"]
+    r = c.post("/settings/provisioning", data=form, follow_redirects=False)
+    s = P.load_provisioning(cfg)
+    assert "provsaved" in r.headers["location"] and s["ap_ssid"] == "Renamed"
+    assert (s["ap_ifname"], s["ap_iface_mac"]) == ("wlan0", now["wlan0"])
+
+
+def test_weak_new_password_is_refused(tmp_path, monkeypatch):
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch)
+    c = TestClient(app)
+    login(c)
+    r = c.post("/settings/provisioning", data=_valid_form(_csrf(c), ap_password="Password2026!"),
+               follow_redirects=False)
+    assert "provinvalid" in r.headers["location"]
+    assert P.load_provisioning(cfg)["ap_password"] == ""
+
+
 def test_readonly_blocks_save(tmp_path, monkeypatch):
     cfg, app = make_env(tmp_path, readonly=True, monkeypatch=monkeypatch)
     c = TestClient(app)
@@ -139,3 +181,45 @@ def test_save_requires_csrf_and_auth(tmp_path, monkeypatch):
     nc = TestClient(app)
     r = nc.post("/settings/provisioning", data=_valid_form("x"), follow_redirects=False)
     assert r.status_code in (303, 401) and "/login" in r.headers.get("location", "/login")
+
+
+# ── a page that was loaded before the switch was moved elsewhere ────────────────
+def _was(page):
+    return re.search(r'name="provisioning_enabled_was" value="([01]?)"', page).group(1)
+
+
+def _saved_with(cfg, on):
+    ok, errors, _, _ = P.save_provisioning(cfg, {"provisioning_enabled": on,
+                                                 "ap_password": "plum-tea-otter"})
+    assert ok, errors
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_an_old_page_leaves_the_switch_where_it_is_now(tmp_path, monkeypatch, on):
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch)
+    c = TestClient(app)
+    login(c)
+    _saved_with(cfg, on)
+    was = _was(c.get("/settings").text)
+    _saved_with(cfg, not on)                                     # at the front panel
+    form = _valid_form(_csrf(c), ap_password="", ap_ssid="Renamed", provisioning_enabled_was=was,
+                       **({"provisioning_enabled": "1"} if on else {}))
+    r = c.post("/settings/provisioning", data=form, follow_redirects=False)
+    s = P.load_provisioning(cfg)
+    assert "provsaved" in r.headers["location"] and s["ap_ssid"] == "Renamed"
+    assert s["provisioning_enabled"] is not on
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("was", ["as it stood", "", None])
+def test_moving_the_switch_on_the_page_moves_it(tmp_path, monkeypatch, on, was):
+    """"" is what the page sends once the box was touched, None a form without the field."""
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch)
+    c = TestClient(app)
+    login(c)
+    _saved_with(cfg, not on)
+    form = _valid_form(_csrf(c), ap_password="", **({"provisioning_enabled": "1"} if on else {}))
+    if was is not None:
+        form["provisioning_enabled_was"] = was and _was(c.get("/settings").text)
+    c.post("/settings/provisioning", data=form)
+    assert P.load_provisioning(cfg)["provisioning_enabled"] is on

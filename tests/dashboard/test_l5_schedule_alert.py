@@ -64,12 +64,12 @@ def test_scheduler_create_weekly_stores_config(tmp_path):
     sched = Scheduler(cfg, RunState(lock=threading.RLock()),
                       SimpleNamespace(readonly=False), threading.RLock(),
                       lambda *a: "rid", clock=lambda: datetime(2026, 12, 2, 10, 0).timestamp())
-    options = {"profile": "deep", "scope": ["10.10.1.0/24"], "goal": "assess"}
-    s = sched.create("vuln_audit", "10.10.1.0/24", options, "weekly", at="02:00", dow="4")
+    options = {"profile": "deep", "scope": ["10.77.1.0/24"], "goal": "assess"}
+    s = sched.create("vuln_audit", "10.77.1.0/24", options, "weekly", at="02:00", dow="4")
     assert s["kind"] == "weekly" and s["dow"] == 4 and s["at"] == "02:00"
     # the resolved goal/profile/scope ride in the stored options
     assert s["options"]["profile"] == "deep"
-    assert s["options"]["scope"] == ["10.10.1.0/24"]
+    assert s["options"]["scope"] == ["10.77.1.0/24"]
     assert s["options"]["goal"] == "assess"
     assert s["next_run"] > sched.clock()
 
@@ -83,7 +83,7 @@ def test_scheduler_weekly_rejects_bad_dow(tmp_path):
     sched = Scheduler(cfg, RunState(lock=threading.RLock()),
                       SimpleNamespace(readonly=False), threading.RLock(), lambda *a: None)
     with pytest.raises(ValueError):
-        sched.create("vuln_audit", "10.10.1.0/24", {}, "weekly", at="02:00", dow="9")
+        sched.create("vuln_audit", "10.77.1.0/24", {}, "weekly", at="02:00", dow="9")
 
 
 # --- alert options parse + config -------------------------------------------
@@ -105,7 +105,7 @@ def test_parse_options_alert(tmp_path):
 
 # --- notifier wiring (mocked, no real send) --------------------------------
 def _ctx(tmp_path, cfg):
-    run = RunResult(run_id="r1", workflow="vuln_audit", target="10.10.1.0/24", started_at="t")
+    run = RunResult(run_id="r1", workflow="vuln_audit", target="10.77.1.0/24", started_at="t")
     store = Store(run, tmp_path / "r1.json")
     return SimpleNamespace(config=cfg, store=store, log=logging.getLogger("t")), store
 
@@ -118,7 +118,7 @@ def test_alert_toggle_sends_exactly_one_when_condition_met(tmp_path, monkeypatch
     cfg.alert_webhook_url = "https://example.invalid/hook"
     ctx, store = _ctx(tmp_path, cfg)
     store.add_finding(module="blue.vuln_match", type="vuln", severity="critical",
-                      target="10.10.1.5", title="CVE-2021-41773", tags=["vuln", "kev"])
+                      target="10.77.1.5", title="CVE-2021-41773", tags=["vuln", "kev"])
     notify.run_alerts(ctx)
     assert len(calls) == 1                           # exactly one send
     assert any(f.type == "alert_sent" for f in store.findings())
@@ -132,7 +132,7 @@ def test_alert_disabled_sends_nothing(tmp_path, monkeypatch):
     cfg.alert_webhook_url = "https://example.invalid/hook"
     ctx, store = _ctx(tmp_path, cfg)
     store.add_finding(module="blue.vuln_match", type="vuln", severity="critical",
-                      target="10.10.1.5", title="x", tags=["vuln", "kev"])
+                      target="10.77.1.5", title="x", tags=["vuln", "kev"])
     notify.run_alerts(ctx)
     assert calls == []
 
@@ -146,7 +146,7 @@ def test_alert_condition_filter(tmp_path, monkeypatch):
     cfg.alert_conditions = ["chain"]                  # only chains -> a KEV alert is filtered out
     ctx, store = _ctx(tmp_path, cfg)
     store.add_finding(module="blue.vuln_match", type="vuln", severity="critical",
-                      target="10.10.1.5", title="x", tags=["vuln", "kev"])
+                      target="10.77.1.5", title="x", tags=["vuln", "kev"])
     notify.run_alerts(ctx)
     assert calls == []                                # KEV present but 'chain' selected -> nothing
     assert notify._condition_group("new-kev") == "kev"
@@ -171,13 +171,13 @@ def test_schedule_from_launcher_stores_resolved_options(tmp_path):
     c = TestClient(app)
     csrf = _login(c)
     r = c.post("/schedule", data={
-        "csrf": csrf, "workflow": "vuln_audit", "goal": "assess", "target": "10.10.1.0/24",
-        "profile": "deep", "scope": "10.10.1.0/24", "kind": "weekly", "at": "02:00", "dow": "4",
+        "csrf": csrf, "workflow": "vuln_audit", "goal": "assess", "target": "10.77.1.0/24",
+        "profile": "deep", "scope": "10.77.1.0/24", "kind": "weekly", "at": "02:00", "dow": "4",
         "alert": "1", "alert_conditions": "kev,chain"}, follow_redirects=False)
     assert r.status_code == 303
     scheds = app.state.scheduler.list()
     assert scheds and scheds[0]["kind"] == "weekly" and scheds[0]["dow"] == 4
     opts = scheds[0]["options"]
-    assert opts["profile"] == "deep" and opts["scope"] == ["10.10.1.0/24"]
+    assert opts["profile"] == "deep" and opts["scope"] == ["10.77.1.0/24"]
     assert opts["goal"] == "assess" and opts["alert_enabled"] is True
     assert opts["alert_conditions"] == ["kev", "chain"]

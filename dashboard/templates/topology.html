@@ -1,423 +1,177 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, icon_symbol %}
 {% block title %}Topology{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/topology.css?v={{ asset_v }}">
+<noscript><style>.tp-bar,.tp-strip,.tp-stage:not([data-empty]),.tp-legend{display:none!important}</style></noscript>{% endblock %}
+{# Everything on this page is written by the server (dashboard/topology_data.py); the map is
+   drawn from the same data by topology-map.js. Without JavaScript the table says it all. #}
+
+{% macro when(ts) %}<time datetime="{{ ts }}">{{ ts[:16]|replace('T', ' ') }} UTC</time>{% endmacro %}
+{% macro tool(id, label, body, hidden=False) %}<button type="button" class="tp-tool" id="{{ id }}" aria-label="{{ label }}" title="{{ label }}"{{ ' hidden' if hidden }}>{{ body }}</button>{% endmacro %}
+{% macro line_icon(path) %}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ path }}"/></svg>{% endmacro %}
+{% macro disc(name, cls='') %}<span class="tp-sample {{ cls }}" aria-hidden="true"><span class="tp-disc">{{ icon(name) }}</span></span>{% endmacro %}
+{% macro mark(name, sign) %}<span class="tp-sample" aria-hidden="true"><i class="tp-mark {{ name }}">{{ sign }}</i></span>{% endmacro %}
+{% macro tag(word, cls='') %}<span class="tp-sample" aria-hidden="true"><i class="tp-tag is-{{ word|lower }} {{ cls }}">{{ word }}</i></span>{% endmacro %}
+
 {% block content %}
-<div class="topology-page">
-  <div class="topology-header">
-    <div>
-      <h1>Network Topology (<span id="topology-heading-count">{{ hosts|length }}</span>)</h1>
-      <p class="topology-subtitle">
-        {% if run_meta %}Live map from run <code>{{ run_meta.run_id }}</code>
-          {% if run_meta.target %}· {{ run_meta.target }}{% endif %}
-        {% else %}No scans yet — run one to populate the map.{% endif %}
-      </p>
-    </div>
-    <div class="topology-controls" role="group" aria-label="Topology layout mode">
-      {% if runs %}
-      {# Run picker: the /topology + /api/topology backend already keys off ?run=<id>,
-         so this just navigates there. 'Latest' follows the newest run (live refresh). #}
-      {% set shown = runs[:50] %}
-      <select id="topology-run" class="topology-filter" aria-label="Show which scan"
-              title="Show the topology for a past scan" style="min-width:210px">
-        <option value="latest" {{ 'selected' if not pinned_run }}>Latest run (live)</option>
-        {# A pinned run older than the newest 50 (reachable via a report link or deep link)
-           still needs its own selected option, else the picker would mislabel it 'Latest'. #}
-        {% if pinned_run and pinned_run not in shown|map(attribute='run_id')|list %}
-        <option value="{{ pinned_run }}" selected>{{ run_meta.target or '—' if run_meta }}{{ ' · ' ~ (run_meta.finished_at or '')[:16] | replace('T', ' ') if run_meta and run_meta.finished_at }} (pinned)</option>
-        {% endif %}
-        {% for r in shown if r.run_id %}
-        <option value="{{ r.run_id }}" {{ 'selected' if r.run_id == pinned_run }}>{{ r.target or '—' }} · {{ (r.started_at or '')[:16] | replace('T', ' ') }}{% if r.hosts_up %} · {{ r.hosts_up }} hosts{% endif %}</option>
-        {% endfor %}
-      </select>
+{% set run = topo.run %}
+{% set following = active and (not pinned_run or (run and run.running)) %}{# a chosen scan changes only while it runs #}
+<div class="topology-page" id="topology" data-run="{{ pinned_run }}" data-view="devices" data-runs="{{ sig }}"{{ ' data-scanning' if active }}>
+<div class="tp-head">
+  <h1>Network topology <span class="tp-count" id="topology-heading-count">{{ topo.hosts|length }}</span></h1>
+  {% if runs %}
+  <form class="tp-run" id="tp-run" method="get" action="/topology" autocomplete="off">
+    <label for="topology-run">Scan</label>
+    <select id="topology-run" name="run">
+      <option value="latest" {{ 'selected' if not pinned_run }}>The latest scan</option>
+      {% if pinned_run and pinned_run not in runs|map(attribute='run_id')|list %}
+      <option value="{{ pinned_run }}" selected>{{ 'A deleted scan' if topo.empty and topo.empty.key == 'missing' else 'The scan you chose' }}</option>
       {% endif %}
-      <input type="search" id="topology-filter" class="topology-filter"
-             placeholder="Filter IP / host…" aria-label="Filter hosts" autocomplete="off">
-      <button type="button" class="btn sm active" id="mode-rings" data-mode="rings">Core &amp; endpoints</button>
-      <button type="button" class="btn sm" id="mode-subnet" data-mode="subnet">Subnet paths</button>
-      <button type="button" class="btn sm" id="topology-refresh" title="{% if pinned_run %}Reload this scan{% else %}Reload from the latest run{% endif %}">{{ icon('refresh') }}</button>
-    </div>
-  </div>
-
-  <div class="topology-panel">
-    <div class="radial-graph" id="radial-graph" {% if not hosts %}data-empty="1"{% endif %}>
-      <svg id="radial-svg" aria-label="Interactive network topology" role="img"></svg>
-
-      <!-- Sentinel probe core (always the centre) -->
-      <div class="radial-center" aria-hidden="true">
-        <div class="sentinel-core">
-          <div class="core-aura"></div>
-          <div class="core-ring core-ring-outer"></div>
-          <div class="core-ring core-ring-inner"></div>
-          <div class="core-hex">
-            <div class="core-hex-inner">
-              <div class="core-content">
-                <div class="core-status"><span class="core-status-dot"></span>SYSTEM ONLINE</div>
-                <div class="core-shield">{{ icon('shield') }}</div>
-                <div class="core-wordmark">SENTINEL</div>
-                <div class="core-divider"></div>
-                <div class="core-count" id="core-asset-count">{{ hosts|length }}</div>
-                <div class="core-label">ASSETS DISCOVERED</div>
-              </div>
-            </div>
-          </div>
-          <div class="core-orbit-dot core-orbit-dot-1"></div>
-          <div class="core-orbit-dot core-orbit-dot-2"></div>
-          <div class="core-orbit-dot core-orbit-dot-3"></div>
-          <div class="core-orbit-dot core-orbit-dot-4"></div>
-        </div>
-      </div>
-
-      <!-- Empty state -->
-      {% if not hosts %}
-      <div class="topology-empty">
-        <span class="topology-empty-ico">{{ icon('radar') }}</span>
-        <p>No hosts to map yet.</p>
-        <a class="btn sm primary" href="/scan">Start a scan</a>
-      </div>
-      {% endif %}
-
-      <!-- Server-rendered asset data (authoritative; role derived server-side) -->
-      <div id="radial-data" hidden>
-        {% for host in hosts %}
-        <div class="radial-device"
-             data-ip="{{ host.ip }}"
-             data-vendor="{{ host.vendor or 'Unknown vendor' }}"
-             data-hostname="{{ host.hostname or host.ip }}"
-             data-mac="{{ host.mac or '' }}"
-             data-device="{{ host.device_type or '' }}"
-             data-subnet="{{ host.subnet or '' }}"
-             data-ports="{{ host.open_ports|join(',') }}"
-             data-role="{{ host.role or 'endpoint' }}"></div>
-        {% endfor %}
-      </div>
-
-      <!-- Device popup -->
-      <div class="device-popup" id="device-popup" role="dialog" aria-live="polite" aria-label="Device detail">
-        <div class="popup-top">
-          <div class="popup-icon">{{ icon('server') }}</div>
-          <div>
-            <span class="popup-eyebrow" id="popup-role">DISCOVERED DEVICE</span>
-            <h3 id="popup-hostname">Device</h3>
-          </div>
-        </div>
-        <div class="popup-divider"></div>
-        <div class="popup-info"><span>IP ADDRESS</span><strong id="popup-ip" class="copyable">—</strong></div>
-        <div class="popup-info"><span>MANUFACTURER</span><strong id="popup-vendor">—</strong></div>
-        <div class="popup-info" id="popup-mac-row" hidden><span>MAC</span><strong id="popup-mac" class="copyable">—</strong></div>
-        <div class="popup-info" id="popup-dev-row" hidden><span>DEVICE</span><strong id="popup-dev">—</strong></div>
-        <div class="popup-info" id="popup-ports-row" hidden><span>OPEN PORTS</span><strong id="popup-ports">—</strong></div>
-        <div class="popup-info"><span>SUBNET</span><strong id="popup-subnet">—</strong></div>
-        <div class="popup-status"><span class="popup-status-dot"></span><span id="popup-status-text">Asset in inventory</span></div>
-      </div>
-    </div>
-
-    <div class="topology-legend">
-      <span><i class="legend-center"></i> Sentinel probe</span>
-      <span><i class="legend-gateway"></i> Gateway / first hop</span>
-      <span><i class="legend-device"></i> Discovered endpoint</span>
-      <span><i class="legend-line"></i> Inferred path (shared /24)</span>
-    </div>
-
-    <p class="topology-note">
-      Lines mean "shares this /24, routed via this gateway" — a logical grouping, not a measured L2 link.
-    </p>
-
-    <!-- Semantic fallback: a real table (works with JS off / screen readers) -->
-    <details class="topology-table-wrap"{% if not hosts %} hidden{% endif %}>
-      <summary>Host list ({{ hosts|length }})</summary>
-      <table class="stacktable topology-table">
-        <thead><tr><th>Role</th><th>IP</th><th>Hostname</th><th>Vendor</th><th>Device</th><th>Open ports</th></tr></thead>
-        <tbody>
-          {% for host in hosts %}
-          <tr>
-            <td>{{ host.role }}</td>
-            <td class="copyable">{{ host.ip }}</td>
-            <td>{{ host.hostname or '—' }}</td>
-            <td>{{ host.vendor or '—' }}</td>
-            <td>{{ host.device_type or '—' }}</td>
-            <td>{{ host.open_ports|join(', ') or '—' }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </details>
-  </div>
+      {% for r in runs %}{# topology_data.choices #}
+      <option value="{{ r.run_id }}" data-when="{{ r.started_at }}" {{ 'selected' if r.run_id == pinned_run }}>{{ r.started_at[:16]|replace('T', ' ') ~ ' UTC' if r.started_at else 'Time not known' }} · {{ r.name }}{% if r.target %} · {{ r.target }}{% endif %} · {{ r.devices }} device{{ '' if r.devices == 1 else 's' }}</option>
+      {% endfor %}
+    </select>
+    <noscript><button class="btn sm" type="submit">Show</button></noscript>
+  </form>
+  {% endif %}
 </div>
 
-<script>
-(function () {
-  "use strict";
-  var graph = document.getElementById("radial-graph");
-  var svg = document.getElementById("radial-svg");
-  var popup = document.getElementById("device-popup");
-  var filterEl = document.getElementById("topology-filter");
-  var modeButtons = Array.prototype.slice.call(document.querySelectorAll("[data-mode]"));
-  var NS = "http://www.w3.org/2000/svg";
+<div class="tp-words"{{ ' data-empty' if topo.empty }}>
+<p class="tp-lead" id="tp-lead" aria-live="polite"{{ ' hidden' if topo.empty }}>{{ topo.texts.devices }}</p>
+<p class="tp-meta" id="tp-meta"{{ ' hidden' if not run }}>{% if run %}{{ run.title }}, {{ 'started ' if run.running }}{{ when(run.started_at) }}{{ ', still running' if run.running }} · <a href="/run/{{ run.run_id }}">report</a> · <a href="/assets">all devices</a>{% endif %}</p>
+<p class="tp-meta" id="tp-compared" hidden>{% if topo.changes.compared %}Compared with: {{ topo.changes.compared.title }}, <a href="/topology?run={{ topo.changes.compared.run_id }}">{{ when(topo.changes.compared.started_at) }}</a>.{% endif %}</p>
+</div>
+<ul class="tp-notes" id="tp-notes"{{ ' hidden' if not topo.notes }}>{% for n in topo.notes %}<li>{{ n }}</li>{% endfor %}</ul>
 
-  var hosts = [];
-  var pinnedIp = null;
-  var layoutMode = "rings";
-  var filter = "";
-  var redrawTimer = null;
-  // A specific historical run pins the view; blank = follow the latest run live.
-  var pinnedRun = {{ (pinned_run or "") | tojson }};
-  var apiUrl = pinnedRun ? ("/api/topology?run=" + encodeURIComponent(pinnedRun)) : "/api/topology";
+<section class="tp-stage" id="tp-stage" aria-label="Map of the network"{% if topo.empty %} data-empty="1"{% endif %}>
+  <div class="tp-bar" id="tp-bar"{{ ' hidden' if topo.empty }}>
+    <div class="seg tp-views" role="radiogroup" aria-label="What the colours show">
+      {% for key, label in (('devices', 'Devices'), ('risk', 'Risk'), ('changes', 'Changes')) %}
+      <span class="opt"><input type="radio" name="tp-view" id="tp-view-{{ key }}" value="{{ key }}"{{ ' checked' if key == 'devices' }}><label for="tp-view-{{ key }}">{{ label }}</label></span>
+      {% endfor %}
+    </div>
+    <div class="tp-find"><label for="tp-search">{{ icon('scan') }}<span class="vh">Search the map</span></label>
+      <input id="tp-search" type="search" placeholder="Name, address, maker, port" autocomplete="off" spellcheck="false">
+      <p class="tp-found" id="tp-found" role="status"></p></div>
+    <div class="tp-tools" id="tp-tools" role="group" aria-label="Map controls">
+      {{ tool('tp-in', 'Zoom in', icon('plus')) }}
+      {{ tool('tp-out', 'Zoom out', line_icon('M5 12h14')) }}
+      {{ tool('tp-fit', 'Fit the whole map', line_icon('M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3')) }}
+      {{ tool('tp-full', 'Full screen', line_icon('M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7'), True) }}
+      <span class="tp-tools-gap"></span>
+      {{ tool('tp-replay', 'Play the opening again', icon('refresh')) }}
+      <button type="button" class="tp-tool" id="tp-motion" aria-label="Pause motion" title="Pause motion"><span class="when-moving">{{ icon('pause') }}</span><span class="when-still">{{ icon('play') }}</span></button>
+    </div>
+  </div>
+  <div class="tp-strip" id="tp-strip"{{ ' hidden' if not following }}>
+    <button type="button" class="btn sm" id="tp-back" hidden>{{ line_icon('M19 12H5M11 6l-6 6 6 6') }}<span>All groups</span></button>
+    <p class="tp-only" id="tp-only" hidden></p>
+    <p class="tp-live" id="tp-live"{{ ' hidden' if not following }}><span class="live-dot" aria-hidden="true"></span><span>A scan is running. New devices appear here.</span></p>
+  </div>
+  {# The map and what lies over it for a moment. All that stays has its place above. #}
+  <div class="tp-room" id="tp-room">
+    <div class="tp-canvas" id="tp-canvas">
+      <div class="tp-view" id="tp-view">
+        <svg class="tp-lines" id="tp-lines" aria-hidden="true"></svg>
+        <div class="tp-dots" id="tp-dots" aria-hidden="true"></div>
+        <div class="tp-nodes" id="tp-nodes" role="group" aria-label="Devices. The arrow keys move between them, Enter explains one."></div>
+      </div>
+    </div>
+    {% if topo.empty %}
+    <div class="topology-empty empty-state">
+      <div class="es-ico">{{ icon('radar', 'ic-lg') }}</div>
+      <h3>{{ topo.empty.title }}</h3>
+      <p>{{ topo.empty.text }}</p>
+      {% if pinned_run %}<a class="btn" href="/topology">Show the latest scan</a>{% endif %}
+      {% if not active %}<a class="btn{{ ' primary' if not pinned_run }}" href="/scan">{{ icon('scan') }} Start a scan</a>{% endif %}
+    </div>
+    {% endif %}
+    <div class="tp-none" id="tp-none" hidden><p>No device matches.</p><button type="button" class="btn sm" id="tp-reset">Show all</button></div>
+    <p class="tp-hint" id="tp-hint" aria-hidden="true">Click the map first, or hold Ctrl, to zoom with the wheel</p>
+    <div class="tp-tip" id="tp-tip" aria-hidden="true" hidden></div>
+    <div class="tp-dock" id="tp-dock"><aside class="tp-panel" id="tp-panel" role="dialog" aria-labelledby="tp-panel-title" tabindex="-1" hidden></aside></div>
+  </div>
+</section>
 
-  function el(tag, attrs) {
-    var e = document.createElementNS(NS, tag);
-    for (var k in (attrs || {})) e.setAttribute(k, attrs[k]);
-    return e;
-  }
+{% if not topo.empty %}
+<section class="tp-legend" aria-labelledby="tp-legend-title">
+  <h2 id="tp-legend-title">How to read this map</h2>
+  <div class="tp-legend-cols">
+    <div>
+      <h3>Colour: which group it belongs to</h3>
+      <ul id="tp-legend-groups">{% for g in topo.groups %}<li class="g-{{ g.key }}">{{ disc(g.icon) }}<span><b>{{ g.label }}</b> {{ g.about }}</span></li>
+        {%- else %}{# the router alone #}{% for k in topo.kinds.values() %}<li class="g-{{ k.group }}">{{ disc(k.icon) }}<span><b>{{ k.label }}</b> {{ k.about }}</span></li>{% endfor %}{% endfor %}</ul>
+    </div>
+    <div>
+      <h3>Ring: the worst finding</h3>
+      <ul>
+        <li>{{ disc('monitor', 'sev-critical is-alarm') }}<span><b>Critical</b> Act now. A critical or high finding also gives the device a slow glow.</span></li>
+        <li>{{ disc('monitor', 'sev-high is-alarm') }}<span><b>High</b> Fix it soon.</span></li>
+        <li>{{ disc('monitor', 'sev-medium') }}<span><b>Medium</b> Worth a look.</span></li>
+        <li>{{ disc('monitor', 'sev-low') }}<span><b>Low</b> Good to know, no hurry.</span></li>
+        <li>{{ disc('monitor') }}<span><b>No ring</b> Nothing found, or only notes for information.</span></li>
+      </ul>
+      <h3>Marks</h3>
+      <ul>
+        <li>{{ mark('is-bad', '!') }}<span><b>Needs attention</b> A finding of medium severity or higher. In the Changes view: one that is new or became worse.</span></li>
+        <li>{{ mark('is-bad', '2') }}<span><b>A number on a group</b> In the Risk view: so many of its devices need attention. Only the lines to these have a colour.</span></li>
+        <li>{{ mark('is-unsure', '?') }}<span><b>Not checked</b> Its ports could not be tested, so it may still have problems. On a group: this goes for all its devices that have no other mark.</span></li>
+      </ul>
+    </div>
+    <div>
+      <h3>Words in the Changes view</h3>
+      <ul class="is-wide">
+        <li>{{ tag('New') }}<span>The earlier scan did not see this device.</span></li>
+        <li>{{ tag('Finding', 'sev-high') }}<span>A known device has a finding that needs attention and is new or became worse. The colour says how bad it is.</span></li>
+        <li>{{ tag('Ports') }}<span>Other ports are open, or other software runs on them.</span></li>
+        <li>{{ tag('Moved') }}<span>It has another address than before.</span></li>
+        <li>{{ tag('Back') }}<span>The earlier scan did not see it, but one before that did.</span></li>
+        <li>{{ tag('Resolved') }}<span>A finding that needed attention is no longer reported.</span></li>
+        <li>{{ disc('question', 'is-ghost') }}<span><b>Dashed disc</b> Found by the earlier scan, but not seen in this one.</span></li>
+        <li class="tp-more">When there are many devices, only the first letter of the word is shown.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Lines and motion</h3>
+      <ul>
+        <li><svg class="tp-sample-line" viewBox="0 0 34 34" aria-hidden="true"><path class="is-arc" d="M5 8Q11 23 30 25"/></svg><span><b>Arc</b> Holds the devices of one group together. A small group may have only its label. The number on the label counts the devices; with “+1”, one more was not seen in this scan.</span></li>
+        <li><svg class="tp-sample-line" viewBox="0 0 34 34" aria-hidden="true"><path d="M3 27C14 27 18 7 31 7"/></svg><span><b>Line</b> On the same network, and reached through this router. Which cable or access point it uses is not measured.</span></li>
+        <li><svg class="tp-sample-line is-dashed" viewBox="0 0 34 34" aria-hidden="true"><path d="M3 27C14 27 18 7 31 7"/></svg><span><b>Dashed line</b> An assumption: the router was guessed, or the address belongs to another network.</span></li>
+        <li>{{ disc('shield', 'is-self') }}<span><b>This appliance</b> The Sentinel device that ran the scan. It is one device among the others.</span></li>
+        <li><span class="tp-sample" aria-hidden="true"><i class="tp-dot"></i></span><span><b>Moving dots</b> Show how devices are connected. They are not measured traffic.</span></li>
+        <li><span class="tp-sample is-radar" aria-hidden="true"><i></i></span><span><b>Radar sweep</b> Turns around the appliance while a scan is running.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+{% endif %}
 
-  function loadFromDOM() {
-    hosts = Array.prototype.map.call(document.querySelectorAll(".radial-device"), function (d) {
-      var ports = (d.dataset.ports || "").split(",").filter(Boolean);
-      return {
-        ip: d.dataset.ip, vendor: d.dataset.vendor, hostname: d.dataset.hostname,
-        mac: d.dataset.mac || "", device: d.dataset.device || "",
-        subnet: d.dataset.subnet || "", ports: ports,
-        role: d.dataset.role || "endpoint"
-      };
-    });
-  }
+{% if topo.hosts %}
+<details class="panel tp-table" id="tp-table" open>
+  <summary><b>All devices as a table</b> <span class="muted">the same information in words</span></summary>
+  <div class="table-wrap"><table class="stacktable">
+    <thead><tr><th>Device</th><th>Address</th><th>Maker</th><th>Open services</th><th>Worst finding</th>{% if topo.changes.available %}<th>Since the earlier scan</th>{% endif %}</tr></thead>
+    <tbody id="tp-rows">
+    {% for h in topo.hosts + topo.changes.missing %}
+      <tr data-ip="{{ h.ip }}" data-role="{{ h.role }}">
+        <td data-label="Device"><span>{% if h.href %}<a href="{{ h.href }}">{{ h.name }}</a>{% else %}{{ h.name }}{% endif %}{% if h.named or h.role == 'core' %}<span class="muted tp-kind">{{ topo.kinds[h.kind].label }}</span>{% endif %}</span></td>
+        <td data-label="Address" class="mono">{{ h.ip }}</td>
+        <td data-label="Maker">{{ h.vendor or '—' }}</td>
+        <td data-label="Open services"><span>{% for s in h.services[:6] %}{{ ', ' if not loop.first }}{{ s.name }} <span class="mono muted">{{ s.port }}</span>{% endfor %}{% if h.services_total > 6 %} and {{ h.services_total - 6 }} more{% endif %}{% if not h.services %}{{ 'not checked' if h.checked == 'not_scanned' else 'none' }}{% endif %}</span></td>
+        <td data-label="Worst finding"><span>{% if h.worst %}<span class="sdot sev-{{ h.worst }}"></span> {{ h.worst|capitalize }}{% else %}{{ '—' if h.checked == 'not_scanned' else 'None' }}{% endif %}</span></td>
+        {% if topo.changes.available %}<td data-label="Since the earlier scan">{{ h.change.notes|join(' ') if h.change and h.change.notes else 'No change' }}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</details>
+{% endif %}
+</div>
 
-  function visible() {
-    if (!filter) return hosts;
-    var q = filter.toLowerCase();
-    return hosts.filter(function (h) {
-      return (h.ip || "").toLowerCase().indexOf(q) >= 0
-          || (h.hostname || "").toLowerCase().indexOf(q) >= 0
-          || (h.vendor || "").toLowerCase().indexOf(q) >= 0;
-    });
-  }
-
-  function lastOctet(ip) { var p = (ip || "").split("."); return p.length === 4 ? p[3] : ip; }
-
-  function updateCounters(n) {
-    var a = document.getElementById("core-asset-count");
-    var b = document.getElementById("topology-heading-count");
-    if (a) a.textContent = n;
-    if (b) b.textContent = hosts.length;
-  }
-
-  function hidePopup() { pinnedIp = null; popup.classList.remove("visible"); clearHighlight(); }
-  function clearHighlight() {
-    svg.classList.remove("has-focus");
-    svg.querySelectorAll(".is-focused").forEach(function (x) { x.classList.remove("is-focused"); });
-  }
-  function setHighlight(group) {
-    svg.classList.add("has-focus");
-    svg.querySelectorAll(".is-focused").forEach(function (x) { x.classList.remove("is-focused"); });
-    if (group) {
-      group.classList.add("is-focused");
-      var lid = group.dataset.linkId;
-      if (lid) { var ln = svg.querySelector('[data-id="' + lid + '"]'); if (ln) ln.classList.add("is-focused"); }
-    }
-  }
-
-  function showPopup(h, cx, cy) {
-    document.getElementById("popup-role").textContent =
-      h.role === "core" ? "SENTINEL PROBE" : h.role === "gateway" ? "GATEWAY / FIRST HOP" : "DISCOVERED ENDPOINT";
-    document.getElementById("popup-hostname").textContent = h.hostname || h.ip;
-    document.getElementById("popup-ip").textContent = h.ip;
-    document.getElementById("popup-vendor").textContent = h.vendor || "Unknown vendor";
-    row("popup-mac-row", "popup-mac", h.mac);
-    row("popup-dev-row", "popup-dev", h.device);
-    row("popup-ports-row", "popup-ports", h.ports && h.ports.length ? h.ports.join(", ") : "");
-    document.getElementById("popup-subnet").textContent = h.subnet || "—";
-    document.getElementById("popup-status-text").textContent =
-      (h.ports && h.ports.length) ? (h.ports.length + " open port" + (h.ports.length === 1 ? "" : "s")) : "Asset in inventory";
-    popup.classList.add("visible");
-    var rect = graph.getBoundingClientRect();
-    var pw = popup.offsetWidth || 265, ph = popup.offsetHeight || 230;
-    var x = Math.max(10, Math.min(cx - rect.left + 16, rect.width - pw - 10));
-    var y = Math.max(10, Math.min(cy - rect.top + 16, rect.height - ph - 10));
-    popup.style.left = x + "px"; popup.style.top = y + "px";
-  }
-  function row(rowId, valId, val) {
-    var r = document.getElementById(rowId);
-    if (val) { r.hidden = false; document.getElementById(valId).textContent = val; } else { r.hidden = true; }
-  }
-
-  function renderNode(h, x, y, angle, linkId, big) {
-    var cls = ["radial-node", "role-" + h.role];
-    var g = el("g", { "class": cls.join(" "), tabindex: "0", role: "button",
-      "data-ip": h.ip, "data-link-id": linkId,
-      "aria-label": h.role + " " + h.ip });
-    g.appendChild(el("circle", { cx: x, cy: y, r: "15", fill: "transparent" }));
-    g.appendChild(el("circle", { cx: x, cy: y, r: big ? "6.5" : "5", "class": "radial-node-circle" }));
-
-    var dist = big ? 18 : 15, cos = Math.cos(angle), sin = Math.sin(angle);
-    var lg = el("g", { transform: "translate(" + (x + cos * dist) + "," + (y + sin * dist) + ")" });
-    var anchor = cos > 0.3 ? "start" : cos < -0.3 ? "end" : "middle";
-    var t = el("text", { x: 0, y: sin < -0.7 ? -6 : 4, "text-anchor": anchor, "class": "radial-node-label" });
-    // Dense subnets: endpoints show the last octet only; gateways/core show full IP.
-    t.textContent = (h.role === "endpoint" && hosts.length > 14) ? ("." + lastOctet(h.ip)) : h.ip;
-    lg.appendChild(t);
-    g.appendChild(lg);
-    svg.appendChild(g);
-
-    var bb = t.getBBox();
-    var pill = el("rect", { x: bb.x - 5, y: bb.y - 2, width: bb.width + 10, height: bb.height + 4, rx: "5", "class": "radial-label-bg" });
-    lg.insertBefore(pill, t);
-
-    if (pinnedIp === h.ip) setHighlight(g);
-    g.addEventListener("mouseenter", function (e) { if (!pinnedIp) { setHighlight(g); showPopup(h, e.clientX, e.clientY); } });
-    g.addEventListener("mousemove", function (e) { if (!pinnedIp) showPopup(h, e.clientX, e.clientY); });
-    g.addEventListener("mouseleave", function () { if (!pinnedIp) { popup.classList.remove("visible"); clearHighlight(); } });
-    g.addEventListener("click", function (e) {
-      e.stopPropagation();
-      if (pinnedIp === h.ip) { hidePopup(); return; }
-      pinnedIp = h.ip; setHighlight(g); showPopup(h, e.clientX, e.clientY);
-    });
-    g.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault(); pinnedIp = h.ip; setHighlight(g);
-        var r = graph.getBoundingClientRect(); showPopup(h, r.left + x, r.top + y);
-      }
-    });
-  }
-
-  // Tier endpoints across up to 3 concentric rings so a dense /24 stays readable.
-  function tiers(count, inner, outer) {
-    if (count <= 12) return [{ r: outer, cap: count }];
-    if (count <= 30) return [{ r: inner, cap: Math.ceil(count * 0.42) }, { r: outer, cap: count }];
-    var mid = (inner + outer) / 2;
-    return [{ r: inner, cap: Math.ceil(count / 3) }, { r: mid, cap: Math.ceil(count * 2 / 3) }, { r: outer, cap: count }];
-  }
-
-  function drawRings(list, cx, cy, w, h) {
-    var gateways = list.filter(function (x) { return x.role === "gateway"; });
-    var endpoints = list.filter(function (x) { return x.role !== "gateway" && x.role !== "core"; });
-    var hLimit = w / 2 - 95, vLimit = h / 2 - 44;
-    var outer = Math.max(150, Math.min(hLimit, vLimit));
-    var inner = Math.max(118, Math.min(outer * 0.56, 168));
-    var core = 92;
-
-    var gwRing = gateways.length ? inner : outer;
-    [gwRing, outer].forEach(function (r) { svg.appendChild(el("circle", { cx: cx, cy: cy, r: r, "class": "radial-ring-guide" })); });
-
-    gateways.forEach(function (hst, i) {
-      var ang = -Math.PI / 2 + (i / gateways.length) * Math.PI * 2;
-      place(hst, gwRing, ang, cx, cy, core, "gw" + i, true, true);
-    });
-
-    var segs = tiers(endpoints.length, inner, outer);
-    var idx = 0;
-    segs.forEach(function (seg, si) {
-      var from = si === 0 ? 0 : segs[si - 1].cap;
-      var slice = endpoints.slice(from, seg.cap);
-      var offset = -Math.PI / 2 + si * 0.22;
-      slice.forEach(function (hst, j) {
-        var ang = offset + (j / Math.max(1, slice.length)) * Math.PI * 2;
-        place(hst, seg.r, ang, cx, cy, core, "ep" + (idx++), false, false);
-      });
-    });
-  }
-
-  function place(h, radius, ang, cx, cy, core, linkId, trunk, big) {
-    var cos = Math.cos(ang), sin = Math.sin(ang);
-    var x = cx + radius * cos, y = cy + radius * sin;
-    svg.appendChild(el("line", { x1: cx + core * cos, y1: cy + core * sin, x2: x, y2: y,
-      "data-id": linkId, "class": "radial-link" + (trunk ? " radial-trunk" : "") }));
-    renderNode(h, x, y, ang, linkId, big);
-  }
-
-  function drawSubnets(list, cx, cy, w, h) {
-    var groups = {};
-    list.filter(function (x) { return x.role !== "core"; }).forEach(function (hst) {
-      var k = hst.subnet || "other"; (groups[k] = groups[k] || []).push(hst);
-    });
-    var subs = Object.keys(groups);
-    var leaf = Math.max(170, Math.min(w / 2 - 95, h / 2 - 46));
-    var hub = Math.max(125, Math.min(leaf * 0.58, 175)), core = 92;
-    subs.forEach(function (name, si) {
-      var ang = subs.length === 1 ? -Math.PI / 2 : -Math.PI / 2 + (si / subs.length) * Math.PI * 2;
-      var hx = cx + hub * Math.cos(ang), hy = cy + hub * Math.sin(ang);
-      svg.appendChild(el("line", { x1: cx + core * Math.cos(ang), y1: cy + core * Math.sin(ang), x2: hx, y2: hy, "class": "radial-link radial-trunk" }));
-      var members = groups[name];
-      var arc = subs.length === 1 ? Math.PI * 1.85 : Math.min(Math.PI * 0.85, (Math.PI * 2) / subs.length * 0.78);
-      var spread = members.length === 1 ? 0 : Math.min(arc, Math.max(0.22, members.length * 0.14));
-      members.forEach(function (hst, di) {
-        var t = members.length === 1 ? 0 : (di / (members.length - 1)) - 0.5;
-        var a = ang + t * spread, cos = Math.cos(a), sin = Math.sin(a);
-        var nx = cx + leaf * cos, ny = cy + leaf * sin;
-        svg.appendChild(el("line", { x1: hx, y1: hy, x2: nx, y2: ny, "data-id": "s" + si + "n" + di, "class": "radial-link" }));
-        renderNode(hst, nx, ny, a, "s" + si + "n" + di, hst.role === "gateway");
-      });
-      var hg = el("g", { "class": "radial-hub" });
-      hg.appendChild(el("circle", { cx: hx, cy: hy, r: "7", "class": "radial-hub-circle" }));
-      var lbl = el("text", { x: hx, y: Math.sin(ang) < -0.5 ? hy - 14 : hy + 18, "text-anchor": "middle", "class": "radial-hub-label" });
-      lbl.textContent = name + " (" + members.length + ")";
-      hg.appendChild(lbl); svg.appendChild(hg);
-    });
-  }
-
-  function draw() {
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var w = graph.clientWidth, h = graph.clientHeight;
-    if (!w || !h) return;
-    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-    var cx = w / 2, cy = h / 2;
-    var list = visible();
-    updateCounters(list.length);
-    if (!list.length) return;
-    if (layoutMode === "subnet") drawSubnets(list, cx, cy, w, h); else drawRings(list, cx, cy, w, h);
-  }
-
-  function scheduleRedraw() { clearTimeout(redrawTimer); redrawTimer = setTimeout(draw, 80); }
-
-  function setHosts(list) {
-    hosts = list || [];
-    hidePopup();
-    draw();
-    var det = document.querySelector(".topology-table-wrap");
-    if (det) det.hidden = !hosts.length;
-    graph.toggleAttribute("data-empty", !hosts.length);
-  }
-
-  // live refresh: pull the latest run's hosts; only redraw when the set changed.
-  function fingerprint(list) { return list.map(function (h) { return h.ip + ":" + h.role + ":" + (h.ports || []).join("|"); }).sort().join(";"); }
-  function liveRefresh() {
-    if (document.hidden) return;
-    fetch(apiUrl, { headers: { "Accept": "application/json" } })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (!d || !d.hosts) return;
-        var fresh = d.hosts.map(function (h) {
-          return { ip: h.ip, vendor: h.vendor, hostname: h.hostname, mac: h.mac,
-                   device: h.device_type, subnet: h.subnet, ports: (h.open_ports || []).map(String), role: h.role };
-        });
-        if (fingerprint(fresh) !== fingerprint(hosts)) setHosts(fresh);
-      }).catch(function () {});
-  }
-
-  loadFromDOM();
-  modeButtons.forEach(function (b) {
-    b.addEventListener("click", function () {
-      layoutMode = b.dataset.mode;
-      modeButtons.forEach(function (x) { x.classList.toggle("active", x === b); });
-      hidePopup(); draw();
-    });
-  });
-  if (filterEl) filterEl.addEventListener("input", function () { filter = filterEl.value.trim(); hidePopup(); draw(); });
-  var refreshBtn = document.getElementById("topology-refresh");
-  if (refreshBtn) refreshBtn.addEventListener("click", liveRefresh);
-
-  // Run picker: navigate to the chosen scan (backend keys off ?run=<id>).
-  var runSel = document.getElementById("topology-run");
-  if (runSel) runSel.addEventListener("change", function () {
-    window.location = "/topology?run=" + encodeURIComponent(this.value);
-  });
-
-  svg.addEventListener("click", hidePopup);
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") hidePopup(); });
-  window.addEventListener("resize", scheduleRedraw);
-  if ("ResizeObserver" in window) new ResizeObserver(scheduleRedraw).observe(graph);
-  window.addEventListener("load", draw);
-  draw();
-  // Poll only when following the latest run; a pinned historical run never changes.
-  if (!pinnedRun) setInterval(liveRefresh, 10000);
-})();
-</script>
+<svg width="0" height="0" class="tp-symbols" aria-hidden="true" focusable="false">
+  {%- for name in ('router', 'wifi', 'layers', 'home', 'server', 'monitor', 'camera', 'bulb', 'phone', 'tv', 'printer', 'question', 'shield', 'globe', 'network', 'x', 'link', 'list', 'alert') %}{{ icon_symbol(name) }}{% endfor -%}
+</svg>
+<script type="application/json" id="tp-data">{{ topo|tojson }}</script>
+<script src="/static/js/topology-layout.js?v={{ asset_v }}"></script>
+<script src="/static/js/topology-map.js?v={{ asset_v }}"></script>
 {% endblock %}

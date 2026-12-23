@@ -6,7 +6,7 @@ from core.vuln.match import VulnMatch, vuln_finding_tags
 from reporting.report_engine import build_context, render_html, render_markdown
 
 
-def _run(findings, assets=None, workflow="vuln_audit", target="10.10.1.0/24"):
+def _run(findings, assets=None, workflow="vuln_audit", target="10.77.1.0/24"):
     return {"run_id": "20260101T000000_demo_abc123", "workflow": workflow,
             "target": target, "started_at": "2026-01-01T00:00:00Z",
             "finished_at": "2026-01-01T00:01:00Z", "schema_version": 1,
@@ -38,7 +38,7 @@ def _vuln_finding(cve, sev, host, *, kev, epss, cvss):
 def _chain_finding():
     return {"finding_id": "f-chain", "module": "core.correlate",
             "type": "kev_exposed_service", "severity": "critical",
-            "target": "10.10.1.5", "title": "KEV-listed service exposed",
+            "target": "10.77.1.5", "title": "KEV-listed service exposed",
             "detail": "A KEV CVE sits on an exposed service.",
             "evidence": "- vuln CVE-2021-41773\n- service 443/tcp",
             "tags": ["chain", "rule:kev_exposed_service", "chain-sev:critical",
@@ -47,21 +47,23 @@ def _chain_finding():
 
 def _rich_run():
     findings = [
-        _vuln_finding("CVE-2021-41773", "critical", "10.10.1.5",
+        _vuln_finding("CVE-2021-41773", "critical", "10.77.1.5",
                       kev=True, epss=0.97, cvss=9.8),
-        _vuln_finding("CVE-2020-0001", "medium", "10.10.1.6",
+        _vuln_finding("CVE-2020-0001", "medium", "10.77.1.6",
                       kev=False, epss=0.10, cvss=5.0),
         _chain_finding(),
         {"finding_id": "f-ch1", "module": "core.baseline", "type": "change_new_kev",
-         "severity": "info", "target": "10.10.1.5", "title": "New KEV", "tags":
+         "severity": "info", "target": "10.77.1.5", "title": "New KEV", "tags":
          ["baseline", "change", "new-kev"]},
         {"finding_id": "f-ch2", "module": "core.baseline", "type": "change_new_host",
-         "severity": "info", "target": "10.10.1.9", "title": "New host", "tags":
+         "severity": "info", "target": "10.77.1.9", "title": "New host", "tags":
          ["baseline", "change", "new-host"]},
     ]
-    assets = [{"ip": "10.10.1.5", "alive": True, "open_ports": [443]},
-              {"ip": "10.10.1.6", "alive": True, "open_ports": [80]}]
-    return _run(findings, assets)
+    assets = [{"ip": "10.77.1.5", "alive": True, "open_ports": [443]},
+              {"ip": "10.77.1.6", "alive": True, "open_ports": [80]}]
+    run = _run(findings, assets)
+    run["stats"]["changes"] = {"counts": {"new_hosts": 1, "new_kev": 1, "missing_hosts": 0}}
+    return run
 
 
 def test_exec_summary_renders_content():
@@ -86,7 +88,7 @@ def test_exec_summary_counts():
     assert es["chain_count"] == 1
     assert len(es["top_risks"]) <= 5
     assert es["top_risks"][0]["kev"] is True
-    assert "1 new KEV" in es["change_text"] and "1 new host" in es["change_text"]
+    assert es["change_text"] == "1 new host, 1 new CVE with known attacks (KEV)"
 
 
 def test_existing_sections_preserved():

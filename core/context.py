@@ -9,14 +9,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from logging import Logger
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Callable, List, Optional
 
 if TYPE_CHECKING:  # avoid import cycles at runtime; these are just type hints
     from core.config import Config
     from core.store import Store
     from core.events import EventBus
     from core.hardware.base import Hardware
+    from core.hostdisc import AddressHold
     from core.kb import RunKB
+
+
+def _never() -> bool:
+    return False
 
 
 @dataclass
@@ -39,3 +44,18 @@ class RunContext:
                                        # (profile, budgets, enabled_categories,
                                        # nse_categories, tool_flags). None on a
                                        # bare construction -> modules use defaults.
+    # --- Scan Engine v5 (additive; safe defaults) ---
+    should_stop: Callable[[], bool] = _never
+                                       # the operator's stop button: a module with a
+                                       # long loop polls ctx.should_stop() between
+                                       # units of work, keeps what it has and returns.
+                                       # Never raises; stays True once it was True.
+    hold: "Optional[AddressHold]" = None
+                                       # keeps the hosts found on the connected network
+                                       # reachable until the run ends (core.hostdisc);
+                                       # recon fills it. None on a bare construction.
+    scope: Optional[List[str]] = None  # the run's EFFECTIVE boundary (declared scope,
+                                       # else the launch target; hostnames and ranges
+                                       # also as the addresses they stand for). Test an
+                                       # address with core.scope.in_scope(ip, ctx.scope).
+                                       # None on a bare construction, [] = no boundary.

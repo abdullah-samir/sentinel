@@ -1,0 +1,133 @@
+/* Sentinel - Overview and Runs. Colours, radii and motion come from sentinel.css. */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* four numbers, each a way to the page behind it */
+.ov-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 16px}
+.ov-tile{display:block;padding:15px 18px;border:1px solid var(--border);border-radius:var(--r);color:var(--ink-dim);
+  background:linear-gradient(180deg,var(--surface-2),var(--surface-1));box-shadow:var(--shadow-1);
+  transition:border-color var(--dur) var(--ease),transform var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.ov-tile:hover{border-color:var(--border-strong);transform:translateY(-2px);box-shadow:var(--shadow-2);color:var(--ink-dim)}
+.ov-tile:focus-visible,.ov-look a:focus-visible,.ov-col:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.ov-num{display:flex;align-items:center;gap:10px;min-height:34px}
+.ov-num b{font-family:var(--font-display);font-size:30px;line-height:1;letter-spacing:-.02em;color:var(--ink)}
+.ov-num span{font-size:14px;color:var(--ink)}
+.ov-num .gbadge{font-size:18px;padding:4px 13px}
+.ov-num .ic{width:19px;height:19px;color:var(--sev-medium)}
+.ov-tile small{display:block;margin-top:7px;font-size:12.5px;line-height:1.45}
+
+/* open findings beside the devices they are on */
+.ov-now{display:grid;grid-template-columns:minmax(300px,5fr) 7fr;gap:16px}
+.ov-now .panel{min-width:0}
+.ov-open{display:flex;align-items:center;gap:26px}
+.ov-ring{width:136px;height:136px;flex:none}
+.ov-ring circle{fill:none;stroke-width:13}
+.ov-ring .b{font-family:var(--font-display);font-size:29px;font-weight:700;fill:var(--ink)}
+.ov-ring .s{font-size:11px;fill:var(--ink-dim)}
+.ov-key{list-style:none;margin:0;padding:0;flex:1;min-width:118px;font-size:14px}
+.ov-key li{display:flex;align-items:center;gap:10px;padding:4px 0;color:var(--ink)}
+.ov-key li.none{color:var(--muted)}
+.ov-key i,.ov-legend i{width:10px;height:10px;border-radius:3px;flex:none;background:var(--c)}
+.ov-key b{margin-left:auto;font-family:var(--font-mono);font-weight:600}
+.ov-note{margin:12px 0 0;font-size:12.5px;color:var(--ink-dim)}
+.c-critical{--c:var(--sev-critical)}.c-high{--c:var(--sev-high)}.c-medium{--c:var(--sev-medium)}.c-low{--c:var(--sev-low)}
+.ov-look{list-style:none;margin:0;padding:0}
+.ov-look li{position:relative;display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:3px 13px;
+  padding:10px 6px;border-bottom:1px solid var(--hairline)}
+.ov-look li:last-child{border-bottom:0}
+.ov-look li:hover{background:rgba(34,211,238,.05)}
+.ov-look a{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.ov-look a::after{content:"";position:absolute;inset:0}
+.ov-look .mono{color:var(--ink-dim);font-size:12.5px;margin-left:8px}
+.ov-look small{display:block;font-size:12.5px;color:var(--ink-dim);overflow-wrap:anywhere}
+.ov-ico{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:11px;color:var(--k);
+  background:color-mix(in srgb,var(--k) 13%,transparent);border:1px solid color-mix(in srgb,var(--k) 32%,transparent)}
+.ov-ico .ic{width:19px;height:19px}
+.ov-sev{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink);white-space:nowrap}
+.ov-sev::before{content:"";width:9px;height:9px;border-radius:3px;background:var(--c)}
+.k-network{--k:var(--kind-network)}.k-computers{--k:var(--kind-computers)}.k-smart_home{--k:var(--kind-smart_home)}
+.k-personal{--k:var(--kind-personal)}.k-media{--k:var(--kind-media)}.k-unknown{--k:var(--kind-unknown)}
+.ov-fine{display:flex;align-items:center;gap:12px;color:var(--ink-dim);font-size:14px;padding:12px 0}
+.ov-fine .ic{width:22px;height:22px;color:var(--ok)}
+
+/* what each of the last scans found: one column per scan */
+.ov-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:14px}
+.ov-head h2{margin:0}
+.ov-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0 0 0 auto;padding:0;list-style:none;font-size:12.5px;color:var(--ink-dim)}
+.ov-legend li{display:inline-flex;align-items:center;gap:7px}
+.ov-plot{display:grid;grid-template-columns:auto 1fr;gap:0 10px}
+.ov-axis{display:flex;flex-direction:column;justify-content:space-between;margin:-8px 0;
+  font-family:var(--font-mono);font-size:11px;line-height:16px;color:var(--muted);text-align:right;height:148px}
+.ov-cols{display:flex;align-items:flex-end;gap:2px;height:132px;
+  background:linear-gradient(var(--hairline),var(--hairline)) 0 0/100% 1px no-repeat,
+    linear-gradient(var(--hairline),var(--hairline)) 0 50%/100% 1px no-repeat,
+    linear-gradient(var(--border-strong),var(--border-strong)) 0 100%/100% 1px no-repeat}
+.ov-col{position:relative;flex:1 1 0;max-width:34px;height:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:6px 6px 0 0}
+.ov-col:hover{background:rgba(34,211,238,.07)}
+.ov-bar{width:74%;max-width:20px;min-height:2px;display:flex;flex-direction:column-reverse;gap:2px;
+  border-radius:4px 4px 0 0;overflow:hidden;transform-origin:bottom}
+.ov-bar i{flex:1 1 0;min-height:2px;background:var(--c)}
+.ov-bar.nil{background:var(--muted);height:2px}
+.ov-col.cut .ov-bar{opacity:.45}
+.ov-tip{position:absolute;z-index:5;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);width:max-content;max-width:250px;
+  padding:9px 12px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-3);box-shadow:var(--shadow-2);
+  font-size:12.5px;line-height:1.5;color:var(--ink-dim);opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity var(--dur-fast) var(--ease)}
+.ov-tip b{display:block;color:var(--ink);font-size:13px}
+.ov-col:hover .ov-tip,.ov-col:focus-visible .ov-tip{opacity:1;visibility:visible}
+.ov-col:nth-child(-n+5) .ov-tip{left:0;transform:none}
+.ov-col:nth-last-child(-n+5):nth-child(n+6) .ov-tip{left:auto;right:0;transform:none}
+.ov-ends{grid-column:2;display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:var(--muted)}
+@media (prefers-reduced-motion:no-preference){
+  .ov-bar{animation:ovGrow var(--dur-slow) var(--ease-out) both;animation-delay:calc(var(--n)*12ms)}
+  .ov-ring .arc{animation:ovDraw 700ms var(--ease-out) both}
+}
+@keyframes ovGrow{from{transform:scaleY(0)}}
+@keyframes ovDraw{from{stroke-dasharray:0 999}}
+
+/* the list of scans */
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.toolbar[hidden]{display:none}
+.pulse-dot{animation:pulse 1.3s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+th.sortable a{color:var(--muted)} th.sortable a:hover{color:var(--ink)}
+th[aria-sort] a{color:var(--teal)}
+details.rowactions summary{cursor:pointer;color:var(--muted);list-style:none}
+details.rowactions[open] summary{color:var(--ink)}
+details.rowactions .pop{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+/* One line of buttons; the opened menu takes its own line below them. */
+.rowbtns{display:flex;flex-wrap:wrap;gap:6px;min-width:148px}
+.rowbtns details[open]{flex-basis:100%}
+#runs td.when{white-space:nowrap;color:var(--ink-dim)}
+#runs td.scan{overflow-wrap:anywhere;min-width:170px}
+#runs td.scan a{color:var(--ink);font-weight:600}
+#runs tr.runrow:hover td.scan a{color:var(--cyan-2)}
+#runs td.scan .pill{margin-left:6px}
+#runs td.scan small{display:block;font-size:12.5px;color:var(--ink-dim)}
+#runs td.target{overflow-wrap:anywhere;min-width:126px}
+
+@media (max-width:980px){
+  .ov-tiles{grid-template-columns:1fr 1fr}
+  .ov-now{grid-template-columns:1fr;gap:0}
+}
+/* A phone shows each run as a card, with nothing to scroll sideways for. */
+@media (max-width:820px){
+  #bulkform{display:none}
+  #runs,#runs tbody{display:block}
+  #runs thead tr{display:flex;gap:18px}
+  #runs thead th{display:none} #runs thead th.sortable:not(.col-opt){display:block;padding:8px 0}
+  #runs tr.runrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;
+    padding:12px 0;border-top:1px solid var(--hairline)}
+  #runs tr.runrow td{padding:0;border:0;white-space:normal}
+  #runs tr.runrow td.col-opt{display:none}
+  #runs td.scan{grid-area:1/1} #runs td.grade{grid-area:1/2;text-align:right}
+  #runs td.when{grid-area:2/1} #runs td.sevs{grid-area:2/2;text-align:right}
+  #runs td.acts{grid-area:3/1/4/3;margin-top:4px}
+}
+@media (max-width:560px){
+  .ov-tiles{gap:10px}
+  .ov-tile{padding:13px 14px}
+  .ov-num b{font-size:26px} .ov-num span{font-size:13px}
+  .ov-open{gap:18px} .ov-ring{width:112px;height:112px}
+  .ov-legend{margin-left:0}
+  .ov-col{border-radius:3px 3px 0 0} .ov-tip{max-width:210px}
+}

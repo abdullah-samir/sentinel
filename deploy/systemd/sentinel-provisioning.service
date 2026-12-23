@@ -13,16 +13,26 @@ Type=simple
 # Root is required to run nmcli changes and write NetworkManager dnsmasq config.
 # The unprivileged portal NEVER runs as root (see sentinel-portal.service).
 User=root
+# The portal's group. The service hands its socket to this group and to nobody else
+# (root:sentinel 0660), which is all the portal needs to pass a request on.
+Environment=SENTINEL_PROV_GROUP=sentinel
 WorkingDirectory=/home/sentinel/sentinel
 Environment=SENTINEL_ROOT=/home/sentinel/sentinel
 # Unix socket for the portal lives in /run; RuntimeDirectory makes /run/sentinel.
 RuntimeDirectory=sentinel
+RuntimeDirectoryMode=0755
 Environment=SENTINEL_PROV_SOCKET=/run/sentinel/provisioning.sock
 ExecStart=/home/sentinel/sentinel/venv/bin/python -m core.provisioning_service
 Restart=on-failure
 RestartSec=5
-# FAIL-SAFE: on any stop/exit, remove the captive DNS snippet so NM shared DNS is
-# clean. The monitor's own cleanup tears the AP down and frees the interface.
+# A stop takes the hotspot down first; that can wait for a scan or nmcli to finish.
+TimeoutStopSec=60
+# FAIL-SAFE: on any stop/exit, take the hotspot off the air, then remove its nftables rules
+# and the captive DNS snippet so NM shared DNS is clean. Normally the monitor's own cleanup
+# has done all of it already; this covers a killed process. Only our own profile and table
+# are named.
+ExecStopPost=-/usr/bin/nmcli connection down sentinel-ap
+ExecStopPost=-/usr/sbin/nft delete table inet sentinel_setup_ap
 ExecStopPost=-/bin/rm -f /etc/NetworkManager/dnsmasq-shared.d/sentinel-captive.conf
 
 [Install]

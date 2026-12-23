@@ -13,8 +13,7 @@ from pathlib import Path
 from core import registry
 from core.config import Config
 from core.kb import KnowledgeBase
-from core.triggers import (TriggerEngine, load_rules, rule_matches,
-                           scope_lock_ok)
+from core.triggers import TriggerEngine, load_rules, scope_lock_ok
 
 REPO = Path(__file__).resolve().parents[2]
 SHIPPED = REPO / "workflows" / "triggers.yaml"
@@ -35,10 +34,10 @@ def _host(ip, in_scope, source="blue.passive_intel"):
 # --------------------------- recon-on-discovered-host ----------------------
 def test_inscope_discovered_host_triggers_recon():
     eng = TriggerEngine(_rules())
-    tasks = eng.propose([_host("10.10.1.7", True)], depth=1)
+    tasks = eng.propose([_host("10.77.1.7", True)], depth=1)
     recon = [t for t in tasks if t.rule_id == "recon-discovered-host"]
     assert len(recon) == 1
-    assert recon[0].module == "red.recon_nmap" and recon[0].target == "10.10.1.7"
+    assert recon[0].module == "red.recon_nmap" and recon[0].target == "10.77.1.7"
 
 
 def test_out_of_scope_observed_host_never_triggers_recon():
@@ -52,9 +51,9 @@ def test_recon_host_rule_is_scope_locked_fail_closed():
     # Even if a sensor mislabels an out-of-scope host in_scope=true, the engine's
     # fail-closed scope-lock rejects a recon task whose target is outside the
     # run's launch CIDR.
-    ok, _ = scope_lock_ok("8.8.8.8", "10.10.1.0/24")
+    ok, _ = scope_lock_ok("8.8.8.8", "10.77.1.0/24")
     assert ok is False
-    ok2, _ = scope_lock_ok("10.10.1.7", "10.10.1.0/24")
+    ok2, _ = scope_lock_ok("10.77.1.7", "10.77.1.0/24")
     assert ok2 is True
 
 
@@ -62,7 +61,7 @@ def test_recon_host_rule_does_not_match_recon_own_facts():
     # recon's own host facts carry no in_scope marker -> no self-loop / re-scan.
     eng = TriggerEngine(_rules())
     from core.kb import Fact, make_key
-    attrs = {"ip": "10.10.1.7", "open_ports": [22, 80]}       # recon-style, no in_scope
+    attrs = {"ip": "10.77.1.7", "open_ports": [22, 80]}       # recon-style, no in_scope
     f = Fact(run_id="r", kind="host", key=make_key("host", attrs),
              attributes=attrs, source_module="red.recon_nmap", confidence=0.8)
     assert [t for t in eng.propose([f], 1) if t.rule_id == "recon-discovered-host"] == []
@@ -74,7 +73,7 @@ def test_passive_versioned_service_feeds_vuln_match():
     from core.kb import Fact, make_key
     # A service fact with a product/version discovered passively (e.g. Zeek
     # software.log) must trigger the offline CVE matcher with no active probing.
-    attrs = {"host": "10.10.1.7", "port": 22, "name": "ssh",
+    attrs = {"host": "10.77.1.7", "port": 22, "name": "ssh",
              "product": "OpenSSH", "version": "7.2", "in_scope": True}
     f = Fact(run_id="r", kind="service", key=make_key("service", attrs),
              attributes=attrs, source_module="blue.passive_intel", confidence=0.7)

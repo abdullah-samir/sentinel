@@ -7,9 +7,15 @@ checks, executes SEQUENTIALLY (one request at a time per host) under a per-host
 rate cap and a per-run request budget, evaluates matchers, emits Findings
 (type = template id), and writes web_app / tls_cert / observation facts to the KB.
 
+How to talk to a port (http, https, TLS only) comes from what recon learned about it
+(core.detect.targets). When that is only a guess, one GET settles it, a second one over
+https when the first answer looks like that of a TLS port. What the port turned out to be
+goes onto its record; one that does not speak HTTP is left alone.
+
 Failure-isolated: a template/transport error or timeout is skipped-with-reason
 and never aborts the module. Intrusive templates are refused unless the existing
-offensive gate passes. Evidence is capped and secret-redacted.
+offensive gate passes. Evidence is capped and secret-redacted. A stop by the operator
+takes effect before the next request (``stats.stopped``).
 """
 from __future__ import annotations
 
@@ -17,16 +23,38 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from core.detect.match import Response, evaluate_matchers, extract, select_templates
 from core.detect.schema import Template
+from core.detect.targets import classify
 from core.detect.transport import Limits, Transport
 from core.schema import Severity
 
 log = logging.getLogger("sentinel.detect.runner")
 
 _PROTOCOLS = ("tls", "http", "tcp")
+_ROOT_GET = ("http", "GET", "/")
+# What web servers say when somebody speaks plain HTTP to their TLS port: nginx, Go,
+# Apache, Tomcat.
+_WRONG_SCHEME_RE = re.compile(r"(?i)plain http request was sent to https port|"
+                              r"http request to an https server|"
+                              r"speaking plain http to an ssl-enabled server port|"
+                              r"combination of host and port requires tls")
+# Statuses such an answer may come with: 400 mostly, 426 "upgrade required", nginx's 497.
+_WRONG_SCHEME_STATUS = frozenset({400, 426, 497})
+# Web servers that state their own product and version (never a language runtime such as
+# "Python/3.13": that is not the product listening on the port), and what nmap calls them.
+# That is the name CVE matching goes by: it finds nothing for "Microsoft-IIS".
+_SERVERS = {"apache": "Apache httpd", "nginx": "nginx", "openresty": "openresty",
+            "lighttpd": "lighttpd", "microsoft-iis": "Microsoft IIS httpd", "jetty": "Jetty",
+            "mini_httpd": "mini_httpd", "thttpd": "thttpd", "boa": "Boa httpd",
+            "goahead-webs": "GoAhead WebServer"}
+# "nginx/1.18.0 (Ubuntu)", "Jetty(9.4.43.v20210629)": name, version, comment.
+_SERVER_RE = re.compile(rf"(?i)({'|'.join(map(re.escape, _SERVERS))})[/(](\d[\w.]*)"
+                        r"(?:\s+\(([^()]*)\))?")
+_TITLE_RE = re.compile(r"(?is)<title[^>]*>(.*?)</title>")
 
 # Redact obvious secret-bearing lines from captured evidence.
 _SECRET_RE = re.compile(
@@ -44,6 +72,7 @@ class RunnerStats:
     findings: int = 0
     skipped: int = 0
     budget_hit: bool = False
+    stopped: bool = False               # the operator's stop cut the last service short
     gate_refused: List[str] = field(default_factory=list)
 
 
@@ -53,22 +82,55 @@ def _request_key(template: Template) -> Tuple:
     if template.protocol == "http":
         return ("http", str(req.get("method", "GET")).upper(), req.get("path", "/") or "/")
     if template.protocol == "tls":
-        return ("tls", tuple(str(v) for v in (req.get("probe_versions") or [])))
+        return ("tls",)                     # one handshake serves them all (_tls_request)
     return ("tcp", str(req.get("send", "")), int(req.get("read_bytes", 256) or 256))
+
+
+def _tls_request(group: List[Template]) -> Dict:
+    """Everything a port's TLS templates want to know, asked in one probe."""
+    versions, ciphers = [], ""
+    for t in group:
+        req = t.request or {}
+        versions += [str(v) for v in (req.get("probe_versions") or []) if str(v) not in versions]
+        ciphers = ciphers or str(req.get("probe_ciphers") or "")
+    return {k: v for k, v in (("probe_versions", versions), ("probe_ciphers", ciphers)) if v}
+
+
+def _line(text, limit: int = 120) -> str:
+    """One printable line of text a server sent."""
+    clean = "".join(c if c.isprintable() else " " for c in str(text or ""))
+    return " ".join(clean.split())[:limit]
+
+
+def _maybe_tls(resp: Response, port: int) -> bool:
+    """Could this answer to a plain HTTP request come from a TLS port? The server says so,
+    it could not make sense of the request, or it sends the browser to https right here."""
+    if resp.status in _WRONG_SCHEME_STATUS or _WRONG_SCHEME_RE.search(resp.body or ""):
+        return True
+    if not 300 <= resp.status < 400:
+        return False
+    try:
+        to = urlsplit(resp.headers.get("location", ""))
+        return to.scheme.lower() == "https" and (to.port or 443) == port
+    except ValueError:
+        return False
 
 
 class DetectRunner:
     def __init__(self, templates: List[Template], transport: Transport, config, *,
                  gate_ok: bool, module_name: str = "red.detect",
+                 should_stop: Optional[Callable[[], bool]] = None,
                  sleep=time.sleep, monotonic=time.monotonic) -> None:
         self.templates = list(templates)
         self.transport = transport
         self.gate_ok = bool(gate_ok)
         self.module_name = module_name
+        self._stop = should_stop or (lambda: False)
         self.limits = Limits(
             timeout=float(getattr(config, "detect_timeout_seconds", 7.0)),
             max_redirects=int(getattr(config, "detect_max_redirects", 2)),
-            max_body=int(getattr(config, "detect_max_body_bytes", 65536)))
+            max_body=int(getattr(config, "detect_max_body_bytes", 65536)),
+            should_stop=self._stop)
         self.per_host_interval = float(getattr(config, "detect_per_host_interval_seconds", 0.5))
         self.max_requests = int(getattr(config, "detect_max_requests", 300))
         self.evidence_bytes = int(getattr(config, "detect_evidence_bytes", 2048))
@@ -79,9 +141,11 @@ class DetectRunner:
 
     # --- the public entry -------------------------------------------------
     def probe_service(self, host: str, port: Optional[int], service: str = "", *,
-                      store, kb=None, log=None) -> RunnerStats:
+                      store, kb=None, log=None, scheme: Optional[str] = None,
+                      tls: bool = False, sure: bool = True) -> RunnerStats:
         """Probe one service, emitting findings/facts. Returns cumulative stats.
-        Never raises."""
+        ``scheme`` / ``tls`` / ``sure`` are core.detect.targets.classify's verdict for
+        the port; left out, it is derived from the service name. Never raises."""
         host = (host or "").strip()
         if not host:
             return self.stats
@@ -97,11 +161,33 @@ class DetectRunner:
         if self._already_probed(kb, host, port_i):
             return self.stats
 
+        if scheme is None:
+            scheme, tls, sure = classify(port_i, service)
+        # A template that names this very port is reason enough to ask it.
+        named = {t.protocol for t in self.templates if port_i in t.port_hints}
+        if not scheme and "http" in named:
+            scheme, _tls, _sure = classify(port_i)
+            scheme, sure = scheme or "http", False
+        tls = tls or "tls" in named
+
+        root = None
+        if scheme and not sure and any(t.protocol == "http" for t in self.templates):
+            scheme, root = self._settle(host, port_i or 0, scheme, store, log)
+            if self.stats.budget_hit or self.stats.stopped:
+                return self.stats
+            tls = tls and scheme != "http"      # it answered in clear text: no TLS here
+            if scheme:
+                self._confirm_web(store, host, port_i, scheme)
+        tls = tls or scheme == "https"
+
         # Gather applicable templates across protocols, honoring the intrusive gate.
+        also = [scheme] + (["tls"] if tls else [])
         selected: List[Template] = []
         for proto in _PROTOCOLS:
+            if (proto == "http" and not scheme) or (proto == "tls" and not tls):
+                continue
             for t in select_templates(self.templates, protocol=proto, port=port_i,
-                                      service=service):
+                                      service=service, also=also):
                 if t.intrusive and not self.gate_ok:
                     if t.id not in self.stats.gate_refused:
                         self.stats.gate_refused.append(t.id)
@@ -115,18 +201,34 @@ class DetectRunner:
         for t in selected:
             groups.setdefault(_request_key(t), []).append(t)
 
+        silent = ""                         # a protocol this port stopped answering
         for key, group in groups.items():
             if self.stats.budget_hit:
                 break
             proto = group[0].protocol
-            request = dict(group[0].request or {})
-            resp = self._do_probe(proto, host, port_i or 0, request, store, log)
+            if proto == silent:
+                continue
+            request = _tls_request(group) if proto == "tls" else dict(group[0].request or {})
+            if proto == "http":
+                request.setdefault("scheme", scheme)
+            if key == _ROOT_GET and root is not None:
+                resp = root                 # already fetched to learn the scheme
+            else:
+                resp = self._do_probe(proto, host, port_i or 0, request, store, log)
             if resp is None:
-                break                       # budget hit mid-loop
+                break                       # budget spent, or the operator's stop
             if not resp.ok:
                 self._skip(store, host, port_i, f"{proto} probe failed: {resp.error}")
+                silent = proto              # it will not answer the next path either
                 continue
+            if resp.tls_inconclusive and self._stop():
+                self.stats.stopped = True   # not the server's doing
+            elif resp.tls_inconclusive:
+                self._skip(store, host, port_i,
+                           "the server gave no usable answer to some old-protocol or "
+                           "weak-cipher offers, so those checks prove nothing here")
             self._facts(kb, host, port_i, proto, request, resp, group)
+            self._learn_server(store, host, port_i, resp)
             for t in group:
                 try:
                     if evaluate_matchers(resp, t):
@@ -136,8 +238,36 @@ class DetectRunner:
                         log.debug("detect: template %s eval error: %s", t.id, e)
         return self.stats
 
+    def _settle(self, host, port, scheme, store, log) -> Tuple[str, Optional[Response]]:
+        """Ask a port that is only GUESSED to be a web server for its front page.
+        Returns the scheme that works and the page, or ("", None) when it does not
+        speak HTTP (which is not a failure: nobody said it did). An answer to the plain
+        request that may come from a TLS port counts only if https gets none; a port that
+        says it wants TLS is https even so, without a page."""
+        plain = None
+        for candidate in (scheme, "https" if scheme == "http" else "http"):
+            resp = self._do_probe("http", host, port,
+                                  {"method": "GET", "path": "/", "scheme": candidate},
+                                  store, log)
+            if resp is None:
+                return "", None
+            if resp.ok and (candidate == "https" or not _maybe_tls(resp, port)):
+                return candidate, resp
+            if resp.ok:
+                plain = resp
+        if plain is not None:
+            says_tls = _WRONG_SCHEME_RE.search(plain.body or "")
+            return ("https", None) if says_tls else ("http", plain)
+        if log:
+            log.debug("detect: %s:%s does not answer HTTP", host, port)
+        return "", None
+
     # --- transport with budget + per-host rate cap ------------------------
     def _do_probe(self, proto, host, port, request, store, log) -> Optional[Response]:
+        """One request; None when no more may be made (budget spent, or stopped)."""
+        if self._stop():
+            self.stats.stopped = True
+            return None
         if self.stats.requests >= self.max_requests:
             self.stats.budget_hit = True
             self._skip(store, host, port, f"request budget {self.max_requests} reached")
@@ -165,10 +295,12 @@ class DetectRunner:
         if t.remediation:
             detail = f"{detail}\n\nRemediation: {t.remediation}"
         evidence = self._evidence(port, t, resp, request)
-        tags = list(t.tags) + ["detect"]
+        tags = list(t.tags) + ["detect"] + ([f"port:{port}"] if port else [])
+        # The port belongs in the title: the same weakness on two ports is two findings,
+        # and the store drops exact repeats.
         store.add_finding(module=self.module_name, type=t.id, severity=t.severity,
-                          target=host, title=t.name, detail=detail,
-                          evidence=evidence, tags=tags)
+                          target=host, title=t.name + (f" ({port}/tcp)" if port else ""),
+                          detail=detail, evidence=evidence, tags=tags)
         self.stats.findings += 1
 
     def _evidence(self, port, t: Template, resp: Response, request: Dict) -> str:
@@ -196,9 +328,47 @@ class DetectRunner:
             if resp.tls_versions:
                 snippet += "; versions=" + ",".join(f"{k}:{v}" for k, v
                                                      in resp.tls_versions.items())
+            if resp.tls_weak_ciphers:
+                snippet += "; accepts=" + ",".join(resp.tls_weak_ciphers)
         else:
             snippet = f"banner: {resp.banner[:400]}"
         return (port_tag + _redact(snippet))[:self.evidence_bytes]
+
+    # --- what a probe teaches about the port ------------------------------
+    @staticmethod
+    def _port_records(store, host, port) -> List[dict]:
+        """The asset's record(s) of this TCP port (none for a bare store)."""
+        assets = store.assets() if hasattr(store, "assets") else []
+        return [p for a in assets if a.ip == host for p in a.ports
+                if isinstance(p, dict) and p.get("port") == port
+                and p.get("proto", "tcp") in ("", "tcp")]
+
+    def _confirm_web(self, store, host, port, scheme: str) -> None:
+        """A web server answered on a port nmap could not tell more about than its table's
+        name ("3000/tcp ppp", "8080/tcp http-proxy"): put on record that it did, and whether
+        inside TLS, the way a version scan would have (conf 10 = it answered)."""
+        for p in self._port_records(store, host, port):
+            name = p.get("service") or ""
+            if classify(port, name, tunnel=p.get("tunnel"), method=p.get("method"))[2]:
+                continue                    # nmap did hear from it
+            # The hint ("Home Assistant") is a guess from the port number as well: it stands
+            # if the name beside it was right.
+            hint = p.get("hint", "") if classify(None, name)[0] else ""
+            store.add_asset(ip=host, ports=[{
+                "port": p["port"], "proto": p.get("proto", "tcp"), "service": "http",
+                "tunnel": "ssl" if scheme == "https" else "", "method": "probed", "conf": 10,
+                "service_nmap": "" if name == "http" else name, "hint": hint}])
+
+    def _learn_server(self, store, host, port, resp: Response) -> None:
+        """Copy a version the web server states about itself onto the port record when
+        recon has none (its version scan ran out of time), so CVE matching sees it."""
+        m = _SERVER_RE.match(resp.headers.get("server", "")) if resp.protocol == "http" else None
+        for p in self._port_records(store, host, port) if m else ():
+            if not p.get("product") and not p.get("version"):
+                store.add_asset(ip=host, ports=[{
+                    "port": p["port"], "proto": p.get("proto", "tcp"),
+                    "product": _SERVERS[m.group(1).lower()], "version": m.group(2),
+                    "extrainfo": _line(m.group(3), 80), "product_source": "http-header"}])
 
     # --- facts to KB ------------------------------------------------------
     def _facts(self, kb, host, port, proto, request, resp: Response,
@@ -208,7 +378,12 @@ class DetectRunner:
         try:
             if proto == "http":
                 attrs = {"host": host, "port": port, "path": request.get("path", "/"),
-                         "status": resp.status}
+                         "status": resp.status, "scheme": request.get("scheme", "")}
+                title = _TITLE_RE.search(resp.body or "")
+                if title and _line(title.group(1)):
+                    attrs["title"] = _line(title.group(1))
+                if resp.headers.get("location") and 300 <= resp.status < 400:
+                    attrs["location"] = _line(resp.headers["location"], 300)
                 server = resp.headers.get("server")
                 if server:
                     attrs["server"] = server
@@ -259,7 +434,8 @@ class DetectRunner:
         self.stats.skipped += 1
         store.add_finding(module=self.module_name, type="skipped",
                           severity=Severity.INFO, target=host,
-                          title="Detection probe skipped",
+                          title="Detection probe skipped"
+                                + (f" ({port}/tcp)" if port else ""),
                           detail=f"skipped: {reason}",
                           evidence=f"{port}/tcp" if port else "",
                           tags=["detect", "skipped"])

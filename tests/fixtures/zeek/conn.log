@@ -1,3 +1,3 @@
-{"id.orig_h":"10.10.1.9","id.resp_h":"10.10.1.5","id.resp_p":80,"proto":"tcp","service":"http"}
-{"id.orig_h":"10.10.1.9","id.resp_h":"10.10.1.5","id.resp_p":443,"proto":"tcp","service":"ssl"}
-{"id.orig_h":"10.10.1.9","id.resp_h":"8.8.8.8","id.resp_p":53,"proto":"udp","service":"dns"}
+{"ts": 1700000000.0, "uid": "C50100", "id.orig_h": "10.0.0.9", "id.orig_p": 50100, "id.resp_h": "10.0.0.5", "id.resp_p": 80, "proto": "tcp", "service": "http", "conn_state": "SF", "history": "ShADadFf", "orig_pkts": 6, "resp_pkts": 5, "orig_l2_addr": "02:00:00:00:00:09", "resp_l2_addr": "02:00:00:00:00:05"}
+{"ts": 1700000000.0, "uid": "C50101", "id.orig_h": "10.0.0.9", "id.orig_p": 50101, "id.resp_h": "10.0.0.5", "id.resp_p": 443, "proto": "tcp", "service": "ssl", "conn_state": "SF", "history": "ShADadFf", "orig_pkts": 8, "resp_pkts": 7, "orig_l2_addr": "02:00:00:00:00:09", "resp_l2_addr": "02:00:00:00:00:05"}
+{"ts": 1700000000.0, "uid": "C50102", "id.orig_h": "10.0.0.9", "id.orig_p": 50102, "id.resp_h": "8.8.8.8", "id.resp_p": 53, "proto": "udp", "service": "dns", "conn_state": "SF", "history": "Dd", "orig_pkts": 1, "resp_pkts": 1, "orig_l2_addr": "02:00:00:00:00:09", "resp_l2_addr": "02:00:00:00:00:01"}

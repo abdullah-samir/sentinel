@@ -26,15 +26,28 @@ def test_parse_enrichment_blank_fields_omitted():
 
 @pytest.mark.parametrize("form", [
     {"profile": "ultra"},
-    {"en_max_depth": "0"},
+    {"en_max_depth": "51"},
     {"en_max_depth": "-3"},
     {"en_max_depth": "abc"},
+    {"en_max_total_tasks": "100001"},
+    {"en_wall_clock_seconds": "-1"},
     {"en_categories": "nse,bogus"},
     {"en_nse_categories": "safe,evil"},
 ])
 def test_parse_enrichment_rejects_bad_input(form):
     with pytest.raises(ValueError):
         launcher.parse_enrichment(form)
+
+
+def test_zero_means_no_limit():
+    out = launcher.parse_enrichment({"en_max_depth": "0", "en_max_total_tasks": " 0 ",
+                                     "en_wall_clock_seconds": "0"})
+    assert out == {"max_depth": 0, "max_total_tasks": 0, "wall_clock_seconds": 0}
+
+
+def test_none_ticked_is_not_the_same_as_left_blank():
+    out = launcher.parse_enrichment({"en_categories": "none", "en_nse_categories": ""})
+    assert out == {"enabled_categories": []}
 
 
 def _cfg_with_wf(tmp_path, name, profile):
@@ -54,13 +67,24 @@ def test_enrichment_from_options_form_profile_overrides_workflow(tmp_path):
     assert opts.profile == "deep" and opts.max_depth == 7
 
 
+def test_limits_of_zero_and_an_empty_choice_reach_the_run(tmp_path):
+    cfg = _cfg_with_wf(tmp_path, "myflow", profile="deep")
+    options = launcher.parse_options(cfg, "myflow", {
+        "en_max_depth": "0", "en_max_total_tasks": "0", "en_wall_clock_seconds": "0",
+        "en_categories": "none"})
+    opts = launcher.enrichment_from_options(cfg, "myflow", options)
+    assert (opts.max_depth, opts.max_total_tasks, opts.wall_clock_seconds) == (0, 0, 0)
+    assert not opts.enabled_categories and opts.nse_categories       # NSE: the depth's own
+
+
 def test_enrichment_from_options_uses_workflow_profile(tmp_path):
     cfg = _cfg_with_wf(tmp_path, "myflow", profile="paranoid")
     opts = launcher.enrichment_from_options(cfg, "myflow", {})
     assert opts.profile == "paranoid"
 
 
-def test_enrichment_from_options_legacy_when_no_profile(tmp_path):
+def test_enrichment_from_options_without_any_depth_is_the_default_one(tmp_path):
     cfg = _cfg_with_wf(tmp_path, "myflow", profile=None)
-    opts = launcher.enrichment_from_options(cfg, "myflow", {})
-    assert opts.all_categories is True
+    assert launcher.enrichment_from_options(cfg, "myflow", {}).profile == "standard"
+    cfg.default_profile = "deep"
+    assert launcher.enrichment_from_options(cfg, "myflow", {}).profile == "deep"

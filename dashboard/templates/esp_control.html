@@ -26,7 +26,7 @@
         {% elif not alive %}
           Bridge on, waiting for the ESP (no heartbeat yet).
         {% else %}
-          Bridge on — owning the serial port; the sensor plugin stands down.
+          Bridge on — it holds the serial port, and scans read the sensor through it.
         {% endif %}
       </div>
     </div>

@@ -84,20 +84,38 @@ def test_kev_rule_needs_kev_tag():
             if c.rule_id == "kev_exposed_service"] == []
 
 
-def test_exploitable_web_service_fires_on_hostport():
-    rules = _rules()
-    findings = [
-        _finding("blue.vuln_match", "vuln", "10.0.0.8", severity="high",
-                 tags=["vuln", "kev", "cve:CVE-2021-41773", "port:443"]),
-        _finding("red.detect", "http-missing-hsts", "10.0.0.8", severity="low",
-                 tags=["http", "headers", "hardening", "detect"],
-                 evidence="443/tcp HTTP 200 /"),
-    ]
-    chains = [c for c in evaluate(rules, findings, [])
-              if c.rule_id == "exploitable_web_service"]
-    assert len(chains) == 1
-    assert chains[0].severity == "critical"      # escalate from high
-    assert "CVE-2021-41773" in chains[0].narrative
+def test_exploitable_web_service_needs_something_exposed_on_the_same_port():
+    cve = _finding("blue.vuln_match", "vuln", "10.0.0.8", severity="high",
+                   tags=["vuln", "kev", "cve:CVE-2021-41773", "port:443"])
+    exposed = _finding("red.detect", "http-git-exposed", "10.0.0.8", severity="high",
+                       tags=["http", "exposure", "source-leak", "detect"],
+                       evidence="443/tcp HTTP 200 /.git/HEAD")
+    header = _finding("red.detect", "http-missing-hsts", "10.0.0.8", severity="low",
+                      tags=["http", "headers", "hardening", "detect"], evidence="443/tcp HTTP 200 /")
+
+    def chains(*findings):
+        return [c for c in evaluate(_rules(), list(findings), [])
+                if c.rule_id == "exploitable_web_service"]
+    (chain,) = chains(cve, exposed)
+    assert chain.severity == "critical"          # escalate from high
+    assert "CVE-2021-41773" in chain.narrative
+    assert not chains(cve, header)               # no step towards exploiting a CVE
+    assert not chains({**cve, "severity": "medium"}, exposed)
+
+
+def test_a_package_that_may_be_patched_makes_no_critical_chain():
+    """Debian keeps the upstream version number when it fixes a CVE."""
+    cve = _finding("blue.vuln_match", "vuln", "10.0.0.8", severity="high",
+                   tags=["vuln", "kev", "cve:CVE-2024-0001", "port:22"])
+    alert = _finding("blue.ids_monitor", "ids_alert", "10.0.0.8", severity="medium")
+    facts = [Fact(run_id="r", kind="service", key="10.0.0.8|22|tcp",
+                  attributes={"host": "10.0.0.8", "port": 22})]
+
+    def ids(*findings):
+        return {c.rule_id for c in evaluate(_rules(), list(findings), facts)}
+    assert ids(cve, alert) == {"kev_exposed_service", "ids_alert_on_kev_host"}
+    assert ids({**cve, "tags": cve["tags"] + ["backport-possible"]}, alert) == set()
+    assert ids(cve, {**alert, "severity": "info"}) == {"kev_exposed_service"}      # chatter
 
 
 def test_exploitable_web_service_port_must_match():
@@ -105,8 +123,8 @@ def test_exploitable_web_service_port_must_match():
     findings = [
         _finding("blue.vuln_match", "vuln", "10.0.0.8", severity="high",
                  tags=["vuln", "kev", "cve:CVE-X", "port:443"]),
-        _finding("red.detect", "http-missing-hsts", "10.0.0.8", severity="low",
-                 tags=["headers", "detect"], evidence="8080/tcp HTTP 200 /"),
+        _finding("red.detect", "http-git-exposed", "10.0.0.8", severity="high",
+                 tags=["exposure", "detect"], evidence="8080/tcp HTTP 200 /"),
     ]
     assert [c for c in evaluate(rules, findings, [])
             if c.rule_id == "exploitable_web_service"] == []

@@ -20,9 +20,10 @@ import tempfile
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 from urllib.parse import urljoin, urlsplit
 
+from core.detect import tlsprobe
 from core.detect.match import Response
 
 log = logging.getLogger("sentinel.detect.transport")
@@ -32,11 +33,17 @@ _HTTPS_PORTS = {443, 8443, 9443, 4443}
 _USER_AGENT = "Sentinel-Detect/2.0"
 
 
+def _never() -> bool:
+    return False
+
+
 @dataclass
 class Limits:
     timeout: float = 7.0          # per-request connect+read seconds
-    max_redirects: int = 2        # same-host redirects followed
+    max_redirects: int = 2        # redirects within the same service followed
     max_body: int = 65536         # bytes of body captured (~64KB)
+    should_stop: Callable[[], bool] = _never    # asked within a probe that takes several
+                                                # connections or reads
 
 
 class Transport(ABC):
@@ -105,56 +112,22 @@ def parse_cert(der: bytes) -> Dict:
 
 
 # --------------------------------------------------------------------------- #
-# deprecated-version probing helpers (best-effort, never a false secure/insecure)
+# the TLS client: takes whatever the server speaks, so its certificate can be read
 # --------------------------------------------------------------------------- #
-_VER_FLAGS = {
-    "TLSv1": "TLSv1", "TLSv1.0": "TLSv1", "TLSv1.1": "TLSv1_1",
-    "TLSv1.2": "TLSv1_2", "TLSv1.3": "TLSv1_3",
-}
-
-
-def classify_probe(can_set: bool, outcome: str) -> str:
-    """Pure decision for a single deprecated-version probe.
-
-    can_set: did the local OpenSSL accept pinning that version?
-    outcome: 'handshake_ok' | 'refused' | 'unsupported' | 'neterror'
-    -> 'enabled' | 'disabled' | 'not_testable' (never a false secure/insecure)."""
-    if not can_set:
-        return "not_testable"
-    if outcome == "handshake_ok":
-        return "enabled"
-    if outcome == "refused":
-        return "disabled"
-    return "not_testable"             # unsupported locally / network error
-
-
-def _probe_one_version(host: str, port: int, ver: str, timeout: float) -> str:
-    flag = _VER_FLAGS.get(ver)
-    if flag is None or not hasattr(ssl, "TLSVersion"):
-        return "not_testable"
-    tlsver = getattr(ssl.TLSVersion, flag, None)
-    if tlsver is None:
-        return "not_testable"
+def _any_server_context() -> ssl.SSLContext:
+    """A client context for INSPECTING a server, not for trusting it: it verifies
+    nothing and also accepts the old versions and ciphers a default context refuses, so
+    a device that speaks only TLS 1.0 is examined instead of failing the handshake."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:
-        ctx.minimum_version = tlsver
-        ctx.maximum_version = tlsver
-    except (ValueError, OSError):
-        return classify_probe(False, "unsupported")
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as s:
-            with ctx.wrap_socket(s, server_hostname=host):
-                return classify_probe(True, "handshake_ok")
-    except ssl.SSLError as e:
-        msg = str(e).lower()
-        if "unsupported protocol" in msg or "no protocols available" in msg \
-                or "version" in msg:
-            return classify_probe(True, "unsupported")
-        return classify_probe(True, "refused")
-    except Exception:  # noqa: BLE001 — network error: cannot tell
-        return classify_probe(True, "neterror")
+        ctx.set_ciphers("ALL:!aNULL:@SECLEVEL=0")      # listed strongest first
+        ctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+    except (ssl.SSLError, ValueError) as e:            # a hardened build: keep its default
+        log.debug("legacy TLS settings refused by this OpenSSL: %s", e)
+    ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
+    return ctx
 
 
 # --------------------------------------------------------------------------- #
@@ -164,9 +137,14 @@ def _cap_decode(raw: bytes, cap: int) -> str:
     return (raw or b"")[:cap].decode("utf-8", "replace")
 
 
-def _same_host(url_a: str, url_b: str) -> bool:
+def _same_service(url_a: str, url_b: str) -> bool:
+    """Same scheme, host and port. A redirect to anything else (https on another port,
+    another machine) is an answer in itself: what lives there is checked as itself."""
+    def origin(url):
+        u = urlsplit(url)
+        return u.scheme, u.hostname, u.port or {"http": 80, "https": 443}.get(u.scheme)
     try:
-        return urlsplit(url_a).hostname == urlsplit(url_b).hostname
+        return origin(url_a) == origin(url_b)
     except ValueError:
         return False
 
@@ -203,7 +181,7 @@ class RealTransport(Transport):
             if protocol == "tcp":
                 return self._tcp(host, port, request or {}, limits)
         except Exception as e:  # noqa: BLE001 — probe must never raise
-            return Response(protocol=protocol, ok=False, error=f"probe error: {e}")
+            return Response(protocol=protocol, ok=False, error=f"{protocol} error: {e}")
         return Response(protocol=protocol, ok=False, error=f"unknown protocol {protocol!r}")
 
     # --- http -------------------------------------------------------------
@@ -213,10 +191,10 @@ class RealTransport(Transport):
         method = str(request.get("method", "GET")).upper()
         path = request.get("path", "/") or "/"
         scheme = request.get("scheme") or ("https" if int(port) in _HTTPS_PORTS else "http")
-        url = f"{scheme}://{host}:{port}{path}"
+        url = f"{scheme}://{f'[{host}]' if ':' in host else host}:{port}{path}"
         extra = dict(request.get("headers") or {})
         redirects = 0
-        client_kw = dict(timeout=limits.timeout, verify=False,
+        client_kw = dict(timeout=limits.timeout, verify=_any_server_context(),
                          follow_redirects=False,
                          headers={"User-Agent": _USER_AGENT})
         if self._http_transport is not None:
@@ -231,11 +209,11 @@ class RealTransport(Transport):
                         if status in _REDIRECT_CODES and loc \
                                 and redirects < limits.max_redirects:
                             nxt = urljoin(url, loc)
-                            if _same_host(url, nxt):
+                            if _same_service(url, nxt):
                                 url = nxt
                                 redirects += 1
                                 continue        # closes this stream, follows
-                            # off-host redirect: do not follow, treat as final
+                            # redirect elsewhere: do not follow, treat as final
                         if method == "HEAD":
                             body = ""
                         else:
@@ -243,7 +221,7 @@ class RealTransport(Transport):
                             for chunk in r.iter_bytes():
                                 chunks.append(chunk)
                                 total += len(chunk)
-                                if total >= limits.max_body:
+                                if total >= limits.max_body or limits.should_stop():
                                     break
                             body = _cap_decode(b"".join(chunks), limits.max_body)
                         return Response(protocol="http", ok=True, status=status,
@@ -254,25 +232,38 @@ class RealTransport(Transport):
 
     # --- tls --------------------------------------------------------------
     def _tls(self, host: str, port: int, request: Dict, limits: Limits) -> Response:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        """The certificate and negotiated parameters, plus, when the request asks for
+        them, the obsolete versions (``probe_versions``) and weak ciphers
+        (``probe_ciphers``) the server still accepts.
+
+        A server that takes the connection but not our handshake, whether it says so in an
+        alert or just resets the line, is exactly the kind those two questions are for."""
+        resp = Response(protocol="tls")
+        sock = socket.create_connection((host, port), timeout=limits.timeout)
         try:
-            with socket.create_connection((host, port), timeout=limits.timeout) as sock:
-                with ctx.wrap_socket(sock, server_hostname=host) as ss:
-                    ss.settimeout(limits.timeout)
-                    proto = ss.version() or ""
-                    cipher = (ss.cipher() or ("", "", 0))[0]
-                    der = ss.getpeercert(binary_form=True)
-        except Exception as e:  # noqa: BLE001
-            return Response(protocol="tls", ok=False, error=f"tls error: {e}")
-        resp = Response(protocol="tls", ok=True, tls_protocol=proto,
-                        tls_cipher=cipher or "", cert=parse_cert(der) if der else {})
-        probe_versions = request.get("probe_versions") or []
-        if probe_versions:
-            resp.tls_versions = {str(v): _probe_one_version(host, port, str(v),
-                                                            limits.timeout)
-                                 for v in probe_versions}
+            with sock, _any_server_context().wrap_socket(sock, server_hostname=host) as ss:
+                resp.tls_protocol = ss.version() or ""
+                resp.tls_cipher = (ss.cipher() or ("",))[0] or ""
+                der = ss.getpeercert(binary_form=True)
+            resp.cert = parse_cert(der) if der else {}
+        except (ssl.SSLError, ConnectionError) as e:
+            resp.ok, resp.error = False, f"tls error: {e}"
+
+        conclusive = True
+        for name in request.get("probe_versions") or []:
+            if limits.should_stop():
+                conclusive = False
+                break
+            state = tlsprobe.version_state(host, port, str(name), limits.timeout)
+            resp.tls_versions[str(name)] = state
+            conclusive = conclusive and state != "not_testable"
+        if request.get("probe_ciphers"):
+            resp.tls_weak_ciphers, answered = tlsprobe.weak_suites(
+                host, port, limits.timeout, should_stop=limits.should_stop)
+            conclusive = conclusive and answered
+        resp.tls_inconclusive = not conclusive
+        if not resp.ok and (resp.tls_weak_ciphers or "enabled" in resp.tls_versions.values()):
+            resp.ok = True      # no common ground with OpenSSL, yet plainly a TLS server
         return resp
 
     # --- tcp --------------------------------------------------------------

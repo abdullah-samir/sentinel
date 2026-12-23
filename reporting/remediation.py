@@ -1,15 +1,21 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Static, offline remediation guidance.
 
-Maps a finding's service/type (via its tags, title words, and severity) to a
-short fix plus a one-line risk note. No network calls and no version-age
-guessing — just a curated offline lookup so the report is actionable. Generic:
-it keys on tags/title tokens any module can set, not on recon internals.
+Maps a finding to a short fix plus a one-line risk note. No network calls and no
+version-age guessing — just a curated offline lookup so the report is actionable.
+
+Order of trust: advice the finding carries itself (a detection template's
+"Remediation:" paragraph) → a CVE upgrade → the finding's TYPE → the service name,
+for findings that ARE about an exposed service. A finding none of these match gets no
+advice at all: a wrong or generic fix printed under a specific problem is worse than
+none.
 """
 from __future__ import annotations
 
 import re
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
+
+from reporting.risk import finding_class
 
 NVD_DETAIL_BASE = "https://nvd.nist.gov/vuln/detail/"
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
@@ -37,6 +43,19 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
     "ids_notice": {
         "fix": "Review the Zeek notice and confirm whether the behavior is expected.",
         "risk": "Zeek flagged anomalous activity worth a human look."},
+    "rf_wideband_activity": {
+        "fix": "Repeat the scan at another time and place. If the whole band stays busy, walk "
+               "towards the strongest signal to find the source, and use 5 GHz or a cable "
+               "for anything that must not drop out.",
+        "risk": "A jammer or strong interference on 2.4 GHz cuts Wi-Fi, Zigbee and Bluetooth."},
+    "rf_persistent_emitter": {
+        "fix": "Look for a video sender, baby monitor or remote control on that frequency and "
+               "switch it off to confirm.",
+        "risk": "A steady signal on one frequency disturbs every network that shares it."},
+    "rf_lab_channel_busy": {
+        "fix": "Check again while the network is idle. If the channel stays busy, move the "
+               "access point to the quieter channel named in the finding.",
+        "risk": "A busy channel makes Wi-Fi slow and scans over Wi-Fi less reliable."},
     "wireless_alert": {
         "fix": "Investigate the RF environment; locate the source of the wireless attack.",
         "risk": "A wireless IDS alert (e.g. deauth/spoof) can indicate an active RF attack."},
@@ -46,7 +65,72 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
     "pd_finding": {
         "fix": "Review the matched nuclei template and remediate the reported exposure.",
         "risk": "An active-recon template matched a misconfiguration or exposure."},
+    # --- credentials and names seen in captured traffic
+    "mail_cred": {
+        "fix": "Require TLS for mail (IMAPS 993, POP3S 995 or STARTTLS), turn plaintext "
+               "login off, and change the exposed mailbox password.",
+        "risk": "The mailbox login crossed the network in cleartext and can be replayed."},
+    "snmp_community": {
+        "fix": "Move to SNMPv3 with authentication and encryption, or restrict SNMP to the "
+               "monitoring host; change the exposed community string.",
+        "risk": "An SNMP v1/v2c community string is a password sent in cleartext."},
+    "suspicious_dns": {
+        "fix": "Identify the program making these lookups on the client, check the machine for "
+               "malware, and block the domains at the resolver if they are not expected.",
+        "risk": "Bursts of failed or high-risk lookups can be malware or DNS tunnelling, or "
+                "only a misconfigured device."},
+    # --- layer 2
+    "arp_anomaly": {
+        "fix": "Compare the listed MAC addresses with your devices. If two devices share the "
+               "address, fix the DHCP/static assignment; if one MAC is unknown, disconnect it "
+               "and enable dynamic ARP inspection or client isolation where available.",
+        "risk": "More than one device answering for an address can be a repeater, an address "
+                "conflict, or ARP spoofing (traffic interception)."},
+    "rogue_device": {
+        "fix": "Confirm who owns this device. Add it to the expected list if it is legitimate, "
+               "otherwise disconnect it and change the Wi-Fi password.",
+        "risk": "A device from an unexpected vendor may have been connected without approval."},
+    # --- Wi-Fi configuration
+    "wifi_open": {
+        "fix": "If this network is yours, turn on WPA2/WPA3 (or OWE for a guest network). If it "
+               "is a neighbour's, nothing needs fixing; keep your devices from joining it.",
+        "risk": "Anyone in range can read unencrypted traffic on an open network."},
+    "wifi_wep": {
+        "fix": "If this network is yours, replace WEP with WPA2/WPA3 and choose a new password.",
+        "risk": "WEP keys can be recovered in minutes."},
+    "wifi_wps": {
+        "fix": "If this network is yours, disable WPS (at least PIN mode) in the access point.",
+        "risk": "The WPS PIN can be brute-forced to obtain the Wi-Fi password."},
+    # --- Wi-Fi attacks seen on air
+    "deauth_flood_src": {
+        "fix": "Enable Protected Management Frames (802.11w, mandatory with WPA3) on the access "
+               "point and locate the transmitter by signal strength.",
+        "risk": "Forged deauthentication frames knock clients offline and are often the first "
+                "step of a handshake capture or an evil-twin attack."},
+    "beacon_flood": {
+        "fix": "Locate the transmitter by signal strength; tell users to join only known "
+               "networks while it is active.",
+        "risk": "A flood of fake networks hides a malicious access point and disrupts clients."},
+    "evil_twin": {
+        "fix": "Check whether the second access point is yours (a repeater or mesh node). If "
+               "not, locate it, warn users, and use WPA3 or 802.1X with certificate checks.",
+        "risk": "A copy of your network name can lure clients and capture their traffic."},
+    # --- template / script results
+    "tls_weak_cipher": {
+        "fix": "Disable the reported cipher; allow only AEAD suites (AES-GCM, ChaCha20) with "
+               "forward secrecy.",
+        "risk": "Weak ciphers can be broken or downgraded to by an on-path attacker."},
+    "nse_vuln": {
+        "fix": "Confirm the script's result by hand, then apply the vendor update for the "
+               "service it names.",
+        "risk": "An nmap vulnerability script reported this service as vulnerable."},
 }
+TYPE_REMEDIATION["deauth_flood_aggregate"] = TYPE_REMEDIATION["deauth_flood_src"]
+TYPE_REMEDIATION["beacon_ssid_spam"] = TYPE_REMEDIATION["beacon_flood"]
+TYPE_REMEDIATION["open_wifi"] = TYPE_REMEDIATION["wifi_open"]
+# red.detect names its findings after the template id ("tls-cert-expired").
+TYPE_REMEDIATION["tls_cert_expired"] = TYPE_REMEDIATION["tls_expired"]
+TYPE_REMEDIATION["tls_cert_expiring_soon"] = TYPE_REMEDIATION["tls_expired"]
 
 # canonical key -> {fix, risk}
 REMEDIATION: Dict[str, Dict[str, str]] = {
@@ -72,11 +156,35 @@ REMEDIATION: Dict[str, Dict[str, str]] = {
             "risk": "VNC often ships with weak or no transport encryption."},
     "database": {"fix": "Bind databases to localhost/trusted nets and require auth.",
                  "risk": "Network-reachable databases risk bulk data exfiltration."},
+    "mqtt": {"fix": "Require a username and password on the broker, use TLS (port 8883), and "
+                    "limit who can reach it.",
+             "risk": "An open MQTT broker lets anyone read or control connected devices."},
+    "snmp": {"fix": "Use SNMPv3, or restrict SNMP to the monitoring host and change the default "
+                    "community strings.",
+             "risk": "SNMP v1/v2c sends its password in cleartext and exposes device details."},
+    "tftp": {"fix": "Disable TFTP, or restrict it to the devices that boot from it.",
+             "risk": "TFTP has no login: anyone who reaches it can read or write files."},
+    "esp-ota": {"fix": "Set an OTA password in the device firmware, or disable over-the-air "
+                       "updates when they are not needed.",
+                "risk": "Without a password, anyone on the network can replace the firmware."},
+    "remote-access": {"fix": "Remove the remote-access program if it is not needed; otherwise "
+                             "allow only named accounts and require two-factor login.",
+                      "risk": "Remote-desktop tools are a common way in after a password leak."},
+    "name-resolution": {"fix": "Turn off LLMNR (group policy) and NetBIOS over TCP/IP (adapter "
+                               "settings) where nothing depends on them.",
+                        "risk": "Anyone on the network can answer these lookups and collect "
+                                "password hashes."},
+    "x11": {"fix": "Start the X server with -nolisten tcp and use SSH X forwarding instead.",
+            "risk": "An open X display lets others watch the screen and log keystrokes."},
 }
 
+# Only for an exposed service nothing above knows. Labelled as general advice in the
+# report ("general": True) so it never reads as a fix for this specific service.
 DEFAULT = {
-    "fix": "Confirm this service is needed; restrict or disable it, and keep it patched.",
-    "risk": "Unnecessary exposed services enlarge the attack surface.",
+    "fix": "Check that this service is needed. If not, turn it off; if so, limit who can "
+           "reach it and keep it updated.",
+    "risk": "Every reachable service is one more way in.",
+    "general": True,
 }
 
 # token (tag / nmap service name / title word) -> canonical key
@@ -84,6 +192,7 @@ ALIASES: Dict[str, str] = {
     "telnet": "telnet",
     "ftp": "ftp", "ftp-data": "ftp",
     "rlogin": "r-services", "rsh": "r-services", "rexec": "r-services",
+    # nmap's own names for the r-services ports; only ever matched for an open_service
     "exec": "r-services", "login": "r-services", "shell": "r-services",
     "microsoft-ds": "smb", "netbios-ssn": "smb", "smb": "smb",
     "http": "plain-http", "http-proxy": "plain-http", "http-alt": "plain-http",
@@ -94,13 +203,33 @@ ALIASES: Dict[str, str] = {
     "ms-sql-s": "database", "mssql": "database", "mysql": "database",
     "postgresql": "database", "postgres": "database", "mongodb": "database",
     "mongod": "database", "redis": "database", "oracle-tns": "database",
+    "mqtt": "mqtt", "snmp": "snmp", "tftp": "tftp", "esp-ota": "esp-ota",
+    "anydesk": "remote-access", "teamviewer": "remote-access",
+    "netbios-ns": "name-resolution", "llmnr": "name-resolution",
+    "x11": "x11",
 }
 
-# Core orchestration / status finding types carry no service remediation.
-_ORCH_TYPES = {"skipped", "refused", "module_status", "module_error", "scan_timeout"}
+# Finding types that describe ONE exposed network service. Only these may be matched by
+# service name: "http" in the tags of a missing-header finding does not make "serve over
+# HTTPS" its fix.
+_SERVICE_TYPES = {"open_service"}
+_FIX_MARK = re.compile(r"(?:^|\n)\s*Remediation:\s*", re.IGNORECASE)
+
+
+def split_remediation(detail) -> Tuple[str, str]:
+    """``(description, fix)``: separate the "Remediation: …" paragraph a detection
+    template appends to its detail. ``fix`` is "" when there is none."""
+    text = str(detail or "")
+    m = None
+    for m in _FIX_MARK.finditer(text):
+        pass                                          # the LAST marker starts the fix
+    if m is None:
+        return text, ""
+    return text[:m.start()].rstrip(), " ".join(text[m.end():].split())
 
 
 def _match(finding: dict) -> Optional[Dict[str, str]]:
+    """Guidance for an exposed service, by its service name."""
     tags = [str(t).lower() for t in (finding.get("tags") or [])]
     title = str(finding.get("title", "")).lower()
     detail = str(finding.get("detail", "")).lower()
@@ -167,26 +296,30 @@ def _vuln_remediation(finding: dict) -> Optional[Dict[str, str]]:
 
 
 def remediation_for(finding: dict) -> Optional[Dict[str, str]]:
-    """Return {fix, risk} for a finding, or None when no guidance applies
-    (orchestration/status findings, or info-level with no known service).
+    """Return {fix, risk} for a finding, or None when there is no advice that fits it.
 
-    Order: orchestration types -> CVE/vuln (upgrade + NVD link) -> per-type
-    guidance -> service-token lookup -> severity default. Structure is unchanged
-    ({fix, risk}); the enrichment only populates cases that were generic before."""
-    ftype = str(finding.get("type", "")).lower()
-    if ftype in _ORCH_TYPES:
+    Order: the scan's own notes (none) -> CVE upgrade + NVD link -> the finding's own
+    "Remediation:" paragraph -> per-type guidance -> service name (exposed services
+    only). An exposed service of low severity or worse that nothing recognises gets
+    DEFAULT, flagged ``general``."""
+    if finding_class(finding) in ("notice", "change"):
         return None
+    ftype = str(finding.get("type", "")).lower()
     tags = [str(t).lower() for t in (finding.get("tags") or [])]
     if ftype == "vuln" or "vuln" in tags:
         vuln = _vuln_remediation(finding)
         if vuln:
             return vuln
-    if ftype in TYPE_REMEDIATION:
-        return TYPE_REMEDIATION[ftype]
+    typed = TYPE_REMEDIATION.get(ftype.replace("-", "_"))
+    own = split_remediation(finding.get("detail"))[1]
+    if own:
+        return {"fix": own, "risk": typed["risk"] if typed else ""}
+    if typed:
+        return typed
+    if ftype not in _SERVICE_TYPES:
+        return None
     specific = _match(finding)
     if specific:
         return specific
     sev = str(finding.get("severity", "info")).lower()
-    if sev in ("low", "medium", "high", "critical"):
-        return DEFAULT
-    return None
+    return DEFAULT if sev in ("low", "medium", "high", "critical") else None

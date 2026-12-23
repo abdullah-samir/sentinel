@@ -1,21 +1,14 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Launcher inputs for the input-driven skips: a per-run CREDENTIALS secret that
-unblocks credentialed checks (and is never persisted anywhere), and the
-blue.passive_intel capture-interface / pcap options.
-
-The security contract: the credentials value must never enter the options dict,
-the launch sidecar, the schedule store, the run JSON, or the report — it rides a
-separate path straight onto the in-memory per-run Config."""
+"""Launcher inputs for the input-driven skips: the capture-interface / pcap options of
+blue.passive_intel and blue.ids_monitor. There is no field for credentials, because no check
+logs in to a device: what an older page still sends is dropped, never stored."""
 from __future__ import annotations
 
-import json
 import re
 
-import pytest
 from fastapi.testclient import TestClient
 
 from core.config import Config
-from core.credentials import has_credentials
 from dashboard import launcher
 from dashboard.app import create_app
 from dashboard.auth import hash_password
@@ -45,63 +38,6 @@ def _login(c):
     return csrf
 
 
-# --- credentials_from_form validation -------------------------------------
-def test_credentials_from_form_valid():
-    assert launcher.credentials_from_form({"scan_credentials": "root:toor"}) == "root:toor"
-
-
-def test_credentials_from_form_blank_is_empty():
-    assert launcher.credentials_from_form({}) == ""
-    assert launcher.credentials_from_form({"scan_credentials": "   "}) == ""
-
-
-def test_credentials_from_form_requires_user_pass_shape():
-    with pytest.raises(ValueError):
-        launcher.credentials_from_form({"scan_credentials": "noColonHere"})
-    with pytest.raises(ValueError):
-        launcher.credentials_from_form({"scan_credentials": ":onlypass"})
-
-
-def test_credentials_from_form_length_capped():
-    with pytest.raises(ValueError):
-        launcher.credentials_from_form({"scan_credentials": "u:" + "x" * 300})
-
-
-# --- apply_credentials ----------------------------------------------------
-def test_apply_credentials_sets_only_on_the_copy(tmp_path):
-    base = Config(root=tmp_path)
-    assert base.scan_credentials == ""
-    run_cfg = launcher.apply_credentials(base, "admin:hunter2")
-    assert run_cfg.scan_credentials == "admin:hunter2"
-    assert base.scan_credentials == ""          # original untouched
-    assert has_credentials(run_cfg) is True
-    # blank leaves it unchanged (same object identity is fine)
-    assert launcher.apply_credentials(base, "").scan_credentials == ""
-
-
-# --- the secret never reaches the options dict or the launch sidecar ------
-def test_scan_credentials_not_an_option(tmp_path):
-    cfg, _, _ = _env(tmp_path)
-    groups = dict(launcher.workflow_option_groups(cfg, "vuln_audit"))
-    all_keys = {s["key"] for specs in groups.values() for s in specs}
-    assert "scan_credentials" not in all_keys
-    opts = launcher.parse_options(cfg, "vuln_audit",
-                                  {"scan_credentials": "root:toor"})
-    assert "scan_credentials" not in opts
-
-
-def test_save_launch_scrubs_secret_even_if_passed_in_options(tmp_path):
-    cfg, _, _ = _env(tmp_path)
-    # Even a buggy caller that folds the secret into options can't leak it.
-    launcher.save_launch(cfg, "2026-01-01_00-00_vuln-audit_10-0-0-0-24_abc123",
-                         "vuln_audit", "10.0.0.0/24",
-                         {"nmap_timeout": 300, "scan_credentials": "root:toor"})
-    written = (cfg.reports_dir /
-               "2026-01-01_00-00_vuln-audit_10-0-0-0-24_abc123.launch.json").read_text()
-    assert "root:toor" not in written and "scan_credentials" not in written
-    assert json.loads(written)["options"]["nmap_timeout"] == 300
-
-
 # --- passive_intel launcher options ---------------------------------------
 def test_passive_intel_option_group_present(tmp_path):
     cfg, _, _ = _env(tmp_path)
@@ -116,11 +52,11 @@ def test_passive_intel_options_flow_to_config(tmp_path):
     opts = launcher.parse_options(cfg, "vuln_audit",
                                   {"passive_intel_interface": "wlan0",
                                    "passive_intel_pcap": "/data/cap.pcap",
-                                   "passive_intel_scope": "10.10.1.0/24"})
+                                   "passive_intel_scope": "10.77.1.0/24"})
     run_cfg = launcher.config_from_options(cfg, opts)
     assert run_cfg.passive_intel_interface == "wlan0"
     assert run_cfg.passive_intel_pcap == "/data/cap.pcap"
-    assert run_cfg.passive_intel_scope == "10.10.1.0/24"
+    assert run_cfg.passive_intel_scope == "10.77.1.0/24"
 
 
 def test_ids_monitor_options_flow_to_config(tmp_path):
@@ -129,21 +65,26 @@ def test_ids_monitor_options_flow_to_config(tmp_path):
     assert "blue.ids_monitor" in groups
     opts = launcher.parse_options(cfg, "vuln_audit",
                                   {"ids_interface": "eth0", "ids_pcap": "/data/ids.pcap",
-                                   "ids_scope": "10.10.1.0/24"})
+                                   "ids_scope": "10.77.1.0/24"})
     run_cfg = launcher.config_from_options(cfg, opts)
     assert run_cfg.ids_interface == "eth0"
     assert run_cfg.ids_pcap == "/data/ids.pcap"
-    assert run_cfg.ids_scope == "10.10.1.0/24"
+    assert run_cfg.ids_scope == "10.77.1.0/24"
 
 
-# --- the scan page renders the masked field + passive panel ---------------
-def test_scan_page_renders_masked_credentials_field(tmp_path):
+# --- the scan page -----------------------------------------------------------
+def test_scan_page_renders_the_passive_panel_and_no_credentials_field(tmp_path):
     cfg, dc, app = _env(tmp_path)
     with TestClient(app) as c:
         _login(c)
         html = c.get("/scan?workflow=vuln_audit").text
-    assert 'type="password"' in html and 'name="scan_credentials"' in html
-    assert "never stored" in html
-    # passive_intel options show up too
     assert 'name="passive_intel_interface"' in html
     assert 'name="passive_intel_pcap"' in html
+    assert "scan_credentials" not in html and 'type="password"' not in html
+
+
+def test_credentials_sent_by_an_older_page_are_dropped(tmp_path):
+    cfg, _, _ = _env(tmp_path)
+    form = {"scan_credentials": "svc:not-a-real-one", "nmap_timeout": "300"}
+    options = launcher.parse_options(cfg, "vuln_audit", form)
+    assert options["nmap_timeout"] == 300 and "not-a-real-one" not in str(options)

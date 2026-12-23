@@ -2,88 +2,138 @@
 """The `sentinel` command-line entry point.
 
 Subcommands:
-  sentinel modules [--category red|blue|ml]   list discovered plugins
+  sentinel modules [--category red|blue|ml]   what each module can do here, right now
   sentinel workflows                          list workflows + their steps
   sentinel run <workflow> [--target CIDR]     execute a workflow
-                        [--i-am-authorized]   per-run offensive confirmation
+                          [--profile max]     how deep (default: as on the scan page)
+  sentinel stop                               end the scan that is running, wherever it began
+  sentinel report <run_id|latest>             render a report (HTML/PDF/Markdown)
+  sentinel feeds [--update]                   age of the CVE, IDS, template and maker data
+  sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
+  sentinel analyze <pcap> | wifi-check | dashboard | dashboard-setpass
 
-When `run` is given no --target, the local /24 is auto-detected.
+A run started here is the same run the dashboard would start: `deploy/sentinel.env`
+fills in what the environment does not set, and the choices saved on the Settings page
+apply. It takes the appliance's one run slot (core.readiness.run_lock) and is refused
+while another scan holds it. `kill`, or the end of the session it was started in, stops it
+as `sentinel stop` does: what it found is kept. The exit status is 0 for a run that is
+saved (also one that was stopped), 1 when it broke or could not be saved, 2 when it was
+refused, 3 when another scan is running, 130 after Ctrl-C, and 129 or 143 after such a
+signal.
+
+Without --target, a workflow that scans gets the network the appliance is on, within the
+declared scope. One that only listens gets none: what it hears is then probed only where a
+scope was declared.
 """
 from __future__ import annotations
 
 import argparse
-import ipaddress
+import dataclasses
+import json
 import logging
 import os
+import re
 import shutil
-import socket
+import signal
 import subprocess
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from types import SimpleNamespace
+from typing import Dict, List, Optional, Tuple
 
 from core import registry
-from core.config import Config
+from core.config import Config, load_env_file
 from core.context import RunContext
+from core.enrichment import PROFILES, resolve_options
 from core.events import EventBus
 from core.hardware import build_hardware
 from core.log import setup_logging
-from core.schema import RunResult, SEVERITY_RANK, make_run_id, utcnow_iso
-from core.store import Store
-from core.workflows import load_workflows
+from core.schema import RunResult, make_run_id, utcnow_iso
+from core.scope import uplink_network
+from core.store import NotSaved, Store, why_not_saved
+from core.workflows import depth_for, load_workflows, profile_for
+
+log = logging.getLogger("sentinel.cli")
+
+EXIT_BUSY = 3                     # another scan is running; nothing was started
 
 
 # --------------------------------------------------------------------------
 # helpers
 # --------------------------------------------------------------------------
-def detect_local_cidr() -> Optional[str]:
-    """Best-effort local /24. Uses the source IP the kernel would pick to reach
-    a public address (no packets are actually sent) and widens it to a /24.
-    Returns None if detection fails."""
+def _default_target(config: Config) -> str:
+    """What a run without --target scans, as for a target left blank in the dashboard.
+    ValueError, with the reason, when there is no single answer."""
+    from core.orchestrator import network_here
+
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect(("8.8.8.8", 80))  # UDP connect: route lookup only, no traffic
-            ip = s.getsockname()[0]
-        finally:
-            s.close()
-        net = ipaddress.ip_network(f"{ip}/24", strict=False)
-        return str(net)
-    except Exception:  # noqa: BLE001
-        return None
+        return network_here(config, uplink_network(), list(config.scope))
+    except ValueError as e:
+        raise ValueError(f"{e}; name one with --target") from None
 
 
-def _probe_context(config: Config) -> RunContext:
-    """A throwaway context for is_available() probes in listings (never saved)."""
-    run = RunResult(run_id="probe", workflow="(probe)", target="", started_at=utcnow_iso())
-    store = Store(run, config.results_dir / "_probe.json")
-    return RunContext(
-        target="", workflow="(probe)", config=config, store=store,
-        log=logging.getLogger("sentinel.probe"), hw=build_hardware(config),
-        events=EventBus(),
-    )
+# Where airodump-ng and iw live. A login shell and the service have these on their
+# PATH; a cron job, `su` or a tool's restricted shell may not.
+_ADMIN_DIRS = ("/usr/local/sbin", "/usr/sbin", "/sbin")
+# The dashboard is configured by the service that starts it, and by nothing else: what a
+# shell added here could change what it exposes.
+_OWN_ENVIRONMENT = ("dashboard", "dashboard-setpass")
+
+
+@contextmanager
+def _service_environment(command: str):
+    """Give a command the settings and tool directories the dashboard's runs have, for as
+    long as it runs. The real environment always wins. Yields the names that were added."""
+    if command in _OWN_ENVIRONMENT:
+        yield []
+        return
+    path = os.environ.get("PATH")
+    dirs = [d for d in (path or os.defpath).split(os.pathsep) if d]
+    added = load_env_file(Config.from_env().root)
+    os.environ["PATH"] = os.pathsep.join(dirs + [d for d in _ADMIN_DIRS if d not in dirs])
+    try:
+        yield added
+    finally:
+        for key in added:
+            os.environ.pop(key, None)
+        if path is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = path
+
+
+def _config() -> Config:
+    """The configuration a run started in the dashboard gets: the environment, else what
+    was saved on the Settings page, else the default."""
+    from dashboard import settings
+    config = Config.from_env()
+    settings.apply_to(config, SimpleNamespace(readonly=False))   # readonly: the web page's
+    return config
 
 
 # --------------------------------------------------------------------------
 # subcommand: modules
 # --------------------------------------------------------------------------
 def cmd_modules(args) -> int:
-    config = Config.from_env()
+    from core import readiness
+
+    config = _config()
     registry.discover()
     mods = registry.by_category(args.category) if args.category else registry.all_modules()
     if not mods:
         print("no modules found" + (f" in category {args.category!r}" if args.category else ""))
         return 0
 
-    ctx = _probe_context(config)
     rows = []
     for name in sorted(mods):
         m = mods[name].manifest
-        try:
-            ok, reason = mods[name]().is_available(ctx)
-        except Exception as e:  # noqa: BLE001
-            ok, reason = False, f"error: {e}"
-        status = "available" if ok else f"unavailable: {reason}"
+        r = readiness.probe_module(config, name, contact=True)
+        status = f"unavailable: {r.reason}"
+        if r.ok:
+            status = "available" + (f", {r.detail}" if r.detail.startswith("limited:") else "")
         rows.append((m.phase or "?", name, m.display or m.title, m.offensive, status))
 
     # group by phase (then name) and print one labeled line per module
@@ -92,6 +142,9 @@ def cmd_modules(args) -> int:
     for phase, name, display, offensive, status in rows:
         off = " (offensive)" if offensive else ""
         print(f"  Phase {phase} · {name} — {display}{off} [{status}]")
+    for plugin, why in sorted(registry.load_errors().items()):
+        print(f"  NOT LOADED · {plugin} — {why}")
+    _print_old_feeds(readiness.feeds(config))
     return 0
 
 
@@ -113,15 +166,122 @@ def cmd_workflows(args) -> int:
 # --------------------------------------------------------------------------
 # subcommand: run
 # --------------------------------------------------------------------------
+def _depth(config: Config, args) -> str:
+    """--profile, else what the scan page preselects for this workflow."""
+    default = config.default_profile
+    if default and default not in PROFILES and not (
+            args.profile or profile_for(config, args.workflow)):
+        print(f"warning: SENTINEL_PROFILE={default} is not one of {', '.join(PROFILES)}; "
+              "ignored", file=sys.stderr)
+    return depth_for(config, args.workflow, args.profile)
+
+
+def _config_for_depth(config: Config, args, profile: str, target: str) -> Config:
+    """What the launcher makes of a depth: a deep one also turns on version detection and
+    every port, unless the command line or the settings say otherwise. So does a workflow
+    that looks up CVEs, for the versions."""
+    from dashboard import launcher
+
+    out = launcher.config_from_options(config, {"profile": profile}, target=target,
+                                       workflow=args.workflow)
+    if args.nmap_fast is not None:          # --fast / --full: that choice is made
+        out = dataclasses.replace(out, nmap_all_ports=config.nmap_all_ports,
+                                  nmap_version=config.nmap_version, nmap_os=config.nmap_os)
+    return out
+
+
+# The signals that end this process, in the words of the scan's record.
+_ENDED_BY = {signal.SIGHUP: "the session was closed",
+             signal.SIGTERM: "the process was asked to end"}
+_AGAIN_S = 2.0                    # a session that closes, or `timeout`, sends its signal twice
+
+
+class _Mute:
+    """A stream whose reader may be gone: what it does not take any more is dropped. One
+    failed write would otherwise end the scan, or change the exit status."""
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+    def write(self, text) -> int:
+        try:
+            return self._stream.write(text)
+        except (OSError, ValueError):
+            return len(text)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except (OSError, ValueError):
+            pass
+
+
+class _Ending:
+    """While a scan runs, a signal that ends this process stops the scan first, like Stop on
+    the dashboard: the tool at work ends, what was found is saved, and the slot is held until
+    then. The same signal once more, a while later, breaks off like Ctrl-C. A signal that is
+    ignored (nohup) stays ignored."""
+
+    def __init__(self, config: Config) -> None:
+        self._config = config
+        self._first: Dict[int, float] = {}        # signal -> when it first came, in order
+        self._before: Dict[int, object] = {}
+
+    @property
+    def signals(self) -> List[int]:
+        return list(self._first)
+
+    def cause(self) -> str:
+        """Why the scan has to stop; "" as long as it has not."""
+        return _ENDED_BY[self.signals[0]] if self._first else ""
+
+    def __enter__(self) -> "_Ending":
+        if threading.current_thread() is threading.main_thread():
+            self._before = {n: signal.signal(n, self._arrived) for n in _ENDED_BY
+                            if signal.getsignal(n) is signal.SIG_DFL}
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        for number, handler in self._before.items():
+            signal.signal(number, handler)
+
+    def _arrived(self, number: int, _frame) -> None:
+        from core import readiness
+
+        now, known = time.monotonic(), bool(self._first)
+        if number in self._first:
+            if now - self._first[number] >= _AGAIN_S:
+                raise KeyboardInterrupt
+            return
+        self._first[number] = now
+        if not known:
+            # The terminal is gone, or a `| tee` that got the same signal.
+            sys.stdout, sys.stderr = (s and _Mute(s) for s in (sys.stdout, sys.stderr))
+            # So that every page says it is stopping.
+            running = readiness.active_run(self._config)
+            if running and running["pid"] == os.getpid():
+                readiness.ask_to_stop(self._config)
+
+
 def cmd_run(args) -> int:
-    from core.orchestrator import run_workflow  # late import (pulls in plugins)
+    from core import readiness
+    from core.scope import unread_limit
+    from dashboard import launcher
 
-    config = Config.from_env()
+    config = _config()
+    problem = unread_limit(config.scope)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
 
-    # CLI flags override config (which already absorbed env), which overrides
-    # defaults. Only apply a flag that was explicitly provided (not None).
+    # CLI flags override config (which already absorbed env and the saved settings), which
+    # overrides defaults. Only apply a flag that was explicitly provided (not None).
     if args.nmap_fast is not None:
         config.nmap_fast = args.nmap_fast
+        config.nmap_top_ports = 0               # how many is part of the flag, too
     if args.nmap_timeout is not None:
         config.nmap_timeout = args.nmap_timeout
     if args.nmap_top_ports is not None:
@@ -131,36 +291,97 @@ def cmd_run(args) -> int:
     if args.nmap_pn:
         config.nmap_pn = True
 
-    target = args.target
-    if not target:
-        target = detect_local_cidr()
-        if target is None:
-            print("could not auto-detect the local network; pass --target CIDR",
-                  file=sys.stderr)
+    # A guessed target would do harm in a workflow that only listens: whatever is heard
+    # there would count as in scope and be probed.
+    target = args.target or ""
+    if not target and launcher.needs_target(config, args.workflow):
+        try:
+            target = _default_target(config)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
             return 2
         print(f"auto-detected target: {target}")
 
-    options = None
-    if getattr(args, "profile", None):
-        from core.enrichment import resolve_options
-        options = resolve_options(profile=args.profile, config=config)
+    profile = _depth(config, args)
+    options = resolve_options(profile=profile, config=config)
+    config = _config_for_depth(config, args, profile, target)
+    if not config.authorized_lab:
+        print("lab authorization is off (Settings page or SENTINEL_AUTHORIZED_LAB): "
+              "intrusive checks are left out")
+    _print_old_feeds(readiness.feeds(config))
+
+    with _Ending(config) as ending:
+        try:
+            code = _scan(args, config, target, options, ending.cause)
+        except KeyboardInterrupt:
+            if not ending.signals:
+                raise
+    return 128 + ending.signals[0] if ending.signals else code
+
+
+def _scan(args, config: Config, target: str, options, should_stop) -> int:
+    """Run it in the appliance's one slot, and say how it ended."""
+    from core import readiness
+    from core.orchestrator import run_workflow
 
     try:
-        store = run_workflow(args.workflow, target, config=config,
-                             authorized=args.i_am_authorized, options=options)
+        with readiness.run_lock(config, args.workflow, target):
+            store = run_workflow(args.workflow, target, config=config,
+                                 authorized=args.i_am_authorized, options=options,
+                                 should_stop=should_stop)
+    except readiness.RunBusy as e:
+        hint = ("" if e.holder.get("left_over") else
+                "; wait for it to finish, or end it with `sentinel stop`")
+        print(f"error: {e}\n  nothing was started{hint}", file=sys.stderr)
+        return EXIT_BUSY
+    except NotSaved as e:
+        print(f"error: {e}\n  the result of this scan is missing or incomplete; "
+              f"{'make room' if e.disk_full else 'put that right'} and run it again",
+              file=sys.stderr)
+        return 1
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
     run = store.run
-    print(f"\nrun complete: {run.run_id}")
+    stopped = run.stats.get("status") == "stopped"
+    print(f"\nrun {'stopped early' if stopped else 'complete'}: {run.run_id}")
+    if stopped:
+        print(f"  why:        {run.stats.get('status_reason', '')}")
     print(f"  written to: {store.path}")
-    by_sev = run.stats.get("findings_by_severity", {})
-    ordered = sorted(by_sev, key=lambda s: SEVERITY_RANK.get(s, 0), reverse=True)
-    summary = ", ".join(f"{s}={by_sev[s]}" for s in ordered if by_sev[s]) or "none"
-    print(f"  findings: {run.stats.get('findings_total', 0)} ({summary})")
+    print(f"  findings: {_counted(store)}")
     print(f"  assets:   {run.stats.get('assets_total', 0)}")
     return 0
+
+
+def cmd_stop(args) -> int:
+    """Ask the scan that is running to stop, wherever it was started."""
+    from core import readiness
+
+    config = Config.from_env()
+    before = readiness.active_run(config)
+    asked = readiness.ask_to_stop(config)
+    if asked is None:
+        if readiness.active_run(config) is None:
+            print("no scan is running")
+            return 0
+        print("error: a scan is running, but the request to stop could not be left for it "
+              f"in {config.root / 'data' / 'state'}", file=sys.stderr)
+        return 1
+    print("asked to stop" + readiness.describe_run(asked))
+    print("  it ends as soon as what it is doing now is done; " + (
+        "asked twice, it no longer waits for room on a full disk"
+        if before and before["stop_requested"]
+        else "what it found is kept, unless the disk is full"))
+    return 0
+
+
+def _counted(store) -> str:
+    """'31 (high=2, low=29)': the findings, counted as the report and the dashboard do."""
+    from reporting.risk import severity_counts
+    counts = severity_counts([dataclasses.asdict(f) for f in store.findings()])
+    named = ", ".join(f"{severity}={n}" for severity, n in counts.items() if n)
+    return f"{sum(counts.values())} ({named or 'none'})"
 
 
 # --------------------------------------------------------------------------
@@ -177,8 +398,14 @@ def _open_browser(path) -> None:
 def cmd_report(args) -> int:
     from reporting import report_engine  # late import (pulls in jinja/weasyprint)
 
-    config = Config.from_env()
+    try:
+        return _report(args, Config.from_env(), report_engine)
+    except OSError as e:
+        print(f"error: the report could not be made: {why_not_saved(e)}", file=sys.stderr)
+    return 1
 
+
+def _report(args, config: Config, report_engine) -> int:
     # History-index mode: sentinel report --history [N]
     if args.history is not None:
         index_path, rows = report_engine.generate_index(
@@ -196,7 +423,7 @@ def cmd_report(args) -> int:
     try:
         out, context = report_engine.generate_report(
             args.run, config, want_pdf=args.pdf, want_md=args.md)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, report_engine.UnreadableRun) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
@@ -208,8 +435,8 @@ def cmd_report(args) -> int:
           f"(overall grade {context['overall']['grade']}):")
     for kind, path in out.items():
         print(f"  {kind}: {path}")
-    if args.pdf and "pdf" not in out:
-        print("  (PDF skipped — WeasyPrint or its system libraries are unavailable)")
+    if context.get("pdf_error"):
+        print(f"  {context['pdf_error']}")
     if args.open:
         _open_browser(out["html"])
     return 0
@@ -242,10 +469,7 @@ def cmd_analyze(args) -> int:
     print(f"analysis complete: {run.run_id}")
     print(f"  pcap:       {pcap}")
     print(f"  written to: {store.path}")
-    by_sev = run.stats.get("findings_by_severity", {})
-    ordered = sorted(by_sev, key=lambda s: SEVERITY_RANK.get(s, 0), reverse=True)
-    summary = ", ".join(f"{s}={by_sev[s]}" for s in ordered if by_sev[s]) or "none"
-    print(f"  findings:   {run.stats.get('findings_total', 0)} ({summary})")
+    print(f"  findings:   {_counted(store)}")
     return 0
 
 
@@ -255,7 +479,7 @@ def cmd_analyze(args) -> int:
 def cmd_wifi_check(args) -> int:
     from plugins.red.wifi_scan import wifi_check  # late import (plugin helper)
 
-    config = Config.from_env()
+    config = _config()
     r = wifi_check(config)
     yn = lambda b: "yes" if b else "no"  # noqa: E731
 
@@ -300,17 +524,47 @@ def cmd_vuln_sync(args) -> int:
               "the fkie-cad mirror, which requires no auth; the key is not sent)")
     report = vuln_sync.sync(
         config, want_nvd=not args.no_nvd, want_epss=not args.no_epss,
-        want_kev=not args.no_kev,
-        nvd_years=[args.year] if args.year else None, log_fn=lambda m: print(f"  {m}"))
+        want_kev=not args.no_kev, nvd_years=args.year or None,
+        only_missing=args.missing, log_fn=lambda m: print(f"  {m}", flush=True))
     print("sources:")
-    for src in ("nvd", "epss", "kev", "epss_attribution"):
+    for src in ("nvd", "epss", "kev"):
         if src in report:
             r = report[src]
-            extra = f" ({r.get('count')} records, data {r.get('data_date', '—')})" \
-                if r.get("status") == "ok" else f" — {r.get('error', '')}"
-            print(f"  {src}: {r.get('status', '?')}{extra}")
+            got = f" ({r['count']:,} records refreshed, data {r.get('data_date') or '—'})" \
+                if "count" in r else ""
+            why = f" — {r['error']}" if r.get("error") else ""
+            print(f"  {src}: {r.get('status', '?')}{got}{why}")
+    _print_vuln_coverage(report.get("coverage") or {})
+    if report.get("nvd", {}).get("status") == "interrupted":
+        raise KeyboardInterrupt            # what was loaded is saved; now really stop
     failed = [s for s, r in report.items() if r.get("status") not in ("ok", None)]
     return 1 if failed else 0
+
+
+def _print_vuln_coverage(cov) -> None:
+    """What the cache holds NOW - not just what this sync fetched."""
+    if not cov:
+        print("cache: none")
+        return
+    from core.vuln.db import year_ranges
+    print(f"cache: {cov['cves']:,} CVEs, years {year_ranges(cov['years']) or 'none'}")
+    missing = cov["kev_missing"]
+    if cov["kev_total"]:
+        print(f"  known-exploited (KEV): {cov['kev_total'] - len(missing):,} of "
+              f"{cov['kev_total']:,} have a CVE record")
+        if missing:
+            print(f"    without a record: {', '.join(missing[:10])}"
+                  + (f" and {len(missing) - 10:,} more" if len(missing) > 10 else ""))
+    if cov["failed_years"]:
+        print(f"  not refreshed this time, older data in use: "
+              f"{year_ranges(cov['failed_years'])}")
+    if cov["complete"]:
+        print("  complete: every CVE year is loaded")
+        return
+    print("  INCOMPLETE - services cannot be checked against what is missing:")
+    for reason in cov["reasons"]:
+        print(f"    - {reason}")
+    print("  run `sentinel vuln-sync --missing` to fetch the missing years")
 
 
 def cmd_ids_update(args) -> int:
@@ -329,10 +583,36 @@ def cmd_ids_update(args) -> int:
     return 1
 
 
+# nuclei exits with 0 whatever happened, so only its words tell. Without -v it keeps a
+# failure to itself, and with no internet it still says "no new updates" (tried with 3.11.1).
+_NUCLEI_UPDATED_RE = re.compile(r"successfully (?:updated|installed) nuclei.templates", re.I)
+_NUCLEI_CURRENT_RE = re.compile(r"no new updates|up[ -]to[ -]date", re.I)
+_NUCLEI_NOT_DONE_RE = re.compile(
+    r"version check failed|failed to (?:update|install) nuclei.templates", re.I)
+_NUCLEI_FAILED_RE = re.compile(r"failed to|could not|\[(?:ERR|FTL)\]", re.I)
+_PD_UPDATE_TIMEOUT_S = 1800
+
+
+def _nuclei_verdict(said: str) -> Tuple[bool, str]:
+    """``(current, problem)`` from what nuclei printed: are the templates now known to be
+    the newest, and if not, the line that says why ("" when it does not say)."""
+    lines = [ln.strip() for ln in said.splitlines()]
+
+    def first(pattern) -> str:
+        return next((ln for ln in lines if pattern.search(ln)), "")
+    if first(_NUCLEI_UPDATED_RE):
+        return True, ""                      # a warning beside it is about something else
+    problem = first(_NUCLEI_NOT_DONE_RE)
+    if not problem and first(_NUCLEI_CURRENT_RE):
+        return True, ""
+    return False, problem or first(_NUCLEI_FAILED_RE)
+
+
 def cmd_pd_update(args) -> int:
     """Refresh the local nuclei template cache (ONLINE, out-of-band). Never run
     during a scan — red.pd_scan only reads the cache this writes."""
     from core import projectdiscovery as pd
+    from core import readiness
 
     config = Config.from_env()
     dest = pd.templates_dir(config)
@@ -341,14 +621,137 @@ def cmd_pd_update(args) -> int:
         print(f"error: {binary} not installed")
         return 1
     dest.mkdir(parents=True, exist_ok=True)
-    print(f"Sentinel pd-update -> {dest}")
-    rc = subprocess.run([binary, "-update-templates", "-update-template-dir", str(dest)],
-                        check=False).returncode
-    if rc == 0 and pd.templates_present(config):
-        print(f"  ok: templates cached under {dest}")
+    print(f"Sentinel pd-update -> {dest} (this can take a few minutes)", flush=True)
+    said, current = "", False
+    try:
+        p = subprocess.run([binary, "-update-templates", "-update-template-dir", str(dest),
+                            "-v"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           errors="replace", timeout=_PD_UPDATE_TIMEOUT_S, check=False)
+        # plain text: no colours, and no long queries in the addresses it names
+        said = re.sub(r"\x1b\[[0-9;]*m|(?<=\w)\?\S+=\S+", "", p.stdout or "")
+        current, problem = _nuclei_verdict(said)
+        if p.returncode:
+            problem = f"exit code {p.returncode}"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        problem = str(e)
+    if said.strip():
+        print(said.rstrip())
+    if not problem and not pd.templates_present(config):
+        problem = "no templates were written"
+    if problem:
+        day = next((f.date for f in readiness.feeds(config) if f.key == "nuclei"), "")
+        print(f"  error: the nuclei templates were not refreshed ({problem})"
+              + (f"; those of {day} stay in use" if day else ""))
+        return 1
+    if current:                                  # else their age is that of their files
+        try:
+            readiness.nuclei_stamp_path(config).write_text(
+                json.dumps({"date": utcnow_iso()}), encoding="utf-8")
+        except OSError as e:
+            log.warning("could not note the update: %s", e)
+    print(f"  ok: templates cached under {dest}")
+    return 0
+
+
+def cmd_oui_update(args) -> int:
+    """Refresh the list of hardware makers (ONLINE, out-of-band). A scan only reads it."""
+    from core import oui, readiness
+    from core.vuln.sync import fetch_http
+
+    config = Config.from_env()
+    print(f"Sentinel oui-update -> {oui.list_path(config)}")
+    have = next((f for f in readiness.feeds(config) if f.key == "makers" and f.present), None)
+    if have is not None and have.age_days < oui.LIST_REST_DAYS:
+        print(f"  kept: fetched on {have.date}, and it changes once a week")
         return 0
-    print(f"  error: nuclei template update failed (rc={rc}); prior cache kept")
-    return 1
+    try:
+        count = oui.save_list(config, fetch_http(oui.LIST_URL, timeout=60.0))
+    except Exception as e:  # noqa: BLE001 — no internet, a refused request, a damaged file
+        print(f"  error: {e}" + (f" (the list of {have.date} stays in use)" if have else ""))
+        return 1
+    print(f"  ok: {count:,} address blocks")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# subcommand: feeds (the age of all of the above, and one command to refresh them)
+# --------------------------------------------------------------------------
+def _print_old_feeds(items) -> None:
+    from core.readiness import ages_text
+    old = [f for f in items if f.old]
+    if old:
+        print(f"note: old data: {ages_text(old)}\n"
+              "      refresh it with `sentinel feeds --update` (online, not during a scan)")
+
+
+def cmd_feeds(args) -> int:
+    """Show how old the downloaded data is; with --update, refresh it first."""
+    from core import readiness
+
+    config = _config()
+    rc = _update_feeds(config, args.older_than) if args.update else 0
+    items = readiness.feeds(config)
+    print("Sentinel feeds:")
+    due = False
+    for f in items:
+        if not f.present:
+            tool = _absent_updater(config, f.command)
+            state = f"missing: {tool} is not installed" if tool else \
+                f"missing: run `{f.command}`"
+            due = due or not tool                # without its tool there is nothing to do
+        elif f.age_days is None:
+            state = "age unknown"
+        else:
+            state = f"{f.date}, {f.age_days} days old" + ("  OLD" if f.old else "")
+            due = due or f.old
+        print(f"  {f.label:<27} {state}")
+    gaps, command = readiness.cve_gaps(config)
+    if gaps:
+        print(f"  the CVE records are incomplete: {gaps}: run `{command}`")
+        due = True
+    if rc == 0 and due:
+        print("  still old or missing after the update: the source may have nothing newer"
+              if args.update else
+              "  refresh with `sentinel feeds --update` (online, not during a scan)")
+        return 1
+    return rc
+
+
+def _absent_updater(config: Config, command: str) -> str:
+    """The program that an update command needs and that is not installed, else ""."""
+    tool = {"sentinel ids-update": "suricata-update",
+            "sentinel pd-update": (config.nuclei_path or "nuclei").strip() or "nuclei",
+            }.get(command, "")
+    return tool if tool and shutil.which(tool) is None else ""
+
+
+def _update_feeds(config: Config, older_than: int) -> int:
+    """Refresh every feed that is missing or at least ``older_than`` days old, one after
+    the other. Never beside a scan: a sync keeps the Pi busy for a long time."""
+    from core import readiness
+
+    due = dict.fromkeys(f.command for f in readiness.feeds(config)
+                        if not f.present or f.age_days is None or f.age_days >= older_than)
+    missing_years = "sentinel vuln-sync --missing"       # recent, but it was cut short
+    if "sentinel vuln-sync" not in due and readiness.cve_gaps(config)[1] == missing_years:
+        due[missing_years] = None
+    if not due:
+        print(f"nothing to refresh: every feed is less than {older_than} days old")
+    rc = 0
+    for command in due:
+        tool = _absent_updater(config, command)
+        if tool:
+            print(f"{command}: skipped, {tool} is not installed")
+            continue
+        busy = readiness.active_run(config)
+        if busy is not None:
+            print("not refreshed: a scan is running" + readiness.describe_run(busy)
+                  + "; try again when it has finished", file=sys.stderr)
+            return EXIT_BUSY
+        args = build_parser().parse_args(command.split()[1:])
+        rc = max(rc, args.func(args))
+    return rc
 
 
 def cmd_dashboard(args) -> int:
@@ -380,31 +783,43 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("run", help="execute a workflow")
     pr.add_argument("workflow", help="workflow name (see `sentinel workflows`)")
     pr.add_argument("--target", help="IP/CIDR/hostname; default = auto-detected local /24")
-    pr.add_argument("--profile", choices=["quick", "standard", "deep", "paranoid"],
-                    help="enrichment profile (overrides the workflow's default; v4)")
+    pr.add_argument("--profile", choices=PROFILES,
+                    help="how deep to go (default: the depth the workflow declares, else "
+                         "SENTINEL_PROFILE, else standard); deep and above also turn on "
+                         "version detection, paranoid and max every TCP port")
     pr.add_argument("--i-am-authorized", dest="i_am_authorized", action="store_true",
-                    help="per-run confirmation required (with authorized_lab) for "
-                         "offensive modules")
+                    help="accepted for older scripts, changes nothing: lab authorization "
+                         "is a setting, on unless SENTINEL_AUTHORIZED_LAB=0 or the "
+                         "dashboard's Settings page turns it off")
     # --- nmap recon tuning (red.recon_nmap); override config/defaults ----
     mode = pr.add_mutually_exclusive_group()
     mode.add_argument("--fast", dest="nmap_fast", action="store_true",
-                      help="top ~100 ports, skip version detection "
-                           "(default for /24-or-larger targets)")
+                      help="top ~100 ports, skip version detection (what a /24 or larger "
+                           "gets anyway at quick and standard depth, except that a "
+                           "workflow with the CVE match keeps version detection)")
     mode.add_argument("--full", dest="nmap_fast", action="store_false",
-                      help="top-1000 ports + service/version detection "
-                           "(default for a single host / small range)")
+                      help="top-1000 ports + service/version detection (what a single "
+                           "host gets anyway at quick and standard depth)")
     pr.add_argument("--timeout", dest="nmap_timeout", type=int, metavar="SECONDS",
                     help="nmap per-host timeout in seconds (default 300; 0 disables)")
     pr.add_argument("--top-ports", dest="nmap_top_ports", type=int, metavar="N",
                     help="scan the N most common ports (overrides the fast/full default)")
     pr.add_argument("--timing", dest="nmap_timing", metavar="0-5",
-                    help="nmap timing template (default 4)")
+                    help="nmap timing template (default 4). 0, 1 and 2 send at most 10, 30 "
+                         "and 100 packets/s and check only the most common ports of a very "
+                         "long range")
     pr.add_argument("--pn", dest="nmap_pn", action="store_true",
-                    help="skip host discovery (nmap -Pn): treat every address as up. "
-                         "Use for hosts that block ping; MUCH slower on a large CIDR.")
-    # Neither --fast nor --full given -> None -> auto by target size.
+                    help="skip host discovery (nmap -Pn). Use for hosts that block ping; "
+                         "MUCH slower on a large CIDR. With privileged scans nmap still "
+                         "leaves out, in a local range, every address that does not answer "
+                         "its ARP request")
+    # Neither --fast nor --full given -> None -> by target size and depth.
     pr.set_defaults(func=cmd_run, nmap_fast=None, nmap_timeout=None,
                     nmap_top_ports=None, nmap_timing=None)
+
+    pst = sub.add_parser("stop", help="ask the scan that is running to stop, whether the "
+                                      "dashboard, the front panel or a shell started it")
+    pst.set_defaults(func=cmd_stop)
 
     prep = sub.add_parser("report", help="render a report, or build the history index")
     prep.add_argument("run", nargs="?",
@@ -434,8 +849,12 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--no-nvd", action="store_true", help="skip the NVD CVE/CPE feeds")
     pv.add_argument("--no-epss", action="store_true", help="skip the EPSS scores")
     pv.add_argument("--no-kev", action="store_true", help="skip the CISA KEV catalog")
-    pv.add_argument("--year", type=int, metavar="YYYY",
-                    help="fetch only this NVD CVE year feed (faster partial build)")
+    pv.add_argument("--year", type=int, nargs="+", metavar="YYYY",
+                    help="refresh only these NVD CVE years; the other years already in "
+                         "the cache are kept")
+    pv.add_argument("--missing", action="store_true",
+                    help="fetch only the NVD CVE years the cache does not have yet, e.g. "
+                         "after an interrupted or partly failed sync")
     pv.set_defaults(func=cmd_vuln_sync)
 
     pids = sub.add_parser("ids-update",
@@ -448,6 +867,21 @@ def build_parser() -> argparse.ArgumentParser:
                               "(ONLINE, out-of-band; needs internet). Not run during a scan.")
     ppd.set_defaults(func=cmd_pd_update)
 
+    po = sub.add_parser("oui-update",
+                        help="refresh the list that tells who made a device (ONLINE, "
+                             "out-of-band; at most once a week). Not run during a scan.")
+    po.set_defaults(func=cmd_oui_update)
+
+    pf = sub.add_parser("feeds",
+                        help="show how old the CVE, IDS, template and maker data is, or "
+                             "refresh all of it")
+    pf.add_argument("--update", action="store_true",
+                    help="refresh the data (ONLINE; refused while a scan is running)")
+    pf.add_argument("--older-than", type=int, default=0, metavar="DAYS",
+                    help="with --update: leave alone what is less than DAYS days old "
+                         "(default 0: refresh everything)")
+    pf.set_defaults(func=cmd_feeds)
+
     pdash = sub.add_parser("dashboard", help="launch the web dashboard (needs auth)")
     pdash.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
     pdash.add_argument("--port", type=int, default=8000, help="port (default 8000)")
@@ -458,15 +892,18 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[list] = None) -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    setup_logging(level=logging.DEBUG if args.verbose else logging.INFO,
-                  logs_dir=Config.from_env().logs_dir)
-    try:
-        return args.func(args)
-    except KeyboardInterrupt:
-        print("\ninterrupted", file=sys.stderr)
-        return 130
+    with _service_environment(args.command) as added:
+        setup_logging(level=logging.DEBUG if args.verbose else logging.INFO,
+                      logs_dir=Config.from_env().logs_dir)
+        if added:
+            log.debug("from deploy/sentinel.env: %s", ", ".join(sorted(added)))
+        try:
+            return args.func(args)
+        except KeyboardInterrupt:
+            print("\ninterrupted", file=sys.stderr)
+            return 130
 
 
 if __name__ == "__main__":

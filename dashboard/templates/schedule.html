@@ -1,22 +1,31 @@
 {% extends "base.html" %}
 {% from "scan.html" import field with context %}
 {% block title %}Schedule{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/scan.css?v={{ asset_v }}">{% endblock %}
 {% block content %}
 <h1>Scheduled scans</h1>
 
 {% if msg == 'created' %}<div class="banner">Schedule created.</div>{% endif %}
 {% if msg == 'deleted' %}<div class="banner">Schedule deleted.</div>{% endif %}
+{% if save_problem %}<div class="banner warn">The schedules could not be saved: {{ save_problem }}. This list is
+  current, but after a restart it can show older times and last runs.</div>{% endif %}
 
 <div class="panel">
   <h2>New schedule</h2>
+  {% if not readonly %}
+  <p class="muted" style="font-size:13px;margin:0 0 12px">A schedule made here runs at depth {{ depth }}. To choose
+    another depth, a scope or alerts, use
+    <a href="/scan?workflow={{ workflow | urlencode }}">the scan launcher</a> and pick “Schedule” there.</p>
+  {% endif %}
   <form method="get" action="/schedule" class="toolbar" style="margin:0 0 8px">
     <label>Workflow&nbsp;
       <select name="workflow" onchange="this.form.submit()">
-        {% for wf in workflows %}<option value="{{ wf }}" {{ 'selected' if wf == workflow }}>{{ wf }}{% if offensive[wf] %} (offensive){% endif %}</option>{% endfor %}
+        {% for wf in workflows %}<option value="{{ wf }}" {{ 'selected' if wf == workflow }}>{{ wf | workflow_title }}{% if offensive[wf] %} (offensive){% endif %}</option>{% endfor %}
       </select>
     </label>
     <noscript><button class="btn sm" type="submit">Load</button></noscript>
   </form>
+  {% if descriptions[workflow] %}<p class="muted" style="font-size:13px;margin:0 0 14px">{{ descriptions[workflow] }}</p>{% endif %}
 
   {% if readonly %}
     <div class="banner warn">Read-only mode — scheduling is disabled.</div>
@@ -28,21 +37,29 @@
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     <input type="hidden" name="workflow" value="{{ workflow }}">
     <div style="margin-bottom:12px">
-      <label style="display:block;font-weight:600;font-size:13px">Target</label>
-      <input name="target" placeholder="IP / CIDR / host (blank = auto /24)" style="min-width:280px">
+      <label for="sched_target" style="display:block;font-weight:600;font-size:13px">Target</label>
+      <input id="sched_target" name="target" placeholder="address, range or host name" style="width:100%;max-width:300px">
+      <div class="muted" style="font-size:12px;margin-top:4px">{% if needs_target %}Blank scans the network the appliance is on when the schedule runs.
+        {%- else %}This workflow does not need a target.{% endif %}</div>
     </div>
     <fieldset style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px">
       <legend class="muted" style="font-size:12px;padding:0 6px">When</legend>
-      <label style="display:block;margin-bottom:6px"><input type="radio" name="kind" value="interval" checked> Every
+      <label class="f-tick" style="display:flex;margin-bottom:6px"><input type="radio" name="kind" value="interval" checked> Every
         <input type="number" name="every_hours" value="24" min="1" max="168" style="width:80px"> hours</label>
-      <label style="display:block"><input type="radio" name="kind" value="daily"> Daily at
-        <input type="time" name="at" value="03:00"> <span class="muted" style="font-size:12px">(Pi local time)</span></label>
+      <label class="f-tick" style="display:flex;margin-bottom:6px"><input type="radio" name="kind" value="daily"> Every day</label>
+      <label class="f-tick" style="display:flex;margin-bottom:6px"><input type="radio" name="kind" value="weekly"> Every
+        <select name="dow" aria-label="Day of the week">
+          {% for d in ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday') %}
+          <option value="{{ loop.index0 }}">{{ d }}</option>{% endfor %}
+        </select></label>
+      <label style="display:block">At
+        <input type="time" name="at" value="03:00"> <span class="muted" style="font-size:12px">for daily and weekly. The appliance's own time: it is {{ now_text }} there now.</span></label>
     </fieldset>
     {% for mod, specs in option_groups %}
-    <fieldset style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px">
-      <legend class="muted" style="font-size:12px;padding:0 6px">{{ mod }}</legend>
-      {% for spec in specs %}{{ field(spec) }}{% endfor %}
-    </fieldset>
+    <details class="f-block">
+      <summary style="cursor:pointer;font-weight:600;font-size:13px">Options: {{ module_titles.get(mod, mod) }}</summary>
+      <fieldset style="padding:12px 14px;margin-top:8px">{% for spec in specs %}{{ field(spec) }}{% endfor %}</fieldset>
+    </details>
     {% endfor %}
     <button class="btn primary" type="submit">Create schedule</button>
   </form>
@@ -54,15 +71,23 @@
   {% if schedules %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Workflow</th><th>Target</th><th>When</th><th>Next run</th><th>Last result</th><th></th></tr></thead>
+    <thead><tr><th>Workflow</th><th>Target</th><th>When</th><th>Next run</th><th>Last run</th><th></th></tr></thead>
     <tbody>
       {% for s in schedules %}
       <tr>
-        <td>{{ s.workflow }}</td>
+        <td>{{ s.workflow | workflow_title }}
+          {% if s.details %}<div class="muted" style="font-size:12px">{{ s.details | join(' · ') }}</div>{% endif %}</td>
         <td class="mono">{{ s.target or "(auto)" }}</td>
-        <td>{% if s.kind == 'daily' %}daily at {{ s.at }}{% else %}every {{ s.every_hours }}h{% endif %}</td>
-        <td class="mono"><time datetime="{{ s.next_run_iso.replace(' ', 'T') }}">{{ s.next_run_iso }}</time></td>
-        <td>{% if s.last_run_id %}<a href="/run/{{ s.last_run_id }}">view</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td>{{ s.when }}</td>
+        <td><time datetime="{{ s.next_run_iso }}">{{ s.next_run_text }}</time>
+          <div class="muted" style="font-size:12px">{{ s.next_run_text }}</div>
+          {% if s.queued %}<div style="font-size:12px;color:var(--orange)">Waiting for the running scan to finish</div>{% endif %}</td>
+        <td>{% if s.last_run_id %}<a href="/run/{{ s.last_run_id }}">view</a>
+            {% if s.last_run_at %}<div class="muted" style="font-size:12px"><time datetime="{{ s.last_run_at }}">{{ s.last_run_at }}</time></div>{% endif %}
+          {% else %}<span class="muted">not yet</span>{% endif %}
+          {% if s.last_problem %}<div style="font-size:12px;color:var(--orange)">{{ s.last_problem }}{% if s.last_problem_at %}
+            (<time datetime="{{ s.last_problem_at }}">{{ s.last_problem_at }}</time>){% endif %}</div>{% endif %}
+          {% if s.missed %}<div class="muted" style="font-size:12px">{{ s.missed }} missed in total</div>{% endif %}</td>
         <td>
           {% if not readonly %}
           <form method="post" action="/schedule/{{ s.id }}/delete" onsubmit="return confirm('Delete this schedule?')">
@@ -80,4 +105,27 @@
   <div class="empty">No schedules yet.</div>
   {% endif %}
 </div>
+<script>
+/* The preset chips next to a duration or channel field (drawn by scan.html's field
+   macro, whose own script is not on this page). */
+(function () {
+  "use strict";
+  function wire(attr, forAttr) {
+    document.querySelectorAll(".chips[data-" + forAttr + "]").forEach(function (box) {
+      var input = document.getElementById(box.getAttribute("data-" + forAttr));
+      if (!input) return;
+      var chips = box.querySelectorAll(".chip-btn");
+      function mark() {
+        chips.forEach(function (c) { c.classList.toggle("sel", c.getAttribute("data-" + attr) === input.value); });
+      }
+      box.addEventListener("click", function (e) {
+        var b = e.target.closest(".chip-btn"); if (!b) return;
+        input.value = b.getAttribute("data-" + attr); mark();
+      });
+      input.addEventListener("input", mark);
+    });
+  }
+  wire("dur", "dur-for"); wire("chan", "chan-for");
+})();
+</script>
 {% endblock %}

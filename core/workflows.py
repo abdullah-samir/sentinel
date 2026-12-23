@@ -6,13 +6,18 @@ under `steps`. The list *is* the execution order.
 """
 from __future__ import annotations
 
+import copy
 import logging
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import yaml
 
+from core.enrichment import resolve_options
+
 log = logging.getLogger("sentinel.workflows")
+
+_parsed: Dict[Path, tuple] = {}         # path -> (version of the file, its workflows)
 
 
 def workflows_path(config) -> Path:
@@ -21,12 +26,18 @@ def workflows_path(config) -> Path:
 
 def load_workflows(config) -> Dict[str, dict]:
     """Return the parsed workflows mapping. Empty dict if the file is missing
-    or malformed (the caller reports a clean error)."""
+    or malformed (the caller reports a clean error). The file is read again only when it
+    has changed: a dashboard page asks for it up to twenty times."""
     path = workflows_path(config)
     if not path.exists():
         log.error("workflows file not found: %s", path)
         return {}
     try:
+        st = path.stat()
+        version = (st.st_mtime_ns, st.st_size, st.st_ino)
+        known = _parsed.get(path)
+        if known and known[0] == version:
+            return copy.deepcopy(known[1])
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception as e:  # noqa: BLE001
         log.error("failed to parse %s: %s", path, e)
@@ -34,6 +45,7 @@ def load_workflows(config) -> Dict[str, dict]:
     if not isinstance(data, dict):
         log.error("workflows.yaml must be a mapping of name -> {steps: [...]}")
         return {}
+    _parsed[path] = (version, copy.deepcopy(data))
     return data
 
 
@@ -48,10 +60,18 @@ def steps_for(config, workflow: str) -> List[str]:
 
 def profile_for(config, workflow: str) -> str:
     """Return the enrichment profile a workflow declares (v4), or "" if none.
-    Additive: a workflow without a `profile:` key returns "" and the run falls
-    back to the stored/default profile (or legacy behavior)."""
+    :func:`depth_for` is what a run gets."""
     wf = load_workflows(config).get(workflow)
     if not isinstance(wf, dict):
         return ""
     prof = wf.get("profile", "")
     return str(prof) if prof else ""
+
+
+def depth_for(config, workflow: str, chosen: Optional[str] = None) -> str:
+    """The depth of a run of `workflow`, whoever starts it (scan page, schedule, command
+    line, front panel): the one `chosen` for it, else the workflow's own, else
+    SENTINEL_PROFILE, else the default. Always one of core.enrichment.PROFILES."""
+    return resolve_options(profile=str(chosen or ""),
+                           workflow_profile=profile_for(config, workflow),
+                           config=config).profile

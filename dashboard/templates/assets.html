@@ -1,42 +1,143 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}Assets{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/assets.css?v={{ asset_v }}">{% endblock %}
+
+{% macro when(ts) %}<time datetime="{{ ts }}">{{ ts }}</time>{% endmacro %}
+
+{% macro device_row(d) %}
+<li class="dev kind-{{ d.group }}{{ ' is-away' if d.state != 'here' }}" data-search="{{ d.search }}"
+    data-group="{{ d.group }}" data-state="{{ d.state }}"{% if d.attention %} data-attention="1"{% endif %}{% if d.new %} data-new="1"{% endif %}>
+  <span class="dev-ico" aria-hidden="true">{{ icon(d.icon) }}</span>
+  <div class="dev-name">
+    <a class="dev-link" href="{{ d.href }}">{{ d.title }}</a>
+    {% if d.new %}<span class="tag tag-new">New</span>{% endif %}
+    <div class="dev-sub">{{ d.what }}
+      {%- if d.twin %}{{ ' · ' if d.what }}same name as <a class="dev-over" href="{{ d.twin.href }}">{{ d.twin.ip }}</a>, perhaps {{ d.twin.why }}{% endif %}</div>
+  </div>
+  <div class="dev-addr">
+    <span class="vh">Address: </span><span class="mono{{ ' was' if not d.ip_now }}">{{ d.ip }}</span>
+    {% if not d.ip_now %}<div class="dev-sub">its last address, now used by another device</div>
+    {% elif d.former_ips %}<div class="dev-sub" title="{{ d.former_ips|join(', ') }}">{% if d.former_ips|length == 1 %}earlier {{ d.former_ips[0] }}{% else %}{{ d.former_ips|length }} earlier addresses{% endif %}</div>{% endif %}
+  </div>
+  <div class="dev-hw">
+    {% if d.kind == 'appliance' %}<span class="muted">this device</span>
+    {% elif d.mac %}<span class="vh">Hardware address: </span>{% if d.maker %}<div>{{ d.maker }}</div>{% elif d.private_mac %}<div title="A made-up hardware address, as phones use so that they cannot be followed">Private address</div>{% endif %}
+    <div class="mono dev-sub">{{ d.mac }}</div>
+    {% else %}<span class="muted">hardware address unknown</span>{% endif %}
+  </div>
+  <div class="dev-svc">
+    <span class="vh">Open services: </span>
+    {% for c in d.chips %}<span class="svc">{% if c.word %}{{ c.word }} {% endif %}<span class="mono">{{ c.ports[:3]|join(', ') }}{{ '…' if c.ports|length > 3 }}</span></span>{% endfor %}
+    {% if d.more_ports %}<span class="svc svc-more">+{{ d.more_ports }}</span>{% endif %}
+    {% if not d.chips %}<span class="muted">{{ 'nothing open' if d.scanned else 'ports not checked yet' }}</span>
+    {% elif not d.scanned %}<span class="muted">heard only, not scanned yet</span>{% endif %}
+  </div>
+  <div class="dev-risk"><span class="vh">Worst finding: </span><span class="risk risk-{{ d.worst }}">{{ d.worst|capitalize if d.worst != 'info' else 'Nothing found' if d.scanned else 'Not checked' }}</span></div>
+  <div class="dev-seen">{% if d.state == 'here' %}<span class="dot-on" aria-hidden="true"></span>Here when last checked{% else %}<span class="dot-off" aria-hidden="true"></span><div>{{ when(d.last_seen) }}{% if d.elsewhere %}<div class="dev-sub">on another network</div>{% endif %}</div>{% endif %}</div>
+</li>
+{% endmacro %}
+
+{% macro radio_table(rows, what) %}
+<div class="table-wrap"><table class="stacktable">
+  <thead><tr><th>{{ what }}</th><th>Hardware address</th><th>Signal</th><th>Last heard</th></tr></thead>
+  <tbody>{% for r in rows %}<tr>
+    <td data-label="{{ what }}"><a href="{{ r.href }}">{{ r.name or r.ssid or (r.maker ~ ' device' if r.maker else ('Private address' if r.private_mac else 'No name')) }}</a></td>
+    <td class="mono" data-label="Hardware address">{{ r.key }}</td>
+    <td data-label="Signal">{% if r.signal is not none %}{{ r.signal_word }} <span class="muted mono">{{ r.signal }} dBm</span>{% else %}—{% endif %}</td>
+    <td data-label="Last heard">{{ when(r.last_seen) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endmacro %}
+
 {% block content %}
-<h1>Assets ({{ hosts|length }})</h1>
-<div class="panel">
-  {% if hosts %}
-  <div class="toolbar"><input id="search" placeholder="filter hosts…"
-       oninput="var q=this.value.toLowerCase();document.querySelectorAll('#assets tr.hrow').forEach(function(t){t.style.display=t.textContent.toLowerCase().indexOf(q)!=-1?'':'none'})"
-       style="min-width:200px"></div>
-  <div class="table-wrap">
-  <table id="assets" class="stacktable">
-    <thead><tr>
-      <th>IP</th><th>MAC / vendor</th><th>Hostname</th><th>Open ports</th>
-      <th>Worst</th><th>Seen</th><th>Last seen</th>
-    </tr></thead>
-    <tbody>
-      {% for h in hosts %}
-      <tr class="hrow">
-        <td class="mono" data-label="IP"><a href="/assets/{{ h.key }}">{{ h.ip }}</a>
-          {% if h.ips|length > 1 %}<div class="muted" style="font-size:11px">{{ h.ips|join(', ') }}</div>{% endif %}</td>
-        <td class="mono" data-label="MAC / vendor">{{ h.mac or "—" }}{% if h.vendor %}<div class="muted" style="font-size:11px">{{ h.vendor }}</div>{% endif %}</td>
-        <td class="mono" data-label="Hostname">{{ h.hostname or "—" }}</td>
-        <td class="mono" data-label="Open ports">{{ h.open_ports|join(', ') if h.open_ports else "—" }}</td>
-        <td data-label="Worst"><span class="sev" style="color:{{ sev_color[h.worst] }}">{{ h.worst }}</span></td>
-        <td data-label="Seen">{{ h.times_seen }}</td>
-        <td class="mono" data-label="Last seen"><time datetime="{{ h.last_seen }}">{{ h.last_seen }}</time></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<div class="assets-page">
+<h1>Assets</h1>
+<nav class="tabs" aria-label="Kinds of assets">
+  <a href="/assets"{% if view == 'devices' %} aria-current="page"{% endif %}>{{ icon('server') }} Devices <span class="n">{{ counts.devices }}</span></a>
+  <a href="/assets?view=wifi"{% if view == 'wifi' %} aria-current="page"{% endif %}>{{ icon('wifi') }} Wi-Fi nearby <span class="n">{{ wifi.count }}</span></a>
+  {% if sensors %}<a href="/assets?view=sensors"{% if view == 'sensors' %} aria-current="page"{% endif %}>{{ icon('radio') }} Sensors <span class="n">{{ sensors|length }}</span></a>{% endif %}
+</nav>
+
+{% if view == 'wifi' %}
+<p class="lead">Radios heard on the air that are not one of your devices: mostly the neighbours. Nothing here is part of your network.
+  {% if wifi.joined %}{{ wifi.joined }} more belong to devices on the <a href="/assets">Devices</a> list and {{ 'is' if wifi.joined == 1 else 'are' }} shown there.{% endif %}</p>
+{% if not wifi.count %}<div class="panel"><div class="empty-state"><div class="es-ico">{{ icon('wifi', 'ic-lg') }}</div><h3>No Wi-Fi heard yet</h3><p>A Wi-Fi scan lists the networks around you here.</p></div></div>{% endif %}
+{% if wifi.networks %}
+<section class="panel"><h2>Networks ({{ wifi.networks|length }})</h2>
+  <ul class="nets">{% for n in wifi.networks %}
+    <li class="net{{ '' if n.recent else ' is-away' }}">
+      <span class="bars bars-{{ (n.signal_word or 'none')|replace(' ', '-') }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <div class="net-name"><a class="dev-link" href="{{ n.href }}">{{ n.ssid }}</a>
+        <div class="dev-sub">{% if n.signal is not none %}{{ n.signal_word }} signal{% else %}signal unknown{% endif %}{% if n.channels %} · channel {{ n.channels|join(', ') }}{% endif %}{% if n.radios|length > 1 %} · {{ n.radios|length }} access points{% endif %}</div></div>
+      <div>{% if n.security %}{% if n.security|upper in ('OPEN', 'OPN', 'NONE') %}<span class="risk risk-medium">No password</span>{% elif 'WEP' in n.security|upper %}<span class="risk risk-medium">WEP (broken)</span>{% else %}<span class="svc">{{ n.security }}</span>{% endif %}{% else %}<span class="muted">security unknown</span>{% endif %}</div>
+      <div class="dev-seen">{{ when(n.last_seen) }}</div>
+    </li>{% endfor %}</ul></section>
+{% endif %}
+{% if wifi.hidden %}
+<details class="panel fold"><summary>Networks that hide their name ({{ wifi.hidden|length }})</summary>
+  <p class="muted">An access point can leave its name out of its announcements. That is common and not a problem.</p>
+  {{ radio_table(wifi.hidden, 'Network') }}</details>
+{% endif %}
+{% if wifi.clients %}
+<details class="panel fold"><summary>Other people's phones and computers ({{ wifi.clients|length }})</summary>
+  <p class="muted">Devices heard talking on Wi-Fi that no scan has found on your network. Phones change these addresses often, so one phone can be several entries.</p>
+  {{ radio_table(wifi.clients, 'Device') }}</details>
+{% endif %}
+
+{% elif view == 'sensors' %}
+<p class="lead">Sensors that feed this appliance.</p>
+<section class="panel"><div class="table-wrap"><table class="stacktable">
+  <thead><tr><th>Sensor</th><th>Description</th><th>Worst finding</th><th>Last seen</th></tr></thead>
+  <tbody>{% for s in sensors %}<tr>
+    <td class="mono" data-label="Sensor"><a href="{{ s.href }}">{{ s.key }}</a></td>
+    <td data-label="Description">{{ s.hostname or s.label }}</td>
+    <td data-label="Worst finding"><span class="risk risk-{{ s.worst }}">{{ 'Nothing found' if s.worst == 'info' else s.worst|capitalize }}</span></td>
+    <td data-label="Last seen">{{ when(s.last_seen) }}</td></tr>{% endfor %}</tbody></table></div></section>
+
+{% else %}
+{% if not counts.all %}
+<div class="panel"><div class="empty-state">
+  <div class="es-ico">{{ icon('server', 'ic-lg') }}</div>
+  <h3>No hosts discovered</h3>
+  <p>Run a scan and every device it finds appears here, sorted by what it is.</p>
+  <a class="btn primary" href="/scan">{{ icon('scan') }} Run recon</a></div></div>
+{% else %}
+<p class="lead">One row per device, put together from every saved scan.{% if scan %} The last scan was {{ when(scan.started_at) }} (<a href="/run/{{ scan.run_id }}">report</a>, <a href="/topology?run={{ scan.run_id }}">map</a>).{% endif %}</p>
+<div class="tiles" role="group" aria-label="Show only">
+  <button type="button" class="tile" data-filter="here" aria-pressed="false"><b>{{ counts.here }}</b><span><i class="dot-on" aria-hidden="true"></i>here when last checked</span></button>
+  <button type="button" class="tile{{ ' tile-warn' if counts.attention }}" data-filter="attention" aria-pressed="false"><b>{{ counts.attention }}</b><span>{{ icon('alert') }}need{{ 's' if counts.attention == 1 }} a look</span></button>
+  <button type="button" class="tile" data-filter="new" aria-pressed="false"><b>{{ counts.new }}</b><span>{{ icon('plus') }}new this week</span></button>
+  <button type="button" class="tile" data-filter="away" aria-pressed="false"><b>{{ counts.devices - counts.here }}</b><span><i class="dot-off" aria-hidden="true"></i>not here when last checked</span></button>
+</div>
+<div class="bar">
+  <label class="find">{{ icon('scan') }}<span class="vh">Search devices</span>
+    <input id="asset-search" type="search" placeholder="Name, address, maker, service or port" autocomplete="off"></label>
+  <div class="chips" role="group" aria-label="Kind of device">
+    <button type="button" class="chip-btn sel" data-kind="" aria-pressed="true">All</button>
+    {% for g in groups %}<button type="button" class="chip-btn" data-kind="{{ g.key }}" aria-pressed="false">{{ g.label }}<span class="chip-n">{{ g.devices|length }}</span></button>{% endfor %}
   </div>
-  {% else %}
-  <div class="empty-state">
-    <div class="es-ico">{{ icon('server', 'ic-lg') }}</div>
-    <h3>No hosts discovered</h3>
-    <p>Run a recon scan and every host the sweep finds will appear here with its ports and worst finding.</p>
-    <a class="btn primary" href="/scan">{{ icon('scan') }} Run recon</a>
-  </div>
-  {% endif %}
+</div>
+<p id="asset-none" class="panel empty" hidden>No device matches. <button type="button" class="btn sm" id="asset-reset">Show all</button></p>
+{% for g in groups %}
+<details class="panel group kind-{{ g.key }}" data-group="{{ g.key }}" open>
+  <summary><span class="dev-ico" aria-hidden="true">{{ icon(g.icon) }}</span>
+    <span class="group-name">{{ g.label }} <span class="n">{{ g.devices|length }}</span></span>
+    <span class="group-about">{{ g.about }}</span>
+    <span class="fold-mark" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
+  <ul class="devs">{% for d in g.devices %}{{ device_row(d) }}{% endfor %}</ul>
+</details>
+{% endfor %}
+{% if old %}
+<details class="panel group is-old" data-group="old">
+  <summary><span class="dev-ico" aria-hidden="true">{{ icon('calendar') }}</span>
+    <span class="group-name">Not seen lately <span class="n">{{ old|length }}</span></span>
+    <span class="group-about">Missing from the scans for more than two weeks. They may be switched off, or gone for good.</span>
+    <span class="fold-mark" aria-hidden="true">{{ icon('chevron-down') }}</span></summary>
+  <ul class="devs">{% for d in old %}{{ device_row(d) }}{% endfor %}</ul>
+</details>
+{% endif %}
+<script src="/static/js/assets-page.js?v={{ asset_v }}"></script>
+{% endif %}
+{% endif %}
 </div>
 {% endblock %}

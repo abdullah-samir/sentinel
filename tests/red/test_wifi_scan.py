@@ -2,9 +2,13 @@
 mocked; NO live radio, no real monitor-mode changes, no subprocess to a radio."""
 from __future__ import annotations
 
+import struct
 import subprocess
 
+import pytest
+
 from core import registry
+from core.baseline import RunRecord
 from core.config import Config
 from core.context import RunContext
 from core.events import EventBus
@@ -18,19 +22,20 @@ from plugins.red.wifi_scan import WifiScan, _parse_airodump_csv
 
 
 # A realistic airodump-ng CSV: an AP table then a station table. One WPA2, one
-# OPEN, one WEP, one WPA2 with WPS=1, plus two clients (one unassociated).
+# OPEN, one WEP, another WPA2, plus two clients (one unassociated). WPS is not in
+# this file format (the scan reads it from the captured beacons).
 SAMPLE_CSV = (
     "\r\n"
     "BSSID, First time seen, Last time seen, channel, Speed, Privacy, Cipher, "
-    "Authentication, Power, # beacons, # IV, LAN IP, ID-length, ESSID, Key, WPS\r\n"
+    "Authentication, Power, # beacons, # IV, LAN IP, ID-length, ESSID, Key\r\n"
     "AA:AA:AA:AA:AA:01, 2026-10-28 10:00:00, 2026-10-28 10:05:00, 6, 54, WPA2, CCMP, "
-    "PSK, -40, 120, 0, 0.0.0.0, 7, HomeNet, , 0\r\n"
+    "PSK, -40, 120, 0, 0.0.0.0, 7, HomeNet, \r\n"
     "AA:AA:AA:AA:AA:02, 2026-10-28 10:00:00, 2026-10-28 10:05:00, 11, 54, OPN, , , "
-    "-55, 80, 0, 0.0.0.0, 8, FreeWiFi, , 0\r\n"
+    "-55, 80, 0, 0.0.0.0, 8, FreeWiFi, \r\n"
     "AA:AA:AA:AA:AA:03, 2026-10-28 10:00:00, 2026-10-28 10:05:00, 1, 11, WEP, WEP, , "
-    "-60, 40, 12, 0.0.0.0, 6, OldNet, , 0\r\n"
+    "-60, 40, 12, 0.0.0.0, 6, OldNet, \r\n"
     "AA:AA:AA:AA:AA:04, 2026-10-28 10:00:00, 2026-10-28 10:05:00, 6, 54, WPA2, CCMP, "
-    "PSK, -45, 95, 0, 0.0.0.0, 7, RouterX, , 1\r\n"
+    "PSK, -45, 95, 0, 0.0.0.0, 7, RouterX, \r\n"
     "\r\n"
     "Station MAC, First time seen, Last time seen, Power, # packets, BSSID, Probed ESSIDs\r\n"
     "CC:CC:CC:CC:CC:01, 2026-10-28 10:01:00, 2026-10-28 10:05:00, -50, 22, "
@@ -99,8 +104,6 @@ def test_parse_airodump_csv():
     assert by_bssid["AA:AA:AA:AA:AA:01"]["signal"] == "-40"
     assert by_bssid["AA:AA:AA:AA:AA:02"]["encryption"] == "OPEN"   # OPN normalised
     assert by_bssid["AA:AA:AA:AA:AA:03"]["encryption"] == "WEP"
-    assert by_bssid["AA:AA:AA:AA:AA:04"]["wps"] is True
-    assert by_bssid["AA:AA:AA:AA:AA:01"]["wps"] is False
     assert clients[0]["mac"] == "CC:CC:CC:CC:CC:01"
     assert clients[0]["bssid"] == "AA:AA:AA:AA:AA:01"
 
@@ -110,29 +113,214 @@ def test_parse_empty_is_safe():
     assert _parse_airodump_csv("garbage\nlines\n") == ([], [])
 
 
-# --- full run: assets + findings ------------------------------------------
-def test_run_emits_assets_and_findings(tmp_path, monkeypatch):
-    cap = {}
-    wire(monkeypatch, airodump=_fake_airodump(SAMPLE_CSV, cap))
-    ctx = make_ctx(tmp_path, wifi_scan_seconds=3)
+def test_name_with_commas_and_control_characters_is_put_together():
+    csv = SAMPLE_CSV.replace("HomeNet, \r\n", "Cafe, Bar, \"Best\"\x07, \r\n")
+    aps, _ = _parse_airodump_csv(csv)
+    assert aps[0]["essid"] == 'Cafe, Bar, "Best"' and aps[1]["essid"] == "FreeWiFi"
+
+
+def test_unknown_encryption_is_not_open():
+    # airodump leaves Privacy empty for a network it only overheard traffic of
+    aps, _ = _parse_airodump_csv(SAMPLE_CSV.replace("54, OPN, , ,", "-1, , , ,"))
+    assert aps[1]["encryption"] == ""
+
+
+# --- WPS from the captured beacons ----------------------------------------
+def _beacon(bssid, *, wps=None, locked=False, subtype=8):
+    mac = bytes.fromhex(bssid.replace(":", ""))
+    ies = b"\x00\x03Lab" + b"\xdd\x05\x00\x50\xf2\x02\x01"         # SSID, then a WMM element
+    if wps is not None:
+        attrs = struct.pack("!HHB", 0x104A, 1, 0x10) + struct.pack("!HHB", 0x1044, 1, wps)
+        if locked:
+            attrs += struct.pack("!HHB", 0x1057, 1, 1)
+        ies += bytes([221, 4 + len(attrs)]) + b"\x00\x50\xf2\x04" + attrs
+    return bytes([subtype << 4, 0]) + b"\0\0" + b"\xff" * 6 + mac + mac + b"\0\0" \
+        + b"\0" * 12 + ies
+
+
+def _pcap(*frames, link=105, order="<"):
+    head = struct.pack(order + "IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link)
+    return head + b"".join(struct.pack(order + "IIII", 0, 0, len(f), len(f)) + f for f in frames)
+
+
+@pytest.mark.parametrize("link,order,wrap", [
+    (105, "<", b""), (105, ">", b""), (127, "<", b"\x00\x00\x0c\x00" + b"\0" * 8)])
+def test_wps_is_read_from_beacons(tmp_path, link, order, wrap):
+    cap = tmp_path / "x.cap"
+    cap.write_bytes(_pcap(
+        wrap + _beacon("02:00:00:00:00:01", wps=2),
+        wrap + _beacon("02:00:00:00:00:02", wps=1, locked=True, subtype=5),
+        wrap + _beacon("02:00:00:00:00:03"),
+        wrap + b"\x08\x42" + _beacon("02:00:00:00:00:04", wps=2)[2:],     # a data frame
+        link=link, order=order))
+    assert mod._wps_from_capture(cap) == {"02:00:00:00:00:01": {"locked": False},
+                                          "02:00:00:00:00:02": {"locked": True}}
+
+
+def test_damaged_capture_yields_what_was_readable(tmp_path):
+    cap = tmp_path / "x.cap"
+    good = _pcap(_beacon("02:00:00:00:00:01", wps=2))
+    cap.write_bytes(good + b"\0" * 9)
+    assert set(mod._wps_from_capture(cap)) == {"02:00:00:00:00:01"}
+    cap.write_bytes(good + struct.pack("<IIII", 0, 0, 0xFFFFFFFF, 0))
+    assert set(mod._wps_from_capture(cap)) == {"02:00:00:00:00:01"}
+    for junk in (b"", b"BSSID, not a pcap at all......", _pcap(b"\x80", b"", link=105),
+                 _pcap(_beacon("02:00:00:00:00:01", wps=2), link=1)):
+        cap.write_bytes(junk)
+        assert mod._wps_from_capture(cap) == {}
+    assert mod._wps_from_capture(tmp_path / "absent.cap") == {}
+    # an element that claims to be longer than the frame
+    cap.write_bytes(_pcap(_beacon("02:00:00:00:00:01") + b"\xdd\xff\x00\x50\xf2\x04\x10"))
+    assert mod._wps_from_capture(cap) == {}
+
+
+# --- whose network is it? --------------------------------------------------
+LAB_CSV = SAMPLE_CSV.replace("AA:AA:AA:AA:AA:0", "02:AA:00:00:00:0").replace(
+    "CC:CC:CC:CC:CC:0", "02:CC:00:00:00:0")
+AP = "02:AA:00:00:00:0"
+
+
+def _scan(tmp_path, monkeypatch, *, csv=LAB_CSV, cap=b"", hosts=(), link="", discovery=None,
+          own_macs=(), **cfg):
+    """One wifi_scan.run() over a canned capture. Returns the store."""
+    def airodump(self, ctx, iface, outdir, duration, channel):
+        (outdir / "scan-01.csv").write_text(csv, encoding="utf-8")
+        (outdir / "scan-01.cap").write_bytes(cap)
+    wire(monkeypatch, airodump=airodump)
+    monkeypatch.setattr(mod, "_wifi_interfaces", lambda: ["wlan0", "wlan1"])
+    monkeypatch.setattr(mod, "_own_macs", lambda: set(own_macs))
+    monkeypatch.setattr(mod, "_run_cmd", lambda args, timeout=10: (
+        0, link if args == ["iw", "dev", "wlan0", "link"] else ""))
+    ctx = make_ctx(tmp_path, wifi_scan_seconds=1, **cfg)
+    for h in hosts:
+        ctx.store.add_asset(**h)
+    if discovery is not None:
+        ctx.store.annotate("discovery", discovery)
     WifiScan().run(ctx)
+    assert not any(f.type == "module_error" for f in ctx.store.findings())
+    return ctx.store
 
-    assets = ctx.store.assets()
-    aps = [a for a in assets if a.kind == "wifi_ap"]
-    clients = [a for a in assets if a.kind == "wifi_client"]
-    assert len(aps) == 4 and len(clients) == 2
-    home = next(a for a in aps if a.ip == "AA:AA:AA:AA:AA:01")
-    assert home.ssid == "HomeNet" and home.channel == "6"
-    assert home.encryption == "WPA2" and home.signal == "-40" and home.alive
 
-    findings = ctx.store.findings()
-    types = sorted(f.type for f in findings)
-    assert "wifi_open" in types and "wifi_wep" in types and "wifi_wps" in types
-    sev = {f.type: f.severity for f in findings}
-    assert sev["wifi_open"] == "medium" and sev["wifi_wep"] == "medium"
-    assert sev["wifi_wps"] == "low"
-    # no finding for the plain WPA2 AP (AA:01); WPA2+WPS (AA:04) only yields a wps finding
-    assert not any(f.target == "AA:AA:AA:AA:AA:01" for f in findings)
+def _by_type(store):
+    out = {}
+    for f in store.findings():
+        out.setdefault(f.type, []).append(f)
+    return out
+
+
+def test_neighbours_are_surroundings_not_findings(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch, cap=_pcap(_beacon(AP + "4", wps=2)))
+    note, = store.findings()                         # open, WEP and WPS ones: one line
+    assert (note.type, note.severity) == ("wifi_neighbours", "info")
+    assert note.title.startswith("4 Wi-Fi network(s)") and "2 of them" in note.detail
+    aps = {a.ip: a for a in store.assets() if a.kind == "wifi_ap"}
+    assert len(aps) == 4                             # still listed, with what was seen
+    assert aps[AP + "2"].encryption == "OPEN"
+    assert aps[AP + "2"].extra["network"] == "neighbour" and aps[AP + "4"].extra["wps"] == "on"
+    assert aps[AP + "1"].ssid == "HomeNet" and aps[AP + "1"].signal == "-40"
+
+
+def test_listed_networks_are_assessed(tmp_path, monkeypatch):
+    # by name and by BSSID, in any spelling
+    store = _scan(tmp_path, monkeypatch, cap=_pcap(_beacon(AP + "4", wps=2)),
+                  wifi_own_networks="FreeWiFi, 02-aa-00-00-00-03 ,RouterX")
+    found = _by_type(store)
+    assert [(f.severity, f.target) for f in found["wifi_open"]] == [("medium", AP + "2")]
+    assert [(f.severity, f.target) for f in found["wifi_wep"]] == [("medium", AP + "3")]
+    assert [(f.severity, f.target) for f in found["wifi_wps"]] == [("low", AP + "4")]
+    assert "own_network" in found["wifi_open"][0].tags
+    assert found["wifi_neighbours"][0].title.startswith("1 ")
+
+
+def test_locked_wps_is_only_noted(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch, wifi_own_networks="RouterX",
+                  cap=_pcap(_beacon(AP + "4", wps=2, locked=True)))
+    found, = _by_type(store)["wifi_wps"]
+    assert found.severity == "info" and "locked" in found.title
+
+
+def test_the_network_the_appliance_is_on_is_the_labs(tmp_path, monkeypatch):
+    link = "Connected to 02:aa:00:00:00:01 (on wlan0)\n\tSSID: FreeWiFi\n\tfreq: 2437\n"
+    store = _scan(tmp_path, monkeypatch, link=link)
+    aps = {a.ip: a.extra["network"] for a in store.assets() if a.kind == "wifi_ap"}
+    # the very access point, and another one using the same name (a second one, or a fake)
+    assert aps == {AP + "1": "own", AP + "2": "own", AP + "3": "neighbour",
+                   AP + "4": "neighbour"}
+    assert _by_type(store)["wifi_open"][0].target == AP + "2"
+
+
+def _iw_shows(name):
+    """What `iw dev X link` prints for a network name (its print_ssid_escaped)."""
+    raw = name.encode()
+    return "".join(chr(c) if 0x21 <= c <= 0x7e and c != 0x5c
+                   or c == 0x20 and 0 < i < len(raw) - 1 else f"\\x{c:02x}"
+                   for i, c in enumerate(raw))
+
+
+@pytest.mark.parametrize("name", ["Café-Lab", "شبكة المعمل", "Lab\\Net", "Lab Net", " Lab "])
+def test_the_labs_network_is_known_by_name_whatever_its_letters(tmp_path, monkeypatch, name):
+    # iw escapes what is not ASCII, airodump does not: such names never matched, and an open
+    # access point of the lab was counted as a neighbour's
+    link = f"Connected to 02:aa:00:00:00:01 (on wlan0)\n\tSSID: {_iw_shows(name)}\n\tfreq: 2437\n"
+    store = _scan(tmp_path, monkeypatch, link=link, csv=LAB_CSV.replace("FreeWiFi", name))
+    second = next(a for a in store.assets() if a.ip == AP + "2")
+    assert second.extra["network"] == "own" and second.ssid == name.strip()
+    assert [f.target for f in _by_type(store)["wifi_open"]] == [AP + "2"]
+
+
+def test_an_access_point_that_is_a_scanned_host_is_the_labs(tmp_path, monkeypatch):
+    # a router numbers its LAN port and its radios in a row (core.device_kinds.same_device)
+    store = _scan(tmp_path, monkeypatch, hosts=[
+        {"ip": "10.0.0.1", "mac": "00:AA:00:00:00:09"}, {"ip": "10.0.0.2", "mac": ""},
+        {"ip": "10.0.0.3", "mac": "00:AB:00:00:00:02"}])
+    aps = {a.ip: a for a in store.assets() if a.kind == "wifi_ap"}
+    assert aps[AP + "2"].extra["network"] == "own"
+    assert "10.0.0.1" in aps[AP + "2"].extra["own_because"]
+
+
+# --- clients and the hosts recon found -------------------------------------
+def test_client_that_is_a_known_host_is_that_host(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch, hosts=[
+        {"ip": "10.0.0.7", "mac": "02:cc:00:00:00:01", "alive": True,
+         "extra": {"identity": {"names": []}}}])
+    host = next(a for a in store.assets() if a.ip == "10.0.0.7")
+    assert host.extra["wifi"] == {"role": "client", "ap": AP + "1", "ssid": "HomeNet",
+                                  "channel": "6", "signal": "-50", "seen_by": "airodump-ng"}
+    assert "identity" in host.extra
+    assert [a.ip for a in store.assets() if a.kind == "wifi_client"] == ["02:CC:00:00:00:02"]
+
+
+def test_client_keeps_the_access_point_it_is_on(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch)
+    one, two = [a for a in store.assets() if a.kind == "wifi_client"]
+    assert one.extra["bssid"] == AP + "1" and one.ssid == "HomeNet" and one.signal == "-50"
+    assert one.extra["network"] == "neighbour" and one.extra["private_mac"] is True
+    assert "bssid" not in two.extra and two.ssid == ""          # "(not associated)"
+
+
+def test_repeater_mac_is_not_pinned_on_one_of_its_hosts(tmp_path, monkeypatch):
+    mac = "02:CC:00:00:00:01"
+    store = _scan(tmp_path, monkeypatch, hosts=[{"ip": "10.0.0.7", "mac": mac},
+                                                {"ip": "10.0.0.8", "mac": mac}])
+    radio = next(a for a in store.assets() if a.ip == mac)
+    assert radio.extra["answers_for"] == ["10.0.0.7", "10.0.0.8"]
+    assert not any("wifi" in a.extra for a in store.assets())
+
+
+def test_the_appliances_own_radio_is_not_a_device(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch, own_macs=["02:CC:00:00:00:01"])
+    assert [a.ip for a in store.assets() if a.kind == "wifi_client"] == ["02:CC:00:00:00:02"]
+
+
+def test_known_host_that_did_not_answer_but_is_on_air_is_named(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch, discovery={"known_unresponsive": [
+        {"ip": "10.0.0.60", "mac": "02:cc:00:00:00:02"},
+        {"ip": "10.0.0.61", "mac": "02:cc:00:00:00:44"}, "junk", {"ip": "10.0.0.62"}]})
+    found, = _by_type(store)["wifi_known_host_on_air"]
+    assert found.severity == "info" and "10.0.0.60" in found.evidence
+    assert "10.0.0.61" not in found.evidence
+    radio = next(a for a in store.assets() if a.ip == "02:CC:00:00:00:02")
+    assert radio.extra["known_as"] == "10.0.0.60"
 
 
 # --- monitor enable/restore + cleanup + no airmon-ng ----------------------
@@ -245,7 +433,7 @@ class _FakeProc:
 
 def test_airodump_args_are_passive(tmp_path, monkeypatch):
     """The real _run_airodump must build a PASSIVE airodump-ng command — no
-    deauth/injection, no airmon/aireplay — writing only CSV."""
+    deauth/injection, no airmon/aireplay — writing only its CSV and what it heard."""
     recorded = {}
 
     def fake_popen(args, **kw):
@@ -258,7 +446,7 @@ def test_airodump_args_are_passive(tmp_path, monkeypatch):
     WifiScan()._run_airodump(ctx, "wlan1", tmp_path, duration=1, channel="6")
     args = recorded["args"]
     assert args[0] == "airodump-ng" and args[-1] == "wlan1"
-    assert "--output-format" in args and "csv" in args
+    assert args[args.index("--output-format") + 1] == "pcap,csv"
     assert args[args.index("-c") + 1] == "6"                 # channel lock passed through
     # Scan the COMMAND flags for forbidden tokens, excluding the -w output-prefix
     # value (a filesystem path the operator doesn't control — it can legitimately
@@ -284,6 +472,39 @@ def test_airodump_sudo_wrapped_when_nonroot(tmp_path, monkeypatch):
     assert args[:3] == ["sudo", "-n", "airodump-ng"] and args[-1] == "wlan1"
 
 
+class _DeadProc(_FakeProc):
+    """airodump that gives up at once (adapter unplugged, capture not permitted)."""
+    def wait(self, timeout=None):
+        return 1
+
+
+def test_airodump_that_ends_by_itself_is_reported(tmp_path, monkeypatch):
+    wire(monkeypatch, iface="wlan1")
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda args, **kw: _DeadProc())
+    ctx = make_ctx(tmp_path, wifi_scan_seconds=30)
+    WifiScan().run(ctx)
+    found, = ctx.store.findings()                  # and no advice to change the driver
+    assert found.type == "module_error" and "exit code 1" in found.detail
+
+
+def test_operator_stop_ends_the_capture(tmp_path, monkeypatch):
+    proc = _FakeProc()
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda args, **kw: proc)
+    ctx = make_ctx(tmp_path)
+    ctx.should_stop = lambda: True
+    assert WifiScan()._run_airodump(ctx, "wlan1", tmp_path, duration=3600, channel="") == ""
+    assert proc._stopped
+
+
+def test_capture_that_grows_too_large_ends_early(tmp_path, monkeypatch):
+    proc = _FakeProc()
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda args, **kw: proc)
+    monkeypatch.setattr(mod, "_MAX_CAPTURE_BYTES", 10)
+    (tmp_path / "scan-01.cap").write_bytes(b"x" * 11)
+    assert WifiScan()._run_airodump(make_ctx(tmp_path), "wlan1", tmp_path, 3600, "") == ""
+    assert proc._stopped
+
+
 def test_zero_frames_emits_diagnostic(tmp_path, monkeypatch):
     """A scan that enables monitor but captures nothing emits an actionable
     diagnostic (the rtl8xxxu monitor-RX limitation), not a silent empty result."""
@@ -300,6 +521,15 @@ def test_zero_frames_emits_diagnostic(tmp_path, monkeypatch):
              if f.type == "module_status" and "no frames" in f.title.lower()]
     assert diags and "rtl8xxxu" in diags[0].detail
     assert not [a for a in ctx.store.assets()]      # genuinely zero assets
+    # Nobody listened, so an open network that an earlier scan found is not repaired by this one.
+    run = {**ctx.store.to_dict(), "stats": {"steps": [{"module": "red.wifi_scan", "status": "ran"}]}}
+    assert RunRecord(run).module_checked("red.wifi_scan") is False
+
+    # Stopped by the operator before anything was heard: that says nothing about the driver.
+    ctx = make_ctx(tmp_path, wifi_scan_seconds=3)
+    ctx.should_stop = lambda: True
+    WifiScan().run(ctx)
+    assert ctx.store.findings() == []
 
 
 # --- self-lockout guard ---------------------------------------------------

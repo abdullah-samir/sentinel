@@ -102,7 +102,7 @@ def test_readonly_blocks_launch(tmp_path):
     _, _, app = _env(tmp_path, readonly=True)
     c = TestClient(app)
     csrf = _login(c)
-    r = c.post("/run/vuln_audit", data={"target": "10.10.1.0/24",
+    r = c.post("/run/vuln_audit", data={"target": "10.77.1.0/24",
                                         "profile": "paranoid", "csrf": csrf},
                follow_redirects=False)
     assert r.status_code == 403                             # read-only: scans disabled

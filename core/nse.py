@@ -5,20 +5,24 @@ Pure + dependency-free: a curated service-type -> NSE-script registry and an
 nmap XML parser. The plugin ``red.nse_enum`` shells out to nmap with the scripts
 this module selects; everything here is unit-tested from canned XML.
 
-Only the safe / default / discovery / vuln NSE categories are ever offered, and
-only the subset the run enabled (``nse_categories``). Any script flagged
-``intrusive`` is withheld unless the EXISTING offensive gate is open.
+The curated catalog covers the safe / default / discovery / vuln categories, and offers
+only the subset the run enabled (``nse_categories``). A script flagged ``intrusive`` is
+withheld unless the EXISTING offensive gate is open. Scripts of every other category come
+from nmap's own database, as explicit ids (:func:`resolve_scripts`).
 """
 from __future__ import annotations
 
+import fnmatch
+import os
+import re
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Optional
+from dataclasses import dataclass
+from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 
-# The curated, service-aware catalog below only vets these four "safe-ish"
-# categories. Everything else runs as raw `nmap --script <category>` tokens,
-# gated behind the offensive (lab-authorization) gate — see plugins/red/nse_enum.
+# The curated, service-aware catalog below only vets these four "safe-ish" categories.
+# The scripts of all others are resolved from nmap's script database, and the gated ones
+# need the offensive (lab-authorization) gate — see plugins/red/nse_enum.
 NSE_CATEGORIES: FrozenSet[str] = frozenset({"safe", "default", "discovery", "vuln"})
 CURATED_NSE_CATEGORIES: FrozenSet[str] = NSE_CATEGORIES
 
@@ -43,7 +47,7 @@ NSE_CATEGORY_META: "OrderedDict[str, dict]" = OrderedDict([
                    "danger": "caution", "gated": False}),
     ("auth",      {"desc": "Test authentication: anonymous access and default/guessable creds.",
                    "danger": "caution", "gated": True}),
-    ("external",  {"desc": "Sends target data to THIRD-PARTY services (whois, Shodan…). Privacy risk.",
+    ("external",  {"desc": "Send data about your devices to other companies on the internet.",
                    "danger": "caution", "gated": True}),
     ("intrusive", {"desc": "May crash services, use heavy resources, or look hostile to an IDS.",
                    "danger": "caution", "gated": True}),
@@ -73,13 +77,13 @@ FORBIDDEN_NSE_CATEGORIES: FrozenSet[str] = frozenset({"external"})
 DEFAULT_ON_NSE_CATEGORIES: FrozenSet[str] = frozenset(
     c for c, m in NSE_CATEGORY_META.items()
     if m["danger"] != "danger" and c not in SCOPE_LEAKY_NSE_CATEGORIES)
-# The crash/compromise + scope-leaky tiers, for UI + estimate (intrusive) reasoning.
-DANGEROUS_NSE_CATEGORIES: FrozenSet[str] = ALL_NSE_CATEGORIES - DEFAULT_ON_NSE_CATEGORIES
 
 
 def nse_category_meta_public() -> List[dict]:
-    """Ordered ``[{name, desc, danger, gated}]`` for the launcher's NSE picker."""
-    return [{"name": k, **v} for k, v in NSE_CATEGORY_META.items()]
+    """Ordered ``[{name, desc, danger, gated, never}]`` for the launcher's NSE picker;
+    ``never`` marks what does not run on this appliance even when it is chosen."""
+    return [{"name": k, **v, "never": k in FORBIDDEN_NSE_CATEGORIES}
+            for k, v in NSE_CATEGORY_META.items()]
 
 
 def permitted_categories(categories, *, gate_ok: bool) -> List[str]:
@@ -92,12 +96,141 @@ def permitted_categories(categories, *, gate_ok: bool) -> List[str]:
     return sorted(c for c in cats if gate_ok or not NSE_CATEGORY_META[c]["gated"])
 
 
-def extra_categories(categories, *, gate_ok: bool) -> List[str]:
-    """Permitted categories OUTSIDE the curated catalog — run as raw nmap
-    ``--script <category>`` tokens alongside the vetted service-aware scripts, so
-    e.g. ``exploit``/``dos``/``brute`` genuinely execute (when the gate allows)."""
-    return [c for c in permitted_categories(categories, gate_ok=gate_ok)
-            if c not in CURATED_NSE_CATEGORIES]
+# --------------------------------------------------------------------------- #
+# nmap's own script database: resolve a category selection to EXPLICIT script ids
+# --------------------------------------------------------------------------- #
+# Handing nmap a raw category is not a safe way to select scripts: a script carries
+# SEVERAL categories, so ``--script safe,discovery`` also runs the scripts tagged
+# ``external`` (vulners / whois / dns-blacklist send target data to third parties)
+# and ``--script intrusive`` also runs the ones tagged ``dos`` / ``fuzzer`` /
+# ``brute`` (smb-flood, dns-fuzz). nmap's boolean selector cannot express a long
+# exclusion list either (its grammar overflows: "too many pending calls/choices").
+# So the selection is resolved here, against nmap's script.db, into an explicit
+# list of script ids with every unwanted category and script removed.
+_SCRIPT_DB_PATHS: Tuple[str, ...] = (
+    "/usr/share/nmap/scripts/script.db",
+    "/usr/local/share/nmap/scripts/script.db",
+    "/opt/homebrew/share/nmap/scripts/script.db",
+)
+_ENTRY_RE = re.compile(
+    r'Entry\s*\{\s*filename\s*=\s*"([^"]+?)\.nse"\s*,\s*categories\s*=\s*\{([^}]*)\}')
+_script_db_cache: Dict[Tuple[str, float], Dict[str, FrozenSet[str]]] = {}
+
+# The crash / compromise tier: never selected implicitly by another category.
+CRASH_TIER_NSE_CATEGORIES: FrozenSet[str] = frozenset({"dos", "fuzzer", "brute", "exploit"})
+
+# What a per-host ENRICHMENT pass (recon stage 4) must not pull in by accident when
+# it asks for "default / safe / discovery": third-party lookups, L2 broadcasts
+# (those belong to one run-level pass, not one per host), and anything that can
+# disturb the target.
+RECON_EXCLUDED_NSE_CATEGORIES: FrozenSet[str] = (
+    FORBIDDEN_NSE_CATEGORIES | CRASH_TIER_NSE_CATEGORIES | frozenset({"broadcast", "intrusive"}))
+
+# Scripts that are "safe" by category but wrong for a bounded per-host pass:
+# slow statistical probes, pre-rule scripts that hunt for NEW targets, spiders with
+# little signal, and output that only restates what the port table already says.
+RECON_DENIED_SCRIPTS: Tuple[str, ...] = (
+    "qscan", "firewalk", "path-mtu", "ipidseq", "fcrdns", "port-states",
+    "reverse-index", "resolveall", "url-snarf", "eap-info", "ip-forwarding",
+    "http-fetch", "http-useragent-tester", "http-referer-checker",
+    "http-mobileversion-checker", "http-comments-displayer", "http-grep",
+    "targets-*", "broadcast-*", "multicast-*", "lltd-discovery", "mrinfo",
+    "knx-gateway-discover", "llmnr-resolve", "ipv6-node-info", "ipv6-multicast-mld-list",
+)
+
+
+def script_db(path: str = "") -> Dict[str, FrozenSet[str]]:
+    """``{script id: categories}`` from nmap's ``script.db``. Looks in the usual
+    install locations (or `path`); cached per file version; ``{}`` when nmap's
+    scripts are not installed — callers then fall back to a category expression."""
+    candidates = [path] if path else list(_SCRIPT_DB_PATHS)
+    for cand in candidates:
+        try:
+            mtime = os.path.getmtime(cand)
+        except OSError:
+            continue
+        key = (cand, mtime)
+        if key not in _script_db_cache:
+            db: Dict[str, FrozenSet[str]] = {}
+            try:
+                with open(cand, "r", encoding="utf-8", errors="replace") as fh:
+                    for sid, cats in _ENTRY_RE.findall(fh.read()):
+                        db[sid] = frozenset(c.strip().strip('"').lower()
+                                            for c in cats.split(",") if c.strip())
+            except OSError:
+                db = {}
+            _script_db_cache.clear()
+            _script_db_cache[key] = db
+        return _script_db_cache[key]
+    return {}
+
+
+def _words(value: Iterable[str]) -> FrozenSet[str]:
+    """The trimmed, lower-case words of an exclusion or deny list. One bare string is the
+    comma- or space-separated list it spells: read letter by letter it would exclude
+    nothing, and exactly what the caller meant to keep out would run."""
+    if isinstance(value, str):
+        value = value.replace(",", " ").split()
+    return frozenset(str(v).strip().lower() for v in value or ()) - {""}
+
+
+def _denied(sid: str, deny: Iterable[str]) -> bool:
+    return any(sid == d or (("*" in d or "?" in d) and fnmatch.fnmatchcase(sid, d))
+               for d in deny)
+
+
+def resolve_scripts(selection: Iterable[str], *, exclude_categories: Iterable[str] = (),
+                    deny: Iterable[str] = (),
+                    db: Optional[Dict[str, FrozenSet[str]]] = None) -> List[str]:
+    """Explicit, sorted script ids for a `selection` of NSE categories and/or script
+    ids (``*`` wildcards allowed), with every script that carries an excluded
+    category — or matches the `deny` list — removed.
+
+    A category the caller put in the selection is never also excluded (asking for
+    ``vuln`` runs vuln scripts), and a script named outright bypasses the
+    exclusions and the deny list (it is an explicit choice) — EXCEPT the forbidden
+    categories (``external``), which never run on this appliance however they
+    were asked for. Returns ``[]`` when the script database is unavailable, and for
+    a `selection` that is one bare string: its letters would be the tokens, and the
+    ``*`` of ``"http-*"`` alone selects every script."""
+    db = script_db() if db is None else db
+    if not db or isinstance(selection, str):
+        return []
+    tokens = [str(t).strip().lower() for t in (selection or []) if str(t).strip()]
+    wanted_cats = {t for t in tokens if t in ALL_NSE_CATEGORIES}
+    names = [t[:-4] if t.endswith(".nse") else t for t in tokens if t not in wanted_cats]
+    excluded = (_words(exclude_categories) - wanted_cats) | FORBIDDEN_NSE_CATEGORIES
+    deny = _words(deny)
+    exact = {n for n in names if "*" not in n and "?" not in n}
+    globs = [n for n in names if n not in exact]
+    out = set()
+    for sid, cats in db.items():
+        if cats & FORBIDDEN_NSE_CATEGORIES:
+            continue
+        if sid in exact:
+            out.add(sid)          # named outright: the operator's explicit choice
+            continue
+        if cats & excluded or _denied(sid, deny):
+            continue
+        if cats & wanted_cats or "all" in tokens \
+                or any(fnmatch.fnmatchcase(sid, g) for g in globs):
+            out.add(sid)
+    return sorted(out)
+
+
+def category_expression(selection: Iterable[str], exclude_categories: Iterable[str]) -> str:
+    """Fallback when script.db cannot be read: an nmap boolean selector
+    ``(a or b) and not (x or y)``. Kept short on purpose — nmap's selector grammar
+    overflows on long expressions — so it can only exclude by CATEGORY."""
+    cats = sorted({str(t).strip().lower() for t in (selection or [])} & ALL_NSE_CATEGORIES)
+    if not cats:
+        return ""
+    # Only real category words may reach the expression: anything else would make
+    # nmap reject the whole selector — or, if crafted, change what it selects.
+    excluded = sorted(((_words(exclude_categories) & ALL_NSE_CATEGORIES) - set(cats))
+                      | FORBIDDEN_NSE_CATEGORIES)
+    expr = "(" + " or ".join(cats) + ")"
+    return f"{expr} and not ({' or '.join(excluded)})" if excluded else expr
 
 
 @dataclass(frozen=True)
@@ -205,16 +338,37 @@ def service_keys(name: str, port: Optional[int]) -> List[str]:
     return out
 
 
-def select_scripts(name: str, port: Optional[int], categories, *, gate_ok: bool) -> List[str]:
+# The ports on which nmap starts a family's scripts by itself. Anywhere else it goes by the
+# service name, and without -sV that is only a guess from the port number ("ppp" for a web
+# server on 3000). Not listed: families whose scripts ask the port (ssl) or go to fixed
+# ports whatever they are told (smb, ms-sql, snmp).
+_HOME_PORTS: Dict[str, FrozenSet[int]] = {
+    "http": frozenset({80, 443, 631, 3872, 5800, 7080, 8000, 8080, 8088, 8180, 8443}),
+    "ssh": frozenset({22}), "ftp": frozenset({21, 990}), "smtp": frozenset({25, 465, 587}),
+    "mysql": frozenset({3306}), "rdp": frozenset({3389}), "dns": frozenset({53}),
+}
+
+
+def must_be_forced(script_id: str, port: Optional[int]) -> bool:
+    """Would nmap leave this curated script out on `port`, although the service there was
+    recognised as one of its kind? Then only ``--script +<id>`` runs it."""
+    homes = [_HOME_PORTS[fam] for fam, scripts in _SERVICE_SCRIPTS.items()
+             if fam in _HOME_PORTS and any(s.id == script_id for s in scripts)]
+    return bool(homes) and not any(port in ports for ports in homes)
+
+
+def select_scripts(name: str, port: Optional[int], categories, *, gate_ok: bool,
+                   tls: bool = False) -> List[str]:
     """NSE script ids for a service, restricted to the enabled ``categories``
     (intersected with the allowed set). Intrusive scripts are withheld unless
-    ``gate_ok``. Deterministic (sorted, de-duplicated)."""
+    ``gate_ok``. ``tls``: the service is known to speak it, whatever it is called.
+    Deterministic (sorted, de-duplicated)."""
     cats = frozenset(categories or ()) & NSE_CATEGORIES
     if not cats:
         return []
     picked: List[str] = []
     seen = set()
-    for fam in service_keys(name, port):
+    for fam in service_keys(name, port) + (["ssl"] if tls else []):
         for sc in _SERVICE_SCRIPTS.get(fam, []):
             if sc.intrusive and not gate_ok:
                 continue

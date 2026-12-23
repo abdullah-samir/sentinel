@@ -14,6 +14,9 @@ EnvironmentFile=/home/sentinel/sentinel/deploy/sentinel.env
 ExecStart=/home/sentinel/sentinel/venv/bin/sentinel dashboard --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
+# A stop waits up to 5 s for open pages and then up to 8 s for a running scan to write its
+# own end. Whatever hangs after that is killed here, not after systemd's usual 90 s.
+TimeoutStopSec=20
 
 [Install]
 WantedBy=multi-user.target

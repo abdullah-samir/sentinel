@@ -1,1 +1,1 @@
-{"id.orig_h":"10.10.1.9","id.resp_h":"8.8.8.8","query":"shop.example.com","answers":["10.10.1.5"]}
+{"ts": 1700000000.0, "uid": "C50102", "id.orig_h": "10.0.0.9", "id.orig_p": 50102, "id.resp_h": "8.8.8.8", "id.resp_p": 53, "proto": "udp", "query": "shop.example.com", "qtype_name": "A", "answers": ["10.0.0.5"]}

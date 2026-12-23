@@ -41,7 +41,7 @@ class _SvcProducer(Module):
 
     def run(self, ctx):
         ctx.store.add_asset(
-            ip="10.10.1.5", alive=True, kind="host", open_ports=[443],
+            ip="10.77.1.5", alive=True, kind="host", open_ports=[443],
             ports=[{"port": 443, "proto": "tcp", "service": "https",
                     "product": "Apache httpd", "version": "2.4.49",
                     "cpe": "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"}])
@@ -83,11 +83,11 @@ def _setup(tmp_path, **cfg_over):
 
 def test_service_triggers_vuln_match(tmp_path, _registered):
     cfg = _setup(tmp_path)
-    store = orchestrator.run_workflow("vuln_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow", "10.77.1.0/24", config=cfg)
     vulns = [f for f in store.findings() if f.type == "vuln"]
     assert vulns, "expected a triggered vuln finding"
     f = vulns[0]
-    assert f.target == "10.10.1.5"
+    assert f.target == "10.77.1.5"
     assert any(t == "cve:CVE-2021-41773" for t in f.tags)
     assert "kev" in f.tags
     assert "triggered" in f.tags and "rule:vuln-match-service" in f.tags
@@ -95,7 +95,7 @@ def test_service_triggers_vuln_match(tmp_path, _registered):
 
 def test_triggers_off_no_vuln_match(tmp_path, _registered):
     cfg = _setup(tmp_path, triggers_enabled=False)
-    store = orchestrator.run_workflow("vuln_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow", "10.77.1.0/24", config=cfg)
     assert not [f for f in store.findings() if f.type == "vuln"]
 
 
@@ -112,7 +112,7 @@ def test_no_double_report_triggered_then_planned(tmp_path, _registered):
     cfg = Config(root=tmp_path)
     cfg.vuln_db_path = str(dbp)
     cfg.vuln_min_confidence = "high"
-    store = orchestrator.run_workflow("vuln_flow2", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow2", "10.77.1.0/24", config=cfg)
     cve_findings = [f for f in store.findings()
                     if f.type == "vuln" and "cve:CVE-2021-41773" in f.tags]
     assert len(cve_findings) == 1          # not double-reported

@@ -28,6 +28,7 @@ def host(monkeypatch):
     monkeypatch.setattr(I, "is_wifi", lambda i: i.startswith("wlan"))
     monkeypatch.setattr(I, "is_usb", lambda i: i in ("wlan0", "wlan1"))
     monkeypatch.setattr(I, "iface_mac", lambda i: "00:11:22:33:44:" + i[-1])
+    monkeypatch.setattr(I, "stable_mac", lambda i: "")      # not this machine's adapters
     monkeypatch.setattr(I, "usb_path", lambda i: "1-1." + i[-1] if i in ("wlan0", "wlan1") else "")
     monkeypatch.setattr(I.core_state, "default_route_iface", lambda: "wlan0")
     monkeypatch.setattr(I.core_state, "ssh_iface", lambda: "")
@@ -49,6 +50,24 @@ def test_onboard_free_ap_capable_is_selectable(host):
     assert rows["wlan0"]["selectable"] is False
     # MAC is surfaced for identification
     assert rows["wlan1"]["mac"].endswith(":1")
+
+
+def test_wlan0_is_judged_by_what_it_does_once_it_can_be_identified(host, monkeypatch):
+    info = {f"wlan{n}": {"ap_capable": True} for n in range(3)}
+    monkeypatch.setattr(I.core_state, "default_route_iface", lambda: "wlan1")
+
+    def wlan0():
+        return _by(I.mgmt_ap_interface_choices(None, FakeReg(), iface_info=info))["wlan0"]
+
+    assert wlan0()["selectable"] is False and "reserved" in wlan0()["note"]
+    monkeypatch.setattr(I, "stable_mac", lambda i: "00:11:22:33:55:0" + i[-1])
+    assert wlan0()["selectable"] is True and wlan0()["mac"] == "00:11:22:33:55:00"
+    # The rule that protects the connection does not depend on the name.
+    monkeypatch.setattr(I.core_state, "default_route_iface", lambda: "wlan0")
+    assert wlan0()["selectable"] is False and "protected" in wlan0()["note"]
+    monkeypatch.setattr(I.core_state, "default_route_iface", lambda: "eth0")
+    monkeypatch.setattr(I.core_state, "ssh_iface", lambda: "wlan0")
+    assert wlan0()["selectable"] is False and "protected" in wlan0()["note"]
 
 
 def test_not_ap_capable_is_not_selectable(host):

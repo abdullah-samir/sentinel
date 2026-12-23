@@ -17,6 +17,7 @@
         <td>{{ m.display }}</td>
         <td class="muted">{{ m.category }}</td>
         <td>{% if m.available %}<span class="pill" style="background:#13342f;color:#2DD4BF">available</span>
+            {% if m.limited %}<span class="muted">limited: {{ m.limited }}</span>{% endif %}
             {% else %}<span class="pill" style="background:#2a2030;color:#8B98AB">unavailable</span>
             <span class="muted">{{ m.reason }}</span>{% endif %}</td>
       </tr>

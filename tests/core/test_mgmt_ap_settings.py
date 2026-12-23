@@ -4,6 +4,7 @@
 no networking. Live interface facts are passed in as plain data (fakes)."""
 from __future__ import annotations
 
+import json
 import os
 import stat
 
@@ -182,3 +183,88 @@ def test_enable_still_blocked_by_invalid_iface(tmp_path):
         iface_info={"wlan2": {"exists": True, "ap_capable": False}})
     assert not ok and errs
     assert m.mgmt_ap_enabled(cfg) is False
+
+
+# ── new passwords must be strong, stored ones keep working ──────────────────────
+def test_new_weak_password_is_refused_on_or_off(tmp_path):
+    cfg = _cfg(tmp_path)
+    for enabled in (False, True):
+        ok, errs, _, _ = m.save_mgmt_ap(cfg, {"mgmt_ap_enabled": enabled,
+                                              "mgmt_ap_ifname": "wlan1",
+                                              "mgmt_ap_password": "24681357"})
+        assert not ok and any("easy to crack" in e for e in errs)
+    ok, errs, _, _ = m.save_mgmt_ap(cfg, {"mgmt_ap_password": "x" * 64})
+    assert not ok
+    assert m.load_mgmt_ap(cfg)["mgmt_ap_password"] == ""
+
+
+def test_stored_weak_password_keeps_working_with_a_hint(tmp_path):
+    cfg = _cfg(tmp_path)
+    m.mgmt_ap_path(cfg).write_text(json.dumps({"mgmt_ap_password": "24681357"}))
+    ok, errs, _, red = m.save_mgmt_ap(cfg, {"mgmt_ap_enabled": True, "mgmt_ap_ifname": "wlan1",
+                                            "mgmt_ap_password": ""})
+    assert ok, errs
+    assert m.load_mgmt_ap(cfg)["mgmt_ap_password"] == "24681357"
+    assert "digits" in red["mgmt_ap_password_weak"] or "shorter" in red["mgmt_ap_password_weak"]
+
+
+def test_weak_password_does_not_block_switching_off(tmp_path):
+    cfg = _cfg(tmp_path)
+    m.save_mgmt_ap(cfg, {"mgmt_ap_enabled": True, "mgmt_ap_ifname": "wlan1",
+                         "mgmt_ap_password": "plum-tea-otter"})
+    ok, errs, warns, _ = m.save_mgmt_ap(cfg, {"mgmt_ap_enabled": False,
+                                              "mgmt_ap_password": "24681357"})
+    assert ok and errs == [] and any("old password was kept" in w for w in warns)
+    s = m.load_mgmt_ap(cfg)
+    assert s["mgmt_ap_enabled"] is False and s["mgmt_ap_password"] == "plum-tea-otter"
+
+
+# ── the adapter is remembered by its MAC ────────────────────────────────────────
+A, B = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
+
+
+def _info(**names):
+    return {n: {"exists": True, "ap_capable": True, "mac": mac} for n, mac in names.items()}
+
+
+def test_wlan0_is_fine_when_it_is_known_not_to_be_the_uplink(tmp_path):
+    cfg = _cfg(tmp_path)
+    up = {"mgmt_ap_enabled": True, "mgmt_ap_ifname": "wlan0",
+          "mgmt_ap_password": "plum-tea-otter"}
+    info = _info(wlan0=A, wlan1=B)
+    ok, errs, _, _ = m.save_mgmt_ap(cfg, up, iface_info=info, uplink_iface="wlan0")
+    assert not ok and any("self-lockout" in e for e in errs)
+    ok, errs, _, _ = m.save_mgmt_ap(cfg, up, iface_info={"wlan0": {"exists": True,
+                                                                   "ap_capable": True}})
+    assert not ok and any("wlan0" in e for e in errs)          # nothing but a name
+    ok, errs, _, _ = m.save_mgmt_ap(cfg, up, iface_info=info, uplink_iface="wlan1")
+    assert ok, errs
+    assert m.load_mgmt_ap(cfg)["mgmt_ap_iface_mac"] == A
+
+
+def test_kept_choice_follows_the_adapter(tmp_path):
+    cfg = _cfg(tmp_path)
+    m.save_mgmt_ap(cfg, {"mgmt_ap_ifname": "wlan2", "mgmt_ap_password": "plum-tea-otter"},
+                   iface_info=_info(wlan1=A, wlan2=B))
+    ok, errs, _, _ = m.save_mgmt_ap(cfg, {"mgmt_ap_ifname": m.KEEP_SECRET,
+                                          "mgmt_ap_enabled": True},
+                                    iface_info=_info(wlan1=B, wlan2=A), uplink_iface="wlan2")
+    s = m.load_mgmt_ap(cfg)
+    assert ok, errs
+    assert (s["mgmt_ap_ifname"], s["mgmt_ap_iface_mac"]) == ("wlan1", B)
+
+
+def test_updates_without_an_adapter_keep_the_one_chosen(tmp_path):
+    """The stored name belongs to the uplink since the last boot: a new password, or the
+    switch on the front panel, must neither be refused for that nor move the hotspot."""
+    cfg = _cfg(tmp_path)
+    m.save_mgmt_ap(cfg, {"mgmt_ap_ifname": "wlan1", "mgmt_ap_password": "plum-tea-otter"},
+                   iface_info=_info(wlan0=A, wlan1=B))
+    for updates in ({"mgmt_ap_enabled": True}, {"mgmt_ap_password": "walnut-river-blue-7"},
+                    {"mgmt_ap_enabled": False}):
+        ok, errs, _, _ = m.save_mgmt_ap(cfg, updates, iface_info=_info(wlan0=B, wlan1=A),
+                                        uplink_iface="wlan1")
+        s = m.load_mgmt_ap(cfg)
+        assert ok, errs
+        assert (s["mgmt_ap_ifname"], s["mgmt_ap_iface_mac"]) == ("wlan0", B)
+        assert all(s[k] == v for k, v in updates.items())

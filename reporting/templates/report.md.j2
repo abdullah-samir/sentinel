@@ -1,122 +1,414 @@
-# Sentinel report — {{ run.workflow | mdsan }}
+{# Every scan-derived value goes through mdsan (inert text), mdcode (code span) or
+   mdblock (fenced lines): SSIDs, banners and names are chosen by whoever is on the
+   network. trim_blocks removes the newline after a block tag, so a line of output must
+   never END with one: finish it with text or an expression. #}
+{% macro finding(f, show_target=false) %}
+- **[{{ f.severity }}]** {{ f.title | mdsan }}{{ (' (' ~ (f.target | mdsan) ~ ')') if show_target and f.target else '' }}{{ (' — ' ~ (f.desc | mdsan)) if f.desc and not f.preformatted else '' }}
+{% if f.preformatted %}
+{{ f.desc | mdblock(2) }}
+{% endif %}
+{% if f.evidence and '\n' in f.evidence | string | trim %}
+  - evidence:
+{{ f.evidence | mdblock(4) }}
+{% elif f.evidence %}
+  - evidence: {{ f.evidence | mdcode }}
+{% endif %}
+{% if f.remediation %}
+  - {{ 'general advice' if f.remediation.general else 'fix' }}: {{ f.remediation.fix | mdsan }}{{ (' _' ~ (f.remediation.risk | mdsan) ~ '_') if f.remediation.risk else '' }}
+{% endif %}
+{% endmacro %}
+# Sentinel report — {{ run.workflow | workflow_title | mdsan }}
 
+{% for b in banners %}
+> **{{ b.title | mdsan }}** {{ b.text | mdsan }}
+
+{% endfor %}
 **Overall grade: {{ overall.grade }}** (risk score {{ overall.score }})
 
-{% if interrupted %}
-> **Run interrupted** — results may be partial. A scan that timed out or was
-> stopped keeps the hosts it had already discovered, but coverage is incomplete.
+{{ overall.reason | mdsan }}
+
+{% if diff and diff.has_previous %}
+Compared with the run of {{ diff.previous_started_at | when or "an unknown date" }}{{ (' (' ~ (diff.previous_run_id | mdcode) ~ ')') if diff.previous_run_id else '' }}: {{ diff.new }} new, {{ diff.resolved }} resolved{{ (', ' ~ diff.first_checked ~ ' checked for the first time') if diff.first_checked else '' }}{{ (', ' ~ diff.not_rechecked ~ ' not checked again') if diff.not_rechecked else '' }}, grade {{ diff.grade_from }}{{ (' → ' ~ diff.grade_to) if diff.grade_from != diff.grade_to else ' (unchanged)' }}.
+
+{% for note in diff.notes %}
+- {{ note | mdsan }}
+{% endfor %}
+{% if diff.notes %}
+
+{% endif %}
+{% elif diff %}
+Baseline: first {{ run.workflow | workflow_title | mdsan }} run recorded for this target.
 
 {% endif %}
 | Field | Value |
 |---|---|
-| Run ID | `{{ run.run_id | mdsan }}` |
-| Target | `{{ run.target | mdsan or "—" }}` |
-| Workflow | {{ run.workflow | mdsan or "—" }} |
-| Started | {{ run.started_at | mdsan or "—" }} |
-| Finished | {{ run.finished_at | mdsan or "—" }} |
+| Run ID | {{ run.run_id | mdcode }} |
+| Target | {{ run.target | mdcode }} |
+| Workflow | {{ (run.workflow | workflow_title if run.workflow else "—") | mdsan }} |
+| Started | {{ run.started_at | when or "—" }} |
+| Finished | {{ run.finished_at | when or "—" }} |
 | Duration | {{ run.duration }} |
 | Hosts up | {{ stats.hosts_up }} |
-| Assets | {{ stats.assets_total }} |
-| Findings | {{ stats.findings_total }} |
+| Hosts scanned | {{ stats.hosts_scanned }} |
+| Security findings | {{ stats.risks_total }} |
+| Informational | {{ stats.by_severity.info }} |
 
-Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{% if not loop.last %} · {% endif %}{% endfor %}
+Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{{ ' · ' if not loop.last else '' }}{% endfor %}
+
 
 ## Executive summary
 
-- **Overall grade:** {{ exec_summary.grade }} · **KEV exposures:** {{ exec_summary.kev_count }} · **Chains:** {{ exec_summary.chain_count }} · **Findings:** {{ exec_summary.findings_total }}
+- **Overall grade:** {{ exec_summary.grade }}
+- **KEV exposures:** {{ exec_summary.kev_count }}
+- **Verified CVEs:** {{ exec_summary.verified_count }}
+- **Chains:** {{ exec_summary.chain_count }}
+
 {% if exec_summary.top_risks %}
 **Top risks:**
+
 {% for r in exec_summary.top_risks %}
-{{ loop.index }}. [{{ r.severity }}]{% if r.kev %} (KEV){% endif %} {{ r.label | mdsan }}{% if r.target %} — {{ r.target | mdsan }}{% endif %}
+{{ loop.index }}. [{{ r.severity }}]{{ ' (KEV)' if r.kev else '' }}{{ ' (verified)' if r.verified else '' }}{{ ' (public exploit)' if r.exploit else '' }} {{ r.label | mdsan }}{{ (' (' ~ (r.show_ports | join(', ')) ~ ')') if r.show_ports else '' }}{{ (' — ' ~ (r.target | mdsan)) if r.target else '' }}
 {% endfor %}
+
+{% endif %}
+{% if exec_summary.ungraded %}
+{{ exec_summary.ungraded }} finding{{ ' is' if exec_summary.ungraded == 1 else 's are' }} not tied to a scanned host and so not part of the grade.
+
 {% endif %}
 {% if exec_summary.has_changes %}
 **Changes since last run:** {{ exec_summary.change_text | mdsan }}
+
 {% endif %}
 {% if exec_summary.data_as_of %}
 _Vulnerability data as of {{ exec_summary.data_as_of | mdsan }}._
-{% endif %}
 
+{% endif %}
+{% if coverage.present %}
+## Scan coverage
+
+{{ coverage.headline | mdsan }}
+
+{% if coverage.funnel %}
+| Step | Hosts |
+|---|---|
+{% for r in coverage.funnel %}
+| {{ r.label }} | {{ r.n }} |
+{% endfor %}
+
+{% endif %}
+{% if coverage.methods %}
+| Discovery method | Hosts seen | Found first |
+|---|---|---|
+{% for r in coverage.methods %}
+| {{ r.label | mdsan }} | {{ r.n }} | {{ r.first }} |
+{% endfor %}
+
+{% endif %}
+{% if coverage.stages %}
+| Stage | Time |
+|---|---|
+{% for r in coverage.stages %}
+| {{ r.label | mdsan }} | {{ r.time }} |
+{% endfor %}
+
+{% endif %}
+{% if coverage.gaps %}
+**What was not covered**
+
+{% for g in coverage.gaps %}
+- **{{ g.title | mdsan }}.** {{ g.text | mdsan }}
+{% for i in g['items'] %}
+  - {{ i | mdsan }}
+{% endfor %}
+{% endfor %}
+
+{% endif %}
+{% if coverage.facts %}
+| How the scan was done | |
+|---|---|
+{% for k, v in coverage.facts %}
+| {{ k }} | {{ v | mdsan }} |
+{% endfor %}
+
+{% endif %}
+{% if coverage.rounds %}
+| Discovery round | Addresses probed | New hosts | Total so far | Time |
+|---|---|---|---|---|
+{% for r in coverage.rounds %}
+| {{ r.label | mdsan }} | {{ r.probed }} | {{ r.new }} | {{ r.total }} | {{ r.time or '—' }} |
+{% endfor %}
+
+{% endif %}
+{% if coverage.steps %}
+| Module | Result | Time | Findings |
+|---|---|---|---|
+{% for s in coverage.steps %}
+| {{ s.label | mdsan }} | {{ s.status | mdsan }}{{ (': ' ~ (s.reason | mdsan)) if s.reason else '' }} | {{ s.time or '—' }} | {{ s.findings if s.findings is not none else '—' }} |
+{% endfor %}
+
+{% endif %}
+{% if coverage.chain %}
+Automatic follow-up checks: {{ coverage.chain.ran }} ran{{ (' in ' ~ coverage.chain.time) if coverage.chain.time else '' }}{{ ('; stopped early: ' ~ (coverage.chain.stopped | mdsan)) if coverage.chain.stopped else '' }}.
+
+{% endif %}
+{% if coverage.rescans %}
+Port scans of selected hosts:
+
+{% for r in coverage.rescans %}
+- {{ r.target | mdsan }}: {{ r.services or 'no' }} open service{{ '' if r.services == 1 else 's' }}{{ (' in ' ~ r.time) if r.time else '' }}
+{% endfor %}
+
+{% endif %}
+{% if coverage.notes or coverage.methods_skipped %}
+Notes on the scan:
+
+{% for s in coverage.methods_skipped %}
+- {{ s.label | mdsan }} was not used: {{ s.reason | mdsan }}
+{% endfor %}
+{% for n in coverage.notes %}
+- {{ n | mdsan }}
+{% endfor %}
+
+{% endif %}
+{% if coverage.outside %}
+**Addresses outside the scanned network** (seen in traffic, not scanned, not graded)
+
+| Address | Name | Services seen in traffic |
+|---|---|---|
+{% for o in coverage.outside[:200] %}
+| {{ o.ip | mdsan }} | {{ o.name | mdsan or '—' }} | {{ o.services | join(', ') | mdsan or '—' }} |
+{% endfor %}
+
+{{ ('and ' ~ (coverage.outside | length - 200) ~ ' more') if coverage.outside | length > 200 else '' }}
+{% endif %}
+{% endif %}
 {% if topology and topology.present %}
 ## Network map
 
-Subnet `{{ topology.subnet | mdsan }}` — gateway `{{ topology.gateway_ip | mdsan or "none identified" }}`{% if topology.gateway_assumed %} (assumed){% endif %} — {{ topology.host_count }} hosts{% if topology.maconly_count %}, +{{ topology.maconly_count }} link-layer device(s){% endif %}{% if topology.external_peers %}, +{{ topology.external_peers }} host(s) in other subnets{% endif %}.
-
-_{{ topology.caption | mdsan }}_
+Subnet {{ topology.subnet | mdcode }}, gateway {{ topology.gateway_ip | mdcode if topology.gateway_ip else "not identified" }}{{ ' (assumed)' if topology.gateway_assumed else '' }}, {{ topology.host_count }} hosts{{ (', +' ~ topology.maconly_count ~ ' link-layer device(s)') if topology.maconly_count else '' }}{{ (', +' ~ topology.external_peers ~ ' host(s) in other subnets') if topology.external_peers else '' }}.
 
 **Device composition**
 
 | Family | Count |
 |---|---|
-{% for c in topology.composition_legend %}| {{ c.name | mdsan }} | {{ c.count }} |
+{% for c in topology.composition_legend %}
+| {{ c.name | mdsan }} | {{ c.count }} |
 {% endfor %}
+
 {% if topology.exposure_rows %}
 **Service exposure**
 
 | Service | Hosts | Risk |
 |---|---|---|
-{% for r in topology.exposure_rows %}| {{ r.service | mdsan }} | {{ r.hosts }} | {{ r.risk | mdsan or "—" }} |
-{% endfor %}{% if topology.exposure_more %}
-_+{{ topology.exposure_more }} more services._
-{% endif %}{% endif %}
+{% for r in topology.exposure_rows %}
+| {{ r.service | mdsan }} | {{ r.hosts }} | {{ r.risk | mdsan or "—" }} |
+{% endfor %}
 
+{% if topology.exposure_more %}
+_+{{ topology.exposure_more }} more services._
+
+{% endif %}
+{% endif %}
 **Host list**
 
-| IP | Device | Vendor | Grade | Ports |
-|---|---|---|---|---|
-{% for r in topology.fallback_rows %}| {{ r.ip | mdsan }} | {{ r.device | mdsan }} | {{ r.vendor | mdsan }} | {{ r.grade | mdsan }} | {{ r.ports | mdsan }} |
+| IP | Name | Device | Vendor | Grade | Ports |
+|---|---|---|---|---|---|
+{% for r in topology.fallback_rows %}
+| {{ r.ip | mdsan }} | {{ r.name | mdsan or "—" }} | {{ r.device | mdsan }} | {{ r.vendor | mdsan }} | {{ r.grade | mdsan }} | {{ r.ports | mdsan }} |
 {% endfor %}
-{% endif %}
 
-{% if empty.all_skipped %}
-> **All modules were skipped — nothing was assessed in this run.**
-{% elif empty.no_hosts_up %}
-> No hosts reported up for the scanned target.
 {% endif %}
+{% if chains %}
+## Attack chains
 
+{% for c in chains %}
+- **[{{ c.severity }}]** {{ c.title | mdsan }}{{ ' (KEV-backed)' if c.kev else '' }}{{ (' — ' ~ (c.narrative | mdsan)) if c.narrative else '' }}
+{% for e in c.evidence %}
+  - {{ e | mdsan }}
+{% endfor %}
+{% endfor %}
+
+{% endif %}
+{% if prioritized %}
+## Prioritized exposures
+
+| # | CVE | Status | CVSS | EPSS | Host : Port | Confidence |
+|---|---|---|---|---|---|---|
+{% for v in prioritized %}
+| {{ v.prio }} | {{ v.cve | mdsan }} | {{ 'KEV, ' if v.kev else '' }}{{ v.status | mdsan }}{{ ', public exploit' if v.exploit else '' }} | {{ v.cvss_label | mdsan }} | {{ v.epss_pct }} | {{ (v.host ~ ((':' ~ (v.ports | join(', '))) if v.ports else '')) | mdcode }} | {{ v.confidence | mdsan or '—' }} |
+{% endfor %}
+
+Vulnerability data as of {{ vuln_asof | mdsan }}. {{ vuln_attribution }} Entries are potential matches to verify unless marked verified.
+
+{% endif %}
+{% if discovery.provenance %}
+## How we found this
+
+| Finding | Host | Discovery path |
+|---|---|---|
+{% for p in discovery.provenance %}
+| {{ p.title | mdsan }} | {{ p.target | mdsan }} | {{ p.chain | mdsan }} |
+{% endfor %}
+
+{% endif %}
 ## Findings by host
 
 {% for h in hosts %}
-### {{ h.target | mdsan }} — grade {{ h.grade }} (score {{ h.score }})
+### {{ h.target | mdsan }}{{ (' ' ~ (h.names[0].name | mdsan)) if h.names else '' }} — {{ ('grade ' ~ h.grade ~ ' (score ' ~ h.score ~ ')') if h.graded else h.assessed.label }}
+
+{% if h.assessed.reason %}
+_{{ (h.assessed.label | capitalize) | mdsan }} because {{ h.assessed.reason | mdsan }}.{{ ' The findings below are not part of the grade.' if h.assessed.status == 'not_scanned' and h.main_findings else '' }}_
+
+{% elif h.assessed.note %}
+_{{ h.assessed.note | mdsan }}_
+
+{% endif %}
 {% if h.has_asset %}
 - alive: {{ "yes" if h.alive else "no" }}
-- open ports: {{ h.open_ports | join(', ') if h.open_ports else "none" }}
-{% if h.os_guess %}- OS guess: {{ h.os_guess | mdsan }}{% endif %}
-{% if h.hostname %}- hostname: {{ h.hostname | mdsan }}{% endif %}
+{% if h.device.text %}
+- device: {{ h.device.text | mdsan }}{{ (' (' ~ (h.device.confidence | mdsan) ~ ' confidence)') if h.device.confidence else '' }}{{ (', why: ' ~ (h.device.why | mdsan)) if h.device.why else '' }}
+{% endif %}
+{% if h.os_guess %}
+- OS guess: {{ h.os_guess | mdsan }}{{ (' (' ~ h.os_accuracy ~ '% accuracy)') if h.os_accuracy is not none else '' }}
+{% endif %}
+{% if h.mac or h.vendor %}
+- hardware: {{ (h.vendor ~ ' ' ~ h.mac) | mdsan }}
+{% endif %}
+{% for n in h.names %}
+- name: {{ n.name | mdsan }}{{ (' (' ~ (n.source | mdsan) ~ ')') if n.source else '' }}
+{% endfor %}
+{% if h.found_by %}
+- found by: {{ h.found_by | join(', ') | mdsan }}
+{% endif %}
+{% if not h.port_rows %}
+- open ports: {{ h.open_ports | join(', ') if h.open_ports else ("none" if h.assessed.status == 'scanned' else "unknown") }}
+{% endif %}
+{% for x in h.facts %}
+- {{ x.k | mdsan }}: {{ x.v | mdsan }}
+{% endfor %}
+{% for k, v in h.tls.items() %}
+- TLS certificate, {{ k | mdsan }}: {{ v | mdsan }}
+{% endfor %}
+{% for k, v in h.http.items() %}
+- web server, {{ k | mdsan }}: {{ v | mdsan }}
+{% endfor %}
+{% for sid, out in h.scripts.items() %}
+- NSE script {{ sid | mdsan }}:
+{{ out | mdblock(2) }}
+{% endfor %}
+{% endif %}
+{% if h.port_rows %}
+
+| Port | Service | Version | How sure |
+|---|---|---|---|
+{% for p in h.port_rows %}
+| {{ p.port }}/{{ p.proto | mdsan }} | {{ p.service | mdsan or '—' }}{{ ' (TLS)' if p.tls else '' }}{{ (', ' ~ (p.hint | mdsan)) if p.hint else '' }}{{ (', nmap calls it ' ~ (p.service_raw | mdsan)) if p.service_raw else '' }} | {{ (p.version ~ ' ' ~ p.extrainfo ~ ' ' ~ p.banner) | mdsan or '—' }}{{ (' ' ~ (p.cpes | join(' ') | mdcode)) if p.cpes else '' }} | {{ p.certainty | mdsan or '—' }} |
+{% endfor %}
 {% endif %}
 
-{% for f in h.findings %}
-- **[{{ f.severity }}]** {{ f.title | mdsan }}{{ (" — " ~ (f.detail | mdsan)) if f.detail else "" }}
-  - evidence: `{{ f.evidence | mdsan }}`
-{% if f.remediation %}  - fix: {{ f.remediation.fix | mdsan }} _{{ f.remediation.risk | mdsan }}_
-{% endif %}
-{% else %}
-- _No findings for this host._
+{% for f in h.main_findings + h.info_findings %}
+{{ finding(f) }}
+{%- else %}
+_No {{ 'other ' if h.listed_count else '' }}findings for this host._
 {% endfor %}
+
 {% else %}
 _No hosts to report._
-{% endfor %}
-{% if scan_groups %}
 
+{% endfor %}
+{% set scan_level = scan_groups | rejectattr('notices_only') | rejectattr('wireless') | list %}
+{% if scan_level %}
 ## Scan-level findings
 
-Results not bound to a single host (wireless, captured traffic, passive
-monitoring, sensors) and scan notices, grouped by the module that produced them.
+Results that belong to no scanned host: captured traffic, passive monitoring and
+addresses outside the scanned network.
 
-{% for g in scan_groups %}
-### {{ g.label | mdsan }} — {{ g.count }} finding{{ '' if g.count == 1 else 's' }} (`{{ g.module | mdsan }}`)
+{% for g in scan_level %}
+### {{ g.label | mdsan }} — {{ g.count }} finding{{ '' if g.count == 1 else 's' }}
+
 {% for f in g.findings %}
-- **[{{ f.severity }}]** {{ f.title | mdsan }}{% if f.target %} ({{ f.target | mdsan }}){% endif %}{% if f.detail %} — {{ f.detail | mdsan }}{% endif %}
-{% endfor %}
+{{ finding(f, true) }}
+{%- endfor %}
+
 {% endfor %}
 {% endif %}
+{% if wireless.present %}
+## Wi-Fi networks in range
 
+Only your own network counts for the grade.
+
+{% if wireless.aps %}
+| Network | BSSID | Channel | Security | Signal | Scanned host |
+|---|---|---|---|---|---|
+{% for a in wireless.aps[:100] %}
+| {{ a.ssid | mdsan or '(hidden)' }} | {{ a.mac | mdsan }} | {{ a.channel | mdsan or '—' }} | {{ a.encryption | mdsan or 'unknown' }} | {{ (a.signal ~ ' dBm') if a.signal is not none else '—' }} | {{ a.host | mdsan or ('yours' if a.own else '—') }} |
+{% endfor %}
+
+{% endif %}
+{% if wireless.clients %}
+Wi-Fi clients seen: {{ wireless.clients | length }}
+
+{% for c in wireless.clients[:200] %}
+- {{ c.mac | mdsan }}{{ (' ' ~ (c.vendor | mdsan)) if c.vendor else '' }}{{ (', ' ~ c.signal ~ ' dBm') if c.signal is not none else '' }}{{ (', connected to ' ~ (c.ap | mdsan)) if c.ap else '' }}
+{% endfor %}
+
+{% endif %}
+{% for g in wireless.groups %}
+### {{ g.label | mdsan }} — {{ g.count }} finding{{ '' if g.count == 1 else 's' }}
+
+{% for f in g.findings %}
+{{ finding(f, true) }}
+{%- endfor %}
+
+{% endfor %}
+{% endif %}
+{% if rf.present %}
+## 2.4 GHz radio sensor
+
+{% for r in rf.rows %}
+- {{ r.k | mdsan }}: {{ r.v | mdsan }}
+{% endfor %}
+{% for b in rf.bars %}
+- {{ b.label | mdsan }}: busy in {{ b.n | mdsan }} of the passes
+{% endfor %}
+{% for n in rf.notes %}
+- {{ n | mdsan }}
+{% endfor %}
+{% for s in rf.sensors %}
+{% for r in s.rows %}
+- {{ r.k | mdsan }}: {{ r.v | mdsan }}
+{% endfor %}
+{% endfor %}
+
+{% for g in rf.groups %}
+### {{ g.label | mdsan }} — {{ g.count }} finding{{ '' if g.count == 1 else 's' }}
+
+{% for f in g.findings %}
+{{ finding(f, true) }}
+{%- endfor %}
+
+{% endfor %}
+{% for t in rf.tables %}
+**{{ t.title | mdsan }}**
+
+|{% for c in t.cols %} {{ c | mdsan }} |{% endfor %}
+
+|{% for c in t.cols %}---|{% endfor %}
+
+{% for row in t.rows %}
+|{% for v in row %} {{ v | mdsan or '—' }} |{% endfor %}
+
+{% endfor %}
+
+{% endfor %}
+{% endif %}
 ## All findings
 
 {% if all_findings %}
 | Severity | Host | Title | Module | Evidence |
 |---|---|---|---|---|
-{% for f in all_findings %}| {{ f.severity }} | `{{ f.host | mdsan }}` | {{ f.title | mdsan }} | `{{ f.module | mdsan }}` | `{{ f.evidence | mdsan }}` |
+{% for f in finding_rows %}
+| {{ f.severity }} | {% if f.host_count > 1 %}{{ f.host_count }} hosts: {% endif %}{{ f.hosts | join(', ') | mdsan }}{% if f.more_hosts %} and {{ f.more_hosts }} more{% endif %} | {{ f.title | mdsan }} | {{ f.module | mdsan }} | {{ f.evidence | string | truncate(160, true, '…') | mdcode }} |
 {% endfor %}
 {% else %}
 _No findings were recorded in this run._
@@ -125,14 +417,29 @@ _No findings were recorded in this run._
 ## Asset inventory
 
 {% if inventory %}
-| IP | Alive | Open ports | OS guess | Grade |
-|---|---|---|---|---|
-{% for a in inventory %}| `{{ a.ip | mdsan }}` | {{ "yes" if a.alive else "no" }} | {{ a.open_ports | join(', ') if a.open_ports else "—" }} | {{ a.os_guess | mdsan or "—" }} | {{ a.grade }} |
+| IP | Name | Device | Open ports | OS guess | Grade |
+|---|---|---|---|---|---|
+{% for a in inventory %}
+| {{ a.ip | mdsan }}{{ '' if a.alive else ' (down)' }} | {{ a.name | mdsan or "—" }} | {{ a.device | mdsan or "—" }} | {{ a.open_ports | join(', ') if a.open_ports else ("—" if a.assessed.status == 'scanned' else "unknown") }} | {{ a.os_guess | mdsan or "—" }} | {{ a.grade if a.graded else a.assessed.label }} |
 {% endfor %}
 {% else %}
 _No hosts were found up in this run._
 {% endif %}
 
+{% if notes %}
+## Scan notes
+
+What the scanner did, skipped or noticed since the last run. These are not security findings.
+
+{% for g in notes %}
+### {{ g.title }} ({{ g.count }})
+
+{% for r in g.rows %}
+- **{{ r.title | mdsan }}**{{ (' (' ~ r.count ~ ' times)') if r.count > 1 else '' }}{{ (' — ' ~ (r.desc | mdsan)) if r.desc else '' }}{{ (' [' ~ (r.targets[:12] | join(', ') | mdsan) ~ ']') if r.targets else '' }}
+{% endfor %}
+
+{% endfor %}
+{% endif %}
 {% if resource_graph %}
 ## Resource usage over the run
 
@@ -140,16 +447,22 @@ Run duration ~{{ resource_graph.duration_s }}s. Peak Pi resource use (the HTML r
 
 | Metric | Peak | At end |
 |---|---|---|
-{% for g in resource_graph.metrics %}| {{ g.label | mdsan }} | {{ g.peak | mdsan }} | {{ g.last | mdsan }} |
+{% for g in resource_graph.metrics %}
+| {{ g.label | mdsan }} | {{ g.peak | mdsan }} | {{ g.last | mdsan }} |
 {% endfor %}
+
 {% endif %}
 {% if launch_options %}
 ## Scan options
 
+As requested at launch.
+
 | Option | Value |
 |---|---|
-{% for o in launch_options %}| {{ o.label | mdsan }} | `{{ o.value | mdsan }}` |
+{% for o in launch_options %}
+| {{ o.label | mdsan }} | {{ o.value | mdcode }} |
 {% endfor %}
+
 {% endif %}
 {% if stats.enrichment %}
 {% set en = stats.enrichment %}
@@ -157,30 +470,42 @@ Run duration ~{{ resource_graph.duration_s }}s. Peak Pi resource use (the HTML r
 
 | Setting | Value |
 |---|---|
-{% if en.profile %}| Enrichment profile | `{{ en.profile | mdsan }}` |
-{% endif %}{% if en.max_depth is not none %}| Max depth | {{ en.max_depth }}{% if en.max_depth == 0 %} (uncapped){% endif %} |
-{% endif %}{% if en.max_total_tasks is not none %}| Max tasks | {{ en.max_total_tasks }}{% if en.max_total_tasks == 0 %} (uncapped){% endif %} |
-{% endif %}{% if en.wall_clock_seconds is not none %}| Wall-clock budget (s) | {{ en.wall_clock_seconds }}{% if en.wall_clock_seconds == 0 %} (uncapped){% endif %} |
-{% endif %}{% if en.enabled_categories %}| Enrichment categories | {{ en.enabled_categories | join(', ') | mdsan }} |
-{% endif %}{% if en.nse_categories %}| NSE categories | {{ en.nse_categories | join(', ') | mdsan }} |
-{% endif %}{% if en.credentialed is defined %}| Credentialed checks | {{ "yes" if en.credentialed else "no" }} |
-{% endif %}{% if stats.scope %}| Authorized scope | `{{ stats.scope | join(', ') | mdsan }}` |
+{% if en.profile %}
+| Enrichment profile | {{ en.profile | mdcode }} |
 {% endif %}
+{% if en.max_depth is not none %}
+| Max depth | {{ en.max_depth }}{{ ' (uncapped)' if en.max_depth == 0 else '' }} |
+{% endif %}
+{% if en.max_total_tasks is not none %}
+| Max checks on the network | {{ en.max_total_tasks }}{{ ' (uncapped)' if en.max_total_tasks == 0 else '' }} |
+{% endif %}
+{% if en.wall_clock_seconds is not none %}
+| Wall-clock budget (s) | {{ en.wall_clock_seconds }}{{ ' (uncapped)' if en.wall_clock_seconds == 0 else '' }} |
+{% endif %}
+{% if en.enabled_categories %}
+| Enrichment categories | {{ en.enabled_categories | join(', ') | mdsan }} |
+{% endif %}
+{% if en.nse_categories %}
+| NSE categories | {{ en.nse_categories | join(', ') | mdsan }} |
+{% endif %}
+{% if stats.scope %}
+| Authorized scope | {{ stats.scope | join(', ') | mdcode }} |
+{% endif %}
+
 {% endif %}
 {% if pcap %}
 ## Captured traffic
 
-Packet capture for this run: **{{ pcap.size_kb }} KB** — `/run/{{ pcap.run_id }}/capture` (open in Wireshark / `tshark -r`).
+Packet capture for this run: **{{ pcap.size or (pcap.size_kb ~ ' KB') }}** — `/run/{{ pcap.run_id }}/capture` (open in Wireshark / `tshark -r`).{{ (' ' ~ (pcap.summary | mdsan)) if pcap.summary else '' }}
+
 {% endif %}
 {% if console_lines %}
 ## Run console
 
-```
-{% for line in console_lines %}{{ line }}
-{% endfor %}```
-{% endif %}
+{{ console_lines | join('\n') | mdblock }}
 
+{% endif %}
 ---
-Generated {{ generated_at }} · Sentinel v{{ version }}
+Generated {{ generated_at | when }} · Sentinel v{{ version }}
 
 {{ formula }}

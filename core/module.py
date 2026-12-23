@@ -23,8 +23,11 @@ class Manifest:
     requires_hw: List[str] = field(default_factory=list)     # e.g. ["wifi_monitor","nrf"]
     provides: List[str] = field(default_factory=list)        # capabilities emitted
     depends_on: List[str] = field(default_factory=list)      # capabilities needed first
-    offensive: bool = False                           # gated behind authorized-lab
-    enabled: bool = True
+    # The WHOLE module is refused while lab authorization is off, and a workflow with it
+    # cannot be scheduled. One with only some intrusive actions (NSE scripts, templates)
+    # leaves this False and asks core.gating before each of them.
+    offensive: bool = False
+    enabled: bool = True                              # False: listed, but never used
     phase: str = ""                                   # build-phase label, e.g. "1"
     display: str = ""                                 # human-friendly name for listings
     # --- Scan Engine v2 (optional; additive, default-empty so every existing
@@ -44,7 +47,11 @@ class Module(ABC):
     @abstractmethod
     def is_available(self, ctx) -> Tuple[bool, str]:
         """Return (True, '') if required tools/hardware are present, else
-        (False, reason). Must never raise — probe defensively."""
+        (False, reason). Must never raise — probe defensively.
+
+        Answer honestly: runs, `sentinel modules` and the launcher's preview all show
+        what this says. A follow-up that is unavailable is noted once per run, not once
+        per host, so there is no reason to say yes and find out in `run`."""
         raise NotImplementedError
 
     @abstractmethod

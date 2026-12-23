@@ -117,9 +117,9 @@ def _events():
 # --------------------------------------------------------------------------- #
 def test_zero_rules_no_triggered_steps(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     cfg = _setup(tmp_path)                    # triggers_enabled default True, empty rules
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg)
     # the producer ran; NO probe ran; no finding carries a trigger tag
     assert PROBE_RUNS == []
     modules = {f.module for f in store.findings()}
@@ -131,15 +131,15 @@ def test_zero_rules_identical_to_triggers_off(tmp_path):
     """Enabling triggers with zero rules must yield the same findings/assets as
     turning the engine off entirely (ignoring volatile run_id/timestamps)."""
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https"), ("10.10.1.6", 22, "ssh")]
+    PRODUCED = [("10.77.1.5", 443, "https"), ("10.77.1.6", 22, "ssh")]
 
     cfg_on = _setup(tmp_path / "on")
     cfg_on.triggers_enabled = True
-    store_on = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg_on)
+    store_on = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg_on)
 
     cfg_off = _setup(tmp_path / "off")
     cfg_off.triggers_enabled = False
-    store_off = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg_off)
+    store_off = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg_off)
 
     def shape(store):
         findings = [(f.module, f.type, f.severity, f.target, f.title, tuple(f.tags))
@@ -155,17 +155,17 @@ def test_zero_rules_identical_to_triggers_off(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_in_scope_trigger_runs_recording_probe(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     cfg = _setup(tmp_path, rules=_HTTPS_RULE)
     bus, seen = _events()
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, events=bus)
 
     assert len(PROBE_RUNS) == 1
     module, target, port, options, depth, rule = PROBE_RUNS[0]
-    assert module == "red.recprobe" and target == "10.10.1.5" and port == 443
+    assert module == "red.recprobe" and target == "10.77.1.5" and port == 443
     assert options == {"quick": True} and depth == 1 and rule == "probe_https"
     # event + provenance
-    assert len(seen["queued"]) == 1 and seen["queued"][0]["target"] == "10.10.1.5"
+    assert len(seen["queued"]) == 1 and seen["queued"][0]["target"] == "10.77.1.5"
     probe_findings = [f for f in store.findings() if f.module == "red.recprobe"]
     assert probe_findings and "triggered" in probe_findings[0].tags
     assert "rule:probe_https" in probe_findings[0].tags
@@ -174,9 +174,9 @@ def test_in_scope_trigger_runs_recording_probe(tmp_path):
 
 def test_non_matching_service_does_not_trigger(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 22, "ssh")]     # rule only matches https
+    PRODUCED = [("10.77.1.5", 22, "ssh")]     # rule only matches https
     cfg = _setup(tmp_path, rules=_HTTPS_RULE)
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg)
     assert PROBE_RUNS == []
 
 
@@ -188,7 +188,7 @@ def test_out_of_scope_trigger_rejected_failclosed(tmp_path):
     PRODUCED = [("8.8.8.8", 443, "https")]    # outside the launch CIDR
     cfg = _setup(tmp_path, rules=_HTTPS_RULE)
     bus, seen = _events()
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, events=bus)
     # Two fail-closed layers now protect this. The out-of-scope service is emitted
     # as an asset, so the store's scope gate drops it before it ever becomes a
     # trigger candidate — the probe never runs and no out-of-scope asset leaks into
@@ -200,7 +200,7 @@ def test_out_of_scope_trigger_rejected_failclosed(tmp_path):
 
 def test_wireless_empty_scope_rejects_all_triggers(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     cfg = _setup(tmp_path, rules=_HTTPS_RULE)
     bus, seen = _events()
     # empty launch target (wireless run) -> scope cannot be decided -> fail closed
@@ -211,47 +211,47 @@ def test_wireless_empty_scope_rejects_all_triggers(tmp_path):
 
 def test_task_count_budget_caps_triggers(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https"), ("10.10.1.6", 443, "https"),
-                ("10.10.1.7", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https"), ("10.77.1.6", 443, "https"),
+                ("10.77.1.7", 443, "https")]
     cfg = _setup(tmp_path, rules=_HTTPS_RULE)
     cfg.max_triggered_tasks = 1
     bus, seen = _events()
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, events=bus)
     assert len(PROBE_RUNS) == 1                      # only one ran
     assert any("max_triggered_tasks" in s["reason"] for s in seen["skipped"])
 
 
 def test_dedup_prevents_duplicate_task(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     # Run the producer twice in the workflow: the same service re-appears, but the
     # (module, target, port) task — and the (rule, fact) pair — must not re-fire;
     # the probe runs exactly once.
     cfg = _setup(tmp_path, rules=_HTTPS_RULE, steps="[red.producer, red.producer]")
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg)
     assert len(PROBE_RUNS) == 1
 
 
 def test_offensive_trigger_refused_unless_authorized(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     off_rule = _HTTPS_RULE.replace("run: red.recprobe", "run: red.offprobe")
     cfg = _setup(tmp_path, rules=off_rule)
     cfg.authorized_lab = False                   # explicit opt-out (auth is on by default)
     bus, seen = _events()
     # de-authorized -> refused by the per-task offensive gate
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, events=bus)
     assert PROBE_RUNS == []
     assert any("offensive module refused" in s["reason"] for s in seen["skipped"])
 
 
 def test_offensive_trigger_runs_when_authorized(tmp_path):
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     off_rule = _HTTPS_RULE.replace("run: red.recprobe", "run: red.offprobe")
     cfg = _setup(tmp_path, rules=off_rule)
     cfg.authorized_lab = True
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, authorized=True)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, authorized=True)
     assert len(PROBE_RUNS) == 1 and PROBE_RUNS[0][0] == "red.offprobe"
 
 
@@ -259,10 +259,10 @@ def test_kb_populated_but_result_unchanged_with_zero_rules(tmp_path):
     """Facts are written to the KB (fact_added fires) yet the RunResult is the
     producer's output only — proof the KB is a side store, not part of results."""
     global PRODUCED
-    PRODUCED = [("10.10.1.5", 443, "https")]
+    PRODUCED = [("10.77.1.5", 443, "https")]
     cfg = _setup(tmp_path)                    # zero rules
     bus, seen = _events()
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, events=bus)
     assert seen["facts"], "KB should still be populated with zero rules"
     # result holds exactly the producer's finding (+ no trigger findings)
     assert [f.module for f in store.findings()] == ["red.producer"]

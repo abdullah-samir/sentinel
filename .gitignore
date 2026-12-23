@@ -1,23 +1,41 @@
+# Python
 venv/
 __pycache__/
 *.pyc
-data/results/
-data/reports/
-data/logs/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Everything under data/ belongs to one appliance and stays on it: run results and reports
+# (they describe the scanned network), logs, downloaded CVE/IDS/template data, settings and
+# schedules, and secrets: dashboard.json (password hash + session key),
+# dashboard_sessions.json (logged-out sign-ins + the key that recognises a browser),
+# state/provisioning.json and state/mgmt_ap.json (Wi-Fi passwords). NEVER commit any of it.
+/data/
+*dashboard*secret*
+
+# Captured traffic
 captures/
 *.pcap
-data/models/*.pkl
-__pycache__/
-# Dashboard auth config — holds the admin password hash + session secret. NEVER commit.
-data/dashboard.json
-*dashboard*secret*
-.env
-# Deployment env file (ops flags; may later hold secrets) — keep the .example committed.
-deploy/sentinel.env
-# Dashboard runtime state (schedules + persisted settings + interface reservations).
-data/schedules.json
-data/dashboard_settings.json
-data/state/
+*.pcapng
+*.cap
+*.kismet
+# ... except the synthetic ones the tests read.
+!/tests/fixtures/**/*.pcap
+!/tests/fixtures/**/*.kismet
+
+# Settings that may hold secrets. The .example files are the ones to commit.
+*.env
+*.env.*
+!*.env.example
+
+# Backups (deploy/backup.sh) hold all of the above.
+sentinel-backup-*.tar.gz*
+
+# Exported assistant sessions, e.g. 2026-01-31-120000-first-words.txt: whole transcripts.
+/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.txt
+
 # ESP32 sensor: local config holds Wi-Fi creds + thresholds — keep the .example committed.
 esp32/config.h
 # PlatformIO build output.

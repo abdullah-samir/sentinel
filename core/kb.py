@@ -31,13 +31,15 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.schema import utcnow_iso
+from core.state import make_folder, new_file
 
 log = logging.getLogger("sentinel.kb")
 
@@ -194,6 +196,17 @@ def _finding_hash(source_module: str, ftype: str, target: str, title: str,
     return hashlib.sha1(blob.encode("utf-8", "replace")).hexdigest()[:12]
 
 
+def _put_web(attrs: Dict, classify) -> None:
+    """Add how the service can be asked for a page or a certificate, when it can."""
+    if str(attrs.get("proto") or "tcp").lower() != "tcp":
+        return
+    scheme, tls, _sure = classify(attrs.get("port"), attrs.get("name", ""),
+                                  tunnel=attrs.get("tunnel", ""), method=attrs.get("method", ""))
+    _put(attrs, "web", scheme)
+    if tls:
+        attrs["tls"] = True
+
+
 def facts_from_step(step_output: "StepOutput") -> List[Fact]:
     """Project a step's emitted Assets/Findings into typed facts (PURE — builds
     Fact objects, persists nothing; the orchestrator adds them under its run_id).
@@ -202,12 +215,17 @@ def facts_from_step(step_output: "StepOutput") -> List[Fact]:
     never fabricate):
       * host Asset (kind 'host' or unset) with an IP  -> one ``host`` fact, plus
         one ``service`` fact per known port (rich ``ports`` detail preferred,
-        bare ``open_ports`` ints as a minimal fallback).
+        bare ``open_ports`` ints as a minimal fallback). ``web`` ("http"/"https") and
+        ``tls`` say how core.detect.targets reads the port, so that the rules and the
+        modules they start agree on what a web or TLS service is.
       * wifi_ap / wifi_client Asset                   -> one ``wifi_ap`` fact
         keyed by its BSSID/MAC (the Asset's ``ip`` field), with a ``role``.
+      * any other Asset (the ESP sensor itself, ...)   -> nothing: not on the network.
       * every Finding                                  -> one ``observation`` fact.
     The result JSON and the modules stay untouched; this only reads their output.
     """
+    from core.detect.targets import classify          # it needs this module (through scope)
+
     facts: List[Fact] = []
     module = step_output.module or ""
 
@@ -229,7 +247,7 @@ def facts_from_step(step_output: "StepOutput") -> List[Fact]:
             continue
 
         # host asset
-        if not addr:
+        if not addr or kind != "host":
             continue
         hattrs: Dict = {"ip": addr}
         _put(hattrs, "mac", _attr(asset, "mac", ""))
@@ -258,7 +276,13 @@ def facts_from_step(step_output: "StepOutput") -> List[Fact]:
             _put(sattrs, "cpe", _attr(pd, "cpe", ""))      # P4: authoritative CPE if nmap gave one
             _put(sattrs, "state", _attr(pd, "state", ""))
             _put(sattrs, "banner", _attr(pd, "banner", ""))
-            conf = 0.8 if sattrs.get("name") else 0.6
+            _put(sattrs, "tunnel", _attr(pd, "tunnel", ""))    # "ssl": the name is inside TLS
+            _put(sattrs, "method", _attr(pd, "method", ""))    # "table": named, never heard
+            _put(sattrs, "conf", _attr(pd, "conf", None))
+            _put_web(sattrs, classify)
+            # A name from the port number is a guess: whoever talks to the service may
+            # replace it (a stored value only gives way to a higher confidence).
+            conf = 0.8 if sattrs.get("name") and sattrs.get("method") != "table" else 0.6
             facts.append(Fact(run_id="", kind="service",
                               key=make_key("service", sattrs), attributes=sattrs,
                               source_module=module, confidence=conf))
@@ -267,6 +291,7 @@ def facts_from_step(step_output: "StepOutput") -> List[Fact]:
             if (str(port), "") in seen_ports or any(str(port) == p for p, _ in seen_ports):
                 continue
             sattrs = {"host": addr, "port": port}
+            _put_web(sattrs, classify)
             facts.append(Fact(run_id="", kind="service",
                               key=make_key("service", sattrs), attributes=sattrs,
                               source_module=module, confidence=0.6))
@@ -307,7 +332,11 @@ class KnowledgeBase:
         # One connection, shared across threads under _lock. P1's single-writer
         # invariant (one active run) makes this safe; a worker pool must revisit.
         self._lock = lock or threading.RLock()
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(self._path.parent)
+        try:                                   # SQLite would leave a root run's file to root
+            os.close(new_file(self._path, 0o644))
+        except FileExistsError:
+            pass
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
@@ -559,14 +588,37 @@ class KnowledgeBase:
 # --------------------------------------------------------------------------- #
 # per-run facade (mirrors ctx.store) — bound to one run_id
 # --------------------------------------------------------------------------- #
+# Fact kinds that describe a network host, and the attribute holding its address.
+_HOST_ADDRESS = {"host": "ip", "service": "host", "web_app": "host",
+                 "tls_cert": "host", "vuln": "host"}
+
+
+def _host_address(kind: str, attributes: Optional[Dict]) -> str:
+    return str((attributes or {}).get(_HOST_ADDRESS.get(kind, ""), "") or "")
+
+
 class RunKB:
     """Thin per-run view of a :class:`KnowledgeBase`, exposed as ``ctx.kb`` so a
-    module reads/writes facts for *its* run without passing run_id. P1 wires it
-    for future module use; no module writes facts in this phase."""
+    module reads/writes facts for *its* run without passing run_id.
 
-    def __init__(self, kb: KnowledgeBase, run_id: str) -> None:
+    ``ignore(address)`` marks addresses that are not hosts to assess (the appliance
+    itself, a broadcast address a passive sensor overheard). Facts about them are not
+    stored: every fact is an invitation to scan its host.
+
+    ``in_scope(address)`` is the run's own boundary. Given, it answers the ``in_scope``
+    attribute of every host fact a module reads. What was recorded there is only what the
+    fact's author knew: recon's facts say nothing, and a sensor goes by its own setting.
+    So a module that asks the fact works on the same hosts whether the run was aimed at a
+    CIDR, a range or a host name, and never on one outside the run's scope."""
+
+    def __init__(self, kb: KnowledgeBase, run_id: str,
+                 ignore: Optional[Callable[[str], bool]] = None,
+                 in_scope: Optional[Callable[[str], bool]] = None) -> None:
         self._kb = kb
         self._run_id = run_id
+        self._ignore = ignore
+        self._in_scope = in_scope
+        self._verdicts: Dict[str, bool] = {}
 
     @property
     def run_id(self) -> str:
@@ -575,14 +627,30 @@ class RunKB:
     def add_fact(self, kind: str, attributes: Optional[Dict] = None, *,
                  key: Optional[str] = None, source_module: str = "",
                  confidence: float = 0.5) -> Fact:
+        address = _host_address(kind, attributes)
+        if address and self._ignore is not None and self._ignore(address):
+            log.debug("kb: ignored a %s fact about a non-target address", kind)
+            return Fact(run_id=self._run_id, kind=kind, attributes=dict(attributes or {}),
+                        key=key if key is not None else make_key(kind, attributes),
+                        source_module=source_module,
+                        confidence=_clamp_confidence(confidence))
         return self._kb.add_fact(self._run_id, kind, attributes, key=key,
                                  source_module=source_module, confidence=confidence)
 
+    def _judged(self, facts: List[Fact]) -> List[Fact]:
+        for f in facts if self._in_scope is not None else ():
+            address = _host_address(f.kind, f.attributes)
+            if address:
+                if address not in self._verdicts:
+                    self._verdicts[address] = bool(self._in_scope(address))
+                f.attributes["in_scope"] = self._verdicts[address]
+        return facts
+
     def get_facts(self, kind: Optional[str] = None, **filters) -> List[Fact]:
-        return self._kb.get_facts(self._run_id, kind, **filters)
+        return self._judged(self._kb.get_facts(self._run_id, kind, **filters))
 
     def facts_since(self, seq: int) -> List[Fact]:
-        return self._kb.facts_since(self._run_id, seq)
+        return self._judged(self._kb.facts_since(self._run_id, seq))
 
     def max_seq(self) -> int:
         return self._kb.max_seq(self._run_id)

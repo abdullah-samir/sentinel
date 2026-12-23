@@ -7,15 +7,20 @@ and the orchestrator calls `save()` after each step as an atomic checkpoint.
 
 `save()` is crash-safe: it writes a temp file in the *same directory* as the
 target and `os.replace()`s it into place, so a reader never sees a half-written
-file even mid-run.
+file even mid-run. Once a run has been saved for the first time, results that arrive
+during a long step are saved along the way (`AUTOSAVE_SECONDS`): a power cut then costs a
+minute of work, not the step.
 """
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import logging
 import os
+import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -26,26 +31,113 @@ from core.schema import (
     coerce_severity,
     utcnow_iso,
 )
+from core.state import make_folder, to_folder_owner
 
 log = logging.getLogger("sentinel.store")
 
+AUTOSAVE_SECONDS = 60
+
+_NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
+
+
+def why_not_saved(error: OSError) -> str:
+    """What kept a file from being written, for people."""
+    return "the disk is full" if error.errno in _NO_ROOM else error.strerror or str(error)
+
+
+class NotSaved(OSError):
+    """The results of a run could not be written, and are lost with the process that holds
+    them. As a text it is the reason, for people: "not saved: the disk is full"."""
+
+    def __init__(self, cause: OSError) -> None:
+        self.disk_full = cause.errno in _NO_ROOM
+        super().__init__(cause.errno, f"not saved: {why_not_saved(cause)}")
+
+    def __str__(self) -> str:
+        return self.strerror
+
+
+# In JSON text: an escaped backslash, a character written as two halves, or half a character
+# (group 1).
+_HALVES = re.compile(r"\\\\|\\ud[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2}|(\\ud[89a-f][0-9a-f]{2})")
+
+
+def whole_characters(payload: str) -> str:
+    """JSON text without half characters: a tool's broken output holds such halves, and no
+    page could show them."""
+    if "\\ud" not in payload:
+        return payload
+    return _HALVES.sub(lambda m: "\\ufffd" if m[1] else m[0], payload)
+
+
+# List-of-dict asset fields whose items are RECORDS identified by a key: a second
+# observation of the same record updates it instead of appending a near-duplicate
+# (a re-scan that adds a version to 22/tcp must not yield two rows for 22/tcp).
+_KEYED_LIST_FIELDS = {"ports": ("port", "proto")}
+_EMPTY = (None, "", [], {})
+_GUESS_KEYS = ("hint", "service_source", "service_nmap")
+
+
+def _merge_keyed(current: list, incoming, key_fields) -> list:
+    merged = list(current)
+    index = {}
+    for pos, item in enumerate(merged):
+        if isinstance(item, dict):
+            index.setdefault(tuple(item.get(f) for f in key_fields), pos)
+    for item in incoming:
+        if not isinstance(item, dict):
+            if item not in merged:
+                merged.append(item)
+            continue
+        key = tuple(item.get(f) for f in key_fields)
+        pos = index.get(key)
+        if pos is None:
+            index[key] = len(merged)
+            merged.append(item)
+            continue
+        # same record seen again: newer non-empty values win, nothing is erased
+        updated = dict(merged[pos])
+        if item.get("method") == "probed":
+            # The service answered: whatever was only guessed from the port number
+            # before must not survive beside what it turned out to be.
+            for k in _GUESS_KEYS:
+                updated.pop(k, None)
+        updated.update({k: v for k, v in item.items() if v not in _EMPTY})
+        merged[pos] = updated
+    return merged
+
 
 def _apply_asset_fields(asset: Asset, fields: Dict[str, Any]) -> None:
-    """Merge `fields` into `asset`: scalars overwrite on a non-empty value, list
-    fields union existing + new preserving order. Unknown fields are ignored."""
+    """Merge `fields` into `asset`. Nothing a module already recorded is erased by
+    another module (or a later pass of the same one) saying less:
+
+      * scalars overwrite on a non-empty value;
+      * list fields union existing + new, preserving order (``ports`` is keyed by
+        port+proto, so a re-observed port is updated in place);
+      * dict fields (``extra``, ``scripts``, ``tls``, ``http``) merge key-wise, the
+        newer value winning per key unless it is empty and the key has one already.
+
+    Unknown fields are ignored."""
     for key, value in fields.items():
         if not hasattr(asset, key):
             log.warning("asset has no field %r; ignoring", key)
             continue
-        if value in (None, "", [], {}):
+        if value in _EMPTY:
             continue
         current = getattr(asset, key)
         if isinstance(current, list):
+            incoming = value if isinstance(value, (list, tuple, set)) else [value]
+            if key in _KEYED_LIST_FIELDS:
+                setattr(asset, key, _merge_keyed(current, incoming, _KEYED_LIST_FIELDS[key]))
+                continue
             merged = list(current)
-            for item in (value if isinstance(value, (list, tuple, set)) else [value]):
+            for item in incoming:
                 if item not in merged:
                     merged.append(item)
             setattr(asset, key, merged)
+        elif isinstance(current, dict) and isinstance(value, dict):
+            said = {k: v for k, v in value.items() if k not in current or v not in _EMPTY}
+            setattr(asset, key, {**current, **said})
         else:
             setattr(asset, key, value)
 
@@ -67,6 +159,7 @@ class Store:
         # Exact-duplicate guard: a module re-run under the fixpoint loop (or two
         # triggers firing on the same fact) must not emit the same finding twice.
         self._finding_keys: Dict[tuple, Finding] = {}
+        self._saved_at: Optional[float] = None         # None: nobody asked for a file yet
 
     def set_scope(self, scope: Optional[List[str]]) -> None:
         """Declare the effective run boundary for the asset inventory. Called once
@@ -131,6 +224,7 @@ class Store:
         )
         self._run.findings.append(finding)
         self._finding_keys[key] = finding
+        self._autosave()
         return finding
 
     # --- assets -----------------------------------------------------------
@@ -162,6 +256,7 @@ class Store:
             self._run.assets.append(existing)
 
         _apply_asset_fields(existing, fields)
+        self._autosave()
         return existing
 
     def findings(self) -> List[Finding]:
@@ -177,14 +272,36 @@ class Store:
     def get(self, key: str, default: Any = None) -> Any:
         return self._scratch.get(key, default)
 
+    # --- run-level records (serialized) -----------------------------------
+    def annotate(self, key: str, value: Any) -> None:
+        """Attach a run-level structured record that is SAVED with the run, under
+        ``stats[key]`` — for facts about the run itself that are neither a finding
+        nor an asset (e.g. recon's discovery coverage: which methods ran, how many
+        hosts each found, which known hosts stayed silent). Must be JSON-friendly.
+        Unlike the scratch space, reports and the dashboard can read it back."""
+        self._run.stats[str(key)] = value
+
+    def annotation(self, key: str, default: Any = None) -> Any:
+        return self._run.stats.get(str(key), default)
+
     # --- persistence ------------------------------------------------------
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self._run)
 
+    def _autosave(self) -> None:
+        if self._saved_at is None or time.monotonic() - self._saved_at < AUTOSAVE_SECONDS:
+            return
+        self._saved_at = time.monotonic()              # also when it fails: no retry per result
+        try:
+            self.save()
+        except Exception as e:  # noqa: BLE001 - the next checkpoint reports a full disk
+            log.debug("autosave failed: %s", e)
+
     def save(self) -> Path:
         """Atomically write the run JSON. Returns the path written."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(self.to_dict(), indent=2, default=str)
+        self._saved_at = time.monotonic()
+        make_folder(self._path.parent)
+        payload = whole_characters(json.dumps(self.to_dict(), indent=2, default=str))
         # Temp file in the SAME directory guarantees os.replace is atomic
         # (a cross-filesystem rename would not be).
         fd, tmp = tempfile.mkstemp(
@@ -194,10 +311,11 @@ class Store:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(payload)
                 fh.flush()
+                to_folder_owner(fh.fileno(), self._path.parent)
                 os.fsync(fh.fileno())
             os.replace(tmp, self._path)
-        except Exception:
-            # Clean up the temp file on any failure, then re-raise.
+        except BaseException:
+            # Clean up the temp file whatever ended this (Ctrl-C too), then re-raise.
             try:
                 os.unlink(tmp)
             except OSError:

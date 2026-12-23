@@ -12,15 +12,22 @@ info:
     - https://developer.mozilla.org/docs/Web/HTTP/Headers/X-Frame-Options
 match:
   protocol: http
-  port_hints: [80, 443, 8080, 8443, 8000]
+  service_hints: [http, https]
 request:
   method: GET
   path: /
 matchers:
   - type: status
-    values: [200, 301, 302, 403]
+    values: [200, 403]          # a page, not a redirect to one
+  - type: header
+    part: content-type
+    pattern: "(?i)html"
   - type: header
     part: x-frame-options
+    negative: true
+  - type: header
+    part: content-security-policy
+    pattern: "(?i)frame-ancestors"
     negative: true
 matchers_condition: and
 intrusive: false

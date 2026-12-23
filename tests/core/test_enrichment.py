@@ -9,7 +9,7 @@ import pytest
 from core import orchestrator, registry
 from core.config import Config
 from core.enrichment import (ALL_CATEGORIES, DEFAULT_PROFILE, PROFILES,
-                             EnrichmentOptions, legacy_options,
+                             EnrichmentOptions, legacy_options, option_notes,
                              options_for_profile, resolve_options)
 from core.module import Manifest, Module
 
@@ -71,11 +71,32 @@ def test_resolver_workflow_profile_then_config_default():
 
 
 def test_resolver_rejects_bad_override_values_silently():
-    # non-positive budgets ignored; unknown categories filtered out
+    # negative / non-numeric budgets ignored; unknown categories filtered out
     opts = resolve_options(profile="standard",
-                           overrides={"max_depth": 0, "enabled_categories": ["bogus", "nse"]})
-    assert opts.max_depth == 3                            # 0 ignored -> profile default
+                           overrides={"max_depth": -1, "max_total_tasks": "lots",
+                                      "enabled_categories": ["bogus", "nse"]})
+    assert opts.max_depth == 3 and opts.max_total_tasks == 50   # -> profile default
     assert opts.enabled_categories == frozenset({"nse"})  # bogus filtered
+
+
+def test_resolver_accepts_zero_as_no_limit():
+    # 0 used to be dropped, so an "uncapped" budget could not be asked for: the form
+    # value silently became the profile's cap. 0 means the same here as in the presets.
+    opts = resolve_options(profile="deep", overrides={
+        "max_depth": 0, "max_total_tasks": 0, "wall_clock_seconds": 0})
+    assert (opts.max_depth, opts.max_total_tasks, opts.wall_clock_seconds) == (0, 0, 0)
+
+
+def test_option_notes_name_selections_that_cannot_work():
+    def notes(*cats, steps=()):
+        return option_notes(EnrichmentOptions(enabled_categories=frozenset(cats)), steps)
+    assert "without cve_match" in notes("cve_verify")[0]
+    assert "without fixpoint_loop" in notes("cve_match", "exploit_lookup")[0]
+    assert notes("cve_match", "cve_verify", "fixpoint_loop") == []
+    # a workflow that matches CVEs as a step feeds the rule at the first hop
+    assert notes("cve_verify", steps=["blue.vuln_match"]) == []
+    for name in PROFILES:                                 # no preset contradicts itself
+        assert option_notes(options_for_profile(name)) == []
 
 
 # --------------------------- orchestrator gating ---------------------------
@@ -90,10 +111,10 @@ class _Producer(Module):
         return (True, "")
 
     def run(self, ctx):
-        ctx.store.add_asset(ip="10.10.1.5", alive=True, kind="host", open_ports=[443],
+        ctx.store.add_asset(ip="10.77.1.5", alive=True, kind="host", open_ports=[443],
                             ports=[{"port": 443, "proto": "tcp", "service": "https"}])
         ctx.store.add_finding(module=self.manifest.name, type="open_service",
-                              severity="info", target="10.10.1.5", title="https on 10.10.1.5:443")
+                              severity="info", target="10.77.1.5", title="https on 10.77.1.5:443")
 
 
 class _Probe(Module):
@@ -147,36 +168,36 @@ def _cfg(tmp_path, rule: str = _RULE):
 
 def test_category_enabled_fires_rule(tmp_path):
     opts = EnrichmentOptions(profile="deep", enabled_categories=frozenset({"nse"}))
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path), options=opts)
-    assert PROBE_RUNS == ["10.10.1.5"]
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=_cfg(tmp_path), options=opts)
+    assert PROBE_RUNS == ["10.77.1.5"]
 
 
 def test_category_disabled_skips_rule(tmp_path):
     opts = EnrichmentOptions(profile="standard", enabled_categories=frozenset({"detect"}))
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path), options=opts)
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=_cfg(tmp_path), options=opts)
     assert PROBE_RUNS == []                                # nse not enabled -> no fire
 
 
 def test_legacy_fires_untagged_rule(tmp_path):
     # No options + no profile -> legacy. An UNTAGGED (custom/pre-v4) rule still fires.
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24",
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24",
                               config=_cfg(tmp_path, _UNTAGGED_RULE))
-    assert PROBE_RUNS == ["10.10.1.5"]
+    assert PROBE_RUNS == ["10.77.1.5"]
 
 
 def test_legacy_skips_v4_category_rule(tmp_path):
     # A v4-enrichment-category rule does NOT fire on a legacy (no-profile) run.
-    orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path, _RULE))
+    orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=_cfg(tmp_path, _RULE))
     assert PROBE_RUNS == []
 
 
 def test_stats_enrichment_recorded_only_when_profiled(tmp_path):
     opts = EnrichmentOptions(profile="deep", enabled_categories=frozenset({"nse"}))
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24",
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24",
                                       config=_cfg(tmp_path), options=opts)
     assert store.run.stats.get("enrichment", {}).get("profile") == "deep"
 
 
 def test_stats_enrichment_absent_on_legacy(tmp_path):
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=_cfg(tmp_path))
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=_cfg(tmp_path))
     assert "enrichment" not in store.run.stats       # legacy path = byte-identical

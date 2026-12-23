@@ -1,13 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Run {{ run_id }}{% endblock %}
+{% from "_icons.html" import icon %}
 {% block content %}
+<style>
+  .stagebar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--surface-3);margin:6px 0 8px}
+  .stagebar span{min-width:2px}
+  .stagelist{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;list-style:none;font-size:13px}
+  .stagelist i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
+  .c0{background:#22D3EE}.c1{background:#A78BFA}.c2{background:#2DD4BF}.c3{background:#F2C94C}
+  .c4{background:#FF9B3D}.c5{background:#7E8CA3}
+  .runfacts h3{margin:14px 0 6px;font-size:14px}
+  .runfacts td{overflow-wrap:anywhere}
+</style>
 <p style="margin:0 0 10px"><a href="/">&larr; Back to overview</a></p>
 <div class="panel">
   <h2 style="margin-bottom:6px">Run report</h2>
   <div class="mono" style="font-size:13px">{{ run_id }}</div>
   <div class="muted" style="font-size:13px;margin-top:4px">
-    {{ meta.workflow }} · target {{ meta.target or "—" }} ·
+    {{ meta.workflow | workflow_title }} · target {{ meta.target or "—" }} ·
     {{ meta.started_at or "—" }} → {{ meta.finished_at or "—" }}</div>
+  <div class="toolbar" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+    <span class="muted" style="font-size:12px;align-self:center">Save report as</span>
+    {% for fmt, label in (('pdf', 'PDF'), ('html', 'HTML'), ('md', 'Markdown'), ('json', 'JSON data')) %}
+    <a class="btn sm" href="/run/{{ run_id }}/export/{{ fmt }}">{{ label }}</a>
+    {% endfor %}
+    {% if can_rerun %}<a class="btn sm" href="/scan?rerun={{ run_id }}">{{ icon('refresh') }} Re-run</a>{% endif %}
+  </div>
   {% if pcap %}
   <p style="margin:10px 0 0">
     <a class="btn sm" href="/run/{{ run_id }}/capture" download="{{ run_id }}.pcap">
@@ -15,6 +33,55 @@
   </p>
   {% endif %}
 </div>
+{% if pdf_problem %}
+<div class="banner warn">{{ pdf_problem }}
+  <a href="/run/{{ run_id }}/export/html">Save the HTML version</a> instead; your browser can print it to PDF.</div>
+{% endif %}
+{% if facts.status == 'stopped' %}
+<div class="banner warn"><strong>This scan was stopped early</strong>, so its results are incomplete.{% if facts.reason %} {{ facts.reason }}.{% endif %}</div>
+{% elif facts.status == 'error' %}
+<div class="banner err"><strong>This scan failed</strong> before it was finished; what it had found by then is below.{% if facts.reason %} {{ facts.reason }}.{% endif %}</div>
+{% endif %}
+{% if not_saved and facts.status == 'unfinished' %}
+<div class="banner err"><strong>The last results of this scan are missing</strong>. They were {{ not_saved.why }}. What it had saved before that is below.
+  {% if not_saved.disk_full %}Deleting old <a href="/runs">runs</a> frees up space. <a href="/health">Health</a> shows how full the storage is.{% endif %}</div>
+{% elif not_saved and facts.status != 'error' %}
+<div class="banner warn"><strong>Everything this scan found is saved</strong>. Only a note about its alert may be missing; it was {{ not_saved.why }}.
+  {% if not_saved.disk_full %}<a href="/health">Health</a> shows how full the storage is.{% endif %}</div>
+{% elif facts.status == 'unfinished' and running %}
+<div class="banner"><strong>This scan is still running</strong>. What it has saved so far is below.{% if active.run_id %} <a href="/run/{{ run_id }}/live">Watch it live</a>.{% endif %}</div>
+{% elif facts.status == 'unfinished' %}
+<div class="banner warn"><strong>This scan never finished</strong>. It was cut off while it ran, for example by a power cut, a restart or a full disk. What it had saved by then is below.</div>
+{% endif %}
+{% if facts.stages or facts.steps or facts.chain %}
+<details class="panel runfacts">
+  <summary style="cursor:pointer;font-weight:600">How this scan ran
+    <span class="muted" style="font-weight:400;font-size:13px">
+      {%- if facts.recon_text %} · network scan {{ facts.recon_text }}{% endif %}
+      {%- if facts.chain %} · {{ facts.chain.ran }} automatic follow-up{{ 's' if facts.chain.ran != 1 }}{% endif %}</span></summary>
+  {% if facts.stages %}
+  <h3>Where the network scan spent its time</h3>
+  <div class="stagebar" aria-hidden="true">{% for st in facts.stages %}<span class="c{{ loop.index0 % 6 }}" style="flex:{{ st.pct or 1 }}"></span>{% endfor %}</div>
+  <ul class="stagelist">{% for st in facts.stages %}<li><i class="c{{ loop.index0 % 6 }}"></i>{{ st.label }} <span class="muted">{{ st.text }}</span></li>{% endfor %}</ul>
+  {% endif %}
+  {% if facts.steps %}
+  <h3>Steps</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Module</th><th>Result</th><th>Time</th><th>Why</th></tr></thead>
+    <tbody>{% for st in facts.steps %}
+      <tr><td class="mono">{{ st.module }}</td><td>{{ st.status }}</td><td>{{ st.text or '—' }}</td><td class="muted">{{ st.reason }}</td></tr>
+    {% endfor %}</tbody></table></div>
+  {% endif %}
+  {% if facts.chain %}
+  <h3>Automatic follow-up checks</h3>
+  <p style="margin:0 0 6px;font-size:13px">{{ facts.chain.ran }} run{% if facts.chain.text %} in {{ facts.chain.text }}{% endif %}.
+    {% if facts.chain.not_run %}<strong>{{ facts.chain.not_run }} left out</strong>{% if facts.chain.stopped_reason %} ({{ facts.chain.stopped_reason }}){% endif %}.{% endif %}</p>
+  {% if facts.chain.skipped %}
+  <ul class="stagelist">{% for label, n in facts.chain.skipped %}<li>{{ n }} <span class="muted">{{ label }}</span></li>{% endfor %}</ul>
+  {% endif %}
+  {% endif %}
+</details>
+{% endif %}
 <div class="panel" style="padding:0;overflow:hidden">
   <!-- The report is a standalone HTML document; isolate it in an iframe to avoid
        nested-document / CSS-bleed issues. -->

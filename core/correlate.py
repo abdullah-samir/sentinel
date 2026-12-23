@@ -23,7 +23,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import yaml
 
@@ -54,6 +54,7 @@ class Clause:
     severity: List[str] = field(default_factory=list)
     tags_all: List[str] = field(default_factory=list)
     tags_any: List[str] = field(default_factory=list)
+    tags_none: List[str] = field(default_factory=list)     # a finding with one of these is out
     where: Dict[str, Any] = field(default_factory=dict)
     key: Dict[str, str] = field(default_factory=dict)      # join-part -> source
     bind: Dict[str, str] = field(default_factory=dict)     # var -> source
@@ -163,6 +164,8 @@ def _match_finding_clause(clause: Clause, findings: List[Dict]) -> List[_Item]:
             continue
         if clause.tags_any and not any(t in tags for t in clause.tags_any):
             continue
+        if any(t in tags for t in clause.tags_none):
+            continue
         if clause.where and not all(
                 _pred_match(_finding_field(f, k), p) for k, p in clause.where.items()):
             continue
@@ -267,6 +270,13 @@ def _escalate(max_sev: str) -> str:
     return _SEV_ORDER[min(idx + 1, len(_SEV_ORDER) - 1)]
 
 
+def _listed(values: Iterable[str], most: int = 3) -> str:
+    """The different values as text: "a", "a, b", "a, b, c and 4 more"."""
+    named = list(dict.fromkeys(v for v in values if v))
+    rest = len(named) - most
+    return ", ".join(named[:most]) + (f" and {rest} more" if rest > 0 else "")
+
+
 def _render(narrative: str, binding: Dict[str, str]) -> str:
     """Safe {var} substitution: a missing variable degrades to '?' (never raises)."""
     if not narrative:
@@ -305,19 +315,22 @@ def evaluate(rules: List[Rule], findings: List[Dict], facts: List[Fact],
         for idx in clause_index[1:]:
             common &= set(idx)
         for jk in sorted(common):
-            reps = [sorted(idx[jk], key=lambda i: i.ref)[0] for idx in clause_index]
-            binding: Dict[str, str] = {}
-            for it in reps:
-                binding.update(it.binding)
+            # The strongest piece of evidence speaks for its clause; the text names them all.
+            matched = [sorted(idx[jk], key=lambda i: (-SEVERITY_RANK.get(i.severity, 0),
+                                                      not i.kev, i.ref)) for idx in clause_index]
+            reps = [items[0] for items in matched]
+            binding = {var: _listed(i.binding.get(var, "") for i in items)
+                       for items in matched for var in items[0].binding}
             sevs = [i.severity for i in reps if i.severity]
             max_sev = max(sevs, key=lambda s: SEVERITY_RANK.get(s, 0)) if sevs else "info"
             sev = _escalate(max_sev) if rule.severity == "escalate" else rule.severity
             kev = any(i.kev for i in reps)
             lines = []
-            for clause, it in zip(rule.clauses, reps):
+            for clause, it, items in zip(rule.clauses, reps, matched):
                 reason = clause.reason or (f"{it.kind} evidence"
                                            if it.kind != "finding" else "finding")
-                lines.append(f"{it.ref} — {reason}")
+                more = len(items) - 1
+                lines.append(f"{it.ref} — {reason}" + (f" (and {more} more)" if more else ""))
             chains.append(Chain(
                 rule_id=rule.id, name=rule.name,
                 target=binding.get(rule.target_from, jk[0] if jk else ""),
@@ -375,7 +388,7 @@ def _validate_clause(raw: Any, rid: str, join_parts: List[str]) -> Clause:
         select=select, kind=str(raw.get("kind", "") or ""),
         type=_as_list(raw.get("type")), module=_as_list(raw.get("module")),
         severity=_as_list(raw.get("severity")), tags_all=_as_list(raw.get("tags_all")),
-        tags_any=_as_list(raw.get("tags_any")),
+        tags_any=_as_list(raw.get("tags_any")), tags_none=_as_list(raw.get("tags_none")),
         where={str(k): v for k, v in where.items()},
         key={str(k): str(v) for k, v in key.items()},
         bind={str(k): str(v) for k, v in bind.items()}, reason=str(raw.get("reason", "")))
@@ -385,7 +398,7 @@ def _validate_clause(raw: Any, rid: str, join_parts: List[str]) -> Clause:
             raise CorrelationConfigError(
                 f"rule {rid!r}: clause kind {clause.kind!r} not a fact kind {FACT_KINDS}")
         for extra in (clause.type, clause.module, clause.severity, clause.tags_all,
-                      clause.tags_any):
+                      clause.tags_any, clause.tags_none):
             if extra:
                 raise CorrelationConfigError(
                     f"rule {rid!r}: finding-only field used on a fact clause")

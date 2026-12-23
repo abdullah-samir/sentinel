@@ -47,3 +47,42 @@ def test_expected_starter_ids_present():
 def test_load_from_config_resolves_repo_detections():
     cfg = Config(root=REPO)
     assert load_from_config(cfg)                      # default dir "detections"
+
+
+def _hits(resp, **where):
+    from core.detect.match import evaluate_matchers, select_templates
+    pool = select_templates(load_templates(REPO / "detections"), protocol=resp.protocol, **where)
+    return {t.id for t in pool if evaluate_matchers(resp, t)}
+
+
+def test_shipped_templates_are_not_tied_to_port_numbers():
+    for t in load_templates(REPO / "detections"):
+        assert not t.port_hints and t.service_hints, t.id
+
+
+def test_header_advice_is_given_for_pages_only():
+    from core.detect.match import Response
+    where = dict(port=8123, also=["http"])
+    page = _hits(Response("http", status=200, headers={"content-type": "text/html"}), **where)
+    assert {"http-missing-csp", "http-missing-x-frame-options",
+            "http-missing-x-content-type-options"} <= page
+    api = _hits(Response("http", status=200, headers={"content-type": "application/json"}), **where)
+    assert api == {"http-missing-x-content-type-options"}
+    moved = _hits(Response("http", status=301, headers={"content-type": "text/html",
+                                                        "location": "https://10.0.0.5/"}), **where)
+    assert moved == set()
+
+
+def test_csp_frame_ancestors_replaces_x_frame_options():
+    from core.detect.match import Response
+    found = _hits(Response("http", status=200, headers={
+        "content-type": "text/html", "content-security-policy": "frame-ancestors 'none'"}),
+        port=80, also=["http"])
+    assert "http-missing-x-frame-options" not in found and "http-missing-csp" not in found
+
+
+def test_hsts_is_only_asked_of_https():
+    from core.detect.match import Response
+    resp = Response("http", status=200)
+    assert "http-missing-hsts" in _hits(resp, port=8006, also=["https", "tls"])
+    assert "http-missing-hsts" not in _hits(resp, port=443, also=["http"])

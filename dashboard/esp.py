@@ -8,6 +8,7 @@ port. All ESP-derived strings are escaped by the autoescaping template.
 """
 from __future__ import annotations
 
+from core import esp_link
 from plugins.blue.esp_sensor import DETECTION_TYPES
 from reporting import history
 
@@ -22,6 +23,30 @@ def _is_esp_run(run: dict) -> bool:
 
 
 _RUNNING_STATES = {"scanning", "searching", "running", "active", "busy"}
+
+
+def _live_survey(bridge) -> dict:
+    """The latest sweep(s) of the surroundings the bridge heard, for the 2.4 GHz table; {}
+    when none. ``only`` is set when they listened to a few channels, not the whole band."""
+    occ = esp_link.occupancy(bridge.idle_sweeps())
+    if not occ.sweeps:
+        return {}
+    return {"passes": occ.passes, "band": "",
+            "only": {} if occ.full_band else {"mode": occ.mode, "channels": occ.channels},
+            "channels": [{"mhz": m, "busy_pct": occ.busy_pct(m), "nearby": esp_link.nearby(m)}
+                         for m in occ.busiest(8)]}
+
+
+def _recorded_survey(run: dict) -> dict:
+    """The same from a finished run's ``stats["rf"]``."""
+    stats = run.get("stats")
+    rf = stats.get("rf") if isinstance(stats, dict) else None
+    if not isinstance(rf, dict) or not rf.get("sweep_passes"):
+        return {}
+    rows = rf.get("busiest_channels")
+    return {"passes": rf["sweep_passes"], "band": rf.get("band", ""),
+            "channels": [r for r in rows if isinstance(r, dict)][:8]
+                        if isinstance(rows, list) else []}
 
 
 def _bridge_panel(config, bridge) -> dict:
@@ -48,7 +73,7 @@ def _bridge_panel(config, bridge) -> dict:
         "run_id": "", "started_at": "", "finished_at": "",
         "workflow": "live", "source": getattr(config, "esp_serial_port", ""),
         "alive": True, "busy": busy, "live": True,
-        "status": status,
+        "status": status, "survey": _live_survey(bridge),
         "detections": detections,
         "detections_count": len(detections),
     }
@@ -85,7 +110,7 @@ def esp_panel(config, bridge=None) -> dict:
             "source": (esp_asset.get("ip", "") if esp_asset else "") or extra.get("source", ""),
             "alive": bool(extra.get("alive")),
             "busy": busy or bool(extra.get("busy")),
-            "status": extra,
+            "status": extra, "survey": _recorded_survey(run),
             "detections": detections,
             "detections_count": len(detections),
         }

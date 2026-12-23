@@ -26,6 +26,8 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
+from core import provisioning_iface as iface_mod
+
 log = logging.getLogger("sentinel.provisioning")
 
 _LOCK = threading.RLock()
@@ -35,12 +37,14 @@ _LOCK = threading.RLock()
 NM_SHARED_DEFAULT_SUBNET = "10.42.0.0/24"
 
 # A sentinel posted by the UI's masked PSK field meaning "leave the stored PSK as
-# it is" — so the secret never has to round-trip through the browser.
+# it is" — so the secret never has to round-trip through the browser. The interface
+# picker posts it too, for "the adapter I chose before" while that one is unplugged.
 KEEP_SECRET = "__KEEP__"
 
 DEFAULTS: dict = {
     "provisioning_enabled": False,   # ── MASTER SWITCH, default OFF ──────────────
-    "ap_ifname": "wlan0",            # onboard; selectable from AP-capable ifaces
+    "ap_ifname": "wlan0",            # selectable from AP-capable ifaces
+    "ap_iface_mac": "",              # permanent MAC of that adapter: wlanN can move
     "ap_ssid": "Sentinel-Setup",
     "ap_password": "",               # NO usable default; UI blocks enable until set
     "ap_hidden": False,              # hidden is awkward for first-time setup
@@ -53,7 +57,7 @@ DEFAULTS: dict = {
     "friendly_hostname": "sentinel.local",
     "dashboard_port": 8000,          # discovery default (uvicorn 127.0.0.1:8000)
     "show_dashboard_link": True,
-    "dashboard_on_ap": False,        # explicit opt-in to broaden the dashboard bind
+    "dashboard_on_ap": False,        # explicit opt-in: the portal passes that port on
 }
 
 _BOOL_KEYS = frozenset({"provisioning_enabled", "ap_hidden",
@@ -72,6 +76,73 @@ _INT_BOUNDS = {
 
 _HOSTNAME_RE = re.compile(r"^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?"
                           r"(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$")
+
+
+# ── hotspot password strength (shared with the management hotspot) ──────────────
+MIN_NEW_PSK = 12
+_COMMON_WORDS = (
+    "password", "passwort", "administrator", "admin", "letmein", "welcome", "iloveyou",
+    "changeme", "default", "hotspot", "internet", "wireless", "network", "router", "wifi",
+    "wlan", "home", "guest", "raspberry", "sentinel", "setup", "monkey", "dragon",
+    "football", "sunshine", "princess")
+_ROWS = ("abcdefghijklmnopqrstuvwxyz", "01234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm")
+_SWAPS = [str.maketrans("@4031!$57", "aaoe" + one + "isst") for one in "il"]   # P@ssw0rd
+
+
+def _hard_part(psk: str, ssid: str) -> str:
+    """The letters and digits of a password that are not in the first lists an attacker
+    tries: without years, rows such as "1234" or "asdf", common words (also spelt like
+    "p@ssw0rd") and words from the name of the hotspot."""
+    low = re.sub(r"(?:19|20)\d\d", " ", psk.lower())
+    easy: set = set()
+    for i in range(len(low) - 2):
+        three = low[i:i + 3]
+        if len(set(three)) == 1 or any(three in r or three[::-1] in r for r in _ROWS):
+            easy |= {i, i + 1, i + 2}
+    low = "".join(" " if i in easy else c for i, c in enumerate(low))
+    left = []
+    for swaps in _SWAPS:
+        rest = low.translate(swaps)
+        name = re.findall(r"[a-z]{3,}", ssid.lower().translate(swaps))
+        for word in sorted({*_COMMON_WORDS, *name}, key=len, reverse=True):
+            rest = rest.replace(word, " ")
+        left.append(re.sub(r"[^a-z0-9]", "", rest))
+    return min(left, key=len)
+
+
+def password_weakness(psk: str, ssid: str = "") -> str:
+    """Why this hotspot password is easily cracked, "" when it is fine.
+
+    Anyone in range can record a phone joining the hotspot and then try passwords on
+    their own computer, millions per second, so the length minimum of WPA2 (8) is not
+    enough. Applied to NEW passwords only: one already stored keeps working."""
+    psk = str(psk or "")
+    if len(psk) < MIN_NEW_PSK:
+        return f"it is shorter than {MIN_NEW_PSK} characters"
+    if psk.isdigit():
+        return "it consists of digits only"
+    if len(set(psk)) < 5:
+        return "it uses only a few different characters"
+    if (psk + psk).find(psk, 1) < len(psk):
+        return "it repeats the same piece"
+    if len(_hard_part(psk, str(ssid or ""))) < 5:
+        return ("it is little more than common words, the name of the hotspot, a year or "
+                "a row like 1234")
+    return ""
+
+
+def new_password_error(psk: str, ssid: str, what: str) -> str:
+    """The reason to refuse a password that is being set now, "" to accept it."""
+    if len(psk) > 63:
+        return f"{what} (WPA2 PSK) must be 8–63 characters."
+    if any(not (0x20 <= ord(c) <= 0x7E) for c in psk):
+        return (f"{what} may only contain plain letters, digits, spaces and common "
+                "symbols; phones cannot type anything else the same way.")
+    weak = password_weakness(psk, ssid)
+    if weak:
+        return (f"{what} is too easy to crack: {weak}. Use at least {MIN_NEW_PSK} "
+                "characters, for example three or four unrelated words.")
+    return ""
 
 
 # ── paths / persistence ────────────────────────────────────────────────────────
@@ -207,12 +278,13 @@ def validate_settings(settings: dict, *, iface_info: Optional[dict] = None,
     if not probe.startswith(("http://", "https://")):
         errors.append("Connectivity probe URL must start with http:// or https://.")
 
-    # interface existence / AP-capability / reservation
+    # interface existence / AP-capability / reservation (of the pinned adapter,
+    # whatever it is called today)
     ifn = str(s.get("ap_ifname", "") or "")
     if not ifn:
         errors.append("AP interface must be set.")
     elif iface_info is not None:
-        info = iface_info.get(ifn)
+        info = iface_mod.find_info(s, "ap_ifname", "ap_iface_mac", iface_info)
         if not info or not info.get("exists"):
             errors.append(f"AP interface '{ifn}' was not found on this device.")
         else:
@@ -251,12 +323,25 @@ def save_provisioning(config, updates: dict, *, iface_info: Optional[dict] = Non
                       ) -> tuple[bool, list, list, dict]:
     """Validate ``updates`` merged onto the current settings and, iff there are no
     errors, persist atomically with 0600 perms (it holds the PSK). Returns
-    ``(ok, errors, warnings, redacted_settings)``. On error nothing is written."""
+    ``(ok, errors, warnings, redacted_settings)``. On error nothing is written, with
+    one exception: switching the feature OFF always goes through, and then the switch
+    is the only thing that changes."""
     with _LOCK:
         current = load_provisioning(config)
-        merged = _merge_updates(current, updates)
+        # Updates that name no adapter mean the one chosen before, and that can have
+        # another name since the last boot.
+        merged = _merge_updates(current, {"ap_ifname": KEEP_SECRET, **updates})
+        iface_mod.pin(merged, current, "ap_ifname", "ap_iface_mac", iface_info, KEEP_SECRET)
         errors, warnings = validate_settings(
             merged, iface_info=iface_info, shared_subnets=shared_subnets)
+        if merged["ap_password"] != current["ap_password"]:
+            weak = new_password_error(merged["ap_password"], merged["ap_ssid"], "AP password")
+            if weak and not any("AP password" in e for e in errors):
+                errors.append(weak)
+        if errors and current["provisioning_enabled"] and not merged["provisioning_enabled"]:
+            warnings = errors + warnings
+            errors = []
+            merged = dict(current, provisioning_enabled=False)
         if errors:
             return False, errors, warnings, redacted(merged)
         path = provisioning_path(config)
@@ -281,7 +366,11 @@ def save_provisioning(config, updates: dict, *, iface_info: Optional[dict] = Non
 # ── redaction ──────────────────────────────────────────────────────────────────
 def redacted(settings: dict) -> dict:
     """A view safe to send to the browser / logs: the PSK is replaced by a boolean
-    ``ap_password_set`` and never echoed in full."""
+    ``ap_password_set`` and never echoed in full. ``ap_password_weak`` says why the
+    stored one should be replaced ("" when it is fine)."""
     out = {k: v for k, v in settings.items() if k not in _SECRET_KEYS}
-    out["ap_password_set"] = bool(settings.get("ap_password"))
+    psk = settings.get("ap_password") or ""
+    out["ap_password_set"] = bool(psk)
+    out["ap_password_weak"] = password_weakness(
+        psk, settings.get("ap_ssid", "")) if psk else ""
     return out

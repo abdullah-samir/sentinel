@@ -12,7 +12,7 @@ info:
     - https://httpd.apache.org/docs/current/mod/mod_status.html
 match:
   protocol: http
-  port_hints: [80, 443, 8080, 8443, 8000]
+  service_hints: [http, https]
 request:
   method: GET
   path: /server-status

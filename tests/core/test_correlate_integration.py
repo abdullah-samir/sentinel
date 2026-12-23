@@ -39,7 +39,7 @@ class _SvcProducer(Module):
 
     def run(self, ctx):
         ctx.store.add_asset(
-            ip="10.10.1.5", alive=True, kind="host", open_ports=[443],
+            ip="10.77.1.5", alive=True, kind="host", open_ports=[443],
             ports=[{"port": 443, "proto": "tcp", "service": "https",
                     "product": "Apache httpd", "version": "2.4.49",
                     "cpe": "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"}])
@@ -74,23 +74,23 @@ def _setup(tmp_path, **cfg_over):
 
 def test_terminal_pass_emits_chain_from_triggered_evidence(tmp_path, _registered):
     cfg = _setup(tmp_path)
-    store = orchestrator.run_workflow("vuln_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow", "10.77.1.0/24", config=cfg)
     chains = [f for f in store.findings() if "chain" in f.tags]
     assert len(chains) == 1
     c = chains[0]
     assert c.type == "kev_exposed_service"           # the KEV-on-service chain
-    assert c.target == "10.10.1.5"
+    assert c.target == "10.77.1.5"
     assert c.severity == "critical"
     assert "rule:kev_exposed_service" in c.tags
     assert "kev-backed" in c.tags
     # it links the real constituent evidence
-    assert "blue.vuln_match|vuln|10.10.1.5" in c.evidence
+    assert "blue.vuln_match|vuln|10.77.1.5" in c.evidence
     assert "fact:service:" in c.evidence
 
 
 def test_chain_is_terminal_not_triggered(tmp_path, _registered):
     cfg = _setup(tmp_path)
-    store = orchestrator.run_workflow("vuln_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow", "10.77.1.0/24", config=cfg)
     chain = next(f for f in store.findings() if "chain" in f.tags)
     # correlation is a terminal pass: the chain is NOT a triggered task's output
     assert "triggered" not in chain.tags
@@ -102,7 +102,7 @@ def test_chain_is_terminal_not_triggered(tmp_path, _registered):
 
 def test_disabled_adds_no_chains(tmp_path, _registered):
     cfg = _setup(tmp_path, correlate_enabled=False)
-    store = orchestrator.run_workflow("vuln_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow", "10.77.1.0/24", config=cfg)
     assert [f for f in store.findings() if "chain" in f.tags] == []
 
 
@@ -121,5 +121,5 @@ rules:
       - {select: finding, type: does_not_exist, key: {host: target}}
       - {select: fact, kind: ble_device, key: {host: mac}}
 """, encoding="utf-8")
-    store = orchestrator.run_workflow("vuln_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("vuln_flow", "10.77.1.0/24", config=cfg)
     assert [f for f in store.findings() if "chain" in f.tags] == []

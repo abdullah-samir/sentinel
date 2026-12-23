@@ -2,9 +2,9 @@
 """On-demand + background target discovery for the scan launcher.
 
 Two modes (chosen by a Settings toggle):
-  (a) **on-demand** (default): a bounded Wi-Fi sweep (airodump-ng) or a
-      lightweight ``nmap -sn`` ping sweep, run when the operator clicks "scan
-      for targets"; returns a selectable list that fills the target field.
+  (a) **on-demand** (default): a bounded Wi-Fi sweep (airodump-ng) or a quick
+      host discovery, run when the operator clicks "scan for targets"; returns a
+      selectable list that fills the target field.
   (b) **background**: a dedicated monitor adapter continuously refreshes a live
       target list (shown busy in the interfaces panel). This REQUIRES a second
       monitor adapter; with only one present it falls back to mode (a) with a
@@ -12,16 +12,20 @@ Two modes (chosen by a Settings toggle):
 
 Every Wi-Fi operation claims its adapter through the Part A registry and the
 central ``interface_safety_check()``, and releases it (restoring managed mode)
-on finish AND on error — an abandoned discovery never holds the radio. The nmap
-sweep is standalone and does NOT reuse/modify ``red.recon_nmap``.
+on finish AND on error — an abandoned discovery never holds the radio. Host
+discovery runs the engine the real scan uses (``core.hostdisc``) on a short plan
+and shares its per-LAN memory, so what one finds the other knows about.
 """
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
-import re
+import logging
+import math
+import os
+import random
 import shutil
 import signal
-import socket
 import subprocess
 import tempfile
 import threading
@@ -29,9 +33,14 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from core import hostdisc, orchestrator
+from core import scope as scope_mod
 from core.state import interface_safety_check
+from core.triggers import scope_edges
 from dashboard import interfaces as interfaces_mod
 from plugins.red.wifi_scan import _parse_airodump_csv   # pure CSV parser (reused)
+
+log = logging.getLogger("sentinel.discovery")
 
 DISCOVERY_DEFAULT_SECONDS = 12
 DISCOVERY_MIN_SECONDS = 1
@@ -213,69 +222,273 @@ def discover_wifi(config, registry, seconds, iface: Optional[str] = None, *,
 
 
 # --------------------------------------------------------------------------- #
-# nmap host discovery (standalone -sn ping sweep; NOT red.recon_nmap)
+# host discovery (the scan's own engine, core.hostdisc, on a short plan)
 # --------------------------------------------------------------------------- #
+# Soft limit for one host discovery. A /24 needs about 20 s: known hosts first, then
+# one ARP sweep slow enough for Wi-Fi; what is left goes to the nmap pass. A step that
+# is already running when time is up may add a few seconds.
+HOST_SWEEP_SECONDS = 25
+_HOST_SWEEP_MIN_S, _HOST_SWEEP_MAX_S = 20, 30
+# The largest network that gets the ARP sweep: a /23. At that pace one run does not quite
+# get through it, so each run goes through it in another order (see _AnyOrder).
+_HOST_SWEEP_ADDRESSES = 510
+# nmap gets on-link addresses in groups of this size (about 7 s each at worst). When time
+# runs out, it is then known which of them were probed.
+_NMAP_GROUP = 64
+_NMAP_MIN_S = 3.0                   # with less than this left, do not start another call
+
+# What a host's chip shows for each discovery method (full names in the tooltip).
+_METHOD_TAGS = {
+    hostdisc.ARP_UNICAST: "known", hostdisc.ARP_SWEEP: "ARP", hostdisc.NMAP_PING: "ping",
+    hostdisc.PASSIVE: "heard", hostdisc.NEIGHBOUR: "in contact",
+    hostdisc.NAME_REPLY: "named itself",
+}
+
+
 def default_subnet() -> str:
-    """Best-effort local /24 (route lookup only, no packets). "" on failure."""
+    """The network a scan page offers when nothing is typed, "" without one."""
+    return scope_mod.uplink_network()
+
+
+def _inside_scope(net, config):
+    """The network to search: `net`, or for None what a blank target of a scan stands for.
+    ValueError, in the words a scan is refused with, when the declared scope is unreadable or
+    does not cover it, and when there is no single answer."""
+    scope = list(getattr(config, "scope", None) or [])
+    refused = scope_mod.unread_limit(scope) or (
+        orchestrator.launch_scope(str(net), scope).error if net is not None else "")
+    if refused:
+        raise ValueError(refused)
+    if net is not None:
+        return net
+    if config is None:                           # nothing says which network is meant
+        raise ValueError("no network was given: enter the one to look at")
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-        finally:
-            s.close()
-        return str(ipaddress.ip_network(f"{ip}/24", strict=False))
-    except Exception:  # noqa: BLE001
+        found = orchestrator.network_here(config, default_subnet(), scope)
+    except ValueError as e:
+        raise ValueError(f"{e}: enter the one to look at") from None
+    try:
+        return ipaddress.ip_network(found, strict=False)
+    except ValueError:                           # the whole scope is a range or a host name
+        raise ValueError(f"the scope {found} is not a network: enter the part of it to look "
+                         "at") from None
+
+
+def offered_subnet(config) -> str:
+    """What the search box starts with: the network a blank one stands for, "" without a
+    single answer inside the declared scope."""
+    try:
+        return str(_inside_scope(None, config))
+    except ValueError:
         return ""
 
 
-_NMAP_HOST_RE = re.compile(r"Nmap scan report for (?:.*\()?([0-9]{1,3}(?:\.[0-9]{1,3}){3})")
+class _TimeLimit:
+    """The deadline of one host discovery, and whether it cut the work short."""
+
+    def __init__(self, now: Callable[[], float], seconds: float) -> None:
+        self.now = now
+        self._end = now() + seconds
+        self.cut = False
+
+    def left(self) -> float:
+        return self._end - self.now()
+
+    def reached(self, need: float = 0.0) -> bool:
+        """True when no more than `need` seconds are left."""
+        if self.left() > need:
+            return False
+        self.cut = True
+        return True
 
 
-def _nmap_sn(subnet: str, seconds: int):
-    """Run a standalone `nmap -sn -n` ping sweep. Returns (rc, output). Never
-    raises. This is a small, dedicated sweep — it does not touch red.recon_nmap."""
-    try:
-        p = subprocess.run(["nmap", "-sn", "-n", "--host-timeout", "3s", subnet],
-                           capture_output=True, text=True,
-                           timeout=max(5, int(seconds)), check=False)
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
-    except FileNotFoundError:
-        return 127, "nmap not installed"
-    except subprocess.TimeoutExpired as e:
-        return 0, (e.stdout or "") if isinstance(e.stdout, str) else ""
-    except Exception as e:  # noqa: BLE001
-        return 1, str(e)
+class _AnyOrder:
+    """The engine's backend, sweeping in a different order each time. The engine goes from
+    the first address to the last, so a sweep that runs out of time would leave out the
+    same end of the network however often it is run. `asked`: the addresses probed."""
+
+    def __init__(self, backend) -> None:
+        self._backend = backend
+        self.asked: set = set()
+
+    def __getattr__(self, name: str):
+        return getattr(self._backend, name)
+
+    def neigh_probe(self, iface, pairs):
+        ok, why = self._backend.neigh_probe(iface, pairs)
+        if ok:
+            self.asked.update(ip for ip, _mac in pairs)
+        return ok, why
+
+    def udp_poke(self, ips, rate, tick=None) -> int:
+        order = random.sample(list(ips), len(ips))
+        sent = self._backend.udp_poke(order, rate, tick)
+        self.asked.update(order[:sent])
+        return sent
 
 
-def _parse_nmap_sn(output: str) -> List[str]:
-    seen, out = set(), []
-    for ip in _NMAP_HOST_RE.findall(output or ""):
-        if ip not in seen:
-            seen.add(ip)
-            out.append(ip)
+def _host_failure(subnet: str, error: str) -> dict:
+    return {"ok": False, "subnet": subnet, "targets": [], "error": error}
+
+
+def _own_addresses(net) -> List[str]:
+    """The appliance's own addresses inside `net`."""
+    out = []
+    for ip in scope_mod.local_ips():
+        try:
+            if ipaddress.ip_address(ip) in net:
+                out.append(ip)
+        except ValueError:
+            continue
     return out
 
 
-def discover_hosts(subnet: str, seconds: int = 30, *,
-                   runner: Optional[Callable] = None) -> dict:
-    """Standalone nmap -sn ping sweep of `subnet` → selectable live-host list."""
-    runner = runner or _nmap_sn
-    subnet = (subnet or "").strip() or default_subnet()
-    if not subnet:
-        return {"ok": False, "subnet": "", "targets": [],
-                "error": "could not determine a subnet; enter one (e.g. 10.0.0.0/24)"}
+def _edge_addresses(net, backend) -> List[str]:
+    """The network and broadcast addresses inside `net`. They belong to a real network,
+    not to what was typed: the ends of a /25 cut out of a connected /24 are ordinary
+    hosts, as they are for the real scan."""
     try:
-        net = ipaddress.ip_network(subnet, strict=False)
+        connected = [str(ln.network) for ln in backend.local_networks()]
+    except Exception:  # noqa: BLE001 — unknown interfaces: assume the typed network's edges
+        connected = []
+    return [str(a) for a in scope_edges([str(net)], connected) if a in net]
+
+
+def _host_plan(config, seconds: int, have_nmap: bool):
+    """The engine's quick plan, held to `seconds` and to the configured switches. By itself
+    that plan ends after a sweep that found nobody new, even one that failed; here nmap
+    always gets its turn while there is time."""
+    return dataclasses.replace(
+        hostdisc.plan_for("quick"), budget_s=float(seconds), settle_s=3.0,
+        min_rounds=2 if have_nmap else 1,
+        max_sweep_addresses=_HOST_SWEEP_ADDRESSES, nmap=have_nmap,
+        passive=bool(getattr(config, "nmap_discovery_passive", True)),
+        use_known=bool(getattr(config, "nmap_discovery_memory", True)))
+
+
+def _nmap_within(limit: _TimeLimit, config, exclude, backend: _AnyOrder, net) -> Callable:
+    """An nmap ping pass over `net` for the engine that stays inside the time limit and, over
+    Wi-Fi, under the ceiling of a scan. The on-link addresses it probed are added to
+    `backend.asked`."""
+    privileged = os.geteuid() == 0 or bool(getattr(config, "nmap_privileged", False))
+    ceiling = hostdisc.WIFI_CEILING if hostdisc.route_is_wireless(str(net), backend) else 0
+
+    def ping(specs, hints):
+        found = hostdisc.PingHosts()
+        onlink = bool(hints.get("onlink"))
+        # Every n-th address, not consecutive blocks, and the groups in any order: if time
+        # runs out, what is left unprobed is spread over the network and differs next time.
+        n = math.ceil(len(specs) / _NMAP_GROUP) if onlink else 1
+        for i in random.sample(range(n), n):
+            if limit.reached(_NMAP_MIN_S):
+                break
+            run = hostdisc.nmap_ping_cli(privileged=privileged, exclude=exclude,
+                                         timeout=limit.left(), ceiling=ceiling)
+            try:
+                part = run(specs[i::n], hints)
+            except RuntimeError as e:
+                if not found:
+                    raise                   # the engine puts the reason on record
+                found.problem = f"nmap ping pass failed: {e}; hosts may be missing"
+                break                       # the next group would fare no better
+            found.update(part)
+            if limit.reached(0.05):
+                break                       # nmap was stopped halfway: see _cut_note
+            found.problem = found.problem or getattr(part, "problem", "")
+            if onlink:
+                backend.asked.update(specs[i::n])
+        return found
+
+    return ping
+
+
+def _cut_note(seconds: int, res, asked: set) -> str:
+    """What the time limit left undone. The addresses can be counted only where each one is
+    probed by itself; a routed or very large network goes to nmap as a whole."""
+    total = res.onlink_addresses
+    left = total - len(asked | set(res.hosts))
+    if left > 0 and total <= _HOST_SWEEP_ADDRESSES and not res.routed_specs:
+        return (f"Stopped at the {seconds} s limit: {left} of {total} addresses were not "
+                "checked. Run it again to check others, or start a full scan.")
+    return f"Stopped at the {seconds} s limit; a full scan looks longer."
+
+
+def _host_target(h) -> dict:
+    return {"kind": "host", "value": h.ip, "display": h.ip, "methods": list(h.methods),
+            "found_by": [hostdisc.METHOD_LABELS.get(m, m) for m in h.methods],
+            "tag": " + ".join(_METHOD_TAGS.get(m, m) for m in h.methods)}
+
+
+def discover_hosts(subnet: str, seconds: int = HOST_SWEEP_SECONDS, *, config=None,
+                   backend=None, nmap_ping: Optional[Callable] = None) -> dict:
+    """Which hosts of `subnet` are up right now? One short run of the scan's discovery
+    engine, returned as a selectable list:
+
+      {ok, subnet, error, note, elapsed_s,
+       targets: [{kind: "host", value, display, methods, found_by, tag}]}
+
+    `seconds` is a soft limit held to 20-30 s. The scope in `config` is kept to as a scan
+    keeps to it, and the per-LAN host memory of that config is read and updated. `backend`
+    and `nmap_ping` are test seams. Never raises."""
+    subnet = str(subnet or "").strip()
+    try:
+        net = ipaddress.ip_network(subnet, strict=False) if subnet else None
     except ValueError:
-        return {"ok": False, "subnet": subnet, "targets": [],
-                "error": f"invalid subnet: {subnet}"}
-    rc, out = runner(str(net), seconds)
-    if rc == 127:
-        return {"ok": False, "subnet": str(net), "targets": [], "error": out or "nmap missing"}
-    hosts = _parse_nmap_sn(out)
-    return {"ok": True, "subnet": str(net), "error": "",
-            "targets": [{"kind": "host", "value": ip, "display": ip} for ip in hosts]}
+        return _host_failure(subnet, f"invalid subnet: {subnet}")
+    try:
+        net = _inside_scope(net, config)
+    except ValueError as e:
+        return _host_failure(str(net or ""), str(e))
+    if net.version != 4:
+        return _host_failure(str(net), "quick host discovery covers IPv4 networks only")
+    try:
+        return _discover_hosts(net, seconds, config, backend, nmap_ping)
+    except Exception as e:  # noqa: BLE001 — discovery must never crash the request
+        log.exception("quick host discovery failed")
+        return _host_failure(str(net), f"host discovery failed: {e}")
+
+
+def _discover_hosts(net, seconds, config, backend, nmap_ping) -> dict:
+    seconds = max(_HOST_SWEEP_MIN_S, min(clamp_seconds(seconds), _HOST_SWEEP_MAX_S))
+    backend = _AnyOrder(backend or hostdisc.default_backend())
+    own, edges = _own_addresses(net), _edge_addresses(net, backend)
+    if net.num_addresses == 1 and (own or edges):
+        return _host_failure(str(net), f"{net.network_address} is " + (
+            "this appliance's own address" if own
+            else "the network or broadcast address of the local network, not a host"))
+    exclude = hostdisc.sort_ips({*own, *edges})
+    have_nmap = nmap_ping is not None or shutil.which("nmap") is not None
+    plan = _host_plan(config, seconds, have_nmap)
+    known = (hostdisc.KnownHosts(hostdisc.KnownHosts.path_for(config))
+             if config is not None and plan.use_known else None)
+    limit = _TimeLimit(backend.now, seconds)
+    res = hostdisc.discover(
+        [str(net)], plan=plan, backend=backend, known=known, exclude=exclude,
+        nmap_ping=nmap_ping or _nmap_within(limit, config, exclude, backend, net),
+        progress=log.debug, should_stop=limit.reached)
+
+    if not res.hosts:
+        if not have_nmap and not res.onlink_addresses:
+            return _host_failure(str(net), f"nmap is not installed and {net} is not directly "
+                                 "connected, so there is no way to look for its hosts")
+        for note in res.notes:
+            if note.startswith("campaign error"):
+                return _host_failure(str(net), f"host discovery failed ({note})")
+            if note.startswith("nmap ping pass failed") and not backend.asked:
+                return _host_failure(str(net), "; ".join(       # not one address was asked
+                    n for n in res.notes if " failed: " in n))
+    notes = []
+    if limit.cut:
+        notes.append(_cut_note(seconds, res, backend.asked))
+    if res.known_unresponsive:
+        n = len(res.known_unresponsive)
+        notes.append(f"{n} host{'' if n == 1 else 's'} seen before did not answer.")
+    if not have_nmap:
+        notes.append("nmap is not installed, so hosts were looked for without it.")
+    notes += [n[:1].upper() + n[1:] + "." for n in res.notes]
+    return {"ok": True, "subnet": str(net), "error": "", "note": " ".join(notes),
+            "elapsed_s": round(res.elapsed_s, 1),
+            "targets": [_host_target(res.hosts[ip]) for ip in res.live()]}
 
 
 # --------------------------------------------------------------------------- #

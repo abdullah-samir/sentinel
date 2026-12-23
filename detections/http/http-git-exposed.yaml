@@ -14,7 +14,7 @@ info:
     - https://owasp.org/www-community/attacks/Source_Code_Disclosure
 match:
   protocol: http
-  port_hints: [80, 443, 8080, 8443, 8000]
+  service_hints: [http, https]
 request:
   method: GET
   path: /.git/HEAD

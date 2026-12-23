@@ -5,9 +5,9 @@
 <h1>ESP wireless sensor</h1>
 
 <div class="banner">
-  Passive 802.11 attack-detection node (ESP32-S3). This panel shows the latest
-  ingest from the <span class="mono">esp_monitor</span> run — the sensor never
-  transmits; it only reports what it hears over serial (or HTTP).
+  Wi-Fi attack detector and 2.4 GHz survey sensor (ESP32-S3). This panel shows what the
+  sensor is reporting now or, when the dashboard is not connected to it, the last scan that
+  used it. Scans only ask it to listen and report.
 </div>
 
 {% if not esp.found %}
@@ -40,7 +40,7 @@
     <div class="card"><div class="n">{{ st.channel if st.channel not in (none,'') else '—' }}</div><div class="l">channel</div></div>
     <div class="card"><div class="n">{{ st.frames_seen if st.frames_seen not in (none,'') else '—' }}</div><div class="l">frames seen</div></div>
     <div class="card"><div class="n">{{ st.detections_total if st.detections_total not in (none,'') else '—' }}</div><div class="l">ESP detections total</div></div>
-    <div class="card"><div class="n">{{ esp.detections_count }}</div><div class="l">findings this run</div></div>
+    <div class="card"><div class="n">{{ esp.detections_count }}</div><div class="l">{{ 'recent detections' if esp.live else 'findings this run' }}</div></div>
   </div>
 
   <div class="panel">
@@ -54,7 +54,7 @@
       <tr><th>ESP uptime (ms, relative)</th><td class="mono">{{ st.uptime_ms if st.uptime_ms not in (none,'') else '—' }}</td>
           <th>Heartbeats seen</th><td class="mono">{{ st.heartbeats if st.heartbeats not in (none,'') else '—' }}</td></tr>
       <tr><th>Last run</th><td class="mono"><time datetime="{{ esp.finished_at or esp.started_at }}">{{ esp.finished_at or esp.started_at or '—' }}</time></td>
-          <th>Run</th><td class="mono"><a href="/run/{{ esp.run_id }}">{{ esp.run_id }}</a></td></tr>
+          <th>Run</th><td class="mono">{% if esp.run_id %}<a href="/run/{{ esp.run_id }}">{{ esp.run_id }}</a>{% else %}live{% endif %}</td></tr>
     </table>
     </div>
     {% if can_run %}
@@ -66,6 +66,34 @@
     </form>
     {% endif %}
   </div>
+
+  {% if esp.survey %}
+  <div class="panel">
+    <h2>2.4 GHz channels in use</h2>
+    <p class="muted">Share of {{ esp.survey.passes }} listening pass{{ '' if esp.survey.passes == 1 else 'es' }}
+      in which the sensor's radios heard energy{{ ' (' ~ esp.survey.band ~ ')' if esp.survey.band }}.
+      It cannot tell Wi-Fi from Bluetooth or other devices.</p>
+    {% if esp.survey.only %}
+    <p class="muted">The sensor is set to “{{ esp.survey.only.mode or 'an unnamed mode' }}”, which listens to
+      {{ esp.survey.only.channels }} channels only. The rest of the band was not measured.</p>
+    {% endif %}
+    {% if esp.survey.channels %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Frequency</th><th>In use</th><th>Also there</th></tr></thead>
+      <tbody>
+      {% for c in esp.survey.channels %}
+        <tr><td class="mono">{{ c.mhz }} MHz</td><td class="mono">{{ c.busy_pct }}%</td>
+            <td>{{ c.nearby or '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p>No channel carried a signal strong enough to register.</p>
+    {% endif %}
+  </div>
+  {% endif %}
 
   <div class="panel">
     <h2>Recent detections ({{ esp.detections_count }})</h2>
@@ -96,7 +124,7 @@
       <div class="empty-state">
         <div class="es-ico">{{ icon('shield', 'ic-lg') }}</div>
         <h3>No attack detections</h3>
-        <p>The sensor was {{ 'alive and quiet' if esp.alive else 'not heard from' }} in the last run — nothing hostile on the air.</p>
+        <p>{{ 'The sensor is listening and has reported no attack.' if esp.alive else 'The sensor was not heard from, so this says nothing about the air.' }}</p>
       </div>
     {% endif %}
   </div>

@@ -12,7 +12,7 @@ info:
   tags: [tls, certificate, trust]
 match:
   protocol: tls
-  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+  service_hints: [tls]
 matchers:
   - type: cert_field
     part: self_signed

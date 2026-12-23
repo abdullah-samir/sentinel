@@ -12,7 +12,19 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
 
+from core.state import make_folder, to_folder_owner
+
 _CONFIGURED = False
+
+
+class _LogFile(RotatingFileHandler):
+    """A log file made by a root run belongs to the owner of its folder. Otherwise the
+    dashboard, which writes to the same file as a normal user, could not log any more."""
+
+    def _open(self):
+        stream = super()._open()
+        to_folder_owner(stream.fileno(), Path(self.baseFilename).parent)
+        return stream
 
 
 def setup_logging(level: int = logging.INFO, logs_dir: Optional[Path] = None) -> logging.Logger:
@@ -46,8 +58,8 @@ def setup_logging(level: int = logging.INFO, logs_dir: Optional[Path] = None) ->
     # File: best-effort; a read-only FS must not kill the run.
     if logs_dir is not None:
         try:
-            logs_dir.mkdir(parents=True, exist_ok=True)
-            fh = RotatingFileHandler(
+            make_folder(logs_dir)
+            fh = _LogFile(
                 logs_dir / "sentinel.log", maxBytes=1_000_000, backupCount=3
             )
             fh.setLevel(logging.DEBUG)

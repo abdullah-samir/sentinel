@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sentinel · Report — {{ run.workflow }}</title>
+<title>Sentinel · Report — {{ run.workflow | workflow_title }}</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <link rel="icon" type="image/png" sizes="180x180" href="/static/favicon.png">
-<script>document.documentElement.classList.add('js')</script>
+{# "standalone" = opened as a file or in its own tab, not in the dashboard's (dark)
+   frame: only then does the report follow the reader's light/dark preference. #}
+<script>document.documentElement.classList.add('js');if(window.top===window.self)document.documentElement.classList.add('standalone')</script>
 <style>
   /* self-hosted fonts (served by the dashboard; a standalone file falls back) */
   @font-face{font-family:"Space Grotesk";font-weight:700;font-display:swap;src:url("/static/fonts/spacegrotesk-700.woff2") format("woff2")}
@@ -15,137 +17,123 @@
   @font-face{font-family:"JetBrains Mono";font-weight:400;font-display:swap;src:url("/static/fonts/jetbrainsmono-400.woff2") format("woff2")}
   :root{
     --bg:#0A0E16; --panel:#151D2C; --surface-1:#111826; --border:#22304A; --border-strong:#31425f;
-    --ink:#EAF1FB; --muted:#7E8CA3; --teal:#22D3EE; --cyan:#22D3EE; --orange:#FF9B3D; --red:#FF4D5E;
-    --glow:rgba(34,211,238,.4);
+    --ink:#EAF1FB; --muted:#93A1B8; --cyan:#22D3EE; --bar:#38A3D8; --warn:#FF9B3D;
     --sans:"InterS", ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
     --mono:"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
     --display:"Space Grotesk", var(--sans);
   }
-  *{box-sizing:border-box}
-  body{margin:0;color:var(--ink);font-family:var(--sans);line-height:1.55;font-size:15px;
-    background:
-      radial-gradient(1000px 560px at 80% -10%, rgba(34,211,238,.08), transparent 60%),
-      radial-gradient(800px 520px at 5% 110%, rgba(167,139,250,.07), transparent 55%),
-      linear-gradient(180deg,#0D121D,#0A0E16 42%);background-attachment:fixed}
+  @media (prefers-color-scheme:light){html.standalone{
+    --bg:#F3F5F9; --panel:#FFFFFF; --surface-1:#F7F9FC; --border:#D3DAE6; --border-strong:#A9B5C9;
+    --ink:#142033; --muted:#55627A; --cyan:#0B6E8A; --bar:#1976A8; --warn:#A85A00;
+  }}
+  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+  body{margin:0;color:var(--ink);background:var(--bg);font-family:var(--sans);line-height:1.55;font-size:15px}
   a{color:var(--cyan)}
-  header.top .t,h2,h3{font-family:var(--display);letter-spacing:-.01em}
-  .gbadge{box-shadow:0 0 16px -8px currentColor}
-  .panel{background:linear-gradient(180deg,#151D2C,#111826)}
-  .host{transition:border-color .2s,box-shadow .2s} .host:hover{border-color:var(--border-strong)}
-  details.host-detail[open]>*:not(summary){animation:dOpen .22s cubic-bezier(.16,1,.3,1)}
-  @keyframes dOpen{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
-  @media (prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
-  *{scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
-  ::-webkit-scrollbar{width:11px;height:11px}
-  ::-webkit-scrollbar-track{background:transparent}
-  ::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:999px;border:3px solid transparent;background-clip:padding-box}
-  ::-webkit-scrollbar-thumb:hover{background:var(--cyan);background-clip:padding-box}
+  h2,h3{font-family:var(--display);letter-spacing:-.01em}
+  h2{font-size:18px;margin:0 0 10px} h3{font-size:14px;margin:16px 0 8px}
   .wrap{max-width:1040px;margin:0 auto;padding:24px 16px 64px}
-  header.top{display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);
-       padding-bottom:16px;margin-bottom:16px}
+  .muted{color:var(--muted)} .small{font-size:12px}
+  .mono{font-family:var(--mono);word-break:break-word;font-size:.92em}
+  header.top{display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px}
   header.top img{width:44px;height:44px}
-  header.top .t{font-size:20px;font-weight:700;letter-spacing:.3px}
+  header.top .t{font-family:var(--display);font-size:20px;font-weight:700}
   header.top .sub{color:var(--muted);font-size:13px}
-  header.top .rid{margin-left:auto;font-family:var(--mono);color:var(--muted);font-size:12px;
-       text-align:right;word-break:break-all;max-width:40%}
-  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px}
-  .diff{background:var(--panel);border:1px solid var(--border);border-left:4px solid var(--teal);
-       border-radius:8px;padding:10px 14px;margin:0 0 16px;font-size:14px}
-  .diff.changed{border-left-color:var(--orange)}
-  .diff .muted{margin-left:4px}
-  .hero{display:grid;grid-template-columns:auto 1fr auto;gap:22px;align-items:center;margin-bottom:18px}
-  .grade{font-size:72px;font-weight:800;line-height:1;text-align:center;min-width:96px}
-  .grade .lbl{display:block;font-size:12px;font-weight:600;color:var(--muted);
-       letter-spacing:.14em;text-transform:uppercase;margin-top:6px}
-  .meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 22px;font-size:14px}
-  .meta .k{color:var(--muted);margin-right:6px}
-  .meta .v{font-family:var(--mono);word-break:break-all}
+  header.top .rid{margin-left:auto;font-family:var(--mono);color:var(--muted);font-size:12px;text-align:right;word-break:break-all;max-width:40%}
+  .panel,.host{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px}
+  .sec{margin-top:26px}
+  .btn{display:inline-block;border:1px solid var(--cyan);color:var(--cyan);border-radius:8px;padding:5px 12px;text-decoration:none;font-size:13px;font-weight:600}
+  .diff,.banner,.gap{border:1px solid var(--border);border-left:4px solid var(--border-strong);border-radius:8px;padding:10px 14px;margin:0 0 10px;font-size:14px;background:var(--panel)}
+  .diff.changed,.banner.warn,.gap.warn{border-left-color:var(--warn)}
+  .banner strong{display:block}
+  .gap{background:var(--surface-1);padding:8px 12px;font-size:13px}
+  .gap ul{margin:8px 0 2px;padding-left:18px}
+  /* hero */
+  .hero{display:grid;grid-template-columns:auto 1fr auto;gap:22px;align-items:center;margin:16px 0 18px}
+  .grade{font-size:56px;font-weight:800;line-height:1;text-align:center;min-width:104px;padding:16px 12px 12px;border-radius:12px;color:#0E1420}
+  .grade .lbl{display:block;font-size:12px;font-weight:600;margin-top:8px}
+  .why{margin:0 0 12px;font-weight:600}
+  .meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 22px;font-size:13px}
+  .meta .k{color:var(--muted);margin-right:6px} .meta .v{font-family:var(--mono);word-break:break-all}
   .kpis{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-  .kpi{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:8px 12px;min-width:92px}
-  .kpi .n{font-size:20px;font-weight:700}
-  .kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
-  .exec-summary{margin-bottom:18px}
-  .exec-summary h3{font-size:13px;margin:14px 0 6px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-  .exec-top{margin:0;padding-left:20px}
-  .exec-top li{margin:4px 0;line-height:1.5}
-  .exec-sev{display:inline-block;min-width:62px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
-  .exec-sev[data-sev="critical"]{color:#e5484d}.exec-sev[data-sev="high"]{color:#f76808}
-  .exec-sev[data-sev="medium"]{color:#ffb224}.exec-sev[data-sev="low"]{color:#46a758}
-  .exec-sev[data-sev="info"]{color:var(--muted)}
-  .exec-kev{display:inline-block;background:#e5484d;color:#fff;border-radius:4px;padding:0 5px;font-size:10px;font-weight:700;margin-right:4px}
-  .exec-label{font-weight:600}
-  .exec-asof{font-size:11px;margin-top:10px}
-  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-  .badge{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);
-       border-radius:999px;padding:4px 11px;font-size:13px;background:var(--bg)}
+  .kpi{background:var(--surface-1);border:1px solid var(--border);border-radius:9px;padding:8px 12px;min-width:92px}
+  .kpi .n{font-size:20px;font-weight:700} .kpi .l{font-size:12px;color:var(--muted)}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+  .badge{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:13px;background:var(--surface-1)}
   .dot{width:10px;height:10px;border-radius:50%}
-  .heat{margin:18px 0 6px}
-  .heat h2,.sec h2{font-size:13px;color:var(--muted);text-transform:uppercase;
-       letter-spacing:.1em;margin:0 0 8px}
-  /* --- interactive controls (hidden unless JS is on) --- */
+  .exec-top{margin:0;padding-left:22px} .exec-top li{margin:7px 0}
+  .exec-label{font-weight:600}
+  .lead{font-size:16px;margin:0 0 6px}
+  /* bars: label · bar · number */
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:4px 28px}
+  .bar{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:2px 10px;margin:0 0 9px;font-size:13px}
+  .bar .bl{grid-column:1/3} .bar .bn{text-align:right;font-family:var(--mono)}
+  .bar .bt{align-self:center;height:9px;border-radius:4px;background:var(--surface-1);border:1px solid var(--border);overflow:hidden}
+  .bar .bt i{display:block;height:100%;background:var(--bar)}
+  .facts-grid{display:grid;grid-template-columns:minmax(90px,150px) minmax(0,1fr);gap:4px 14px;font-size:13px;margin:10px 0}
+  .facts-grid dt{color:var(--muted)} .facts-grid dd{margin:0;word-break:break-word}
+  details.more{margin:10px 0;font-size:13px} summary{cursor:pointer}
+  details.more>summary{color:var(--cyan);font-weight:600}
+  /* controls (only with JS) */
   .controls{display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
   html.js .controls{display:flex}
-  .controls input[type=search]{background:var(--bg);border:1px solid var(--border);color:var(--ink);
-       border-radius:8px;padding:9px 11px;min-width:220px;font:inherit;flex:1}
-  .sev-filter{display:flex;gap:8px;flex-wrap:wrap}
-  .sev-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);
-       border-radius:999px;padding:5px 11px;font-size:13px;background:var(--bg);cursor:pointer;text-transform:capitalize}
-  .sev-chip input{accent-color:var(--teal);margin:0}
-  .tool-actions{display:flex;gap:8px}
-  .tool-actions button{background:var(--bg);border:1px solid var(--border);color:var(--ink);
-       border-radius:8px;padding:8px 11px;font:inherit;cursor:pointer}
-  .tool-actions button:hover{border-color:var(--teal)}
+  .controls input[type=search]{background:var(--surface-1);border:1px solid var(--border);color:var(--ink);border-radius:8px;padding:9px 11px;min-width:220px;font:inherit;flex:1}
+  .sev-filter,.tool-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .sev-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:999px;padding:5px 11px;font-size:13px;background:var(--surface-1);cursor:pointer}
+  .tool-actions button,.collapse-btn{background:var(--surface-1);border:1px solid var(--border);color:var(--ink);border-radius:8px;padding:8px 11px;font:inherit;cursor:pointer}
   #f-count{font-size:13px}
-  .sec{margin-top:26px}
-  .banner{border:1px solid var(--border);border-left:4px solid var(--teal);background:var(--panel);
-       border-radius:8px;padding:12px 14px;margin:14px 0}
-  .banner.warn{border-left-color:var(--orange)}
-  .host{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:14px}
-  .host .hh{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+  /* hosts + findings */
+  .host{padding:16px;margin-bottom:14px}
+  .host .hh{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-bottom:6px}
   .host .ip{font-family:var(--mono);font-size:16px;font-weight:700}
   .gbadge{font-weight:800;border-radius:8px;padding:2px 10px;color:#0E1420;font-size:15px}
-  .collapse-btn{display:none;margin-left:auto;background:var(--bg);border:1px solid var(--border);
-       color:var(--ink);width:28px;height:28px;border-radius:7px;cursor:pointer;font-size:16px;line-height:1}
+  .gbadge.none{background:none;border:1px dashed var(--border-strong);color:var(--muted);font-size:12px;font-weight:600}
+  .collapse-btn{display:none;margin-left:auto;width:32px;height:32px;padding:0;font-size:16px;line-height:1}
   html.js .collapse-btn{display:inline-block}
   .host.collapsed .host-body{display:none}
-  .host .facts{color:var(--muted);font-size:13px;display:flex;gap:16px;flex-wrap:wrap;margin:6px 0 10px}
-  .host .facts code{font-family:var(--mono);color:var(--ink)}
   .finding{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--border)}
-  .chip{flex:none;align-self:flex-start;color:#0E1420;font-weight:700;font-size:11px;
-       text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:3px 8px;min-width:62px;text-align:center}
-  /* inline badge used for severity/KEV/device tags; each span sets its own bg+color */
-  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;
-       line-height:1.6;vertical-align:middle;white-space:nowrap}
+  .f-body{min-width:0;flex:1}
+  .chip{display:inline-block;flex:none;align-self:flex-start;color:#0E1420;font-weight:700;font-size:12px;border-radius:6px;padding:2px 8px;min-width:62px;text-align:center}
+  .pill{display:inline-block;border:1px solid var(--border-strong);border-radius:999px;padding:0 8px;font-size:12px;line-height:1.7;vertical-align:middle}
+  .pill.hot{background:#FF4D5E;border-color:#FF4D5E;color:#0E1420;font-weight:700}
+  .pill.ok{border-color:var(--cyan);font-weight:700}
   .f-title{font-weight:600}
-  .f-detail{color:var(--muted);font-size:13px;margin-top:2px}
-  pre.f-ev{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--border);
-       border-radius:7px;padding:7px 9px;margin:7px 0 0;white-space:pre-wrap;word-break:break-word;color:var(--ink)}
-  .remediation{margin-top:7px;font-size:13px;background:var(--bg);border:1px dashed var(--border);
-       border-radius:7px;padding:8px 10px}
+  .f-detail{color:var(--muted);font-size:13px;margin-top:2px;white-space:pre-wrap;word-break:break-word}
+  .f-detail.pre,pre.f-ev,pre.console{font-family:var(--mono);font-size:12px;white-space:pre-wrap;word-break:break-word}
+  pre.f-ev,pre.console{background:var(--surface-1);border:1px solid var(--border);border-radius:7px;padding:7px 9px;margin:7px 0 0}
+  pre.console{max-height:420px;overflow:auto;padding:12px}
+  .remediation{margin-top:7px;font-size:13px;background:var(--surface-1);border:1px dashed var(--border-strong);border-radius:7px;padding:8px 10px}
   .remediation .risk{display:block;color:var(--muted);margin-top:3px}
+  .scroll{overflow-x:auto;margin:8px 0}
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
-  th{color:var(--muted);text-transform:uppercase;font-size:11px;letter-spacing:.08em}
-  td.mono,.mono{font-family:var(--mono);word-break:break-word}
-  td .chip{display:inline-block}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--muted);font-size:12px;font-weight:600}
   html.js table.sortable th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
-  html.js table.sortable th.sortable[data-dir=asc]::after{content:" ▲";color:var(--teal)}
-  html.js table.sortable th.sortable[data-dir=desc]::after{content:" ▼";color:var(--teal)}
-  .muted{color:var(--muted)}
+  html.js table.sortable th.sortable[data-dir=asc]::after{content:" ▲";color:var(--cyan)}
+  html.js table.sortable th.sortable[data-dir=desc]::after{content:" ▼";color:var(--cyan)}
   .filtered{display:none !important}
+  .print-only{display:none}
   footer{margin-top:34px;border-top:1px solid var(--border);padding-top:14px;color:var(--muted);font-size:12px}
-  footer .formula{font-family:var(--mono);margin-top:6px;color:var(--ink);opacity:.85}
+  footer .formula{margin-top:6px}
   @media (max-width:720px){.hero{grid-template-columns:1fr}.meta{grid-template-columns:1fr}
-       header.top .rid{max-width:100%;text-align:left}}
+    header.top .rid{max-width:50%} th,td{padding:6px}}
   @media print{
     @page{margin:14mm}
-    body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    .controls,.collapse-btn{display:none !important}
-    .host-body{display:block !important}       /* expand collapsed cards for print */
-    .host,.panel{break-inside:avoid;page-break-inside:avoid}
+    :root{--bg:#FFFFFF; --panel:#FFFFFF; --surface-1:#F7F9FC; --border:#D3DAE6; --border-strong:#A9B5C9;
+    --ink:#142033; --muted:#55627A; --cyan:#0B6E8A; --bar:#1976A8; --warn:#A85A00;}
+    body{-webkit-print-color-adjust:exact;print-color-adjust:exact;font-size:12px}
+    .wrap{max-width:none;padding:0}
+    .controls,.collapse-btn,.noprint{display:none !important}
+    .print-only{display:block}
+    .host-body{display:block !important}              /* expand collapsed cards */
+    details::details-content{display:block;content-visibility:visible}
+    pre{max-height:none !important;overflow:visible !important}
+    .scroll{overflow:visible}
+    .finding,tr,.kpi,.gap{break-inside:avoid;page-break-inside:avoid}
+    h2,h3{break-after:avoid;page-break-after:avoid}
   }
 </style>
 </head>
+{% import '_macros.html.j2' as m %}
 <body>
 <div class="wrap">
 
@@ -158,46 +146,52 @@
     <div class="rid">{{ run.run_id }}</div>
   </header>
 
+  {# What the reader must know before the grade: stopped, failed, or poorly covered. #}
+  {% for b in banners %}
+  <div class="banner{{ ' warn' if b.warn else '' }}" role="note"><strong>{{ b.title }}</strong>{{ b.text }}</div>
+  {% endfor %}
+
   {# Shortcut to the interactive topology for THIS scan (root-relative + target=_top so
      it breaks out of the report iframe; resolves when the dashboard serves the report).
      Gated like the in-section link below: only shown when this run has a drawable map. #}
   {% if topology and topology.present %}
-  <div style="margin:0 0 20px">
-    <a href="/topology?run={{ run.run_id }}" target="_top"
-       style="display:inline-block;border:1px solid var(--cyan);color:var(--cyan);border-radius:8px;padding:5px 12px;text-decoration:none;font-size:13px;font-weight:600">View interactive network topology</a>
-  </div>
+  <p class="noprint"><a class="btn" href="/topology?run={{ run.run_id }}" target="_top">View interactive network topology</a></p>
   {% endif %}
 
   {% if diff %}
   <div class="diff {{ 'changed' if diff.grade_changed else '' }}">
     {% if diff.has_previous %}
-    <strong>{{ diff.new }}</strong> new · <strong>{{ diff.resolved }}</strong> resolved ·
+    <strong>{{ diff.new }}</strong> new · <strong>{{ diff.resolved }}</strong> resolved{% if diff.first_checked %} · <strong>{{ diff.first_checked }}</strong> checked for the first time{% endif %}{% if diff.not_rechecked %} · <strong>{{ diff.not_rechecked }}</strong> not checked again{% endif %} ·
     grade {{ diff.grade_from }}{% if diff.grade_from != diff.grade_to %} → {{ diff.grade_to }}{% else %} (unchanged){% endif %}
-    <span class="muted">vs previous {{ run.workflow }} run of {{ run.target }}</span>
+    <div class="muted">Compared with the {{ run.workflow | workflow_title }} run of {{ diff.previous_started_at | when or "an unknown date" }}.</div>
+    {% for note in diff.notes %}<div class="muted">{{ note }}</div>{% endfor %}
     {% else %}
-    Baseline — first {{ run.workflow }} run recorded for {{ run.target }}.
+    Baseline — first {{ run.workflow | workflow_title }} run recorded for {{ run.target }}.
     {% endif %}
   </div>
   {% endif %}
 
-  <!-- Hero -->
+  <!-- Verdict -->
   <div class="panel hero">
-    <div class="grade" data-grade="{{ overall.grade }}" style="color:{{ overall.color }}">
-      {{ overall.grade }}<span class="lbl">overall</span>
+    <div class="grade" data-grade="{{ overall.grade }}" style="background:{{ overall.color }}">
+      {{ overall.grade }}<span class="lbl">overall grade</span>
     </div>
     <div>
+      <p class="why">{{ overall.reason }}</p>
       <div class="meta">
         <div><span class="k">Target</span><span class="v">{{ run.target or "—" }}</span></div>
-        <div><span class="k">Workflow</span><span class="v">{{ run.workflow or "—" }}</span></div>
-        <div><span class="k">Started</span><span class="v">{{ run.started_at or "—" }}</span></div>
-        <div><span class="k">Finished</span><span class="v">{{ run.finished_at or "—" }}</span></div>
+        <div><span class="k">Workflow</span><span class="v">{{ run.workflow | workflow_title if run.workflow else "—" }}</span></div>
+        <div><span class="k">Started</span><span class="v">{{ run.started_at | when or "—" }}</span></div>
+        <div><span class="k">Finished</span><span class="v">{{ run.finished_at | when or "—" }}</span></div>
         <div><span class="k">Duration</span><span class="v">{{ run.duration }}</span></div>
         <div><span class="k">Risk score</span><span class="v">{{ overall.score }}</span></div>
       </div>
       <div class="kpis">
         <div class="kpi"><div class="n">{{ stats.hosts_up }}</div><div class="l">Hosts up</div></div>
-        <div class="kpi"><div class="n">{{ stats.assets_total }}</div><div class="l">Assets</div></div>
-        <div class="kpi"><div class="n">{{ stats.findings_total }}</div><div class="l">Findings</div></div>
+        <div class="kpi"><div class="n">{{ stats.hosts_scanned }}</div><div class="l">Hosts scanned</div></div>
+        <div class="kpi"><div class="n">{{ stats.risks_total }}</div><div class="l">Security findings</div></div>
+        <div class="kpi"><div class="n">{{ stats.by_severity.info }}</div><div class="l">Informational</div></div>
+        {% if wireless.aps %}<div class="kpi"><div class="n">{{ wireless.aps | length }}</div><div class="l">Wi-Fi networks</div></div>{% endif %}
       </div>
       <div class="badges">
         {% for b in badges %}
@@ -208,109 +202,116 @@
     <div>{{ donut_svg | safe }}</div>
   </div>
 
-  <!-- Executive summary (S7): always-render top block. Additive; the sections
-       below are unchanged. -->
   <section class="panel exec-summary">
     <h2>Executive summary</h2>
-    <div class="kpis exec-kpis">
-      <div class="kpi"><div class="n" style="color:{{ overall.color }}">{{ exec_summary.grade }}</div><div class="l">Overall grade</div></div>
-      <div class="kpi"><div class="n">{{ exec_summary.kev_count }}</div><div class="l">KEV exposures</div></div>
-      <div class="kpi"><div class="n">{{ exec_summary.chain_count }}</div><div class="l">Chains</div></div>
-      <div class="kpi"><div class="n">{{ exec_summary.findings_total }}</div><div class="l">Findings</div></div>
-    </div>
     {% if exec_summary.top_risks %}
     <h3>Top risks</h3>
     <ol class="exec-top">
       {% for r in exec_summary.top_risks %}
       <li>
-        <span class="exec-sev" data-sev="{{ r.severity }}">{{ r.severity }}</span>
-        {% if r.kev %}<span class="exec-kev">KEV</span>{% endif %}
-        <span class="exec-label">{{ r.label }}</span>
-        {% if r.target %}<span class="muted">· {{ r.target }}</span>{% endif %}
+        <span class="chip" style="background:{{ {'critical':'#FF4D5E','high':'#FF9B3D','medium':'#F2C94C','low':'#2DD4BF'}.get(r.severity,'#93A1B8') }}">{{ r.severity }}</span>
+        {% if r.kev %}<span class="pill hot">KEV</span>{% endif %}
+        {% if r.verified %}<span class="pill ok">verified</span>{% endif %}
+        {% if r.exploit %}<span class="pill hot">public exploit</span>{% endif %}
+        <span class="exec-label">{{ r.label }}</span>{% if r.show_ports %} <span class="mono muted">{{ r.show_ports | join(', ') }}</span>{% endif %}
+        {% if r.target %}<span class="muted"> · {{ r.target }}</span>{% endif %}
+        {% if r.note %}<div class="muted small">{{ r.note }}</div>{% endif %}
       </li>
       {% endfor %}
     </ol>
+    {% if exec_summary.more_risks %}<p class="muted small">{{ exec_summary.more_risks }} more of medium severity or worse below.</p>{% endif %}
     {% else %}
-    <p class="muted">No ranked CVE exposures this run.</p>
+    <p class="muted">{% if stats.hosts_scanned %}Nothing of medium severity or worse was found. {% endif %}No ranked CVE exposures this run.</p>
+    {% endif %}
+    {% if exec_summary.ungraded %}
+    <p class="muted small">{{ exec_summary.ungraded }} finding{{ ' is' if exec_summary.ungraded == 1 else 's are' }} not tied to a scanned host (captured traffic, other networks or hosts that were not scanned) and so not part of the grade.</p>
+    {% endif %}
+    {% if prioritized or chains %}
+    <div class="kpis">
+      <div class="kpi"><div class="n">{{ exec_summary.kev_count }}</div><div class="l">KEV exposures</div></div>
+      <div class="kpi"><div class="n">{{ exec_summary.verified_count }}</div><div class="l">Verified CVEs</div></div>
+      {% if chains %}<div class="kpi"><div class="n">{{ exec_summary.chain_count }}</div><div class="l">Attack chains</div></div>{% endif %}
+    </div>
     {% endif %}
     {% if exec_summary.has_changes %}
     <h3>Changes since last run</h3>
     <p class="muted">{{ exec_summary.change_text }}</p>
     {% endif %}
     {% if exec_summary.data_as_of %}
-    <p class="muted exec-asof">Vulnerability data as of {{ exec_summary.data_as_of }}.</p>
+    <p class="muted small">Vulnerability data as of {{ exec_summary.data_as_of }}.</p>
     {% endif %}
   </section>
 
-  <!-- Per-host risk heat strip -->
-  <div class="heat">
+  {% if coverage.present %}
+  {% include '_coverage.html.j2' %}
+  {% endif %}
+
+  <!-- Per-host risk strip, in address order -->
+  <div class="sec">
     <h2>Per-host risk</h2>
     {{ heat_svg | safe }}
+    <p class="muted small">One cell per host in address order, marked with its grade; “–” has no grade (not scanned, or only in part).</p>
   </div>
 
   {% if topology and topology.present %}
   <div class="sec">
     <h2>Network map</h2>
-    <p style="margin:0 0 12px"><a href="/topology?run={{ run.run_id }}" target="_top"
-       style="color:var(--cyan);font-weight:600;text-decoration:none">Open the interactive topology for this scan</a>
-       <span class="muted" style="font-size:12px">— explore hosts, roles and ports live.</span></p>
+    <p class="noprint"><a href="/topology?run={{ run.run_id }}" target="_top">Open the interactive topology for this scan</a></p>
     {{ topology.topology_svg | safe }}
-    <p class="muted">{{ topology.caption }}</p>
-    <div class="badges" style="margin-top:10px">
-      <span class="muted" style="font-size:12px">Shapes = device:</span>
+    <p class="muted small">{{ topology.caption }}</p>
+    <div class="badges">
+      <span class="muted small">Shape = device:</span>
       {% for s in topology.legend.shapes %}
       <span class="badge">{{ s.glyph | safe }}{{ s.name }}</span>
       {% endfor %}
-      <span class="muted" style="font-size:12px;margin-left:10px">Fill = risk grade:</span>
+      <span class="muted small">Fill = risk grade:</span>
       {% for g in topology.legend.grades %}
       <span class="badge"><span class="dot" style="background:{{ g.color }}"></span>{{ g.grade }}</span>
       {% endfor %}
     </div>
     {% if topology.composition_svg %}
-    <h2 style="margin-top:20px">Device composition</h2>
+    <h3>Device composition</h3>
     {{ topology.composition_svg | safe }}
-    <div class="badges" style="margin-top:8px">
+    <div class="badges">
       {% for c in topology.composition_legend %}
       <span class="badge">{{ c.glyph | safe }}{{ c.name }} ({{ c.count }})</span>
       {% endfor %}
     </div>
     {% endif %}
     {% if topology.exposure_svg %}
-    <h2 style="margin-top:20px">Service exposure</h2>
+    <h3>Service exposure</h3>
     {{ topology.exposure_svg | safe }}
     {% if topology.exposure_more %}<p class="muted">+{{ topology.exposure_more }} more services</p>{% endif %}
     {% endif %}
-    <details style="margin-top:14px">
-      <summary class="muted" style="cursor:pointer">Host list (text)</summary>
-      <table style="margin-top:8px">
-        <thead><tr><th>IP</th><th>Device</th><th>Vendor</th><th>Grade</th><th>Ports</th></tr></thead>
+    <details class="more">
+      <summary>Host list (text)</summary>
+      <div class="scroll"><table>
+        <thead><tr><th>IP</th><th>Name</th><th>Device</th><th>Vendor</th><th>Grade</th><th>Ports</th></tr></thead>
         <tbody>
         {% for r in topology.fallback_rows %}
-          <tr><td>{{ r.ip }}</td><td>{{ r.device }}</td><td>{{ r.vendor }}</td><td>{{ r.grade }}</td><td>{{ r.ports }}</td></tr>
+          <tr><td class="mono">{{ r.ip }}</td><td>{{ r.name or "—" }}</td><td>{{ r.device }}</td><td>{{ r.vendor }}</td><td>{{ r.grade }}</td><td class="mono">{{ r.ports }}</td></tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
     </details>
   </div>
   {% endif %}
 
   {% if chains %}
-  <section class="chains">
+  <section class="chains sec">
     <h2>Attack chains</h2>
-    <p class="muted">Correlated across modules: each chain combines independent
-      evidence into a single higher-order exposure. Framed from existing findings
-      — no new claims.</p>
+    <p class="muted">Findings that become worse in combination. Each one combines evidence from
+      several modules; nothing here is a new claim.</p>
     {% for c in chains %}
-    <div style="border:1px solid #24324A;border-radius:8px;padding:12px 14px;margin-bottom:12px">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-        <span class="pill" style="background:{{ {'critical':'#FF4D5E','high':'#FF8A3D','medium':'#FFC24B','low':'#4BA3FF','info':'#8B98AB'}.get(c.severity,'#8B98AB') }};color:#0E1420">{{ c.severity }}</span>
-        {% if c.kev %}<span class="pill" style="background:#FF4D5E;color:#0E1420">KEV-backed</span>{% endif %}
+    <div class="host">
+      <div class="hh">
+        {{ m.chip(c.severity, c.color) }}
+        {% if c.kev %}<span class="pill hot">KEV-backed</span>{% endif %}
         <strong>{{ c.title }}</strong>
       </div>
-      {% if c.narrative %}<div style="margin-bottom:8px">{{ c.narrative }}</div>{% endif %}
+      {% if c.narrative %}<div class="f-detail">{{ c.narrative }}</div>{% endif %}
       {% if c.evidence %}
-      <div class="muted" style="margin-bottom:4px">Evidence</div>
-      <ul class="mono" style="margin:0;padding-left:18px;font-size:12px">
+      <ul class="mono">
         {% for e in c.evidence %}<li>{{ e }}</li>{% endfor %}
       </ul>
       {% endif %}
@@ -319,65 +320,51 @@
   </section>
   {% endif %}
   {% if prioritized %}
-  <section class="prioritized">
+  <section class="prioritized sec">
     <h2>Prioritized exposures</h2>
-    <p class="muted">Potential CVE matches to verify, ranked by real-world risk:
-      KEV-listed first, then EPSS, then CVSS. EPSS and CVSS are independent signals
-      (never multiplied).</p>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
-      <thead>
-        <tr style="text-align:left;color:#8B98AB;border-bottom:1px solid #24324A">
-          <th style="padding:6px 8px">#</th><th style="padding:6px 8px">CVE</th>
-          <th style="padding:6px 8px">CVSS</th><th style="padding:6px 8px">EPSS</th>
-          <th style="padding:6px 8px">KEV</th><th style="padding:6px 8px">Host : Port</th>
-          <th style="padding:6px 8px">Confidence</th>
-        </tr>
-      </thead>
+    <p class="muted">Known vulnerabilities (CVEs), one row per host, ranked by real-world risk:
+      known to be exploited (KEV) first, then verified, then EPSS, then CVSS.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>#</th><th>CVE</th><th>Status</th><th>CVSS</th><th>EPSS</th><th>Host : Port</th><th>Match confidence</th></tr></thead>
       <tbody>
         {% for v in prioritized %}
-        <tr style="border-bottom:1px solid #1a2232">
-          <td style="padding:6px 8px">{{ v.prio }}</td>
-          <td style="padding:6px 8px" class="mono">{{ v.cve }}</td>
-          <td style="padding:6px 8px">{{ v.cvss_label }}</td>
-          <td style="padding:6px 8px">{{ v.epss_pct }}{% if v.percentile_pct %} <span class="muted">(pct {{ v.percentile_pct }})</span>{% endif %}</td>
-          <td style="padding:6px 8px">{% if v.kev %}<span class="pill" style="background:#FF4D5E;color:#0E1420">KEV{% if v.ransomware %} · ransomware{% endif %}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
-          <td style="padding:6px 8px" class="mono">{{ v.host }}{% if v.port %}:{{ v.port }}{% endif %}</td>
-          <td style="padding:6px 8px">{{ v.confidence }}</td>
+        <tr>
+          <td>{{ v.prio }}</td>
+          <td class="mono">{{ v.cve }}</td>
+          <td>{% if v.kev %}<span class="pill hot">KEV{% if v.ransomware %} · ransomware{% endif %}</span> {% endif %}
+            {% if v.verified %}<span class="pill ok">{{ v.status }}</span> {% else %}{{ v.status }} {% endif %}
+            {% if v.exploit %}<span class="pill hot">public exploit{% if v.edb %} · EDB {{ v.edb }}{% endif %}</span>{% endif %}</td>
+          <td>{{ v.cvss_label }}</td>
+          <td>{{ v.epss_pct }}{% if v.percentile_pct %} <span class="muted">(pct {{ v.percentile_pct }})</span>{% endif %}</td>
+          <td class="mono">{{ v.host }}{% if v.ports %}:{{ v.ports | join(', ') }}{% endif %}</td>
+          <td>{{ v.confidence or '—' }}</td>
         </tr>
         {% endfor %}
       </tbody>
-    </table>
-    <p class="muted">Vulnerability data as of {{ vuln_asof }}. {{ vuln_attribution }}
-      Entries are potential matches to verify, not confirmed-exploitable findings.</p>
+    </table></div>
+    <p class="muted small">Vulnerability data as of {{ vuln_asof }}. {{ vuln_attribution }}
+      Entries are potential matches to verify, not confirmed-exploitable findings, unless marked verified.</p>
   </section>
   {% endif %}
   {# Discovery & relationships (E8): additive; renders only when data exists. #}
   {% if discovery.present %}
-  <section class="discovery">
+  <section class="discovery sec">
     <h2>Discovery &amp; relationships</h2>
     {% if discovery.provenance %}
-    <h3 style="font-size:14px;margin:8px 0">How we found this</h3>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
-      <thead>
-        <tr style="text-align:left;color:#8B98AB;border-bottom:1px solid #24324A">
-          <th style="padding:6px 8px">Finding</th><th style="padding:6px 8px">Host</th>
-          <th style="padding:6px 8px">Discovery path</th>
-        </tr>
-      </thead>
+    <h3>How we found this</h3>
+    <div class="scroll"><table>
+      <thead><tr><th>Finding</th><th>Host</th><th>Discovery path</th></tr></thead>
       <tbody>
         {% for p in discovery.provenance %}
-        <tr style="border-bottom:1px solid #1a2232">
-          <td style="padding:6px 8px">{{ p.title }}</td>
-          <td style="padding:6px 8px" class="mono">{{ p.target }}</td>
-          <td style="padding:6px 8px">{{ p.chain }}</td>
-        </tr>
+        <tr><td>{{ p.title }}</td><td class="mono">{{ p.target }}</td><td>{{ p.chain }}</td></tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% endif %}
     {% if discovery.relationships %}
-    <h3 style="font-size:14px;margin:12px 0 8px">Asset relationships</h3>
-    <ul style="font-size:13px;margin:0;padding-left:18px">
+    <details class="more"{{ ' open' if not discovery.provenance and discovery.relationships.name_to_ip else '' }}>
+    <summary>Asset relationships</summary>
+    <ul>
       {% for n in discovery.relationships.name_to_ip %}
       <li><span class="mono">{{ n.name }}</span> → <span class="mono">{{ n.ip }}</span> (virtual host)</li>
       {% endfor %}
@@ -390,13 +377,13 @@
           (<span class="mono">{{ v.hosts | join(', ') }}</span>)</li>
       {% endfor %}
     </ul>
+    </details>
     {% endif %}
-    <p class="muted">See the Network map above for the subnet topology.</p>
   </section>
   {% endif %}
   <!-- Interactive controls (progressive enhancement; hidden if JS off / in print) -->
   <div class="controls">
-    <input id="f-search" type="search" placeholder="Search hosts &amp; findings…" aria-label="Search hosts and findings">
+    <input id="f-search" type="search" placeholder="Search hosts, services and findings" aria-label="Search hosts, services and findings">
     <div class="sev-filter">
       {% for b in badges %}
       <label class="sev-chip"><input class="sev-toggle" type="checkbox" data-sev="{{ b.sev }}" checked>
@@ -407,155 +394,99 @@
       <button type="button" id="expand-all">Expand all</button>
       <button type="button" id="collapse-all">Collapse all</button>
     </div>
-    <span id="f-count" class="muted"></span>
+    <span id="f-count" class="muted" role="status"></span>
   </div>
 
-  {% if interrupted %}
-  <div class="banner warn">This run was interrupted before it finished — results may be
-    partial. A scan that timed out or was stopped keeps the hosts it had already
-    discovered, but coverage of the target is incomplete.</div>
-  {% endif %}
-  {% if empty.all_skipped %}
-  <div class="banner warn">All modules were skipped — nothing was assessed in this run.</div>
-  {% elif empty.no_hosts_up %}
-  <div class="banner">No hosts reported up for the scanned target.</div>
-  {% endif %}
-
-  <!-- Findings grouped by host -->
-  <div class="sec">
+  <!-- Hosts, in address order -->
+  <div class="sec" id="hosts">
     <h2>Findings by host</h2>
     {% for h in hosts %}
-    <section class="host" data-host="{{ h.target }}">
-      <div class="hh">
-        <span class="ip">{{ h.target }}</span>
-        <span class="gbadge" style="background:{{ h.grade_color }}">{{ h.grade }}</span>
-        {% if h.has_asset %}
-          <span class="muted">{{ 'alive' if h.alive else 'down' }}</span>
-          <span class="muted">{{ h.port_count }} port{{ '' if h.port_count == 1 else 's' }}</span>
-          {% if h.device_type %}<span class="pill" style="background:#1a2232;color:#8B98AB">{{ h.device_type }}</span>{% endif %}
-        {% else %}<span class="muted">scan-level</span>{% endif %}
-        <button type="button" class="collapse-btn" aria-label="Toggle host" aria-expanded="true">–</button>
-      </div>
-      <div class="host-body">
-        <div class="facts">
-          {% if h.has_asset %}
-          <span>alive: <code>{{ "yes" if h.alive else "no" }}</code></span>
-          <span>open ports: <code>{{ h.open_ports | join(', ') if h.open_ports else "none" }}</code></span>
-          {% if h.os_guess %}<span>OS: <code>{{ h.os_guess }}</code></span>{% endif %}
-          {% if h.hostname %}<span>host: <code>{{ h.hostname }}</code></span>{% endif %}
-          {% if h.vendor %}<span>vendor: <code>{{ h.vendor }}</code></span>{% endif %}
-          {% endif %}
-          <span>risk score: <code>{{ h.score }}</code></span>
-        </div>
-        {% if h.has_asset and (h.ports or h.device_type or h.scripts or h.tls or h.http or h.mac) %}
-        <details class="host-detail" style="margin:0 0 10px">
-          <summary style="cursor:pointer;color:var(--muted);font-size:13px">Host details</summary>
-          <div style="margin-top:8px;font-size:13px">
-            {% if h.device_type %}
-            <div style="margin-bottom:6px"><strong>Device type:</strong> {{ h.device_type }}
-              {% if h.device_confidence %}<span class="muted">({{ h.device_confidence }} confidence)</span>{% endif %}
-              {% if h.device_reasoning %}<div class="muted">why: {{ h.device_reasoning }}</div>{% endif %}
-            </div>
-            {% endif %}
-            {% if h.os_guess %}
-            <div style="margin-bottom:6px"><strong>OS guess:</strong> {{ h.os_guess }}{% if h.os_accuracy is not none %} <span class="muted">({{ h.os_accuracy }}% accuracy)</span>{% endif %}</div>
-            {% endif %}
-            {% if h.hostname or h.mac or h.vendor %}
-            <div style="margin-bottom:6px" class="mono">{% if h.hostname %}host={{ h.hostname }} {% endif %}{% if h.mac %}mac={{ h.mac }} {% endif %}{% if h.vendor %}vendor={{ h.vendor }}{% endif %}</div>
-            {% endif %}
-            {% if h.tls %}<div style="margin-bottom:6px"><strong>TLS cert:</strong> <span class="mono">{% for k, v in h.tls.items() %}{{ k }}={{ v }} {% endfor %}</span></div>{% endif %}
-            {% if h.http %}<div style="margin-bottom:6px"><strong>HTTP:</strong> <span class="mono">{% if h.http.server %}server={{ h.http.server }} {% endif %}{% if h.http.title %}title={{ h.http.title }}{% endif %}</span></div>{% endif %}
-            {% if h.ports %}
-            <table style="width:100%;border-collapse:collapse;font-size:12px;margin:6px 0">
-              <thead><tr>
-                <th style="text-align:left;color:var(--muted)">Port</th>
-                <th style="text-align:left;color:var(--muted)">Service</th>
-                <th style="text-align:left;color:var(--muted)">Version</th>
-                <th style="text-align:left;color:var(--muted)">Banner</th>
-              </tr></thead>
-              <tbody>
-              {% for p in h.ports %}
-                <tr>
-                  <td class="mono">{{ p.port }}/{{ p.proto }}</td>
-                  <td class="mono">{{ p.service or '—' }}</td>
-                  <td class="mono">{{ (p.product ~ ' ' ~ p.version) | trim or '—' }}</td>
-                  <td class="mono">{{ p.banner or '—' }}</td>
-                </tr>
-              {% endfor %}
-              </tbody>
-            </table>
-            {% endif %}
-            {% if h.scripts %}
-            <div style="margin-top:6px"><strong>NSE scripts ({{ h.scripts | length }}):</strong>
-              {% for sid, out in h.scripts.items() %}
-              <details style="margin:4px 0">
-                <summary class="mono" style="cursor:pointer">{{ sid }}</summary>
-                <pre style="white-space:pre-wrap;font-size:12px;margin:4px 0">{{ out }}</pre>
-              </details>
-              {% endfor %}
-            </div>
-            {% endif %}
-          </div>
-        </details>
-        {% endif %}
-        {% for f in h.findings %}
-        <div class="finding" data-fid="{{ f.finding_id }}" data-sev="{{ f.severity }}">
-          <span class="chip" style="background:{{ f.color }}">{{ f.severity }}</span>
-          <div class="f-body">
-            <div class="f-title">{{ f.title }}</div>
-            {% if f.detail %}<div class="f-detail">{{ f.detail }}</div>{% endif %}
-            {% if f.evidence %}<pre class="f-ev">{{ f.evidence }}</pre>{% endif %}
-            {% if f.remediation %}
-            <div class="remediation"><strong>Fix:</strong> {{ f.remediation.fix }}
-              <span class="risk">{{ f.remediation.risk }}</span></div>
-            {% endif %}
-          </div>
-        </div>
-        {% else %}
-        <div class="muted">No findings for this host.</div>
-        {% endfor %}
-      </div>
-    </section>
+    {% include '_host.html.j2' %}
     {% else %}
     <p class="muted">No hosts to report.</p>
     {% endfor %}
   </div>
 
-  {# Findings not tied to a host — wireless, capture, passive/IDS, sensors and
-     scan notices — grouped by the module that produced them. #}
-  {% if scan_groups %}
+  {# Findings not tied to a host: captured traffic, passive monitoring and addresses
+     outside the scanned network, grouped by the module that produced them. #}
+  {% set scan_level = scan_groups | rejectattr('notices_only') | rejectattr('wireless') | list %}
+  {% if scan_level %}
   <div class="sec">
     <h2>Scan-level findings</h2>
-    <p class="muted">Results not bound to a single host (wireless, captured traffic,
-      passive monitoring, sensors) and scan notices, grouped by the module that
-      produced them.</p>
-    {% for g in scan_groups %}
-    <section class="host" data-module="{{ g.module }}">
-      <div class="hh">
-        <span class="ip">{{ g.label }}</span>
-        <span class="pill" style="background:{{ g.worst_color }};color:#0E1420">{{ g.worst }}</span>
-        <span class="muted">{{ g.count }} finding{{ '' if g.count == 1 else 's' }}</span>
-        <span class="muted mono" style="font-size:12px">{{ g.module }}</span>
-        {% if g.notices_only %}<span class="muted">notices</span>{% endif %}
-        <button type="button" class="collapse-btn" aria-label="Toggle group" aria-expanded="true">–</button>
-      </div>
-      <div class="host-body">
-        {% for f in g.findings %}
-        <div class="finding" data-fid="{{ f.finding_id }}" data-sev="{{ f.severity }}">
-          <span class="chip" style="background:{{ f.color }}">{{ f.severity }}</span>
-          <div class="f-body">
-            <div class="f-title">{{ f.title }}{% if f.target %} <span class="muted mono" style="font-size:12px">· {{ f.target }}</span>{% endif %}</div>
-            {% if f.detail %}<div class="f-detail">{{ f.detail }}</div>{% endif %}
-            {% if f.evidence %}<pre class="f-ev">{{ f.evidence }}</pre>{% endif %}
-            {% if f.remediation %}
-            <div class="remediation"><strong>Fix:</strong> {{ f.remediation.fix }}
-              <span class="risk">{{ f.remediation.risk }}</span></div>
-            {% endif %}
-          </div>
-        </div>
+    <p class="muted">Results that belong to no scanned host: captured traffic, passive monitoring
+      and addresses outside the scanned network.</p>
+    {% for g in scan_level %}
+    {{ m.group(g) }}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if wireless.present %}
+  <div class="sec" id="wifi">
+    <h2>Wi-Fi networks in range</h2>
+    <p class="muted">Everything the Wi-Fi adapter could hear, including the neighbours. Only your own network
+      counts for the grade.</p>
+    {% if wireless.aps %}
+    <p>{{ wireless.aps | length }} network{{ '' if wireless.aps | length == 1 else 's' }}{% if wireless.hidden %}, {{ wireless.hidden }} with a hidden name{% endif %}{% if wireless.open %}, {{ wireless.open }} without encryption{% endif %}.</p>
+    <div class="scroll"><table class="sortable">
+      <thead><tr><th class="sortable">Network</th><th class="sortable">BSSID</th><th class="sortable" data-type="num">Channel</th>
+        <th class="sortable">Security</th><th class="sortable" data-type="num">Signal</th><th>Note</th></tr></thead>
+      <tbody>
+        {% for a in wireless.aps[:100] %}
+        <tr><td>{% if a.ssid %}{{ a.ssid }}{% else %}<span class="muted">hidden</span>{% endif %}</td>
+          <td class="mono">{{ a.mac }}</td><td data-num="{{ a.channel or 0 }}">{{ a.channel or '—' }}</td><td>{{ a.encryption or 'unknown' }}</td>
+          <td data-num="{{ a.signal if a.signal is not none else -200 }}">{{ a.signal ~ ' dBm' if a.signal is not none else '—' }}</td>
+          <td>{% if a.own %}<span class="pill">yours</span> {% endif %}{% if a.host %}scanned host <span class="mono">{{ a.host }}</span>{% elif a.vendor %}{{ a.vendor }}{% endif %}</td></tr>
         {% endfor %}
-      </div>
-    </section>
+      </tbody>
+    </table></div>
+    {% if wireless.aps | length > 100 %}<p class="muted">{{ wireless.aps | length - 100 }} weaker networks not shown.</p>{% endif %}
+    {% endif %}
+    {% if wireless.clients %}
+    <details class="more"><summary>{{ wireless.clients | length }} Wi-Fi client{{ '' if wireless.clients | length == 1 else 's' }}</summary>
+      <div class="scroll"><table>
+        <thead><tr><th>MAC</th><th>Vendor</th><th>Signal</th><th>Connected to</th><th>Scanned host</th></tr></thead>
+        <tbody>
+          {% for c in wireless.clients[:200] %}
+          <tr><td class="mono">{{ c.mac }}</td><td>{{ c.vendor or '—' }}</td><td>{{ c.signal ~ ' dBm' if c.signal is not none else '—' }}</td>
+            <td class="mono">{{ c.ap or '—' }}</td><td class="mono">{{ c.host or '—' }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+    </details>
+    {% endif %}
+    {% for g in wireless.groups %}
+    {{ m.group(g) }}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if rf.present %}
+  <div class="sec" id="rf">
+    <h2>2.4 GHz radio sensor</h2>
+    {% if rf.rows %}
+    <dl class="facts-grid">{% for r in rf.rows %}<dt>{{ r.k }}</dt><dd>{{ r.v }}</dd>{% endfor %}</dl>
+    {% endif %}
+    {% if rf.bars %}
+    <h3>How busy each Wi-Fi channel is</h3>
+    {{ m.bars(rf.bars) }}
+    {% endif %}
+    {% for n in rf.notes %}<div class="gap">{{ n }}</div>{% endfor %}
+    {% for t in rf.tables %}
+    <h3>{{ t.title }}</h3>
+    <div class="scroll"><table>
+      <thead><tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in t.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% if t.more %}<p class="muted">{{ t.more }} more rows in the run file.</p>{% endif %}
+    {% endfor %}
+    {% for s in rf.sensors %}
+    <details class="more"{{ ' open' if not rf.rows and not rf.tables else '' }}><summary>{{ s.name }}</summary>
+      <dl class="facts-grid">{% for r in s.rows %}<dt>{{ r.k }}</dt><dd>{{ r.v }}</dd>{% endfor %}</dl>
+    </details>
+    {% endfor %}
+    {% for g in rf.groups %}
+    {{ m.group(g) }}
     {% endfor %}
   </div>
   {% endif %}
@@ -564,7 +495,7 @@
   <div class="sec">
     <h2>All findings</h2>
     {% if all_findings %}
-    <table class="sortable">
+    <div class="scroll"><table class="sortable">
       <thead><tr>
         <th class="sortable" data-type="rank">Severity</th>
         <th class="sortable" data-type="text">Host</th>
@@ -573,17 +504,17 @@
         <th>Evidence</th>
       </tr></thead>
       <tbody>
-        {% for f in all_findings %}
-        <tr class="frow" data-fid="{{ f.finding_id }}" data-sev="{{ f.severity }}">
-          <td data-rank="{{ f.rank }}"><span class="chip" style="background:{{ f.color }}">{{ f.severity }}</span></td>
-          <td class="mono">{{ f.host }}</td>
+        {% for f in finding_rows %}
+        <tr class="frow" data-fid="{{ f.ids | join(' ') }}" data-sev="{{ f.severity }}">
+          <td data-rank="{{ f.rank }}">{{ m.chip(f.severity, f.color) }}</td>
+          <td class="mono">{% if f.host_count > 1 %}<strong>{{ f.host_count }} hosts</strong> <span class="muted small">{{ f.hosts | join(', ') }}{% if f.more_hosts %} and {{ f.more_hosts }} more{% endif %}</span>{% else %}{{ f.hosts[0] }}{% endif %}</td>
           <td>{{ f.title }}</td>
-          <td class="mono">{{ f.module }}</td>
-          <td class="mono">{{ f.evidence }}</td>
+          <td>{{ f.module_label }}</td>
+          <td class="mono">{{ f.evidence | string | truncate(160, true, '…') }}</td>
         </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p class="muted">No findings were recorded in this run.</p>
     {% endif %}
@@ -593,10 +524,11 @@
   <div class="sec">
     <h2>Asset inventory</h2>
     {% if inventory %}
-    <table class="sortable">
+    <div class="scroll"><table class="sortable">
       <thead><tr>
-        <th class="sortable" data-type="text">IP</th>
-        <th class="sortable" data-type="text">Alive</th>
+        <th class="sortable" data-type="num">IP</th>
+        <th class="sortable" data-type="text">Name</th>
+        <th class="sortable" data-type="text">Device</th>
         <th class="sortable" data-type="num">Open ports</th>
         <th class="sortable" data-type="text">OS guess</th>
         <th class="sortable" data-type="rank">Grade</th>
@@ -604,41 +536,57 @@
       <tbody>
         {% for a in inventory %}
         <tr>
-          <td class="mono">{{ a.ip }}</td>
-          <td>{{ "yes" if a.alive else "no" }}</td>
-          <td class="mono" data-num="{{ a.open_ports | length }}">{{ a.open_ports | join(', ') if a.open_ports else "—" }}</td>
-          <td class="mono">{{ a.os_guess or "—" }}</td>
-          <td data-rank="{{ a.score }}"><span class="gbadge" style="background:{{ a.grade_color }}">{{ a.grade }}</span></td>
+          <td class="mono" data-num="{{ loop.index }}">{{ a.ip }}{% if not a.alive %} <span class="muted">(down)</span>{% endif %}</td>
+          <td>{{ a.name or "—" }}</td>
+          <td>{{ a.device or "—" }}</td>
+          <td class="mono" data-num="{{ a.open_ports | length }}">{{ a.open_ports | join(', ') if a.open_ports else ("—" if a.assessed.status == 'scanned' else "unknown") }}</td>
+          <td>{{ a.os_guess or "—" }}</td>
+          <td data-rank="{{ a.score if a.graded else -1 }}">{{ m.grade(a) }}</td>
         </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p class="muted">No hosts were found up in this run.</p>
     {% endif %}
   </div>
+
+  {# The engine's own bookkeeping: useful, but not findings about the network. #}
+  {% if notes %}
+  <div class="sec" id="notes">
+    <h2>Scan notes</h2>
+    <p class="muted">What the scanner did, skipped or noticed since the last run. These are not security findings.</p>
+    {% for g in notes %}
+    <details class="more">
+      <summary>{{ g.title }} ({{ g.count }})</summary>
+      {% for r in g.rows %}
+      <div class="gap{{ ' warn' if r.rank else '' }}"><strong>{{ r.title }}</strong>{% if r.count > 1 %} <span class="muted">({{ r.count }} times)</span>{% endif %}
+        {% if r.desc %}<div class="f-detail">{{ r.desc }}</div>{% endif %}
+        <div class="muted small">{{ r.module_label }}{% if r.targets %} · <span class="mono">{{ r.targets[:12] | join(', ') }}{% if r.targets | length > 12 %} and {{ r.targets | length - 12 }} more{% endif %}</span>{% endif %}</div></div>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {# Resource usage — Pi CPU/temp/RAM/load over the whole run, the line coloured
      by the module running at each moment (see legend). Inline SVG, no JS. #}
   {% if resource_graph %}
   <div class="sec">
     <h2>Resource usage over the run</h2>
-    <div style="display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px">
-      {% for m in resource_graph.legend %}
-      <span class="badge" style="padding:3px 9px;font-size:12px">
-        <span style="display:inline-block;width:11px;height:3px;border-radius:2px;background:{{ m.color }}"></span>
-        <span class="mono">{{ m.step }}</span>
-      </span>
+    <div class="badges" style="margin:0 0 12px">
+      {% for r in resource_graph.legend %}
+      <span class="badge"><span style="width:11px;height:3px;border-radius:2px;background:{{ r.color }}"></span>
+        <span class="mono">{{ r.step }}</span> <span class="muted">{{ r.time }}</span></span>
       {% endfor %}
     </div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+    <div class="cols">
       {% for g in resource_graph.metrics %}
       <div>{{ g.svg | safe }}</div>
       {% endfor %}
     </div>
-    <p class="meta" style="margin-top:8px;color:var(--muted);font-size:12px">
-      Run duration ~{{ resource_graph.duration_s }}s. Each line is coloured by the
-      active module; the x-axis is elapsed time.</p>
+    <p class="muted small">Elapsed time runs left to right (~{{ resource_graph.duration_s }}s in all). The colour is the
+      module that was running; times are approximate and include the follow-up checks a module triggered.</p>
   </div>
   {% endif %}
 
@@ -646,14 +594,15 @@
   {% if launch_options %}
   <div class="sec">
     <h2>Scan options</h2>
-    <table class="sortable">
+    <p class="muted">As requested at launch.{% if coverage.facts %} What actually ran (ports, technique, pace) is under “How the scan was done” in Scan coverage.{% endif %}</p>
+    <div class="scroll"><table>
       <thead><tr><th>Option</th><th>Value</th></tr></thead>
       <tbody>
         {% for o in launch_options %}
         <tr><td>{{ o.label }}</td><td class="mono">{{ o.value }}</td></tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   </div>
   {% endif %}
 
@@ -664,16 +613,15 @@
   {% set en = stats.enrichment %}
   <div class="sec">
     <h2>Enrichment &amp; scope</h2>
-    <table class="sortable">
+    <table>
       <thead><tr><th>Setting</th><th>Value</th></tr></thead>
       <tbody>
         {% if en.profile %}<tr><td>Enrichment profile</td><td class="mono">{{ en.profile }}</td></tr>{% endif %}
         {% if en.max_depth is not none %}<tr><td>Max depth</td><td class="mono">{{ en.max_depth }}{% if en.max_depth == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
-        {% if en.max_total_tasks is not none %}<tr><td>Max tasks</td><td class="mono">{{ en.max_total_tasks }}{% if en.max_total_tasks == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
+        {% if en.max_total_tasks is not none %}<tr><td>Max checks on the network</td><td class="mono">{{ en.max_total_tasks }}{% if en.max_total_tasks == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
         {% if en.wall_clock_seconds is not none %}<tr><td>Wall-clock budget (s)</td><td class="mono">{{ en.wall_clock_seconds }}{% if en.wall_clock_seconds == 0 %} (uncapped){% endif %}</td></tr>{% endif %}
         {% if en.enabled_categories %}<tr><td>Enrichment categories</td><td class="mono">{{ en.enabled_categories | join(', ') }}</td></tr>{% endif %}
         {% if en.nse_categories %}<tr><td>NSE categories</td><td class="mono">{{ en.nse_categories | join(', ') }}</td></tr>{% endif %}
-        {% if en.credentialed is defined %}<tr><td>Credentialed checks</td><td class="mono">{{ "yes" if en.credentialed else "no" }}</td></tr>{% endif %}
         {% if en.auto_authorize_in_scope is defined %}<tr><td>Auto-authorize in-scope</td><td class="mono">{{ "yes" if en.auto_authorize_in_scope else "no" }}</td></tr>{% endif %}
         {% if stats.scope %}<tr><td>Authorized scope</td><td class="mono">{{ stats.scope | join(', ') }}</td></tr>{% endif %}
       </tbody>
@@ -685,27 +633,30 @@
   {% if pcap %}
   <div class="sec">
     <h2>Captured traffic</h2>
-    <p>Packet capture for this run: <strong>{{ pcap.size_kb }} KB</strong> —
+    <p>Packet capture for this run: <strong>{{ pcap.size or (pcap.size_kb ~ ' KB') }}</strong> —
        <a href="/run/{{ pcap.run_id }}/capture" target="_top"
           download="{{ pcap.run_id }}.pcap">download pcap</a>
        (open in Wireshark / <span class="mono">tshark -r</span>).</p>
-    <p class="muted" style="font-size:12px">If the download does not start (some
-       mobile browsers block downloads inside an embedded report), use the
-       <strong>Download captured traffic</strong> button at the top of this run page.</p>
+    {% if pcap.summary %}<p class="muted">{{ pcap.summary }}</p>{% endif %}
+    <p class="muted small noprint">If the download does not start (some mobile browsers block downloads
+       inside an embedded report), use the <strong>Download captured traffic</strong> button at the top of
+       this run page.</p>
   </div>
   {% endif %}
 
   {# Run console — the live log the operator saw while the scan ran #}
   {% if console_lines %}
-  <div class="sec">
+  <div class="sec noprint">
     <h2>Run console</h2>
-    <pre class="mono" style="max-height:420px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:12px;line-height:1.5;white-space:pre-wrap">{% for line in console_lines %}{{ line }}
-{% endfor %}</pre>
+    <details class="more"><summary>Show the log ({{ console_lines | length }} lines)</summary>
+    <pre class="console">{% for line in console_lines %}{{ line }}
+{% endfor %}</pre></details>
   </div>
+  <p class="print-only muted">The run console ({{ console_lines | length }} lines) is in the HTML report.</p>
   {% endif %}
 
   <footer>
-    <div>Generated {{ generated_at }} · Sentinel v{{ version }}</div>
+    <div>Generated {{ generated_at | when }} · Sentinel v{{ version }}</div>
     <div class="formula">{{ formula }}</div>
     {% if overlay_factors %}
     <div class="formula">{{ overlay_text }}</div>
@@ -724,7 +675,7 @@
   try { DATA = JSON.parse(document.getElementById("sentinel-data").textContent); } catch (e) {}
   var byId = {};
   DATA.findings.forEach(function(f){
-    f._s = ((f.host||"")+" "+(f.module||"")+" "+(f.title||"")+" "+(f.detail||"")+" "+(f.evidence||"")+" "+(f.sev||"")).toLowerCase();
+    f._s = ((f.host||"")+" "+(f.module||"")+" "+(f.title||"")+" "+(f.detail||"")+" "+(f.evidence||"")).toLowerCase();
     byId[f.id] = f;
   });
 
@@ -734,31 +685,31 @@
 
   function apply(){
     var q = (search && search.value || "").trim().toLowerCase();
-    var active = {};
-    sevBoxes.forEach(function(b){ active[b.getAttribute("data-sev")] = b.checked; });
+    var active = {}, narrowed = !!q;
+    sevBoxes.forEach(function(b){ active[b.getAttribute("data-sev")] = b.checked; if (!b.checked) narrowed = true; });
+    var shownHosts = 0, shown = {};
+    // a card whose own text (name, port, service) matches shows all of its findings
+    each(".host, .frow", function(el){ el._hit = !q || (el.getAttribute("data-search")||"").toLowerCase().indexOf(q) !== -1; });
     each("[data-fid]", function(el){
-      var f = byId[el.getAttribute("data-fid")];
-      var txt = f ? f._s : (el.textContent||"").toLowerCase();
-      var vis = (active[el.getAttribute("data-sev")] !== false) && (!q || txt.indexOf(q) !== -1);
+      // a table row can stand for the same finding on several hosts
+      var ids = (el.getAttribute("data-fid")||"").split(" "), card = el.closest(".host");
+      var txt = ids.map(function(i){ return byId[i] ? byId[i]._s : ""; }).join(" ").trim() || (el.textContent||"").toLowerCase();
+      var vis = (active[el.getAttribute("data-sev")] !== false) && (!q || (card && card._hit) || txt.indexOf(q) !== -1);
       el.classList.toggle("filtered", !vis);
+      if (vis) ids.forEach(function(i){ shown[i] = 1; });
     });
-    var shownHosts = 0;
     each(".host", function(card){
-      var fin = card.querySelectorAll(".finding"), vis;
-      if (fin.length === 0){
-        vis = !q || (card.getAttribute("data-host")||"").toLowerCase().indexOf(q) !== -1;
-      } else {
-        vis = false;
-        for (var i=0;i<fin.length;i++){ if(!fin[i].classList.contains("filtered")){ vis=true; break; } }
-      }
+      var fin = card.querySelectorAll(".finding"), vis = card._hit && (!!q || fin.length === 0);
+      for (var i=0;i<fin.length && !vis;i++){ if(!fin[i].classList.contains("filtered")) vis = true; }
+      if (!narrowed) vis = true;
       card.classList.toggle("filtered", !vis);
-      if (vis) shownHosts++;
+      if (vis && card.hasAttribute("data-host")) shownHosts++;
+      // a match inside a closed list must be visible
+      if (q) each("details.more", function(d){ if (d.querySelector(".finding:not(.filtered)")) d.open = true; }, card);
     });
-    if (counter){
-      var vf = document.querySelectorAll(".finding:not(.filtered)").length;
-      counter.textContent = vf + " findings · " + shownHosts + " hosts";
-    }
+    if (counter) counter.textContent = Object.keys(shown).length + " findings · " + shownHosts + " hosts";
   }
+  window.addEventListener("beforeprint", function(){ each("details", function(d){ d.open = true; }); });
 
   if (search) search.addEventListener("input", apply);
   sevBoxes.forEach(function(b){ b.addEventListener("change", apply); });

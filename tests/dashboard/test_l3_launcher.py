@@ -88,7 +88,7 @@ def test_advanced_launch_raw_workflow_still_works(tmp_path, monkeypatch):
                         lambda *a, **k: calls.append((a[0], a[1])))
     c = TestClient(app)
     csrf = _login(c)
-    r = c.post("/run/quick_recon", data={"target": "10.10.1.0/24", "csrf": csrf},
+    r = c.post("/run/quick_recon", data={"target": "10.77.1.0/24", "csrf": csrf},
                follow_redirects=False)
     assert r.status_code == 303 and calls and calls[0][0] == "quick_recon"
 
@@ -104,12 +104,29 @@ def test_plan_endpoint_reports_readiness(tmp_path, monkeypatch):
     assert c.post("/api/scan/plan", data={"goal": "assess"}).status_code in (401, 200)
     body = c.post("/api/scan/plan",
                   data={"goal": "assess", "profile": "standard",
-                        "target": "10.10.1.0/24", "csrf": csrf}).json()
+                        "target": "10.77.1.0/24", "csrf": csrf}).json()
     assert "plan" in body and "health" in body
     steps = {s["module"]: s for s in body["plan"]["steps"]}
     assert steps["red.recon_nmap"]["available"] is True
     assert steps["blue.vuln_match"]["available"] is False
     assert body["plan"]["profile"] == "standard"
+
+
+def test_plan_endpoint_counts_the_limits_on_the_page(tmp_path):
+    _, _, app = _env(tmp_path)
+    c = TestClient(app)
+    _login(c)
+
+    def estimate(**form):
+        r = c.post("/api/scan/plan", data={"goal": "assess", "profile": "max", **form})
+        assert r.status_code == 200
+        return r.json()["plan"]["estimate"]
+    assert "until nothing new turns up" in estimate()
+    limits = dict(en_max_depth="0", en_max_total_tasks="40", en_wall_clock_seconds="0")
+    assert "at most 40 follow-up checks" in estimate(**limits)
+    assert "no follow-up checks" in estimate(en_categories="none")
+    # a bad value is explained by the estimate beside it; the steps are still shown
+    assert "until nothing new turns up" in estimate(en_max_depth="many")
 
 
 def test_plan_endpoint_requires_auth(tmp_path):

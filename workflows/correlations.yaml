@@ -8,7 +8,9 @@
 #
 # Pure local analysis: no network, no re-triggering. Chains are framed only from
 # existing evidence (confidence/dates ride through the underlying findings).
-# Presence clauses only in P5 (no negation — a future extension).
+# A clause asks for something to be present; there is no "and nothing of this kind". What a
+# finding clause can do is leave findings out by tag (tags_none). When several findings fit
+# one clause, the strongest counts and the narrative's {variable} names them all.
 #
 # severity: a fixed value (info|low|medium|high|critical) or "escalate"
 #           (one band above the strongest constituent finding).
@@ -17,6 +19,9 @@ rules:
   # --- the unique cross-sensor chain: an ESP-observed active Wi-Fi attack whose
   # target MAC matches an AP we actually saw on the wire. The offender MAC is
   # read from the ESP detection's evidence ("... mac=AA:BB:CC:DD:EE:FF ...").
+  # The antenna hears the neighbours too: a detection that nothing (ambient) or only the
+  # channel ties to this network stays a note. An evil twin is not an attack on the access
+  # point it names; esp_lab_network_twin is about those.
   - id: esp_wifi_active_attack
     name: Active Wi-Fi attack against an observed AP
     join: bssid
@@ -29,7 +34,8 @@ rules:
     clauses:
       - select: finding
         module: blue.esp_sensor
-        type: [deauth_flood_src, deauth_flood_aggregate, evil_twin]
+        type: [deauth_flood_src, deauth_flood_aggregate]
+        tags_none: [ambient, "lab_match:channel"]
         key: {bssid: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
         bind: {type: type}
         reason: ESP wireless-attack detection
@@ -37,22 +43,129 @@ rules:
         kind: wifi_ap
         key: {bssid: bssid}
         bind: {ssid: ssid}
-        reason: AP observed on this network
+        reason: access point seen in this run
 
-  # --- a KEV-listed CVE on a host that is also running a live service.
+  # --- the address behind an ESP detection belongs to a host this scan found. A forged
+  # source address looks the same, so this says "look at that host", not "it did it".
+  # (blue.esp_sensor matches the MAC and puts the host's IP in the asset: tag.)
+  - id: esp_attack_from_inventory_host
+    name: Wi-Fi attack traffic carrying the address of a scanned host
+    join: host
+    severity: high
+    target_from: host
+    narrative: >-
+      The ESP sensor saw {type} frames with source address {mac}, which belongs to host
+      {host} in this scan. Either that device is sending them or somebody is forging its
+      address to disconnect it or hide behind it. Check the device first.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: [deauth_flood_src, beacon_flood, beacon_ssid_spam, evil_twin]
+        severity: [high, critical]               # a few stray frames are no attack
+        key: {host: "tag:asset"}
+        bind: {type: type, mac: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
+        reason: ESP detection with that host's MAC address
+      - select: fact
+        kind: host
+        key: {host: ip}
+        reason: host found by this scan
+
+  # --- a second access point announcing the lab network's name. blue.esp_sensor knows the
+  # lab's own access points by their addresses and marks their facts with lab=yes. If the
+  # sensor names one of those, the detection says lab_match:own_twin and does not count
+  # here: the impostor, if there is one, is the other access point.
+  - id: esp_lab_network_twin
+    name: Second access point announcing the lab network's name
+    join: ssid
+    severity: high
+    target_from: ssid
+    narrative: >-
+      The ESP sensor saw more than one access point announce "{ssid}", the lab network's
+      name. Known to belong to the lab: {bssid}. Reported by the sensor: {twin}. In a
+      network with several access points this is normal; if there should be no more than the
+      known ones, treat the reported one as an impostor collecting logins.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: evil_twin
+        tags_all: ["lab_match:ssid"]
+        key: {ssid: "tag:ssid"}
+        bind: {twin: target}
+        reason: duplicate network name seen by the ESP sensor
+      - select: fact
+        kind: wifi_ap
+        where: {lab: "yes"}
+        key: {ssid: ssid}
+        bind: {bssid: bssid}
+        reason: one of the lab's own access points
+
+  # --- fake access points on the very channel the lab's access point uses: every client
+  # there has to receive them, whoever they are aimed at.
+  - id: esp_beacon_flood_on_lab_channel
+    name: Fake access points flooding the lab network's channel
+    join: channel
+    severity: medium
+    target_from: channel
+    narrative: >-
+      The ESP sensor saw a flood of fake access points ({type}) on Wi-Fi channel {channel},
+      which the lab network "{ssid}" uses. It costs that network airtime and fills its
+      clients' network lists; it does not show that this network was the target.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: [beacon_flood, beacon_ssid_spam]
+        key: {channel: "tag:channel"}
+        bind: {type: type}
+        reason: beacon flood on this channel
+      - select: fact
+        kind: wifi_ap
+        where: {lab: "yes"}
+        key: {channel: channel}
+        bind: {ssid: ssid}
+        reason: the lab's access point on the same channel
+
+  # --- two different receivers (the ESP and Kismet's adapter) report the same address.
+  # Limited to detections tied to this network: a neighbour's attack stays a note.
+  - id: wifi_attack_seen_by_two_sensors
+    name: Wi-Fi attack confirmed by two sensors
+    join: bssid
+    severity: escalate
+    target_from: bssid
+    narrative: >-
+      The ESP sensor ({type}) and Kismet ({alert}) both reported {bssid} during this scan.
+      Two independent receivers make a false alarm unlikely.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: [deauth_flood_src, beacon_flood, beacon_ssid_spam, evil_twin]
+        tags_all: [lab_correlated]
+        key: {bssid: "regex:evidence:mac=([0-9A-F:]{17})"}
+        bind: {type: type}
+        reason: ESP wireless-attack detection
+      - select: finding
+        module: blue.kismet_monitor
+        type: wireless_alert
+        key: {bssid: "regex:target:^[0-9A-F:]{17}$"}
+        bind: {alert: "tag:alert"}
+        reason: Kismet alert about the same address
+
+  # --- a KEV-listed CVE on a host that is also running a live service. Not for a
+  # distribution's package (backport-possible): it may well be patched already, and the
+  # version number does not show it. The CVE finding itself says so.
   - id: kev_exposed_service
     name: KEV-listed vulnerability on an exposed service
     join: host
     severity: critical
     target_from: host
     narrative: >-
-      Host {host} is running a service with a KEV-listed CVE ({cve}) — a
-      known-exploited vulnerability reachable on the network. Prioritize
-      patching or isolating this host.
+      A service on {host} reports a version that is listed as open to {cve}, and
+      attackers are known to use that hole. Only the version was compared, so check this
+      one first: update the service, or keep it off the network until you have.
     clauses:
       - select: finding
         type: vuln
         tags_all: [kev]
+        tags_none: [backport-possible]
         key: {host: target}
         bind: {cve: "tag:cve"}
         reason: KEV-listed CVE match
@@ -61,31 +174,34 @@ rules:
         key: {host: host}
         reason: live service on the host
 
-  # --- a significant CVE on the same host:port as a concrete web/TLS weakness.
+  # --- a significant CVE on the same host:port as something exposed there that should
+  # not be. (A missing security header or an old TLS setting is no step on the way to
+  # exploiting a CVE, so those do not count.)
   # (Individual vuln findings are already filtered to KEV / high-EPSS / high-CVSS
   # by blue.vuln_match, so matching any `vuln` finding here is "a significant
   # CVE"; `vuln_rollup` is excluded by type.)
   - id: exploitable_web_service
-    name: Exploitable web service (CVE + concrete weakness)
+    name: Exploitable web service (CVE + exposed path)
     join: host|port
     severity: escalate
     target_from: host
     narrative: >-
-      {host}:{port} pairs a matched CVE ({cve}) with a concrete, independently
-      observed weakness (a missing security header, an exposed path, or a
-      weak/expired TLS configuration) — a realistic exploitation path, not an
-      isolated finding.
+      {host}:{port} has a matched CVE ({cve}) and also exposes something that should
+      not be reachable, such as an admin page or a configuration file. Together they
+      give an attacker more to work with than either alone.
     clauses:
       - select: finding
         type: vuln
+        severity: [high, critical]
+        tags_none: [backport-possible]
         key: {host: target, port: port}
         bind: {cve: "tag:cve"}
         reason: matched CVE on this service
       - select: finding
         module: red.detect
-        tags_any: [headers, exposure, tls]
+        tags_any: [exposure]
         key: {host: target, port: port}
-        reason: concrete web/TLS weakness
+        reason: exposed path on the same service
   # NOTE (future): "high-EPSS" selection is implicit via vuln_match's own
   # surfacing threshold; a numeric EPSS predicate could make it explicit.
 
@@ -128,10 +244,12 @@ rules:
       - select: finding
         module: blue.ids_monitor
         type: ids_alert
+        severity: [medium, high, critical]
         key: {host: target}
         reason: IDS signature alert on the host
       - select: finding
         type: vuln
         tags_all: [kev]
+        tags_none: [backport-possible]
         key: {host: target}
         reason: KEV-listed CVE matched on the host

@@ -1,0 +1,68 @@
+/* Sentinel - Scan page. Colours, radii and motion come from sentinel.css. */
+
+/* The cards adapt to the width of their panel, not of the window (the sidebar comes and goes).
+   The five goals stand in one row, or three above two; never one of them alone. */
+.card-rows{container-type:inline-size}
+@container (min-width:560px){
+  .goal-grid{grid-template-columns:repeat(6,1fr)}
+  .goal-grid .wf-card{grid-column:span 2}
+  .goal-grid .wf-card:nth-child(n+4){grid-column:span 3}
+}
+@container (min-width:960px){
+  .goal-grid{grid-template-columns:repeat(5,1fr)}
+  .goal-grid .wf-card:nth-child(n){grid-column:auto}
+}
+/* a phone: a list with the icon beside the text */
+@container (max-width:559.98px){
+  .card-rows .wf-grid{grid-template-columns:1fr;gap:8px}
+  .card-rows .wf-card{display:grid;grid-template-columns:38px 1fr;column-gap:12px;padding:11px 12px}
+  .card-rows .wf-card .wf-ico{grid-row:1 / span 2;margin:0}
+  .card-rows .wf-card.sel .wf-name{padding-right:22px}      /* the tick */
+}
+
+.ready{color:var(--ok)}
+
+/* the estimate can run over several lines: only the reasons may wrap */
+.est-badge{border-radius:18px}
+.est-badge .dot,.est-badge #est-cat,.est-badge #est-intrusive{flex:none;white-space:nowrap}
+
+/* form rows */
+.f-block{margin-bottom:16px}
+.f-label{display:block;font-weight:600;margin-bottom:4px}
+.f-text{width:100%;max-width:420px}
+.f-help{font-size:12px;margin-top:4px;max-width:88ch}
+.f-help strong{color:var(--ink-dim);font-weight:600}
+.f-box{font-size:13px;margin:8px 0;padding:9px 13px;max-width:88ch}
+.f-tick{display:inline-flex;align-items:center;gap:7px}
+.f-tick input{flex:none;margin:0}
+.f-limits{display:flex;flex-wrap:wrap;gap:8px 18px}
+.f-limits label{font-size:12px}
+.f-limits input{display:block;width:120px;margin-top:3px}
+/* one choice per line: name, how risky, what it does */
+.f-pick{display:flex;font-size:12px;margin:4px 0}
+.f-pick .mono{min-width:112px}
+.f-pick b{min-width:88px;font-size:10px;letter-spacing:.5px}
+.f-pick b.danger{color:var(--danger)}
+.f-pick b.caution{color:var(--orange)}
+.f-pick .muted{font-size:12px}
+.mod-when{font-family:var(--font-sans);font-size:12px;font-weight:400;margin-left:6px}
+
+@media (max-width:820px){
+  /* sentinel.css makes every input 44px high; for a box the label is the thing to hit */
+  .f-tick{min-height:44px}
+  .f-tick input{min-height:0}
+}
+@media (max-width:560px){
+  /* the estimate: how long and how intrusive first, the reasons on a line of their own */
+  .est-badge{flex-wrap:wrap;gap:2px 8px}
+  .est-badge #est-intrusive{order:1}
+  .est-badge #est-drivers{order:2;flex-basis:100%}
+  /* a reason is a sentence: below the name instead of squeezed beside it */
+  #plan-steps li.off{flex-direction:column;gap:2px}
+  #plan-steps li.off .v{text-align:left}
+  .mod-when{display:block;margin:2px 0 0}
+  .f-text,.f-block .enh{max-width:none;width:100%}
+  .f-pick{flex-wrap:wrap;gap:2px 7px;min-height:0;padding:6px 0}
+  .f-pick b:empty{display:none}
+  .f-pick .muted{flex-basis:100%;margin-left:22px}
+}

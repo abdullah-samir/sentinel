@@ -1,0 +1,60 @@
+{# Shared pieces of report.html.j2. Everything here is autoescaped (.j2 HTML env). #}
+
+{% macro chip(sev, color) %}<span class="chip" style="background:{{ color }}">{{ sev }}</span>{% endmacro %}
+
+{% macro grade(h) %}
+{% if h.graded %}<span class="gbadge" style="background:{{ h.grade_color }}">{{ h.grade }}</span>
+{%- else %}<span class="gbadge none">{{ h.assessed.label }}</span>{% endif %}
+{% endmacro %}
+
+{# Horizontal bars: label, bar, number. The number is always printed, so nothing is
+   carried by colour or length alone. #}
+{% macro bars(rows, value='n') %}
+<div class="bars">
+  {% for r in rows %}
+  <div class="bar"><span class="bl">{{ r.label }}{% if r.note %}<span class="muted"> · {{ r.note }}</span>{% endif %}</span>
+    <span class="bt"><i style="width:{{ r.pct }}%"></i></span><span class="bn">{{ r[value] }}</span></div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# One finding inside a host card or a module group. #}
+{% macro finding(f, show_target=false) %}
+<div class="finding" data-fid="{{ f.finding_id }}" data-sev="{{ f.severity }}">
+  {{ chip(f.severity, f.color) }}
+  <div class="f-body">
+    <div class="f-title">{{ f.title }}{% if show_target and f.target %} <span class="muted mono">· {{ f.target }}</span>{% endif %}</div>
+    {% if f.desc %}<div class="f-detail{{ ' pre' if f.preformatted else '' }}">{{ f.desc }}</div>{% endif %}
+    {% if f.evidence %}<pre class="f-ev">{{ f.evidence }}</pre>{% endif %}
+    {% if f.remediation %}
+    <div class="remediation"><strong>{{ 'General advice:' if f.remediation.general else 'Fix:' }}</strong> {{ f.remediation.fix }}
+      {% if f.remediation.risk %}<span class="risk">{{ f.remediation.risk }}</span>{% endif %}</div>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+{# A module's findings as one collapsible card. #}
+{% macro group(g) %}
+<section class="host" data-module="{{ g.module }}">
+  <div class="hh">
+    <span class="ip">{{ g.label }}</span>
+    {{ chip(g.worst, g.worst_color) }}
+    <span class="muted">{{ g.count }} finding{{ '' if g.count == 1 else 's' }}</span>
+    <span class="muted mono">{{ g.module }}</span>
+    <button type="button" class="collapse-btn" aria-label="Toggle group" aria-expanded="true">–</button>
+  </div>
+  <div class="host-body">
+    {% for f in g.findings[:6] %}
+    {{ finding(f, true) }}
+    {% endfor %}
+    {% if g.findings | length > 6 %}
+    <details class="more"><summary>{{ g.findings | length - 6 }} more</summary>
+      {% for f in g.findings[6:] %}
+      {{ finding(f, true) }}
+      {% endfor %}
+    </details>
+    {% endif %}
+  </div>
+</section>
+{% endmacro %}

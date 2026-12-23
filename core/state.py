@@ -16,9 +16,10 @@ What it guarantees
 * **Survives a restart without stomping live work.** Reservations are
   persisted to ``data/state/interfaces.json``. On dashboard start
   :meth:`InterfaceRegistry.reset_dead` releases only the reservations whose
-  owning process is no longer alive — a reservation held by a genuinely
-  running CLI/scheduler process (a different, live PID) is left intact. This
-  is deliberately keyed off run/process liveness, never a blanket wipe.
+  owning process is no longer alive, or belonged to an earlier start of the
+  machine — a reservation held by a genuinely running CLI/scheduler process
+  (a different, live PID) is left intact. This is deliberately keyed off
+  run/process liveness, never a blanket wipe.
 * **One reused safety gate.** :func:`interface_safety_check` is the single
   function that governs monitor-mode operations: it refuses an interface that
   carries the Pi's default route or the active SSH connection (the same
@@ -30,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 import subprocess
 import threading
 from pathlib import Path
@@ -67,6 +69,92 @@ def pid_alive(pid: Optional[int]) -> bool:
     except OSError:
         return False
     return True
+
+
+_BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+
+
+def boot_id() -> str:
+    """The kernel's name for this start of the machine, or "" when it cannot be read."""
+    try:
+        return _BOOT_ID.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def owner_alive(record: dict) -> bool:
+    """Does the process that left this record (``pid``, ``boot``) still run? Process numbers
+    begin again with every start of the machine, so after a power cut the same number is soon
+    somebody else's. A record without a boot is judged by its number alone."""
+    boot, now = record.get("boot"), boot_id()
+    if boot and now and boot != now:
+        return False
+    return pid_alive(record.get("pid"))
+
+
+# --------------------------------------------------------------------------- #
+# what a root run leaves behind
+# --------------------------------------------------------------------------- #
+def to_folder_owner(fd: int, folder) -> None:
+    """Give a file that a root run has just created to the owner of its folder, or the
+    unprivileged dashboard could not read it. It takes the open file, not its name, so that
+    no link can lead it to another one."""
+    if os.geteuid() != 0:
+        return
+    try:
+        owner = os.stat(folder)
+        os.fchown(fd, owner.st_uid, owner.st_gid)
+    except OSError as e:
+        log.warning("a new file in %s could not be given to the folder's owner: %s", folder, e)
+
+
+def new_file(path, mode: int = 0o600) -> int:
+    """Create the file `path`, for the owner of its folder, and return it opened.
+    FileExistsError when there is one, or a link: a root run must not write to, or give
+    away, what a link in an unprivileged folder points at."""
+    path = Path(path)
+    fd = os.open(path, os.O_CLOEXEC | os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_EXCL, mode)
+    to_folder_owner(fd, path.parent)
+    return fd
+
+
+def hand_over(path) -> None:
+    """The same for a file that a tool of a root run has made. Never through a link, and
+    never a file that has a second name somewhere else."""
+    if os.geteuid() != 0:
+        return
+    path = Path(path)
+    try:
+        fd = os.open(path, os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY)
+    except OSError as e:
+        log.warning("%s could not be given to the folder's owner: %s", path, e)
+        return
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            to_folder_owner(fd, path.parent)
+    finally:
+        os.close(fd)
+
+
+def make_folder(folder) -> None:
+    """Create `folder` and what is missing above it. What a root run creates belongs to the
+    owner of the folder it was created in."""
+    folder = Path(folder)
+    missing, above = [], folder
+    while not above.exists():
+        missing.append(above)
+        above = above.parent
+    if not missing:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.geteuid() == 0:
+        try:
+            owner = os.stat(above)
+            for made in missing:
+                os.chown(made, owner.st_uid, owner.st_gid, follow_symlinks=False)
+        except OSError as e:
+            log.warning("the new folder %s stays root's: %s", folder, e)
 
 
 # --------------------------------------------------------------------------- #
@@ -136,8 +224,8 @@ def self_link_reason(iface: str,
 class InterfaceRegistry:
     """Thread-safe, file-backed per-interface reservations.
 
-    A reservation is ``{iface: {"mode", "run_id", "pid", "ts"}}``. All mutating
-    ops take a single re-entrant lock and persist atomically, so a crashed
+    A reservation is ``{iface: {"mode", "run_id", "label", "pid", "boot", "ts"}}``. All
+    mutating ops take a single re-entrant lock and persist atomically, so a crashed
     process leaves a readable file for the next start to reconcile.
     """
 
@@ -193,7 +281,7 @@ class InterfaceRegistry:
             return ""
         if run_id is not None and r.get("run_id") == run_id:
             return ""                                   # already ours
-        if not pid_alive(r.get("pid")):
+        if not owner_alive(r):
             return ""                                   # dead holder -> not busy
         who = r.get("label") or f"run {r.get('run_id', '?')}"
         return f"{iface} is busy — in use by {who}"
@@ -210,7 +298,7 @@ class InterfaceRegistry:
         read-only display — never mutates."""
         with self._lock:
             self._maybe_reload()
-            return {iface: {**r, "alive": pid_alive(r.get("pid"))}
+            return {iface: {**r, "alive": owner_alive(r)}
                     for iface, r in self._res.items()}
 
     # --- mutations --------------------------------------------------------
@@ -230,7 +318,7 @@ class InterfaceRegistry:
             if reason:
                 return (False, reason)
             self._res[iface] = {"mode": mode, "run_id": run_id, "label": label,
-                                "pid": os.getpid(), "ts": utcnow_iso()}
+                                "pid": os.getpid(), "boot": boot_id(), "ts": utcnow_iso()}
             self._save()
             return (True, "")
 
@@ -240,7 +328,7 @@ class InterfaceRegistry:
         with self._lock:
             self._maybe_reload()
             r = self._res.get(iface)
-            if not r or not pid_alive(r.get("pid")):
+            if not r or not owner_alive(r):
                 return ""
             return r.get("label") or f"run {r.get('run_id', '?')}"
 
@@ -280,9 +368,9 @@ class InterfaceRegistry:
         is no longer alive, and KEEP those still alive (a genuinely-running
         CLI/scheduler still using the adapter). Returns the freed interfaces.
 
-        `is_alive` defaults to a PID-liveness check; it is injectable for tests.
+        `is_alive` defaults to :func:`owner_alive`; it is injectable for tests.
         """
-        alive = is_alive or (lambda r: pid_alive(r.get("pid")))
+        alive = is_alive or owner_alive
         freed: List[str] = []
         with self._lock:
             self._maybe_reload()
@@ -352,10 +440,11 @@ def interface_safety_check(iface: str, run_id: Optional[str] = None,
 # a plugin — blue.esp_sensor — must stand down for it WITHOUT importing dashboard)
 # --------------------------------------------------------------------------- #
 #
-# A flat, file-backed map ``{port: {"label", "pid", "ts"}}`` persisted atomically
+# A flat, file-backed map ``{port: {"label", "pid", "boot", "ts"}}`` persisted atomically
 # to ``data/state/serial_claim.json``. Only ONE owner can hold a given port's
 # exclusive serial handle at a time; this file lets a separate process (the
-# esp_sensor run) see that the live dashboard bridge owns it and skip cleanly.
+# esp_sensor run) see that the live dashboard bridge owns it, and read what that bridge
+# records (core/esp_link.py) instead of opening the port a second time.
 _SERIAL_LOCK = threading.Lock()
 
 
@@ -392,7 +481,8 @@ def claim_serial(port: str, label: str = "", config=None) -> None:
     with _SERIAL_LOCK:
         path = serial_state_path(config)
         data = _load_serial_claims(path)
-        data[port] = {"label": label, "pid": os.getpid(), "ts": utcnow_iso()}
+        data[port] = {"label": label, "pid": os.getpid(), "boot": boot_id(),
+                      "ts": utcnow_iso()}
         _save_serial_claims(path, data)
 
 
@@ -410,7 +500,7 @@ def release_serial(port: str, config=None) -> bool:
 
 def serial_claimed_by_other(port: str, config=None) -> str:
     """Non-empty reason iff `port` is claimed by a *different, still-alive*
-    process (reuses :func:`pid_alive`). "" when free, claimed by a dead process,
+    process (:func:`owner_alive`). "" when free, claimed by a dead process,
     or claimed by this process itself. Never raises."""
     try:
         with _SERIAL_LOCK:
@@ -421,7 +511,7 @@ def serial_claimed_by_other(port: str, config=None) -> str:
         pid = r.get("pid")
         if pid == os.getpid():
             return ""                               # our own claim
-        if not pid_alive(pid):
+        if not owner_alive(r):
             return ""                               # dead holder -> not owned
         who = r.get("label") or f"pid {pid}"
         return f"{port} is owned by {who}"

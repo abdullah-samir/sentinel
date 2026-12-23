@@ -4,10 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 
 from fastapi.testclient import TestClient
 
+import core.orchestrator as orch
 from core.config import Config
 from dashboard.app import create_app
 from dashboard.auth import hash_password
@@ -35,13 +35,13 @@ def login(client):
 
 
 def seed_run(cfg, run_id, workflow="quick_recon", target="10.0.0.0/24",
-             started="2026-01-01T00:00:00Z", hosts=1, findings=None):
+             started="2026-01-01T00:00:00Z", hosts=1, findings=None, assets=None):
     findings = findings or []
     sevc = {"info": 0, "low": 0, "medium": 0, "high": 0, "critical": 0}
     for f in findings:
         sevc[f["severity"]] = sevc.get(f["severity"], 0) + 1
     run = {"schema_version": 1, "run_id": run_id, "workflow": workflow, "target": target,
-           "started_at": started, "finished_at": started, "findings": findings, "assets": [],
+           "started_at": started, "finished_at": started, "findings": findings, "assets": assets or [],
            "stats": {"hosts_up": hosts, "assets_total": hosts, "findings_total": len(findings),
                      "findings_by_severity": sevc}}
     (cfg.results_dir / f"{run_id}.json").write_text(json.dumps(run), encoding="utf-8")
@@ -68,7 +68,7 @@ def _seed_done_live(app, run_id="run-live-1"):
 
 def _row_order(text):
     seen = []
-    for m in re.findall(r'href="/run/(run-[a-z]+)"', text):
+    for m in re.findall(r'<tr class="runrow" data-id="(run-[a-z]+)"', text):
         if m not in seen:
             seen.append(m)           # first occurrence per run = its row position
     return seen
@@ -78,7 +78,7 @@ def _row_order(text):
 def test_eta_estimating_then_positive():
     live = LiveRun("r", "quick_recon", "10.0.0.0/24")
     assert live.eta()["state"] == "estimating"
-    live.started_at = time.time() - 10
+    live._began -= 10
     live.steps_total, live.steps_done = 2, 1
     e = live.eta()
     assert e["state"] == "ok" and e["remaining"] > 0
@@ -86,7 +86,7 @@ def test_eta_estimating_then_positive():
 
 def test_eta_prefers_host_fraction():
     live = LiveRun("r", "quick_recon", "10.0.0.0/24")
-    live.started_at = time.time() - 10
+    live._began -= 10
     live.steps_total, live.steps_done = 1, 0
     live.hosts_total, live.hosts_done = 10, 5
     assert abs(live.eta()["fraction"] - 0.5) < 1e-6
@@ -102,6 +102,39 @@ def test_live_state_updates_on_events():
     assert live.steps_done == 1 and live.findings["high"] == 1 and live.hosts_done == 3
     live.on_event("run.done", {"findings_by_severity": {"high": 2}, "assets": 3})
     assert live.done is True and live.findings["high"] == 2
+
+
+def test_live_counts_hosts_not_everything_recorded(tmp_path, monkeypatch):
+    # One host, three access points and a sensor are five assets.
+    cfg, _, app = make_env(tmp_path)
+    (tmp_path / "workflows").mkdir()
+    (tmp_path / "workflows" / "workflows.yaml").write_text(
+        "quick_recon: { steps: [red.recon_nmap] }\n", encoding="utf-8")
+    seen = []
+
+    def fake_run(wf, target, events=None, run_id=None, **k):
+        live = app.state.run_state.live()
+        seed_run(cfg, run_id, assets=[
+            {"ip": "10.0.0.5", "alive": True}, {"ip": "10.0.0.9", "alive": False},
+            {"ip": "esp:/dev/x", "alive": True, "kind": "esp_sensor"},
+            *({"ip": f"02:00:00:00:00:0{i}", "alive": True, "kind": "wifi_ap"} for i in range(3))])
+        events.publish("step.done", {"name": "red.recon_nmap", "index": 1, "assets": 6})
+        seen.append(live.progress()["hosts_done"])
+        events.publish("step.skip", {"name": "x", "index": 2})        # says nothing about hosts
+        seen.append(live.progress()["hosts_done"])
+        (cfg.results_dir / f"{run_id}.json").write_text("{half", encoding="utf-8")
+        events.publish("step.done", {"name": "y", "index": 3, "assets": 9})
+        seen.append(live.progress()["hosts_done"])                    # unreadable: as before
+        events.publish("run.done", {"run_id": run_id, "assets": 9, "hosts_up": 2})
+        seen.append(live.progress()["hosts_done"])                    # the run said it itself
+
+    monkeypatch.setattr(orch, "run_workflow", fake_run)
+    c = TestClient(app)
+    login(c)
+    csrf = re.search(r'name="csrf" value="([0-9a-f]+)"', c.get("/settings").text).group(1)
+    c.post("/run/quick_recon", data={"csrf": csrf, "target": "10.0.0.0/24"},
+           follow_redirects=False)
+    assert seen == [1, 1, 1, 2]
 
 
 def test_live_notifies_listener():
@@ -187,13 +220,23 @@ def test_overview_shows_running_badge(tmp_path):
 
 # --- overview sorting (server-side ?sort=) --------------------------------
 def _seed_three(cfg):
+    # Each run has one scanned host and its findings name it: a run is graded by its
+    # assessed hosts (risk.grade_run, the report's rule), so findings without a host
+    # would leave all three "not graded" and nothing to sort.
+    def host(ip):
+        return [{"ip": ip, "open_ports": [80]}]
+
+    def on(ip, *sevs):
+        return [{"severity": s, "target": ip, "module": "red.detect", "type": "exposure",
+                 "title": s} for s in sevs]
     seed_run(cfg, "run-alpha", workflow="alpha", target="10.0.0.1",
-             started="2026-01-01T00:00:00Z", hosts=5, findings=[])
+             started="2026-01-01T00:00:00Z", hosts=5, assets=host("10.0.0.1"))
     seed_run(cfg, "run-beta", workflow="beta", target="10.0.0.2",
-             started="2026-01-02T00:00:00Z", hosts=1, findings=[{"severity": "critical"}])
+             started="2026-01-02T00:00:00Z", hosts=1, assets=host("10.0.0.2"),
+             findings=on("10.0.0.2", "critical"))
     seed_run(cfg, "run-gamma", workflow="gamma", target="10.0.0.3",
-             started="2026-01-03T00:00:00Z", hosts=3,
-             findings=[{"severity": "low"}, {"severity": "low"}])
+             started="2026-01-03T00:00:00Z", hosts=3, assets=host("10.0.0.3"),
+             findings=on("10.0.0.3", "low", "low"))
 
 
 def test_overview_sort_default_is_date_desc(tmp_path):
@@ -221,4 +264,4 @@ def test_overview_empty_state_not_broken_by_sort(tmp_path):
     c = TestClient(app)
     login(c)
     r = c.get("/?sort=hosts&dir=desc")
-    assert r.status_code == 200 and "No runs yet" in r.text
+    assert r.status_code == 200 and "No scans yet" in r.text

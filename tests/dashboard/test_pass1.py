@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import core.orchestrator as orch
 from core.config import Config
 from dashboard import assets as assets_mod
-from dashboard import launcher, manage
+from dashboard import manage
 from dashboard.app import create_app
 from dashboard.auth import hash_password
 from dashboard.config import DashConfig
@@ -224,15 +224,16 @@ def test_assets_cache_invalidates_on_create_and_delete(tmp_path):
 
 def test_assets_page_renders(tmp_path):
     cfg, _, app = make_env(tmp_path)
-    seed_run(cfg, "p1", assets=[{"ip": "10.0.0.5", "mac": "aa:bb", "open_ports": [22]}])
+    seed_run(cfg, "p1", assets=[{"ip": "10.0.0.5", "mac": "02:00:00:00:aa:bb",
+                                 "open_ports": [22]}])
     c = TestClient(app)
     login(c)
     body = c.get("/assets").text
-    assert "10.0.0.5" in body and "/assets/aa:bb" in body
+    assert "10.0.0.5" in body and "/assets/02:00:00:00:aa:bb" in body
 
 
-# --- B) stat cards --------------------------------------------------------
-def test_overview_stat_cards(tmp_path):
+# --- B) the numbers of the overview (more in test_overview.py) ------------
+def test_overview_numbers(tmp_path):
     cfg, _, app = make_env(tmp_path)
     seed_run(cfg, "s1", "2026-01-01T00:00:00Z",
              assets=[{"ip": "10.0.0.5", "mac": "m1", "open_ports": [23]}],
@@ -243,7 +244,6 @@ def test_overview_stat_cards(tmp_path):
     c = TestClient(app)
     login(c)
     body = c.get("/").text
-    assert '<div class="n">2</div><div class="l">Runs</div>' in body
-    assert '<div class="n">2</div><div class="l">Hosts seen</div>' in body
-    # worst grade is F (critical present); latest run (s2) has only a low -> B
-    assert "Latest / worst grade" in body and ">F<" in body
+    assert "<b>2</b><span>scans saved</span>" in body
+    # the grade is the last scan's (only a low finding), not the worst there ever was
+    assert re.search(r'<span class="gbadge"[^>]*>B</span><span>last scan</span>', body)

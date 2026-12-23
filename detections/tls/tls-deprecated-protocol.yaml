@@ -3,23 +3,21 @@ info:
   name: Deprecated TLS protocol enabled
   severity: medium
   description: >-
-    The server negotiated a handshake over TLS 1.0 or TLS 1.1. Both are
-    deprecated (RFC 8996) and carry known weaknesses. This check is best-effort:
-    when the local library cannot offer the old version it reports "not testable"
-    rather than a false result.
+    The server agreed to speak SSL 3.0, TLS 1.0 or TLS 1.1. All three are
+    deprecated (RFC 7568, RFC 8996) and carry known weaknesses.
   remediation: >-
-    Disable TLS 1.0 and TLS 1.1; require TLS 1.2 or newer.
+    Disable SSL 3.0, TLS 1.0 and TLS 1.1; require TLS 1.2 or newer.
   tags: [tls, protocol, deprecated]
   references:
     - https://www.rfc-editor.org/rfc/rfc8996
 match:
   protocol: tls
-  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+  service_hints: [tls]
 request:
-  probe_versions: [TLSv1, TLSv1.1]
+  probe_versions: [SSLv3, TLSv1, TLSv1.1]
 matchers:
   - type: tls_protocol
     part: enabled
-    values: [TLSv1, TLSv1.1]
+    values: [SSLv3, TLSv1, TLSv1.1]
 matchers_condition: and
 intrusive: false

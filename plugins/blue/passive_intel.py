@@ -8,11 +8,17 @@ reconfigures the interface, and never claims monitor mode. The JSON logs are
 parsed by :mod:`core.zeek` into host/service/web_app/tls_cert facts +
 findings/observations that feed the existing KB → correlation → report pipeline.
 
-Scope: every emitted host/service fact carries ``in_scope`` (from
-``passive_intel_scope``; empty = nothing in scope). Active follow-ups remain
-gated by the P1 scope-lock on the run's launch target, so a passively-observed
-out-of-scope host is never actively probed. Offline vuln_match may still match a
+Scope: only hosts inside the run's boundary are recorded (``passive_intel_scope``,
+else the run's scope or target; with neither, private addresses only). What was seen
+outside it is counted, not listed. Every host/service fact also carries ``in_scope``
+(from ``passive_intel_scope`` alone; empty = nothing is marked), and active follow-ups
+remain gated by the P1 scope-lock. Offline vuln_match may still match a
 software-version service fact (no probing).
+
+A host this module saw first gets ``discovered_by=["passive"]``; what an active scan
+already established about a host or port is never overwritten. Every run ends with a
+coverage note (how long Zeek listened, what it saw, what was ignored), and an engine
+that failed is reported as failed, never as a quiet network.
 
 The subprocess layer (`_run_zeek`) is a module-level function so tests inject
 fixture logs without executing Zeek. Spool/logs live on the ROOT filesystem (not
@@ -22,7 +28,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import time
 from pathlib import Path
@@ -30,10 +35,13 @@ from shutil import which
 from typing import List, Optional, Tuple
 
 from core.caps import has_cap_net_raw, no_new_privs
+from core.hostdisc import PASSIVE
 from core.module import Module, Manifest
 from core.registry import register
 from core.schema import Severity
-from core.zeek import load_zeek_logs, parse_zeek_logs
+from core.scope import connected_networks, sensor_filter
+from core.sensor import EngineRun, record_coverage, run_engine
+from core.zeek import load_zeek_logs, parse_zeek_logs, zeek_scripts
 
 
 def _zeek_path(config) -> str:
@@ -88,27 +96,15 @@ def _pcap_path(ctx) -> str:
     return ""
 
 
-def _run_zeek(args: List[str], cwd: Path, *, timeout: int,
-              live: bool) -> None:
-    """Execute zeek in ``cwd`` so its logs land there. For live capture, stop
-    with SIGINT after ``timeout`` (Zeek flushes logs on SIGINT); for ``-r`` use a
-    bounded blocking run. Module-level so tests can monkeypatch it to drop
-    fixture logs into ``cwd`` without running Zeek. Never raises for a non-zero
-    exit — partial logs are still parsed."""
-    if not live:
-        subprocess.run(args, cwd=str(cwd), capture_output=True, text=True,
-                       timeout=timeout + 15, check=False)
-        return
-    proc = subprocess.Popen(args, cwd=str(cwd), stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.send_signal(signal.SIGINT)      # clean stop; Zeek writes final logs
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+def _run_zeek(args: List[str], cwd: Path, *, timeout: int, live: bool,
+              should_stop=None) -> Optional[EngineRun]:
+    """Execute zeek in ``cwd`` so its logs land there. Live: listen for ``timeout``
+    seconds counted from the moment Zeek has the interface open, then SIGINT (Zeek
+    flushes its logs on it). ``-r``: a bounded run to completion. Module-level so tests
+    can monkeypatch it to drop fixture logs into ``cwd`` without running Zeek (returning
+    None = nothing known about the run). Never raises; partial logs are still parsed."""
+    return run_engine(args, cwd, seconds=timeout, live=live, ready=r"listening on \S",
+                      ready_limit=60, should_stop=should_stop)
 
 
 @register
@@ -159,6 +155,7 @@ class PassiveIntel(Module):
                 self._skip(ctx, "no capture interface")
                 self._cleanup(logdir)
                 return
+            source = f"Zeek listened on {iface}"
             args = [zeek, "-C", "-i", iface, "LogAscii::use_json=T"]
             ctx.log.info("passive_intel: live zeek on %s for <=%ds", iface, duration)
         else:
@@ -167,17 +164,26 @@ class PassiveIntel(Module):
                 self._skip(ctx, f"pcap not found: {pcap}")
                 self._cleanup(logdir)
                 return
+            source = "Zeek read a saved capture"
             args = [zeek, "-C", "-r", str(p), "LogAscii::use_json=T"]
             ctx.log.info("passive_intel: reading pcap %s", pcap)
 
+        args += zeek_scripts(zeek)
+
         try:
-            _run_zeek(args, logdir, timeout=duration, live=live)
+            engine = _run_zeek(args, logdir, timeout=duration, live=live,
+                               should_stop=getattr(ctx, "should_stop", None))
             logs = load_zeek_logs(logdir, max_records=max_records)
-            result = parse_zeek_logs(logs, scope=self._scope(ctx),
-                                     max_records=max_records)
+            result = parse_zeek_logs(
+                logs, scope=self._scope(ctx), max_records=max_records,
+                hosts=sensor_filter(ctx, ",".join(self._scope(ctx))),
+                networks=connected_networks())
             self._emit(ctx, result)
-            ctx.log.info("passive_intel: %d host(s), %d service(s), %d finding(s)",
-                         len(result.hosts), len(result.services), len(result.findings))
+            # No log at all is normal for a silent network or an empty pcap, but only
+            # if Zeek is known to have been listening or to have read the file.
+            worked = bool(logs) or (engine is not None and
+                                    (engine.ready or engine.stopped or not live))
+            self._report_coverage(ctx, engine, result, source, worked)
         except Exception as e:  # noqa: BLE001 — a passive pass must never crash a run
             ctx.log.error("passive_intel failed: %s", e)
             ctx.store.add_finding(
@@ -191,29 +197,19 @@ class PassiveIntel(Module):
     def _emit(self, ctx, result) -> None:
         kb = getattr(ctx, "kb", None)
         mod = self.manifest.name
+        known = {a.ip: a for a in ctx.store.assets()}
 
         for h in result.hosts:
-            ctx.store.add_asset(ip=h["ip"], alive=True,
-                                hostname=h.get("hostname", ""),
-                                extra={"in_scope": h.get("in_scope", False),
-                                       "observed_by": "passive_intel"})
+            self._record_host(ctx, h, known.get(h["ip"]), result)
             if kb is not None:
                 attrs = {"ip": h["ip"], "in_scope": bool(h.get("in_scope")),
                          "observed": "passive"}
-                if h.get("hostname"):
-                    attrs["hostname"] = h["hostname"]
+                for key in ("mac", "hostname"):
+                    if h.get(key):
+                        attrs[key] = h[key]
                 self._fact(kb, "host", attrs, mod, 0.7)
 
-        # Enrich assets with per-port detail so vuln_match/detect can read ports.
-        ports_by_host: dict = {}
         for s in result.services:
-            pd = {"port": s["port"], "proto": s.get("proto", "tcp"),
-                  "state": "open", "service": s.get("name", "")}
-            if s.get("product"):
-                pd["product"] = s["product"]
-            if s.get("version"):
-                pd["version"] = s["version"]
-            ports_by_host.setdefault(s["host"], []).append(pd)
             if kb is not None:
                 attrs = {k: v for k, v in {
                     "host": s["host"], "port": s["port"], "proto": s.get("proto", "tcp"),
@@ -223,11 +219,6 @@ class PassiveIntel(Module):
                 }.items() if v not in (None, "")}
                 conf = 0.6 if s.get("product") else 0.5
                 self._fact(kb, "service", attrs, mod, conf)
-        for ip, pds in ports_by_host.items():
-            ctx.store.add_asset(ip=ip, alive=True,
-                                open_ports=[int(_num(p["port"])) for p in pds
-                                            if _num(p["port"])],
-                                ports=pds)
 
         for w in result.web_apps:
             if kb is not None:
@@ -237,12 +228,14 @@ class PassiveIntel(Module):
                     "observed": "passive"}, mod, 0.6)
 
         for t in result.tls_certs:
-            if kb is not None:
+            # Whoever reads this fact takes the port for a TCP one and connects to it.
+            if kb is not None and t.get("proto") != "udp":
                 self._fact(kb, "tls_cert", {
                     "host": t["host"], "port": t["port"], "version": t.get("version", ""),
                     "subject": t.get("subject", ""), "issuer": t.get("issuer", ""),
                     "server_name": t.get("server_name", ""),
                     "validation_status": t.get("validation_status", ""),
+                    "san": t.get("san", []), "not_after": t.get("not_after", ""),
                     "observed": "passive"}, mod, 0.6)
 
         for f in result.findings:
@@ -263,6 +256,114 @@ class PassiveIntel(Module):
                 target=o.get("target", ""), title=o.get("title", ""),
                 detail=o.get("detail", ""), evidence=o.get("evidence", ""),
                 tags=list(o.get("tags") or []))
+
+    def _record_host(self, ctx, h: dict, known, result) -> None:
+        """Add one heard host to the inventory. Traffic fills gaps; it never replaces
+        what is already recorded about the host (``known``)."""
+        ip = h["ip"]
+        passive = {"names": h.get("names") or [], "mac": h.get("mac", ""),
+                   "dhcp_vendor_class": h.get("dhcp_vendor_class", "")}
+        fields: dict = {
+            "alive": True,
+            "extra": {"in_scope": h.get("in_scope", False),
+                      "passive": {k: v for k, v in passive.items() if v}},
+        }
+        if known is None:
+            fields["discovered_by"] = [PASSIVE]
+        for key in ("mac", "hostname"):
+            if h.get(key) and not getattr(known, key, ""):
+                fields[key] = h[key]
+
+        had = {(str(p.get("port")), p.get("proto") or "tcp"): p
+               for p in getattr(known, "ports", None) or [] if isinstance(p, dict)}
+        ports = []
+        for s in result.services:
+            if s["host"] != ip:
+                continue
+            before = had.get((str(s["port"]), s["proto"]), {})
+            port = {"port": s["port"], "proto": s["proto"], "state": "open",
+                    "service": s.get("name", ""), "product": s.get("product", ""),
+                    "version": s.get("version", "")}
+            if before.get("product"):          # a version belongs to its own product
+                port["version"] = ""
+            ports.append({k: v for k, v in port.items()
+                          if k in ("port", "proto") or (v and not before.get(k))})
+        if known is None or any((str(p["port"]), p["proto"]) not in had for p in ports):
+            fields["extra"]["observed_by"] = "passive_intel"
+        if ports:
+            fields["ports"] = ports
+            fields["open_ports"] = [p["port"] for p in ports]
+
+        if not getattr(known, "http", None):
+            server = next((w["server"] for w in result.web_apps
+                           if w["host"] == ip and w.get("server")), "")
+            if server:
+                fields["http"] = {"server": server}
+        if not getattr(known, "tls", None):
+            cert = next((t for t in result.tls_certs
+                         if t["host"] == ip and t.get("subject")), None)
+            if cert:
+                fields["tls"] = {k: v for k, v in {
+                    "subject": cert["subject"], "issuer": cert.get("issuer", ""),
+                    "not_valid_after": cert.get("not_after", "")}.items() if v}
+        ctx.store.add_asset(ip=ip, **fields)
+
+    _IGNORED_TEXT = {
+        "own-address": "{n} address(es) of this appliance",
+        "not-a-host": "{n} broadcast/multicast address(es)",
+        "out-of-scope": "{n} address(es) outside the scope",
+        "not-open": "{n} contacted port(s) that were not open",
+        "client-port": "{n} client-side port(s)",
+        "findings": "{n} notice(s) about traffic outside the scope or our own",
+    }
+
+    def _report_coverage(self, ctx, engine: Optional[EngineRun], result, source: str,
+                         worked: bool) -> None:
+        """Say what this pass could and could not see. ``engine`` None = nothing is
+        known about how Zeek ran."""
+        mod = self.manifest.name
+        failure = engine.describe() if engine is not None else ""
+        if not failure and not worked:
+            failure = "it wrote no logs"
+        seconds = round(engine.seconds) if engine is not None else None
+        ctx.log.info("passive_intel: %d host(s), %d service(s), %d finding(s) from %d "
+                     "connection(s)%s", len(result.hosts), len(result.services),
+                     len(result.findings), result.connections,
+                     f" in {seconds} s" if seconds is not None else "")
+        heard = bool(result.connections or result.hosts)
+        record_coverage(
+            ctx.store, "zeek", ok=heard and not failure, failure=failure, seconds=seconds,
+            connections=result.connections, hosts=len(result.hosts),
+            services=len(result.services), ignored=dict(result.ignored),
+            capped=list(result.capped))
+        if failure:
+            ctx.log.error("passive_intel: zeek failed: %s", failure)
+            ctx.store.add_finding(
+                module=mod, type="module_error", severity=Severity.LOW,
+                target="(passive_intel)", title="Passive intel incomplete: Zeek failed",
+                detail=f"Zeek did not finish normally: {failure}. The passive results of "
+                       "this run are partial at best; an empty list does not mean the "
+                       "network was quiet.",
+                tags=["passive", "zeek", "error"])
+            return
+        if result.capped:
+            ctx.log.warning("passive_intel: record cap reached in %s; the rest was not read",
+                            ", ".join(result.capped))
+        parts = [source + (f" ({seconds} s)" if seconds is not None else ""),
+                 f"{result.connections} connection(s), {len(result.hosts)} host(s) heard, "
+                 f"{len(result.services)} answered service(s)"]
+        ignored = [text.format(n=result.ignored[k])
+                   for k, text in self._IGNORED_TEXT.items() if result.ignored.get(k)]
+        if ignored:
+            parts.append("not listed: " + ", ".join(ignored))
+        if result.capped:
+            parts.append("only the first records were read of: " + ", ".join(result.capped))
+        title = (f"Passive intel: {len(result.hosts)} host(s) heard" if heard
+                 else "Passive intel: no traffic heard")
+        ctx.store.add_finding(
+            module=mod, type="module_status", severity=Severity.INFO,
+            target="(passive_intel)", title=title, detail="; ".join(parts) + ".",
+            tags=["passive", "zeek", "summary"])
 
     @staticmethod
     def _fact(kb, kind, attrs, mod, conf) -> None:
@@ -297,9 +398,3 @@ class PassiveIntel(Module):
         except Exception:  # noqa: BLE001
             pass
 
-
-def _num(p):
-    try:
-        return int(p)
-    except (TypeError, ValueError):
-        return 0

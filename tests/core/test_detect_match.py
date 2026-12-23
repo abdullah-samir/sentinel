@@ -78,6 +78,14 @@ def test_tls_cipher_weak():
     assert not evaluate_matchers(Response("tls", tls_cipher="ECDHE-RSA-AES256-GCM-SHA384"), t)
 
 
+def test_tls_cipher_accepted_looks_at_what_the_server_would_take():
+    t = _tmpl([{"type": "tls_cipher", "part": "accepted", "pattern": "."}], protocol="tls")
+    strong = "ECDHE-RSA-AES256-GCM-SHA384"
+    assert not evaluate_matchers(Response("tls", tls_cipher=strong), t)
+    assert evaluate_matchers(Response("tls", tls_cipher=strong,
+                                      tls_weak_ciphers=["TLS_RSA_WITH_RC4_128_SHA"]), t)
+
+
 def test_cert_field_self_signed_and_expiry():
     ss = _tmpl([{"type": "cert_field", "part": "self_signed", "values": [True]}],
                protocol="tls")
@@ -135,3 +143,15 @@ def test_select_by_service_hint():
     t = _tmpl([{"type": "status", "values": [200]}], service_hints=["https"])
     assert select_templates([t], protocol="http", port=9999, service="https") == [t]
     assert select_templates([t], protocol="http", port=9999, service="ssh") == []
+
+
+def test_select_by_derived_name():
+    web = _tmpl([{"type": "status", "values": [200]}], service_hints=["http", "https"])
+    tls = _tmpl([{"type": "cert_field", "part": "self_signed", "values": [True]}],
+                protocol="tls", service_hints=["tls"])
+    assert select_templates([web, tls], protocol="http", port=8006, service="http-proxy",
+                            also=["https", "tls"]) == [web]
+    assert select_templates([web, tls], protocol="tls", port=993, service="imaps",
+                            also=["", "tls"]) == [tls]
+    assert select_templates([web, tls], protocol="tls", port=80, service="http",
+                            also=["http"]) == []

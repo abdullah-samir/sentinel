@@ -13,8 +13,7 @@ info:
     - https://developer.mozilla.org/docs/Web/HTTP/Headers/Strict-Transport-Security
 match:
   protocol: http
-  port_hints: [443, 8443, 9443]
-  service_hints: [https, ssl]
+  service_hints: [https]
 request:
   method: GET
   path: /

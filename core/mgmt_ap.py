@@ -2,11 +2,11 @@
 """Always-on MANAGEMENT access point — PERSISTED SETTINGS (Phase P2).
 
 A second, independent Wi-Fi feature that lets the maintainer reach the dashboard
-from a phone at any time — even when the Pi has no internet — by raising a small
-WPA2 hotspot on a **dedicated USB NIC**. It is deliberately NOT the P1 provisioning
-AP: P1's AP only appears when the Pi goes offline and runs a captive portal; this
-one is a normal, persistent management network that stays up regardless of internet
-and does NOT hijack DNS.
+from a phone, also when the Pi has no internet, by raising a small WPA2 hotspot on a
+**dedicated USB NIC**. It is deliberately NOT the P1 provisioning AP: P1's AP only
+appears when the Pi goes offline and runs a captive portal; this one is a normal,
+persistent management network that comes up with or without internet and does NOT
+hijack DNS. Only the Pi's own network goes first, when it needs the same NIC.
 
 SHIPS DISABLED. Every behavior is gated behind ``mgmt_ap_enabled`` (default False);
 while it is False the root supervisor is a strict no-op and holds no interface
@@ -17,9 +17,12 @@ calls here; the root service (:mod:`core.mgmt_ap_service`) is the only thing tha
 nmcli, and it reads these settings.
 
 ZERO-RISK CONTRACT (enforced by the supervisor, constrained by validation here):
-  * The AP runs ONLY on the configured dedicated NIC, which must NOT be ``wlan0``
-    (the onboard adapter / usual uplink) and must NOT be the live default-route/SSH
-    interface. There is NO fallback to another interface.
+  * The AP runs ONLY on the configured dedicated NIC, which must NOT be the live
+    default-route/SSH interface, nor one NetworkManager is using for a Wi-Fi link.
+    There is NO fallback to another interface.
+  * That NIC is remembered by its permanent MAC, because ``wlanN`` can name another
+    adapter after a reboot. Settings that hold only a name (saved before that) keep
+    working, and for those ``wlan0`` stays off limits: a bare name proves nothing.
   * Its pinned subnet must not clash with P1's AP subnet or any existing shared
     connection (so the two hotspots coexist on separate radios + subnets).
 """
@@ -36,7 +39,9 @@ from typing import Any, Optional
 
 # Reuse P1's masked-secret sentinel + the generic AP-profile conventions so the two
 # features share one vocabulary (and one nmcli profile builder downstream).
-from core.provisioning import KEEP_SECRET
+from core import provisioning_iface as iface_mod
+from core.provisioning import KEEP_SECRET, new_password_error, password_weakness
+from core.provisioning_state import _now, _write
 
 log = logging.getLogger("sentinel.mgmt_ap")
 
@@ -52,7 +57,8 @@ MGMT_DNS_PATH = "/etc/NetworkManager/dnsmasq-shared.d/sentinel-mgmt.conf"
 
 DEFAULTS: dict = {
     "mgmt_ap_enabled": False,        # ── MASTER SWITCH, default OFF ────────────────
-    "mgmt_ap_ifname": "",            # dedicated USB NIC; MUST be chosen (never wlan0)
+    "mgmt_ap_ifname": "",            # dedicated NIC; MUST be chosen (never the uplink)
+    "mgmt_ap_iface_mac": "",         # permanent MAC of that adapter: wlanN can move
     "mgmt_ap_ssid": "Sentinel",
     "mgmt_ap_password": "",          # NO usable default; UI blocks enable until set
     "mgmt_ap_hidden": False,
@@ -61,7 +67,8 @@ DEFAULTS: dict = {
     "mgmt_ap_hostname": "sentinel.local",
     # Management-only by default: the phone keeps its own data and just reaches the Pi
     # locally. When True the AP additionally NATs to the current uplink (internet
-    # sharing). The NAT toggle itself is applied by the root service at the live layer.
+    # sharing); when False the root service drops everything these clients try to send
+    # through the Pi (NetworkManager's shared mode would otherwise always pass it on).
     "share_internet": False,
 }
 
@@ -205,7 +212,8 @@ def validate_settings(settings: dict, *, iface_info: Optional[dict] = None,
     if not host:
         warnings.append("No friendly hostname set; reach the dashboard by IP.")
 
-    # interface: required, never wlan0, never the live uplink, exists + AP-capable
+    # interface: required, never the live uplink, exists + AP-capable. A NIC known only
+    # by the name wlan0 is refused as well (see the contract above).
     ifn = str(s.get("mgmt_ap_ifname", "") or "").strip()
     if not ifn:
         if enabling:
@@ -214,14 +222,16 @@ def validate_settings(settings: dict, *, iface_info: Optional[dict] = None,
         else:
             warnings.append("No dedicated interface chosen yet.")
     else:
-        if ifn == "wlan0":
-            errors.append("The management hotspot must NOT run on wlan0 (the onboard "
-                          "adapter / usual uplink). Use a dedicated USB Wi-Fi adapter.")
+        info = None if iface_info is None else iface_mod.find_info(
+            s, "mgmt_ap_ifname", "mgmt_ap_iface_mac", iface_info)
+        if ifn == "wlan0" and not iface_mod.norm_mac(s.get("mgmt_ap_iface_mac")):
+            errors.append("The management hotspot must NOT run on wlan0 (the usual "
+                          "uplink) unless that adapter can be identified by its MAC. "
+                          "Use a dedicated Wi-Fi adapter.")
         if uplink_iface and ifn == uplink_iface:
             errors.append(f"Interface '{ifn}' currently carries the default route "
                           f"(the Pi's uplink); refusing to avoid self-lockout.")
         if iface_info is not None:
-            info = iface_info.get(ifn)
             if not info or not info.get("exists"):
                 errors.append(f"Interface '{ifn}' was not found on this device.")
             else:
@@ -263,7 +273,11 @@ def save_mgmt_ap(config, updates: dict, *, iface_info: Optional[dict] = None,
     ``(ok, errors, warnings, redacted_settings)``. On error nothing is written."""
     with _LOCK:
         current = load_mgmt_ap(config)
-        merged = _merge_updates(current, updates)
+        # Updates that name no adapter mean the one chosen before, and that can have
+        # another name since the last boot.
+        merged = _merge_updates(current, {"mgmt_ap_ifname": KEEP_SECRET, **updates})
+        iface_mod.pin(merged, current, "mgmt_ap_ifname", "mgmt_ap_iface_mac",
+                      iface_info, KEEP_SECRET)
         errors, warnings = validate_settings(
             merged, iface_info=iface_info, shared_subnets=shared_subnets,
             uplink_iface=uplink_iface)
@@ -276,6 +290,16 @@ def save_mgmt_ap(config, updates: dict, *, iface_info: Optional[dict] = None,
         if errors and not bool(merged.get("mgmt_ap_enabled")):
             warnings = errors + warnings
             errors = []
+        # A password being set now must be a good one, switched on or not. Only a save
+        # that turns the hotspot off is let through, and it keeps the old password.
+        if merged["mgmt_ap_password"] != current["mgmt_ap_password"]:
+            weak = new_password_error(merged["mgmt_ap_password"], merged["mgmt_ap_ssid"],
+                                      "Hotspot password")
+            if weak and current["mgmt_ap_enabled"] and not merged["mgmt_ap_enabled"]:
+                merged["mgmt_ap_password"] = current["mgmt_ap_password"]
+                warnings.append(weak + " The old password was kept.")
+            elif weak and not any("Hotspot password" in e for e in errors):
+                errors.append(weak)
         if errors:
             return False, errors, warnings, redacted(merged)
         path = mgmt_ap_path(config)
@@ -294,6 +318,29 @@ def save_mgmt_ap(config, updates: dict, *, iface_info: Optional[dict] = None,
             log.warning("mgmt-ap settings save failed (%s): %s", path, e)
             return False, [f"could not write settings file: {e}"], warnings, redacted(merged)
         return True, [], warnings, redacted(merged)
+
+
+# ── what the supervisor last did (for the settings page; written by the root service)
+def status_path(config=None) -> Path:
+    return mgmt_ap_path(config).with_name("mgmt_ap_status.json")
+
+
+def set_status(config, state: str, detail: str = "", warning: str = "",
+               iface: str = "") -> None:
+    """``state``: "up" | "down" (it should be up) | "off" | "teardown_failed" (switched off
+    or changed, but the old one could not be taken down and is still on the air).
+    ``detail`` says where, or why not; ``warning`` is what is wrong with it although it is
+    up; ``iface`` is the adapter it is on, "" while there is none. Never raises."""
+    _write(status_path(config), {"state": state, "detail": detail, "warning": warning,
+                                 "iface": iface, "ts": _now()})
+
+
+def get_status(config=None) -> dict:
+    try:
+        d = json.loads(status_path(config).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 # ── profile mapping + redaction ────────────────────────────────────────────────
@@ -333,7 +380,11 @@ def mgmt_dns_conf(ap_ip: str, hostname: str = "sentinel.local") -> str:
 
 def redacted(settings: dict) -> dict:
     """A view safe to send to the browser / logs: the PSK is replaced by a boolean
-    ``mgmt_ap_password_set`` and never echoed in full."""
+    ``mgmt_ap_password_set`` and never echoed in full. ``mgmt_ap_password_weak`` says
+    why the stored one should be replaced ("" when it is fine)."""
     out = {k: v for k, v in settings.items() if k not in _SECRET_KEYS}
-    out["mgmt_ap_password_set"] = bool(settings.get("mgmt_ap_password"))
+    psk = settings.get("mgmt_ap_password") or ""
+    out["mgmt_ap_password_set"] = bool(psk)
+    out["mgmt_ap_password_weak"] = password_weakness(
+        psk, settings.get("mgmt_ap_ssid", "")) if psk else ""
     return out

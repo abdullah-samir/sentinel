@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import time
 from pathlib import Path
@@ -27,9 +26,11 @@ from shutil import which
 from typing import List, Optional, Tuple
 
 from core.module import Module, Manifest
+from core.oui import hosts_by_mac, mac_key
 from core.registry import register
 from core.schema import Severity
 from core.kismetdb import parse_kismetdb
+from core.sensor import EngineRun, run_engine
 from core.state import (default_route_iface, get_interface_registry,
                         interface_safety_check, ssh_iface)
 
@@ -103,20 +104,12 @@ def detect_adapter(config) -> Optional[str]:
     return None
 
 
-def _run_kismet(args: List[str], logdir: Path, *, duration: int) -> None:
+def _run_kismet(args: List[str], logdir: Path, *, duration: int,
+                should_stop=None) -> Optional[EngineRun]:
     """Run Kismet headless for ``duration`` seconds then SIGINT (clean flush of
     the kismetdb). Module-level so tests monkeypatch it to drop a kismetdb
     fixture into ``logdir``. Never raises on a non-zero exit."""
-    proc = subprocess.Popen(args, cwd=str(logdir), stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-    try:
-        proc.wait(timeout=duration)
-    except subprocess.TimeoutExpired:
-        proc.send_signal(signal.SIGINT)
-        try:
-            proc.wait(timeout=12)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+    return run_engine(args, logdir, seconds=duration, live=True, should_stop=should_stop)
 
 
 @register
@@ -185,11 +178,13 @@ class KismetMonitor(Module):
                     "--log-types", "kismet"]
             ctx.log.info("kismet_monitor: capturing on %s for <=%ds (observe-only)",
                          iface, duration)
-            _run_kismet(args, logdir, duration=duration)
+            engine = _run_kismet(args, logdir, duration=duration,
+                                 should_stop=getattr(ctx, "should_stop", None))
+            failure = engine.describe() if engine is not None else ""
             kdb = self._find_kismetdb(logdir)
-            if kdb is None:
-                self._skip(ctx, "kismet produced no kismetdb")
-            else:
+            if failure or (kdb is None and not (engine is not None and engine.stopped)):
+                self._failed(ctx, iface, failure or "it wrote no capture database")
+            if kdb is not None:
                 self._emit(ctx, parse_kismetdb(
                     kdb, max_records=int(getattr(cfg, "kismet_max_records", 5000) or 5000)))
         except Exception as e:  # noqa: BLE001 — a scan failure must not crash the run
@@ -232,13 +227,16 @@ class KismetMonitor(Module):
     def _emit(self, ctx, result) -> None:
         kb = getattr(ctx, "kb", None)
         mod = self.manifest.name
-        for ap in result.wifi_aps:
-            bssid = ap.get("bssid", "")
-            if not bssid:
-                continue
-            ctx.store.add_asset(ip=bssid, kind="wifi_ap", ssid=ap.get("ssid", ""),
+        hosts = hosts_by_mac(ctx.store.assets())
+        networks = {ap["bssid"]: ap for ap in result.wifi_aps if ap.get("bssid")}
+        for bssid, ap in networks.items():
+            for host in hosts.get(mac_key(bssid), []):
+                self._on_wifi(ctx, host.ip, "access point", bssid, ap, ap)
+            ctx.store.add_asset(ip=bssid, kind="wifi_ap", mac=bssid,
+                                ssid=ap.get("ssid", ""),
                                 channel=str(ap.get("channel", "")),
                                 encryption=ap.get("encryption", ""),
+                                signal=ap.get("signal", ""), vendor=ap.get("vendor", ""),
                                 extra={"observed_by": "kismet"})
             if kb is not None:
                 self._fact(kb, "wifi_ap", {
@@ -246,8 +244,27 @@ class KismetMonitor(Module):
                     "channel": str(ap.get("channel", "")),
                     "encryption": ap.get("encryption", ""), "observed": "passive"},
                     mod, 0.7)
+        access_points = set(networks) | {
+            a.ip for a in ctx.store.assets() if a.kind == "wifi_ap"}
         for c in result.clients:
-            if kb is not None and c.get("mac"):
+            if not c.get("mac"):
+                continue
+            owners = hosts.get(mac_key(c["mac"]), [])
+            # A "bridged" device is a wired machine heard through an AP: noted below, but
+            # not listed as a Wi-Fi client.
+            if "bridged" in c.get("type", "").lower() or c["mac"] in access_points:
+                pass
+            elif len(owners) == 1:               # a scanned host is that host, not a second one
+                bssid = c.get("bssid", "")
+                self._on_wifi(ctx, owners[0].ip, "client", bssid, networks.get(bssid, {}), c)
+            else:
+                extra = {"observed_by": "kismet", "kismet_type": c.get("type", "")}
+                if c.get("bssid") in access_points:
+                    extra["bssid"] = c["bssid"]
+                ctx.store.add_asset(ip=c["mac"], kind="wifi_client", mac=c["mac"],
+                                    channel=c.get("channel", ""), signal=c.get("signal", ""),
+                                    vendor=c.get("vendor", ""), extra=extra)
+            if kb is not None:
                 self._fact(kb, "observation", {
                     "type": "wifi_client", "hash": c["mac"], "target": c["mac"],
                     "observed": "passive"}, mod, 0.5)
@@ -259,6 +276,14 @@ class KismetMonitor(Module):
                 tags=list(f.get("tags") or []))
         ctx.log.info("kismet_monitor: %d AP(s), %d client(s), %d alert(s)",
                      len(result.wifi_aps), len(result.clients), len(result.findings))
+
+    @staticmethod
+    def _on_wifi(ctx, ip: str, role: str, bssid: str, network: dict, heard: dict) -> None:
+        """Note on a host how it is on the air (the same record red.wifi_scan writes)."""
+        wifi = {"role": role, "ap": bssid, "ssid": network.get("ssid", ""),
+                "channel": str(network.get("channel") or heard.get("channel") or ""),
+                "signal": heard.get("signal", ""), "seen_by": "kismet"}
+        ctx.store.add_asset(ip=ip, extra={"wifi": {k: v for k, v in wifi.items() if v}})
 
     @staticmethod
     def _fact(kb, kind, attrs, mod, conf) -> None:
@@ -278,6 +303,15 @@ class KismetMonitor(Module):
             module=self.manifest.name, type="skipped", severity=Severity.INFO,
             target="(kismet)", title="Wireless monitor skipped",
             detail=f"skipped: {reason}", tags=["wireless", "kismet", "skipped"])
+
+    def _failed(self, ctx, iface: str, why: str) -> None:
+        ctx.log.error("kismet_monitor: kismet failed: %s", why)
+        ctx.store.add_finding(
+            module=self.manifest.name, type="module_error", severity=Severity.LOW,
+            target=iface, title="Wireless monitor incomplete: Kismet failed",
+            detail=f"Kismet did not finish normally: {why}. An empty Wi-Fi list from this "
+                   "run does not mean nothing was on air.",
+            tags=["wireless", "kismet", "error"])
 
     def _find_kismetdb(self, logdir: Path) -> Optional[Path]:
         try:

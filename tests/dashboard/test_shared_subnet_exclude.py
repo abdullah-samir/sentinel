@@ -14,7 +14,7 @@ from dashboard import provisioning_discovery as PD
 # A fake `nmcli -g/-f` that models two connections: a normal Wi-Fi uplink and the
 # hotspot's own shared profile.
 _CONNS = {
-    "SamirNet2.4G": {"ipv4.method": "auto", "ipv4.addresses": ""},
+    "LabNet": {"ipv4.method": "auto", "ipv4.addresses": ""},
     "sentinel-mgmt-ap": {"ipv4.method": "shared", "ipv4.addresses": "10.42.1.1/24"},
 }
 

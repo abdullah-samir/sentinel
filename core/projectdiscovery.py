@@ -1,10 +1,14 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Pure parsers for ProjectDiscovery tool output (Scan Engine v3, Phase S4).
+"""ProjectDiscovery tools: finding them, running them, reading their output (Scan Engine
+v3, Phase S4).
 
-httpx / tlsx / nuclei all emit JSONL. These pure functions turn that JSONL into
-Sentinel-shaped records (web_app / tls_cert facts + findings, with CVEs carried
-through from nuclei classifications). ``red.pd_scan`` runs the tools (injectable)
-and feeds their output here. Fixture-driven + deterministic; no network.
+httpx / tlsx / nuclei all emit JSONL. The parsers here are pure functions that turn that
+JSONL into Sentinel-shaped records (web_app / tls_cert facts + findings, with CVEs carried
+through from nuclei classifications). Fixture-driven + deterministic; no network.
+
+:func:`find_tool` tells where a tool is, or why it cannot be used, and :func:`run_tool`
+runs one so that neither a timeout nor the operator's stop loses what it had found. Shared
+by the modules that start these tools (red.pd_scan, red.vhost_enum, red.name_discovery).
 
 Also holds the nuclei template-cache helpers behind ``sentinel pd-update``.
 """
@@ -12,8 +16,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
+import subprocess
+import time
 from pathlib import Path
-from typing import Dict, Iterable, List
+from shutil import which
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 log = logging.getLogger("sentinel.pd")
 
@@ -24,6 +33,108 @@ _NUCLEI_SEV = {"info": "info", "low": "low", "medium": "medium",
 _DEPRECATED_TLS = {"ssl30", "tls10", "tls11", "sslv3", "tlsv1.0", "tlsv1.1"}
 
 
+# --------------------------------------------------------------------------- #
+# the tools
+# --------------------------------------------------------------------------- #
+TIMED_OUT, STOPPED = 124, 130        # run_tool's return codes for a tool that was ended
+_COLOR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+class ToolRun(tuple):
+    """``(rc, stdout)`` of a tool. ``said`` is what it wrote to stderr, ``error`` the last line
+    of that."""
+    said = error = ""
+
+    @classmethod
+    def of(cls, rc: int, out: str, err: str = "") -> "ToolRun":
+        run = cls((rc, out or ""))
+        run.said = _COLOR.sub("", err or "")
+        last = ([line.strip() for line in run.said.splitlines() if line.strip()] or [""])[-1]
+        run.error = re.sub(r"^\[[A-Z]{3}\]\s*", "", last)[:200]
+        return run
+
+
+def _is_python_script(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            head = f.read(256)
+    except OSError:
+        return False
+    return head.startswith(b"#!") and b"python" in head
+
+
+def find_tool(config, tool: str) -> Tuple[str, str]:
+    """``(path, "")`` for "httpx", "tlsx", "nuclei" or "naabu", else ``("", why not)``.
+
+    A path in the settings (``<tool>_path``) is taken at its word. A bare name is looked up
+    on PATH, past any Python script: the Python HTTP client brings a command "httpx" too,
+    which an activated virtual environment puts first. Started in the scanner's place it
+    prints an error and finds nothing, and that would read like a clean result."""
+    name = (getattr(config, f"{tool}_path", "") or tool).strip() or tool
+    if os.path.dirname(name):
+        return (name, "") if which(name) else ("", f"{tool} not installed")
+    hidden = False
+    for folder in os.get_exec_path():
+        found = which(name, path=folder)
+        if found and not _is_python_script(found):
+            return found, ""
+        hidden = hidden or bool(found)
+    return "", (f"{tool} not installed (the one on PATH is the Python client; set "
+                f"SENTINEL_{tool.upper()}_PATH)" if hidden else f"{tool} not installed")
+
+
+# One request is about ten packets, because these tools open a connection for each. The port
+# scan keeps to 800 packets/s over Wi-Fi: more has pushed small devices off the network.
+_REQUESTS, _WIFI_REQUESTS = 150, 60
+
+
+def request_rate(config, host: str) -> int:
+    """How many requests per second the tools may send to ``host``: pd_rate_limit, or when
+    that is 0 what the way there can take."""
+    chosen = int(getattr(config, "pd_rate_limit", 0) or 0)
+    if chosen > 0:
+        return chosen
+    from core.hostdisc import route_is_wireless
+    return _WIFI_REQUESTS if route_is_wireless(host) else _REQUESTS
+
+
+def run_tool(args: List[str], *, timeout: float,
+             should_stop: Optional[Callable[[], bool]] = None) -> ToolRun:
+    """Run one of the tools, return (rc, stdout). A tool that runs out of time (rc
+    TIMED_OUT) or is stopped by the operator (STOPPED) is ended, and everything it had
+    printed until then is still returned. Never raises."""
+    proc = None
+    try:
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, errors="replace")
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                out, err = proc.communicate(timeout=max(0.05, min(1.0, left)))
+                return ToolRun.of(proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                rc = STOPPED if should_stop is not None and should_stop() else \
+                    TIMED_OUT if left <= 1.0 else None
+                if rc is None:
+                    continue
+            proc.terminate()
+            try:
+                out, err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, err = proc.communicate(timeout=5)
+            return ToolRun.of(rc, out, err)
+    except Exception as e:  # noqa: BLE001
+        log.debug("%s failed: %s", args[0] if args else "?", e)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        return ToolRun.of(1, "", str(e))
+
+
+# --------------------------------------------------------------------------- #
+# their output (pure)
+# --------------------------------------------------------------------------- #
 def load_jsonl(text: str) -> List[dict]:
     """Parse JSONL text into a list of dicts (malformed lines skipped)."""
     out: List[dict] = []
@@ -50,7 +161,7 @@ def _scheme_port(rec: dict) -> str:
 
 def parse_httpx(records: Iterable[dict]) -> List[dict]:
     """httpx -json → web_app records: {host, port, scheme, path, status, title,
-    server, tech[]}."""
+    server, tech[], location}."""
     out: List[dict] = []
     for r in records:
         if not isinstance(r, dict):
@@ -70,6 +181,7 @@ def parse_httpx(records: Iterable[dict]) -> List[dict]:
             "title": _s(r.get("title"))[:256],
             "server": _s(r.get("webserver") or r.get("server"))[:256],
             "tech": [str(t) for t in tech][:20],
+            "location": _s(r.get("location"))[:300],
         })
     return out
 
@@ -93,6 +205,8 @@ def parse_tlsx(records: Iterable[dict]) -> Dict[str, List[dict]]:
             "issuer": _s(r.get("issuer_cn") or r.get("issuer_dn"))[:256],
             "not_after": _s(r.get("not_after")),
             "version": version, "cipher": _s(r.get("cipher"))[:128],
+            "san": [str(n)[:253] for n in (r.get("subject_an") or [])
+                    if n][:50] if isinstance(r.get("subject_an"), list) else [],
         }
         certs.append(cert)
         ev = f"tlsx host={host}:{port} ver={version} expired={r.get('expired')} " \

@@ -18,6 +18,15 @@ from core.module import Manifest, Module
 from core.triggers import load_rules
 from plugins.red import detect as detect_mod
 
+
+@pytest.fixture(autouse=True)
+def _fixed_interfaces(monkeypatch):
+    """The machine the tests run on may itself hold one of the addresses used here."""
+    import core.scope as scope
+    monkeypatch.setattr(scope, "local_ips", lambda: {"10.0.0.99"})
+    monkeypatch.setattr(scope, "_iface_networks", lambda: [("eth0", "10.0.0.0/24")])
+
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -29,7 +38,7 @@ class _ServiceProducer(Module):
         return (True, "")
 
     def run(self, ctx):
-        ctx.store.add_asset(ip="10.10.1.5", alive=True, kind="host", open_ports=[443],
+        ctx.store.add_asset(ip="10.77.1.5", alive=True, kind="host", open_ports=[443],
                             ports=[{"port": 443, "proto": "tcp", "service": "https"}])
 
 
@@ -58,7 +67,7 @@ def _fake_transport():
                               "subject_cn": "box", "issuer": "GoodCA",
                               "not_after": "Jan 1 00:00:00 2030 GMT"})
     return FakeTransport(responses={
-        ("http", "10.10.1.5", 443, "/"): Response("http", status=200, headers={}),
+        ("http", "10.77.1.5", 443, "/"): Response("http", status=200, headers={}),
         ("http",): Response("http", status=200, headers={}, body=""),
         ("tls",): good_tls,
     })
@@ -83,13 +92,13 @@ def test_service_fact_triggers_detect_through_orchestrator(tmp_path, _registered
     queued = []
     bus.subscribe("trigger_queued", lambda t, p: queued.append(p))
 
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg, events=bus)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg, events=bus)
 
     # red.detect was triggered against the discovered host:port
     detect_q = [q for q in queued if q["module"] == "red.detect"]
-    assert detect_q and detect_q[0]["target"] == "10.10.1.5" and detect_q[0]["port"] == 443
+    assert detect_q and detect_q[0]["target"] == "10.77.1.5" and detect_q[0]["port"] == 443
     # it probed via the mocked transport (no real network) and emitted findings
-    assert any(c["host"] == "10.10.1.5" for c in fake.calls)
+    assert any(c["host"] == "10.77.1.5" for c in fake.calls)
     detect_findings = [f for f in store.findings() if f.module == "red.detect"
                        and f.type.startswith("http-")]
     assert detect_findings, "expected at least one http detection finding"
@@ -111,6 +120,6 @@ def test_triggers_off_no_detection(tmp_path, _registered, monkeypatch):
     fake = _fake_transport()
     monkeypatch.setattr(detect_mod, "build_transport", lambda config: fake)
 
-    store = orchestrator.run_workflow("probe_flow", "10.10.1.0/24", config=cfg)
+    store = orchestrator.run_workflow("probe_flow", "10.77.1.0/24", config=cfg)
     assert fake.calls == []                                   # no detection fired
     assert not [f for f in store.findings() if f.module == "red.detect"]

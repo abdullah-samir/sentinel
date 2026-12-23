@@ -12,31 +12,43 @@ sides:
   - newline-delimited JSON framing over AF_UNIX.
   - a tiny client (send_request) and a server loop (serve) with a stop Event.
   - safe_for_log(): redacts the password so it is NEVER logged or persisted.
+  - stop_on_signal(): the orderly stop that the services on either side need.
 
 No network calls here; this is pure IPC plumbing, unit-testable with a real AF_UNIX
 socket in a temp dir (local, deterministic — no networking).
 """
 from __future__ import annotations
 
+import grp
 import json
 import logging
 import os
+import signal
 import socket
 import threading
 from typing import Any, Callable, Optional
 
 log = logging.getLogger("sentinel.provisioning.ipc")
 
-DEFAULT_SOCKET_PATH = "/run/sentinel-provisioning.sock"   # root service ⇄ portal
+# root service ⇄ portal; the directory is RuntimeDirectory= of the service's unit
+DEFAULT_SOCKET_PATH = "/run/sentinel/provisioning.sock"
 
 ACTIONS = frozenset({"status", "rescan", "join", "ping"})
-MAX_SSID = 32            # 802.11 SSID max
+MAX_SSID = 32            # 802.11 SSID max, in BYTES
 MAX_PSK = 63            # WPA2 PSK max
 _MAX_LINE = 8192        # a request line is tiny; cap to avoid unbounded reads
 
 
 def _has_ctrl(s: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in s)
+
+
+def _utf8_len(s: str) -> int:
+    """Bytes on air; -1 for text that is not valid (a lone surrogate from JSON)."""
+    try:
+        return len(s.encode("utf-8"))
+    except UnicodeEncodeError:
+        return -1
 
 
 def validate_request(obj: Any) -> tuple[bool, str, dict]:
@@ -50,8 +62,8 @@ def validate_request(obj: Any) -> tuple[bool, str, dict]:
     clean: dict = {"action": action}
     if action == "join":
         ssid = obj.get("ssid")
-        if not isinstance(ssid, str) or not (1 <= len(ssid) <= MAX_SSID):
-            return False, "ssid must be a string of 1–32 chars", {}
+        if not isinstance(ssid, str) or not (1 <= _utf8_len(ssid) <= MAX_SSID):
+            return False, "ssid must be a string of 1–32 bytes", {}
         if _has_ctrl(ssid):
             return False, "ssid contains control characters", {}
         pw = obj.get("password", "")
@@ -122,14 +134,31 @@ def send_request(socket_path: str, req: dict, *, timeout: float = 35.0) -> dict:
 
 
 # ── server (root service side) ─────────────────────────────────────────────────
+def grant_group(socket_path: str, group: str) -> bool:
+    """Hand the socket to ``group`` so its members (the portal's user) may connect;
+    owner and everyone else keep what they had. False, loudly, when that is impossible:
+    the socket then stays usable by its owner only."""
+    try:
+        gid = grp.getgrnam(group).gr_gid
+        os.chown(socket_path, -1, gid)
+        return True
+    except (KeyError, OSError) as e:
+        log.error("cannot give the provisioning socket to group %r (%s): the portal "
+                  "will not be able to reach this service", group, e)
+        return False
+
+
 def serve(socket_path: str, handler: Callable[[dict], dict], *,
           stop_event: Optional[threading.Event] = None,
-          read_timeout: float = 5.0, mode: int = 0o660) -> None:
+          read_timeout: float = 5.0, mode: int = 0o660, group: str = "") -> None:
     """Accept loop over an AF_UNIX stream socket. Each connection carries ONE
     newline-delimited JSON request; it is validated here before `handler(clean)` is
     called, so the handler never sees unvalidated input. Response is `handler`'s dict
     (plus ok) or an error dict for a bad request. Passwords are never logged. Blocks
-    until `stop_event` is set; always unlinks the socket on exit."""
+    until `stop_event` is set; always unlinks the socket on exit.
+
+    `group` owns the socket next to its (root) owner. It is what lets the unprivileged
+    portal connect, and nobody else: the mode admits owner and group only."""
     stop_event = stop_event or threading.Event()
     try:
         if os.path.exists(socket_path):
@@ -146,10 +175,12 @@ def serve(socket_path: str, handler: Callable[[dict], dict], *,
             srv.bind(socket_path)
         finally:
             os.umask(old_umask)
+        if group:
+            grant_group(socket_path, group)         # before the mode opens it up
         try:
             os.chmod(socket_path, mode)
-        except OSError:
-            pass
+        except OSError as e:
+            log.error("cannot set the mode of the provisioning socket: %s", e)
         srv.listen(8)
         srv.settimeout(0.5)
         while not stop_event.is_set():
@@ -204,3 +235,14 @@ def _send(conn: socket.socket, obj: dict) -> None:
         conn.sendall(encode_message(obj))
     except OSError:
         pass
+
+
+def stop_on_signal(stop: Callable[[], None]) -> None:
+    """`systemctl stop` sends SIGTERM, which would end Python on the spot and leave the
+    hotspot on the air. Turn it (and Ctrl-C) into an ordinary stop instead. ``stop``
+    runs on a thread of its own: the handler interrupts the main thread, which may be
+    holding the very lock an Event needs."""
+    def _handler(signum, frame):  # noqa: ANN001
+        threading.Thread(target=stop, daemon=True).start()
+    signal.signal(signal.SIGTERM, _handler)
+    signal.signal(signal.SIGINT, _handler)

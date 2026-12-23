@@ -20,8 +20,13 @@ Environment=SENTINEL_ROOT=/home/sentinel/sentinel
 ExecStart=/home/sentinel/sentinel/venv/bin/python -m core.mgmt_ap_service
 Restart=on-failure
 RestartSec=5
-# FAIL-SAFE: on any stop/exit, remove the single-host DNS snippet. The supervisor's
-# own cleanup tears the AP down and frees the dedicated interface's reservation.
+TimeoutStopSec=60
+# FAIL-SAFE: on any stop/exit, take the hotspot off the air, then remove its nftables rules
+# and the single-host DNS snippet. Normally the supervisor's own cleanup has done all
+# of it already and has freed the interface's reservation; this covers a killed process.
+# Only our own profile and table are named.
+ExecStopPost=-/usr/bin/nmcli connection down sentinel-mgmt-ap
+ExecStopPost=-/usr/sbin/nft delete table inet sentinel_mgmt_ap
 ExecStopPost=-/bin/rm -f /etc/NetworkManager/dnsmasq-shared.d/sentinel-mgmt.conf
 
 [Install]

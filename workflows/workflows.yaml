@@ -1,35 +1,41 @@
 # Sentinel workflows — data, not code. Each workflow is an ordered list of
 # module names (the list IS the execution order). Compose from any role.
+# `description` is the plain line on its card in the launcher, `profile` its depth.
 #
 # Phase 0 ships only the three template modules. Add more workflows here as
 # modules land (e.g. wireless_check once red.wifi_scan + ml.detector_deauth exist).
 
 quick_recon:
+  description: "A fast look: which hosts are there, and which ports are open."
   profile: quick
   steps: [red.recon_nmap]
 
 capture_only:
+  description: "Records network traffic for a set time and sums up what was in it."
   steps: [blue.capture_tshark]
 
 # Passive Wi-Fi reconnaissance. requires_hw => shows unavailable (and is skipped)
 # until the RTL8188EUS USB adapter + driver are set up (see deploy/wifi-monitor-setup.sh).
 wifi_scan:
+  description: "Listens for Wi-Fi networks and clients nearby with the USB adapter."
   steps: [red.wifi_scan]
 
 # Ingest wireless-attack detections from the ESP32-S3 detector node (serial is
 # primary; HTTP if esp_url is set). requires_hw => unavailable/skipped until the
 # ESP sensor is connected (see esp32/ firmware + /esp dashboard panel).
 esp_monitor:
+  description: "Collects what the ESP32 sensor detects: Wi-Fi attacks and fake access points."
   steps: [blue.esp_sensor]
 
 # Full Audit — a chained, PASSIVE/safe sweep. Steps run in this order; results
-# feed forward via the store scratch space (recon's discovered hosts become the
-# capture's focus — no retyping). This chain is passive only: it deliberately
-# EXCLUDES every offensive module, which stays manual + lab-authorization-gated.
+# feed forward via the store; the capture records the traffic of the whole scope. This
+# chain is passive only: it deliberately EXCLUDES every offensive module, which stays
+# manual + lab-authorization-gated.
 # On a single monitor adapter the Wi-Fi step sequences through the interface
 # registry; a step whose hardware/interface is busy or absent is reported as
 # skipped (with a reason), never silently dropped. Adding a step is data, here.
 full_audit:
+  description: "Deep network scan with all follow-up checks, then Wi-Fi, a traffic capture and the ESP32 sensor."
   profile: paranoid
   steps: [red.recon_nmap, red.wifi_scan, blue.capture_tshark, blue.esp_sensor]
 
@@ -40,6 +46,7 @@ full_audit:
 # the P1 trigger engine makes any recon workflow chain into red.detect too —
 # see workflows/triggers.yaml — bounded by the P1 budgets.)
 web_audit:
+  description: "Finds hosts and services, then checks the web and TLS ones for weak settings."
   profile: standard
   steps: [red.recon_nmap, red.detect]
 
@@ -49,6 +56,7 @@ web_audit:
 # time), ranked KEV -> EPSS -> CVSS. With triggers on (default) any recon workflow
 # already chains into vuln_match; this is the explicit end-to-end demo.
 vuln_audit:
+  description: "Finds hosts and services, checks the web ones and matches versions with known vulnerabilities."
   profile: deep
   steps: [red.recon_nmap, red.detect, blue.vuln_match]
 
@@ -57,18 +65,21 @@ vuln_audit:
 # host/service/web_app/tls_cert facts + findings into the KB. Software-version
 # service facts feed vuln_match offline; active follow-ups stay scope-locked.
 passive_intel:
+  description: "Listens with Zeek for hosts, names and certificates. Follow-up scans only reach hosts in your scope."
   steps: [blue.passive_intel]
 
 # IDS monitor (Scan Engine v3, S2) — Suricata in passive af-packet IDS mode
 # (never inline) over a pcap or a bounded live capture; eve.json alerts become
 # findings. Needs a ruleset cached by `sentinel ids-update` (out-of-band).
 ids_monitor:
+  description: "Reports attacks that Suricata recognises in the traffic. Follow-up scans only reach hosts in your scope."
   steps: [blue.ids_monitor]
 
 # Wireless monitor (Scan Engine v3, S3) — Kismet listens passively on a
 # capability-detected monitor adapter (never the uplink/SSH iface), parses the
 # resulting kismetdb into wifi_ap facts that corroborate ESP deauth detections.
 kismet_monitor:
+  description: "Listens for Wi-Fi networks and devices with Kismet on a monitor adapter."
   steps: [blue.kismet_monitor]
 
 # Asset discovery (Scan Engine v3, S4) — recon finds services, then active
@@ -76,11 +87,13 @@ kismet_monitor:
 # fingerprints the in-scope web ones and maps CVEs. Scope-locked fail-closed;
 # needs the nuclei template cache (run `sentinel pd-update` out-of-band first).
 asset_discovery:
+  description: "Finds hosts and services, then identifies the web ones and tests them with nuclei."
   steps: [red.recon_nmap, red.pd_scan]
 
 # Deep assessment (Scan Engine v4, E1) — recon seed under the PARANOID profile:
 # every enrichment category + fixpoint loop + adaptive depth active (all bounded).
 deep_assessment:
+  description: "Deep network scan with every kind of follow-up check, within set limits."
   profile: paranoid
   steps: [red.recon_nmap]
 
@@ -88,6 +101,7 @@ deep_assessment:
 # intel + Suricata IDS + a bounded wired capture, all observe-only. Active
 # follow-ups on anything observed stay scope-locked (fail-closed).
 watch:
+  description: "Listens with Zeek, Suricata and a traffic capture. Follow-up scans only reach hosts in your scope."
   profile: standard
   steps: [blue.passive_intel, blue.ids_monitor, blue.capture_tshark]
 
@@ -96,13 +110,22 @@ watch:
 # an adapter Wi-Fi scan, and the ESP sensor. Serialized via the interface
 # registry; a busy/absent adapter is skipped with a reason.
 wireless_survey:
+  description: "Listens to Wi-Fi and other 2.4 GHz radio with Kismet, the USB adapter and the ESP32 sensor."
   profile: standard
   steps: [blue.kismet_monitor, red.wifi_scan, blue.esp_sensor]
 
 # Everything / full_spectrum (Scan Engine L6) — the "everything" goal at MAXIMUM
 # strength. Every module runs SEQUENTIALLY (one at a time — no simultaneous
 # resource blow-up); passive captures run once (bounded durations), the active
-# enrichment runs to CONVERGENCE under the uncapped "max" profile. Everything
+# enrichment runs to CONVERGENCE under the uncapped "max" profile. The order feeds
+# forward: the two sensors that name IP hosts and services (Zeek, Suricata) listen
+# BEFORE recon, so what they hear is enriched by the same steps as recon's finds and a
+# host only they saw is scanned in one batch right after recon. device_enrich is
+# offline and instant, so it comes first after recon; versions (nse_enum) come before
+# CVE matching; the capture (the whole scope's traffic) comes near the end. The ESP sensor
+# is last: through the dashboard it reports what it heard since the scan began, and only
+# after the Wi-Fi scan can it tell the lab's access points from the neighbours'.
+# A module that is a step here is not also triggered per host. Everything
 # chains through the KB -> enrichment loop -> correlation into ONE unified
 # report. Readiness-gated: a module whose tool/adapter/sensor is absent skips
 # with a reason and the run still completes. Adapter contention is serialized by
@@ -110,8 +133,9 @@ wireless_survey:
 # (fail-closed); the device self-preservation guard is the only non-convergence
 # stop.
 full_spectrum:
+  description: "Runs every module, one after the other, until nothing new turns up. The longest scan."
   profile: max
-  steps: [red.recon_nmap, red.detect, red.nse_enum, red.vhost_enum,
-          blue.vuln_match, red.cve_verify, blue.device_enrich,
-          blue.passive_intel, blue.ids_monitor, blue.kismet_monitor,
-          blue.esp_sensor, red.wifi_scan, blue.capture_tshark]
+  steps: [blue.passive_intel, blue.ids_monitor, red.recon_nmap,
+          blue.device_enrich, red.detect, red.nse_enum, red.vhost_enum,
+          blue.vuln_match, red.cve_verify, blue.kismet_monitor,
+          red.wifi_scan, blue.capture_tshark, blue.esp_sensor]

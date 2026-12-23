@@ -211,8 +211,11 @@ def test_two_phase_all_ports_stage2_carries_floored_timeout(tmp_path, monkeypatc
     # The real bug lived in stage-2 (-p- inherited there). It must carry the floor.
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
                              nmap_fast=False, nmap_all_ports=True)
-    stage2 = fake.calls[1]["arguments"]
-    assert "-p-" in stage2.split() and "--host-timeout 1800s" in stage2
+    # v5: a quick priority tier (seconds) precedes the long sweep; the LONG one
+    # carries the floored timeout, the priority tier keeps the short one.
+    priority, wide = fake.calls[1]["arguments"], fake.calls[2]["arguments"]
+    assert "--top-ports 1000" in priority and "--host-timeout 300s" in priority
+    assert "-p-" in wide.split() and "--host-timeout 1800s" in wide
 
 
 @pytest.mark.parametrize("spec", ["1-", "-65535", "T:1-", "1-65535"])
@@ -475,6 +478,18 @@ def test_recon_collects_scripts_tls_http(tmp_path, monkeypatch):
     assert a.http.get("title") == "Example Domain"
 
 
+def test_text_from_a_server_is_stored_as_one_readable_line(tmp_path, monkeypatch):
+    # nmap prints what is not ASCII as bytes, and a server can send anything
+    tcp = {443: {"state": "open", "name": "https", "script": {
+        "ssl-cert": "Subject: commonName=caf\\xC3\\xA9.example\nIssuer: CN=A\x07B",
+        "http-title": "\n  Sam\\xE2\\x80\\x99s \t caf\\xC3\\xA9 \nRequested resource was /x",
+        "http-server-header": "\n  nginx\x1b[31m\n"}}}
+    up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
+    a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
+    assert (a.tls["subject"], a.tls["issuer"]) == ("commonName=café.example", "CN=AB")
+    assert a.http == {"title": "Sam’s café", "server": "nginx[31m"}
+
+
 def test_recon_truncates_large_script(tmp_path, monkeypatch):
     big = "x" * 5000
     tcp = {80: {"state": "open", "name": "http", "script": {"http-enum": big}}}
@@ -728,11 +743,61 @@ def test_version_intensity_only_when_sv_on(tmp_path):
     assert "--version-intensity" not in off and "-sV" not in off
 
 
-def test_nse_default_and_categories(tmp_path):
+_FAKE_NSE_DB = {
+    "http-title": frozenset({"default", "discovery", "safe"}),
+    "ssl-cert": frozenset({"default", "discovery", "safe"}),
+    "banner": frozenset({"discovery", "safe"}),
+    "http-open-proxy": frozenset({"default", "discovery", "external", "safe"}),
+    "whois-ip": frozenset({"discovery", "external", "safe"}),
+    "smb-vuln-ms17-010": frozenset({"vuln", "safe"}),
+    "http-slowloris": frozenset({"dos", "intrusive"}),
+    "ftp-brute": frozenset({"brute", "intrusive"}),
+}
+
+
+def _script_ids(args: str):
+    tok = [t for t in args.split() if t.startswith("--script=")]
+    assert len(tok) == 1, args
+    return tok[0][len("--script="):].split(",")
+
+
+def test_nse_default_and_categories(tmp_path, monkeypatch):
+    # v5: a category selection is RESOLVED into explicit script ids. nmap's own
+    # selectors (-sC / --script=default) would pull in scripts of the forbidden
+    # "external" category (default ∩ external is not empty), so they never reach nmap.
+    from core import nse
+    monkeypatch.setattr(nse, "script_db", lambda path="": _FAKE_NSE_DB)
     a1, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_scripts="default"), "10.0.0.5")
-    assert "-sC" in a1
+    assert "-sC" not in a1.split() and "--script=default" not in a1
+    assert _script_ids(a1) == ["http-title", "ssl-cert"]          # external one dropped
+    assert "--script-timeout 60s" in a1
     a2, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_scripts="safe,discovery"), "10.0.0.5")
-    assert "--script=safe,discovery" in a2
+    ids = _script_ids(a2)
+    assert {"http-title", "ssl-cert", "banner"} <= set(ids)
+    assert not {"http-open-proxy", "whois-ip", "http-slowloris", "ftp-brute"} & set(ids)
+    # a script named outright is honoured; one in the forbidden category never is
+    a3, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_scripts="banner,whois-ip"), "10.0.0.5")
+    assert _script_ids(a3) == ["banner"]
+    # nothing left to run -> no --script at all (fail closed, never an open selector)
+    a4, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_scripts="external"), "10.0.0.5")
+    assert "--script" not in a4
+
+
+def test_nse_without_script_db_uses_one_quoted_selector(tmp_path, monkeypatch):
+    # No script database (nmap's scripts not installed where we look): fall back to a
+    # boolean selector that still carries the exclusions, as ONE shell-safe argument.
+    import shlex
+    from core import nse
+    monkeypatch.setattr(nse, "script_db", lambda path="": {})
+    a, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_scripts="default"), "10.0.0.5")
+    sel = [t for t in shlex.split(a) if t.startswith("--script=")]
+    assert len(sel) == 1 and "external" in sel[0] and "not" in sel[0]
+    assert "-sC" not in shlex.split(a)
+    # an injection attempt never reaches the command line
+    b, _ = ReconNmap()._build_args(
+        make_ctx(tmp_path, nmap_scripts="http-title;rm -rf /"), "10.0.0.5")
+    assert "rm" not in b and ";" not in b
 
 
 def test_performance_detail_flags(tmp_path):
@@ -753,18 +818,27 @@ def test_ping_only_skips_port_scan(tmp_path):
 
 
 def test_timing_group(tmp_path):
+    a, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_timing="3"), "10.0.0.5")
+    assert "-T3" in a and "--max-rate" not in a
+    # nmap's own T2 waits 0.4 s after every single probe, for a whole group of hosts: the
+    # scan is held to a pace it can finish at instead
     a, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_timing="2"), "10.0.0.5")
-    assert "-T2" in a
+    assert "-T2" not in a and "-T3" in a and "--max-rate 100" in a
 
 
 def test_presets_expand(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     q, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_preset="quick"), "10.0.0.5")
     assert "--top-ports 100" in q and "-sV" not in q
+    from core import nse
+    monkeypatch.setattr(nse, "script_db", lambda path="": _FAKE_NSE_DB)
     s, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_preset="standard"), "10.0.0.5")
-    assert "-sV" in s and "-sC" in s and "--top-ports 1000" in s
+    assert "-sV" in s and "--top-ports 1000" in s
+    assert _script_ids(s) == ["http-title", "ssl-cert"]           # the default set, resolved
     t, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_preset="thorough"), "10.0.0.5")
-    assert "--version-intensity 7" in t and "--script=default,safe,discovery" in t
+    assert "--version-intensity 7" in t
+    assert _script_ids(t) == ["banner", "http-title", "smb-vuln-ms17-010", "ssl-cert"] \
+        or _script_ids(t) == ["banner", "http-title", "ssl-cert"]
     d, _ = ReconNmap()._build_args(make_ctx(tmp_path, nmap_preset="deep"), "10.0.0.5")
     assert "-p-" in d
 
@@ -859,10 +933,20 @@ def test_discovery_args_thorough_unprivileged_omits_root_only_probes(tmp_path):
 
 def test_effective_recon_reflects_thorough_discovery(tmp_path):
     from plugins.red.recon_nmap import effective_recon
-    off = effective_recon(make_ctx(tmp_path).config, "10.0.0.5")
-    assert off["thorough_discovery"] is False and "default" in off["discovery"]
-    on = effective_recon(make_ctx(tmp_path, nmap_thorough_discovery=True).config, "10.0.0.5")
+    off = effective_recon(make_ctx(tmp_path).config, "10.0.0.0/24")
+    assert off["thorough_discovery"] is False and "standard" in off["discovery"]
+    assert off["discovery_plan"] == "standard"
+    on = effective_recon(make_ctx(tmp_path, nmap_thorough_discovery=True).config, "10.0.0.0/24")
     assert on["thorough_discovery"] is True and "thorough" in on["discovery"]
+    assert on["discovery_plan"] == "thorough"
+    quick = effective_recon(make_ctx(tmp_path, nmap_preset="quick").config, "10.0.0.0/24")
+    assert quick["discovery_plan"] == "quick"
+    explicit = effective_recon(
+        make_ctx(tmp_path, nmap_preset="quick", nmap_discovery_plan="classic").config,
+        "10.0.0.0/24")
+    assert explicit["discovery_plan"] == "classic" and "classic" in explicit["discovery"]
+    pn = effective_recon(make_ctx(tmp_path, nmap_pn=True).config, "10.0.0.0/24")
+    assert "skipped" in pn["discovery"]
 
 
 def test_full_audit_default_is_not_deep(tmp_path):
@@ -886,6 +970,7 @@ def _run_two_phase(tmp_path, monkeypatch, hosts, target="10.0.0.0/24", **cfg_ove
     (ctx, fake) so tests can inspect both results and the nmap call sequence."""
     fake = FakeScanner(hosts)
     monkeypatch.setattr(nmap, "PortScanner", lambda: fake)
+    cfg_over.setdefault("nmap_identity", False)
     ctx = make_ctx(tmp_path, target=target, **cfg_over)
     ReconNmap().run(ctx)
     return ctx, fake
@@ -902,17 +987,17 @@ def _full_host(ip="10.0.0.8"):
 
 
 def test_two_phase_stage_sequence_and_sv_only_open_ports(tmp_path, monkeypatch):
-    # subnet -> stage 1 (-sn) runs; stage 2 is a no-version port scan; stage 3
-    # runs -sV against ONLY the stage-2 open ports.
+    # subnet -> discovery (-sn) runs; then a no-version port scan; the service pass
+    # runs -sV against ONLY the open ports of that scan.
     ctx, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
                                nmap_fast=False)
     args = [c["arguments"] for c in fake.calls]
     assert len(fake.calls) == 3
-    assert "-sn" in args[0].split()                       # stage 1: host discovery
-    assert "-sV" not in args[1].split()                   # stage 2: no version
+    assert "-sn" in args[0].split()                       # host discovery
+    assert "-sV" not in args[1].split()                   # port sweep: no version
     assert ("--top-ports" in args[1]) and ("-sV" not in args[1])
-    assert "-sV" in args[2].split()                       # stage 3: version
-    # stage-3 -p list == the stage-2 OPEN set (sorted), closed 9999 excluded
+    assert "-sV" in args[2].split()                       # service pass: version
+    # its -p list == the OPEN ports of the sweep (sorted), closed 9999 excluded
     assert "-p 22,23,80" in args[2]
     assert "--top-ports" not in args[2]
     assert fake.calls[2]["hosts"] == "10.0.0.8"           # targeted at the one host
@@ -941,10 +1026,14 @@ def test_two_phase_parity_with_single_pass(tmp_path, monkeypatch):
 def test_two_phase_all_ports_flag_uses_dash_p_in_stage2(tmp_path, monkeypatch):
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
                              nmap_fast=False, nmap_all_ports=True)
-    stage2 = fake.calls[1]["arguments"]
-    assert "-p-" in stage2.split() and "--top-ports" not in stage2
-    # stage 3 still targets only the discovered open ports
-    assert "-p 22,23,80" in fake.calls[2]["arguments"]
+    # v5 order: discovery, priority tier, the full -p- sweep, then services
+    assert len(fake.calls) == 4
+    wide = fake.calls[2]["arguments"]
+    assert "-p-" in wide.split() and "--top-ports" not in wide
+    assert "--min-rate" not in fake.calls[1]["arguments"]     # no rate floor on the quick tier
+    assert "--min-rate" in wide                                # the long sweep is bounded
+    # the service pass still targets only the discovered open ports
+    assert "-p 22,23,80" in fake.calls[3]["arguments"]
 
 
 def _scanner_one(tcp, ip="10.0.0.8", state="up"):
@@ -995,7 +1084,7 @@ def test_two_phase_truncated_stage3_preserves_ports_and_notes(tmp_path, monkeypa
     stage3 = _scanner_one({})                             # truncated enrichment pass
     seq = iter([disc, stage2, stage3])
     monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
-    ctx = make_ctx(tmp_path, nmap_fast=False)             # version on -> stage 3 runs
+    ctx = make_ctx(tmp_path, nmap_fast=False)             # version on -> service pass runs
     ReconNmap().run(ctx)
     a = ctx.store.assets()
     assert len(a) == 1 and a[0].open_ports == [22, 6053]   # NOT lost to the timeout
@@ -1119,7 +1208,7 @@ def test_two_phase_stage3_dropped_emits_breadcrumb(tmp_path, monkeypatch):
     stage3_missing = _scanner_one({22: {"state": "open"}}, ip="10.0.0.99")  # omits 10.0.0.8
     seq = iter([disc, stage2, stage3_missing])
     monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
-    ctx = make_ctx(tmp_path, nmap_fast=False)                 # version on -> stage 3 runs
+    ctx = make_ctx(tmp_path, nmap_fast=False)                 # version on -> service pass runs
     ReconNmap().run(ctx)
     a = ctx.store.assets()
     assert len(a) == 1 and a[0].open_ports == [22]            # kept from stage-2
@@ -1138,17 +1227,19 @@ def test_two_phase_incomplete_tcp_coverage_finding(tmp_path, monkeypatch):
                     ("10.0.0.4", {80: {"state": "open", "name": "http"}})]:
         hosts[ip] = FakeHost(state="up", protocols=({"tcp": tcp} if tcp else {}),
                              addresses={"ipv4": ip})
-    seq = iter([FakeScanner(hosts), FakeScanner(hosts)])      # discovery, stage-2 (fast: no stage 3)
+    seq = iter([FakeScanner(hosts), FakeScanner(hosts),       # discovery, priority tier,
+                FakeScanner(hosts)])                          # full sweep (fast: no services)
     monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq))
     ctx = make_ctx(tmp_path, target="10.0.0.0/24", nmap_all_ports=True, nmap_fast=True)
     ReconNmap().run(ctx)
     cov = [f for f in ctx.store.findings()
            if f.type == "module_status" and "TCP discovery may be incomplete" in f.title]
     assert cov and "3/4" in cov[0].title
+    assert not [f for f in ctx.store.findings() if "Port sweep incomplete" in f.title]
     # does NOT fire on a healthy run where TCP came back
     hosts2 = {ip: FakeHost(state="up", protocols={"tcp": {80: {"state": "open", "name": "http"}}},
                            addresses={"ipv4": ip}) for ip in ("10.0.0.1", "10.0.0.2", "10.0.0.3")}
-    seq2 = iter([FakeScanner(hosts2), FakeScanner(hosts2)])
+    seq2 = iter([FakeScanner(hosts2), FakeScanner(hosts2), FakeScanner(hosts2)])
     monkeypatch.setattr(nmap, "PortScanner", lambda: next(seq2))
     ctx2 = make_ctx(tmp_path, target="10.0.0.0/24", nmap_all_ports=True, nmap_fast=True)
     ReconNmap().run(ctx2)
@@ -1176,14 +1267,14 @@ def test_two_phase_top_ports_preset_respected_in_stage2(tmp_path, monkeypatch):
 def test_two_phase_single_host_skips_discovery(tmp_path, monkeypatch):
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.5": _full_host("10.0.0.5")},
                              target="10.0.0.5", nmap_fast=False)
-    assert all("-sn" not in c["arguments"].split() for c in fake.calls)   # no stage 1
+    assert all("-sn" not in c["arguments"].split() for c in fake.calls)   # no discovery
     assert "-sV" in fake.calls[-1]["arguments"]
 
 
 def test_two_phase_pn_skips_discovery(tmp_path, monkeypatch):
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
                              nmap_fast=False, nmap_pn=True)
-    assert all("-sn" not in c["arguments"].split() for c in fake.calls)   # stage 1 skipped
+    assert all("-sn" not in c["arguments"].split() for c in fake.calls)   # discovery skipped
     assert all("-Pn" in c["arguments"].split() for c in fake.calls)       # -Pn carried
 
 
@@ -1203,8 +1294,12 @@ def test_mixed_tcp_udp_takes_two_phase_not_single_pass(tmp_path, monkeypatch):
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
                              nmap_fast=False, nmap_scan_type="connect,udp",
                              nmap_all_ports=True, nmap_version=True, nmap_privileged=True)
-    assert len(fake.calls) == 3                               # staged, not single-pass
-    assert "-sn" in fake.calls[0]["arguments"].split()        # stage 1 discovery
+    args = [c["arguments"] for c in fake.calls]
+    # staged, not single-pass: discovery, priority tier, full sweep, services, then UDP
+    # in two steps (which ports answer -> what runs on them)
+    assert len(fake.calls) == 6
+    assert "-sn" in args[0].split()                           # discovery
+    assert not any("-sV" in a.split() and "-p-" in a.split() for a in args)   # never heavy+wide
 
 
 def test_mixed_tcp_udp_stage2_is_tcp_only(tmp_path, monkeypatch):
@@ -1212,21 +1307,30 @@ def test_mixed_tcp_udp_stage2_is_tcp_only(tmp_path, monkeypatch):
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
                              nmap_fast=False, nmap_scan_type="connect,udp",
                              nmap_all_ports=True, nmap_version=True, nmap_privileged=True)
-    stage2 = fake.calls[1]["arguments"]
-    assert "-sU" not in stage2.split() and "-sV" not in stage2.split()
-    assert "-sT" in stage2.split() and "-p-" in stage2.split()
+    for sweep in (fake.calls[1]["arguments"], fake.calls[2]["arguments"]):
+        assert "-sU" not in sweep.split() and "-sV" not in sweep.split()
+        assert "-sT" in sweep.split()
+    assert "-p-" in fake.calls[2]["arguments"].split()
 
 
-def test_mixed_tcp_udp_stage3_folds_bounded_udp(tmp_path, monkeypatch):
-    # Stage 3 runs -sV on the OPEN TCP ports plus a BOUNDED UDP sweep in one call —
-    # never -p- on UDP, never a full-port heavy pass.
+def test_mixed_tcp_udp_services_then_separate_bounded_udp(tmp_path, monkeypatch):
+    # v5: -sV runs on the OPEN TCP ports in one call, and the BOUNDED UDP sweep is its
+    # own call with its own budget (a slow UDP sweep used to time out the TCP result
+    # it shared a call with) — never -p- on UDP, never a full-port heavy pass.
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
                              nmap_fast=False, nmap_scan_type="connect,udp",
                              nmap_all_ports=True, nmap_version=True, nmap_privileged=True)
-    stage3 = fake.calls[2]["arguments"]
-    assert "-sU" in stage3.split() and "-sV" in stage3.split()
-    assert "-p T:22,80,U:" in stage3            # TCP open ports + bounded UDP split
-    assert "U:-" not in stage3 and "-p-" not in stage3.split()   # UDP never all-ports
+    services, udp, named = (c["arguments"] for c in fake.calls[3:6])
+    assert "-sV" in services.split() and "-sU" not in services.split()
+    assert "-p 22,80" in services and "U:" not in services
+    # the sweep itself carries no version detection (it would probe every silent port)…
+    assert "-sU" in udp.split() and "-sT" not in udp.split() and "-sV" not in udp.split()
+    # …which then runs on exactly the UDP ports that answered
+    assert "-sV" in named.split() and "-p U:53,161" in named and "T:" not in named
+    assert "-p U:" in udp and "T:" not in udp
+    assert "U:-" not in udp and "-p-" not in udp.split()         # UDP never all-ports
+    assert "--min-rate" not in udp                               # never force a rate on UDP
+    assert "-O" not in udp.split()                               # OS detection is the TCP pass's job
 
 
 def test_mixed_tcp_udp_merges_udp_services(tmp_path, monkeypatch):
@@ -1241,12 +1345,33 @@ def test_mixed_tcp_udp_merges_udp_services(tmp_path, monkeypatch):
     assert any("/udp" in t for t in titles) and any("/tcp" in t for t in titles)
 
 
-def test_pure_udp_without_tcp_stays_single_pass(tmp_path, monkeypatch):
-    # A UDP-ONLY plan has no TCP stage to narrow, so it stays single-pass (one call).
+def test_pure_udp_gets_discovery_then_one_udp_pass(tmp_path, monkeypatch):
+    # A UDP-ONLY plan has no TCP stage to narrow, but it needs the SAME host discovery
+    # as every other scan: discovery first, then one UDP pass over the live hosts only.
+    ctx, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
+                               nmap_fast=False, nmap_scan_type="udp", nmap_privileged=True)
+    assert len(fake.calls) == 3
+    assert "-sn" in fake.calls[0]["arguments"].split()
+    assert "-p U:53,161" in fake.calls[2]["arguments"] and "-sV" in fake.calls[2]["arguments"]
+    udp = fake.calls[1]
+    assert "-sU" in udp["arguments"].split() and udp["hosts"] == "10.0.0.8"
+    assert "--top-ports 1000" in udp["arguments"]            # the plan's own selection
+    assert ctx.store.assets()[0].ip == "10.0.0.8"
+
+
+def test_pure_udp_single_host_stays_one_call(tmp_path, monkeypatch):
+    # One host, nothing to stage: exactly the single nmap call it always was.
     _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _udp_host()},
-                             nmap_fast=False, nmap_scan_type="udp", nmap_privileged=True)
+                             target="10.0.0.8", nmap_fast=False, nmap_scan_type="udp",
+                             nmap_privileged=True)
     assert len(fake.calls) == 1
     assert "-sU" in fake.calls[0]["arguments"].split()
+
+
+def test_two_phase_off_is_one_call(tmp_path, monkeypatch):
+    _, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": _full_host()},
+                             nmap_fast=False, nmap_two_phase=False)
+    assert len(fake.calls) == 1 and "-sn" not in fake.calls[0]["arguments"].split()
 
 
 def test_sv_args_udp_only_host_drops_tcp_techniques(tmp_path):
@@ -1265,7 +1390,7 @@ def test_two_phase_subnet_only_live_hosts_reach_stage2(tmp_path, monkeypatch):
     down = FakeHost(state="down", protocols={})
     _, fake = _run_two_phase(tmp_path, monkeypatch,
                              {"10.0.0.8": up, "10.0.0.9": down}, nmap_fast=False)
-    # stage 2 is targeted at the live host only, not the whole /24
+    # the port sweep is targeted at the live host only, not the whole /24
     assert fake.calls[1]["hosts"] == "10.0.0.8"
 
 
@@ -1277,7 +1402,7 @@ def test_two_phase_host_with_no_open_ports_skips_stage3(tmp_path, monkeypatch):
                         addresses={"ipv4": "10.0.0.8"})
     ctx, fake = _run_two_phase(tmp_path, monkeypatch, {"10.0.0.8": filtered},
                                nmap_fast=False)
-    assert all("-sV" not in c["arguments"] for c in fake.calls)   # stage 3 skipped
+    assert all("-sV" not in c["arguments"] for c in fake.calls)   # service pass skipped
     assets = [a for a in ctx.store.assets() if a.kind == "host"]
     assert [a.ip for a in assets] == ["10.0.0.8"]
     assert assets[0].alive is True and assets[0].open_ports == []
@@ -1326,6 +1451,20 @@ def test_port_detail_without_cpe_is_unchanged(tmp_path, monkeypatch):
     up = FakeHost(state="up", protocols={"tcp": tcp}, addresses={"ipv4": "10.0.0.8"})
     a = _only_asset(tmp_path, monkeypatch, {"10.0.0.8": up})
     assert "cpe" not in a.ports[0]
+
+
+def test_a_scanned_port_without_a_name_is_told_from_an_overheard_one(tmp_path, monkeypatch):
+    """nmap has nothing to say about a port it has no name for. Zeek heard this one first."""
+    from reporting.risk import _is_passive_port
+    up = FakeHost(state="up", protocols={"tcp": {4357: {"state": "open", "name": ""}}},
+                  addresses={"ipv4": "10.0.0.8"})
+    monkeypatch.setattr(nmap, "PortScanner", lambda: FakeScanner({"10.0.0.8": up}))
+    ctx = make_ctx(tmp_path, nmap_fast=False)
+    ctx.store.add_asset("10.0.0.8", ports=[{"port": 4357, "proto": "tcp", "state": "open"}])
+    assert _is_passive_port(ctx.store.assets()[0].ports[0])
+    ReconNmap().run(ctx)
+    (p,) = ctx.store.assets()[0].ports
+    assert p["method"] == "table" and not _is_passive_port(p)
 
 
 def test_port_detail_captures_cpe_when_present(tmp_path, monkeypatch):

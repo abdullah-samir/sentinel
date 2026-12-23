@@ -10,17 +10,17 @@ over the existing workflows + EnrichmentOptions.
 ``resolve_plan`` is pure: given a goal, an optional depth (profile) override, a
 target and a scope, it returns the resolved module chain, each step's readiness
 (via an injected probe — a stub in L1, the real probes land in L2), the scope
-boundary, and an HONEST estimate. For an uncapped convergence run it says so
-plainly ("runs to convergence; scales with scope size and services found") and
-never invents a single fake duration.
+boundary, and an HONEST estimate: the limits the follow-up checks really have, or,
+without limits, that they go on until nothing new turns up. It never invents a duration.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
-from core.enrichment import options_for_profile
-from core.workflows import profile_for, steps_for
+from core.enrichment import (SWITCHED_OFF, EnrichmentOptions, resolve_options,
+                             step_switched_off)
+from core.workflows import depth_for, steps_for
 
 # A readiness probe answers "can this module actually run right now?".
 # L1 ships a stub that reports everything available; L2 injects real probes.
@@ -47,8 +47,9 @@ GOALS: Dict[str, Goal] = {
         icon="shield-search", workflow="vuln_audit", profile="standard"),
     "watch": Goal(
         key="watch", title="Watch the network",
-        description="Passive monitoring only: observe traffic, DNS, certs and "
-                    "IDS alerts without sending a single probe.",
+        description="Listens only: traffic, DNS, certificates and attack alerts. "
+                    "Nothing is probed, unless you give a scope: then the hosts "
+                    "heard in it are scanned too.",
         icon="eye", workflow="watch", profile="standard"),
     "wireless": Goal(
         key="wireless", title="Survey wireless",
@@ -118,36 +119,40 @@ def _always_available(_module: str) -> Tuple[bool, str]:
     return (True, "")
 
 
-def _is_convergence(profile: str) -> bool:
-    """A run converges (uncapped) when it is the 'max' profile or its resolved
-    options enable the fixpoint loop. 'max' is honoured by name so the estimate
-    reads honestly even before the preset is registered (L6)."""
-    if profile == "max":
-        return True
-    opts = options_for_profile(profile)
-    return "fixpoint_loop" in opts.enabled_categories
+def _is_convergence(opts: EnrichmentOptions) -> bool:
+    """Does nothing but the lack of news end the follow-up checks? Only when they are
+    repeated, without any limit on their time, number and depth."""
+    return opts.category_on("fixpoint_loop") and not (
+        opts.max_depth or opts.max_total_tasks or opts.wall_clock_seconds)
 
 
-def _estimate(profile: str, convergence: bool, n_steps: int) -> str:
-    if convergence:
-        return ("runs to convergence; scales with scope size and the services "
-                "found — no fixed duration")
-    opts = options_for_profile(profile)
+def _estimate(opts: EnrichmentOptions, n_steps: int) -> str:
     if n_steps == 0:
         return "nothing to run"
-    if "fixpoint_loop" in opts.enabled_categories:   # defensive (handled above)
-        return "runs to convergence; scales with scope size and services found"
-    return (f"bounded: up to {opts.max_total_tasks} enrichment tasks, "
-            f"depth {opts.max_depth}, ~{opts.wall_clock_seconds // 60} min budget")
+    if not opts.enabled_categories:
+        return "the steps below, no follow-up checks"
+    if _is_convergence(opts):
+        return ("the steps below, then follow-up checks until nothing new turns up; how long "
+                "depends on the scope and on the services found")
+    tasks, seconds = opts.max_total_tasks, opts.wall_clock_seconds
+    chained = opts.category_on("fixpoint_loop")
+    return ("the steps below, then "      # lookups on the appliance itself are not limited
+            + (f"at most {tasks} follow-up checks on the network" if tasks
+               else "follow-up checks")
+            + (f" within {seconds} s" if 0 < seconds < 120 else
+               f" within {seconds / 60:.3g} min" if seconds else "")
+            + (", one step per host: what they find is not followed up" if not chained else
+               f", up to {opts.max_depth} in a row for one host" if opts.max_depth else ""))
 
 
 def _build_plan(
     config, *, goal_key: str, title: str, description: str, workflow: str,
     chosen_profile: str, target: str, scope: Optional[List[str]],
-    readiness: Optional[ReadinessProbe], missing_note: str,
+    readiness: Optional[ReadinessProbe], missing_note: str, overrides: Optional[dict],
 ) -> Plan:
     """Shared plan builder for both a goal and a raw workflow. Pure: reads only
-    workflows.yaml + the injected probe."""
+    workflows.yaml + the injected probe. `overrides` holds the limits and categories set
+    for this run, as core.enrichment.resolve_options takes them."""
     probe = readiness or _always_available
     notes: List[str] = []
 
@@ -155,8 +160,13 @@ def _build_plan(
     if not steps_names:
         notes.append(missing_note)
 
+    opts = resolve_options(profile=chosen_profile, overrides=overrides, config=config)
+    off = {name for name in steps_names if step_switched_off(opts, name)}
     steps: List[PlanStep] = []
     for name in steps_names:
+        if name in off:
+            steps.append(PlanStep(module=name, available=False, reason=SWITCHED_OFF))
+            continue
         try:
             ok, reason = probe(name)
         except Exception:  # noqa: BLE001 — a probe must never break the preview
@@ -164,11 +174,8 @@ def _build_plan(
         steps.append(PlanStep(module=name, available=bool(ok),
                               reason="" if ok else (reason or "unavailable")))
 
-    convergence = _is_convergence(chosen_profile)
-    estimate = _estimate(chosen_profile, convergence, len(steps))
-
-    unavailable = [s for s in steps if not s.available]
-    if unavailable and steps:
+    unavailable = [s for s in steps if not s.available and s.module not in off]
+    if unavailable:
         notes.append(
             f"{len(unavailable)} of {len(steps)} modules will skip "
             "(tool/adapter/sensor absent) — the scan still completes")
@@ -179,7 +186,8 @@ def _build_plan(
         goal=goal_key, title=title, description=description,
         workflow=workflow, profile=chosen_profile,
         scope=list(scope or []), target=target,
-        steps=steps, estimate=estimate, convergence=convergence, notes=notes)
+        steps=steps, estimate=_estimate(opts, len(steps) - len(off)),
+        convergence=_is_convergence(opts), notes=notes)
 
 
 def resolve_plan(
@@ -190,6 +198,7 @@ def resolve_plan(
     target: str = "",
     scope: Optional[List[str]] = None,
     readiness: Optional[ReadinessProbe] = None,
+    overrides: Optional[dict] = None,
 ) -> Plan:
     """Resolve a goal into an honest, readiness-aware plan.
 
@@ -203,7 +212,7 @@ def resolve_plan(
     return _build_plan(
         config, goal_key=g.key, title=g.title, description=g.description,
         workflow=g.workflow, chosen_profile=profile or g.profile,
-        target=target, scope=scope, readiness=readiness,
+        target=target, scope=scope, readiness=readiness, overrides=overrides,
         missing_note=f"workflow {g.workflow!r} is not available yet — no steps resolved")
 
 
@@ -215,16 +224,14 @@ def workflow_plan(
     target: str = "",
     scope: Optional[List[str]] = None,
     readiness: Optional[ReadinessProbe] = None,
+    overrides: Optional[dict] = None,
 ) -> Plan:
     """Build a readiness-aware plan for a RAW workflow (the launcher's Advanced
     manual selection, with no goal). ``goal`` is "" on the returned plan."""
-    from core.workflows import profile_for
-    chosen = profile or profile_for(config, workflow) or getattr(
-        config, "default_profile", "") or "standard"
     return _build_plan(
-        config, goal_key="", title=workflow, description="",
-        workflow=workflow, chosen_profile=chosen, target=target, scope=scope,
-        readiness=readiness,
+        config, goal_key="", title=workflow, description="", workflow=workflow,
+        chosen_profile=depth_for(config, workflow, profile), target=target, scope=scope,
+        readiness=readiness, overrides=overrides,
         missing_note=f"workflow {workflow!r} has no steps")
 
 

@@ -5,8 +5,11 @@
 a bounded `esp_monitor` run and releases it; a live dashboard instead needs ONE
 long-lived owner that both *sends* console commands and *reads everything back*.
 Two owners cannot share an exclusive serial handle, so while this bridge is active
-it is the sole owner: it records a port claim in core (`core.state.claim_serial`)
-and `blue.esp_sensor` stands down (see its `is_available`).
+it is the sole owner: it records a port claim in core (`core.state.claim_serial`) and
+publishes everything it hears through `core.esp_link`, which is where a scan reads the
+sensor from meanwhile. The link also lets a scan ask for a command, but only for the
+passive ones on core.esp_link's allow-list; every other command comes from a person on
+the control page, through `send_command`, exactly as before.
 
 Design notes
 ------------
@@ -33,6 +36,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
+from core.esp_link import LinkPublisher, RadioWatch
 from core.state import claim_serial, release_serial
 
 log = logging.getLogger("sentinel.dashboard.esp_bridge")
@@ -43,6 +47,7 @@ _ALIVE_WINDOW = 15.0       # a heartbeat within this many seconds == "alive"
 _RECONNECT_DELAY = 2.0     # seconds between reconnect attempts
 _READ_TIMEOUT = 0.5        # serial read timeout (also the stop-flag poll cadence)
 _WRITE_TIMEOUT = 1.0       # never block a getter behind a stuck write
+_BUFFER_MAX = 65536        # bytes without a newline: line noise, not a frame
 
 _RESULT_KINDS = ("scan_result", "search_result", "status_result")
 
@@ -77,12 +82,17 @@ class EspBridge:
         self._detections = collections.deque(maxlen=_DETECTIONS_MAX)
         self._latest_detection: Optional[dict] = None
         self._latest_result: Dict[str, dict] = {}
+        self._radios = RadioWatch()
+        self._idle_sweeps: Dict[str, dict] = {}   # the latest ones the radios made at rest
         self._last_ack: Optional[dict] = None
         self._last_nak: Optional[dict] = None
         self._logs = collections.deque(maxlen=_LOG_MAX)
 
         self._listeners: List[Tuple] = []     # (loop, queue)
         self._connected = False               # for disconnect/reconnect transition logs
+        # What scans read, and where they ask. Writes nothing until the port opens or
+        # fails to, i.e. never for a bridge that is not started.
+        self._link = LinkPublisher(config, self._port, self.send_command)
 
     # --- lifecycle --------------------------------------------------------
     def start(self) -> None:
@@ -112,6 +122,7 @@ class EspBridge:
             release_serial(self._port, config=self._config)
         except Exception:  # noqa: BLE001
             pass
+        self._link.close()
 
     def _read_timeout_join(self) -> float:
         # Give the reader a little longer than one read timeout to unwind.
@@ -125,7 +136,7 @@ class EspBridge:
                 self._session()
             except Exception as e:  # noqa: BLE001 — belt and suspenders
                 log.debug("esp_bridge: session error: %s", e)
-                self._on_disconnect()
+                self._on_disconnect(str(e))
             if self._stop.is_set():
                 break
             # retry opening every ~reconnect_delay (interruptible by stop())
@@ -139,7 +150,7 @@ class EspBridge:
                                        timeout=_READ_TIMEOUT, write_timeout=_WRITE_TIMEOUT,
                                        exclusive=True)
         except Exception as e:  # noqa: BLE001 — absent/busy port -> reconnect mode
-            self._on_disconnect()
+            self._on_disconnect(str(e))
             log.debug("esp_bridge: open %s failed: %s", self._port, e)
             return
         with self._lock:
@@ -155,6 +166,7 @@ class EspBridge:
                 data = self._read_available(ser)
                 if data:
                     self._feed(data)
+                self._link.tick()             # publish, and serve a scan's request
         finally:
             self._close_port()
             try:
@@ -182,6 +194,8 @@ class EspBridge:
             line = raw.decode("utf-8", errors="replace").strip()
             if line:
                 self._route_line(line)
+        if len(self._buffer) > _BUFFER_MAX:
+            self._buffer = b""
 
     def _route_line(self, line: str) -> None:
         """Route ONE decoded, non-empty line by its JSON "t"; push the raw line
@@ -197,9 +211,13 @@ class EspBridge:
                 obj = None
             if obj is None:
                 self._append_log(line)            # non-JSON (human logs, boot noise)
+                self._link.noise()
                 return
             t = obj.get("t")
             with self._lock:
+                self._radios.feed(obj)
+                if t in ("scan_result", "search_result") and self._radios.idle:
+                    self._idle_sweeps[t] = obj
                 if t == "heartbeat":
                     self._latest_status = obj
                     self._last_heartbeat_ts = self._clock()
@@ -215,6 +233,7 @@ class EspBridge:
                 else:
                     # boot/info/error OR any unknown/missing "t" -> the log deque
                     self._logs.append(line)
+            self._link.frame(obj)                 # after the lock: it may send a command
         except Exception as e:  # noqa: BLE001 — a bad line must never kill the reader
             log.debug("esp_bridge: route error: %s", e)
 
@@ -236,13 +255,16 @@ class EspBridge:
         with self._lock:
             was = self._connected
             self._connected = True
+            self._radios = RadioWatch()           # whatever it did before, it may not now
+        self._link.connected()
         if not was:
             log.info("esp_bridge: connected to %s @ %d", self._port, self._baud)
 
-    def _on_disconnect(self) -> None:
+    def _on_disconnect(self, why: str = "") -> None:
         with self._lock:
             was = self._connected
             self._connected = False
+        self._link.disconnected(why)
         if was:
             log.info("esp_bridge: disconnected from %s (will retry)", self._port)
 
@@ -280,6 +302,12 @@ class EspBridge:
         with self._lock:
             r = self._latest_result.get(kind)
             return dict(r) if r is not None else None
+
+    def idle_sweeps(self) -> List[dict]:
+        """The latest scan and search result, as far as they show the surroundings: a sweep
+        made while the ESP's own radios transmit (or may do so) measures those."""
+        with self._lock:
+            return [dict(r) for r in self._idle_sweeps.values()]
 
     def recent_logs(self) -> List[str]:
         with self._lock:

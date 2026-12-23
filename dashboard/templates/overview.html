@@ -1,24 +1,16 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ 'Overview' if show_stats else 'Runs' }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/overview.css?v={{ asset_v }}">{% endblock %}
+{% macro when(ts) %}<time datetime="{{ ts }}">{{ ts }}</time>{% endmacro %}
+{% macro found(parts) %}{% for s, n in parts %}{{ n }} {{ s }}{{ ', ' if not loop.last }}{% else %}nothing to fix{% endfor %}{% endmacro %}
 {% macro sorth(key, label, cls='') %}
   {% set nd = 'asc' if (sort == key and direction == 'desc') else 'desc' %}
   <th class="sortable {{ cls }}"{% if sort == key %} aria-sort="{{ 'descending' if direction == 'desc' else 'ascending' }}"{% endif %}>
-    <a href="?sort={{ key }}&amp;dir={{ nd }}">{{ label }}{% if sort == key %} {{ icon('chevron-down' if direction == 'desc' else 'chevron-up') }}{% endif %}</a>
+    <a href="?sort={{ key }}&amp;dir={{ nd }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}">{{ label }}{% if sort == key %} {{ icon('chevron-down' if direction == 'desc' else 'chevron-up') }}{% endif %}</a>
   </th>
 {% endmacro %}
 {% block content %}
-<style>
-  .pulse-dot{animation:pulse 1.3s ease-in-out infinite}
-  @keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
-  th.sortable a{color:var(--muted)} th.sortable a:hover{color:var(--ink)}
-  th[aria-sort] a{color:var(--teal)}
-  details.rowactions summary{cursor:pointer;color:var(--muted);list-style:none}
-  details.rowactions[open] summary{color:var(--ink)}
-  details.rowactions .pop{margin-top:8px;display:flex;flex-direction:column;gap:6px}
-  .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-</style>
-
 <h1>{{ 'Overview' if show_stats else 'Runs' }}</h1>
 
 {% if msg_deleted is not none %}
@@ -28,152 +20,116 @@
 {% if started %}<div class="banner">Scan started — results will appear here when it finishes.</div>{% endif %}
 {% if active %}
 <div class="banner warn">
-  <a href="/run/{{ active.run_id }}/live" class="pill" style="background:#3a2a13;color:#F5953E">
-    <span class="sdot warnx pulse-dot"></span> running — view live</a>
-  &nbsp;<strong>{{ active.workflow }}</strong> on <span class="mono">{{ active.target or "(auto)" }}</span>
+  {% if active.run_id %}<a href="/run/{{ active.run_id }}/live" class="pill" style="background:#3a2a13;color:#F5953E">
+    <span class="sdot warnx pulse-dot"></span> {{ 'stopping' if active.stop_requested else 'running' }} — view live</a>
+  {% else %}<span class="pill" style="background:#3a2a13;color:#F5953E"><span class="sdot warnx pulse-dot"></span> {{ 'stopping' if active.stop_requested else 'running' }}</span>{% endif %}
+  &nbsp;<strong>{{ active.workflow | workflow_title }}</strong> on <span class="mono">{{ active.target or "(auto)" }}</span>
+  {% if not active.run_id %}<span class="muted">Started from the front panel or the command line. Its result is complete when it ends.</span>{% endif %}
 </div>
 {% endif %}
 
-{% if show_stats and stat_cards %}
-<div class="cards stagger">
-  <div class="card"><div class="n">{{ stat_cards.runs }}</div><div class="l">Runs</div></div>
-  <div class="card"><div class="n">{{ stat_cards.hosts }}</div><div class="l">Hosts seen</div></div>
-  <div class="card">
-    <div class="n">{% for s in sev_order %}{% if stat_cards.by_severity[s] %}<span
-      style="color:{{ sev_color[s] }}">{{ stat_cards.by_severity[s] }}</span>{% if not loop.last %}<span class="muted" style="font-size:16px"> </span>{% endif %}{% endif %}{% endfor %}
-      {% if stat_cards.by_severity.values()|sum == 0 %}0{% endif %}</div>
-    <div class="l">Findings (c/h/m/l/i)</div></div>
-  <div class="card">
-    <div class="n"><span class="gbadge" style="background:{{ grade_color.get(stat_cards.latest_grade, '#8B98AB') }}">{{ stat_cards.latest_grade }}</span>
-      <span class="muted" style="font-size:14px">/ worst</span>
-      <span class="gbadge" style="background:{{ grade_color.get(stat_cards.worst_grade, '#8B98AB') }}">{{ stat_cards.worst_grade }}</span></div>
-    <div class="l">Latest / worst grade</div></div>
+{% if now %}
+{% set d = now.devices %}
+<div class="ov-tiles stagger">
+  <a class="ov-tile" href="/assets">
+    <div class="ov-num"><b>{{ d.devices }}</b><span>device{{ 's' if d.devices != 1 }}</span></div>
+    <small>{% if d.devices %}{{ d.here }} here when last checked{{ ', this appliance included' if now.with_us }}{% if d.new %}. {{ d.new }} new this week{% endif %}{% else %}No scan has found one yet{% endif %}</small></a>
+  <a class="ov-tile" href="/assets{{ '#attention' if d.attention }}">
+    <div class="ov-num"><b>{{ d.attention }}</b><span>need{{ 's' if d.attention == 1 }} a look</span>{% if d.attention %}{{ icon('alert') }}{% endif %}</div>
+    <small>{{ 'Devices with a medium or worse finding' if d.attention else 'No device has a medium or worse finding' }}</small></a>
+  <a class="ov-tile" href="/run/{{ now.last.run_id }}">
+    <div class="ov-num"><span class="gbadge" style="background:{{ now.last.grade_color }}">{{ now.last.grade }}</span><span>last scan</span></div>
+    <small>{{ now.last.name or now.last.workflow | workflow_title }}{% if now.last.status in run_marks %} ({{ run_marks[now.last.status] }}){% endif %}, {{ when(now.last.started_at) }}</small></a>
+  <a class="ov-tile" href="/runs">
+    <div class="ov-num"><b>{{ now.scans }}</b><span>scan{{ 's' if now.scans != 1 }} saved</span></div>
+    <small>{% if now.scans > 1 %}The first one {{ when(now.first_scan) }}{% else %}More scans show what changes{% endif %}</small></a>
 </div>
 
-{% if rows %}
-<div class="panel">
-  <h2>Findings overview</h2>
-  <div class="ov-charts">
-    <div class="donut-wrap">
-      <svg class="donut" id="ov-donut" width="132" height="132" viewBox="0 0 132 132"
-           style="width:132px;height:132px;flex:none" role="img" aria-label="Findings by severity"></svg>
-      <ul class="donut-legend" id="ov-legend"></ul>
+{% if d.devices %}
+<div class="ov-now">
+  <section class="panel">
+    <h2>Open findings</h2>
+    <div class="ov-open">
+      <svg class="ov-ring" viewBox="0 0 132 132" role="img" aria-label="{{ now.open_total }} open finding{{ 's' if now.open_total != 1 }}">
+        <g transform="rotate(-90 66 66)"><circle cx="66" cy="66" r="52" stroke="var(--surface-3)"/>
+        {% for a in now.ring %}<circle class="arc" cx="66" cy="66" r="52" stroke="var(--sev-{{ a.severity }})" stroke-dasharray="{{ a.length }} 999" stroke-dashoffset="{{ -a.start }}"/>{% endfor %}</g>
+        <text class="b" x="66" y="70" text-anchor="middle">{{ now.open_total }}</text>
+        <text class="s" x="66" y="87" text-anchor="middle">open</text></svg>
+      <ul class="ov-key">{% for s in sev_order if s != 'info' %}
+        <li class="c-{{ s }}{{ ' none' if not now.open[s] }}"><i></i>{{ s | capitalize }}<b>{{ now.open[s] }}</b></li>{% endfor %}
+      </ul>
     </div>
-    <div class="spark-wrap">
-      <div class="muted" style="font-size:12px;margin-bottom:6px">Findings per run (oldest &rarr; newest)</div>
-      <svg class="spark" id="ov-spark" viewBox="0 0 100 32" preserveAspectRatio="none"
-           style="width:100%;height:64px;display:block" role="img" aria-label="Findings per run over time"></svg>
-      <div class="muted" id="ov-spark-cap" style="font-size:11px;margin-top:4px"></div>
+    <p class="ov-note">Each one counts once, however many scans saw it.{% if now.open.info %} {{ now.open.info }} note{{ 's' if now.open.info != 1 }} need{{ 's' if now.open.info == 1 }} no action.{% endif %}</p>
+  </section>
+  <section class="panel">
+    <h2>Needs a look</h2>
+    {% if now.look %}
+    <ul class="ov-look">{% for x in now.look %}
+      <li class="k-{{ x.group }} c-{{ x.worst }}"><span class="ov-ico" aria-hidden="true">{{ icon(x.icon) }}</span>
+        <div><a href="{{ x.href }}">{{ x.title }}</a><span class="mono">{{ x.ip }}</span>
+          <small>{{ x.wrong | join('; ') }}{% if x.more %}; {{ x.more }} more{% endif %}</small></div>
+        <span class="ov-sev">{{ x.worst | capitalize }}</span></li>{% endfor %}
+    </ul>
+    {% if now.look_more %}<p class="ov-note"><a href="/assets#attention">{{ now.look_more }} more device{{ 's' if now.look_more != 1 }}</a></p>{% endif %}
+    {% else %}<p class="ov-fine">{{ icon('check') }} Nothing medium or worse is open on any device.</p>{% endif %}
+  </section>
+</div>
+{% endif %}
+
+{% if now.chart.scans | length > 1 %}
+<section class="panel">
+  <div class="ov-head"><h2>Findings of the last {{ now.chart.scans | length }} scans</h2>
+    <ul class="ov-legend">{% for s in sev_order if s != 'info' %}<li class="c-{{ s }}"><i></i>{{ s | capitalize }}</li>{% endfor %}</ul></div>
+  <div class="ov-plot">
+    <div class="ov-axis" aria-hidden="true"><span>{{ now.chart.top }}</span><span>{{ now.chart.top // 2 }}</span><span>0</span></div>
+    {# The table below names the same scans, so the keyboard does not have to pass here. #}
+    <div class="ov-cols">{% for r in now.chart.scans %}
+      <a class="ov-col{{ ' cut' if r.status in run_marks }}" href="/run/{{ r.run_id }}" tabindex="-1">
+        {% if r.total %}<span class="ov-bar" style="height:{{ r.height }}%;--n:{{ loop.index0 }}">{% for s, n in r.parts %}<i class="c-{{ s }}" style="flex-grow:{{ n }}"></i>{% endfor %}</span>{% else %}<span class="ov-bar nil"></span>{% endif %}
+        <span class="ov-tip"><b>{{ r.name or r.workflow | workflow_title }}</b>{{ when(r.started_at) }}{% if r.target %}, {{ r.target }}{% endif %}<br>{{ found(r.parts) }}{% if r.hosts %}<br>{{ r.hosts }} device{{ 's' if r.hosts != 1 }}{% endif %}{% if r.status in run_marks %}<br>{{ run_marks[r.status] }}{% endif %}</span></a>{% endfor %}
     </div>
+    <div class="ov-ends"><span>{{ when(now.chart.scans[0].started_at) }}</span><span>{{ when(now.chart.scans[-1].started_at) }}</span></div>
   </div>
-</div>
-<script type="application/json" id="ov-data">{"sev": {{ stat_cards.by_severity | tojson }},
- "colors": { {% for s in sev_order %}"{{ s }}": "{{ sev_color[s] }}"{{ "," if not loop.last }}{% endfor %} },
- "order": [{% for s in sev_order %}"{{ s }}"{{ "," if not loop.last }}{% endfor %}],
- "series": [{% for r in rows|sort(attribute='started_at') %}{{ r.findings_total }}{{ "," if not loop.last }}{% endfor %}]}</script>
-<script>
-(function(){
-  "use strict";
-  var el=document.getElementById("ov-data"); if(!el) return;
-  var D; try{ D=JSON.parse(el.textContent); }catch(e){ return; }
-  var NS="http://www.w3.org/2000/svg";
-  function mk(tag,attrs){ var n=document.createElementNS(NS,tag);
-    for(var k in attrs){ n.setAttribute(k,attrs[k]); } return n; }
-
-  /* ---- severity donut ---- */
-  var donut=document.getElementById("ov-donut"), legend=document.getElementById("ov-legend");
-  var order=D.order||[], sev=D.sev||{}, colors=D.colors||{};
-  var total=0; order.forEach(function(s){ total+=(+sev[s]||0); });
-  var cx=66, cy=66, r=52, C=2*Math.PI*r;
-  // Ring is rotated via an SVG group so it starts at 12 o'clock regardless of CSS.
-  var ring=mk("g",{transform:"rotate(-90 "+cx+" "+cy+")"});
-  ring.appendChild(mk("circle",{cx:cx,cy:cy,r:r,fill:"none",stroke:"var(--surface-3)","stroke-width":14}));
-  if(total>0){
-    var acc=0;
-    order.forEach(function(s){
-      var v=+sev[s]||0; if(!v) return;
-      var f=v/total;
-      var seg=mk("circle",{cx:cx,cy:cy,r:r,fill:"none",stroke:(colors[s]||"#8B98AB"),
-        "stroke-width":14,"stroke-dasharray":(f*C).toFixed(2)+" "+C.toFixed(2),
-        "stroke-dashoffset":(-acc*C).toFixed(2)});
-      seg.setAttribute("class","donut-seg");
-      ring.appendChild(seg);
-      acc+=f;
-    });
-  }
-  donut.appendChild(ring);
-  var ct=mk("text",{x:cx,y:cy-2,"text-anchor":"middle","dominant-baseline":"middle",
-    fill:"var(--ink)","font-size":"26","font-weight":"700"});
-  ct.setAttribute("class","donut-center"); ct.textContent=String(total);
-  donut.appendChild(ct);
-  var cl=mk("text",{x:cx,y:cy+16,"text-anchor":"middle","dominant-baseline":"middle",
-    fill:"var(--muted)","font-size":"9"});
-  cl.textContent="findings"; donut.appendChild(cl);
-  order.forEach(function(s){
-    var v=+sev[s]||0;
-    var li=document.createElement("li");
-    var sw=document.createElement("span"); sw.className="lg-sw"; sw.style.background=colors[s]||"#8B98AB";
-    var nm=document.createElement("span"); nm.textContent=s;
-    var n=document.createElement("span"); n.className="lg-n"; n.textContent=v;
-    li.appendChild(sw); li.appendChild(nm); li.appendChild(n); legend.appendChild(li);
-  });
-
-  /* ---- findings-over-time sparkline ---- */
-  var spark=document.getElementById("ov-spark"), cap=document.getElementById("ov-spark-cap");
-  var ser=(D.series||[]).map(function(x){ return +x||0; });
-  var W=100, H=32, pad=3;
-  if(ser.length>=2){
-    var max=Math.max.apply(null,ser), min=0, span=(max-min)||1;
-    var dx=(W-2*pad)/(ser.length-1);
-    var pts=ser.map(function(v,i){
-      var x=pad+i*dx, y=H-pad-((v-min)/span)*(H-2*pad);
-      return [x,y];
-    });
-    var defs=mk("defs",{});
-    var grad=mk("linearGradient",{id:"sparkFill",x1:"0",y1:"0",x2:"0",y2:"1"});
-    grad.appendChild(mk("stop",{offset:"0%","stop-color":"var(--cyan)","stop-opacity":".35"}));
-    grad.appendChild(mk("stop",{offset:"100%","stop-color":"var(--cyan)","stop-opacity":"0"}));
-    defs.appendChild(grad); spark.appendChild(defs);
-    var dLine=pts.map(function(p,i){ return (i?"L":"M")+p[0].toFixed(2)+" "+p[1].toFixed(2); }).join(" ");
-    var dArea=dLine+" L"+(W-pad).toFixed(2)+" "+(H-pad)+" L"+pad+" "+(H-pad)+" Z";
-    spark.appendChild(mk("path",{d:dArea,"class":"spark-area"}));
-    spark.appendChild(mk("path",{d:dLine,"class":"spark-line"}));
-    var last=pts[pts.length-1];
-    spark.appendChild(mk("circle",{cx:last[0].toFixed(2),cy:last[1].toFixed(2),r:"2.2","class":"spark-dot"}));
-    if(cap) cap.textContent=ser.length+" runs · peak "+max+" findings";
-  } else {
-    if(cap) cap.textContent = ser.length ? "Only one run so far — more will chart a trend." : "";
-  }
-})();
-</script>
+</section>
 {% endif %}
 {% endif %}
 
 <div class="panel">
   <div class="toolbar">
-    <h2 style="margin:0">Runs ({{ rows|length }})</h2>
+    <h2 style="margin:0">{{ 'Runs' if not show_stats else 'Latest scans' if total > rows|length else 'Scans' }} ({{ total }})</h2>
     <a class="btn primary sm" href="/scan">{{ icon('plus') }} New scan</a>
     <span class="spacer" style="margin-left:auto"></span>
-    <input id="search" placeholder="filter…" oninput="filterRuns()" style="min-width:180px">
+    {# Typing narrows the rows shown; Enter searches every run on the server. #}
+    <form method="get" action="/runs" role="search" style="margin:0;display:flex;gap:6px">
+      <input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ direction }}">
+      <input id="search" name="q" type="search" value="{{ query }}" maxlength="100"
+             placeholder="name, target, date…" aria-label="Search runs" style="min-width:150px">
+      <button class="btn sm" type="submit" aria-label="Search all runs">{{ icon('search') }}</button>
+    </form>
   </div>
+  {% if query %}<p class="muted" style="margin:0 0 10px;font-size:13px">{{ total }} run{{ 's' if total != 1 }} matching
+    <strong>{{ query }}</strong> · <a href="/runs?sort={{ sort }}&amp;dir={{ direction }}">show all</a></p>{% endif %}
+  {% if damaged %}<p class="muted" style="margin:0 0 10px;font-size:13px">Not in this list, because the result cannot be read:
+    {% for id in damaged[:5] %}<a class="mono" href="/run/{{ id }}">{{ id }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if damaged | length > 5 %} and {{ damaged | length - 5 }} more{% endif %}</p>{% endif %}
 
   {% if rows %}
-  <form id="bulkform" method="post" action="/runs/delete">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}">
-    <input type="hidden" name="run_ids" id="bulk_ids">
     {% if not readonly %}
-    <div class="toolbar">
+    {# Closed before the table on purpose. HTML has no nested forms: when this one
+       wrapped the table, the parser dropped the first row's rename form and its
+       Save button submitted THIS form, to /runs/delete. #}
+    <form id="bulkform" method="post" action="/runs/delete" class="toolbar" hidden>
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="run_ids" id="bulk_ids">
       <button class="btn danger sm" type="button" onclick="bulkDelete()">Delete selected</button>
       <span id="selcount" class="muted" style="font-size:12px"></span>
-    </div>
+    </form>
     {% endif %}
     <div class="table-wrap">
     <table id="runs" class="prio">
       <thead><tr>
         {% if not readonly %}<th class="col-opt" style="width:28px"><input type="checkbox" onclick="toggleAll(this)" aria-label="select all"></th>{% endif %}
         {{ sorth('date', 'Started') }}
-        <th>Run / name</th>
-        {{ sorth('workflow', 'Workflow', 'col-opt') }}
+        {{ sorth('workflow', 'Scan', 'scan') }}
         {{ sorth('target', 'Target', 'col-opt') }}
         {{ sorth('hosts', 'Hosts', 'col-opt') }}
         {{ sorth('findings', 'Findings') }}
@@ -182,22 +138,22 @@
       </tr></thead>
       <tbody>
         {% for r in rows %}
-        <tr class="runrow">
+        <tr class="runrow" data-id="{{ r.run_id }}">
           {% if not readonly %}<td class="col-opt"><input type="checkbox" class="rowcheck" value="{{ r.run_id }}" onclick="updateCount()"></td>{% endif %}
-          <td class="mono"><time datetime="{{ r.started_at }}">{{ r.started_at }}</time></td>
-          <td class="mono"><a href="/run/{{ r.run_id }}">{{ r.run_id }}</a>
-            {% if r.name %}<div>{{ r.name }}</div>{% endif %}
-            {% if r.tags %}<div class="muted" style="font-size:11px">{{ r.tags }}</div>{% endif %}</td>
-          <td class="col-opt">{{ r.workflow }}</td>
-          <td class="mono col-opt">{{ r.target }}</td>
+          <td class="when">{{ when(r.started_at) }}</td>
+          {% set kind = r.workflow | workflow_title %}
+          <td class="scan"><a href="/run/{{ r.run_id }}" title="{{ r.run_id }}">{{ r.name or kind }}</a>
+            {% if r.status in run_marks %}<span class="pill st-{{ r.status }}">{{ run_marks[r.status] }}</span>{% endif %}
+            {% if r.name or r.tags %}<small>{{ kind if r.name }}{{ ' · ' if r.name and r.tags }}{{ r.tags }}</small>{% endif %}</td>
+          <td class="mono col-opt target">{{ r.target }}</td>
           <td class="col-opt">{{ r.hosts_up }}</td>
-          <td>{% for s in sev_order %}{% if r.by_severity[s] %}<span class="sev"
+          <td class="sevs">{% for s in sev_order %}{% if r.by_severity[s] %}<span class="sev"
               style="color:{{ sev_color[s] }}">{{ s[0]|upper }}{{ r.by_severity[s] }}</span>{% endif %}{% endfor %}</td>
-          <td><span class="gbadge" style="background:{{ r.grade_color }}">{{ r.grade }}</span></td>
-          <td>
+          <td class="grade"><span class="gbadge" style="background:{{ r.grade_color }}">{{ r.grade }}</span></td>
+          <td class="acts"><div class="rowbtns">
             <a class="btn sm" href="/run/{{ r.run_id }}">View</a>
             {% if not readonly %}
-            <a class="btn sm" href="/scan?rerun={{ r.run_id }}" title="Re-run this scan">{{ icon('refresh') }} Re-run</a>
+            <a class="btn sm" href="/scan?rerun={{ r.run_id }}" title="Run this scan again" aria-label="Run this scan again">{{ icon('refresh') }}</a>
             <details class="rowactions"><summary class="btn sm" aria-label="More actions">{{ icon('more') }}</summary>
               <div class="pop">
                 <div style="border:1px dashed var(--border);border-radius:8px;padding:8px">
@@ -210,25 +166,36 @@
                   </form>
                 </div>
                 <form method="post" action="/run/{{ r.run_id }}/delete"
-                      onsubmit="return confirm('Delete run {{ r.run_id }} and its report?')">
+                      onsubmit="return confirm('Delete this run, its report and its captured traffic?')">
                   <input type="hidden" name="csrf" value="{{ csrf_token }}">
                   <button class="btn danger sm" type="submit">Delete</button>
                 </form>
               </div>
             </details>
             {% endif %}
-          </td>
+          </div></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
-  </form>
+    {% if show_stats and total > rows|length %}
+    <p style="margin:12px 0 0"><a class="btn sm" href="/runs">All {{ total }} scans</a></p>
+    {% elif pages > 1 %}
+    <nav class="pager" aria-label="Pages">
+      {% set base = '/runs?sort=' ~ sort ~ '&dir=' ~ direction ~ ('&q=' ~ (query | urlencode) if query else '') %}
+      {% if page > 1 %}<a class="btn sm" rel="prev" href="{{ base }}&amp;page={{ page - 1 }}">Previous</a>{% endif %}
+      <span class="muted">Page {{ page }} of {{ pages }}</span>
+      {% if page < pages %}<a class="btn sm" rel="next" href="{{ base }}&amp;page={{ page + 1 }}">Next</a>{% endif %}
+    </nav>
+    {% endif %}
+  {% elif query %}
+  <div class="empty">Nothing matches. <a href="/runs">Show all runs</a></div>
   {% else %}
   <div class="empty-state">
     <div class="es-ico">{{ icon('radar', 'ic-lg') }}</div>
-    <h3>No runs yet</h3>
-    <p>Kick off a scan and your run history, hosts, and findings will light up on the grid here.</p>
+    <h3>No scans yet</h3>
+    <p>Start one, and your devices, what is open on them and what to fix appear here.</p>
     <a class="btn primary" href="/scan">{{ icon('plus') }} New scan</a>
   </div>
   {% endif %}
@@ -237,36 +204,42 @@
 <script>
   function filterRuns(){
     var q=(document.getElementById('search').value||'').toLowerCase();
-    try{ sessionStorage.setItem('sentinel_filter', q); }catch(e){}
     document.querySelectorAll('#runs tr.runrow').forEach(function(tr){
-      tr.style.display = tr.textContent.toLowerCase().indexOf(q)!==-1 ? '' : 'none';
+      tr.style.display = (tr.textContent+' '+tr.dataset.id).toLowerCase().indexOf(q)!==-1 ? '' : 'none';
     });
   }
   function checks(){ return Array.prototype.slice.call(document.querySelectorAll('.rowcheck')); }
   function updateCount(){
     var n=checks().filter(function(c){return c.checked;}).length;
     var el=document.getElementById('selcount'); if(el) el.textContent=n?(n+' selected'):'';
+    var form=document.getElementById('bulkform'); if(form) form.hidden=!n;
   }
   function toggleAll(box){ checks().forEach(function(c){ c.checked=box.checked; }); updateCount(); }
   function bulkDelete(){
     var ids=checks().filter(function(c){return c.checked;}).map(function(c){return c.value;});
     if(!ids.length){ alert('Select at least one run.'); return; }
-    if(!confirm('Delete '+ids.length+' run(s)?')) return;
+    if(!confirm('Delete '+ids.length+' run(s), with their reports and captured traffic?')) return;
     document.getElementById('bulk_ids').value=ids.join(',');
     document.getElementById('bulkform').submit();
   }
   (function(){
-    try{ var q=sessionStorage.getItem('sentinel_filter'); if(q){ document.getElementById('search').value=q; filterRuns(); } }catch(e){}
-    // Light auto-refresh so a finished or scheduled run appears (preserves ?sort +
-    // the filter) — but NEVER reload mid-interaction: a reload would wipe a
-    // half-typed rename, close an open row menu, and drop ticked selections.
+    var box=document.getElementById('search');
+    if(box){ box.addEventListener('input', filterRuns); }
+    // status.js polls a few hundred bytes; the page itself is only loaded again when
+    // the list of runs really changed (a run was added, finished or deleted) or a
+    // scan started or ended, and NEVER mid-interaction: that would wipe a half-typed
+    // rename, close an open row menu and drop ticked selections.
+    var sig={{ sig | tojson }}, running={{ ((active.run_id or 'outside') if active else '') | tojson }};
     function busy(){
       if(document.querySelector('details.rowactions[open]')) return true;
       if(document.querySelector('.rowcheck:checked')) return true;
       var a=document.activeElement;
       return !!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
     }
-    setInterval(function(){ if(!busy()) location.reload(); }, 10000);
+    document.addEventListener('sentinel:status', function(e){
+      var d=e.detail||{}, now=d.active ? (d.active.run_id || 'outside') : '';
+      if((d.runs!==sig || now!==running) && !busy()) location.reload();
+    });
   })();
 </script>
 {% endblock %}

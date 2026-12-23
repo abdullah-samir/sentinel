@@ -2,10 +2,8 @@
 """The master link: a deep/paranoid/max enrichment profile DERIVES recon -sV (and
 -O when privileged) when the operator left those controls unset, so "Full spectrum"
 actually fingerprints services instead of silently fast-scanning a /24 — which was
-starving vuln_match -> cve_verify -> exploit_lookup -> os_fingerprint."""
+starving vuln_match -> cve_verify -> exploit_lookup."""
 from __future__ import annotations
-
-import pathlib
 
 import pytest
 
@@ -132,7 +130,7 @@ def test_profile_wants_thorough_discovery_unit():
 # --- end-to-end: the derived flags make recon run -sV on open ports --------
 def test_derived_version_makes_stage3_run_sv(tmp_path):
     cfg = _cfg(tmp_path, profile="max", nmap_version="", nmap_os="")
-    plan = R._resolve_plan(cfg, "10.10.1.0/24", True)
+    plan = R._resolve_plan(cfg, "10.77.1.0/24", True)
     assert plan["version"] is True and plan["os"] is True
     stage3 = R.ReconNmap()._sv_args(plan, "22,80")
     assert "-sV" in stage3.split() and "-O" in stage3.split()
@@ -151,23 +149,23 @@ def test_empty_string_version_treated_as_unset(tmp_path):
 def test_blank_passive_ids_scope_default_to_authorized_scope(tmp_path):
     base = Config(root=tmp_path)
     cfg = launcher.config_from_options(
-        base, {"scope": ["10.10.1.0/24"], "passive_intel_scope": "", "ids_scope": ""})
-    assert cfg.passive_intel_scope == "10.10.1.0/24"
-    assert cfg.ids_scope == "10.10.1.0/24"
+        base, {"scope": ["10.77.1.0/24"], "passive_intel_scope": "", "ids_scope": ""})
+    assert cfg.passive_intel_scope == "10.77.1.0/24"
+    assert cfg.ids_scope == "10.77.1.0/24"
 
 
 def test_blank_scope_falls_back_to_target(tmp_path):
     base = Config(root=tmp_path)
     cfg = launcher.config_from_options(
-        base, {"scope": [], "passive_intel_scope": ""}, target="10.10.1.0/24")
-    assert cfg.scope == ["10.10.1.0/24"]
-    assert cfg.passive_intel_scope == "10.10.1.0/24"      # cascades to passive scope
+        base, {"scope": [], "passive_intel_scope": ""}, target="10.77.1.0/24")
+    assert cfg.scope == ["10.77.1.0/24"]
+    assert cfg.passive_intel_scope == "10.77.1.0/24"      # cascades to passive scope
 
 
 def test_explicit_passive_scope_wins_over_default(tmp_path):
     base = Config(root=tmp_path)
     cfg = launcher.config_from_options(
-        base, {"scope": ["10.10.1.0/24"], "passive_intel_scope": "192.168.0.0/24"})
+        base, {"scope": ["10.77.1.0/24"], "passive_intel_scope": "192.168.0.0/24"})
     assert cfg.passive_intel_scope == "192.168.0.0/24"
 
 

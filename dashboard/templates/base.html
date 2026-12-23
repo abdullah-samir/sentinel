@@ -35,7 +35,7 @@
 </script>{% endif %}
 {% block head %}{% endblock %}
 </head>
-<body>
+<body{{ ' class="has-live"' | safe if user and active and not hide_indicator }}>
 {% if user %}
 <div class="intro-ov" id="introOv" aria-hidden="true">
   <div class="intro-scope">
@@ -80,7 +80,8 @@
     {% endif %}
     <a class="nav {{ 'active' if nav_active == 'modules' }}" href="/modules">{{ icon('layers') }}<span>Modules</span></a>
     <a class="nav {{ 'active' if nav_active == 'settings' }}" href="/settings">{{ icon('sliders') }}<span>Settings</span></a>
-    <a class="nav" href="/health" target="_blank" rel="noopener">{{ icon('activity') }}<span>Health</span></a>
+    {# from the terminal in a new tab, as ever: leaving that page ends the open shell #}
+    <a class="nav {{ 'active' if nav_active == 'health' }}" href="/health"{% if nav_active == 'terminal' %} target="_blank" rel="noopener"{% endif %}>{{ icon('activity') }}<span>Health</span></a>
     <div class="grow"></div>
     <div class="who">{{ user }}</div>
     <form method="post" action="/logout" style="margin:0;padding:0 6px">
@@ -91,6 +92,13 @@
   </aside>
 {% endblock %}
   <main class="main">
+    {% if user and stopped is defined and stopped in ('0', '1') %}
+    <div class="banner {{ 'warn' if stopped == '1' }}" role="status">
+      {%- if stopped == '1' and active %}Stop requested — the scan ends as soon as its current task lets go. What it found so far is kept.
+      {%- elif stopped == '1' %}The scan has stopped. What it found is in its report.
+      {%- else %}No scan was running, so there was nothing to stop.{% endif -%}
+    </div>
+    {% endif %}
     {% block content %}{% endblock %}
     <footer>
       Sentinel v{{ version }} · local dashboard<br>
@@ -439,36 +447,36 @@
 </script>
 
 <script>
-/* Service worker: caches ONLY /static/* (its own scope). HTML, /login,
-   /logout, SSE and APIs are all outside /static/ so they are never cached —
-   always live. Degrades to normal network if unsupported. */
+/* Earlier versions registered a service worker for /static/. It never controlled a
+   page (its scope excluded all of them), so it only took up space: remove it. */
 (function () {
-  if (!("serviceWorker" in navigator)) return;
-  try {
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("/static/sw.js").catch(function () {});
-    });
-  } catch (e) {}
+  if (!("serviceWorker" in navigator) || !navigator.serviceWorker.getRegistrations) return;
+  navigator.serviceWorker.getRegistrations().then(function (rs) {
+    rs.forEach(function (r) { r.unregister(); });
+  }).catch(function () {});
+  if (window.caches) caches.delete("sentinel-static-v2").catch(function () {});
 })();
 </script>
-{% endif %}
-{% if user and active %}
-<div id="live-indicator" role="status" style="position:fixed;right:14px;bottom:14px;z-index:60;
-     background:var(--panel);border:1px solid var(--border);border-left:4px solid var(--teal);
-     border-radius:10px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.45);
-     font-size:13px;max-width:340px">
-  <div style="display:flex;align-items:center;gap:8px">
-    <span class="live-dot" aria-hidden="true"></span><strong>Scan running</strong>
-    <span class="muted" id="li-elapsed" data-started="{{ active.started_at }}"></span>
+
+{# The scan indicator: always in the page, hidden while idle, kept up to date by
+   status.js. Without JavaScript it is still a correct link and Stop form. #}
+<div id="live-indicator" role="status" aria-live="polite" {{ 'hidden' if not active or hide_indicator }}
+     data-run="{{ (active.run_id or 'outside') if active else '' }}"
+     data-elapsed="{{ active.elapsed if active and active.elapsed is not none else '' }}"
+     {{ 'data-hide' if hide_indicator }} {{ 'data-readonly' if readonly }} {{ 'data-stay-hidden' if nav_active == 'terminal' }}>
+  <div class="li-head">
+    <span class="live-dot" aria-hidden="true"></span>
+    <strong id="li-title">{% if active %}{{ 'Stopping' if active.stop_requested else 'Scan running' }}{% endif %}</strong>
+    <span class="muted" id="li-elapsed"></span>
   </div>
-  <div class="muted mono" style="margin:4px 0 8px;word-break:break-word">
-    {{ active.workflow }}{% if active.target %} &rarr; {{ active.target }}{% endif %}
+  <div class="muted mono" id="li-what">
+    {%- if active %}{{ active.workflow | workflow_title }}{% if active.target %} &rarr; {{ active.target }}{% endif %}{% endif -%}
   </div>
-  <div style="display:flex;gap:8px">
-    <a class="btn sm" href="/run/{{ active.run_id }}/live">Live view</a>
+  <div class="li-note" id="li-note">{% if active and active.stop_requested %}Ends as soon as the current task lets go.{% elif active and not active.run_id %}Started outside the dashboard.{% endif %}</div>
+  <div class="li-actions">
+    <a class="btn sm" id="li-link" href="{{ '/run/' ~ active.run_id ~ '/live' if active and active.run_id else '/runs' }}">{{ 'All runs' if active and not active.run_id else 'Live view' }}</a>
     {% if not readonly %}
-    <form method="post" action="/scan/stop" style="margin:0"
-          onsubmit="return confirm('Stop the running scan? The current step finishes, then the run ends.')">
+    <form method="post" action="/scan/stop" id="li-stop" {{ 'hidden' if active and active.stop_requested }}>
       <input type="hidden" name="csrf" value="{{ csrf_token }}">
       <input type="hidden" name="next" value="/">
       <button class="btn danger sm" type="submit">Stop</button>
@@ -476,20 +484,7 @@
     {% endif %}
   </div>
 </div>
-<script>
-(function () {
-  var el = document.getElementById("li-elapsed");
-  if (!el) return;
-  var started = parseFloat(el.getAttribute("data-started")) || 0;
-  function tick() {
-    if (!started) { el.textContent = ""; return; }
-    var s = Math.max(0, Math.floor(Date.now() / 1000 - started));
-    var m = Math.floor(s / 60), r = s % 60;
-    el.textContent = "· " + (m ? m + "m " : "") + r + "s";
-  }
-  tick(); setInterval(tick, 1000);
-})();
-</script>
+<script src="/static/js/status.js?v={{ asset_v }}" defer></script>
 {% endif %}
 </body>
 </html>

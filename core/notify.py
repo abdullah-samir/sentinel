@@ -7,21 +7,27 @@ channel is configured AND an alert condition holds, it sends ONE summary per
 configured channel — a generic HTTP webhook (httpx POST) and/or SMTP email.
 
 Alert conditions (default): a NEW KEV exposure, a new CRITICAL chain, or a new
-high/critical change (from the S5 baseline summary in the store scratch). If S5
-was skipped/first-run, it degrades to KEV + critical-chain conditions evaluated
-over the current run's findings.
+high/critical change (from the S5 baseline summary in the store scratch). "New" is
+whatever no earlier run has reported, also where none had looked before: nobody has been
+told about it yet. If S5 was skipped, or found nothing to compare with (a first run, or
+only runs that recorded nothing), it degrades to KEV + critical-chain conditions
+evaluated over the current run's findings.
 
 SECRETS (SMTP password, webhook URL, tokens) come from ENV only and are NEVER
 logged, committed, written to the KB/result, or echoed in the summary. The
 summary carries only non-sensitive run facts. The transport layer (`_post_webhook`
 / `_send_email`) is module-level so tests mock it — the build performs NO real
 send.
+
+A send that fails or is rejected is recorded with the run as a ``module_error`` finding
+tagged ``alert-failed``; it never counts as sent.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 
 from core.schema import Severity
 
@@ -62,7 +68,8 @@ def _channels(cfg) -> List[str]:
 # --- transport (module-level; mocked in tests; NO real send in build) ------
 def _post_webhook(url: str, payload: dict, *, timeout: int = 10) -> None:
     import httpx
-    httpx.post(url, json=payload, timeout=timeout)
+    # A 4xx/5xx (or an unfollowed redirect) is a rejection, not a delivery.
+    httpx.post(url, json=payload, timeout=timeout).raise_for_status()
 
 
 def _send_email(smtp: Dict[str, str], subject: str, body: str) -> None:
@@ -89,7 +96,21 @@ def _send_email(smtp: Dict[str, str], subject: str, body: str) -> None:
                 raise RuntimeError("SMTP STARTTLS unavailable; refusing to send "
                                    "credentials over an unencrypted connection")
             server.login(smtp["user"], smtp["password"])
-        server.send_message(msg)
+        refused = server.send_message(msg)
+        if isinstance(refused, dict) and refused:    # some recipients did not get it
+            raise smtplib.SMTPRecipientsRefused(refused)
+
+
+def _why_failed(exc: Exception) -> str:
+    """A send failure in words that carry no secret: the exception text can hold the
+    webhook URL or an account name, so only a status code or the error's type is used."""
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(code, int):
+        return f"the server rejected it (HTTP {code})"
+    code = getattr(exc, "smtp_code", None)
+    if isinstance(code, int):
+        return f"the mail server rejected it (SMTP {code})"
+    return type(exc).__name__
 
 
 # --- condition evaluation --------------------------------------------------
@@ -105,7 +126,8 @@ def _condition_group(kind: str) -> str:
 
 def _alert_items(ctx) -> List[dict]:
     """Alert-worthy items (deduped, deterministic). Prefers the S5 baseline
-    summary; degrades to KEV + critical-chain over current findings."""
+    summary; degrades to KEV + critical-chain over current findings when there was
+    nothing to compare with."""
     items: List[dict] = []
     summary = None
     try:
@@ -113,20 +135,23 @@ def _alert_items(ctx) -> List[dict]:
     except Exception:  # noqa: BLE001
         summary = None
 
-    if summary and summary.get("has_previous"):
+    if summary and summary.get("has_previous") and not summary.get("nothing_before"):
+        def reported_first(what: str) -> List[dict]:
+            return [*summary.get(f"new_{what}", []), *summary.get(f"first_checked_{what}", [])]
+
         for v in summary.get("new_kev", []):
             items.append({"kind": "new-kev", "severity": v.get("severity", "high"),
                           "target": v.get("target", ""), "title": v.get("title", "")})
-        for c in summary.get("new_chains", []):
+        for c in reported_first("chains"):
             if str(c.get("severity")) == "critical":
                 items.append({"kind": "new-critical-chain", "severity": "critical",
                               "target": c.get("target", ""), "title": c.get("title", "")})
-        for v in summary.get("new_vulns", []):
+        for v in reported_first("vulns"):
             if str(v.get("severity")) in ("high", "critical") and not v.get("kev"):
                 items.append({"kind": "new-high-vuln", "severity": v.get("severity"),
                               "target": v.get("target", ""), "title": v.get("title", "")})
     else:
-        # S5 skipped / first run: KEV + critical-chain over the current findings
+        # nothing to compare with: KEV + critical-chain over the current findings
         for f in ctx.store.findings():
             tags = f.tags or []
             if f.type == "vuln" and "kev" in tags:
@@ -150,11 +175,11 @@ def _alert_items(ctx) -> List[dict]:
 
 def _build_payload(ctx, items: List[dict]) -> dict:
     run = getattr(ctx.store, "run", None)
-    findings = ctx.store.findings()
     grade = ""
     try:
-        from reporting import risk
-        grade = risk.grade_for_score(risk.score([_f_dict(f) for f in findings]))
+        from reporting import risk                 # the grade the report will show
+        grade = risk.grade_run(dataclasses.asdict(run), enabled=bool(
+            getattr(ctx.config, "correlate_risk_escalation", True)))["grade"]
     except Exception:  # noqa: BLE001
         grade = ""
     return {
@@ -167,11 +192,6 @@ def _build_payload(ctx, items: List[dict]) -> dict:
         "conditions": sorted({i["kind"] for i in items}),
         "items": items,
     }
-
-
-def _f_dict(f) -> dict:
-    return {"severity": getattr(f, "severity", "info"), "type": getattr(f, "type", ""),
-            "tags": getattr(f, "tags", []) or []}
 
 
 def run_alerts(ctx) -> None:
@@ -195,8 +215,9 @@ def run_alerts(ctx) -> None:
         return
 
     payload = _build_payload(ctx, items)
+    grade = _grade_text(payload["grade"])
     subject = (f"[Sentinel] {len(items)} alert(s) on {payload['target']} "
-               f"(grade {payload['grade']})")
+               f"({grade if grade == _NO_GRADE else 'grade ' + grade})")
     body = _text_summary(payload)
     sent: List[str] = []
     for ch in channels:
@@ -207,7 +228,17 @@ def run_alerts(ctx) -> None:
                 _send_email(_smtp_config(cfg), subject, body)
             sent.append(ch)
         except Exception as e:  # noqa: BLE001 — never leak a secret in the message
-            ctx.log.error("notify: %s send failed: %s", ch, type(e).__name__)
+            why = _why_failed(e)
+            ctx.log.error("notify: %s send failed: %s", ch, why)
+            # Saved with the run: whoever relies on alerts must be able to see that
+            # one did not arrive.
+            ctx.store.add_finding(
+                module="core.notify", type="module_error", severity=Severity.LOW,
+                target=payload["target"] or "(run)",
+                title=f"Alert could not be delivered via {ch}",
+                detail=f"{len(items)} alert condition(s) were met, but sending failed: "
+                       f"{why}. Check the {ch} settings.",
+                tags=["alert", "notify", "alert-failed", f"channel:{ch}"])
 
     if sent:
         # non-secret record only: channel TYPES + condition kinds, never URL/creds
@@ -220,9 +251,17 @@ def run_alerts(ctx) -> None:
         ctx.log.info("notify: alert sent via %s (%d item(s))", ",".join(sent), len(items))
 
 
+_NO_GRADE = "not graded"
+
+
+def _grade_text(grade: str) -> str:
+    """For people: a run in which no host was assessed only has a dash for a grade."""
+    return grade if grade.isalpha() else _NO_GRADE
+
+
 def _text_summary(payload: dict) -> str:
     lines = [f"Sentinel alert — {payload['workflow']} on {payload['target']}",
-             f"Run: {payload['run_id']}   Grade: {payload['grade']}",
+             f"Run: {payload['run_id']}   Grade: {_grade_text(payload['grade'])}",
              f"{payload['alert_count']} alert condition(s): {', '.join(payload['conditions'])}",
              ""]
     for it in payload["items"]:

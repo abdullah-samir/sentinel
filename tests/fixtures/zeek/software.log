@@ -1,1 +1,2 @@
-{"host":"10.10.1.5","host_p":80,"software_type":"HTTP::SERVER","name":"Apache","unparsed_version":"Apache/2.4.49"}
+{"ts": 1700000000.0, "host": "10.0.0.5", "host_p": 80, "software_type": "HTTP::APPSERVER", "name": "PHP", "version.major": 7, "version.minor": 4, "unparsed_version": "PHP/7.4.3"}
+{"ts": 1700000000.0, "host": "10.0.0.5", "host_p": 80, "software_type": "HTTP::SERVER", "name": "Apache", "version.major": 2, "version.minor": 4, "version.minor2": 49, "version.addl": "Unix", "unparsed_version": "Apache/2.4.49 (Unix)"}

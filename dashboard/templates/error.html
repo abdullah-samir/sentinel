@@ -1,12 +1,19 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% block title %}{{ code }} · {{ heading }}{% endblock %}
+{% block title %}{{ code ~ ' · ' if code }}{{ heading }}{% endblock %}
 {% block content %}
 <div class="errpage">
   <div class="err-radar" aria-hidden="true"></div>
-  <div class="err-code">{{ code }}</div>
+  {% if code %}<div class="err-code">{{ code }}</div>{% endif %}
   <h1>{{ heading }}</h1>
   <p>{{ message }}</p>
+  {% if damaged and not readonly %}
+  <form method="post" action="/run/{{ damaged }}/delete" style="margin-bottom:12px"
+        onsubmit="return confirm('Delete this run, its report and its captured traffic?')">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <button class="btn danger" type="submit">Delete this run</button>
+  </form>
+  {% endif %}
   <a class="btn primary" href="/">{{ icon('grid') }} Back to overview</a>
 </div>
 {% endblock %}

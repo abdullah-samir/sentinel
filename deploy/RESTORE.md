@@ -1,13 +1,11 @@
 # Sentinel — Restore & Redeploy Runbook
 
-Two inputs fully reconstitute Sentinel:
-
-1. **The GitHub repo** — `https://github.com/abdullah-samir/sentinel.git` (all code,
-   templates, systemd unit *sources*, deploy scripts).
-2. **One backup archive** — `sentinel-backup-<host>-<YYYYMMDD-HHMM>.tar.gz` produced by
-   `deploy/backup.sh` (everything a clone cannot regenerate: secrets, state, run
-   history, tunnel credentials, the hand-built pentest toolkit, and reproducibility
-   manifests).
+**One backup archive is enough**: `sentinel-backup-<host>-<YYYYMMDD-HHMM>.tar.gz`, produced
+by `deploy/backup.sh`. It holds the code with every commit, and everything a clone cannot
+regenerate: secrets, state, run history, tunnel credentials, the hand-built pentest toolkit,
+the scanners, and lists of what else was installed. The GitHub repo,
+`https://github.com/abdullah-samir/sentinel.git`, is a second copy of the code, as far as it
+was pushed.
 
 > The archive holds **secrets** (dashboard hash + session secret, `sentinel.env`,
 > cloudflared/ngrok credentials, AP PSKs). Keep it `chmod 600`, move it over a trusted
@@ -16,22 +14,32 @@ Two inputs fully reconstitute Sentinel:
 ## Archive layout
 ```
 sentinel-backup-<host>-<stamp>/
+  repo/             # sentinel.bundle (every commit of every branch, also those never
+                    #   pushed), uncommitted.patch and untracked/ (work that was in no commit)
   repo-ignored/     # git-ignored repo files, repo-relative (data/, deploy/sentinel.env,
                     #   esp32/config.h, captures/, esp32/.pio/build/<board>/firmware.bin, …)
   system/
-    systemd/        # sentinel-*.service, sentinel-*.socket, cloudflared.service
+    systemd/        # sentinel-*.service, .socket and .timer, cloudflared.service
+    systemd-user/   # units of the user itself (~/.config/systemd/user)
     sudoers.d/      # sentinel-wifi      (restore as 0440 root:root)
     modprobe.d/     # sentinel-rtl8188eus-blacklist.conf
+    apt/            # package sources and their keys (Zeek and Kismet are not in Debian)
   tunnel/
     cloudflared/    # etc-config.yml, home-config.yml, <tunnel-id>.json, cert.pem
     ngrok/          # ngrok.yml
   pentest-tools/    # ~/pentest-tools (hostapd-mana, BeEF, airgeddon, …)
+  tools/            # the scanners deploy/sentinel.env points at, as they were in the home
+                    #   directory (nuclei, httpx, tlsx, …). Not there after --no-tools
   MANIFEST/         # git-remote.txt, commit.txt, pip-freeze.txt, apt-selections.txt,
-                    #   dpkg-selections.txt, uname.txt, os-release.txt, lsusb.txt,
-                    #   enabled-units.txt, SUMMARY.txt
+                    #   dpkg-selections.txt, tools.txt, file-capabilities.txt, uname.txt,
+                    #   os-release.txt, lsusb.txt, enabled-units.txt, SUMMARY.txt (groups),
+                    #   REBUILD.txt (this runbook in short)
 ```
-Throughout, `A=` is the extracted archive root (`.../sentinel-backup-<host>-<stamp>`) and
-`R=/home/sentinel/sentinel` is the repo.
+Unpack it in the home directory, not in `/tmp`: that is memory on a Pi, and the archive can
+be large. Throughout, `A` is the folder that comes out of it; set it again in every new shell:
+```bash
+tar xzf sentinel-backup-<host>-<stamp>.tar.gz && A="$PWD/sentinel-backup-<host>-<stamp>"
+```
 
 ---
 
@@ -52,14 +60,32 @@ sudo install -d -o sentinel -g sentinel /home/sentinel
 From `MANIFEST/apt-selections.txt` (key packages) — full list is in
 `MANIFEST/dpkg-selections.txt` if you need to mirror exactly:
 ```bash
+# where Zeek and Kismet come from
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo cp "$A"/system/apt/*.asc /etc/apt/keyrings/
+sudo cp "$A"/system/apt/{security-zeek,kismet}.list /etc/apt/sources.list.d/
 sudo apt update
 sudo apt install -y git python3-venv build-essential dkms \
-     $(dpkg --print-architecture >/dev/null; echo raspberrypi-kernel-headers) \
+     linux-headers-rpi-v8 \
      nmap tshark aircrack-ng iw rfkill network-manager
+# the optional sensors (deploy/SCAN-ENGINE-V3.md describes them)
+sudo apt install -y suricata suricata-update zeek-8.0 kismet
+# PDF reports
+sudo apt install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+# front panel (screen and buttons): the libraries it drives the pins with
+sudo apt install -y python3-pil python3-spidev python3-gpiozero python3-lgpio
 # tshark: allow non-root capture
 sudo dpkg-reconfigure wireshark-common    # answer "Yes"
-sudo usermod -aG wireshark sentinel
+# the groups of the old user: wireshark, kismet, spi and gpio exist only now
+for g in $(sed -n 's/^groups: *//p' "$A/MANIFEST/SUMMARY.txt"); do
+  sudo usermod -aG "$g" sentinel
+done
+# let Zeek, Suricata and the others capture without root
+sudo sh "$A/MANIFEST/file-capabilities.txt"
 ```
+Log out and in again, so that the groups count. An error about a group or a program that is
+not there means that its package was not installed.
+
 `cloudflared` and `ngrok` are **manual binaries** (paths in `apt-selections.txt`), not apt
 packages. Install the one(s) you use:
 ```bash
@@ -70,12 +96,18 @@ sudo chmod 755 /usr/local/bin/cloudflared
 # ngrok (optional, only if you use the ngrok tunnel): download from ngrok.com to /usr/local/bin
 ```
 
-### 3. Clone the repo at the backed-up commit
+### 3. The code, at the backed-up commit
+From the archive: that needs no network, and has the commits that were never pushed.
 ```bash
-git clone https://github.com/abdullah-samir/sentinel.git /home/sentinel/sentinel
+git clone "$A/repo/sentinel.bundle" /home/sentinel/sentinel
 cd /home/sentinel/sentinel
 git checkout "$(cat "$A/MANIFEST/commit.txt")"     # exact SHA from the backup
+# the work that was in no commit yet
+if [ -s "$A/repo/uncommitted.patch" ]; then git apply "$A/repo/uncommitted.patch"; fi
+cp -a "$A/repo/untracked/." .
+git remote set-url origin https://github.com/abdullah-samir/sentinel.git
 ```
+`MANIFEST/git-remote.txt` names the branch it was; `git checkout <branch>` goes back to it.
 
 ### 4. Python environment
 ```bash
@@ -101,9 +133,13 @@ chmod 600 /home/sentinel/sentinel/esp32/config.h 2>/dev/null || true
 
 ### 6. Restore system files
 ```bash
-# systemd unit COPIES captured at backup time (identical to the repo's deploy/systemd/*)
+# systemd unit COPIES captured at backup time (as they were installed on the old Pi)
 sudo cp "$A"/system/systemd/*.service /etc/systemd/system/ 2>/dev/null || true
 sudo cp "$A"/system/systemd/*.socket  /etc/systemd/system/ 2>/dev/null || true
+sudo cp "$A"/system/systemd/*.timer   /etc/systemd/system/ 2>/dev/null || true
+# units of the user itself; switch each on with: systemctl --user enable --now <name>
+install -d /home/sentinel/.config/systemd/user
+cp "$A"/system/systemd-user/* /home/sentinel/.config/systemd/user/ 2>/dev/null || true
 # scoped sudoers — MUST be 0440 root:root or sudo ignores it
 sudo install -m 0440 -o root -g root "$A/system/sudoers.d/sentinel-wifi" /etc/sudoers.d/sentinel-wifi
 sudo visudo -cf /etc/sudoers.d/sentinel-wifi      # syntax check
@@ -135,11 +171,15 @@ install -m 0600 "$A/tunnel/ngrok/ngrok.yml" /home/sentinel/.config/ngrok/ngrok.y
 > dashboard (DNS CNAME → `<id>.cfargotunnel.com`). Reuse the same tunnel, or create a new
 > one and update `config.yml` + DNS.
 
-### 8. Restore the pentest toolkit
+### 8. Restore the pentest toolkit and the scanners
 ```bash
 cp -a "$A/pentest-tools" /home/sentinel/pentest-tools
 chown -R sentinel:sentinel /home/sentinel/pentest-tools
+cp -a "$A/tools/." /home/sentinel/          # nuclei, httpx, tlsx, the vendor list, …
 ```
+Without a `tools/` folder (`backup.sh --no-tools`), `MANIFEST/tools.txt` names what was
+there, and [`SCAN-ENGINE-V3.md`](SCAN-ENGINE-V3.md) and [`SCAN-ENGINE-V4.md`](SCAN-ENGINE-V4.md)
+say where to get it.
 
 ### 9. Wi-Fi monitor driver (kernel-specific — REBUILD, never copy)
 The USB adapter driver is a DKMS module tied to the running kernel, so it is **not** in
@@ -149,7 +189,7 @@ cd /home/sentinel/sentinel
 sudo deploy/wifi-monitor-setup.sh
 sudo reboot
 ```
-After reboot, confirm a monitor-capable adapter: `iw dev` and `ip link`.
+After reboot, confirm a monitor-capable adapter: `venv/bin/sentinel wifi-check`.
 
 ### 10. Install + start Sentinel services
 ```bash
@@ -162,6 +202,12 @@ sudo systemctl enable --now sentinel-mgmt-ap.service sentinel-mgmt-proxy.socket
 # sudo systemctl enable --now sentinel-tunnel.service
 sudo systemctl daemon-reload
 systemctl status sentinel-dashboard.service cloudflared.service --no-pager
+```
+`MANIFEST/enabled-units.txt` says which units were switched on on the old Pi. These two are
+optional (see [`README.md`](README.md)):
+```bash
+sudo systemctl enable --now sentinel-panel.service     # the screen and the buttons
+sudo systemctl enable --now sentinel-feeds.timer       # keeps the downloaded data fresh
 ```
 
 ### 11. Flash the ESP32-S3
@@ -180,27 +226,33 @@ cd /home/sentinel/sentinel/esp32 && pio run -t upload
 ```bash
 curl -fsS http://127.0.0.1:8000/health && echo OK      # dashboard health
 # log in at http://127.0.0.1:8000 (or the tunnel URL) with the restored admin password
-sentinel wifi-check                                     # end-to-end Wi-Fi assessment
+cd /home/sentinel/sentinel && . venv/bin/activate
+sentinel modules                                       # every module, and what it is missing
+sentinel feeds --update                                # fresh CVE, IDS and template data
 ```
-Then confirm: `sentinel modules` lists plugins, a run writes `data/results/<run_id>.json`,
-and (if you use it) the management hotspot can be toggled on in **Settings → Management
-hotspot**.
+Then confirm: a run writes `data/results/<run_id>.json`, and (if you use it) the management
+hotspot can be toggled on in **Settings → Management hotspot**.
 
 ---
 
 ## Part 2 — Same Pi (quick restore / disaster recovery)
 The OS, user, driver and binaries are already in place — you only need the code at the
-backed-up commit plus the ignored files:
+backed-up commit plus the ignored files. Git refuses the checkout while files you have
+changed since are in the way: commit them first.
 ```bash
-A=/path/to/extracted/sentinel-backup-...        # tar xzf archive.tar.gz first
 cd /home/sentinel/sentinel
-git fetch && git checkout "$(cat "$A/MANIFEST/commit.txt")"
-. venv/bin/activate && pip install -e .          # in case deps changed
+git fetch "$A/repo/sentinel.bundle" '+refs/heads/*:refs/remotes/backup/*'
+git checkout "$(cat "$A/MANIFEST/commit.txt")"
+if [ -s "$A/repo/uncommitted.patch" ]; then git apply "$A/repo/uncommitted.patch"; fi
+cp -a "$A/repo/untracked/." .
 cp -a "$A/repo-ignored/." .                      # secrets, state, run history back
 chmod 600 data/dashboard.json deploy/sentinel.env data/state/*.json esp32/config.h 2>/dev/null || true
+```
+```bash
+. venv/bin/activate && pip install -e .          # in case deps changed
 sudo systemctl restart sentinel-dashboard.service
 curl -fsS http://127.0.0.1:8000/health && echo OK
 ```
-Restore `~/.cloudflared`, `~/pentest-tools`, or the system files from the archive only if
-they were lost (steps 6–8). The DKMS Wi-Fi driver survives a code restore; rebuild
-(step 9) only after a kernel upgrade.
+Restore `~/.cloudflared`, `~/pentest-tools`, the scanners or the system files from the
+archive only if they were lost (steps 6–8). The DKMS Wi-Fi driver survives a code restore;
+rebuild (step 9) only after a kernel upgrade.

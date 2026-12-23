@@ -6,10 +6,24 @@ build-backend = "setuptools.build_meta"
 name = "sentinel"
 version = "0.1.0"
 requires-python = ">=3.11"
+# Exactly what the code imports: tests/core/test_contracts.py compares the two.
 dependencies = [
-  "scapy","python-nmap","fastapi","uvicorn[standard]","httpx","jinja2","weasyprint",
-  "pandas","numpy","scikit-learn","rich","pyyaml","python-dateutil","pyserial",
+  "fastapi", "starlette", "uvicorn[standard]", "jinja2", "markupsafe",
+  "weasyprint",            # PDF reports; without its system libraries HTML still works
+  "httpx", "python-nmap", "pyserial", "pyyaml", "rich",
+  "segno",                 # the front panel's Wi-Fi join codes (pure Python)
 ]
+
+[project.optional-dependencies]
+# pip install -e '.[dev]'
+dev = ["pytest", "scapy"]
+# For on-device models in plugins/ml. Nothing uses them yet, and they are by far the
+# heaviest packages (about 370 MB). A pickled model only loads in the scikit-learn version
+# it was trained with, so pin that one when a model lands.
+ml = ["scikit-learn", "numpy", "pandas"]
+# The screen and the buttons of the front panel (display/). Debian's own packages of these
+# do as well; the panel finds them.
+hw = ["spidev", "gpiozero", "lgpio", "pillow"]
 
 [project.scripts]
 sentinel = "core.cli:main"

@@ -9,15 +9,26 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import re
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
+from core import registry
 from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
-                             legacy_options, profile_wants_fingerprint,
+                             RETIRED_CATEGORIES, option_notes, profile_wants_fingerprint,
                              profile_wants_thorough_discovery,
-                             profile_wants_wide_ports, resolve_options)
-from core.workflows import load_workflows, profile_for
+                             profile_wants_wide_ports, resolve_options, step_switched_off)
+from core.gating import offensive_gate_ok
+from core.scope import parse_scope
+from core.workflows import depth_for, load_workflows
 from dashboard.manage import safe_path, valid_run_id
+
+log = logging.getLogger("sentinel.dashboard.launcher")
+
+# A setting that keeps its configured value unless it is chosen here. As a checkbox,
+# "unticked" would look the same as "not submitted", so "off" could never be told apart
+# from "leave it alone". `_resolve` rewrites the first label when the setting is off.
+_DEFAULT_ON_OFF = [("", "Default (on)"), ("on", "On"), ("off", "Off")]
 
 # Per-module option groups. `key` is the form field and the Config attribute.
 # kind: bool|int|choice|text. The one scan-scope control is `nmap_preset`; the
@@ -33,21 +44,60 @@ OPTION_GROUPS = {
                      ("deep", "Deep — all 65535 ports")],
          "help": "The one scan-scope control. Auto picks fast for a /24+ and full "
                  "for a single host; the Advanced fields below override it per field."},
-        # --- host discovery ---
+        # --- host discovery (core.hostdisc: how stage 1 decides which hosts exist) ---
+        # `tolerant`: a bad value never refuses the launch. It falls back to the configured
+        # one; only a number above the maximum is lowered to it.
+        {"key": "nmap_discovery_plan", "label": "Discovery plan", "kind": "choice",
+         "default": "", "group": "Host discovery", "impact": "more rounds → slower start",
+         "tolerant": True,
+         "choices": [("", "Auto (follows scan depth)"),
+                     ("quick", "Quick — faster sweeps, usually within a minute"),
+                     ("standard", "Standard — slower sweeps miss less, usually within 2 minutes"),
+                     ("thorough", "Thorough — slowest, three rounds or more, usually within "
+                                  "5 minutes"),
+                     ("classic", "Classic — the old single nmap ping pass")],
+         "help": "How hard the scan looks for hosts before it scans ports. One sweep "
+                 "misses hosts on Wi-Fi, so every plan except Classic combines several "
+                 "methods and repeats them while new hosts turn up. Auto uses Thorough for "
+                 "deep, paranoid and max."},
+        {"key": "nmap_discovery_memory", "label": "Remember hosts between scans",
+         "kind": "choice", "default": "", "group": "Host discovery", "impact": "faster",
+         "tolerant": True, "config_bool": True, "choices": _DEFAULT_ON_OFF,
+         "help": "Check the hosts that earlier scans saw on this network, one by one. A "
+                 "remembered host is listed only if it answers now. Not used by the "
+                 "Classic plan."},
+        {"key": "nmap_discovery_passive", "label": "Listen for hosts while scanning",
+         "kind": "choice", "default": "", "group": "Host discovery", "impact": "—",
+         "tolerant": True, "config_bool": True, "choices": _DEFAULT_ON_OFF,
+         "help": "Also count hosts that announce themselves on the network, including ones "
+                 "that join during the scan. Not used by the Classic plan."},
+        {"key": "nmap_identity",
+         "label": "Ask hosts for their names (NetBIOS / mDNS / UPnP / SNMP)",
+         "kind": "choice", "default": "", "group": "Host discovery", "root": True,
+         "impact": "about 10 s for a /24", "tolerant": True, "config_bool": True,
+         "choices": _DEFAULT_ON_OFF,
+         "help": "Sends each live host four small UDP queries that return its name and "
+                 "model. Needs privileged mode; without it this step is skipped."},
+        {"key": "nmap_script_timeout", "label": "Script timeout (s)", "kind": "int",
+         "default": 60, "min": 0, "max": 3600, "group": "Host discovery",
+         "impact": "higher → slower", "tolerant": True,
+         "help": "The longest any one nmap script may run against a host; 0 = no limit. "
+                 "Keeps a single stuck script from holding up the scan."},
         {"key": "nmap_ping_only", "label": "Ping sweep only (-sn)", "kind": "bool",
          "default": False, "group": "Host discovery", "impact": "fast",
          "help": "Only find live hosts; skip the port scan entirely."},
         {"key": "nmap_pn", "label": "Skip host discovery (-Pn)", "kind": "bool",
          "default": False, "group": "Host discovery", "impact": "much slower on a subnet",
-         "help": "Treat every address as up — much slower on a large CIDR."},
-        {"key": "nmap_thorough_discovery", "label": "Thorough host discovery", "kind": "choice",
+         "help": "Scan the target without looking for live hosts first — much slower on a "
+                 "large CIDR. With privileged mode nmap still leaves out, in a local range, "
+                 "every address that does not answer its ARP request."},
+        {"key": "nmap_thorough_discovery", "label": "Ping probe types", "kind": "choice",
          "default": "", "group": "Host discovery", "impact": "slightly slower discovery",
-         "choices": [("", "Auto — depth decides"), ("on", "Thorough (ICMP + TCP SYN/ACK + UDP)"),
+         "choices": [("", "Auto — depth decides"), ("on", "All (ICMP + TCP SYN/ACK + UDP)"),
                      ("off", "Default (ARP / ping)")],
-         "help": "Stage 1 probes every common way a host answers, so one that drops "
-                 "ping or those two default ports is still found. Auto turns it on for "
-                 "deep/paranoid/max depths. ARP still runs on-link, so a local /24 loses "
-                 "nothing either way."},
+         "help": "Which probes the nmap ping pass sends. All of them also find a host that "
+                 "drops ordinary pings. Auto turns them on for deep/paranoid/max depths. ARP "
+                 "still runs on-link, so a local /24 loses nothing either way."},
         # --- port selection ---
         {"key": "nmap_top_ports", "label": "Top ports", "kind": "int",
          "default": 0, "min": 0, "max": 65535, "group": "Ports",
@@ -61,6 +111,18 @@ OPTION_GROUPS = {
          "default": "", "maxlen": 200, "pattern": r"^[0-9,\-TUP:]*$", "group": "Ports",
          "impact": "varies",
          "help": "e.g. 22,80,443,8000-8100 — overrides top-ports when set."},
+        {"key": "nmap_full_sweep_small_devices", "label": "Full port sweep on small devices",
+         "kind": "choice", "default": "", "group": "Ports", "impact": "minutes per device",
+         "tolerant": True, "config_bool": True, "choices": _DEFAULT_ON_OFF,
+         "help": "Microcontrollers such as ESP devices can drop off the Wi-Fi during a long "
+                 "sweep. While this is off, they get their known ports, the priority list "
+                 "and the IoT ports instead of a range of more than 10,000, and of the NSE "
+                 "scripts only the light ones."},
+        {"key": "nmap_full_resweep_days", "label": "Repeat that sweep after (days)",
+         "kind": "int", "default": 7, "min": 0, "max": 365, "group": "Ports",
+         "impact": "fewer days → slower",
+         "help": "Only used while the option above is on: a small device that had all 65535 "
+                 "ports swept is not swept again for this many days. 0 = every time."},
         # --- scan technique (single choice) ---
         {"key": "nmap_scan_type", "label": "Technique(s)", "kind": "multichoice", "default": "",
          "group": "Scan technique", "impact": "UDP is very slow",
@@ -69,8 +131,8 @@ OPTION_GROUPS = {
                      ("udp", "UDP (-sU) — root, very slow"),
                      ("ack", "ACK / firewall map (-sA) — root")],
          "root_choices": ["syn", "udp", "ack"],
-         "help": "Tick one or more — they run together (e.g. SYN + UDP = -sS -sU). "
-                 "None ticked = auto (SYN if root, else TCP connect). nmap accepts only "
+         "help": "One or more; they run together (e.g. SYN + UDP = -sS -sU). "
+                 "None = auto (SYN if root, else TCP connect). nmap accepts only "
                  "one TCP scan type, so pick at most one of connect/syn/ack; udp can be "
                  "added alongside. SYN/UDP/ACK need raw sockets (root)."},
         {"key": "nmap_privileged", "label": "Privileged mode (-sS/-O)", "kind": "bool",
@@ -103,7 +165,9 @@ OPTION_GROUPS = {
          "group": "Timing", "impact": "T0 slow → T5 fastest", "from_settings": True,
          "choices": [("0", "T0 — paranoid"), ("1", "T1 — sneaky"), ("2", "T2 — polite"),
                      ("3", "T3 — normal"), ("4", "T4 — aggressive"), ("5", "T5 — insane")],
-         "help": "nmap -T template (0 slowest/stealthiest, 5 fastest). "
+         "help": "nmap's -T template (3 to 5: from its normal pace to its fastest). At T0, T1 "
+                 "and T2 the port scan sends at most 10, 30 or 100 packets/sec and checks "
+                 "only the most important ports of a very long range. "
                  "Pre-filled from Settings → change to override for this run."},
         {"key": "nmap_timeout", "label": "Per-host timeout (s)", "kind": "int",
          "default": 300, "min": 0, "max": 3600, "group": "Timing", "impact": "—",
@@ -125,8 +189,9 @@ OPTION_GROUPS = {
         {"key": "nmap_min_rate", "label": "Min packet rate (--min-rate)", "kind": "int",
          "default": 0, "min": 0, "max": 100000, "group": "Performance / detail",
          "impact": "higher → faster, noisier",
-         "help": "Force nmap to send at least N packets/sec. 0 = nmap decides. Raising "
-                 "it speeds up a big scan but is louder and can stress slow links."},
+         "help": "Force nmap to send at least N packets/sec. 0 = automatic. Raising "
+                 "it speeds up a big scan but is louder and can stress slow links. Over Wi-Fi "
+                 "a port scan sends at most 800 packets/sec, or N if that is more."},
         {"key": "nmap_max_retries", "label": "Max retries (--max-retries)", "kind": "choice",
          "default": "", "group": "Performance / detail", "impact": "higher → slower, thorougher",
          "choices": [("", "nmap default")] + [(str(i), str(i)) for i in range(0, 11)],
@@ -149,6 +214,28 @@ OPTION_GROUPS = {
         {"key": "wifi_iface", "label": "Adapter interface", "kind": "text", "default": "",
          "maxlen": 32, "pattern": r"^[A-Za-z0-9._:-]+$",
          "help": "Blank = auto-detect the RTL8188EUS USB adapter by driver/chipset."},
+        {"key": "wifi_own_networks", "label": "Your own networks", "kind": "text",
+         "default": "", "maxlen": 500, "pattern": r"^[^\x00-\x1f\x7f]*$",
+         "help": "Names or BSSIDs of the Wi-Fi networks that belong to your lab, separated by "
+                 "commas. Only your own networks are assessed. The one the appliance is "
+                 "connected to, and access points among the scanned hosts, always count."},
+    ],
+    "red.detect": [
+        {"key": "detect_max_ports_per_host", "label": "Web ports checked per host",
+         "kind": "int", "default": 20, "min": 1, "max": 1000, "impact": "more → slower",
+         "help": "At most this many web and TLS ports are checked on one host, here and in the "
+                 "ProjectDiscovery checks."},
+    ],
+    "red.pd_scan": [
+        {"key": "pd_nuclei_timeout_seconds", "label": "Nuclei: time per web server (s)",
+         "kind": "int", "default": 420, "min": 30, "max": 7200, "impact": "higher → slower",
+         "help": "Over Wi-Fi one takes about 4 minutes. When the time is up, nuclei stops and "
+                 "keeps what it found."},
+        {"key": "pd_nuclei_budget_seconds", "label": "Nuclei: time for the whole scan (s)",
+         "kind": "int", "default": 0, "min": 0, "max": 86400, "impact": "higher → slower",
+         "help": "0 = automatic: 30 minutes, or no limit when the enrichment time limit is 0. "
+                 "Under 30 s nuclei is skipped. As a follow-up it takes at most half of the "
+                 "enrichment time limit."},
     ],
     "blue.capture_tshark": [
         {"key": "capture_seconds", "label": "Duration (s)", "kind": "int",
@@ -157,7 +244,8 @@ OPTION_GROUPS = {
          "maxlen": 32, "pattern": r"^[A-Za-z0-9._:-]+$",
          "help": "Blank = auto (default route / first up)."},
         {"key": "capture_filter", "label": "BPF filter", "kind": "text", "default": "",
-         "maxlen": 200, "help": "e.g. 'not port 22' to exclude the SSH session."},
+         "maxlen": 200, "help": "Blank = only traffic of the hosts in the scan's scope. "
+                                "Example: not port 22 (leaves out an SSH session)."},
         {"key": "capture_max_packets", "label": "Max packets", "kind": "int",
          "default": 20000, "min": 1, "max": 10_000_000, "help": "Capture stop packet count."},
     ],
@@ -172,8 +260,8 @@ OPTION_GROUPS = {
                  "reliable way to run passive intel on a non-root appliance. Blank = live."},
         {"key": "passive_intel_scope", "label": "In-scope CIDR(s)", "kind": "text",
          "default": "", "maxlen": 200, "pattern": r"^[0-9A-Fa-f:.,/\s-]*$",
-         "help": "CIDR/IP list marked in-scope among what Zeek passively observes. "
-                 "Blank = nothing in scope (observed hosts are never actively probed)."},
+         "help": "Networks whose hosts may be followed up when Zeek hears them. "
+                 "Blank = the scan's own scope."},
     ],
     "blue.ids_monitor": [
         {"key": "ids_interface", "label": "Monitor interface", "kind": "text",
@@ -185,8 +273,31 @@ OPTION_GROUPS = {
          "help": "Absolute path to a .pcap to run the ruleset against offline. Blank = live."},
         {"key": "ids_scope", "label": "HOME_NET CIDR(s)", "kind": "text",
          "default": "", "maxlen": 200, "pattern": r"^[0-9A-Fa-f:.,/\s-]*$",
-         "help": "Suricata HOME_NET (the networks it defends). Blank = no active follow-up. "
+         "help": "Suricata's HOME_NET, the networks it defends. Blank = the scan's own scope. "
                  "Needs a cached ruleset first (run `sentinel ids-update`)."},
+    ],
+    "blue.esp_sensor": [
+        {"key": "esp_listen_seconds", "label": "Minimum listening time (s)", "kind": "int",
+         "default": 30, "min": 0, "max": 3600, "impact": "none in a longer scan",
+         "help": "While the dashboard's bridge is on, the sensor covers the scan from its "
+                 "start, so this only makes a shorter scan wait. With the bridge off it is "
+                 "how long the module itself listens."},
+        {"key": "esp_active_sweep", "label": "Sweep the 2.4 GHz band", "kind": "choice",
+         "default": "", "config_bool": True, "impact": "a few seconds",
+         "choices": _DEFAULT_ON_OFF,
+         "help": "Ask the sensor's two nRF24 radios which channels are busy. They only "
+                 "listen for this. Skipped while the radios were started by hand."},
+        {"key": "esp_scan_sweeps", "label": "Scan passes", "kind": "int",
+         "default": 50, "min": 0, "max": 200, "impact": "higher → slower, steadier figures",
+         "help": "Passes over the band for the sensor's `scan` command; 0 = do not send it. "
+                 "Below 20 passes in total the result is listed but not judged."},
+        {"key": "esp_search_sweeps", "label": "Search passes", "kind": "int",
+         "default": 20, "min": 0, "max": 200, "impact": "higher → slower",
+         "help": "The same for the sensor's `search` command; 0 = do not send it."},
+        {"key": "esp_lookback_seconds", "label": "Include earlier sensor data (s)",
+         "kind": "int", "default": 0, "min": 0, "max": 86400, "impact": "none",
+         "help": "Also use what the bridge recorded this long before the scan started. "
+                 "0 = only the scan's own time."},
     ],
 }
 
@@ -201,18 +312,90 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "capture_filter", "capture_max_packets",
                 "passive_intel_interface", "passive_intel_pcap", "passive_intel_scope",
                 "ids_interface", "ids_pcap", "ids_scope",
-                "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface")
+                "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface", "wifi_own_networks",
+                "esp_listen_seconds", "esp_scan_sweeps", "esp_search_sweeps",
+                "esp_lookback_seconds")
 
-# Form fields that carry a SECRET: they must never be persisted (the launch
-# sidecar, the schedule store, the run JSON, the report) or echoed back. Kept
-# OFF the options dict by construction — handled only by credentials_from_form /
-# apply_credentials, and scrubbed defensively in save_launch.
-SECRET_FORM_FIELDS = ("scan_credentials",)
+# Booleans offered as Default / On / Off (see _DEFAULT_ON_OFF).
+_DEFAULT_ON_KEYS = ("nmap_discovery_memory", "nmap_discovery_passive", "nmap_identity",
+                    "nmap_full_sweep_small_devices", "esp_active_sweep")
+
+# Whole numbers that config_from_options checks again, because options also come from old
+# re-run files and schedules: option -> the module whose group it is in.
+_CHECKED_INTS = {"nmap_script_timeout": "red.recon_nmap",
+                 "nmap_full_resweep_days": "red.recon_nmap",
+                 "detect_max_ports_per_host": "red.detect",
+                 "pd_nuclei_timeout_seconds": "red.pd_scan",
+                 "pd_nuclei_budget_seconds": "red.pd_scan"}
+
+# The web checks that workflows/triggers.yaml starts on what recon finds, from depth
+# "standard" up. Their options matter to every workflow with a recon step.
+FOLLOW_UPS = ("red.detect", "red.pd_scan")
+
+
+def option_spec(module: str, key: str) -> dict:
+    return next(s for s in OPTION_GROUPS[module] if s["key"] == key)
 
 
 def _steps(config, workflow: str) -> List[str]:
     wf = load_workflows(config).get(workflow)
     return wf.get("steps", []) if isinstance(wf, dict) else []
+
+
+def follow_ups(config, workflow: str) -> List[str]:
+    """The FOLLOW_UPS that `workflow` can start although they are not steps of it."""
+    steps = _steps(config, workflow)
+    if "red.recon_nmap" not in steps or not getattr(config, "triggers_enabled", True):
+        return []
+    return [m for m in FOLLOW_UPS if m not in steps]
+
+
+# The step that works on the service versions recon reads.
+_VERSIONS_FOR = "blue.vuln_match"
+
+
+def steps_to_run(config, workflow: str, options: dict) -> List[str]:
+    """The steps of `workflow`, without those whose categories `options` switch off."""
+    enrichment = enrichment_from_options(config, workflow, options)
+    return [s for s in _steps(config, workflow) if not step_switched_off(enrichment, s)]
+
+
+def _option_modules(config, workflow: str) -> List[str]:
+    """The modules whose options matter to `workflow`: its steps, then the follow-ups."""
+    return [m for m in [*_steps(config, workflow), *follow_ups(config, workflow)]
+            if m in OPTION_GROUPS]
+
+
+# --- names and descriptions for the page ----------------------------------
+def _module_title(name: str) -> str:
+    cls = registry.discover().get(name)
+    return (cls.manifest.display or cls.manifest.title) if cls else name
+
+
+def module_titles(config, workflow: str) -> dict:
+    """{module: its name} for the modules whose options `workflow` shows."""
+    return {m: _module_title(m) for m in _option_modules(config, workflow)}
+
+
+def workflow_descriptions(config) -> dict:
+    """{workflow: one plain line about it}: its own `description` in workflows.yaml, else
+    what it runs."""
+    out = {}
+    for name, wf in load_workflows(config).items():
+        wf = wf if isinstance(wf, dict) else {}
+        steps = wf.get("steps") if isinstance(wf.get("steps"), list) else []
+        out[name] = str(wf.get("description") or "").strip() or (
+            "Runs " + ", ".join(_module_title(str(s)) for s in steps) + "." if steps
+            else "Has no steps yet.")
+    return out
+
+
+def plan_view(plan) -> dict:
+    """A plan (core.goals.Plan) for the page: each step with the module's title."""
+    view = plan.as_dict()
+    for step in view["steps"]:
+        step["title"] = _module_title(step["module"])
+    return view
 
 
 # Inputs a module needs non-empty for a useful scan — the SAME definition the
@@ -231,7 +414,12 @@ def module_required(config, workflow: str) -> dict:
     required) so the frontend shows a truthful 'ready' / no indicator — never an
     invented one."""
     return {m: list(_MODULE_REQUIRED.get(m, []))
-            for m in _steps(config, workflow) if m in OPTION_GROUPS}
+            for m in _option_modules(config, workflow)}
+
+
+def needs_target(config, workflow: str) -> bool:
+    """Does this workflow scan a target? (Left blank, it is the appliance's network.)"""
+    return any("target" in keys for keys in module_required(config, workflow).values())
 
 
 # spec.key -> Config attr whose current value is the field's default (so Settings
@@ -241,13 +429,22 @@ _DEFAULT_FROM_CONFIG = {
     "nmap_broad_timeout_floor": "nmap_broad_timeout_floor",
     "nmap_top_ports": "nmap_top_ports",
     "nmap_timing": "nmap_timing", "nmap_privileged": "nmap_privileged",
+    "nmap_discovery_plan": "nmap_discovery_plan",
+    "nmap_script_timeout": "nmap_script_timeout",
+    "nmap_full_resweep_days": "nmap_full_resweep_days",
+    "detect_max_ports_per_host": "detect_max_ports_per_host",
+    "pd_nuclei_timeout_seconds": "pd_nuclei_timeout_seconds",
+    "pd_nuclei_budget_seconds": "pd_nuclei_budget_seconds",
     "capture_seconds": "capture_seconds", "capture_iface": "capture_iface",
     "capture_filter": "capture_filter", "capture_max_packets": "capture_max_packets",
     "passive_intel_interface": "passive_intel_interface",
     "passive_intel_pcap": "passive_intel_pcap", "passive_intel_scope": "passive_intel_scope",
     "ids_interface": "ids_interface", "ids_pcap": "ids_pcap", "ids_scope": "ids_scope",
     "wifi_scan_seconds": "wifi_scan_seconds", "wifi_scan_channel": "wifi_scan_channel",
-    "wifi_iface": "wifi_iface",
+    "wifi_iface": "wifi_iface", "wifi_own_networks": "wifi_own_networks",
+    "esp_listen_seconds": "esp_listen_seconds", "esp_scan_sweeps": "esp_scan_sweeps",
+    "esp_search_sweeps": "esp_search_sweeps",
+    "esp_lookback_seconds": "esp_lookback_seconds",
 }
 
 
@@ -256,14 +453,29 @@ def _resolve(spec: dict, config) -> dict:
     attr = _DEFAULT_FROM_CONFIG.get(spec["key"])
     if attr and hasattr(config, attr):
         s["default"] = getattr(config, attr)
+        if s["kind"] == "int":       # the configured value can always be submitted
+            s["min"], s["max"] = min(s["min"], s["default"]), max(s["max"], s["default"])
+    if s.get("config_bool") and not getattr(config, s["key"], True):
+        s["choices"] = [("", "Default (off)")] + list(s["choices"][1:])
     return s
 
 
 def workflow_option_groups(config, workflow: str) -> List[Tuple[str, list]]:
-    """[(module, specs)] for the modules in `workflow` that have options, with
+    """[(module, specs)] for the modules whose options matter to `workflow`, with
     each spec's default resolved from the current config."""
     return [(mod, [_resolve(s, config) for s in OPTION_GROUPS[mod]])
-            for mod in _steps(config, workflow) if mod in OPTION_GROUPS]
+            for mod in _option_modules(config, workflow)]
+
+
+def _in_range(spec: dict, value) -> Optional[int]:
+    """`value` as a whole number, lowered to the option's maximum. None when it cannot be
+    used, which includes one below the minimum: raised to it, -5 would become 0, and for
+    a limit that means "no limit"."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None if n < spec["min"] else min(n, spec["max"])
 
 
 def _parse_one(spec: dict, form: dict):
@@ -274,6 +486,9 @@ def _parse_one(spec: dict, form: dict):
     if kind == "int":
         if raw is None or raw == "":
             return int(spec["default"])
+        if spec.get("tolerant"):
+            n = _in_range(spec, raw)
+            return int(spec["default"]) if n is None else n
         try:
             n = int(raw)
         except (ValueError, TypeError):
@@ -283,9 +498,11 @@ def _parse_one(spec: dict, form: dict):
         return n
     if kind == "choice":
         choices = [c[0] for c in spec["choices"]]
-        if raw is None or raw == "":
+        if raw is None or (raw == "" and "" not in choices):
             return spec["default"]
         if raw not in choices:
+            if spec.get("tolerant"):
+                return spec["default"]
             raise ValueError(f"invalid {spec['label']}")
         return raw
     if kind == "multichoice":
@@ -313,22 +530,24 @@ def _parse_one(spec: dict, form: dict):
 
 
 # --- Scan Engine v4 enrichment knobs (per-run; routed through the SAME POST) --
-# Budget fields: form key -> (option key, min, max). Blank = use profile default.
+# Budget fields: form key -> (option key, label, max). 0 = no limit; blank = use profile
+# default.
 _ENRICH_BUDGETS = {
-    "en_max_depth": ("max_depth", 1, 50),
-    "en_max_total_tasks": ("max_total_tasks", 1, 100_000),
-    "en_wall_clock_seconds": ("wall_clock_seconds", 1, 86_400),
+    "en_max_depth": ("max_depth", "Follow-up depth", 50),
+    "en_max_total_tasks": ("max_total_tasks", "Follow-up tasks", 100_000),
+    "en_wall_clock_seconds": ("wall_clock_seconds", "Time limit", 86_400),
 }
 
 
 def _csv(raw):
-    """Parse a comma-separated form field; None when absent/blank (-> profile default)."""
+    """Parse a comma-separated form field; None when absent/blank (-> profile default).
+    "none" is how the page says that nothing is ticked."""
     if raw is None:
         return None
     raw = raw.strip()
     if raw == "":
         return None
-    return [p.strip() for p in raw.split(",") if p.strip()]
+    return [p.strip() for p in raw.split(",") if p.strip() not in ("", "none")]
 
 
 def parse_enrichment(form: dict) -> dict:
@@ -341,23 +560,23 @@ def parse_enrichment(form: dict) -> dict:
         if prof not in PROFILES:
             raise ValueError(f"invalid profile {prof!r}")
         out["profile"] = prof
-    for field_key, (opt_key, lo, hi) in _ENRICH_BUDGETS.items():
+    for field_key, (opt_key, label, hi) in _ENRICH_BUDGETS.items():
         raw = (form.get(field_key) or "").strip()
         if raw == "":
             continue
         try:
             n = int(raw)
         except (ValueError, TypeError):
-            raise ValueError(f"{opt_key} must be a whole number")
-        if n < lo or n > hi:
-            raise ValueError(f"{opt_key} must be between {lo} and {hi}")
+            raise ValueError(f"{label} must be a whole number")
+        if n < 0 or n > hi:
+            raise ValueError(f"{label} must be between 0 (no limit) and {hi}")
         out[opt_key] = n
     cats = _csv(form.get("en_categories"))
     if cats is not None:
-        bad = [c for c in cats if c not in ALL_CATEGORIES]
+        bad = [c for c in cats if c not in ALL_CATEGORIES | RETIRED_CATEGORIES]
         if bad:
             raise ValueError(f"unknown enrichment category: {', '.join(bad)}")
-        out["enabled_categories"] = cats
+        out["enabled_categories"] = [c for c in cats if c in ALL_CATEGORIES]
     nse = _csv(form.get("en_nse_categories"))
     if nse is not None:
         bad = [c for c in nse if c not in NSE_CATEGORY_CHOICES]
@@ -380,7 +599,6 @@ def parse_options(config, workflow: str, form: dict) -> dict:
     # L4: authorized scope (list of hosts/CIDRs). Present only when the form
     # carries a `scope` field; validated here so an invalid entry is a 400.
     if "scope" in form:
-        from core.scope import parse_scope
         opts["scope"] = parse_scope(form.get("scope", ""))
     # L5: alerting preference. The "alert" checkbox enables the existing notifier
     # for this run/schedule; optional condition selection (kev/chain/change).
@@ -395,17 +613,28 @@ def parse_options(config, workflow: str, form: dict) -> dict:
     return opts
 
 
+def refusal(error: ValueError, form: Optional[dict] = None) -> dict:
+    """Why a scan cannot be launched, as the scan page shows it: a sentence, and the
+    `field` it belongs to. That is "target", or with the `form` that parse_options refused
+    "scope" or "" (any other option)."""
+    text, field = str(error), "target"
+    if form is not None:
+        field = ""
+        try:
+            parse_scope(form.get("scope", ""))
+        except ValueError as e:
+            field = "scope" if str(e) == text else ""
+    return {"field": field, "text": text[:1].upper() + text[1:]}
+
+
 def _truthy(v) -> bool:
     return str(v).strip().lower() in ("1", "true", "on", "yes")
 
 
 def enrichment_from_options(core_config, workflow: str, options: dict):
-    """Build the per-run EnrichmentOptions from parsed launcher options.
-    Precedence: form profile+overrides > workflow's declared profile > default.
-    A workflow with no profile and no form profile -> legacy (every rule fires)."""
-    prof = options.get("profile") or profile_for(core_config, workflow)
-    if not prof:
-        return legacy_options(core_config)
+    """Build the per-run EnrichmentOptions from parsed launcher options: the depth of the
+    run (core.workflows.depth_for), and what the form changed about it."""
+    prof = depth_for(core_config, workflow, options.get("profile"))
     overrides = {k: options[k] for k in
                  ("max_depth", "max_total_tasks", "wall_clock_seconds",
                   "enabled_categories", "nse_categories")
@@ -413,36 +642,12 @@ def enrichment_from_options(core_config, workflow: str, options: dict):
     return resolve_options(profile=prof, overrides=overrides, config=core_config)
 
 
-def credentials_from_form(form: dict) -> str:
-    """The optional per-run credentials secret (user:pass) from the launch form, or
-    '' when absent/blank. Validated (length + user:pass shape) so a malformed value
-    is a 400, never a silent misconfig. The value NEVER enters the options dict —
-    the caller applies it onto the per-run Config via apply_credentials, so it is
-    not persisted to the launch sidecar, the schedule store, the run JSON, or the
-    report. Only used to flip core.credentials.has_credentials -> True so the
-    orchestrator's credentialed checks are not skipped at deep/paranoid/max depth."""
-    raw = (form.get("scan_credentials") or "").strip()
-    if not raw:
-        return ""
-    if len(raw) > 256:
-        raise ValueError("credentials are too long (max 256 characters)")
-    if ":" not in raw or not raw.split(":", 1)[0]:
-        raise ValueError("credentials must be in user:pass form")
-    return raw
-
-
-def apply_credentials(run_config, credentials: str):
-    """Return run_config with the per-run credentials secret applied (no mutation of
-    the passed config). '' leaves it unchanged. The secret lives ONLY on this
-    in-memory per-run Config, never on disk."""
-    if not credentials:
-        return run_config
-    return dataclasses.replace(run_config, scan_credentials=credentials)
-
-
-def config_from_options(core_config, options: dict, target: str = ""):
+def config_from_options(core_config, options: dict, target: str = "", workflow: str = ""):
     """Return a COPY of core_config with per-run overrides applied (no mutation).
-    `target` (optional) lets blank scope fields fall back to the scanned network."""
+    `target` (optional) lets blank scope fields fall back to the scanned network.
+    options["profile"] is how deep recon goes. It is not looked up here: whoever starts a
+    run settles it first (core.workflows.depth_for). `workflow`: what will run, for what
+    its steps need from recon."""
     overrides = {}
     # tristate choices "" / "on" / "off" -> None / True / False
     _tri = {"": None, "on": True, "off": False}
@@ -461,14 +666,16 @@ def config_from_options(core_config, options: dict, target: str = ""):
         if k in options:
             overrides[k] = options[k]
     # Enrichment profile -> recon depth (the master link). A deep/paranoid/max run
-    # NEEDS service versions (-sV) and OS (-O): without them vuln_match, cve_verify,
-    # exploit_lookup and os_fingerprint are all starved. Two-phase keeps -sV cheap
-    # (stage 3 probes only the open ports). Derive ONLY when the operator left the
-    # control unset (None) — an explicit on/off always wins. Mirrored for the CLI by
-    # recon reading these same flags; this is the dashboard/scheduler path.
-    if profile_wants_fingerprint(options.get("profile", "")):
-        if overrides.get("nmap_version") is None:
-            overrides["nmap_version"] = True
+    # NEEDS service versions (-sV) and OS (-O): without them vuln_match, cve_verify and
+    # exploit_lookup are all starved. A workflow that looks up CVEs as one of its steps
+    # needs the versions at every depth. Two-phase keeps -sV cheap (stage 4 probes only
+    # the open ports). Derive ONLY when the operator left the control unset (None) — an
+    # explicit on/off always wins.
+    deep = profile_wants_fingerprint(options.get("profile", ""))
+    if overrides.get("nmap_version") is None and (deep or (
+            workflow and _VERSIONS_FOR in steps_to_run(core_config, workflow, options))):
+        overrides["nmap_version"] = True
+    if deep:
         priv = overrides.get("nmap_privileged",
                              getattr(core_config, "nmap_privileged", False))
         if overrides.get("nmap_os") is None and priv:
@@ -482,14 +689,14 @@ def config_from_options(core_config, options: dict, target: str = ""):
     if profile_wants_wide_ports(options.get("profile", "")):
         _allp = bool(overrides.get("nmap_all_ports",
                                    getattr(core_config, "nmap_all_ports", False)))
-        _spec = str(overrides.get("nmap_port_spec",
-                                  getattr(core_config, "nmap_port_spec", "")) or "").strip()
+        _ports = str(overrides.get("nmap_port_spec",
+                                   getattr(core_config, "nmap_port_spec", "")) or "").strip()
         try:
             _topn = int(overrides.get("nmap_top_ports",
                                       getattr(core_config, "nmap_top_ports", 0)) or 0)
         except (TypeError, ValueError):
             _topn = 0
-        if not _allp and not _spec and _topn <= 0:
+        if not _allp and not _ports and _topn <= 0:
             overrides["nmap_all_ports"] = True
     # Host-discovery thoroughness (tristate "" auto / on / off). Auto derives from the
     # profile — deep/paranoid/max probe every way (ICMP + TCP SYN/ACK + UDP) so a
@@ -502,8 +709,30 @@ def config_from_options(core_config, options: dict, target: str = ""):
         overrides["nmap_thorough_discovery"] = False
     elif profile_wants_thorough_discovery(options.get("profile", "")):
         overrides["nmap_thorough_discovery"] = True
-    if "scope" in options:                    # L4 authorized scope (list)
-        overrides["scope"] = list(options["scope"] or [])
+    # Discovery engine knobs. Options can come from an old re-run file or schedule, so
+    # they are checked again here: anything unusable leaves the configured value alone.
+    if "nmap_discovery_plan" in options:
+        plan = str(options["nmap_discovery_plan"] or "").strip().lower()
+        spec = option_spec("red.recon_nmap", "nmap_discovery_plan")
+        if plan in {value for value, _label in spec["choices"]}:
+            overrides["nmap_discovery_plan"] = plan
+    for k in _DEFAULT_ON_KEYS:                # "" = not chosen -> the configured default
+        v = str(options.get(k, "")).strip().lower()
+        if v in ("on", "true", "1"):
+            overrides[k] = True
+        elif v in ("off", "false", "0"):
+            overrides[k] = False
+    for k, module in _CHECKED_INTS.items():
+        n = _in_range(_resolve(option_spec(module, k), core_config), options.get(k))
+        if n is not None:
+            overrides[k] = n
+    # L4 authorized scope. Left blank it stays as configured (SENTINEL_SCOPE): a field
+    # nobody filled in must not lift a limit that somebody set. A damaged one in a stored
+    # launch raises (ValueError) for the same reason.
+    scope = options.get("scope") or []
+    scope = parse_scope(scope if isinstance(scope, (list, tuple)) else str(scope))
+    if scope:
+        overrides["scope"] = scope
     # Blank-input fallbacks (user ask: "default inputs in case it's blank").
     # 1) A blank authorized scope falls back to the scanned target, so active
     #    follow-ups aren't silently fail-closed on a lab run (lab-auth is on by
@@ -531,6 +760,8 @@ def config_from_options(core_config, options: dict, target: str = ""):
 _HEAVY_CAPTURE_STEPS = frozenset({
     "blue.capture_tshark", "blue.passive_intel", "blue.ids_monitor",
     "blue.kismet_monitor"})
+# What these hear inside the scope starts the FOLLOW_UPS as well.
+_HEARS_SERVICES = frozenset({"blue.passive_intel", "blue.ids_monitor"})
 _ORDER = ("fast", "moderate", "slow", "very-slow")
 
 
@@ -541,13 +772,21 @@ def global_estimate(core_config, workflow: str, options: dict, target: str = "")
     {category, drivers, intrusive} — honest relative scope, never fake minutes.
     Never raises (the estimate must not break the page)."""
     from plugins.red.recon_nmap import estimate_cost
-    from core.nse import NSE_CATEGORY_META, DANGEROUS_NSE_CATEGORIES
+    from core.nse import (CRASH_TIER_NSE_CATEGORIES, NSE_CATEGORY_META,
+                          permitted_categories)
 
     try:
-        cfg = config_from_options(core_config, options)
-        base = estimate_cost(cfg, target or "")
+        steps = steps_to_run(core_config, workflow, options)
     except Exception:  # noqa: BLE001
-        base = {"category": "moderate", "drivers": [], "intrusive": False}
+        steps = []
+    recon = "red.recon_nmap" in steps
+    options = {**options, "profile": depth_for(core_config, workflow, options.get("profile"))}
+    cfg, base = None, {"category": "moderate", "drivers": [], "intrusive": False}
+    try:
+        cfg = config_from_options(core_config, options, workflow=workflow)
+        base = estimate_cost(cfg, target or "") if recon else {**base, "category": "fast"}
+    except Exception:  # noqa: BLE001 — e.g. a damaged stored launch
+        pass
     idx = _ORDER.index(base["category"]) if base.get("category") in _ORDER else 1
     drivers = list(base.get("drivers", []))
     intrusive = bool(base.get("intrusive"))
@@ -557,65 +796,53 @@ def global_estimate(core_config, workflow: str, options: dict, target: str = "")
         idx = max(idx, _ORDER.index(level))
 
     try:
-        steps = _steps(core_config, workflow)
-    except Exception:  # noqa: BLE001
-        steps = []
-
-    # Enrichment contributes only when the workflow actually enriches (a profile is
-    # in play). A no-profile/legacy workflow (quick_recon, full_audit) adds nothing.
-    enr = None
-    try:
-        if options.get("profile") or profile_for(core_config, workflow):
-            enr = enrichment_from_options(core_config, workflow, options)
+        enr = enrichment_from_options(core_config, workflow, options)
     except Exception:  # noqa: BLE001
         enr = None
-    if enr is not None and getattr(enr, "profile", ""):
-        prof = enr.profile
-        cats = set(getattr(enr, "enabled_categories", ()) or ())
-        drivers.append(f"{prof} enrichment")
-        if prof == "deep":
-            bump("slow")
-        elif prof in ("paranoid", "max"):
-            bump("very-slow")
+    if enr is not None:
+        prof, cats = enr.profile, enr.enabled_categories
+
+        def does(category: str, module: str) -> bool:
+            """Will this run do that, as a follow-up or within a step of the workflow?"""
+            return category in cats or (module in steps and category not in enr.switched_off)
+
+        if cats:
+            drivers.append(f"{prof} enrichment")
+            bump({"deep": "slow", "paranoid": "very-slow", "max": "very-slow"}.get(prof, "fast"))
         if "fixpoint_loop" in cats:
-            if (getattr(enr, "max_total_tasks", 1) or 0) == 0 or \
-               (getattr(enr, "wall_clock_seconds", 1) or 0) == 0:
+            if not enr.max_total_tasks and not enr.wall_clock_seconds:
                 drivers.append("uncapped enrichment (runs to convergence)")
             else:
                 drivers.append("iterative enrichment (fixpoint loop)")
             bump("slow")
-        if "nse" in cats:
-            nse = sorted(getattr(enr, "nse_categories", ()) or ())
-            if nse:
-                danger = [c for c in nse if c in DANGEROUS_NSE_CATEGORIES]
-                caution = [c for c in nse
-                           if NSE_CATEGORY_META.get(c, {}).get("danger") == "caution"]
-                label = "NSE: %d categor%s" % (len(nse), "y" if len(nse) == 1 else "ies")
-                if danger:
-                    label += " incl. %d crash-risk" % len(danger)
-                drivers.append(label)
-                bump("slow")
-                if danger:
-                    bump("very-slow")
-                    intrusive = True
-                elif caution:
-                    intrusive = True
-        if "cve_verify" in cats:
+        nse = permitted_categories(enr.nse_categories, gate_ok=offensive_gate_ok(core_config)) \
+            if does("nse", "red.nse_enum") else []
+        if nse:
+            crash = CRASH_TIER_NSE_CATEGORIES & set(nse)
+            drivers.append("NSE: %d categor%s" % (len(nse), "y" if len(nse) == 1 else "ies")
+                           + (f" incl. {len(crash)} crash-risk" if crash else ""))
+            bump("very-slow" if crash else "slow")
+            intrusive = intrusive or any(NSE_CATEGORY_META[c]["danger"] for c in nse)
+        if does("cve_verify", "red.cve_verify"):
             drivers.append("active CVE verification (nuclei)")
             bump("slow")
             intrusive = True
-        if "vhost" in cats:
+        if does("vhost", "red.vhost_enum"):
             drivers.append("virtual-host probing")
-        if {"cert_discovery", "dns_discovery"} & cats:
+        if any(does(c, "red.name_discovery") for c in ("cert_discovery", "dns_discovery")):
             drivers.append("cert/DNS target discovery")
-        if getattr(enr, "credentialed", False):
-            drivers.append("credentialed checks")
 
     if _HEAVY_CAPTURE_STEPS & set(steps):
         drivers.append("timed passive capture")
         bump("slow")
-    if "red.pd_scan" in steps:
+    if "red.pd_scan" in steps or (enr is not None and enr.category_on("detect")
+                                  and "red.pd_scan" in follow_ups(core_config, workflow)):
         drivers.append("active web probing (httpx/nuclei)")
+        bump("slow")
+        intrusive = True
+    elif enr is not None and enr.category_on("detect") and _HEARS_SERVICES & set(steps) \
+            and cfg is not None and cfg.triggers_enabled and (cfg.scope or target):
+        drivers.append("active web probing of hosts heard in your scope (httpx/nuclei)")
         bump("slow")
         intrusive = True
 
@@ -623,18 +850,86 @@ def global_estimate(core_config, workflow: str, options: dict, target: str = "")
     for d in drivers:
         if d not in seen:
             seen.append(d)
-    out = {"category": _ORDER[idx], "drivers": seen, "intrusive": intrusive}
+    out = {"category": _ORDER[idx], "drivers": seen, "intrusive": intrusive,
+           "notes": option_notes(enr, steps) if enr is not None else []}
     # Effective recon settings (so the launcher reflects the derived -sV / -O /
     # technique / ports the profile+preset+depth decide). Only when recon runs.
-    if "red.recon_nmap" in steps:
+    if recon and cfg is not None:
         try:
             from plugins.red.recon_nmap import effective_recon
             eff = effective_recon(cfg, target or "")
-        except Exception:  # noqa: BLE001
-            eff = {}
-        if eff:
-            out["effective"] = eff
+            if eff:
+                eff = {**eff, "timing_note": _timing_note(eff), "probes": _probe_types(eff),
+                       "rate_note": _rate_note(eff),
+                       "version_note": "the CVE lookup needs the versions"
+                       if eff["version"] and _VERSIONS_FOR in steps else ""}
+                out["effective"] = {**eff, "readout": _readout(eff, cfg.nmap_ping_only)}
+                every = "all 65535"
+                if ("quick" in (options["profile"], cfg.nmap_preset) and eff["ports"] == every
+                        and not cfg.nmap_ping_only
+                        and cfg.nmap_top_ports == core_config.nmap_top_ports
+                        and effective_recon(dataclasses.replace(cfg, nmap_top_ports=0),
+                                            target or "")["ports"] != every):
+                    out["notes"].append(
+                        "This quick scan checks every port, because \"Default top-ports\" on the "
+                        f"Settings page is {cfg.nmap_top_ports}. For a quicker scan enter a "
+                        "smaller number under \"Top ports\", or change that default.")
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not work out the recon settings: %s", e)
     return out
+
+
+def _timing_note(eff: dict) -> str:
+    """Why the timing that will run is not the T5 that was asked for, or how long a gentle
+    one takes ("" for the others)."""
+    if not eff.get("timing_clamped"):
+        return eff["gentle_time"]
+    why = ("the target is reached over Wi-Fi" if eff.get("wireless")
+           else "the target is large")
+    return f"T5 lowered to T{eff.get('timing') or 4} because {why}"
+
+
+def _probe_types(eff: dict) -> str:
+    """Which probes the nmap ping pass will send. "" when there is no such pass: with -Pn,
+    and for one host. Only then does the discovery text not start with the plan's name."""
+    if not eff["discovery"].startswith(eff["discovery_plan"]):
+        return ""
+    return "all probe types" if eff["thorough_discovery"] else "default probes"
+
+
+def _rate_note(eff: dict) -> str:
+    """How fast recon will send, where something limits it ("" = nmap decides)."""
+    if eff["max_rate"]:                  # it holds for the automatic minimum too
+        return f"at most {eff['max_rate']} packets/s {eff['max_rate_why']}"
+    if eff["min_rate_derived"]:          # recon asks less of a single host
+        return f"automatic minimum rate (about {eff['min_rate']} packets/s)"
+    return f"at least {eff['min_rate']} packets/s" if eff["min_rate"] else ""
+
+
+def _readout(eff: dict, ping_only: bool) -> str:
+    """The "what will run" line under the estimate: one text for the first render and for
+    every update."""
+    def state(on) -> str:
+        return "on" if on else "off"
+
+    parts = list(eff["techniques"])
+    if not ping_only:
+        parts += [f"ports: {eff['ports']}", f"service detection {state(eff['version'])}"
+                  + (f" ({eff['version_note']})" if eff["version_note"] else ""),
+                  f"OS {state(eff['os'])}"]
+        if eff["intensity"] is not None:
+            parts.append(f"intensity {eff['intensity']}")
+        if eff["scripts"]:
+            parts.append("NSE scripts")
+        if eff["small_devices"]:
+            parts.append(f"small devices: {eff['small_devices']}")
+    if eff["timing"]:
+        parts.append(f"T{eff['timing']}"
+                     + (f" ({eff['timing_note']})" if eff["timing_note"] else ""))
+    if eff["rate_note"]:
+        parts.append(eff["rate_note"])
+    parts += [f"host discovery: {eff['discovery']}", f"names pass {state(eff['identity'])}"]
+    return "Recon: " + " · ".join(parts)
 
 
 # --- launch sidecar (for re-run prefill) ----------------------------------
@@ -645,12 +940,9 @@ def save_launch(config, run_id: str, workflow: str, target: str, options: dict) 
     if not p:
         return
     config.reports_dir.mkdir(parents=True, exist_ok=True)
-    # Defense-in-depth: a secret must never reach the sidecar even if a caller
-    # mistakenly folded one into options (credentials ride a separate path).
-    safe_opts = {k: v for k, v in (options or {}).items() if k not in SECRET_FORM_FIELDS}
     try:
         p.write_text(json.dumps({"workflow": workflow, "target": target,
-                                 "options": safe_opts}), encoding="utf-8")
+                                 "options": options or {}}), encoding="utf-8")
     except OSError:
         pass
 

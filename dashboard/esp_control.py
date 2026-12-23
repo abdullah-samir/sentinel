@@ -22,13 +22,14 @@ import asyncio
 import json
 from typing import Any, Optional
 
+from core.esp_link import MAX_COMMAND_CHARS, channel_series
 from dashboard.live import sse
 
 # The firmware console silently truncates past CONSOLE_BUF-1 chars (a 48-byte
 # buffer here -> 47) and past CONSOLE_MAX_TOKENS whitespace tokens. The dashboard
 # enforces length only; the firmware enforces the token count. New commands must
-# stay <= 4 tokens. Set this to match your firmware's CONSOLE_BUF - 1.
-ESP_CMD_MAX_LEN = 47
+# stay <= 4 tokens. Matches the firmware's CONSOLE_BUF - 1.
+ESP_CMD_MAX_LEN = MAX_COMMAND_CHARS
 
 # Data-driven convenience buttons. Adding an entry renders a button — nothing else
 # changes. `arg` (optional) renders a bounded number input appended to `cmd`. These
@@ -80,38 +81,10 @@ def sanitize_command(raw: Any) -> str:
 def esp_chart_series(scan_result: Any) -> list[dict]:
     """Flatten a scan_result into [{'mhz': int, 'value': int}] sorted by mhz.
 
-    Real firmware shape: {'modules':[{'hits':[{'ch','freq','hits'}, ...]}, ...]}.
-    Also accepts an older flat {'channels':[{'mhz','rpd','hits'}, ...]}.
-    value = hits if present, else rpd, else 0; duplicate freqs are summed.
-    Missing/short/empty or non-dict input -> [] (the chart shows its placeholder)."""
-    if not isinstance(scan_result, dict):
-        return []
-    rows: list[dict] = []
-    mods = scan_result.get("modules")
-    if isinstance(mods, list):
-        for m in mods:
-            hits = m.get("hits") if isinstance(m, dict) else None
-            if isinstance(hits, list):
-                rows.extend(h for h in hits if isinstance(h, dict))
-    chans = scan_result.get("channels")
-    if isinstance(chans, list):
-        rows.extend(h for h in chans if isinstance(h, dict))
-    agg: dict[int, int] = {}
-    for h in rows:
-        mhz = h.get("freq", h.get("mhz"))
-        if mhz is None:
-            continue
-        try:
-            mhz = int(mhz)
-        except (TypeError, ValueError):
-            continue
-        val = h.get("hits", h.get("rpd", 0))
-        try:
-            val = int(val)
-        except (TypeError, ValueError):
-            val = 0
-        agg[mhz] = agg.get(mhz, 0) + val
-    return [{"mhz": k, "value": agg[k]} for k in sorted(agg)]
+    The counting is :func:`core.esp_link.channel_series`, which the scan's report uses
+    too, so the chart and the report cannot disagree. Missing/short/empty or non-dict
+    input -> [] (the chart shows its placeholder)."""
+    return channel_series(scan_result)
 
 
 # Human titles for the detector's five alert types (matches plugins/blue/esp_sensor).

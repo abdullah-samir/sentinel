@@ -1,39 +1,142 @@
 {% extends "base.html" %}
-{% block title %}Host {{ host.ip }}{% endblock %}
-{% block content %}
-<p style="margin:0 0 10px"><a href="/assets">&larr; Assets</a></p>
-<h1 class="mono copyable" style="display:inline-block">{{ host.ip }}</h1>
-<div class="panel">
-  <div class="cards">
-    <div class="card"><div class="n mono{{ ' copyable' if host.mac }}" style="font-size:16px">{{ host.mac or "—" }}</div><div class="l">MAC</div></div>
-    <div class="card"><div class="n" style="font-size:16px">{{ host.vendor or "—" }}</div><div class="l">Vendor</div></div>
-    <div class="card"><div class="n mono" style="font-size:16px">{{ host.hostname or "—" }}</div><div class="l">Hostname</div></div>
-    <div class="card"><div class="n"><span class="sev" style="color:{{ sev_color[host.worst] }}">{{ host.worst }}</span></div><div class="l">Worst severity</div></div>
-    <div class="card"><div class="n">{{ host.times_seen }}</div><div class="l">Times seen</div></div>
-  </div>
-  <div class="muted" style="font-size:13px">
-    IPs: <span class="mono">{{ host.ips|join(', ') }}</span> ·
-    open ports: <span class="mono">{{ host.open_ports|join(', ') if host.open_ports else "none" }}</span></div>
-</div>
-
-<div class="panel">
-  <h2>History ({{ host.history|length }} appearances)</h2>
+{% from "_icons.html" import icon %}
+{% set is_host = host.kind == 'host' %}
+{% block title %}{{ dev.title if dev else host.label ~ ' ' ~ host.ip }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/assets.css?v={{ asset_v }}">{% endblock %}
+{% macro when(ts) %}<time datetime="{{ ts }}">{{ ts }}</time>{% endmacro %}
+{% macro risk(sev, nothing='Nothing found') %}<span class="risk risk-{{ sev }}">{{ nothing if sev == 'info' else sev|capitalize }}</span>{% endmacro %}
+{% macro findings_table(rows, still_open=true) %}
   <div class="table-wrap">
-  <table>
-    <thead><tr><th>Started</th><th>Run</th><th>Workflow</th><th>IP</th><th>Open ports</th><th>Worst</th></tr></thead>
+  <table class="stacktable">
+    <thead><tr><th>Severity</th><th>Finding</th><th>Found by</th><th>Reported</th></tr></thead>
     <tbody>
-      {% for h in host.history %}
+      {% for f in rows[:200] %}
       <tr>
-        <td class="mono"><time datetime="{{ h.started_at }}">{{ h.started_at }}</time></td>
-        <td class="mono"><a href="/run/{{ h.run_id }}">{{ h.run_id }}</a></td>
-        <td>{{ h.workflow }}</td>
-        <td class="mono">{{ h.ip }}</td>
-        <td class="mono">{{ h.open_ports|join(', ') if h.open_ports else "—" }}</td>
-        <td><span class="sev" style="color:{{ sev_color[h.worst] }}">{{ h.worst }}</span></td>
+        <td data-label="Severity">{{ risk(f.severity, 'Info') }}</td>
+        <td data-label="Finding">{{ f.title }}{% if f.detail %}<div class="dev-sub" style="overflow-wrap:anywhere">{{ f.detail|truncate(240) }}</div>{% endif %}</td>
+        <td class="muted" data-label="Found by" title="{{ f.module }}">{{ f.module|module_label }}</td>
+        <td data-label="Reported"><a href="/run/{{ f.run_id }}">{{ when(f.started_at) }}</a>
+          {%- if f.gone_at %}<div class="dev-sub">gone by {{ when(f.gone_at) }}</div>{% elif f.unchecked and still_open %}<div class="dev-sub">not checked again since</div>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
+  {% if rows|length > 200 %}<p class="muted">{{ rows|length - 200 }} more are in the run reports.</p>{% endif %}
+{% endmacro %}
+{% macro history_rows(rows) %}{% for h in rows %}
+  <tr>
+    <td data-label="When"><a href="/run/{{ h.run_id }}">{{ when(h.started_at) }}</a></td>
+    <td data-label="Scan">{{ h.workflow|workflow_title }}</td>
+    {% if is_host %}<td class="mono" data-label="Address">{{ h.ip }}</td>
+    <td class="mono" data-label="Open ports">{% if h.scanned %}{{ h.open_ports|join(', ') or "none" }}{% else %}<span class="muted">not checked{% if h.open_ports %}, heard {{ h.open_ports|join(', ') }}{% endif %}</span>{% endif %}</td>{% endif %}
+    <td data-label="Worst finding">{{ risk(h.worst) if h.scanned or h.worst != 'info' or not is_host else risk(h.worst, 'Not checked') }}</td>
+  </tr>{% endfor %}{% endmacro %}
+
+{% block content %}
+<div class="assets-page">
+<p style="margin:0 0 12px"><a href="/assets{{ '?view=wifi' if host.kind.startswith('wifi') else '?view=sensors' if not is_host }}">&larr; Assets</a></p>
+{% if dev %}
+<header class="one-head kind-{{ dev.group }}">
+  <span class="dev-ico" aria-hidden="true">{{ icon(dev.icon) }}</span>
+  <div><h1>{{ dev.title }}{% if dev.new %} <span class="tag tag-new">New</span>{% endif %}</h1>
+    <p>{{ dev.what or dev.kind_label }} · {% if dev.state == 'here' %}here when last checked{% else %}last seen {{ when(host.last_seen) }}{{ ' on another network' if dev.elsewhere }}{% endif %}</p></div>
+  {% set on_map = {'device': dev.key} if dev.state == 'here' else {'run': host.history[0].run_id, 'device': dev.key} %}
+  <a class="btn sm to-map" href="/topology?{{ on_map|urlencode }}">{{ icon('radar') }} Show on the map</a>
+</header>
+<dl class="panel facts">
+  <div><dt>Address</dt><dd class="mono"><span class="copyable">{{ dev.ip }}</span>
+    {% if not dev.ip_now %}<div class="dev-sub">its last one; another device uses it now</div>{% endif %}
+    {% if dev.former_ips %}<div class="dev-sub">earlier {{ dev.former_ips|join(', ') }}</div>{% endif %}</dd></div>
+  {% if dev.kind != 'appliance' %}<div><dt>Hardware address</dt><dd class="mono">{% if dev.mac %}<span class="copyable">{{ dev.mac }}</span>{% else %}unknown{% endif %}
+    <div class="dev-sub">{% if dev.vendor %}{{ dev.vendor }}{% elif dev.private_mac %}made up by the device, as phones do so that they cannot be followed{% endif %}</div></dd></div>{% endif %}
+  <div><dt>Operating system</dt><dd>{{ host.os_guess or 'unknown' }}{% if host.os_match %}<div class="dev-sub">nmap's guess from how it answers ({{ host.os_match }}% match)</div>{% endif %}</dd></div>
+  <div><dt>Worst finding</dt><dd>{{ risk(host.current_worst, 'Nothing found' if dev.scanned else 'Not checked') }}{% if host.worst != host.current_worst %}<div class="dev-sub">ever: {{ host.worst }}</div>{% endif %}</dd></div>
+  <div><dt>Seen</dt><dd>{{ host.times_seen }} time{{ '' if host.times_seen == 1 else 's' }}<div class="dev-sub">first {{ when(host.first_seen) }}, last {{ when(host.last_seen) }}</div></dd></div>
+</dl>
+<section class="panel about">
+  <h2>About this device</h2>
+  {% if not readonly and dev.kind != 'appliance' %}
+  <form class="name-form" method="post" action="/assets/name">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="key" value="{{ dev.key }}">
+    <label for="own-name">Your name for it</label>
+    <input id="own-name" name="name" value="{{ dev.given }}" maxlength="40" autocomplete="off" placeholder="{{ 'for example: my phone' if dev.group in ('personal', 'unknown') else dev.title }}">
+    <button class="btn sm" type="submit">Save</button>
+    {% if dev.given %}<span class="dev-sub">Save it empty to go back to what the scans call it.</span>{% endif %}
+  </form>
+  {% endif %}
+  <p>{{ dev.about }}</p>
+  {% if dev.kind == 'appliance' %}
+  {% if dev.radios %}<p><b>Its Wi-Fi adapters were heard as:</b> {% for r in dev.radios[:6] %}<a class="mono" href="{{ r.href }}">{{ r.key }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% else %}
+  {% if dev.kind != 'unknown' %}<p><b>How it was recognised:</b> {{ dev.why }}</p>{% endif %}
+  {% if host.names %}<p><b>Names it goes by:</b> {% for n in host.names %}<span class="mono">{{ n.name }}</span>{% if n.source %} ({{ n.source }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if host.found_by %}<p><b>How it was found:</b> {{ host.found_by|join(', ') }}</p>{% endif %}
+  {% if dev.provides %}<p><b>Provides the Wi-Fi network:</b> {{ dev.provides|join(', ') }}</p>{% endif %}
+  {% if host.on_wifi %}<p><b>Wi-Fi connection:</b> {% if host.on_wifi.ssid %}network {{ host.on_wifi.ssid }}{% else %}network unknown{% endif %}{% if host.on_wifi.channel %}, channel {{ host.on_wifi.channel }}{% endif %}{% if host.on_wifi.signal %}, signal {{ host.on_wifi.signal }} dBm{% endif %} (heard {{ when(host.on_wifi.started_at) }})</p>{% endif %}
+  {% if dev.radios %}<p><b>Heard on Wi-Fi as:</b> {% for r in dev.radios[:6] %}<a href="{{ r.href }}">{% if r.ssid and r.label == 'Wi-Fi access point' %}network {{ r.ssid }}{% else %}<span class="mono">{{ r.key }}</span>{% endif %}</a> ({{ when(r.last_seen) }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% endif %}
+  {% if dev.twin %}<p><b>Same name as:</b> <a href="{{ dev.twin.href }}">{{ dev.twin.ip }}</a>, perhaps {{ dev.twin.why }}.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Open ports ({{ host.services|length }})</h2>
+  {% set heard = host.services|selectattr('heard')|list %}
+  {% if host.scan %}
+  <p class="muted" style="font-size:13px;margin-top:0">From the port scan of <a href="/run/{{ host.scan.run_id }}">{{ when(host.scan.started_at) }}</a>{% if host.scan.partial %}, which did not get to the end on this device, so there may be more{% endif %}.
+    {{ 'Marked “heard”: seen in use since then, not scanned. ' if heard }}
+    {{- 'Marked “not checked since”: found open by an earlier scan, and no later one checked that port. ' if host.services|selectattr('unchecked')|list }}
+    {%- if host.earlier_ports %}Open in earlier scans only: <span class="mono">{{ host.earlier_ports|join(', ') }}</span>.{% endif %}</p>
+  {% else %}<p>No scan has checked the ports of this device yet, so its open ports are unknown.{% if heard %} These were heard in use on the network:{% endif %}</p>{% endif %}
+  {% if host.services %}
+  {% set versions = host.services|selectattr('version')|list %}
+  <div class="table-wrap"><table class="stacktable">
+    <thead><tr><th>Port</th><th>Service</th>{% if versions %}<th>Software and version</th>{% endif %}</tr></thead>
+    <tbody>{% for s in host.services %}<tr>
+        <td class="mono" data-label="Port">{{ s.port }}/{{ s.proto }}</td>
+        <td data-label="Service">{{ service_word(s) or s.service or "—" }}{% if s.heard %} <span class="tag tag-heard">heard</span>{% elif s.unchecked %} <span class="tag tag-heard">not checked since {{ when(s.unchecked) }}</span>{% endif %}</td>
+        {% if versions %}<td data-label="Software and version">{{ s.version or "—" }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+  {% elif host.scan %}<p>No open port was found.</p>{% endif %}
+</section>
+{% set problems = host.findings|rejectattr('severity', 'equalto', 'info')|list %}
+{% set notes = host.findings|selectattr('severity', 'equalto', 'info')|list %}
+<section class="panel">
+  <h2>Findings ({{ problems|length }})</h2>
+  {% if problems %}{{ findings_table(problems) }}
+  {% elif dev.scanned %}<p>Nothing that needs attention.</p>
+  {% else %}<p>Nothing reported, but no scan has checked this device yet.</p>{% endif %}
+  {% if notes %}
+  <details><summary>For information, no risk ({{ notes|length }})</summary>{{ findings_table(notes) }}</details>
+  {% endif %}
+  {% if host.earlier_findings %}
+  <details><summary>Reported only by earlier scans ({{ host.earlier_findings|length }})</summary>
+  <p class="muted" style="font-size:13px">“Gone” means that a later scan looked again and did not find it. Of the others no scan recorded whether it looked again, so they are not necessarily fixed.</p>
+  {{ findings_table(host.earlier_findings, false) }}</details>
+  {% endif %}
+</section>
+{% else %}
+<header class="one-head kind-unknown">
+  <span class="dev-ico" aria-hidden="true">{{ icon('wifi' if host.kind.startswith('wifi') else 'radio') }}</span>
+  <div><h1 class="{{ '' if host.ssid or host.hostname else 'mono' }}">{{ host.hostname or host.ssid or host.ip }}</h1><p>{{ host.label }}</p></div>
+</header>
+<dl class="panel facts">
+  <div><dt>{{ 'Hardware address' if host.kind.startswith('wifi') else 'Connection' }}</dt><dd class="mono"><span class="copyable">{{ host.key }}</span>{% if host.vendor %}<div class="dev-sub">{{ host.vendor }}</div>{% endif %}</dd></div>
+  {% if host.ssid %}<div><dt>Network</dt><dd>{{ host.ssid }}{% if host.channel %}<div class="dev-sub">channel {{ host.channel }}</div>{% endif %}</dd></div>{% endif %}
+  {% if host.encryption %}<div><dt>Security</dt><dd>{{ host.encryption }}</dd></div>{% endif %}
+  {% if host.signal %}<div><dt>Signal</dt><dd class="mono">{{ host.signal }} dBm</dd></div>{% endif %}
+  {% for k, v in host.status.items() %}<div><dt>{{ k|replace('_', ' ')|capitalize }}</dt><dd class="mono">{{ v }}</dd></div>{% endfor %}
+  <div><dt>Heard</dt><dd>{{ host.times_seen }} time{{ '' if host.times_seen == 1 else 's' }}<div class="dev-sub">last {{ when(host.last_seen) }}</div></dd></div>
+</dl>
+{% if owner %}<p class="panel">This is the Wi-Fi radio of <a href="{{ owner.href }}">{{ owner.title }}</a>{% if owner.ip %} (<span class="mono">{{ owner.ip }}</span>){% endif %}.</p>{% endif %}
+{% if host.findings %}<section class="panel"><h2>{{ 'Findings' if host.kind.startswith('wifi') else 'Reported by this sensor' }} ({{ host.findings|length }})</h2>{{ findings_table(host.findings) }}</section>{% endif %}
+{% endif %}
+
+<section class="panel">
+  <h2>History ({{ host.history|length }} appearance{{ '' if host.history|length == 1 else 's' }})</h2>
+  <div class="table-wrap"><table class="stacktable">
+    <thead><tr><th>When</th><th>Scan</th>{% if is_host %}<th>Address</th><th>Open ports</th>{% endif %}<th>Worst finding</th></tr></thead>
+    <tbody>{{ history_rows(host.history[:12]) }}</tbody></table></div>
+  {% if host.history|length > 12 %}<details><summary>Show {{ host.history|length - 12 }} older</summary>
+  <div class="table-wrap"><table class="stacktable"><tbody>{{ history_rows(host.history[12:]) }}</tbody></table></div></details>{% endif %}
+</section>
 </div>
 {% endblock %}

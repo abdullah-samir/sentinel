@@ -109,9 +109,11 @@ def test_estimate_is_global_folds_in_enrichment(tmp_path):
     assert "nse" in joined                 # the selected NSE categories counted
     assert est["category"] in ("slow", "very-slow")
     assert est["intrusive"] is True        # caution-tier NSE (vuln/intrusive) -> intrusive
-    # a bare recon workflow with no profile adds no enrichment drivers
+    # no depth chosen: the estimate is about the one the run will get
     plain = launcher.global_estimate(core_config, "quick_recon", {}, "10.0.0.5")
-    assert not any("enrichment" in d.lower() for d in plain["drivers"])
+    assert plain == launcher.global_estimate(core_config, "quick_recon",
+                                             {"profile": "standard"}, "10.0.0.5")
+    assert "standard enrichment" in plain["drivers"]
 
 
 def test_estimate_multi_technique(tmp_path):

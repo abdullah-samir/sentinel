@@ -9,7 +9,13 @@ admin password is mandatory** (see Security below).
 > their own optional-tool installs, least-privilege `setcap`/sudo notes, and the
 > out-of-band `vuln-sync` / `ids-update` / `pd-update` cache commands in
 > [`SCAN-ENGINE-V3.md`](SCAN-ENGINE-V3.md). They are optional: each module
-> skips-with-reason when its tool is absent.
+> skips-with-reason when its tool is absent. `sentinel modules` lists what is missing.
+
+Also here: [settings for the service and the command line](#settings-deploysentinelenv),
+[keeping the downloaded data fresh](#keeping-the-cve-ids-and-template-data-fresh),
+[backup and restore](#backup-and-restore), [the front panel](#front-panel-screen-and-buttons),
+[the set-up hotspot](#headless-wi-fi-provisioning--captive-portal-phase-p1--ships-disabled) and
+[the management hotspot](#always-on-management-hotspot-phase-p2--ships-disabled).
 
 ## What gets installed
 - `sentinel-dashboard.service` — the FastAPI dashboard, as user `sentinel`, from
@@ -56,14 +62,37 @@ deploy/sentinel-ctl.sh full       # full control (SENTINEL_DASH_READONLY=0) + re
 control (default), `1` = view-only. Flip it with `safe`/`full` or by editing the
 file and restarting.
 
+Stopping or restarting the dashboard also ends a scan that was started in it. The scan gets
+a few seconds to write its report, which is then marked as stopped.
+
+## Settings: deploy/sentinel.env
+One `SENTINEL_*=value` per line. `deploy/sentinel.env.example` explains the most useful ones,
+`core/config.py` lists them all. Typical content, next to `SENTINEL_DASH_READONLY`: where
+tools are that are not on `PATH` (`SENTINEL_NUCLEI_PATH=...`, `SENTINEL_ZEEK_PATH=...`,
+`SENTINEL_OUI_DB_PATH=...`) and the networks that may be assessed (`SENTINEL_SCOPE=...`).
+
+- The **services** (dashboard, front panel) get the file from systemd: restart them after a
+  change. A value set here beats the same setting on the dashboard's Settings page, which
+  then shows it as pinned.
+- The **command line** reads the same file, and the saved Settings page too, so
+  `sentinel run ...` over SSH finds the same tools and does the same scan as the dashboard.
+  A variable set in the shell beats both. `SENTINEL_DASH_*` lines are for the service only:
+  no command takes them from the file, `sentinel dashboard` started by hand included.
+- **One scan at a time.** Every scan takes the appliance's one run slot, whether it was
+  started in the dashboard, on the front panel or in a shell. While it is taken, another
+  one is refused (`sentinel run` ends with status 3) and a scheduled one waits. The slot is
+  a lock on `data/state/run.lock`, which the system releases by itself when the scan ends,
+  however it ends: there is never a stale lock to delete. `sentinel stop` and the dashboard's
+  Stop button end the running scan, wherever it was started. When a scan was killed and only
+  its nmap still runs, the next one is refused until that has ended; the message names it.
+
 ## Brute-force lockout
-The login has an in-memory, per-IP lockout. After **5 failed attempts** within the
-window, that IP is **locked for 15 minutes**; during the lock even the correct
-password is refused, and the lock clears automatically when the cooldown elapses.
-Every lockout is logged (visible via `sentinel-ctl.sh logs` / journald). A correct
-password from a non-locked IP always works. This is in addition to the existing
-signed-session + CSRF protections; the offensive-module authorization gate is
-unchanged.
+After **5 failed sign-ins** within 15 minutes an address is **locked for 15 minutes**;
+until then even the correct password is refused, and the lock clears by itself. A browser
+that has signed in here before keeps an allowance of its own, so other people's guesses
+from behind the same address do not shut you out. Every lockout is logged (visible via
+`sentinel-ctl.sh logs` / journald). This is in addition to the signed sessions and the
+CSRF protection.
 
 ## Wi-Fi monitor adapter (red.wifi_scan)
 
@@ -87,7 +116,8 @@ sentinel wifi-check
 ```
 What the setup script does, in order:
 1. Installs prerequisites **first** — `dkms`, `build-essential`, `git`, and the
-   **kernel headers** (`raspberrypi-kernel-headers`, or `linux-headers-$(uname -r)`).
+   **kernel headers** (`raspberrypi-kernel-headers`, or `linux-headers-$(uname -r)`; on
+   Debian 13 the package that follows the Pi 4 kernel is `linux-headers-rpi-v8`).
    It errors out clearly if the headers tree is missing (the DKMS build fails
    without it).
 2. Clones the driver from GitHub (`aircrack-ng/rtl8188eus`) — **not** from apt —
@@ -182,6 +212,89 @@ internet behind only the admin password. Take the tunnel down first
 (`sudo systemctl stop sentinel-tunnel.service`), or bind the dashboard to
 localhost / a VPN, before turning the terminal on.
 
+## Keeping the CVE, IDS and template data fresh
+Scans read three downloaded data sets and never go online for them: the CVE, EPSS and KEV
+data (`blue.vuln_match`), the Suricata rules (`blue.ids_monitor`) and the nuclei templates
+(`red.pd_scan`, `red.cve_verify`). What is published after the last download cannot be
+found, so a run that used data older than 14 days says so in its report. A fourth one, the
+list of hardware makers, names the maker of a device from its hardware address; the lists
+that come with Debian and nmap are years old and know no newer device. It is fetched at most
+once a week, as its publisher asks, and counts as old after half a year.
+```
+sentinel feeds                 # how old each of them is, and what is missing
+sentinel feeds --update        # refresh all of them (online; refused while a scan runs)
+sentinel vuln-sync --missing   # only the CVE years that are not there yet
+sentinel oui-update            # only the list of hardware makers
+```
+A download that fails, is empty or is cut short never replaces the data that is there.
+The first `--update` loads every CVE year since 2002 and keeps the Pi busy for a while. It
+can be stopped: the years that were loaded stay, and `--missing` fetches the rest.
+
+`sentinel feeds` ends with status 1 when something is missing, incomplete or older than 14
+days. What only a tool that is not installed would read (Suricata, nuclei) does not count.
+
+**Optional: let the Pi do it by itself.** Two unit files are ready but **not installed**,
+and `sentinel-ctl.sh install` does not touch them. The timer looks once a day (or at the
+next start, when the Pi was off) and refreshes what is missing or at least 6 days old, at
+the lowest priority; while a scan is running it leaves everything for the next day.
+```
+sudo cp deploy/systemd/sentinel-feeds.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sentinel-feeds.timer
+systemctl list-timers sentinel-feeds.timer       # when it runs next
+journalctl -u sentinel-feeds.service             # what it did
+sudo systemctl disable --now sentinel-feeds.timer      # to stop it again
+```
+
+## Backup and restore
+```
+deploy/backup.sh --dry-run     # only list what would be saved
+deploy/backup.sh               # one archive in your home directory
+```
+The archive rebuilds the appliance even without GitHub: every commit, including those
+never pushed (a git bundle), uncommitted work, all git-ignored files (settings, secrets,
+run history, state), the unit files, the tunnel credentials, `~/pentest-tools`, and the
+scanner folders `deploy/sentinel.env` points at. `MANIFEST/` inside it lists the rest:
+packages, tool paths, the capabilities Zeek and Suricata need, groups. `--no-tools` and
+`--no-feeds` leave out what can be downloaded again.
+
+- **It contains secrets, and it is worth nothing on the SD card it is meant to replace:**
+  copy it to another machine (the script prints the command) and delete it on the Pi.
+- It ends with `BACKUP COMPLETE`, or with status 1 and a list of what is *not* in it, for
+  example files and folders that only root may open (run it again with `sudo`).
+- Restoring: [`RESTORE.md`](RESTORE.md). The archive explains itself, too, in
+  `MANIFEST/REBUILD.txt`.
+
+## Front panel (screen and buttons)
+`sentinel-panel.service` runs `python -m display`: a 1.8 inch screen and five buttons on the
+appliance itself. It shows what Sentinel is doing, starts a quick scan and moves the two
+hotspot switches. [`display/README.md`](../display/README.md) describes its use,
+[`HARDWARE-WIRING.md`](../HARDWARE-WIRING.md) the wiring and how to switch the SPI bus on.
+
+It is **not installed** by anything, because it is useful only on a Pi that has the panel.
+Try it in the foreground first; Ctrl-C ends it:
+```
+sudo apt install -y python3-pil python3-spidev python3-gpiozero python3-lgpio
+sudo usermod -aG spi,gpio sentinel              # then log in again
+cd /home/sentinel/sentinel && venv/bin/python -m display
+```
+Without hardware, `venv/bin/python -m display --preview DIR` writes pictures of every page.
+Then install it as a service:
+```
+sudo cp deploy/systemd/sentinel-panel.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sentinel-panel
+journalctl -u sentinel-panel                    # what it did, and what went wrong
+```
+- The first start asks for the five buttons, one after the other. The answer is kept in
+  `data/state/front_panel.json`.
+- It ends with status 69 when the screen, its bus or a library is not there, and is then not
+  started again. 75 means that another program holds the pins; it tries again.
+- It neither stops nor starts with the dashboard. After an update of Sentinel:
+  `sudo systemctl restart sentinel-panel`. A scan that was started with its buttons goes on.
+- `SENTINEL_PANEL_READONLY=1` in `deploy/sentinel.env` makes it show everything and change
+  nothing. `SENTINEL_TFT_SPEED_HZ` lowers the clock of the screen's bus for long wires.
+
 ## Security (read this)
 This deployment is **public + network-scan-capable + unattended**. Therefore:
 - **Use a long, random admin password** (e.g. `openssl rand -base64 24`). Anyone who
@@ -191,13 +304,15 @@ This deployment is **public + network-scan-capable + unattended**. Therefore:
   /home/sentinel/sentinel/venv/bin/sentinel dashboard-setpass
   sudo systemctl restart sentinel-dashboard.service
   ```
-  (Existing sessions keep working — the session secret is unchanged — until they
-  expire; restart the service if you want to be cautious.)
+  The restart makes the new password count, and it ends every session: everybody has to
+  sign in again. (Changing the password on the Settings page needs no restart.)
 - Only scan networks/devices you own or are explicitly authorized to test.
 - Secrets (password hash, session secret) live in `data/dashboard.json` and are
   git-ignored — never commit them. `deploy/sentinel.env` is git-ignored too.
-- To take it offline fast: `sudo systemctl stop sentinel-tunnel.service` (kills the
-  public URL) or `deploy/sentinel-ctl.sh safe` (keeps it up but view-only).
+- To take it offline fast, stop the tunnel that is running:
+  `sudo systemctl stop sentinel-tunnel.service` for ngrok,
+  `sudo systemctl stop cloudflared.service` for Cloudflare. The Health page says whether
+  one of them still runs. Or `deploy/sentinel-ctl.sh safe` (keeps it up but view-only).
 
 ---
 
@@ -209,58 +324,76 @@ gated behind a single persisted setting — installing or even enabling the syst
 units changes nothing until you turn it on.
 
 **Configure it (while online):** dashboard → Settings → **Network / Provisioning**.
-Set an AP password (8–63 chars) first; the master switch unlocks once a password is
-set. All settings persist to `data/state/provisioning.json` (written `0600` — it holds
-the PSK).
+Set an AP password first (a new one needs 12–63 characters that are not easy to guess); the
+master switch unlocks once a password is set. All settings persist to
+`data/state/provisioning.json` (written `0600` — it holds the PSK).
 
 **Safety contract (enforced in code):**
 - Default OFF; the monitor service is a *strict no-op* while disabled (no network
   action, not even a probe).
-- Runs only when genuinely offline (NM connectivity != full **and** a probe fails),
-  so it can never disturb a working connection — there is none when it acts.
-- Single radio: the AP and a client connection are **never up together**. Flow is
-  AP-down → join → (success: online, no AP / failure: client down, AP re-raised).
-- Never deactivates/modifies an active connection; never deletes a pre-existing
-  profile; only ever creates the dedicated `sentinel-ap` profile and the one network
-  you submit. Refuses to raise the AP on the default-route / SSH interface.
+- Runs only when genuinely offline: the probe address gives no answer, or NetworkManager
+  reports no network or a sign-in page.
+- One adapter never carries the AP and a client connection **at the same time**. Joining a
+  network is AP-down → join → (success: online, no AP / failure: client down, AP re-raised).
+- Never drops the link with the default route, nor one that somebody is logged in over
+  (SSH). Another link of the chosen adapter ends only when no other adapter is free for the
+  hotspot. The exception is the adapter that the hotspot itself had lent to a known network:
+  it takes that one back. It may also put another working link first in the routes. Never
+  deletes a pre-existing profile; only ever creates the dedicated `sentinel-ap` profile and
+  the one network you submit.
+- Only devices on this hotspot reach the setup page. A rule in an nftables table of its own,
+  `sentinel_setup_ap`, refuses everybody else, such as a computer in your home network. If
+  that rule cannot be set, the hotspot comes up all the same and the service's log says so.
 - Hysteresis: AP rises only after offline persists past `grace_seconds`; it drops only
   after internet is confirmed stable — flapping connectivity can't flap the AP.
-- Fail-safe: any error/timeout re-raises the AP; the device is never left with neither
-  internet nor an AP. Disabling while an AP is up tears it down.
+- Fail-safe: any error/timeout re-raises the AP, so the device is not left with neither
+  internet nor an AP. Exception: a Pi with one radio on a network without internet keeps
+  that link and raises no AP. Disabling while an AP is up tears it down.
+- While the AP is up, it pauses for up to 45 s every 5 minutes (15 with a phone connected)
+  so that a known network can come back.
 
 **Privilege model:** the root `sentinel-provisioning.service` owns all nmcli/NM-config
 actions and the monitor loop. The **unprivileged** `sentinel-portal.service` (bound to
 `ap_ip:80`, `CAP_NET_BIND_SERVICE`, never root) forwards only validated
-`{action, ssid, password}` to the root service over `/run/sentinel/provisioning.sock`;
-it never runs nmcli and never writes under `/etc/NetworkManager`. Submitted passwords
-are never logged.
+`{action, ssid, password, hidden}` to the root service over
+`/run/sentinel/provisioning.sock`, which belongs to root and the group named in the unit
+(`SENTINEL_PROV_GROUP=sentinel`) and is closed to everybody else. The portal never runs
+nmcli and never writes under `/etc/NetworkManager`. Submitted passwords are never logged.
 
-**Install the units (a conscious step; still inert until the setting is on):**
+**Install the units (a conscious step; still inert until the setting is on).** Look at
+Settings first: if the master switch is already on there, the hotspot is live from here on,
+and so is **Expose the dashboard on the hotspot** when that is ticked.
 ```
 sudo cp deploy/systemd/sentinel-provisioning.service /etc/systemd/system/
 sudo cp deploy/systemd/sentinel-portal.service       /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now sentinel-provisioning.service sentinel-portal.service
 ```
+To take them out again, disable **both**: an enabled portal starts the root service
+whenever the Pi starts, also when that one is disabled.
 
 **⚠ Known conflict on THIS Pi (discovery):** `lighttpd` currently binds `0.0.0.0:80`,
 which overlaps the portal's `ap_ip:80`. Free `:80` before the live test (e.g.
-`sudo systemctl disable --now lighttpd`) or the portal won't bind. The dashboard binds
-`127.0.0.1:8000` (localhost-only), so the portal's "Open Dashboard" link is hidden
-unless you tick **Expose the dashboard on the hotspot** (which broadens its bind — a
-conscious, reversible change).
+`sudo systemctl disable --now lighttpd`, or give it another port if you need it). Until
+then the portal waits, but only up to the next restart of the Pi: with provisioning
+switched on, the portal then usually has port 80 first, and `lighttpd` does not start.
+Settings says so. The dashboard binds `127.0.0.1:8000` (localhost-only), so the portal's
+"Open Dashboard" link is hidden unless you tick **Expose the dashboard on the hotspot**.
+The portal then passes requests on to the dashboard, which itself stays on 127.0.0.1; the
+web terminal is not passed on.
 
 **PRE-FLIGHT — verify the self-link guard sees the uplink (do this FIRST).** Before
 enabling provisioning or raising any AP, while `wlan0` is still the current uplink, run:
 ```
-python -c "from core.state import self_link_reason, default_route_iface; \
-           print(default_route_iface()); print(repr(self_link_reason('wlan0')))"
+python -c "from core.provisioning_net import NmcliBackend, default_route; \
+           print(default_route()); print(repr(NmcliBackend(dict).self_link_reason('wlan0')))"
 ```
 It must print the **real uplink interface** and a **NON-EMPTY** refusal string for it
-(the guard that stops the AP hijacking your connection). If `default_route_iface()` is
+(the guard that stops the AP hijacking your connection). If `default_route()` is
 not the real uplink, or `self_link_reason('<uplink>')` is `''`, **STOP** — the guard
 isn't seeing the route; do not enable provisioning until it does. (The guard also
-fails *closed*: if the check itself errors, the AP is refused, not permitted.)
+fails *closed*: if the kernel's route table cannot be read, or the check errors in another
+way, the AP is refused, not permitted.)
 
 **The real end-to-end test is supervised** (Ethernet/monitor attached): it is NOT in
 the test suite, and the build never ran nmcli or raised an AP on the live Pi.
@@ -268,9 +401,9 @@ the test suite, and the build never ran nmcli or raised an AP on the live Pi.
 ## Always-on management hotspot (Phase P2) — SHIPS DISABLED
 
 A second, independent Wi-Fi feature: a persistent WPA2 hotspot on a **dedicated USB
-adapter** so you can reach the dashboard from a phone **at any time, even when the Pi
-is offline**. It is NOT the provisioning AP above — there is no captive portal and no
-DNS hijack (just one friendly-hostname entry), and it stays up regardless of internet.
+adapter** so you can reach the dashboard from a phone **even when the Pi is
+offline**. It is NOT the provisioning AP above — there is no captive portal and no
+DNS hijack (just one friendly-hostname entry), and it comes up with or without internet.
 Configure it in **Settings → Management hotspot**. All settings persist to
 `data/state/mgmt_ap.json` (written `0600` — it holds the PSK); the PSK is never echoed
 back or logged.
@@ -278,13 +411,34 @@ back or logged.
 **Zero-risk contract (enforced by `core/mgmt_ap_service.py`):** the master switch
 `mgmt_ap_enabled` ships **off**; while off the root supervisor is a strict no-op and
 holds **no** interface reservation. When on, the AP rises **only** on the configured
-NIC — which must **not** be `wlan0` and **not** the live default-route/SSH interface
-(same `self_link_reason` guard as P1, fail-closed) — and the NIC is reserved in
+NIC — which must **not** be the live default-route/SSH interface (same
+`self_link_reason` guard as P1, fail-closed), and which is remembered by its MAC, because
+the `wlan` numbers can change at a restart — and the NIC is reserved in
 `mode="ap"` for the AP's lifetime. If the NIC is missing, busy, or unsafe, the AP
 simply does not come up: **there is no fallback** to another adapter. Its pinned subnet
 (default `10.42.1.0/24`) is validated not to clash with P1's AP subnet, so both
 hotspots can run at once on two radios. `share_internet` is **off** by default
-(management-only); turn it on to NAT clients out through the current uplink.
+(management-only): a rule in an nftables table of its own, `sentinel_mgmt_ap`, drops what
+clients send beyond the Pi. Turn it on to NAT them out through the current uplink. The
+password follows the same rules as that of the set-up hotspot.
+
+**The Pi's own network comes first.** It can happen that only the hotspot's adapter can join
+a network the Pi knows, for example when the `wlan` numbers have changed at a restart and
+your home network is saved for `wlan0`. While the Pi is on no network at all, the hotspot
+then leaves the adapter free for 6 minutes after the Pi has started or has lost its link. If
+the network has not come by then, the hotspot comes up, because away from home it is the only
+way in. From then on it looks for that network every few minutes: with another free Wi-Fi
+adapter, or, while no device is connected to the hotspot, by going off the air for a moment,
+usually less than a minute. It takes about four minutes when the network is in range but
+gives the Pi no address, also before the hotspot comes up for the first time. A connected
+phone only loses the hotspot when another adapter has heard the network. With one adapter
+and a phone that stays connected, the Pi therefore stays offline. Settings says so, and why
+the hotspot is not on the air. All this ends as soon as the Pi is on a network with another
+adapter. Your saved networks are never changed or deleted.
+
+When the set-up hotspot runs on another adapter, that one makes way for the networks that are
+saved for any adapter. The management hotspot then comes up at once and looks for them itself
+only every 18 minutes, or every hour and a half when the other adapter had the link last.
 
 **Install the unit (inert until the setting is on):**
 ```
@@ -298,7 +452,9 @@ It is a **separate** root unit from `sentinel-provisioning.service` (distinct NM
 **Reaching the dashboard over the hotspot (additive forwarder).** The dashboard keeps
 its localhost-only bind (`127.0.0.1:8000`) so the ngrok tunnel and everything else are
 unchanged. Instead, a tiny socket-activated forwarder exposes it **only on the hotspot
-gateway IP** — never on the uplink/home LAN:
+gateway IP**. The table `sentinel_mgmt_ap` closes that address to every other network, with
+and without `share_internet`, so the uplink/home LAN and phones on the set-up hotspot are
+refused:
 ```
 sudo cp deploy/systemd/sentinel-mgmt-proxy.socket   /etc/systemd/system/
 sudo cp deploy/systemd/sentinel-mgmt-proxy.service  /etc/systemd/system/
@@ -306,12 +462,22 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now sentinel-mgmt-proxy.socket
 ```
 `sentinel-mgmt-proxy.socket` listens on `10.42.1.1:8000` (`FreeBind` so it binds even
-before the AP is up) and `systemd-socket-proxyd` splices connections to the dashboard on
-`127.0.0.1:8000`. From a phone on the **Sentinel** network: `http://10.42.1.1:8000` or
+before the AP is up) and `systemd-socket-proxyd` splices connections to the dashboard. The
+port at the end of its `ExecStart=` line must be one the dashboard listens on: the main
+port 8000, or the one `SENTINEL_DASH_DIRECT_PORT` names in `deploy/sentinel.env` (a second
+port for forwarders like this one, on which nobody can fake where they come from).
+From a phone on the **Sentinel** network: `http://10.42.1.1:8000` or
 `http://sentinel.local:8000` (the AP's dnsmasq resolves `sentinel.local` → the gateway).
 The dashboard's cookies are not Secure-only and it enforces no `Host` allow-list, so this
-works over plain HTTP. **If you change `mgmt_ap_ip` in the dashboard, update the
-`ListenStream=` line in the `.socket` and reload.**
+works over plain HTTP.
+
+**Another address for this hotspot: the forwarder comes first.** Add a line
+`ListenStream=<new address>:8000` below the present one in
+`/etc/systemd/system/sentinel-mgmt-proxy.socket`, then run
+`sudo systemctl daemon-reload && sudo systemctl restart sentinel-mgmt-proxy.socket`, and
+only then change the address in Settings. The hotspot moves by itself within seconds, the
+forwarder does not. So while it runs without that line, Settings refuses the new address:
+the dashboard could not be opened over the hotspot any more. The old line can go later.
 
 This hotspot (AP on the onboard `wlan2`) and the forwarder were brought up live on this
 Pi and verified (AP beaconing `Sentinel`, `10.42.1.1:8000` serving the login, the home

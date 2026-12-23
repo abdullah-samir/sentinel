@@ -1,19 +1,15 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""blue.device_enrich — device & OS enrichment (Scan Engine v4, Phase E6).
+"""blue.device_enrich — device enrichment (Scan Engine v4, Phase E6).
 
-Two offline enrichments over existing host facts (no new probing):
+Resolves the MAC of every known host to a vendor via the lists of makers on this
+appliance (core.oui), maps vendor + hostname to a coarse device type, writes both back
+onto the asset, and raises a rogue-device signal when the vendor is not on the expected
+allow-list. A MAC the device made up itself (a phone's per-network address, a virtual
+machine) names no vendor: it is marked as such, never guessed.
 
-  * DEVICE (category device_enrich): resolve each host's MAC to a vendor via an
-    offline OUI database, map vendor + hostname to a coarse device type, write it
-    back onto the asset, and raise a rogue-device signal when the vendor is not on
-    the expected allow-list.
-  * OS (category os_fingerprint): surface the OS already observed by recon -O (and,
-    when available, p0f) as an `os` observation fact so vuln_match / detect /
-    correlation can use it. p0f is OPTIONAL — absent => degrade, never fail.
-
-Reads host facts from the KB, scope-locked fail-closed, bounded, failure-isolated.
-is_available is always True; a missing OUI DB / p0f is reported by run() and stays
-silent when triggered. Offline + deterministic (no network).
+Reads host facts from the KB, scope-locked fail-closed, bounded, failure-isolated. A
+missing list does not make it unavailable: made-up MACs are marked without one (what it
+costs is told by core.readiness, and in the log). Offline + deterministic (no network).
 """
 from __future__ import annotations
 
@@ -21,9 +17,10 @@ import logging
 from typing import Dict, List, Tuple
 
 from core.module import Manifest, Module
-from core.oui import device_type_for, is_rogue, load_oui, vendor_for
+from core.oui import device_type_for, is_private_mac, is_rogue, maker_for, maker_lists
 from core.registry import register
 from core.schema import Severity
+from core.scope import in_scope
 
 log = logging.getLogger("sentinel.blue.device_enrich")
 
@@ -32,30 +29,18 @@ log = logging.getLogger("sentinel.blue.device_enrich")
 class DeviceEnrich(Module):
     manifest = Manifest(
         name="blue.device_enrich", category="blue",
-        title="Device & OS enrichment",
+        title="Device enrichment",
         description="Offline MAC->vendor->device-type (IEEE OUI) + rogue-device "
-                    "signal; surfaces recon/p0f OS as an os fact. No probing.",
+                    "signal. No probing.",
         requires_tools=[],
         consumes=["host"], provides=["device_enrich"],
         produces=["observation"],
-        offensive=False, phase="E6", display="Device & OS enrichment")
+        offensive=False, phase="E6", display="Device enrichment")
 
     def is_available(self, ctx) -> Tuple[bool, str]:
+        if not bool(getattr(getattr(ctx, "config", None), "device_enrich_enabled", True)):
+            return (False, "device_enrich disabled (device_enrich_enabled=false)")
         return (True, "")
-
-    def _mode(self, ctx) -> Tuple[bool, bool]:
-        """(do_device, do_os). A triggered task names one mode; standalone does
-        both (each still gated by device_enrich_enabled)."""
-        on = bool(getattr(ctx.config, "device_enrich_enabled", True))
-        trig = getattr(ctx, "trigger", None)
-        if trig:
-            opts = trig.get("options") or {}
-            mode = str(opts.get("mode", "") or "") if isinstance(opts, dict) else ""
-            if mode == "device":
-                return (on, False)
-            if mode == "os":
-                return (False, on)   # OS-only (device handled by its own rule)
-        return (on, on)
 
     def _hosts(self, ctx) -> List[Dict]:
         kb = getattr(ctx, "kb", None)
@@ -77,22 +62,23 @@ class DeviceEnrich(Module):
             out.append({"ip": ip, "mac": str(a.get("mac", "") or ""),
                         "hostname": str(a.get("hostname", "") or ""),
                         "vendor": str(a.get("vendor", "") or ""),
-                        "os_guess": str(a.get("os_guess", "") or ""),
                         "device_type": str(a.get("device_type", "") or "")})
         return out
 
     def _host_allowed(self, ctx, ip: str, attrs: dict) -> bool:
-        from core.triggers import scope_lock_ok
-        ok, _ = scope_lock_ok(ip, (ctx.target or "").strip())
-        return ok or bool(attrs.get("in_scope"))
+        """Inside the run's scope; without one, the launch target or a sensor's mark."""
+        declared = getattr(ctx, "scope", None)
+        if declared:
+            return in_scope(ip, declared)
+        return in_scope(ip, [(ctx.target or "").strip()]) or bool(attrs.get("in_scope"))
 
     def run(self, ctx) -> None:
         cfg = ctx.config
         triggered = bool(getattr(ctx, "trigger", None))
-        do_device, do_os = self._mode(ctx)
-        if not (do_device or do_os):
+        ready, why = self.is_available(ctx)
+        if not ready:
             if not triggered:
-                self._skip(ctx, "device_enrich disabled")
+                self._skip(ctx, why)
             return
         hosts = self._hosts(ctx)
         if not hosts:
@@ -100,28 +86,31 @@ class DeviceEnrich(Module):
                 self._skip(ctx, "no in-scope host to enrich")
             return
 
-        db = load_oui(getattr(cfg, "oui_db_path", "") or "") if do_device else {}
+        lists = maker_lists(cfg)
         expected = [v for v in (getattr(cfg, "device_expected_vendors", "") or "").split(",")]
-        n_dev = n_os = n_rogue = 0
-        for h in hosts:
+        n_dev = n_rogue = n_private = 0
+        stop = getattr(ctx, "should_stop", None) or (lambda: False)
+        for i, h in enumerate(hosts):
+            if stop():
+                self._incomplete(ctx, [x["ip"] for x in hosts[i:]])
+                break
             try:
-                if do_device and db:
-                    d, r = self._enrich_device(ctx, h, db, expected)
-                    n_dev += d
-                    n_rogue += r
-                if do_os:
-                    n_os += self._enrich_os(ctx, h)
+                vendor = h["vendor"] or (maker_for(h["mac"], cfg) if lists else "")
+                if lists and vendor:
+                    n_rogue += self._enrich_device(ctx, h, vendor, expected)
+                    n_dev += 1
+                if not vendor and is_private_mac(h["mac"]):
+                    n_private += self._mark_private(ctx, h, expected)
             except Exception as e:  # noqa: BLE001 — never crash the run
                 ctx.log.error("device_enrich: %s failed: %s", h["ip"], e)
-        if do_device and not db:
-            ctx.log.info("device_enrich: no OUI DB (set oui_db_path) — vendor lookup skipped")
-        ctx.log.info("device_enrich: %d host(s) -> %d typed, %d os, %d rogue",
-                     len(hosts), n_dev, n_os, n_rogue)
+        if not lists:
+            ctx.log.info("device_enrich: no list of hardware makers (`sentinel oui-update` "
+                         "fetches one) — vendor lookup skipped")
+        ctx.log.info("device_enrich: %d host(s) -> %d typed, %d rogue, %d with a "
+                     "self-assigned MAC", len(hosts), n_dev, n_rogue, n_private)
 
-    def _enrich_device(self, ctx, h, db, expected) -> Tuple[int, int]:
-        vendor = h["vendor"] or vendor_for(h["mac"], db)
-        if not vendor:
-            return (0, 0)
+    def _enrich_device(self, ctx, h, vendor: str, expected) -> int:
+        """Record what the maker tells about a host. Returns 1 for an unexpected maker."""
         dtype = h["device_type"] or device_type_for(vendor, h["hostname"])
         ctx.store.add_asset(ip=h["ip"], vendor=vendor,
                             **({"device_type": dtype} if dtype else {}))
@@ -149,14 +138,26 @@ class DeviceEnrich(Module):
                        + (f"; classified as {dtype}" if dtype else ""),
                 evidence=f"OUI {h['mac']} -> {vendor}",
                 tags=["device", f"vendor:{vendor}"] + ([f"device:{dtype}"] if dtype else []))
-        return (1, rogue)
+        return rogue
 
-    def _enrich_os(self, ctx, h) -> int:
-        os_guess = h["os_guess"]
-        if not os_guess:
-            return 0
-        self._fact(ctx, {"type": "os", "hash": f"{h['ip']}:os", "host": h["ip"],
-                         "os": os_guess}, 0.6)
+    def _mark_private(self, ctx, h, expected) -> int:
+        """A self-assigned MAC: record that, and say so where it matters, i.e. when the
+        operator checks vendors against an allow-list and this one cannot be checked."""
+        dtype = h["device_type"] or device_type_for("", h["hostname"])
+        ctx.store.add_asset(ip=h["ip"], extra={"private_mac": True},
+                            **({"device_type": dtype} if dtype else {}))
+        self._fact(ctx, {"type": "device", "hash": f"{h['ip']}:device", "host": h["ip"],
+                         "device_type": dtype, "mac": h["mac"], "private_mac": True}, 0.6)
+        if any(e.strip() for e in expected):
+            ctx.store.add_finding(
+                module=self.manifest.name, type="device_unverified", severity=Severity.INFO,
+                target=h["ip"], title=f"Device vendor of {h['ip']} cannot be checked",
+                detail="Its MAC address was made up by the device itself (phones and laptops "
+                       "do this per network; virtual machines always). It names no "
+                       "manufacturer and may change, so the expected-vendor list says "
+                       "nothing about it.",
+                evidence=f"mac={h['mac']} (locally administered)",
+                tags=["device", "private_mac"])
         return 1
 
     def _fact(self, ctx, attrs, conf) -> None:
@@ -168,6 +169,17 @@ class DeviceEnrich(Module):
                         source_module=self.manifest.name, confidence=conf)
         except Exception:  # noqa: BLE001
             pass
+
+    def _incomplete(self, ctx, ips: List[str]) -> None:
+        named = ", ".join(ips[:40]) + (", ..." if len(ips) > 40 else "")
+        ctx.store.add_finding(
+            module=self.manifest.name, type="skipped", severity=Severity.INFO,
+            target=(ctx.target or "(none)"),
+            title=f"Device enrichment incomplete: {len(ips)} host(s) not looked at",
+            detail="skipped: the run was stopped. Vendor, device type and an "
+                   f"unexpected vendor may be missing for: {named}",
+            evidence=named,
+            tags=["device", "skipped", "coverage"])
 
     def _skip(self, ctx, reason: str) -> None:
         ctx.log.info("device_enrich: skipped — %s", reason)

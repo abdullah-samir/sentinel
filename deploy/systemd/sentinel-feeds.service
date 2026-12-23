@@ -1,0 +1,28 @@
+[Unit]
+# Refreshes the downloaded data that scans read offline: CVEs, IDS rules, nuclei templates
+# and the list of hardware makers.
+# Started by sentinel-feeds.timer. NOT part of `sentinel-ctl.sh install`: installing it is
+# your decision (deploy/README.md, "Keeping the CVE, IDS and template data fresh").
+Description=Sentinel feed refresh (CVE, IDS and template data)
+Documentation=file:/home/sentinel/sentinel/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sentinel
+Group=sentinel
+WorkingDirectory=/home/sentinel/sentinel
+# The command reads deploy/sentinel.env itself. It leaves alone what is less than 6 days
+# old, so the daily timer refreshes each feed about once a week. Whatever is missing (a
+# CVE year, say), failed (no internet) or was put off (status 3: a scan was running) gets
+# another try the next day.
+ExecStart=/home/sentinel/sentinel/venv/bin/sentinel feeds --update --older-than 6
+SuccessExitStatus=3
+# Loading the CVE years keeps one core busy for a long time: scans and the dashboard first.
+Nice=15
+CPUWeight=20
+IOSchedulingClass=idle
+TimeoutStartSec=3h
+NoNewPrivileges=yes
+PrivateTmp=yes

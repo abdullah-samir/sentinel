@@ -77,10 +77,12 @@ def test_risk_weights_and_grades():
 # --- rich render: grade, grouping, ordering, remediation, escaping --------
 def test_rich_context_grading_and_grouping():
     ctx = eng.build_context(RICH)
-    assert ctx["overall"]["grade"] == "F"            # score 25
-    assert ctx["overall"]["score"] == 25
+    # The run is graded by its WORST HOST (24), no longer by the sum over all hosts
+    # (25): adding hosts up made every larger network an F.
+    assert ctx["overall"]["grade"] == "F"
+    assert ctx["overall"]["score"] == 24 and ctx["overall"]["host"] == "10.0.0.5"
 
-    # grouped by host, worst-first
+    # one card per host, in address order
     targets = [h["target"] for h in ctx["hosts"]]
     assert targets == ["10.0.0.5", "10.0.0.6"]
     h5 = ctx["hosts"][0]
@@ -129,21 +131,21 @@ def test_rich_markdown_render():
 
 _MAP_RUN = {
     "schema_version": 1, "run_id": "20260101T000000_full_audit_map000",
-    "workflow": "full_audit", "target": "10.10.1.0/24",
+    "workflow": "full_audit", "target": "10.77.1.0/24",
     "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:02:00Z",
     "findings": [
         {"finding_id": "f-1", "module": "red.recon_nmap", "type": "open_service",
-         "severity": "critical", "target": "10.10.1.9", "title": "telnet (23/tcp) open",
+         "severity": "critical", "target": "10.77.1.9", "title": "telnet (23/tcp) open",
          "detail": "cleartext", "evidence": "23/tcp telnet", "tags": ["port:23"]},
     ],
     "assets": [
-        {"ip": "10.10.1.1", "alive": True, "kind": "host", "open_ports": [53, 80],
+        {"ip": "10.77.1.1", "alive": True, "kind": "host", "open_ports": [53, 80],
          "device_type": "Router / IoT gateway", "vendor": "TP-Link", "hostname": "gw"},
-        {"ip": "10.10.1.9", "alive": True, "kind": "host", "open_ports": [23],
+        {"ip": "10.77.1.9", "alive": True, "kind": "host", "open_ports": [23],
          "device_type": ""},
         {"ip": "AA:BB:CC:DD:EE:FF", "alive": True, "kind": "wifi_ap", "vendor": "x"},
     ],
-    "stats": {"hosts_up": 2, "scope": ["10.10.1.0/24"],
+    "stats": {"hosts_up": 2, "scope": ["10.77.1.0/24"],
               "findings_by_severity": {"critical": 1, "high": 0, "medium": 0,
                                        "low": 0, "info": 0}},
 }
@@ -154,12 +156,12 @@ def test_network_map_in_html_and_markdown():
     assert ctx["topology"] and ctx["topology"]["present"]
     html = eng.render_html(ctx)
     assert "Network map" in html
-    assert "10.10.1.1" in html                         # gateway IP surfaced
+    assert "10.77.1.1" in html                         # gateway IP surfaced
     assert "Host list (text)" in html
     assert "planned for a future release" not in html  # dead copy replaced
     md = eng.render_markdown(ctx)
     assert "## Network map" in md
-    assert "| IP | Device | Vendor | Grade | Ports |" in md
+    assert "| IP | Name | Device | Vendor | Grade | Ports |" in md
 
 
 def test_empty_run_has_no_network_map():
@@ -183,24 +185,24 @@ def test_topology_shortcut_gated_on_network_map():
 # --- report-audit fixes ----------------------------------------------------
 _AUDIT_RUN = {
     "schema_version": 1, "run_id": "20260101T010000_full_spectrum_audit0",
-    "workflow": "full_spectrum", "target": "10.10.1.0/24",
+    "workflow": "full_spectrum", "target": "10.77.1.0/24",
     "started_at": "2026-01-01T01:00:00Z", "finished_at": "2026-01-01T01:05:00Z",
     "findings": [
         {"finding_id": "f-1", "module": "red.recon_nmap", "type": "open_service",
-         "severity": "high", "target": "10.10.1.5", "title": "SMB exposed",
+         "severity": "high", "target": "10.77.1.5", "title": "SMB exposed",
          "detail": "file sharing reachable", "evidence": "139/tcp netbios-ssn",
          "tags": ["port:139"]},
     ],
     "assets": [
-        {"ip": "10.10.1.5", "alive": True, "kind": "host", "open_ports": [139]},
-        {"ip": "10.10.1.6", "alive": True, "kind": "host", "open_ports": [80]},
+        {"ip": "10.77.1.5", "alive": True, "kind": "host", "open_ports": [139]},
+        {"ip": "10.77.1.6", "alive": True, "kind": "host", "open_ports": [80]},
         {"ip": "AA:BB:CC:DD:EE:01", "alive": True, "kind": "wifi_ap", "vendor": "x"},
         {"ip": "AA:BB:CC:DD:EE:02", "alive": True, "kind": "wifi_client", "vendor": "y"},
         {"ip": "esp:/dev/ttyACM0", "alive": True, "kind": "esp_sensor"},
     ],
     # stats.hosts_up inflated to ALL kinds (2 host + 3 non-host) — the report must
     # reconcile the KPI to the 2 alive host-kind assets.
-    "stats": {"hosts_up": 5, "scope": ["10.10.1.0/24"],
+    "stats": {"hosts_up": 5, "scope": ["10.77.1.0/24"],
               "enrichment": {"profile": "max", "max_depth": 10, "max_total_tasks": 100,
                              "wall_clock_seconds": 1000,
                              "enabled_categories": ["detect", "cve_match", "nse"],
@@ -238,7 +240,7 @@ def test_enrichment_and_scope_section_rendered():
     html = eng.render_html(ctx)
     assert "Enrichment &amp; scope" in html
     assert "Enrichment profile" in html and "max" in html
-    assert "10.10.1.0/24" in html                     # authorized scope shown
+    assert "10.77.1.0/24" in html                     # authorized scope shown
     md = eng.render_markdown(ctx)
     assert "## Enrichment & scope" in md
     assert "Enrichment profile" in md
@@ -278,11 +280,13 @@ def test_persisted_enrichment_option_labels_resolve():
 # --- empty states ---------------------------------------------------------
 def test_empty_run_renders_cleanly():
     ctx = eng.build_context(EMPTY)
-    assert ctx["overall"]["grade"] == "A"
+    # Nothing was assessed, so there is no grade. (It used to be "A", which presented a
+    # run that found no host at all as a clean bill of health.)
+    assert ctx["overall"]["grade"] == risk.NOT_GRADED
     assert ctx["empty"]["no_findings"] and ctx["empty"]["no_hosts_up"]
 
     html = eng.render_html(ctx)
-    assert 'data-grade="A"' in html
+    assert 'data-grade="A"' not in html and "Not graded" in html
     assert "No findings were recorded" in html
     assert "No hosts to report" in html
     assert "No hosts were found up" in html

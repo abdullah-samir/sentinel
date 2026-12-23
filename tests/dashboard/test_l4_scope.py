@@ -43,10 +43,10 @@ def _login(c):
 def test_parse_options_scope_valid_and_invalid(tmp_path):
     cfg, _, _ = _env(tmp_path)
     opts = launcher.parse_options(cfg, "quick_recon",
-                                  {"scope": "10.10.1.0/24, 10.10.2.5"})
-    assert opts["scope"] == ["10.10.1.0/24", "10.10.2.5/32"]
+                                  {"scope": "10.77.1.0/24, 10.77.2.5"})
+    assert opts["scope"] == ["10.77.1.0/24", "10.77.2.5/32"]
     cfg2 = launcher.config_from_options(cfg, opts)
-    assert cfg2.scope == ["10.10.1.0/24", "10.10.2.5/32"]
+    assert cfg2.scope == ["10.77.1.0/24", "10.77.2.5/32"]
     # no scope field -> key absent, config scope stays default empty
     opts2 = launcher.parse_options(cfg, "quick_recon", {})
     assert "scope" not in opts2
@@ -70,7 +70,7 @@ def test_scan_page_has_scope_field(tmp_path):
 # --- this-network endpoint --------------------------------------------------
 def test_this_network_endpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(scope_mod, "_iface_networks",
-                        lambda: [("eth0", "10.10.1.0/24"), ("wlan0", "192.168.1.0/24")])
+                        lambda: [("eth0", "10.77.1.0/24"), ("wlan0", "192.168.1.0/24")])
     monkeypatch.setattr(scope_mod, "_uplink_iface", lambda: "wlan0")
     _, _, app = _env(tmp_path)
     c = TestClient(app)
@@ -78,7 +78,7 @@ def test_this_network_endpoint(tmp_path, monkeypatch):
         c.get("/api/scan/this-network", follow_redirects=False).status_code in (303, 401)
     _login(c)
     body = c.get("/api/scan/this-network").json()
-    assert body["scope"] == ["10.10.1.0/24"]      # uplink subnet excluded
+    assert body["scope"] == ["10.77.1.0/24"]      # uplink subnet excluded
 
 
 # --- run-state reflected on launch control ----------------------------------
@@ -87,7 +87,7 @@ def test_launch_button_disabled_when_active(tmp_path):
     c = TestClient(app)
     _login(c)
     assert "Start scan" in c.get("/scan").text
-    app.state.run_state.try_start("quick_recon", "10.10.1.0/24")
+    app.state.run_state.try_start("quick_recon", "10.77.1.0/24")
     body = c.get("/scan").text
     assert "Scan in progress…" in body and "disabled" in body
 
@@ -102,10 +102,10 @@ def test_scope_threaded_to_run(tmp_path, monkeypatch):
     c = TestClient(app)
     csrf = _login(c)
     r = c.post("/run/quick_recon",
-               data={"target": "10.10.1.0/24", "scope": "10.10.1.0/24, 10.10.2.5",
+               data={"target": "10.77.1.0/24", "scope": "10.77.1.0/24, 10.77.2.5",
                      "csrf": csrf}, follow_redirects=False)
     assert r.status_code == 303
-    assert seen.get("scope") == ["10.10.1.0/24", "10.10.2.5/32"]
+    assert seen.get("scope") == ["10.77.1.0/24", "10.77.2.5/32"]
 
 
 def test_invalid_scope_rejected_at_launch(tmp_path, monkeypatch):
@@ -114,7 +114,7 @@ def test_invalid_scope_rejected_at_launch(tmp_path, monkeypatch):
     c = TestClient(app)
     csrf = _login(c)
     r = c.post("/run/quick_recon",
-               data={"target": "10.10.1.0/24", "scope": "not a host", "csrf": csrf},
+               data={"target": "10.77.1.0/24", "scope": "not a host", "csrf": csrf},
                follow_redirects=False)
     assert r.status_code == 400
 

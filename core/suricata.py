@@ -2,9 +2,12 @@
 """Suricata IDS support (Scan Engine v3, Phase S2).
 
 Two pure pieces, both fixture-tested, no network at scan time:
-  * :func:`parse_eve` — turn Suricata ``eve.json`` ALERT events into
-    findings + host/service/observation facts. Non-alert events are ignored.
-    Evidence is redacted (no raw payload) and capped; records are capped.
+  * :func:`read_eve` / :func:`parse_eve` — stream the ALERT events out of Suricata's
+    ``eve.json`` and turn them into findings + host/service/observation facts. The
+    file also holds every flow, DNS and TLS record, so the cap counts alerts, not
+    lines. Evidence is redacted (no raw payload) and capped.
+    An alert is filed under the machine it is ABOUT (see :func:`_about`), never under a
+    broadcast address, and alerts the appliance's own traffic set off are only counted.
   * :func:`update_ruleset` — the engine behind ``sentinel ids-update`` (ONLINE,
     out-of-band; NEVER run during a scan). It stages a fresh ruleset, atomically
     swaps it into ``data/state/suricata-rules/`` and records a meta date. A
@@ -24,6 +27,8 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from core.schema import utcnow_iso
+from core.scope import HostFilter
+from core.sensor import client_port
 from core.zeek import in_scope       # shared scope predicate (fail-closed on empty)
 
 log = logging.getLogger("sentinel.suricata")
@@ -32,17 +37,63 @@ log = logging.getLogger("sentinel.suricata")
 SURICATA_SEVERITY: Dict[int, str] = {1: "high", 2: "medium", 3: "low"}
 DEFAULT_ALERT_SEVERITY = "low"
 _EVIDENCE_CAP = 2048
-# Never copy raw packet/payload bytes into a finding.
-_DROP_FIELDS = {"payload", "payload_printable", "packet", "packet_info", "http",
-                "files", "tls", "app_layer"}
+# Who an alert is about, by its category. An attack is filed under the machine being
+# attacked; anything else (policy, suspicious lookups, malware calling out) under the
+# machine that started the conversation.
+_ATTACK_WORDS = ("web application attack", "privilege gain", "denial of service",
+                 "information leak", "executable code", "exploit", "vulnerable web",
+                 "default username and password")
+_OUTBOUND_WORDS = ("trojan", "command and control", "exploit kit")
 
 
 @dataclass
 class SuricataResult:
+    """``own`` counts alerts set off by the appliance's own traffic (its scans, its
+    tunnel): they describe the appliance, not the network, and are not findings."""
+
     hosts: List[dict] = field(default_factory=list)
     services: List[dict] = field(default_factory=list)
     findings: List[dict] = field(default_factory=list)
     observations: List[dict] = field(default_factory=list)
+    alerts: int = 0
+    own: int = 0
+
+
+@dataclass
+class EveLog:
+    """What :func:`read_eve` took out of an eve.json. ``alerts`` is capped, ``total``
+    counts every alert in the file; ``stats`` is the engine's last counters record."""
+
+    alerts: List[dict] = field(default_factory=list)
+    total: int = 0
+    stats: Dict = field(default_factory=dict)
+    present: bool = False
+
+    @property
+    def dropped(self) -> int:
+        return self.total - len(self.alerts)
+
+    def _counter(self, *path) -> Optional[int]:
+        node = self.stats
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+        return int(node) if isinstance(node, (int, float)) else None
+
+    @property
+    def packets(self) -> Optional[int]:
+        """Packets the engine inspected (None = it never said)."""
+        return self._counter("decoder", "pkts")
+
+    @property
+    def packets_lost(self) -> Optional[int]:
+        """Packets the kernel dropped before the engine could look at them."""
+        return self._counter("capture", "kernel_drops")
+
+    @property
+    def rules(self) -> Optional[int]:
+        engines = (self.stats.get("detect") or {}).get("engines") or []
+        loaded = [e.get("rules_loaded") for e in engines if isinstance(e, dict)]
+        return sum(n for n in loaded if isinstance(n, int)) if loaded else None
 
 
 def _cap(s, n: int = _EVIDENCE_CAP) -> str:
@@ -50,96 +101,188 @@ def _cap(s, n: int = _EVIDENCE_CAP) -> str:
     return s if len(s) <= n else s[:n] + "…"
 
 
+def _port(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+@dataclass
+class _Flow:
+    """The conversation an alert belongs to. eve's src/dest are those of the PACKET that
+    matched, so for a signature on a server's reply they are the wrong way round."""
+
+    client: str
+    client_port: int
+    server: str
+    server_port: int
+    answered: bool                       # the server side sent something too
+
+
+def _flow(ev: dict) -> _Flow:
+    src, dst = str(ev.get("src_ip") or ""), str(ev.get("dest_ip") or "")
+    sport, dport = _port(ev.get("src_port")), _port(ev.get("dest_port"))
+    flow = ev.get("flow") if isinstance(ev.get("flow"), dict) else {}
+    reply = str(ev.get("direction") or "") == "to_client"
+    if flow.get("src_ip") and flow.get("dest_ip"):
+        client, server = str(flow["src_ip"]), str(flow["dest_ip"])
+        cport, port = _port(flow.get("src_port")), _port(flow.get("dest_port"))
+        reply = reply or (src == server and sport == port and src != client)
+    elif reply:
+        client, cport, server, port = dst, dport, src, sport
+    else:
+        client, cport, server, port = src, sport, dst, dport
+    return _Flow(client, cport, server, port,
+                 answered=reply or _port(flow.get("pkts_toclient")) > 0)
+
+
+def _about(alert: dict, flow: _Flow, is_host: HostFilter) -> str:
+    """The address an alert is filed under: the machine it is about when that is a host
+    of this run, else the other end; '' when neither is."""
+    marked = alert.get("target")             # rules with a `target` keyword say it
+    if isinstance(marked, dict) and is_host(marked.get("ip")):
+        return str(marked["ip"])
+    category = str(alert.get("category") or "").lower()
+    attack = any(w in category for w in _ATTACK_WORDS) \
+        and not any(w in category for w in _OUTBOUND_WORDS)
+    order = (flow.server, flow.client) if attack else (flow.client, flow.server)
+    return next((ip for ip in order if is_host(ip)), "")
+
+
 def parse_eve(events: Iterable[dict], *, scope: Iterable[str] = (),
+              hosts: Optional[HostFilter] = None,
               max_records: int = 5000) -> SuricataResult:
     """Translate Suricata eve.json events into a :class:`SuricataResult`.
     Only ``event_type == "alert"`` events contribute; everything else is
-    ignored. Deterministic ordering."""
+    ignored. Repeats of one alert between the same machines become one finding with a
+    count. Deterministic ordering.
+
+    ``scope`` only sets the ``in_scope`` marker; ``hosts`` decides which addresses may be
+    recorded (default: ``scope``, or any private address when no scope is given)."""
     scope = tuple(scope or ())
+    is_host = hosts or HostFilter(scope or None, own=(), networks=(),
+                                  private_only=not scope)
     res = SuricataResult()
-    hosts: Dict[str, dict] = {}
-    services: Dict[Tuple[str, str], dict] = {}
+    seen: Dict[str, dict] = {}
+    services: Dict[Tuple[str, int, str], dict] = {}
+    repeats: Dict[tuple, dict] = {}
 
-    def host(ip: str) -> None:
-        ip = str(ip or "").strip()
-        if ip and ip not in hosts:
-            hosts[ip] = {"ip": ip, "in_scope": in_scope(ip, scope)}
+    def host(ip: str) -> bool:
+        if not is_host(ip):
+            return False
+        seen.setdefault(ip, {"ip": ip, "in_scope": in_scope(ip, scope)})
+        return True
 
-    count = 0
     for ev in events:
         if not isinstance(ev, dict) or ev.get("event_type") != "alert":
             continue
-        if max_records and count >= max_records:
+        if max_records and res.alerts >= max_records:
             break
-        count += 1
-        alert = ev.get("alert") or {}
-        src = str(ev.get("src_ip", ""))
-        dst = str(ev.get("dest_ip", ""))
-        dport = ev.get("dest_port")
-        proto = str(ev.get("proto", "")).lower()
-        sig = str(alert.get("signature", "") or "alert")
+        res.alerts += 1
+        alert = ev.get("alert") if isinstance(ev.get("alert"), dict) else {}
+        flow = _flow(ev)
+        proto = str(ev.get("proto") or "tcp").lower()
+        app = str(ev.get("app_proto") or "")
+        app = "" if app in ("failed", "unknown") else app
+
+        host(str(ev.get("src_ip") or ""))     # it sent the packet that matched
+        host(flow.client)                     # it opened the conversation
+        if flow.answered and host(flow.server) and proto in ("tcp", "udp") \
+                and flow.server_port and not client_port(flow.server_port, proto,
+                                                         flow.client_port):
+            s = services.setdefault((flow.server, flow.server_port, proto), {
+                "host": flow.server, "port": flow.server_port, "proto": proto,
+                "in_scope": in_scope(flow.server, scope)})
+            if app:
+                s.setdefault("name", app)
+
+        if is_host.problem(flow.client) == "own-address":
+            res.own += 1
+            continue
+        sig = str(alert.get("signature") or "alert")
         sid = alert.get("signature_id", "")
-        category = str(alert.get("category", ""))
+        category = str(alert.get("category") or "")
         try:
             sev = SURICATA_SEVERITY.get(int(alert.get("severity")), DEFAULT_ALERT_SEVERITY)
         except (TypeError, ValueError):
             sev = DEFAULT_ALERT_SEVERITY
+        target = _about(alert, flow, is_host)
+        if not target:
+            target = ("(appliance)" if is_host.problem(flow.server) == "own-address"
+                      else "(network)")
+        path = f"{flow.client} -> {flow.server}:{flow.server_port or ''}"
+        key = (target, sig, str(sid), path)
+        if key in repeats:
+            repeats[key]["count"] += 1
+            continue
+        tags = ["ids", "suricata", "alert", f"sid:{sid}"]
+        # The port is part of the target's identity only when the target is the server.
+        if target == flow.server and flow.server_port:
+            tags.append(f"port:{flow.server_port}")
+        repeats[key] = {
+            "count": 1, "sid": str(sid), "category": category,
+            "first": f"{flow.client}:{flow.client_port or ''} -> "
+                     f"{flow.server}:{flow.server_port or ''}",
+            "proto": proto, "app": app,
+            "finding": {
+                "type": "ids_alert", "severity": sev, "target": target,
+                "title": _cap(f"IDS alert: {sig}", 180),
+                "detail": _cap(f"{category or 'alert'} ({path})", 400), "tags": tags}}
 
-        host(src)
-        if dst:
-            host(dst)
-        if dst and dport not in (None, ""):
-            key = (dst, str(dport))
-            if key not in services:
-                services[key] = {"host": dst, "port": dport,
-                                 "proto": proto or "tcp",
-                                 "in_scope": in_scope(dst, scope)}
-
-        evidence = _cap(f"SID={sid} cat={category} "
-                        f"{src}:{ev.get('src_port', '')} -> {dst}:{dport} "
-                        f"proto={proto} app={ev.get('app_proto', '')}")
-        res.findings.append({
-            "type": "ids_alert", "severity": sev, "target": dst or src,
-            "title": _cap(f"IDS alert: {sig}", 180),
-            "detail": _cap(f"{category or 'alert'} ({src} -> {dst}:{dport})", 400),
-            "evidence": evidence,
-            "tags": ["ids", "suricata", "alert", f"sid:{sid}"]
-                    + ([f"port:{dport}"] if dport not in (None, "") else [])})
+    for r in repeats.values():
+        f = r["finding"]
+        f["evidence"] = _cap(f"SID={r['sid']} cat={r['category']} {r['first']} "
+                             f"proto={r['proto']} app={r['app']} seen={r['count']}x")
+        res.findings.append(f)
         res.observations.append({
-            "type": "ids_alert", "target": dst or src,
-            "title": _cap(f"IDS alert observed: {sig}", 180),
-            "sid": str(sid), "category": category, "severity": sev})
+            "type": "ids_alert", "target": f["target"],
+            "title": f["title"].replace("IDS alert:", "IDS alert observed:", 1),
+            "sid": r["sid"], "category": r["category"], "severity": f["severity"]})
 
-    res.hosts = sorted(hosts.values(), key=lambda h: h["ip"])
-    res.services = sorted(services.values(), key=lambda s: (s["host"], str(s["port"])))
-    res.findings.sort(key=lambda f: (str(f.get("target", "")), str(f.get("title", ""))))
+    res.hosts = sorted(seen.values(), key=lambda h: h["ip"])
+    res.services = sorted(services.values(), key=lambda s: (s["host"], s["port"], s["proto"]))
+    res.findings.sort(key=lambda f: (str(f.get("target", "")), str(f.get("title", "")),
+                                     str(f.get("detail", ""))))
     res.observations.sort(key=lambda o: (str(o.get("target", "")), str(o.get("title", ""))))
     return res
 
 
-def load_eve(path, max_records: int = 5000) -> List[dict]:
-    """Read an eve.json file (JSON lines). Malformed lines are skipped."""
-    rows: List[dict] = []
+def read_eve(path, max_alerts: int = 5000) -> EveLog:
+    """Stream an eve.json (JSON lines): keep the first ``max_alerts`` alerts, count them
+    all, and keep the last stats record. Other events are skipped without being parsed.
+    Malformed lines are skipped; a missing file gives ``present=False``."""
+    out = EveLog()
     p = Path(path)
-    if not p.exists():
-        return rows
     try:
         with p.open(encoding="utf-8", errors="replace") as fh:
+            out.present = True
             for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#"):
+                if '"alert"' not in line and '"stats"' not in line:
                     continue
                 try:
                     obj = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(obj, dict):
-                    rows.append(obj)
-                    if max_records and len(rows) >= max_records:
-                        break
-    except OSError:
-        return rows
-    return rows
+                if not isinstance(obj, dict):
+                    continue
+                if obj.get("event_type") == "alert":
+                    out.total += 1
+                    if not max_alerts or len(out.alerts) < max_alerts:
+                        out.alerts.append(obj)
+                elif obj.get("event_type") == "stats" and isinstance(obj.get("stats"), dict):
+                    out.stats = obj["stats"]
+    except OSError as e:
+        log.debug("suricata: could not read %s: %s", p, e)
+    if out.dropped:
+        log.warning("suricata: %d alert(s) logged, only the first %d are reported",
+                    out.total, len(out.alerts))
+    return out
+
+
+def load_eve(path, max_records: int = 5000) -> List[dict]:
+    """The alert events of an eve.json, at most ``max_records`` of them."""
+    return read_eve(path, max_alerts=max_records).alerts
 
 
 # --------------------------------------------------------------------------- #

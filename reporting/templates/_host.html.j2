@@ -1,0 +1,96 @@
+{# One host card. `h` comes from report_engine._host_view. #}
+{% import '_macros.html.j2' as m %}
+<section class="host" data-host="{{ h.target }}"
+         data-search="{{ h.target }} {% for n in h.names %}{{ n.name }} {% endfor %}{{ h.device_type }} {{ h.device.text }} {{ h.vendor }} {{ h.mac }} {{ h.os_guess }} {% for p in h.port_rows %}{{ p.port }}/{{ p.proto }} {{ p.service }} {{ p.version }} {% endfor %}">
+  <div class="hh">
+    <span class="ip">{{ h.target }}</span>
+    {% if h.names %}<strong>{{ h.names[0].name }}</strong>{% if h.names[0].source %}<span class="muted small">{{ '' if h.names[0].given else 'via ' }}{{ h.names[0].source }}</span>{% endif %}{% endif %}
+    {{ m.grade(h) }}
+    {% if h.has_asset %}
+    <span class="muted">{{ 'alive' if h.alive else 'down' }}</span>
+    <span class="muted">{% if h.port_count or h.assessed.status == 'scanned' %}{{ h.port_count }} port{{ '' if h.port_count == 1 else 's' }}{% else %}ports unknown{% endif %}</span>
+    {% endif %}
+    {% if h.device.text %}<span class="pill">{{ h.device.text }}</span>{% endif %}
+    {% if h.late %}<span class="pill">joined during the scan</span>{% endif %}
+    <button type="button" class="collapse-btn" aria-label="Toggle host" aria-expanded="true">–</button>
+  </div>
+  <div class="host-body">
+    {% if h.assessed.reason %}
+    <div class="gap{{ ' warn' if h.assessed.status == 'partial' else '' }}"><strong>{{ h.assessed.label | capitalize }}</strong> <span class="muted">because {{ h.assessed.reason }}.{% if h.assessed.status == 'not_scanned' and h.main_findings %} The findings below are not part of the grade.{% endif %}</span></div>
+    {% elif h.assessed.note %}
+    <div class="gap"><span class="muted">{{ h.assessed.note }}</span></div>
+    {% endif %}
+    <dl class="facts-grid">
+      {% if h.device.text %}
+      <dt>Device</dt><dd>{{ h.device.text }}{% if h.device.confidence %} <span class="muted">({{ h.device.confidence }} confidence)</span>{% endif %}
+        {% if h.device.why %}<div class="muted small">why: {{ h.device.why }}</div>{% endif %}</dd>
+      {% endif %}
+      {% if h.os_guess %}<dt>OS</dt><dd>{{ h.os_guess }}{% if h.os_accuracy is not none %} <span class="muted">({{ h.os_accuracy }}% accuracy)</span>{% endif %}</dd>{% endif %}
+      {% if h.vendor or h.mac %}<dt>Hardware</dt><dd>{{ h.vendor }}{% if h.mac %} <span class="mono muted">{{ h.mac }}</span>{% endif %}{% if h.private_mac %}<div class="muted small">made up by the device, as phones do so that they cannot be followed</div>{% endif %}</dd>{% endif %}
+      {% if h.found_by %}<dt>Found by</dt><dd>{{ h.found_by | join(', ') }}</dd>{% endif %}
+      {% if h.graded %}<dt>Risk score</dt><dd>{{ h.score }}</dd>{% endif %}
+    </dl>
+
+    {% if h.port_rows %}
+    <div class="scroll"><table class="ports">
+      <thead><tr><th>Port</th><th>Service</th><th>Version</th><th>How sure</th></tr></thead>
+      <tbody>
+        {% for p in h.port_rows %}
+        <tr>
+          <td class="mono">{{ p.port }}/{{ p.proto }}</td>
+          <td><span class="mono">{{ p.service or '—' }}</span>{% if p.tls %} <span class="pill">TLS</span>{% endif %}
+            {% if p.hint %}<div class="muted small">{{ p.hint }}</div>{% endif %}
+            {% if p.service_raw %}<div class="muted small">nmap calls it {{ p.service_raw }}</div>{% endif %}</td>
+          <td class="mono">{{ p.version or '—' }}
+            {% if p.extrainfo %}<div class="muted small">{{ p.extrainfo }}</div>{% endif %}
+            {% if p.banner %}<div class="muted small">{{ p.banner }}</div>{% endif %}
+            {% for c in p.cpes %}<div class="muted small">{{ c }}</div>{% endfor %}</td>
+          <td>{{ p.certainty or '—' }}{% if p.reason %}<div class="muted small">{{ p.reason }}</div>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% elif h.open_ports %}
+    <p>Open ports: <span class="mono">{{ h.open_ports | join(', ') }}</span></p>
+    {% elif h.assessed.status == 'scanned' and h.has_asset %}
+    <p class="muted">No open ports were found.</p>
+    {% endif %}
+
+    {% if h.names | length > 1 or h.facts or h.scripts or h.tls or h.http %}
+    <details class="more host-detail">
+      <summary>Host details</summary>
+      <dl class="facts-grid">
+        {% if h.names | length > 1 or (h.names and h.names[0].source) %}
+        <dt>Names</dt><dd>{% for n in h.names %}<div>{{ n.name }}{% if n.source %} <span class="muted">({{ n.source }})</span>{% endif %}</div>{% endfor %}</dd>
+        {% endif %}
+        {% for x in h.facts %}<dt>{{ x.k }}</dt><dd>{{ x.v }}</dd>{% endfor %}
+        {% if h.tls %}<dt>TLS certificate</dt><dd>{% for k, v in h.tls.items() %}<div><span class="muted">{{ k }}:</span> {{ v }}</div>{% endfor %}</dd>{% endif %}
+        {% if h.http %}<dt>Web server</dt><dd>{% for k, v in h.http.items() %}<div><span class="muted">{{ k }}:</span> {{ v }}</div>{% endfor %}</dd>{% endif %}
+      </dl>
+      {% if h.scripts %}
+      <strong>NSE scripts ({{ h.scripts | length }})</strong>
+      {% for sid, out in h.scripts.items() %}
+      <details class="more">
+        <summary class="mono">{{ sid }}</summary>
+        <pre class="f-ev">{{ out }}</pre>
+      </details>
+      {% endfor %}
+      {% endif %}
+    </details>
+    {% endif %}
+
+    {% for f in h.main_findings %}
+    {{ m.finding(f) }}
+    {% endfor %}
+    {% if h.info_findings %}
+    <details class="more infos"><summary>{{ h.info_findings | length }} informational finding{{ '' if h.info_findings | length == 1 else 's' }}</summary>
+      {% for f in h.info_findings %}
+      {{ m.finding(f) }}
+      {% endfor %}
+    </details>
+    {% endif %}
+    {% if not h.main_findings and not h.info_findings %}
+    <p class="muted">{% if h.assessed.status == 'not_scanned' %}Nothing is known about this host's security.{% else %}No findings for this host{{ ' beyond the open ports above' if h.listed_count else '' }}.{% endif %}</p>
+    {% endif %}
+  </div>
+</section>

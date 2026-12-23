@@ -124,6 +124,37 @@ def test_corrupt_schedules_file_loads_empty(tmp_path):
     (tmp_path / "data" / "schedules.json").write_text("{ this is not json ][", encoding="utf-8")
     _, _, _, _, sched = make_scheduler(tmp_path, lambda: 1000.0)
     assert sched.list() == []          # tolerant load, no crash
+    sched.prime()                      # and it is written anew, but what was in it is kept
+    copy = tmp_path / "data" / "schedules.json.damaged"
+    assert copy.read_text(encoding="utf-8") == "{ this is not json ]["
+
+
+@pytest.mark.parametrize("change", [
+    {"next_run": None}, {"next_run": "soon"}, {"options": None}, {"id": None}, {"missed": "many"},
+    {"target": None}, {"at": 3}, {"at": None}, {"kind": None}, {"next_run": float("nan")}])
+def test_an_edited_schedule_does_not_keep_the_dashboard_from_starting(tmp_path, change):
+    good = {"id": "a", "workflow": "quick_recon", "target": "10.0.0.0/24", "options": {},
+            "kind": "daily", "at": "03:00", "next_run": 900.0}
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "schedules.json").write_text(json.dumps(
+        [{**good, "id": "b", **change}, 1, good, {"id": "c"}, "x"]), encoding="utf-8")
+    _, _, _, _, sched = make_scheduler(tmp_path, lambda: 1000.0)
+    sched.prime()
+    sched.tick()
+    edited, untouched = sched.list()
+    assert edited["id"] and edited["next_run"] > 1000 and isinstance(edited["options"], dict)
+    assert (untouched["id"], untouched["missed"]) == ("a", 1) and untouched["next_run"] > 1000
+    kept = json.loads((tmp_path / "data" / "schedules.json.damaged").read_text(encoding="utf-8"))
+    assert len(kept) == 5                                    # nothing of the file is lost
+
+
+def test_a_file_that_is_in_order_is_not_copied(tmp_path):
+    clock = lambda: 1000.0
+    _, _, _, _, sched = make_scheduler(tmp_path, clock)
+    sched.create("quick_recon", "10.0.0.0/24", {}, "interval", every_hours=6)
+    _, _, _, _, again = make_scheduler(tmp_path, clock)
+    assert again.schedules == sched.schedules and len(again.schedules) == 1
+    assert not (tmp_path / "data" / "schedules.json.damaged").exists()
 
 
 def test_create_rejects_bad_input(tmp_path):
@@ -162,7 +193,7 @@ def test_due_schedule_triggers_orchestrator_and_registers_livestate(tmp_path, mo
     monkeypatch.setattr(orch, "run_workflow", blocking_run)
 
     s = scheduler.create("quick_recon", "10.0.0.0/24", {}, "interval", every_hours=6)
-    s["next_run"] = 0                  # make it due now
+    s["next_run"] = time.time()        # make it due now
     scheduler.tick()
 
     # launch registered in live-state synchronously (before the bg thread blocks)
@@ -188,7 +219,7 @@ def test_due_schedule_triggers_orchestrator_and_registers_livestate(tmp_path, mo
 def test_fire_while_busy_enqueues_then_drains(tmp_path):
     cfg, rs, dash, calls, sched = make_scheduler(tmp_path, lambda: 10_000.0)
     s = sched.create("quick_recon", "10.0.0.0/24", {}, "interval", every_hours=1)
-    s["next_run"] = 0                  # due
+    s["next_run"] = 10_000.0           # due
 
     rs.try_start("web", "10.9.9.9", "web-run")   # a web run is already active
     sched.tick()
@@ -213,7 +244,7 @@ def test_queue_cap_drops_with_log_beyond_ten(tmp_path):
 def test_readonly_pauses_scheduled_runs(tmp_path):
     _, rs, dash, calls, sched = make_scheduler(tmp_path, lambda: 1000.0, readonly=True)
     s = sched.create("quick_recon", "10.0.0.0/24", {}, "interval", every_hours=1)
-    s["next_run"] = 0
+    s["next_run"] = 1000.0
     sched.tick()
     assert calls == [] and sched.queue == []       # paused entirely
     # lifting readonly lets it fire

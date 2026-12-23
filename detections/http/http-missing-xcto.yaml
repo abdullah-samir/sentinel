@@ -12,13 +12,13 @@ info:
     - https://developer.mozilla.org/docs/Web/HTTP/Headers/X-Content-Type-Options
 match:
   protocol: http
-  port_hints: [80, 443, 8080, 8443, 8000]
+  service_hints: [http, https]
 request:
   method: GET
   path: /
 matchers:
   - type: status
-    values: [200, 301, 302, 403]
+    values: [200, 403]          # content, not a redirect to it
   - type: header
     part: x-content-type-options
     negative: true

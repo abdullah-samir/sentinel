@@ -7,9 +7,12 @@ safe for the Pi today: mock hardware, unprivileged nmap, offensive modules off.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
+
+from core.state import make_folder
 
 
 def _default_root() -> Path:
@@ -18,6 +21,51 @@ def _default_root() -> Path:
     Lets `data/results`, `data/models`, etc. resolve no matter the CWD.
     """
     return Path(__file__).resolve().parent.parent
+
+
+# --- deploy/sentinel.env, for a process systemd did not start --------------
+_ENV_LINE_RE = re.compile(r"\s*(?:export\s+)?(SENTINEL_[A-Z0-9_]+)\s*=(.*)")
+
+
+def env_file_path(root) -> Path:
+    return Path(root) / "deploy" / "sentinel.env"
+
+
+def read_env_file(path) -> Dict[str, str]:
+    """The SENTINEL_* settings in an env file, read as systemd reads it for the services:
+    one KEY=VALUE per line, the last one wins, a value may be quoted, and a line that
+    starts with # or ; is a comment. {} when the file is missing or unreadable."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    out: Dict[str, str] = {}
+    for line in text.splitlines():
+        m = _ENV_LINE_RE.fullmatch(line)
+        if m is None:
+            continue
+        value = m.group(2).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            quote, value = value[0], value[1:-1]
+            if quote == '"':
+                value = re.sub(r'\\(["\\$`])', r"\1", value)
+        out[m.group(1)] = value
+    return out
+
+
+def load_env_file(root) -> List[str]:
+    """Give this process the settings the services run with: every SENTINEL_* line of
+    ``deploy/sentinel.env`` the environment does not already have. A variable that is
+    set, even to nothing, wins. Returns the names that were added.
+
+    The dashboard's own switches (SENTINEL_DASH_*) are left out: they belong to the
+    service systemd starts, and nothing a shell runs should turn them on."""
+    added = []
+    for key, value in read_env_file(env_file_path(root)).items():
+        if key not in os.environ and not key.startswith("SENTINEL_DASH_"):
+            os.environ[key] = value
+            added.append(key)
+    return added
 
 
 # --- small env-override helpers (used by Config.from_env for the v3 keys) --
@@ -69,7 +117,9 @@ class Config:
     # is why "deep"/all-ports runs no longer find hosts-up-but-0-ports on a /24.
     # 0 disables the floor (expert: a broad sweep then keeps the raw host-timeout).
     nmap_broad_timeout_floor: int = 1800
-    nmap_timing: str = "4"              # nmap -T<timing> (0-5); 4 = aggressive
+    # nmap -T<timing>; 4 = aggressive. 0, 1 and 2 stand for at most 10, 30 and 100 packets/s
+    # here, and more than 10000 ports are then cut to the most common of them.
+    nmap_timing: str = "4"
     nmap_pn: bool = False               # -Pn: skip host discovery (slow on big CIDRs)
     # --- full nmap option set (extends the above; presets map fast/full onto
     # these). All default-inert: empty/None means "use the fast/full default",
@@ -85,43 +135,76 @@ class Config:
     nmap_scripts: str = ""              # "" none | "default" | comma categories (safe,vuln,…)
     nmap_traceroute: bool = False       # --traceroute: trace the path to each host
     nmap_reason: bool = False           # --reason: show why each port is in its state
-    nmap_min_rate: int = 0              # --min-rate N packets/sec (0 = unset); speeds big scans
+    nmap_min_rate: int = 0              # --min-rate N packets/sec (0 = unset); above 800 it also
+    #   raises the ceiling over Wi-Fi
     nmap_max_retries: Optional[int] = None  # --max-retries N (None = nmap default); thoroughness
     nmap_udp_top_ports: int = 80         # cap UDP to the top-N common UDP ports when a UDP
     #   technique meets all-ports (-p-): UDP across all 65535 ports never finishes under a
     #   per-host timeout, so -sU is bounded to this many ports; TCP keeps full coverage.
     # --- Scan Engine v2 (P3): two-phase recon (speed). Pure nmap, no new tool
-    # or privilege. Default on; byte-identical single-pass when disabled. ---
+    # or privilege. Default on. Off = one nmap call for everything, except where more than
+    # 10000 TCP ports are asked for: that is always done in stages. ---
     nmap_two_phase: bool = True         # split cheap port-discovery from -sV (open ports only)
     nmap_host_discovery: bool = True    # stage 1 nmap -sn on ranges (auto-skip: single host / -Pn)
     nmap_thorough_discovery: bool = False  # stage 1 multi-probe (ICMP+TCP SYN/ACK+UDP) vs plain -sn
     nmap_fast_backend: str = "nmap"     # stage-2 port engine; "rustscan" seam falls back to nmap
+    # --- Scan Engine v5: the host-discovery campaign (core/hostdisc.py). One nmap -sn
+    # pass is not a census — on Wi-Fi a broadcast ARP sweep misses a different third of
+    # the hosts each time — so stage 1 unions independent liveness methods in rounds.
+    nmap_discovery_plan: str = ""        # "" auto (depth decides) | quick | standard | thorough | classic
+    nmap_discovery_memory: bool = True   # re-probe hosts seen before (unicast ARP, per-LAN cache)
+    nmap_discovery_passive: bool = True  # listen for hosts that announce themselves while scanning
+    # Identity pass: ask every live host the four UDP services that NAME a device
+    # (NetBIOS 137, SNMP 161, SSDP 1900, mDNS 5353). ~10 s for a whole /24; needs root.
+    nmap_identity: bool = True
+    # Microcontroller-class devices (ESPHome, Tuya, Shelly…) get their known ports, the
+    # priority list and the IoT ports, but NOT a sweep of all 65535: that is minutes of
+    # packets each, and it knocked devices — also ones that were not being scanned — off a
+    # home Wi-Fi. True = include them anyway, at the rate they can answer. The same switch
+    # decides whether red.nse_enum runs page searches and intrusive scripts on them.
+    nmap_full_sweep_small_devices: bool = False
+    # When they are included: one completed sweep is trusted this many days (the short
+    # list is still checked every time); 0 = always sweep again.
+    nmap_full_resweep_days: int = 7
+    nmap_script_timeout: int = 60        # nmap --script-timeout seconds per NSE script (0 = none)
 
     # --- Wi-Fi scan tuning (red.wifi_scan reads these) --------------------
     # wifi_iface (above) "" / a non-present name -> auto-detect the RTL8188EUS
     # USB adapter by driver/chipset; set it to a present iface to pin one.
     wifi_scan_seconds: int = 30         # bounded airodump-ng capture duration
     wifi_scan_channel: str = ""         # "" -> channel-hop; else lock to this channel
+    wifi_own_networks: str = ""         # the lab's network names / BSSIDs (CSV): the only
+                                        # ones assessed. The network the appliance itself is
+                                        # on, and access points that are scanned hosts, count
+                                        # without being listed.
 
     # --- packet capture tuning (blue.capture_tshark reads these) ----------
     capture_iface: str = ""             # "" -> auto-select (default route / first up)
     capture_seconds: int = 30           # primary stop: -a duration:
     capture_max_packets: int = 20000    # stop: -c
     capture_max_filesize_kb: int = 51200  # stop: -a filesize:
-    capture_filter: str = ""            # optional BPF, e.g. "not port 22" (exclude SSH)
+    capture_filter: str = ""            # BPF, e.g. "not port 22"; "" -> the run's scope
 
     # --- ESP32-S3 wireless sensor (blue.esp_sensor reads these) -----------
     # Serial is PRIMARY (the flashed firmware defaults to MODE_SNIFFER = serial
     # only). esp_url is the alternate HTTP path for a MODE_CONNECTED reflash.
     esp_serial_port: str = "/dev/ttyACM0"  # S3 native-USB / UART bridge port
     esp_baud: int = 115200
-    esp_url: str = ""                      # e.g. http://10.10.1.50 (MODE_CONNECTED)
-    esp_listen_seconds: int = 30           # bounded read/poll duration
+    esp_url: str = ""                      # e.g. http://10.0.0.50 (MODE_CONNECTED)
+    esp_listen_seconds: int = 30           # shortest listening window; through the bridge
+                                           # the run's own duration counts towards it
+    esp_active_sweep: bool = True          # ask the nRF24 radios for a 2.4 GHz sweep (they
+                                           # only listen: status/scan/search/diag, nothing else)
+    esp_scan_sweeps: int = 50              # passes for `scan`   (0 = do not send it; max 200)
+    esp_search_sweeps: int = 20            # passes for `search` (0 = do not send it; max 200)
+    esp_lookback_seconds: int = 0          # also read this much of the bridge's record from
+                                           # before the run started
     esp_bridge_enabled: bool = True        # dashboard persistent serial bridge: FIRST-BOOT
                                            # default only. The dashboard toggle persists an
                                            # override (data/state/esp_bridge.json) that wins.
                                            # When on, the bridge owns the port and
-                                           # blue.esp_sensor stands down. Two-way env override:
+                                           # blue.esp_sensor reads through it (core/esp_link.py).
+                                           # Two-way env override:
                                            # SENTINEL_ESP_BRIDGE=1/true/on or =0/false/off.
 
     # --- Scan Engine v2: trigger engine (core/triggers.py) ----------------
@@ -129,9 +212,11 @@ class Config:
     # ships empty, so a run behaves exactly as before. Budgets bound any future
     # follow-up chain. (env > stored > default, parsed in from_env.)
     triggers_enabled: bool = True          # master switch for the trigger engine
-    max_triggered_tasks: int = 50          # cap on follow-up tasks run per run
+    # The next three hold for code that calls the engine without options. A scan from a
+    # page, a schedule or the command line has the budgets of its depth (core/enrichment.py).
+    max_triggered_tasks: int = 50          # cap on follow-up checks on the network, per run
     max_trigger_depth: int = 3             # hops: original modules = depth 0
-    chain_wall_clock_seconds: int = 600    # overall wall-clock cap for the chain
+    chain_wall_clock_seconds: int = 600    # time spent IN the chain (steps don't count)
 
     # --- Scan Engine v2: detection engine (core/detect/, red.detect) ------
     # Read-only template checks against discovered services. Bounded by a
@@ -143,6 +228,7 @@ class Config:
     detect_per_host_interval_seconds: float = 0.5  # min gap between requests to a host
     detect_max_requests: int = 300             # per-run total request budget
     detect_evidence_bytes: int = 2048          # finding evidence cap (~2KB)
+    detect_max_ports_per_host: int = 20        # web/TLS ports checked on one host
 
     # --- Scan Engine v2 (P4): CVE matching + EPSS/KEV prioritization ------
     # blue.vuln_match reads the local cache built offline by `sentinel vuln-sync`.
@@ -163,8 +249,9 @@ class Config:
 
     # --- Scan Engine v3 (S1): Zeek passive intel (blue.passive_intel) ------
     # PASSIVE: reads a pcap or bounded live capture on the default iface; never
-    # transmits/probes. in_scope marking from passive_intel_scope (empty = none).
-    passive_intel_duration_seconds: int = 60       # live capture cap (SIGINT stop)
+    # transmits/probes. in_scope marking from passive_intel_scope (empty = none); hosts
+    # are recorded from passive_intel_scope, else from the run's own scope.
+    passive_intel_duration_seconds: int = 60       # listening time, start-up not included
     passive_intel_max_bytes: int = 200000000       # advisory size cap (~200 MB)
     passive_intel_max_records_per_log: int = 5000  # per-log parse cap
     passive_intel_interface: str = ""              # "" -> default-route iface
@@ -173,9 +260,9 @@ class Config:
     zeek_path: str = "zeek"
 
     # --- Scan Engine v3 (S2): Suricata IDS (blue.ids_monitor) --------------
-    ids_duration_seconds: int = 60
+    ids_duration_seconds: int = 60                 # inspecting time, rule loading not included
     ids_max_bytes: int = 200000000
-    ids_max_records: int = 5000
+    ids_max_records: int = 5000                    # alerts read per run
     ids_interface: str = ""                        # "" -> default-route iface
     ids_scope: str = ""                            # HOME_NET; empty = no active follow-up
     ids_pcap: str = ""                             # read this pcap instead of live
@@ -192,11 +279,15 @@ class Config:
     # --- Scan Engine v3 (S4): ProjectDiscovery active recon (red.pd_scan) --
     # ACTIVE: scope-locked + offensive-gated. Reads cached nuclei templates.
     pd_enabled: bool = True
-    pd_rate_limit: int = 150                        # nuclei -rl requests/second
+    pd_rate_limit: int = 0                          # requests/second; 0 = 150, over Wi-Fi 60
     pd_timeout_seconds: int = 10                    # per-request timeout
     pd_max_requests: int = 1000                     # per-run request budget (advisory)
     pd_templates_dir: str = "data/state/nuclei-templates"  # gitignored cache
     pd_use_naabu: bool = False                      # optional fast-port backend (off)
+    pd_nuclei_timeout_seconds: int = 420            # nuclei per web server (over Wi-Fi one takes
+                                                    # 220 s); cut off = keeps its matches
+    pd_nuclei_budget_seconds: int = 0               # nuclei over the whole run; 0 = automatic (30
+                                                    # min; none under "max"; <= half a timed chain)
     httpx_path: str = "httpx"
     tlsx_path: str = "tlsx"
     nuclei_path: str = "nuclei"
@@ -204,8 +295,9 @@ class Config:
 
     # --- Scan Engine v4 (E3): service-type NSE deep enumeration (red.nse_enum)
     nse_enum_enabled: bool = True                   # module master switch
-    nse_timeout_seconds: int = 120                  # nmap --script host-group timeout
-    nse_max_targets: int = 200                      # per-run service budget (advisory)
+    nse_timeout_seconds: int = 120                  # per service; one nmap call, however many
+                                                    # services it covers, gets at most 4x this
+    nse_max_targets: int = 200                      # services per run; the rest is reported
     nse_max_scripts: int = 20                       # max scripts per service:port
 
     # --- Scan Engine v4 (E4): cert-SAN / DNS -> in-scope vhost targets (red.vhost_enum)
@@ -225,16 +317,15 @@ class Config:
     # --- Scan Engine v4 (E5): CVE verification + exploit availability (red.cve_verify)
     cve_verify_enabled: bool = True                 # nuclei verification of version CVEs
     exploit_lookup_enabled: bool = True             # offline searchsploit lookup
-    cve_verify_max: int = 50                         # per-run CVE budget (advisory)
+    cve_verify_max: int = 50                         # CVEs one step or follow-up tests with nuclei
     searchsploit_path: str = "searchsploit"
     exploitdb_path: str = ""                         # optional exploit-db checkout dir (gitignored)
     exploit_timeout_seconds: int = 30
 
-    # --- Scan Engine v4 (E6): device & OS enrichment (blue.device_enrich)
+    # --- Scan Engine v4 (E6): device enrichment (blue.device_enrich)
     device_enrich_enabled: bool = True              # module master switch
-    oui_db_path: str = ""                            # IEEE/Wireshark OUI file (gitignored); "" -> skip
+    oui_db_path: str = ""                           # one more list of makers (core.oui.maker_lists)
     device_expected_vendors: str = ""               # CSV allow-list; unexpected -> rogue signal
-    p0f_path: str = "p0f"                            # optional passive OS fingerprinting (degrade if absent)
 
     # --- Scan Engine v4 (E7): fixpoint loop + adaptive depth (orchestrator)
     adaptive_shallow_depth: int = 2                  # depth low-signal hosts are capped at
@@ -256,8 +347,8 @@ class Config:
     alert_smtp_from: str = ""                       # env: SENTINEL_ALERT_SMTP_FROM
     alert_smtp_to: str = ""                         # env: SENTINEL_ALERT_SMTP_TO
 
-    # --- Scan Engine v4: default enrichment profile (quick|standard|deep|
-    # paranoid) for CLI/manual runs without an explicit per-run profile.
+    # --- Scan Engine v4: the depth (core.enrichment.PROFILES) of a run for which none
+    # was chosen and whose workflow declares none (core.workflows.depth_for).
     default_profile: str = "standard"               # env: SENTINEL_PROFILE
 
     # --- Scan Engine L4: authorized scope (the one boundary for ACTIVE work).
@@ -274,9 +365,8 @@ class Config:
     # the Pi from a runaway; it is not a strength cap.
     min_free_disk_bytes: int = 300_000_000          # ~300 MB; env SENTINEL_MIN_FREE_DISK
     min_free_mem_bytes: int = 120_000_000           # ~120 MB; env SENTINEL_MIN_FREE_MEM
-    # L6 credentialed checks: credentials (captured or configured) enable
-    # credentialed enumeration; absent -> those checks skip-with-reason. Kept out
-    # of the result/report; env SENTINEL_SCAN_CREDENTIALS only.
+    # For checks that log in to a device. No module does that yet, so it is not used (a run
+    # at depth "max" says so). Never in a result; env SENTINEL_SCAN_CREDENTIALS only.
     scan_credentials: str = ""
 
     # --- derived paths (never serialized into run JSON) -------------------
@@ -303,7 +393,7 @@ class Config:
     def ensure_dirs(self) -> None:
         """Create the writable directories a run needs. Idempotent."""
         for d in (self.results_dir, self.logs_dir, self.models_dir, self.captures_dir):
-            d.mkdir(parents=True, exist_ok=True)
+            make_folder(d)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -346,7 +436,12 @@ class Config:
         # two-phase recon (P3): two-way bool env overrides, string backend
         for env_key, attr in (("SENTINEL_RECON_TWO_PHASE", "nmap_two_phase"),
                               ("SENTINEL_RECON_HOST_DISCOVERY", "nmap_host_discovery"),
-                              ("SENTINEL_RECON_THOROUGH_DISCOVERY", "nmap_thorough_discovery")):
+                              ("SENTINEL_RECON_THOROUGH_DISCOVERY", "nmap_thorough_discovery"),
+                              ("SENTINEL_RECON_DISCOVERY_MEMORY", "nmap_discovery_memory"),
+                              ("SENTINEL_RECON_DISCOVERY_PASSIVE", "nmap_discovery_passive"),
+                              ("SENTINEL_RECON_FULL_SWEEP_SMALL_DEVICES",
+                               "nmap_full_sweep_small_devices"),
+                              ("SENTINEL_RECON_IDENTITY", "nmap_identity")):
             raw = os.environ.get(env_key)
             if raw is not None:
                 v = raw.strip().lower()
@@ -354,6 +449,12 @@ class Config:
                     setattr(cfg, attr, True)
                 elif v in ("0", "false", "no", "off"):
                     setattr(cfg, attr, False)
+        _env_int(cfg, "nmap_script_timeout", "SENTINEL_NMAP_SCRIPT_TIMEOUT")
+        _env_int(cfg, "nmap_full_resweep_days", "SENTINEL_RECON_FULL_RESWEEP_DAYS")
+        dplan = os.environ.get("SENTINEL_RECON_DISCOVERY_PLAN")
+        if dplan is not None and dplan.strip().lower() in (
+                "", "quick", "standard", "thorough", "classic"):
+            cfg.nmap_discovery_plan = dplan.strip().lower()
         backend = os.environ.get("SENTINEL_RECON_FAST_BACKEND")
         if backend:
             cfg.nmap_fast_backend = backend.strip().lower()
@@ -367,6 +468,7 @@ class Config:
         chan = os.environ.get("SENTINEL_WIFI_SCAN_CHANNEL")
         if chan is not None:
             cfg.wifi_scan_channel = chan
+        _env_str(cfg, "wifi_own_networks", "SENTINEL_WIFI_OWN_NETWORKS")
         # packet capture tuning
         iface = os.environ.get("SENTINEL_CAPTURE_IFACE")
         if iface:
@@ -406,6 +508,10 @@ class Config:
             elif v in ("0", "false", "no", "off"):
                 cfg.esp_bridge_enabled = False
             # anything else (unset handled above) leaves the dataclass default
+        _env_bool(cfg, "esp_active_sweep", "SENTINEL_ESP_ACTIVE_SWEEP")
+        _env_int(cfg, "esp_scan_sweeps", "SENTINEL_ESP_SCAN_SWEEPS")
+        _env_int(cfg, "esp_search_sweeps", "SENTINEL_ESP_SEARCH_SWEEPS")
+        _env_int(cfg, "esp_lookback_seconds", "SENTINEL_ESP_LOOKBACK_SECONDS")
         # Scan Engine v2 trigger config
         raw = os.environ.get("SENTINEL_TRIGGERS_ENABLED")
         if raw is not None:
@@ -432,7 +538,8 @@ class Config:
                 ("SENTINEL_DETECT_RATE_INTERVAL", "detect_per_host_interval_seconds", float),
                 ("SENTINEL_DETECT_MAX_REQUESTS", "detect_max_requests", int),
                 ("SENTINEL_DETECT_MAX_BODY_BYTES", "detect_max_body_bytes", int),
-                ("SENTINEL_DETECT_EVIDENCE_BYTES", "detect_evidence_bytes", int)):
+                ("SENTINEL_DETECT_EVIDENCE_BYTES", "detect_evidence_bytes", int),
+                ("SENTINEL_DETECT_MAX_PORTS_PER_HOST", "detect_max_ports_per_host", int)):
             raw = os.environ.get(env_key)
             if raw:
                 try:
@@ -495,6 +602,8 @@ class Config:
         _env_int(cfg, "pd_rate_limit", "SENTINEL_PD_RATE_LIMIT")
         _env_int(cfg, "pd_timeout_seconds", "SENTINEL_PD_TIMEOUT")
         _env_int(cfg, "pd_max_requests", "SENTINEL_PD_MAX_REQUESTS")
+        _env_int(cfg, "pd_nuclei_timeout_seconds", "SENTINEL_PD_NUCLEI_TIMEOUT")
+        _env_int(cfg, "pd_nuclei_budget_seconds", "SENTINEL_PD_NUCLEI_BUDGET")
         _env_str(cfg, "pd_templates_dir", "SENTINEL_PD_TEMPLATES_DIR")
         _env_bool(cfg, "nse_enum_enabled", "SENTINEL_NSE_ENABLED")
         _env_int(cfg, "nse_timeout_seconds", "SENTINEL_NSE_TIMEOUT")
@@ -515,7 +624,6 @@ class Config:
         _env_bool(cfg, "device_enrich_enabled", "SENTINEL_DEVICE_ENRICH_ENABLED")
         _env_str(cfg, "oui_db_path", "SENTINEL_OUI_DB_PATH")
         _env_str(cfg, "device_expected_vendors", "SENTINEL_DEVICE_EXPECTED_VENDORS")
-        _env_str(cfg, "p0f_path", "SENTINEL_P0F_PATH")
         _env_int(cfg, "adaptive_shallow_depth", "SENTINEL_ADAPTIVE_SHALLOW_DEPTH")
         _env_str(cfg, "httpx_path", "SENTINEL_HTTPX_PATH")
         _env_str(cfg, "tlsx_path", "SENTINEL_TLSX_PATH")
@@ -531,6 +639,7 @@ class Config:
         _env_str(cfg, "alert_smtp_from", "SENTINEL_ALERT_SMTP_FROM")
         _env_str(cfg, "alert_smtp_to", "SENTINEL_ALERT_SMTP_TO")
         _env_str(cfg, "default_profile", "SENTINEL_PROFILE")
+        cfg.default_profile = cfg.default_profile.strip().lower()
         _env_str(cfg, "lab_subnet", "SENTINEL_LAB_SUBNET")
         _env_int(cfg, "min_free_disk_bytes", "SENTINEL_MIN_FREE_DISK")
         _env_int(cfg, "min_free_mem_bytes", "SENTINEL_MIN_FREE_MEM")

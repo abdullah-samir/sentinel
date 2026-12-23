@@ -7,11 +7,13 @@ target, emit inline-SVG strings + a text fallback. No JS, no CSS classes, no
 external refs — WeasyPrint-safe, like the donut/heat/resource SVGs.
 
 The ONLY relationship a Sentinel run honestly knows is layer-3: each host's /24
-membership and a single first-hop gateway (from recon ``device_type`` / the .1
-address). So the figure is a gateway-centred hub-and-spoke whose lines mean only
-"shares this /24, routed through this gateway" — never a measured switch/L2 link
-and never a host-to-host edge. Large subnets flip to a grade-coloured
-address-space grid so a full /24 is never a hairball.
+membership and a single first-hop gateway (recorded by the run when it knows it,
+else guessed from recon ``device_type`` / the .1 address, and marked as a guess). So
+the figure is a gateway-centred hub-and-spoke whose lines mean only "shares this /24,
+routed through this gateway" — never a measured switch/L2 link and never a host-to-host
+edge. Large subnets flip to a grade-coloured address-space grid so a full /24 is never a
+hairball. What a device IS comes from ``core.device_kinds``, as on the dashboard's pages:
+its shape and colour in the composition figure stand for the same groups there.
 
 ``report_engine`` imports this module, so this module must NOT import
 ``report_engine`` (cycle) — the few palette constants are re-declared here.
@@ -23,6 +25,12 @@ import math
 from typing import Dict, List, Optional, Tuple
 
 from markupsafe import escape
+
+from core.device_kinds import (GROUPS, called, describe, group_of, judge, maker, short_name,
+                               wording)
+from core.schema import host_assets
+# as the dashboard's map does
+from core.topology_roles import host_rows, pick_gateway, primary_network
 
 # --- palette (re-declared locally; identical to report_engine) ------------- #
 BG = "#0E1420"
@@ -38,17 +46,13 @@ SEVERITY_COLOR: Dict[str, str] = {
     "critical": "#FF4D5E", "high": "#FF9B3D", "medium": "#F2C94C",
     "low": "#2DD4BF", "info": "#7E8CA3",
 }
-# Categorical device-family palette — provably disjoint from GRADE/SEVERITY hues
-# so family colour (composition figure only) never reads as a risk colour.
-FAMILY_COLOR: Dict[str, str] = {
-    "network": "#38BDF8", "server": "#C084FC", "computer": "#818CF8",
-    "iot": "#F472B6", "unknown": "#64748B",
-}
-FAMILY_ORDER = ["network", "server", "computer", "iot", "unknown"]
-FAMILY_NAME = {
-    "network": "Network", "server": "Server", "computer": "Computer",
-    "iot": "IoT / embedded", "unknown": "Unknown",
-}
+# Device families = the groups of the dashboard. Their colours (composition figure only)
+# are disjoint from the GRADE/SEVERITY hues, so they never read as a risk colour.
+FAMILY_ORDER = sorted(GROUPS, key=lambda k: GROUPS[k].order)
+FAMILY_COLOR: Dict[str, str] = {k: g.color for k, g in GROUPS.items()}
+FAMILY_NAME: Dict[str, str] = {k: g.label for k, g in GROUPS.items()}
+FAMILY_SHAPE = {"network": "diamond", "computers": "square", "smart_home": "triangle",
+                "personal": "handheld", "media": "hexagon", "unknown": "circle"}
 EXPOSURE_FILL = "#5EB1EF"          # not a status hue; confined to the exposure bar
 FONT = "ui-sans-serif, system-ui"
 _SEV_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -56,11 +60,14 @@ _RANK_SEV = {v: k for k, v in _SEV_RANK.items()}
 _RADIAL_MAX = 48                   # spokes; above this -> grid
 _GRID_CAP = 256                    # tiles drawn; the rest live in the host table
 _GRID_COLS = 27
+GUESSES = ("weak-type", "dot1")    # what ``pick_gateway`` only assumes; the report says so
 
 
 # --- tiny helpers ---------------------------------------------------------- #
 def _esc(s) -> str:
-    return str(escape(str(s if s is not None else "")))
+    """HTML-safe and pure ASCII: a name may be written in any script."""
+    text = str(escape(str(s if s is not None else "")))
+    return text.encode("ascii", "xmlcharrefreplace").decode("ascii")
 
 
 def _fmt(n: float) -> str:
@@ -91,33 +98,6 @@ def _slash24(addr) -> ipaddress.IPv4Network:
     return ipaddress.ip_network(f"{ipaddress.IPv4Address(int(addr))}/24", strict=False)
 
 
-_NET_WORDS = ("router", "gateway", "access point", "wap", "firewall",
-              "switch", "bridge", "load balancer")
-# Gateway keywords: shared with the dashboard topology page via core so the two
-# views pick the same first-hop. (Importing a constant from core is safe — no
-# cycle; topology.py must only avoid importing report_engine.)
-from core.topology_roles import GW_WORDS as _GW_WORDS  # noqa: E402
-_SERVER_WORDS = ("server", "nas", "storage")
-_COMPUTER_WORDS = ("windows", "computer", "general-purpose", "workstation",
-                   "raspberry", "single-board", "phone", "mobile")
-_IOT_WORDS = ("printer", "camera", "webcam", "media device", "power",
-              "game console", "specialized", "iot")
-
-
-def _family(device_type: str) -> Tuple[str, str, str]:
-    """(key, colour, shape) for a device_type, first keyword match wins."""
-    dt = (device_type or "").lower()
-    if any(w in dt for w in _NET_WORDS):
-        return ("network", FAMILY_COLOR["network"], "diamond")
-    if any(w in dt for w in _SERVER_WORDS):
-        return ("server", FAMILY_COLOR["server"], "hexagon")
-    if any(w in dt for w in _COMPUTER_WORDS):
-        return ("computer", FAMILY_COLOR["computer"], "square")
-    if any(w in dt for w in _IOT_WORDS):
-        return ("iot", FAMILY_COLOR["iot"], "triangle")
-    return ("unknown", FAMILY_COLOR["unknown"], "circle")
-
-
 def _shape_points(shape: str, x: float, y: float, r: float) -> str:
     """Polygon point list for a family glyph centred at (x,y) with radius r."""
     if shape == "diamond":
@@ -130,6 +110,10 @@ def _shape_points(shape: str, x: float, y: float, r: float) -> str:
         pts = [(x - s, y - s), (x + s, y - s), (x + s, y + s), (x - s, y + s)]
     elif shape == "triangle":
         pts = [(x, y - r), (x + r * 0.87, y + r * 0.5), (x - r * 0.87, y + r * 0.5)]
+    elif shape == "handheld":             # upright, with cut corners, like a phone
+        w, h, c = r * 0.68, r * 0.98, r * 0.24
+        pts = [(x - w + c, y - h), (x + w - c, y - h), (x + w, y - h + c), (x + w, y + h - c),
+               (x + w - c, y + h), (x - w + c, y + h), (x - w, y + h - c), (x - w, y - h + c)]
     else:
         return ""        # circle handled by caller
     return " ".join(f"{_fmt(px)},{_fmt(py)}" for px, py in pts)
@@ -156,7 +140,24 @@ def _glyph(shape: str, *, fill: str, stroke: str, size: int = 14) -> str:
 
 
 # --- host scoping ----------------------------------------------------------- #
-def _l3_hosts(hosts: List[dict]) -> Tuple[List[dict], int]:
+def _own_name(h: dict) -> str:
+    """The name a device has, "" when it has none."""
+    names = h.get("names") or []
+    first = names[0] if names and isinstance(names[0], dict) else {}
+    if first.get("given"):
+        return str(first.get("name") or "")            # the owner's words, as they are
+    return short_name(first.get("name") or h.get("hostname") or "")
+
+
+def _stand_in(what: str, vendor) -> str:
+    """Under a node without a name: the maker (the shape says what it is), else the kind."""
+    if what == "hub":
+        return called(what)
+    return maker(vendor) or ("" if what == "unknown" else describe(what).label)
+
+
+def _l3_hosts(hosts: List[dict], scanner_ips=frozenset(),
+              gateway_ip: str = "") -> Tuple[List[dict], int]:
     """Split the report hosts into L3 IPv4 nodes and a count of the rest
     (Wi-Fi APs/clients keyed by MAC, the ESP sensor keyed by esp:<dev>, IPv6)."""
     l3: List[dict] = []
@@ -166,19 +167,32 @@ def _l3_hosts(hosts: List[dict]) -> Tuple[List[dict], int]:
         ip = _ipv4(h.get("target"))
         if kind in ("host", "") and ip is not None:
             g = str(h.get("grade", "") or "")
+            g = g if g in GRADE_COLOR else ""        # "" = no grade; `no_grade` says why
             dt = str(h.get("device_type", "") or "")
-            fam, fcolor, shape = _family(dt)
+            what, _why = judge(dt, h.get("vendor"), h.get("open_ports"), mac=h.get("mac"),
+                               reasoning=h.get("device_reasoning"),
+                               confidence=h.get("device_confidence"),
+                               os_guess=h.get("os_guess"), is_self=str(ip) in scanner_ips,
+                               is_gateway=str(ip) == gateway_ip)
+            fam = group_of(what).key
+            own = _own_name(h)
             l3.append({
                 "ip": str(ip), "ipint": int(ip), "grade": g,
+                "no_grade": str((h.get("assessed") or {}).get("label") or "not assessed"),
                 "grade_color": GRADE_COLOR.get(g, MUTED),
                 "score": int(h.get("score", 0) or 0),
                 "alive": bool(h.get("alive")), "has_asset": bool(h.get("has_asset")),
                 "port_count": int(h.get("port_count", 0) or 0),
                 "open_ports": list(h.get("open_ports") or []),
                 "ports": list(h.get("ports") or []),
-                "device_type": dt, "vendor": str(h.get("vendor", "") or ""),
+                "device_type": dt, "name": own, "label": own or _stand_in(what, h.get("vendor")),
+                # the card's own words, when there is a card
+                "device": (h.get("device") or {}).get("text") or wording(what, dt)
+                or "Not identified",
+                "device_confidence": str(h.get("device_confidence", "") or "").lower(),
+                "vendor": str(h.get("vendor", "") or ""),
                 "hostname": str(h.get("hostname", "") or ""),
-                "family": fam, "family_color": fcolor, "shape": shape,
+                "family": fam, "shape": FAMILY_SHAPE[fam],
                 "findings": list(h.get("findings") or []),
             })
         else:
@@ -205,19 +219,54 @@ def _dominant_24(l3: List[dict],
     return sorted(counts.values(), key=_key)[0][0]
 
 
-# --- public entry ----------------------------------------------------------- #
+def known_facts(stats: Optional[dict]) -> Tuple[str, frozenset]:
+    """(gateway ip, appliance ips) a run recorded about its own network position, or
+    ("", empty set). Any run-level record may carry them."""
+    gateway, own = "", set()
+    for key in ("network", "discovery", "recon"):
+        rec = (stats or {}).get(key)
+        if not isinstance(rec, dict):
+            continue
+        for k in ("gateway", "gateway_ip", "default_gateway"):
+            v = rec.get(k)
+            v = v.get("ip") if isinstance(v, dict) else v
+            if not gateway and _ipv4(v) is not None:
+                gateway = str(_ipv4(v))
+        for k in ("scanner_ips", "appliance_ips", "own_ips", "scanner_ip"):
+            v = rec.get(k)
+            for ip in (v if isinstance(v, (list, tuple)) else [v]):
+                if _ipv4(ip) is not None:
+                    own.add(str(_ipv4(ip)))
+    return gateway, frozenset(own)
+
+
+def find_router(run: dict, gateway_ip: str = "") -> Tuple[str, str]:
+    """``(address, how)`` of the router of a run, as the dashboard's map finds it
+    (``pick_gateway``); ("", "") when no host is known to be it. `gateway_ip`: the way out
+    the run recorded."""
+    stats = run.get("stats") if isinstance(run.get("stats"), dict) else {}
+    scope = stats.get("scope") if isinstance(stats.get("scope"), list) else []
+    rows = host_rows(host_assets(run))
+    net = primary_network([r["ip"] for r in rows], str(run.get("target") or ""), map(str, scope))
+    row, how = pick_gateway(rows, net, gateway_ip)
+    return (row["ip"], how) if row is not None else ("", "")
+
+
 def build_network_map(hosts: List[dict], run_target: str, *,
                       relationships: Optional[dict] = None,
                       scope: Optional[list] = None,
                       scanner_ips: frozenset = frozenset(),
-                      maconly_extra: int = 0) -> Optional[dict]:
+                      maconly_extra: int = 0, gateway_ip: str = "",
+                      gateway_how: str = "known") -> Optional[dict]:
     """Return a dict of inline-SVG network visuals + text fallback, or None when
     there is no L3 IPv4 host to draw (section omitted, like provenance).
 
     `maconly_extra` counts link-layer-only devices the caller holds that never
     reach this host list (Wi-Fi APs/clients, ESP sensors — no IP), so the caption's
-    '+N link-layer devices (no IP)' reflects them instead of always reading zero."""
-    l3, maconly = _l3_hosts(hosts or [])
+    '+N link-layer devices (no IP)' reflects them instead of always reading zero.
+    `gateway_ip` is the router and `gateway_how` how it is known (:func:`find_router`): a
+    guess is drawn as one. Without an address the router is looked for among `hosts`."""
+    l3, maconly = _l3_hosts(hosts or [], scanner_ips, gateway_ip)
     if not l3:
         return None
     maconly += max(0, int(maconly_extra or 0))
@@ -242,20 +291,10 @@ def build_network_map(hosts: List[dict], run_target: str, *,
     if not scoped:
         return None
 
-    # gateway: router-ish device_type (lowest IP) -> the .1 -> neutral hub.
-    gw = None
-    gw_assumed = False
-    for h in scoped:
-        if any(w in h["device_type"].lower() for w in _GW_WORDS):
-            gw = h
-            break
-    if gw is None:
-        dot1 = int(primary.network_address) + 1
-        for h in scoped:
-            if h["ipint"] == dot1:
-                gw = h
-                gw_assumed = True
-                break
+    gw, gw_how = pick_gateway(scoped, primary, gateway_ip)
+    if gw_how == "known":
+        gw_how = gateway_how
+    gw_assumed = gw_how in GUESSES
 
     S = len(scoped)
     spokes = [h for h in scoped if h is not gw] if gw is not None else list(scoped)
@@ -281,32 +320,35 @@ def build_network_map(hosts: List[dict], run_target: str, *,
         mode = "grid"
         topo_svg, aria, offscreen = _grid_svg(scoped, gw, primary, scanner_ips)
 
-    caption = _caption(mode, subnet, gw, gw_assumed, S, maconly, external_peers,
-                       offscreen)
+    unseen = gateway_ip if gw is None else ""      # known, but not among these hosts
+    caption = _caption(mode, subnet, gw, gw_how, S, maconly, external_peers,
+                       offscreen, unseen)
     composition_svg, comp_legend = _composition_svg(scoped, present_families)
     exposure_svg, exposure_more, exposure_rows = _exposure_svg(scoped)
 
-    worst_grade = next((g for g in ("F", "D", "C", "B", "A") if g in present_grades),
-                       "A")
+    worst_grade = next((g for g in ("F", "D", "C", "B", "A") if g in present_grades), "")
     aria = aria + (
-        "; no elevated-risk hosts" if worst_grade == "A"
+        "; no host was assessed" if not worst_grade
+        else "; no elevated-risk hosts" if worst_grade == "A"
         else f"; worst host grade {worst_grade}")
 
     legend = {
         "shapes": [{"name": FAMILY_NAME[k],
-                    "glyph": _glyph(_family_shape(k), fill="none", stroke=MUTED)}
+                    "glyph": _glyph(FAMILY_SHAPE[k], fill="none", stroke=MUTED)}
                    for k in present_families],
-        "grades": [{"grade": g, "color": GRADE_COLOR[g]} for g in present_grades],
+        "grades": [{"grade": g, "color": GRADE_COLOR[g]} for g in present_grades]
+                  + ([{"grade": "no grade", "color": MUTED}]
+                     if any(not h["grade"] for h in scoped) else []),
     }
     fallback_rows = [{
-        "ip": h["ip"], "device": h["device_type"] or "unknown",
-        "vendor": h["vendor"], "grade": h["grade"] or "-",
+        "ip": h["ip"], "name": h["name"], "device": h["device"],
+        "vendor": h["vendor"], "grade": h["grade"] or h["no_grade"],
         "ports": _ports_str(h),
     } for h in sorted(scoped, key=lambda h: h["ipint"])]
 
     return {
         "present": True, "mode": mode, "subnet": subnet,
-        "gateway_ip": (gw["ip"] if gw is not None else None),
+        "gateway_ip": gw["ip"] if gw is not None else unseen or None,
         "gateway_assumed": gw_assumed, "appliance_ip": appliance_ip,
         "host_count": S, "external_peers": external_peers,
         "maconly_count": maconly, "offscreen": offscreen,
@@ -316,11 +358,6 @@ def build_network_map(hosts: List[dict], run_target: str, *,
         "legend": legend, "composition_legend": comp_legend,
         "caption": caption, "aria": aria, "fallback_rows": fallback_rows,
     }
-
-
-def _family_shape(key: str) -> str:
-    return {"network": "diamond", "server": "hexagon", "computer": "square",
-            "iot": "triangle", "unknown": "circle"}[key]
 
 
 def _ports_str(h: dict) -> str:
@@ -349,9 +386,28 @@ def _node_fill_stroke(h: dict) -> Tuple[str, str, float]:
 
 
 def _node_title(h: dict) -> str:
-    dev = _esc(h["device_type"] or "unknown")
-    return (f'{_esc(h["ip"])} - {dev} - grade {_esc(h["grade"] or "?")} '
+    who = _esc(" - ".join(x for x in (h["ip"], h["name"], h["device"]) if x))
+    if not h["grade"]:
+        return f'{who} - {_esc(h["no_grade"])}'
+    return (f'{who} - grade {_esc(h["grade"])} '
             f'(score {h["score"]}) - {h["port_count"]} ports')
+
+
+def _node_name(h: dict, x: float, y: float, r: float, room: float) -> str:
+    """Its name on a dark chip below the node, cut to the room there is; dimmed when it is
+    only what the device was taken for."""
+    size, name = 9.0, h["label"]
+    most = int((room - 6) / (size * 0.58))
+    if not name or most < 4:
+        return ""
+    if len(name) > most:
+        name = name[:most - 1].rstrip(" .-_") + "\u2026"
+    w, top = len(name) * size * 0.58 + 6, y + r + 3
+    return (f'<rect x="{_fmt(x - w / 2)}" y="{_fmt(top)}" width="{_fmt(w)}" height="12" '
+            f'rx="3" fill="{BG}" fill-opacity="0.78"/>'
+            f'<text x="{_fmt(x)}" y="{_fmt(top + 9)}" text-anchor="middle" '
+            f'font-size="{_fmt(size)}" fill="{INK if h["name"] else MUTED}" '
+            f'font-family="{FONT}">{_esc(name)}</text>')
 
 
 def _risk_letter(h: dict, x: float, y: float, r: float) -> str:
@@ -390,12 +446,13 @@ def _lighten(hexc: str, amt: float) -> str:
     return f"#{_c(r):02X}{_c(g):02X}{_c(b):02X}"
 
 
-def _sheen(x: float, y: float, r: float, fill: str) -> str:
+def _sheen(shape: str, x: float, y: float, r: float, fill: str) -> str:
     """Turn a flat disc into a lit orb: an off-centre white highlight blob plus a
     bright rim-light drawn as an explicit top polyline (no arc sweep ambiguity).
     Decorative (never a node, carries no <title>) and contained within r, so
-    node-radius checks are unaffected. Skipped for hollow nodes / tiny glyphs."""
-    if fill == "none" or r < 7:
+    node-radius checks are unaffected. Discs only: on any other shape the rim would float
+    beside it. Skipped for hollow nodes / tiny glyphs."""
+    if shape != "circle" or fill == "none" or r < 7:
         return ""
     hx, hy, hr = x - r * 0.30, y - r * 0.34, max(r * 0.30, 2.6)
     rr = r - 1.3
@@ -452,7 +509,7 @@ def _radial_svg(scoped, spokes, gw, gw_assumed, primary, scanner_ips):
     aria = (f'Network topology: {len(scoped)} hosts on {_esc(str(primary))} '
             + (f'around gateway {_esc(gw_ip)}'
                + (f' ({_esc(gw["vendor"])})' if gw is not None and gw["vendor"] else '')
-               if gw is not None else 'with no identified gateway'))
+               if gw is not None else 'with no known gateway among them'))
 
     # faint orbit rings behind the spokes give the figure structure (a "radar"
     # read) without implying a measured link.
@@ -502,16 +559,21 @@ def _radial_svg(scoped, spokes, gw, gw_assumed, primary, scanner_ips):
             nodes.append(_risk_glow(x, y, r_eff, h))
             nodes.append(_node_svg(h["shape"], x, y, r_eff, fill=fill, stroke=stroke,
                                    sw=sw, title=_node_title(h)))
-            nodes.append(_sheen(x, y, r_eff, fill))
+            nodes.append(_sheen(h["shape"], x, y, r_eff, fill))
             nodes.append(_scanner_ring(h, x, y, r_eff, scanner_ips))
             nodes.append(_risk_letter(h, x, y, r_eff))
             if labels_ok and r_eff >= 13:
                 octet = h["ip"].rsplit(".", 1)[-1]
                 tcol = MUTED if not live else BG
+                # three digits are wider than a slim shape
+                small = len(octet) > 2 and h["shape"] in ("handheld", "triangle")
                 labels.append(f'<text x="{_fmt(x)}" y="{_fmt(y + 3.5)}" '
-                              f'text-anchor="middle" font-size="10" '
+                              f'text-anchor="middle" font-size="{8 if small else 10}" '
                               f'font-weight="600" fill="{tcol}" '
                               f'font-family="{FONT}">{_esc(octet)}</text>')
+            # the way to the neighbour on the ring; one node alone has the room of its ring
+            labels.append(_node_name(h, x, y, r_eff + (12 if h["ip"] in scanner_ips else 0),
+                                     min(120.0, 2 * r * math.sin(math.pi / max(mk, 2)) - 2)))
 
     hub = _hub_svg(gw, gw_assumed, primary, cx, cy, scanner_ips)
     stage = (f'<rect x="1" y="1" width="{W - 2}" height="{_fmt(H - 2)}" rx="18" '
@@ -524,7 +586,7 @@ def _radial_svg(scoped, spokes, gw, gw_assumed, primary, scanner_ips):
     svg.extend(edges)
     svg.append(hub)
     svg.extend(n for n in nodes if n)
-    svg.extend(labels)
+    svg.extend(x for x in labels if x)
     svg.append('</svg>')
     return "".join(svg), aria
 
@@ -601,7 +663,7 @@ def _single_svg(h, subnet, scanner_ips):
              _risk_glow(cx, cy, r, h),
              _node_svg(h["shape"], cx, cy, r, fill=fill, stroke=stroke, sw=sw,
                        title=_node_title(h)),
-             _sheen(cx, cy, r, fill),
+             _sheen(h["shape"], cx, cy, r, fill),
              _scanner_ring(h, cx, cy, r, scanner_ips),
              _risk_letter(h, cx, cy, r),
              f'<text x="{_fmt(cx)}" y="{_fmt(cy + r + 22)}" text-anchor="middle" '
@@ -609,7 +671,7 @@ def _single_svg(h, subnet, scanner_ips):
              f'font-family="{FONT}">{_esc(h["ip"])}</text>',
              f'<text x="{_fmt(cx)}" y="{_fmt(cy + r + 40)}" text-anchor="middle" '
              f'font-size="11" fill="{MUTED}" font-family="{FONT}">'
-             f'{_esc(h["device_type"] or "unknown")}</text>',
+             f'{_esc(" - ".join(x for x in (h["name"], h["device"]) if x))}</text>',
              '</svg>']
     return "".join(parts), aria
 
@@ -674,7 +736,7 @@ def _composition_svg(scoped, present_families):
         x += w
     out.append('</svg>')
     legend = [{"name": FAMILY_NAME[k], "count": counts[k],
-               "glyph": _glyph(_family_shape(k), fill=FAMILY_COLOR[k], stroke=BG,
+               "glyph": _glyph(FAMILY_SHAPE[k], fill=FAMILY_COLOR[k], stroke=BG,
                                size=12)}
               for k in present_families]
     return "".join(out), legend
@@ -761,15 +823,17 @@ def _exposure_svg(scoped):
     aria = "Service exposure: " + ", ".join(f"{c} hosts {k}" for k, c in rows)
     out = [f'<svg viewBox="0 0 {W} {H}" width="100%" '
            f'style="max-width:760px;height:auto;display:block" role="img" '
-           f'aria-label="{_esc(aria)}">']
+           f'aria-label="{_esc(aria)}">',
+           # its own dark stage, so the light labels stay readable on white / in print
+           f'<rect x="0" y="0" width="{W}" height="{H}" rx="10" fill="#0E1526"/>']
     for i, (key, count) in enumerate(rows):
         y = 14 + i * 26
-        barw = 520 * count / maxc
+        barw = 470 * count / maxc
         label = key if len(key) <= 22 else key[:21] + "..."
         rank = svc_rank.get(key)
         if rank:
             sev = _RANK_SEV[rank]
-            out.append(f'<circle cx="8" cy="{_fmt(y + 8)}" r="4" '
+            out.append(f'<circle cx="14" cy="{_fmt(y + 8)}" r="4" '
                        f'fill="{SEVERITY_COLOR[sev]}"/>')
         out.append(f'<text x="170" y="{_fmt(y + 12)}" text-anchor="end" '
                    f'font-size="12" fill="{INK}" font-family="{FONT}">'
@@ -779,27 +843,31 @@ def _exposure_svg(scoped):
                    f'rx="2" fill="{EXPOSURE_FILL}"><title>{_esc(key)}: {count} '
                    f'hosts{_esc(risk_t)}</title></rect>')
         out.append(f'<text x="{_fmt(184 + barw)}" y="{_fmt(y + 12)}" '
-                   f'font-size="11" fill="{INK}" font-family="{FONT}">{count}</text>')
+                   f'font-size="11" fill="{INK}" font-family="{FONT}">{count}'
+                   + (f' - {sev}' if rank else '') + '</text>')
     out.append('</svg>')
     return "".join(out), more, data_rows
 
 
 # --- caption ---------------------------------------------------------------- #
-def _caption(mode, subnet, gw, gw_assumed, S, maconly, external, offscreen):
+def _caption(mode, subnet, gw, gw_how, S, maconly, external, offscreen, unseen=""):
     if gw is None:
-        base = (f"Lines show shared {subnet} segment - no gateway/router identified; "
-                f"the hub represents the subnet.")
+        why = (f"the router {unseen} is not among the hosts of this scan" if unseen else
+               "no gateway/router identified")
+        base = f"Lines show shared {subnet} segment - {why}; the hub represents the subnet."
     else:
         base = (f"Lines show shared {subnet} membership - logical layer-3 "
                 f"reachability through the gateway, not a measured physical or "
                 f"switch topology.")
-        if gw_assumed:
+        if gw_how == "dot1":
             base += " (gateway inferred from the .1 address)"
+        elif gw_how == "weak-type":
+            base += " (gateway inferred from its open services)"
     if mode == "grid":
         base = (f"Address-space grade map of {subnet}: each tile is one host, "
                 f"coloured by its risk grade (position is the host address, not a "
                 f"measured link).")
-    gw_txt = gw["ip"] if gw is not None else "none"
+    gw_txt = gw["ip"] if gw is not None else unseen or "none"
     counts = f"Gateway {gw_txt} - {S} hosts on {subnet}"
     if maconly:
         counts += f" - +{maconly} link-layer devices (no IP)"

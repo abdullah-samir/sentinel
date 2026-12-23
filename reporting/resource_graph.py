@@ -67,6 +67,16 @@ def _step_colors(samples: List[dict]) -> "tuple[dict, list]":
     return colors, legend
 
 
+def _seconds_by_step(samples: List[dict], duration: float) -> Dict[str, float]:
+    """Approximate seconds per module: each sample stands for the time until the next."""
+    out: Dict[str, float] = {}
+    timed = [(float(s["t"]), (s.get("step") or "").strip())
+             for s in samples if s.get("t") is not None]
+    for (t, step), nxt in zip(timed, timed[1:] + [(duration, "")]):
+        out[step] = out.get(step, 0.0) + max(0.0, nxt[0] - t)
+    return out
+
+
 def _segments(pts: List["tuple[float, float, str]"]):
     """Group consecutive points by step into polylines. Each new segment starts
     at the previous segment's last point so the line stays visually continuous;
@@ -163,4 +173,7 @@ def render_resource_svgs(data: dict) -> Optional[dict]:
             metrics.append(m)
     if not metrics:
         return None
+    seconds = _seconds_by_step(samples, duration)
+    for row in legend:
+        row["seconds"] = round(seconds.get(row["step"], 0.0), 1)
     return {"duration_s": round(duration, 1), "legend": legend, "metrics": metrics}

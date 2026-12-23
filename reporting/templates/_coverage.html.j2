@@ -1,0 +1,135 @@
+{# "Scan coverage": what this run looked at and what it did not, before any finding.
+   `coverage` comes from reporting.provenance.build_coverage. #}
+{% import '_macros.html.j2' as m %}
+<section class="panel sec" id="coverage">
+  <h2>Scan coverage</h2>
+  <p class="lead">{{ coverage.headline }}</p>
+  <div class="cols">
+    {% if coverage.funnel %}
+    <div>
+      <h3>From found to identified</h3>
+      {{ m.bars(coverage.funnel) }}
+    </div>
+    {% endif %}
+    {% if coverage.methods %}
+    <div>
+      <h3>Hosts seen by each method</h3>
+      {{ m.bars(coverage.methods) }}
+      <p class="muted small">One host can be seen by several methods.</p>
+    </div>
+    {% endif %}
+    {% if coverage.stages %}
+    <div>
+      <h3>Where the scan time went</h3>
+      {{ m.bars(coverage.stages, 'time') }}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if coverage.gaps %}
+  <h3>What was not covered</h3>
+  {% for g in coverage.gaps %}
+  {% if g['items'] %}
+  <details class="gap{{ ' warn' if g.warn else '' }}">
+    <summary><strong>{{ g.title }}</strong> <span class="muted">{{ g.text }}</span></summary>
+    <ul class="mono">
+      {% for i in g['items'] %}<li>{{ i }}</li>{% endfor %}
+      {% if g.more %}<li>and {{ g.more }} more</li>{% endif %}
+    </ul>
+  </details>
+  {% else %}
+  <div class="gap{{ ' warn' if g.warn else '' }}"><strong>{{ g.title }}</strong> <span class="muted">{{ g.text }}</span></div>
+  {% endif %}
+  {% endfor %}
+  {% elif coverage.detailed and coverage.level == 'good' %}
+  <p class="muted">No gap was recorded: every host that was found was scanned.</p>
+  {% endif %}
+
+  {% if coverage.rounds or coverage.facts or coverage.notes or coverage.methods_skipped %}
+  <details class="more">
+    <summary>How the scan was done</summary>
+    {% if coverage.facts %}
+    <dl class="facts-grid">
+      {% for k, v in coverage.facts %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+    </dl>
+    {% endif %}
+    {% if coverage.rounds %}
+    <div class="scroll"><table>
+      <thead><tr><th>Discovery round</th><th>Addresses probed</th><th>New hosts</th><th>Total so far</th><th>Time</th></tr></thead>
+      <tbody>
+        {% for r in coverage.rounds %}
+        <tr><td>{{ r.label }}</td><td>{{ r.probed }}</td><td>{{ r.new }}</td><td>{{ r.total }}</td><td>{{ r.time }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+    {% if coverage.notes or coverage.methods_skipped %}
+    <ul>
+      {% for s in coverage.methods_skipped %}<li>{{ s.label }} was not used: {{ s.reason }}</li>{% endfor %}
+      {% for n in coverage.notes %}<li>{{ n }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </details>
+  {% endif %}
+
+  {% if coverage.steps %}
+  <details class="more">
+    <summary>Module by module ({{ coverage.steps | length }})</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>Module</th><th>Result</th><th>Time</th><th>Findings</th><th>Follow-up</th></tr></thead>
+      <tbody>
+        {% for s in coverage.steps %}
+        <tr><td>{{ s.label }}</td>
+          <td>{{ s.status }}{% if s.reason %}<div class="muted">{{ s.reason }}</div>{% endif %}</td>
+          <td>{{ s.time or '—' }}</td>
+          <td>{{ s.findings if s.findings is not none else '—' }}</td>
+          <td>{{ s.triggered or '—' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </details>
+  {% endif %}
+
+  {% if coverage.chain %}
+  {% set c = coverage.chain %}
+  <details class="more">
+    <summary>Automatic follow-up checks: {{ c.ran }} ran{% if c.time %} in {{ c.time }}{% endif %}</summary>
+    {% if c.stopped %}<p>Stopped early: {{ c.stopped }}.</p>{% endif %}
+    {% if c.rules %}
+    <div class="scroll"><table>
+      <thead><tr><th>Rule</th><th>Checks run</th></tr></thead>
+      <tbody>{% for r in c.rules %}<tr><td class="mono">{{ r.rule }}</td><td>{{ r.n }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    {% if c.skipped %}
+    <p class="muted">Not run, by reason:</p>
+    <ul>{% for s in c.skipped %}<li>{{ s.n }} · {{ s.reason }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if c.left_to_steps %}<p class="muted">{{ c.left_to_steps }} more were done by a later step of the workflow instead.</p>{% endif %}
+    {% for n in c.notes %}<p class="muted">{{ n }}</p>{% endfor %}
+  </details>
+  {% endif %}
+
+  {% if coverage.rescans %}
+  <details class="more">
+    <summary>Port scans of selected hosts ({{ coverage.rescans | length }})</summary>
+    <ul>{% for r in coverage.rescans %}<li><span class="mono">{{ r.target }}</span> · {{ r.time }} · {{ r.services or 'no' }} open service{{ '' if r.services == 1 else 's' }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+
+  {% if coverage.outside %}
+  <details class="more">
+    <summary>{{ coverage.outside | length }} address{{ '' if coverage.outside | length == 1 else 'es' }} outside the scanned network {{ 'was' if coverage.outside | length == 1 else 'were' }} seen in traffic</summary>
+    <p class="muted">Listed for reference. They were not scanned and do not affect the grade.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Address</th><th>Name</th><th>Services seen in traffic</th></tr></thead>
+      <tbody>
+        {% for o in coverage.outside[:200] %}
+        <tr><td class="mono">{{ o.ip }}</td><td>{{ o.name or '—' }}</td><td class="mono">{{ o.services | join(', ') or '—' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% if coverage.outside | length > 200 %}<p class="muted">and {{ coverage.outside | length - 200 }} more</p>{% endif %}
+  </details>
+  {% endif %}
+</section>

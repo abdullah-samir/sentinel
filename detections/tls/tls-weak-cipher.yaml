@@ -1,20 +1,28 @@
 id: tls-weak-cipher
 info:
-  name: Weak TLS cipher negotiated
+  name: Weak TLS cipher accepted
   severity: medium
   description: >-
-    The negotiated cipher suite uses a cryptographically weak primitive
-    (RC4, DES/3DES, EXPORT, NULL, or MD5-based MAC). These are broken or badly
-    weakened and must not be used.
+    When offered nothing better, the server agrees to a cipher suite that is
+    cryptographically weak (RC4, DES/3DES, EXPORT, NULL, or without any server
+    authentication). A client that can be talked into such a suite has no real
+    protection.
   remediation: >-
     Restrict the server to strong AEAD cipher suites (e.g. AES-GCM, ChaCha20)
-    and disable RC4, DES/3DES, EXPORT, NULL and MD5 ciphers.
+    and disable RC4, DES/3DES, EXPORT, NULL and anonymous ciphers.
   tags: [tls, cipher, crypto]
 match:
   protocol: tls
-  port_hints: [443, 8443, 9443, 993, 995, 465, 636]
+  service_hints: [tls]
+request:
+  probe_ciphers: weak
 matchers:
+  # suites it takes when a client offers only weak ones
+  - type: tls_cipher
+    part: accepted
+    pattern: "."
+  # the suite it picked from a full offer
   - type: tls_cipher
     pattern: "(?i)(rc4|_des_|3des|des-cbc|null|export|md5)"
-matchers_condition: and
+matchers_condition: or
 intrusive: false

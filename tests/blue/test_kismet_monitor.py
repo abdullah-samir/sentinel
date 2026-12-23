@@ -12,7 +12,9 @@ from core import registry
 from core.config import Config
 from core.correlate import evaluate, load_rules
 from core.kb import Fact, KnowledgeBase, RunKB
+from core.kismetdb import KismetResult
 from core.schema import RunResult
+from core.sensor import EngineRun
 from core.state import get_interface_registry
 from core.store import Store
 from plugins.blue import kismet_monitor as km
@@ -65,11 +67,13 @@ def test_wlan0_uplink_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
     monkeypatch.setattr(km, "detect_adapter", lambda cfg: "wlan0")
     # wlan0 carries the default route -> interface_safety_check refuses it
-    monkeypatch.setattr(km, "default_route_iface", lambda: "wlan0")
-    monkeypatch.setattr(km, "ssh_iface", lambda: "")
+    monkeypatch.setattr("core.state.default_route_iface", lambda: "wlan0")
+    monkeypatch.setattr("core.state.ssh_iface", lambda: "")
     ctx, store, _ = _ctx(tmp_path, Config(root=tmp_path))
     ok, reason = KismetMonitor().is_available(ctx)
     assert ok is False and "self-lockout" in reason.lower()
+    monkeypatch.setattr("core.state.default_route_iface", lambda: "eth0")
+    assert KismetMonitor().is_available(ctx) == (True, "")
 
 
 def test_parse_only_run_emits(tmp_path):
@@ -82,6 +86,49 @@ def test_parse_only_run_emits(tmp_path):
                for f in store.findings())
     wifi_facts = kbobj.get_facts("r1", "wifi_ap")
     assert any(f.attributes.get("bssid") == "AA:BB:CC:DD:EE:FF" for f in wifi_facts)
+
+
+def test_clients_are_listed_as_clients(tmp_path):
+    ctx, store, _ = _ctx(tmp_path, Config(root=tmp_path))
+    ap, known = "02:00:00:00:00:01", "02:00:00:00:00:02"
+    store.add_asset(known, kind="wifi_ap")                  # another scanner saw it beacon
+    mac = "02:00:00:00:00:0"
+    KismetMonitor()._emit(ctx, KismetResult(
+        wifi_aps=[{"bssid": ap, "ssid": "LabNet", "encryption": "WPA2-PSK"}],
+        clients=[{"mac": mac + "7", "type": "Wi-Fi Client", "bssid": ap},
+                 {"mac": mac + "8", "type": "Wi-Fi Device", "bssid": "02:00:00:00:00:99"},
+                 {"mac": mac + "9", "type": "Wi-Fi Bridged", "bssid": ap},
+                 {"mac": known, "type": "Wi-Fi Device", "bssid": ""}]))
+    kinds = {a.ip: a.kind for a in store.assets()}
+    # The bridged (wired) machine is no Wi-Fi client, and a known AP stays one.
+    assert kinds == {ap: "wifi_ap", known: "wifi_ap", mac + "7": "wifi_client",
+                     mac + "8": "wifi_client"}
+    extra = {a.ip: a.extra for a in store.assets()}
+    assert extra[mac + "7"]["bssid"] == ap and "bssid" not in extra[mac + "8"]
+
+
+def test_a_scanned_host_on_wifi_is_that_host(tmp_path):
+    """Listed once: the host gets a note on its Wi-Fi connection, no second record."""
+    ctx, store, _ = _ctx(tmp_path, Config(root=tmp_path))
+    ap, m = "02:00:00:00:00:01", "02:00:00:00:00:0"
+    store.add_asset("10.0.0.1", mac=ap.lower(), alive=True)
+    store.add_asset("10.0.0.7", mac=m + "7", alive=True, extra={"identity": {"names": []}})
+    store.add_asset("10.0.0.8", mac=m + "8", alive=True)       # wired, heard through the AP
+    store.add_asset("10.0.0.20", mac=m + "9", alive=True)      # a repeater answers for two
+    store.add_asset("10.0.0.21", mac=m + "9", alive=True)
+    KismetMonitor()._emit(ctx, KismetResult(
+        wifi_aps=[{"bssid": ap, "ssid": "LabNet", "channel": 6, "signal": "-40"}],
+        clients=[{"mac": m + "7", "type": "Wi-Fi Client", "bssid": ap, "signal": "-51"},
+                 {"mac": m + "8", "type": "Wi-Fi Bridged", "bssid": ap},
+                 {"mac": m + "9", "type": "Wi-Fi Client", "bssid": ap}]))
+    by_ip = {a.ip: a for a in store.assets()}
+    assert by_ip["10.0.0.7"].extra["wifi"] == {
+        "role": "client", "ap": ap, "ssid": "LabNet", "channel": "6", "signal": "-51",
+        "seen_by": "kismet"}
+    assert "identity" in by_ip["10.0.0.7"].extra
+    assert by_ip["10.0.0.1"].extra["wifi"]["role"] == "access point"
+    assert not any("wifi" in (by_ip[ip].extra or {}) for ip in ("10.0.0.8", "10.0.0.20"))
+    assert [a.ip for a in store.assets() if a.kind == "wifi_client"] == [m + "9"]
 
 
 def _live_cfg(tmp_path):
@@ -106,8 +153,8 @@ def test_live_run_claims_then_releases_and_restores(tmp_path, monkeypatch):
     calls = []
     _mock_live(monkeypatch, run_cmd_calls=calls)
     monkeypatch.setattr(km, "_run_kismet",
-                        lambda args, logdir, *, duration: shutil.copy(
-                            FIX, Path(logdir) / "out.kismet"))
+                        lambda args, logdir, **kw: shutil.copy(
+                            FIX, Path(logdir) / "out.kismet") and None)
     cfg = _live_cfg(tmp_path)
     ctx, store, _ = _ctx(tmp_path, cfg)
     KismetMonitor().run(ctx)
@@ -123,7 +170,7 @@ def test_live_run_restores_on_error(tmp_path, monkeypatch):
     calls = []
     _mock_live(monkeypatch, run_cmd_calls=calls)
 
-    def boom(args, logdir, *, duration):
+    def boom(args, logdir, *, duration, should_stop=None):
         raise RuntimeError("kismet crashed")
     monkeypatch.setattr(km, "_run_kismet", boom)
     cfg = _live_cfg(tmp_path)
@@ -136,11 +183,21 @@ def test_live_run_restores_on_error(tmp_path, monkeypatch):
     assert any("managed" in " ".join(c) for c in calls)   # restored even on error
 
 
+def test_kismet_failure_is_reported(tmp_path, monkeypatch):
+    _mock_live(monkeypatch, run_cmd_calls=[])
+    crash = EngineRun(returncode=1, ended_early=True, output="FATAL: no data sources")
+    monkeypatch.setattr(km, "_run_kismet", lambda args, logdir, **kw: crash)
+    ctx, store, _ = _ctx(tmp_path, _live_cfg(tmp_path))
+    KismetMonitor().run(ctx)
+    (err,) = [f for f in store.findings() if f.type == "module_error"]
+    assert "exit code 1" in err.detail and "no data sources" in err.detail
+
+
 def test_busy_adapter_no_leaked_claim(tmp_path, monkeypatch):
     _mock_live(monkeypatch, run_cmd_calls=[])
     monkeypatch.setattr(km, "_run_kismet",
-                        lambda args, logdir, *, duration: shutil.copy(
-                            FIX, Path(logdir) / "out.kismet"))
+                        lambda args, logdir, **kw: shutil.copy(
+                            FIX, Path(logdir) / "out.kismet") and None)
     cfg = _live_cfg(tmp_path)
     reg = get_interface_registry(cfg)
     reg.claim("wlan1mon", "someone-else", label="other run")   # a live, different holder

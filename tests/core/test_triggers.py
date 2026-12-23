@@ -179,41 +179,41 @@ def test_empty_engine_proposes_nothing():
 
 # --- scope-lock (fail-closed) --------------------------------------------
 def test_scope_lock_ip_in_cidr():
-    assert scope_lock_ok("10.10.1.8", "10.10.1.0/24")[0] is True
-    assert scope_lock_ok("10.10.2.8", "10.10.1.0/24")[0] is False
+    assert scope_lock_ok("10.77.1.8", "10.77.1.0/24")[0] is True
+    assert scope_lock_ok("10.77.2.8", "10.77.1.0/24")[0] is False
 
 
 def test_scope_lock_exact_host_match():
-    assert scope_lock_ok("10.10.1.8", "10.10.1.8")[0] is True
+    assert scope_lock_ok("10.77.1.8", "10.77.1.8")[0] is True
     assert scope_lock_ok("host.lab", "host.lab")[0] is True
 
 
 def test_scope_lock_hostname_vs_ip_rejected_both_ways():
     # original is a hostname, fact is an IP -> cannot decide -> reject
-    assert scope_lock_ok("10.10.1.8", "host.lab")[0] is False
+    assert scope_lock_ok("10.77.1.8", "host.lab")[0] is False
     # original is a CIDR, fact is a hostname -> cannot decide -> reject
-    assert scope_lock_ok("web.lab", "10.10.1.0/24")[0] is False
+    assert scope_lock_ok("web.lab", "10.77.1.0/24")[0] is False
 
 
 def test_scope_lock_empty_is_rejected():
-    assert scope_lock_ok("10.10.1.8", "")[0] is False     # wireless/no-scope run
-    assert scope_lock_ok("", "10.10.1.0/24")[0] is False
+    assert scope_lock_ok("10.77.1.8", "")[0] is False     # wireless/no-scope run
+    assert scope_lock_ok("", "10.77.1.0/24")[0] is False
 
 
 def test_scope_lock_family_mismatch_rejected():
-    assert scope_lock_ok("::1", "10.10.1.0/24")[0] is False
+    assert scope_lock_ok("::1", "10.77.1.0/24")[0] is False
 
 
 # --- guardrails -----------------------------------------------------------
 def _guard(**kw):
-    defaults = dict(launch_target="10.10.1.0/24", max_tasks=50, max_depth=3,
+    defaults = dict(launch_target="10.77.1.0/24", max_tasks=50, max_depth=3,
                     wall_clock_seconds=600, authorized_run=False, authorized_lab=False,
                     is_offensive=lambda name: False)
     defaults.update(kw)
     return TriggerGuardrails(**defaults)
 
 
-def _task(module="red.probe", target="10.10.1.5", port=443, depth=1, rule_id="r",
+def _task(module="red.probe", target="10.77.1.5", port=443, depth=1, rule_id="r",
           fact_key="k"):
     return TriggerTask(rule_id=rule_id, module=module, target=target, port=port,
                        options={}, depth=depth, fact_key=fact_key, fact_kind="service")
@@ -240,13 +240,13 @@ def test_guard_depth_budget():
 
 def test_guard_task_count_budget_is_sticky():
     g = _guard(max_tasks=1)
-    t1 = _task(target="10.10.1.5")
+    t1 = _task(target="10.77.1.5")
     assert g.check(t1)[0] is True
     g.record(t1)
-    ok, reason = g.check(_task(target="10.10.1.6"))
+    ok, reason = g.check(_task(target="10.77.1.6"))
     assert not ok and "max_triggered_tasks" in reason
     # sticky: once stopped, even an otherwise-fine task is refused
-    assert g.check(_task(target="10.10.1.7"))[0] is False
+    assert g.check(_task(target="10.77.1.7"))[0] is False
 
 
 def test_guard_wall_clock_budget():
@@ -279,10 +279,10 @@ def test_guard_offensive_refused_unless_authorized():
 
 def test_guard_fanout_cap():
     g = _guard()
-    t1 = _task(target="10.10.1.5")
+    t1 = _task(target="10.77.1.5")
     assert g.check(t1, max_fanout=1)[0] is True
     g.record(t1)
-    ok, reason = g.check(_task(target="10.10.1.6"), max_fanout=1)
+    ok, reason = g.check(_task(target="10.77.1.6"), max_fanout=1)
     assert not ok and "fanout" in reason
 
 

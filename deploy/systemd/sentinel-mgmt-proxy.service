@@ -10,7 +10,9 @@ After=sentinel-mgmt-proxy.socket sentinel-dashboard.service
 
 [Service]
 # systemd-socket-proxyd ships with systemd — no extra dependency. It receives the
-# listening fd from the socket unit and connects out to the dashboard.
+# listening fd from the socket unit and connects out to the dashboard. The port must be
+# one the dashboard listens on: the main one, or the second one if you have switched that
+# on (SENTINEL_DASH_DIRECT_PORT, see the README).
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min 127.0.0.1:8000
 User=sentinel
 Group=sentinel

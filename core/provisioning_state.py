@@ -107,10 +107,14 @@ def get_networks(config=None) -> dict:
     return {"networks": [], "ts": None}
 
 
-def set_phase(config, phase: str, detail: str = "") -> None:
-    """Coarse current phase for diagnostics: idle | ap_up | attempting | online."""
+def set_phase(config, phase: str, detail: str = "", iface: str = "") -> None:
+    """Coarse current phase for diagnostics: idle | ap_up | attempting | online |
+    retrying (AP paused for a known network) | no_hotspot (``detail`` says why) |
+    teardown_failed (not wanted any more, but still on the air). ``iface``: the adapter
+    the AP is on, "" while there is none."""
     with _LOCK:
-        _write(phase_path(config), {"phase": phase, "detail": detail, "ts": _now()})
+        _write(phase_path(config), {"phase": phase, "detail": detail, "iface": iface,
+                                    "ts": _now()})
 
 
 def get_phase(config=None) -> dict:

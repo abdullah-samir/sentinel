@@ -15,9 +15,10 @@ import os
 import re
 import secrets
 import shutil
+import tempfile
+import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs
 
 import asyncio
 import threading
@@ -26,7 +27,7 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
-    StreamingResponse,
+    Response, StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -34,52 +35,63 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import escape
 
-from core import orchestrator, registry
+from core import device_names, orchestrator, registry
 from core.config import Config
-from core.context import RunContext
 from core.events import EventBus
-from core.hardware import build_hardware
 from core import readiness as readiness_mod
 from core import scope as scope_mod
-from core import topology_roles
-from core.schema import RunResult, make_run_id, utcnow_iso
+from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
+from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
                         default_route_iface)
-from core.store import Store
 from core.enrichment import (ALL_CATEGORIES, CATEGORY_HELP, PROFILES,
                              profile_presets_public, resolve_options)
 from core.nse import nse_category_meta_public
 from core.resources import read_resources
-from core.workflows import load_workflows, profile_for
+from core.workflows import depth_for, load_workflows, steps_for
 from core import goals as goals_mod
 from dashboard.auth import (
-    RateLimiter, TERMINAL_MAX_AGE, csrf_ok, hash_password, make_session,
-    make_terminal_token, new_csrf_token, read_session, read_terminal_token,
-    verify_password,
+    AccountThrottle, DEVICE_MAX_AGE, FORWARDED, PasswordGuard, RateLimiter, SessionRegistry,
+    TERMINAL_MAX_AGE, TrustedProxyMiddleware, client_bucket, csrf_ok, derive_key,
+    hash_password, make_device_token, make_session, make_terminal_token, new_csrf_token,
+    open_old_session, open_session, read_device_token, read_terminal_token, verify_password,
 )
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
 from dashboard.esp_bridge import EspBridge
-from dashboard.live import attach_log_capture, detach_log_capture, sse
+from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
+from dashboard.live import RUN_MARKS, attach_log_capture, detach_log_capture, run_facts, sse
 from dashboard.manage import safe_path
 from dashboard.run_sampler import ResourceSampler
-from dashboard.schedule import Scheduler
-from dashboard.state import RunState
+from dashboard.schedule import Scheduler, local_text, why_not_saved
+from dashboard.state import RunState, is_running
+from dashboard import asset_view
 from dashboard import assets as assets_mod
 from dashboard import discovery as discovery_mod
 from dashboard import esp as esp_mod
 from dashboard import esp_control as esp_control_mod
+from dashboard import health as health_mod
 from dashboard import interfaces as interfaces_mod
 from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
+from dashboard import overview as overview_mod
+from dashboard import topology_data
 from core import provisioning as prov_mod
 from core import provisioning_net as prov_net
 from core import mgmt_ap as mgmt_mod
-from reporting import history, risk, report_engine
+from reporting import risk, report_engine
 
 _EVENT_TOPICS = ("run.start", "step.start", "step.done", "step.skip",
-                 "step.refuse", "run.done")
+                 "step.refuse", "run.done", "trigger_queued", "trigger_skipped",
+                 "trigger_done")
+
+SESSION_MAX_AGE = 12 * 3600        # the cookie; the signed token expires with it
+LIVE_TICK_SECONDS = 3.0            # counters on the live stream
+STREAM_RECHECK_SECONDS = 5.0       # how often an open stream's login is checked again
+SCAN_STOP_GRACE_SECONDS = 8.0      # how long a service stop waits for a running scan
+OVERVIEW_ROWS = 25                 # newest runs on the overview; /runs has them all
+RUNS_PER_PAGE = 50
 
 log = logging.getLogger("sentinel.dashboard")
 
@@ -92,12 +104,12 @@ GRADE_RANK = {"A": 0, "B": 1, "C": 2, "D": 3, "F": 4}
 # Overview sort keys -> (row field accessor). Server-side so it works without JS
 # and is deterministic for tests; column headers are plain links.
 _SORT_KEYS = {
-    "date": lambda r: r["started_at"],
+    "date": run_order,
     "workflow": lambda r: r["workflow"].lower(),
     "target": lambda r: r["target"].lower(),
     "hosts": lambda r: r["hosts_up"],
     "findings": lambda r: r["findings_total"],
-    "grade": lambda r: GRADE_RANK.get(r["grade"], 99),
+    "grade": lambda r: GRADE_RANK.get(r["grade"], -1),
 }
 
 
@@ -105,12 +117,16 @@ def _sorted_rows(rows: list, sort: str, direction: str) -> list:
     fn = _SORT_KEYS.get(sort)
     if fn is None:
         return rows                      # unknown key -> default (newest-first) order
-    return sorted(rows, key=fn, reverse=(direction != "asc"))
+    out = sorted(rows, key=fn, reverse=(direction != "asc"))
+    if sort == "grade":                  # "not graded" is neither best nor worst: last
+        out.sort(key=lambda r: r["grade"] not in GRADE_RANK)
+    return out
 _TEMPLATES = Path(__file__).parent / "templates"
 
 SESSION_COOKIE = "sentinel_session"
 CSRF_COOKIE = "sentinel_csrf"
 TERM_COOKIE = "sentinel_term"        # short-lived web-terminal unlock token
+DEVICE_COOKIE = "sentinel_device"    # "has signed in here before"; grants nothing
 
 
 def _version() -> str:
@@ -121,14 +137,20 @@ def _version() -> str:
         return "0.1.0"
 
 
-async def _parse_form(request: Request) -> dict:
-    body = await request.body()
-    parsed = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
-    return {k: v[0] for k, v in parsed.items()}
+def _stop_wait_text(seconds: int) -> str:
+    """How long until another password attempt is accepted, for a person."""
+    if seconds >= 60:
+        return f"about {seconds // 60 + 1} minutes"
+    return f"{seconds} second{'s' if seconds != 1 else ''}"
 
 
 def create_app(core_config: Optional[Config] = None,
-               dash_config: Optional[DashConfig] = None) -> FastAPI:
+               dash_config: Optional[DashConfig] = None,
+               direct_ports=()) -> FastAPI:
+    """`direct_ports`: listening port(s) whose clients come through a forwarder that
+    adds no headers, so forwarded headers are never believed there (dashboard.cli). Only
+    then can an address be relied on, so only then is there a brake on wrong passwords
+    from many addresses together; otherwise the lockout is per address, as it always was."""
     core_config = core_config or Config.from_env()
     dash_config = dash_config or load_dash_config(core_config)
     settings_mod.apply_to(core_config, dash_config)   # stored runtime settings (env pins win)
@@ -149,28 +171,41 @@ def create_app(core_config: Optional[Config] = None,
     # the port), started on boot only when the effective on/off state is on (the
     # persisted dashboard override, else the config default). The live toggle flips
     # it without a restart. While active it is the single owner of the ESP serial
-    # port and blue.esp_sensor stands down.
+    # port, and blue.esp_sensor reads what it publishes (core/esp_link.py).
     esp_bridge = EspBridge(core_config)
     limiter = RateLimiter()
+    # Every check of the dashboard password goes through this one.
+    guard = PasswordGuard(limiter, AccountThrottle() if direct_ports else None)
+    sessions = SessionRegistry(core_config.root / "data" / "dashboard_sessions.json")
+    closing = threading.Event()        # the service is stopping
+    stream_wakers: set = set()         # makes each open event stream look up (see _relay)
+    scans_running = {"count": 0}
+    pdf_lock = threading.Lock()        # one PDF render at a time: it takes a whole core
+    esp_poll = {"at": 0.0, "last_cmd": ""}
     assets_cache: dict = {}            # signature-cached asset aggregation
     env = Environment(loader=FileSystemLoader(str(_TEMPLATES)),
                       autoescape=select_autoescape(["html", "xml"]),
                       trim_blocks=True, lstrip_blocks=True)
     def _asset_v() -> str:
-        """Cache-bust token for /static CSS — the file's mtime. A CSS edit changes
-        the token, so the <link> URL changes and any cached copy (browser or an
-        older service worker) is bypassed on the next load."""
+        """Cache-bust token for /static CSS and JS — the newest file's mtime. An edit
+        changes the token, so the URL changes and any cached copy is bypassed on the
+        next load."""
+        static = Path(__file__).parent / "static"
         try:
-            return str(int((Path(__file__).parent / "static" / "css" / "sentinel.css").stat().st_mtime))
+            return str(int(max(p.stat().st_mtime for p in
+                               (*static.glob("css/*.css"), *static.glob("js/*.js")))))
         except Exception:  # noqa: BLE001
             return _version()
 
     env.globals.update(sev_order=SEV_ORDER, sev_color=SEV_COLOR, grade_color=GRADE_COLOR,
                        version=_version(), shell_enabled=dash_config.shell_enabled,
-                       asset_v=_asset_v())
+                       asset_v=_asset_v(), run_marks=RUN_MARKS)
+    env.filters["workflow_title"] = workflow_title
+    env.filters["module_label"] = report_engine.module_label
 
     @asynccontextmanager
     async def _lifespan(app):                 # fires under uvicorn / `with TestClient`
+        mark_lost_runs(at_start=True)         # before anything can start a scan of our own
         sched = getattr(app.state, "scheduler", None)
         if sched is not None:
             sched.start()                     # not under bare TestClient(app)
@@ -180,6 +215,12 @@ def create_app(core_config: Optional[Config] = None,
         try:
             yield
         finally:
+            begin_shutdown()                  # no-op when the server already said so
+            # Let a running scan write its own end (stopped, with a finish time)
+            # rather than be killed as a run that never finished.
+            deadline = time.monotonic() + SCAN_STOP_GRACE_SECONDS
+            while scans_running["count"] > 0 and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
             if sched is not None:
                 sched.stop()
             if bridge is not None:
@@ -188,8 +229,11 @@ def create_app(core_config: Optional[Config] = None,
 
     app = FastAPI(title="Sentinel Dashboard", docs_url=None, redoc_url=None,
                   openapi_url=None, lifespan=_lifespan)
+    app.add_middleware(TrustedProxyMiddleware, direct_ports=tuple(direct_ports))
     app.state.run_state = run_state
     app.state.limiter = limiter
+    app.state.guard = guard
+    app.state.sessions = sessions
     app.state.dash_config = dash_config
     app.state.iface_registry = iface_registry
     app.state.background_monitor = background_monitor
@@ -200,23 +244,162 @@ def create_app(core_config: Optional[Config] = None,
     if _static.is_dir():
         app.mount("/static", StaticFiles(directory=str(_static)), name="static")
 
-    # --- helpers ----------------------------------------------------------
+    # --- who is asking ----------------------------------------------------
+    # Bound to the dashboard password: change it, by any route, and every session signed
+    # under the old one stops verifying.
+    def _session_key() -> str:
+        return derive_key(dash_config.secret, "session", dash_config.password_hash)
+
+    def _password_mark() -> str:
+        return derive_key(dash_config.secret, "old-cookies", dash_config.password_hash)
+
+    sessions.allow_old_cookies(_password_mark())
+
+    def session_of(conn):
+        """The valid, not logged-out session of a Request or WebSocket, or None."""
+        tok = conn.cookies.get(SESSION_COOKIE)
+        if not tok:
+            return None
+        sess = open_session(tok, _session_key(), SESSION_MAX_AGE)
+        if sess is None and sessions.old_cookies_ok(_password_mark()):
+            sess = open_old_session(tok, dash_config.secret, dash_config.user, SESSION_MAX_AGE)
+        return None if sess is None or sessions.is_revoked(sess.sid) else sess
+
     def current_user(request: Request) -> Optional[str]:
-        tok = request.cookies.get(SESSION_COOKIE)
-        return read_session(tok, dash_config.secret) if tok else None
+        sess = session_of(request)
+        return sess.user if sess else None
+
+    def _address(conn) -> str:
+        return conn.client.host if conn.client else "?"
+
+    def _who(request: Request) -> dict:
+        """Who is trying to sign in, for the guard: the address, the browser if it has
+        signed in here before, and which way it came in."""
+        addr = _address(request)
+        return {"client": client_bucket(addr) if direct_ports else addr,
+                "device": read_device_token(request.cookies.get(DEVICE_COOKIE),
+                                            sessions.device_key()),
+                "lane": "tunnel" if request.scope.get(FORWARDED) else "local"}
+
+    def _set_cookie(request: Request, resp, name: str, value: str, max_age: int) -> None:
+        # Secure when the browser came in over https (the tunnel). The hotspot path
+        # is plain http, where a Secure cookie would never be sent back.
+        resp.set_cookie(name, value, httponly=True, samesite="strict", max_age=max_age,
+                        secure=request.url.scheme == "https")
+
+    def _sign_in(request: Request, resp, user: str) -> None:
+        """Issue a session, and remember this browser as one that has signed in."""
+        _set_cookie(request, resp, SESSION_COOKIE, make_session(user, _session_key()),
+                    SESSION_MAX_AGE)
+        _set_cookie(request, resp, DEVICE_COOKIE, make_device_token(user, sessions.device_key()),
+                    DEVICE_MAX_AGE)
+
+    # --- helpers ----------------------------------------------------------
+    def begin_shutdown() -> None:
+        """The service is stopping: end the event streams, which would never end by
+        themselves, and ask a running scan to stop."""
+        if closing.is_set():
+            return
+        closing.set()
+        live = run_state.live()
+        if run_state.request_stop("the dashboard service was stopped") and live is not None:
+            log.warning("service stopping: run %s asked to stop", live.run_id)
+            live.mark_stopping()
+        if live is not None:
+            live.close_streams()
+        _wake_streams()
+
+    app.state.begin_shutdown = begin_shutdown
+
+    def _wake_streams() -> None:
+        """Have every open event stream check at once whether it may go on: after a
+        logout or a password change, and when the service stops. From any thread."""
+        for wake in list(stream_wakers):
+            try:
+                wake()
+            except RuntimeError:                   # its event loop is gone, so is the stream
+                pass
+
+    async def _relay(request: Request, source):
+        """Pass on an endless async generator for as long as the login that opened it is
+        good. The cookie is only sent once, when the stream is opened, so nothing else
+        would notice a logout, a changed password or an expired session. Also ends it
+        when the service stops."""
+        loop = asyncio.get_running_loop()
+        woken = asyncio.Event()
+
+        def wake() -> None:
+            loop.call_soon_threadsafe(woken.set)
+
+        stream_wakers.add(wake)
+        waiter = asyncio.ensure_future(woken.wait())
+        pending = None
+        check_at = loop.time() + STREAM_RECHECK_SECONDS
+        try:
+            while not closing.is_set():
+                if pending is None:
+                    pending = asyncio.ensure_future(source.__anext__())
+                await asyncio.wait({pending, waiter}, timeout=max(0.0, check_at - loop.time()),
+                                   return_when=asyncio.FIRST_COMPLETED)
+                # Before passing anything on, and on the clock: a busy stream never idles.
+                if waiter.done() or loop.time() >= check_at:
+                    if closing.is_set() or session_of(request) is None:
+                        return
+                    check_at = loop.time() + STREAM_RECHECK_SECONDS
+                    if waiter.done():
+                        woken.clear()
+                        waiter = asyncio.ensure_future(woken.wait())
+                if pending.done():
+                    try:
+                        item = pending.result()
+                    except StopAsyncIteration:
+                        return
+                    pending = None
+                    yield item
+        finally:
+            stream_wakers.discard(wake)
+            waiter.cancel()
+            if pending is not None and not pending.done():
+                pending.cancel()
+                try:
+                    await pending
+                except (asyncio.CancelledError, StopAsyncIteration):
+                    pass
+            await source.aclose()
+
+    def active_run() -> Optional[dict]:
+        """The running scan for the indicator, including a stop already asked for, here
+        or elsewhere. One that was started elsewhere (front panel, command line) has no
+        ``run_id`` here: it can be named and stopped, but not watched. ``result_id`` names the
+        result file that is still being written, whoever started the scan. ``elapsed`` counts
+        its seconds; ``started_at`` is the time of day, which can be corrected meanwhile."""
+        cur = run_state.current()
+        if cur is not None:
+            live = run_state.live()
+            if not run_state.stop_requested() and readiness_mod.stop_asked(core_config):
+                if run_state.request_stop() and live is not None:
+                    live.mark_stopping()             # asked for on the front panel
+            cur["stop_requested"] = run_state.stop_requested()
+            cur["step"] = live.activity() if live is not None else ""
+            cur["title"] = workflow_title(cur["workflow"])
+            cur["result_id"] = cur["run_id"]
+            return cur
+        other = readiness_mod.active_run(core_config)
+        if other is None:
+            return None
+        workflow = other.get("workflow") or "scan"
+        return {"workflow": workflow, "title": workflow_title(workflow),
+                "target": other.get("target") or "", "run_id": "", "step": "",
+                "result_id": other.get("run_id") or "",
+                "started_at": _epoch(other.get("started_at")), "elapsed": other.get("elapsed"),
+                "stop_requested": bool(other.get("stop_requested"))}
 
     def _nav_alerts() -> int:
-        """Open high+critical count for the nav badge — best-effort from the
-        newest run's severity stats (run_ids sort lexically by time). Cheap
-        (one file) and never raises; 0 means the badge is absent."""
+        """High+critical count of the newest run, for the nav badge. Never raises;
+        0 means the badge is absent."""
         try:
-            results = core_config.results_dir
-            files = [p for p in results.glob("*.json") if not p.name.startswith("_")]
-            if not files:
-                return 0
-            newest = max(files, key=lambda p: p.name)
-            data = json.loads(newest.read_text())
-            by_sev = (data.get("stats") or {}).get("findings_by_severity") or {}
+            rows = run_rows()
+            by_sev = rows[0]["by_severity"] if rows else {}
             return int(by_sev.get("critical", 0)) + int(by_sev.get("high", 0))
         except Exception:  # noqa: BLE001
             return 0
@@ -225,79 +408,154 @@ def create_app(core_config: Optional[Config] = None,
         tok = request.cookies.get(CSRF_COOKIE) or new_csrf_token()
         # The global live-scan indicator (in base.html) needs the active run on
         # EVERY page; routes that already pass `active` keep their value.
-        ctx.setdefault("active", run_state.current())
+        ctx.setdefault("active", active_run())
         user = current_user(request)
         ctx.setdefault("nav_alerts", _nav_alerts() if user else 0)
+        # What a pressed Stop did (the redirect of a browser without JavaScript).
+        ctx.setdefault("stopped", request.query_params.get("stopped"))
         html = env.get_template(name).render(csrf_token=tok, readonly=dash_config.readonly,
                                              user=user, **ctx)
         resp = HTMLResponse(html)
         if request.cookies.get(CSRF_COOKIE) != tok:
-            resp.set_cookie(CSRF_COOKIE, tok, httponly=True, samesite="strict", max_age=43200)
+            _set_cookie(request, resp, CSRF_COOKIE, tok, SESSION_MAX_AGE)
         return resp
 
     def login_redirect() -> RedirectResponse:
         return RedirectResponse("/login", status_code=303)
 
-    def probe_ctx() -> RunContext:
-        run = RunResult(run_id="probe", workflow="(probe)", target="", started_at=utcnow_iso())
-        store = Store(run, core_config.results_dir / "_dash_probe.json")
-        return RunContext(target="", workflow="(probe)", config=core_config, store=store,
-                          log=logging.getLogger("sentinel.dashboard.probe"),
-                          hw=build_hardware(core_config), events=EventBus())
+    def _run_summary(run: dict) -> dict:
+        """The one line of a run the lists show (manage.RunSummaries adds the
+        user-given name and tags, which live outside the result file)."""
+        by_sev = risk.severity_counts(run.get("findings"))      # as in its report
+        # The rule of the report's own headline, so a run has ONE grade everywhere
+        # (including "not graded" when no host was assessed).
+        grade = risk.grade_run(run, enabled=bool(
+            getattr(core_config, "correlate_risk_escalation", True)))["grade"]
+        return {
+            "run_id": str(run.get("run_id") or ""), "workflow": str(run.get("workflow") or ""),
+            "target": str(run.get("target") or ""),
+            "started_at": str(run.get("started_at") or ""),
+            "finished_at": str(run.get("finished_at") or ""), "status": run_end(run)[0],
+            "hosts_up": host_counts(run)["hosts_up"],
+            "findings_total": sum(by_sev.values()), "by_severity": by_sev,
+            "grade": grade, "grade_color": GRADE_COLOR.get(grade, "#8B98AB"),
+        }
+
+    summaries = manage.RunSummaries(_run_summary)
 
     def run_rows() -> list:
-        rows = []
-        for run in history.load_all_runs(core_config):   # newest first, skips malformed
-            stats = run.get("stats") or {}
-            by_sev = stats.get("findings_by_severity") or {}
-            findings = run.get("findings") or []
-            grade = risk.grade_for_score(risk.score(findings))
-            run_id = run.get("run_id", "")
-            meta = manage.load_meta(core_config, run_id)
-            rows.append({
-                "run_id": run_id, "workflow": run.get("workflow", ""),
-                "target": run.get("target", ""), "started_at": run.get("started_at", ""),
-                "hosts_up": int(stats.get("hosts_up", 0)),
-                "findings_total": int(stats.get("findings_total", len(findings))),
-                "by_severity": {s: int(by_sev.get(s, 0)) for s in SEV_ORDER},
-                "grade": grade, "grade_color": GRADE_COLOR.get(grade, "#8B98AB"),
-                "name": meta.get("name", ""), "tags": meta.get("tags", ""),
-            })
+        """Newest first, without the files that cannot be read (summaries.damaged). A run
+        without an end is "running" while its scan holds the run slot. That is asked anew
+        each time, and after reading: a process that dies leaves its file as it was."""
+        rows = summaries.rows(core_config)
+        active = active_run()
+        for r in rows:
+            if r["status"] == "unfinished" and is_running(r, active):
+                r["status"] = "running"
         return rows
 
+    def being_written() -> set:
+        """The runs that must not be deleted now: the next save of the scan would bring the
+        result back, without its capture."""
+        active = active_run()
+        rows = summaries.rows(core_config) if active else []
+        return {r["run_id"] for r in rows if is_running(r, active)} \
+            | {(active or {}).get("result_id")}
+
+    looked = {"results": 0}            # when the results folder last changed, as of a look
+
+    def mark_lost_runs(at_start: bool = False) -> None:
+        """A scan can lose its process without a word: at a power cut, or while the dashboard
+        runs, when somebody else started it. So this looks at the start, and at every tick
+        when nothing is scanning and something was written since the last look."""
+        try:
+            active = active_run()
+            changed = core_config.results_dir.stat().st_mtime_ns
+            if not at_start and (active or changed == looked["results"]):
+                return
+            if any(r["status"] == "unfinished" for r in run_rows()):
+                _mark_cut_off_runs(core_config, active=(active or {}).get("run_id", ""),
+                                   not_saved=run_state.not_saved)
+                changed = core_config.results_dir.stat().st_mtime_ns     # its own writes
+            if active_run() is None:           # else that scan is still to be looked at
+                looked["results"] = changed
+        except Exception as e:  # noqa: BLE001 — the service and the schedules go on
+            log.debug("no look at the saved runs: %s", e)
+
     def module_rows() -> list:
+        """Every module: could a scan started now use it, and if not, or not fully, why?"""
         registry.discover()
-        ctx = probe_ctx()
         out = []
         mods = registry.all_modules()
         for name in sorted(mods):
             m = mods[name].manifest
-            try:
-                ok, reason = mods[name]().is_available(ctx)
-            except Exception as e:  # noqa: BLE001
-                ok, reason = False, f"error: {e}"
+            r = readiness_mod.probe_module(core_config, name, contact=True)
+            limited = r.detail.removeprefix("limited:").strip() \
+                if r.ok and r.detail.startswith("limited:") else ""
             out.append({"phase": m.phase or "?", "name": name, "category": m.category,
                         "display": m.display or m.title, "offensive": m.offensive,
-                        "available": ok, "reason": "" if ok else reason})
+                        "available": r.ok, "reason": r.reason, "limited": limited})
         out.sort(key=lambda r: (r["phase"], r["name"]))
         return out
 
-    def _begin_run(workflow: str, target: str, options: dict, credentials: str = ""):
+    def resolve_target(workflow: str, target: str, options: dict, quiet: bool = False) -> str:
+        """The (validated) target a run starts with. Raises ValueError when the run could
+        not start. May look up names, so never call it on the event loop or under a lock.
+
+        A target outside the scope declared for the run is refused here, where someone
+        can still correct it: the orchestrator refuses it too, but only once the run has
+        been launched, and before there is a result to show.
+
+        A blank target means "the network I am on", as the launcher, the schedule page
+        and the CLI all promise, within that scope. It is resolved when the run starts,
+        so a schedule follows the appliance to whatever network it is on by then.
+        Workflows with no network step (Wi-Fi, ESP, capture) keep it blank."""
+        problem = scope_mod.unread_limit(options.get("scope") or core_config.scope)
+        if problem:                            # before the target becomes the scope
+            raise orchestrator.ScopeError(problem)
+        scope = list(launcher.config_from_options(core_config, options, target=target).scope)
+        if target:
+            if scope:
+                refused = orchestrator.launch_scope(target, scope).error
+                if refused:
+                    raise orchestrator.ScopeError(refused)
+            return target
+        needs = launcher.module_required(core_config, workflow)
+        if not any("target" in keys for keys in needs.values()):
+            return ""
+        found = orchestrator.validate_target(
+            _network_here(scope or list(core_config.scope or [])))
+        if not quiet:                          # `quiet`: the launcher only wants to know
+            log.info("blank target for %s resolved to %s", workflow, found)
+        return found
+
+    def _network_here(scope: list) -> str:
+        """What a blank target stands for, inside `scope` ([] = no limits declared)."""
+        try:
+            return orchestrator.network_here(core_config, discovery_mod.default_subnet(), scope)
+        except ValueError as e:
+            raise ValueError(f"{e}: enter the one to scan") from None
+
+    def _begin_run(workflow: str, target: str, options: dict):
         """Atomic check-and-set: claim the single run slot + register the LiveRun
         + wire the shared EventBus. Returns (run_id, run_config, events) or None
         if a run is already active. Shared by web triggers AND the scheduler, so
-        both register in the same live-state and the lock guarantees one run.
-
-        `credentials` is an optional per-run secret (user:pass): it is applied onto
-        the in-memory run_config only and NEVER saved to the launch sidecar/report.
-        The scheduler calls without it, so scheduled runs never carry a secret."""
-        run_config = launcher.config_from_options(core_config, options, target=target)
-        run_config = launcher.apply_credentials(run_config, credentials)
+        both register in the same live-state and the lock guarantees one run."""
+        if closing.is_set():
+            return None                        # the service is on its way down
+        if active_run() is not None:
+            return None                        # ours, or one started outside the dashboard
+        # A copy: the scheduler hands over the options stored with the schedule.
+        options = {**options, "profile": depth_for(core_config, workflow,
+                                                   options.get("profile"))}
+        run_config = launcher.config_from_options(core_config, options, target=target,
+                                                  workflow=workflow)
         enrich = launcher.enrichment_from_options(core_config, workflow, options)
         run_id = make_run_id(workflow, target)
         live = run_state.try_start(workflow, target, run_id)   # atomic under shared lock
         if live is None:
             return None
+        live.host_counter = lambda: _saved_host_count(run_config, run_id)
         launcher.save_launch(core_config, run_id, workflow, target, options)
         assets_mod.invalidate(assets_cache)
         events = EventBus()
@@ -305,24 +563,50 @@ def create_app(core_config: Optional[Config] = None,
             events.subscribe(topic, live.on_event)
         return run_id, run_config, events, enrich
 
+    def _scan(workflow, target, run_config, run_state, events, run_id, enrich) -> None:
+        """_bg_run, counted, so a service stop knows whether to wait for one."""
+        with shared_lock:
+            scans_running["count"] += 1
+        try:
+            problem = _bg_run(workflow, target, run_config, run_state, events, run_id, enrich)
+            if problem:
+                scheduler.start_failed(run_id, problem)     # if it was a scheduled one
+        finally:
+            with shared_lock:
+                scans_running["count"] -= 1
+
     def _scheduler_launch(workflow: str, target: str, options: dict):
         """Scheduler's launch fn: start a run in a background thread (visible in
-        live-state/SSE). Returns run_id, or None if busy."""
+        live-state/SSE). Returns run_id, or None if busy. `target` has been through
+        resolve_target (the scheduler's prepare fn)."""
         began = _begin_run(workflow, target, options)
         if began is None:
             return None
         run_id, run_config, events, enrich = began
-        threading.Thread(target=_bg_run, name=f"scan-{run_id}",
+        threading.Thread(target=_scan, name=f"scan-{run_id}",
                          args=(workflow, target, run_config, run_state, events, run_id, enrich),
                          daemon=True).start()
         return run_id
 
-    scheduler = Scheduler(core_config, run_state, dash_config, shared_lock, _scheduler_launch)
+    scheduler = Scheduler(core_config, run_state, dash_config, shared_lock, _scheduler_launch,
+                          prepare_fn=resolve_target, tend_fn=mark_lost_runs)
     app.state.scheduler = scheduler
 
     # --- health (no auth) -------------------------------------------------
     @app.get("/health")
-    def health():
+    def health(request: Request):
+        # A person with a browser gets the page. Everything that watches the appliance
+        # (sentinel-ctl, monitors) gets the short JSON answer, without signing in.
+        if "text/html" in request.headers.get("accept", ""):
+            if not current_user(request):
+                return login_redirect()
+            state = readiness_mod.system_health(core_config)
+            return render("health.html", request, nav_active="health",
+                          meters=health_mod.meters(read_resources()),
+                          services=health_mod.services(
+                              state["tunnel_active"], prov_disc.service_status(core_config),
+                              prov_disc.unit_states(health_mod.UNITS)),
+                          modules=module_rows(), feeds=state["feeds"])
         try:
             registry.discover()
             modules = len(registry.all_modules())
@@ -346,33 +630,37 @@ def create_app(core_config: Optional[Config] = None,
 
     @app.post("/login")
     async def login(request: Request):
-        ip = request.client.host if request.client else "?"
-        form = await _parse_form(request)
+        form = await _parse_form(request, STRANGER_BYTES)
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return render("login.html", request, error="Invalid request (CSRF). Try again.")
-        if limiter.blocked(ip):
-            mins = limiter.locked_for(ip) // 60 + 1
+        who = _who(request)
+        wait = guard.wait(**who)
+        if wait:
             return render("login.html", request,
-                          error=f"Too many failed attempts — this IP is locked for ~{mins} min.")
+                          error="Too many failed attempts — sign-in is paused here for "
+                                f"{_stop_wait_text(wait)}.")
         user = form.get("username", "")
-        password = form.get("password", "")
-        if (user == dash_config.user and dash_config.password_hash
-                and verify_password(password, dash_config.password_hash)):
-            limiter.reset(ip)
+        if guard.check(form.get("password", ""), dash_config.password_hash, **who,
+                       user_ok=user == dash_config.user):
             resp = RedirectResponse("/", status_code=303)
-            resp.set_cookie(SESSION_COOKIE, make_session(user, dash_config.secret),
-                            httponly=True, samesite="strict", max_age=43200)
+            _sign_in(request, resp, user)
             return resp
-        limiter.record_failure(ip)
         return render("login.html", request, error="Invalid username or password.")
 
     @app.post("/logout")
     async def logout(request: Request):
         # CSRF-protected like every other state-changing POST (the logout form
         # carries the token) — stops a forced-logout cross-site POST.
-        form = await _parse_form(request)
+        form = await _parse_form(request, STRANGER_BYTES)
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
+        # Clearing the cookie only tidies THIS browser. The session itself has to
+        # end, so that a copy of the cookie dies here too.
+        sess = session_of(request)
+        if sess is not None:
+            sessions.revoke(sess.sid, SESSION_MAX_AGE)
+            _wake_streams()
+            log.info("logout user=%s from %s", sess.user, _address(request))
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(SESSION_COOKIE)
         return resp
@@ -384,14 +672,12 @@ def create_app(core_config: Optional[Config] = None,
             sort, direction = "date", "desc"
         return sort, direction
 
-    def _stat_cards(base_rows: list) -> dict:
-        sev_tot = {s: sum(r["by_severity"][s] for r in base_rows) for s in SEV_ORDER}
-        latest = base_rows[0]["grade"] if base_rows else "—"
-        worst = (max((r["grade"] for r in base_rows), key=lambda g: GRADE_RANK.get(g, 0))
-                 if base_rows else "—")
-        return {"runs": len(base_rows),
-                "hosts": len(assets_mod.aggregate(core_config, assets_cache)),
-                "by_severity": sev_tot, "latest_grade": latest, "worst_grade": worst}
+    def _present_state(base_rows: list) -> Optional[dict]:
+        """What stands above the scans on the overview (None before the first scan)."""
+        if not base_rows:
+            return None
+        inv = assets_mod.inventory(core_config, assets_cache)
+        return overview_mod.page(asset_view.page(inv, **known_here(inv)), inv["hosts"], base_rows)
 
     # --- overview ---------------------------------------------------------
     @app.get("/")
@@ -401,10 +687,11 @@ def create_app(core_config: Optional[Config] = None,
         base_rows = run_rows()                       # newest-first
         sort, direction = _sort_params(request)
         rows = _sorted_rows(base_rows, sort, direction)
-        return render("overview.html", request, rows=rows, show_stats=True,
-                      stat_cards=_stat_cards(base_rows), nav_active="overview",
-                      sort=sort, direction=direction, active=run_state.current(),
-                      started=request.query_params.get("started"),
+        return render("overview.html", request, rows=rows[:OVERVIEW_ROWS], show_stats=True,
+                      total=len(rows), query="", pages=1, page=1, sig=_runs_signature(),
+                      now=_present_state(base_rows), nav_active="overview",
+                      sort=sort, direction=direction, active=active_run(),
+                      started=request.query_params.get("started"), damaged=summaries.damaged,
                       msg_deleted=request.query_params.get("deleted"),
                       msg_failed=request.query_params.get("failed"))
 
@@ -414,11 +701,41 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         sort, direction = _sort_params(request)
         rows = _sorted_rows(run_rows(), sort, direction)
-        return render("overview.html", request, rows=rows, show_stats=False,
-                      stat_cards=None, nav_active="runs", sort=sort, direction=direction,
-                      active=run_state.current(),
+        # The filter runs here, not in the browser, so it searches every run and not
+        # just the page being shown.
+        query = (request.query_params.get("q") or "").strip()[:100]
+        if query:
+            q = query.lower()
+            rows = [r for r in rows if any(
+                q in str(r[k]).lower() for k in ("run_id", "workflow", "target", "name",
+                                                 "tags", "started_at"))]
+        pages = max(1, -(-len(rows) // RUNS_PER_PAGE))
+        try:
+            page = min(max(1, int(request.query_params.get("page") or 1)), pages)
+        except ValueError:
+            page = 1
+        shown = rows[(page - 1) * RUNS_PER_PAGE:page * RUNS_PER_PAGE]
+        return render("overview.html", request, rows=shown, show_stats=False,
+                      total=len(rows), query=query, pages=pages, page=page,
+                      sig=_runs_signature(), now=None,
+                      nav_active="runs", sort=sort, direction=direction,
+                      active=active_run(), damaged=summaries.damaged,
                       msg_deleted=request.query_params.get("deleted"),
                       msg_failed=request.query_params.get("failed"))
+
+    def _runs_signature() -> str:
+        return manage.results_signature(core_config,
+                                        skip=(active_run() or {}).get("result_id", ""))
+
+    @app.get("/api/status")
+    def api_status(request: Request):
+        """What the page-wide scan indicator and the run lists poll: a few hundred
+        bytes instead of reloading the page. `runs` changes when a run is added,
+        finished or deleted; it is not affected by a running scan's checkpoints."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({"active": active_run(), "runs": _runs_signature()},
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/modules")
     def modules(request: Request):
@@ -433,6 +750,9 @@ def create_app(core_config: Optional[Config] = None,
     # --- report view (served standalone in an iframe) ---------------------
     @app.get("/run/{run_id}")
     def run_view(run_id: str, request: Request):
+        return _run_page(run_id, request)
+
+    def _run_page(run_id: str, request: Request, pdf_problem: str = "") -> HTMLResponse:
         if not current_user(request):
             return login_redirect()
         if not manage.valid_run_id(run_id):
@@ -451,7 +771,14 @@ def create_app(core_config: Optional[Config] = None,
                 pcap_info = {"size_kb": round(pcap_path.stat().st_size / 1024, 1)}
         except Exception:  # noqa: BLE001 — a missing pcap must never break the run page
             pcap_info = None
-        return render("run.html", request, run_id=run_id, pcap=pcap_info, meta={
+        active = active_run()                  # asked after the file was read, see run_rows
+        return render("run.html", request, run_id=run_id, pcap=pcap_info,
+                      facts=run_facts(run), pdf_problem=pdf_problem,
+                      active=active, running=is_running(run, active),
+                      not_saved=run_state.not_saved.get(run_id),
+                      can_rerun=(not dash_config.readonly
+                                 and launcher.load_launch(core_config, run_id) is not None),
+                      meta={
             "workflow": run.get("workflow", ""), "target": run.get("target", ""),
             "started_at": run.get("started_at", ""), "finished_at": run.get("finished_at", "")})
 
@@ -462,10 +789,77 @@ def create_app(core_config: Optional[Config] = None,
         if not manage.valid_run_id(run_id):
             return HTMLResponse("Invalid run id", status_code=404)
         try:
-            out, _ = report_engine.generate_report(run_id, core_config)
+            context = report_engine.report_context(run_id, core_config)
         except FileNotFoundError:
             return HTMLResponse("Run not found", status_code=404)
-        return FileResponse(str(out["html"]), media_type="text/html")
+        return HTMLResponse(report_engine.render_html(context))
+
+    _EXPORTS = {"html": "text/html", "md": "text/markdown", "pdf": "application/pdf",
+                "json": "application/json"}
+
+    @app.get("/run/{run_id}/export/{fmt}")
+    def run_export(run_id: str, fmt: str, request: Request):
+        """Save a run as a file: the report as HTML, Markdown or PDF, or the raw
+        result. A sync route on purpose: rendering runs in a worker thread."""
+        if not current_user(request):
+            return login_redirect()
+        if not manage.valid_run_id(run_id) or fmt not in _EXPORTS:
+            return error_page(request, 404, "Nothing to export",
+                              "There is no such run or file format.")
+        result = manage.safe_path(core_config.results_dir, f"{run_id}.json")
+        if result is None or not result.is_file():
+            return error_page(request, 404, "Nothing to export",
+                              "That run does not exist (any more).")
+        if fmt == "json":                      # as it is, even when damaged
+            if not os.access(result, os.R_OK):
+                raise report_engine.UnreadableRun(run_id, "permission denied")
+            path = result
+        elif fmt == "pdf":
+            path, problem = _pdf_report(run_id, result)
+            if path is None:
+                return _run_page(run_id, request, pdf_problem=problem)
+        else:
+            form = report_engine.render_markdown if fmt == "md" else report_engine.render_html
+            text = form(report_engine.report_context(run_id, core_config))
+            return Response(text, media_type=_EXPORTS[fmt], headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": f'attachment; filename="{run_id}.{fmt}"'})
+        return FileResponse(str(path), media_type=_EXPORTS[fmt], filename=f"{run_id}.{fmt}",
+                            headers={"Cache-Control": "no-store"})
+
+    def _pdf_report(run_id: str, result: Path) -> tuple:
+        """(the run's PDF, ""), or (None, why there is none). Rendering takes the Pi a
+        while, so an existing file is reused until the run, its extras, the names of the
+        devices or the report code change."""
+        pdf = manage.safe_path(core_config.reports_dir, f"{run_id}.pdf")
+        inputs = [result, device_names.path(core_config), Path(report_engine.__file__)]
+        inputs += [Path(core_config.reports_dir) / f"{run_id}{s}"
+                   for s in (".launch.json", ".console.txt", ".resources.json")]
+        inputs += list((Path(report_engine.__file__).parent / "templates").glob("*"))
+        with pdf_lock:
+            problem = ""
+            try:
+                newest = max(p.stat().st_mtime for p in inputs if p.is_file())
+                if pdf is not None and pdf.is_file() and pdf.stat().st_mtime >= newest:
+                    return pdf, ""
+                html = report_engine.render_html(report_engine.report_context(run_id, core_config))
+                pdf.parent.mkdir(parents=True, exist_ok=True)
+                # The report engine tells a missing library from a failed write.
+                problem = report_engine.write_pdf(html, pdf)
+                if not problem:
+                    # As old as what it was made from: whatever changed meanwhile is newer.
+                    os.utime(pdf, (newest, newest))
+                    return pdf, ""
+                log.warning("%s", problem)
+            except Exception as e:  # noqa: BLE001 — a report must never 500 over its PDF
+                log.warning("PDF export of %s failed: %s", run_id, e)
+            try:
+                if pdf is not None:                # half a file must not pass for the report
+                    pdf.unlink(missing_ok=True)
+            except OSError as e:
+                log.warning("PDF export of %s: leftover not removed: %s", run_id, e)
+            return None, problem or ("The PDF could not be made; the reason is in the "
+                                     "dashboard's log.")
 
     @app.get("/run/{run_id}/capture")
     def run_capture(run_id: str, request: Request):
@@ -485,6 +879,13 @@ def create_app(core_config: Optional[Config] = None,
             return HTMLResponse("No capture for this run", status_code=404)
         return FileResponse(str(pcap), media_type="application/vnd.tcpdump.pcap",
                             filename=f"{run_id}.pcap")
+
+    @app.get("/api/health/meters")
+    def api_health_meters(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(health_mod.meters(read_resources()),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/resources")
     def api_resources(request: Request):
@@ -521,26 +922,43 @@ def create_app(core_config: Optional[Config] = None,
         # Per-run options -> a COPY of the config (global config/core untouched).
         try:
             options = launcher.parse_options(core_config, workflow, form)
-            # Secret, kept OFF the options dict (never persisted/reported).
-            credentials = launcher.credentials_from_form(form)
         except ValueError as e:
             return error_page(request, 400, "Invalid option",
                               f"One of the scan options didn't validate: {e}. Head back to "
                               f"the scan page and adjust it.")
-        began = _begin_run(workflow, target, options, credentials=credentials)
+        try:
+            target = await run_in_threadpool(resolve_target, workflow, target, options)
+        except orchestrator.ScopeError as e:
+            known = options.get("scope") or core_config.scope
+            return error_page(request, 400, "Target outside the scope" if known else
+                              "The scope cannot be read", f"Nothing was scanned: {e}")
+        except ValueError as e:
+            return error_page(request, 400, "No target",
+                              f"The target was left blank, but {e}.")
+        began = _begin_run(workflow, target, options)
         if began is None:
+            other = active_run()
+            if other and not other["run_id"]:
+                on = f" on {other['target']}" if other["target"] else ""
+                return error_page(request, 409, "Scan already running",
+                                  f"A scan started outside the dashboard, from the front panel "
+                                  f"or the command line, is running: {other['workflow']}{on}. "
+                                  f"Only one runs at a time.")
             return error_page(request, 409, "Scan already running",
                               "A scan is already in progress — only one runs at a time. "
                               "Watch it live from the overview, then launch the next one.")
         run_id, run_config, events, enrich = began
-        background_tasks.add_task(_bg_run, workflow, target, run_config, run_state,
+        background_tasks.add_task(_scan, workflow, target, run_config, run_state,
                                   events, run_id, enrich)
         return RedirectResponse(f"/run/{run_id}/live", status_code=303)
 
     @app.post("/scan/stop")
     async def stop_run(request: Request):
-        """Abort the active run (cooperative between-steps cancel). Its interface
-        is released by the run's own finally + the _bg_run safety net."""
+        """Ask the active run to stop, also one that another process runs (front panel,
+        command line). The request is cooperative (the orchestrator and long-running
+        modules poll it), so it is acknowledged here and on every open live view at
+        once, well before the current tool has ended. The run's interface is released
+        by its own finally + the _bg_run safety net."""
         if not current_user(request):
             return login_redirect()
         if dash_config.readonly:
@@ -548,31 +966,43 @@ def create_app(core_config: Optional[Config] = None,
         form = await _parse_form(request)
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
-        current = run_state.current()
+        current = active_run()
         stopped = run_state.request_stop()
-        if stopped and current:
+        live = run_state.live()
+        if stopped and live is not None:
+            live.mark_stopping()
+        if not stopped:
+            stopped = readiness_mod.ask_to_stop(core_config) is not None
+        if stopped and current and not current["stop_requested"]:
             log.warning("STOP requested by user=%s for run=%s (workflow=%s)",
                         current_user(request), current.get("run_id"), current.get("workflow"))
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"ok": stopped, "active": active_run()})
         back = form.get("next") or "/"
         # Only a same-site absolute PATH. Reject protocol-relative ("//host") and
         # backslash ("/\\host") forms, which browsers resolve to another origin.
         if not back.startswith("/") or back.startswith(("//", "/\\")):
             back = "/"
-        return RedirectResponse(f"{back}?stopped={1 if stopped else 0}", status_code=303)
+        sep = "&" if "?" in back else "?"
+        return RedirectResponse(f"{back}{sep}stopped={1 if stopped else 0}", status_code=303)
 
     # --- live run view + SSE stream --------------------------------------
     @app.get("/run/{run_id}/live")
     def live_view(run_id: str, request: Request):
         """Permanent, addressable live page. Active -> live view; finished ->
-        redirect to the report; unknown -> not found. Lets a user navigate away
-        and return (e.g. after reconnecting over Tailscale)."""
+        redirect to the report; failed before there was a result -> the live view, which
+        says why; unknown -> not found. Lets a user navigate away and return (e.g.
+        after reconnecting over Tailscale)."""
         if not current_user(request):
             return login_redirect()
         if not manage.valid_run_id(run_id):
             return HTMLResponse("Invalid run id", status_code=404)
         live = run_state.live()
-        if run_state.is_active() and live and live.run_id == run_id and not live.done:
-            return render("live.html", request, run_id=run_id, snapshot=live.snapshot())
+        if live and live.run_id == run_id and (not live.saved or (
+                run_state.is_active() and not live.done)):
+            # The page has its own Stop and status: no floating indicator on top of it.
+            return render("live.html", request, run_id=run_id, snapshot=live.snapshot(),
+                          hide_indicator=True)
         # Not the active run: if a result exists, it's finished -> show the report.
         try:
             report_engine.load_run(run_id, core_config)
@@ -590,57 +1020,76 @@ def create_app(core_config: Optional[Config] = None,
         # Scope strictly to this run_id so one stream never leaks another's events.
         if live is None or live.run_id != run_id:
             async def gone():
-                yield sse("snapshot", {"run_id": run_id, "active": False, "done": True})
-                yield sse("done", {"run_id": run_id, "active": False})
+                # `gone`: this process knows nothing about the run (it finished a while
+                # ago, or the service restarted), so do not claim how it ended.
+                yield sse("snapshot", {"run_id": run_id, "active": False, "done": True,
+                                       "gone": True})
+                yield sse("done", {"run_id": run_id, "active": False, "gone": True})
             return StreamingResponse(gone(), media_type="text/event-stream", headers=headers)
+
+        # A client that already has part of the log asks for the rest only: `since` on
+        # a connect the page makes, Last-Event-ID on one the browser repeats by itself.
+        since = 0
+        for given in (request.query_params.get("since"), request.headers.get("last-event-id")):
+            if given and given.isascii() and given.isdigit():
+                since = max(since, int(given[:18]))
 
         async def gen():
             loop = asyncio.get_event_loop()
             queue: asyncio.Queue = asyncio.Queue()
             live.add_listener(loop, queue)      # register before snapshot (dedup by _seq)
             try:
-                yield sse("snapshot", live.snapshot())
-                if live.done:
-                    yield sse("done", live.snapshot())
-                    return
-                while True:
+                snap = live.snapshot(since=since)
+                yield sse("snapshot", snap, id=snap["seq"])
+                next_tick = loop.time() + LIVE_TICK_SECONDS
+                while not live.done and not closing.is_set():
+                    evt, data = "", {}
                     try:
-                        evt, data = await asyncio.wait_for(queue.get(), timeout=3.0)
+                        evt, data = await asyncio.wait_for(
+                            queue.get(), timeout=max(0.05, next_tick - loop.time()))
                     except asyncio.TimeoutError:
-                        yield sse("tick", live.snapshot())   # keeps the stream moving
-                        if live.done:
-                            yield sse("done", live.snapshot())
-                            return
-                        continue
-                    yield sse(evt, data)
-                    if evt == "run.done":
-                        yield sse("done", live.snapshot())
+                        pass
+                    if evt == "shutdown":
                         return
+                    if evt:
+                        yield sse(evt, data, id=data.get("_seq"))
+                    # On the clock, not only when quiet: a talkative scan must not
+                    # leave the counters standing still.
+                    if loop.time() >= next_tick:
+                        yield sse("tick", live.progress())
+                        next_tick = loop.time() + LIVE_TICK_SECONDS
+                await asyncio.sleep(0)          # let lines that raced with the end arrive
+                while not queue.empty():
+                    evt, data = queue.get_nowait()
+                    if evt != "shutdown":
+                        yield sse(evt, data, id=data.get("_seq"))
+                if live.done:
+                    yield sse("done", live.progress())
             finally:
                 live.remove_listener(loop, queue)
 
-        return StreamingResponse(gen(), media_type="text/event-stream", headers=headers)
+        return StreamingResponse(_relay(request, gen()), media_type="text/event-stream",
+                                 headers=headers)
 
     # --- network topology -------------------------------------------------
-    def _topology_payload(ref: str):
-        """(hosts, run_meta) for a run ref ('latest' or a run_id). hosts are L3
-        rows tagged with role/subnet via the shared derivation so the live page
-        and the PDF report agree. Missing run -> ([], None)."""
-        try:
-            run = report_engine.load_run(ref, core_config)
-        except Exception:  # noqa: BLE001 - a missing OR corrupt run must degrade, never 500
-            return [], None
-        if not isinstance(run, dict):
-            return [], None
+    def _topology_payload(ref: str, device: bool = False) -> dict:
+        """The network map of a run ('latest' or a run_id); see dashboard.topology_data. With the
+        keys and names of the asset inventory for a chosen scan that is over, and on the way to
+        one `device`. After each change of a result file that takes a second, too long for a map
+        that follows a running scan."""
         try:
             scanner_ips = frozenset(scope_mod.local_ips())
         except Exception:  # noqa: BLE001
             scanner_ips = frozenset()
-        hosts = topology_roles.topology_hosts(run.get("assets") or [], scanner_ips)
-        meta = {"run_id": run.get("run_id", ""), "workflow": run.get("workflow", ""),
-                "target": run.get("target", ""),
-                "finished_at": run.get("finished_at", "") or run.get("started_at", "")}
-        return hosts, meta
+        topo = topology_data.payload(core_config, ref, scanner_ips, active_run())
+        if device or (ref != "latest" and not (topo["run"] or {}).get("running")):
+            try:
+                inv = assets_mod.inventory(core_config, assets_cache)
+                topo = topology_data.with_keys(
+                    topo, inv["hosts"], device_names.load(core_config))
+            except Exception as e:  # noqa: BLE001 — the map's own keys are nearly as good
+                log.warning("topology: links without the asset inventory (%s)", e)
+        return topo
 
     @app.get("/topology")
     def topology_page(request: Request):
@@ -649,13 +1098,13 @@ def create_app(core_config: Optional[Config] = None,
         ref = request.query_params.get("run") or "latest"
         if ref != "latest" and not manage.valid_run_id(ref):
             ref = "latest"
-        hosts, meta = _topology_payload(ref)
-        subnet = hosts[0]["subnet"] if hosts else ""
-        # Pin live-refresh to a specific historical run; blank = follow 'latest'.
+        # A chosen scan stays on the page; blank = follow the newest one.
         pinned = ref if ref != "latest" else ""
-        return render("topology.html", request, nav_active="topology",
-                      hosts=hosts, run_meta=meta, subnet=subnet, pinned_run=pinned,
-                      runs=run_rows())
+        # `sig` before the map is read: the page then notices whatever changes from here on.
+        return render("topology.html", request, nav_active="topology", sig=_runs_signature(),
+                      runs=topology_data.choices(run_rows(), pinned),
+                      topo=_topology_payload(ref, bool(request.query_params.get("device"))),
+                      pinned_run=pinned)
 
     @app.get("/api/topology")
     def api_topology(request: Request):
@@ -664,8 +1113,7 @@ def create_app(core_config: Optional[Config] = None,
         ref = request.query_params.get("run") or "latest"
         if ref != "latest" and not manage.valid_run_id(ref):
             return JSONResponse({"error": "invalid run id"}, status_code=400)
-        hosts, meta = _topology_payload(ref)
-        return JSONResponse({"hosts": hosts, "run": meta})
+        return JSONResponse(_topology_payload(ref))
 
     # --- scan launcher ----------------------------------------------------
     @app.get("/scan")
@@ -703,18 +1151,24 @@ def create_app(core_config: Optional[Config] = None,
         # v4: resolve the workflow's enrichment profile so the launcher panel
         # pre-fills budgets + active categories (all overridable per run).
         prof_opts = prefill.get("options", {})
-        sel_profile = (prof_opts.get("profile") or goal_profile
-                       or profile_for(core_config, workflow) or core_config.default_profile)
-        enrichment = resolve_options(profile=sel_profile, config=core_config).as_dict()
+        sel_profile = depth_for(core_config, workflow, prof_opts.get("profile") or goal_profile)
+        # A re-run shows (and so launches) what the original run used: its budgets and
+        # category choices, not the preset's. A freshly picked goal starts clean.
+        relaunch = {} if goal_param in goals_mod.GOALS else {
+            k: prof_opts[k] for k in ("max_depth", "max_total_tasks", "wall_clock_seconds",
+                                      "enabled_categories", "nse_categories")
+            if prof_opts.get(k) is not None}
+        enrichment = resolve_options(profile=sel_profile, overrides=relaunch,
+                                     config=core_config).as_dict()
         # L3: honest, readiness-aware plan preview + appliance health strip.
-        plan = _scan_plan(selected_goal, workflow, sel_profile,
-                          prefill.get("target", ""), _scope_list(prefill.get("target", "")))
+        plan = _scan_plan(selected_goal, workflow, sel_profile, prefill.get("target", ""),
+                          prof_opts.get("scope"), relaunch)
         try:
             health = readiness_mod.system_health(core_config)
         except Exception:  # noqa: BLE001
             health = {}
         return render("scan.html", request, nav_active="scan", workflows=wfs,
-                      workflow=workflow, prefill=prefill, active=run_state.current(),
+                      workflow=workflow, prefill=prefill, active=active_run(),
                       option_groups=launcher.workflow_option_groups(core_config, workflow),
                       module_required=launcher.module_required(core_config, workflow),
                       iface_choices=iface_choices,
@@ -727,42 +1181,58 @@ def create_app(core_config: Optional[Config] = None,
                       scan_estimate=_initial_estimate(
                           workflow, prefill.get("target", ""),
                           {**(prefill.get("options", {}) or {}), "profile": sel_profile}),
-                      discovery=_discovery_view(),
+                      discovery=_discovery_view(prof_opts.get("scope")),
                       goals=goals_mod.goals_public(), selected_goal=selected_goal,
                       goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public()},
-                      available_workflows=wfs, plan=plan.as_dict(), health=health)
+                      workflow_descriptions=launcher.workflow_descriptions(core_config),
+                      configured_scope=list(core_config.scope or []),
+                      needs_target=launcher.needs_target(core_config, workflow),
+                      follow_ups=launcher.follow_ups(core_config, workflow),
+                      module_titles=launcher.module_titles(core_config, workflow),
+                      available_workflows=wfs, plan=launcher.plan_view(plan), health=health)
 
-    def _scope_list(target: str) -> list:
-        t = (target or "").strip()
-        return [t] if t else []
-
-    def _scan_plan(goal: str, workflow: str, profile: str, target: str, scope: list):
+    def _scan_plan(goal: str, workflow: str, profile: str, target: str, typed="",
+                   overrides: Optional[dict] = None):
         """Build the plan preview with the REAL readiness probe (L2). A goal with
-        a not-yet-built workflow degrades gracefully to a workflow plan."""
+        a not-yet-built workflow degrades gracefully to a workflow plan. `typed` is the
+        scope field (a re-run has a list): left blank, the configured scope bounds the
+        scan, else its target. `overrides`: the limits and categories of the follow-up
+        checks, where they differ from the depth's."""
         probe = readiness_mod.readiness_probe(core_config)
+        runs = goals_mod.GOALS[goal].workflow if goal in goals_mod.GOALS else workflow
+        here = (target or "").strip()
+        if not here and launcher.needs_target(core_config, runs):
+            here = discovery_mod.default_subnet()
+        if isinstance(typed, (list, tuple)):
+            typed = " ".join(map(str, typed))
+        scope = re.findall(r"[^,\s]+", str(typed or "")) or list(core_config.scope or []) \
+            or ([here] if here else [])
         if goal in goals_mod.GOALS:
-            return goals_mod.resolve_plan(core_config, goal, profile=profile,
-                                          target=target, scope=scope, readiness=probe)
-        return goals_mod.workflow_plan(core_config, workflow, profile=profile,
-                                       target=target, scope=scope, readiness=probe)
-
-    def _recon_estimate(cfg, target: str) -> dict:
-        from plugins.red.recon_nmap import estimate_cost
-        try:
-            return estimate_cost(cfg, target or "")
-        except Exception:  # noqa: BLE001 — the estimate must never break the page
-            return {"category": "moderate", "drivers": [], "intrusive": False}
+            return goals_mod.resolve_plan(core_config, goal, profile=profile, target=target,
+                                          scope=scope, readiness=probe, overrides=overrides)
+        return goals_mod.workflow_plan(core_config, workflow, profile=profile, target=target,
+                                       scope=scope, readiness=probe, overrides=overrides)
 
     def _initial_estimate(workflow: str, target: str, options: dict = None) -> dict:
         """Whole-scan estimate for the first page render. Seeded with the selected
         profile (+ any prefilled options) so the DERIVED recon state (-sV / -O /
         technique / ports) reflects the chosen goal/depth on the FIRST render — not
-        only after the first form change. The client re-estimates on every change."""
+        only after the first form change. The client re-estimates on every change.
+
+        `problem` says why this scan would be refused, while the form can still be
+        corrected. May look up names, so never call it on the event loop."""
+        problem = None
         try:
-            return launcher.global_estimate(core_config, workflow, options or {},
-                                            target or "")
+            target = resolve_target(workflow, orchestrator.validate_target(target),
+                                    options or {}, quiet=True)
+        except ValueError as e:
+            problem = launcher.refusal(e)
+        try:
+            est = launcher.global_estimate(core_config, workflow, options or {},
+                                           target or "")
         except Exception:  # noqa: BLE001 — the estimate must never break the page
-            return {"category": "moderate", "drivers": [], "intrusive": False}
+            est = {"category": "moderate", "drivers": [], "intrusive": False}
+        return {**est, "problem": problem}
 
     @app.post("/api/scan/estimate")
     async def api_scan_estimate(request: Request):
@@ -778,17 +1248,15 @@ def create_app(core_config: Optional[Config] = None,
         try:
             options = launcher.parse_options(core_config, workflow, form)
         except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
-        try:
-            est = launcher.global_estimate(core_config, workflow, options,
-                                           form.get("target", ""))
-        except Exception:  # noqa: BLE001 — the estimate must never break the page
-            est = {"category": "moderate", "drivers": [], "intrusive": False}
-        return JSONResponse(est)
+            return JSONResponse({"error": str(e), "problem": launcher.refusal(e, form)},
+                                status_code=400)
+        return JSONResponse(await run_in_threadpool(_initial_estimate, workflow,
+                                                    form.get("target", ""), options))
 
     @app.get("/api/scan/this-network")
     def api_this_network(request: Request):
-        """L4 'this network' preset: the lab subnet(s), excluding the uplink.
+        """L4 'this network' preset: the private network(s) the appliance is plugged into,
+        the separate lab port's where there is one (core.scope.this_network).
         Read-only; the launcher fills the scope field from it."""
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -811,23 +1279,27 @@ def create_app(core_config: Optional[Config] = None,
         workflow = form.get("workflow", "")
         profile = form.get("profile", "") or ""
         target = form.get("target", "")
-        scope = _scope_list(target)
         if goal and goal not in goals_mod.GOALS:
             return JSONResponse({"error": "unknown goal"}, status_code=404)
         if not goal and workflow not in load_workflows(core_config):
             return JSONResponse({"error": "unknown workflow"}, status_code=404)
         try:
-            plan = _scan_plan(goal, workflow, profile, target, scope)
+            overrides = launcher.parse_enrichment(form)
+        except ValueError:                  # the estimate on the same page says what is wrong
+            overrides = {}
+        try:
+            plan = _scan_plan(goal, workflow, profile, target, form.get("scope", ""), overrides)
         except Exception:  # noqa: BLE001 — the preview must never 500
             return JSONResponse({"error": "could not resolve plan"}, status_code=400)
         try:
             health = readiness_mod.system_health(core_config)
         except Exception:  # noqa: BLE001
             health = {}
-        return JSONResponse({"plan": plan.as_dict(), "health": health})
+        return JSONResponse({"plan": launcher.plan_view(plan), "health": health})
 
     # --- smart target discovery ------------------------------------------
-    def _discovery_view() -> dict:
+    def _discovery_view(scope=None) -> dict:
+        """`scope`: what the page's scope field starts with; blank = the configured scope."""
         prefs = settings_mod.discovery_prefs(core_config)
         eff_mode, note = discovery_mod.effective_discovery_mode(
             prefs["mode"], core_config, iface_registry)
@@ -838,9 +1310,17 @@ def create_app(core_config: Optional[Config] = None,
                 if c["busy"]:
                     busy_holder = c["holder"]
                     break
+        try:
+            subnet = discovery_mod.offered_subnet(_under_scope(scope))
+        except ValueError:                     # a stored scope that is no longer accepted
+            subnet = ""
         return {"configured_mode": prefs["mode"], "mode": eff_mode, "note": note,
                 "seconds": prefs["seconds"], "wifi_available": bool(free_mon),
-                "busy_holder": busy_holder, "subnet": discovery_mod.default_subnet()}
+                "busy_holder": busy_holder, "subnet": subnet}
+
+    def _under_scope(typed) -> Config:
+        """The configuration with the scope typed on the scan page, as a launch reads it."""
+        return launcher.config_from_options(core_config, {"scope": typed or ""})
 
     @app.post("/discover/wifi")
     async def discover_wifi_route(request: Request):
@@ -869,10 +1349,19 @@ def create_app(core_config: Optional[Config] = None,
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return JSONResponse({"ok": False, "error": "CSRF validation failed"},
                                 status_code=403)
-        seconds = form.get("seconds") or settings_mod.discovery_prefs(core_config)["seconds"]
-        # nmap -sn sweep blocks for its duration; keep it off the event loop too.
+        if active_run() is not None:           # it keeps the addresses of its hosts valid
+            return JSONResponse({"ok": False, "error": "a scan is running. Devices that have "
+                                 "left can look reachable until it has finished; try again "
+                                 "then."}, status_code=409)
+        seconds = form.get("seconds") or discovery_mod.HOST_SWEEP_SECONDS
+        try:
+            config = _under_scope(form.get("scope"))
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        # Host discovery blocks for up to half a minute; keep it off the event loop too.
+        # The config carries the per-LAN host memory the real scans use.
         result = await run_in_threadpool(
-            discovery_mod.discover_hosts, form.get("subnet", ""), seconds)
+            discovery_mod.discover_hosts, form.get("subnet", ""), seconds, config=config)
         return JSONResponse(result, status_code=200 if result["ok"] else 400)
 
     @app.get("/discover/targets")
@@ -901,12 +1390,19 @@ def create_app(core_config: Optional[Config] = None,
         form = await _parse_form(request)
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
+        if run_id in being_written():
+            return error_page(request, 409, "Scan still running",
+                              "That run is still being written. Stop it first, then "
+                              "delete it.")
         try:
-            manage.delete_run(core_config, run_id)
+            removed = manage.delete_run(core_config, run_id)
         except ValueError as e:
             return HTMLResponse(f"Invalid run id: {escape(str(e))}", status_code=400)
+        log.info("run %s deleted by user=%s (%s)", run_id, current_user(request),
+                 "removed" if removed else "nothing there")
         assets_mod.invalidate(assets_cache)
-        return RedirectResponse("/runs?deleted=1&failed=0", status_code=303)
+        return RedirectResponse(f"/runs?deleted={int(removed)}&failed={int(not removed)}",
+                                status_code=303)
 
     @app.post("/runs/delete")
     async def bulk_delete_route(request: Request):
@@ -918,7 +1414,7 @@ def create_app(core_config: Optional[Config] = None,
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
         ids = [x for x in (form.get("run_ids", "").split(",")) if x]
-        deleted, failed, errors = manage.bulk_delete(core_config, ids)
+        deleted, failed, errors = manage.bulk_delete(core_config, ids, protect=being_written())
         for msg in errors:
             log.warning("bulk delete: %s", msg)
         assets_mod.invalidate(assets_cache)
@@ -949,7 +1445,7 @@ def create_app(core_config: Optional[Config] = None,
         return render("esp.html", request, nav_active="esp",
                       esp=esp_mod.esp_panel(core_config, app.state.esp_bridge),
                       can_run=("esp_monitor" in wfs) and not dash_config.readonly,
-                      active=run_state.current())
+                      active=active_run())
 
     # --- ESP live control (E3): console + SSE stream + spectrum chart -----
     @app.get("/esp/control")
@@ -1013,8 +1509,18 @@ def create_app(core_config: Optional[Config] = None,
                 {"ok": False,
                  "error": f"command too long (max {esp_control_mod.ESP_CMD_MAX_LEN})"},
                 status_code=400)
+        # The control page asks for `status` after every acknowledgement, including
+        # that of its own `status`. Answer a repeat from the state already on the
+        # page unless something was changed in between, and keep the polling out of
+        # the log, where it used to push the security lines out within minutes.
+        is_poll = cmd.lower() == "status"
+        now = time.monotonic()
+        if is_poll and esp_poll["last_cmd"] == "status" and now - esp_poll["at"] < 1.0:
+            return JSONResponse({"ok": True, "sent": cmd, "cached": True, "reason": None})
         ok = app.state.esp_bridge.send_command(cmd)
-        log.info("esp command user=%s cmd=%r ok=%s", current_user(request), cmd, ok)
+        esp_poll.update(at=now if ok else 0.0, last_cmd="status" if is_poll else cmd)
+        log.log(logging.DEBUG if is_poll else logging.INFO,
+                "esp command user=%s cmd=%r ok=%s", current_user(request), cmd, ok)
         return JSONResponse({"ok": ok, "sent": cmd,
                              "reason": None if ok else "ESP serial port not open"})
 
@@ -1031,7 +1537,7 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(
-            esp_control_mod.esp_stream_events(app.state.esp_bridge),
+            _relay(request, esp_control_mod.esp_stream_events(app.state.esp_bridge)),
             media_type="text/event-stream", headers=headers)
 
     # --- interfaces (read-only live panel + mode-assignment control) ------
@@ -1211,8 +1717,7 @@ def create_app(core_config: Optional[Config] = None,
         # Authenticate from the signed session cookie BEFORE accepting, and honor
         # the same gates as the page (enabled + not read-only), PLUS a valid
         # short-lived terminal-unlock cookie bound to the same user.
-        tok = ws.cookies.get(SESSION_COOKIE)
-        user = read_session(tok, dash_config.secret) if tok else None
+        user = current_user(ws)
         term_tok = ws.cookies.get(TERM_COOKIE)
         term_user = read_terminal_token(term_tok, dash_config.secret) if term_tok else None
         if (not user or not dash_config.shell_enabled or dash_config.readonly
@@ -1265,22 +1770,56 @@ def create_app(core_config: Optional[Config] = None,
             log.warning("TERMINAL session CLOSE user=%s ip=%s", user, client_ip)
 
     # --- assets inventory -------------------------------------------------
+    def known_here(inv: dict) -> dict:
+        """What no scan can tell: which addresses are the appliance's own, and what the
+        owner calls a device."""
+        if dash_config.readonly:
+            names = device_names.follow(device_names.load(core_config), inv["moved"])
+        else:
+            names = device_names.move(core_config, inv["moved"])
+        return {"current_ips": sorted(scope_mod.local_ips()),
+                "own_macs": interfaces_mod.own_macs(), "names": names}
+
     @app.get("/assets")
     def assets_page(request: Request):
         if not current_user(request):
             return login_redirect()
+        view = request.query_params.get("view")
+        inv = assets_mod.inventory(core_config, assets_cache)
         return render("assets.html", request, nav_active="assets",
-                      hosts=assets_mod.aggregate(core_config, assets_cache))
+                      view=view if view in ("wifi", "sensors") else "devices",
+                      **asset_view.page(inv, **known_here(inv)))
 
-    @app.get("/assets/{key}")
+    @app.post("/assets/name")
+    async def asset_name(request: Request):
+        if not current_user(request):
+            return login_redirect()
+        if dash_config.readonly:
+            return HTMLResponse("Read-only mode: editing is disabled.", status_code=403)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return HTMLResponse("CSRF validation failed.", status_code=403)
+        row = assets_mod.find(assets_mod.inventory(core_config, assets_cache), form.get("key", ""))
+        if row is None or row["kind"] != "host":
+            return error_page(request, 404, "Asset not found", "No saved scan has seen this device.")
+        try:
+            device_names.save(core_config, row["key"], form.get("name", ""))
+        except (OSError, ValueError) as e:
+            return error_page(request, 500, "Name not saved", str(e))
+        return RedirectResponse(row["href"], status_code=303)
+
+    @app.get("/assets/{key:path}")               # a sensor's key is a device path
     def asset_detail(key: str, request: Request):
         if not current_user(request):
             return login_redirect()
-        data = assets_mod.aggregate(core_config, assets_cache)
-        host = next((h for h in data if h["key"] == key), None)
+        inv = assets_mod.inventory(core_config, assets_cache)
+        host = assets_mod.find(inv, key)
         if host is None:
-            return HTMLResponse(f"Host not found: {escape(key)}", status_code=404)
-        return render("asset_detail.html", request, nav_active="assets", host=host)
+            return error_page(request, 404, "Asset not found",
+                              f"No saved scan has seen {key}.")
+        return render("asset_detail.html", request, nav_active="assets", host=host,
+                      service_word=asset_view.service_word,
+                      **asset_view.detail(host, inv, **known_here(inv)))
 
     # --- schedule ---------------------------------------------------------
     @app.get("/schedule")
@@ -1293,8 +1832,13 @@ def create_app(core_config: Optional[Config] = None,
         if sel not in wfs:
             sel = next((w for w in wfs if not offensive.get(w)), (wfs[0] if wfs else ""))
         return render("schedule.html", request, nav_active="schedule",
-                      schedules=scheduler.list(), workflows=wfs, offensive=offensive,
+                      schedules=scheduler.list(), now_text=local_text(time.time()),
+                      save_problem=scheduler.save_problem,
+                      workflows=wfs, offensive=offensive, depth=depth_for(core_config, sel),
                       workflow=sel, sel_offensive=offensive.get(sel, False),
+                      descriptions=launcher.workflow_descriptions(core_config),
+                      needs_target=launcher.needs_target(core_config, sel),
+                      module_titles=launcher.module_titles(core_config, sel),
                       option_groups=launcher.workflow_option_groups(core_config, sel),
                       prefill={"target": "", "options": {}},
                       msg=request.query_params.get("msg"))
@@ -1313,12 +1857,20 @@ def create_app(core_config: Optional[Config] = None,
             return HTMLResponse(f"Unknown workflow: {escape(workflow)}", status_code=404)
         try:
             options = launcher.parse_options(core_config, workflow, form)
-            scheduler.create(workflow, form.get("target", ""), options,
+            target = orchestrator.validate_target(form.get("target", ""))
+            if target:            # refused now, not at every fire (blank: known only then)
+                await run_in_threadpool(resolve_target, workflow, target, options)
+            scheduler.create(workflow, target, options,
                              form.get("kind", "interval"),
                              every_hours=form.get("every_hours"), at=form.get("at"),
                              dow=form.get("dow"))
         except ValueError as e:
-            return HTMLResponse(f"Cannot schedule: {escape(str(e))}", status_code=400)
+            return error_page(request, 400, "Cannot schedule",
+                              f"That schedule was not saved: {str(e).rstrip('.')}. "
+                              "Go back and adjust it.")
+        except OSError as e:
+            return error_page(request, 500, "Cannot schedule",
+                              f"That schedule was not saved: {why_not_saved(e)}.")
         return RedirectResponse("/schedule?msg=created", status_code=303)
 
     @app.post("/schedule/{sched_id}/delete")
@@ -1330,7 +1882,11 @@ def create_app(core_config: Optional[Config] = None,
         form = await _parse_form(request)
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
-        scheduler.delete(sched_id)
+        try:
+            scheduler.delete(sched_id)
+        except OSError as e:
+            return error_page(request, 500, "Cannot delete",
+                              f"That schedule was not deleted: {why_not_saved(e)}.")
         return RedirectResponse("/schedule?msg=deleted", status_code=303)
 
     # --- settings ---------------------------------------------------------
@@ -1349,6 +1905,9 @@ def create_app(core_config: Optional[Config] = None,
             free = shutil.disk_usage(results if results.exists() else core_config.root).free
         except Exception:  # noqa: BLE001
             free = -1
+        adapters = prov_disc.ap_capable_interfaces(core_config)     # asks NetworkManager
+        mgmt = mgmt_mod.load_mgmt_ap(core_config)
+        forwarder = prov_disc.forwarder_addresses()
         return render("settings.html", request, nav_active="settings",
                       cfg={"nmap_timing": core_config.nmap_timing,
                            "nmap_top_ports": core_config.nmap_top_ports,
@@ -1363,32 +1922,42 @@ def create_app(core_config: Optional[Config] = None,
                       info={"version": _version(), "modules": modules, "runs": runs,
                             "free_gb": round(free / 1e9, 1) if free >= 0 else "?"},
                       discovery=settings_mod.discovery_prefs(core_config),
+                      hotspot_services=prov_disc.service_status(core_config),
                       prov=prov_mod.redacted(prov_mod.load_provisioning(core_config)),
-                      prov_ifaces=prov_disc.ap_capable_interfaces(core_config),
-                      mgmt=mgmt_mod.redacted(mgmt_mod.load_mgmt_ap(core_config)),
+                      prov_ifaces=adapters, mgmt=mgmt_mod.redacted(mgmt),
                       mgmt_ifaces=interfaces_mod.mgmt_ap_interface_choices(
-                          core_config, iface_registry,
-                          selected=mgmt_mod.load_mgmt_ap(core_config).get(
-                              "mgmt_ap_ifname", ""),
-                          iface_info=prov_disc.ap_capable_interfaces(core_config)),
+                          core_config, iface_registry, iface_info=adapters,
+                          selected=mgmt.get("mgmt_ap_ifname", "")),
+                      forwarder=forwarder,
+                      dashboard_at=prov_disc.offered_at(mgmt["mgmt_ap_ip"], forwarder),
+                      how_to_offer=prov_disc.how_to_offer("<new address>", forwarder),
                       shell_enabled=dash_config.shell_enabled,
                       terminal_password_set=dash_config.terminal_password_set,
                       msg=request.query_params.get("msg"))
 
     @app.post("/settings/password")
     async def settings_password(request: Request):
-        if not current_user(request):
+        sess = session_of(request)
+        if sess is None:
             return login_redirect()
         form = await _parse_form(request)
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
-        if not verify_password(form.get("current", ""), dash_config.password_hash):
-            return RedirectResponse("/settings?msg=badcurrent", status_code=303)
+        # The new password is checked FIRST: a request that could not change anything
+        # must not say whether the current password it carries is right.
         new = form.get("new", "")
         if len(new) < 8:
             return RedirectResponse("/settings?msg=tooshort", status_code=303)
         if new != form.get("confirm", ""):
             return RedirectResponse("/settings?msg=mismatch", status_code=303)
+        # Counted per login, not per address: a copied session cookie gets these few tries
+        # wherever it is used from, and mistakes here never lock anyone's sign-in.
+        login = f"settings:{sess.sid[:12]}"
+        if guard.wait(login):
+            return RedirectResponse("/settings?msg=pwlocked", status_code=303)
+        if not guard.check(form.get("current", ""), dash_config.password_hash, client=login,
+                           place="settings", seen_from=_address(request)):
+            return RedirectResponse("/settings?msg=badcurrent", status_code=303)
         # Re-hash + persist, and ROTATE the session-signing secret so every
         # previously issued session cookie is invalidated (a password change must
         # log out all other sessions). Re-issue THIS browser a fresh cookie signed
@@ -1396,10 +1965,11 @@ def create_app(core_config: Optional[Config] = None,
         dash_config.password_hash = hash_password(new)
         dash_config.secret = secrets.token_hex(32)
         save_dash_config(dash_config)
+        _wake_streams()
+        log.warning("DASHBOARD password changed via settings user=%s ip=%s (all other "
+                    "sessions ended)", dash_config.user, _address(request))
         resp = RedirectResponse("/settings?msg=pwchanged", status_code=303)
-        resp.set_cookie(SESSION_COOKIE,
-                        make_session(dash_config.user, dash_config.secret),
-                        httponly=True, samesite="strict", max_age=43200)
+        _sign_in(request, resp, dash_config.user)
         return resp
 
     @app.post("/settings/terminal_password")
@@ -1475,14 +2045,11 @@ def create_app(core_config: Optional[Config] = None,
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
 
-        def checkbox(name: str) -> bool:
-            return form.get(name) in ("1", "on", "true")
-
         updates = {
-            "provisioning_enabled": checkbox("provisioning_enabled"),
-            "ap_hidden": checkbox("ap_hidden"),
-            "show_dashboard_link": checkbox("show_dashboard_link"),
-            "dashboard_on_ap": checkbox("dashboard_on_ap"),
+            **moved_switch(form, "provisioning_enabled"),
+            "ap_hidden": ticked(form, "ap_hidden"),
+            "show_dashboard_link": ticked(form, "show_dashboard_link"),
+            "dashboard_on_ap": ticked(form, "dashboard_on_ap"),
         }
         for key in ("ap_ifname", "ap_ssid", "ap_ip", "ap_prefix", "grace_seconds",
                     "probe_url", "probe_timeout", "join_timeout", "friendly_hostname",
@@ -1496,7 +2063,7 @@ def create_app(core_config: Optional[Config] = None,
         # Exclude provisioning's OWN AP profile so a re-save never self-clashes.
         iface_info, shared = prov_disc.settings_discovery(
             core_config, exclude_names=[prov_net.AP_CON_NAME])
-        ok, errors, warnings, _ = prov_mod.save_provisioning(
+        ok, errors, warnings, saved = prov_mod.save_provisioning(
             core_config, updates,
             iface_info=(iface_info or None), shared_subnets=shared)
         if not ok:
@@ -1504,7 +2071,7 @@ def create_app(core_config: Optional[Config] = None,
             return RedirectResponse("/settings?msg=provinvalid#provisioning",
                                     status_code=303)
         log.info("provisioning settings saved user=%s enabled=%s",
-                 current_user(request), updates["provisioning_enabled"])
+                 current_user(request), saved["provisioning_enabled"])
         tag = "provwarn" if warnings else "provsaved"
         return RedirectResponse(f"/settings?msg={tag}#provisioning", status_code=303)
 
@@ -1522,13 +2089,10 @@ def create_app(core_config: Optional[Config] = None,
         if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
             return HTMLResponse("CSRF validation failed.", status_code=403)
 
-        def checkbox(name: str) -> bool:
-            return form.get(name) in ("1", "on", "true")
-
         updates = {
-            "mgmt_ap_enabled": checkbox("mgmt_ap_enabled"),
-            "mgmt_ap_hidden": checkbox("mgmt_ap_hidden"),
-            "share_internet": checkbox("share_internet"),
+            **moved_switch(form, "mgmt_ap_enabled"),
+            "mgmt_ap_hidden": ticked(form, "mgmt_ap_hidden"),
+            "share_internet": ticked(form, "share_internet"),
         }
         for key in ("mgmt_ap_ifname", "mgmt_ap_ssid", "mgmt_ap_ip", "mgmt_ap_prefix",
                     "mgmt_ap_hostname"):
@@ -1553,7 +2117,24 @@ def create_app(core_config: Optional[Config] = None,
         if p1_subnet:
             shared = list(shared) + [p1_subnet]
         uplink = default_route_iface() or ""
-        ok, errors, warnings, _ = mgmt_mod.save_mgmt_ap(
+        # The hotspot moves to a new address by itself, the forwarder to the dashboard does
+        # not, and whoever saves this over the hotspot would be locked out. So the forwarder
+        # comes first, whatever else the form says, but not for an address that is wrong by
+        # itself, and never when this switches the hotspot off.
+        was = mgmt_mod.load_mgmt_ap(core_config)
+        wanted = {**was, **updates}
+        address = wanted["mgmt_ap_ip"]
+        goes_off = was["mgmt_ap_enabled"] and not wanted["mgmt_ap_enabled"]
+        alone = {**mgmt_mod.DEFAULTS, "mgmt_ap_ip": address,
+                 "mgmt_ap_prefix": wanted["mgmt_ap_prefix"]}
+        if address != was["mgmt_ap_ip"] and not goes_off \
+                and not mgmt_mod.validate_settings(alone, shared_subnets=shared)[0]:
+            offered = prov_disc.forwarder_addresses()
+            if offered and not prov_disc.offered_at(address, offered):
+                log.info("mgmt-ap address %s rejected: the forwarder listens on %s",
+                         address, offered)
+                return RedirectResponse("/settings?msg=mgmtforward#mgmt-ap", status_code=303)
+        ok, errors, warnings, saved = mgmt_mod.save_mgmt_ap(
             core_config, updates, iface_info=(iface_info or None),
             shared_subnets=shared, uplink_iface=uplink)
         if not ok:
@@ -1561,10 +2142,10 @@ def create_app(core_config: Optional[Config] = None,
             return RedirectResponse("/settings?msg=mgmtinvalid#mgmt-ap",
                                     status_code=303)
         log.info("mgmt-ap settings saved user=%s enabled=%s",
-                 current_user(request), updates["mgmt_ap_enabled"])
+                 current_user(request), saved["mgmt_ap_enabled"])
         # A disable always succeeds (any blocking checks are downgraded in save_mgmt_ap);
         # show a clean "saved" rather than an interface warning you can't act on while off.
-        tag = "mgmtwarn" if (warnings and updates["mgmt_ap_enabled"]) else "mgmtsaved"
+        tag = "mgmtwarn" if (warnings and saved["mgmt_ap_enabled"]) else "mgmtsaved"
         return RedirectResponse(f"/settings?msg={tag}#mgmt-ap", status_code=303)
 
     # --- JSON APIs (auth-required) ---------------------------------------
@@ -1623,7 +2204,7 @@ def create_app(core_config: Optional[Config] = None,
         html = env.get_template("error.html").render(
             code=code, heading=heading, message=message, user=user,
             readonly=dash_config.readonly, nav_alerts=_nav_alerts() if user else 0,
-            active=run_state.current(),
+            active=active_run(),
             csrf_token=request.cookies.get(CSRF_COOKIE) or new_csrf_token())
         return HTMLResponse(html, status_code=code)
 
@@ -1636,6 +2217,19 @@ def create_app(core_config: Optional[Config] = None,
         # Preserve default (non-HTML) behaviour for every other case.
         return PlainTextResponse(exc.detail or "", status_code=exc.status_code,
                                  headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(report_engine.UnreadableRun)
+    async def _unreadable_handler(request: Request, exc: report_engine.UnreadableRun):
+        """For every route that opens a run; each has checked the login by then."""
+        log.warning("%s", exc)
+        if request.url.path.startswith("/api"):
+            return JSONResponse({"error": "this result cannot be read"}, status_code=422)
+        resp = render("error.html", request, heading="This result cannot be read",
+                      damaged=exc.run_id, message=(
+                          "The file of this scan is damaged, or it belongs to another user of "
+                          "the appliance. Other scans are not affected."))
+        resp.status_code = 422
+        return resp
 
     @app.exception_handler(Exception)
     async def _server_err_handler(request: Request, exc: Exception):
@@ -1660,14 +2254,19 @@ async def _close_quietly(ws: WebSocket) -> None:
 
 
 def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
-            events=None, run_id=None, enrich=None) -> None:
+            events=None, run_id=None, enrich=None) -> str:
     """Background scan runner. Passes the per-run config + shared EventBus +
     pre-assigned run_id to the orchestrator and streams its logs into the live
     view. The offensive gate follows the appliance's lab-authorization setting
     (run_config.authorized_lab, controlled in Settings; default authorized): when
     it is off, offensive modules are refused exactly as before. A cooperative stop
     predicate lets the operator abort between steps; on finish/stop/error any
-    interface the run still holds is released (no stuck reservation)."""
+    interface the run still holds is released (no stuck reservation).
+
+    Returns "" for a run with a result, however it ended. A run that failed before it
+    had one returns the reason, and leaves none of its files behind: with no result to
+    belong to, nothing would ever list or delete them."""
+    unsaved = ""
     live = run_state.live()
     handle = attach_log_capture(live) if live else None
     sampler = None
@@ -1682,11 +2281,19 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
         orchestrator.run_workflow(workflow, target, config=run_config,
                                   authorized=bool(getattr(run_config, "authorized_lab", False)),
                                   events=events, run_id=run_id,
-                                  should_stop=run_state.stop_requested, options=enrich)
+                                  should_stop=run_state.stop_signal, options=enrich)
     except Exception as e:  # noqa: BLE001
         log.error("dashboard-triggered run failed: %s", e)
+        error = str(e) or type(e).__name__
+        disk_full = isinstance(e, NotSaved) and e.disk_full
+        if isinstance(e, NotSaved):    # "was": there may be room again when this is read
+            run_state.not_saved[run_id] = {
+                "why": "not saved: the disk was full" if disk_full else error,
+                "disk_full": disk_full}
+        if run_id and not (Path(run_config.results_dir) / f"{run_id}.json").is_file():
+            unsaved = error
         if live:
-            live.finalize(error=str(e))
+            live.finalize(error=error, saved=not unsaved, disk_full=disk_full)
     finally:
         # Stop resource sampling and flush <run_id>.resources.json for the report.
         if sampler is not None:
@@ -1709,12 +2316,103 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
             live.finalize()
         # Persist the live console so the finished report can show it (the live
         # LiveRun is in-memory only; this is the only record of the run's log).
-        if run_id and live:
-            try:
+        try:
+            if unsaved:
+                manage.delete_run(run_config, run_id)
+            elif run_id and live:
                 _save_console(run_config, run_id, live.log)
-            except Exception as e:  # noqa: BLE001 — never fail a run over this
-                log.warning("run %s: console persist failed: %s", run_id, e)
+        except Exception as e:  # noqa: BLE001 — never fail a run over this
+            log.warning("run %s: could not tidy up after it: %s", run_id, e)
         run_state.finish()
+    return unsaved
+
+
+def _saved_host_count(config: Config, run_id: str) -> Optional[int]:
+    """The hosts of a run as of its last checkpoint, by the definition every page and
+    report uses. None when that cannot be told."""
+    try:
+        path = Path(config.results_dir) / f"{run_id}.json"
+        return host_counts(json.loads(path.read_text(encoding="utf-8")))["hosts_up"]
+    except Exception as e:  # noqa: BLE001 — a counter must never disturb a run
+        log.debug("run %s: hosts not counted: %s", run_id, e)
+        return None
+
+
+# --- runs that lost their process ------------------------------------------
+CUT_OFF_REASON = ("cut off before it finished, for example by a power cut, a restart or a "
+                  "full disk")
+
+
+def _epoch(stamp) -> float:
+    return max(0.0, moment(stamp))             # JSON has no -inf
+
+
+def _closed_steps(run: dict, reason: str, planned: list) -> list:
+    """The step rows of a run that lost its process, as the engine leaves them when it ends
+    a run itself: the one at work is over, and the `planned` ones it never got to are named."""
+    rows = [{**s, "status": "stopped", "reason": reason, "seconds": None}
+            if isinstance(s, dict) and s.get("status") == "running" else s
+            for s in run["stats"]["steps"]]
+    listed = [s.get("module") for s in rows if isinstance(s, dict)]
+    return rows + [{"module": name, "status": "not_run", "reason": reason, "seconds": 0.0,
+                    "findings": 0, "assets": 0, "triggered": 0, "chain_seconds": 0.0}
+                   for name in planned if name not in listed]
+
+
+def _mark_cut_off_runs(config: Config, active: str = "",
+                       not_saved: Optional[dict] = None) -> int:
+    """A run without a finish time that nobody is executing any more lost its process, or
+    could not save its end (`not_saved`: run id -> why, as far as it is known). Record that
+    in its file, which otherwise says nothing about how the run ended: ``stats["status"]``,
+    ``["status_reason"]`` and the step rows, as the orchestrator does for a run that fails.
+    `active` is the dashboard's own scan. Returns how many were marked."""
+    marked = 0
+    # the files first: a scan that another process starts after this has none among them
+    files = sorted(Path(config.results_dir).glob("*.json"))
+    other = readiness_mod.active_run(config)
+    if other:
+        other = {"result_id": other.get("run_id"), "started_at": _epoch(other.get("started_at"))}
+    for path in files:
+        if path.name.startswith((".", "_")) or path.stem == active:
+            continue
+        tmp = ""
+        try:
+            before = path.stat()
+            run = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(run, dict) or not run.get("run_id") or run.get("finished_at"):
+                continue
+            stats = {} if run.get("stats") is None else run["stats"]
+            if not isinstance(stats, dict) or stats.get("status") == "error":
+                continue
+            if is_running(run, other):
+                continue
+            reason, lost = CUT_OFF_REASON, (not_saved or {}).get(path.stem)
+            planned = steps_for(config, str(run.get("workflow") or ""))
+            if lost:
+                reason = f"its last results were {lost['why']}"
+                planned = []   # its later steps may well have run
+            run["stats"] = {**stats, "status": "error", "status_reason": reason}
+            if isinstance(stats.get("steps"), list):
+                run["stats"]["steps"] = _closed_steps(run, reason, planned)
+            fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(run, indent=2))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, before.st_mode & 0o777)
+            now = path.stat()
+            if (now.st_mtime_ns, now.st_size) == (before.st_mtime_ns, before.st_size):
+                os.replace(tmp, path)          # else somebody is still writing it: alive
+                tmp = ""
+                marked += 1
+        except Exception as e:  # noqa: BLE001 — one bad file must not stop the service
+            log.warning("could not check %s for a cut-off run: %s", path.name, e)
+        finally:
+            if tmp:
+                Path(tmp).unlink(missing_ok=True)
+    if marked:
+        log.warning("%d run(s) never finished; marked as failed", marked)
+    return marked
 
 
 def _save_console(config: Config, run_id: str, entries) -> None:

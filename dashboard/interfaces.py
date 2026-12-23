@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional
 
+from core import provisioning_iface
 from core import state as core_state
 
 
@@ -77,6 +78,17 @@ def iface_mac(iface: str) -> str:
         return (_sys_net() / iface / "address").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+def stable_mac(iface: str) -> str:
+    """The adapter's own MAC address, "" when it cannot be told from a temporary one."""
+    return provisioning_iface.stable_mac(iface, _sys_net())
+
+
+def own_macs() -> List[str]:
+    """Every hardware address this appliance answers to, as its adapters report them."""
+    found = {m.lower() for i in present_interfaces() for m in (iface_mac(i), stable_mac(i)) if m}
+    return sorted(found - {"00:00:00:00:00:00"})
 
 
 def usb_path(iface: str) -> str:
@@ -232,9 +244,9 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
     Lists Wi-Fi interfaces with the facts needed to pick safely: MAC + USB path (to
     tell two identical dongles apart), whether the NIC is USB-attached, AP-capable
     (from ``iface_info`` when supplied — live nmcli discovery — else unknown), busy
-    (reserved by an alive run), and whether it is a protected interface. ``wlan0`` and
-    the default-route/SSH interface are listed but NON-selectable: the management AP
-    must never run on the onboard adapter or the uplink. Pure read."""
+    (reserved by an alive run), and whether it is a protected interface. The
+    default-route/SSH interface is listed but NON-selectable: the management AP must
+    never run on the uplink. So is a ``wlan0`` that cannot be identified. Pure read."""
     reservations = registry.reservations()
     default_if = core_state.default_route_iface() or ""
     ssh_if = core_state.ssh_iface()
@@ -248,15 +260,18 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
         busy = bool(res and res.get("alive"))
         usb = is_usb(iface)
         unsafe = (iface == default_if) or (bool(ssh_if) and iface == ssh_if)
-        is_onboard = iface == "wlan0"
+        # The number says little about the adapter: it changes between boots. One with a
+        # known address of its own is remembered by that and judged like any other; only
+        # a wlan0 that cannot be identified stays reserved.
+        mac = stable_mac(iface)
+        is_onboard = iface == "wlan0" and not mac
         # AP-capability: honour live discovery when present; unknown (None) otherwise.
         cap = info.get(iface, {}).get("ap_capable") if iface in info else None
         ap_capable = (cap is not False)        # unknown is treated as "maybe"
         holder = ""
         if busy:
             holder = res.get("label") or ("run " + str(res.get("run_id", "")))
-        # Any AP-capable Wi-Fi interface that is NOT wlan0 and NOT the live uplink/SSH
-        # is selectable — a spare USB dongle OR the onboard chip when it is free (the
+        # Any AP-capable Wi-Fi interface that is NOT the live uplink/SSH is selectable — a spare USB dongle OR the onboard chip when it is free (the
         # real safety rule is "not the uplink", which `unsafe` enforces). USB is still
         # surfaced (MAC + port) to tell identical dongles apart, just not required.
         selectable = ap_capable and not busy and not unsafe and not is_onboard
@@ -273,7 +288,7 @@ def mgmt_ap_interface_choices(config, registry, selected: str = "",
         else:
             note = ""
         out.append({
-            "iface": iface, "mac": iface_mac(iface), "usb_path": usb_path(iface),
+            "iface": iface, "mac": mac or iface_mac(iface), "usb_path": usb_path(iface),
             "usb": usb, "busy": busy, "holder": holder, "unsafe": unsafe,
             "onboard": is_onboard, "ap_capable": ap_capable, "selectable": selectable,
             "selected": iface == selected, "note": note,

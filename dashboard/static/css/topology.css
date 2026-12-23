@@ -1,0 +1,436 @@
+/* Sentinel - Topology page. Colours, radii and motion come from sentinel.css.
+   Group colours (--kind-*, the same on every page) are far from the severity colours, because
+   both appear on one disc; the order in which the groups sit side by side was checked for
+   colour-blind readers. Everything that moves does so by transform and opacity only. */
+.topology-page{--map:#0A101B;--k:var(--kind-unknown)}
+.g-network{--k:var(--kind-network)}.g-computers{--k:var(--kind-computers)}.g-smart_home{--k:var(--kind-smart_home)}
+.g-personal{--k:var(--kind-personal)}.g-media{--k:var(--kind-media)}.g-unknown{--k:var(--kind-unknown)}
+.topology-page .sev-critical{--sev:var(--sev-critical)}.topology-page .sev-high{--sev:var(--sev-high)}
+.topology-page .sev-medium{--sev:var(--sev-medium)}.topology-page .sev-low{--sev:var(--sev-low)}
+.topology-page .sev-info{--sev:var(--sev-info)}
+.topology-page .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.topology-page [hidden]{display:none!important}
+.tp-symbols{position:absolute}
+
+/* ------------------------------------------------------------ words above --- */
+.tp-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin:0 0 6px}
+.tp-head h1{margin:0;flex:1 1 auto}
+.tp-count{font-family:var(--font-mono);font-size:14px;font-weight:500;color:var(--ink-dim);vertical-align:4px;
+  background:var(--surface-3);border-radius:var(--r-pill);padding:2px 10px;margin-left:4px}
+.tp-run{display:flex;align-items:center;gap:9px;margin:0;font-size:13px;color:var(--ink-dim);min-width:0}
+.tp-run select{max-width:340px;text-overflow:ellipsis}
+.tp-lead{font-size:15.5px;line-height:1.55;color:var(--ink);margin:0 0 5px;max-width:92ch;text-wrap:pretty}
+/* Room for two lines and one more: the map stays where it is when a view says less or more. */
+.tp-words:not([data-empty]){min-height:78px}
+.tp-meta{display:inline-block;font-size:13px;color:var(--ink-dim);margin:0 18px 4px 0}
+.tp-notes{list-style:none;margin:8px 0 0;padding:0;font-size:13px;color:var(--ink-dim)}
+.tp-notes li{position:relative;padding:2px 0 2px 16px;max-width:92ch}
+.tp-notes li::before{content:"";position:absolute;left:2px;top:10px;width:6px;height:6px;border-radius:2px;background:var(--border-strong)}
+
+/* --------------------------------------------------------------- the stage --- */
+/* "clip" and not "hidden", so that what is sticky inside sticks to the window */
+.tp-stage{position:relative;overflow:hidden;overflow:clip;margin-top:16px;border:1px solid var(--border);border-radius:var(--r-lg);
+  background:var(--map);box-shadow:var(--shadow-2),inset 0 1px 0 var(--hairline);isolation:isolate}
+.tp-stage::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(rgba(150,185,230,.13) 1px,transparent 1.4px) 0 0/26px 26px,
+    radial-gradient(60% 62% at 50% 46%,rgba(26,72,112,.42),rgba(16,30,52,.25) 55%,transparent 100%)}
+.tp-stage[data-mode=stack]::before{background:
+    radial-gradient(rgba(150,185,230,.13) 1px,transparent 1.4px) 0 0/26px 26px,
+    linear-gradient(180deg,rgba(26,72,112,.5),transparent 330px)}
+/* The controls have a place of their own above the map: nothing lies on a device for good. */
+.tp-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:10px 12px;border-bottom:1px solid var(--border);background:rgba(13,20,33,.72)}
+.tp-find{position:relative;flex:1 1 180px;max-width:320px}
+.tp-find .ic{position:absolute;left:12px;top:50%;width:16px;height:16px;transform:translateY(-50%);color:var(--muted)}
+.tp-find input{width:100%;padding-left:36px}
+.tp-find input.is-used{padding-right:74px}
+.tp-find input:placeholder-shown{text-overflow:ellipsis}
+.tp-found{position:absolute;right:12px;top:50%;transform:translateY(-50%);margin:0;font-size:12px;color:var(--ink-dim);white-space:nowrap;pointer-events:none}
+.tp-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 12px;border-bottom:1px solid var(--hairline);font-size:13px;color:var(--ink)}
+.tp-strip p{margin:0}
+.tp-live{display:flex;align-items:center;gap:8px}
+.tp-room{position:relative;min-height:560px}
+.tp-stage[data-empty] .tp-room{min-height:360px;display:grid;place-items:center}
+.tp-stage[data-empty] .tp-canvas{display:none}
+.tp-stage:fullscreen{border:0;border-radius:0;margin:0;height:100vh;display:flex;flex-direction:column}
+.tp-stage:fullscreen .tp-room{flex:1 1 0;min-height:0;display:grid;align-items:center}
+.tp-canvas{position:relative;overflow:hidden;overflow:clip;width:100%;touch-action:pan-y;outline:none}
+.tp-stage[data-zoomed] .tp-canvas{touch-action:none;cursor:grab}
+.tp-stage[data-dragging] .tp-canvas,.tp-stage[data-dragging] .tp-node{cursor:grabbing}
+.tp-view{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0}
+.tp-view.is-gliding{transition:transform .45s var(--ease-out)}
+.tp-lines,.tp-dots,.tp-nodes{position:absolute;left:0;top:0;width:100%;height:100%}
+.tp-lines{overflow:visible;transition:opacity .22s linear}
+.tp-lines.is-swapping{opacity:0}
+.tp-dots{pointer-events:none}
+
+/* ---------------------------------------------------------------- lines --- */
+/* zoomed in, a line grows less than the discs (--soft is the root of the zoom) */
+.tp-lines path,.tp-lines ellipse{fill:none;stroke-width:calc(var(--w,1.5px)/var(--soft,1));stroke-linecap:round;stroke-linejoin:round}
+.tp-ring{stroke:rgba(130,190,235,.13);--w:1px;stroke-dasharray:1 7;stroke-linecap:round}
+/* the ground of a group: light from its arc, or on a phone a plain block */
+.tp-stop-in{stop-color:var(--k);stop-opacity:.17}.tp-stop-mid{stop-color:var(--k);stop-opacity:.08}
+.tp-stop-out{stop-color:var(--k);stop-opacity:0}
+.tp-ground{transition:opacity .2s linear}
+.tp-lines .is-block{fill:var(--k);fill-opacity:.075;stroke:var(--k);stroke-opacity:.3;--w:1px}
+.tp-lines .is-block.is-chosen{fill-opacity:.15;stroke-opacity:.8}
+.tp-link{stroke:var(--k);--w:1.5px;stroke-opacity:.7}
+.tp-trunk{stroke:var(--k);--w:3px;stroke-opacity:.85}
+.tp-bus{stroke:var(--k);--w:4px}
+.tp-bus-glow{stroke:var(--k);--w:15px;stroke-opacity:.17}
+.tp-wan{stroke:var(--cyan);--w:3.5px}
+.tp-wan-glow{stroke:var(--cyan);--w:14px;stroke-opacity:.14}
+[data-mode=stack] .tp-trunk{stroke:var(--cyan);stroke-opacity:.6}
+[data-mode=stack] .tp-bus{--w:1.5px;stroke-opacity:.6}
+[data-mode=stack] .tp-bus-glow{display:none}
+[data-size=compact] .tp-link{--w:1.3px;stroke-opacity:.45}
+[data-size=numbers] .tp-link,[data-size=dots] .tp-link{--w:1.1px;stroke-opacity:.36}
+.tp-link.is-dashed,.tp-wan.is-dashed{stroke-dasharray:4 7}
+.tp-link.is-ghost{stroke:var(--muted);stroke-dasharray:3 6}
+/* the way to a device that needs attention, in the colour of its worst finding: Risk view */
+.tp-alarm{display:none;stroke:var(--sev);--w:2.6px;transition:opacity .2s linear}
+.tp-way,.tp-way-glow{opacity:0;transition:opacity .18s linear}
+.tp-way{stroke:var(--cyan-2);--w:3px}
+.tp-way-glow{stroke:var(--cyan);--w:11px}
+.tp-way.on{opacity:1}
+.tp-way-glow.on{opacity:.22}
+.tp-bundle{transition:opacity .2s linear}
+.tp-stage.has-lit .tp-bundle,.tp-stage.has-lit .tp-alarm{opacity:.2}
+.tp-stage.has-lit .tp-ground:not(.is-chosen){opacity:.3}
+
+/* ---------------------------------------------------------------- discs --- */
+.tp-node{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;padding:1px 0 0;margin:0;
+  border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;text-align:center;
+  transition:transform .62s var(--ease),opacity .2s linear;-webkit-tap-highlight-color:transparent}
+.tp-node:focus{outline:none}
+.tp-node>*{transition:opacity .2s linear}
+.tp-disc{position:relative;flex:none;display:grid;place-items:center;width:calc(var(--r)*2);height:calc(var(--r)*2);border-radius:50%;
+  color:color-mix(in srgb,var(--k) 55%,#fff);
+  background:radial-gradient(circle at 32% 24%,color-mix(in srgb,var(--k) 46%,#16233a),color-mix(in srgb,var(--k) 15%,#0c1422) 72%);
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--k) 78%,transparent),0 6px 16px -6px rgba(0,0,0,.75);
+  transition:transform .2s var(--ease),opacity .2s linear}
+.tp-disc .ic{width:calc(var(--r)*1.02);height:calc(var(--r)*1.02)}
+/* the ring: worst finding. A gap in the colour of the map keeps it apart from the disc */
+[class*="sev-"]>.tp-disc::before{content:"";position:absolute;inset:-5px;border-radius:50%;border:2.5px solid var(--sev);opacity:.95}
+.sev-low>.tp-disc::before{border-width:2px;opacity:.85}
+.sev-info>.tp-disc::before{content:none}
+.tp-node.is-leaving,.tp-chip.is-leaving{opacity:0;pointer-events:none}
+.tp-node:hover .tp-disc,.tp-node.is-lit .tp-disc{transform:scale(1.1)}
+.tp-node:focus-visible .tp-disc{outline:2.5px solid #fff;outline-offset:6px}
+/* lines run behind the words, so every letter brings some of the map's colour with it */
+.tp-name,.tp-tail{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;padding:0 3px;
+  text-shadow:0 0 2px var(--map),0 0 3px var(--map),0 0 5px var(--map),0 0 9px var(--map)}
+.tp-name{font-size:12.5px;font-weight:600;margin-top:7px}
+.is-tall .tp-name{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;text-wrap:balance}
+.tp-tail{font-family:var(--font-mono);font-size:11px;color:var(--ink-dim);font-variant-numeric:tabular-nums}
+/* The line to another device runs behind these words: a plate in the colour of the map, as
+   wide as each line of them. */
+.tp-node.is-crossed .tp-tail,.tp-node.is-crossed .tp-name>span{background:rgba(11,18,30,.84);border-radius:5px}
+.tp-node.is-crossed .tp-name{padding:0}
+.tp-node.is-crossed .tp-name>span{padding:0 3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.tp-node.is-unnamed .tp-name{font-weight:500;color:var(--ink-dim)}
+/* second cue: a mark, not only a colour */
+.tp-mark{position:absolute;display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;
+  font:700 11.5px/1 var(--font-sans);font-style:normal;color:#0A101B;background:var(--sev,var(--sev-medium));
+  box-shadow:0 0 0 2.5px var(--map)}
+.tp-node>.tp-mark{left:calc(50% + var(--r)*.46);top:calc(var(--r)*.02 - 3px)}
+.tp-mark.is-unsure{background:var(--surface-4);color:var(--ink);font-weight:600}
+.tp-tag{position:absolute;padding:2px 6px;border-radius:7px;font:700 10px/1.15 var(--font-sans);font-style:normal;white-space:nowrap;
+  letter-spacing:.02em;color:#04140f;background:var(--ok);box-shadow:0 0 0 2.5px var(--map)}
+.tp-node>.tp-tag{right:calc(50% + var(--r)*.34);top:-4px}
+.tp-tag.is-finding{background:var(--sev);color:#0A101B}
+.tp-tag.is-ports{background:var(--violet);color:#120a26}
+.tp-tag.is-moved{background:var(--cyan-2);color:#04161b}
+.tp-tag.is-back{background:var(--ink);color:#0A101B}
+.tp-tag.is-resolved{background:#1C4D42;color:#C4F7E4}
+
+.tp-node.is-ghost .tp-disc{color:var(--muted);background:rgba(20,30,48,.6);box-shadow:none;border:1.5px dashed var(--muted)}
+.tp-node.is-ghost .tp-name{color:var(--ink-dim);font-weight:500}
+
+/* sizes (topology-layout.js TIERS): fewer words the more devices there are */
+.tp-nodes[data-tier=large] .tp-name{font-size:13.5px}
+.tp-nodes[data-tier=large] .tp-tail{font-size:12px}
+[data-mode=stack] .tp-nodes[data-tier=full] .tp-name{font-size:12px;padding:0 1px}
+.tp-nodes[data-tier=compact] .tp-name{font-size:11px;margin-top:5px}
+.tp-nodes[data-tier=compact] .tp-tail{font-size:10px}
+.tp-nodes[data-tier=numbers] .tp-name{display:none}
+.tp-nodes[data-tier=numbers] .tp-node:not(.is-router) .tp-tail{font-size:10px;margin-top:3px;color:var(--ink);padding:0;overflow:visible;letter-spacing:-.02em}
+.tp-nodes[data-tier=dots] .tp-name,.tp-nodes[data-tier=dots] .tp-node:not(.is-router) .tp-tail{display:none}
+.tp-nodes[data-tier=compact] [class*="sev-"]>.tp-disc::before,.tp-nodes[data-tier=numbers] [class*="sev-"]>.tp-disc::before{inset:-3.5px;border-width:2px}
+.tp-nodes[data-tier=dots] [class*="sev-"]>.tp-disc::before{inset:-2.5px;border-width:1.5px}
+.tp-nodes[data-tier=dots] .tp-node:not(.is-router,.is-internet) .ic{display:none}
+.tp-nodes[data-tier=dots] .tp-node:not(.is-router,.is-internet,.is-ghost) .tp-disc{background:var(--k)}
+.tp-nodes[data-tier=compact] .tp-node>.tp-mark{min-width:14px;height:14px;font-size:10px;padding:0 3px}
+.tp-nodes[data-tier=numbers] .tp-node>.tp-mark,.tp-nodes[data-tier=dots] .tp-node>.tp-mark{min-width:11px;height:11px;font-size:8.5px;padding:0 2px;box-shadow:0 0 0 1.5px var(--map)}
+.tp-nodes[data-tier=numbers] .tp-tag,.tp-nodes[data-tier=dots] .tp-tag{min-width:11px;padding:0 2.5px;border-radius:6px;font-size:8.5px;line-height:11px;
+  text-align:center;box-shadow:0 0 0 1.5px var(--map)}
+.tp-nodes[data-tier=numbers] .tp-tag span,.tp-nodes[data-tier=dots] .tp-tag span{display:none}      /* the first letter stays */
+/* zoom in and the words come back, counter-scaled to a readable size */
+.is-near .tp-nodes[data-tier=numbers] .tp-node:not(.is-router,.is-internet) .tp-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  white-space:normal;overflow-wrap:anywhere;text-wrap:balance;font-size:calc(11.5px/var(--z));margin-top:calc(5px/var(--z));padding:0;line-height:1.15}
+.is-near .tp-node:hover .tp-disc,.is-near .tp-node.is-lit .tp-disc{transform:none}
+.is-near .tp-nodes[data-tier=numbers] .tp-node:not(.is-router) .tp-tail{font-size:calc(10.5px/var(--z));margin-top:0;line-height:1.15}
+.is-near .tp-nodes[data-tier=dots] .tp-node:not(.is-router) .tp-tail{display:block;font-size:calc(10px/var(--z));line-height:1;margin-top:calc(4px/var(--z));padding:0;overflow:visible}
+/* the ring keeps its size like the words: else it grows over the name of the very device it marks */
+.is-near .tp-nodes:is([data-tier=numbers],[data-tier=dots]) [class*="sev-"]:not(.is-router)>.tp-disc::before{inset:calc(-4px/var(--z));border-width:calc(2px/var(--z))}
+
+/* the fixed points: internet, router, appliance */
+.tp-node.is-internet .tp-disc,.tp-node.is-router .tp-disc{--k:var(--cyan)}
+.tp-node.is-router .tp-disc{box-shadow:inset 0 0 0 2px var(--cyan),0 0 0 7px rgba(34,211,238,.10),0 0 44px -4px var(--glow)}
+.tp-node.is-router[class*="sev-"]>.tp-disc::before{inset:-7px}
+/* a line to a group can run behind the router's own name: a plate in the colour of the middle */
+.tp-node.is-router .tp-name,.tp-node.is-router .tp-tail{background:rgba(14,31,49,.94);border-radius:7px;padding:0 8px}
+[data-mode=stack] .tp-node.is-router .tp-name,[data-mode=stack] .tp-node.is-router .tp-tail{background:none}      /* no line behind them */
+.tp-node.is-router .tp-name{font-family:var(--font-display);font-size:15px;font-weight:700;margin-top:9px}
+.tp-node.is-router .tp-tail{font-size:12px}
+.tp-nodes .is-internet .tp-name{display:block}
+.tp-nodes .is-router .tp-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+.tp-node.is-internet{flex-direction:column-reverse;justify-content:flex-end}
+.tp-node.is-internet .tp-name{margin:0 0 5px;font-family:var(--font-display);font-size:13.5px}
+.tp-node.is-self .tp-disc,.tp-sample.is-self .tp-disc{--k:var(--cyan)}
+.tp-node.is-self .tp-disc{box-shadow:inset 0 0 0 1.5px var(--cyan),0 0 26px -5px var(--glow)}
+.tp-node.is-self .tp-name{color:var(--cyan-2)}
+.tp-node.is-bubble .tp-disc{font:700 17px/1 var(--font-display);color:#fff}
+.tp-node.is-bubble .tp-name{font-weight:500;color:var(--ink-dim);max-width:none;overflow:visible}
+.tp-node.is-bubble:hover .tp-name{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+
+/* group labels */
+.tp-chip{position:absolute;left:0;top:0;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 10px;
+  border-radius:var(--r-pill);border:1px solid color-mix(in srgb,var(--k) 62%,transparent);color:var(--ink);cursor:pointer;
+  background:color-mix(in srgb,var(--k) 20%,#0c1422);font:600 12.5px/1 var(--font-sans);white-space:nowrap;
+  box-shadow:0 4px 14px -6px rgba(0,0,0,.8);
+  transition:transform .62s var(--ease),opacity .2s linear,border-color var(--dur) var(--ease)}
+.tp-chip .ic{width:15px;height:15px;color:color-mix(in srgb,var(--k) 50%,#fff);stroke-width:1.9}
+.tp-chip b{font-family:var(--font-mono);font-weight:500;font-size:12px;color:var(--ink-dim)}
+.tp-chip:hover,.tp-chip.is-lit,.tp-chip[aria-expanded=true]{border-color:color-mix(in srgb,var(--k) 60%,#fff)}
+.tp-chip:focus-visible{outline:2.5px solid #fff;outline-offset:2px}
+.tp-chip.is-card{display:grid;grid-template-columns:auto auto;align-content:center;gap:3px 6px;padding:0 6px;border-radius:12px;font-size:11px}
+.tp-chip.is-card .ic{grid-area:1/1;width:14px;height:14px}
+.tp-chip.is-card b{grid-area:1/2;font-size:11.5px}
+.tp-chip.is-card>span{grid-area:2/1/3/3;text-align:center}
+/* The marks sit on the upper edge, no wider than the label: beside it is often a device. The
+   room above it is kept free by labelRoom() in topology-layout.js. */
+.tp-chip .tp-mark{top:-10px}
+.tp-chip .tp-mark.is-bad{display:none;right:0}
+.tp-chip .tp-mark.is-unsure{left:0}
+[data-mode=stack] .tp-chip .tp-mark.is-unsure{left:auto;right:0}      /* the line to the groups runs behind the left end */
+[data-view=risk] [data-mode=stack] .tp-chip .is-bad~.is-unsure{right:23px}
+
+/* one thing lit, the rest quiet; its words stay readable */
+.tp-stage.has-lit .tp-node:not(.is-lit)>:not(.tp-name):not(.tp-tail){opacity:.3}
+.tp-stage.has-lit .tp-node:not(.is-lit)>.tp-name,.tp-stage.has-lit .tp-node:not(.is-lit)>.tp-tail,
+.tp-stage.has-lit .tp-chip:not(.is-lit),.tp-stage.has-lit .tp-chip:not(.is-lit) b{color:#8C9AB1}
+.tp-stage.has-lit .tp-chip:not(.is-lit){background:#0c1422;border-color:color-mix(in srgb,var(--k) 25%,transparent)}
+.tp-stage.has-lit .tp-chip:not(.is-lit) .ic{opacity:.45}
+.tp-stage.has-lit .tp-dots{opacity:.25}
+
+/* ---------------------------------------------------- views: risk, changes --- */
+[data-view=risk] .tp-nodes .tp-node:not(.is-internet){--k:#5A6A84}
+[data-view=risk] .tp-nodes .tp-node.is-bad{--k:var(--sev)}
+[data-view=risk] .tp-nodes .tp-node:not(.is-bad):not(.is-internet) .tp-disc{box-shadow:inset 0 0 0 1.5px rgba(126,140,163,.45);color:#93A3BC;background:#121b2b}
+[data-view=risk] .tp-nodes .tp-node:not(.is-bad) .tp-name{color:var(--ink-dim);font-weight:500}
+[data-view=risk] .tp-nodes .tp-node.is-bad .tp-disc{color:#0A101B;background:radial-gradient(circle at 32% 24%,color-mix(in srgb,var(--sev) 78%,#fff),var(--sev) 70%);
+  box-shadow:0 0 34px -4px color-mix(in srgb,var(--sev) 70%,transparent)}
+[data-view=risk] .tp-ground,[data-view=changes] .tp-ground{opacity:.3}
+[data-view=risk] .tp-bundle,[data-view=risk] .tp-chip{--k:#5A6A84}
+[data-view=risk] .tp-link{stroke-opacity:.4}
+[data-view=risk] .tp-alarm{display:inline}
+[data-view=risk] .tp-chip .tp-mark.is-bad{display:grid}
+[data-view=changes] .tp-link{stroke-opacity:.3}
+[data-view=changes] .tp-nodes .tp-node.is-same .tp-disc{box-shadow:inset 0 0 0 1.5px rgba(126,140,163,.45);color:#93A3BC;background:#121b2b}
+[data-view=changes] .tp-nodes .tp-node.is-same .tp-name{color:var(--ink-dim);font-weight:500}
+[data-view=changes] .tp-nodes [class*="sev-"]>.tp-disc::before,[data-view=changes] .tp-chip .tp-mark{display:none}
+[data-view=changes] .tp-nodes .is-finding .tp-disc{box-shadow:0 0 0 3px var(--map),0 0 0 5px var(--sev),0 0 30px 0 color-mix(in srgb,var(--sev) 50%,transparent)}
+[data-view=changes] .tp-nodes .is-resolved .tp-disc{box-shadow:0 0 0 3px var(--map),0 0 0 5px #2F8571}
+[data-view=changes] .tp-nodes .is-new .tp-disc{box-shadow:0 0 0 3px var(--map),0 0 0 5px var(--ok),0 0 30px 0 rgba(52,211,153,.5)}
+[data-view=changes] .tp-nodes .is-back .tp-disc{box-shadow:0 0 0 3px var(--map),0 0 0 5px var(--ink)}
+[data-view=changes] .tp-nodes .is-ports .tp-disc{box-shadow:0 0 0 3px var(--map),0 0 0 5px var(--violet)}
+[data-view=changes] .tp-nodes .is-moved .tp-disc{box-shadow:0 0 0 3px var(--map),0 0 0 5px var(--cyan-2)}
+[data-view=changes] .tp-link.is-new{stroke:var(--ok);stroke-opacity:.8}
+
+/* --------------------------------------------------------------- motion --- */
+@keyframes tpPop{from{opacity:0;transform:scale(.25)}to{opacity:1;transform:none}}
+@keyframes tpGrow{from{transform:scale(0)}to{transform:none}}
+@keyframes tpFade{from{opacity:0}to{opacity:1}}
+@keyframes tpHalo{0%{transform:scale(.9);opacity:.75}70%,100%{transform:scale(1.75);opacity:0}}
+@keyframes tpPulse{0%{transform:scale(.7);opacity:.7}80%,100%{transform:scale(2.6);opacity:0}}
+@keyframes tpPulseSmall{0%{transform:scale(.8);opacity:.7}80%,100%{transform:scale(1.5);opacity:0}}
+@keyframes tpSweep{to{transform:rotate(360deg)}}
+.tp-node.is-fresh .tp-disc,.tp-node.is-fresh .tp-name,.tp-node.is-fresh .tp-tail,.tp-chip.is-fresh{animation:tpFade .4s linear both}
+.tp-stage.is-opening .tp-node .tp-disc{animation:tpPop .5s var(--ease-out) var(--d,0ms) both}
+.tp-stage.is-opening .tp-node .tp-name,.tp-stage.is-opening .tp-node .tp-tail,.tp-stage.is-opening .tp-node .tp-mark,
+.tp-stage.is-opening .tp-node .tp-tag{animation:tpFade .35s linear calc(var(--d,0ms) + 160ms) both}
+.tp-stage.is-opening .tp-chip,.tp-stage.is-opening .tp-ground{animation:tpFade .4s linear var(--d,0ms) both}
+.tp-stage.is-opening .tp-bundle{animation:tpGrow .62s var(--ease-out) var(--d,0ms) both}
+.tp-stage.is-opening .tp-wan,.tp-stage.is-opening .tp-wan-glow{animation:tpFade .4s linear both}
+.tp-stage.is-opening .tp-alarm{animation:tpFade .4s linear .6s both}
+.tp-stage.is-opening .tp-node,.tp-stage.is-opening .tp-chip{transition:none}
+.is-alarm>.tp-disc::after{content:"";position:absolute;inset:-5px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle,transparent 52%,var(--sev));animation:tpHalo 3.4s ease-out infinite}
+.tp-node.is-self .tp-disc::after,.tp-sample.is-self .tp-disc::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
+  border:1.5px solid var(--cyan);animation:tpPulse 4.2s ease-out infinite}
+[data-view=changes] .tp-nodes .is-alarm>.tp-disc::after{display:none}
+.tp-sample.is-self .tp-disc::after{animation-name:tpPulseSmall}
+.tp-dot{position:absolute;left:-2.5px;top:-2.5px;width:5px;height:5px;border-radius:50%;background:#CFF7FF;box-shadow:0 0 8px 1px var(--cyan);opacity:0}
+.tp-radar{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .6s linear}
+.tp-radar.on{opacity:1}
+.tp-radar i{position:absolute;left:-260px;top:-260px;width:520px;height:520px;border-radius:50%;
+  background:conic-gradient(from 0deg,transparent 0 78%,rgba(34,211,238,.06) 80%,rgba(34,211,238,.42) 99.6%,transparent 100%);
+  -webkit-mask:radial-gradient(circle,#000 0 40%,transparent 71%);mask:radial-gradient(circle,#000 0 40%,transparent 71%);
+  animation:tpSweep 4.6s linear infinite}
+.tp-radar::before,.tp-radar::after{content:"";position:absolute;border-radius:50%;border:1px solid rgba(34,211,238,.22)}
+.tp-radar::before{left:-95px;top:-95px;width:190px;height:190px}
+.tp-radar::after{left:-175px;top:-175px;width:350px;height:350px;opacity:.7}
+/* a tab nobody sees, and "pause": nothing moves, the picture stays complete */
+.topology-page.is-away *,.topology-page.is-away *::before,.topology-page.is-away *::after{animation-play-state:paused!important}
+.topology-page.is-still *,.topology-page.is-still *::before,.topology-page.is-still *::after{animation:none!important;transition:none!important}
+.topology-page.is-still .is-alarm>.tp-disc::after{opacity:.45;transform:scale(1.22)}
+.topology-page.is-still .tp-node.is-self .tp-disc::after,.topology-page.is-still .tp-sample.is-self .tp-disc::after{transform:scale(1.28);opacity:.4}
+@media (prefers-reduced-motion:reduce){
+  .is-alarm>.tp-disc::after,.tp-node.is-self .tp-disc::after{animation:none!important}
+}
+
+/* --------------------------------------------- controls, and words over the map --- */
+.tp-tools{display:flex;gap:6px;margin-left:auto}
+.tp-tools-gap{width:6px}
+.tp-tool{display:grid;place-items:center;width:36px;height:36px;padding:0;border-radius:10px;cursor:pointer;color:var(--ink-dim);
+  background:rgba(17,24,38,.92);border:1px solid var(--border-strong);transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.tp-tool:hover{color:var(--ink);border-color:var(--cyan)}
+.tp-tool:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.tp-tool:disabled{opacity:.45;cursor:default;border-color:var(--border)}
+.tp-tool span{display:grid}
+.is-still .when-moving,.topology-page:not(.is-still) .when-still{display:none}
+.tp-hint{position:absolute;left:50%;bottom:18px;z-index:4;transform:translateX(-50%);margin:0;padding:7px 13px;font-size:13px;white-space:nowrap;
+  color:var(--ink);background:var(--surface-3);border:1px solid var(--border-strong);border-radius:var(--r-pill);opacity:0;pointer-events:none;
+  transition:opacity .25s linear}
+.tp-hint.on{opacity:1}
+.tp-none{position:absolute;left:0;right:0;z-index:3;display:grid;justify-items:center;gap:10px;color:var(--ink-dim);pointer-events:none}
+.tp-none p{margin:0}
+.tp-none .btn{pointer-events:auto}
+.tp-tip{position:absolute;left:0;top:0;z-index:6;max-width:260px;padding:8px 11px;border-radius:10px;font-size:12.5px;line-height:1.4;pointer-events:none;
+  color:var(--ink);background:var(--surface-3);border:1px solid var(--border-strong);box-shadow:var(--shadow-2)}
+.tp-tip b{display:block;overflow-wrap:anywhere}
+.tp-tip span{display:block;color:var(--ink-dim)}
+
+/* ------------------------------------------------------------ detail panel --- */
+/* It stays in the window while the page is scrolled along a tall map. */
+.tp-dock{position:absolute;right:12px;top:12px;bottom:12px;z-index:7;width:348px;pointer-events:none}
+.tp-panel{position:sticky;top:12px;max-height:min(100%,calc(100vh - 24px));display:flex;flex-direction:column;outline:none;pointer-events:auto;
+  background:linear-gradient(180deg,var(--surface-3),var(--surface-1));border:1px solid var(--border-strong);border-radius:var(--r);
+  box-shadow:var(--shadow-2),0 0 40px -18px var(--glow);animation:floatIn var(--dur-slow) var(--ease-out) both}
+.tp-panel-head{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:14px 12px 12px 16px;border-bottom:1px solid var(--hairline)}
+.tp-panel-head .tp-disc{--r:20px}
+.tp-panel h2{margin:0;font-size:17px;line-height:1.25;overflow-wrap:anywhere;color:var(--ink);text-transform:none;letter-spacing:-.01em}
+.tp-panel h2+p{margin:2px 0 0;font-size:13px;color:var(--ink-dim)}
+.tp-close{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:9px;background:none;color:var(--ink-dim);cursor:pointer}
+.tp-close:hover{color:var(--ink);background:var(--surface-4)}
+.tp-close:focus-visible{outline:2px solid var(--cyan)}
+.tp-panel-body{overflow-y:auto;overscroll-behavior:contain;padding:12px 16px 16px;font-size:13.5px;line-height:1.5;scrollbar-width:thin}
+.tp-panel-body>p{margin:0 0 10px;color:var(--ink-dim)}
+.tp-panel-body>p.tp-say{color:var(--ink)}
+.tp-panel h3{margin:16px 0 7px;font-size:12px;font-weight:600;color:var(--ink-dim);font-family:var(--font-sans);display:flex;gap:7px;align-items:baseline}
+.tp-panel h3 b{font-family:var(--font-mono);font-weight:500}
+.tp-facts{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;margin:0}
+.tp-facts dt{color:var(--ink-dim)}
+.tp-facts dd{margin:0;overflow-wrap:anywhere;text-align:right}
+.tp-state{display:flex;align-items:flex-start;gap:9px;margin:0 0 10px;padding:9px 12px;border-radius:var(--r-sm);background:rgba(255,255,255,.035);
+  border-left:3px solid var(--sev,var(--border-strong));color:var(--ink)!important}
+.tp-list{list-style:none;margin:0;padding:0}
+.tp-list>li{padding:8px 0;border-top:1px solid var(--hairline)}
+.tp-list>li:first-child{border-top:0;padding-top:0}
+.tp-list small{display:block;font-size:12.5px;color:var(--ink-dim);overflow-wrap:anywhere}
+.tp-svc{display:grid;grid-template-columns:1fr auto;gap:0 10px}
+.tp-svc small{grid-column:1/-1}
+.tp-svc .mono{color:var(--ink-dim);font-size:12px}
+.tp-panel .tp-tag,.tp-panel .tp-chip-sev{position:static;box-shadow:none}
+.tp-chip-sev{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--ink);margin-right:7px;text-transform:capitalize}
+.tp-chip-sev::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--sev)}
+.tp-members{list-style:none;margin:0;padding:0}
+.tp-members button{display:grid;grid-template-columns:auto 1fr auto;gap:13px;align-items:center;width:100%;padding:7px 8px;border:0;border-radius:9px;
+  background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.tp-members button:hover{background:var(--surface-4)}
+.tp-members button:focus-visible{outline:2px solid var(--cyan)}
+.tp-members .tp-disc{--r:13px}
+.tp-members span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-members .mono{color:var(--ink-dim);font-size:12px}
+.tp-members .tp-disc,.tp-members button>:first-child{overflow:visible}
+.tp-panel-foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+
+/* On a narrow screen there is no room beside the map: the panel becomes a sheet at the lower
+   edge. topology-map.js moves it to an element of its own in <body>, out of .main. */
+.tp-sheet .tp-panel{position:fixed;left:0;right:0;top:auto;bottom:0;z-index:65;max-height:min(66vh,560px);border-radius:var(--r-lg) var(--r-lg) 0 0;
+  border-width:1px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+.tp-sheet .tp-panel::before{content:"";flex:none;width:38px;height:4px;border-radius:2px;margin:8px auto 0;background:var(--border-strong)}
+@media (min-width:821px){.tp-sheet .tp-panel{left:230px}}      /* beside the menu */
+.tp-sheet .tp-close{width:44px;height:44px}
+.tp-sheet .tp-members button{min-height:44px}
+
+/* ----------------------------------------------------------- legend, table --- */
+.tp-legend{margin:22px 0 18px}
+.tp-legend h2{font-size:17px;margin:0 0 12px}
+.tp-legend-cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 28px}
+.tp-legend h3{margin:0 0 10px;font:600 13px/1.3 var(--font-sans);color:var(--ink)}
+.tp-legend ul+h3{margin-top:22px}
+.tp-legend ul{list-style:none;margin:0;padding:0;display:grid;gap:11px}
+.tp-legend li{display:grid;grid-template-columns:34px 1fr;gap:12px;align-items:start;font-size:13px;line-height:1.45;color:var(--ink-dim)}
+.tp-legend li b{display:block;color:var(--ink);font-weight:600}
+.tp-legend .is-wide li{grid-template-columns:62px 1fr}
+.tp-legend .is-wide .tp-sample{width:62px;height:24px}
+.tp-legend .is-wide .is-ghost{height:34px}
+.tp-legend .is-wide li.tp-more{display:block}
+.tp-sample{--r:12px;position:relative;display:grid;place-items:center;width:34px;height:34px}
+.tp-sample .tp-mark,.tp-sample .tp-tag,.tp-sample .tp-dot{position:static;box-shadow:none;opacity:1}
+.tp-sample .tp-dot{box-shadow:0 0 8px 1px var(--cyan)}
+.tp-sample[class*="sev-"]>.tp-disc::before{inset:-4px;border-width:2px}
+.tp-sample.is-ghost .tp-disc{color:var(--muted);background:none;box-shadow:none;border:1.5px dashed var(--muted)}
+.tp-sample-line{width:34px;height:34px}
+.tp-sample-line path{fill:none;stroke:var(--cyan);stroke-width:2;stroke-linecap:round}
+.tp-sample-line .is-arc{stroke-width:4.5}
+.tp-sample-line.is-dashed path{stroke-dasharray:3 5}
+.is-radar i{width:28px;height:28px;border-radius:50%;border:1px solid rgba(34,211,238,.4);
+  background:conic-gradient(from 0deg,transparent 0 60%,rgba(34,211,238,.6) 99%,transparent 100%);animation:tpSweep 4.6s linear infinite}
+.tp-table>summary{cursor:pointer;font-size:14px}
+.tp-table[open]>summary{margin-bottom:10px}
+.tp-table .tp-kind{display:block;font-size:12px}
+/* Everything wraps between the words, so on a tablet no column is outside. */
+.tp-table{margin-top:18px}
+.tp-table .table-wrap table :is(th,td),.tp-table .table-wrap table td .muted{white-space:normal;overflow-wrap:break-word}
+.tp-table .table-wrap table td.mono,.tp-table .table-wrap table td .mono,.tp-table .table-wrap table td[data-label^=Worst]{white-space:nowrap}
+.tp-table .table-wrap table td[data-label=Device]{overflow-wrap:anywhere;min-width:78px}      /* a host name can be one long word */
+.tp-table .sdot{background:var(--sev);margin-right:5px}
+
+/* --------------------------------------------------------- narrow screens --- */
+@media (max-width:1100px){.tp-legend-cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1060px){.tp-dock{width:320px}}
+@media (max-width:820px){
+  .tp-head{display:block}
+  .tp-run{margin-top:10px}
+  .tp-run select{flex:1;max-width:none;width:100%}
+  .tp-lead{font-size:15px}
+  .tp-tools-gap{display:none}
+  .tp-tool{width:42px;height:42px}
+  /* The controls keep to the window while the map is zoomed in: it can fill the whole screen,
+     and then they lead out of it again. */
+  .tp-stage[data-zoomed]:not(:fullscreen) .tp-bar{position:sticky;top:calc(54px + env(safe-area-inset-top));z-index:8;background:rgba(13,20,33,.95)}
+  .tp-room{min-height:420px}
+  .tp-table .table-wrap table :is(th,td){padding-left:8px;padding-right:8px}
+}
+@media (max-width:640px){                 /* the parts of the bar one below the other */
+  .tp-words:not([data-empty]){min-height:0}
+  .tp-bar{display:contents}
+  .tp-bar[hidden]{display:none}
+  .tp-views{display:grid;grid-template-columns:repeat(3,1fr);margin:10px 10px 0}
+  .tp-views label{width:100%;text-align:center}
+  .tp-find{flex:none;max-width:none;margin:10px 10px 0}
+  .tp-tools{justify-content:flex-end;padding:10px;border-bottom:1px solid var(--hairline)}
+  .tp-stage[data-zoomed] .tp-tools{position:sticky;top:calc(54px + env(safe-area-inset-top));z-index:8;background:rgba(13,20,33,.95);border-color:var(--border)}
+}
+/* Six columns do not fit here (from 821 px on the menu takes its part); the maker is in the details. */
+@media (min-width:561px) and (max-width:640px),(min-width:821px) and (max-width:960px){
+  .tp-table .table-wrap table :is(th,td){padding-left:8px;padding-right:8px}
+  .tp-table .table-wrap table :is(th,td):nth-child(3):nth-last-child(4){display:none}
+}
+@media (max-width:560px){
+  .tp-legend-cols{grid-template-columns:minmax(0,1fr)}
+  .tp-table .table-wrap table td{overflow-wrap:anywhere}        /* cards: a long word may break */
+}

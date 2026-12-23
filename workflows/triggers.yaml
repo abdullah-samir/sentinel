@@ -2,20 +2,32 @@
 #
 # These rules fire the read-only detection engine (red.detect) from `service`
 # facts discovered by recon. They are governed by the P1 trigger engine and its
-# guardrails: scope-lock (fail-closed), per-run task/depth/wall-clock budgets,
-# dedup, and the offensive-gate re-check. Chaining is controlled by
-# SENTINEL_TRIGGERS_ENABLED (default true) — set it false to restore pure,
-# port-only recon with no detection follow-up.
+# guardrails: scope-lock (fail-closed), never the appliance itself or a broadcast
+# address, per-run task/depth/time budgets (only time spent in the chain counts, and
+# only tasks that go out to the network), dedup, and the offensive-gate re-check.
+# Chaining is controlled by SENTINEL_TRIGGERS_ENABLED (default true) — set it false
+# to restore pure, port-only recon with no detection follow-up.
 #
-# Rules fire ONLY from `service` facts (never from detect's own output kinds
-# web_app/tls_cert/observation), so a run cannot loop; P1 dedup/depth is the
-# backstop regardless. red.detect is non-offensive and claims no interface.
+# A rule whose module is a LATER STEP of the running workflow is left to that step
+# (it handles every host at once), so nothing is enriched twice.
+#
+# Loops: a (rule, fact) pair fires once, and an identical (module, host, port,
+# options) task runs once. red.detect is non-offensive and claims no interface.
 #
 # Matcher ops: {in: [...]}, {eq: v}, {present: true}. within `match` = AND;
 # `any_of` = OR across blocks.
+#
+# Optional per rule:
+#   max_fanout: N       at most N tasks of this rule per run (not applied to an
+#                       uncapped run, except for a batched rule)
+#   batch: N            collect the matching hosts and run ONE task per N of them
+#   skip_covered: true  skip hosts red.recon_nmap already worked on in this run
 
 rules:
-  # Web services -> run the HTTP + TLS detection templates against host:port.
+  # Web services -> run the HTTP + TLS detection templates against host:port. `web` is
+  # how core.detect.targets reads what recon learned about the port (its name, the TLS
+  # around it, how the name was obtained); the names and ports are what it looks like
+  # when nothing but a number is known.
   - id: detect-web-service
     when:
       kind: service
@@ -23,6 +35,7 @@ rules:
         - name: {in: [http, https, http-proxy, http-alt, https-alt, ssl, "ssl/http",
                       http-mgmt, webcache]}
         - port: {in: [80, 443, 8080, 8443, 8000, 8008, 8888, 8081, 3000, 5000]}
+        - web: {present: true}
     run: red.detect
     target_from: host
     port_from: port
@@ -50,8 +63,8 @@ rules:
   # non-intrusive templates). ACTIVE, so the P1 scope-lock (fail-closed) gates it:
   # it never fires on a passively-observed out-of-scope host. Non-offensive
   # (curated set), so no lab gate; bounded by pd_max_requests / pd_rate_limit.
-  # red.pd_scan stays silent when its binaries/templates are absent, so this rule
-  # adds nothing to a run that has not set up ProjectDiscovery.
+  # Without its programs or templates red.pd_scan is not available: the run notes that
+  # once and goes on.
   - id: pd-scan-web-service
     when:
       kind: service
@@ -59,21 +72,23 @@ rules:
         - name: {in: [http, https, http-proxy, http-alt, https-alt, ssl, "ssl/http",
                       http-mgmt, webcache]}
         - port: {in: [80, 443, 8080, 8443, 8000, 8008, 8888, 8081, 3000, 5000]}
+        - web: {present: true}
     run: red.pd_scan
     target_from: host
     port_from: port
     tags: [pd, web]
     category: detect
-    max_fanout: 25
+    batch: 1                       # one task per host: it takes all web ports of the host
 
-  # (E2) A passively-observed, IN-SCOPE host -> actively recon it (nmap-style deep
-  # scan of a discovered live host). Fires ONLY on host facts a passive sensor
-  # marked in_scope:true (Zeek/capture/Suricata/Kismet) — recon's OWN host facts
-  # carry no in_scope marker, so this neither self-loops nor re-scans a host the
-  # recon STEP already covered. ACTIVE, so the P1 scope-lock (fail-closed) is a
-  # second gate: an out-of-scope observed host is never probed. Enrichment
-  # category `passive_feed` (on in standard+), so a legacy/no-profile run is
-  # unaffected. Dedup keys on (rule, host-fact), so recon runs once per host.
+  # (E2) A passively-observed, IN-SCOPE host that recon has NOT seen -> scan it.
+  # Fires on host facts a passive sensor marked in_scope:true (Zeek/Suricata). When
+  # recon saw the same host the two facts merge and the marker is there too, hence
+  # skip_covered: only hosts recon did not find are scanned. They share one nmap run
+  # (batch), and at most max_fanout such runs happen, so a handful of quiet devices
+  # costs minutes instead of a full deep scan each. ACTIVE, so the P1 scope-lock
+  # (fail-closed) is a second gate: an out-of-scope observed host is never probed.
+  # Enrichment category `passive_feed`, on from `standard` up: a listening workflow that
+  # names no depth has it too, unless SENTINEL_PROFILE is `quick`.
   - id: recon-discovered-host
     when:
       kind: host
@@ -83,7 +98,9 @@ rules:
     target_from: ip
     tags: [recon, passive, passive_feed]
     category: passive_feed
-    max_fanout: 50
+    batch: 16
+    skip_covered: true
+    max_fanout: 3
 
   # (E3) Any service -> curated NSE deep enumeration (safe/default/discovery/vuln
   # scripts for the service type; intrusive gated). ACTIVE -> scope-locked
@@ -101,13 +118,13 @@ rules:
     port_from: port
     tags: [nse, enum]
     category: nse
-    max_fanout: 50
+    batch: 1                       # one task per host: it takes all services of the host
 
   # (E4) A TLS certificate -> extract subject CN + SAN hostnames and, for the ones
   # bound to an IN-SCOPE IP, add them as new virtual-host web_app targets
   # (red.vhost_enum, scope-locked fail-closed, deduped). Category cert_discovery
-  # (deep/paranoid or launcher toggle). vhost_enum reads the whole KB, so firing
-  # once is enough; the known-vhost dedup makes extra firings no-ops.
+  # (deep/paranoid or launcher toggle). Each firing is about its own host; names
+  # already tried there are not tried again.
   - id: vhost-from-cert
     when:
       kind: tls_cert
@@ -138,6 +155,7 @@ rules:
       any_of:
         - name: {in: [https, https-alt, ssl, "ssl/http", imaps, pop3s, smtps, ldaps, ftps]}
         - port: {in: [443, 8443, 9443, 4443, 993, 995, 465, 636, 990, 989]}
+        - tls: {eq: true}
     run: red.name_discovery
     target_from: host
     port_from: port
@@ -147,8 +165,7 @@ rules:
 
   # (E4b) Any in-scope host -> red.name_discovery reverse-DNS (PTR) resolves it to a
   # name and merges that onto the host fact (key=ip, NO in_scope marker) -> fires
-  # vhost-from-dns. The merged fact can't re-trigger recon-discovered-host (needs
-  # in_scope:true) and the module dedups on per-run scratch, so no loop. Category
+  # vhost-from-dns. The module dedups on per-run scratch, so no loop. Category
   # dns_discovery.
   - id: name-reverse-dns
     when:
@@ -175,7 +192,8 @@ rules:
     max_fanout: 50
 
   # (E5) A CVE candidate -> OFFLINE public-exploit lookup (searchsploit). Adds a
-  # public-exploit-available signal beside EPSS/KEV. Category exploit_lookup.
+  # public-exploit-available signal beside EPSS/KEV. Same module and host:port as
+  # cve-verify-vuln, told apart by `mode`. Category exploit_lookup.
   - id: exploit-lookup-vuln
     when:
       kind: vuln
@@ -197,23 +215,8 @@ rules:
         mac: {present: true}
     run: blue.device_enrich
     target_from: ip
-    options: {mode: device}
     tags: [device, device_enrich]
     category: device_enrich
-    max_fanout: 100
-
-  # (E6) A host with an OS guess (recon -O / p0f) -> surface it as an `os` fact for
-  # vuln_match / detect / correlation. Category os_fingerprint.
-  - id: os-enrich-host
-    when:
-      kind: host
-      match:
-        os_guess: {present: true}
-    run: blue.device_enrich
-    target_from: ip
-    options: {mode: os}
-    tags: [os, os_fingerprint]
-    category: os_fingerprint
     max_fanout: 100
 
   # TLS-wrapped (non-HTTP) services -> run the TLS certificate/protocol templates.
@@ -223,6 +226,7 @@ rules:
       any_of:
         - name: {in: [imaps, pop3s, smtps, ldaps, ftps, https-alt, ssl]}
         - port: {in: [993, 995, 465, 636, 990, 989, 9443, 4443]}
+        - tls: {eq: true}
     run: red.detect
     target_from: host
     port_from: port

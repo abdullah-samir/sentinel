@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from pathlib import Path
 
+from core import esp_link
 from core.config import Config
 from dashboard import esp_bridge as mod
 from dashboard.esp_bridge import EspBridge
@@ -121,6 +123,27 @@ def test_line_reassembled_across_two_reads(tmp_path):
     assert b.latest_status()["channel"] == 11
 
 
+# --- sweeps of the surroundings --------------------------------------------
+def test_sweeps_count_only_while_the_radios_are_known_to_rest(tmp_path):
+    b = _bridge(tmp_path, clock=FakeClock())
+
+    def hear(kind, **over):
+        b._route_line(ConsoleSerial.line(kind, **over).decode())
+        return [(r["t"], r["passes"]) for r in b.idle_sweeps()]
+    b._on_connect()
+    assert hear("scan_result", passes=1) == []             # nobody knows what they are doing
+    hear("status_result")
+    assert hear("scan_result", passes=2) == [("scan_result", 2)]
+    b._on_disconnect("unplugged")
+    b._on_connect()                                        # started elsewhere in between?
+    assert hear("scan_result", passes=3) == [("scan_result", 2)]
+    assert b.latest_result("scan_result")["passes"] == 3   # the control page shows them all
+    hear("ctrl_result_stop")
+    assert hear("search_result", passes=4) == [("scan_result", 2), ("search_result", 4)]
+    b.idle_sweeps()[0]["passes"] = 99                      # copies, like every other getter
+    assert hear("ack") == [("scan_result", 2), ("search_result", 4)]
+
+
 # --- liveness --------------------------------------------------------------
 def test_is_alive_tracks_heartbeat_window(tmp_path):
     clk = FakeClock()
@@ -186,3 +209,132 @@ def test_start_stop_idempotent_without_device(tmp_path):
     b.stop()
     b.stop()                                        # idempotent
     assert not (b._thread and b._thread.is_alive())
+
+
+# --- the link to scans (core.esp_link) -------------------------------------
+class ConsoleSerial(FakeSerial):
+    """Answers console commands like the flashed firmware and sends heartbeats."""
+    FIX = Path(__file__).parent / "fixtures"
+
+    def __init__(self):
+        super().__init__(chunks=[self.line("boot"), b"rst:0x1 (POWERON)\r\n",
+                                 self.line("heartbeat")])
+
+    @classmethod
+    def line(cls, name, **over):
+        frame = json.loads((cls.FIX / f"{name}_sample.json").read_text(encoding="utf-8"))
+        return json.dumps({**frame, **over}).encode() + b"\n"
+
+    def write(self, data):
+        super().write(data)
+        verb, *passes = data.decode().split()
+        self._chunks.append(json.dumps({"t": "ack", "cmd": verb}).encode() + b"\n")
+        self._chunks.append(self.line(f"{verb}_result", **{"passes": int(n) for n in passes}))
+        return len(data)
+
+
+def _wait(condition, seconds=5.0):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_scan_uses_the_sensor_while_the_bridge_owns_the_port(tmp_path, monkeypatch):
+    """End to end, in one process, as when the dashboard starts a scan: the real bridge
+    thread, the real files, the real plugin. Only the serial device is a fake."""
+    from core.context import RunContext
+    from core.events import EventBus
+    from core.hardware import build_hardware
+    from core.log import get_logger
+    from core.schema import RunResult, utcnow_iso
+    from core.store import Store
+    from plugins.blue import esp_sensor
+
+    cfg = Config(root=tmp_path, esp_serial_port="/dev/fake", esp_listen_seconds=0)
+    ctx = RunContext(target="", workflow="esp_monitor", config=cfg,
+                     store=Store(RunResult(run_id="t", workflow="esp_monitor", target="",
+                                           started_at=utcnow_iso()), tmp_path / "t.json"),
+                     log=get_logger("sentinel.test"), hw=build_hardware(cfg), events=EventBus())
+    monkeypatch.setattr(esp_sensor, "_wifi_links", lambda: [])
+    monkeypatch.setattr(esp_sensor, "_own_macs", lambda: set())
+    monkeypatch.setattr(esp_sensor, "_serial_present", lambda port: False)
+    module = esp_sensor.EspSensor()
+    assert module.is_available(ctx)[0] is False            # no bridge, no device
+
+    device = ConsoleSerial()
+    b = EspBridge(cfg, serial_factory=lambda **kw: device, reconnect_delay=0.01)
+    b.start()
+    try:
+        assert _wait(lambda: module.is_available(ctx) == (True, ""))
+        module.run(ctx)
+    finally:
+        b.stop()
+    assert device.written == [b"status\n", b"scan 50\n", b"search 20\n", b"diag\n"]
+    rf = ctx.store.annotation("rf")
+    assert (rf["transport"], rf["sweep"], rf["sweep_passes"]) == ("bridge", "done", 70)
+    assert {c["mhz"] for c in rf["busiest_channels"]} == {2403, 2426, 2442, 2477}
+    assert not [f for f in ctx.store.findings() if f.type in ("esp_sensor_busy", "module_error")]
+    assert b.latest_result("scan_result")["passes"] == 50  # the live page saw it too
+    assert [r["passes"] for r in b.idle_sweeps()] == [50, 20]
+
+    assert "switched off" in esp_link.link_state(cfg).reason
+    assert module.is_available(ctx) == (True, "")          # what it heard in this run is kept
+    ctx.store.run.started_at = esp_link.iso_utc(time.time() + 2)
+    ok, reason = module.is_available(ctx)                  # for a later run there is nothing
+    assert not ok and "not present" in reason
+
+
+def test_bridge_never_forwards_an_active_command_from_the_queue(tmp_path):
+    device = ConsoleSerial()
+    cfg = Config(root=tmp_path, esp_serial_port="/dev/fake")
+    b = EspBridge(cfg, serial_factory=lambda **kw: device)
+    b.start()
+    try:
+        assert _wait(lambda: esp_link.link_state(cfg).live)
+        queue = esp_link.link_dir(cfg) / "requests"
+        for n, cmd in enumerate(["start", "stop", "power 3", "r", "ch 6", "scan 5\nstart"]):
+            (queue / f"176640000000{n}-0123abcd.json").write_text(
+                json.dumps({"cmd": cmd, "expires_at": time.time() + 20}), encoding="utf-8")
+        assert _wait(lambda: not list(queue.iterdir()))
+        assert esp_link.request_command(cfg, "status").ok  # the queue still works afterwards
+    finally:
+        b.stop()
+    assert device.written == [b"status\n"]
+
+
+def test_manual_commands_are_not_restricted(tmp_path):
+    """The control page keeps every command it had; the allow-list is for scans only."""
+    b = _bridge(tmp_path)
+    b._serial = fake = FakeSerial()
+    for cmd in ("start", "stop", "power 2", "ch auto", "w", "any future command"):
+        assert b.send_command(cmd) is True
+    assert fake.written == [b"start\n", b"stop\n", b"power 2\n", b"ch auto\n", b"w\n",
+                            b"any future command\n"]
+
+
+def test_constructing_a_bridge_writes_nothing(tmp_path):
+    b = _bridge(tmp_path)
+    b.stop()
+    assert not esp_link.link_dir(b._config).exists()
+
+
+def test_line_noise_without_newlines_is_bounded(tmp_path):
+    b = _bridge(tmp_path)
+    for _ in range(40):
+        b._feed(b"\xff" * 4096)
+    assert len(b._buffer) <= mod._BUFFER_MAX
+    b._feed(b'\n{"t":"heartbeat","channel":4}\n')
+    assert b.latest_status()["channel"] == 4
+
+
+def test_broken_link_never_stops_the_reader(tmp_path, monkeypatch):
+    b = _bridge(tmp_path)
+
+    def boom(*a):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(b._link, "frame", boom)
+    b._route_line('{"t":"heartbeat","channel":9}')
+    assert b.latest_status()["channel"] == 9

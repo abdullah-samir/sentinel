@@ -371,7 +371,7 @@ def test_discover_nmap_route(tmp_path, monkeypatch):
     stub_host(monkeypatch)
     from dashboard import discovery as disc
     monkeypatch.setattr(disc, "discover_hosts",
-                        lambda subnet, seconds: {"ok": True, "subnet": subnet,
+                        lambda subnet, seconds, **kw: {"ok": True, "subnet": subnet,
                             "error": "",
                             "targets": [{"kind": "host", "value": "10.0.0.5",
                                          "display": "10.0.0.5"}]})

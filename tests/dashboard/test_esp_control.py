@@ -53,6 +53,7 @@ class FakeBridge:
     def is_alive(self): return self._alive
     def latest_status(self): return self._status
     def latest_result(self, kind): return self._results.get(kind)
+    def idle_sweeps(self): return []
     def recent_logs(self): return list(self._logs)
     def recent_detections(self): return list(self._detections)
     def latest_detection(self): return self._detections[-1] if self._detections else None

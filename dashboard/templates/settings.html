@@ -3,20 +3,22 @@
 {% block content %}
 <h1>Settings</h1>
 
-{% set notes = {'pwchanged':'Password changed.','badcurrent':'Current password is incorrect.',
+{% set notes = {'pwchanged':'Password changed. Every other browser has been signed out.','badcurrent':'Current password is incorrect.',
   'tooshort':'New password must be at least 8 characters.','mismatch':'New passwords do not match.',
   'saved':'Settings saved.','invalid':'Invalid value — not saved.',
   'provsaved':'Provisioning settings saved.',
   'provwarn':'Provisioning settings saved (with a warning — see the interface note).',
-  'provinvalid':'Provisioning settings invalid — not saved. Check the password (8–63 chars), interface and subnet.',
+  'provinvalid':'Provisioning settings invalid — not saved. Check the interface and the subnet, and use a password of 12–63 characters that is not only digits, a common word or a simple pattern.',
   'mgmtsaved':'Management hotspot settings saved.',
   'mgmtwarn':'Management hotspot settings saved (with a warning — see the interface note).',
-  'mgmtinvalid':'Management hotspot settings invalid — not saved. Check the password (8–63 chars), a dedicated non-wlan0 interface, and the subnet.',
+  'mgmtinvalid':'Management hotspot settings invalid — not saved. Check the dedicated interface and the subnet, and use a password of 12–63 characters that is not only digits, a common word or a simple pattern.',
+  'mgmtforward':'Management hotspot settings not saved. sentinel-mgmt-proxy.socket did not listen on the new hotspot address, so the dashboard could not have been opened there. First ' ~ how_to_offer ~ '. Then change the address here again.',
   'termpwchanged':'Terminal password set.','badtermcurrent':'Current terminal password is incorrect.',
   'termtooshort':'Terminal password must be at least 8 characters.','termmismatch':'Terminal passwords do not match.',
-  'readonly':'Read-only mode — change not saved.'} %}
+  'readonly':'Read-only mode — change not saved.',
+  'pwlocked':'Too many wrong passwords — the password was not changed. Wait a while, then try again.'} %}
 {% if msg and notes.get(msg) %}
-<div class="banner {{ 'err' if msg in ('badcurrent','tooshort','mismatch','invalid','provinvalid','mgmtinvalid','readonly','badtermcurrent','termtooshort','termmismatch') else ('warn' if msg in ('provwarn','mgmtwarn') else '') }}">{{ notes[msg] }}</div>
+<div class="banner {{ 'err' if msg in ('badcurrent','tooshort','mismatch','invalid','provinvalid','mgmtinvalid','mgmtforward','readonly','badtermcurrent','termtooshort','termmismatch','pwlocked') else ('warn' if msg in ('provwarn','mgmtwarn') else '') }}">{{ notes[msg] }}</div>
 {% endif %}
 
 <div class="panel">
@@ -49,7 +51,7 @@
       {% if pins.nmap_timeout %}<span class="muted">(env-pinned)</span>{% endif %}</label>
     <label>Default Wi-Fi monitor interface
       <input type="text" name="wifi_iface" value="{{ cfg.wifi_iface }}" maxlength="32"
-             pattern="[A-Za-z0-9._:-]*" placeholder="blank = auto-detect by chipset"
+             pattern="[A-Za-z0-9._:\-]*" placeholder="blank = auto-detect by chipset"
              {{ 'disabled' if pins.wifi_iface }}>
       {% if pins.wifi_iface %}<span class="muted">(env-pinned)</span>{% endif %}
       <span class="muted" style="font-size:12px">Default adapter for Wi-Fi scans; blank auto-detects the RTL8188EUS USB adapter.</span></label>
@@ -76,49 +78,79 @@
   </form>
 </div>
 
+{# What the two switches amount to: the state of the services behind them
+   (provisioning_discovery.service_status). Without it, say only what is known. #}
+{% set svc = hotspot_services if hotspot_services is defined and hotspot_services else {} %}
+{% macro svc_pill(st, on) %}
+{% if st %}<span class="pill" style="{{ 'color:#34D399;border-color:#1f5a4a' if st.level == 'ok' else ('color:#FF9B3D;border-color:#6b4a1f' if st.level == 'warn' else '') }}">{{ st.label }}{% if st.iface %} on {{ st.iface }}{% endif %}</span>
+{% else %}<span class="pill">{{ 'SWITCHED ON' if on else 'OFF' }}</span>{% endif %}
+{% endmacro %}
+{% macro svc_notes(st, on, unit) %}
+{% if st %}{% for n in st.notes %}<p class="svc-note" style="font-size:12px;max-width:640px;color:#FF9B3D">{{ n }}</p>{% endfor %}
+{% elif on %}<p class="muted" style="font-size:12px;max-width:640px">The switch only saves your choice; <span class="mono">{{ unit }}</span> has to be installed and running to act on it.</p>{% endif %}
+{% endmacro %}
+{# How a switch stood when this page was loaded. The server leaves a switch alone that still
+   stands so: the front panel may have moved it since. Touching the box always counts. #}
+{% macro stood(name, on) %}<input type="hidden" name="{{ name }}_was" value="{{ 1 if on else 0 }}">{% endmacro %}
 <div class="panel" id="provisioning">
-  <h2>Network / Provisioning <span class="pill" style="{{ 'color:#34D399;border-color:#1f5a4a' if prov.provisioning_enabled else '' }}">{{ 'ON' if prov.provisioning_enabled else 'OFF' }}</span></h2>
+  <h2>Network / Provisioning {{ svc_pill(svc.provisioning, prov.provisioning_enabled) }}</h2>
+  {{ svc_notes(svc.provisioning, prov.provisioning_enabled, 'sentinel-provisioning.service') }}
   <p class="muted" style="font-size:12px;max-width:640px">
     Headless Wi-Fi setup for when the Pi has no internet. <b>Ships disabled.</b> When
     enabled <b>and the Pi is genuinely offline</b>, it raises a temporary Wi-Fi hotspot
-    whose captive portal lets you join a network and open the dashboard. It never touches
-    a working connection, never runs the hotspot and a client link at the same time, and
-    always falls back to the hotspot on failure. Configure it here <b>while online</b>; it
-    activates on a future offline event. Nothing here changes the Pi until you turn it on.
+    whose captive portal lets you join a network and open the dashboard. It never ends the
+    Pi's main connection, nor one that somebody is logged in over. If the chosen adapter is
+    on another network, that link ends only when no other adapter is free. It never uses one
+    adapter for the hotspot and for the Pi's own network at the same time. When joining a
+    network fails, the hotspot comes back. Now and then it pauses for about a minute, so that
+    the Pi can rejoin a network it knows. If there is still no internet then, it comes back.
+    Configure it here <b>while online</b>; it activates on a future offline event. Nothing
+    here changes the Pi until you turn it on.
   </p>
   {% set poff = readonly %}
   <form method="post" action="/settings/provisioning#provisioning"
         style="display:flex;flex-direction:column;gap:12px;max-width:520px">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
 
+    {{ stood('provisioning_enabled', prov.provisioning_enabled) }}
     <label style="font-weight:600">
       <input type="checkbox" name="provisioning_enabled" value="1"
+             onchange="this.form.provisioning_enabled_was.value = ''"
              {{ 'checked' if prov.provisioning_enabled }}
              {{ 'disabled' if poff or not prov.ap_password_set }}>
       Enable provisioning (master switch)
       {% if not prov.ap_password_set %}<span class="muted">(set an AP password first)</span>{% endif %}
     </label>
 
+    {# wlanN can name another adapter after a reboot, so a saved choice is found by MAC #}
+    {% set pick = namespace(prov='', mgmt='') %}
+    {% for name, i in prov_ifaces.items() if i.mac %}
+      {% if i.mac == prov.ap_iface_mac %}{% set pick.prov = name %}{% endif %}
+      {% if i.mac == mgmt.mgmt_ap_iface_mac %}{% set pick.mgmt = name %}{% endif %}
+    {% endfor %}
+    {% if not prov.ap_iface_mac and prov.ap_ifname in prov_ifaces %}{% set pick.prov = prov.ap_ifname %}{% endif %}
+    {% if not mgmt.mgmt_ap_iface_mac and mgmt.mgmt_ap_ifname in (mgmt_ifaces | map(attribute='iface') | list) %}{% set pick.mgmt = mgmt.mgmt_ap_ifname %}{% endif %}
     <label>Hotspot interface
       <select name="ap_ifname" {{ 'disabled' if poff }}>
         {% for name, i in prov_ifaces.items() %}
-          <option value="{{ name }}" {{ 'selected' if name == prov.ap_ifname }}
-                  {{ 'disabled' if not i.ap_capable }}>
-            {{ name }}{% if not i.ap_capable %} — not AP-capable{% elif i.reserved_reason %} — reserved{% endif %}</option>
+          <option value="{{ name }}" {{ 'selected' if name == pick.prov }}
+                  {{ 'disabled' if not i.ap_capable and name != pick.prov }}>
+            {{ name }}{% if i.driver %} · {{ 'USB' if i.usb else 'onboard' }} {{ i.driver }}{% endif %}{% if i.mac %} · {{ i.mac }}{% endif %}{% if not i.ap_capable %} — not AP-capable{% elif i.reserved_reason %} — reserved{% endif %}</option>
         {% endfor %}
-        {% if prov.ap_ifname not in prov_ifaces %}
-          <option value="{{ prov.ap_ifname }}" selected>{{ prov.ap_ifname }} (not detected now)</option>
+        {% if not pick.prov %}
+          <option value="__KEEP__" selected>{{ prov.ap_ifname }} (not detected now)</option>
         {% endif %}
       </select>
-      <span class="muted" style="font-size:12px">Onboard <span class="mono">wlan0</span> by default. The hotspot only runs while offline, so it won't disturb your uplink.</span></label>
+      <span class="muted" style="font-size:12px">The choice sticks to this adapter, also when it gets another <span class="mono">wlan</span> number. The hotspot only runs while offline, so it won't disturb your uplink. If the adapter is missing or in use then, another free one carries the hotspot.</span></label>
 
     <label>Hotspot name (SSID)
       <input type="text" name="ap_ssid" value="{{ prov.ap_ssid }}" maxlength="32" {{ 'disabled' if poff }}></label>
 
-    <label>Hotspot password (WPA2, 8–63 chars)
-      <input type="password" name="ap_password" autocomplete="new-password" maxlength="63"
+    <label>Hotspot password (WPA2, 12–63 chars)
+      <input type="password" name="ap_password" autocomplete="new-password" minlength="12" maxlength="63"
              placeholder="{{ '•••••••• (set — leave blank to keep)' if prov.ap_password_set else 'required before enabling' }}"
              {{ 'disabled' if poff }}>
+      {% if prov.ap_password_weak %}<span class="pw-weak" style="font-size:12px;color:#FF9B3D">The stored password still works, but it is easy to crack: {{ prov.ap_password_weak }}. Three or four unrelated words make a good one.</span>{% endif %}
       <span class="muted" style="font-size:12px">Stored owner-only on the Pi; never shown back in full. Leave blank to keep the current one.</span></label>
 
     <label><input type="checkbox" name="ap_hidden" value="1" {{ 'checked' if prov.ap_hidden }} {{ 'disabled' if poff }}>
@@ -147,12 +179,12 @@
 
     <label>Connectivity probe URL
       <input type="text" name="probe_url" value="{{ prov.probe_url }}" maxlength="200" {{ 'disabled' if poff }}>
-      <span class="muted" style="font-size:12px">A short request that confirms real internet (not just a link). Default returns HTTP 204.</span></label>
+      <span class="muted" style="font-size:12px">A short request that confirms real internet (not just a link). The default answers with an empty HTTP 204, which also tells a hotel or campus sign-in page from real internet; another address can't always do that.</span></label>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap">
       <label>Friendly hostname
         <input type="text" name="friendly_hostname" value="{{ prov.friendly_hostname }}" maxlength="64"
-               pattern="[A-Za-z0-9.-]*" style="width:180px" {{ 'disabled' if poff }}></label>
+               pattern="[A-Za-z0-9.\-]*" style="width:180px" {{ 'disabled' if poff }}></label>
       <label>Dashboard port
         <input type="number" name="dashboard_port" value="{{ prov.dashboard_port }}" min="1" max="65535"
                style="width:110px" {{ 'disabled' if poff }}></label>
@@ -162,7 +194,7 @@
       Show an “Open Dashboard” link on the portal</label>
     <label><input type="checkbox" name="dashboard_on_ap" value="1" {{ 'checked' if prov.dashboard_on_ap }} {{ 'disabled' if poff }}>
       Expose the dashboard on the hotspot
-      <span class="muted" style="font-size:12px">The dashboard currently binds localhost only, so the portal link is hidden by default. Tick this to <b>broaden its bind to all interfaces</b> — a conscious, reversible change — so you can reach it from a phone on the hotspot. Leave off if you only want Wi-Fi setup.</span></label>
+      <span class="muted" style="font-size:12px">The dashboard itself listens on this Pi only. Tick this and the setup page's service passes requests to <span class="mono">{{ prov.ap_ip }}:{{ prov.dashboard_port }}</span> on to it, so a phone on this hotspot, and nobody else, can open the login. The web terminal is not passed on. Leave off if you only want Wi-Fi setup.</span></label>
 
     {% if readonly %}<p class="muted" style="font-size:12px">Read-only mode — provisioning settings are locked.</p>{% endif %}
     <button class="btn primary" type="submit" style="align-self:flex-start" {{ 'disabled' if poff }}>Save provisioning</button>
@@ -170,16 +202,20 @@
 </div>
 
 <div class="panel" id="mgmt-ap">
-  <h2>Management hotspot <span class="pill" style="{{ 'color:#34D399;border-color:#1f5a4a' if mgmt.mgmt_ap_enabled else '' }}">{{ 'ON' if mgmt.mgmt_ap_enabled else 'OFF' }}</span></h2>
+  <h2>Management hotspot {{ svc_pill(svc.mgmt, mgmt.mgmt_ap_enabled) }}</h2>
+  {{ svc_notes(svc.mgmt, mgmt.mgmt_ap_enabled, 'sentinel-mgmt-ap.service') }}
   <p class="muted" style="font-size:12px;max-width:640px">
     An always-on Wi-Fi network — on a <b>dedicated Wi-Fi adapter</b> (a spare USB dongle,
     or the Pi's onboard chip when it isn't your uplink) — so you can reach this
-    dashboard from your phone <b>at any time, even when the Pi is offline</b>. Unlike
+    dashboard from your phone <b>even when the Pi is offline</b>. Unlike
     provisioning above, it is a normal management network (no captive portal, no DNS
-    hijack) and it stays up regardless of internet. <b>Ships disabled.</b> It <b>never</b>
-    runs on <span class="mono">wlan0</span> or the interface carrying your uplink/SSH — if
-    the chosen adapter is missing, busy, or unsafe, the hotspot simply does not come up
-    (there is no fallback). Nothing here changes the Pi until you turn it on.
+    hijack), with or without internet. <b>Ships disabled.</b> It <b>never</b>
+    runs on the interface carrying your uplink/SSH — if the chosen adapter is missing,
+    busy, or unsafe, the hotspot simply does not come up (there is no fallback). While the
+    Pi is on no network and only this adapter can join one it knows, that network goes
+    first: the hotspot waits a few minutes for it, and later makes way now and then. A change
+    saved while it is up restarts it, so phones have to reconnect. Nothing here changes
+    the Pi until you turn it on.
   </p>
   {% set moff = readonly %}
   {% set mgmt_selectable = mgmt_ifaces | selectattr('selectable') | list %}
@@ -187,8 +223,10 @@
         style="display:flex;flex-direction:column;gap:12px;max-width:520px">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
 
+    {{ stood('mgmt_ap_enabled', mgmt.mgmt_ap_enabled) }}
     <label style="font-weight:600">
       <input type="checkbox" name="mgmt_ap_enabled" value="1"
+             onchange="this.form.mgmt_ap_enabled_was.value = ''"
              {{ 'checked' if mgmt.mgmt_ap_enabled }}
              {{ 'disabled' if moff or not mgmt.mgmt_ap_password_set or not mgmt.mgmt_ap_ifname }}>
       Enable management hotspot (master switch)
@@ -200,14 +238,15 @@
       <select name="mgmt_ap_ifname" {{ 'disabled' if moff }}>
         <option value="">— choose a dedicated Wi-Fi adapter —</option>
         {% for i in mgmt_ifaces %}
-          <option value="{{ i.iface }}" {{ 'selected' if i.selected }} {{ 'disabled' if not i.selectable }}>
+          <option value="{{ i.iface }}" {{ 'selected' if i.iface == pick.mgmt }}
+                  {{ 'disabled' if not i.selectable and i.iface != pick.mgmt }}>
             {{ i.iface }}{% if i.mac %} · {{ i.mac }}{% endif %}{% if i.usb_path %} · usb {{ i.usb_path }}{% endif %}{% if i.note %} — {{ i.note }}{% endif %}</option>
         {% endfor %}
-        {% if mgmt.mgmt_ap_ifname and mgmt.mgmt_ap_ifname not in (mgmt_ifaces | map(attribute='iface') | list) %}
-          <option value="{{ mgmt.mgmt_ap_ifname }}" selected>{{ mgmt.mgmt_ap_ifname }} (not detected now)</option>
+        {% if mgmt.mgmt_ap_ifname and not pick.mgmt %}
+          <option value="__KEEP__" selected>{{ mgmt.mgmt_ap_ifname }} (not detected now)</option>
         {% endif %}
       </select>
-      <span class="muted" style="font-size:12px">Two identical dongles are told apart by MAC + USB port. <span class="mono">wlan0</span> and the uplink/SSH interface are never selectable.</span></label>
+      <span class="muted" style="font-size:12px">Two identical dongles are told apart by MAC + USB port, and the choice sticks to the adapter, also when it gets another <span class="mono">wlan</span> number. The uplink/SSH interface is never selectable.{% if mgmt.mgmt_ap_ifname and not mgmt.mgmt_ap_iface_mac %} <b>The present choice was saved by name only: check that it is the right adapter and save once more to pin it.</b>{% endif %}</span></label>
     {% if not mgmt_selectable %}
       <p class="muted" style="font-size:12px">No free AP-capable Wi-Fi adapter is available right now (every one is the uplink/SSH interface or busy). Plug in a spare USB dongle, or free the onboard chip, and reload.</p>
     {% endif %}
@@ -215,10 +254,11 @@
     <label>Hotspot name (SSID)
       <input type="text" name="mgmt_ap_ssid" value="{{ mgmt.mgmt_ap_ssid }}" maxlength="32" {{ 'disabled' if moff }}></label>
 
-    <label>Hotspot password (WPA2, 8–63 chars)
-      <input type="password" name="mgmt_ap_password" autocomplete="new-password" maxlength="63"
+    <label>Hotspot password (WPA2, 12–63 chars)
+      <input type="password" name="mgmt_ap_password" autocomplete="new-password" minlength="12" maxlength="63"
              placeholder="{{ '•••••••• (set — leave blank to keep)' if mgmt.mgmt_ap_password_set else 'required before enabling' }}"
              {{ 'disabled' if moff }}>
+      {% if mgmt.mgmt_ap_password_weak %}<span class="pw-weak" style="font-size:12px;color:#FF9B3D">The stored password still works, but it is easy to crack: {{ mgmt.mgmt_ap_password_weak }}. Three or four unrelated words make a good one.</span>{% endif %}
       <span class="muted" style="font-size:12px">Stored owner-only on the Pi; never shown back in full. Leave blank to keep the current one.</span></label>
 
     <label><input type="checkbox" name="mgmt_ap_hidden" value="1" {{ 'checked' if mgmt.mgmt_ap_hidden }} {{ 'disabled' if moff }}>
@@ -232,17 +272,17 @@
         <input type="number" name="mgmt_ap_prefix" value="{{ mgmt.mgmt_ap_prefix }}" min="8" max="30"
                style="width:90px" {{ 'disabled' if moff }}></label>
     </div>
-    <p class="muted" style="font-size:12px">Reach the dashboard at <span class="mono">http://{{ mgmt.mgmt_ap_ip }}:8000</span>{% if mgmt.mgmt_ap_hostname %} or <span class="mono">http://{{ mgmt.mgmt_ap_hostname }}:8000</span>{% endif %} once connected. Must not clash with the provisioning subnet.</p>
+    <p class="muted" style="font-size:12px">{% if dashboard_at %}Reach the dashboard at <span class="mono">http://{{ dashboard_at }}</span>{% if mgmt.mgmt_ap_hostname %} or <span class="mono">http://{{ mgmt.mgmt_ap_hostname }}:{{ dashboard_at.split(':')[1] }}</span>{% endif %} once connected.{% elif forwarder %}The dashboard cannot be opened at this address: it is offered on <span class="mono">{{ forwarder | join(' and ') }}</span>.{% else %}The dashboard can be opened over this hotspot only while <span class="mono">sentinel-mgmt-proxy.socket</span> runs. It was not found running.{% endif %} Must not clash with the provisioning subnet.</p>
 
     <label>Friendly hostname
       <input type="text" name="mgmt_ap_hostname" value="{{ mgmt.mgmt_ap_hostname }}" maxlength="64"
-             pattern="[A-Za-z0-9.-]*" style="width:200px" {{ 'disabled' if moff }}></label>
+             pattern="[A-Za-z0-9.\-]*" style="width:200px" {{ 'disabled' if moff }}></label>
 
     <label><input type="checkbox" name="share_internet" value="1" {{ 'checked' if mgmt.share_internet }} {{ 'disabled' if moff }}>
       Share internet to hotspot clients
-      <span class="muted" style="font-size:12px">Off by default (management only — your phone keeps its own data and just reaches the Pi). Tick to NAT hotspot clients out through the Pi's current uplink.</span></label>
+      <span class="muted" style="font-size:12px">Off by default (management only — your phone keeps its own data and just reaches the Pi; anything it sends further is dropped). Tick to NAT hotspot clients out through the Pi's current uplink.</span></label>
 
-    <p class="muted" style="font-size:12px">To reach the dashboard over this hotspot, also tick <b>“Expose the dashboard on the hotspot”</b> in the provisioning section above (it broadens the dashboard bind beyond localhost).</p>
+    <p class="muted" style="font-size:12px">The dashboard is offered on this hotspot by <span class="mono">sentinel-mgmt-proxy.socket</span>, which has to be installed too. The “Expose the dashboard” box in the provisioning section above is for the setup hotspot only.</p>
 
     {% if readonly %}<p class="muted" style="font-size:12px">Read-only mode — management hotspot settings are locked.</p>{% endif %}
     <button class="btn primary" type="submit" style="align-self:flex-start" {{ 'disabled' if moff }}>Save management hotspot</button>

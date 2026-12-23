@@ -30,9 +30,9 @@ _ENV_PINS = {
     "authorized_lab": "SENTINEL_AUTHORIZED_LAB",
 }
 
-# On this single-maintainer appliance the dashboard defaults to lab-authorized
-# (offensive modules allowed), controllable by the Settings toggle. The CLI keeps
-# its stricter double gate (needs --i-am-authorized / SENTINEL_AUTHORIZED too).
+# On this single-maintainer appliance the lab counts as authorized (intrusive checks run,
+# inside the scope) unless the Settings toggle or the environment says otherwise. The
+# command line goes by the same setting.
 _DEFAULT_AUTHORIZED_LAB = True
 
 _IFACE_RE = re.compile(r"^[A-Za-z0-9._:-]{0,32}$")   # "" = auto-detect
