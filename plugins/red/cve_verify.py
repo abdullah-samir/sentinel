@@ -93,6 +93,9 @@ _MISSED_NOTE_KEY = "cve_verify.missed_note"      # the run's one Finding about t
 
 _NEGATIVE_TAG = "tested-negative"
 _NEGATIVE_TEXT = "A CVE-specific check ran against this port and did not confirm it."
+_POSITIVE_TEXT = "A CVE-specific check ran against this port and confirmed it."
+# What core.vuln.match says against a match by version; a confirmed check settles it.
+_DOUBT_TAGS = ("backport-possible", "conditional", "client-only")
 
 
 def _gate_ok(ctx) -> bool:
@@ -335,6 +338,7 @@ class CveVerify(Module):
             return NOT_CONFIRMED
         self._fact(ctx, {"host": host, "port": port, "cve": v["cve"],
                          "verified": True, "state": "confirmed"}, 0.95)
+        self._mark_confirmed(ctx, v)
         ctx.store.add_finding(
             module=self.manifest.name, type="vuln_confirmed", severity=Severity.HIGH,
             target=host,
@@ -355,14 +359,26 @@ class CveVerify(Module):
                  and f"cve:{v['cve']}" in f.tags]
         return sorted(found, key=lambda f: f"port:{v['port']}" not in f.tags)
 
+    def _version_matches(self, ctx, v) -> list:
+        """blue.vuln_match's own findings about this CVE on this very port."""
+        return [f for f in self._reported(ctx, v)
+                if f.module == "blue.vuln_match" and f"port:{v['port']}" in f.tags]
+
     def _mark_negative(self, ctx, v) -> None:
         """Say in the version match itself that a check did not confirm it. It stays listed:
         not confirmed is not cleared. What nuclei found by another template is left alone."""
-        for f in self._reported(ctx, v):
-            if f.module == "blue.vuln_match" and f"port:{v['port']}" in f.tags \
-                    and not {"nuclei", _NEGATIVE_TAG} & set(f.tags):
+        for f in self._version_matches(ctx, v):
+            if not {"nuclei", _NEGATIVE_TAG} & set(f.tags):
                 f.detail = f"{f.detail} {_NEGATIVE_TEXT}".strip()
                 f.tags.append(_NEGATIVE_TAG)
+
+    def _mark_confirmed(self, ctx, v) -> None:
+        """Take the doubts off the version match: the correlation rules leave a doubtful
+        one out, and a proven KEV hole must not be missing there."""
+        for f in self._version_matches(ctx, v):
+            if _POSITIVE_TEXT not in f.detail:
+                f.detail = f"{f.detail} {_POSITIVE_TEXT}".strip()
+            f.tags = [t for t in f.tags if t not in _DOUBT_TAGS]
 
     @staticmethod
     def _port_record(ctx, host, port) -> dict:
@@ -463,8 +479,11 @@ class CveVerify(Module):
         # (info is a CVE without a score, which says nothing.)
         severity = max((f.severity for f in reported if f.severity != "info"),
                        key=lambda s: SEVERITY_RANK.get(s, 0), default=Severity.MEDIUM)
-        confirmed = any(f.type == "vuln_confirmed" or "nuclei" in f.tags for f in reported)
-        by_version = all(f.module == "blue.vuln_match" for f in reported) and not confirmed
+        # (A generic nuclei sweep may rest on the version too: no confirmation, but more than
+        # our own comparison.)
+        confirmed = any(f.type == "vuln_confirmed" for f in reported)
+        by_version = all(f.module == "blue.vuln_match" and "nuclei" not in f.tags
+                         for f in reported)
         cpe = next((t for f in reported for t in f.tags if t.startswith("cpe:")), "")
         self._fact(ctx, {"host": v["host"], "port": v["port"], "cve": v["cve"],
                          "exploit_available": True, "exploit_count": len(hits)}, 0.7)

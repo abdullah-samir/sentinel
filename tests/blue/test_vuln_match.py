@@ -201,6 +201,7 @@ def test_a_client_cve_is_low_and_never_takes_the_place_of_a_server_one(tmp_path)
     vuln, rollup = [f for f in store.findings() if f.type.startswith("vuln")]
     assert "cve:CVE-2024-0002" in vuln.tags and vuln.severity == "high"
     assert rollup.title == "1 additional lower-priority CVE(s) — OpenSSH (22/tcp)"
+    assert ", client only)" in rollup.detail             # why a high score is minor here
     ctx, store, kb2 = _ctx(tmp_path, _cfg(tmp_path, tmp_path / "vuln.sqlite"), assets=[
         {"ip": "10.0.0.5", "open_ports": [22], "ports": [port]}])
     VulnMatch().run(ctx)

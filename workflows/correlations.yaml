@@ -191,9 +191,9 @@ rules:
     narrative: >-
       The service on port {port} of {host} reports a version that is listed as open to
       {cve}, and attackers are known to use that hole. It only applies to certain platforms
-      or configurations, and this scan did not check whether this host is one of them. Check
-      that first (the CVE's description names the condition); if it applies, update the
-      service or keep it off the network until you have.
+      or configurations, and the version does not show whether this host is one of them.
+      Check that first (the CVE's description names the condition); if it applies, update
+      the service or keep it off the network until you have.
     clauses:
       - select: finding
         type: vuln

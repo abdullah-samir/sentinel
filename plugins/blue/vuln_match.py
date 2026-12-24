@@ -276,7 +276,8 @@ class VulnMatch(Module):
             cut = sum(1 for m in remaining if surfaces(m) and not m.client_only)
             listed = ", ".join(
                 f"{m.cve} ({'no score' if m.cvss_base is None else m.cvss_base}"
-                f"{', KEV' if m.kev else ''})" for m in remaining)
+                f"{', KEV' if m.kev else ''}{', client only' if m.client_only else ''})"
+                for m in remaining)
             ctx.store.add_finding(
                 module=self.manifest.name, type="vuln_rollup", severity=Severity.INFO,
                 target=host,

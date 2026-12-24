@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from core import projectdiscovery as cv_tools
-from core import registry
+from core import correlate, registry
 from core.baseline import RunRecord
 from core.config import Config
 from core.enrichment import options_for_profile, resolve_options
@@ -141,6 +141,25 @@ def test_a_negative_check_is_noted_in_the_cve_finding(tmp_path, monkeypatch):
     assert not any("tested-negative" in f.tags or "did not confirm" in f.detail for f in others)
 
 
+def test_a_confirmed_check_takes_the_doubts_off_the_version_match(tmp_path, monkeypatch):
+    # the KEV rules leave doubtful matches out: a proven one must be in
+    _template(tmp_path, "CVE-2021-1234")
+    _nuclei(monkeypatch, {"CVE-2021-1234": "https://10.77.1.7:443/x"})
+    ctx, store = _ctx(tmp_path, Config(root=tmp_path))
+    _seed_vuln(ctx)
+    doubts = ["kev", "conditional", "backport-possible"]
+    proven, other = _report_vuln(store, tags=doubts), _report_vuln(store, port=8443, tags=doubts)
+    CveVerify().run(ctx)
+    assert proven.tags == ["vuln", "cve:CVE-2021-1234", "port:443", "kev"]
+    assert proven.detail.endswith("A CVE-specific check ran against this port and confirmed it.")
+    assert set(doubts) <= set(other.tags) and other.detail == "Potential match."
+    rules = correlate.load_rules(Config(root=REPO))
+    chain, = correlate.evaluate(rules, [asdict(proven)], [Fact(
+        run_id="r", kind="service", key="10.77.1.7|443|tcp",
+        attributes={"host": "10.77.1.7", "port": 443})])
+    assert (chain.rule_id, chain.severity) == ("kev_exposed_service", "critical")
+
+
 def test_a_check_that_failed_is_not_a_negative_one(tmp_path, monkeypatch):
     _template(tmp_path, "CVE-2021-1234")
     _nuclei(monkeypatch, rc=1)
@@ -162,7 +181,10 @@ def test_a_check_that_failed_is_not_a_negative_one(tmp_path, monkeypatch):
                                "severity": "high"}], "high", "on 10.77.1.7", False),
     ([{"module": "red.nse_enum", "type": "nse_vuln", "severity": "high"}], "high",
      "(potential match on 10.77.1.7)", False),
-], ids=["unknown", "low", "no-score", "worst-port", "confirmed", "nse"])
+    # a generic nuclei sweep may have gone by the version as well
+    ([{"severity": "high", "tags": ["nuclei", "cpe:acme:httpd:1.0"]}], "high",
+     "(potential match on 10.77.1.7)", False),
+], ids=["unknown", "low", "no-score", "worst-port", "confirmed", "nse", "nuclei"])
 def test_a_public_exploit_is_rated_like_its_cve(tmp_path, monkeypatch, seen, severity, title,
                                                 by_version):
     _no_nuclei(monkeypatch)
@@ -170,7 +192,7 @@ def test_a_public_exploit_is_rated_like_its_cve(tmp_path, monkeypatch, seen, sev
     ctx, store = _ctx(tmp_path, Config(root=tmp_path))
     _seed_vuln(ctx)
     for f in seen:
-        _report_vuln(store, tags=["cpe:acme:httpd:1.0"], **f)
+        _report_vuln(store, **{"tags": ["cpe:acme:httpd:1.0"], **f})
     CveVerify().run(ctx)
     ex, = [f for f in store.findings() if f.type == "exploit_available"]
     assert ex.severity == severity
