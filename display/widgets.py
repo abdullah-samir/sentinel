@@ -199,12 +199,20 @@ def _depth(d, s) -> None:                   # layers, one below the other
         _path(d, s, [(.8, y), (6, y + 2.6), (11.2, y)], 1.2)
 
 
+def _heat(d, s) -> None:                    # a thermometer
+    d.rounded_rectangle([4.1 * s, .4 * s, 7.9 * s, 9 * s], 1.9 * s, outline=255,
+                        width=round(1.1 * s))
+    _path(d, s, [(6, 4.4), (6, 8)], 1.4)
+    _dot(d, s, 6, 9.1, 2.7)
+
+
 ICONS = {"pad": _pad, "phone": _phone, "wifi": _wifi, "broadcast": _broadcast,
          "warning": _warning, "bolt": _bolt, "lock": _lock, "check": _check, "cross": _cross,
          "radar": _radar, "shield": _shield, "code": _code, "stop": _stop, "eye": _eye,
          "list": _list, "device": _device, "change": _change, "clock": _clock,
          "calendar": _calendar, "globe": _globe, "data": _data, "gear": _gear, "play": _play,
-         "again": _again, "power": _power, "target": _target, "depth": _depth}
+         "again": _again, "power": _power, "target": _target, "depth": _depth,
+         "heat": _heat}
 
 
 @lru_cache(maxsize=256)

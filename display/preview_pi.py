@@ -53,8 +53,8 @@ def add(show, over) -> None:
                      for unit, title, about in SERVICES)
     services = (*services[:7], replace(services[7], state="inactive", wanted=False, since=None),
                 services[8], replace(services[9], state="inactive", installed=False, since=None))
-    fine = replace(MODEL, network=NETWORK, services=services, feeds=feeds(), tools=LOST + TOOLS,
-                   about=ABOUT, powers=("dashboard", "restart", "off"))
+    fine = replace(MODEL, services=services, feeds=feeds(), tools=LOST + TOOLS, about=ABOUT,
+                   powers=("dashboard", "restart", "off"))
     scanning = Running("Full audit", "192.0.2.0/24", NOW - timedelta(minutes=12), began="x")
     busy = replace(fine, running=scanning)
     broken = replace(fine, services=(services[0], services[1], replace(

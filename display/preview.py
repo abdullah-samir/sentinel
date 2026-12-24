@@ -20,6 +20,7 @@ from display.keys import KEYS
 from display.model import (ABSENT, IN_USE, UP, Hotspot, Job, Join, Model, Outcome, Running, Scan,
                            System)
 from display.pages import Clock, Frame, Page, View, compose, discover
+from display.preview_pi import NETWORK
 from display.preview_scan import PRESETS
 from display.words import plain
 
@@ -39,7 +40,8 @@ SYSTEM = System((("wlan0", "192.0.2.17"), ("wlan1", "10.42.1.1"), ("tailscale0",
 UNITS = {unit: {"installed": True, "active": True} for unit in actions.UNITS.values()}
 KEY_PINS = dict(zip(KEYS, (5, 6, 13, 19, 21)))
 MODEL = Model("192.0.2.17", "wlan0", True, SETUP, MGMT, UNITS, SCAN, None, SYSTEM, ready=True,
-              target="192.0.2.0/24", keys=KEY_PINS, presets=PRESETS, networks=("192.0.2.0/24",))
+              target="192.0.2.0/24", keys=KEY_PINS, presets=PRESETS, networks=("192.0.2.0/24",),
+              network=NETWORK)
 NOTE = ("The switch is saved, but nothing on this Pi acts on it: sentinel-provisioning.service "
         "is not installed, so no hotspot will appear. deploy/README.md says how to install it.")
 
@@ -90,19 +92,19 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
         return replace(MODEL, mgmt=replace(MGMT, **more))
 
     out.append(("splash", lambda: overlays.splash(CLOCK)))
-    show("home", "home")
-    show("home-scanning", "home", replace(MODEL, running=scanning))
-    show("home-over-an-hour", "home", replace(MODEL, running=long))
-    show("home-large-numbers", "home", replace(MODEL, scan=big, address="192.168.178.234"))
-    show("home-first-start", "home", replace(off, needs_setup=True, keys={}, scan=None))
-    show("home-button-stuck", "home", replace(MODEL, needs_setup=True, setup_left=True, keys={},
-                                              stuck=(21,)))
-    show("home-no-buttons", "home", replace(MODEL, buttons=False, keys={},
-                                            provisioning=Hotspot(), mgmt=Hotspot()))
-    show("home-offline", "home", replace(
+    show("overview", "overview")
+    show("overview-scanning", "overview", replace(MODEL, running=scanning))
+    show("overview-over-an-hour", "overview", replace(MODEL, running=long))
+    show("overview-large-numbers", "overview", replace(MODEL, scan=big, address="192.168.178.234"))
+    show("overview-first-start", "overview", replace(off, needs_setup=True, keys={}, scan=None))
+    show("overview-button-stuck", "overview", replace(
+        MODEL, needs_setup=True, setup_left=True, keys={}, stuck=(21,)))
+    show("overview-no-buttons", "overview", replace(
+        MODEL, buttons=False, keys={}, provisioning=Hotspot(), mgmt=Hotspot()))
+    show("overview-offline", "overview", replace(
         MODEL, address="", interface="", online=False, system=replace(SYSTEM, throttled=0x50005),
         provisioning=replace(SETUP, label="NO HOTSPOT", level="warn")))
-    show("home-named-cut-short", "home", replace(MODEL, name="Lab box", scan=cut_short))
+    show("overview-named-cut-short", "overview", replace(MODEL, name="Lab box", scan=cut_short))
 
     show("provisioning-ready", "provisioning")
     show("provisioning-off", "provisioning", off)
@@ -182,10 +184,8 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
             ("setup-saving", done, {"lit": "ok"}, (), .5)):
         over(name, lambda found=found, more=more: _setup(found, **more),
              replace(MODEL, stuck=stuck), held)
-    out.append(("ambient", lambda: overlays.ambient(MODEL, CLOCK)))
-    out.append(("ambient-later", lambda: overlays.ambient(
-        replace(MODEL, running=scanning), Clock(NOW + timedelta(minutes=5), 0))))
-    out.append(("broken-page", lambda: overlays.broken("Scan", (3, len(pages)))))
+    scan = next(i for i, p in enumerate(pages) if p.name == "scan")
+    out.append(("broken-page", lambda: overlays.broken("Scan", (scan, len(pages)))))
     for info in pkgutil.iter_modules(display.__path__):
         if info.name.startswith("preview_"):
             importlib.import_module(f"display.{info.name}").add(show, over)

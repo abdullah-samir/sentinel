@@ -41,7 +41,7 @@ def place(target: str) -> str:
 
 @page
 class HistoryPage(Page):
-    name, title, order, source = "history", "History", 70, "past"
+    name, title, order, source = "history", "History", 110, "past"
     icon = "clock"
 
     def moving(self, m: Model) -> float:

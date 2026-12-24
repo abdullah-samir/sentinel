@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 
@@ -91,6 +91,16 @@ def ago(at: Optional[datetime], now: datetime) -> str:
     if minutes < 7 * 24 * 60:
         return f"{int(minutes // (24 * 60))} d ago"
     return local.strftime("%-d %b" if local.year == now.year else "%-d %b %Y")
+
+
+def moment(at: datetime, now: datetime) -> str:
+    """"14:02" for today, "Thu 22:10" for the last days, then the date."""
+    at = at.astimezone(now.tzinfo)
+    if at.date() == now.date():
+        return at.strftime("%H:%M")
+    if timedelta(0) < now - at < timedelta(days=6):
+        return at.strftime("%a %H:%M")
+    return at.strftime("%-d %b %H:%M" if at.year == now.year else "%-d %b %Y")
 
 
 def elapsed(since: Optional[datetime], now: datetime) -> str:

@@ -467,7 +467,7 @@ def test_the_first_and_the_last_day_there_is(config, year):
     put(config, "2026-03-14_10-00_quick-recon_aaaaaa", a_run(finished=year))
     m = Model(ready=True, scan=F.read_scan(Facts(config))["scan"])
     for zone in (-11, 0, 13):
-        for page in ("home", "scan"):
+        for page in ("overview", "scan"):
             text = written(page, m, now=datetime(2026, 3, 14, 14, 7,
                                                  tzinfo=timezone(timedelta(hours=zone))))
             assert "attention" in text and "2" in text
@@ -542,16 +542,18 @@ def test_the_real_reading_works_here_and_starts_nothing(config):
 
 
 @pytest.mark.parametrize("said, bits, words", [
-    ("throttled=0x0\n", 0, ""), ("throttled=0x50005\n", 0x50005, "now"),
-    ("throttled=0x50000", 0x50000, "since start"), ("throttled=0x20002", 0x20002, ""),
-    ("error", None, ""), ("", None, "")])
-def test_low_voltage(config, asked, monkeypatch, said, bits, words):
+    ("throttled=0x0\n", 0, {}),
+    ("throttled=0x50005\n", 0x50005, {"voltage": "now", "throttled": "now"}),
+    ("throttled=0x50000", 0x50000, {"voltage": "earlier", "throttled": "earlier"}),
+    ("throttled=0xA0002", 0xA0002, {"capped": "now", "heat": "earlier"}),
+    ("error", None, {}), ("", None, {})])
+def test_what_the_firmware_says_about_the_supply(config, asked, monkeypatch, said, bits, words):
     from display.model import System
     monkeypatch.setattr(F.shutil, "which", lambda name: f"/usr/bin/{name}")
     asked.answers.update({"get_throttled": said, "is-active": "active\n"})
     got = F.read_power(Facts(config))
     assert got == {"throttled": bits, "dashboard": "active"}
-    assert System(throttled=bits).undervoltage == words
+    assert System(throttled=bits).signs == words
 
 
 # --------------------------------------------------------------------------- #
@@ -590,7 +592,7 @@ class Wired:
 def test_what_a_page_shows_is_read_more_often_while_it_is_open(config):
     w = Wired(config)
     w.run(1)
-    w.facts.look_at("home")
+    w.facts.look_at("overview")
     n = w.run(60)
     assert n["status"] == 2 and n["power"] == 2 and n["switches"] >= 20 and n["scan"] >= 19
     w.facts.look_at("hotspot")
@@ -633,7 +635,7 @@ def test_a_switch_that_somebody_else_moved_is_asked_about_soon_but_not_all_the_t
     w = Wired(config)
     w.values["switches"] = {"mgmt": Hotspot(on=False)}
     w.values["status"] = {"status": {"mgmt": {"label": "OFF", "level": "off"}}}
-    w.facts.look_at("home")
+    w.facts.look_at("overview")
     w.run(4)
     w.values["switches"] = {"mgmt": Hotspot(on=True)}
     n = w.run(10)                                       # the service still says OFF

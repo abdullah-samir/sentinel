@@ -1,0 +1,33 @@
+// Sentinel — © 2026 Abdullah Samir. All rights reserved.
+//
+// Lets the front panel (display/README.md) start one more thing without a password: the repair
+// of the network connection, "Restart network" on its page Network. Without this file that row
+// is refused and says what is missing.
+//
+// Who: only what runs in the system service sentinel-panel.service, as the user sentinel. That
+// is the panel and what the panel starts, so also a scan that was started with its buttons. It
+// is not the dashboard, not its terminal, and nobody who is logged in.
+// What: only the start of sentinel-network-restart.service. Not its stop, no other service.
+// What that one does is fixed in two files of root's; the panel can pass nothing on to it.
+//
+// Install (polkit 124 or newer, for subject.system_unit; Debian 13 has 126), together with the
+// script and the unit: deploy/README.md, "Restart network on the panel".
+//   sudo install -o root -g root -m 0644 \
+//        ~/sentinel/deploy/polkit/52-sentinel-panel-network.rules /etc/polkit-1/rules.d/
+// polkit reads it at once, nothing has to be restarted. A mistake in it would be in
+//   journalctl -u polkit
+//
+// Remove:
+//   sudo rm /etc/polkit-1/rules.d/52-sentinel-panel-network.rules
+
+polkit.addRule(function(action, subject) {
+    if (subject.system_unit !== "sentinel-panel.service" || subject.user !== "sentinel") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") === "sentinel-network-restart.service" &&
+        action.lookup("verb") === "start") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

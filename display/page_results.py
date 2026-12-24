@@ -19,7 +19,7 @@ def reading(m: Model) -> bool:
 
 @page
 class ResultsPage(Page):
-    name, title, order, source = "results", "Results", 30, "report"
+    name, title, order, source = "results", "Results", 70, "report"
     icon = "warning"
 
     def moving(self, m: Model) -> float:

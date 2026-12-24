@@ -36,7 +36,7 @@ def message(m: Model, busy: bool) -> Optional[Outcome]:
 
 @page
 class ScanPage(Page):
-    name, title, order, source = "scan", "Scan", 20, "scan"
+    name, title, order, source = "scan", "Scan", 30, "scan"
     icon = "radar"
 
     def moving(self, m: Model) -> float:

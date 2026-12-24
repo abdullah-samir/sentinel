@@ -77,7 +77,7 @@ CHANGES = Changes(None, (
 
 
 def report(scan, **more) -> Report:
-    """A usual scan of a small network. ``scan``: its summary, as on Home."""
+    """A usual scan of a small network. ``scan``: its summary, as on Overview."""
     values = {"run_id": "2026-03-14_11-56_quick-scan_a1b2c3", "workflow": "quick_scan",
               "depth": "standard", "took": 754, "issues": (WAY_IN, SSH, TELNET, SHARE, HEADER, WPS),
               "devices": DEVICES, "air": 4,

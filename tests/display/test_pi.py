@@ -24,6 +24,7 @@ from display.facts import Facts
 from display.gfx import WIDTH, Canvas
 from display.model import (About, Feed, Job, Link, Network, Running, Service, Tool)
 from display.pages import Clock, Layout, Look, View, compose, discover
+from display.supply import SupplySheet
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_facts import asked, sysfs  # noqa: F401 - fixtures
 from tests.display.test_pages import check, edges, everything_written
@@ -578,7 +579,8 @@ def test_the_services_and_which_of_them_should_run(config, asked, started):  # n
     assert "down" in shown("system", replace(MODEL, services=tuple(got.values())))
     asked.answers.clear()
     m = replace(MODEL, services=P.read_services(Facts(config, sources=[]))["services"])
-    assert "fine" not in shown("system", m) and "down" not in shown("system", m)
+    text = shown("system", m).split("Services")[1]          # nobody knows
+    assert "fine" not in text and "down" not in text
 
 
 def test_what_provisioning_noted_is_compared_by_the_clock_of_that_time(
@@ -768,8 +770,14 @@ def test_the_rule_allows_the_panel_these_three_things_and_nothing_else():
 
 def test_the_new_sources_are_read_when_their_page_is_open():
     by = {s.name: s for s in F.all_sources()}
-    for chosen in PAGES:
+    for chosen in (p for p in PAGES if p.source):
         assert by[chosen.source].open and chosen.name in by[chosen.source].pages
+    # what the sheets on System show, which say so with ``shows``
+    for name, sheet in (("supply", SupplySheet), ("off", pi_sheets.Power),
+                        ("services", pi_sheets.ServicesSheet)):
+        assert sheet.shows == name and [s for s in by.values() if name in s.pages and s.open]
     # the traffic changes all the time, and what the tools say takes seconds
-    assert "system" in by["updating"].pages     # Power says that an update would be cut off
-    assert by["links"].every >= 600 and by["tools"].every >= 600 and by["tools"].late
+    assert "off" in by["updating"].pages        # "Restart or off" says that it would be cut off
+    # when the screen is off, the signal and whether there is internet stay on it
+    assert by["links"].every >= 600 and by["links"].asleep <= 60
+    assert by["tools"].every >= 600 and by["tools"].late

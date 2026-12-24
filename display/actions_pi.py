@@ -4,7 +4,8 @@ the dashboard, restart the Pi or switch it off. Each call blocks, so the panel m
 worker thread.
 
 The last three need a permission that the panel's user does not have by itself:
-deploy/polkit/50-sentinel-panel.rules. Without it the system refuses, and this says so.
+deploy/polkit/50-sentinel-panel.rules. Without it the system refuses, and this says so. The same
+goes for the restart of the network, which has a rule of its own.
 """
 from __future__ import annotations
 
@@ -24,8 +25,11 @@ log = logging.getLogger("sentinel.panel.actions")
 
 UPDATE_WAIT_S = 6 * 3600                        # then the panel stops waiting for its end
 RESTART_WAIT_S = 90
+NETWORK_WAIT_S = 330                            # systemd ends it after 300 seconds
 READ_S = 5.0                                    # to read what comes before the screen goes dark
 RULES = "deploy/polkit/ 50-sentinel-panel.rules"        # the space: a place to break the line
+NETWORK_RULES = "deploy/polkit/ 52-sentinel-panel- network.rules"
+NETWORK_UNIT = "sentinel-network-restart.service"
 
 
 # --------------------------------------------------------------------------- #
@@ -72,7 +76,7 @@ def _updated(code: int, failed: list) -> Answer:
 # --------------------------------------------------------------------------- #
 # restart, switch off
 # --------------------------------------------------------------------------- #
-def _command(argv: list, what: str, timeout: float) -> Answer:
+def _command(argv: list, what: str, timeout: float, rules: str = RULES) -> Answer:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
@@ -91,7 +95,7 @@ def _command(argv: list, what: str, timeout: float) -> Answer:
                               "the system.", "Try again in a few minutes."))
     if re.search(r"authentication|denied|not permitted", said, re.IGNORECASE):
         return Answer(False, ("The system does not allow the panel to do this.",
-                              f"How to allow it: {RULES}"))
+                              f"How to allow it: {rules}"))
     return Answer(False, ("The system reported an error. The panel's log has it.",))
 
 
@@ -99,6 +103,13 @@ def restart_dashboard() -> Answer:
     done = _command(["systemctl", "--no-ask-password", "restart", DASHBOARD_UNIT],
                     "restart of the dashboard", RESTART_WAIT_S)
     return Answer(True, ("It answers again in a few seconds.",)) if done.ok else done
+
+
+def restart_network() -> Answer:
+    """Start the root part and wait for its end. What it does is fixed there; it is told
+    nothing. How it went is in its own record (display/facts_net.py)."""
+    return _command(["systemctl", "--no-ask-password", "start", NETWORK_UNIT],
+                    "restart of the network", NETWORK_WAIT_S, NETWORK_RULES)
 
 
 def power(what: str, *, read_s: float = READ_S) -> Answer:

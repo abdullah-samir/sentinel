@@ -31,7 +31,7 @@ def chosen(devices: Sequence[Device], which: str) -> List[Device]:
 
 @page
 class DevicesPage(Page):
-    name, title, order, source = "devices", "Devices", 40, "report"
+    name, title, order, source = "devices", "Devices", 80, "report"
     icon = "device"
     which = "all"
 

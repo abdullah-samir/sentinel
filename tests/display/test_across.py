@@ -1,6 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """From one page into another, with the buttons only: a device, an earlier scan, a plan or an
-alarm leads to the scan or the finding it is about."""
+alarm leads to the scan or the finding it is about, and the dark screen to a restart of the
+network."""
 from __future__ import annotations
 
 import json
@@ -9,8 +10,10 @@ from datetime import timedelta
 
 import pytest
 
-from display import actions
-from display.model import Air, Outcome, Past, Plan, Planned, Radio, Report, Request, Scan
+from display import actions, actions_pi
+from display.model import (Air, Dropout, Network, Outcome, Past, Plan, Planned, Radio, Repair,
+                           Report, Request, Scan)
+from display.preview_pi import NETWORK
 from display.preview_report import CAMERA, DEVICES, WAY_IN
 from tests.display.fakes import MODEL, NOW, Rig
 
@@ -154,3 +157,73 @@ def test_every_kind_of_scan_can_be_started_from_the_panel(rig, started):
         begin(rig)
     assert [r.workflow for r in started] == [p.workflow for p in WHOLE.presets]
     assert all(isinstance(r, Request) for r in started)
+
+
+# --------------------------------------------------------------------------- #
+# the internet is gone
+# --------------------------------------------------------------------------- #
+def on_screen(rig):
+    """What the last picture said, whatever it was a picture of."""
+    frame = rig.app.frame(rig.app.model(), rig.t)
+    return " ".join(what[6:-1] for c in frame.canvases for what, _, _ in c.ink
+                    if what.startswith("text"))
+
+
+@pytest.fixture
+def offline(config, monkeypatch):
+    """The screen is dark, and the router gives no address any more. ``offline.asked`` counts."""
+    rig = Rig(config, replace(WHOLE, network=NETWORK, repair=Repair(True))).begin()
+    rig.asked = []
+    monkeypatch.setattr(actions_pi, "restart_network",
+                        lambda: rig.asked.append(rig.t) or actions.Answer(True))
+    rig.wait(rig.app.prefs.sleep_s + 1)
+    rig.facts_are(online=False, address="", fault="address", network=Network(internet="no"),
+                  dropouts=(Dropout(NOW, None, ("address",)),))
+    return rig
+
+
+@pytest.mark.parametrize("way", ["right", "down down ok", "ok ok"])
+def test_from_the_dark_screen_to_a_restart_of_the_network(offline, way):
+    """RIGHT, the row on System or the menu: Restart is highlighted on arrival. At the end the
+    same place says that it has helped, and LEFT leads back."""
+    rig = offline
+    assert rig.app.asleep and "No address since 14:07" in on_screen(rig)
+    rig.tap("ok")                                       # it only wakes the panel
+    assert rig.app.page.name == "system" and rig.overlay == ""
+    assert "No address since 14:07" in on_screen(rig)
+    rig.tap(*way.split())
+    assert rig.app.page.name == "network" and rig.overlay == ""
+    assert rig.app.view().focus == "restart" and "hold OK" in on_screen(rig).replace(":", "")
+    rig.down("ok")
+    rig.wait(1.7)
+    rig.up("ok")
+    assert "Restarting" in on_screen(rig)
+    rig.facts_are(online=True, fault="", network=NETWORK, dropouts=(Dropout(NOW, 200),),
+                  repair=Repair(True, helped="reconnect", seconds=6, ended=rig.t))
+    rig.finish_job()
+    assert len(rig.asked) == 1 and "Connected again after 6 s." in on_screen(rig)
+    rig.tap("left")
+    assert rig.app.page.name == "system" and "lost 1x today" in on_screen(rig)
+    rig.wait(rig.app.prefs.sleep_s + 1)
+    assert rig.app.asleep and "lost 1x" in on_screen(rig)
+
+
+def test_a_restart_goes_on_while_the_screen_is_dark(offline):
+    rig = offline
+    rig.tap("ok", "right")
+    rig.down("ok")
+    rig.wait(1.7)
+    rig.up("ok")
+    rig.wait(rig.app.prefs.sleep_s + 1)
+    assert rig.app.asleep and "Reconnecting since 14:07" in on_screen(rig)
+    rig.tap("down")
+    assert not rig.app.asleep and "Restarting" in on_screen(rig)
+
+
+def test_the_menu_on_system_leads_to_every_other_page(rig):
+    for chosen in rig.app.pages[1:]:
+        rig.app.go_home()
+        rig.tap("ok")
+        assert rig.overlay == "Menu" and rig.app._shown().focus == "network"
+        press_on(rig, chosen.name)
+        assert rig.app.page is chosen and rig.overlay == ""

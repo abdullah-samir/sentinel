@@ -30,7 +30,7 @@ def start_update(app) -> None:
 
 @page
 class DataPage(Page):
-    name, title, order, source = "data", "Data", 120, "feeds"
+    name, title, order, source = "data", "Data", 130, "feeds"
     icon = "data"
 
     def moving(self, m: Model) -> float:

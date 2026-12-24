@@ -247,24 +247,30 @@ found by then is kept.
 ## Front panel
 
 <!-- PANEL -->
-![Twelve screens of the front panel: home, the scans, setting one up, a running scan, results, devices, changes, Wi-Fi, an earlier scan, network, data and system](docs/images/panel.webp)
+![Twelve screens of the front panel: System, Network while its restart is being confirmed, the scans, setting one up, a running scan, Hotspot, Overview, Results, Devices, Changes, Wi-Fi and the idle screen](docs/images/panel.webp)
 
-A 1.8 inch screen and five buttons on the case do most of what the dashboard does:
+A 1.8 inch screen and five buttons on the case do most of what the dashboard does. The pages, in
+their order:
 
+- **System**, where it starts: voltage drops and throttling, internet, temperature, load, memory,
+  disk and services; also restart and shut down
+- **Network:** signal, addresses and interfaces, what is missing when the internet is gone, and when
+  it was gone before. *Restart* brings the connection back without a restart of the Pi.
 - **Scan:** the five goals and every other workflow. Choose depth, network or device, ports, speed and
   listening time, see which steps will run, and hold OK to start. A running scan shows its step,
   what it found so far and its log, and can be stopped.
-- **Results, Devices, Changes:** grade, problems with what to do about them, each device with its
-  ports, and what is different from the scan before
+- **Hotspot, Provisioning:** the two hotspot switches, with a code that brings a phone onto the network
+- **Overview, Results, Devices, Changes:** grade, problems with what to do about them, each device
+  with its ports, and what is different from the scan before
 - **Wi-Fi, History, Planned:** networks and alarms, the last 15 scans, the schedule. Each can start
   its scan again.
-- **Network, Provisioning, Hotspot, Data, System:** connection and interfaces, the two hotspot
-  switches with a code that brings a phone onto the network, the age of the downloaded data and its
-  update, services, screen, restart and shut down
+- **Data:** the age of the downloaded data and its update
 
-OK on Home opens a menu of all pages. LEFT and RIGHT change the page, UP and DOWN move, OK opens.
-Whatever starts or changes something asks for OK to be held for a second and a half. The panel is
-a service of its own: if it fails, scans and dashboard go on, and the other way round.
+LEFT and RIGHT change the page, UP and DOWN move, OK opens; the first row on System is a menu of all
+pages. Whatever starts or changes something asks for OK to be held for a second and a half. After
+three minutes without a press the screen shows the time, the last grade and how the Pi is, with
+anything wrong in large letters. The panel is a service of its own: if it fails, scans and dashboard
+go on, and the other way round.
 
 To see every page without the hardware:
 

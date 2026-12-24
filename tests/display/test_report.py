@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """What the pages Results, Devices and Changes read out of the result files: the same numbers
-as Home, one line for one thing, and a comparison made by the real core/baseline.py."""
+as Overview, one line for one thing, and a comparison made by the real core/baseline.py."""
 from __future__ import annotations
 
 import json

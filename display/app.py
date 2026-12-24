@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
 from core.hardware.base import ButtonEvent
-from display import actions, overlays, prefs, sheets
+from display import actions, idle, overlays, prefs, sheets
 from display.facts import Facts
 from display.keys import Keys, load_mapping, save_mapping
 from display.model import Job, Model, Outcome, Plan, Prefs, Request, Scan
@@ -31,7 +31,7 @@ from display.switch_page import SLIDE_S
 
 log = logging.getLogger("sentinel.panel")
 
-HOME_S = 1.0                                # LEFT held for so long goes to Home
+HOME_S = 1.0                                # LEFT held for so long goes to the first page
 SETUP_S = 1.0                               # any button, while nobody knows which is which
 SPLASH_S = 10.0                             # the longest the first picture waits for data
 OUTCOME_S = 1800.0                          # how long the Scan page tells how a scan ended
@@ -99,6 +99,7 @@ class App:
         self._asked: Optional[Request] = None           # what the plan is being made for
         self._logged: set = set()
         self._dirty = True
+        self._signs: Optional[tuple] = None             # what the idle screen shows, see rests()
         self._next_frame = 0.0
 
     # ----------------------------------------------------------------------- #
@@ -123,7 +124,7 @@ class App:
             self.handle(self.queue.get())
         t = self.clock()
         self.tick(t)
-        if self._dirty or t >= self._next_frame:
+        if t >= self._next_frame or self._dirty and not self.rests():
             self.show(t)
         return self.idle_time(self.clock())
 
@@ -158,8 +159,8 @@ class App:
             self.outcome = None             # another scan has ended since
         ran, self._ran = self._ran, m.running.began if m.running else ""
         if ran and not self._ran and self.asleep and self.prefs.wake:
-            self.asleep, self.last_press = False, self.clock()
-            self.show_page("results")       # somebody has waited for this
+            self.light_up()
+            self.show_page("results")
         if self.overlay is not None:
             self.overlay.news(self)
 
@@ -236,6 +237,7 @@ class App:
         if self._slide is not None and t - self._slide[1] > SLIDE_S:
             self._slide = None
         m, overlay = self.model(), self.overlay
+        self._signs = None
         frame = self.frame(m, t)
         sent = self.panel.show_image(frame.img)
         now = self.clock()
@@ -254,6 +256,13 @@ class App:
         wall = self._now()
         self._next_frame = t + 1 / rate if rate else \
             now + 60 - wall.second - wall.microsecond / 1e6 + .02
+
+    def rests(self) -> bool:
+        """Is the idle screen up, and nothing new that could not wait for the next minute?"""
+        try:
+            return self.asleep and self._signs == idle.signs(self.model())
+        except Exception:  # noqa: BLE001 - frame() will say so
+            return False
 
     def fresh(self, at: float) -> bool:
         """Did a press at ``at`` begin after what the screen shows now had been completely on
@@ -287,9 +296,10 @@ class App:
         clock, place = Clock(self._now(), t), (self.at, len(self.pages))
         if self.asleep:
             try:
-                return overlays.ambient(m, clock)
+                picture, self._signs = idle.picture(m, clock), idle.signs(m)
+                return picture
             except Exception as e:  # noqa: BLE001
-                self._report("the ambient page", e)
+                self._report("the idle screen", e)
                 self.asleep = False
         if self._starting(m, t):
             return overlays.splash(clock)
@@ -452,7 +462,12 @@ class App:
         else:
             self._waiting.append(message)
 
+    def light_up(self) -> None:
+        """Somebody has waited for what is shown now: the screen goes on, as after a press."""
+        self.asleep, self.last_press = False, self.clock()
+
     def go_home(self) -> None:
+        """Leave everything and turn to the first page, which is System."""
         self._turn_to(0)
         self.under.clear()
         if not isinstance(self.overlay, overlays.Message):      # nobody has read that yet
@@ -466,7 +481,7 @@ class App:
             self._turn_to(at)
 
     def open_menu(self) -> None:
-        self.open(sheets.Menu(self.pages))
+        self.open(sheets.Menu(self.pages, self.page.name))
 
     def do(self, what: str, work: Callable[[], object], done: Callable[[object], None], *,
            background: bool = False, look: bool = False) -> bool:
@@ -508,7 +523,7 @@ class App:
                 "disk may be full.",)))
 
     def _refresh(self) -> None:
-        """LEFT held on Home: start the screen up again. It goes white and stays white
+        """LEFT held on the first page: start the screen up again. It goes white and stays white
         when its supply dips; nothing on the bus tells, but the user can see it."""
         self.go_home()
         self.panel.restart()

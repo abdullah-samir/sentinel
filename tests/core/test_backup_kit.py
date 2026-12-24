@@ -372,6 +372,23 @@ def test_a_program_of_root_comes_with_its_unit_and_its_rule(old, new):
         (rules / "51-sentinel-tool-update.rules").write_text("an old rule\n")
 
 
+def test_every_program_and_rule_of_root_is_known_to_the_installer():
+    """What deploy/ brings for root: each unit finds its program there, and each rule waits for
+    the unit that it speaks of."""
+    units = {p.name: p.read_text() for p in (REPO / "deploy" / "systemd").glob("*.service")}
+    started = {name: re.findall(r"(?m)^ExecStart=(/usr/local/libexec/\S+)", text)
+               for name, text in units.items()}
+    for path in sum(started.values(), []):
+        assert re.fullmatch(r"/usr/local/libexec/sentinel-[a-z-]+", path)      # as install.sh reads it
+        assert (REPO / "deploy" / path.rsplit("/", 1)[1]).is_file()
+    script = INSTALL.read_text(encoding="utf-8")
+    waits = dict(re.findall(r"(?m)^ +(\d\d)-\*\) u=(\S+) ;;", script))
+    rules = {p.name[:2]: p.read_text() for p in (REPO / "deploy" / "polkit").glob("*.rules")}
+    assert set(rules) == {"50", *waits} and len(waits) == sum(map(len, started.values())) == 2
+    for number, unit in waits.items():
+        assert started[unit] and unit.split("@")[0].removesuffix(".service") in rules[number]
+
+
 def new_git(new, *args):
     return subprocess.run(["git", *args], cwd=new.repo, env=new.env, check=True,
                           capture_output=True, text=True).stdout.strip()
