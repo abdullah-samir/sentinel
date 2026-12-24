@@ -58,12 +58,21 @@ def _run_server(sock_path, handler, stop):
                          kwargs={"socket_path": sock_path, "handler": handler,
                                  "stop_event": stop}, daemon=True)
     t.start()
-    for _ in range(100):                       # wait for bind
-        import os
-        if os.path.exists(sock_path):
+    for _ in range(1000):
+        if _listens(sock_path):
             break
         time.sleep(0.01)
     return t
+
+
+def _listens(sock_path):
+    """Does somebody listen there? That the file exists is not enough: bind() makes it, and until
+    listen() a connection is refused. Asking the kernel makes no connection of its own."""
+    for line in Path("/proc/net/unix").read_text().splitlines()[1:]:
+        flags, *_, path = line.split(maxsplit=7)[3:]
+        if path == sock_path:
+            return int(flags, 16) & 0x10000 != 0                        # __SO_ACCEPTCON
+    return False
 
 
 def test_valid_request_reaches_handler(tmp_path):

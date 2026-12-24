@@ -390,7 +390,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display
 ```
 
-There are about 8,900. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 9,700. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -403,7 +403,9 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
   and the report keeps the two apart.
 - Active checks can disturb weak devices; see the side effects below.
 - **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
-  but nobody has cut the internet to see the set-up hotspot come up and used it with a phone).
+  but nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
+  restart of the network from the panel, and updating a tool from the Health page, which have only
+  run with stand-ins.
 - **Covered by tests only:** alerts by webhook and e-mail.
 - **Not measured:** how long it runs on a battery.
 
