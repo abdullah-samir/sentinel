@@ -85,16 +85,16 @@ def test_holding_left_on_home_starts_the_screen_again(rig):
 
 def test_down_reaches_the_last_row_and_ok_acts_on_it(rig):
     rig.go("system")
-    for _ in range(4):
+    while rig.app.view().focus != "off":
         rig.tap("down")
     rig.tap("ok")
-    assert rig.overlay == "Setup"
+    assert rig.overlay == "Power"
 
 
 def test_ok_only_acts_on_a_row_that_can_be_seen(rig):
     """At the top of the System page the button set-up is below the edge."""
     rig.go("system").tap("ok")
-    assert rig.overlay == ""
+    assert rig.overlay == "ServicesSheet"
 
 
 def test_up_and_down_move_between_the_switch_and_the_join_code(rig):

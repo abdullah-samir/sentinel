@@ -150,10 +150,11 @@ never read a file or start a program itself. Add a scene to `display/preview.py`
 | `parts.py` | ready-made rows and cards, for pages and sheets |
 | `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
 | `scan_setup.py` | putting a scan together |
+| `pi_sheets.py` | links, data, tools, services, the screen, about, power |
 | `report_sheets.py` | a finding, a device, a whole scan |
 | `overlays.py` | the question, messages, join code, set-up, ambient page |
 | `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
-| `actions.py` | everything that changes something |
+| `actions.py`, `actions_pi.py` | everything that changes something |
 | `prefs.py` | the panel's own settings, in `data/state/panel_prefs.json` |
 | `gfx.py`, `widgets.py`, `words.py` | drawing and wording |
 | `preview.py`, `preview_*.py` | pictures of every page and state |

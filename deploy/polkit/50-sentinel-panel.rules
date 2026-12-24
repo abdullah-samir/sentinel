@@ -1,0 +1,42 @@
+// Sentinel — © 2026 Abdullah Samir. All rights reserved.
+//
+// Lets the front panel (display/README.md) do three things without a password: restart the
+// dashboard, restart the Pi, switch the Pi off. Without this file its page System > Power says
+// that this is not set up, and offers nothing.
+//
+// Who: only what runs in the system service sentinel-panel.service, as the user sentinel. That
+// is the panel and what the panel starts, so also a scan that was started with its buttons. It
+// is not the dashboard, not its terminal, and nobody who is logged in.
+// What: only the three things below. No other service, no stop or start, no other action.
+//
+// Left out on purpose:
+// * org.freedesktop.login1.reboot-multiple-sessions and power-off-multiple-sessions: needed
+//   only while another user than sentinel is logged in. The panel is then refused.
+// * the -ignore-inhibit variants: when a program keeps the Pi on (a system update, say), the
+//   panel has to wait like everybody else.
+//
+// Install (polkit 124 or newer, for subject.system_unit; Debian 13 has 126):
+//   sudo install -o root -g root -m 0644 \
+//        ~/sentinel/deploy/polkit/50-sentinel-panel.rules /etc/polkit-1/rules.d/
+// polkit reads it at once, nothing has to be restarted. A mistake in it would be in
+//   journalctl -u polkit
+// Within a quarter of a minute the page System > Power offers the three rows.
+//
+// Remove:
+//   sudo rm /etc/polkit-1/rules.d/50-sentinel-panel.rules
+
+polkit.addRule(function(action, subject) {
+    if (subject.system_unit !== "sentinel-panel.service" || subject.user !== "sentinel") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id === "org.freedesktop.login1.reboot" ||
+        action.id === "org.freedesktop.login1.power-off") {
+        return polkit.Result.YES;
+    }
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") === "sentinel-dashboard.service" &&
+        action.lookup("verb") === "restart") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

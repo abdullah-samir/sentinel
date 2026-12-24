@@ -303,6 +303,7 @@ class Link:
     received: Optional[int] = None              # bytes since the start
     sent: Optional[int] = None
     use: str = ""                               # what holds it now: "monitor mode", ...
+    driver: str = ""
 
 
 @dataclass(frozen=True)
@@ -319,6 +320,9 @@ class Service:
     title: str
     state: str = ""                             # systemd's word; "" = not known
     installed: bool = True
+    since: Optional[datetime] = None            # in this state
+    wanted: bool = True                         # it is to start with the Pi
+    about: str = ""                             # what it is for
 
 
 @dataclass(frozen=True)
@@ -329,6 +333,9 @@ class Feed:
     age: Optional[int] = None                   # days
     old: bool = False
     present: bool = True
+    count: Optional[int] = None                 # records in it
+    gaps: str = ""                              # what is missing from it
+    about: str = ""                             # what it is for
 
 
 @dataclass(frozen=True)
@@ -336,7 +343,7 @@ class Tool:
     """A module of the engine, and whether it could run now."""
     title: str
     ready: bool = True
-    reason: str = ""
+    reason: str = ""                            # why not; or what it has to do without
 
 
 @dataclass(frozen=True)
@@ -418,6 +425,7 @@ class Model:
     network: Network = Network()
     services: Tuple[Service, ...] = ()
     feeds: Tuple[Feed, ...] = ()
+    updating: Optional[datetime] = None                 # since when somebody refreshes them
     tools: Tuple[Tool, ...] = ()
     about: About = About()
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed

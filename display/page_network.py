@@ -1,0 +1,92 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Network: is there internet, through what, and what every network interface is doing."""
+from __future__ import annotations
+
+from typing import List
+
+from dashboard.provisioning_discovery import PROV_UNIT
+from display import parts
+from display import widgets as w
+from display.gfx import DIM, MUTED, OK, WARN, Canvas, choose, size_for, text_width
+from display.model import Link, Model
+from display.pages import Block, Clock, Page, page
+from display.pi_sheets import LinkSheet, bars, link_colour, link_icon, link_words, signal_words
+from display.words import size
+
+MOST = 20                                   # interfaces that are listed
+INTERNET = {"yes": ("works", OK), "no": ("none", WARN), "sign in": ("sign in", WARN)}
+
+
+def _why(m: Model) -> str:
+    """What to add to "none" or "not known", "" for nothing."""
+    said = m.network.internet
+    if said == "sign in":
+        return "This network wants a sign-in on a web page. The Pi cannot do that."
+    if said == "no":
+        return "The Pi is connected, but the internet does not answer." if m.online else \
+            "The Pi is not connected to any network."
+    if not said and m.provisioning.on is False:
+        return "Only Provisioning checks the internet, and it is switched off."
+    if not said and any(s.unit == PROV_UNIT and s.state not in ("", "active") for s in m.services):
+        return "Only Provisioning checks the internet, and its service does not run."
+    return ""
+
+
+@page
+class NetworkPage(Page):
+    name, title, order, source = "network", "Network", 90, "links"
+    icon = "globe"
+
+    def blocks(self, m: Model, clock: Clock) -> List[Block]:
+        n = m.network
+        up = next((link for link in n.links if link.uplink), None)
+        out = [Block("internet", 48 if up else 20, lambda c, box, look: self._internet(
+            c, box, m, up))]
+        why = _why(m)
+        if why:
+            out.append(parts.text("why", why))
+        rows = [("Address", up.address)] if up and up.address else []
+        rows += [("Router", n.gateway)] if n.gateway else []
+        rows += [("DNS" if i == 0 else "", address) for i, address in enumerate(n.dns)]
+        if up:
+            rows += [(label, size(count)) for label, count in (
+                ("Received", up.received), ("Sent", up.sent)) if count is not None]
+        if rows:
+            out.append(parts.pairs("addresses", rows))
+        if n.links:
+            out.append(parts.heading("interfaces", "Interfaces"))
+        return out + parts.some(n.links, MOST, self._link, rest="{} more interfaces")
+
+    @staticmethod
+    def _link(i: int, link: Link) -> Block:
+        return parts.row(f"link {link.name}", link.name, icon=link_icon(link), value=link.kind,
+                         sub=link_words(link), colour=link_colour(link),
+                         on_ok=lambda app: app.open(LinkSheet(link.name)))
+
+    def _internet(self, c: Canvas, box, m: Model, up) -> None:
+        x0, y0, x1, _ = box
+        back = w.card(c, box)
+        word, colour = INTERNET.get(m.network.internet, ("unknown", MUTED))
+        w.icon(c, "globe", x0 + 5, y0 + 4, colour, back, size=11)
+        used = c.text(x0 + 21, y0 + 13, "Internet", width=60, face="strong")
+        room = x1 - w.PAD - x0 - 25 - used
+        c.text(x0 + 25 + used, y0 + 13, word, width=room, face="strong", colour=colour,
+               align="right", size=size_for(word, room, "strong", (11, 10)))
+        if up:
+            self._uplink(c, box, up, back)
+
+    @staticmethod
+    def _uplink(c: Canvas, box, up: Link, back) -> None:
+        x, right, y0 = box[0] + w.PAD, box[2] - w.PAD, box[1]
+        room = right - x
+        if up.signal is not None:
+            bars(c, right - 15, y0 + 18, up.signal, back)
+            room -= 20
+        c.text(x, y0 + 28, up.ssid or f"{up.kind} {up.name}".strip(), width=room, face="strong")
+        if up.signal is None:
+            c.text(x, y0 + 41, up.speed or "connected", width=right - x, size=10, colour=DIM)
+            return
+        room = right - x - (text_width(up.speed, "text", 10) + 6 if up.speed else 0)
+        c.text(x, y0 + 41, choose((signal_words(up.signal), f"{up.signal} dBm"), room, "text", 10),
+               width=room, size=10, colour=DIM)
+        c.text(x, y0 + 41, up.speed, width=right - x, size=10, colour=DIM, align="right")

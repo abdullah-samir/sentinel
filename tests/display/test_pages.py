@@ -224,7 +224,7 @@ def hint(page, m, **view):
 
 @pytest.mark.parametrize("page, words, arrows", [
     ("home", "OK menu page", 2), ("provisioning", "OK switch page", 4), ("hotspot", "OK switch page", 4),
-    ("scan", "OK open page", 4), ("system", "page more", 4)])
+    ("scan", "OK open page", 4), ("system", "OK open page", 4)])
 def test_the_hint_names_every_key_that_does_something(page, words, arrows):
     assert hint(page, MODEL) == (words, arrows)
 
@@ -297,7 +297,8 @@ def test_a_stuck_button_is_named_as_the_user_knows_it():
                               MODELS["stuck-button"])
     assert "The UP button" in text and f"GPIO{PINS['up']}" in text
     m = replace(MODEL, stuck=(5, 13), keys=PINS)
-    assert "The buttons" in written("system", m) and "are stuck" in written("system", m)
+    text = written("system", m).replace(" | ", " ")
+    assert "The buttons" in text and "are stuck" in text
     # before anybody has said which button is which only the pin tells, also on Home
     lost = replace(MODEL, needs_setup=True, setup_left=True, stuck=(21,))
     assert "GPIO21 is stuck" in written("home", lost)
