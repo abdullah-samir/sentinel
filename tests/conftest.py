@@ -24,7 +24,7 @@ import pytest
 
 _NEVER = {"sudo", "nmap", "nuclei", "httpx", "tlsx", "ping", "arping", "zeek", "suricata",
           "suricata-update", "kismet", "dumpcap", "tcpdump", "airodump-ng", "airmon-ng",
-          "aireplay-ng", "hostapd", "dnsmasq", "nft"}
+          "aireplay-ng", "hostapd", "dnsmasq", "nft", "apt", "apt-get"}
 _NOT_WITH = {                                     # looking is fine, changing is not
     "tshark": {"-i"},
     "ip": {"add", "del", "delete", "set", "flush", "replace", "change"},
@@ -99,6 +99,15 @@ def _no_processes_of_the_machine(monkeypatch):
     """No scan starts while the nmap of a dead one still runs. Whether this machine has one
     just now is not for a test to depend on."""
     monkeypatch.setattr("core.readiness._PROC", Path("/proc/none"))
+
+
+@pytest.fixture(autouse=True)
+def _no_update_of_this_machine(monkeypatch):
+    """Whether this machine can update its tools as root, or does so just now, is not for a
+    test to depend on either."""
+    for name in ("ROOT_RUN", "ROOT_PROGRAM", "ROOT_UNIT"):
+        monkeypatch.setattr(f"core.updates.{name}", Path("/proc/none") / name)
+    monkeypatch.setattr("core.updates._asked", {})
 
 
 @pytest.fixture(autouse=True)

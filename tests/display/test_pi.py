@@ -514,7 +514,7 @@ def test_what_was_not_refreshed_is_read_from_the_real_output(config, monkeypatch
     assert actions_pi.not_updated(said) == ["CVE list", "IDS rules", "Web checks", "Makers"]
     answer = actions_pi._updated(1, actions_pi.not_updated(said))
     assert answer.lines == ("Not refreshed: CVE list, IDS rules, Web checks, Makers.",
-                            actions_pi.KEPT)
+                            actions_pi.updates.KEPT)
     assert "Nothing could be refreshed" in actions_pi._updated(1, list(P.FEEDS)).lines[0]
 
 

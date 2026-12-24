@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import logging
 import re
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-from display.actions import EXIT_BUSY, Answer
+from core import updates
+from display.actions import Answer
 from display.facts import DASHBOARD_UNIT
 from display.facts_pi import FEEDS
 
@@ -25,32 +25,15 @@ log = logging.getLogger("sentinel.panel.actions")
 UPDATE_WAIT_S = 6 * 3600                        # then the panel stops waiting for its end
 RESTART_WAIT_S = 90
 READ_S = 5.0                                    # to read what comes before the screen goes dark
-KEPT = "What was there before stays in use."
 RULES = "deploy/polkit/ 50-sentinel-panel.rules"        # the space: a place to break the line
 
 
 # --------------------------------------------------------------------------- #
 # the data that scans rely on
 # --------------------------------------------------------------------------- #
-# which data each command of the refresh is about; "sentinel vuln-sync" names its three itself
-_COMMANDS = {"ids-update": "ids", "pd-update": "nuclei", "oui-update": "makers"}
-
-
 def not_updated(said: str) -> list:
     """The names of the data that the command line reports as not refreshed."""
-    failed, now = [], ""
-    for line in said.splitlines():
-        begun = re.match(r"Sentinel ([a-z-]+) ->", line)
-        now = _COMMANDS.get(begun[1], "") if begun else now
-        source = re.match(r"\s+(nvd|epss|kev): (\w+)", line)
-        skipped = re.match(r"sentinel ([a-z-]+): skipped", line)
-        if source and source[2] != "ok":
-            failed.append(source[1])
-        elif skipped:
-            failed.append(_COMMANDS.get(skipped[1], ""))
-        elif re.match(r"\s*error: ", line):
-            failed.append(now)
-    return [FEEDS[key][0] for key in FEEDS if key in failed]
+    return [FEEDS[key][0] for key in updates.not_refreshed(said)]
 
 
 def update(config, *, wait_s: float = UPDATE_WAIT_S) -> Answer:
@@ -83,27 +66,7 @@ def update(config, *, wait_s: float = UPDATE_WAIT_S) -> Answer:
 
 
 def _updated(code: int, failed: list) -> Answer:
-    if code == 0 and failed:                    # left out: the command line has no tool for it
-        return Answer(True, (f"Updated, but not: {', '.join(failed)}. The program that fetches "
-                             "it is not installed.",))
-    if code == 0:
-        return Answer(True, ("Everything that scans rely on is up to date.",))
-    if code == EXIT_BUSY:
-        return Answer(False, ("A scan has started, so the update has stopped. Try again when the "
-                              "scan has ended.",))
-    if code in (-signal.SIGKILL, 128 + signal.SIGKILL):
-        return Answer(False, ("The system ended it, probably because memory ran out.", KEPT))
-    if code < 0 or code in (128 + signal.SIGHUP, 128 + signal.SIGINT, 128 + signal.SIGTERM):
-        return Answer(False, ("It was stopped before it was done.", KEPT))
-    if len(failed) == len(FEEDS):
-        return Answer(False, ("Nothing could be refreshed. Perhaps the internet cannot be "
-                              "reached.", KEPT))
-    if failed:
-        return Answer(False, (f"Not refreshed: {', '.join(failed)}.", KEPT))
-    if code == 1:
-        return Answer(False, ("It was refreshed, but some of it is still old or not complete. "
-                              "There may be nothing newer yet.",))
-    return Answer(False, (f"The update failed (code {code}).", KEPT))
+    return Answer(*updates.data_outcome(code, failed, len(failed) == len(FEEDS)))
 
 
 # --------------------------------------------------------------------------- #

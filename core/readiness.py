@@ -490,11 +490,12 @@ _slots: Dict[str, tuple] = {}     # lock file -> (descriptor, note) of the scan 
 
 class RunBusy(RuntimeError):
     """Another scan is running; ``holder`` is what it said about itself. Or only the nmap of
-    a dead one is: then ``holder["left_over"]`` says so, and nobody can ask it to stop."""
+    a dead one is: then ``holder["left_over"]`` says so, and nobody can ask it to stop. Or a
+    tool is being replaced: then ``holder["updating"]`` says that."""
 
     def __init__(self, holder: dict) -> None:
         self.holder = holder
-        super().__init__(holder.get("left_over")
+        super().__init__(holder.get("left_over") or holder.get("updating")
                          or "another scan is already running" + describe_run(holder))
 
 
@@ -629,7 +630,8 @@ def _left_over_nmap() -> Optional[dict]:
 @contextmanager
 def run_lock(config, workflow: str = "", target: str = ""):
     """Hold the appliance's one run slot while the block runs. RunBusy when another
-    process, or another thread of this one, is scanning, or the nmap of a dead scan still is.
+    process, or another thread of this one, is scanning, or the nmap of a dead scan still is,
+    or while a tool is being replaced (core/updates.py).
     The same thread may take it again inside: the command line holds it around the
     orchestrator.
 
@@ -655,7 +657,10 @@ def run_lock(config, workflow: str = "", target: str = ""):
                 if time.monotonic() >= deadline:
                     raise RunBusy(_holder(fd)) from None
                 time.sleep(0.05)
-        rest = _left_over_nmap()
+        from core.updates import tools_being_replaced
+        # Only now that the slot is ours: an update takes its lock first and then looks here,
+        # so of two that begin together at least one sees the other.
+        rest = _left_over_nmap() or tools_being_replaced(config)
         if rest is not None:
             raise RunBusy(rest)
         holder = {"pid": os.getpid(), "workflow": workflow, "target": target,

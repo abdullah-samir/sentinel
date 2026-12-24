@@ -10,6 +10,7 @@ Subcommands:
   sentinel report <run_id|latest>             render a report (HTML/PDF/Markdown)
   sentinel feeds [--update]                   age of the CVE, IDS, template and maker data
   sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
+  sentinel tools [--check] [--update NAME|all]   the installed tools, their versions and updates
   sentinel analyze <pcap> | wifi-check | dashboard | dashboard-setpass
 
 A run started here is the same run the dashboard would start: `deploy/sentinel.env`
@@ -330,7 +331,7 @@ def _scan(args, config: Config, target: str, options, should_stop) -> int:
                                  authorized=args.i_am_authorized, options=options,
                                  should_stop=should_stop)
     except readiness.RunBusy as e:
-        hint = ("" if e.holder.get("left_over") else
+        hint = ("" if e.holder.get("left_over") or e.holder.get("updating") else
                 "; wait for it to finish, or end it with `sentinel stop`")
         print(f"error: {e}\n  nothing was started{hint}", file=sys.stderr)
         return EXIT_BUSY
@@ -714,10 +715,30 @@ def _print_old_feeds(items) -> None:
 
 def cmd_feeds(args) -> int:
     """Show how old the downloaded data is; with --update, refresh it first."""
-    from core import readiness
+    from core import readiness, updates
 
     config = _config()
-    rc = _update_feeds(config, args.older_than) if args.update else 0
+    if not args.update:
+        return _show_feeds(config, 0, False)
+    try:
+        with updates.job(config, "data", "Update of the downloaded data") as now:
+            rc = _show_feeds(config, _update_feeds(config, args.older_than), True)
+            failed = updates.not_refreshed(now.output())
+            labels = {f.key: f.label for f in readiness.feeds(config)}
+            ok, said = updates.data_outcome(rc, [labels.get(key, key) for key in failed],
+                                            len(failed) >= len(labels))
+            now.end(ok, " ".join(said))
+            return rc
+    except updates.Busy as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_BUSY
+
+
+def _show_feeds(config: Config, rc: int, updated: bool) -> int:
+    """Print the ages. The exit status: ``rc`` of the refresh before it, else 1 when something
+    is old or missing."""
+    from core import readiness
+
     items = readiness.feeds(config)
     print("Sentinel feeds:")
     due = False
@@ -739,7 +760,7 @@ def cmd_feeds(args) -> int:
         due = True
     if rc == 0 and due:
         print("  still old or missing after the update: the source may have nothing newer"
-              if args.update else
+              if updated else
               "  refresh with `sentinel feeds --update` (online, not during a scan)")
         return 1
     return rc
@@ -779,6 +800,68 @@ def _update_feeds(config: Config, older_than: int) -> int:
         args = build_parser().parse_args(command.split()[1:])
         rc = max(rc, args.func(args))
     return rc
+
+
+# --------------------------------------------------------------------------
+# subcommand: tools (what is installed, whether there is something newer, and updating it)
+# --------------------------------------------------------------------------
+def cmd_tools(args) -> int:
+    """Show the installed tools and their versions; with --check, ask the internet for newer
+    ones first; with --update, update them. Status 3: a scan or another update is running."""
+    from core import tool_update, tools, updates
+    from core.tool_list import BY_NAME
+
+    names = args.update or []
+    unknown = [name for name in names if name not in BY_NAME and names != ["all"]]
+    if unknown:
+        print(f"error: unknown tool: {', '.join(unknown)}. There are: all, "
+              + ", ".join(sorted(BY_NAME)), file=sys.stderr)
+        return 2
+    if (args.check or names) and os.geteuid() == 0:
+        print("error: do this without sudo: what root writes, Sentinel could not change any "
+              "more. What needs root asks for the password by itself", file=sys.stderr)
+        return 2
+    config = _config()
+    kind, title = ("update", "Update of the tools") if names else ("check", "Check for updates")
+    try:
+        if args.check or names:
+            with updates.job(config, kind, title) as now:
+                if args.check:
+                    ok, said = tools.check(config)
+                    now.end(ok, said)
+                if names:
+                    ok = tool_update.update(config, now, names)
+            print(now.record["message"])
+            return 0 if ok else 1
+    except updates.Busy as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_BUSY
+    _print_tools(tools.overview(config, wait=True))
+    return 0
+
+
+def _print_tools(seen: dict) -> None:
+    for group in seen["groups"]:
+        if not group["tools"]:
+            continue
+        print(f"{group['title']}:")
+        for t in group["tools"]:
+            state = t["label"] + (f": {t['newest']}" if t["newer"] else "")
+            print(f"  {t['name']:<16} {t['installed'] or '-':<22} {state}")
+            for more in (t["why_not"], t["note"] if t["state"] == "damaged" else "",
+                         f"missing for: {', '.join(t['needed_by'])}" if t["needed_by"] else "",
+                         t["command"]):
+                if more:
+                    print(f"  {'':<16} {more}")
+    system = seen["system"]
+    if system["known"]:
+        print(f"Other packages of the system with an update: {system['waiting']}, of them kernel "
+              f"or firmware: {system['kernel']}")
+    for problem in seen["problems"]:
+        print(f"No complete answer from {problem['source']}: {problem['why']}"
+              + (f" (last one: {problem['last_good']})" if problem["last_good"] else ""))
+    print(f"Last looked for updates: {seen['checked_at'] or 'never'}"
+          + ("" if seen["checked_at"] else "; do it with `sentinel tools --check` (online)"))
 
 
 def cmd_dashboard(args) -> int:
@@ -908,6 +991,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="with --update: leave alone what is less than DAYS days old "
                          "(default 0: refresh everything)")
     pf.set_defaults(func=cmd_feeds)
+
+    pt = sub.add_parser("tools",
+                        help="show the installed tools with their versions, look for newer ones, "
+                             "or update them")
+    pt.add_argument("--check", action="store_true",
+                    help="ask for the newest versions first (ONLINE; installs nothing)")
+    pt.add_argument("--update", nargs="+", metavar="NAME",
+                    help="update these tools, or `all` that have an update (ONLINE; refused "
+                         "while a scan is running)")
+    pt.set_defaults(func=cmd_tools)
 
     pdash = sub.add_parser("dashboard", help="launch the web dashboard (needs auth)")
     pdash.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")

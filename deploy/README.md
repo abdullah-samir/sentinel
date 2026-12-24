@@ -246,6 +246,78 @@ journalctl -u sentinel-feeds.service             # what it did
 sudo systemctl disable --now sentinel-feeds.timer      # to stop it again
 ```
 
+## Updating the tools
+The Health page of the dashboard lists every tool with its version and says whether there is a
+newer one. The same in the terminal:
+```
+sentinel tools                       # what is installed, and what is known about updates
+sentinel tools --check               # ask for the newest versions (online; installs nothing)
+sentinel tools --update nuclei       # update one tool, or several
+sentinel tools --update all          # every tool that has an update
+```
+The daily update (the section above) looks for newer versions too, if you have installed it. It
+never installs one: that happens only when somebody asks for it. If its service was installed
+before this section existed, copy `sentinel-feeds.service` once more, as described there.
+
+For tools from the system's packages "newest" means the newest that the package sources of this
+Pi offer. Their makers may be further ahead.
+
+While a tool is being replaced no scan starts, and none is replaced while a scan runs. What was
+printed and how it ended stays readable in `data/state/updates` until the next update. That
+folder also holds the package lists of the last look (about 25 MB); it can be deleted at any
+time, and is not worth a place in a backup.
+
+How a tool is updated depends on where it came from:
+
+- **httpx, tlsx, nuclei**: from the releases on GitHub. The download has to match its published
+  checksum and to say its version before it takes the old file's place; if it does not work
+  there, the old file comes back.
+- **Exploit-DB**: from its own repository. A folder with changes of your own is left alone.
+- **Tools from the system's packages** (nmap, tshark, Suricata, Zeek, Kismet, ...): needs root,
+  and is **not set up** until you do it, see below.
+- **By hand**: what carries the network connection (NetworkManager, wpa_supplicant, hostapd,
+  Tailscale, cloudflared, ngrok) and what was compiled on this Pi (the Wi-Fi monitor driver,
+  hostapd-mana, BeEF). The list shows the command where there is one.
+
+All other packages of the system are only counted. Update them in the terminal, at a time when
+the Pi may restart: `sudo apt update && sudo apt full-upgrade`. With a new kernel the Wi-Fi
+monitor driver has to be built again ("Wi-Fi monitor adapter" above).
+
+**Optional: let the dashboard update the tools that come from the system's packages.** Three
+files are ready but **not installed**. Together they allow one thing: the dashboard may have
+root's own program update one tool from a fixed list.
+
+- `deploy/sentinel-tool-update`, the program. It takes one name from its list and nothing else,
+  and reads nothing that an ordinary user can write. It refuses an update that would remove a
+  package or touch the kernel, the firmware or what carries the connection. Configuration files
+  that you changed stay. The right to capture without root, which Suricata, Zeek and p0f lose
+  when they are replaced, is given back. A service that ran before runs afterwards, and one
+  that did not stays off. An update that a power cut had interrupted is finished first.
+- `deploy/systemd/sentinel-tool-update@.service`, which runs it as root.
+- `deploy/polkit/51-sentinel-tool-update.rules`, which allows the dashboard to start that unit.
+
+Whoever can sign in to the dashboard, or use its web terminal, can then start such an update.
+What gets installed is still only what the package sources of this Pi offer and have signed.
+```
+sudo install -d -o root -g root -m 0755 /usr/local/libexec
+sudo install -o root -g root -m 0755 deploy/sentinel-tool-update /usr/local/libexec/
+sudo install -o root -g root -m 0644 deploy/systemd/sentinel-tool-update@.service \
+     /etc/systemd/system/
+sudo install -o root -g root -m 0644 deploy/polkit/51-sentinel-tool-update.rules \
+     /etc/polkit-1/rules.d/
+sudo systemctl daemon-reload
+sudo systemctl start sentinel-tool-update@check     # does nothing, and says nothing if all is well
+journalctl -u 'sentinel-tool-update@*'              # what it did
+```
+Without the rule it still works in the terminal: `sentinel tools --update nmap` asks for the
+password. The program is a copy, on purpose: after a new version of Sentinel install it again.
+To take the permission back:
+```
+sudo rm /etc/polkit-1/rules.d/51-sentinel-tool-update.rules \
+        /etc/systemd/system/sentinel-tool-update@.service /usr/local/libexec/sentinel-tool-update
+sudo systemctl daemon-reload
+```
+
 ## Backup and restore
 ```
 deploy/backup.sh --dry-run     # only list what would be saved

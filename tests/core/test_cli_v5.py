@@ -714,6 +714,36 @@ def test_no_update_beside_a_running_scan(root, monkeypatch, updaters, other_proc
     assert updaters.calls == [] and "full_spectrum" in capsys.readouterr().err
 
 
+def test_a_refresh_leaves_its_result_for_the_page(root, monkeypatch, updaters):
+    from core import updates
+    cfg = Config(root=root)
+    _feeds(monkeypatch, **FRESH)
+    assert cli.main(["feeds"]) == 0 and updates.view(cfg, "data") is None          # only looked
+    assert cli.main(["feeds", "--update"]) == 0
+    seen = updates.view(cfg, "data")
+    assert seen["state"] == "done"
+    assert seen["message"] == "Everything that scans rely on is up to date."
+    assert "NVD" in seen["output"]
+    monkeypatch.setattr(cli, "cmd_ids_update", lambda args: print(
+        "Sentinel ids-update -> /x\n  error: no route") or 1)
+    assert cli.main(["feeds", "--update"]) == 1
+    seen = updates.view(cfg, "data")
+    assert seen["state"] == "failed" and "Not refreshed: IDS." in seen["message"]
+
+
+def test_no_refresh_beside_another_update(root, monkeypatch, updaters, capsys):
+    from core import updates
+    _feeds(monkeypatch, nvd=20)
+    with updates.job(Config(root=root), "update", "x") as now:
+        now.end(True, "")
+        assert cli.main(["feeds", "--update"]) == cli.EXIT_BUSY
+        assert cli.main(["run", "quick_recon"]) == cli.EXIT_BUSY
+    assert updaters.calls == []
+    err = capsys.readouterr().err
+    assert "error: Not now: an update of the tools is running" in err
+    assert "error: the tools are being updated" in err and "stop it in the dashboard" not in err
+
+
 # What nuclei 3.11.1 prints, colours included. Without -v it leaves out the warnings.
 _CURRENT = "[\x1b[34mINF\x1b[0m] No new updates found for nuclei templates"
 _UPDATED = "[\x1b[34mINF\x1b[0m] Successfully updated nuclei-templates (v10.0.1) to /x. GoodLuck!"
@@ -867,6 +897,18 @@ def test_the_feeds_unit_runs_a_command_that_exists():
     assert service["User"] == "sentinel" and service["Type"] == "oneshot"
     assert service["SuccessExitStatus"] == str(cli.EXIT_BUSY)      # put off is not failed
     assert int(service["Nice"]) > 0
+
+
+def test_the_daily_update_looks_for_newer_tools_and_installs_none():
+    """First, and with a "-": systemd skips what follows a command that fails, and it is the
+    result of the refresh that counts."""
+    lines = (REPO / "deploy" / "systemd" / "sentinel-feeds.service").read_text(encoding="utf-8")
+    first, second = re.findall(r"^ExecStart=(.*)$", lines, re.M)
+    assert first.startswith("-/") and " feeds " in second
+    program, *argv = first[1:].split()
+    assert program == second.split()[0]
+    args = cli.build_parser().parse_args(argv)
+    assert args.func is cli.cmd_tools and args.check and not args.update
 
 
 def test_the_feeds_timer_catches_up_after_a_night_off():

@@ -422,9 +422,9 @@ def scan(config, request: Request, *, wait_s: float = SCAN_WAIT_S) -> Outcome:
         log.info("the scan %s started from the panel has ended", what)
         return Outcome(True, "Finished.")
     log.warning("the scan %s started from the panel ended with code %d: %s", what, code, said)
-    if code == EXIT_BUSY and "left over" not in said:
+    if code == EXIT_BUSY and said.startswith("another scan"):
         return Outcome(False, "Another scan was running, so none was started.")
-    if code in (EXIT_BUSY, EXIT_REFUSED):       # busy with what a dead scan left behind
+    if code in (EXIT_BUSY, EXIT_REFUSED):       # a dead scan's nmap, or an update of the tools
         why = first_clause(said)
         return Outcome(False, f"Not started: {why}." if why else NOT_STARTED)
     if code in (-signal.SIGKILL, 128 + signal.SIGKILL):
