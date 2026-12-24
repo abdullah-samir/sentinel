@@ -178,6 +178,7 @@ def _l3_hosts(hosts: List[dict], scanner_ips=frozenset(),
             own = _own_name(h)
             l3.append({
                 "ip": str(ip), "ipint": int(ip), "grade": g,
+                "key": str(h.get("key") or ip),          # one device can have two addresses
                 "no_grade": str((h.get("assessed") or {}).get("label") or "not assessed"),
                 "grade_color": GRADE_COLOR.get(g, MUTED),
                 "score": int(h.get("score", 0) or 0),
@@ -360,6 +361,10 @@ def build_network_map(hosts: List[dict], run_target: str, *,
     }
 
 
+def _n(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
 def _ports_str(h: dict) -> str:
     ports = sorted({int(p) for p in (h.get("open_ports") or []) if _is_int(p)})
     if not ports:
@@ -390,7 +395,7 @@ def _node_title(h: dict) -> str:
     if not h["grade"]:
         return f'{who} - {_esc(h["no_grade"])}'
     return (f'{who} - grade {_esc(h["grade"])} '
-            f'(score {h["score"]}) - {h["port_count"]} ports')
+            f'(score {h["score"]}) - {_n(h["port_count"], "port")}')
 
 
 def _node_name(h: dict, x: float, y: float, r: float, room: float) -> str:
@@ -506,7 +511,7 @@ def _radial_svg(scoped, spokes, gw, gw_assumed, primary, scanner_ips):
             m[-1] += 0      # already counted; nothing drawn on an empty ring
 
     gw_ip = gw["ip"] if gw is not None else None
-    aria = (f'Network topology: {len(scoped)} hosts on {_esc(str(primary))} '
+    aria = (f'Network topology: {_n(len(scoped), "host")} on {_esc(str(primary))} '
             + (f'around gateway {_esc(gw_ip)}'
                + (f' ({_esc(gw["vendor"])})' if gw is not None and gw["vendor"] else '')
                if gw is not None else 'with no known gateway among them'))
@@ -691,7 +696,7 @@ def _grid_svg(scoped, gw, primary, scanner_ips):
     rows = math.ceil(n / _GRID_COLS)
     H = pad + rows * pitch + pad
     gw_int = gw["ipint"] if gw is not None else None
-    aria = (f'Network topology: {len(scoped)} hosts on {_esc(str(primary))} '
+    aria = (f'Network topology: {_n(len(scoped), "host")} on {_esc(str(primary))} '
             f'drawn as an address-space grade grid')
     out = [f'<svg viewBox="0 0 760 {H}" width="100%" '
            f'style="max-width:760px;height:auto;display:block;margin:0 auto" '
@@ -712,8 +717,8 @@ def _grid_svg(scoped, gw, primary, scanner_ips):
 
 # --- composition bar -------------------------------------------------------- #
 def _composition_svg(scoped, present_families):
-    total = len(scoped)
-    counts = {k: sum(1 for h in scoped if h["family"] == k) for k in FAMILY_ORDER}
+    counts = {k: len({h["key"] for h in scoped if h["family"] == k}) for k in FAMILY_ORDER}
+    total = sum(counts.values())
     W = 760
     aria = "Device composition: " + ", ".join(
         f"{counts[k]} {FAMILY_NAME[k]}" for k in present_families)
@@ -728,7 +733,7 @@ def _composition_svg(scoped, present_families):
         seg_w = max(seg_w, 1.0)
         out.append(f'<rect x="{_fmt(x)}" y="8" width="{_fmt(seg_w)}" height="24" '
                    f'fill="{FAMILY_COLOR[k]}"><title>{FAMILY_NAME[k]}: '
-                   f'{counts[k]} hosts</title></rect>')
+                   f'{_n(counts[k], "device")}</title></rect>')
         if seg_w >= 34:
             out.append(f'<text x="{_fmt(x + seg_w / 2)}" y="25" text-anchor="middle" '
                        f'font-size="12" font-weight="700" fill="{BG}" '
@@ -820,7 +825,7 @@ def _exposure_svg(scoped):
 
     W = 760
     H = 14 + len(rows) * 26 + 10
-    aria = "Service exposure: " + ", ".join(f"{c} hosts {k}" for k, c in rows)
+    aria = "Service exposure: " + ", ".join(f"{_n(c, 'host')} {k}" for k, c in rows)
     out = [f'<svg viewBox="0 0 {W} {H}" width="100%" '
            f'style="max-width:760px;height:auto;display:block" role="img" '
            f'aria-label="{_esc(aria)}">',
@@ -840,8 +845,8 @@ def _exposure_svg(scoped):
                    f'{_esc(label)}</text>')
         risk_t = (f' - risk {_RANK_SEV[rank]}' if rank else '')
         out.append(f'<rect x="180" y="{_fmt(y)}" width="{_fmt(barw)}" height="16" '
-                   f'rx="2" fill="{EXPOSURE_FILL}"><title>{_esc(key)}: {count} '
-                   f'hosts{_esc(risk_t)}</title></rect>')
+                   f'rx="2" fill="{EXPOSURE_FILL}"><title>{_esc(key)}: '
+                   f'{_n(count, "host")}{_esc(risk_t)}</title></rect>')
         out.append(f'<text x="{_fmt(184 + barw)}" y="{_fmt(y + 12)}" '
                    f'font-size="11" fill="{INK}" font-family="{FONT}">{count}'
                    + (f' - {sev}' if rank else '') + '</text>')
@@ -868,11 +873,11 @@ def _caption(mode, subnet, gw, gw_how, S, maconly, external, offscreen, unseen="
                 f"coloured by its risk grade (position is the host address, not a "
                 f"measured link).")
     gw_txt = gw["ip"] if gw is not None else unseen or "none"
-    counts = f"Gateway {gw_txt} - {S} hosts on {subnet}"
+    counts = f"Gateway {gw_txt} - {_n(S, 'host')} on {subnet}"
     if maconly:
-        counts += f" - +{maconly} link-layer devices (no IP)"
+        counts += f" - +{_n(maconly, 'link-layer device')} (no IP)"
     if external:
-        counts += f" - +{external} hosts in other subnets"
+        counts += f" - +{_n(external, 'host')} in other subnets"
     if offscreen:
         counts += f" - +{offscreen} more (see host list)"
     return base + " " + counts

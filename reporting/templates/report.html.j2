@@ -187,7 +187,7 @@
         <div><span class="k">Risk score</span><span class="v">{{ overall.score }}</span></div>
       </div>
       <div class="kpis">
-        <div class="kpi"><div class="n">{{ stats.hosts_up }}</div><div class="l">Hosts up</div></div>
+        <div class="kpi"><div class="n">{{ stats.hosts_up }}</div><div class="l">Hosts up{% if stats.devices_up < stats.hosts_up %} ({{ stats.devices_up }} device{{ '' if stats.devices_up == 1 else 's' }}){% endif %}</div></div>
         <div class="kpi"><div class="n">{{ stats.hosts_scanned }}</div><div class="l">Hosts scanned</div></div>
         <div class="kpi"><div class="n">{{ stats.risks_total }}</div><div class="l">Security findings</div></div>
         <div class="kpi"><div class="n">{{ stats.by_severity.info }}</div><div class="l">Informational</div></div>
@@ -214,7 +214,7 @@
         {% if r.verified %}<span class="pill ok">verified</span>{% endif %}
         {% if r.exploit %}<span class="pill hot">public exploit</span>{% endif %}
         <span class="exec-label">{{ r.label }}</span>{% if r.show_ports %} <span class="mono muted">{{ r.show_ports | join(', ') }}</span>{% endif %}
-        {% if r.target %}<span class="muted"> · {{ r.target }}</span>{% endif %}
+        {% if r.where %}<span class="muted"> · {{ r.where }}</span>{% endif %}
         {% if r.note %}<div class="muted small">{{ r.note }}</div>{% endif %}
       </li>
       {% endfor %}
@@ -323,7 +323,8 @@
   <section class="prioritized sec">
     <h2>Prioritized exposures</h2>
     <p class="muted">Known vulnerabilities (CVEs), one row per host, ranked by real-world risk:
-      known to be exploited (KEV) first, then verified, then EPSS, then CVSS.</p>
+      known to be exploited (KEV) first, then verified, then EPSS, then CVSS. One that was tested
+      and not confirmed comes after the untested ones; that does not clear it.</p>
     <div class="scroll"><table>
       <thead><tr><th>#</th><th>CVE</th><th>Status</th><th>CVSS</th><th>EPSS</th><th>Host : Port</th><th>Match confidence</th></tr></thead>
       <tbody>
@@ -360,6 +361,7 @@
         {% endfor %}
       </tbody>
     </table></div>
+    {% if discovery.provenance_more %}<p class="muted">And {{ discovery.provenance_more }} more, listed under each host.</p>{% endif %}
     {% endif %}
     {% if discovery.relationships %}
     <details class="more"{{ ' open' if not discovery.provenance and discovery.relationships.name_to_ip else '' }}>

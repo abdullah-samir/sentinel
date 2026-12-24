@@ -2399,3 +2399,49 @@ def test_phones_and_less_motion(web):
     # Less motion: the whole map at once, and nothing left to pause.
     assert out["calm"] == {"ids": 10, "still": True, "pause": False, "opening": False, "mode": "stack"}
     assert out["phone"]["mode"] == "stack" and out["phone"]["ids"] == 10 and out["sheet"]
+
+
+# --- one device at two addresses -------------------------------------------- #
+def _twice() -> dict:
+    """A phone that got a new address during the scan is in it at .40 and at .41."""
+    return _run([ROUTER, _host(40, "Phone"), _host(41, "Phone", [46888], mac=_mac(40)), _host(42, "Phone"),
+                 _host(20, "Server", [22])], [_finding(41, "high"), _finding(40, "medium")], me="")
+
+
+def test_a_device_at_two_addresses_is_drawn_twice_and_counted_once(config):
+    data = _map(config, _twice())
+    assert len(data["hosts"]) == 5 and {f"{NET}40", f"{NET}41"} <= {h["ip"] for h in data["hosts"]}
+    assert "4 devices were found" in data["texts"]["devices"]
+    assert {g["key"]: g["count"] for g in data["groups"]}["personal"] == 2
+    assert "1 device needs attention" in data["texts"]["risk"] or "One device" in data["texts"]["risk"]
+    note, = [n for n in data["notes"] if "two addresses" in n]
+    assert note.startswith("1 device had two addresses in this scan and is drawn at both, but counted once: ")
+    assert f"{NET}40" in note and f"{NET}41" in note
+    # three addresses: a repeater answers for the devices behind it, so each is one
+    many = _run([ROUTER, *(_host(n, "Phone", mac=_mac(40)) for n in (40, 41, 42))], me="")
+    data = _map(config, many)
+    assert "4 devices were found" in data["texts"]["devices"]
+    assert not any("two addresses" in n for n in data["notes"])
+
+
+def test_new_devices_are_counted_once_each(config):
+    before, after = _run([ROUTER, _host(20, "Server", [22])], day=19, me=""), _twice()
+    assert _map(config, before, after)["changes"]["counts"]["new"] == 2
+
+
+def test_the_list_of_scans_counts_devices():
+    rows = [{"run_id": "a", "hosts_up": 5, "devices_up": 4}, {"run_id": "b", "hosts_up": 3}]
+    assert [c["devices"] for c in topology_data.choices(rows)] == [4, 3]
+
+
+@needs_node
+def test_the_page_counts_a_device_at_two_addresses_once(web):
+    config, browser = web
+    _save(config, _twice())
+    page = _page(browser)
+    out = _browse("""
+      const p = open(page[0], {}).pass(2000);
+      out.says = p.node("group:personal").getAttribute("aria-label");
+      out.ids = p.ids();""", page)
+    assert ", 2 devices" in out["says"] and {f"{NET}40", f"{NET}41"} <= set(out["ids"])
+    assert page.text(_by_id(page, "topology-heading-count")).strip() == "4"

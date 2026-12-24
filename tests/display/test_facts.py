@@ -256,6 +256,15 @@ def a_run(name="quick_recon", finished="2026-03-14T10:05:00+00:00", **more):
             **more}
 
 
+def test_a_device_at_two_addresses_is_one_device_on_the_screen():
+    run = a_run()
+    for a in run["assets"][:2]:
+        a.update(mac="02:00:00:00:00:01", open_ports=[])
+    run["findings"].append({**run["findings"][0], "finding_id": "f-2", "target": "192.0.2.9"})
+    s = F.summary(run)
+    assert s.devices == 1 and s.attention == 1
+
+
 def put(config, name, run, mtime=None):
     """As core.store writes a result: complete, then into its place."""
     path, new = config.results_dir / f"{name}.json", config.results_dir / ".new"

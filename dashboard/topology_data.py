@@ -182,6 +182,19 @@ def _inside(ip: str, net) -> bool:
         return False
 
 
+def _once(rows: Iterable[dict]) -> List[dict]:
+    """One row per device: a device that had two addresses in the scan has a row for each.
+    The one that says most stands for it, with the worst finding of them all."""
+    checked, out = ("scanned", "partial", "not_scanned"), {}
+    for r in rows:
+        other = out.get(r["key"])
+        if other:
+            best = min((other, r), key=lambda x: (x["role"] == "endpoint", checked.index(x["checked"])))
+            r = {**best, "worst": max((other["worst"], r["worst"]), key=_rank)}
+        out[r["key"]] = r
+    return list(out.values())
+
+
 def _count(n: int, one: str, many: str = "") -> str:
     return f"{n} {one if n == 1 else many or one + 's'}"
 
@@ -564,7 +577,10 @@ def _changes(run: dict, before: dict, rows: Dict[str, dict], own: set,
                              "opened": [], "closed": []},
                      checked="not_scanned", checked_note=said)
         missing.append(ghost)
-    counts = {**{m: sum(1 for ip in marks if m in marks[ip] and ip in rows) for m in MARKS},
+    def devices(ips: Iterable[str]) -> int:         # one of them can have two addresses
+        return len({rows[ip]["key"] for ip in ips})
+
+    counts = {**{m: devices(ip for ip in marks if m in marks[ip] and ip in rows) for m in MARKS},
               "missing": len(missing)}
     undrawn = len(marks.keys() - rows.keys()) + len(unseen) - len(missing)
     # That this scan is not complete is said in every view, see _notes.
@@ -585,8 +601,8 @@ def _changes(run: dict, before: dict, rows: Dict[str, dict], own: set,
                        "comparison is not complete.")
     others = rows.keys() - own
     text = _changes_text(
-        counts, alarming=len(alarming), kinds=kinds, running=running, seen=len(others),
-        both=sum(1 for ip in others if ip in cmp.pairs), incomplete=bool(baseline.unusable_reason(run)),
+        counts, alarming=devices(alarming), kinds=kinds, running=running, seen=devices(others),
+        both=devices(ip for ip in others if ip in cmp.pairs), incomplete=bool(baseline.unusable_reason(run)),
         alike=not (remarks or unasked), blind=blind, lesser=len(lesser - marks.keys()))
     return {"available": True, "text": text, "notes": remarks, "missing": missing,
             "counts": counts,
@@ -839,10 +855,10 @@ def _internet_text(router: dict, own: set, nets: List[Tuple[str, int]], home: st
     return text + " Sentinel scans your own network only, never the internet."
 
 
-def _notes(run: dict, assets: List[dict], drawn: Iterable[str], dropped: int,
+def _notes(run: dict, assets: List[dict], rows: List[dict], drawn: Iterable[str], dropped: int,
            running: bool) -> List[str]:
-    """What a reader must know before trusting the picture. ``drawn``: the addresses that
-    are on it, or would be if there was room."""
+    """What a reader must know before trusting the picture. ``rows``: the devices it found;
+    ``drawn``: the addresses that are on it, or would be if there was room."""
     out = []
     why = baseline.unusable_reason(run)
     if running:
@@ -852,6 +868,14 @@ def _notes(run: dict, assets: List[dict], drawn: Iterable[str], dropped: int,
         out.append(f"This scan is incomplete ({why.replace('it ', '', 1)}), so devices may be "
                    "missing from the map.")
     inside = {str(a.get("ip")).strip() for a in host_assets(run) if isinstance(a, dict)}
+    at: Dict[str, List[str]] = {}
+    for r in rows:
+        at.setdefault(r["key"], []).append(r["ip"])
+    twice = [_join(ips) for ips in at.values() if len(ips) > 1]
+    if twice:
+        out.append(f"{_count(len(twice), 'device')} had two addresses in this scan and "
+                   f"{'is' if len(twice) == 1 else 'are'} drawn at both, but counted once: "
+                   + "; ".join(twice[:8]) + (f"; and {len(twice) - 8} more." if len(twice) > 8 else "."))
     six = [ip for ip in baseline.present_hosts(run) if not topology_roles.slash24(ip)]
     if six:
         out.append(f"{_count(len(six), 'more device has', 'more devices have')} only an IPv6 address, "
@@ -1010,9 +1034,11 @@ def build(run: dict, before: Optional[dict], scanner_ips: Iterable = (),
         row["tail"] = "." + (parts[3] if one_net else ".".join(parts[2:]))
         row["elsewhere"] = not _inside(row["ip"], net)
     hosts = list(rows.values())
-    drawn = Counter(r["group"] for r in [*hosts, *extra] if r["ip"] != router["ip"])
+    drawn = Counter(group for group, _key in {
+        (r["group"], r["key"]) for r in [*hosts, *extra] if r["ip"] != router["ip"]})
     ghosts = Counter(r["group"] for r in changes["missing"])
-    network, nets = str(net) if net is not None else "", _spread(run, hosts, net)
+    devices = _once(hosts)
+    network, nets = str(net) if net is not None else "", _spread(run, devices, net)
     return {
         "run": _run_meta(run, running), "hosts": hosts, "extra": extra, "network": network,
         "router": router, "appliance": appliance,
@@ -1025,10 +1051,10 @@ def build(run: dict, before: Optional[dict], scanner_ips: Iterable = (),
                       "group": group_of(k).key}
                   for k in KINDS if any(r["kind"] == k for r in everyone)},
         "changes": changes,
-        "texts": {"devices": _devices_text(hosts, router, nets, network, own, drawn, running),
-                  "risk": _risk_text(hosts, running), "changes": changes["text"],
+        "texts": {"devices": _devices_text(devices, router, nets, network, own, drawn, running),
+                  "risk": _risk_text(devices, running), "changes": changes["text"],
                   "internet": _internet_text(router, own, nets, network)},
-        "notes": _notes(run, assets, [*present, *(r["ip"] for r in extra)],
+        "notes": _notes(run, assets, hosts, [*present, *(r["ip"] for r in extra)],
                         max(0, len(present) - len(rows)), running),
         "empty": None,
     }
@@ -1099,7 +1125,7 @@ def choices(rows: Iterable[dict], chosen: str = "", most: int = 50) -> List[dict
         if r.get("run_id") and (len(out) < most or r["run_id"] == chosen):
             out.append({"run_id": _text(r["run_id"], 200), "started_at": _text(r.get("started_at"), 40),
                         "name": _text(r.get("name") or workflow_title(r.get("workflow")), 80),
-                        "target": _text(r.get("target"), 80), "devices": r.get("hosts_up") or 0})
+                        "target": _text(r.get("target"), 80), "devices": r.get("devices_up", r.get("hosts_up")) or 0})
     return out
 
 

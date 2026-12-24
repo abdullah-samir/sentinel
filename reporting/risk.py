@@ -24,6 +24,7 @@ import re
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from core.device_kinds import radio_owner
+from core.device_match import addresses_by_mac
 from core.findings import finding_tags as _tags
 from core.findings import finding_class, is_chain_finding, severity_counts  # noqa: F401
 from core.schema import run_bounds
@@ -382,6 +383,13 @@ def assess_host(ip: str, asset: Optional[dict], findings: List[dict], stats: dic
     if not tcp and (ip in silent or ip in _list(recon.get("no_port_answer"))):
         return hole("no_port_answer", "not one of its TCP ports replied: a firewall drops every "
                     "probe, or the device was asleep. That is unknown, not closed")
+    if ip in _list(recon.get("long_sweep_unfinished")):
+        return hole("sweep_unfinished", "only its most important ports were checked: the sweep "
+                    "of the full range ended before it got there, so its other ports are "
+                    "unknown", partial=True)
+    if ip in _list(recon.get("long_sweep_no_answer")):
+        return hole("sweep_no_answer", "it answered the first, most important ports but not the "
+                    "sweep of the full range, so its other ports are unknown", partial=True)
     if reached:
         return scanned()
     if rescanned:
@@ -445,10 +453,21 @@ def wifi_owner(run: dict) -> Callable[[dict], str]:
     other finding and for somebody else's network. The report, the map and the inventory all
     ask here. A router's radio rarely has the very address its network port has, so a network
     known to be ours is matched by a neighbouring address too, and else counts for the
-    gateway."""
+    gateway, unless the gateway's own radio was heard: then it is another device, such as a
+    repeater. A MAC with several addresses stands for its main one."""
     hosts = _hosts_of(run)
-    by_mac = {_mac(a.get("mac")): ip for ip, a in hosts.items() if a.get("mac")}
+    by_mac = {mac: ips[0] for mac, ips in addresses_by_mac(hosts).items()}
     gateway = str(_dict(_dict(run.get("stats")).get("network")).get("gateway") or "")
+
+    def of_host(mac: str) -> str:
+        return by_mac.get(mac) or radio_owner(
+            mac, [(ip, m) for m, ip in by_mac.items()], by_mac.values())
+
+    # An access point of ours that belongs to no host may be the gateway's.
+    fallback = gateway if gateway in hosts and not any(
+        isinstance(a, dict) and a.get("kind") == "wifi_ap"
+        and of_host(_mac(a.get("mac") or a.get("ip"))) == gateway
+        for a in _list(run.get("assets"))) else ""
 
     def owner(f: dict) -> str:
         if finding_class(f) != "wireless":
@@ -459,8 +478,7 @@ def wifi_owner(run: dict) -> Callable[[dict], str]:
         if "own_network" not in _list(f.get("tags")):
             return ""
         # An access point of ours, so whichever host it belongs to is one.
-        return radio_owner(mac, [(ip, m) for m, ip in by_mac.items()], by_mac.values()) \
-            or (gateway if gateway in hosts else "")
+        return of_host(mac) or fallback
     return owner
 
 

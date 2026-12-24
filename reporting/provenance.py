@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Callable, Dict, List, Optional
 
+from core.device_match import same_mac
 from reporting.risk import ip_sort_key, unswept_hosts
 
 # finding type -> human-readable discovery chain.
@@ -123,13 +124,15 @@ def build_discovery(findings: List[dict], assets: List[dict], *, limit: int = 12
             "target": str(f.get("target", "")),
             "severity": str(f.get("severity", "info")),
             "chain": chain,
+            "kev": bool({"kev", "kev-backed"} & set(_tags(f))),
         })
-    rows.sort(key=lambda r: (-_SEV_RANK.get(r["severity"], 0), r["target"], r["title"]))
-    rows = rows[:limit]
+    rows.sort(key=lambda r: (not r["kev"], -_SEV_RANK.get(r["severity"], 0),
+                             ip_sort_key(r["target"]), r["title"]))
     rel = relationships(assets, findings)
     has_rel = any(rel.values())
     return {
-        "provenance": rows,
+        "provenance": rows[:limit],
+        "provenance_more": max(0, len(rows) - limit),
         "relationships": rel if has_rel else {},
         "present": bool(rows) or has_rel,
     }
@@ -167,6 +170,7 @@ _CHAIN_GAPS = {
 _FAILED_SWEEP = re.compile(r"failed_sweep_calls=(\d+)")
 _POOR_BELOW = 0.8            # under 80 % of found hosts scanned = say so in a banner
 _MAX_ROWS = 60
+_MAX_PAIRS = 12              # notes about addresses that share a MAC
 
 
 def _dict(v) -> dict:
@@ -289,6 +293,11 @@ def _gap(key: str, title: str, text: str, items=(), warn: bool = False) -> dict:
             "more": max(0, len(items) - _MAX_ROWS), "warn": warn}
 
 
+def _and(items: List[str], most: int = 8) -> str:
+    shown = items[:most] + ([f"{len(items) - most} more"] if len(items) > most else [])
+    return ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
 def _service_detail(asset: dict) -> bool:
     return any(p.get("method") == "probed" or p.get("product") or p.get("version")
                for p in _list(asset.get("ports")) if isinstance(p, dict))
@@ -326,6 +335,10 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
 
     never, no_result = in_gap("never_probed"), in_gap("no_result", "unfinished")
     in_part, mute = in_gap("sweep_timed_out"), in_gap("no_port_answer")
+    # Their most important ports were checked, the rest of the range was not.
+    first_only = in_gap("sweep_no_answer", "sweep_unfinished")
+    one_device, unclear_macs = same_mac({ip: _dict(h["asset"]) for ip, h in hosts.items()
+                                         if ":" not in ip})
     overheard = [ip for ip in never
                  if _dict(_dict(hosts[ip]["asset"]).get("extra")).get("observed_by")]
 
@@ -362,7 +375,8 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
     else:
         # A host that answers no probe was looked at: that is no failure of the scan.
         level = ("good" if scanned == found else
-                 "partial" if scanned + len(mute) >= _POOR_BELOW * found else "poor")
+                 "partial" if scanned + len(mute) + len(first_only) >= _POOR_BELOW * found
+                 else "poor")
         headline = (("The host found was" if found == 1 else f"All {found} hosts found were")
                     if scanned == found else
                     f"{scanned} of {found} hosts found {'was' if scanned == 1 else 'were'}")
@@ -372,12 +386,13 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
         else:
             headline += (f"; {detail} of them gave service details."
                          if scanned > 1 else ".")
-        n = found - scanned - len(in_part) - len(mute)
+        some = len(in_part) + len(first_only)
+        n = found - scanned - some - len(mute)
         if n > 0:
             headline += (f" {n} {'was' if n == 1 else 'were'} not, so "
                          f"{'its' if n == 1 else 'their'} open ports are unknown.")
-        if in_part:
-            headline += f" {len(in_part)} {'was' if len(in_part) == 1 else 'were'} scanned in part."
+        if some:
+            headline += f" {some} {'was' if some == 1 else 'were'} scanned in part."
         if mute:
             headline += (f" {len(mute)} answered none of the port probes, so "
                          f"{'its' if len(mute) == 1 else 'their'} open ports are unknown.")
@@ -419,6 +434,12 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
 
     def ips(key, src=recon) -> List[str]:
         return sorted({str(i) for i in _list(src.get(key))}, key=ip_sort_key)
+
+    def with_twin(addresses: List[str]) -> List[str]:
+        """A device that got another address did not sleep or arrive: say where it was."""
+        twin = {ip: other for a, b in one_device for ip, other in ((a, b), (b, a))}
+        return [ip + (f" · the same device as {twin[ip]}" if ip in twin else "")
+                for ip in addresses]
 
     still_finding = _int(disc.get("still_finding"))
     if still_finding:
@@ -497,9 +518,9 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
         gaps.append(_gap("sweep_no_answer",
                          f"{_plural(len(asleep), 'host')} did not answer the long port sweep",
                          "They answered the first, most important ports and nothing during the "
-                         "sweep of the whole range, as a device does that fell asleep. Their "
-                         "other ports are unknown, which is not the same as closed.",
-                         asleep, warn=True))
+                         "sweep of the whole range, as a device does that fell asleep or got a "
+                         "new address. Their other ports are unknown, which is not the same as "
+                         "closed.", with_twin(asleep), warn=True))
     if recon.get("ports_left_out"):
         gaps.append(_gap("ports_left_out", "The full port range was left out",
                          str(recon["ports_left_out"])))
@@ -569,8 +590,8 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
     late = sorted(set(ips("late")) | set(ips("late", disc)), key=ip_sort_key)
     if late:
         gaps.append(_gap("late", f"{_plural(len(late), 'host')} appeared during the scan",
-                         "Not on the network when discovery ran. They were added and "
-                         "scanned as well unless listed above.", late))
+                         "Nothing answered there when discovery ran. They were added and "
+                         "scanned as well unless listed above.", with_twin(late)))
     gaps += _chain_gaps(stats, module_label)
     cve_facts, cve_gaps = _cve_coverage(stats)
     heard_facts, heard_gaps = _listening(stats)
@@ -614,11 +635,22 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
                      "probes overload such devices and their answers get lost.")
     restored = _int(recon.get("restored_ports"))
     if restored:
-        notes.append(f"{_plural(restored, 'open port')} kept from the port check after the "
-                     "service step timed out; service details may be missing there.")
+        notes.append(f"{_plural(restored, 'open port')} kept from the port check because the "
+                     "service step did not return it; service details may be missing there."
+                     if restored == 1 else
+                     f"{restored} open ports kept from the port check because the service step "
+                     "did not return them; service details may be missing there.")
     if _list(disc.get("mac_conflicts")):
         notes.append(f"{_plural(len(disc['mac_conflicts']), 'address', 'addresses')} answered "
                      "from more than one MAC (see the findings).")
+    for pair in one_device[:_MAX_PAIRS]:
+        notes.append(f"{_and(sorted(pair, key=ip_sort_key))} have the same hardware address: "
+                     "probably one device that got a new address during the scan, so they are "
+                     "counted once. A Wi-Fi repeater or ARP spoofing can look the same.")
+    for group in unclear_macs[:_MAX_PAIRS]:
+        notes.append(f"{_and(sorted(group, key=ip_sort_key))} have the same hardware address: "
+                     "a repeater may answer for the devices behind it, so they are counted one "
+                     "by one.")
     notes += [str(n) for n in _list(disc.get("notes"))]
 
     return {

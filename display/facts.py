@@ -27,11 +27,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from core import device_names, mgmt_ap, provisioning, provisioning_iface
+from core.device_match import device_count, same_mac
 from core.provisioning_net import default_route
 from core.provisioning_state import get_last_result
 from core.readiness import active_run
 from core.resources import read_resources
-from core.schema import host_counts, workflow_title
+from core.schema import workflow_title
 from dashboard import provisioning_discovery as discovery
 from display.model import ABSENT, IN_USE, UP, Hotspot, Join, Model, Running, Scan, System
 from display.words import first_clause
@@ -223,11 +224,13 @@ def summary(run: dict, escalate: bool = True) -> Optional[Scan]:
     if not run.get("finished_at") and status != "error":
         return None
     graded = risk.grade_run(run, enabled=escalate)
+    pairs = same_mac({ip: h["asset"] or {} for ip, h in graded["hosts"].items()})[0]
+    device = {ip: ips[0] for ips in pairs for ip in ips}         # one can have two addresses
     return Scan(title=_title(run.get("workflow")), target=str(run.get("target") or ""),
                 at=_time(run.get("finished_at") or run.get("started_at")),
-                devices=_count(host_counts(run)["hosts_up"]),
-                attention=sum(any(risk.finding_weight(f.get("severity")) >= ATTENTION
-                                  for f in h["findings"]) for h in graded["hosts"].values()),
+                devices=_count(device_count(run)),
+                attention=len({device.get(ip, ip) for ip, h in graded["hosts"].items() if any(
+                    risk.finding_weight(f.get("severity")) >= ATTENTION for f in h["findings"])}),
                 grade=str(graded["grade"]),
                 severities=risk.severity_counts(run.get("findings")),
                 status=status if status in ("complete", "stopped", "error") else "",

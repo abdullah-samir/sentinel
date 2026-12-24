@@ -4,8 +4,8 @@ import random
 
 import pytest
 
-from core.device_match import (SELF, UNKNOWN_TIME, Sighting, assign, clean_ip, clean_mac,
-                               contradict, shared_macs)
+from core.device_match import (SELF, UNKNOWN_TIME, Sighting, addresses_by_mac, assign, clean_ip,
+                               clean_mac, contradict, device_count, same_mac, shared_macs)
 from core.schema import moment
 
 DAY = 86400.0
@@ -152,3 +152,32 @@ def test_whatever_the_scans_say_the_rules_hold():
         for (s, k), (t, m) in itertools.combinations(zip(sightings, keys), 2):
             if s.run == t.run and k == m != SELF and s.ip != t.ip:
                 assert s.mac and t.mac                       # only its MAC may say that
+
+
+def seen_at(when=None, mac=A, **asset):
+    return {"alive": True, "mac": mac, "kind": "host",
+            "extra": {"discovery": {"first_seen_s": when} if when is not None else {}}, **asset}
+
+
+def test_the_main_address_of_a_device_shows_ports_or_is_the_last_one():
+    hosts = {"10.0.0.7": seen_at(15.8), "10.0.0.3": seen_at(7942.7, open_ports=[46888]),
+             "10.0.0.2": seen_at(1.0, B), "10.0.0.5": seen_at(9674.2, B),
+             "10.0.0.57": seen_at(2.0, C, open_ports=[6053]), "10.0.0.104": seen_at(7942.7, C),
+             "10.0.0.9": seen_at(3.0, ""), "10.0.0.8": {"mac": None, "extra": "odd"}}
+    assert addresses_by_mac(hosts) == {A: ["10.0.0.3", "10.0.0.7"], B: ["10.0.0.5", "10.0.0.2"],
+                                       C: ["10.0.0.57", "10.0.0.104"]}
+    assert len(same_mac(hosts)[0]) == 3 and same_mac(hosts)[1] == []
+
+
+def test_devices_are_counted_once_and_those_behind_a_repeater_each():
+    def count(hosts, **more):
+        return device_count({"target": "10.0.0.0/24", "assets": [
+            {"ip": ip, **a} for ip, a in hosts.items()], **more})
+    pair = {"10.0.0.7": seen_at(1.0), "10.0.0.3": seen_at(2.0)}
+    assert count(pair) == 1 and count({**pair, "10.0.0.9": seen_at(3.0, "")}) == 2
+    assert count({**pair, "10.0.0.4": seen_at(3.0)}) == 3               # three: a repeater
+    assert count({"10.0.0.7": seen_at(1.0, open_ports=[22]),
+                  "10.0.0.3": seen_at(2.0, open_ports=[80])}) == 2      # each lacks a service
+    assert count({**pair, "10.0.0.6": seen_at(3.0, B, alive=False)}) == 1       # never answered
+    assert device_count({"stats": {"hosts_up": 5}, "assets": [{"ip": "10.0.0.7"}]}) == 5
+    assert device_count({}) == 0

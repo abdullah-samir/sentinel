@@ -78,7 +78,7 @@ def _chart(runs: List[dict]) -> dict:
     return {"top": top, "scans": [
         {"run_id": r["run_id"], "workflow": r["workflow"], "target": r["target"],
          "started_at": r["started_at"], "status": r["status"], "name": r.get("name") or "",
-         "hosts": r["hosts_up"], "total": n, "height": round(100 * n / top, 2),
+         "hosts": r["devices_up"], "total": n, "height": round(100 * n / top, 2),
          "parts": [(s, r["by_severity"][s]) for s in GRADED if r["by_severity"].get(s)]}
         for r, n in zip(shown, sums)]}
 

@@ -156,3 +156,13 @@ def test_the_top_line_is_a_round_number_above_the_highest_column(peak, top):
 
 def test_an_unknown_severity_is_a_note():
     assert overview._count([{"severity": "strange"}, {}])["info"] == 2
+
+
+def test_a_device_at_two_addresses_is_one_device_in_its_column(env):
+    cfg, client = env
+    seed(cfg, 1, [{"ip": f"10.0.0.{n}", "mac": "02:00:00:00:00:01"} for n in (5, 6)])
+    (row,) = client.get("/api/runs").json()["runs"]
+    assert (row["hosts_up"], row["devices_up"]) == (2, 1)
+    (column,) = overview._chart([row])["scans"]
+    assert column["hosts"] == 1
+    assert "(1 device)" in client.get("/").text
