@@ -469,22 +469,25 @@ class App:
         self.open(sheets.Menu(self.pages))
 
     def do(self, what: str, work: Callable[[], object], done: Callable[[object], None], *,
-           background: bool = False) -> bool:
+           background: bool = False, look: bool = False) -> bool:
         """Run ``work()`` in a thread, then ``done(its result)`` here; None as the result when it
         broke. Only one job at a time, except for the ones in the ``background``: they take
-        long and get in nobody's way, and the model names them. False: not started."""
+        long and get in nobody's way, and the model names them. ``look``: it only reads for a
+        moment, so it keeps nothing waiting and also runs on a read-only panel. False: not
+        started."""
         jobs = self.background
-        if self.readonly or (what in jobs if background else self.job is not None):
+        if not look and (self.readonly or (
+                what in jobs if background else self.job is not None)):
             return False
         if background:
             jobs[what] = Job(what, self.clock())
-        else:
+        elif not look:
             self.job = Job(what, self.clock())
 
         def ended(result: object) -> None:
             if background:
                 jobs.pop(what, None)
-            else:
+            elif not look:
                 self.job = None
             done(result)
 

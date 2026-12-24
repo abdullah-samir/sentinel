@@ -180,6 +180,7 @@ class Issue:
     fix: str = ""                               # what to do about it
     exploited: bool = False                     # known to be used in attacks (KEV)
     path: bool = False                          # several findings that make one way in
+    devices: Tuple[str, ...] = ()               # their addresses, when it is on several
 
 
 @dataclass(frozen=True)
@@ -203,6 +204,7 @@ class Device:
     issues: Tuple[Issue, ...] = ()              # the worst first
     new: bool = False                           # the scan before did not have it
     own: bool = False                           # this Pi
+    gap: str = ""                               # why its ports are not, or not all, known
 
     @property
     def worst(self) -> str:
@@ -212,11 +214,13 @@ class Device:
 
 @dataclass(frozen=True)
 class Change:
-    kind: str                                   # "device", "gone", "problem", "solved", "port"
+    kind: str                                   # "device" (new), "back" (or moved), "gone",
+                                                # "problem", "solved", "port"
     title: str
     where: str = ""
     severity: str = ""
     good: bool = False
+    address: str = ""                           # of the device, when the last scan has it
 
 
 @dataclass(frozen=True)
@@ -225,6 +229,7 @@ class Changes:
     before: Optional[datetime] = None
     items: Tuple[Change, ...] = ()
     reason: str = ""
+    notes: Tuple[str, ...] = ()                 # what could not be compared, in sentences
 
 
 @dataclass(frozen=True)
@@ -239,6 +244,7 @@ class Report:
     more: int = 0                               # issues that are left out here
     devices: Tuple[Device, ...] = ()
     changes: Changes = Changes()
+    air: int = 0                                # findings about other people's Wi-Fi
 
 
 @dataclass(frozen=True)
