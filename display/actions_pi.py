@@ -28,10 +28,10 @@ RESTART_WAIT_S = 90
 NETWORK_WAIT_S = 900                            # systemd ends it before that (500 + 2 x 180 s)
 READ_S = 5.0                                    # to read what comes before the screen goes dark
 KEPT = "What was there before stays in use."
-ANSWERS_SOON = "The dashboard answers again in a few seconds."
 RULES = "deploy/polkit/ 50-sentinel-panel.rules"        # the space: a place to break the line
 NETWORK_RULES = "deploy/polkit/ 52-sentinel-panel- network.rules"
 NETWORK_UNIT = "sentinel-network-restart.service"
+ANSWERS_SOON = "The dashboard answers again in a few seconds."
 
 
 # --------------------------------------------------------------------------- #
