@@ -10,7 +10,7 @@ from typing import List, Optional
 from display import widgets as w
 from display.gfx import (BG, CYAN, DIM, INK, MUTED, OK, SEVERITIES, WARN, Canvas, choose,
                          grade_colour, mix, severity_colour, size_for, wrap)
-from display.model import Model, Outcome, Scan
+from display.model import Model, Outcome, Request, Scan
 from display.pages import Block, Clock, Look, Page, page, text_rows
 from display.words import ago, elapsed, few
 
@@ -37,7 +37,8 @@ def message(m: Model, busy: bool) -> Optional[Outcome]:
 
 @page
 class ScanPage(Page):
-    name, title, order, source = "scan", "Scan", 40, "scan"
+    name, title, order, source = "scan", "Scan", 20, "scan"
+    icon = "radar"
 
     def moving(self, m: Model) -> float:
         return 4.0 if m.running or (m.job and m.job.what == "scan") else 0.0
@@ -56,7 +57,8 @@ class ScanPage(Page):
         elif not m.readonly:
             out.append(Block("start", 32, lambda c, box, look: self._start(c, box, look, m),
                              ok="" if m.job else "scan", hold=not m.job, about=m.target,
-                             on_ok=lambda panel: panel.start_scan(m.target)))
+                             on_ok=lambda panel: panel.start(
+                                 Request("quick_recon", "Quick scan", m.target))))
         said = message(m, bool(m.running or starting))
         if said is not None:
             lines = wrap(said.text, w.INNER - 16, "text", 10)

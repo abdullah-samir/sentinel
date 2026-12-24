@@ -223,7 +223,7 @@ def hint(page, m, **view):
 
 
 @pytest.mark.parametrize("page, words, arrows", [
-    ("home", "page", 2), ("provisioning", "OK switch page", 4), ("hotspot", "OK switch page", 4),
+    ("home", "OK menu page", 2), ("provisioning", "OK switch page", 4), ("hotspot", "OK switch page", 4),
     ("scan", "hold OK : scan page", 2), ("system", "page more", 4)])
 def test_the_hint_names_every_key_that_does_something(page, words, arrows):
     assert hint(page, MODEL) == (words, arrows)
@@ -572,7 +572,7 @@ from display.pages import Block, Page, page
 
 @page
 class Battery(Page):
-    name, title, order = "battery", "Battery", 45
+    name, title, order = "battery", "Battery", 115
 
     def blocks(self, m, clock):
         return [Block("level", 20, lambda c, box, look: c.text(9, box[1] + 14, "80 %", width=60))]
@@ -590,9 +590,10 @@ def test_a_page_is_added_by_dropping_in_a_file(tmp_path, monkeypatch, caplog):
         found = discover()
     finally:
         sys.modules.pop("display.page_battery", None)
-    assert [p.name for p in found] == ["home", "provisioning", "hotspot", "scan", "battery",
-                                       "system"]
-    check(compose(found[4], MODEL, CLOCK))
+    names = [p.name for p in found]
+    at = names.index("battery")
+    assert names[0] == "home" and names[at - 1] == "hotspot" and names[-1] == "system"
+    check(compose(found[at], MODEL, CLOCK))
     assert "page_wrong.py cannot be loaded" in caplog.text
 
 

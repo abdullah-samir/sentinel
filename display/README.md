@@ -123,7 +123,7 @@ from display.words import duration
 
 @page
 class Uptime(Page):
-    name, title, order = "uptime", "Uptime", 60      # LEFT and RIGHT follow the order
+    name, title, order = "uptime", "Uptime", 900     # LEFT and RIGHT follow the order
 
     def blocks(self, m, clock):
         """What the page shows, from top to bottom. ``m`` is a display.model.Model."""
@@ -144,14 +144,19 @@ never read a file or start a program itself. Add a scene to `display/preview.py`
 
 | File | What is in it |
 |---|---|
-| `app.py` | the keys, the loop, jobs |
+| `app.py` | the keys, the loop, jobs, which sheet lies over which |
 | `keys.py` | which pin is which key; stuck buttons |
 | `pages.py`, `page_*.py`, `switch_page.py` | the pages |
+| `parts.py` | ready-made rows and cards, for pages and sheets |
+| `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
+| `scan_setup.py` | putting a scan together |
+| `report_sheets.py` | a finding, a device, a whole scan |
 | `overlays.py` | the question, messages, join code, set-up, ambient page |
-| `facts.py`, `model.py` | where the data comes from, and what a page gets |
+| `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
 | `actions.py` | everything that changes something |
+| `prefs.py` | the panel's own settings, in `data/state/panel_prefs.json` |
 | `gfx.py`, `widgets.py`, `words.py` | drawing and wording |
-| `preview.py` | pictures of every page and state |
+| `preview.py`, `preview_*.py` | pictures of every page and state |
 
 The drivers are `core/hardware/st7735.py` and `core/hardware/gpio_buttons.py`. Plugins do not
 get them: `build_hardware()` still returns the mocks, so a scan can never take the panel's pins.

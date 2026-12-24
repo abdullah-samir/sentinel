@@ -1,14 +1,18 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Every page and state as a picture, for looking at the design without a panel:
 ``python -m display --preview DIR``. The data is made up: the addresses are from the
-ranges reserved for documentation, and no file of the Pi is read."""
+ranges reserved for documentation, and no file of the Pi is read. The files ``preview_*.py``
+add scenes of their own: each has a function ``add(show, over)``."""
 from __future__ import annotations
 
+import importlib
+import pkgutil
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, List, Tuple
 
+import display
 from display import actions, overlays
 from display.facts import shortfall
 from display.gfx import HEIGHT, WIDTH, Canvas, Image
@@ -63,6 +67,10 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
     def over(name: str, overlay: Callable[[], overlays.Overlay], m: Model = MODEL,
              held: float = 0.0) -> None:
         out.append((name, lambda: overlay().draw(m, CLOCK, held)))
+
+    for info in pkgutil.iter_modules(display.__path__):
+        if info.name.startswith("preview_"):
+            importlib.import_module(f"display.{info.name}").add(show, over)
 
     def ask(name: str, which: str, m: Model, held: float = 0.0) -> None:
         over(name, lambda: overlays.Dialog(actions.question(which, m)), m, held)

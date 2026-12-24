@@ -29,6 +29,10 @@ def short_state(h: Hotspot) -> str:
 @page
 class Home(Page):
     name, title, order = "home", "Sentinel", 10
+    ok = "menu"
+
+    def on_ok(self, app) -> None:
+        app.open_menu()
 
     def heading(self, c: Canvas, m: Model, clock: Clock, place: Optional[tuple]) -> None:
         if m.system.undervoltage == "now":          # it matters most on battery

@@ -11,9 +11,11 @@ from core.hardware.base import ButtonEvent
 from display import actions, app as app_mod, overlays
 from display.app import STOP
 from display.keys import KEYS, load_mapping
-from display.model import Model, Outcome, Running
+from display.model import Model, Outcome, Request, Running
 from display.pages import Block, Page
 from tests.display.fakes import MODEL, NOW, PINS, SCAN, Rig
+
+QUICK = Request("quick_recon", "Quick scan")
 
 
 @pytest.fixture
@@ -44,11 +46,12 @@ def ask(rig, page="hotspot"):
 # pages
 # --------------------------------------------------------------------------- #
 def test_left_and_right_go_round_the_pages(rig):
-    seen = []
-    for _ in range(6):
+    names, seen = [p.name for p in rig.app.pages], []
+    assert names[0] == "home" and names[-1] == "system" and {"scan", "hotspot"} < set(names)
+    for _ in range(len(names) + 1):
         seen.append(rig.app.page.name)
         rig.tap("right")
-    assert seen == ["home", "provisioning", "hotspot", "scan", "system", "home"]
+    assert seen == [*names, "home"]
     rig.tap("left", "left")
     assert rig.app.page.name == "system"
 
@@ -59,7 +62,7 @@ def test_holding_left_goes_home_and_a_short_press_does_not(rig):
     rig.wait(.9)
     rig.up("left")
     rig.wait(2)
-    assert rig.app.page.name == "hotspot"
+    assert rig.app.page.name == rig.beside("scan", -1)
     rig.go("system").down("left")
     rig.wait(1)
     assert rig.app.page.name == "home"
@@ -154,7 +157,7 @@ def test_a_press_from_before_the_question_was_on_the_screen_does_not_count(rig, 
 
 
 def test_a_question_that_never_reached_the_screen_cannot_be_answered(rig, switched):
-    rig.go("hotspot")
+    rig.go(rig.beside("scan", -1))
     rig.panel.works = False
     rig.tap("ok")
     rig.down("ok")
@@ -451,7 +454,8 @@ def test_after_a_set_up_that_was_left_any_button_turns_the_pages(new):
     for pin in (5, 6, 13, 21, 19):
         hit(new, pin)
         seen.append(new.app.page.name)
-    assert seen == ["provisioning", "hotspot", "scan", "system", "home"] and new.overlay == ""
+    names = [p.name for p in new.app.pages]
+    assert seen == [*names, *names][1:6] and new.overlay == ""
     new.pin(6, True)
     new.wait(1.1)
     assert new.overlay == "Setup" and new.app.overlay.found == {}
@@ -461,8 +465,9 @@ def test_after_a_set_up_that_was_left_any_button_turns_the_pages(new):
     new.wait(1.6)
     assert load_mapping(new.config) == PINS and not new.app.model().needs_setup
     new.pin(PINS["ok"], False)
+    here = new.app.page.name
     new.tap("left")
-    assert new.app.page.name == "system"                # and now each key does its own
+    assert new.app.page.name == new.beside(here, -1)    # and now each key does its own
 
 
 def test_turning_the_pages_without_a_set_up_changes_nothing(new, switched):
@@ -542,7 +547,7 @@ def test_while_a_change_runs_no_other_can_start(rig, switched):
     assert rig.overlay == ""
     rig.go("provisioning").tap("ok")
     assert rig.overlay == "" and len(rig.jobs) == 1
-    rig.app.start_scan()
+    rig.app.start(QUICK)
     assert len(rig.jobs) == 1
     rig.finish_job()
     assert rig.app.model().job is None and rig.facts.refreshed == [
@@ -676,7 +681,7 @@ def test_the_join_code_goes_away_after_a_minute(rig, monkeypatch):
 # a quick scan
 # --------------------------------------------------------------------------- #
 def test_a_scan_starts_only_after_a_long_press(rig, monkeypatch):
-    monkeypatch.setattr(actions, "quick_scan", lambda *a: Outcome(True, "Finished."))
+    monkeypatch.setattr(actions, "scan", lambda *a: Outcome(True, "Finished."))
     rig.go("scan").down("ok")
     rig.wait(1.4)
     rig.up("ok")
@@ -700,11 +705,12 @@ def test_no_scan_starts_after_another_key(rig, key, after):
     rig.tap(key)
     rig.wait(4)
     assert not rig.jobs
-    assert rig.app.page.name == {"left": "hotspot", "right": "system"}.get(key, "scan")
+    assert rig.app.page.name == {"left": rig.beside("scan", -1),
+                                 "right": rig.beside("scan")}.get(key, "scan")
 
 
 def test_a_row_that_was_never_on_the_screen_cannot_be_held(rig):
-    rig.go("hotspot")
+    rig.go(rig.beside("scan", -1))
     rig.panel.works = False
     rig.tap("right")
     rig.down("ok")
@@ -725,7 +731,7 @@ def test_a_row_that_was_never_on_the_screen_cannot_be_held(rig):
 
 def test_a_press_from_before_the_page_was_on_the_screen_starts_no_scan(rig):
     """Drawing takes time: RIGHT and OK in one move, before the page has appeared."""
-    rig.go("hotspot")
+    rig.go(rig.beside("scan", -1))
 
     def slow():
         rig.panel.on_show = lambda: None
@@ -742,7 +748,7 @@ def test_a_press_from_before_the_page_was_on_the_screen_starts_no_scan(rig):
 def test_the_row_must_still_be_there_when_the_hold_is_done(rig, monkeypatch):
     """Somebody starts a scan in the dashboard while OK is held on "Quick scan"."""
     asked = []
-    monkeypatch.setattr(app_mod.App, "start_scan", lambda *a: asked.append(1))
+    monkeypatch.setattr(app_mod.App, "start", lambda *a: asked.append(1))
     rig.go("scan").down("ok")
     rig.wait(.7)
     rig.facts_are(running=Running("Full audit", "192.0.2.0/24", None))
@@ -754,8 +760,8 @@ def test_the_row_must_still_be_there_when_the_hold_is_done(rig, monkeypatch):
 def scanned(monkeypatch):
     """The networks for which a scan was started, "" when none was named."""
     scanned = []
-    monkeypatch.setattr(actions, "quick_scan", lambda config, target: (
-        scanned.append(target), Outcome(True, "Finished."))[1])
+    monkeypatch.setattr(actions, "scan", lambda config, request: (
+        scanned.append(request.target), Outcome(True, "Finished."))[1])
     return scanned
 
 
@@ -840,11 +846,11 @@ def test_a_busy_pi_does_not_make_ok_mean_another_network(rig, scanned, ran):
 
 
 @pytest.mark.parametrize("page, moves, shows", [
-    ("hotspot", [("right", True), ("ok", True)], ("scan", "")),
+    ("before scan", [("right", True), ("ok", True)], ("scan", "")),
     ("hotspot", [("ok", True), ("ok", False), ("ok", True)], ("hotspot", "Dialog"))])
 def test_a_busy_pi_does_not_count_what_was_never_on_the_screen(rig, page, moves, shows):
     """Quick fingers, and a loop that hears of them only when the hold is over."""
-    rig.go(page)
+    rig.go(rig.beside("scan", -1) if page == "before scan" else page)
     for key, down in moves:
         rig.t += .05
         (rig.buttons.low.add if down else rig.buttons.low.discard)(PINS[key])
@@ -906,10 +912,10 @@ CUT = replace(SCAN, status="stopped", reason="Stopped early: the disk is nearly 
     (None, None, "The scan was stopped."), (CUT, None, "The scan was stopped.")])
 def test_what_the_record_tells_the_panel_does_not_tell_again(config, monkeypatch, before, after,
                                                              said):
-    monkeypatch.setattr(actions, "quick_scan",
+    monkeypatch.setattr(actions, "scan",
                         lambda *a: Outcome(False, "The scan was stopped."))
     rig = Rig(config, replace(MODEL, scan=before)).begin()
-    rig.app.start_scan()
+    rig.app.start(QUICK)
     rig.facts.on_refresh = lambda: setattr(rig.facts, "value",
                                            replace(rig.facts.value, scan=after))
     rig.finish_job()
@@ -918,8 +924,8 @@ def test_what_the_record_tells_the_panel_does_not_tell_again(config, monkeypatch
 
 @pytest.mark.parametrize("after, said", [(replace(SCAN, at=NOW), None), (SCAN, "Finished.")])
 def test_finished_is_only_said_when_the_result_does_not_show_it(rig, monkeypatch, after, said):
-    monkeypatch.setattr(actions, "quick_scan", lambda *a: Outcome(True, "Finished."))
-    rig.app.start_scan()
+    monkeypatch.setattr(actions, "scan", lambda *a: Outcome(True, "Finished."))
+    rig.app.start(QUICK)
     rig.facts.on_refresh = lambda: setattr(rig.facts, "value",
                                            replace(rig.facts.value, scan=after))
     rig.finish_job()
@@ -927,8 +933,8 @@ def test_finished_is_only_said_when_the_result_does_not_show_it(rig, monkeypatch
 
 
 def test_a_message_goes_when_the_next_scan_has_ended(rig, monkeypatch):
-    monkeypatch.setattr(actions, "quick_scan", lambda *a: Outcome(False, "Another one ran."))
-    rig.app.start_scan()
+    monkeypatch.setattr(actions, "scan", lambda *a: Outcome(False, "Another one ran."))
+    rig.app.start(QUICK)
     rig.finish_job()
     rig.facts_are(running=Running("Full audit", "", None))
     rig.facts_are(address="192.0.2.99")
@@ -941,7 +947,7 @@ def test_no_scan_is_offered_while_one_runs(rig):
     rig.facts_are(running=Running("Full audit", "192.0.2.0/24", None, stopping=True))
     rig.go("scan").down("ok")
     rig.wait(2)
-    rig.app.start_scan()
+    rig.app.start(QUICK)
     assert not rig.jobs
 
 
@@ -1028,7 +1034,7 @@ def test_a_scan_that_could_not_be_asked_is_named_unless_it_is_over(rig, monkeypa
 
 
 def test_the_word_starting_goes_when_the_scan_shows_itself(rig, monkeypatch):
-    rig.app.start_scan()
+    rig.app.start(QUICK)
     assert rig.app.model().job.what == "scan"
     rig.facts_are(running=Running("Quick recon", "192.0.2.0/24", None))
     assert rig.app.model().job is None
@@ -1042,7 +1048,7 @@ def test_a_read_only_panel_starts_and_switches_nothing(config, switched):
     assert rig.overlay == "" and not rig.jobs
     rig.go("scan").down("ok")
     rig.wait(2)
-    rig.app.start_scan()
+    rig.app.start(QUICK)
     rig.app.do_switch("mgmt", False)
     rig.facts_are(running=FULL)
     assert "Stop scan" not in shown(rig)
@@ -1062,7 +1068,7 @@ class Bad(Page):
 
 def test_a_page_that_breaks_costs_only_itself_and_one_log_entry(config, caplog):
     rig = Rig(config, pages=[Bad(), *app_mod.discover()]).begin()
-    good = overlays.broken("Bad", (0, 6)).img
+    good = overlays.broken("Bad", (0, len(rig.app.pages))).img
     assert rig.panel.pictures[-1].tobytes() == good.tobytes()
     rig.tap("ok", "down", "up")
     rig.wait(300)
@@ -1079,19 +1085,20 @@ def test_an_overlay_that_breaks_is_closed(rig, monkeypatch, caplog):
     rig.tap("ok")
     assert rig.overlay == "" and "ZeroDivisionError" in caplog.text
     rig.tap("right")
-    assert rig.app.page.name == "scan"
+    assert rig.app.page.name == rig.beside("hotspot")
 
 
 def test_a_page_whose_data_cannot_be_read_says_so(rig):
     rig.go("scan")
     rig.facts_are(failed=("scan",))
-    assert rig.panel.pictures[-1].tobytes() == overlays.broken("Scan", (3, 5)).img.tobytes()
+    assert rig.panel.pictures[-1].tobytes() == overlays.broken(
+        "Scan", (rig.app.at, len(rig.app.pages))).img.tobytes()
     rig.down("ok")
     rig.wait(2)
     assert not rig.jobs
     rig.up("ok")
     rig.tap("right")
-    assert rig.app.page.name == "system"
+    assert rig.app.page.name == rig.beside("scan")
 
 
 def test_without_a_button_driver_the_pages_are_still_shown(config):
@@ -1106,11 +1113,11 @@ def test_the_first_picture_waits_for_data_but_not_for_ever(config):
     assert rig.app.page.name == "home"                  # nothing to press on yet
     rig.facts_are(ready=True)
     rig.tap("right")
-    assert rig.app.page.name == "provisioning"
+    assert rig.app.page.name == rig.beside("home")
     rig = Rig(config, Model()).begin()
     rig.wait(11)
     rig.tap("right")
-    assert rig.app.page.name == "provisioning"
+    assert rig.app.page.name == rig.beside("home")
 
 
 def test_an_idle_page_is_drawn_once_a_minute(rig):
@@ -1144,5 +1151,5 @@ def test_the_loop_sleeps_wakes_for_a_press_and_ends(config):
     real.queue.put(ButtonEvent(PINS["right"], True, app_mod.time.monotonic()))
     real.queue.put(STOP)
     thread.join(5)
-    assert not thread.is_alive() and real.page.name == "provisioning"
+    assert not thread.is_alive() and real.page is real.pages[1]
     assert waited and max(w for w in waited if w) > .5

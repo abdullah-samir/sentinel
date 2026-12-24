@@ -27,7 +27,8 @@ def _height(row: tuple) -> int:
 
 @page
 class SystemPage(Page):
-    name, title, order, source = "system", "System", 50, "health"
+    name, title, order, source = "system", "System", 130, "health"
+    icon = "gear"
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         s = m.system

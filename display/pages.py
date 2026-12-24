@@ -86,7 +86,8 @@ class Page:
 
     name = ""                               # unique, short, lower case
     title = ""                              # shown at the top
-    order = 100                             # LEFT and RIGHT go through the pages by this
+    icon = "shield"                         # beside its name in the menu
+    order = 1000                            # LEFT and RIGHT go through the pages by this
     source = ""                             # the source in display/facts.py it cannot do without
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
@@ -99,6 +100,10 @@ class Page:
     def moving(self, m: Model) -> float:
         """Pictures per second it needs right now; 0 when nothing on it moves."""
         return 0.0
+
+    # What OK does while no row is highlighted, and the word for it. None: nothing.
+    ok = ""
+    on_ok: Optional[Callable] = None
 
 
 PAGES: Dict[str, Type[Page]] = {}
@@ -245,11 +250,14 @@ class Frame:
     asks: Optional[Tuple[str, str]] = None
 
 
-def hints_for(layout: Layout, view: View) -> List[Tuple[str, str]]:
-    """What the keys do on this page now, the most important one first."""
+def hints_for(layout: Layout, view: View, *, back: bool = False,
+              ok: str = "") -> List[Tuple[str, str]]:
+    """What the keys do now, the most important one first. ``back``: LEFT goes back, as on a
+    sheet. ``ok``: what OK does while no row is highlighted."""
     block = layout.focused(view)
-    hints = [(("hold OK" if block.hold else "OK"), block.ok)] if block and block.ok else []
-    hints.append(("lr", "page"))
+    hints = [(("hold OK" if block.hold else "OK"), block.ok)] if block and block.ok else \
+        [("OK", ok)] if ok and not block else []
+    hints.append(("l", "back") if back else ("lr", "page"))
     ways = ("u" if layout.can(view, -1) else "") + ("d" if layout.can(view, 1) else "")
     return hints + ([(ways, "more")] if ways else [])
 
@@ -281,7 +289,7 @@ def compose(page: Page, m: Model, clock: Clock, view: Optional[View] = None, *,
         bool(block.on_ok) and block.name == view.focus,
         held if block.on_ok and block.name == view.focus else 0.0, clock.t))
     page.heading(c, m, clock, place)
-    bottom_line(c, m, hints_for(layout, view))
+    bottom_line(c, m, hints_for(layout, view, ok=page.ok))
     block = layout.focused(view)
     return Frame(c.img, [c, column], block.asks if block else None)
 

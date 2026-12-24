@@ -206,7 +206,8 @@ def test_the_readme_knows_the_settings_and_the_codes():
                  "sentinel-panel.service"):
         assert word in text, word
     for path in (ROOT / "display").glob("*.py"):
-        if path.name not in ("__init__.py", "__main__.py") and not path.name.startswith("page_"):
+        if path.name not in ("__init__.py", "__main__.py") and not path.name.startswith(
+                ("page_", "facts_", "preview_")):
             assert f"`{path.name}`" in text, path.name
 
 

@@ -265,6 +265,11 @@ class Rig:
             self.tap("right")
         return self
 
+    def beside(self, page, way=1):
+        """The page that RIGHT (or LEFT, -1) leads to from there: pages come and go."""
+        names = [p.name for p in self.app.pages]
+        return names[(names.index(page) + way) % len(names)]
+
     @property
     def overlay(self):
         return type(self.app.overlay).__name__ if self.app.overlay else ""

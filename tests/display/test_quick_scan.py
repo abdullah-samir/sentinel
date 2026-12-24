@@ -27,9 +27,11 @@ from core.config import Config
 from core.module import Manifest, Module
 from display import actions, facts as F
 from display.facts import Facts
-from display.model import Outcome
+from display.model import Outcome, Request
 from tests.display.fakes import MODEL, SCAN, Rig
 from tests.display.test_pages import written
+
+QUICK = Request("quick_recon", "Quick scan")
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -60,8 +62,8 @@ def child(monkeypatch):
 # how it is started, and every way it can end
 # --------------------------------------------------------------------------- #
 def test_it_is_the_projects_own_command_line_and_outlives_the_panel(config, child):
-    assert actions.quick_scan(config) == Outcome(True, "Finished.")
-    assert actions.quick_scan(config, "192.0.2.0/24").ok
+    assert actions.scan(config, QUICK) == Outcome(True, "Finished.")
+    assert actions.scan(config, replace(QUICK, target="192.0.2.0/24")).ok
     (argv, how), (with_target, _) = child.starts
     assert argv == [sys.executable, "-m", "core.cli", "run", "quick_recon"]
     assert with_target == [*argv, "--target=192.0.2.0/24"]
@@ -96,24 +98,24 @@ def test_it_is_the_projects_own_command_line_and_outlives_the_panel(config, chil
     (130, "\ninterrupted\n", "The scan was stopped.")])
 def test_every_way_it_can_end(config, child, code, said, words):
     child.ends, child.said = code, said
-    assert actions.quick_scan(config) == Outcome(False, words)
+    assert actions.scan(config, QUICK) == Outcome(False, words)
 
 
 def test_the_log_has_the_reason_that_the_panel_points_to(config, child, caplog):
     child.ends, child.said = 1, "x" * 5000 + "\nTraceback:\n  File y\nKeyError: 'hosts'\n\n"
-    assert "log says why" in actions.quick_scan(config).text
+    assert "log says why" in actions.scan(config, QUICK).text
     assert "code 1: KeyError: 'hosts'" in caplog.text and "xxx" not in caplog.text
 
 
 def test_it_does_not_wait_for_ever(config, child):
     child.ends = None
-    assert not actions.quick_scan(config, wait_s=.01).ok
-    assert "still running" in actions.quick_scan(config, wait_s=.01).text
+    assert not actions.scan(config, QUICK, wait_s=.01).ok
+    assert "still running" in actions.scan(config, QUICK, wait_s=.01).text
 
 
 def test_a_program_that_cannot_be_started(config, child):
     child.ends = PermissionError(13, "Permission denied")
-    assert actions.quick_scan(config) == Outcome(
+    assert actions.scan(config, QUICK) == Outcome(
         False, "The scan could not be started (PermissionError).")
 
 
@@ -210,7 +212,7 @@ def shown(config, outcome=None):
 
 
 def test_a_scan_that_did_what_it_should(config, engine):
-    outcome = actions.quick_scan(config)
+    outcome = actions.scan(config, QUICK)
     scan, page = shown(config, outcome)
     assert outcome == Outcome(True, "Finished.")
     assert (scan.status, scan.reason, scan.trouble) == ("complete", "", "") and scan.devices == 1
@@ -239,7 +241,7 @@ def test_the_panel_names_the_network_that_the_command_line_scans(
     own = Config.from_env()
     assert target_shown(own) == target
     for asked in ("", target):
-        outcome = actions.quick_scan(own, asked)
+        outcome = actions.scan(own, replace(QUICK, target=asked))
         assert outcome.ok, outcome
         assert shown(own)[0].target == target
         for path in own.results_dir.glob("*.json"):
@@ -279,15 +281,15 @@ def test_the_reason_is_in_the_record_and_the_page_says_only_that(config, engine,
         engine(_raises({"somebody stops it": KeyboardInterrupt(),
                         "a step ends the engine": SystemExit("odd"),
                         "the step fails": RuntimeError("no route to the network; use -e")}[what]))
-    outcome = actions.quick_scan(config)
+    outcome = actions.scan(config, QUICK)
     scan, page = shown(config, outcome if outcome.ok else None)
     assert words in scan.reason and (scan.trouble, scan.devices) == (trouble, devices)
     assert trouble in page and scan.reason.split()[0] in page and "Finished" not in page
 
     # and the panel leaves it at that, whatever the command's exit code said
     rig = Rig(config, replace(MODEL, scan=SCAN)).begin()
-    monkeypatch.setattr(actions, "quick_scan", lambda *a: outcome)
-    rig.app.start_scan()
+    monkeypatch.setattr(actions, "scan", lambda *a: outcome)
+    rig.app.start(QUICK)
     rig.facts.on_refresh = lambda: setattr(rig.facts, "value", replace(rig.facts.value, scan=scan))
     rig.finish_job()
     assert rig.app.model().outcome is None and rig.app.model().scan.reason == scan.reason
@@ -305,7 +307,7 @@ def test_what_the_command_line_refuses_reaches_the_panel_without_advice_for_a_sh
         monkeypatch.setenv("SENTINEL_SCOPE", scope)
         if not target:
             assert target_shown(Config.from_env()) == "", start
-        said.append((start, actions.quick_scan(config, target)))
+        said.append((start, actions.scan(config, replace(QUICK, target=target))))
     with readiness.run_lock(config, "full_audit", "192.0.2.0/24"):
         # the lock lets its own thread in, so another one asks
         t = threading.Thread(target=ask, args=("Another scan was running", "192.0.2.0/24"))

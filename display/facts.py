@@ -8,12 +8,17 @@ A source that fails gives up its values (the pages then say "unknown" instead of
 old ones), is logged once and is tried again later.
 
 Everything here only looks: files, /proc, and a few commands that report state.
+
+The files ``facts_*.py`` hold further sources: each has a tuple ``SOURCES`` and is found by its
+name. What such a source returns are fields of the model, so nothing else has to know it.
 """
 from __future__ import annotations
 
 import fcntl
+import importlib
 import json
 import logging
+import pkgutil
 import re
 import shutil
 import socket
@@ -26,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+import display
 from core import device_names, mgmt_ap, provisioning, provisioning_iface
 from core.device_match import device_count, same_mac
 from core.provisioning_net import default_route
@@ -359,6 +365,9 @@ class Source:
     asleep: float                               # ... while the ambient page is up
     pages: Tuple[str, ...] = ()                 # the pages that show it
     open: float = 0.0                           # ... while one of those is open
+    late: bool = False                          # may take seconds: the first picture does not
+                                                # wait for it, and Model.late names it till then
+    direct: bool = False                        # its values are fields of the model
 
 
 SOURCES = (
@@ -374,6 +383,20 @@ SOURCES = (
 )
 
 
+def all_sources() -> Tuple[Source, ...]:
+    """Those above and the ones in ``facts_*.py``. The slow ones come last. A file that cannot
+    be loaded costs what it knows."""
+    out = list(SOURCES)
+    for info in pkgutil.iter_modules(display.__path__):
+        if info.name.startswith("facts_"):
+            try:
+                out += importlib.import_module(f"display.{info.name}").SOURCES
+            except Exception as e:  # noqa: BLE001 - the other data still comes
+                log.error("the file %s.py cannot be loaded (%s: %s)", info.name,
+                          type(e).__name__, e)
+    return tuple(sorted(out, key=lambda s: s.late))
+
+
 @dataclass
 class _State:
     values: dict = field(default_factory=dict)
@@ -387,12 +410,13 @@ class Facts:
 
     def __init__(self, config, *, notify: Callable[[], None] = lambda: None,
                  clock: Callable[[], float] = time.monotonic,
-                 sources: Sequence[Source] = SOURCES) -> None:
+                 sources: Optional[Sequence[Source]] = None) -> None:
         self.config, self.notify, self.clock = config, notify, clock
         self.runs_seen: Dict[tuple, Optional[Scan]] = {}        # by (name, mtime, size)
         self.listing: Optional[tuple] = None                    # see _runs
         self.aim: Optional[tuple] = None                        # see read_target
-        self._sources = tuple(sources)
+        self.cache: Dict[str, object] = {}      # for the sources in other files, by their names
+        self._sources = tuple(sources) if sources is not None else all_sources()
         self._state = {s.name: _State() for s in self._sources}
         self._lock = threading.Lock()           # for _state and _model
         self._reading = threading.Lock()        # one reader at a time
@@ -453,9 +477,13 @@ class Facts:
 
     def read_due(self) -> None:
         now = self.clock()
-        due = [s.name for s in self._sources if self._next(s) <= now]
+        due = [s for s in self._sources if self._next(s) <= now]
+        quick = [s.name for s in due if not s.late]
         # the services speak about the switches, so the two are read together
-        self.refresh(*due, *(["switches"] if "status" in due else []))
+        self.refresh(*quick, *(["switches"] if "status" in quick else []))
+        for source in due:                      # each shows as soon as it is there
+            if source.late and not self._ended.is_set():
+                self.refresh(source.name)
 
     def refresh(self, *names: str) -> None:
         """Read these sources now, in the calling thread, and publish them together."""
@@ -500,6 +528,7 @@ class Facts:
         hotspots["mgmt"] = replace(hotspots["mgmt"], clients=get("clients").get("clients")
                                    if hotspots["mgmt"].up else None)
         power = get("power")
+        direct = {k: value for s in self._sources if s.direct for k, value in get(s.name).items()}
         return Model(
             address=network.get("address", ""), interface=network.get("interface", ""),
             online=network.get("online", False), units=get("status").get("units") or {},
@@ -508,8 +537,10 @@ class Facts:
                           throttled=power.get("throttled"),
                           dashboard=power.get("dashboard", ""), **health),
             name=get("name").get("name", ""), target=get("target").get("target", ""),
-            ready=all(s.due for s in self._state.values()),
-            failed=tuple(sorted(n for n, s in self._state.items() if s.failed)), **hotspots)
+            ready=all(self._state[s.name].due for s in self._sources if not s.late),
+            late=tuple(s.name for s in self._sources if s.late and not self._state[s.name].due),
+            failed=tuple(sorted(n for n, s in self._state.items() if s.failed)),
+            **hotspots, **direct)
 
     def _with_status(self, h: Hotspot, which: str, status: dict) -> Hotspot:
         """Add the service's words, unless they are about the switch's former position:

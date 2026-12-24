@@ -12,7 +12,8 @@ from display.switch_page import SwitchPage
 
 @page
 class ManagementHotspot(SwitchPage):
-    name, title, order = "hotspot", "Hotspot", 30
+    name, title, order = "hotspot", "Hotspot", 110
+    icon = "broadcast"
     which = "mgmt"
     off_words = "Not on the air"
 
