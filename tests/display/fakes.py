@@ -11,6 +11,8 @@ from core.hardware.st7735 import CASET, CHUNK, HEIGHT, RAMWR, RASET, WIDTH
 from display.app import App
 from display.keys import KEYS, save_mapping
 from display.model import UP, Hotspot, Model, Scan, System
+from display.preview_scan import PRESETS
+from display.scan_setup import open_setup
 
 NOW = datetime(2026, 3, 14, 14, 7, 0, tzinfo=timezone.utc)
 PINS = dict(zip(KEYS, (13, 5, 21, 6, 19)))          # any order: nobody knows the real one
@@ -181,7 +183,7 @@ SCAN = Scan("Quick scan", "192.0.2.0/24", NOW - timedelta(hours=2), 12, 3, "C",
             {"high": 1, "medium": 4}, "complete")
 MODEL = Model("192.0.2.17", "wlan0", True, SETUP, MGMT, {}, SCAN, None,
               System((("wlan0", "192.0.2.17"),), 50.0, .4, 4, .4, .5, 60 * 10**9, 7200, 0,
-                     "active"), ready=True)
+                     "active"), ready=True, presets=PRESETS, target="192.0.2.0/24")
 
 
 class Rig:
@@ -259,11 +261,34 @@ class Rig:
         self.jobs.pop(0)()
         self.app.step()
 
+    def finish_jobs(self):
+        while self.jobs:
+            self.finish_job()
+
+    def set_up(self, workflow="quick_recon", **chosen):
+        """Open the sheet of a kind of scan and work out its plan. The highlight is on the row
+        that starts it."""
+        self.go("scan")
+        open_setup(self.app, workflow, **chosen)
+        self.wait(.1)
+        self.finish_jobs()
+        return self
+
+    @property
+    def starting(self):
+        """Has the panel started a scan that is not running yet?"""
+        return self.app.job is not None and self.app.job.what == "scan"
+
     def go(self, page):
         """Open a page with the RIGHT key."""
         while self.app.page.name != page:
             self.tap("right")
         return self
+
+    def beside(self, page, way=1):
+        """The page that RIGHT (or LEFT, -1) leads to from there: pages come and go."""
+        names = [p.name for p in self.app.pages]
+        return names[(names.index(page) + way) % len(names)]
 
     @property
     def overlay(self):

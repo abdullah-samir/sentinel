@@ -13,7 +13,8 @@ from display.words import wait
 
 @page
 class Provisioning(SwitchPage):
-    name, title, order = "provisioning", "Provisioning", 20
+    name, title, order = "provisioning", "Provisioning", 100
+    icon = "wifi"
     which = "provisioning"
     off_words = "No setup hotspot"
 

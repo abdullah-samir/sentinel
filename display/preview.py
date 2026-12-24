@@ -1,14 +1,18 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Every page and state as a picture, for looking at the design without a panel:
 ``python -m display --preview DIR``. The data is made up: the addresses are from the
-ranges reserved for documentation, and no file of the Pi is read."""
+ranges reserved for documentation, and no file of the Pi is read. The files ``preview_*.py``
+add scenes of their own: each has a function ``add(show, over)``."""
 from __future__ import annotations
 
+import importlib
+import pkgutil
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, List, Tuple
 
+import display
 from display import actions, overlays
 from display.facts import shortfall
 from display.gfx import HEIGHT, WIDTH, Canvas, Image
@@ -16,6 +20,7 @@ from display.keys import KEYS
 from display.model import (ABSENT, IN_USE, UP, Hotspot, Job, Join, Model, Outcome, Running, Scan,
                            System)
 from display.pages import Clock, Frame, Page, View, compose, discover
+from display.preview_scan import PRESETS
 from display.words import plain
 
 SCALE = 4
@@ -34,7 +39,7 @@ SYSTEM = System((("wlan0", "192.0.2.17"), ("wlan1", "10.42.1.1"), ("tailscale0",
 UNITS = {unit: {"installed": True, "active": True} for unit in actions.UNITS.values()}
 KEY_PINS = dict(zip(KEYS, (5, 6, 13, 19, 21)))
 MODEL = Model("192.0.2.17", "wlan0", True, SETUP, MGMT, UNITS, SCAN, None, SYSTEM, ready=True,
-              target="192.0.2.0/24", keys=KEY_PINS)
+              target="192.0.2.0/24", keys=KEY_PINS, presets=PRESETS, networks=("192.0.2.0/24",))
 NOTE = ("The switch is saved, but nothing on this Pi acts on it: sentinel-provisioning.service "
         "is not installed, so no hotspot will appear. deploy/README.md says how to install it.")
 
@@ -123,21 +128,20 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
     show("hotspot-read-only", "hotspot", replace(MODEL, readonly=True))
 
     show("scan", "scan")
-    show("scan-holding", "scan", held=.6)
     show("scan-starting", "scan", replace(MODEL, job=Job("scan", 0)))
     show("scan-running", "scan", replace(MODEL, running=quick))
     show("scan-stop-holding", "scan", replace(MODEL, running=quick), held=.6)
     show("scan-over-an-hour", "scan", replace(MODEL, running=long))
     show("scan-stopping", "scan", replace(MODEL, running=replace(quick, stopping=True)))
-    show("scan-large-numbers", "scan", replace(MODEL, scan=big, target="192.168.178.0/24"))
-    show("scan-busy", "scan", replace(MODEL, job=Job("mgmt", 0)))
+    show("scan-large-numbers", "scan", replace(MODEL, scan=big, target="192.168.178.0/24"),
+         offset=999)
     show("scan-refused", "scan", replace(MODEL, outcome=Outcome(
         False, "Another scan was running, so none was started.")))
     show("scan-not-started", "scan", replace(MODEL, target="", outcome=Outcome(
         False, "Not started: the appliance is not connected to a local network.")))
-    show("scan-cut-short", "scan", replace(MODEL, scan=cut_short))
-    show("scan-failed", "scan", replace(MODEL, scan=_ended(status="error")))
-    show("scan-none-yet", "scan", replace(MODEL, scan=None))
+    show("scan-cut-short", "scan", replace(MODEL, scan=cut_short), offset=999)
+    show("scan-failed", "scan", replace(MODEL, scan=_ended(status="error")), offset=999)
+    show("scan-none-yet", "scan", replace(MODEL, scan=None), offset=999)
 
     show("system", "system")
     show("system-end", "system", offset=999)
@@ -182,6 +186,9 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
     out.append(("ambient-later", lambda: overlays.ambient(
         replace(MODEL, running=scanning), Clock(NOW + timedelta(minutes=5), 0))))
     out.append(("broken-page", lambda: overlays.broken("Scan", (3, len(pages)))))
+    for info in pkgutil.iter_modules(display.__path__):
+        if info.name.startswith("preview_"):
+            importlib.import_module(f"display.{info.name}").add(show, over)
     return out
 
 

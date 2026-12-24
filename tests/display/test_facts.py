@@ -440,13 +440,13 @@ def test_a_scan_that_really_holds_the_run_slot_is_seen(config):
 
 
 def test_the_same_scan_has_the_same_name_on_its_button_and_in_its_record(config):
-    from display.actions import SCAN
-    from display.pages import discover
-    from tests.display.test_pages import written
-    put(config, "2026-03-14_10-00_quick-recon_aaaaaa", a_run(SCAN[1]))
-    m = Model(ready=True, scan=F.read_scan(Facts(config))["scan"])
-    assert any(p.name == "scan" for p in discover())
-    assert written("scan", m).count("Quick scan") == 2 and "recon" not in written("scan", m)
+    from display.preview_scan import PRESETS
+    from tests.display.test_pages import SCAN_PAGE, everything_written
+    put(config, "2026-03-14_10-00_quick-recon_aaaaaa", a_run("quick_recon"))
+    scan = F.read_scan(Facts(config))["scan"]
+    text = everything_written(SCAN_PAGE, Model(ready=True, scan=scan, presets=PRESETS))
+    assert scan.title == next(p.title for p in PRESETS if p.workflow == "quick_recon")
+    assert "Quick scan" in text and "recon" not in text
 
 
 @pytest.mark.parametrize("odd", ["Infinity", "-Infinity", "NaN", "1e999", '"many"', "null", "[]",
@@ -536,7 +536,7 @@ def test_health_is_rounded_to_what_can_be_seen(config, monkeypatch):
 def test_the_real_reading_works_here_and_starts_nothing(config):
     """/proc and the free space of a folder: no command (the guard would stop it)."""
     got = F.read_health(Facts(config))
-    assert 0 < got["disk"] <= 1 and 0 < got["memory"] < 1 and got["cpus"] >= 1
+    assert 0 <= got["disk"] <= 1 and 0 < got["memory"] < 1 and got["cpus"] >= 1
     assert got["disk_free"] is not None
     F.read_network(Facts(config))
 

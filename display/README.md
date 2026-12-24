@@ -1,8 +1,8 @@
 # The front panel
 
 A 1.8 inch ST7735R screen (128 x 160) and five push buttons, as a service of its own:
-`python -m display`. It shows the state of the appliance and moves the two hotspot master
-switches. It runs beside the dashboard; neither can take the other one down.
+`python -m display`. It starts and stops scans, shows what they found, and looks after the
+appliance itself. It runs beside the dashboard; neither can take the other one down.
 
 ```bash
 cd ~/sentinel
@@ -16,24 +16,58 @@ venv/bin/python -m display --preview /tmp/panel # pictures of every page, withou
 |---|---|
 | LEFT, RIGHT | the page before, the next page |
 | UP, DOWN | move the highlight (cyan edge), or scroll |
-| OK | act on the highlighted row |
+| OK | act on the highlighted row; on Home: the menu of all pages |
+| LEFT on a sheet | back by one (a sheet has an arrow in its title) |
 | LEFT held for 1 s | go to Home; when Home is already open: start the screen up again |
 
 The line at the bottom of every page says what the keys do there. An arrow that is dim does
 nothing just now.
 
-* **Home**: the last scan's grade, or the scan that is running; the Pi's address; one mark
+The pages, in this order:
+
+* **Home**: the last scan's grade, or how far the running one is; the Pi's address; one mark
   for each switch. The title is the name you gave the Pi in the dashboard's list of devices,
   or "Sentinel" without one.
+* **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
+  and the last scan. OK opens the sheet of a scan; its first row starts it: OK, then hold OK. The
+  other rows change one thing each, and only those are there that do something for this scan:
+
+  | Row | What it sets |
+  |---|---|
+  | Depth | how far the checks go that follow up on what was found |
+  | Where | a network the Pi is in, or one device that a scan has found. Watch only listens unless a network is chosen |
+  | Ports | as set, by depth, 100, 1000 or all 65535 |
+  | Speed | as set, gentle, normal or fast |
+  | Listen | how long each step that listens does so |
+  | If silent | for one device: scan it although it does not answer |
+
+  "As set" is what the dashboard's settings and `deploy/sentinel.env` say, and the row shows what
+  that comes to. A choice made here wins over both, for the scans the panel starts, and is kept
+  until the panel restarts. *What it does* lists the steps and those that will be skipped, and why.
+  While a scan runs, whoever started it, the page shows its step, what was found so far, *Steps*,
+  *Log* and *Stop scan*. A scan that ended early, or in which nothing could be scanned, is marked
+  "cut short" or "failed", and the page says why.
+* **Results**: what the last ended scan found: its grade in words, the counts, and the problems,
+  worst first. A target marks several findings that together make a way in, a bolt what is known
+  to be used in attacks. OK opens a problem: what it means, what to do, and which devices have it.
+* **Devices**: what the last scan of a network found, devices with problems first; a grey stripe
+  means not, or not fully, checked. The first row chooses all, those that need attention, or the
+  new ones. OK opens a device, and *Scan this device* leads to a scan of it.
+* **Changes**: what is different from the scan before, as recorded at the end of each scan. Good
+  news is green. What was not checked again is said, because it is not known to be gone.
+* **Wi-Fi**: what the newest scan that listened to Wi-Fi heard: alarms, your networks, the others.
+* **History**: the last 15 scans. OK opens one, with *Findings* and *Scan again*.
+* **Planned**: the scans of the dashboard's schedule, the next one first, and *Start it now*. Plans
+  are made and changed in the dashboard.
+* **Network**: internet, Wi-Fi signal, addresses and every interface. The page sends no packet;
+  whether the internet works is known only while the provisioning service runs.
 * **Provisioning** and **Hotspot**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.
-* **Scan**: the last scan or the running one, whoever started it. A scan that ended early, or
-  in which nothing could be scanned, is marked "cut short" or "failed", here and on Home, and
-  the page says why. Holding OK starts a quick scan of the network named under it. When none is
-  named, it is not clear which one is meant; the panel then says why no scan was started.
-* **System**: health, addresses, low voltage, stuck buttons, and *Set up buttons*.
+* **Data**: how old the data is that scans compare with, *Update now*, and which tools can run.
+* **System**: health, addresses, low voltage, stuck buttons, and the rows *Services*, *Screen* (when
+  it goes dark, and whether the end of a scan lights it up), *Set up buttons*, *About* and *Power*.
 
-After three minutes without a press only a dim clock is left. The press that wakes the panel
+After three minutes without a press (*System*, *Screen* changes that) only a dim clock is left. The press that wakes the panel
 does nothing else.
 
 **The first start.** The software cannot know which button sits where. Press any button, then
@@ -53,7 +87,7 @@ the second time starts the screen up again.
 
 ## What it can change, and how
 
-Only `display/actions.py` changes anything:
+Only `display/actions.py` and `display/actions_pi.py` change anything outside the panel:
 
 * **The two switches.** OK opens a question that says what will happen. Holding OK for 1.5 s
   answers it; LEFT, or 20 s without a press, cancels. Letting go early or pressing any other
@@ -62,10 +96,21 @@ Only `display/actions.py` changes anything:
   behind the question change while it is open, it is asked anew. The change goes through the
   checks of the dashboard's settings page, with only the switch in it. Afterwards the page
   shows what is on disk and what the service reports, not what was asked for.
-* **A quick scan** is `python -m core.cli run quick_recon --target=...` in a process of its
-  own, for the network that the page named. So the one run slot, the scope and the safety
-  rules apply to it as to every other scan. It goes on when the panel is stopped. The dashboard
+* **A scan** is `python -m core.cli run WORKFLOW` with `--target`, `--profile`, `--top-ports`,
+  `--timing` and `--pn` as chosen, in a process of its own; the listening time goes along as the
+  engine's own variables. So the one run slot, the scope and the safety rules apply to it as to
+  every other scan. What the sheet says beforehand is worked out by the engine from the same
+  settings (`actions.plan`). The hold agrees to the whole request: when anything in it changes
+  while OK is down, nothing starts. The scan goes on when the panel is stopped. The dashboard
   shows it as started outside the dashboard.
+* **Update now** is `python -m core.cli feeds --update`, also a process of its own. The panel stays
+  usable meanwhile, but no scan starts beside it.
+* **Power**: restart the dashboard, restart the Pi, shut down. The panel runs without root, so the
+  system has to allow this first; until then the sheet offers nothing. The rule is
+  `deploy/polkit/50-sentinel-panel.rules`; its first lines say how to install and remove it. It allows
+  the unit `sentinel-panel.service` these three things. A scan started from the panel runs in the
+  same unit, so it has the same permission. After *Shut down*, unplug the Pi only when its green
+  light has gone out.
 * **The end of a scan.** While one runs, whoever started it, holding OK for 1.5 s asks it to
   stop, as the dashboard's Stop button and `sentinel stop` do. The panel says "Stopping" until
   the tool that is running lets go; what the scan has found by then is kept.
@@ -123,7 +168,7 @@ from display.words import duration
 
 @page
 class Uptime(Page):
-    name, title, order = "uptime", "Uptime", 60      # LEFT and RIGHT follow the order
+    name, title, order = "uptime", "Uptime", 900     # LEFT and RIGHT follow the order
 
     def blocks(self, m, clock):
         """What the page shows, from top to bottom. ``m`` is a display.model.Model."""
@@ -139,19 +184,26 @@ change meanwhile. `rows` says between which lines a tall block may be cut, so th
 never ends in half a line. The layout, scrolling, highlight, page dots and key hint are done
 for you. A file that cannot be loaded, or a page that raises an exception, costs only that page.
 
-New data comes from a `Source` in `display/facts.py`, which runs in the background: a page must
-never read a file or start a program itself. Add a scene to `display/preview.py` and look at it.
+New data comes from a `Source` in a file `facts_<name>.py`, which runs in the background: a page must
+never read a file or start a program itself. Work that somebody asked for goes through `App.do(...)`; with `look=True` it only reads, and also
+runs on a read-only panel. Add a scene to a file `preview_<name>.py` and look at it.
 
 | File | What is in it |
 |---|---|
-| `app.py` | the keys, the loop, jobs |
+| `app.py` | the keys, the loop, jobs, which sheet lies over which |
 | `keys.py` | which pin is which key; stuck buttons |
 | `pages.py`, `page_*.py`, `switch_page.py` | the pages |
+| `parts.py` | ready-made rows and cards, for pages and sheets |
+| `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
+| `scan_setup.py` | putting a scan together |
+| `pi_sheets.py` | links, data, tools, services, the screen, about, power |
+| `report_sheets.py` | a finding, a device, a whole scan |
 | `overlays.py` | the question, messages, join code, set-up, ambient page |
-| `facts.py`, `model.py` | where the data comes from, and what a page gets |
-| `actions.py` | everything that changes something |
+| `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
+| `actions.py`, `actions_pi.py` | everything that changes something |
+| `prefs.py` | the panel's own settings, in `data/state/panel_prefs.json` |
 | `gfx.py`, `widgets.py`, `words.py` | drawing and wording |
-| `preview.py` | pictures of every page and state |
+| `preview.py`, `preview_*.py` | pictures of every page and state |
 
 The drivers are `core/hardware/st7735.py` and `core/hardware/gpio_buttons.py`. Plugins do not
 get them: `build_hardware()` still returns the mocks, so a scan can never take the panel's pins.

@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""What the panel knows, as plain values. ``display/facts.py`` fills it in from the Pi,
-``display/preview.py`` with made-up data; the pages only read it.
+"""What the panel knows, as plain values. ``display/facts*.py`` fill it in from the Pi,
+``display/preview*.py`` with made-up data; the pages only read it.
 
 There is no password anywhere in here, on purpose: whether one is stored is all a page
 needs to know. Nothing the Pi reported is guessed at either: what could not be read is
@@ -85,6 +85,296 @@ class Running:
     since: Optional[datetime] = None
     stopping: bool = False                      # somebody has asked it to end
     began: str = ""                             # ``since`` as the scan itself wrote it: its name
+    # how far it is (display/facts_scan.py); empty until its first step has ended
+    steps: Tuple["Step", ...] = ()
+    stage: str = ""                             # what the present step is doing, in a few words
+    said: Tuple[str, ...] = ()                  # the last lines of its log, the newest last
+    severities: Dict[str, int] = field(default_factory=dict)        # found so far
+    devices: Optional[int] = None               # ... None = nothing has been counted yet
+    depth: str = ""
+
+    @property
+    def place(self) -> Tuple[int, int]:
+        """(3, 13) while the third of thirteen steps is at work, or the checks that follow it;
+        (0, 0) when that is not known."""
+        at = [i for i, s in enumerate(self.steps, 1) if s.status == "running"] or \
+            [i for i, s in enumerate(self.steps, 1) if s.status in ("ran", "error")]
+        return (at[-1], len(self.steps)) if at else (0, 0)
+
+    @property
+    def done(self) -> float:
+        """The share of the steps that are over, 0..1: ended, or skipped."""
+        over = sum(s.status not in ("", "running") for s in self.steps)
+        return over / len(self.steps) if self.steps else 0.0
+
+
+@dataclass(frozen=True)
+class Step:
+    """One step of a scan's workflow."""
+    title: str
+    status: str = ""                            # "", "running", "ran", "skipped", "error"
+    seconds: Optional[int] = None
+    reason: str = ""                            # why it was skipped
+
+
+# --------------------------------------------------------------------------- #
+# starting a scan
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Preset:
+    """A kind of scan that is offered: one of the dashboard's goals, or another workflow."""
+    key: str
+    title: str                                  # short enough for a row
+    text: str = ""                              # what it does, in a sentence or two
+    icon: str = "radar"
+    workflow: str = ""
+    depth: str = ""                             # the one that is chosen to begin with
+    needs_target: bool = True                   # False: it listens; a target adds a scan
+    listens: bool = False                       # it has steps that last as long as asked for
+    goal: bool = False                          # one of the five on the dashboard's scan page
+    # what a network means to it: "scan" = it is scanned, "heard" = the devices that are heard
+    # in it are scanned too, "scope" = the same, and the settings name one already,
+    # "traffic" = only its traffic is recorded, "" = nothing
+    where: str = ""
+
+
+@dataclass(frozen=True)
+class Request:
+    """A scan as the user has put it together: what "Start" starts. "" and 0 leave a choice
+    to the scan itself, as on the dashboard's scan page."""
+    workflow: str
+    title: str = ""
+    target: str = ""
+    depth: str = ""
+    speed: str = ""                             # nmap's timing, "0" to "5"
+    ports: str = ""                             # "100", "1000", "all"
+    listen: int = 0                             # seconds
+    no_ping: bool = False                       # also what does not answer
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a :class:`Request` would do, worked out by the engine itself."""
+    request: Request
+    steps: Tuple[Step, ...] = ()                # "skipped" = it cannot run now, with the reason
+    effort: str = ""                            # "fast", "moderate", "slow", "very-slow"
+    notes: Tuple[str, ...] = ()
+    problem: str = ""                           # why it would be refused; "" = it can start
+    # what "" and 0 in the request come to
+    ports: str = ""                             # "all", "1000", ...; "" = no port is scanned
+    speed: str = ""                             # nmap's timing, "0" to "5"
+    listen: int = 0                             # seconds, of all steps that listen together
+
+
+# --------------------------------------------------------------------------- #
+# what scans have found
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Issue:
+    """One thing that was found, as the report words it."""
+    title: str
+    severity: str = "info"
+    where: str = ""                             # the device's name, else its address
+    address: str = ""
+    detail: str = ""
+    fix: str = ""                               # what to do about it
+    exploited: bool = False                     # known to be used in attacks (KEV)
+    path: bool = False                          # several findings that make one way in
+    devices: Tuple[str, ...] = ()               # their addresses, when it is on several
+
+
+@dataclass(frozen=True)
+class Port:
+    number: int
+    proto: str = "tcp"
+    service: str = ""
+    product: str = ""
+
+
+@dataclass(frozen=True)
+class Device:
+    key: str                                    # stable: its MAC, else its address
+    name: str = ""                              # the owner's name for it, else its own
+    address: str = ""
+    mac: str = ""
+    maker: str = ""
+    kind: str = ""                              # router, camera, ...
+    system: str = ""
+    ports: Tuple[Port, ...] = ()
+    issues: Tuple[Issue, ...] = ()              # the worst first
+    new: bool = False                           # the scan before did not have it
+    own: bool = False                           # this Pi
+    gap: str = ""                               # why its ports are not, or not all, known
+
+    @property
+    def worst(self) -> str:
+        """The severity of its worst issue, "" without one."""
+        return self.issues[0].severity if self.issues else ""
+
+
+@dataclass(frozen=True)
+class Change:
+    kind: str                                   # "device" (new), "back" (or moved), "gone",
+                                                # "problem", "solved", "port"
+    title: str
+    where: str = ""
+    severity: str = ""
+    good: bool = False
+    address: str = ""                           # of the device, when the last scan has it
+
+
+@dataclass(frozen=True)
+class Changes:
+    """What is different from the scan before. ``reason``: why nothing can be said."""
+    before: Optional[datetime] = None
+    items: Tuple[Change, ...] = ()
+    reason: str = ""
+    notes: Tuple[str, ...] = ()                 # what could not be compared, in sentences
+
+
+@dataclass(frozen=True)
+class Report:
+    """What one scan has found."""
+    run_id: str = ""
+    workflow: str = ""
+    depth: str = ""
+    scan: Scan = Scan()
+    took: Optional[int] = None                  # seconds
+    issues: Tuple[Issue, ...] = ()              # the worst first; "info" is only counted
+    more: int = 0                               # issues that are left out here
+    devices: Tuple[Device, ...] = ()
+    changes: Changes = Changes()
+    air: int = 0                                # findings about other people's Wi-Fi
+
+
+@dataclass(frozen=True)
+class Past:
+    """A line of the history: a scan that has ended."""
+    run_id: str
+    workflow: str = ""
+    depth: str = ""
+    scan: Scan = Scan()
+    took: Optional[int] = None
+    began: Optional[datetime] = None
+    repeats: bool = False                       # its workflow can be started again
+
+
+@dataclass(frozen=True)
+class Planned:
+    """A scan that starts by itself. The dashboard's schedule has them."""
+    title: str
+    target: str = ""
+    when: str = ""                              # "daily at 03:00"
+    next: Optional[datetime] = None
+    depth: str = ""
+    problem: str = ""                           # what kept it from starting the last time
+    key: str = ""                               # stable: its id in the schedule
+    workflow: str = ""
+    last: Optional[datetime] = None             # when it last started
+    missed: int = 0                             # how often it did not start, in total
+    waiting: bool = False                       # it is due, and another scan is running
+    paused: bool = False                        # the dashboard is read-only: nothing starts
+    repeats: bool = False                       # it can be started by hand as it is
+
+
+@dataclass(frozen=True)
+class Radio:
+    """A Wi-Fi network that was heard."""
+    name: str = ""                              # "" = it hides its name
+    bssid: str = ""
+    channel: str = ""
+    signal: Optional[int] = None                # dBm
+    security: str = ""
+    own: bool = False
+    clients: Optional[int] = None
+    maker: str = ""
+    device: str = ""                            # the device of ours it belongs to, by its name
+    why: str = ""                               # what makes it one of ours
+    wps: str = ""                               # "on" or "locked", "" = not announced
+    issues: Tuple[Issue, ...] = ()              # what is wrong with it; only for our own
+
+
+@dataclass(frozen=True)
+class Air:
+    """What the last scan that listened to Wi-Fi heard."""
+    title: str = ""                             # "" = none could listen, ``note`` says why
+    at: Optional[datetime] = None
+    radios: Tuple[Radio, ...] = ()              # our own first, then the strongest
+    alarms: Tuple[Issue, ...] = ()              # the worst first
+    clients: Optional[int] = None               # devices heard on Wi-Fi
+    listed: Optional[datetime] = None           # when the networks were heard: ``at``, or an
+                                                # earlier scan when that one could not list them
+    note: str = ""                              # why the newest attempt has no list, ...
+    noted: Optional[datetime] = None            # ... and when that was
+    watched: bool = True                        # a step that notices attacks took part
+
+
+# --------------------------------------------------------------------------- #
+# the Pi
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Link:
+    """A network interface."""
+    name: str
+    kind: str = ""                              # "Wi-Fi", "Cable", "VPN", ...
+    address: str = ""
+    mac: str = ""
+    up: bool = False
+    uplink: bool = False                        # the default route goes through it
+    ssid: str = ""
+    signal: Optional[int] = None                # dBm
+    speed: str = ""                             # "72 Mbit/s"
+    channel: str = ""
+    received: Optional[int] = None              # bytes since the start
+    sent: Optional[int] = None
+    use: str = ""                               # what holds it now: "monitor mode", ...
+    driver: str = ""
+
+
+@dataclass(frozen=True)
+class Network:
+    gateway: str = ""
+    dns: Tuple[str, ...] = ()
+    internet: str = ""                          # "yes", "no", "sign in", "" = not known
+    links: Tuple[Link, ...] = ()
+
+
+@dataclass(frozen=True)
+class Service:
+    unit: str
+    title: str
+    state: str = ""                             # systemd's word; "" = not known
+    installed: bool = True
+    since: Optional[datetime] = None            # in this state
+    wanted: bool = True                         # it is to start with the Pi
+    about: str = ""                             # what it is for
+
+
+@dataclass(frozen=True)
+class Feed:
+    """Data from outside that scans rely on: CVE records, IDS rules, ..."""
+    title: str
+    date: str = ""
+    age: Optional[int] = None                   # days
+    old: bool = False
+    present: bool = True
+    count: Optional[int] = None                 # records in it
+    gaps: str = ""                              # what is missing from it
+    about: str = ""                             # what it is for
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A module of the engine, and whether it could run now."""
+    title: str
+    ready: bool = True
+    reason: str = ""                            # why not; or what it has to do without
+
+
+@dataclass(frozen=True)
+class About:
+    """This Pi and the software on it, as (label, value)."""
+    rows: Tuple[Tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -111,15 +401,16 @@ class System:
 @dataclass(frozen=True)
 class Job:
     """What the panel is doing for its user at the moment."""
-    what: str                                           # "provisioning", "mgmt", "scan", "stop"
+    what: str                                           # "provisioning", "mgmt", "scan", ...
     started: float                                      # time.monotonic()
 
     @property
     def busy(self) -> str:
         """For the rows that have to wait until it is done: one thing at a time."""
         return {"provisioning": "Busy: Provisioning", "mgmt": "Busy: Hotspot",
-                "scan": "Busy: starting a scan", "stop": "Busy: stopping a scan"}.get(
-                    self.what, "Busy")
+                "scan": "Busy: starting a scan", "stop": "Busy: stopping a scan",
+                "update": "Busy: updating data", "restart": "Busy: restarting",
+                "power": "Busy: shutting down"}.get(self.what, "Busy")
 
 
 @dataclass(frozen=True)
@@ -127,6 +418,13 @@ class Outcome:
     """How the last start of a scan from the panel went."""
     ok: bool
     text: str
+
+
+@dataclass(frozen=True)
+class Prefs:
+    """What the user has chosen for the panel itself (display/prefs.py)."""
+    sleep_s: int = 180                                  # without a press; 0 = never
+    wake: bool = True                                   # light up when a scan has ended
 
 
 @dataclass(frozen=True)
@@ -142,8 +440,23 @@ class Model:
     system: System = System()
     name: str = ""                                      # what the owner calls this Pi
     target: str = ""                                    # what a quick scan would look at
+    presets: Tuple[Preset, ...] = ()                    # the scans that can be started
+    networks: Tuple[str, ...] = ()                      # those the Pi is in, to choose from
+    report: Optional[Report] = None                     # the last scan, in full
+    hosts: Optional[Report] = None                      # the last one that found devices
+    history: Tuple[Past, ...] = ()                      # the newest first
+    planned: Tuple[Planned, ...] = ()                   # the next first
+    air: Optional[Air] = None
+    network: Network = Network()
+    services: Tuple[Service, ...] = ()
+    feeds: Tuple[Feed, ...] = ()
+    updating: Optional[datetime] = None                 # since when somebody refreshes them
+    tools: Tuple[Tool, ...] = ()
+    about: About = About()
+    powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now
+    late: Tuple[str, ...] = ()                          # ... that have not been read yet
     # filled in by the panel itself
     job: Optional[Job] = None
     slide: Optional[Tuple[str, float]] = None           # a switch that just moved, and when
@@ -154,6 +467,9 @@ class Model:
     setup_left: bool = False                            # ... or began to, and left it
     stuck: Tuple[int, ...] = ()                         # pins that read low without a press
     buttons: bool = True                                # is there a button driver at all?
+    plan: Optional[Plan] = None                         # of the scan that is being put together
+    background: Tuple[str, ...] = ()                    # long jobs beside the others: "update"
+    prefs: Prefs = Prefs()
 
     def hotspot(self, which: str) -> Hotspot:
         return self.provisioning if which == "provisioning" else self.mgmt

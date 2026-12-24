@@ -22,10 +22,10 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
 from core.hardware.base import ButtonEvent
-from display import actions, overlays
+from display import actions, overlays, prefs, sheets
 from display.facts import Facts
 from display.keys import Keys, load_mapping, save_mapping
-from display.model import Job, Model, Outcome, Scan
+from display.model import Job, Model, Outcome, Plan, Prefs, Request, Scan
 from display.pages import HOLD_S, Clock, Frame, Layout, Page, View, compose, discover
 from display.switch_page import SLIDE_S
 
@@ -33,7 +33,6 @@ log = logging.getLogger("sentinel.panel")
 
 HOME_S = 1.0                                # LEFT held for so long goes to Home
 SETUP_S = 1.0                               # any button, while nobody knows which is which
-SLEEP_S = 180.0                             # without a press: the ambient page
 SPLASH_S = 10.0                             # the longest the first picture waits for data
 OUTCOME_S = 1800.0                          # how long the Scan page tells how a scan ended
 HOLD_FPS = 20.0
@@ -76,8 +75,13 @@ class App:
         self.at = 0
         self.views: Dict[str, View] = {}
         self.overlay: Optional[overlays.Overlay] = None
+        self.under: List[sheets.Sheet] = []  # the sheets below it, where LEFT goes back to
         self.job: Optional[Job] = None
+        self.background: Dict[str, Job] = {}            # see do()
         self.outcome: Optional[Outcome] = None
+        self.plan: Optional[Plan] = None    # of the scan that is being put together
+        self.requests: Dict[str, Request] = {}          # ... as it was left, for each preset
+        self.prefs: Prefs = prefs.load(config)
         self.asleep = False
         self.stopping = False
         self.started = self.last_press = clock()
@@ -91,6 +95,8 @@ class App:
         self._outcome_until = 0.0
         self._outcome_scan: Optional[Scan] = None      # the last scan when it was new
         self._known: Dict[str, Optional[bool]] = {}     # the switches as last seen
+        self._ran = ""                      # the scan that was running when last looked at
+        self._asked: Optional[Request] = None           # what the plan is being made for
         self._logged: set = set()
         self._dirty = True
         self._next_frame = 0.0
@@ -150,6 +156,10 @@ class App:
             self.job = None                 # it has begun, and shows itself from now on
         if self.outcome is not None and m.scan != self._outcome_scan:
             self.outcome = None             # another scan has ended since
+        ran, self._ran = self._ran, m.running.began if m.running else ""
+        if ran and not self._ran and self.asleep and self.prefs.wake:
+            self.asleep, self.last_press = False, self.clock()
+            self.show_page("results")       # somebody has waited for this
         if self.overlay is not None:
             self.overlay.news(self)
 
@@ -169,7 +179,7 @@ class App:
                 and t - self._quiet_since() >= self.overlay.quiet_s:
             self._dirty = True
             self._guarded(lambda: self.overlay.quiet(self))
-        if not self.asleep and t - self.last_press >= SLEEP_S:
+        if not self.asleep and self.prefs.sleep_s and t - self.last_press >= self.prefs.sleep_s:
             self.asleep = self._dirty = True
         if self.outcome is not None and t >= self._outcome_until:
             self.outcome, self._dirty = None, True
@@ -184,8 +194,8 @@ class App:
             due.append(self._hold.since + self._hold.need)
         if self.overlay is not None and self.overlay.quiet_s is not None:
             due.append(self._quiet_since() + self.overlay.quiet_s)
-        if not self.asleep:
-            due.append(self.last_press + SLEEP_S)
+        if not self.asleep and self.prefs.sleep_s:
+            due.append(self.last_press + self.prefs.sleep_s)
         if self.outcome is not None:
             due.append(self._outcome_until)
         check = self.keys.next_check()
@@ -201,7 +211,13 @@ class App:
         return self.pages[self.at]
 
     def view(self) -> View:
+        """Of the page, also while something lies over it."""
         return self.views.setdefault(self.page.name, View())
+
+    @property
+    def sheet(self) -> Optional[sheets.Sheet]:
+        """The sheet that is on the screen, if one is."""
+        return self.overlay if isinstance(self.overlay, sheets.Sheet) else None
 
     def model(self) -> Model:
         """What the facts say, and what the panel itself is doing."""
@@ -209,12 +225,14 @@ class App:
                        outcome=self.outcome, readonly=self.readonly, stuck=self.keys.stuck,
                        buttons=self.buttons is not None, keys=self.mapping or {},
                        needs_setup=self.buttons is not None and self.mapping is None,
-                       setup_left=self.setup_left)
+                       setup_left=self.setup_left, plan=self.plan, prefs=self.prefs,
+                       background=tuple(self.background))
 
     def show(self, t: float) -> None:
         """Draw, send what changed, and plan the next picture."""
         self._dirty = False
-        self.facts.look_at("" if self.asleep else self.page.name, self.asleep)
+        shown = self.sheet.shows if self.sheet else ""
+        self.facts.look_at("" if self.asleep else shown or self.page.name, self.asleep)
         if self._slide is not None and t - self._slide[1] > SLIDE_S:
             self._slide = None
         m, overlay = self.model(), self.overlay
@@ -352,7 +370,7 @@ class App:
         elif key in ("left", "right"):
             self._turn_to(self.at + (1 if key == "right" else -1))
         else:
-            self._act_on_page(key)
+            self.act(key)
         if key == "left" and self._hold is None:
             self.hold_for(HOME_S, App._refresh if home else App.go_home)
 
@@ -361,16 +379,25 @@ class App:
         self.ask_anew()
 
     def _layout(self) -> Optional[Layout]:
-        """What the page consists of now, None when its data cannot be read."""
-        m = self.model()
-        if self.page.source in m.failed:
+        """What the sheet, or without one the page, consists of now. None when its data cannot
+        be read, or when something else lies over it."""
+        m, clock = self.model(), Clock(self._now(), self.clock())
+        if self.overlay is None and self.page.source not in m.failed:
+            layout = Layout(self.page.blocks(m, clock))
+        elif self.sheet is not None:
+            layout = Layout(self.sheet.blocks(m, clock))
+        else:
             return None
-        layout = Layout(self.page.blocks(m, Clock(self._now(), self.clock())))
-        layout.settle(self.view())
+        layout.settle(self._shown())
         return layout
 
-    def _act_on_page(self, key: str) -> None:
-        layout, view = self._layout(), self.view()
+    def _shown(self) -> View:
+        return self.sheet.view if self.sheet else self.view()
+
+    def act(self, key: str) -> None:
+        """UP, DOWN and OK on the rows of the sheet or page. On a sheet, RIGHT goes further
+        in, like OK, but never does what has to be held."""
+        layout, view = self._layout(), self._shown()
         if layout is None:
             return
         if key in ("up", "down"):
@@ -378,9 +405,12 @@ class App:
             return
         block = layout.focused(view)
         if block is None:
-            return
-        if not block.hold:
+            if self.overlay is None and self.page.on_ok is not None:
+                self.page.on_ok(self)
+        elif not block.hold:
             block.on_ok(self)
+        elif key == "right":
+            return
         elif block.asks == self._asks and self.fresh(self._press[1]):
             # Compared with the picture: on a busy Pi the hold can be over before the next one.
             self.hold_for(HOLD_S, lambda app: app._held(block.asks), shown=True)
@@ -388,7 +418,7 @@ class App:
     def _held(self, asked: tuple) -> None:
         """OK was held on a row. That counts if the row is still there and means the same."""
         layout = self._layout()
-        block = layout and layout.focused(self.view())
+        block = layout and layout.focused(self._shown())
         if block is not None and block.asks == asked:
             block.on_ok(self)
 
@@ -402,26 +432,80 @@ class App:
     # what pages and overlays can ask for
     # ----------------------------------------------------------------------- #
     def open(self, overlay: overlays.Overlay) -> None:
+        """Put something over the page. A sheet stays below it and comes back afterwards."""
+        if self.sheet is not None:
+            self.under.append(self.sheet)
         self.overlay, self._overlay_since = overlay, self.clock()
         self.ask_anew()
 
     def close(self) -> None:
-        self.overlay = None
+        self.overlay = self.under.pop() if self.under else None
+        self._overlay_since = self.clock()
         self.ask_anew()
-        if self._waiting:
+        if self._waiting and (self.overlay is None or self.sheet):
             self.open(self._waiting.popleft())
 
     def tell(self, message: overlays.Message) -> None:
-        """Show a message, once nothing else lies over the page."""
-        if self.overlay is None:
+        """Show a message, over a sheet as well, but once nothing else is in the way."""
+        if self.overlay is None or self.sheet:
             self.open(message)
         else:
             self._waiting.append(message)
 
     def go_home(self) -> None:
         self._turn_to(0)
+        self.under.clear()
         if not isinstance(self.overlay, overlays.Message):      # nobody has read that yet
             self.close()
+
+    def show_page(self, name: str) -> None:
+        """Leave every sheet and turn to that page."""
+        at = next((i for i, p in enumerate(self.pages) if p.name == name), None)
+        if at is not None:
+            self.go_home()
+            self._turn_to(at)
+
+    def open_menu(self) -> None:
+        self.open(sheets.Menu(self.pages))
+
+    def do(self, what: str, work: Callable[[], object], done: Callable[[object], None], *,
+           background: bool = False, look: bool = False) -> bool:
+        """Run ``work()`` in a thread, then ``done(its result)`` here; None as the result when it
+        broke. Only one job at a time, except for the ones in the ``background``: they take
+        long and get in nobody's way, and the model names them. ``look``: it only reads for a
+        moment, so it keeps nothing waiting and also runs on a read-only panel. False: not
+        started."""
+        jobs = self.background
+        if not look and (self.readonly or (
+                what in jobs if background else self.job is not None)):
+            return False
+        if background:
+            jobs[what] = Job(what, self.clock())
+        elif not look:
+            self.job = Job(what, self.clock())
+
+        def ended(result: object) -> None:
+            if background:
+                jobs.pop(what, None)
+            elif not look:
+                self.job = None
+            done(result)
+
+        def run() -> None:
+            result = None
+            try:
+                result = work()
+            finally:
+                self.queue.put(lambda: ended(result))
+        self._spawn(run)
+        return True
+
+    def set_prefs(self, **changes) -> None:
+        self.prefs = replace(self.prefs, **changes)
+        if not prefs.save(self.config, self.prefs):
+            self.tell(overlays.Message("Not saved", (
+                "The choice holds until the panel is started again. It could not be saved: the "
+                "disk may be full.",)))
 
     def _refresh(self) -> None:
         """LEFT held on Home: start the screen up again. It goes white and stays white
@@ -463,9 +547,29 @@ class App:
         except actions.NoCode as e:
             self.open(overlays.Message("No join code", e.args))
 
-    def start_scan(self, target: str = "") -> None:
-        """A quick scan of ``target``, the network that the page named when it was asked for."""
-        if self.readonly or self.job is not None or self.facts.model().running:
+    def prepare(self, request: Request, *, anew: bool = False) -> None:
+        """Have the engine work out what this scan would do; the model has the plan once it is
+        known. Asking twice for the same one costs nothing, unless ``anew``."""
+        if request == self._asked and not anew:
+            return
+        self._asked, self.plan = request, None
+
+        def work() -> None:
+            plan = Plan(request, problem="")
+            try:
+                plan = actions.plan(self.config, request)
+            finally:
+                self.queue.put(lambda: self._planned(plan))
+        self._spawn(work)
+
+    def _planned(self, plan: Plan) -> None:
+        if plan.request == self._asked:     # and not one that was asked for before that
+            self.plan = plan
+
+    def start(self, request: Request) -> None:
+        """Start the scan that the screen named when it was asked for."""
+        if self.readonly or self.job is not None or self.background \
+                or self.facts.model().running:
             return
         self.job, self.outcome = Job("scan", self.clock()), None
         before = self.facts.model().scan
@@ -473,7 +577,7 @@ class App:
         def work() -> None:
             outcome = Outcome(False, "The scan could not be started.")
             try:
-                outcome = actions.quick_scan(self.config, target)
+                outcome = actions.scan(self.config, request)
                 self.facts.refresh("scan")
             finally:
                 self.queue.put(lambda: self._scanned(outcome, before))

@@ -20,6 +20,7 @@ HINT_H = 13                     # the key hint at its bottom
 BODY: Box = (0, TITLE_H, WIDTH, gfx.HEIGHT - HINT_H)
 PAD = 6                         # between a card's edge and what is in it
 INNER = WIDTH - 2 * 3 - 2 * PAD             # the width left for text in a card
+MANY = 6                        # with more pages than this, dots would push the title away
 
 
 # --------------------------------------------------------------------------- #
@@ -111,9 +112,99 @@ def _phone(d, s) -> None:
     _path(d, s, [(5, 9.6), (7, 9.6)], 1.1)
 
 
+def _eye(d, s) -> None:
+    _arc(d, s, 6, 9.4, 6.4, 212, 328, 1.3)
+    _arc(d, s, 6, 2.6, 6.4, 32, 148, 1.3)
+    _dot(d, s, 6, 6, 1.8)
+
+
+def _list(d, s) -> None:
+    for y in (2.4, 6, 9.6):
+        _dot(d, s, 1.6, y, 1)
+        _path(d, s, [(4.2, y), (11.2, y)], 1.4)
+
+
+def _device(d, s) -> None:                  # a screen on its foot
+    d.rounded_rectangle([.6 * s, 1.4 * s, 11.4 * s, 8.4 * s], 1.2 * s, outline=255,
+                        width=round(1.3 * s))
+    _path(d, s, [(6, 8.4), (6, 10.6)], 1.3)
+    _path(d, s, [(3.4, 10.8), (8.6, 10.8)], 1.3)
+
+
+def _change(d, s) -> None:                  # one arrow there, one back
+    _path(d, s, [(1, 3.8), (10, 3.8)], 1.3)
+    _path(d, s, [(7.6, 1.2), (10.4, 3.8), (7.6, 6.2)], 1.3)
+    _path(d, s, [(11, 8.6), (2, 8.6)], 1.3)
+    _path(d, s, [(4.4, 6.2), (1.6, 8.6), (4.4, 11)], 1.3)
+
+
+def _clock(d, s) -> None:
+    _arc(d, s, 6, 6, 5.4, 0, 360, 1.3)
+    _path(d, s, [(6, 2.8), (6, 6.2), (8.4, 7.6)], 1.3)
+
+
+def _calendar(d, s) -> None:
+    d.rounded_rectangle([.8 * s, 1.8 * s, 11.2 * s, 11.2 * s], 1.2 * s, outline=255,
+                        width=round(1.3 * s))
+    _path(d, s, [(1, 4.8), (11, 4.8)], 1.3)
+    for x in (3.6, 8.4):
+        _path(d, s, [(x, .4), (x, 2.6)], 1.3)
+    _dot(d, s, 6, 8, 1.2)
+
+
+def _globe(d, s) -> None:
+    _arc(d, s, 6, 6, 5.4, 0, 360, 1.2)
+    d.ellipse([3.6 * s, .6 * s, 8.4 * s, 11.4 * s], outline=255, width=round(1.1 * s))
+    _path(d, s, [(.8, 6), (11.2, 6)], 1.1)
+
+
+def _data(d, s) -> None:                    # a stack of discs
+    for y in (.8, 3.9, 7):
+        d.rounded_rectangle([1 * s, y * s, 11 * s, (y + 3.9) * s], 1.6 * s, outline=255,
+                            width=round(1.1 * s))
+
+
+def _gear(d, s) -> None:
+    for step in range(8):
+        a = math.radians(45 * step)
+        _path(d, s, [(6 + 3.4 * math.cos(a), 6 + 3.4 * math.sin(a)),
+                     (6 + 5.6 * math.cos(a), 6 + 5.6 * math.sin(a))], 1.9)
+    _arc(d, s, 6, 6, 3.9, 0, 360, 1.7)
+
+
+def _play(d, s) -> None:
+    d.polygon([(x * s, y * s) for x, y in ((2.6, .8), (2.6, 11.2), (11, 6))], fill=255)
+
+
+def _again(d, s) -> None:                   # round once more
+    _arc(d, s, 6, 6.4, 4.6, -30, 240, 1.5)
+    d.polygon([(x * s, y * s) for x, y in ((.8, .6), (6.4, 1.2), (2.4, 5.2))], fill=255)
+
+
+def _power(d, s) -> None:
+    _arc(d, s, 6, 6.6, 4.8, -55, 235, 1.5)
+    _path(d, s, [(6, .6), (6, 5.8)], 1.5)
+
+
+def _target(d, s) -> None:
+    _arc(d, s, 6, 6, 4.2, 0, 360, 1.3)
+    _dot(d, s, 6, 6, 1.3)
+    for a, b in (((6, 0), (6, 3)), ((6, 9), (6, 12)), ((0, 6), (3, 6)), ((9, 6), (12, 6))):
+        _path(d, s, [a, b], 1.2)
+
+
+def _depth(d, s) -> None:                   # layers, one below the other
+    _path(d, s, [(6, .8), (11.2, 3.6), (6, 6.4), (.8, 3.6), (6, .8), (6.6, 1.1)], 1.2)
+    for y in (6.2, 8.8):
+        _path(d, s, [(.8, y), (6, y + 2.6), (11.2, y)], 1.2)
+
+
 ICONS = {"pad": _pad, "phone": _phone, "wifi": _wifi, "broadcast": _broadcast,
          "warning": _warning, "bolt": _bolt, "lock": _lock, "check": _check, "cross": _cross,
-         "radar": _radar, "shield": _shield, "code": _code, "stop": _stop}
+         "radar": _radar, "shield": _shield, "code": _code, "stop": _stop, "eye": _eye,
+         "list": _list, "device": _device, "change": _change, "clock": _clock,
+         "calendar": _calendar, "globe": _globe, "data": _data, "gear": _gear, "play": _play,
+         "again": _again, "power": _power, "target": _target, "depth": _depth}
 
 
 @lru_cache(maxsize=256)
@@ -147,9 +238,14 @@ def arrow(c: Canvas, x: int, y: int, way: str, colour: Colour, size: int = 5) ->
 def title_bar(c: Canvas, title: str, *, place: Optional[Tuple[int, int]] = None,
               right: str = "") -> None:
     """The page's name, and on the right either where it stands among the pages (``place``
-    = (index, count), as dots) or a short text."""
+    = (index, count): dots, or numbers when there are many) or a short text."""
     room = WIDTH - 8
-    if place:
+    if place and place[1] > MANY:
+        where = f"{place[0] + 1}/{place[1]}"
+        used = text_width(where, "text", 10)
+        c.text(WIDTH - 4 - used, 13, where, width=used, size=10, colour=MUTED)
+        room -= used + 6
+    elif place:
         index, count = place
         x = WIDTH - 4 - (count - 1) * 6 - 9
         room = x - 10

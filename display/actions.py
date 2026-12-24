@@ -1,6 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Everything the panel can change, in one place: the two hotspot switches, the start of a
-quick scan and the end of the scan that is running. Nothing in the rest of the package writes
+scan and the end of the one that is running (display/actions_pi.py has what concerns the Pi
+itself). Nothing in the rest of the package writes
 a setting or starts a program that changes something.
 
 A switch goes through the checks of the dashboard's two routes (/settings/provisioning
@@ -15,11 +16,13 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import Tuple
 
 from core import mgmt_ap, provisioning, provisioning_net
@@ -27,7 +30,7 @@ from core.readiness import active_run, ask_to_stop
 from core.state import default_route_iface
 from dashboard import provisioning_discovery as discovery
 from display.gfx import NBSP, fit
-from display.model import ABSENT, Hotspot, Model, Outcome
+from display.model import ABSENT, Hotspot, Model, Outcome, Plan, Request, Step
 from display.words import NO_ADAPTER, NO_PASSWORD, UNPLUGGED, first_clause, plain, wait
 
 log = logging.getLogger("sentinel.panel.actions")
@@ -36,8 +39,22 @@ READONLY_SETTING = "SENTINEL_PANEL_READONLY"
 READONLY_WORDS = "This panel is set to read-only. It shows everything and changes nothing."
 WHERE = "Where to fix it: dashboard, Settings."
 
-SCAN = ("run", "quick_recon")
-SCAN_WAIT_S = 6 * 3600                          # then the panel stops waiting for its end
+SCAN_WAIT_S = 48 * 3600                         # then the panel stops waiting for its end
+# The steps that listen for a set time: the variable that sets it for one scan, and the value
+# in the engine's configuration that it ends up in.
+LISTENERS = {"blue.capture_tshark": ("SENTINEL_CAPTURE_SECONDS", "capture_seconds"),
+             "blue.passive_intel": ("SENTINEL_PASSIVE_DURATION",
+                                    "passive_intel_duration_seconds"),
+             "blue.ids_monitor": ("SENTINEL_IDS_DURATION", "ids_duration_seconds"),
+             "blue.kismet_monitor": ("SENTINEL_KISMET_DURATION", "kismet_duration_seconds"),
+             "red.wifi_scan": ("SENTINEL_WIFI_SCAN_SECONDS", "wifi_scan_seconds"),
+             "blue.esp_sensor": ("SENTINEL_ESP_LISTEN_SECONDS", "esp_listen_seconds")}
+ALL_PORTS = "65535"
+# What a sweep of thousands of ports means for microcontrollers, by the engine's words for it.
+SMALL_DEVICES = {
+    "priority and IoT ports only": "Small devices are only asked for their usual ports: a long "
+                                   "sweep can knock them off the Wi-Fi.",
+    "full range": "Every port is tried on small devices too: that can knock them off the Wi-Fi."}
 EXIT_REFUSED, EXIT_BUSY = 2, 3                  # core.cli: not started; another scan runs
 NOT_STARTED = "Not started. The panel's log says why."
 
@@ -273,41 +290,138 @@ def join_code(config, which: str) -> JoinCode:
 
 
 # --------------------------------------------------------------------------- #
-# a quick scan
+# a scan
 # --------------------------------------------------------------------------- #
-def quick_scan(config, target: str = "", *, wait_s: float = SCAN_WAIT_S) -> Outcome:
-    """Run a quick scan with the project's own command line and wait for its end.
+def command(request: Request) -> Tuple[list, dict]:
+    """``sentinel run`` for this request: its arguments, and the variables that go with it.
+    For the scan these win over deploy/sentinel.env and what the dashboard has saved."""
+    ports = ALL_PORTS if request.ports == "all" else request.ports
+    argv = [sys.executable, "-m", "core.cli", "run", request.workflow]
+    argv += [f"--{name}={value}" for name, value in (
+        ("target", request.target), ("profile", request.depth), ("timing", request.speed),
+        ("top-ports", ports)) if value]
+    argv += ["--pn"] if request.no_ping else []
+    return argv, {name: str(request.listen) for name, _ in LISTENERS.values()} \
+        if request.listen else {}
 
-    ``target`` is the network that the panel named when it was asked for the scan. Without
-    one the command line looks for it itself, or says why it cannot.
+
+def plan(config, request: Request) -> Plan:
+    """What the scan would do, worked out by the engine itself. Changes nothing.
+
+    The configuration is put together as ``sentinel run`` does it for :func:`command`: what
+    the environment says, else what the dashboard has saved, then the options."""
+    from core import registry               # here: this brings the whole engine along
+    from core.cli import _default_target
+    from core.goals import workflow_plan
+    from core.readiness import readiness_probe
+    from dashboard import launcher, settings
+    registry.discover()
+    own = replace(config)
+    settings.apply_to(own, SimpleNamespace(readonly=False))
+    if request.ports:
+        own.nmap_top_ports = int(ALL_PORTS if request.ports == "all" else request.ports)
+    if request.speed:
+        own.nmap_timing = request.speed
+    if request.no_ping:
+        own.nmap_pn = True
+    if request.listen:
+        for _, name in LISTENERS.values():
+            setattr(own, name, request.listen)
+
+    target, problem = request.target, ""
+    try:
+        if not target and launcher.needs_target(own, request.workflow):
+            target = _default_target(own)
+        problem = _refusal(own, target)
+    except ValueError as e:                 # advice for a shell is left out, as in scan()
+        problem = first_clause(str(e)) or "it cannot be started"
+    options = {"profile": request.depth}
+    made = workflow_plan(own, request.workflow, profile=request.depth, target=target,
+                         readiness=readiness_probe(own))
+    if not made.steps:
+        problem = "this kind of scan is not there any more"
+    ready = [step.module for step in made.steps if step.available]
+    guess = launcher.global_estimate(own, request.workflow, options, target)
+    said = _recon(own, request, target, made)
+    ports = re.match(r"all|(?:top[ -])(\d+)", str(said.get("ports") or ""))
+    notes = [SMALL_DEVICES.get(str(said.get("small_devices") or ""), "")]
+    if " instead of " in str(said.get("ports")):
+        notes.append(f"At this speed only the {ports[1]} most common ports are checked." if ports
+                     else "At this speed not all of the ports are checked.")
+    return Plan(request, tuple(
+        Step(launcher._module_title(step.module), "" if step.available else "skipped",
+             reason=reason(step.reason)) for step in made.steps),
+        guess["category"], tuple(note for note in notes if note), problem,
+        ports=(ports[1] or "all") if ports else "", speed=str(said.get("timing") or ""),
+        listen=sum(getattr(own, LISTENERS[name][1]) for name in ready if name in LISTENERS))
+
+
+def reason(said) -> str:
+    """Why a step does not run, without the command that would install what it needs."""
+    return first_clause(re.split(r" \((?:apt|pip) install| — run `", str(said or ""))[0])
+
+
+def _refusal(config, target: str) -> str:
+    """Why the engine would not start with this target, by its own checks; "" when it would."""
+    from core.orchestrator import launch_scope, validate_target
+    from core.scope import unread_limit
+    return first_clause(unread_limit(config.scope) or
+                        launch_scope(validate_target(target), list(config.scope)).error)
+
+
+def _recon(config, request: Request, target: str, made) -> dict:
+    """How devices would be scanned: the ports, the pace, and what becomes of small ones.
+    Empty when the scan only listens."""
+    from core.enrichment import PROFILE_PRESETS
+    from dashboard import launcher
+    from plugins.red.recon_nmap import effective_recon
+    modules = {step.module for step in made.steps}
+    scans = "red.recon_nmap" in modules
+    follows = (target or config.scope) and modules & set(launcher._HEARS_SERVICES) and \
+        "passive_feed" in PROFILE_PRESETS[made.profile].categories
+    if not scans and not follows:
+        return {}
+    # What is only heard is scanned in small groups, whatever the size of the network.
+    return effective_recon(launcher.config_from_options(
+        config, {"profile": made.profile}, target=target, workflow=request.workflow),
+        target if scans else "")
+
+
+def scan(config, request: Request, *, wait_s: float = SCAN_WAIT_S) -> Outcome:
+    """Run a scan with the project's own command line and wait for its end.
+
+    ``request.target`` is the network that the panel named when it was asked for the scan.
+    Without one the command line looks for it itself, or says why it cannot; a workflow that
+    only listens then has none.
 
     ``sentinel run`` applies the scope and safety rules and takes the one run slot, as it
     does for everybody else. The scan is a session of its own: it goes on when the panel is
     stopped or restarted, and the panel never stops it. What the scan found, and why it may
     have ended early, is in its record; this only says what the record cannot."""
-    argv = [sys.executable, "-m", "core.cli", *SCAN, *([f"--target={target}"] if target else [])]
+    argv, settings = command(request)
+    what = request.workflow
     try:
         with tempfile.TemporaryFile() as errors:
             child = subprocess.Popen(argv, cwd=str(config.root), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=errors,
-                                     start_new_session=True)
-            log.info("quick scan started from the panel")
+                                     env={**os.environ, **settings}, start_new_session=True)
+            log.info("scan %s started from the panel", what)
             try:
                 code = child.wait(timeout=wait_s)
             except subprocess.TimeoutExpired:
-                log.warning("the quick scan started from the panel is still running")
-                return Outcome(False, "It is still running after hours. A quick scan should "
-                                      "take minutes.")
+                log.warning("the scan %s started from the panel is still running", what)
+                return Outcome(False, "It is still running after two days. Something may be "
+                                      "wrong with it.")
             errors.seek(0, os.SEEK_END)
             errors.seek(max(0, errors.tell() - 4096))
             said = _last_word(errors.read().decode("utf-8", "replace"))
     except OSError as e:
-        log.error("the quick scan could not be started: %s", type(e).__name__)
+        log.error("the scan %s could not be started: %s", what, type(e).__name__)
         return Outcome(False, f"The scan could not be started ({type(e).__name__}).")
     if code == 0:
-        log.info("the quick scan started from the panel has ended")
+        log.info("the scan %s started from the panel has ended", what)
         return Outcome(True, "Finished.")
-    log.warning("the quick scan started from the panel ended with code %d: %s", code, said)
+    log.warning("the scan %s started from the panel ended with code %d: %s", what, code, said)
     if code == EXIT_BUSY and "left over" not in said:
         return Outcome(False, "Another scan was running, so none was started.")
     if code in (EXIT_BUSY, EXIT_REFUSED):       # busy with what a dead scan left behind

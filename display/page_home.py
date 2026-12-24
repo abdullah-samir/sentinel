@@ -29,6 +29,10 @@ def short_state(h: Hotspot) -> str:
 @page
 class Home(Page):
     name, title, order = "home", "Sentinel", 10
+    ok = "menu"
+
+    def on_ok(self, app) -> None:
+        app.open_menu()
 
     def heading(self, c: Canvas, m: Model, clock: Clock, place: Optional[tuple]) -> None:
         if m.system.undervoltage == "now":          # it matters most on battery
@@ -56,16 +60,7 @@ class Home(Page):
         back = w.card(c, box)
         x, right = x0 + 6, x1 - 6
         if m.running:
-            w.radar(c, (x + 1, y0 + 8, x + 41, y0 + 48), look.t, back)
-            left, room = x + 49, right - x - 49
-            c.text(left, y0 + 20, "Stopping" if m.running.stopping else "Scanning", width=room,
-                   face="strong", colour=WARN if m.running.stopping else CYAN)
-            since = elapsed(m.running.since, clock.now)
-            short = ":" in since                # from an hour on it is in words
-            face = "mono" if short else "title"
-            c.text(left, y0 + 41, since, width=room, face=face,
-                   size=17 if short else size_for(since, room, face, (13, 12, 11, 10)))
-            c.text(x, y1 - 6, m.running.title, width=right - x, size=10, colour=DIM)
+            self._running(c, box, look, m, clock, back)
             return
         s = m.scan
         if s is None:
@@ -91,6 +86,28 @@ class Home(Page):
                    right - x - text_width(when, "text", 10) - 2, "text", 10)
         c.text(x, y1 - 6, what + when, width=right - x, size=10,
                colour=WARN if s.trouble else MUTED)
+
+    @staticmethod
+    def _running(c: Canvas, box, look: Look, m: Model, clock: Clock, back) -> None:
+        x0, y0, x1, y1 = box
+        x, right, now = x0 + 6, x1 - 6, m.running
+        at, count = now.place
+        # with the step below the time, and a bar below everything, the rest moves up
+        head, time, name = (13, 29, 12) if at else (20, 41, 6)
+        w.radar(c, (x + 1, y0 + head - 10, x + 41, y0 + head + 30), look.t, back)
+        left, room, colour = x + 49, right - x - 49, WARN if now.stopping else CYAN
+        c.text(left, y0 + head, "Stopping" if now.stopping else "Scanning", width=room,
+               face="strong", colour=colour)
+        since = elapsed(now.since, clock.now)
+        short = ":" in since                    # from an hour on it is in words
+        face = "mono" if short else "title"
+        c.text(left, y0 + time, since, width=room, face=face,
+               size=17 if short else size_for(since, room, face, (13, 12, 11, 10)))
+        c.text(x, y1 - name, now.title, width=right - x, size=10, colour=DIM)
+        if at:
+            c.text(left, y0 + 41, choose((f"Step {at} of {count}", f"{at} of {count}"), room,
+                                         "text", 10), width=room, size=10, colour=DIM)
+            w.bar(c, (x, y1 - 6, right, y1 - 3), now.done, colour)
 
     # --- where the Pi can be reached ---------------------------------------
     def _address(self, c: Canvas, box, m: Model) -> None:

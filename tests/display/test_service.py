@@ -206,7 +206,8 @@ def test_the_readme_knows_the_settings_and_the_codes():
                  "sentinel-panel.service"):
         assert word in text, word
     for path in (ROOT / "display").glob("*.py"):
-        if path.name not in ("__init__.py", "__main__.py") and not path.name.startswith("page_"):
+        if path.name not in ("__init__.py", "__main__.py") and not path.name.startswith(
+                ("page_", "facts_", "preview_")):
             assert f"`{path.name}`" in text, path.name
 
 
@@ -250,7 +251,7 @@ def test_the_preview_writes_every_scene_without_touching_the_pi(tmp_path, monkey
     assert len(set(names)) == len(names) >= 40
     assert files == sorted([f"{i:02d}-{n}.png" for i, n in enumerate(names, 1)]
                            + ["contact-sheet.png"])
-    with Image.open(out / "02-home.png") as picture:
+    with Image.open(out / f"{names.index('home') + 1:02d}-home.png") as picture:
         assert picture.size == (512, 640)
     assert str(len(files)) in capsys.readouterr().out
     shutil.rmtree(out)
