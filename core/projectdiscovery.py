@@ -18,8 +18,11 @@ import json
 import logging
 import os
 import re
+import shutil
+import stat
 import subprocess
 import time
+import zipfile
 from pathlib import Path
 from shutil import which
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
@@ -303,3 +306,68 @@ def templates_present(config) -> bool:
         return d.is_dir() and any(d.rglob("*.yaml"))
     except OSError:
         return False
+
+
+TEMPLATES_URL = ("https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/"
+                 "{version}.zip")
+_VERSION_RE = re.compile(r"v\d+(?:\.\d+){1,3}")
+_MAX_UNPACKED = 1_000_000_000          # bytes; the real set is a tenth of that
+
+
+def install_templates(config, version: str, fetch: Callable[[str], bytes]) -> int:
+    """Download one release of the nuclei templates and put it in place of the cached one;
+    returns how many templates it has. For a slow link: nuclei's own download gives up after
+    half a minute. The cached set stays as it is unless the new one is complete. Raises
+    ValueError or OSError with the reason, or whatever `fetch` raises."""
+    if not _VERSION_RE.fullmatch(version):
+        raise ValueError(f"not a version: {version[:40]!r}")
+    dest = Path(os.path.realpath(templates_dir(config)))
+    new, old = (dest.with_name(dest.name + end) for end in (".new", ".old"))
+    if old.exists() and not dest.exists():               # a swap that was cut short
+        old.rename(dest)
+    had = sum(1 for _ in dest.rglob("*.yaml"))
+    archive = dest.with_name(dest.name + ".zip")
+    try:
+        archive.write_bytes(fetch(TEMPLATES_URL.format(version=version)))
+        shutil.rmtree(new, ignore_errors=True)
+        try:
+            count = _unpack(archive, new)
+        except (zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError) as e:
+            raise ValueError(f"damaged download: {e}") from e
+        if count < max(1, had // 2):
+            raise ValueError(f"the download has only {count} templates, the cached set {had}")
+        shutil.rmtree(old, ignore_errors=True)
+        if dest.exists():
+            dest.rename(old)
+        try:
+            new.rename(dest)
+        except OSError:
+            if old.exists():
+                old.rename(dest)
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+        return count
+    finally:
+        archive.unlink(missing_ok=True)
+        shutil.rmtree(new, ignore_errors=True)
+
+
+def _unpack(archive: Path, into: Path) -> int:
+    """Unpack a GitHub source archive without its top folder; returns the number of
+    templates. Refuses names that lead out of `into`, and leaves out links."""
+    count = 0
+    with zipfile.ZipFile(archive) as z:
+        files = [i for i in z.infolist() if not i.is_dir()
+                 and not stat.S_ISLNK(i.external_attr >> 16)]
+        if sum(i.file_size for i in files) > _MAX_UNPACKED:
+            raise ValueError("the download is far too large")
+        for info in files:
+            parts = info.filename.split("/")[1:]
+            if not parts or any(p in ("", ".", "..") or "\\" in p for p in parts):
+                raise ValueError(f"unexpected file name in the download: {info.filename[:80]!r}")
+            target = into.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, target.open("wb") as out:
+                shutil.copyfileobj(src, out)
+            count += target.suffix == ".yaml"
+    return count

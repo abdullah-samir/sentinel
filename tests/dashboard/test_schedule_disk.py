@@ -72,8 +72,8 @@ def stored(tmp_path):
      os.strerror(errno.EROFS))])
 def test_the_dashboard_starts_when_nothing_can_be_written(tmp_path, app, disk, error, says):
     sched = app.state.scheduler
-    nightly = sched.create("quick_recon", "192.0.2.5", {}, "daily", at="03:00")
-    nightly["next_run"] = time.time() - 3600
+    nightly = sched.create("quick_recon", "192.0.2.5", {}, "interval", every_hours=24)
+    nightly["next_run"] = time.time() - 3600             # one run missed, at any time of day
     disk.error = error
     with TestClient(app) as c:                               # what the start of the service does
         sign_in(c)

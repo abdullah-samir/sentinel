@@ -3,6 +3,7 @@ import logging
 import os
 
 import pytest
+from _pytest.logging import LogCaptureHandler
 
 from core import log as core_log
 from core import state
@@ -44,4 +45,6 @@ def test_every_log_file_of_a_root_run_belongs_to_the_folder_s_owner(
 def test_logging_goes_on_without_a_folder_to_write_to(tmp_path, fresh):
     (tmp_path / "file").write_text("")
     core_log.setup_logging(logs_dir=tmp_path / "file" / "logs")
-    assert len(fresh.handlers) == 1                      # the console is enough
+    # (pytest hangs its own on a logger that does not propagate, as an earlier test may leave it)
+    ours = [h for h in fresh.handlers if not isinstance(h, LogCaptureHandler)]
+    assert len(ours) == 1                                # the console is enough

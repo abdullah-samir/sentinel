@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import configparser
 import errno
+import io
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -762,6 +764,70 @@ exit {code}
     (fed,) = [f for f in readiness.feeds(Config.from_env()) if f.key == "nuclei"]
     assert (fed.date == "2023-11-14") is not confirmed        # never younger than it is
     assert worked or "those of 2023-11-14 stay in use" in out
+
+
+_OUTDATED = "[INF] Your current nuclei-templates  are outdated. Latest is v10.5.4"
+
+
+def _archive(files, top="nuclei-templates-10.5.4/"):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, text in files.items():
+            z.writestr(top + name, text)
+    return out.getvalue()
+
+
+@pytest.fixture
+def slow_nuclei(root, monkeypatch):
+    """nuclei on a slow link: it knows the newest version and gives up on the download."""
+    nuclei, folder = root / "nuclei", root / "data" / "state" / "nuclei-templates"
+    nuclei.write_text(f"#!/bin/sh\ncat <<'END'\n{_OUTDATED}\n{_NOT_DONE}\nEND\n", encoding="utf-8")
+    nuclei.chmod(0o755)
+    monkeypatch.setenv("SENTINEL_NUCLEI_PATH", str(nuclei))
+    folder.mkdir(parents=True)
+    for n in range(4):
+        (folder / f"old{n}.yaml").write_text("id: old\n", encoding="utf-8")
+    asked = []
+
+    def serve(answer):
+        def fetch(url, **kw):
+            asked.append(url)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr("core.vuln.sync.fetch_http", fetch)
+        return folder, asked
+    return serve
+
+
+def test_pd_update_fetches_the_templates_itself_when_nuclei_gives_up(slow_nuclei, capsys):
+    folder, asked = slow_nuclei(_archive({"http/a.yaml": "id: a", "http/cves/b.yaml": "id: b",
+                                          "README.md": "x"}))
+    assert cli.main(["pd-update"]) == 0
+    assert "v10.5.4: 2 templates" in capsys.readouterr().out
+    assert (folder / "http" / "cves" / "b.yaml").read_text() == "id: b"
+    assert not list(folder.glob("old*"))
+    assert len(asked) == 1 and asked[0].endswith("/nuclei-templates/archive/refs/tags/v10.5.4.zip")
+    (fed,) = [f for f in readiness.feeds(Config.from_env()) if f.key == "nuclei"]
+    assert fed.age_days == 0
+    left = sorted(p.name for p in folder.parent.iterdir() if p.name.startswith("nuclei"))
+    assert left == ["nuclei-templates", "nuclei-templates.meta.json"]
+    assert cli.main(["pd-update"]) == 0 and len(asked) == 1      # it has that version already
+
+
+@pytest.mark.parametrize("answer", [
+    OSError("no route"), b"<html>no</html>", b"", _archive({"a.yaml": "x"})[:-30],
+    _archive({"a.yaml": "x"}),                                    # four are cached
+    _archive({"../../evil.yaml": "x", "a.yaml": "x", "b.yaml": "x"}),
+    _archive({"/evil.yaml": "x", "a.yaml": "x", "b.yaml": "x"}),
+])
+def test_a_bad_template_download_leaves_the_cached_ones(slow_nuclei, capsys, answer):
+    folder, _ = slow_nuclei(answer)
+    assert cli.main(["pd-update"]) == 1
+    assert "were not refreshed" in capsys.readouterr().out
+    assert sorted(p.name for p in folder.iterdir()) == [f"old{n}.yaml" for n in range(4)]
+    assert not list(folder.parent.parent.parent.rglob("*evil*"))
+    assert not [p for p in folder.parent.iterdir() if p.name.startswith("nuclei-templates.")]
 
 
 def test_bad_downloads_never_replace_the_scores(tmp_path, monkeypatch):

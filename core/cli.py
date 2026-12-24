@@ -589,6 +589,7 @@ _NUCLEI_UPDATED_RE = re.compile(r"successfully (?:updated|installed) nuclei.temp
 _NUCLEI_CURRENT_RE = re.compile(r"no new updates|up[ -]to[ -]date", re.I)
 _NUCLEI_NOT_DONE_RE = re.compile(
     r"version check failed|failed to (?:update|install) nuclei.templates", re.I)
+_NUCLEI_LATEST_RE = re.compile(r"templates\s+are outdated\. Latest is (v[\d.]+\d)", re.I)
 _NUCLEI_FAILED_RE = re.compile(r"failed to|could not|\[(?:ERR|FTL)\]", re.I)
 _PD_UPDATE_TIMEOUT_S = 1800
 
@@ -606,6 +607,27 @@ def _nuclei_verdict(said: str) -> Tuple[bool, str]:
     if not problem and first(_NUCLEI_CURRENT_RE):
         return True, ""
     return False, problem or first(_NUCLEI_FAILED_RE)
+
+
+def _own_template_download(config, version: str, stamp: Path) -> Tuple[bool, str]:
+    """(current, problem) after fetching the templates without nuclei, whose own download
+    gives up after half a minute. nuclei does not learn of it and goes on calling them
+    outdated, so the version is noted in `stamp`."""
+    from core import projectdiscovery as pd
+    from core.vuln.sync import fetch_http
+    try:
+        if json.loads(stamp.read_text(encoding="utf-8")).get("version") == version \
+                and pd.templates_present(config):
+            return True, ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    print(f"  nuclei could not download them; fetching {version} without it", flush=True)
+    try:
+        count = pd.install_templates(config, version, fetch_http)
+    except Exception as e:  # noqa: BLE001 — no internet, a refused request, a full disk
+        return False, str(e) or type(e).__name__
+    print(f"  {version}: {count:,} templates")
+    return True, ""
 
 
 def cmd_pd_update(args) -> int:
@@ -637,6 +659,11 @@ def cmd_pd_update(args) -> int:
         problem = str(e)
     if said.strip():
         print(said.rstrip())
+    stamp, version = readiness.nuclei_stamp_path(config), ""
+    latest = _NUCLEI_LATEST_RE.search(said)
+    if problem and latest:                       # it got through, but not the whole download
+        version = latest.group(1)
+        current, problem = _own_template_download(config, version, stamp)
     if not problem and not pd.templates_present(config):
         problem = "no templates were written"
     if problem:
@@ -646,8 +673,8 @@ def cmd_pd_update(args) -> int:
         return 1
     if current:                                  # else their age is that of their files
         try:
-            readiness.nuclei_stamp_path(config).write_text(
-                json.dumps({"date": utcnow_iso()}), encoding="utf-8")
+            stamp.write_text(json.dumps({"date": utcnow_iso(), "version": version}),
+                             encoding="utf-8")
         except OSError as e:
             log.warning("could not note the update: %s", e)
     print(f"  ok: templates cached under {dest}")
