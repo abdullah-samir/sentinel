@@ -1,7 +1,7 @@
-# Sentinel — 24/7 dashboard deployment (systemd + ngrok)
+# Sentinel — 24/7 dashboard deployment (systemd + a tunnel)
 
-Runs the Sentinel dashboard on boot as a background service, with a public ngrok
-URL, in **full-control mode** (scans can be triggered remotely). It survives
+Runs the Sentinel dashboard on boot as a background service, with a public address
+through a tunnel, in **full-control mode** (scans can be triggered remotely). It survives
 reboots. Because it is public, scan-capable, and unattended, **a long random
 admin password is mandatory** (see Security below).
 
@@ -21,20 +21,29 @@ Also here: [settings for the service and the command line](#settings-deploysenti
 - `sentinel-dashboard.service` — the FastAPI dashboard, as user `sentinel`, from
   the venv, bound to `127.0.0.1:8000`, `Restart=on-failure`. Reads ops flags from
   `deploy/sentinel.env`.
-- `sentinel-tunnel.service` — `ngrok http --url=casing-moving-cactus.ngrok-free.dev 127.0.0.1:8000`,
+- `sentinel-tunnel.service` — `ngrok http --url=<your-domain>.ngrok-free.dev 127.0.0.1:8000`,
   `Requires=`/`After=` the dashboard, `Restart=on-failure`.
 - **IPv4 upstream (do not revert):** the tunnel targets `127.0.0.1:8000`, not a bare `8000`/`localhost` —
   ngrok resolves `localhost` to IPv6 `[::1]:8000` while the dashboard binds IPv4, which fails with
   `ERR_NGROK_8012` (connection refused). Keep it explicit IPv4.
-- Public URL: **https://casing-moving-cactus.ngrok-free.dev**
+- Public URL: `https://<your-domain>.ngrok-free.dev`. The domain is written in two files:
+  put your own into `deploy/systemd/sentinel-tunnel.service` and, for the `status` command,
+  into `deploy/sentinel-ctl.sh` before you install.
+
+**Cloudflare instead of ngrok.** The appliance itself uses a Cloudflare tunnel today
+(`cloudflared.service`, installed by Cloudflare's own program), and its ngrok unit is disabled.
+One tunnel is enough: `sudo systemctl disable --now sentinel-tunnel.service`. The commands
+`install`, `status`, `logs` and `restart` of `sentinel-ctl.sh` know the ngrok unit only:
+`install` enables it again, and `restart` starts it. To restart only the dashboard:
+`sudo systemctl restart sentinel-dashboard.service`.
 
 ## Prerequisites
 1. The project is installed in the venv: `pip install -e .` in `/home/sentinel/sentinel`.
-2. `ngrok` is installed and its authtoken is configured **for user `sentinel`**:
+2. For the ngrok tunnel: `ngrok` is installed and its authtoken is configured **for user `sentinel`**:
    ```
    ngrok config add-authtoken <YOUR_NGROK_TOKEN>
    ```
-   (The reserved domain above is a free static ngrok domain tied to that account.)
+   (The domain is a free static one that belongs to that ngrok account.)
 
 ## Install (one time)
 ```
@@ -175,7 +184,8 @@ app/dashboard runs as the unprivileged `sentinel` user. The module runs exactly
 those three binaries via `sudo -n`, backed by a **tightly-scoped** rule at
 `deploy/sudoers.d/sentinel-wifi` (installed to `/etc/sudoers.d/sentinel-wifi`,
 mode 0440, by `wifi-monitor-setup.sh`). It grants `sentinel` passwordless sudo for
-`/usr/sbin/iw`, `/usr/sbin/ip`, `/usr/sbin/airodump-ng` **only** — nothing broad.
+`/usr/sbin/iw`, `/usr/sbin/ip` and `/usr/sbin/airodump-ng`, and for `/usr/bin/nmap`, which
+privileged scans (`SENTINEL_NMAP_PRIVILEGED=1`) need, **only** — nothing else.
 Without it the scan fails with *"could not set wlan1 to monitor mode (rc=255)"*.
 
 ### The in-kernel rtl8xxxu captures 0 frames (why PR #275 matters)
@@ -193,7 +203,7 @@ Re-run `sudo deploy/wifi-monitor-setup.sh` (it now fetches PR #275) and reboot.
 The dashboard can serve an interactive **PTY terminal** (real `bash`, via
 `/terminal`, xterm.js over a WebSocket) so you can administer the Pi from the
 browser. It runs as the unprivileged `sentinel` user — but that user has
-passwordless sudo for `iw`/`ip`/`airodump-ng`, so treat it as near-full control.
+passwordless sudo for `iw`/`ip`/`airodump-ng`/`nmap`, so treat it as near-full control.
 
 **This is arbitrary remote code execution by design.** It is therefore:
 - **Disabled by default.** Enable it deliberately: set `SENTINEL_DASH_SHELL=1`
@@ -209,7 +219,7 @@ passwordless sudo for `iw`/`ip`/`airodump-ng`, so treat it as near-full control.
 **Only enable it on a trusted, non-public network.** Do NOT enable it while the
 Cloudflare tunnel / any public URL is live — that would expose a shell to the
 internet behind only the admin password. Take the tunnel down first
-(`sudo systemctl stop sentinel-tunnel.service`), or bind the dashboard to
+(`sudo systemctl stop cloudflared.service`, or `sentinel-tunnel.service` for ngrok), or bind the dashboard to
 localhost / a VPN, before turning the terminal on.
 
 ## Keeping the CVE, IDS and template data fresh
@@ -372,12 +382,12 @@ sudo systemctl enable --now sentinel-provisioning.service sentinel-portal.servic
 To take them out again, disable **both**: an enabled portal starts the root service
 whenever the Pi starts, also when that one is disabled.
 
-**⚠ Known conflict on THIS Pi (discovery):** `lighttpd` currently binds `0.0.0.0:80`,
-which overlaps the portal's `ap_ip:80`. Free `:80` before the live test (e.g.
-`sudo systemctl disable --now lighttpd`, or give it another port if you need it). Until
-then the portal waits, but only up to the next restart of the Pi: with provisioning
-switched on, the portal then usually has port 80 first, and `lighttpd` does not start.
-Settings says so. The dashboard binds `127.0.0.1:8000` (localhost-only), so the portal's
+**Another web server on port 80.** One that listens on `0.0.0.0:80`, such as `lighttpd`,
+overlaps the portal's `ap_ip:80`. Free the port first (e.g.
+`sudo systemctl disable --now lighttpd`, as was done on this Pi, or give it another port if
+you need it). Until then the portal waits, but only up to the next restart of the Pi: with
+provisioning switched on, the portal then usually has port 80 first, and the other server
+does not start. Settings says so. The dashboard binds `127.0.0.1:8000` (localhost-only), so the portal's
 "Open Dashboard" link is hidden unless you tick **Expose the dashboard on the hotspot**.
 The portal then passes requests on to the dashboard, which itself stays on 127.0.0.1; the
 web terminal is not passed on.
@@ -395,8 +405,9 @@ isn't seeing the route; do not enable provisioning until it does. (The guard als
 fails *closed*: if the kernel's route table cannot be read, or the check errors in another
 way, the AP is refused, not permitted.)
 
-**The real end-to-end test is supervised** (Ethernet/monitor attached): it is NOT in
-the test suite, and the build never ran nmcli or raised an AP on the live Pi.
+**Not verified on the radio yet.** Both units are installed and running on the appliance, but
+the whole way (internet gone, hotspot up, a phone joins, the Pi is on the new network) has not
+been tried there. Do that with Ethernet or a monitor attached; it is not in the test suite.
 
 ## Always-on management hotspot (Phase P2) — SHIPS DISABLED
 
@@ -450,7 +461,7 @@ It is a **separate** root unit from `sentinel-provisioning.service` (distinct NM
 `sentinel-mgmt-ap`), so the two coexist.
 
 **Reaching the dashboard over the hotspot (additive forwarder).** The dashboard keeps
-its localhost-only bind (`127.0.0.1:8000`) so the ngrok tunnel and everything else are
+its localhost-only bind (`127.0.0.1:8000`) so the tunnel and everything else are
 unchanged. Instead, a tiny socket-activated forwarder exposes it **only on the hotspot
 gateway IP**. The table `sentinel_mgmt_ap` closes that address to every other network, with
 and without `share_internet`, so the uplink/home LAN and phones on the set-up hotspot are
@@ -479,6 +490,7 @@ only then change the address in Settings. The hotspot moves by itself within sec
 forwarder does not. So while it runs without that line, Settings refuses the new address:
 the dashboard could not be opened over the hotspot any more. The old line can go later.
 
-This hotspot (AP on the onboard `wlan2`) and the forwarder were brought up live on this
-Pi and verified (AP beaconing `Sentinel`, `10.42.1.1:8000` serving the login, the home
-LAN IP refusing — not exposed). The uplink `wlan0` was untouched throughout.
+An earlier version of this hotspot (on a USB adapter) and the forwarder were brought up live on
+this Pi and verified: the hotspot was on the air, `10.42.1.1:8000` served the login, the address
+in the home network refused it, and the uplink `wlan0` was untouched throughout. What was changed
+since then, such as making way for the Pi's own network, is covered by tests only.

@@ -1,6 +1,7 @@
 # Sentinel — Hardware Wiring Guide
 
-Complete connection map for the **Raspberry Pi 4** and the **ESP32-S3** detector node.
+Complete connection map for the **Raspberry Pi 4** and the **ESP32-S3** detector node, as they
+are built today.
 
 > **Architecture note:** the two **nRF24L01+PA+LNA** radios are driven by the
 > **ESP32-S3**, not the Pi (see `esp32/src/nrf_scanner.cpp`, which uses the S3's two
@@ -46,11 +47,13 @@ silk-screened on the ESP32-S3-DevKitC-1**.
 
 ### 2 · Five front-panel buttons
 
-Each button: one leg → the GPIO, the other leg → any GND pin. Firmware uses the Pi's
+Each button: one leg → the GPIO, the other leg → any GND pin. The panel's software uses the Pi's
 **internal pull-ups**, so an idle input reads HIGH and **pressed = LOW**. No resistors needed.
 
 Which button is which does not matter for the wiring: the front panel asks for each one
-at its first start (System page, "Set up buttons", to do it again).
+at its first start (System page, "Set up buttons", to do it again). In the present case, with
+the screen upright and the buttons to its left, they are UP 19, LEFT 13, DOWN 21, RIGHT 6 and
+OK 5.
 
 `python3 deploy/hwtest.py` tests the screen and every button without any of Sentinel's own
 code: colour bars on the screen, and the name of each button that is pressed.
@@ -108,7 +111,7 @@ Pins are fixed in firmware (`esp32/src/nrf_scanner.cpp`). Each nRF module's 8-pi
 - The SPI bus runs at a conservative **4 MHz** (`RF_SPI_SPEED_HZ`) for clean edges over
   DuPont leads.
 
-### ⚠️ Power for the PA+LNA modules
+### Power for the PA+LNA modules
 
 The **PA+LNA** variants draw current spikes the ESP's 3.3 V regulator can struggle with.
 For **each** radio:
@@ -124,9 +127,12 @@ For **each** radio:
 
 1. **Same BCM numbers, different chips.** Pi GPIO5/6/13 (buttons) and ESP GPIO5/6/13
    (radio 1) are unrelated — different boards, no conflict.
-2. **Current project state:** per `CLAUDE.md`, the display, buttons, Wi-Fi adapters, and
-   nRF radios have **not physically arrived yet**; all hardware sits behind the
-   mock/null backend in `core/hardware/`. This file is the wiring plan for when they land,
-   and matches the pins the firmware/display backend expect.
-3. **Pin-map sources of truth:** Pi display/buttons — `CLAUDE.md` proposed map; ESP radios
-   — `esp32/src/nrf_scanner.cpp` (authoritative over `CLAUDE.md`'s superseded nRF-on-Pi lines).
+2. **What has been tried** (December 2026): the display and the five buttons work on the
+   appliance as wired above, and the front panel runs on them. A WN722N Wi-Fi adapter captures in
+   monitor mode with the driver that `deploy/wifi-monitor-setup.sh` installs. The ESP32-S3 has
+   delivered its detections over USB. A scan never touches the display or the buttons: modules
+   still get the mock backend of `core/hardware/`.
+3. **Where the pins are written down:** display — `core/hardware/st7735.py`; buttons —
+   `core/hardware/gpio_buttons.py`; ESP radios — `esp32/src/nrf_scanner.cpp`. The map in
+   `CLAUDE.md` is the first plan: its nRF lines are out of date, and the backlight is not on
+   GPIO18.

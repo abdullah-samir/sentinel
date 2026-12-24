@@ -1,5 +1,9 @@
 # Sentinel Scan Engine v4 — deploy notes (deep enrichment + per-scan control)
 
+> **History.** This describes the version of the engine before the present one. How scans work
+> now is in [`SCAN-ENGINE-V5.md`](SCAN-ENGINE-V5.md), their use in the [README](../README.md). The
+> table of depths and the tool installs below are still valid.
+
 v4 (phases E1–E9) adds deep inter-module enrichment driven by **scan profiles**
 and a **per-run options** panel in the dashboard launcher. Like v3, every new
 tool is **optional**: each module reports absence via `is_available()` and
@@ -39,7 +43,7 @@ up. `deep` and above also make recon itself more thorough (see README.md).
 | `red.name_discovery`, `red.vhost_enum` (cert/dns/vhost) | `tlsx`, `httpx` | ProjectDiscovery release binaries (see v3 doc) |
 | `red.cve_verify` verify (cve_verify) | `nuclei` + templates | `sentinel pd-update` (below) |
 | `red.cve_verify` exploit (exploit_lookup) | `searchsploit` (Exploit-DB) | not in Debian: `git clone --depth 1 https://gitlab.com/exploit-database/exploitdb ~/exploitdb`, then `SENTINEL_SEARCHSPLOIT_PATH=/home/sentinel/exploitdb/searchsploit` in `deploy/sentinel.env` |
-| `blue.device_enrich` (device_enrich) | offline IEEE/Wireshark OUI DB | ship a `manuf`/`oui.txt` file; set `SENTINEL_OUI_DB_PATH` to it (absent → device enrichment silently skips) |
+| `blue.device_enrich` (device_enrich) | list of hardware makers | `sentinel oui-update` (since v5). nmap's own list is used for what that one does not know, and one more file can be named in `SENTINEL_OUI_DB_PATH` |
 | JA3/JA4 (optional)            | Zeek/Suricata plugin | out of scope — skipped cleanly when absent |
 
 ## Out-of-band cache builders (ONLINE; never run during a scan)
@@ -49,7 +53,8 @@ up. `deep` and above also make recon itself more thorough (see README.md).
 - `sentinel pd-update` — nuclei templates into `data/state/nuclei-templates/`
   (needed by `red.pd_scan` and `red.cve_verify` verification). When nuclei cannot
   refresh them, the command fails and the old ones stay in use.
-- `sentinel feeds --update` — all three; `sentinel feeds` shows how old they are.
+- `sentinel oui-update` — the list of hardware makers (since v5).
+- `sentinel feeds --update` — all of them; `sentinel feeds` shows how old they are.
 
 ## New config keys (env > stored > default)
 - `default_profile` = `standard` — `SENTINEL_PROFILE`

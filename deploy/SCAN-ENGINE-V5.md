@@ -2,7 +2,7 @@
 
 v3 and v4 added tools and follow-up checks. v5 rebuilds what they stand on: finding the
 hosts, scanning them without harming the network, and saying truthfully what was covered.
-README.md describes the use; this file explains the design. No new tool is needed.
+[README.md](../README.md) describes the use; this file explains the design. No new tool is needed.
 
 ## The problem
 

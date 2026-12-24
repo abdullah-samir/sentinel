@@ -1,79 +1,169 @@
 # Sentinel
 
-**Author:** Abdullah Samir
-**Copyright:** © 2026 Abdullah Samir — Sentinel. All rights reserved.
+Sentinel is a portable network-security assessment appliance built on a Raspberry Pi 4. It
+finds the devices on a network, checks them for weaknesses with established tools, and turns
+the results into one report, from a web dashboard, a shell or five buttons on its own case.
 
-Sentinel is a portable, battery-powered **network-security assessment appliance**
-built on a Raspberry Pi 4. It pairs mature security tools with engineered layers:
-**orchestration** (one-press workflows), **intelligence** (on-device analysis),
-and **reporting** (automatic findings reports), behind a tiny stable core with
-auto-discovered plugins, a shared JSON result store and a FastAPI dashboard.
+It is a university project (Seminar and PBL, CSE 315). What it adds to the tools is the
+platform around them: modules that are found by themselves, workflows that are plain data,
+follow-up checks that start from what was found, and reports that also say what was *not*
+checked.
 
-This is a university Seminar + PBL (CSE 315) project; the emphasis is on the
-platform engineering around the tools.
+![The network map of the dashboard: a router in the middle, 20 devices around it in groups, and a mark on each one that needs attention](docs/images/network-map.webp)
 
-## Overview
+All pictures show an invented home network.
 
-- **Core** (`core/`) — schema, module contract, registry, orchestrator, knowledge
-  base, trigger engine, store, and the `sentinel` command line.
-- **Plugins** (`plugins/red`, `plugins/blue`) — the modules, organized by role and
-  auto-discovered: adding one is "drop a file in a folder". `plugins/ml` is reserved
-  for on-device models; there is none yet.
-- **Dashboard** (`dashboard/`) — the web UI: launching and scheduling scans, live
-  view, assets, topology, interfaces, ESP sensor, reports, settings.
-- **Reporting** (`reporting/`) — renders a run to HTML, and to PDF or Markdown on
-  request.
-- **Front panel** (`display/`) — a 1.8 inch screen and five buttons on the appliance
-  itself, as a service of its own: what it is doing, a quick scan, the two hotspot switches.
-- **ESP32 firmware** (`esp32/`) — an ESP32-S3 passive wireless-attack detector.
-- **Hardware backends** (`core/hardware/`) — the drivers of the panel's screen and buttons.
-  Modules only ever get mock versions of them, so a scan cannot take the panel's pins.
+**Contents:** [What it can do](#what-it-can-do) · [Pictures](#pictures) ·
+[How it works](#how-it-works) · [Quick start](#quick-start) ·
+[Presets and depths](#presets-and-depths) · [Modules](#modules) ·
+[Command line](#command-line) · [Front panel](#front-panel) ·
+[Add your own module](#add-your-own-module) · [Hardware](#hardware) ·
+[Project layout](#project-layout) · [Tests](#tests) ·
+[Limits](#limits-and-what-has-not-been-verified) · [Authorized use](#authorized-use) ·
+[Authors and rights](#authors-and-rights)
 
-`deploy/README.md` covers running it as a service, `deploy/SCAN-ENGINE-V5.md` how the scan
-engine works and why, `display/README.md` the front panel, `HARDWARE-WIRING.md` the wiring,
-`CLAUDE.md` the original design brief (parts of it are out of date).
+## What it can do
 
-## What a run does
+- **Find:** devices, by several methods in rounds, also those on Wi-Fi that sleep through a normal
+  sweep; their open ports, service versions, operating systems, names and makers
+- **Assess:** known vulnerabilities (CVEs) of the versions it found, looked up offline and ranked by
+  KEV (known to be exploited), EPSS (likely to be) and CVSS (how severe); weak TLS and HTTP
+  settings; nmap scripts per service; nuclei templates for web servers
+- **Listen:** to network traffic with Zeek, Suricata and tshark; to Wi-Fi with a monitor-mode
+  adapter, Kismet and an ESP32-S3 sensor
+- **Report:** a grade per device and for the whole network, the worst risks first, attack chains
+  that join the evidence of several modules, what changed since the last comparable scan, and what
+  was skipped or cut short; as a web page, PDF or Markdown
+- **Run by itself:** a dashboard with live view, schedules, list of devices and network map; a front
+  panel with a small screen; hotspots to reach it without a network; alerts by webhook or e-mail
+  (off by default)
 
-1. **Discover.** Several independent methods are combined in rounds until nothing new
-   turns up or the time for it is over: known hosts are asked again directly, the network
-   is swept, nmap pings, and a listener notes who speaks on their own. The result says how
-   each host was found, and whether some may still be missing.
-2. **Scan.** Ports, then service versions, names and operating systems, as deep as the
-   chosen depth asks for.
-3. **Follow up.** Every finding becomes a fact in a per-run knowledge base (SQLite). A
-   trigger engine (`workflows/triggers.yaml`) turns facts into further checks. Each one
-   must lie inside the declared scope, and what cannot be proven to is not done.
-4. **Conclude.** Correlation (`workflows/correlations.yaml`) joins evidence from several
-   modules into attack chains, a comparison with the previous run lists what changed, and
-   optional alerts go out.
-5. **Report.** Grades, prioritized exposures, and what the run did *not* cover: every
-   module that was skipped, cut short or worked with old data is named.
+## Pictures
 
-### Modules
+<table>
+<tr>
+<td width="50%" valign="top"><b>Start a scan.</b> Pick a goal; the plan shows what will run and whether it is ready.<br><br><img src="docs/images/scan.webp" alt="Scan page with five goals and the plan of the chosen one"></td>
+<td width="50%" valign="top"><b>Watch it.</b> Progress, findings so far and the console.<br><br><img src="docs/images/live.webp" alt="Live view of a running scan with its steps and the console"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>Keep track of devices.</b> One row each, put together from every saved scan.<br><br><img src="docs/images/assets.webp" alt="Assets page with devices in groups"></td>
+<td width="50%" valign="top"><b>Read the report.</b> Grade, main reason and totals come first.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
+</tr>
+</table>
 
-`sentinel modules` shows what each of them can do on this machine right now, and what it
-is missing.
+**Open a host in the report.** Hosts start folded, and their findings are grouped by severity.
 
-| Module | What it does | Needs |
+![List of hosts in a report, one of them opened](docs/images/report-hosts.webp)
+
+The screens of the [front panel](#front-panel) are further down.
+
+## How it works
+
+```mermaid
+flowchart LR
+    start["Dashboard, shell,<br/>schedule or front panel"] --> orch["Orchestrator<br/>runs the workflow's steps"]
+    orch --> mods["Modules<br/>red and blue"]
+    mods -->|findings, devices| store["Result store<br/>one JSON file per run"]
+    mods -->|facts| kb["Knowledge base"]
+    kb --> trig["Trigger engine<br/>follow-ups inside the scope"]
+    trig --> mods
+    store --> out["Report, dashboard,<br/>front panel"]
+```
+
+1. **Discover.** Known hosts are asked again directly, the network is swept, nmap pings, and a
+   listener notes who speaks. This goes on in rounds until nothing new turns up or its time is
+   over. The result says how each host was found, and whether some may still be missing.
+2. **Scan.** Ports, then service versions, names and operating systems, as deep as the chosen
+   depth asks for.
+3. **Follow up.** What was found becomes facts in a knowledge base (SQLite). Rules in
+   `workflows/triggers.yaml` turn facts into further checks. Each one must lie inside the
+   declared scope; what cannot be proven to is not done.
+4. **Conclude.** Rules in `workflows/correlations.yaml` join evidence into attack chains, a
+   comparison with the previous run lists what changed, and optional alerts go out.
+5. **Report.** Grades, prioritized exposures, and every module that was skipped, cut short or
+   worked with old data.
+
+Modules never call each other: they read what is there and write what they find. That is why
+one more module needs no change to the core. [`deploy/SCAN-ENGINE-V5.md`](deploy/SCAN-ENGINE-V5.md)
+explains the scan engine and the measurements behind it.
+
+## Quick start
+
+You need Raspberry Pi OS or Debian, 64 bit, with Python 3.11 or newer. It is developed on
+Debian 13 with Python 3.13. The code is here to be read; to use it you need the author's
+permission (see [Authors and rights](#authors-and-rights)).
+
+**1. Install**
+
+<!-- INSTALL -->
+```
+sudo apt install -y git nmap tshark python3-venv
+sudo apt install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0    # for PDF reports
+git clone https://github.com/abdullah-samir/sentinel.git ~/sentinel && cd ~/sentinel
+python3 -m venv venv && . venv/bin/activate
+pip install -e .
+sentinel modules                 # what is there, what is missing
+```
+<!-- /INSTALL -->
+
+Every other tool is optional: a module without its tool is skipped, and the run says so.
+[Optional tools](docs/command-line.md#optional-tools) says where to get them.
+
+**2. First scan.** Only on a network that you own or may test:
+
+```
+sentinel run quick_recon         # the network the machine is on
+sentinel report latest           # writes the report and says where it is
+```
+
+**3. Open the dashboard**
+
+```
+sentinel dashboard-setpass       # choose the admin password
+sentinel dashboard               # then open http://127.0.0.1:8000
+```
+
+It listens on the machine itself only. From another computer, open an SSH tunnel first:
+`ssh -L 8000:127.0.0.1:8000 <user>@<address of the Pi>`, then the same address in the browser there.
+
+[`deploy/README.md`](deploy/README.md) explains how to run it at every start, how to reach it from
+elsewhere, and how to set up the front panel and the hotspots. The service files there expect the
+user `sentinel` and the folder `/home/sentinel/sentinel`. For CVE matching, load the data once with
+`sentinel vuln-sync`; the first time takes a while.
+
+## Presets and depths
+
+The scan page offers five goals. Each one is a workflow with a depth, which you can change:
+
+| Goal | Workflow | Depth |
 |---|---|---|
-| `red.recon_nmap` | Host discovery, ports, service versions, OS, device names | nmap |
-| `red.nse_enum` | Curated nmap scripts for each service found | nmap |
-| `red.detect` | Read-only TLS and HTTP checks from `detections/` | — |
-| `red.pd_scan` | Web fingerprinting and nuclei templates | httpx, nuclei; tlsx |
-| `red.name_discovery` | Reverse DNS, and names from TLS certificates | tlsx for certificates |
-| `red.vhost_enum` | Virtual hosts behind the names that were found | httpx |
-| `red.cve_verify` | Tests CVE candidates, looks up public exploits offline | nuclei; searchsploit |
-| `red.wifi_scan` | Lists access points and clients (listens only) | airodump-ng, monitor adapter |
-| `blue.vuln_match` | Matches service versions to CVEs offline, ranked by KEV, EPSS, CVSS | `sentinel vuln-sync` |
-| `blue.device_enrich` | Vendor and device type from the MAC address, unexpected vendors | an OUI file |
-| `blue.capture_tshark` | Bounded packet capture and its analysis | tshark |
-| `blue.passive_intel` | What Zeek sees in live traffic or a capture file | zeek |
-| `blue.ids_monitor` | Suricata alerts, as a listener, never inline | suricata, `sentinel ids-update` |
-| `blue.kismet_monitor` | Access points and devices seen by Kismet (listens only) | kismet, monitor adapter |
-| `blue.esp_sensor` | Wi-Fi attacks and 2.4 GHz occupancy from the ESP32-S3 | the ESP sensor |
+| Quick look | `quick_recon` | `quick` |
+| Assess for vulnerabilities | `vuln_audit` | `standard` |
+| Watch the network | `watch` | `standard` |
+| Survey wireless | `wireless_survey` | `standard` |
+| Everything (maximum strength) | `full_spectrum` | `max` |
+
+The **depth** decides how many follow-up checks are made, and how thorough the search is:
+
+| Depth | Follow-ups: levels / tasks / minutes | Recon |
+|---|---|---|
+| `quick` | 1 / 10 / 2, no chaining | fast on a /24, version detection on a single host |
+| `standard` | 3 / 50 / 10, no chaining: detection, CVE match, a scan of hosts in scope that were only heard | as above |
+| `deep` | 4 / 200 / 20: also scripts, names, virtual hosts, CVE verification | version detection, every discovery method |
+| `paranoid` | 5 / 500 / 40: everything | also every TCP port |
+| `max` | no limits: until nothing new is found | also every TCP port |
+
+Without chaining, what a follow-up finds is not followed up, whatever the number of levels.
+Tasks are checks that go out to the network; lookups on the appliance are not counted. A
+workflow with the CVE match among its steps detects versions at every depth, because the match
+needs them. Small smart-home devices get their usual ports instead of all of them, because a
+full sweep can push them off the Wi-Fi.
 
 ### Workflows
+
+These steps are in every run of a workflow. What they find leads to further checks. The depth
+here is the workflow's own; `--profile`, or the depth control of the scan page, overrides it. A
+workflow without one runs at `SENTINEL_PROFILE`, or at `standard`.
 
 | Workflow | Depth | Steps |
 |---|---|---|
@@ -88,26 +178,31 @@ is missing.
 | `wireless_survey` | standard | Kismet, Wi-Fi, ESP sensor |
 | `capture_only`, `passive_intel`, `ids_monitor`, `kismet_monitor`, `wifi_scan`, `esp_monitor` | — | one sensor each |
 
-These are the steps every run of a workflow has. What they find leads to further checks.
-The **depth** decides how much follows, and how thorough recon is:
+### Modules
 
-| Depth | Follow-ups: levels / tasks / minutes | Recon |
+`red` modules send something to assess a target (except `red.wifi_scan`), `blue` ones listen or
+work on data that is there. `sentinel modules` shows what each of them can do on this machine
+right now, and what it is missing.
+
+| Module | What it does | Needs |
 |---|---|---|
-| `quick` | 1 / 10 / 2, no chaining | fast on a /24, version detection on a single host |
-| `standard` | 3 / 50 / 10, no chaining: detection, CVE match, a scan of hosts in scope that were only heard | as above |
-| `deep` | 4 / 200 / 20: also scripts, names, virtual hosts, CVE verification | version detection, every discovery method |
-| `paranoid` | 5 / 500 / 40: everything | also every TCP port |
-| `max` | no limits: until nothing new is found | also every TCP port |
+| `red.recon_nmap` | Host discovery, ports, service versions, OS, device names | nmap |
+| `red.nse_enum` | Curated nmap scripts for each service found | nmap |
+| `red.detect` | Read-only TLS and HTTP checks from `detections/` | — |
+| `red.pd_scan` | Web fingerprinting and nuclei templates | httpx, nuclei; tlsx |
+| `red.name_discovery` | Reverse DNS, and names from TLS certificates | tlsx for certificates |
+| `red.vhost_enum` | Virtual hosts behind the names that were found | httpx |
+| `red.cve_verify` | Tests CVE candidates, looks up public exploits offline | nuclei; searchsploit |
+| `red.wifi_scan` | Lists access points and clients (listens only) | airodump-ng, monitor adapter |
+| `blue.vuln_match` | Matches service versions to CVEs offline, ranked by KEV, EPSS, CVSS | `sentinel vuln-sync` |
+| `blue.device_enrich` | Vendor and device type from the MAC address, unexpected vendors | — (newer devices: `sentinel oui-update`) |
+| `blue.capture_tshark` | Bounded packet capture and its analysis | tshark |
+| `blue.passive_intel` | What Zeek sees in live traffic or a capture file | zeek |
+| `blue.ids_monitor` | Suricata alerts, as a listener, never inline | suricata, `sentinel ids-update` |
+| `blue.kismet_monitor` | Access points and devices seen by Kismet (listens only) | kismet, monitor adapter |
+| `blue.esp_sensor` | Wi-Fi attacks and 2.4 GHz occupancy from the ESP32-S3 | the ESP sensor |
 
-Without chaining, what a follow-up finds is not followed up, whatever the number of levels.
-Tasks are checks that go out to the network; lookups on the appliance are not counted. A
-workflow with the CVE match among its steps detects versions at every depth, because the
-match needs them.
-
-`--profile` on the command line, or the depth control in the launcher, overrides a
-workflow's own depth. A workflow without one runs at `SENTINEL_PROFILE`, or at `standard`.
-The scan page, a schedule, the command line and the front panel all follow this rule.
-A category unticked in the launcher is also left out of the workflow's own steps.
+A third group, `ml`, is reserved for models that run on the appliance. There is none yet.
 
 ## Command line
 
@@ -123,88 +218,163 @@ sentinel vuln-sync | ids-update | pd-update | oui-update    # refresh one of the
 sentinel dashboard | dashboard-setpass
 ```
 
-A run started in a shell is the run the dashboard would start. `deploy/sentinel.env`
-fills in what the environment does not set, the choices on the Settings page apply, and
-flags beat both. Without a target, a workflow that scans gets the network the appliance is
-on, as far as the declared scope allows; one that only listens gets none, and what it hears
-is probed only inside a scope that you declared.
+Only one scan runs at a time, wherever it was started, and each place can stop it. What it
+found by then is kept.
 
-Only one scan runs at a time, whether it was started in the dashboard, on the front panel or
-in a shell. `sentinel run` is refused with exit status 3 while another one is running; a
-scheduled scan waits for its turn. (Status 2: the request makes no sense, for example a
-target outside the declared scope. Nothing was scanned.) `sentinel stop` ends the running
-one, wherever it was started, and so does the Stop button of the dashboard. What it found
-by then is kept.
+- [`docs/command-line.md`](docs/command-line.md): every option, exit statuses, how a scan ends,
+  schedules, and keeping the downloaded data fresh
+- [`docs/settings.md`](docs/settings.md): the settings and which one wins
 
-Closing the terminal or the SSH session that a scan was started in stops that scan, and so
-does `kill`: it ends with the tool that is at work, and what it found is kept (exit status
-129 or 143). Start it with `nohup` when it should go on without you. After `kill -9`, or a
-second `kill`, its nmap can still be running; then no new scan starts until that nmap has
-ended, and the message names its process.
+## Front panel
 
-When the disk is full at the end of a scan, the scan waits up to two minutes for room to save
-its last results; `sentinel stop`, given twice, ends the wait. Results that could not be saved
-are lost, and the scan says so (exit status 1).
+<!-- PANEL -->
+![Six screens of the front panel: home, scan, running scan, provisioning, hotspot and system](docs/images/panel.webp)
 
-A scheduled scan that comes due while the appliance is off, or its dashboard is stopped, is
-not made up for. One that comes due while the dashboard is read-only, or while the appliance
-has the wrong time, still starts when it is no more than ten minutes late. The Schedule page
-counts the others as missed.
+A 1.8 inch screen and five buttons on the case. Five pages: **Home** (grade of the last scan, or
+the scan that is running), **Provisioning** and **Hotspot** (their switches, and a code that
+brings a phone onto the network), **Scan** (start a quick scan, or stop any scan) and **System**
+(health, addresses, button set-up).
 
-### Keeping the data fresh
+LEFT and RIGHT change the page, UP and DOWN move, OK acts. Whatever changes something asks for OK
+to be held for a second and a half. The panel is a service of its own: if it fails, scans and
+dashboard go on, and the other way round.
 
-CVEs, IDS rules, nuclei templates and the list of hardware makers are downloaded **between**
-scans; no scan ever goes online for them. `sentinel feeds` shows how old they are and
-`sentinel feeds --update` refreshes all of them. The first download of the CVEs, every year since 2002, takes a
-while. When it is cut short, `sentinel vuln-sync --missing` fetches the years that are not
-there yet; until then `sentinel feeds`, `sentinel modules` and the reports say which ones.
+To see every page without the hardware:
 
-`sentinel feeds` ends with status 1 when something is missing, incomplete or older than 14
-days (the list of makers: half a year). A run that relied on data that old says so in its report, as a note that does not
-affect any grade. `deploy/systemd/sentinel-feeds.timer` can do the refresh by itself;
-installing it is up to you (see `deploy/README.md`).
+```
+pip install pillow
+python -m display --preview panel-pictures
+```
+<!-- /PANEL -->
 
-### Settings
+[`display/README.md`](display/README.md) describes its use and how to add a page.
 
-In order of precedence: a flag or launcher choice for one run, the environment,
-`deploy/sentinel.env`, the dashboard's Settings page, the default. `core/config.py` lists
-every setting with its `SENTINEL_*` name. The ones that matter most:
+## Add your own module
 
-| Setting | Meaning |
+This one names every device that still offers Telnet.
+
+**1.** Put a file into `plugins/blue/` (or `plugins/red/`). It is found by itself. Here
+`plugins/blue/telnet_watch.py`:
+
+```python
+from core.module import Manifest, Module
+from core.registry import register
+
+
+@register
+class TelnetWatch(Module):
+    manifest = Manifest(
+        name="blue.telnet_watch", category="blue", title="Telnet watch",
+        description="Names every device that still offers Telnet",
+        depends_on=["assets"])                 # red.recon_nmap provides it
+
+    def is_available(self, ctx):
+        return True, ""                        # or: False, "tool xyz is not installed"
+
+    def run(self, ctx):
+        for host in ctx.store.assets():
+            if 23 in host.open_ports:
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="telnet_open", severity="medium",
+                    target=host.ip, title="Telnet is open",
+                    detail="Telnet sends passwords unencrypted. Use SSH instead.")
+```
+
+**2.** Add a workflow to `workflows/workflows.yaml`. Steps run in this order:
+
+```yaml
+telnet_check:
+  description: "Finds the devices that still offer Telnet."
+  profile: quick
+  steps: [red.recon_nmap, blue.telnet_watch]
+```
+
+**3.** See whether it was found: `sentinel modules` and `sentinel workflows`.
+
+**4.** Test it without a network, in `tests/blue/test_telnet_watch.py`, with
+`python -m pytest tests/blue/test_telnet_watch.py`:
+
+```python
+from types import SimpleNamespace
+
+from core.schema import RunResult
+from core.store import Store
+from plugins.blue.telnet_watch import TelnetWatch
+
+
+def test_it_names_the_device_with_telnet(tmp_path):
+    run = RunResult("r", "telnet_check", "192.0.2.0/24", started_at="2026-01-01T00:00:00+00:00")
+    store = Store(run, tmp_path / "run.json")
+    store.add_asset("192.0.2.7", open_ports=[23, 80])
+    store.add_asset("192.0.2.8", open_ports=[443])
+    TelnetWatch().run(SimpleNamespace(store=store))
+    assert [f.target for f in store.findings()] == ["192.0.2.7"]
+```
+
+**5.** Add both to the tables [Workflows](#workflows) and [Modules](#modules) above, and the word
+that the Workflows table uses for the module to `words` in `tests/core/test_contracts.py`: this
+test compares the tables with the code. Then run it: `sentinel run telnet_check`.
+
+A module that sends something has more to do: it must stay inside the scope, and ask
+`core/gating.py` before anything intrusive. Take `plugins/red/detect.py` as the model.
+
+## Hardware
+
+| Part | For | Needed |
+|---|---|---|
+| Raspberry Pi 4 (8 GB), microSD card, power supply or battery | everything | yes |
+| USB Wi-Fi adapter TP-Link WN722N v2/v3 (RTL8188EUS) | `red.wifi_scan`, `blue.kismet_monitor`: the Pi's own Wi-Fi stays free | optional |
+| A second USB Wi-Fi adapter | the management hotspot | optional |
+| ESP32-S3 board with two nRF24L01+ PA/LNA radios | `blue.esp_sensor` | optional |
+| 1.8 inch ST7735R screen (128 x 160) and five push buttons | the front panel | optional |
+
+[`HARDWARE-WIRING.md`](HARDWARE-WIRING.md) has every pin. The Wi-Fi adapter needs a driver of its
+own: [`deploy/README.md`](deploy/README.md#wi-fi-monitor-adapter-redwifi_scan).
+
+## Project layout
+
+| Folder | What is in it |
 |---|---|
-| `SENTINEL_SCOPE` | The networks and hosts that may be assessed. Blank: only a run's own target |
-| `SENTINEL_AUTHORIZED_LAB=0` | Leave out everything intrusive (on by default: this is a lab appliance) |
-| `SENTINEL_NMAP_PRIVILEGED=1` | SYN scans and OS detection, through the scoped sudo rule |
-| `SENTINEL_PROFILE` | The depth of a run whose workflow names none. Blank: `standard` |
-| `SENTINEL_NUCLEI_PATH`, `_HTTPX_PATH`, `_TLSX_PATH`, `_ZEEK_PATH`, `_SEARCHSPLOIT_PATH` | Tools that are not on `PATH` |
-| `SENTINEL_OUI_DB_PATH` | The vendor list for MAC addresses |
-| `SENTINEL_PANEL_READONLY=1` | The front panel shows everything and changes nothing |
+| `core/` | module contract, registry, orchestrator, knowledge base, trigger engine, store, command line |
+| `core/hardware/` | drivers of the panel. Modules only get stand-ins, so a scan cannot take its pins |
+| `plugins/red`, `plugins/blue`, `plugins/ml` | the modules |
+| `workflows/`, `detections/` | workflows, follow-up and correlation rules, TLS and HTTP checks, all as data |
+| `reporting/` | a run as HTML, PDF or Markdown |
+| `dashboard/` | the web dashboard (FastAPI) |
+| `display/` | the front panel |
+| `esp32/` | the firmware of the ESP32-S3 sensor, a passive detector of wireless attacks |
+| `deploy/` | services, settings, backup, notes on the scan engine |
+| `docs/` | command line, settings, pictures |
+| `tests/` | the tests |
 
-`deploy/sentinel.env.example` explains these and more, ready to be copied.
+`data/` and `captures/` appear at the first run. They hold results, downloads and settings, and
+are ignored by git. [`CLAUDE.md`](CLAUDE.md) is the original design brief.
 
-## Install
-
-Raspberry Pi OS or Debian, 64 bit; developed on Debian 13 with Python 3.13 (3.11 is the
-minimum).
+## Tests
 
 ```
-sudo apt install -y nmap tshark python3-venv
-sudo apt install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0    # for PDF reports
-python3 -m venv venv && . venv/bin/activate
-pip install -e '.[dev]'          # leave out [dev] on an appliance that runs no tests
-sentinel modules                 # what is there, what is missing
+pip install -e '.[dev]'
+python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display
 ```
 
-Every other tool is optional: a module without its tool is skipped, and the run says so.
-`deploy/SCAN-ENGINE-V3.md` and `deploy/SCAN-ENGINE-V4.md` describe their installation. A tool
-that is not on `PATH` is named in `deploy/sentinel.env`. Python brings a command `httpx` of
-its own; it is never taken for ProjectDiscovery's.
+There are about 7,300. They use synthetic data and stand-ins for every tool, network and pin, so
+they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
-Tests: `python -m pytest tests/core` (or `tests/red`, `tests/blue`, `tests/dashboard`,
-`tests/reporting`, `tests/display`). They use synthetic data and stand-ins for every tool,
-network and pin.
+## Limits and what has not been verified
 
-## What has been confirmed on a real network
+- A device that is switched off, or a phone that sleeps through every round, is not found.
+- Not every UDP port of a network can be checked in useful time; the most common ones are.
+- Without privileged scans (`SENTINEL_NMAP_PRIVILEGED=1`) there is no SYN scan and no operating
+  system detection.
+- A CVE match rests on the version a service names. It is a candidate until it has been tested,
+  and the report keeps the two apart.
+- Active checks can disturb weak devices; see the side effects below.
+- **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
+  but nobody has cut the internet to see the set-up hotspot come up and used it with a phone).
+- **Covered by tests only:** alerts by webhook and e-mail.
+- **Not measured:** how long it runs on a battery.
+
+### What has been confirmed on a real network
 
 State of 2026-12-23: two full-spectrum runs of Scan Engine v5, 18 and 37 minutes long, by the
 appliance on its own, authorized lab network (about 20 devices, most of them on Wi-Fi). Every
@@ -215,26 +385,27 @@ report lists what its run covered.
 - **Ran and reported:** `red.recon_nmap`, `red.nse_enum`, `red.detect`, `red.pd_scan`,
   `blue.vuln_match`, `red.cve_verify`, `blue.device_enrich`, `blue.passive_intel`,
   `blue.ids_monitor`, `blue.kismet_monitor`, `red.wifi_scan`, `blue.capture_tshark`.
-  `blue.vuln_match` needs the complete CVE data: run `sentinel vuln-sync` once after updating.
 - **Skipped in both:** `blue.esp_sensor` and `red.vhost_enum`. Both had results before v5.
 - **Side effects:** in the first run eight Wi-Fi devices stopped answering and the circuit
   breaker ended the long port sweep; after a fix, none did in the second. The active web checks
   made one device's web server restart, and it was back within about a minute. Where that
   matters, run without them.
-- **Covered by tests only:** alerting (off by default), the front panel on the real display and
-  buttons, and the new code of the two hotspots.
+- **Front panel:** screen and buttons are in use on the appliance since the same day.
 
-## Safety
+## Authorized use
 
-Assess only networks and devices you own or are authorized to test. The declared scope
-limits every active step, follow-ups included. Wi-Fi and IDS modules only listen.
-Results, captures, downloaded data and settings stay on the appliance: they are
-git-ignored and must not be committed.
+Assess only networks and devices that you own or are authorized to test. The declared scope
+limits every active step, follow-ups included. The Wi-Fi and IDS modules only listen. Intrusive
+checks are on by default, because this is an appliance for a lab; `SENTINEL_AUTHORIZED_LAB=0`
+leaves them out. Results, captures, downloaded data and settings stay on the appliance: git
+ignores them, and they must not be committed.
 
-## License
+## Authors and rights
 
-This project is **proprietary** — © 2026 Abdullah Samir, all rights reserved. No
-use, copying, modification, or distribution is permitted without prior written
-permission. It also incorporates third-party open-source software (nmap, tshark,
-aircrack-ng, FastAPI, the rtl8188eus driver, and others) that remains under its
-own respective license. See [`LICENSE`](LICENSE) for the full terms.
+© 2026 Abdullah Samir. All rights reserved.
+Network map: Malak Mohamed, Abdullah Samir.
+
+This project is **proprietary**. No use, copying, modification or distribution is permitted
+without prior written permission. It also incorporates third-party open-source software (nmap,
+tshark, aircrack-ng, FastAPI, the rtl8188eus driver, and others) that remains under its own
+respective license. See [`LICENSE`](LICENSE) for the full terms.

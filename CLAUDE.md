@@ -7,18 +7,21 @@ Portable, battery-powered **network-security assessment appliance** on a Raspber
 (CSE 315) — the grade is the **platform engineering**, not the tools.
 
 ## ⚠️ CURRENT STATE
-- **Only the Raspberry Pi 4 exists now.** The 2× Wi-Fi adapters, 2× nRF24L01+, the 1.8"
-  ST7735 display, and the 5 buttons have NOT arrived.
+- **The hardware is here** (December 2026): Raspberry Pi 4, 2× USB Wi-Fi adapters (one of them,
+  a WN722N, for monitor mode), an ESP32-S3 with 2× nRF24L01+, the 1.8" ST7735 display and the
+  5 buttons. `HARDWARE-WIRING.md` has the wiring as built; the GPIO map below is the first
+  plan (the nRF modules are on the ESP32-S3, not on the Pi).
 - Build the software skeleton and hardware-free modules FIRST. All hardware sits behind
   interfaces with **mock/null** impls so everything runs on the Pi today.
 - **Build ONE module at a time; STOP after each for testing.**
-- Target: Raspberry Pi OS Lite 64-bit (Bookworm, **Python 3.11**), piwheels enabled.
+- Target: Raspberry Pi OS Lite 64-bit (the Pi runs Debian 13 "trixie" with **Python 3.13**;
+  3.11 is the minimum), piwheels enabled.
 - **One maintainer** builds everything. The `red/blue/ml` folders are purely for
   **organization by role**, not access control.
 
-## ✅ IMPLEMENTED SINCE PHASE 0 (Scan Engine v2 + v3)
+## ✅ IMPLEMENTED SINCE PHASE 0 (Scan Engine v2 to v5)
 The skeleton below is built, plus a full assess → correlate → report pipeline
-(818 tests green). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V3.md` for
+(about 7,300 tests). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V5.md` for
 the authoritative, detailed list):
 - **v1/core:** two-phase `red.recon_nmap`, `blue.capture_tshark`, `red.wifi_scan`,
   `blue.esp_sensor`; HTML/PDF reporting; FastAPI dashboard.
@@ -31,11 +34,17 @@ the authoritative, detailed list):
   pd-update`), `blue.ids_monitor` ruleset via `sentinel ids-update`, baseline/
   change detection (`core/baseline.py`), alerting (`core/notify.py`), executive-
   summary report section, remediation enrichment.
-- **Live-validated** on an authorized lab `/24` (2026-12-04): recon, triggers,
-  detect, vuln_match, baseline, report exec summary — scope-lock held. NVD CVE
-  sync is currently broken upstream (fkie-cad mirror 404; EPSS+KEV OK), and the
-  Zeek/Suricata/Kismet/PD tools are not installed on the Pi, so those remain
-  unit-tested only. Details + caveats in `README.md`.
+- **v4:** depths (`core/enrichment.py`), `red.nse_enum`, `red.name_discovery`,
+  `red.vhost_enum`, `red.cve_verify`, `blue.device_enrich`.
+- **v5:** host discovery in rounds (`core/hostdisc.py`), pace limits and a circuit breaker
+  for Wi-Fi, a record of what each run covered; the front panel (`display/`), two hotspots
+  (provisioning and management). The Phase 0 stub `ml.detector_template` is gone, and
+  `plugins/ml` is empty.
+- **Live-validated** on an authorized lab `/24` (2026-12-23, two full-spectrum runs): recon,
+  triggers, detect, NSE, vuln_match, CVE verification, the Zeek/Suricata/Kismet/PD modules,
+  Wi-Fi scan, capture, baseline, report. Zeek, Suricata, Kismet and the ProjectDiscovery
+  tools are installed on the Pi, and the NVD CVE sync works again (since 2026-12-05).
+  Not yet tried on the radio: the present hotspots. Details + caveats in `README.md`.
 
 ---
 

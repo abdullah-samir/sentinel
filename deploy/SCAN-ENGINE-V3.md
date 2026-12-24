@@ -1,5 +1,9 @@
 # Sentinel Scan Engine v3 — deploy notes
 
+> **History.** This describes an earlier version of the engine. How scans work
+> now is in [`SCAN-ENGINE-V5.md`](SCAN-ENGINE-V5.md), their use in the [README](../README.md). The
+> tool installs and permissions below are still valid.
+
 The v3 sensors shell out to external binaries. They are all **optional**: every
 module reports absence via `is_available()` and skips-with-reason, so the suite
 and a default run stay green without any of them. Install only what you need.
@@ -67,7 +71,8 @@ echo 'SENTINEL_ZEEK_PATH=/opt/zeek/bin/zeek' >> deploy/sentinel.env
 sentinel vuln-sync      # CVE/EPSS/KEV cache  -> data/state/vuln.sqlite   (P4)
 sentinel ids-update     # Suricata ET Open ruleset -> data/state/suricata-rules/ (S2)
 sentinel pd-update      # nuclei templates    -> data/state/nuclei-templates/ (S4)
-sentinel feeds          # how old each of them is; --update runs all three
+sentinel oui-update     # list of hardware makers -> data/state/ (since v5)
+sentinel feeds          # how old each of them is; --update refreshes all of them
 ```
 
 A failed download never replaces the data that is there, and the command says that
@@ -88,7 +93,7 @@ sentinel run asset_discovery  # red.recon_nmap + red.pd_scan (needs pd-update fi
 
 With triggers on (default), every recon workflow except `quick_recon` also chains into
 `red.pd_scan` (scope-locked) and `blue.vuln_match` when it finds in-scope web/versioned
-services.
+services, unless the module is a later step of the same workflow.
 
 ## Scope + ethics
 
