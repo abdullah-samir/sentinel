@@ -440,12 +440,13 @@ def test_a_scan_that_really_holds_the_run_slot_is_seen(config):
 
 
 def test_the_same_scan_has_the_same_name_on_its_button_and_in_its_record(config):
-    from display.pages import discover
-    from tests.display.test_pages import written
+    from display.preview_scan import PRESETS
+    from tests.display.test_pages import SCAN_PAGE, everything_written
     put(config, "2026-03-14_10-00_quick-recon_aaaaaa", a_run("quick_recon"))
-    m = Model(ready=True, scan=F.read_scan(Facts(config))["scan"])
-    assert any(p.name == "scan" for p in discover())
-    assert written("scan", m).count("Quick scan") == 2 and "recon" not in written("scan", m)
+    scan = F.read_scan(Facts(config))["scan"]
+    text = everything_written(SCAN_PAGE, Model(ready=True, scan=scan, presets=PRESETS))
+    assert scan.title == next(p.title for p in PRESETS if p.workflow == "quick_recon")
+    assert "Quick scan" in text and "recon" not in text
 
 
 @pytest.mark.parametrize("odd", ["Infinity", "-Infinity", "NaN", "1e999", '"many"', "null", "[]",

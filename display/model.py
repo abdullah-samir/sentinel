@@ -93,6 +93,20 @@ class Running:
     devices: Optional[int] = None               # ... None = nothing has been counted yet
     depth: str = ""
 
+    @property
+    def place(self) -> Tuple[int, int]:
+        """(3, 13) while the third of thirteen steps is at work, or the checks that follow it;
+        (0, 0) when that is not known."""
+        at = [i for i, s in enumerate(self.steps, 1) if s.status == "running"] or \
+            [i for i, s in enumerate(self.steps, 1) if s.status in ("ran", "error")]
+        return (at[-1], len(self.steps)) if at else (0, 0)
+
+    @property
+    def done(self) -> float:
+        """The share of the steps that are over, 0..1: ended, or skipped."""
+        over = sum(s.status not in ("", "running") for s in self.steps)
+        return over / len(self.steps) if self.steps else 0.0
+
 
 @dataclass(frozen=True)
 class Step:
@@ -118,6 +132,10 @@ class Preset:
     needs_target: bool = True                   # False: it listens; a target adds a scan
     listens: bool = False                       # it has steps that last as long as asked for
     goal: bool = False                          # one of the five on the dashboard's scan page
+    # what a network means to it: "scan" = it is scanned, "heard" = the devices that are heard
+    # in it are scanned too, "scope" = the same, and the settings name one already,
+    # "traffic" = only its traffic is recorded, "" = nothing
+    where: str = ""
 
 
 @dataclass(frozen=True)
@@ -142,6 +160,10 @@ class Plan:
     effort: str = ""                            # "fast", "moderate", "slow", "very-slow"
     notes: Tuple[str, ...] = ()
     problem: str = ""                           # why it would be refused; "" = it can start
+    # what "" and 0 in the request come to
+    ports: str = ""                             # "all", "1000", ...; "" = no port is scanned
+    speed: str = ""                             # nmap's timing, "0" to "5"
+    listen: int = 0                             # seconds, of all steps that listen together
 
 
 # --------------------------------------------------------------------------- #

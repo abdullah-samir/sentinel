@@ -11,7 +11,7 @@ from core.hardware.base import ButtonEvent
 from display import actions, app as app_mod, overlays
 from display.app import STOP
 from display.keys import KEYS, load_mapping
-from display.model import Model, Outcome, Request, Running
+from display.model import Model, Outcome, Plan, Request, Running
 from display.pages import Block, Page
 from tests.display.fakes import MODEL, NOW, PINS, SCAN, Rig
 
@@ -28,6 +28,12 @@ def switched(monkeypatch):
         return actions.Answer(True)
     monkeypatch.setattr(actions, "switch", switch)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def planned(monkeypatch):
+    """Nobody asks the engine what a scan would do."""
+    monkeypatch.setattr(actions, "plan", lambda config, request: Plan(request))
 
 
 def shown(rig):
@@ -234,16 +240,15 @@ NEWS = overlays.Message("News", ["Something else has ended."])
 def test_a_hold_ends_when_something_else_comes_on_the_screen(rig, switched, page, happens,
                                                              starts, busy):
     """``busy``: the loop gets no time to draw it before the hold is over."""
-    if page == "hotspot":
-        ask(rig)
-    rig.go(page).down("ok")
+    (ask if page == "hotspot" else Rig.set_up)(rig).down("ok")
     rig.wait(.7)
     happens(rig.app)
     if busy:
         rig.t += 2
         rig.app.step()
     rig.wait(4)
-    assert len(rig.jobs) == starts
+    rig.finish_jobs() if page == "scan" else None       # it may work out the plan again
+    assert len(rig.jobs) == starts and not rig.starting
 
 
 def test_only_the_open_question_can_be_answered(rig, switched):
@@ -678,18 +683,19 @@ def test_the_join_code_goes_away_after_a_minute(rig, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# a quick scan
+# a scan
 # --------------------------------------------------------------------------- #
 def test_a_scan_starts_only_after_a_long_press(rig, monkeypatch):
     monkeypatch.setattr(actions, "scan", lambda *a: Outcome(True, "Finished."))
-    rig.go("scan").down("ok")
+    rig.set_up().down("ok")
     rig.wait(1.4)
     rig.up("ok")
-    assert not rig.jobs
+    assert not rig.jobs and rig.overlay == "SetupSheet"
     rig.down("ok")
     rig.wait(1.6)
     rig.up("ok")
     assert len(rig.jobs) == 1 and rig.app.model().job.what == "scan"
+    assert (rig.app.page.name, rig.overlay) == ("scan", "")     # it shows how it goes
     rig.finish_job()
     assert rig.app.model().outcome.text == "Finished." and rig.app.model().job is None
     rig.wait(app_mod.OUTCOME_S + 1)
@@ -699,57 +705,56 @@ def test_a_scan_starts_only_after_a_long_press(rig, monkeypatch):
 @pytest.mark.parametrize("key", OTHERS)
 @pytest.mark.parametrize("after", [.2, .7, 1.2, 1.45])
 def test_no_scan_starts_after_another_key(rig, key, after):
-    """It started on whatever page LEFT or RIGHT had led to."""
-    rig.go("scan").down("ok")
+    """It started on whatever LEFT had led to."""
+    rig.set_up().down("ok")
     rig.wait(after)
     rig.tap(key)
     rig.wait(4)
-    assert not rig.jobs
-    assert rig.app.page.name == {"left": rig.beside("scan", -1),
-                                 "right": rig.beside("scan")}.get(key, "scan")
+    assert not rig.starting and rig.app.page.name == "scan"
+    assert rig.overlay == ("" if key == "left" else "SetupSheet")
 
 
 def test_a_row_that_was_never_on_the_screen_cannot_be_held(rig):
-    rig.go(rig.beside("scan", -1))
+    rig.go("scan")
     rig.panel.works = False
-    rig.tap("right")
-    rig.down("ok")
+    rig.set_up().down("ok")
     rig.wait(2)
     rig.up("ok")
     rig.tap("ok")
-    assert rig.app.page.name == "scan" and not rig.jobs
+    assert rig.overlay == "SetupSheet" and not rig.starting
     rig.down("ok")
     rig.wait(.2)
     rig.panel.works = True                              # it appears under the finger: too late
     rig.wait(4)
-    assert not rig.jobs
+    assert not rig.starting
     rig.up("ok")
     rig.down("ok")
     rig.wait(1.6)
-    assert len(rig.jobs) == 1
+    assert rig.starting
 
 
-def test_a_press_from_before_the_page_was_on_the_screen_starts_no_scan(rig):
-    """Drawing takes time: RIGHT and OK in one move, before the page has appeared."""
-    rig.go(rig.beside("scan", -1))
+def test_a_press_from_before_the_sheet_was_on_the_screen_starts_no_scan(rig):
+    """Drawing takes time: OK twice in one move, the second time before the sheet has
+    appeared, and then held."""
+    rig.go("scan")
 
     def slow():
         rig.panel.on_show = lambda: None
         rig.t += .05
-        rig.buttons.low.add(PINS["ok"])
+        rig.app.queue.put(ButtonEvent(PINS["ok"], False, rig.t - .02))
         rig.app.queue.put(ButtonEvent(PINS["ok"], True, rig.t))
         rig.t += .05                                    # the picture is complete only now
     rig.panel.on_show = slow
-    rig.down("right")
+    rig.down("ok")
     rig.wait(4)
-    assert rig.app.page.name == "scan" and not rig.jobs
+    assert rig.overlay == "SetupSheet" and not rig.starting
 
 
 def test_the_row_must_still_be_there_when_the_hold_is_done(rig, monkeypatch):
-    """Somebody starts a scan in the dashboard while OK is held on "Quick scan"."""
+    """Somebody starts a scan in the dashboard while OK is held on "Start"."""
     asked = []
     monkeypatch.setattr(app_mod.App, "start", lambda *a: asked.append(1))
-    rig.go("scan").down("ok")
+    rig.set_up().down("ok")
     rig.wait(.7)
     rig.facts_are(running=Running("Full audit", "192.0.2.0/24", None))
     rig.wait(2)
@@ -758,7 +763,7 @@ def test_the_row_must_still_be_there_when_the_hold_is_done(rig, monkeypatch):
 
 @pytest.fixture
 def scanned(monkeypatch):
-    """The networks for which a scan was started, "" when none was named."""
+    """The networks for which a scan was started."""
     scanned = []
     monkeypatch.setattr(actions, "scan", lambda config, request: (
         scanned.append(request.target), Outcome(True, "Finished."))[1])
@@ -766,15 +771,15 @@ def scanned(monkeypatch):
 
 
 def test_the_network_that_the_page_names_is_the_one_that_is_scanned(rig, scanned):
-    """Not one that the command line would work out again a moment later."""
+    """Not one that the command line would work out again a moment later. So without a name
+    there is no start."""
     for target in ("192.0.2.0/24", "198.51.100.0/24", ""):
         rig.facts_are(target=target)
-        rig.wait(.1)                                    # it is on the screen before the press
-        rig.go("scan").down("ok")
+        rig.set_up().down("ok")
         rig.wait(1.6)
         rig.up("ok")
-        rig.finish_job()
-    assert scanned == ["192.0.2.0/24", "198.51.100.0/24", ""]
+        rig.finish_jobs()
+    assert scanned == ["192.0.2.0/24", "198.51.100.0/24"]
 
 
 @pytest.mark.parametrize("told", [True, False])
@@ -782,7 +787,7 @@ def test_a_hold_that_began_for_one_network_scans_no_other(rig, scanned, told):
     """Somebody plugs the Pi in elsewhere meanwhile. ``told``: the loop has heard of it.
     When it has not, the news comes after the last picture, just before the hold is done."""
     rig.facts_are(target="192.0.2.0/24")
-    rig.go("scan").down("ok")
+    rig.set_up().down("ok")
     rig.wait(1.4)
     if told:
         rig.facts_are(target="198.51.100.0/24")
@@ -792,18 +797,18 @@ def test_a_hold_that_began_for_one_network_scans_no_other(rig, scanned, told):
         rig.t += .2
         rig.app.step()
     rig.wait(4)
-    assert not rig.jobs
+    assert not rig.starting
     rig.up("ok")
     rig.down("ok")
     rig.wait(1.6)
-    rig.finish_job()
+    rig.finish_jobs()
     assert scanned == ["198.51.100.0/24"]
 
 
 def test_a_press_that_was_meant_for_the_network_before_does_not_count(rig, scanned):
     """The new name is known to the panel, but the picture still shows the old one."""
     rig.facts_are(target="192.0.2.0/24")
-    rig.go("scan")
+    rig.set_up()
 
     def slow():
         rig.panel.on_show = lambda: None
@@ -814,17 +819,17 @@ def test_a_press_that_was_meant_for_the_network_before_does_not_count(rig, scann
     rig.panel.on_show = slow
     rig.facts_are(target="198.51.100.0/24")
     rig.wait(4)
-    assert not rig.jobs
+    assert not rig.starting
 
 
 def test_the_facts_can_be_newer_than_the_picture(rig, scanned):
     """The press comes between the two: it was meant for what the picture says."""
     rig.facts_are(target="192.0.2.0/24")
-    rig.go("scan")
+    rig.set_up()
     rig.facts.value = replace(rig.facts.value, target="198.51.100.0/24")
     rig.down("ok")
     rig.wait(4)
-    assert not rig.jobs
+    assert not rig.starting
 
 
 @pytest.mark.parametrize("ran", [0, .5, 1.4])
@@ -832,7 +837,7 @@ def test_a_busy_pi_does_not_make_ok_mean_another_network(rig, scanned, ran):
     """The loop gets no time from ``ran`` seconds after the press until the hold is over, so
     no picture comes in between. What the facts say by then was never on the screen."""
     rig.facts_are(target="192.0.2.0/24")
-    rig.go("scan")
+    rig.set_up()
     rig.buttons.low.add(PINS["ok"])
     rig.app.queue.put(ButtonEvent(PINS["ok"], True, rig.t))
     if ran:
@@ -842,11 +847,12 @@ def test_a_busy_pi_does_not_make_ok_mean_another_network(rig, scanned, ran):
     rig.t += 2
     rig.app.step()
     rig.wait(4)
-    assert not rig.jobs
+    assert not rig.starting
 
 
 @pytest.mark.parametrize("page, moves, shows", [
-    ("before scan", [("right", True), ("ok", True)], ("scan", "")),
+    ("before scan", [("right", True), ("ok", True)], ("scan", "SetupSheet")),   # only opens it
+    ("scan", [("ok", True), ("ok", False), ("ok", True)], ("scan", "SetupSheet")),
     ("hotspot", [("ok", True), ("ok", False), ("ok", True)], ("hotspot", "Dialog"))])
 def test_a_busy_pi_does_not_count_what_was_never_on_the_screen(rig, page, moves, shows):
     """Quick fingers, and a loop that hears of them only when the hold is over."""
@@ -859,7 +865,7 @@ def test_a_busy_pi_does_not_count_what_was_never_on_the_screen(rig, page, moves,
     rig.app.step()
     assert (rig.app.page.name, rig.overlay) == shows
     rig.wait(4)
-    assert not rig.jobs
+    assert rig.app.job is None
 
 
 def test_a_row_that_is_not_highlighted_yet_cannot_be_held(config):
@@ -892,13 +898,14 @@ def test_a_row_that_is_not_highlighted_yet_cannot_be_held(config):
 
 def test_while_the_panel_is_busy_holding_ok_on_the_scan_row_shows_no_bar(rig):
     """A bar that fills promises something."""
+    rig.set_up()
     rig.app.do_switch("mgmt", False)
-    rig.go("scan").down("ok")
+    rig.wait(.1)
+    rig.down("ok")
     rig.wait(.7)
-    assert rig.app._hold is None and "Busy: Hotspot" in str(
-        rig.app.frame(rig.app.model(), rig.t).canvases[1].ink)
+    assert rig.app._hold is None and "Busy: Hotspot" in shown(rig)
     rig.wait(4)
-    assert len(rig.jobs) == 1                           # the switch, and no scan
+    assert rig.app.job.what == "mgmt"                   # the switch, and no scan
 
 
 CUT = replace(SCAN, status="stopped", reason="Stopped early: the disk is nearly full.")
@@ -1012,7 +1019,7 @@ def test_a_hold_that_began_for_one_scan_stops_no_other(rig, ended, told):
 
 def test_the_hold_that_started_a_scan_does_not_stop_it_again(rig, scanned, ended):
     """The row appears under the finger."""
-    rig.go("scan").down("ok")
+    rig.set_up().down("ok")
     rig.wait(1.6)
     assert rig.app.job.what == "scan"
     rig.facts_are(running=FULL)
