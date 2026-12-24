@@ -96,6 +96,22 @@ permission (see [Authors and rights](#authors-and-rights)).
 **1. Install**
 
 <!-- INSTALL -->
+**On a new Raspberry Pi, with everything the old one had.** Write Raspberry Pi OS Lite (64-bit) to a
+card of 32 GB or more, start the Pi, log in and run one command:
+
+```
+curl -fsSL https://raw.githubusercontent.com/abdullah-samir/sentinel/main/deploy/install.sh | sudo bash
+```
+
+It downloads the newest backup from the [releases](https://github.com/abdullah-samir/sentinel/releases),
+puts code, settings, results and services back, and fetches the tools from their own sources. A menu
+asks what to install: everything, the recommended parts, or your own choice. If something breaks off,
+run it again. It also sets up a new appliance without a backup.
+[`deploy/RESTORE.md`](deploy/RESTORE.md) goes through it step by step and says what has been tried:
+the scripts ran on a test system, nobody has restored onto an empty card yet.
+
+**By hand,** to look at it or to work on it:
+
 ```
 sudo apt install -y git nmap tshark python3-venv
 sudo apt install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0    # for PDF reports
