@@ -51,7 +51,7 @@ def test_ok_goes_in_and_left_comes_back_one_at_a_time(two):
     rig.tap("right")                                    # the same as OK where nothing is held
     assert titles(rig) == ["Two", "In"]
     rig.tap("left", "left")
-    assert rig.overlay == "" and rig.app.page.name == "home"
+    assert rig.overlay == "" and rig.app.page.name == "system"
 
 
 def test_holding_left_leaves_every_sheet(two):
@@ -59,7 +59,7 @@ def test_holding_left_leaves_every_sheet(two):
     rig.tap("ok")
     rig.down("left")
     rig.wait(1.2)
-    assert rig.overlay == "" and not rig.app.under and rig.app.page.name == "home"
+    assert rig.overlay == "" and not rig.app.under and rig.app.page.name == "system"
 
 
 @pytest.mark.parametrize("how", ["short", "right", "held"])
@@ -93,7 +93,7 @@ def test_a_message_lies_over_the_sheet_and_the_sheet_comes_back(two):
 
 
 def test_the_menu_leads_to_every_page(rig):
-    names = [p.name for p in rig.app.pages if p.name != "home"]
+    names = [p.name for p in rig.app.pages if p.name != "system"]
     for i, name in enumerate(names):
         rig.app.go_home()
         rig.wait(.1)

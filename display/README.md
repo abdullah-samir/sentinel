@@ -16,18 +16,20 @@ venv/bin/python -m display --preview /tmp/panel # pictures of every page, withou
 |---|---|
 | LEFT, RIGHT | the page before, the next page |
 | UP, DOWN | move the highlight (cyan edge), or scroll |
-| OK | act on the highlighted row; on Home: the menu of all pages |
+| OK | act on the highlighted row; the first one on System is *All pages*, a menu of them, and Overview has it too |
 | LEFT on a sheet | back by one (a sheet has an arrow in its title) |
-| LEFT held for 1 s | go to Home; when Home is already open: start the screen up again |
+| LEFT held for 1 s | go to System; when System is already open: start the screen up again |
 
 The line at the bottom of every page says what the keys do there. An arrow that is dim does
 nothing just now.
 
 The pages, in this order:
 
-* **Home**: the last scan's grade, or how far the running one is; the Pi's address; one mark
-  for each switch. The title is the name you gave the Pi in the dashboard's list of devices,
-  or "Sentinel" without one.
+* **System**, where the panel starts: *All pages*, the power supply (see below), health, stuck
+  buttons, addresses, and the rows *Services*, *Screen* (when it goes dark, and whether the end of a
+  scan lights it up), *Set up buttons*, *About* and *Restart or off*.
+* **Network**: internet, Wi-Fi signal, addresses and every interface. The page sends no packet;
+  whether the internet works is known only while the provisioning service runs.
 * **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
   and the last scan. OK opens the sheet of a scan; its first row starts it: OK, then hold OK. The
   other rows change one thing each, and only those are there that do something for this scan:
@@ -47,6 +49,11 @@ The pages, in this order:
   While a scan runs, whoever started it, the page shows its step, what was found so far, *Steps*,
   *Log* and *Stop scan*. A scan that ended early, or in which nothing could be scanned, is marked
   "cut short" or "failed", and the page says why.
+* **Hotspot** and **Provisioning**: the master switch, what it amounts to in words, the
+  network's data, and a *Join code* that brings a phone onto it.
+* **Overview**: the last scan's grade, or how far the running one is; the Pi's address; one mark
+  for each switch. The title is the name you gave the Pi in the dashboard's list of devices,
+  or "Overview" without one.
 * **Results**: what the last ended scan found: its grade in words, the counts, and the problems,
   worst first. A target marks several findings that together make a way in, a bolt what is known
   to be used in attacks. OK opens a problem: what it means, what to do, and which devices have it.
@@ -59,16 +66,27 @@ The pages, in this order:
 * **History**: the last 15 scans. OK opens one, with *Findings* and *Scan again*.
 * **Planned**: the scans of the dashboard's schedule, the next one first, and *Start it now*. Plans
   are made and changed in the dashboard.
-* **Network**: internet, Wi-Fi signal, addresses and every interface. The page sends no packet;
-  whether the internet works is known only while the provisioning service runs.
-* **Provisioning** and **Hotspot**: the master switch, what it amounts to in words, the
-  network's data, and a *Join code* that brings a phone onto it.
 * **Data**: how old the data is that scans compare with, *Update now*, and which tools can run.
-* **System**: health, addresses, low voltage, stuck buttons, and the rows *Services*, *Screen* (when
-  it goes dark, and whether the end of a scan lights it up), *Set up buttons*, *About* and *Power*.
 
-After three minutes without a press (*System*, *Screen* changes that) only a dim clock is left. The press that wakes the panel
-does nothing else.
+**The idle screen.** After three minutes without a press (*System*, *Screen* changes that) the
+screen goes dark and shows, as far as it is known: the time; the last scan's grade with its age, how
+many devices there are and how many of them to check, or how far the running scan is; and in small
+the address with the Wi-Fi's strength, the internet, the temperature, the supply (bolt), the free
+disk space, both hotspots with the number of devices in them, and the next planned scan.
+What needs somebody is large and in colour: low voltage, heat, no network or internet, a full disk
+or memory, a service that is down. Two of them fit; the most urgent come first. The picture moves a
+little every minute, so that nothing burns in. It is drawn once a minute, and at once when
+something begins or ends. The press that wakes the panel does nothing else.
+
+**The power supply.** The Pi's firmware tells of four things, whether they are so now and whether
+they have been since the start: low voltage, a throttled processor, a limit on its speed, and too
+much heat. The row on System names those that there were, or says "fine"; "unknown" means that the
+firmware did not answer. OK opens what each one means, what to do, and how often and when it was
+noticed, also before the last restart. That is kept in `data/state/supply.json`, which is written
+when something new has happened, at most once a minute; delete the file to begin anew. Low voltage is
+looked for every two seconds, as often as the kernel does, and the other three once a minute or so.
+Only what happens while the panel runs is counted, and what the firmware noticed before counts once.
+Why it happened, nobody can tell from this.
 
 **The first start.** The software cannot know which button sits where. Press any button, then
 the five it asks for, try them, and hold OK to save. The answer is kept in
@@ -82,7 +100,7 @@ fifth is repaired, write the file by hand (the pins are BCM numbers) and restart
 `{"version": 1, "keys": {"left": 5, "right": 6, "up": 13, "down": 19, "ok": 21}}`
 
 **A white screen** means that the ST7735 lost its settings, usually because its supply dipped.
-The bus cannot tell the panel that. Hold LEFT for a second (that goes to Home), then once more:
+The bus cannot tell the panel that. Hold LEFT for a second (that goes to System), then once more:
 the second time starts the screen up again.
 
 ## What it can change, and how
@@ -105,7 +123,7 @@ Only `display/actions.py` and `display/actions_pi.py` change anything outside th
   shows it as started outside the dashboard.
 * **Update now** is `python -m core.cli feeds --update`, also a process of its own. The panel stays
   usable meanwhile, but no scan starts beside it.
-* **Power**: restart the dashboard, restart the Pi, shut down. The panel runs without root, so the
+* **Restart or off**: restart the dashboard, restart the Pi, shut down. The panel runs without root, so the
   system has to allow this first; until then the sheet offers nothing. The rule is
   `deploy/polkit/50-sentinel-panel.rules`; its first lines say how to install and remove it. It allows
   the unit `sentinel-panel.service` these three things. A scan started from the panel runs in the
@@ -195,10 +213,12 @@ runs on a read-only panel. Add a scene to a file `preview_<name>.py` and look at
 | `pages.py`, `page_*.py`, `switch_page.py` | the pages |
 | `parts.py` | ready-made rows and cards, for pages and sheets |
 | `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
+| `idle.py` | the idle screen |
+| `supply.py` | the power supply: its row, its sheet and its words; `facts_supply.py` counts |
 | `scan_setup.py` | putting a scan together |
-| `pi_sheets.py` | links, data, tools, services, the screen, about, power |
+| `pi_sheets.py` | links, data, tools, services, the screen, about, restart or off |
 | `report_sheets.py` | a finding, a device, a whole scan |
-| `overlays.py` | the question, messages, join code, set-up, ambient page |
+| `overlays.py` | the question, messages, join code, set-up |
 | `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
 | `actions.py`, `actions_pi.py` | everything that changes something |
 | `prefs.py` | the panel's own settings, in `data/state/panel_prefs.json` |

@@ -251,7 +251,7 @@ def test_the_preview_writes_every_scene_without_touching_the_pi(tmp_path, monkey
     assert len(set(names)) == len(names) >= 40
     assert files == sorted([f"{i:02d}-{n}.png" for i, n in enumerate(names, 1)]
                            + ["contact-sheet.png"])
-    with Image.open(out / f"{names.index('home') + 1:02d}-home.png") as picture:
+    with Image.open(out / f"{names.index('overview') + 1:02d}-overview.png") as picture:
         assert picture.size == (512, 640)
     assert str(len(files)) in capsys.readouterr().out
     shutil.rmtree(out)

@@ -53,34 +53,36 @@ def ask(rig, page="hotspot"):
 # --------------------------------------------------------------------------- #
 def test_left_and_right_go_round_the_pages(rig):
     names, seen = [p.name for p in rig.app.pages], []
-    assert names[0] == "home" and names[-1] == "system" and {"scan", "hotspot"} < set(names)
+    # the order the owner asked for; the pages for reading follow
+    assert names[:5] == ["system", "network", "scan", "hotspot", "provisioning"]
+    assert names[5] == "overview" and names[-1] == "data"
     for _ in range(len(names) + 1):
         seen.append(rig.app.page.name)
         rig.tap("right")
-    assert seen == [*names, "home"]
+    assert seen == [*names, "system"]
     rig.tap("left", "left")
-    assert rig.app.page.name == "system"
+    assert rig.app.page.name == "data"
 
 
-def test_holding_left_goes_home_and_a_short_press_does_not(rig):
+def test_holding_left_goes_to_system_and_a_short_press_does_not(rig):
     rig.go("scan")
     rig.down("left")
     rig.wait(.9)
     rig.up("left")
     rig.wait(2)
     assert rig.app.page.name == rig.beside("scan", -1)
-    rig.go("system").down("left")
+    rig.go("data").down("left")
     rig.wait(1)
-    assert rig.app.page.name == "home"
+    assert rig.app.page.name == "system"
     rig.wait(1.5)                                       # held on: nothing more happens
-    assert rig.app.page.name == "home" and rig.panel.restarts == 0
+    assert rig.app.page.name == "system" and rig.panel.restarts == 0
 
 
-def test_holding_left_on_home_starts_the_screen_again(rig):
+def test_holding_left_on_system_starts_the_screen_again(rig):
     """The way out when a dip in the supply has turned the panel white."""
     rig.down("left")
     rig.wait(1)
-    assert rig.app.page.name == "home" and rig.panel.restarts == 1
+    assert rig.app.page.name == "system" and rig.panel.restarts == 1
 
 
 def test_down_reaches_the_last_row_and_ok_acts_on_it(rig):
@@ -92,9 +94,11 @@ def test_down_reaches_the_last_row_and_ok_acts_on_it(rig):
 
 
 def test_ok_only_acts_on_a_row_that_can_be_seen(rig):
-    """At the top of the System page the button set-up is below the edge."""
-    rig.go("system").tap("ok")
-    assert rig.overlay == "ServicesSheet"
+    """At the top of the System page the services are below the edge."""
+    rig.tap("ok")
+    assert rig.overlay == "Menu"
+    rig.tap("left", "down", "ok")
+    assert rig.overlay == "SupplySheet"
 
 
 def test_up_and_down_move_between_the_switch_and_the_join_code(rig):
@@ -416,7 +420,7 @@ def hit(rig, *pins):
 
 
 def test_the_first_press_starts_the_set_up_and_five_more_end_it(new):
-    assert new.app.model().needs_setup and new.app.page.name == "home"
+    assert new.app.model().needs_setup and new.app.page.name == "system"
     hit(new, 19)
     assert new.overlay == "Setup" and new.app.overlay.found == {}
     hit(new, *(PINS[key] for key in KEYS))
@@ -425,7 +429,7 @@ def test_the_first_press_starts_the_set_up_and_five_more_end_it(new):
     new.pin(PINS["ok"], True)
     new.wait(1.6)
     assert load_mapping(new.config) == PINS
-    assert new.overlay == "" and new.app.page.name == "home"
+    assert new.overlay == "" and new.app.page.name == "system"
     new.pin(PINS["ok"], False)
     new.go("hotspot")                                   # and the keys work at once
     assert not new.app.model().needs_setup
@@ -445,7 +449,7 @@ def test_a_set_up_left_alone_saves_nothing(new):
     new.wait(58)
     assert new.overlay == "Setup"
     new.wait(3)
-    assert new.overlay == "" and new.app.page.name == "home"
+    assert new.overlay == "" and new.app.page.name == "system"
     assert load_mapping(new.config) is None and new.app.model().needs_setup
 
 
@@ -499,8 +503,8 @@ def test_a_button_that_is_stuck_during_the_set_up_is_named_on_the_screen(config)
         return str([what for canvas in frame.canvases for what, _, _ in canvas.ink])
     text = written(new.app.frame(new.app.model(), new.t))
     assert "GPIO19 is stuck" in text and "without a press" not in text
-    new.wait(61)                                        # nobody can finish it: back to Home
-    assert new.overlay == "" and new.app.page.name == "home"
+    new.wait(61)                                        # nobody can finish it: back to System
+    assert new.overlay == "" and new.app.page.name == "system"
     assert "GPIO19 is stuck" in written(new.app.frame(new.app.model(), new.t))
     new.pin(PINS["ok"], False)
     new.wait(2)
@@ -1117,14 +1121,14 @@ def test_without_a_button_driver_the_pages_are_still_shown(config):
 def test_the_first_picture_waits_for_data_but_not_for_ever(config):
     rig = Rig(config, Model()).begin()
     rig.tap("right")
-    assert rig.app.page.name == "home"                  # nothing to press on yet
+    assert rig.app.page.name == "system"                  # nothing to press on yet
     rig.facts_are(ready=True)
     rig.tap("right")
-    assert rig.app.page.name == rig.beside("home")
+    assert rig.app.page.name == rig.beside("system")
     rig = Rig(config, Model()).begin()
     rig.wait(11)
     rig.tap("right")
-    assert rig.app.page.name == rig.beside("home")
+    assert rig.app.page.name == rig.beside("system")
 
 
 def test_an_idle_page_is_drawn_once_a_minute(rig):

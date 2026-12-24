@@ -1,11 +1,12 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""System: how the Pi is doing, the services, the panel's own settings, what runs here, restart
-and shutdown, and where the Pi can be reached."""
+"""System, the page the panel starts with: the way to all others, how the Pi and its power supply
+are doing, the services, the panel's own settings, what runs here, restart and shutdown, and where
+the Pi can be reached."""
 from __future__ import annotations
 
 from typing import List
 
-from display import parts
+from display import parts, supply
 from display.gfx import CYAN, DANGER, INK, MUTED, OK, WARN
 from display.keys import stuck_words
 from display.model import Model, System
@@ -25,29 +26,28 @@ def _fill(share: float) -> tuple:
 
 @page
 class SystemPage(Page):
-    name, title, order, source = "system", "System", 130, "health"
+    name, title, order = "system", "System", 10
     icon = "gear"
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         s = m.system
         out = []
-        if s.undervoltage:
-            now = s.undervoltage == "now"
-            text = ("Low voltage. Charge the battery or use a stronger supply." if now else
-                    "The voltage was too low for a moment since the start.")
-            out.append(parts.text("power", text, sign="bolt", colour=DANGER if now else WARN,
-                                  edge=True))
         if m.stuck:
             out.append(parts.warning("stuck", " ".join(stuck_words(m.stuck, m.keys))))
-        out += [parts.pairs("health", self._health(s)), self._services(m),
+        out += [parts.row("pages", "All pages", icon="list", on_ok=lambda app: app.open_menu()),
+                supply.row(m)]
+        # the page has no ``source``: whatever cannot be read, the way to the others is here
+        out.append(parts.warning("unread", "How the Pi is doing cannot be read.")
+                   if "health" in m.failed else parts.pairs("health", self._health(s)))
+        out += [self._services(m),
                 parts.row("screen", "Screen", icon="eye", value=SLEEP_WORDS.get(
                     m.prefs.sleep_s, ""), on_ok=lambda app: app.open(ScreenSheet()))]
         if m.buttons:
             out.append(parts.row("setup", "Set up buttons", icon="pad", ok="start",
                                  on_ok=lambda app: app.start_setup()))
         return out + [
-            parts.row("about", "About", icon="list", on_ok=lambda app: app.open(about_sheet())),
-            parts.row("off", "Power", icon="power", on_ok=lambda app: app.open(Power())),
+            parts.row("about", "About", icon="device", on_ok=lambda app: app.open(about_sheet())),
+            parts.row("off", "Restart or off", icon="power", on_ok=lambda app: app.open(Power())),
             parts.pairs("addresses", s.addresses) if s.addresses else
             parts.text("addresses", "No address", colour=WARN)]
 

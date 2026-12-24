@@ -1,0 +1,211 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The idle screen: with much and with little to tell, at every place it moves to, and how
+seldom it is drawn."""
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from display import gfx, idle
+from display.gfx import HEIGHT, WIDTH
+from display.model import Hotspot, Link, Model, Network, Planned, Running, Service
+from display.pages import Clock
+from display.preview_pi import NETWORK
+from display.preview_scan import under_way
+from tests.display.fakes import MGMT, MODEL, NOW, SCAN, SETUP, Rig
+from tests.display.test_pages import MODELS, check
+
+PLAN = Planned("Quick scan", "192.0.2.0/24", "every 6 hours", NOW + timedelta(minutes=48),
+               "quick", key="a", workflow="quick_recon")
+RUN = Running("Everything", "192.0.2.0/24", NOW - timedelta(minutes=12), began="x",
+              steps=under_way(3, 60, 180, 240))
+MUCH = replace(MODEL, network=NETWORK, planned=(PLAN,))
+GONE = replace(MUCH, address="", online=False, network=Network(internet="no"))
+
+
+def bits(m, value, **more):
+    return replace(m, system=replace(m.system, throttled=value, **more))
+
+
+ALL = {**MODELS, "much": MUCH, "much-running": replace(MUCH, running=RUN),
+       "much-wrong": bits(replace(GONE, running=RUN), 0xF000F, temperature=85.0, disk=.99,
+                          memory=.99),
+       "was-low": bits(MUCH, 0x50000), "no-numbers": bits(
+           MUCH, None, temperature=None, disk_free=None, disk=None, memory=None)}
+
+
+def text(m, minutes=0):
+    now = Clock(NOW + timedelta(minutes=minutes), 0.0)
+    return "| " + " | ".join(what[6:-1] for what, _, _ in idle.picture(m, now).canvases[0].ink
+                             if what.startswith("text")) + " |"
+
+
+@pytest.mark.parametrize("name", ALL)
+def test_it_is_dark_wanders_and_stays_whole_at_every_place(name):
+    """No text may leave the picture, lie over another or be cut off at any of the places."""
+    places = set()
+    for minute in range(60):
+        frame = check(idle.picture(ALL[name], Clock(NOW + timedelta(minutes=minute), 0)))
+        histogram = frame.img.convert("L").histogram()
+        assert sum(histogram[:8]) > .75 * WIDTH * HEIGHT
+        assert sum(histogram[170:]) == 0
+        left, top, right, bottom = frame.img.getbbox()
+        assert left >= 1 and top >= 1 and right <= WIDTH - 1 and bottom <= HEIGHT - 1
+        places.add((left, top))
+    assert len(places) >= 5
+
+
+def test_every_place_is_used_and_the_hours_do_not_repeat():
+    """With all 1440 minutes: the clock begins each hour at another place."""
+    count = len(idle.SHIFTS)
+    assert len(set(idle.SHIFTS)) == count and 60 % count
+
+
+def test_much_is_told_at_once():
+    said = text(MUCH)
+    for word in ("14:07", "Sat 14 Mar", "C", "2 h ago", "12", "devices", "3", "to check",
+                 "192.0.2.17", "online", "50 °C", "fine", "60 GB", "up, 2", "ready",
+                 "Quick scan 14:55"):
+        assert f"| {word} |" in said, word
+    assert "…" not in said
+
+
+@pytest.mark.parametrize("name", ["usual", "long-addresses", "over-an-hour", "thousands", "much",
+                                  "much-running", "much-wrong", "was-low", "no-numbers"])
+def test_ordinary_values_are_shown_whole(name):
+    assert "…" not in text(ALL[name])
+
+
+def test_a_running_scan_takes_the_place_of_the_last_one():
+    said = text(replace(MUCH, running=RUN))
+    assert "| Scanning | Everything | 12 min | Step 4 of 12 |" in said and "to check" not in said
+    assert "| Stopping |" in text(replace(MUCH, running=replace(RUN, stopping=True)))
+    assert "Step" not in text(replace(MUCH, running=replace(RUN, steps=())))
+
+
+def test_little_is_shown_when_little_is_known():
+    assert text(Model()) == "| 14:07 | Sat 14 Mar |"
+    said = text(replace(MODEL, scan=None, mgmt=Hotspot(on=False, label="OFF", level="off"),
+                        provisioning=Hotspot(on=False, label="OFF", level="off")))
+    assert "ready" not in said and "up" not in said and "192.0.2.17" in said
+
+
+@pytest.mark.parametrize("change, said", [
+    (dict(at=NOW - timedelta(minutes=12)), "Wireless, 12 min"), (dict(at=None), "Wireless"),
+    (dict(title="Wi-Fi", at=NOW - timedelta(minutes=12)), "Wi-Fi, 12 min ago"),
+    (dict(status="error"), "Wireless, failed")])
+def test_a_scan_without_a_grade_leaves_a_line(change, said):
+    m = replace(MUCH, scan=replace(SCAN, **{"title": "Wireless", "grade": "–", **change}))
+    assert f"| {said} |" in text(m)
+
+
+@pytest.mark.parametrize("m, said", [
+    (bits(MUCH, 0x50005), "Low voltage"), (bits(MUCH, 0x4), "Throttled"),
+    (bits(MUCH, 0, temperature=82.4), "Hot: 82 °C"), (bits(MUCH, 0, disk=.97), "Disk nearly full"),
+    (bits(MUCH, 0, memory=.97), "Memory low"), (GONE, "No network"),
+    (replace(MUCH, network=replace(NETWORK, internet="no")), "No internet"),
+    (replace(MUCH, network=replace(NETWORK, internet="sign in")), "Sign-in needed"),
+])
+def test_what_needs_somebody_stands_out(m, said):
+    """Large and not grey, and the small line that would say the same is gone."""
+    assert text(MUCH).count(said) == 0 and f"| {said} |" in text(m)
+    assert idle.warnings(m)[0].colour in (gfx.WARN, gfx.DANGER)
+    assert idle.warnings(MUCH) == []
+    for small in {"Low voltage": ("fine", "low"), "Hot: 82 °C": ("82 °C",),
+                  "No internet": ("online", "none")}.get(said, ()):
+        assert f"| {small} |" not in text(m)
+
+
+def test_a_service_that_is_down_is_named_and_several_are_counted():
+    down = Service("a.service", "Dashboard", state="failed", wanted=True)
+    assert "| Dashboard down |" in text(replace(MUCH, services=(down,)))
+    both = replace(MUCH, services=(down, replace(down, title="Tunnel")))
+    assert "| 2 services down |" in text(both)
+
+
+def test_two_warnings_at_most_and_the_supply_comes_first():
+    m = bits(GONE, 0x50005, temperature=85.0, disk=.99)
+    assert [warning.text for warning in idle.warnings(m)] == [
+        "Low voltage", "Hot: 85 °C", "No network", "Disk nearly full"]
+    assert "Low voltage" in text(m) and "Hot" in text(m) and "Disk nearly" not in text(m)
+
+
+def test_nothing_is_claimed_before_the_network_was_read():
+    for m in (Model(), replace(GONE, failed=("network",))):
+        assert not idle.warnings(m)
+
+
+def test_what_was_low_since_the_start_stays_visible_as_a_word():
+    assert "| was low |" in text(bits(MUCH, 0x50000)) and not idle.warnings(bits(MUCH, 0x50000))
+    assert "| slowed |" in text(bits(MUCH, 0x40000))
+
+
+@pytest.mark.parametrize("change, said", [
+    ({}, "Quick scan 14:55"), (dict(next=NOW + timedelta(days=1)), "Quick scan Sun"),
+    (dict(title="Quick", next=NOW + timedelta(days=1)), "Quick Sun 14:07"),
+    (dict(next=NOW + timedelta(days=30)), "Quick scan 13 Apr"),
+    (dict(waiting="busy"), "Quick scan waiting"), (dict(paused=True), "Quick scan paused"),
+    (dict(next=NOW - timedelta(minutes=2)), "Quick scan due")])
+def test_when_the_next_planned_scan_starts(change, said):
+    assert f"| {said} |" in text(replace(MUCH, planned=(replace(PLAN, **change),)))
+
+
+def test_the_signal_is_drawn_only_when_there_is_one():
+    wired = replace(MUCH, network=replace(NETWORK, links=(
+        Link("eth0", "Wired", up=True, uplink=True),)))
+    assert idle.picture(MUCH, Clock(NOW, 0)).img.tobytes() != \
+        idle.picture(wired, Clock(NOW, 0)).img.tobytes()
+
+
+# --------------------------------------------------------------------------- #
+# how often it is drawn
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def asleep(config):
+    rig = Rig(config, MUCH).begin()
+    rig.wait(rig.app.prefs.sleep_s + 61)
+    assert rig.app.asleep
+    return rig
+
+
+def test_numbers_that_waver_wait_for_the_next_minute(asleep):
+    before = len(asleep.panel.pictures)
+    for i in range(60):
+        asleep.facts_are(system=replace(MUCH.system, temperature=50.0 + i % 7, memory=.3 + i / 999,
+                                        load=i / 10))
+        asleep.wait(5)
+    assert len(asleep.panel.pictures) - before <= 6           # five minutes
+
+
+@pytest.mark.parametrize("change", [
+    {"system": replace(MUCH.system, throttled=0x50005)}, {"address": "192.0.2.18"},
+    {"running": RUN}, {"mgmt": replace(MGMT, on=False, label="OFF", level="off")},
+    {"provisioning": replace(SETUP, label="NO HOTSPOT", level="warn")},
+    {"network": replace(NETWORK, internet="no")}, {"scan": replace(SCAN, at=NOW, grade="A")}])
+def test_what_matters_is_shown_at_once(asleep, change):
+    before = len(asleep.panel.pictures)
+    asleep.facts_are(**change)
+    asleep.wait(1)
+    assert len(asleep.panel.pictures) == before + 1
+
+
+def test_a_running_scan_is_drawn_once_a_minute_and_at_each_step(asleep):
+    asleep.facts_are(running=RUN)
+    asleep.wait(1)
+    before = len(asleep.panel.pictures)
+    asleep.wait(180)
+    assert len(asleep.panel.pictures) - before <= 3
+    before = len(asleep.panel.pictures)
+    asleep.facts_are(running=replace(RUN, steps=under_way(4, 60, 180, 240, 20)))
+    asleep.wait(1)
+    assert len(asleep.panel.pictures) == before + 1
+
+
+def test_a_picture_that_fails_wakes_the_panel_instead_of_staying_dark(asleep, monkeypatch):
+    def fail(m, clock):
+        raise ValueError("broken")
+    monkeypatch.setattr(idle, "picture", fail)
+    asleep.wait(61)
+    assert not asleep.app.asleep and asleep.app.page.name == "system"

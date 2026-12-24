@@ -40,7 +40,7 @@ def unprotected(r: Radio) -> bool:
 
 @page
 class AirPage(Page):
-    name, title, order, source = "air", "Wi-Fi", 60, "past"
+    name, title, order, source = "air", "Wi-Fi", 100, "past"
     icon = "wifi"
 
     def moving(self, m: Model) -> float:

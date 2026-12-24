@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Sheets: what opens when OK is pressed on a row. A sheet lies over the page, is made of the
-same blocks, and can open another one; LEFT goes back by one, LEFT held goes Home.
+same blocks, and can open another one; LEFT goes back by one, LEFT held goes to System.
 
 Subclass :class:`Sheet`, set ``title``, implement ``blocks`` as on a page. What it shows comes
 from the model that ``blocks`` is given, so it keeps up while it is open.
@@ -94,15 +94,14 @@ def option(name: str, title: str, about: str, chosen: bool, take: Callable) -> B
 
 
 class Menu(Sheet):
-    """Every page by its name: with more than a few of them, turning them is slow."""
+    """Every other page by its name: with more than a few of them, turning them is slow."""
 
-    title = "Menu"
+    title = "All pages"
 
     def __init__(self, pages: Sequence, here: str = "") -> None:
+        """``here``: the page it is opened from, which LEFT leads back to."""
         super().__init__()
-        self.pages = [p for p in pages if p.name != "home"]
-        if here:
-            self.view.focus = here
+        self.pages = [p for p in pages if p.name != here]
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         return [parts.row(p.name, p.title, icon=p.icon, ok="open",

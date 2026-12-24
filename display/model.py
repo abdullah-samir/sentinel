@@ -55,6 +55,17 @@ class Hotspot:
         """Switched off, but its service could not take it off the air."""
         return self.on is False and self.level == "warn"
 
+    @property
+    def short(self) -> str:
+        """Its state in a word; the details are on its own page."""
+        if self.on is None:
+            return "?"
+        if not self.on:
+            return "check" if self.lingers else "off"
+        if self.up:
+            return "up"
+        return "ready" if self.level == "ok" else "check"
+
 
 @dataclass(frozen=True)
 class Scan:
@@ -377,6 +388,26 @@ class About:
     rows: Tuple[Tuple[str, str], ...] = ()
 
 
+# What the firmware tells about the supply and the heat, by its bit in vcgencmd's answer. The bit
+# 16 places higher says the same for the time since the Pi has started.
+SIGNS = {"voltage": 0x1, "throttled": 0x4, "capped": 0x2, "heat": 0x8}
+
+
+@dataclass(frozen=True)
+class Seen:
+    """How often one of :data:`SIGNS` was noticed, and when."""
+    times: int = 0                              # in all, also before the last start
+    here: int = 0                               # ... of these since the Pi has started
+    last: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
+class Supply:
+    """What the panel has written down about them (display/facts_supply.py)."""
+    since: Optional[datetime] = None            # when it began to
+    seen: Dict[str, Seen] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class System:
     addresses: Tuple[Tuple[str, str], ...] = ()         # (interface, IPv4 address)
@@ -391,11 +422,12 @@ class System:
     dashboard: str = ""                                 # systemd's word for its service
 
     @property
-    def undervoltage(self) -> str:
-        """"now", "since start" or "": what the firmware noticed about the supply."""
-        if not self.throttled:
-            return ""
-        return "now" if self.throttled & 0x1 else "since start" if self.throttled & 0x10000 else ""
+    def signs(self) -> Dict[str, str]:
+        """Those of :data:`SIGNS` that the firmware has noticed: "now", or "earlier" since the
+        Pi has started."""
+        bits = self.throttled or 0
+        return {sign: "now" if bits & bit else "earlier" for sign, bit in SIGNS.items()
+                if bits & (bit | bit << 16)}
 
 
 @dataclass(frozen=True)
@@ -453,6 +485,7 @@ class Model:
     updating: Optional[datetime] = None                 # since when somebody refreshes them
     tools: Tuple[Tool, ...] = ()
     about: About = About()
+    supply: Supply = Supply()                           # what is known beyond ``system.signs``
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now
