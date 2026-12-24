@@ -88,9 +88,11 @@ def test_the_closed_line_of_a_host_says_what_is_inside():
     assert "192.0.2.9" in quiet and not any(s in quiet for s in ("critical", "high", "low"))
 
 
-def test_a_severity_that_nobody_knows_loses_no_finding():
-    page = Tree(report([finding(1, "high"), finding(2, "urgent")]))
+@pytest.mark.parametrize("odd", ["urgent", None, "", 3])
+def test_a_severity_that_nobody_knows_loses_no_finding(odd):
+    page = Tree(report([finding(1, "high"), finding(2, odd)]))
     assert set(page.findings) == {"f-0001", "f-0002"}
+    assert page.findings["f-0002"][-1]["text"] == "1 unrated finding"
 
 
 def test_findings_that_belong_to_no_host_are_in_closed_cards_too():

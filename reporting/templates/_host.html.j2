@@ -17,7 +17,7 @@
     {% if h.late %}<span class="pill">joined during the scan</span>{% endif %}
     {% for sev in severities %}
     {% set of_sev = h.main_findings | selectattr('severity', 'equalto', sev) | list %}
-    <span class="sevs"><span class="dot" style="background:{{ of_sev[0].color }}"></span>{{ of_sev | length }} {{ sev }}</span>
+    <span class="sevs"><span class="dot" style="background:{{ of_sev[0].color }}"></span>{{ of_sev | length }} {{ m.sev_name(sev) }}</span>
     {% endfor %}
   </summary>
   <div class="host-body">
@@ -87,7 +87,7 @@
 
     {% for sev in severities %}
     {% set of_sev = h.main_findings | selectattr('severity', 'equalto', sev) | list %}
-    {{ m.fold(of_sev, sev, of_sev[0].color) }}
+    {{ m.fold(of_sev, m.sev_name(sev), of_sev[0].color) }}
     {% endfor %}
     {% if h.info_findings %}
     {{ m.fold(h.info_findings, 'informational') }}

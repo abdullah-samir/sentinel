@@ -693,13 +693,18 @@
   var counter = document.getElementById("f-count");
   var sevBoxes = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
 
-  // What the search opened closes again when it no longer matches; what the reader opened
-  // stays as it is.
+  // What the search opened closes again when it no longer matches. What the reader opened
+  // stays open, and what they closed stays closed until they search for something else.
   function reveal(d, on){
-    if (on && !d.open){ d.open = true; d._auto = true; }
+    if (on && !d.open && !d._shut){ d.open = true; d._auto = true; }
     else if (!on && d._auto){ d.open = false; d._auto = false; }
   }
-  each("details > summary", function(s){ s.addEventListener("click", function(){ s.parentNode._auto = false; }); });
+  each("details > summary", function(s){
+    s.addEventListener("click", function(){
+      s.parentNode._shut = s.parentNode.open;           // still as it was before the click
+      for (var d = s.parentNode; d; d = d.parentElement.closest("details")) d._auto = false;
+    });
+  });
 
   function apply(){
     var q = (search && search.value || "").trim().toLowerCase();
@@ -714,8 +719,9 @@
       var txt = ids.map(function(i){ return byId[i] ? byId[i]._s : ""; }).join(" ").trim() || (el.textContent||"").toLowerCase();
       var vis = (active[el.getAttribute("data-sev")] !== false) && (!q || (card && card._hit) || txt.indexOf(q) !== -1);
       el.classList.toggle("filtered", !vis);
-      el._match = vis && !!q && txt.indexOf(q) !== -1 && ids.some(function(i){
-        return !byId[i] || byId[i]._own.indexOf(q) !== -1; });
+      // the address of a host heads its card already; in other cards it is on each finding
+      var said = card && card.hasAttribute("data-host") ? "_own" : "_s";
+      el._match = vis && !!q && ids.some(function(i){ return (byId[i] ? byId[i][said] : txt).indexOf(q) !== -1; });
       if (vis) ids.forEach(function(i){ shown[i] = 1; });
     });
     each(".host", function(card){
@@ -742,11 +748,14 @@
     each("details", function(d){ if (d._print) d.open = d._print = false; });
   });
 
-  if (search) search.addEventListener("input", apply);
+  if (search) search.addEventListener("input", function(){
+    each(".host details", function(d){ d._shut = false; });
+    apply();
+  });
   sevBoxes.forEach(function(b){ b.addEventListener("change", apply); });
 
   function setAll(open){
-    each(".host .card, .host .finds", function(d){ d.open = open; d._auto = false; });
+    each(".host .card, .host .finds", function(d){ d.open = open; d._shut = !open; d._auto = false; });
   }
   var ea = document.getElementById("expand-all"), ca = document.getElementById("collapse-all");
   if (ea) ea.addEventListener("click", function(){ setAll(true); });

@@ -34,6 +34,9 @@
 </div>
 {% endmacro %}
 
+{# In a damaged run file a severity can be anything. #}
+{% macro sev_name(sev) %}{{ sev if sev in ('critical', 'high', 'medium', 'low') else 'unrated' }}{% endmacro %}
+
 {# Findings of one severity (or "informational") behind a line that opens them. #}
 {% macro fold(findings, kind, color='') %}
 <details class="more finds"><summary>{% if color %}<span class="dot" style="background:{{ color }}"></span> {% endif %}{{ findings | length }} {{ kind }} finding{{ '' if findings | length == 1 else 's' }}</summary>
