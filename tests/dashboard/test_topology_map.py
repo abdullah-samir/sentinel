@@ -2461,3 +2461,11 @@ def test_the_page_counts_a_device_at_two_addresses_once(web):
       out.ids = p.ids();""", page)
     assert ", 2 devices" in out["says"] and {f"{NET}40", f"{NET}41"} <= set(out["ids"])
     assert page.text(_by_id(page, "topology-heading-count")).strip() == "4"
+
+
+def test_the_map_names_both_of_its_authors_and_the_other_pages_one(web):
+    def rights(path):
+        return re.search(r"&copy;[^<]*reserved\.", web[1].get(path).text).group()
+    assert rights("/topology") == ("&copy; 2026 Malak Mohamed, Abdullah Samir &mdash; Sentinel. "
+                                   "All rights reserved.")
+    assert rights("/runs") == "&copy; 2026 Abdullah Samir &mdash; Sentinel. All rights reserved."
