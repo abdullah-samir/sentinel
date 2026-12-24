@@ -1866,6 +1866,17 @@ def test_script_output_without_a_result_is_not_shown_as_a_fact(tmp_path, monkeyp
     assert f.detail.startswith("http-vuln-cve2099-0001 crashed on 10.0.0.8:80 during recon.")
 
 
+def test_a_vulnerability_check_that_could_not_test_leaves_a_note(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.nse.script_db", lambda path="": {"http-zz-hole": frozenset({"vuln"})})
+    unknown = "\n  VULNERABLE:\n  Hole\n    State: UNKNOWN (unable to test)\n"
+    ctx, record = _scripted(tmp_path, {80: {"http-zz-hole": unknown}})
+    record()
+    f, = [f for f in ctx.store.findings() if f.type != "open_service"]
+    assert (f.type, f.title) == ("module_status", "NSE vulnerability check not done")
+    assert "gave up on 10.0.0.8:80 (VULNERABLE: Hole State: UNKNOWN (unable to test))" in f.detail
+    assert not _assets(ctx)["10.0.0.8"].scripts and ctx.store.annotation("nse") is None
+
+
 def test_an_uptime_shorter_than_the_host_was_seen_is_dropped(tmp_path):
     import time
 
@@ -1934,6 +1945,7 @@ def test_a_known_device_at_a_new_address_did_not_appear(tmp_path, monkeypatch):
     assert found["host_late"].title.startswith("1 host(s)")
     moved = found["known_host_moved"]
     assert "the device at 10.0.0.10 was later also seen at 10.0.0.20" in moved.detail
+    assert "repeater" in moved.detail                     # it may be another device after all
     assert moved.title.startswith("1 device(s)") and moved.evidence == "moved=10.0.0.10>10.0.0.20"
     rec = ctx.store.annotation("recon")
     assert rec["late"] == ["10.0.0.20", "10.0.0.21"] and rec["moved"] == {"10.0.0.20": "10.0.0.10"}

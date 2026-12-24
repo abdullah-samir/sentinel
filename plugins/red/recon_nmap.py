@@ -255,8 +255,8 @@ _MAX_CLOCK_ERROR_S = 60      # nmap rounds, and first answers are only known to 
 
 
 def _booted_at(uptime) -> Optional[float]:
-    """When the host started, by nmap's own calculation ({"lastboot": "Thu Dec 24 01:57:20
-    2026"}, local time), as seconds since the epoch. None when it does not say."""
+    """When the host started, by nmap's own calculation ({"lastboot": "Thu Jan  1 12:00:00
+    2099"}, local time), as seconds since the epoch. None when it does not say."""
     try:
         return time.mktime(time.strptime(uptime["lastboot"], "%a %b %d %H:%M:%S %Y"))
     except (KeyError, TypeError, ValueError, OverflowError):
@@ -3888,9 +3888,12 @@ class ReconNmap(Module):
                     target=target,
                     title=f"{len(new)} device(s) seen at another address during the scan",
                     detail=("The same hardware address turned up at a second address, usually "
-                            "because the device got a new DHCP lease. These are not additional "
-                            "devices: " + "; ".join(f"the device at {new_address[ip]} was later also "
-                                                    f"seen at {ip}" for ip in new[:40]) + "."),
+                            "because the device got a new DHCP lease, so these are not listed "
+                            "as hosts that appeared: " + "; ".join(
+                                f"the device at {new_address[ip]} was later also seen at {ip}"
+                                for ip in new[:40])
+                            + ". A Wi-Fi repeater that answers for a device behind it, or ARP "
+                              "spoofing, can look the same."),
                     evidence="moved=" + ",".join(f"{new_address[ip]}>{ip}" for ip in new[:60]),
                     tags=["recon", "discovery"])
             late = sorted(set(late or []) - set(new_address or {}), key=_ip_sort_key)
@@ -4093,7 +4096,7 @@ class ReconNmap(Module):
             out = str(output or "")
             if any(v.given for v in verdicts(out)):            # read before it is cut
                 vulns.append((sid, port, proto, out))
-            elif script_failed(sid, out) and checks_vuln(sid):
+            elif (script_failed(sid, out) or verdicts(out)) and checks_vuln(sid):
                 undone.append((sid, port, proto, out))
             if _tells_something(sid, out):
                 scripts[sid if port is None else f"{sid} ({port}/{proto})"] = _truncate(out)
@@ -4320,8 +4323,9 @@ class ReconNmap(Module):
                 tags=["nse", sid, *tags] + ([f"port:{at}"] if at is not None else []))
         for sid, port, proto, out in rec["undone"]:
             where = host if port is None else f"{host}:{port}"
-            crashed = out.strip().startswith(SCRIPT_CRASHED)
-            what = f"crashed on {where}" if crashed else f"gave up on {where} ({out.strip()[:200]})"
+            said = " ".join(out.split())
+            what = (f"crashed on {where}" if said.startswith(SCRIPT_CRASHED)
+                    else f"gave up on {where} ({said[:200]})")
             # (a note, no error: the scan itself went well)
             ctx.store.add_finding(
                 module=self.manifest.name, type="module_status", severity=Severity.INFO,
