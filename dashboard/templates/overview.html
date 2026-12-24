@@ -146,7 +146,7 @@
             {% if r.status in run_marks %}<span class="pill st-{{ r.status }}">{{ run_marks[r.status] }}</span>{% endif %}
             {% if r.name or r.tags %}<small>{{ kind if r.name }}{{ ' · ' if r.name and r.tags }}{{ r.tags }}</small>{% endif %}</td>
           <td class="mono col-opt target">{{ r.target }}</td>
-          <td class="col-opt">{{ r.hosts_up }}</td>
+          <td class="col-opt">{{ r.hosts_up }}{% if r.devices_up != r.hosts_up %} <span class="muted">({{ r.devices_up }} device{{ 's' if r.devices_up != 1 }})</span>{% endif %}</td>
           <td class="sevs">{% for s in sev_order %}{% if r.by_severity[s] %}<span class="sev"
               style="color:{{ sev_color[s] }}">{{ s[0]|upper }}{{ r.by_severity[s] }}</span>{% endif %}{% endfor %}</td>
           <td class="grade"><span class="gbadge" style="background:{{ r.grade_color }}">{{ r.grade }}</span></td>

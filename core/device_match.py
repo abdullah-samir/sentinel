@@ -21,11 +21,12 @@ import math
 from bisect import bisect_left
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Collection, Dict, List, Sequence
+from typing import Collection, Dict, List, Sequence, Tuple
 
 from core.device_kinds import certainty, kind_of
 from core.hostdisc import norm_mac
 from core.schema import NO_TIME as UNKNOWN_TIME
+from core.schema import host_assets, host_counts, is_up
 
 SELF = "self"                    # the key of the appliance, which never sees its own MAC
 _CLIENT_PORTS_FROM = 32768       # overheard numbers up here belong to a connection, not a service
@@ -132,6 +133,47 @@ def shared_macs(sightings: Sequence[Sighting]) -> set:
         if len(at) > 2 or (len(at) == 2 and contradict(*(s.asset for s in at.values()))):
             shared.add(mac)
     return shared
+
+
+def main_address_first(ip: str, asset: dict) -> tuple:
+    """Sorts the addresses one device had within ONE scan: the one where it showed open
+    ports, else the one it was found at last. IPv4 goes before IPv6."""
+    extra = asset.get("extra")
+    found = extra.get("discovery") if isinstance(extra, dict) else None
+    when = found.get("first_seen_s") if isinstance(found, dict) else None
+    return (not asset.get("open_ports"), _family(ip),
+            -when if isinstance(when, (int, float)) else 0.0)
+
+
+def addresses_by_mac(hosts: Dict[str, dict]) -> Dict[str, List[str]]:
+    """MAC -> the addresses it had in one scan (`hosts`: address -> asset), the main one
+    first. Whether they are one device is for :func:`shared_macs` to say."""
+    out: Dict[str, List[str]] = {}
+    for ip in sorted(hosts, key=lambda ip: main_address_first(ip, hosts[ip])):
+        mac = clean_mac(hosts[ip].get("mac"))
+        if mac:
+            out.setdefault(mac, []).append(ip)
+    return out
+
+
+def same_mac(hosts: Dict[str, dict]) -> Tuple[List[List[str]], List[List[str]]]:
+    """The addresses of one scan that have a MAC in common: ``(those of one device each,
+    those behind which there may be several)``, a repeater's for example."""
+    groups = {mac: ips for mac, ips in addresses_by_mac(hosts).items() if len(ips) > 1}
+    shared = shared_macs([Sighting(0, UNKNOWN_TIME, ip, mac, asset=hosts[ip])
+                          for mac, ips in groups.items() for ip in ips])
+    return ([ips for mac, ips in groups.items() if mac not in shared],
+            [ips for mac, ips in groups.items() if mac in shared])
+
+
+def device_count(run: dict) -> int:
+    """How many devices the hosts of a saved run are. ``hosts_up`` counts addresses, and a
+    device whose lease changed during the scan answered at two."""
+    up = {str(a.get("ip")): a for a in host_assets(run) if isinstance(a, dict) and is_up(a)}
+    hosts_up = host_counts(run)["hosts_up"]
+    if len(up) != hosts_up:
+        return hosts_up                    # an old run that only stored the number
+    return hosts_up - sum(len(ips) - 1 for ips in same_mac(up)[0])
 
 
 def _nearest(sightings: Sequence[Sighting], held: List[int], when: float) -> tuple:

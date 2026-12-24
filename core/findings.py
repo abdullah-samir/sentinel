@@ -65,9 +65,11 @@ def finding_class(f) -> str:
 
 def is_about_this_network(f) -> bool:
     """What the engine notes about the scan itself, what changed since the last one and
-    other people's Wi-Fi are saved as findings too, but are none about this network."""
+    other people's Wi-Fi are saved as findings too, but are none about this network. A
+    finding about the radio of a scanned host (tag ``asset:<ip>``) is, and is graded there."""
     kind = finding_class(f)
-    return kind == "security" or (kind == "wireless" and "own_network" in finding_tags(f))
+    return kind == "security" or (kind == "wireless" and any(
+        t == "own_network" or t.startswith("asset:") for t in finding_tags(f)))
 
 
 def severity_counts(findings) -> Dict[str, int]:

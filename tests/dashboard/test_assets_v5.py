@@ -718,3 +718,33 @@ def test_the_columns_of_a_device_row_fit_into_every_window_that_shows_them():
     # Beside the name in the last shape: "not here when last checked" in one line took its room.
     [seen] = re.findall(r"^  \.dev>\.dev-seen\{(.*?)\}", css, re.S | re.M)
     assert "max-width:112px" in seen and "nowrap" not in seen
+
+
+def test_a_device_at_two_addresses_in_one_scan_is_shown_at_the_main_one(env):
+    """A phone got a new address during the scan. The page showed the one it had left."""
+    def at(ip, when, ports=()):
+        return host(ip, M1, ports, extra={"discovery": {"first_seen_s": when}})
+    cfg, _ = env
+    pair = [at("10.0.0.7", 15.8), at("10.0.0.5", 7942.7, [46888])]
+    admin = finding("10.0.0.5", "Admin page without a password", "high", tags=["port:46888"])
+    for hosts in (pair, pair[::-1]):
+        seed(cfg, 1, hosts, [admin], stats=DEEP)
+        (row,) = assets_mod.compute(cfg)
+        assert row["ip"] == "10.0.0.5" and row["ips"] == ["10.0.0.5", "10.0.0.7"]
+        assert row["current_ports"] == [46888] and row["earlier_ports"] == []
+        assert row["current_worst"] == "high", "its other address does not settle it"
+    # without ports it is the address it got last
+    seed(cfg, 1, [at("10.0.0.5", 9000.0), at("10.0.0.7", 15.8)])
+    assert assets_mod.compute(cfg)[0]["ip"] == "10.0.0.5"
+
+
+def test_an_unknown_signal_is_not_shown_as_one(env):
+    cfg, client = env
+    wifi = {"role": "client", "ap": M2, "ssid": "LabNet", "channel": "6", "signal": "-1"}
+    seed(cfg, 1, [host("10.0.0.5", M1, extra={"wifi": wifi}),
+                  {"ip": M3, "kind": "wifi_client", "alive": True, "signal": "-1"}])
+    rows = {r["key"]: r for r in assets_mod.compute(cfg)}
+    assert rows[M1]["on_wifi"]["signal"] == "" and rows[M1]["on_wifi"]["channel"] == "6"
+    page = client.get(rows[M1]["href"]).text
+    assert "channel 6" in page and "-1 dBm" not in page
+    assert "-1 dBm" not in client.get(f"/assets/{M3}").text

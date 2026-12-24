@@ -32,6 +32,7 @@ from markupsafe import escape
 from core import device_names, vantage
 from core.baseline import present_hosts
 from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner, wording
+from core.device_match import addresses_by_mac, device_count, same_mac
 from core.schema import (SEVERITY_RANK, host_counts, id_moment, run_end, run_order, utcnow_iso,
                          workflow_title)
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
@@ -249,7 +250,17 @@ def _decorate(f: dict) -> dict:
     d["desc"] = split_remediation(f.get("detail"))[0]
     d["preformatted"] = d["desc"].strip().count("\n") >= 2
     d["module_label"] = module_label(str(f.get("module", "") or ""))
+    d["where"] = _unsaid(f.get("target"), f.get("title"))
     return d
+
+
+def _unsaid(target, text) -> str:
+    """The address, or "" when `text` already names it. Only as a whole: 10.0.0.2 is not
+    named by 10.0.0.21."""
+    target = str(target or "")
+    named = target and re.search(rf"(?<![\w.:-]){re.escape(target)}(?![\w:-]|\.\w)",
+                                 str(text or ""), re.IGNORECASE)
+    return "" if named else target
 
 
 def _dict(v) -> dict:
@@ -382,6 +393,23 @@ def _device_view(a: dict, *, is_self: bool = False, router: str = "") -> dict:
     return {"text": text, "why": why if text else "", "confidence": ""}
 
 
+_WIFI_LISTENER = {"kismet": "Kismet"}
+
+
+def _wifi_text(wifi: dict) -> str:
+    """A host's own radio in one line: "client of LabNet (02:00:...), channel 6, -61 dBm,
+    heard by airodump-ng"."""
+    role, ssid, ap = (_flat(wifi.get(k)) for k in ("role", "ssid", "ap"))
+    signal, by = _signal(wifi.get("signal")), _flat(wifi.get("seen_by"))
+    text = "client" if role == "client" else "access point" if role in ("ap", "wifi_ap") else role
+    if ssid or ap:
+        text = (f"{text} of " if text else "") + (f"{ssid} ({ap})" if ssid and ap else ssid or ap)
+    return ", ".join(x for x in (
+        text, f"channel {_flat(wifi['channel'])}" if wifi.get("channel") else "",
+        f"{signal} dBm" if signal is not None else "",
+        f"heard by {_WIFI_LISTENER.get(by, by)}" if by else "") if x)
+
+
 def _host_view(target: str, info: dict, given: str = "", **role) -> dict:
     """One host card. `info` is its entry from ``risk.grade_run``, `given` what the owner
     calls the device (``core.device_names``): that name comes first. `role`: see
@@ -417,8 +445,8 @@ def _host_view(target: str, info: dict, given: str = "", **role) -> dict:
             found_by.append(label)
     facts = [{"k": _FACT_LABEL.get(k, _pretty_key(k)), "v": _flat(v)}
              for k, v in _dict(ident.get("facts")).items() if v not in (None, "", [], {})]
-    if wifi:
-        facts.append({"k": "Wi-Fi", "v": _flat(wifi)})
+    if _wifi_text(wifi):
+        facts.append({"k": "Wi-Fi", "v": _wifi_text(wifi)})
     if _list(nmap.get("os_cpes")):
         facts.append({"k": "OS CPE", "v": _flat(_list(nmap["os_cpes"])[:3])})
     if isinstance(nmap.get("uptime_s"), (int, float)) and nmap["uptime_s"] >= 60:
@@ -486,6 +514,30 @@ def _group_findings(findings: List[dict]) -> List[dict]:
     return out
 
 
+# What the CVE matching and the CVE checks say about a match, by the tag they leave on it.
+_CVE_REMARKS = (("tested-negative", "tested, not confirmed"),
+                ("conditional", "only on specific platforms or configurations"),
+                ("client-only", "affects a client program or local tool, not this service"))
+
+
+def _cve_status(r: dict) -> str:
+    """The status of one row. A remark that holds for some of its ports only names them."""
+    if r["verified"]:
+        return "verified" + (f" on port {', '.join(r['verified_ports'])}"
+                             if r["verified_ports"] and r["verified_ports"] != r["ports"] else "")
+    parts = ["reported by nuclei" if r["nuclei"] else "to verify"]
+    for tag, text in _CVE_REMARKS:
+        ports = r["remarks"][tag]
+        if tag == "tested-negative" and r["refuted"] and not r["nuclei"]:
+            parts = [text]
+        elif ports:
+            some = [] if set(r["ports"]) <= set(ports) else [p for p in ports if p]
+            parts.append(text + (f" (port {', '.join(some)})" if some else ""))
+    if r["backport_possible"]:
+        parts.append("the distribution may have fixed it already")
+    return "; ".join(parts)
+
+
 def _cve_rows(findings: List[dict]) -> List[dict]:
     """One row per (CVE, host). The version match, the live verification and the
     exploit lookup are separate findings about the same vulnerability: the match
@@ -507,6 +559,7 @@ def _cve_rows(findings: List[dict]) -> List[dict]:
         row["exploit"] = "exploit-available" in tags
         row["edb"] = next((t[4:] for t in tags if t.startswith("edb:")), "")
         row["ports"] = [t[5:] for t in tags if t.startswith("port:")]
+        row["remarks"] = {tag: [row["port"]] if tag in tags else [] for tag, _ in _CVE_REMARKS}
         cur = rows.setdefault((row["cve"], row["host"]), row)
         if cur is row:
             continue
@@ -523,20 +576,20 @@ def _cve_rows(findings: List[dict]) -> List[dict]:
             base["severity"] = more["severity"]
         for k in ("ports", "verified_ports"):
             base[k] = list(dict.fromkeys(base[k] + more[k]))
+        base["remarks"] = {tag: list(dict.fromkeys(ports + more["remarks"][tag]))
+                           for tag, ports in base["remarks"].items()}
         rows[(row["cve"], row["host"])] = base
+    for r in rows.values():
+        tested = r["remarks"]["tested-negative"]
+        r["refuted"] = bool(tested) and not r["verified"] and set(r["ports"]) <= set(tested)
     out = sorted(rows.values(), key=lambda r: (
-        0 if r["kev"] else 1, 0 if r["verified"] else 1,
+        0 if r["kev"] else 1, 0 if r["verified"] else 1, r["refuted"],
         -(r["epss"] if r["epss"] is not None else -1.0),
         -(r["cvss"] if r["cvss"] is not None else -1.0),
         r["cve"], risk.ip_sort_key(r["host"])))
     for i, r in enumerate(out, start=1):
         r["prio"] = i
-        r["status"] = (
-            "verified" + (f" on port {', '.join(r['verified_ports'])}"
-                          if r["verified_ports"] and r["verified_ports"] != r["ports"] else "")
-            if r["verified"] else "reported by nuclei" if r["nuclei"] else "to verify")
-        if r["backport_possible"] and not r["verified"]:
-            r["status"] += "; the distribution may have fixed it already"
+        r["status"] = _cve_status(r)
         r["cvss_label"] = ("unknown" if r["cvss"] is None
                            else f"{r['cvss']:.1f}" + (f" ({r['cvss_version']})"
                                                       if r["cvss_version"] else ""))
@@ -561,11 +614,12 @@ def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
         g = groups.setdefault(key, {
             "kind": kind, "label": label, "severity": sev, "kev": False, "epss": None,
             "cvss": None, "verified": False, "exploit": False, "targets": [], "notes": [],
-            "labels": [], "ports": [], "last": last})
+            "labels": [], "ports": [], "last": last, "refuted": True})
         if _sev_rank(sev) > _sev_rank(g["severity"]):
             g["severity"] = sev
         for k in ("kev", "verified", "exploit"):
             g[k] = g[k] or bool(kw.get(k))
+        g["refuted"] = g["refuted"] and bool(kw.get("refuted"))    # on every host it is on
         for k in ("epss", "cvss"):
             if kw.get(k) is not None:
                 g[k] = max(g[k] if g[k] is not None else -1.0, kw[k])
@@ -576,7 +630,9 @@ def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
 
     for r in cves:
         add(("cve", r["cve"]), "cve", r["cve"], r["severity"], r["host"], kev=r["kev"],
-            epss=r["epss"], cvss=r["cvss"], verified=r["verified"], exploit=r["exploit"])
+            epss=r["epss"], cvss=r["cvss"], verified=r["verified"], exploit=r["exploit"],
+            refuted=r["refuted"], note="" if r["verified"] or not any(r["remarks"].values())
+            else r["status"][:1].upper() + r["status"][1:])
     for c in chains:
         add(("chain", c["title"] or c["rule"]), "chain", c["title"] or c["rule"],
             c["severity"], c["target"], kev=c["kev"])
@@ -616,13 +672,14 @@ def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
         g["target"] = (g["targets"][0] if n == 1 else
                        f"{n} {'nearby networks' if g['last'] else 'targets'}: "
                        + ", ".join(g["targets"][:4]) + (" …" if n > 4 else "") if n else "")
+        g["where"] = _unsaid(g["target"], g["label"])
         g["count"] = n
         g["host_score"] = max((hosts[t]["score"] for t in g["targets"] if t in hosts),
                               default=-1)
         out.append(g)
     out.sort(key=lambda t: (
         t["last"], 0 if t["kev"] else 1, -_sev_rank(t["severity"]),
-        0 if t["verified"] else 1, 0 if t["host_score"] >= 0 else 1,
+        0 if t["verified"] else 1, t["refuted"], 0 if t["host_score"] >= 0 else 1,
         -(t["epss"] if t["epss"] is not None else -1.0),
         -(t["cvss"] if t["cvss"] is not None else -1.0),
         -t["host_score"], -t["count"], str(t["label"])))
@@ -641,7 +698,7 @@ def _wireless_view(assets: List[dict], groups: List[dict], hosts: Dict[str, dict
     """Wi-Fi networks and clients in range. Listed, never graded: most belong to
     somebody else."""
     known = {ip: h["asset"] for ip, h in hosts.items() if (h["asset"] or {}).get("mac")}
-    host_by_mac = {str(a["mac"]).lower(): ip for ip, a in known.items()}
+    host_by_mac = {mac: ips[0] for mac, ips in addresses_by_mac(known).items()}
     routers = [ip for ip, a in known.items()
                if kind_of(a.get("device_type"), a.get("vendor"), a.get("open_ports")) in ROUTERS]
 
@@ -673,7 +730,7 @@ def _wireless_view(assets: List[dict], groups: List[dict], hosts: Dict[str, dict
 
 _RF_MODULE = "blue.esp_sensor"
 _RF_LABEL = {"frames_seen": "Frames seen", "dropped": "Frames dropped", "uptime_ms": "Sensor uptime",
-             "detections_total": "Detections (sensor total)", "findings_emitted": "Detections in this run",
+             "detections_total": "Detections (sensor total)", "findings_emitted": "Findings in this run",
              "alive": "Sensor answering", "busy": "Serial port busy", "source": "Port",
              "malformed_lines": "Unreadable lines", "wifi_connected": "Sensor on Wi-Fi",
              "transport": "Read through", "wifi_frames_seen": "Wi-Fi frames heard",
@@ -965,12 +1022,19 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         scanner_ips, _said = vantage.own_addresses(run, now)
     router_ip, router_how = find_router(run, gateway_ip)
     shared = device_names.shared_in(present_hosts(run))
+    twins = {ip: [x for x in ips if x != ip] for ips in same_mac(
+        {ip: i["asset"] or {} for ip, i in host_info.items()})[0] for ip in ips}
     hosts = []
     for ip, info in host_info.items():                                        # numeric order
         own = ip in scanner_ips
         key = device_names.key_of(ip, info["asset"] or {}, own, shared)
-        hosts.append(_host_view(ip, info, (own_names or {}).get(key, ""), is_self=own,
-                                router=router_how if ip == router_ip else ""))
+        card = _host_view(ip, info, (own_names or {}).get(key, ""), is_self=own,
+                          router=router_how if ip == router_ip else "")
+        card["key"] = key
+        if ip in twins:
+            card["facts"].insert(0, {"k": "Same device as", "v": ", ".join(twins[ip])
+                                     + " (the same hardware address)"})
+        hosts.append(card)
     overlay_factors = graded["factors"]
 
     def by_rank(fs):
@@ -1091,7 +1155,8 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
             "schema_version": run.get("schema_version", ""),
             "interrupted": interrupted,
         },
-        "stats": {"hosts_up": hosts_up, "hosts_total": len(hosts),
+        "stats": {"hosts_up": hosts_up, "devices_up": device_count(run),
+                  "hosts_total": len(hosts),
                   "hosts_scanned": coverage["scanned"],
                   "assets_total": len(assets),
                   "findings_total": len(security) + len(wireless), "risks_total": risks_total,

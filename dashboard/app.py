@@ -40,6 +40,7 @@ from core.config import Config
 from core.events import EventBus
 from core import readiness as readiness_mod
 from core import scope as scope_mod
+from core.device_match import device_count
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
@@ -436,7 +437,7 @@ def create_app(core_config: Optional[Config] = None,
             "target": str(run.get("target") or ""),
             "started_at": str(run.get("started_at") or ""),
             "finished_at": str(run.get("finished_at") or ""), "status": run_end(run)[0],
-            "hosts_up": host_counts(run)["hosts_up"],
+            "hosts_up": host_counts(run)["hosts_up"], "devices_up": device_count(run),
             "findings_total": sum(by_sev.values()), "by_severity": by_sev,
             "grade": grade, "grade_color": GRADE_COLOR.get(grade, "#8B98AB"),
         }

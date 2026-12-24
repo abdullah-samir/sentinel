@@ -271,7 +271,7 @@ def _cve_of(finding: dict) -> str:
 
 
 def _product_of(finding: dict) -> str:
-    """A human product name from a ``cpe:`` tag (vendor:product), else generic."""
+    """A human product name from a ``cpe:`` tag (vendor:product), "" without one."""
     for t in (finding.get("tags") or []):
         s = str(t)
         if s.lower().startswith("cpe:"):
@@ -282,10 +282,12 @@ def _product_of(finding: dict) -> str:
             if parts and parts[0] in ("a", "o", "h"):
                 parts = parts[1:]
             if len(parts) >= 2:
-                return f"{parts[0]} {parts[1]}".replace("_", " ")
+                # NVD calls the vendor of a small project "<product>_project" or the same
+                same = parts[0] == parts[1] or parts[0].endswith("_project")
+                return " ".join(parts[1:2] if same else parts[:2]).replace("_", " ")
             if parts:
                 return parts[0].replace("_", " ")
-    return "the affected software"
+    return ""
 
 
 def _vuln_remediation(finding: dict) -> Optional[Dict[str, str]]:
@@ -295,10 +297,12 @@ def _vuln_remediation(finding: dict) -> Optional[Dict[str, str]]:
     product = _product_of(finding)
     link = f"{NVD_DETAIL_BASE}{cve}"
     kev = "kev" in [str(t).lower() for t in (finding.get("tags") or [])]
-    risk = (f"{cve} affects {product}; "
-            + ("it is on CISA's Known-Exploited list — patch urgently."
-               if kev else "unpatched it may be exploitable."))
-    return {"fix": f"Upgrade {product} to a fixed version. Details: {link}", "risk": risk}
+    danger = ("it is on CISA's Known-Exploited list — patch urgently." if kev else
+              "unpatched it may be exploitable." if product else
+              "It may be exploitable while unpatched.")
+    risk = f"{cve} affects {product}; {danger}" if product else danger[:1].upper() + danger[1:]
+    return {"fix": f"Upgrade {product or 'the affected software'} to a fixed version. "
+                   f"Details: {link}", "risk": risk}
 
 
 def remediation_for(finding: dict) -> Optional[Dict[str, str]]:

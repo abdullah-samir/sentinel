@@ -23,7 +23,7 @@
 <div class="finding" data-fid="{{ f.finding_id }}" data-sev="{{ f.severity }}">
   {{ chip(f.severity, f.color) }}
   <div class="f-body">
-    <div class="f-title">{{ f.title }}{% if show_target and f.target %} <span class="muted mono">· {{ f.target }}</span>{% endif %}</div>
+    <div class="f-title">{{ f.title }}{% if show_target and f.where %} <span class="muted mono">· {{ f.where }}</span>{% endif %}</div>
     {% if f.desc %}<div class="f-detail{{ ' pre' if f.preformatted else '' }}">{{ f.desc }}</div>{% endif %}
     {% if f.evidence %}<pre class="f-ev">{{ f.evidence }}</pre>{% endif %}
     {% if f.remediation %}

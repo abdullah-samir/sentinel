@@ -3,7 +3,7 @@
    network. trim_blocks removes the newline after a block tag, so a line of output must
    never END with one: finish it with text or an expression. #}
 {% macro finding(f, show_target=false) %}
-- **[{{ f.severity }}]** {{ f.title | mdsan }}{{ (' (' ~ (f.target | mdsan) ~ ')') if show_target and f.target else '' }}{{ (' — ' ~ (f.desc | mdsan)) if f.desc and not f.preformatted else '' }}
+- **[{{ f.severity }}]** {{ f.title | mdsan }}{{ (' (' ~ (f.where | mdsan) ~ ')') if show_target and f.where else '' }}{{ (' — ' ~ (f.desc | mdsan)) if f.desc and not f.preformatted else '' }}
 {% if f.preformatted %}
 {{ f.desc | mdblock(2) }}
 {% endif %}
@@ -48,7 +48,7 @@ Baseline: first {{ run.workflow | workflow_title | mdsan }} run recorded for thi
 | Started | {{ run.started_at | when or "—" }} |
 | Finished | {{ run.finished_at | when or "—" }} |
 | Duration | {{ run.duration }} |
-| Hosts up | {{ stats.hosts_up }} |
+| Hosts up | {{ stats.hosts_up }}{{ (' (' ~ stats.devices_up ~ ' device' ~ ('' if stats.devices_up == 1 else 's') ~ ', some at two addresses)') if stats.devices_up < stats.hosts_up else '' }} |
 | Hosts scanned | {{ stats.hosts_scanned }} |
 | Security findings | {{ stats.risks_total }} |
 | Informational | {{ stats.by_severity.info }} |
@@ -67,7 +67,7 @@ Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{{ ' · ' if not loop.la
 **Top risks:**
 
 {% for r in exec_summary.top_risks %}
-{{ loop.index }}. [{{ r.severity }}]{{ ' (KEV)' if r.kev else '' }}{{ ' (verified)' if r.verified else '' }}{{ ' (public exploit)' if r.exploit else '' }} {{ r.label | mdsan }}{{ (' (' ~ (r.show_ports | join(', ')) ~ ')') if r.show_ports else '' }}{{ (' — ' ~ (r.target | mdsan)) if r.target else '' }}
+{{ loop.index }}. [{{ r.severity }}]{{ ' (KEV)' if r.kev else '' }}{{ ' (verified)' if r.verified else '' }}{{ ' (public exploit)' if r.exploit else '' }} {{ r.label | mdsan }}{{ (' (' ~ (r.show_ports | join(', ')) ~ ')') if r.show_ports else '' }}{{ (' — ' ~ (r.where | mdsan)) if r.where else '' }}{{ ('. ' ~ (r.note | mdsan)) if r.kind == 'cve' and r.note else '' }}
 {% endfor %}
 
 {% endif %}
@@ -185,7 +185,7 @@ Notes on the scan:
 {% if topology and topology.present %}
 ## Network map
 
-Subnet {{ topology.subnet | mdcode }}, gateway {{ topology.gateway_ip | mdcode if topology.gateway_ip else "not identified" }}{{ ' (assumed)' if topology.gateway_assumed else '' }}, {{ topology.host_count }} hosts{{ (', +' ~ topology.maconly_count ~ ' link-layer device(s)') if topology.maconly_count else '' }}{{ (', +' ~ topology.external_peers ~ ' host(s) in other subnets') if topology.external_peers else '' }}.
+Subnet {{ topology.subnet | mdcode }}, gateway {{ topology.gateway_ip | mdcode if topology.gateway_ip else "not identified" }}{{ ' (assumed)' if topology.gateway_assumed else '' }}, {{ topology.host_count }} host{{ '' if topology.host_count == 1 else 's' }}{{ (', +' ~ topology.maconly_count ~ ' link-layer device(s)') if topology.maconly_count else '' }}{{ (', +' ~ topology.external_peers ~ ' host(s) in other subnets') if topology.external_peers else '' }}.
 
 **Device composition**
 
@@ -250,6 +250,10 @@ Vulnerability data as of {{ vuln_asof | mdsan }}. {{ vuln_attribution }} Entries
 | {{ p.title | mdsan }} | {{ p.target | mdsan }} | {{ p.chain | mdsan }} |
 {% endfor %}
 
+{% if discovery.provenance_more %}
+And {{ discovery.provenance_more }} more, listed under each host.
+
+{% endif %}
 {% endif %}
 ## Findings by host
 

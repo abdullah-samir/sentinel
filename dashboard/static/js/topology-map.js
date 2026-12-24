@@ -98,7 +98,7 @@
     });
   }
   function members(key) { return shown().filter(function (r) { return r.group === key; }); }
-  function attention(key) { return members(key).filter(function (r) { return BAD[r.worst]; }); }
+  function attention(key) { return distinct(members(key).filter(function (r) { return BAD[r.worst]; })); }
   function needs(n) { return (n === 1 ? " needs" : " need") + " attention"; }
   /* The classes of a group whose devices need attention: those of its worst one. */
   function worstOf(key) {
@@ -115,18 +115,27 @@
       vague[g.key] = rest.length > 2 && rest.every(unsure);
     });
   }
+  /* One row per device: one that had two addresses in the scan is drawn at both. */
+  function distinct(rows) {
+    var seen = Object.create(null);
+    return rows.filter(function (r) { return !seen[r.key] && (seen[r.key] = true); });
+  }
   function doubts(rows) {
-    var of = rows.filter(unsure);
+    var sure = {};
+    rows.forEach(function (r) { if (!unsure(r)) sure[r.key] = true; });
+    var of = distinct(rows.filter(function (r) { return !sure[r.key]; }));
     if (!of.length) return "";
     return "The ports of " + plural(of.length, "device") + (data.run.running ? " have not all been checked yet"
       : of.some(function (r) { return r.checked === "partial"; }) ? " were not all checked" : " were not checked");
   }
   /* "4 +1": four devices, and one that only the earlier scan saw. */
   function tally(rows) {
+    rows = distinct(rows);
     var old = rows.filter(missing).length;
     return rows.length - old + (old ? " +" + old : "");
   }
   function counted(rows) {
+    rows = distinct(rows);
     var old = rows.filter(missing).length;
     return plural(rows.length - old, "device") + (old ? ", and " + old + " not seen in this scan" : "");
   }
@@ -148,7 +157,7 @@
     data.groups.forEach(function (g) {
       var mine = rows.filter(function (r) { return r.group === g.key; });
       if (!mine.length) return;
-      groups.push({ key: g.key, label: g.label, short: g.short, count: mine.length,
+      groups.push({ key: g.key, label: g.label, short: g.short, count: distinct(mine).length,
                     tally: rows.length > L.FOLD_FROM && !open ? "" : tally(mine),       // a bubble has the number itself
                     // those of the earlier scan at the end, where a free place is hardly seen
                     items: mine.filter(function (r) { return !missing(r); }).concat(mine.filter(missing)).map(item) });
@@ -1310,7 +1319,7 @@
     function which(x) { return plain([x.run, x.changes.compared]); }
     var other = which(d) !== which(data);
     take(d);
-    $("topology-heading-count").textContent = data.hosts.length;
+    $("topology-heading-count").textContent = distinct(data.hosts).length;
     setView(state.view);
     if (!group(state.group)) state.group = "";
     if (!group(state.open)) state.open = "";
@@ -1324,7 +1333,8 @@
   /* The panel stays with its device, also at a new address. When the newer scan does not
    * have it, the panel says that instead of closing while somebody reads it. */
   function follow(was, sort) {
-    var rows = everyone(), now = rows.filter(function (r) { return r.key === was.key; })[0] ||
+    var rows = everyone(), same = rows.filter(function (r) { return r.key === was.key; });
+    var now = same.filter(function (r) { return r.ip === was.ip; })[0] || same[0] ||
       rows.filter(function (r) { return r.ip === was.ip && (!r.mac || !was.mac); })[0];
     var there = !!now && (!missing(now) || state.view === "changes");
     state.chosen = there ? now.id : "";

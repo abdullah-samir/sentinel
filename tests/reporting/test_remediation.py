@@ -63,3 +63,19 @@ def test_change_findings_have_no_remediation():
     # S5 info-level change findings carry no service/type remediation
     assert remediation_for(_f("change_new_host", severity="info",
                               tags=["baseline", "change"])) is None
+
+
+def test_a_cve_fix_names_the_product_once_or_not_at_all():
+    def fix(*tags):
+        r = remediation_for({"type": "vuln", "title": "CVE-2021-1", "tags": [
+            "vuln", "cve:CVE-2021-1", *tags]})
+        return r["fix"], r["risk"]
+    for cpe, name in (("lamp_ssh_project:lamp_ssh:1.2", "lamp ssh"), ("acme:acme", "acme"),
+                      ("acme:web_server:1", "acme web server")):
+        text, risk = fix(f"cpe:{cpe}")
+        assert text.startswith(f"Upgrade {name} to a fixed version.")
+        assert risk == f"CVE-2021-1 affects {name}; unpatched it may be exploitable."
+    text, risk = fix()
+    assert text.startswith("Upgrade the affected software") and "affects" not in risk
+    assert risk == "It may be exploitable while unpatched."
+    assert fix("kev")[1].startswith("It is on CISA's Known-Exploited list")

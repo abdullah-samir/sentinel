@@ -23,7 +23,8 @@ from urllib.parse import quote
 from core import vantage
 from core.baseline import RunRecord, finding_key, is_derived, open_services, rests_on
 from core.device_kinds import certainty
-from core.device_match import SELF, Sighting, assign, clean_ip, clean_mac
+from core.device_match import (SELF, Sighting, assign, clean_ip, clean_mac,
+                               main_address_first)
 from core.schema import SEVERITY_RANK, moment
 from reporting import history, risk
 from reporting.topology import known_facts
@@ -89,6 +90,12 @@ def _services(asset: dict) -> List[dict]:
         rows.append({"port": port, "proto": proto, "service": str(p.get("service") or ""),
                      "version": version or str(p.get("banner") or "")})
     return rows
+
+
+def _heard(record: dict, key: str) -> str:
+    """A field of a radio as text. airodump-ng writes the signal -1 for "unknown"."""
+    text = str(record.get(key) or "")
+    return "" if key == "signal" and text.split()[:1] == ["-1"] else text
 
 
 def _names(asset: dict) -> List[dict]:
@@ -193,7 +200,7 @@ def _judge(f: dict, scan: _Scan, scans: List[_Scan], sightings: Iterable[_Seen] 
         scanned = {n.scan.number for n in sightings if n.scanned}
         later = ((s, "", s.number in scanned) for s in scans if s.number < scan.number)
     else:
-        later = ((n.scan, n.ip, n.scanned) for n in sightings)
+        later = ((n.scan, n.ip, n.scanned) for n in sightings if n.run < scan.number)
     for newer, ip, scanned_it in later:
         if about_wifi and newer.record.still_on_air(f):
             break
@@ -250,7 +257,7 @@ class _Device:
             self.names.setdefault(n["name"].lower(), n)
         wifi = _dict(_dict(asset.get("extra")).get("wifi"))
         if wifi and not self.on_wifi:
-            self.on_wifi = {**{k: str(wifi.get(k) or "") for k in ("ssid", "channel", "signal")},
+            self.on_wifi = {**{k: _heard(wifi, k) for k in ("ssid", "channel", "signal")},
                             "started_at": scan.started}
         self.found_by = self.found_by or _found_by(asset, s.scanned)
         self._add_services(s)
@@ -310,10 +317,11 @@ class _Device:
                                 *(f["severity"] for f in (*findings, *self.earlier.values())))))
         current = {s["port"] for s in services}
         latest = self.scan.scan if self.scan else None
+        told = next((s.run for s in self.seen if s.scan.router), None)     # which is the router
         return {
             "key": self.key, "href": _href(self.key), "kind": "host",
             "is_self": self.key == SELF, "on_wifi": self.on_wifi,
-            "is_gateway": next((s.ip == s.scan.router for s in self.seen if s.scan.router), False),
+            "is_gateway": any(s.run == told and s.ip == s.scan.router for s in self.seen),
             "ip": self.ips[0], "ips": sorted(self.ips, key=ip_order), "mac": self.mac,
             **self.scalars, "os_match": self.os_match,
             "names": list(self.names.values()), "found_by": self.found_by,
@@ -396,7 +404,7 @@ def _add_other(rows: Dict[str, dict], scan: _Scan, asset: dict, findings: List[d
         row["kind"] = kind
     row["proven"] = row["proven"] or proven
     for k in ("vendor", "hostname", *_WIFI_FIELDS):
-        row[k] = row[k] or str(asset.get(k) or "")
+        row[k] = row[k] or _heard(asset, k)
     row["status"] = row["status"] or {
         k: v for k, v in _dict(asset.get("extra")).items()
         if isinstance(v, (str, int, float, bool)) and v != ""}
@@ -473,7 +481,10 @@ def build(config) -> dict:
             log.warning("asset inventory: skipping run %s (%s)", run.get("run_id"), e)
     devices: Dict[str, _Device] = {}
     moved: Dict[str, str] = {}
-    for s, key in zip(seen, assign(seen, {n for n, r in enumerate(runs) if vantage.recorded(r)})):
+    keys = assign(seen, {n for n, r in enumerate(runs) if vantage.recorded(r)})
+    # A device can have two addresses in one run: the main one of them is its address now.
+    for s, key in sorted(zip(seen, keys), key=lambda pair: (
+            pair[0].run, main_address_first(pair[0].ip, pair[0].asset))):
         devices.setdefault(key, _Device(key, every)).add(s)
         if not s.mac and key not in (s.ip, SELF):
             moved.setdefault(s.ip, key)

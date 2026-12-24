@@ -1459,3 +1459,218 @@ def test_one_method_is_not_described_as_luck():
                                      by_method={"arp-sweep": 2, "passive": 1})
     notes = " ".join(eng.build_context(run)["coverage"]["notes"])
     assert "could have missed" not in notes and "confirmed by one method" in notes
+
+
+# --------------------------------------------------------------------------- #
+# one device at two addresses
+# --------------------------------------------------------------------------- #
+PHONE = "02:00:00:00:00:77"
+
+
+def _moved(**recon):
+    """A phone that got a new address during the scan: .7 first, .5 at the end, where its
+    ports answered."""
+    r = _with({"hosts_port_scanned": 4, **recon})
+    for ip, when, late, ports in (("10.0.0.7", 15.8, False, []),
+                                  ("10.0.0.5", 7942.7, True, [port(46888, "")])):
+        a = asset(ip, PHONE, ports=ports, device_type="Phone", device_reasoning="x")
+        a["extra"]["discovery"].update(first_seen_s=when, late=late)
+        r["assets"].append(a)
+    return r
+
+
+def test_a_device_at_two_addresses_is_counted_once_and_named():
+    ctx = eng.build_context(_moved(late=["10.0.0.5"], long_sweep_no_answer=["10.0.0.7"]))
+    assert (ctx["stats"]["hosts_up"], ctx["stats"]["devices_up"]) == (5, 4)
+    html, md = plain(eng.render_html(ctx)), eng.render_markdown(ctx)
+    assert "Hosts up (4 devices)" in html and "| Hosts up | 5 (4 devices, some at two" in md
+    note, = [n for n in ctx["coverage"]["notes"] if "hardware address" in n]
+    assert note.startswith("10.0.0.5 and 10.0.0.7 have") and "probably one device" in note
+    gaps = {g["key"]: g["items"] for g in ctx["coverage"]["gaps"]}
+    assert gaps["late"] == ["10.0.0.5 · the same device as 10.0.0.7"]
+    assert gaps["sweep_no_answer"] == ["10.0.0.7 · the same device as 10.0.0.5"]
+    for ip, other in (("10.0.0.5", "10.0.0.7"), ("10.0.0.7", "10.0.0.5")):
+        assert {"k": "Same device as", "v": f"{other} (the same hardware address)"} \
+            in _host(ctx, ip)["facts"]
+    phones, = [c for c in ctx["topology"]["composition_legend"] if c["name"].startswith("Phones")]
+    assert phones["count"] == 3                                 # two others, and this one once
+    # nothing to add when every address is a device of its own
+    usual = eng.build_context(run())
+    assert usual["stats"]["devices_up"] == 3 and "Hosts up (" not in plain(eng.render_html(usual))
+
+
+def test_addresses_behind_a_repeater_stay_separate_devices():
+    r = _moved()
+    r["assets"].append(asset("10.0.0.8", PHONE))
+    ctx = eng.build_context(r)
+    assert ctx["stats"]["devices_up"] == ctx["stats"]["hosts_up"] == 6
+    note, = [n for n in ctx["coverage"]["notes"] if "hardware address" in n]
+    assert "10.0.0.5, 10.0.0.7 and 10.0.0.8" in note and "repeater" in note
+    assert not any(f["k"] == "Same device as" for h in ctx["hosts"] for f in h["facts"])
+
+
+def test_a_radio_is_linked_to_the_main_address_of_its_device():
+    r = _moved()
+    r["assets"].reverse()                                       # whatever the order
+    r["assets"].append({"ip": PHONE, "mac": PHONE, "kind": "wifi_client", "signal": "-60"})
+    r["findings"].append(finding("w-1", "deauth_flood_src", "low", PHONE, "Deauth",
+                                 module="blue.esp_sensor", tags=["wireless", "asset:10.0.0.5"]))
+    assert eng.build_context(r)["wireless"]["clients"][0]["host"] == "10.0.0.5"
+    assert risk.wifi_owner(r)(r["findings"][-1]) == "10.0.0.5"
+
+
+@pytest.mark.parametrize("key", ["long_sweep_no_answer", "long_sweep_unfinished"])
+def test_a_host_the_long_sweep_did_not_reach_is_partly_scanned(key):
+    ctx = eng.build_context(_with({key: ["10.0.0.3", "10.0.0.20"]}))
+    quiet, files = _host(ctx, "10.0.0.3"), _host(ctx, "10.0.0.20")
+    assert quiet["assessed"]["status"] == "partial" and not quiet["graded"]
+    assert "other ports are unknown" in quiet["assessed"]["reason"]
+    assert files["assessed"]["status"] == "partial" and files["grade"] == "C"    # what was found
+    cov = ctx["coverage"]
+    assert cov["scanned"] == 0 and "2 were scanned in part" in cov["headline"]
+    assert "1 was not, so its open ports" in cov["headline"]
+    # not the same as a sweep that ran out of time
+    assert "sweep_timed_out" not in {g["key"] for g in cov["gaps"]}
+    assert "open ports: unknown" in eng.render_markdown(ctx)
+
+
+def test_phones_that_left_the_long_sweep_do_not_make_the_coverage_poor():
+    r = _with({"long_sweep_no_answer": ["10.0.0.3"], "not_port_scanned": []}, ())
+    r["findings"] = [f for f in r["findings"] if f["finding_id"] != "f-4"]
+    r["assets"] = r["assets"][:2]
+    ctx = eng.build_context(r)
+    assert ctx["coverage"]["level"] == "partial" and not any(
+        "poor" in b["title"] for b in ctx["banners"])
+
+
+# --------------------------------------------------------------------------- #
+# whose Wi-Fi, and how it reads
+# --------------------------------------------------------------------------- #
+def test_a_repeaters_wifi_is_not_put_on_the_router():
+    """The router's own radio was heard too, so the other access point is another device."""
+    far = "02:cc:00:00:00:01"
+    wps = finding("f-w", "wifi_wps", "low", far, "WPS enabled: LabNet", module="red.wifi_scan",
+                  tags=["wireless", "wps", "wifi_ap", "own_network"])
+
+    def owner(*radios):
+        r = run(findings=[wps])
+        r["stats"]["network"] = {"gateway": "10.0.0.3"}
+        r["assets"] += [{"ip": m, "mac": m, "kind": "wifi_ap", "ssid": "LabNet"} for m in radios]
+        return risk.wifi_owner(r)(wps)
+    assert owner() == owner(far) == "10.0.0.3"                  # nothing says otherwise
+    assert owner(far, "02:00:00:00:00:03") == ""                # its network port's address
+    assert owner(far, "02:00:00:00:00:05") == ""                # or one next to it
+
+
+def test_the_wifi_of_a_host_is_a_sentence_without_an_unknown_signal():
+    def says(**wifi):
+        r = run()
+        r["assets"][0]["extra"]["wifi"] = wifi
+        return [f["v"] for f in _host(eng.build_context(r), "10.0.0.20")["facts"]
+                if f["k"] == "Wi-Fi"]
+    ap = "02:cc:00:00:00:01"
+    assert says(role="client", ap=ap, ssid="LabNet", channel="6", signal="-61", seen_by="kismet") \
+        == [f"client of LabNet ({ap}), channel 6, -61 dBm, heard by Kismet"]
+    assert says(role="client", ap=ap, ssid="LabNet", channel="6", signal="-1",
+                seen_by="airodump-ng") == [f"client of LabNet ({ap}), channel 6, heard by airodump-ng"]
+    assert says(role="access point", ssid="LabNet") == ["access point of LabNet"]
+    assert says(signal="-1") == []
+
+
+def test_the_headline_counts_what_the_host_cards_show():
+    """A finding about the radio of a scanned host is on its card and in its grade."""
+    ours, theirs = "02:00:00:00:00:20", "02:cc:00:00:00:09"
+    tags = ["wireless", "esp", "detection"]
+    r = _with(findings=[
+        finding("e-1", "deauth_flood_src", "high", ours, "Deauth", module="blue.esp_sensor",
+                tags=[*tags, "asset:10.0.0.20"]),
+        finding("e-2", "deauth_flood_src", "high", theirs, "Deauth", module="blue.esp_sensor",
+                tags=tags)])
+    ctx = eng.build_context(r)
+    cards = sum(f["severity"] == "high" for h in ctx["hosts"] for f in h["findings"])
+    assert ctx["stats"]["by_severity"]["high"] == cards == 1
+
+
+# --------------------------------------------------------------------------- #
+# what is said about a CVE match
+# --------------------------------------------------------------------------- #
+def _cve(cve, number, *tags, epss="0.5", host="10.0.0.20"):
+    return finding(f"{cve}-{number}", "vuln", "high", host, f"{cve} — x ({number}/tcp)",
+                   module="blue.vuln_match",
+                   tags=["vuln", f"cve:{cve}", f"port:{number}", f"epss:{epss}", *tags])
+
+
+def test_cve_rows_say_what_limits_a_match():
+    def status(*findings):
+        row, = eng._cve_rows(list(findings))
+        return row["status"]
+    one = "CVE-2021-1"
+    assert status(_cve(one, 22)) == "to verify"
+    assert status(_cve(one, 22, "conditional")) \
+        == "to verify; only on specific platforms or configurations"
+    assert "client program" in status(_cve(one, 22, "client-only"))
+    assert status(_cve(one, 22, "tested-negative")) == "tested, not confirmed"
+    # one row covers all ports of the host: a remark about some of them names them
+    assert status(_cve(one, 22, "tested-negative"), _cve(one, 80)) \
+        == "to verify; tested, not confirmed (port 22)"
+    assert status(_cve(one, 22, "tested-negative"), _cve(one, 80, "tested-negative")) \
+        == "tested, not confirmed"
+    confirmed = finding("c", "vuln_confirmed", "high", "10.0.0.20", f"{one} CONFIRMED",
+                        module="red.cve_verify",
+                        tags=["vuln", "cve-verified", f"cve:{one}", "port:80"])
+    assert status(_cve(one, 22, "tested-negative"), _cve(one, 80), confirmed) \
+        == "verified on port 80"
+
+
+def test_a_cve_that_was_tested_and_not_confirmed_ranks_below_the_untested():
+    r = run(findings=[_cve("CVE-2021-1", 22, "tested-negative", epss="0.94"),
+                      _cve("CVE-2021-2", 22, epss="0.1"),
+                      _cve("CVE-2021-3", 22, "tested-negative", "kev", "conditional", epss="0.2")])
+    ctx = eng.build_context(r)
+    assert [v["cve"] for v in ctx["prioritized"]] == ["CVE-2021-3", "CVE-2021-2", "CVE-2021-1"]
+    assert all(v["severity"] == "high" for v in ctx["prioritized"])         # not cleared
+    top = ctx["exec_summary"]["top_risks"]
+    assert [t["label"] for t in top] == ["CVE-2021-3", "CVE-2021-2", "CVE-2021-1"]
+    assert top[0]["note"] == ("Tested, not confirmed; only on specific platforms or "
+                              "configurations") and top[1]["note"] == ""
+    for text in (plain(eng.render_html(ctx)), eng.render_markdown(ctx)):
+        assert "only on specific platforms or configurations" in text
+
+
+# --------------------------------------------------------------------------- #
+# wording
+# --------------------------------------------------------------------------- #
+def test_a_title_that_names_the_address_is_not_followed_by_it():
+    title = "Known hole on an exposed service — 10.0.0.20"
+    r = run(findings=[
+        finding("c-1", "chain_x", "critical", "10.0.0.20", title, module="correlate", tags=["chain"]),
+        finding("p-1", "ids_alert", "high", "203.0.113.2", "Alert for 203.0.113.21", module="blue.ids_monitor"),
+        finding("p-2", "ids_alert", "high", "203.0.113.2", "Alert for 203.0.113.2.", module="blue.ids_monitor")])
+    ctx = eng.build_context(r)
+    html, md = plain(eng.render_html(ctx)), eng.render_markdown(ctx)
+    assert f"{title} · 10.0.0.20" not in html and f"{title} — 10.0.0.20" not in md and title in md
+    assert "Alert for 203.0.113.21 (203.0.113.2)" in md and "Alert for 203.0.113.21 · 203.0.113.2" in html
+    assert "Alert for 203.0.113.2. (" not in md
+
+
+def test_one_is_written_in_the_singular():
+    ctx = eng.build_context(run())
+    svg = "".join(str(ctx["topology"][k]) for k in ("topology_svg", "composition_svg",
+                                                    "exposure_svg", "caption", "aria"))
+    assert not re.search(r"\b1 (?:ports|hosts|devices)\b", svg)
+    assert "1 host" in svg and "3 ports" in svg
+
+
+def test_a_port_kept_from_the_port_check_is_not_blamed_on_a_timeout():
+    for n, words in ((1, "did not return it"), (3, "did not return them")):
+        note, = [x for x in eng.build_context(_with({"restored_ports": n}))["coverage"]["notes"]
+                 if "kept from the port check" in x]
+        assert words in note and "timed out" not in note
+
+
+def test_the_sensor_card_calls_findings_findings():
+    r = run()
+    r["assets"].append({"ip": "esp:/dev/ttyX", "kind": "esp_sensor", "alive": True,
+                        "extra": {"findings_emitted": 7}})
+    rows = eng.build_context(r)["rf"]["sensors"][0]["rows"]
+    assert {"k": "Findings in this run", "v": "7"} in rows

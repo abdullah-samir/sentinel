@@ -18,7 +18,7 @@
 {% set following = active and (not pinned_run or (run and run.running)) %}{# a chosen scan changes only while it runs #}
 <div class="topology-page" id="topology" data-run="{{ pinned_run }}" data-view="devices" data-runs="{{ sig }}"{{ ' data-scanning' if active }}>
 <div class="tp-head">
-  <h1>Network topology <span class="tp-count" id="topology-heading-count">{{ topo.hosts|length }}</span></h1>
+  <h1>Network topology <span class="tp-count" id="topology-heading-count">{{ topo.hosts|map(attribute='key')|unique|list|length }}</span></h1>
   {% if runs %}
   <form class="tp-run" id="tp-run" method="get" action="/topology" autocomplete="off">
     <label for="topology-run">Scan</label>

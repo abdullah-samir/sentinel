@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from reporting.provenance import (build_discovery, provenance_chain,
                                    relationships)
-from reporting.report_engine import build_context, render_html
+from reporting.report_engine import build_context, render_html, render_markdown
 
 
 def test_provenance_chain_by_type_and_tags():
@@ -92,3 +92,18 @@ def test_report_shows_relationships_when_present():
                assets=[{"ip": "10.77.1.7"}, {"ip": "10.77.1.8"}])
     html = render_html(build_context(run))
     assert "Asset relationships" in html and "www.lab.test" in html
+
+
+def test_the_list_starts_with_exploited_cves_and_says_what_it_leaves_out():
+    rows = [{"finding_id": f"f-{n}", "module": "blue.vuln_match", "type": "vuln",
+             "title": f"cve {n}", "target": "10.77.1.1", "severity": "critical", "tags": []}
+            for n in range(14)]
+    kev = dict(rows[0], finding_id="f-99", title="exploited", target="10.77.1.20",
+               severity="high", tags=["kev"])
+    d = build_discovery([*rows, kev], [])
+    assert len(d["provenance"]) == 12 and d["provenance_more"] == 3
+    assert d["provenance"][0]["title"] == "exploited"
+    ctx = build_context(dict(_BASE_RUN, findings=[*rows, kev]))
+    for text in (render_html(ctx), render_markdown(ctx)):
+        assert "And 3 more, listed under each host." in text
+    assert build_discovery(rows[:2], [])["provenance_more"] == 0
