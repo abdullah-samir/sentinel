@@ -10,7 +10,7 @@ from display import actions_pi, parts
 from display import widgets as w
 from display.actions import Answer
 from display.dropouts import MOST, SHORTEST_S
-from display.gfx import CYAN, DIM, INK, MUTED, OK, WARN, Canvas, Colour
+from display.gfx import CYAN, DIM, INK, MUTED, OK, WARN, Canvas, Colour, choose
 from display.model import Dropout, Model
 from display.overlays import Message
 from display.pages import Block, Clock, Look
@@ -21,6 +21,7 @@ from display.words import duration, moment
 TITLE = "Restart network"
 RESULT_S = 1800.0                           # how long the page tells how it went
 LISTED = 20                                 # dropouts
+SINCE_W = 86                                # the row on System has no more room for "since ..."
 
 # What is missing now, in the words of somebody who holds the device.
 MISSING = {
@@ -41,9 +42,11 @@ ADVICE = {
     "router": "The router does not answer. Restart the router.",
     "internet": "The router answers, but has no internet. Restart the router, or ask the "
                 "provider.",
-    "names": "The internet answers, but names (DNS) are not found. Restart the router.",
+    "names": "The internet answers, but not by name (DNS). Restart the router, then the Pi.",
     "sign in": MISSING["sign in"],
     "none": "No network is saved that the Pi could join. The page Provisioning helps with that.",
+    "services": "The network service is stuck. Restart the Pi.",
+    "adapter": "The built-in Wi-Fi has not come back. Restart the Pi.",
     "cut off": "It was cut off before it was done. Try it again.",
 }
 NO_CABLE = "Nothing answers at the other end of the cable."
@@ -68,12 +71,13 @@ def seconds(n: int) -> str:
 # --------------------------------------------------------------------------- #
 def lacks(m: Model) -> str:
     """What is missing now, one of :data:`MISSING`; "" when nothing is, or when nobody knows.
-    ``fault`` is exact. Without it there is still what the other sources say."""
+    ``fault`` is exact, and newer than what the other sources say: that counts only without it."""
     if m.fault or not m.ready or "network" in m.failed:
-        return m.fault
+        return m.fault or ""
     if not m.online:
         return "link"
-    return {"no": "internet", "sign in": "sign in"}.get(m.network.internet, "")
+    return "" if m.fault == "" else {"no": "internet", "sign in": "sign in"}.get(
+        m.network.internet, "")
 
 
 def offline(m: Model) -> bool:
@@ -89,7 +93,7 @@ def state(m: Model) -> Tuple[str, Colour]:
     """In one word."""
     if offline(m):
         return "sign in" if lacks(m) == "sign in" else "none", WARN
-    return ("works", OK) if m.network.internet == "yes" else ("unknown", MUTED)
+    return ("works", OK) if m.fault == "" or m.network.internet == "yes" else ("unknown", MUTED)
 
 
 def alert(m: Model) -> Tuple[str, Colour]:
@@ -100,9 +104,13 @@ def alert(m: Model) -> Tuple[str, Colour]:
 
 
 def since(m: Model, now: datetime) -> str:
-    """"since 14:02" while a dropout lasts. The first seconds of one do not count as one."""
-    last = m.dropouts[0] if m.dropouts else None
-    return f"since {moment(last.since, now)}" if last and last.seconds is None else ""
+    """"since 14:02" while a dropout lasts, but not beside "Reconnecting", which began later. The
+    first seconds of one do not count as one."""
+    last = m.dropouts[0] if m.dropouts and not working(m) else None
+    if last is None or last.seconds is not None:
+        return ""
+    return choose((f"since {moment(last.since, now)}",
+                   f"since {last.since.astimezone(now.tzinfo):%-d %b}"), SINCE_W, "text", 10)
 
 
 def _today(m: Model, now: datetime) -> int:
@@ -138,11 +146,11 @@ def outcome(m: Model, clock: Clock) -> Optional[Answer]:
     r = m.repair
     if working(m) or r.ended is None or not 0 <= clock.t - r.ended < RESULT_S:
         return None
-    hotspot = ("The hotspot is not back yet.",) if r.no_hotspot else ()
+    hotspot = ("The hotspot is not back yet.",) if r.no_hotspot and _away(m) else ()
     if r.helped:
         return None if offline(m) else Answer(True, (
             f"Connected again after {seconds(r.seconds)}.", HELPED[r.helped], *hotspot))
-    if not offline(m) and m.network.internet == "yes":
+    if state(m)[0] == "works":
         return None
     return Answer(False, (NO_CABLE if r.cable and r.fault == "link" else
                           ADVICE.get(r.fault, ADVICE["cut off"]), *hotspot))
@@ -164,9 +172,10 @@ def progress(m: Model, clock: Clock) -> Block:
         back = w.card(c, box)
         x, base, right = box[0] + 21, box[1] + 14, box[2] - w.PAD
         used = c.text(box[0] + w.PAD, base, "Restarting", width=62, face="strong", colour=CYAN)
-        w.dots(c, box[0] + w.PAD + used + 5, base - 6, look.t, back)
         passed = max(0, int(clock.t - r.since))
-        c.text(right - 28, base, f"{passed // 60}:{passed % 60:02d}" if begun else "", width=28,
+        if passed < 600:                    # after that, the time needs their place
+            w.dots(c, box[0] + w.PAD + used + 3, base - 6, look.t, back)
+        c.text(right - 32, base, f"{passed // 60}:{passed % 60:02d}" if begun else "", width=32,
                face="strong", align="right")
         for step in steps:
             base += 14
@@ -179,11 +188,19 @@ def progress(m: Model, clock: Clock) -> Block:
                 w.arrow(c, box[0] + 8, base - 7, "right", CYAN, size=7)
             c.text(x, base, STEPS.get(step, "Hotspot returns"), width=right - x, size=10,
                    colour=INK if at_work else DIM if over else MUTED)
-    return Block("progress", 21 + 14 * len(steps), paint)
+    # In the place of the row that was held, and as that: so it stays in view.
+    return Block("restart", 21 + 14 * len(steps), paint, on_ok=lambda app: None)
 
 
 def _hotspot(m: Model) -> bool:
     return m.mgmt.up or m.provisioning.up
+
+
+def _away(m: Model) -> bool:
+    """Is there a hotspot that should be up and is not? The one for the setup is only for a Pi
+    without internet."""
+    return any(h.on and not h.up for h in ((m.mgmt, m.provisioning) if offline(m) else
+                                           (m.mgmt,)))
 
 
 def _phones(m: Model) -> List[Block]:
@@ -235,7 +252,7 @@ class Ask(Sheet):
                                      "looks at meanwhile will be missing from its report."))
         if updating(m):
             out.append(parts.warning("update", "The update of the data breaks off."))
-        return [*out, *_phones(m), _hold(m, self._start)]
+        return [*out, _hold(m, self._start), *_phones(m)]
 
     @staticmethod
     def _start(app) -> None:
@@ -259,9 +276,12 @@ def restart(app) -> None:
         elif app.page.name != "network" or app.overlay is not None:
             said = outcome(app.model(), Clock(datetime.now().astimezone(), app.clock()))
             if said is not None:
-                app.tell(Message("Connected again" if said.ok else "Still no internet",
-                                 said.lines, good=said.ok))
+                app.tell(at_the_end(said))
     app.do("network", work, done)
+
+
+def at_the_end(said: Answer) -> Message:
+    return Message("Online again" if said.ok else "Still offline", said.lines, good=said.ok)
 
 
 # --------------------------------------------------------------------------- #

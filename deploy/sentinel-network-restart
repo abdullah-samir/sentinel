@@ -7,16 +7,18 @@ It goes up in steps and stops at the first that helps:
 1. reconnect   the uplink connects again (`nmcli connection up`). That alone ends the pause
                NetworkManager makes after four failed attempts: the pause only holds back the
                connecting NetworkManager does by itself.
-2. services    wpa_supplicant and NetworkManager are restarted.
+2. services    wpa_supplicant and NetworkManager are restarted. Not when the router answers and
+               only the internet behind it is gone: nothing on the Pi changes that.
 3. driver      the driver of the built-in Wi-Fi is loaded again: only when that adapter is the
                uplink, nothing else uses the driver, and it is the Wi-Fi that has the fault.
 
 After each step it looks for an address, the router, the internet and names (DNS), with a time
-limit for each step and one for everything.
+limit for each step and one for everything. It also ends when the internet comes back in another
+way meanwhile, over a cable that was plugged in, say.
 
 It changes nothing that is saved: no network, address, password, route or DNS setting is
 created, altered or deleted, and nothing is switched off that a restart of the Pi would leave
-off. What step 2 takes down (hotspots, an adapter that listens for a scan) is up afterwards.
+off. The hotspots that a step takes down are up afterwards, and a scan that listens goes on.
 
 It runs as root from sentinel-network-restart.service, takes no settings from anywhere, and uses
 nothing out of the Sentinel folder, which the user sentinel can write to. It has to be installed
@@ -25,8 +27,8 @@ as a file of root's: deploy/README.md, "Restart network on the panel".
 How far it got is in STATE for the panel to show, times being seconds since the start of the Pi
 (CLOCK_MONOTONIC). Neither that file nor the journal gets the name or address of a network.
 
-`put-back` (ExecStopPost of the unit) loads a driver again that was taken out by a run that
-ended early. A normal run begins with the same.
+`put-back` (ExecStopPost of the unit) loads a driver again that a run took out before it was cut
+off. A normal run begins with the same.
 """
 
 import json
@@ -44,20 +46,25 @@ STATE = "run/sentinel-network/state.json"
 
 RECONNECT, SERVICES, DRIVER, HOTSPOT = "reconnect", "services", "driver", "hotspot"
 LIMITS = {RECONNECT: 40, SERVICES: 60, DRIVER: 60}      # seconds to wait for the connection
-TOTAL = 230             # ... for everything; the unit is ended at TimeoutStartSec
+TOTAL = 230             # ... for everything; only a driver that hangs takes longer
 SETTLE = 10             # with an address there: how long router, internet and names get
 BY_ITSELF = 10          # how long NetworkManager may take to begin connecting on its own
 ASKED = 5               # ... and to begin when it was asked to
-SERVICES_START = 30     # ... and to be there again after its restart
+RESTART = 120           # systemd waits 90 seconds before it kills a service that hangs
+SERVICES_START = 30     # how long NetworkManager may take to be there again after its restart
 HOTSPOT_BACK = 30       # the services that own the hotspots look every 5 seconds
 ADAPTER_BACK = 20       # an adapter, after its driver was loaded or NetworkManager restarted
+TAKE_OUT = 60           # a driver whose firmware hangs is slow to go
+AFTER_DRIVER = 30       # what the connection gets after that, however late it is
 
 # What is missing, from the first thing a connection needs to the last.
 FAULTS = ("link", "address", "router", "internet", "names")
+CUT_OFF = "cut off"     # the run did not come to its end
 
 # A page made for this question: it answers 204 and nothing else. Any other answer comes from a
 # network that wants a sign-in first.
 PROBE, PROBE_PATH = "connectivitycheck.gstatic.com", "/generate_204"
+OTHER_NAME = "one.one.one.one"          # of somebody else: a filter may block the one above
 PUBLIC = ("1.1.1.1", "8.8.8.8")         # reached without names
 
 BUILT_IN = "brcmfmac"                   # the driver of the Pi's own Wi-Fi
@@ -96,6 +103,14 @@ def run(*argv, limit=15):
         return 124, ""
 
 
+def until(there, limit):
+    """Waits until `there` finds something, and returns that."""
+    end = now() + limit
+    while not (found := there()) and now() < end:
+        sleep(1)
+    return found
+
+
 def _text(path):
     try:
         return (ROOT / path).read_text(encoding="utf-8", errors="replace").strip()
@@ -126,6 +141,19 @@ def driver(name):
         return ""
 
 
+def built_in():
+    """The adapter of the built-in Wi-Fi, "" while it is not there."""
+    return next((name for name in adapters() if driver(name) == BUILT_IN), "")
+
+
+def holders():
+    """The modules that build on the driver, which have to be taken out before it."""
+    try:
+        return sorted(at.name for at in (ROOT / "sys/module" / BUILT_IN / "holders").iterdir())
+    except OSError:
+        return []
+
+
 def _routes():
     for line in _text("proc/net/route").splitlines()[1:]:
         part = line.split()
@@ -148,6 +176,14 @@ def default_route():
     except (ValueError, OSError):
         gateway = ""
     return best[1], gateway
+
+
+def metric(name):
+    """The place of an adapter among the ways to the internet: the one with the lowest number is
+    in use. None without such a way."""
+    found = [int(part[6]) for part in _routes()
+             if part[0] == name and part[1] == part[7] == "00000000" and part[6].isdigit()]
+    return min(found, default=None)
 
 
 def has_address(name):
@@ -204,8 +240,15 @@ def answers():
 
 
 def listening():
-    """The adapters a scan has put into monitor mode."""
+    """The adapters in monitor mode, which a scan puts them into."""
     return [name for name in adapters() if _text(f"sys/class/net/{name}/type") == MONITOR]
+
+
+def somebody_listens(name):
+    """Does a program have a socket for every kind of packet on this adapter?"""
+    index = _text(f"sys/class/net/{name}/ifindex")
+    rows = (line.split() for line in _text("proc/net/packet").splitlines()[1:])
+    return any(len(row) > 4 and row[3] == "0003" and row[4] == index for row in rows)
 
 
 def _address_of(host):
@@ -262,7 +305,7 @@ def missing(name):
         if plain:
             return "sign in"
     if any(reach(address, 443) for address in PUBLIC):
-        return "" if found else "names"
+        return "" if found or _address_of(OTHER_NAME) else "names"
     return "internet" if gateway and router_answers(route, gateway) else "router"
 
 
@@ -289,18 +332,40 @@ def write_state(state):
         say(f"the state could not be written: {error.strerror}")
 
 
-def put_back():
-    """Tidies up after a run that ended early: the driver, and a state that says it still runs."""
-    state = read_state()
-    if state.get("driver") == BUILT_IN:
-        say("loading the driver that an earlier run took out")
+def load_driver():
+    """Loads the driver of the built-in Wi-Fi and says whether its adapter is there then.
+
+    `modprobe` does nothing while the driver itself is still loaded. If only the module that
+    builds on it was taken out, the adapter is gone all the same, so then the rest goes first."""
+    run("modprobe", BUILT_IN, limit=30)
+    if not until(built_in, ADAPTER_BACK):
+        run("rmmod", *holders(), BUILT_IN, limit=TAKE_OUT)
         run("modprobe", BUILT_IN, limit=30)
-        state["driver"] = ""
-        write_state(state)
+        until(built_in, ADAPTER_BACK)
+    return bool(built_in())
+
+
+def close_state():
+    """A run that ended early must not look as if it still went on."""
+    state = read_state()
     if state.get("running"):
         state.update(running=False, step="", ended=round(now(), 1),
-                     fault=state.get("fault") or ("" if state.get("helped") else "cut off"))
+                     fault=state.get("fault") or ("" if state.get("helped") else CUT_OFF))
         write_state(state)
+
+
+def put_back():
+    """Tidies up after a run that was cut off: the driver, and a state that says it still runs.
+    A run that came to its end has done both itself. If the driver did not come back then, it is
+    not tried once more: the Pi may be about to restart, and would have to wait for it."""
+    state = read_state()
+    cut_off = state.get("running") or state.get("fault") == CUT_OFF
+    if cut_off and state.get("driver") == BUILT_IN:
+        say("loading the driver that an earlier run took out")
+        if load_driver():
+            state["driver"] = ""
+            write_state(state)
+    close_state()
 
 
 # ---- the repair -----------------------------------------------------------------------------
@@ -311,8 +376,12 @@ class Repair:
         self.state = {"version": 1, "running": True, "step": "", "began": round(self.began, 1),
                       "step_began": round(self.began, 1), "link": "", "tried": [], "helped": "",
                       "fault": "", "seconds": 0, "ended": 0, "hotspot": "", "driver": ""}
+        self.end = self.began + TOTAL
         self.uplink = ""        # the adapter
         self.networks = []      # the saved networks for it, the likeliest first
+        self.judged = ""        # the network the last attempt got as far as the router with
+        self.ways = set()       # adapters whose way to the internet has been looked at
+        self.hotspots = {}      # those that were up at the start, or when step 2 began
 
     def note(self, **values):
         self.state.update(values)
@@ -323,12 +392,13 @@ class Repair:
         self.note(step=name, step_began=round(now(), 1), tried=[*self.state["tried"], name])
 
     def left(self):
-        return max(0, self.began + TOTAL - now())
+        return max(0, self.end - now())
 
     # -- which adapter, which network
 
     def choose(self):
         known = profiles()
+        self.remember(known)
         by_uuid = {p["uuid"]: p for p in known}
         saved = sorted((p for p in known if p["type"] in (WIFI, CABLE) and p["auto"] == "yes"
                         and not is_hotspot(p)), key=lambda p: (p["rank"], p["used"]),
@@ -341,7 +411,14 @@ class Repair:
         if current and not is_hotspot(current):
             # What is in use comes first, also when it was connected by hand.
             self.networks = [current] + [p for p in self.networks if p is not current]
+        # One that stands behind the uplink is no answer yet while that one connects again.
+        self.ways = {name for name in adapters() if metric(name) is not None}
         self.note(link="cable" if kind == CABLE else "wifi")
+
+    def remember(self, known):
+        """The hotspots that are up, for the end. Step 1 already takes one down when it is on
+        the adapter that the uplink needs."""
+        self.hotspots.update((p["uuid"], p) for p in known if p["device"] and is_hotspot(p))
 
     @staticmethod
     def _adapter(by_uuid, saved):
@@ -379,9 +456,11 @@ class Repair:
         for nothing. `by_itself`: NetworkManager has just started and gets the chance to connect
         on its own first, because a request would interrupt it."""
         end = now() + min(limit, self.left())
-        furthest = "link"
+        furthest, self.judged = "link", ""
         for network in ([None] if by_itself else []) + self.networks:
             before = ""
+            if network and network["uuid"] == self.judged:
+                continue                # NetworkManager chose it: once more helps nothing
             if network:
                 before = device(self.uplink)[1]
                 if run("nmcli", "--wait", "0", "connection", "up", "uuid", network["uuid"],
@@ -395,7 +474,7 @@ class Repair:
             furthest = max(furthest, fault, key=FAULTS.index)
             if now() >= end:
                 break
-        return furthest
+        return "" if self.elsewhere() else furthest
 
     def _watch(self, wanted, before, end, patience):
         """Follows an attempt until the internet is there, until NetworkManager gave it up (or
@@ -404,9 +483,18 @@ class Repair:
         while True:
             state, attempt, uuid = device(self.uplink)
             # The connection from before may still be there for a moment: it does not count.
-            if state >= 40 and uuid in wanted and attempt != before:
+            begun = state >= 40 and uuid in wanted and attempt != before
+            up = begun and state == 100
+            way = default_route()[0]
+            if way not in ("", self.uplink) and (up or way not in self.ways):
+                self.ways.add(way)      # not again and again: it takes long to find nothing
+                if self.elsewhere():
+                    return ""
+                if up:
+                    self._go_first(way)
+            if begun:
                 fault = "link"
-                if state == 100:
+                if up:
                     fault = missing(self.uplink)
                 elif 70 <= state < 100:
                     fault = "address"
@@ -416,12 +504,32 @@ class Repair:
                 if FAULTS.index(fault) >= FAULTS.index("router"):
                     settled = settled or now()
                     if now() - settled >= SETTLE:
+                        self.judged = uuid
                         return furthest
             elif now() - asked >= patience:
                 return furthest
             if now() >= end:
                 return furthest
             sleep(1)
+
+    def _go_first(self, other):
+        """Puts the uplink in front of another way to the internet that leads nowhere. It was
+        there before: with two networks the provisioning service puts the one with internet
+        first (prefer() in core/provisioning_net.py), and a new connection loses that. This is
+        done in the same way, for as long as the connection is up; nothing of it is saved."""
+        place = str(max(1, (metric(other) or 0) - 1))
+        run("nmcli", "device", "modify", self.uplink,
+            "ipv4.route-metric", place, "ipv6.route-metric", place)
+
+    def elsewhere(self):
+        """Is the internet there over another adapter by now? Then that one is the uplink."""
+        way = default_route()[0]
+        if way in ("", self.uplink) or missing(way):
+            return False
+        say("the internet is there over another adapter")
+        self.uplink = way
+        self.note(link="wifi" if wireless(way) else "cable")
+        return True
 
     # -- the steps
 
@@ -432,79 +540,71 @@ class Repair:
     def restart_services(self):
         self.step(SERVICES)
         before = [p for p in profiles() if p["device"]]
-        hotspots = [p for p in before if is_hotspot(p)]
-        monitors = listening()
-        for name in monitors:
-            # NetworkManager looks at no adapter that listens while it starts, and would not
-            # know this one afterwards.
-            self._set_mode(name, "managed")
+        self.remember(before)
+        scans = [name for name in listening() if somebody_listens(name)]
+        for name in listening():
+            if name not in scans:
+                # Left over from a scan. NetworkManager looks at no adapter in this mode while it
+                # starts, and would not know it afterwards.
+                run("ip", "link", "set", name, "down")
+                run("iw", "dev", name, "set", "type", "managed")
+                run("ip", "link", "set", name, "up")
         try:
             run("systemctl", "restart", "wpa_supplicant.service", "NetworkManager.service",
-                limit=min(60, self.left()))
-            if self._until(answers, SERVICES_START) and not self.uplink:
+                limit=RESTART)
+            there = until(answers, SERVICES_START)
+            if there and not self.uplink:
                 self.choose()           # it did not answer before
         finally:
-            for name in monitors:
-                self._until(lambda: device(name)[0], ADAPTER_BACK)
-                self._set_mode(name, "monitor")
+            for name in scans:
+                # Not touched otherwise, so that the scan goes on. But NetworkManager takes the
+                # adapters it knows down when it ends.
+                run("ip", "link", "set", name, "up")
+        if not there:
+            return "services"
         if not (self.uplink and self.networks):
-            return "none", hotspots
-        self._until(lambda: device(self.uplink)[0] >= 30, ADAPTER_BACK)
+            return "none"
+        until(lambda: device(self.uplink)[0] >= 30, ADAPTER_BACK)
         fault = self.connect(LIMITS[SERVICES], by_itself=True)
-        self._bring_back([p for p in before if p not in hotspots])
-        return fault, hotspots
+        self._bring_back([p for p in before if not is_hotspot(p)])
+        return fault
 
     def reload_driver(self):
         self.step(DRIVER)
-        holders = ROOT / "sys/module" / BUILT_IN / "holders"
-        try:
-            others = sorted(at.name for at in holders.iterdir())
-        except OSError:
-            others = []
         self.note(driver=BUILT_IN)
         try:
             # Not `modprobe -r`: that takes unused modules below it out as well, and the Wi-Fi
             # country is kept in one of them.
-            if run("rmmod", *others, BUILT_IN, limit=20)[0]:
+            if run("rmmod", *holders(), BUILT_IN, limit=TAKE_OUT)[0]:
                 say("the driver could not be taken out")
         finally:
-            run("modprobe", BUILT_IN, limit=30)
-            self.note(driver="")
-
-        def back():
-            return next((name for name in adapters() if driver(name) == BUILT_IN), "")
-
-        self.uplink = self._until(back, ADAPTER_BACK) or self.uplink
-        self._until(lambda: device(self.uplink)[0] >= 30, ADAPTER_BACK)
+            there = load_driver()
+            if there:
+                self.note(driver="")
+        if not there:
+            say("the adapter of the built-in Wi-Fi did not come back")
+            return "" if self.elsewhere() else "adapter"
+        self.uplink = built_in()
+        self.end = max(self.end, now() + AFTER_DRIVER)
+        until(lambda: device(self.uplink)[0] >= 30, ADAPTER_BACK)
         return self.connect(LIMITS[DRIVER], by_itself=True)
 
     def may_reload(self, fault):
         """Why the driver is left alone, "" when loading it again can help."""
         if fault not in ("link", "address", "router"):
             return "the Wi-Fi is not what is missing"
+        if self.state["driver"]:
+            return "it did not come back a moment ago"
         if any(name != self.uplink and driver(name) == BUILT_IN for name in adapters()):
             return "something else uses the built-in Wi-Fi"
         gone = self.uplink not in adapters() and (ROOT / "sys/module" / BUILT_IN).exists()
         if driver(self.uplink) != BUILT_IN and not gone:
             return "the uplink is not the built-in Wi-Fi"
-        if self.left() < LIMITS[DRIVER]:
+        if now() - self.began > TOTAL - LIMITS[DRIVER]:
             return "it took too long already"
         return ""
 
     # -- what was there before
-
-    @staticmethod
-    def _until(there, limit):
-        end = now() + limit
-        while not (found := there()) and now() < end:
-            sleep(1)
-        return found
-
-    @staticmethod
-    def _set_mode(name, mode):
-        run("ip", "link", "set", name, "down")
-        run("iw", "dev", name, "set", "type", mode)
-        run("ip", "link", "set", name, "up")
 
     def _bring_back(self, before):
         """Other connections that were up and did not return by themselves."""
@@ -515,38 +615,54 @@ class Repair:
                 where = ("ifname", profile["device"]) if profile["type"] in (WIFI, CABLE) else ()
                 run("nmcli", "--wait", "10", "connection", "up", "uuid", profile["uuid"], *where)
 
-    def _hotspots_back(self, before):
+    def _hotspots_back(self):
         """Their services bring them back. Only one that no running service owns is raised
         from here."""
-        awaited = set()
-        for profile in before:
-            owner = OWNERS.get(profile["name"])
-            if owner and run("systemctl", "--quiet", "is-active", owner)[0] == 0:
-                # The setup hotspot is for an appliance without internet: once that is there,
-                # its service leaves it down.
-                if profile["name"] != "sentinel-ap" or self.state["fault"]:
-                    awaited.add(profile["name"])
-            elif profile["device"] != self.uplink or self.state["fault"]:
+        up, awaited = active("NAME"), set()
+        for profile in self.hotspots.values():
+            name, owner = profile["name"], OWNERS.get(profile["name"])
+            if name in up:
+                continue                # nothing took it down, or it is back already
+            owned = owner and run("systemctl", "--quiet", "is-active", owner)[0] == 0
+            if not self.state["fault"] and (profile["device"] == self.uplink
+                                            or owned and name == "sentinel-ap"):
+                # The uplink has its adapter now. The setup hotspot is for an appliance without
+                # internet: once that is there, its service leaves it down.
+                continue
+            if not owned:
                 run("nmcli", "--wait", "10", "connection", "up", "uuid", profile["uuid"],
                     "ifname", profile["device"])
-                awaited.add(profile["name"])
+            awaited.add(name)
         if awaited:
             say("waiting for the hotspot")
             self.note(step=HOTSPOT, step_began=round(now(), 1))
-            back = self._until(lambda: awaited <= active("NAME"), HOTSPOT_BACK)
+            back = until(lambda: awaited <= active("NAME"), HOTSPOT_BACK)
             self.note(hotspot="back" if back else "missing")
 
     # -- all of it
 
     def work(self):
-        self.note()
-        fault, hotspots = "link", []
+        out = read_state().get("driver") == BUILT_IN
+        self.note(driver=BUILT_IN if out else "")
+        if out:
+            say("loading the driver that an earlier run took out")
+            if load_driver():
+                self.note(driver="")
+            self.end = now() + TOTAL
+        fault = "link"
         if answers():
             self.choose()
-            fault = self.reconnect() if self.uplink and self.networks else "none"
-        if fault in FAULTS:
+            if self.state["driver"] and self.uplink not in adapters():
+                fault = "adapter"
+            elif self.uplink and self.networks:
+                fault = self.reconnect()
+            else:
+                fault = "none"
+        # When only the internet behind the router is gone, step 2 would do nothing but cut off
+        # whoever is connected to a hotspot.
+        if fault in FAULTS and fault != "internet":
             say(f"still missing: {fault}")
-            fault, hotspots = self.restart_services()
+            fault = self.restart_services()
         if fault in FAULTS:
             say(f"still missing: {fault}")
             why_not = self.may_reload(fault)
@@ -554,16 +670,16 @@ class Repair:
                 say(f"the driver is left alone: {why_not}")
             else:
                 fault = self.reload_driver()
-        self.result(fault, hotspots)
+        self.result(fault)
 
-    def result(self, fault, hotspots):
+    def result(self, fault):
         took = round(now() - self.began, 1)
         helped = "" if fault or not self.state["tried"] else self.state["tried"][-1]
         say(f"connected after {took:.0f} s: {helped}" if helped
             else f"no connection after {took:.0f} s: {fault}")
         self.note(fault=fault, helped=helped, seconds=took)
-        if hotspots:
-            self._hotspots_back(hotspots)
+        if self.hotspots:
+            self._hotspots_back()
         self.note(running=False, step="", ended=round(now(), 1))
 
 
@@ -573,13 +689,13 @@ def main(argv):
         return 2
     # A stop has to pass through every `finally`, above all the one of the driver.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    put_back()
     if argv:
+        put_back()
         return 0
     try:
         Repair().work()
     finally:
-        put_back()
+        close_state()       # a driver that is still out is the matter of ExecStopPost
     return 0
 
 

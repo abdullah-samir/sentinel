@@ -19,7 +19,7 @@ from display.gfx import (BLACK, CYAN, DANGER, DIM, HEIGHT, INK, MUTED, OK, WARN,
 from display.model import Hotspot, Model, Planned
 from display.pages import Clock, Frame
 from display.pi_sheets import bars, trouble
-from display.supply import WORDS, verdict
+from display.supply import WORDS, before, verdict
 from display.words import ago, duration, few, size
 
 # Where it moves to every minute: to the right and down, in shares of the room there is.
@@ -32,7 +32,7 @@ CLOSE, FAR = 4, 9                           # between the time, the middle and t
 LINE_H = 12
 LOUD = 2                                    # warnings in large letters
 GRADES = tuple("ABCDF")
-GRADE_W = 46                                # the column of the grade, with its age below it
+GRADE_W = 48                                # the column of the grade, with its age below it
 
 
 class Part(NamedTuple):
@@ -45,6 +45,7 @@ class Warn(NamedTuple):
     what: str                               # the cell that then need not say it again
     text: str
     colour: Colour = WARN
+    below: str = ""                         # in small letters
 
 
 def _shade(colour: Colour, share: float = .58) -> Colour:
@@ -78,8 +79,8 @@ def warnings(m: Model) -> List[Warn]:
         out.append(Warn("memory", "Memory low"))
     down = [service.title for service in m.services if trouble(service)]
     if down:
-        out.append(Warn("services", f"{down[0]} down" if len(down) == 1 else
-                        f"{len(down)} services down"))
+        out.append(Warn("services", down[0] if len(down) == 1 else f"{len(down)} services",
+                        below="not running"))
     return out
 
 
@@ -106,10 +107,10 @@ def _time(clock: Clock) -> Part:
 
 
 def _age(at: datetime, now: datetime) -> str:
-    """"12 min ago", but short enough for the column below the grade."""
+    """"12 min ago", but short enough for the column below the grade: "12 m ago"."""
     minutes = int((now - at).total_seconds() // 60)
     if 0 <= minutes < 7 * 1440:
-        return "just now" if minutes < 1 else f"{minutes} min" if minutes < 60 else \
+        return "just now" if minutes < 1 else f"{minutes} m ago" if minutes < 60 else \
             f"{minutes // 60} h ago" if minutes < 1440 else f"{minutes // 1440} d ago"
     try:
         return at.astimezone(now.tzinfo).strftime("%-d %b")
@@ -184,7 +185,7 @@ def _ungraded(m: Model, clock: Clock) -> Optional[Part]:
                  tint=WARN if s.trouble else DIM)
 
 
-def _loud(warning: Warn, since: str) -> Part:
+def _loud(warning: Warn, below: str) -> Part:
     room = WIDE - 20
     icons = {"supply": "bolt", "heat": "heat", "internet": "globe"}
 
@@ -193,14 +194,16 @@ def _loud(warning: Warn, since: str) -> Part:
                size=14)
         c.text(x + 20, y + 14, warning.text, width=room, face="strong", colour=_ink(warning.colour),
                size=size_for(warning.text, room, "strong", (15, 14, 13, 12, 11)))
-        c.text(x + 20, y + 26, since, width=room, size=10, colour=_shade(DIM))
-    return Part(30 if since else 18, paint)
+        c.text(x + 20, y + 26, below, width=room, size=10, colour=_shade(DIM))
+    return Part(30 if below else 18, paint)
 
 
 def _line(sign: str, text: str, colour: Colour = MUTED, *, face: str = "text",
           tint: Colour = DIM, signal: Optional[int] = None) -> Part:
     """An icon and some words over the full width, and the strength of the Wi-Fi if there is
-    one."""
+    one, and room for it: the longest addresses need the whole line."""
+    if text_width(text, face, 10) > WIDE - 34:
+        signal = None
     room = WIDE - 15 - (19 if signal is not None else 0)
 
     def paint(c: Canvas, x: int, y: int) -> None:
@@ -224,16 +227,17 @@ def _cells(m: Model, now: datetime, said: Tuple[str, ...]) -> List[tuple]:
     if s.temperature is not None and "heat" not in said:
         warm = WARN if s.temperature >= 70 else DIM
         out.append(("heat", warm if warm == WARN else MUTED, f"{s.temperature:.0f} °C", warm))
-    word = verdict(s)[0]
+    word, past = verdict(s)[0], before(m, now)
     if word != "unknown" and "supply" not in said:
-        low = s.signs.get("voltage") == word
+        low = "voltage" in past or s.signs.get("voltage") == word
+        word = "earlier" if past else word
         text = {"fine": "fine", "now": "low" if low else "slow"}.get(
             word, "was low" if low else "slowed")
         out.append(("bolt", *((OK, text, DIM) if word == "fine" else (WARN, text, WARN))))
     if s.disk_free is not None and "storage" not in said:
         full = s.disk is not None and s.disk >= .85
         out.append(("data", WARN if full else MUTED, size(s.disk_free), WARN if full else DIM))
-    for sign, h in (("broadcast", m.mgmt), ("wifi", m.provisioning)):
+    for sign, h in (("broadcast", m.mgmt), ("phone", m.provisioning)):
         if h.on or h.lingers:
             out.append((sign, level_colour(h.level), _hotspot(h),
                         WARN if h.level == "warn" else DIM))
@@ -281,8 +285,8 @@ def picture(m: Model, clock: Clock) -> Frame:
     said = tuple(warning.what for warning in loud)
     main = _running(m, clock) if m.running else _last(m, clock)
     middle = [main] if main else []
-    middle += [_loud(warning, net_sheets.since(m, clock.now) if warning.what == "internet" else "")
-               for warning in loud]
+    middle += [_loud(warning, net_sheets.since(m, clock.now) if warning.what == "internet" else
+                     warning.below) for warning in loud]
     link = next((link for link in m.network.links if link.uplink), None)
     cells = _cells(m, clock.now, said)
     lines = [_line("wifi" if link and link.kind == "Wi-Fi" else "device", m.address, face="mono",

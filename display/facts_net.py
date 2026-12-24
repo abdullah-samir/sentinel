@@ -5,7 +5,7 @@ Whether there is internet is what the provisioning service has found out, as eve
 panel. What is missing follows from what the kernel knows: no network, no address, a router
 that does not answer. Only to tell "no internet behind the router" from "names are not found"
 this sends something itself, because nothing else can tell the two apart: one connection to each
-of two well-known addresses, closed at once, and a name; only while there is no internet, and
+of two well-known addresses, closed at once, and two names; only while there is no internet, and
 once a minute at most.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Optional
 from core import provisioning_iface
 from display import facts as F
 from display import facts_pi as P
-from display.dropouts import KINDS, Record
+from display.dropouts import Record
 from display.facts import SKIP_INTERFACES, Facts, Source
 from display.model import Repair
 
@@ -29,10 +29,10 @@ SCRIPT = Path("/usr/local/libexec/sentinel-network-restart")
 UNIT = Path("/etc/systemd/system/sentinel-network-restart.service")
 STATE = Path("/run/sentinel-network/state.json")
 STEPS = ("reconnect", "services", "driver", "hotspot")
-LONGEST_S = 400                                 # systemd has ended it long before that
+LONGEST_S = 900                                 # systemd has ended it before that
 
 PUBLIC, PORT = ("1.1.1.1", "8.8.8.8"), 443
-NAME = "connectivitycheck.gstatic.com"
+NAMES = "connectivitycheck.gstatic.com", "one.one.one.one"      # one alone may be blocked
 ASK_S = 60.0
 
 
@@ -54,6 +54,9 @@ def read_repair(facts: Facts) -> dict:
         step, ended, fault = "", began, "" if helped else "cut off"
     if step:
         ended = None
+    if facts.cache.get("repaired") != ended:            # what was found before says nothing now
+        facts.cache["repaired"] = ended
+        facts.cache.pop("behind the router", None)
     tried = said.get("tried") if isinstance(said.get("tried"), list) else []
     return {"repair": Repair(
         installed, step, began, float(said.get("step_began") or began),
@@ -115,7 +118,7 @@ def _behind(facts: Facts) -> str:
         found = "internet"
         if _reached():
             # With names as well there is internet, and the service has not noticed it yet.
-            found = "" if F._ask(["getent", "ahostsv4", NAME], 3) else "names"
+            found = "" if F._ask(["getent", "ahostsv4", *NAMES]) else "names"
         asked = facts.cache["behind the router"] = (now, found)
     return asked[1]
 
@@ -148,7 +151,7 @@ def read_dropouts(facts: Facts) -> dict:
         facts.soon("links")
     repair = facts.values("repair").get("repair")
     record.look(lacks, facts.clock(), now, expected=bool(repair and repair.step))
-    return {"fault": lacks if lacks in KINDS else "", "dropouts": record.shown()}
+    return {"fault": lacks, "dropouts": record.shown()}
 
 
 SOURCES = (

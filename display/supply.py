@@ -4,7 +4,7 @@ uses as well. The firmware tells of four things that they happen, or have happen
 start. It does not tell why, and nobody here guesses."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Tuple
 
 from display import parts
@@ -26,6 +26,7 @@ WORDS = {
 }
 CHARGE = "Charge the battery, or try a stronger supply and a short, thick cable."
 COOL = "If the case is hot, give it more air."
+DAY = timedelta(days=1)                     # so long it is news, also after a start of the Pi
 
 
 def verdict(s: System) -> Tuple[str, Colour]:
@@ -36,11 +37,22 @@ def verdict(s: System) -> Tuple[str, Colour]:
     return ("now", DANGER) if "now" in said else ("earlier", WARN) if said else ("fine", OK)
 
 
-def row(m: Model) -> Block:
-    """On System: a line for each sign that there was since the start, or that all is fine."""
+def before(m: Model, now: datetime) -> Dict[str, datetime]:
+    """What happened during the last day, but before the last start of the Pi, and when. The
+    firmware has forgotten it by then: for it, all is fine."""
+    seen = m.supply.seen if verdict(m.system)[0] == "fine" else {}
+    return {sign: seen[sign].last for sign in SIGNS if sign in seen and seen[sign].last
+            and timedelta(0) <= now - seen[sign].last < DAY}
+
+
+def row(m: Model, now: datetime) -> Block:
+    """On System: a line for each sign that there was since the start or shortly before it, or
+    that all is fine."""
     word, colour = verdict(m.system)
     lines = [(WORDS[sign][0], when, DANGER if when == "now" else WARN)
              for sign, when in m.system.signs.items()] or \
+        [(WORDS[sign][0], f"{at.astimezone(now.tzinfo):%H:%M}", WARN)
+         for sign, at in before(m, now).items()] or \
         [("" if word == "unknown" else "Voltage, speed", word, colour)]
     trouble = bool(m.system.signs)
 

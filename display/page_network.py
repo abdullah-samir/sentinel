@@ -22,7 +22,7 @@ def _why(m: Model) -> str:
     lacking = net_sheets.lacks(m)
     if lacking == "internet" and not m.fault:       # whether the router answers is not known yet
         return "The Pi is connected, but the internet does not answer."
-    if lacking or m.network.internet:
+    if net_sheets.state(m)[0] != "unknown":
         return net_sheets.MISSING.get(lacking, "")
     if m.provisioning.on is False:
         return "Only Provisioning checks the internet, and it is switched off."

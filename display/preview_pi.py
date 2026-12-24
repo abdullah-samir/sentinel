@@ -118,3 +118,5 @@ def add(show, over) -> None:
     over("system-power-scan", lambda: scrolled(pi_sheets.Power(), 9, busy), busy)
     over("system-power-not-set-up", pi_sheets.Power, replace(fine, powers=()))
     over("system-shutting-down", lambda: pi_sheets.GOING["off"], fine)
+    over("system-dashboard-restarted", lambda: Message("Restarted", (
+        actions_pi.ANSWERS_SOON,), good=True), fine)

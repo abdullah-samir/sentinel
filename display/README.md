@@ -26,9 +26,9 @@ nothing just now.
 The pages, in this order:
 
 * **System**, where the panel starts: *All pages*, the power supply and the internet (both are
-  described below), health, stuck buttons, addresses, and the rows *Services*, *Screen* (when it
-  goes dark, and whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or
-  off*.
+  described below), health, stuck buttons, addresses, and the rows *Services* (above the health
+  while one is down), *Screen* (when it goes dark, and whether the end of a scan lights it up), *Set
+  up buttons*, *About* and *Restart or off*.
 * **Network**: the internet with *Restart* and *Dropouts* (see below), the Wi-Fi's signal, the
   addresses and every interface.
 * **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
@@ -74,7 +74,7 @@ screen goes dark and shows, as far as it is known: the time; the last scan's gra
 many devices there are and how many of them to check, or how far the running scan is; and in small
 the address with the Wi-Fi's strength, the internet (globe) or how often it was lost today, the
 temperature, the supply (bolt), the free disk space, both hotspots with the number of devices in
-them, and the next planned scan.
+them (the phone is the one of Provisioning), and the next planned scan.
 What needs somebody is large and in colour: low voltage, heat, no internet, a full disk or memory, a
 service that is down. Two of them fit; the most urgent come first. The picture moves a little every
 minute, so that nothing burns in. It is drawn once a minute, and at once when something begins or
@@ -87,15 +87,18 @@ answer, no internet behind it, names (DNS) that are not found, or a sign-in on a
 it works is known only while the provisioning service runs.
 **Restart** on the page Network (hold OK) brings the connection back without a restart of the Pi. It
 has to be installed once ([deploy/README.md](../deploy/README.md#restart-network-on-the-panel)).
-Meanwhile System and the idle screen say "Reconnecting". At the end the screen lights up and says
-what has helped, or what to do. *Dropouts* counts the times without internet: the number today, the
-last three, and with OK the last twenty with what was missing.
+Meanwhile System and the idle screen say "Reconnecting". That takes four minutes at most, and longer
+only when the Wi-Fi driver hangs. At the end the screen lights up and says what has helped, or what
+to do. *Dropouts* counts the times without internet: the number today, the last three, and with OK
+the last twenty with what was missing.
 
 **The power supply.** The Pi's firmware tells of four things, whether they are so now and whether
 they have been since the start: low voltage, a throttled processor, a limit on its speed, and too
 much heat. The row on System names those that there were, or says "fine"; "unknown" means that the
-firmware did not answer. OK opens what each one means, what to do, and how often and when it was
-noticed, also before the last restart. Why it happened, nobody can tell from this.
+firmware did not answer. The firmware forgets them when the Pi starts again, so what the panel had
+noticed until then stays in the row for a day, with its time. OK opens what each one means, what to
+do, and how often and when it was noticed, also before the last restart. Why it happened, nobody can
+tell from this.
 
 **The first start.** The software cannot know which button sits where. Press any button, then
 the five it asks for, try them, and hold OK to save. The answer is kept in
@@ -140,11 +143,12 @@ Only `display/actions.py` and `display/actions_pi.py` change anything outside th
   light has gone out.
 * **Restart** on the page Network starts `sentinel-network-restart.service`, a part of its own that
   works as root and takes nothing from the panel. It goes up in steps and stops at the first that
-  helps: the uplink connects again; the network services restart; the driver of the built-in
-  Wi-Fi is loaded again. The page shows the step, the time and the result, also after a restart of
-  the panel. While a scan or an update of the data runs, a question comes first, because both use
-  the network. The rule is `deploy/polkit/52-sentinel-panel-network.rules`: only this unit, only its
-  start. A network that is saved is never changed by it.
+  helps: the uplink connects again; the network services restart (not when only the internet behind
+  the router is gone); the driver of the built-in Wi-Fi is loaded again. The page shows the step, the
+  time and the result, also after a restart of the panel. While a scan or an update of the data runs,
+  a question comes first, because both use the network. The rule is
+  `deploy/polkit/52-sentinel-panel-network.rules`: only this unit, only its start, and only while it
+  is installed. A network that is saved is never changed by it.
 * **The end of a scan.** While one runs, whoever started it, holding OK for 1.5 s asks it to
   stop, as the dashboard's Stop button and `sentinel stop` do. The panel says "Stopping" until
   the tool that is running lets go; what the scan has found by then is kept.
@@ -174,7 +178,7 @@ delete the file and start the panel again.
 * **Dropouts.** What is over within 20 seconds is none, nor is a *Restart*, nor the first two
   minutes after the start of the Pi. While one lasts, its length is noted every five minutes. All of
   this comes from what the panel reads anyway, with one exception: while the router answers but the
-  internet does not, the panel opens a connection to two public addresses and looks up one name,
+  internet does not, the panel opens a connection to two public addresses and looks up two names,
   once a minute at most. Nothing else can tell "no internet" from "no names".
 * **Power supply.** Low voltage is looked for every two seconds, as often as the kernel does, and
   the other three once a minute or so. Only what happens while the panel runs is counted, and what

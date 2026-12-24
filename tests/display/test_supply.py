@@ -258,6 +258,21 @@ def test_the_row_on_system_says_now_and_since_the_start(bits, said):
     assert ("fine" in said) is (bits == 0)
 
 
+@pytest.mark.parametrize("seen, said", [
+    ({"voltage": Seen(3, 0, NOW - timedelta(minutes=22))}, "Low voltage | 13:45"),
+    ({"voltage": Seen(3, 0, NOW - timedelta(hours=23)),
+      "throttled": Seen(1, 0, NOW - timedelta(hours=2))},
+     "Low voltage | 15:07 | Throttled | 12:07"),
+    ({"voltage": Seen(3, 0, NOW - timedelta(hours=25))}, "Voltage, speed | fine"),
+    ({"voltage": Seen(3, 0, None)}, "Voltage, speed | fine"),
+    ({"voltage": Seen(3, 0, NOW + timedelta(hours=1))}, "Voltage, speed | fine")])
+def test_the_row_still_says_it_when_the_pi_has_started_again(seen, said):
+    """A Pi that goes off because of low voltage starts with a firmware that knows of nothing."""
+    assert f"| {said} |" in written("system", with_(0, seen))
+    text = written("system", with_(None, seen))
+    assert "Power supply | unknown" in text and "13:45" not in text
+
+
 def test_all_pages_comes_first_then_the_supply_and_it_opens(config):
     rig = Rig(config, with_(LOW, ONE)).begin()
     assert rig.app.page.name == "system" and rig.app.view().focus == "pages"
