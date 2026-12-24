@@ -345,11 +345,13 @@ def identify(scripts: Dict, ports: Iterable[Dict] = (), vendor: str = "",
                 if svc == key or svc == "_" + key:
                     set_device(label, conf, f"the host advertises the '{svc}' service over mDNS")
                     break
+            # A Home Assistant add-on announces its own name, not that of the machine.
+            program = svc == "esphomebuilder" or bool(txt.get("ha_addon"))
             for key in ("fn", "name", "friendly_name", "ty", "model", "md"):
                 if txt.get(key):
                     if key in ("ty", "model", "md"):
                         facts.setdefault("model", txt[key])
-                    else:
+                    elif not program:
                         add_name(txt[key], "mdns")
     model = str(facts.get("model") or "")
     if _APPLE_MODEL.fullmatch(model) and not looks_samba:     # (Samba can pose as any Mac)

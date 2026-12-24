@@ -39,9 +39,9 @@ categories ask for either gives an answer (see _SHOW_VERDICTS) or is on record a
 done, also when the gate or nmap's script database kept it from running, the port was no
 longer open, or the script crashed, gave up or ran out of time. What else a closed gate
 withheld is named in a ``refused`` note. The other way round, output that only says
-"nothing found" is no finding (see _NOTHING_FOUND). Whichever script calls a host
+"nothing found" is no finding (see core.nse.NOTHING_FOUND). Whichever script calls a host
 vulnerable makes an ``nse_vuln`` finding, one for the host if it judged the host as a
-whole; how serious it is, see _level. Where a script gave its verdict, good or bad, is on
+whole; how serious it is, see core.nse.judge. Where a script gave its verdict, good or bad, is on
 record in ``stats["nse"]["verdicts"]``: {script: {host: [ports]}}.
 
 SMALL DEVICES. A microcontroller (core.oui.is_small_device) has room for a handful of
@@ -90,12 +90,12 @@ from core.gating import offensive_gate_ok
 from core.module import Manifest, Module
 from core.nse import (ALL_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES,
                       CURATED_NSE_CATEGORIES, EXTERNAL_NSE_CATEGORIES,
-                      category_expression, must_be_forced, parse_nmap_xml,
-                      permitted_categories, resolve_scripts, script_db, script_is_vuln,
-                      select_scripts)
+                      SCRIPT_CRASHED, already_reported, category_expression, judge,
+                      must_be_forced, parse_nmap_xml, permitted_categories, record_verdict,
+                      resolve_scripts, says_nothing, script_db, script_is_vuln,
+                      select_scripts, verdicts)
 from core.registry import register
 from core.schema import Severity
-from core.vuln import db_path_for, open_db
 
 log = logging.getLogger("sentinel.red.nse_enum")
 
@@ -135,53 +135,15 @@ _HOSTNAME_RE = re.compile(
 # a range, and the resolver takes 0, 167772165 or 0x0a000005 for an address.
 _NUMERIC_LABEL_RE = re.compile(r"[0-9-]+|0[xX][0-9A-Fa-f]*")
 
-# How these scripts begin when they found nothing, or could not look (the texts are
-# nmap 7.95's). It is no finding: an operator would read past it, and because a finding
-# is identified by its script, "appears to be clean" would keep last run's "appears to
-# be infected" alive. Only a known text is dropped; anything else a script says stays.
-_NOTHING_FOUND: Dict[str, Tuple[str, ...]] = {
-    # Silent when nmap selects them by category. Naming a script raises its verbosity
-    # (nse_main.lua), and then these say so.
-    "http-iis-webdav-vuln": (
-        "Could not determine vulnerability", "WebDAV is DISABLED",
-        "WebDAV is ENABLED. Folder is NOT vulnerable", "WebDAV is ENABLED. Could not determine",
-        "WebDAV is ENABLED. Protected folder found but could not be exploited",
-        "WebDAV is ENABLED. No protected folder found"),
-    "http-malware-host": ("Host appears to be clean",),
-    "pjl-ready-message": ("No response from printer", "Error reading printer response"),
-    "smb-psexec": ("Can't find the service file",),
-    # Said however they were selected, most of them about nearly every host, web or SSH
-    # server.
-    "amqp-info": ("Unable to open connection", "ERROR: AMQP:handshake"),
-    "dns-brute": ("Can't guess domain", "DNS Brute-force hostnames: No results."),
-    "dns-nsec-enum": ("Can't determine domain", "No NSEC records found"),
-    "dns-nsec3-enum": ("Can't determine domain", "DNSSEC NSEC3 not supported"),
-    "http-csrf": ("Couldn't find any",),
-    "http-devframework": ("Couldn't determine the underlying framework",),
-    "http-dombased-xss": ("Couldn't find any",),
-    "http-errors": ("Couldn't find any",),
-    "http-feed": ("Couldn't find any",),
-    "http-stored-xss": ("Couldn't find any",),
-    "smb-enum-users": ("Couldn't find any",),
-    "sniffer-detect": ("Unknown (tests:",),
-    "ssh-auth-methods": ("Failed to connect",),
-    "ssh-publickey-acceptance": ("Accepted Public Keys: No public keys accepted",),
-    "ssh-run": ("Failed to specify credentials", "Failed to connect"),
-}
-# nmap's own words for a script that crashed.
-_SCRIPT_CRASHED = "ERROR: Script execution failed"
+# Said in front of the output of a script whose own words claim more than it can know.
+_NOTES: Dict[str, str] = {
+    "http-waf-detect": "The server answered a suspicious request differently from a normal one. "
+                       "That can be a filter (WAF/IPS) or just the server's own error handling. "
+                       "Script output: "}
 # Makes nmap's vulns library, which the vulnerability scripts report through, print its
 # verdict also when that is "NOT VULNERABLE". Otherwise a clean host and a script that nmap
 # stopped at --script-timeout look the same: no output, and no word about it.
 _SHOW_VERDICTS = ("--script-args", "vulns.showall")
-_VERDICT_RE = re.compile(
-    r"^[ \t]*(\S.*?)[ \t]*\n[ \t]*State: ((?:LIKELY |NOT )?VULNERABLE\b.*?|UNKNOWN\b.*?)[ \t]*$",
-    re.M)
-_CLEARED = "NOT VULNERABLE"
-_RISK_RE = re.compile(r"^[ \t]*Risk factor: (\w+)", re.M | re.I)
-_IDS_RE = re.compile(r"^[ \t]*IDs:(.*)$", re.M)
-_CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
-_LEVELS = (Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
 # The only ports nmap's SMB scripts try, wherever recon found the service (smb.lua, get_port).
 _SMB_PORTS = frozenset({139, 445})
 
@@ -439,56 +401,6 @@ def _declined(script) -> bool:
     return len(script) == 0 and (script.text or "").strip() == "false"
 
 
-@dataclass(frozen=True)
-class _Verdict:
-    """What a script says about one vulnerability, through nmap's vulns library."""
-    name: str
-    state: str           # "VULNERABLE", "VULNERABLE (Exploitable)", "LIKELY VULNERABLE", ...
-    risk: str            # "high" | "medium" | "low" | "" (not stated)
-    cves: Tuple[str, ...]
-
-    @property
-    def bad(self) -> bool:
-        return self.state.startswith(("VULNERABLE", "LIKELY"))
-
-    @property
-    def given(self) -> bool:
-        return self.bad or self.state.startswith(_CLEARED)
-
-
-def _verdicts(output: str) -> List[_Verdict]:
-    text = output or ""
-    starts = list(_VERDICT_RE.finditer(text))
-    out = []
-    for m, following in zip(starts, starts[1:] + [None]):
-        part = text[m.start():following.start() if following else len(text)]
-        risk, ids = _RISK_RE.search(part), _IDS_RE.search(part)
-        out.append(_Verdict(m[1], m[2], risk[1].lower() if risk else "", tuple(sorted(
-            {c.upper() for c in _CVE_RE.findall(ids[1])})) if ids else ()))
-    return out
-
-
-def _level(verdict: _Verdict, ratings: Iterable[str], exploited: bool) -> int:
-    """How bad it is that a script calls the host vulnerable, as an index of _LEVELS: the
-    risk it states or the CVSS `ratings` of its CVEs, whichever is worse, and medium
-    without either. "Likely" counts one step less; a hole that the script proved, or that
-    is `exploited` in the wild, is high at least."""
-    known = {verdict.risk, *ratings}
-    level = max((i for i, s in enumerate(_LEVELS) if s.value in known), default=1)
-    if verdict.state.startswith("LIKELY"):
-        return max(0, level - 1)
-    return max(level, 2) if exploited or "Exploitable" in verdict.state else level
-
-
-def _says_nothing(script_id: str, output: str) -> bool:
-    """True when a script's output reports no result at all (see _NOTHING_FOUND), or
-    verdicts of which none is bad (see _SHOW_VERDICTS)."""
-    text = (output or "").strip()
-    verdicts = _verdicts(text)
-    return (text in ("", "false") or text.startswith(_NOTHING_FOUND.get(script_id, ()))
-            or bool(verdicts) and not any(v.bad for v in verdicts))
-
-
 def _meta(xml_text) -> _Meta:
     if not xml_text or not str(xml_text).strip():
         return _Meta()
@@ -508,7 +420,7 @@ def _meta(xml_text) -> _Meta:
     scripts += [(None, sc) for sc in root.findall("host/hostscript/script")]
     return _Meta(
         parsed=True, hosts=len(hosts), timed_out=timed, open_ports=frozenset(open_ports),
-        prescan=tuple(p for p in pre if p[0] and not _says_nothing(*p)),
+        prescan=tuple(p for p in pre if p[0] and not says_nothing(*p)),
         records=frozenset((port, sc.get("id", "")) for port, sc in scripts),
         declined=frozenset((port, sc.get("id", "")) for port, sc in scripts if _declined(sc)))
 
@@ -1039,32 +951,32 @@ class NseEnum(Module):
                 continue
             at = [r.port] if r.port is not None else (askers.get(sid) or ports)
             vuln = script_is_vuln(sid)
-            verdicts = _verdicts(r.output)
-            given = any(v.given for v in verdicts)
+            found = verdicts(r.output)
+            given = any(v.given for v in found)
             declined = (r.port, sid) in meta.declined
-            crashed = r.output.startswith(_SCRIPT_CRASHED)
+            crashed = r.output.startswith(SCRIPT_CRASHED)
             if vuln and (crashed or (declined and r.output not in ("", "false"))):
                 self._no_answer(ctx, host, sid,
                                 f"crashed on {_service_names(host, at)}" if crashed else
                                 f"gave up on {_service_names(host, at)} ({r.output[:200]})",
                                 "error", evidence=f"nmap --script {sid}: {r.output[:200]}")
                 continue
-            if vuln and verdicts and not given:           # "UNKNOWN (unable to test)"
+            if vuln and found and not given:           # "UNKNOWN (unable to test)"
                 self._no_answer(ctx, host, sid,
                                 f"could not test {_service_names(host, at)}", "error")
                 continue
             if given:
-                self._answered(ctx, sid, host, at)
-            if declined or _says_nothing(sid, r.output):
+                record_verdict(ctx.store, sid, host, at)
+            if declined or says_nothing(sid, r.output):
                 ctx.log.debug("nse_enum: %s: %s found nothing: %r", host, sid, r.output[:120])
                 continue
             self._fact(ctx, {"host": host, "port": r.port, "type": "nse_script",
                              "script": sid, "hash": f"{host}:{r.port}:{sid}"}, 0.6)
-            if self._dup(ctx, host, r.port, sid):
+            if already_reported(ctx.store, host, r.port, sid):
                 continue
-            bad = [v for v in verdicts if v.bad]
+            bad = [v for v in found if v.bad]
             if bad:
-                kind, (severity, title, tags) = "nse_vuln", self._judge(ctx, bad, r.port)
+                kind, (severity, title, tags) = "nse_vuln", judge(ctx.config, bad, r.port)
             else:
                 # (a vulnerability script that gives no verdict is worth a look, not more)
                 kind, severity = (("nse_vuln", Severity.LOW) if vuln
@@ -1073,46 +985,12 @@ class NseEnum(Module):
                 tags = ["vuln"] if vuln else []
             ctx.store.add_finding(
                 module=self.manifest.name, type=kind, severity=severity, target=host,
-                title=title, detail=(r.output or "")[:1500], evidence=f"nmap --script {sid}",
+                title=title, detail=(_NOTES.get(sid, "") + (r.output or ""))[:1500],
+                evidence=f"nmap --script {sid}",
                 tags=["nse", sid, *tags]
                      + ([f"port:{r.port}"] if r.port is not None else []))
             n += 1
         return n
-
-    @staticmethod
-    def _answered(ctx, sid: str, host: str, ports: Iterable[int]) -> None:
-        """Keep on record that a script gave its verdict there, whatever it was: only that
-        tells "no longer vulnerable" from "did not run" in the next comparison."""
-        record = ctx.store.annotation("nse") or {}
-        hosts = record.setdefault("verdicts", {}).setdefault(sid, {})
-        hosts[host] = sorted({*hosts.get(host, ()), *ports})
-        ctx.store.annotate("nse", record)
-
-    @staticmethod
-    def _judge(ctx, bad: List[_Verdict], port: Optional[int]) -> Tuple[Severity, str, List[str]]:
-        """(severity, title, tags) for what one script calls vulnerable, the worst first."""
-        ratings: Dict[str, str] = {}
-        exploited = set()
-        try:
-            db = open_db(db_path_for(ctx.config))
-            if db is not None:
-                with db:
-                    for cve in {c for v in bad for c in v.cves}:
-                        info = db.cve_info(cve)
-                        ratings[cve] = str(info["cvss_severity"] or "").lower() if info else ""
-                        exploited |= {cve} if db.kev_for(cve) else set()
-        except Exception as e:  # noqa: BLE001 — the script's own word is enough
-            log.warning("nse_enum: no lookup in the vulnerability database: %s", e)
-        ranked = sorted(((_level(v, [ratings.get(c, "") for c in v.cves],
-                                 bool(exploited & set(v.cves))), v) for v in bad),
-                        key=lambda pair: -pair[0])
-        level, worst = ranked[0]
-        title = (("Likely: " if worst.state.startswith("LIKELY") else "") + worst.name[:150]
-                 + (f", and {len(bad) - 1} more" if len(bad) > 1 else "")
-                 + (f" ({port}/tcp)" if port is not None else ""))
-        cves = list(dict.fromkeys(c for _, v in ranked for c in v.cves))
-        return (_LEVELS[level], title,
-                ["vuln"] + (["kev"] if exploited else []) + [f"cve:{c}" for c in cves])
 
     def _emit_prescan(self, ctx, results) -> int:
         """Run-level (pre-scan) script output — what the ``broadcast`` category
@@ -1124,7 +1002,7 @@ class NseEnum(Module):
         for sid, output in results:
             self._fact(ctx, {"type": "nse_script", "script": sid, "target": target,
                              "hash": f"{target}::{sid}"}, 0.6)
-            if self._dup(ctx, target, None, sid):
+            if already_reported(ctx.store, target, None, sid):
                 continue
             ctx.store.add_finding(
                 module=self.manifest.name, type="nse_info", severity=Severity.INFO,
@@ -1201,13 +1079,6 @@ class NseEnum(Module):
                         source_module=self.manifest.name, confidence=conf)
         except Exception:  # noqa: BLE001
             pass
-
-    def _dup(self, ctx, host, port, script_id) -> bool:
-        for f in ctx.store.findings():
-            if (f.target == host and script_id in (f.tags or [])
-                    and (port in (None, "") or f"port:{port}" in (f.tags or []))):
-                return True
-        return False
 
     def _run_target(self, ctx) -> str:
         """The RUN's target — for a triggered task ``ctx.target`` is one host."""

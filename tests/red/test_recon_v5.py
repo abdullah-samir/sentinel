@@ -1798,3 +1798,179 @@ def test_the_readout_is_right_for_one_host_and_without_ping(tmp_path):
     assert "ARP sweeps" in text("10.0.0.0/24")["discovery"]
     assert text("10.0.0.0/24", nmap_pn=True)["identity"] is False      # no names under -Pn
     assert text("10.0.0.5", nmap_pn=True)["identity"] is True
+
+
+# --- what the scripts said ----------------------------------------------------------
+_SLOWLORIS = ("\n  VULNERABLE:\n  Slowloris DOS attack\n    State: LIKELY VULNERABLE\n"
+              "    IDs:  CVE:CVE-2007-6750\n" + "      Slowloris keeps connections open.\n" * 90)
+_CRASHED = "ERROR: Script execution failed (use -d to debug)"
+_NO_SV = "\n  WARNING: this script depends on Nmap's service/version detection (-sV)\n"
+
+
+def _scripted(tmp_path, tcp, hostscript=None):
+    """Recon's final record of one host whose ports had these scripts run on them."""
+    ctx, m = make_ctx(tmp_path), ReconNmap()
+    sc = FakeScanner({"10.0.0.8": _fh({p: {**_open("http"), "script": scripts}
+                                       for p, scripts in tcp.items()}, hostscript=hostscript)})
+    return ctx, lambda: m._record_host(ctx, sc, "10.0.0.8", False)
+
+
+def test_a_script_that_calls_a_host_vulnerable_makes_one_finding(tmp_path):
+    ctx, record = _scripted(tmp_path, {80: {"http-slowloris-check": _SLOWLORIS}})
+    record(), record()                                   # a rescan does not repeat it
+    f, = [f for f in ctx.store.findings() if f.type == "nse_vuln"]
+    assert (f.title, f.severity) == ("Likely: Slowloris DOS attack (80/tcp)", "low")
+    assert f.tags == ["nse", "http-slowloris-check", "vuln", "cve:CVE-2007-6750", "port:80"]
+    assert f.evidence == "nmap --script http-slowloris-check"
+    assert ctx.store.annotation("nse") == {
+        "verdicts": {"http-slowloris-check": {"10.0.0.8": [80]}}}
+    assert "http-slowloris-check (80/tcp)" in _assets(ctx)["10.0.0.8"].scripts
+
+
+def test_a_verdict_beyond_the_cut_of_the_stored_text_counts(tmp_path):
+    late = "x" * 3000 + "\n  VULNERABLE:\n  Hole\n    State: VULNERABLE\n"
+    ctx, record = _scripted(tmp_path, {}, [{"id": "smb-vuln-zz", "output": late}])
+    record()
+    assert [f.title for f in ctx.store.findings() if f.type == "nse_vuln"] == ["Hole"]
+
+
+def test_an_interim_record_gives_no_verdict_yet(tmp_path):
+    ctx, m = make_ctx(tmp_path), ReconNmap()
+    sc = FakeScanner({"10.0.0.8": _fh({80: {**_open("http"), "script": {
+        "http-slowloris-check": _SLOWLORIS, "http-vuln-cve2099-0001": _CRASHED}}})})
+    m._emit(ctx, "10.0.0.8", m._collect(ctx, sc, "10.0.0.8"), findings=False)
+    assert ctx.store.findings() == [] and ctx.store.annotation("nse") is None
+
+
+def test_script_output_without_a_result_is_not_shown_as_a_fact(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.nse.script_db", lambda path="": {
+        "http-vuln-cve2099-0001": frozenset({"vuln"}), "http-backup-finder": frozenset({"safe"})})
+    clean = "\n  NOT VULNERABLE:\n  Hole\n    State: NOT VULNERABLE\n"
+    ctx, record = _scripted(tmp_path, {80: {
+        "http-vuln-cve2099-0001": _CRASHED, "http-backup-finder": _CRASHED,
+        "http-security-headers": "", "http-malware-host": "false", "unusual-port": _NO_SV,
+        "http-server-header": "<empty>", "http-title": "ERROR: no such page",
+        "http-zz-hole": clean, "http-date": "Thu, 01 Jan 2099"}},
+        [{"id": "msrpc-enum", "output": "Could not negotiate a connection:SMB: ERROR"},
+         {"id": "smb-mbenum", "output": "\n  ERROR: Failed to connect to browser service"},
+         {"id": "smb2-time", "output": "date: 2099-01-01"}])
+    record()
+    a = _assets(ctx)["10.0.0.8"]
+    assert set(a.scripts) == {"http-title (80/tcp)", "http-zz-hole (80/tcp)", "http-date (80/tcp)",
+                              "smb2-time"}
+    assert a.http == {"title": "ERROR: no such page"}            # the page's own words
+    # Only the vulnerability check leaves a gap worth a note, and that is no module error.
+    f, = [f for f in ctx.store.findings() if f.type != "open_service"]
+    assert (f.type, f.severity, f.title) == ("module_status", "info",
+                                             "NSE vulnerability check not done")
+    assert f.detail.startswith("http-vuln-cve2099-0001 crashed on 10.0.0.8:80 during recon.")
+
+
+def test_a_vulnerability_check_that_could_not_test_leaves_a_note(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.nse.script_db", lambda path="": {"http-zz-hole": frozenset({"vuln"})})
+    unknown = "\n  VULNERABLE:\n  Hole\n    State: UNKNOWN (unable to test)\n"
+    ctx, record = _scripted(tmp_path, {80: {"http-zz-hole": unknown}})
+    record()
+    f, = [f for f in ctx.store.findings() if f.type != "open_service"]
+    assert (f.type, f.title) == ("module_status", "NSE vulnerability check not done")
+    assert "gave up on 10.0.0.8:80 (VULNERABLE: Hole State: UNKNOWN (unable to test))" in f.detail
+    assert not _assets(ctx)["10.0.0.8"].scripts and ctx.store.annotation("nse") is None
+
+
+def test_an_uptime_shorter_than_the_host_was_seen_is_dropped(tmp_path):
+    import time
+
+    from core import nmap_xml
+    seen = time.time() - 7200                            # it first answered two hours ago
+
+    def uptime(booted, known=True):
+        ctx = make_ctx(tmp_path)
+        ctx.store.set("recon.first_seen", {"10.0.0.8": seen} if known else {})
+        fh = _fh({22: _open("ssh")})
+        fh["uptime"] = {"seconds": "131", "lastboot": time.ctime(booted) if booted else ""}
+        sc = FakeScanner({"10.0.0.8": fh})
+        sc._sentinel_extras = nmap_xml.NmapRun(hosts={"10.0.0.8": nmap_xml.HostExtra(
+            uptime_s=131)})
+        merged = recon_mod._MergedScan([sc], ReconNmap._extras, only="10.0.0.8")
+        rec = ReconNmap()._collect(ctx, merged, "10.0.0.8")
+        return (rec["extra"].get("nmap") or {}).get("uptime_s")
+    assert uptime(seen + 7000) is None
+    assert uptime(seen - 86400) == 131 and uptime(seen + 20) == 131
+    assert uptime(seen + 7000, known=False) == 131 and uptime(None) == 131    # nothing to compare
+
+
+def test_the_time_of_the_first_answer_is_kept_for_the_whole_run(tmp_path, monkeypatch):
+    import time
+    before = time.time()
+    ctx, _net, _ = _run(tmp_path, monkeypatch, _lan_hosts(10), dict(NET3))
+    first = ctx.store.get("recon.first_seen")
+    assert set(first) >= {GW, "10.0.0.10"} and all(before <= t <= time.time() + 60
+                                                   for t in first.values())
+
+
+def test_the_class_of_a_borrowed_gadget_name_is_no_answer(tmp_path, monkeypatch):
+    guess = "Ubiquiti USW-Flex switch (lwIP 2.1.0 - 2.2.0)"
+
+    def device(maker):
+        monkeypatch.setattr(ReconNmap, "_vendor", lambda self, *a, **k: maker)
+        rec = ReconNmap()._collect(make_ctx(tmp_path), FakeScanner({"10.0.0.8": FakeHost(
+            state="up", addresses={"ipv4": "10.0.0.8", "mac": "02:00:00:00:00:08"},
+            osmatch=_osmatch(guess, "switch"))}), "10.0.0.8")
+        return rec["device"]["device_type"], rec["device"]["device_confidence"]
+    assert device("Some Appliance Maker") == ("IoT device", "medium")
+    assert device("Ubiquiti Inc") == ("Switch", "high")          # that is what it is
+
+
+# --- a device that changes its address during the scan ------------------------------
+def _joins(tmp_path, monkeypatch, macs):
+    """The hosts of NET3, and `macs` {address: MAC} that join during the service pass."""
+    lan_hosts = _lan_hosts(10, 11)
+    for ip, addr in macs.items():
+        lan_hosts[ip] = {"mac": addr, "broadcast": False, "unicast": False}
+
+    def prep(ctx, lan, net):
+        def on_call(kind, hosts, args):
+            if kind == "services":
+                lan.table.update({ip: (addr, "REACHABLE") for ip, addr in macs.items()})
+            return None
+        net.on_call = on_call
+    ctx, _net, _ = _run(tmp_path, monkeypatch, lan_hosts, dict(NET3), prep=prep,
+                        nmap_fast=False, nmap_discovery_plan="thorough")
+    return ctx, {f.type: f for f in ctx.store.findings()}
+
+
+def test_a_known_device_at_a_new_address_did_not_appear(tmp_path, monkeypatch):
+    ctx, found = _joins(tmp_path, monkeypatch, {"10.0.0.20": mac(10), "10.0.0.21": mac(21)})
+    assert "10.0.0.21" in found["host_late"].detail and "10.0.0.20" not in found["host_late"].detail
+    assert found["host_late"].title.startswith("1 host(s)")
+    moved = found["known_host_moved"]
+    assert "the device at 10.0.0.10 was later also seen at 10.0.0.20" in moved.detail
+    assert "repeater" in moved.detail                     # it may be another device after all
+    assert moved.title.startswith("1 device(s)") and moved.evidence == "moved=10.0.0.10>10.0.0.20"
+    rec = ctx.store.annotation("recon")
+    assert rec["late"] == ["10.0.0.20", "10.0.0.21"] and rec["moved"] == {"10.0.0.20": "10.0.0.10"}
+    assert {"10.0.0.10", "10.0.0.20"} <= set(_assets(ctx))        # both records stay
+
+
+def test_a_repeaters_mac_does_not_make_two_devices_one(tmp_path, monkeypatch):
+    _ctx, found = _joins(tmp_path, monkeypatch, {"10.0.0.20": mac(10), "10.0.0.21": mac(10)})
+    assert "known_host_moved" not in found
+    assert found["host_late"].title.startswith("2 host(s)")
+
+
+def test_a_device_that_moved_did_not_fall_asleep(tmp_path):
+    def said(moved):
+        ctx, m = make_ctx(tmp_path), ReconNmap()
+        m._sweep_timeouts, m._no_first, m._not_finished = [], set(), []
+        m._dropped_off, m._went_quiet, m._tripped_before = [], set(), False
+        m._full_silent, m._not_swept_note = ["10.0.0.7", "10.0.0.9"], ""
+        m._no_arp, m._no_reply = [], []
+        m._sweep_gaps(ctx, "10.0.0.0/24", {}, moved)
+        f, = ctx.store.findings()
+        assert f.title.startswith("2 host(s)")
+        assert "unknown, not closed: 10.0.0.7, 10.0.0.9." in f.detail
+        return f.detail
+    assert said({}).endswith(" A device that fell asleep does that.")
+    both = said({"10.0.0.3": "10.0.0.7"})
+    assert "10.0.0.7 at 10.0.0.3." in both and both.endswith("fell asleep does that too: 10.0.0.9.")
+    assert "asleep" not in said({"10.0.0.3": "10.0.0.7", "10.0.0.5": "10.0.0.9"})

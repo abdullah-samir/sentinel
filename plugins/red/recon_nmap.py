@@ -68,6 +68,8 @@ from core.device_kinds import is_small_system, system_name
 from core.hostdisc import WIFI_CEILING
 from core.identity import clean_text
 from core.module import Module, Manifest
+from core.nse import (SCRIPT_CRASHED, already_reported, checks_vuln, judge, record_verdict,
+                      says_nothing, script_failed, verdicts)
 from core.oui import is_small_device, maker_for
 from core.registry import register
 from core.schema import Severity, run_networks
@@ -239,6 +241,26 @@ _NMAP_TYPE_LABELS = {
 
 
 _GENERIC_NMAP_TYPES = frozenset({"general purpose", "specialized"})
+
+
+def _tells_something(sid: str, output) -> bool:
+    """Is a script's output a fact about the host, not a crash or "nothing found"? A verdict
+    always is."""
+    out = str(output or "")
+    return any(v.given for v in verdicts(out)) \
+        or not (script_failed(sid, out) or says_nothing(sid, out))
+
+
+_MAX_CLOCK_ERROR_S = 60      # nmap rounds, and first answers are only known to the second
+
+
+def _booted_at(uptime) -> Optional[float]:
+    """When the host started, by nmap's own calculation ({"lastboot": "Thu Jan  1 12:00:00
+    2099"}, local time), as seconds since the epoch. None when it does not say."""
+    try:
+        return time.mktime(time.strptime(uptime["lastboot"], "%a %b %d %H:%M:%S %Y"))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 def _truncate(s: str, limit: int = _SCRIPT_MAX) -> str:
@@ -1280,8 +1302,9 @@ class _MergedScan:
                     if v not in _EMPTY and merged.get(k) in _EMPTY:
                         merged[k] = v
                 cur[key] = merged
-        if not cur.get("osmatch") and data.get("osmatch"):
-            cur["osmatch"] = data.get("osmatch")
+        for key in ("osmatch", "uptime"):
+            if not cur.get(key) and data.get(key):
+                cur[key] = data.get(key)
         scripts = [hs for hs in (data.get("hostscript") or [])
                    if isinstance(hs, dict) and hs.get("id")]
         if scripts:
@@ -1953,6 +1976,7 @@ class ReconNmap(Module):
         self._stage3_dropped = 0             # hosts the service pass OMITTED
         self._host_errors = 0                # hosts a per-host error forced us to skip
         self._campaign = None
+        self._disc_started = time.time()     # what first_seen_s counts from
         self._evidence: Dict[str, object] = {}
         self._disc_names: Dict[str, str] = {}
         self._sweep_errors: List[dict] = []
@@ -2300,6 +2324,7 @@ class ReconNmap(Module):
                 should_stop=lambda: self._stopped(ctx),
                 hold=None if classic else getattr(ctx, "hold", None))
             self._campaign = camp
+            self._disc_started = time.time()
             return camp.run(), state["error"]
         except Exception as e:  # noqa: BLE001 — discovery must never crash a run
             ctx.log.warning("recon: host discovery campaign unavailable (%s); nmap "
@@ -2309,6 +2334,7 @@ class ReconNmap(Module):
     def _record_discovery(self, ctx, hosts: List[str]) -> None:
         """Every host stage 1 found is an asset AT ONCE, with how it was found — a
         host can no longer vanish because a later stage could not reach it."""
+        first_seen = dict(ctx.store.get("recon.first_seen") or {})     # by the clock, per run
         for ip in hosts:
             ev = self._evidence.get(ip)
             if ev is None or self._is_local_ip(ctx, ip):
@@ -2329,8 +2355,10 @@ class ReconNmap(Module):
                 if name:
                     fields["hostname"] = name
                 ctx.store.add_asset(ip=ip, **fields)
+                first_seen.setdefault(ip, self._disc_started + float(ev.first_seen_s))
             except Exception as e:  # noqa: BLE001 — one odd record must not stop the scan
                 ctx.log.debug("recon: could not record discovered host %s: %s", ip, e)
+        ctx.store.set("recon.first_seen", first_seen)
 
     def _vendor(self, ctx, mac: str) -> str:
         """MAC vendor, '' when unknown (the kernel's neighbour table — where most
@@ -3497,7 +3525,8 @@ class ReconNmap(Module):
                         + _concise_error(self._sweep_errors[-1].get("exc"))),
                 evidence=f"failed_sweep_calls={len(self._sweep_errors)}; tiers={','.join(tiers)}",
                 tags=["recon", "two-phase", "partial"])
-        self._sweep_gaps(ctx, target, plan)
+        moved = self._moved(ctx, tot.get("late") or [])
+        self._sweep_gaps(ctx, target, plan, moved)
         small = self._narrowed_hosts()["small_devices_spared"]
         if small:
             ctx.store.add_finding(
@@ -3559,7 +3588,8 @@ class ReconNmap(Module):
                 final = res
             quiet = set(tot["unswept"]) | set(tot["unanswered"])
             self._discovery_findings(ctx, target, final, late=tot.get("late") or [],
-                                     answered=[h for h in hosts if h not in quiet])
+                                     answered=[h for h in hosts if h not in quiet],
+                                     new_address=moved)
             res = final
         self._annotate(ctx, target, plan, res, multi, timings, t_all, tot)
         ctx.log.info("recon: complete (two-phase) — %d host(s) up, %d open service(s)"
@@ -3578,7 +3608,29 @@ class ReconNmap(Module):
             return []
         return sorted(set((tot or {}).get("unswept") or []) - self._port_asked, key=_ip_sort_key)
 
-    def _sweep_gaps(self, ctx, target: str, plan: dict) -> None:
+    @staticmethod
+    def _moved(ctx, late: List[str]) -> Dict[str, str]:
+        """The `late` addresses (in the order they appeared) of a device that this scan had
+        already found at another one: {late address: the one before}. A hardware address that
+        speaks for several devices, as a repeater's does, says nothing about them."""
+        try:
+            from core.device_match import Sighting, clean_mac, shared_macs
+            seen = [Sighting(0, 0.0, a.ip, clean_mac(a.mac), asset=dataclasses.asdict(a))
+                    for a in ctx.store.assets() if a.kind == "host" and a.mac]
+            shared = shared_macs(seen)
+            macs = {s.ip: s.mac for s in seen if s.mac and s.mac not in shared}
+            holder = {mac: ip for ip, mac in macs.items() if ip not in late}
+            moved = {}
+            for ip in late:
+                if ip in macs and holder.setdefault(macs[ip], ip) != ip:
+                    moved[ip] = holder[macs[ip]]
+            return moved
+        except Exception as e:  # noqa: BLE001 — wording only
+            ctx.log.debug("recon: could not tell which devices moved: %s", e)
+            return {}
+
+    def _sweep_gaps(self, ctx, target: str, plan: dict,
+                    moved: Optional[Dict[str, str]] = None) -> None:
         """Say on which hosts the port sweep did not get through all its ports, and why."""
         def note(key, hosts, title, detail, severity=Severity.LOW, kind="module_status",
                  tags=("coverage",)):
@@ -3624,11 +3676,19 @@ class ReconNmap(Module):
                  f"works: {_names(quiet)}.", tags=("side-effect",))
         mute = set(self._full_silent)
         if mute:
+            left = {old: new for new, old in (moved or {}).items() if old in mute}
+            asleep = mute - set(left)
             note("long_sweep_no_answer", mute,
                  f"{len(mute)} host(s) did not answer the long port sweep",
                  "These hosts answered the first, most important ports and nothing during the "
-                 "sweep of the whole range, as a device does that fell asleep. Their ports "
-                 f"outside that first list are unknown, not closed: {_names(mute)}.")
+                 "sweep of the whole range. Their ports outside that first list are unknown, "
+                 f"not closed: {_names(mute)}."
+                 + (" Later in the scan the same device was seen at another address, so it "
+                    "probably got a new one: " + ", ".join(
+                        f"{old} at {left[old]}" for old in sorted(left, key=_ip_sort_key)[:40])
+                    + "." if left else "")
+                 + (" A device that fell asleep does that"
+                    + (f" too: {_names(asleep)}." if left else ".") if asleep else ""))
         if self._not_swept_note:
             ctx.store.add_finding(
                 module=self.manifest.name, type="module_status", severity=Severity.INFO,
@@ -3732,7 +3792,8 @@ class ReconNmap(Module):
             evidence="discovery_failed=" + ",".join(specs[:20]),
             tags=["recon", "discovery", "coverage"])
 
-    def _discovery_findings(self, ctx, target: str, res, late=(), answered=()) -> None:
+    def _discovery_findings(self, ctx, target: str, res, late=(), answered=(),
+                            new_address: Optional[Dict[str, str]] = None) -> None:
         """What stage 1 learned that a reader should know. Only for a real multi-method
         campaign (an on-link target): for a routed target discovery is one nmap pass,
         as it always was, and there is nothing to add."""
@@ -3820,7 +3881,22 @@ class ReconNmap(Module):
                             "could not be checked: " + ", ".join(loose[:40])),
                     evidence="unconfirmed=" + ",".join(loose[:60]),
                     tags=["recon", "discovery"])
-            late = sorted(set(late or []), key=_ip_sort_key)
+            if new_address:
+                new = sorted(new_address, key=_ip_sort_key)
+                ctx.store.add_finding(
+                    module=self.manifest.name, type="known_host_moved", severity=Severity.INFO,
+                    target=target,
+                    title=f"{len(new)} device(s) seen at another address during the scan",
+                    detail=("The same hardware address turned up at a second address, usually "
+                            "because the device got a new DHCP lease, so these are not listed "
+                            "as hosts that appeared: " + "; ".join(
+                                f"the device at {new_address[ip]} was later also seen at {ip}"
+                                for ip in new[:40])
+                            + ". A Wi-Fi repeater that answers for a device behind it, or ARP "
+                              "spoofing, can look the same."),
+                    evidence="moved=" + ",".join(f"{new_address[ip]}>{ip}" for ip in new[:60]),
+                    tags=["recon", "discovery"])
+            late = sorted(set(late or []) - set(new_address or {}), key=_ip_sort_key)
             if late:
                 ctx.store.add_finding(
                     module=self.manifest.name, type="host_late", severity=Severity.INFO,
@@ -3899,6 +3975,8 @@ class ReconNmap(Module):
                 "versions_only": sorted(set(self._versions_only), key=_ip_sort_key),
                 "gently_paced": sorted(set(self._gentle), key=_ip_sort_key),
                 "late": sorted(set(tot.get("late") or []), key=_ip_sort_key),
+                # of these, the ones that are a device already found: {address: earlier one}
+                "moved": self._moved(ctx, tot.get("late") or []),
                 "named": int(self._named),
                 "failed_sweep_calls": len(self._sweep_errors),
                 # whose ports those calls were about; None = not known (a raw target)
@@ -4009,8 +4087,19 @@ class ReconNmap(Module):
         # backfill so a port is processed identically wherever it came from.
         port_details: List[dict] = []
         scripts: dict = {}
+        vulns: List[tuple] = []                # (script, port, proto, output) with a verdict
+        undone: List[tuple] = []               # vulnerability checks that could not look
         responsive_port = False
         seen: set = set()                      # (proto, port) already ingested
+
+        def _heard(sid: str, output, port: Optional[int] = None, proto: str = "tcp") -> None:
+            out = str(output or "")
+            if any(v.given for v in verdicts(out)):            # read before it is cut
+                vulns.append((sid, port, proto, out))
+            elif (script_failed(sid, out) or verdicts(out)) and checks_vuln(sid):
+                undone.append((sid, port, proto, out))
+            if _tells_something(sid, out):
+                scripts[sid if port is None else f"{sid} ({port}/{proto})"] = _truncate(out)
 
         def _ingest(proto: str, raw_port, info: dict, extras=hx) -> None:
             nonlocal responsive_port
@@ -4028,7 +4117,7 @@ class ReconNmap(Module):
             pscripts = info.get("script") or {}     # per-port NSE output, when scripts ran
             if isinstance(pscripts, dict):
                 for sid, out in pscripts.items():
-                    scripts[f"{sid} ({port}/{proto})"] = _truncate(out)
+                    _heard(sid, out, port, proto)
 
         for proto in data.all_protocols():
             if proto not in ("tcp", "udp", "sctp"):
@@ -4066,7 +4155,7 @@ class ReconNmap(Module):
         # host-level NSE scripts (e.g. smb-os-discovery, nbstat) when scripts ran
         for hs in (data.get("hostscript") or []):
             if isinstance(hs, dict) and hs.get("id"):
-                scripts[hs["id"]] = _truncate(hs.get("output", ""))
+                _heard(hs["id"], hs.get("output", ""))
 
         responded = (responsive_port or there or bool(hostname) or bool(os_guess)
                      or ev is not None or (hx is not None and hx.responded()))
@@ -4127,8 +4216,10 @@ class ReconNmap(Module):
         device = infer_device_type(open_ports, services, vendor,
                                    nmap_os_type=nmap_os_type, nmap_matched=bool(osmatch))
         # nmap's catch-all classes ("general purpose", "specialized") say almost
-        # nothing: they must not outrank an answer that names the kind of device.
-        generic = bool(osmatch) and nmap_os_type.strip().lower() in _GENERIC_NMAP_TYPES
+        # nothing: they must not outrank an answer that names the kind of device. Neither
+        # does the class of a gadget nmap only borrowed the name of (see system_name).
+        generic = bool(osmatch) and (nmap_os_type.strip().lower() in _GENERIC_NMAP_TYPES
+                                     or system_name(os_guess, vendor) != os_guess)
         if generic and "windows" in os_guess.lower():
             device = {"device_type": "Windows computer", "device_confidence": "high",
                       "device_reasoning": f"nmap OS fingerprint matched {os_guess}"}
@@ -4167,7 +4258,12 @@ class ReconNmap(Module):
             cpes = [c for c in hx.os_cpes if not (nmap_os_guess and c.startswith("cpe:/h:"))]
             if cpes:
                 seen_by_nmap["os_cpes"] = cpes[:8]
-            if hx.uptime_s is not None:
+            # Many systems start their TCP timestamps at a random value: a host that answered
+            # before it "started" shows that nmap's estimate is one of those.
+            booted = _booted_at(data.get("uptime"))
+            first_seen = (ctx.store.get("recon.first_seen") or {}).get(host)
+            if hx.uptime_s is not None and not (
+                    booted and first_seen and booted > first_seen + _MAX_CLOCK_ERROR_S):
                 seen_by_nmap["uptime_s"] = hx.uptime_s
             if hx.distance is not None:
                 seen_by_nmap["distance"] = hx.distance
@@ -4175,7 +4271,8 @@ class ReconNmap(Module):
                 extra["nmap"] = seen_by_nmap
         tls, http = _extract_tls_http(scripts)
         return {"open_ports": open_ports, "ports": port_details, "scripts": scripts,
-                "pending": pending, "mac": mac, "vendor": vendor, "hostname": hostname,
+                "pending": pending, "vulns": vulns, "undone": undone,
+                "mac": mac, "vendor": vendor, "hostname": hostname,
                 "os_guess": os_guess, "os_accuracy": os_accuracy, "device": device,
                 "tls": tls, "http": http, "extra": extra, "responded": responded,
                 "restored": restored, "fallback": fallback}
@@ -4186,6 +4283,7 @@ class ReconNmap(Module):
         if findings:
             for pf in rec["pending"]:
                 ctx.store.add_finding(module=self.manifest.name, **pf)
+            self._script_verdicts(ctx, host, rec)
         device = rec["device"]
         fields = dict(
             ip=host, alive=True, open_ports=rec["open_ports"],
@@ -4204,6 +4302,37 @@ class ReconNmap(Module):
                          len(rec["open_ports"]), device["device_type"],
                          device["device_confidence"])
         return len(rec["pending"])
+
+    def _script_verdicts(self, ctx, host: str, rec: dict) -> None:
+        """What the vulnerability checks among the scripts said, in the words and tags of
+        red.nse_enum, which then does not report the same thing again."""
+        for sid, port, proto, out in rec["vulns"]:
+            # A result about the host as a whole came through its SMB ports.
+            tcp = [port] if port is not None and proto == "tcp" else [
+                p for p in (139, 445) if port is None and p in rec["open_ports"]]
+            if tcp:
+                record_verdict(ctx.store, sid, host, tcp)
+            bad = [v for v in verdicts(out) if v.bad]
+            at = port if port is None or proto == "tcp" else f"{port}/{proto}"
+            if not bad or already_reported(ctx.store, host, at, sid):
+                continue
+            severity, title, tags = judge(ctx.config, bad, port, proto)
+            ctx.store.add_finding(
+                module=self.manifest.name, type="nse_vuln", severity=severity, target=host,
+                title=title, detail=out.strip()[:1500], evidence=f"nmap --script {sid}",
+                tags=["nse", sid, *tags] + ([f"port:{at}"] if at is not None else []))
+        for sid, port, proto, out in rec["undone"]:
+            where = host if port is None else f"{host}:{port}"
+            said = " ".join(out.split())
+            what = (f"crashed on {where}" if said.startswith(SCRIPT_CRASHED)
+                    else f"gave up on {where} ({said[:200]})")
+            # (a note, no error: the scan itself went well)
+            ctx.store.add_finding(
+                module=self.manifest.name, type="module_status", severity=Severity.INFO,
+                target=host, title="NSE vulnerability check not done",
+                detail=(f"{sid} {what} during recon. Unless a later step ran it again, it is "
+                        "not known whether the vulnerability is there."),
+                evidence=f"{where} nmap --script {sid}", tags=["recon", "nse", "coverage"])
 
     def _record_host(self, ctx, scanner, host: str, pn: bool, base_scanner=None):
         """Emit one Asset + per-service Findings for a host, or return None to

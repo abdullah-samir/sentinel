@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Dict, List, Tuple
 
+from core.device_kinds import judge, wording
 from core.module import Manifest, Module
 from core.oui import device_type_for, is_private_mac, is_rogue, maker_for, maker_lists
 from core.registry import register
@@ -117,6 +118,7 @@ class DeviceEnrich(Module):
         self._fact(ctx, {"type": "device", "hash": f"{h['ip']}:device",
                          "host": h["ip"], "vendor": vendor, "device_type": dtype,
                          "mac": h["mac"]}, 0.6)
+        label, why = self._described(ctx, h, vendor, dtype)
         rogue = 1 if is_rogue(vendor, expected) else 0
         if rogue:
             ctx.store.add_finding(
@@ -124,7 +126,7 @@ class DeviceEnrich(Module):
                 target=h["ip"],
                 title=f"Unexpected device vendor on {h['ip']}: {vendor}",
                 detail=f"Vendor {vendor!r}"
-                       + (f" (device type {dtype})" if dtype else "")
+                       + (f" (device type {label})" if label else "")
                        + " is not on the expected allow-list.",
                 evidence=f"mac={h['mac']} vendor={vendor}",
                 tags=["device", "rogue", f"vendor:{vendor}"]
@@ -133,12 +135,29 @@ class DeviceEnrich(Module):
             ctx.store.add_finding(
                 module=self.manifest.name, type="device_identified", severity=Severity.INFO,
                 target=h["ip"],
-                title=f"{h['ip']} — {vendor}" + (f" ({dtype})" if dtype else ""),
+                title=f"{h['ip']} — {vendor}" + (f" ({label})" if label else ""),
                 detail=f"MAC {h['mac']} -> {vendor}"
-                       + (f"; classified as {dtype}" if dtype else ""),
+                       + (f"; classified as {label}. {why}" if label else ""),
                 evidence=f"OUI {h['mac']} -> {vendor}",
                 tags=["device", f"vendor:{vendor}"] + ([f"device:{dtype}"] if dtype else []))
         return rogue
+
+    @staticmethod
+    def _described(ctx, h, vendor: str, dtype: str) -> Tuple[str, str]:
+        """(what the device is, why) in the words of the report and the asset page, which
+        weigh the scan's own label against the open ports and the maker. ("", "") when
+        nobody knows."""
+        asset = next((a for a in ctx.store.assets() if a.ip == h["ip"]), None)
+        network = ctx.store.annotation("network") or {}
+        kind, why = judge(
+            dtype, vendor, getattr(asset, "open_ports", ()), mac=h["mac"],
+            reasoning=getattr(asset, "device_reasoning", ""),
+            confidence=getattr(asset, "device_confidence", ""),
+            os_guess=getattr(asset, "os_guess", ""),
+            is_self=h["ip"] in (network.get("scanner_ips") or ()),
+            is_gateway=h["ip"] == network.get("gateway"))
+        label = wording(kind, dtype)
+        return label, why if label else ""
 
     def _mark_private(self, ctx, h, expected) -> int:
         """A self-assigned MAC: record that, and say so where it matters, i.e. when the

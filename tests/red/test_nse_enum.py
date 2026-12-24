@@ -25,7 +25,7 @@ from core.enrichment import EnrichmentOptions, options_for_profile, resolve_opti
 from core.kb import KnowledgeBase, RunKB
 from core.module import Manifest, Module
 from core.nse import (ALL_NSE_CATEGORIES, CRASH_TIER_NSE_CATEGORIES,
-                      DEFAULT_ON_NSE_CATEGORIES, must_be_forced, parse_nmap_xml,
+                      DEFAULT_ON_NSE_CATEGORIES, NOTHING_FOUND, must_be_forced, parse_nmap_xml,
                       select_scripts)
 from core.schema import RunResult
 from core.store import Store
@@ -567,6 +567,7 @@ _NOTHING_AND_SOMETHING = {
     "http-errors": (["Couldn't find any error pages."],
                     "Found the following error pages: \n  Error Code: 500"),
     "http-feed": (["Couldn't find any feeds."], "RSS (version 2.0): /feed/"),
+    "http-server-header": (["<empty>"], "nginx/1.24.0"),
     "http-stored-xss": (["Couldn't find any stored XSS vulnerabilities."],
                         "Found the following stored XSS vulnerabilities: \n  Payload: x"),
     "smb-enum-users": (["\n  Couldn't find any account names, sorry!\n"],
@@ -609,11 +610,34 @@ def test_nothing_found_is_not_a_finding_but_a_result_is(tmp_path, nmap, kbs, scr
 
 
 def test_the_nothing_found_table_is_complete_in_these_tests_and_cannot_silence_a_script():
-    assert set(ne._NOTHING_FOUND) == set(_NOTHING_AND_SOMETHING)
-    for script, phrases in ne._NOTHING_FOUND.items():
-        assert script not in _CATALOG                     # curated scripts are not filtered
+    assert set(NOTHING_FOUND) == set(_NOTHING_AND_SOMETHING)
+    for script, phrases in NOTHING_FOUND.items():
+        if script == "http-server-header":                # the one curated script: it says this
+            assert phrases == ("<empty>",)                # of a server that hides its banner
+            continue
+        assert script not in _CATALOG                     # the other curated ones are not filtered
         for phrase in phrases:                            # "" would match every output
             assert len(phrase) >= 12 and phrase == phrase.strip(), (script, phrase)
+
+
+def test_a_waf_is_a_possibility_not_a_fact(tmp_path, nmap, kbs):
+    said = "IDS/IPS/WAF detected:\n10.0.0.5:80/?p4yl04d=../../../etc/passwd"
+    (f,), _facts = _single_result(tmp_path, nmap, kbs, "http-waf-detect", said)
+    assert f.detail.startswith("The server answered a suspicious request differently")
+    assert "own error handling" in f.detail and f.detail.endswith(said)
+    assert (f.title, f.evidence) == ("NSE http-waf-detect on 10.0.0.5:80",
+                                     "nmap --script http-waf-detect")
+
+
+def test_what_recon_already_reported_is_not_reported_twice(tmp_path, nmap, kbs):
+    ctx, store = _ctx(tmp_path, kbs=kbs, nse_cats=["safe"])
+    _svc(ctx, "10.0.0.5", 80, "http")
+    store.add_finding(module="red.recon_nmap", type="nse_vuln", severity="low", target="10.0.0.5",
+                      title="Likely: Hole (80/tcp)", tags=["nse", "http-title", "vuln", "port:80"])
+    nmap.reply["10.0.0.5"] = _xml("10.0.0.5", {80: {"http-title": _bad("Hole")}})
+    NseEnum().run(ctx)
+    assert len(_of(store, "nse_vuln")) == 1
+    assert store.annotation("nse")["verdicts"] == {"http-title": {"10.0.0.5": [80]}}
 
 
 @pytest.mark.parametrize("returned", [
@@ -808,7 +832,7 @@ def test_a_vulnerable_verdict_is_as_serious_as_what_it_found(tmp_path, nmap, kbs
 def test_a_verdict_needs_no_vulnerability_database(tmp_path, nmap, kbs, monkeypatch):
     def broken(_path):
         raise RuntimeError("disk image is malformed")
-    monkeypatch.setattr(ne, "open_db", broken)
+    monkeypatch.setattr("core.nse.open_db", broken)
     (f,), _ = _single_result(tmp_path, nmap, kbs, "http-title",
                              _bad("Hole A", "IDs:  CVE:CVE-2099-0001", "Risk factor: High"))
     assert (f.type, f.severity, f.title) == ("nse_vuln", "high", "Hole A (80/tcp)")

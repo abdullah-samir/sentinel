@@ -1015,3 +1015,16 @@ def test_huge_outputs_are_processed_in_linear_time():
     # only the well-known ports were relabelled, out of all 65535 guesses
     table = {f"{port}/{proto}" for proto, port in KNOWN_SERVICES if proto == "tcp"}
     assert {k for k, v in res["services"].items() if v["source"] == "port-table"} == table - {"6053/tcp"}
+
+
+def test_an_add_on_does_not_name_the_machine_it_runs_on():
+    out = ("\n  6052/tcp esphomebuilder\n    friendly_name=0a1b2c3d-esphome\n    ha_addon=1\n"
+           "    Address=10.0.0.2\n")
+    for text in (out, out.replace("    ha_addon=1\n", ""),
+                 out.replace("esphomebuilder", "zz-tool")):
+        got = identify({"dns-service-discovery (5353/udp)": text}, address="10.0.0.2")
+        assert got["hostname"] == "" and got["names"] == []
+        assert got["facts"]["mdns_services"]                       # what it runs is still known
+    plain = out.replace("esphomebuilder", "zz-tool").replace("    ha_addon=1\n", "")
+    assert identify({"dns-service-discovery (5353/udp)": plain},
+                    address="10.0.0.2")["hostname"] == "0a1b2c3d-esphome"
