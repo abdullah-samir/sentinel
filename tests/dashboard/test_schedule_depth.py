@@ -32,6 +32,7 @@ from dashboard.app import create_app
 from dashboard.auth import hash_password
 from dashboard.config import DashConfig
 from display import actions
+from display.model import Request
 from plugins.red import recon_nmap as recon
 
 REPO = Path(__file__).resolve().parents[2]
@@ -132,7 +133,7 @@ class Appliance:
         return self.plan()
 
     def front_panel(self, workflow):
-        assert actions.quick_scan(self.cfg, NET).ok
+        assert actions.scan(self.cfg, Request(workflow, target=NET)).ok
         return self.plan()
 
 
@@ -193,8 +194,7 @@ def preferred_depth(appliance, monkeypatch):
 
 
 @pytest.mark.parametrize("workflow", list(WORKFLOWS))
-def test_every_starter_goes_as_deep_as_the_scan_page_offers(appliance, monkeypatch, workflow):
-    monkeypatch.setattr(actions, "SCAN", ("run", workflow))      # the panel itself: quick_recon
+def test_every_starter_goes_as_deep_as_the_scan_page_offers(appliance, workflow):
     offered, wanted = appliance.scan_page(workflow)
     assert wanted["enrichment"]["profile"] == offered == WORKFLOWS[workflow].get(
         "profile", "standard")
