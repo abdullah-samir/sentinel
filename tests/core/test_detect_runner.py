@@ -488,3 +488,17 @@ def test_a_port_that_is_no_web_server_keeps_its_record(tmp_path):
     _probe(tmp_path, fake, [_web("page")], "10.0.0.5", 3000, scheme="http", sure=False,
            store=store)
     assert store.assets()[0].ports == [record]
+
+
+@pytest.mark.parametrize("host, error, said", [
+    ("10.0.0.5", "http error: [Errno 111] Connection refused",
+     "10.0.0.5:3000 refused the connection"),
+    ("fd00::5", "http error: [Errno 111] Connection refused",
+     "[fd00::5]:3000 refused the connection"),
+    ("10.0.0.5", "http error: timed out", "http probe of 10.0.0.5:3000 failed: timed out")])
+def test_a_probe_that_fails_names_the_service(tmp_path, host, error, said):
+    store = _store(tmp_path)
+    fake = FakeTransport(default=Response("http", ok=False, error=error))
+    _probe(tmp_path, fake, [_web("page")], host, 3000, scheme="http", store=store)
+    note, = store.findings()
+    assert note.type == "skipped" and note.detail == f"skipped: {said}"

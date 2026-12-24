@@ -14,11 +14,13 @@ match:
 request:
   method: GET
   path: /
-matchers:
+matchers:                      # with a pattern: an empty header advertises nothing
   - type: header
     part: server
+    pattern: '\S'
   - type: header
     part: x-powered-by
+    pattern: '\S'
 matchers_condition: or
 extractors:
   - name: server

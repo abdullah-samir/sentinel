@@ -86,3 +86,13 @@ def test_hsts_is_only_asked_of_https():
     resp = Response("http", status=200)
     assert "http-missing-hsts" in _hits(resp, port=8006, also=["https", "tls"])
     assert "http-missing-hsts" not in _hits(resp, port=443, also=["http"])
+
+
+def test_an_empty_server_header_advertises_nothing():
+    from core.detect.match import Response
+
+    def told(**headers):
+        return "http-tech-fingerprint" in _hits(Response("http", status=200, headers={
+            k.replace("_", "-"): v for k, v in headers.items()}), port=8123, also=["http"])
+    assert not told(server="") and not told(server=" ", x_powered_by="") and not told()
+    assert told(server="uvicorn") and told(server="", x_powered_by="PHP/8.2")

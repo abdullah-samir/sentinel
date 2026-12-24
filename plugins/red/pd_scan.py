@@ -70,6 +70,7 @@ _SHOWS_ITSELF = {"wordpress": ["wordpress", "wp", "wp-plugin", "wp-theme", "wpsc
 _GAVE_UP = re.compile(r"Skipped (\S+) from target list as found unresponsive")
 # Less than this is not worth starting nuclei for: it needs it to load the templates.
 _MIN_NUCLEI_SECONDS = 30
+_MAX_NAMES = 20                      # what one finding lists of the things a template matched
 _RUN_NUCLEI_SECONDS = 1800           # over a whole run, unless configured
 
 # The same defect as red.detect reports it: pd_scan finding type -> template id.
@@ -125,6 +126,30 @@ def run_tlsx(hostport: str, config,
             "-timeout", str(timeout), "-u", hostport]
     _rc, out = _exec(args, timeout=timeout + 20, should_stop=should_stop)
     return parse_tlsx(load_jsonl(out))
+
+
+def _merged(matches: List[dict]) -> List[dict]:
+    """nuclei reports a template once per thing it matched, e.g. per missing header. Those of
+    one template at one address become one match, with what each was about in ``names``. A CVE
+    is left as it is: it has its own finding."""
+    out: List[dict] = []
+    first: Dict[tuple, dict] = {}
+    for r in matches:
+        if r.get("cves"):
+            out.append(r)
+            continue
+        key = (r["template_id"], r.get("matched_at"))
+        if key not in first:
+            first[key] = {**r, "names": []}
+            out.append(first[key])
+        name = ": ".join(t for t in (r.get("matcher"), ", ".join(r.get("extracted") or [])) if t)
+        if name and name not in first[key]["names"]:
+            first[key]["names"].append(name)
+    for r in first.values():
+        r["names"].sort()                    # nuclei answers in any order
+        if len(r["names"]) > _MAX_NAMES:
+            r["names"][_MAX_NAMES:] = [f"and {len(r['names']) - _MAX_NAMES} more"]
+    return out
 
 
 def _not_there(fronts: List[Optional[List[str]]]) -> List[str]:
@@ -314,8 +339,9 @@ class PdScan(Module):
         n_vhost = self._probe_vhosts(ctx, gate) if part_wanted(ctx, "vhost") else 0
         if not gate:
             ctx.log.info("pd_scan: intrusive templates excluded (gate closed)")
-        ctx.log.info("pd_scan: %d target(s) -> %d web, %d tls, %d vuln, %d vhost finding(s)",
-                     len(targets), counts["web"], counts["tls"], counts["vuln"], n_vhost)
+        ctx.log.info("pd_scan: %d target(s) -> %d web, %d tls, %d nuclei, %d vhost "
+                     "finding(s)", len(targets), counts["web"], counts["tls"], counts["nuclei"],
+                     n_vhost)
 
     def _probe_host(self, ctx, host, services: List[Service], gate, stop, counts: Counter,
                     queue: int) -> bool:
@@ -336,7 +362,7 @@ class PdScan(Module):
         if stop():
             return False
         if urls:
-            counts["vuln"] += self._probe_nuclei(
+            counts["nuclei"] += self._probe_nuclei(
                 ctx, host, urls, gate, gentle=any(s.fragile for s in services), queue=queue,
                 absent=_not_there(fronts))
         return True
@@ -514,8 +540,8 @@ class PdScan(Module):
                       + time.monotonic() - started)
         n = 0
         # nuclei answers in any order, and the first match gives a finding its port and title
-        for r in sorted(matches, key=lambda r: (str(r.get("port") or "").zfill(5),
-                                                r["template_id"])):
+        for r in sorted(_merged(matches), key=lambda r: (str(r.get("port") or "").zfill(5),
+                                                         r["template_id"])):
             n += self._record_match(ctx, host, urls, r)
         kept = f"The {len(matches)} match(es) it had by then are kept. " if matches else ""
         why = [f"it was still working after {seconds} s"] if rc == TIMED_OUT else \
@@ -564,7 +590,8 @@ class PdScan(Module):
             ctx.store.add_finding(
                 module=self.manifest.name, type="pd_finding", severity=r["severity"],
                 target=host, title=r["name"],
-                detail=f"nuclei template {r['template_id']} matched {where}",
+                detail=f"nuclei template {r['template_id']} matched {where}"
+                       + (f" ({', '.join(r['names'])})" if r.get("names") else ""),
                 evidence=f"nuclei id={r['template_id']} tags={','.join(r.get('tags', []))}",
                 tags=["pd", "nuclei", f"port:{rport}"]
                      + [f"tag:{t}" for t in r.get("tags", [])[:5]])

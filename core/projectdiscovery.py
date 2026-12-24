@@ -238,7 +238,8 @@ def _tls_finding(ftype, sev, host, port, label, ev) -> dict:
 
 def parse_nuclei(records: Iterable[dict]) -> List[dict]:
     """nuclei -jsonl → finding records. Carries CVE id(s) from the template
-    classification; a CVE-tagged result is marked as a vuln."""
+    classification; a CVE-tagged result is marked as a vuln. ``matcher`` and ``extracted``
+    say what it was that matched, e.g. which header or technology."""
     out: List[dict] = []
     for r in records:
         if not isinstance(r, dict):
@@ -262,8 +263,27 @@ def parse_nuclei(records: Iterable[dict]) -> List[dict]:
             "severity": sev, "tags": [str(t) for t in tags], "cves": cves,
             "host": _host_only(host), "port": port, "matched_at": matched[:256],
             "type": _s(r.get("type")),
+            "matcher": _one_line(r.get("matcher-name") or r.get("matcher_name")),
+            "extracted": [] if _SECRET_TAGS & {str(t).lower() for t in tags}
+            else _extracted(r.get("extracted-results") or r.get("extracted_results")),
         })
     return out
+
+
+# Templates with one of these tags extract keys and passwords; those stay out of a report.
+_SECRET_TAGS = frozenset({"token", "tokens", "exposure", "disclosure", "default-login"})
+_MAX_EXTRACTED = 5
+
+
+def _one_line(value, limit: int = 80) -> str:
+    """Text a server may have a say in, as one short printable line."""
+    text = "".join(c if c.isprintable() else " " for c in _s(value))
+    return " ".join(text.split())[:limit]
+
+
+def _extracted(values) -> List[str]:
+    values = [values] if isinstance(values, str) else values if isinstance(values, list) else []
+    return [t for t in map(_one_line, values[:_MAX_EXTRACTED]) if t]
 
 
 def _host_only(h: str) -> str:

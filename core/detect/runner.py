@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 from core.detect.match import Response, evaluate_matchers, extract, select_templates
 from core.detect.schema import Template
-from core.detect.targets import classify
+from core.detect.targets import classify, url_host
 from core.detect.transport import Limits, Transport
 from core.schema import Severity
 
@@ -114,6 +114,14 @@ def _maybe_tls(resp: Response, port: int) -> bool:
         return to.scheme.lower() == "https" and (to.port or 443) == port
     except ValueError:
         return False
+
+
+def _failure(proto: str, host: str, port: Optional[int], error: str) -> str:
+    """Why a probe got no answer, naming the service: the list of modules shows this alone."""
+    where = f"{url_host(host)}:{port}" if port else host
+    if "Connection refused" in error or "Errno 111" in error:
+        return f"{where} refused the connection"
+    return f"{proto} probe of {where} failed: {error.removeprefix(f'{proto} error: ')}"
 
 
 class DetectRunner:
@@ -218,7 +226,7 @@ class DetectRunner:
             if resp is None:
                 break                       # budget spent, or the operator's stop
             if not resp.ok:
-                self._skip(store, host, port_i, f"{proto} probe failed: {resp.error}")
+                self._skip(store, host, port_i, _failure(proto, host, port_i, resp.error))
                 silent = proto              # it will not answer the next path either
                 continue
             if resp.tls_inconclusive and self._stop():

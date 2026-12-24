@@ -375,6 +375,36 @@ def test_a_cve_proved_on_a_port_it_was_not_listed_for_names_both_ports(tmp_path,
     assert finding_key(asdict(listed)) == key          # still what the run before listed
 
 
+def test_matches_of_one_template_are_one_finding_that_names_them_all(tmp_path, monkeypatch, caplog):
+    def match(template, name="", port=80, **over):
+        return json.dumps({"template-id": template, "host": "10.0.0.5", "matcher-name": name,
+                           "matched-at": f"http://10.0.0.5:{port}",
+                           "info": {"name": template, "severity": "info", "tags": ["tech"]}, **over})
+    out = "\n".join([
+        match("headers", "x-frame-options"), match("tech", "nginx"), match("plain"),
+        match("headers", "permissions-policy"), match("headers", "x-frame-options"),
+        match("headers", "x-frame-options", 8080),
+        match("version", **{"extracted-results": ["1.18.0"]}),
+        *(match("many", f"m{n:02d}") for n in range(25))])
+    ctx, store, _calls = _ready(tmp_path, monkeypatch)
+    monkeypatch.setattr(pd, "_exec", lambda args, **kw: (0, out if args[0] == "nuclei" else ""))
+    for port in (80, 8080):
+        _add_service(ctx, "10.0.0.5", port, "http")
+    with caplog.at_level("INFO"):
+        PdScan().run(ctx)
+    said = [f.detail for f in store.findings() if f.type == "pd_finding"]
+    where = "matched http://10.0.0.5:80"
+    assert sorted(d for d in said if "many" not in d) == [
+        f"nuclei template headers {where} (permissions-policy, x-frame-options)",
+        f"nuclei template headers {where}80 (x-frame-options)",      # port 8080
+        f"nuclei template plain {where}",
+        f"nuclei template tech {where} (nginx)",
+        f"nuclei template version {where} (1.18.0)"]
+    many, = [d for d in said if "many" in d]
+    assert many.endswith("m18, m19, and 5 more)")
+    assert " 6 nuclei," in caplog.text                 # the findings, not nuclei's 32 lines
+
+
 def _proves(*addresses):
     """What nuclei prints when it proves one CVE at these addresses."""
     return "\n".join(json.dumps({

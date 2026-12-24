@@ -157,3 +157,15 @@ def test_normal_end_and_missing_tool():
     assert run_tool(_py("import sys; print('ok'); sys.exit(3)"), timeout=20) == (3, "ok\n")
     assert run_tool(["/no/such/tool"], timeout=5) == (1, "")
     assert run_tool([""], timeout=5) == run_tool([], timeout=5) == (1, "")
+
+
+def test_parse_nuclei_keeps_what_matched():
+    def one(**over):
+        return parse_nuclei([{"template-id": "t", "matched-at": "http://10.0.0.5:80",
+                              "info": {"name": "x", "tags": over.pop("tags", ["tech"])}, **over}])[0]
+    assert one()["matcher"] == "" and one()["extracted"] == []
+    assert one(**{"matcher-name": "x-frame-options"})["matcher"] == "x-frame-options"
+    said = one(**{"extracted-results": ["1.2\n\x1b[31m", "y" * 500, None, *"abcdef"]})["extracted"]
+    assert said[0] == "1.2 [31m" and len(said) == 4 and max(map(len, said)) == 80
+    # what such a template extracts is the secret itself
+    assert one(**{"extracted-results": ["AKIA"]}, tags="exposure,token")["extracted"] == []

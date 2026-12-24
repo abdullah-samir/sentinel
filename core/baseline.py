@@ -19,7 +19,8 @@ What makes a difference worth reporting:
 * **Not seen before is not new.** The same proof is asked of the earlier run; without it
   something is "first checked". What the previous run did not get to (a host that was
   asleep, a port scan that gave up) is held against the newest run before it that did, so
-  a known exposure is not announced again after every run that missed it.
+  a known exposure is not announced again after every run that missed it. A run without CVE
+  data did not look for CVEs.
 * **Hosts are IP hosts.** Wi-Fi stations and sensors come and go; they are never a
   "new host". A device is recognised by its MAC when its address changed.
 * **A finding is identified by what it is about** (:func:`finding_key`), including its
@@ -43,6 +44,7 @@ from itertools import islice
 from typing import (Callable, Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional,
                     Sequence, Set, Tuple)
 
+from core import device_match, vantage
 from core.enrichment import recorded_parts_off
 from core.findings import finding_class as _class
 from core.findings import is_about_this_network
@@ -550,6 +552,11 @@ class RunRecord:
         return _shared_macs(self.hosts)
 
     @cached_property
+    def moved_macs(self) -> Set[str]:
+        """The shared MACs that are one device each, whose address changed during the run."""
+        return {_mac(self.hosts[ip].get("mac")) for ip in _second_addresses(self.hosts, {})}
+
+    @cached_property
     def by_mac(self) -> Dict[str, str]:
         return {_mac(a.get("mac")): ip for ip, a in self.hosts.items() if _mac(a.get("mac"))}
 
@@ -872,6 +879,15 @@ class RunRecord:
         """The size of the CVE database that was matched against."""
         return _int(_dict(self.stats.get("vuln_data")).get("cves"))
 
+    def lacked_cve_data(self, later: "RunRecord") -> bool:
+        """Had this run no CVE data, or an incomplete set, while the run `later` had it? That
+        the data has grown since is no such gap: a CVE published meanwhile is new."""
+        if not later.known_cves:
+            return False
+        def whole(run):
+            return _dict(run.stats.get("vuln_data")).get("complete") is not False
+        return not self.known_cves or (whole(later) and not whole(self))
+
 
 def _recognised(record: Optional[dict]) -> bool:
     """Does a port record say what kind of service answers there?"""
@@ -892,6 +908,33 @@ def _shared_macs(hosts: Dict[str, dict]) -> set:
         if m:
             seen[m] = seen.get(m, 0) + 1
     return {m for m, n in seen.items() if n > 1}
+
+
+def _second_addresses(hosts: Dict[str, dict], known: Dict[str, dict]) -> Dict[str, str]:
+    """second address -> main address, for a device that has two in one run because its lease
+    changed meanwhile. By the rule of :mod:`core.device_match`: two IPv4 addresses with one MAC
+    whose hosts do not contradict each other. The main one has the open ports, else it is the
+    one the device already had in the hosts `known`, else the one that was seen last."""
+    held: Dict[str, List[str]] = {}
+    for ip, a in hosts.items():
+        if _mac(a.get("mac")) and ":" not in ip:
+            held.setdefault(_mac(a.get("mac")), []).append(ip)
+
+    def weight(ip: str) -> tuple:
+        a, seen = hosts[ip], _found(hosts[ip]).get("first_seen_s")
+        return (len(open_services(a)), _mac(_dict(known.get(ip)).get("mac")) == _mac(a.get("mac")),
+                seen if isinstance(seen, (int, float)) else 0)
+    out = {}
+    for ips in held.values():
+        if len(ips) == 2 and not device_match.contradict(*(hosts[ip] for ip in ips)):
+            second, main = sorted(sorted(ips, key=_ip_order, reverse=True), key=weight)
+            out[second] = main
+    return out
+
+
+def _found(asset: dict) -> dict:
+    """How and when the search for hosts found it."""
+    return _dict(_dict(asset.get("extra")).get("discovery"))
 
 
 def match_devices(cur: Dict[str, dict], prev: Dict[str, dict],
@@ -953,9 +996,20 @@ class Comparison:
 
     def __init__(self, current: dict, previous: dict, older: Iterable[dict] = ()) -> None:
         self.cur, self.prev = RunRecord(current), RunRecord(previous)
-        self.pairs, self.replaced = match_devices(self.cur.hosts, self.prev.hosts, {
-            str(k["now_at"]): str(k.get("ip") or "") for k in self.cur.unanswered
-            if k.get("now_at")})
+        self._own: Dict[int, Set[str]] = {}
+        # A device that changed its address during this run is held against the earlier runs
+        # once, by its main address.
+        self.second = _second_addresses(self.cur.hosts, self.prev.hosts)
+        self._cur_shared = self.cur.shared_macs - {
+            _mac(self.cur.hosts[ip].get("mac")) for ip in self.second}
+        then = {ip: a for ip, a in self.prev.hosts.items() if ip not in self._own_in(self.prev)}
+        self.pairs, self.replaced = match_devices(
+            {ip: a for ip, a in self.cur.hosts.items() if ip not in self.second}, then, {
+                str(k["now_at"]): str(k.get("ip") or "") for k in self.cur.unanswered
+                if k.get("now_at")})
+        for ip in self.second:                       # it had both addresses then, too
+            if ip in then and self._same_mac(ip, then[ip]) and ip not in self.pairs.values():
+                self.pairs[ip] = ip
         self.now = {old: new for new, old in self.pairs.items()}     # previous ip -> current
         # Nothing recorded then: everything would look new, so nothing is called new.
         self.nothing_before = _is_empty(previous)
@@ -977,20 +1031,38 @@ class Comparison:
             yield self._runs[n]
             n += 1
 
+    def _own_in(self, run: RunRecord) -> Set[str]:
+        """The addresses of an earlier run that were the appliance's own and are not now. A host
+        without a MAC may still be the appliance, in a run that does not name its own address."""
+        if id(run) not in self._own:
+            hosts = {} if vantage.recorded(self.cur.run) else self.cur.hosts
+            self._own[id(run)] = {ip for ip in vantage.own_addresses(run.run)[0]
+                                  if ip not in hosts or _mac(hosts[ip].get("mac"))}
+        return self._own[id(run)]
+
+    def _same_mac(self, ip: str, asset: dict) -> bool:
+        """Has the host now at `ip` the MAC of this earlier one?"""
+        mac = _mac(_dict(self.cur.hosts.get(ip)).get("mac"))
+        return bool(mac) and mac == _mac(asset.get("mac"))
+
     def _address_in(self, run: RunRecord, ip: str) -> str:
         """Where the device that is now at `ip` was in an earlier run ("" = not recorded).
         Whatever replaced a device at its address is held against what was there."""
+        if ip in self.second and not self._same_mac(ip, _dict(run.hosts.get(ip))):
+            ip = self.second[ip]
         if ip not in self.cur.hosts:                 # a finding about an unrecorded address
-            return ip if ip in run.hosts or ip in run.targets else ""
+            return ip if (ip in run.hosts or ip in run.targets) \
+                and ip not in self._own_in(run) else ""
         if run is self.prev:
-            return self.pairs.get(ip) or (ip if ip in self.replaced else "")
-        shared = self.cur.shared_macs | run.shared_macs
+            return self.pairs.get(ip) or (ip if ip in self.replaced or ip in self.second else "")
+        shared = self._cur_shared | run.shared_macs
         mac = _mac(self.cur.hosts[ip].get("mac"))
         if mac and mac not in shared and mac in run.by_mac:
             return run.by_mac[mac]
         other = _mac(_dict(run.hosts.get(ip)).get("mac"))
-        contradicted = mac and other and mac != other and not {mac, other} & shared
-        return ip if ip in run.hosts and not contradicted else ""
+        contradicted = mac and other and mac != other \
+            and not {mac, other} & (shared - run.moved_macs)
+        return ip if ip in run.hosts and not contradicted and ip not in self._own_in(run) else ""
 
     def _sightings(self, ip: str) -> Iterator[Tuple[RunRecord, str]]:
         """The earlier runs that recorded the device now at `ip`, newest first, with the
@@ -1081,12 +1153,15 @@ class Comparison:
                 ip: Optional[str] = ""
             elif target in self.prev.hosts:
                 ip = self.now.get(target)
-                if not ip and target in self.pairs:      # another known device is there now
+                if not ip and (target in self.pairs      # another known device is there now
+                               or target in self._own_in(self.prev)):
                     target = f"{target} (then)"
             else:
                 ip = target if target in self.cur.hosts else None
             out[finding_key(f, ip or target)] = _Held(f, self.prev, ip)
         for ip in self.cur.hosts:
+            if ip in self.second:
+                continue
             run, there = self._reference(ip) or (self.prev, "")
             if run is self.prev:
                 continue
@@ -1124,10 +1199,24 @@ class Comparison:
                 return False
             if _is_chain(f):                        # what it rests on decides, later
                 return not _is_ip(there) or run.scan_status(there) != "not_scanned"
-            return run.looked_at(f, there, self.cur)
+            return self._was_checked(run, f, there)
 
         return self._standing(str(f.get("target", "")),
                               lambda run, there: finding_key(f, there) in run.keys, looked)
+
+    def _was_checked(self, run: RunRecord, f: dict, there: str) -> Optional[bool]:
+        """Did an earlier run check what `f`, a finding of this run, is about? One without CVE
+        data could not list a CVE. It is new all the same when the software is known to have
+        changed since, or the port to have been closed."""
+        looked = run.looked_at(f, there, self.cur)
+        service = _service_of(f)
+        if looked is not False and service and f.get("module") == _MATCHER and _cve_of(f) \
+                and run.lacked_cve_data(self.cur):
+            then = run.services(there).get(service)
+            now = self.cur.services(str(f.get("target", ""))).get(service)
+            changed = _version_change(then, now or {}) if then else looked is True
+            return looked if changed else False
+        return looked
 
     def _is_gone(self, held: _Held) -> bool:
         """Did the current run look at what this earlier finding is about? Then it is gone."""
@@ -1190,7 +1279,7 @@ class Comparison:
             return run.vulns[_vuln_id(f, there)] or not exploited if listed(run, there) else False
 
         return self._standing(target, known, lambda run, there: (
-            listed(run, there) or run.looked_at(f, there, self.cur)))
+            listed(run, there) or self._was_checked(run, f, there)))
 
     def worse_findings(self) -> List[Tuple[dict, str]]:
         """``(finding, how severe it was)`` of what was reported before and has become more
@@ -1222,10 +1311,10 @@ class Comparison:
     def host_changes(self) -> dict:
         out: dict = {"new_hosts": [], "returned_hosts": [], "first_checked_hosts": [],
                      "missing_hosts": [], "not_checked_hosts": [], "moved_hosts": [],
-                     "replaced_hosts": []}
+                     "replaced_hosts": [], "second_addresses": dict(self.second)}
         cur, prev = self.cur, self.prev
         if self.hosts_comparable:
-            for ip in sorted(cur.hosts, key=_ip_order):
+            for ip in sorted(cur.hosts.keys() - self.second.keys(), key=_ip_order):
                 if ip in self.replaced:
                     out["replaced_hosts"].append({
                         "host": ip, "from_mac": _mac(prev.hosts[ip].get("mac")),
@@ -1245,7 +1334,8 @@ class Comparison:
         silent_ids = {str(k.get("ip") or "") for k in cur.unanswered} \
             | {_mac(k.get("mac")) for k in cur.unanswered}
         for ip in sorted(prev.hosts, key=_ip_order):
-            if ip in self.now or ip in self.replaced or ip in cur.left_out:
+            if ip in self.now or ip in self.replaced or ip in cur.left_out \
+                    or self._still_here(ip) or self._was_appliance(ip):
                 continue
             asset = prev.hosts[ip]
             if _only_overheard(asset) or not cur.searched(ip):
@@ -1260,12 +1350,35 @@ class Comparison:
                 "heard_on_wifi": bool(mac) and mac in cur.others})
         return out
 
+    def _still_here(self, ip: str) -> bool:
+        """Was `ip` one of two addresses of a device that changed its lease during the previous
+        run, and is that device still at the other one? The change must have been witnessed,
+        i.e. one address turned up late: a repeater answers for several addresses as well."""
+        hosts, other = self.prev.hosts, self._twins_then.get(ip, "")
+        return bool(other) and self._same_mac(self.now.get(other, ""), hosts[ip]) \
+            and any(_found(hosts[a]).get("late") for a in (ip, other))
+
+    @cached_property
+    def _twins_then(self) -> Dict[str, str]:
+        """The two addresses of such a device, each naming the other."""
+        pairs = _second_addresses(self.prev.hosts, {})
+        return {**pairs, **{main: second for second, main in pairs.items()}}
+
+    def _was_appliance(self, ip: str) -> bool:
+        """Was this host of the previous run the appliance itself? One without a MAC that was
+        only overheard is, when another of the runs knows the address as the appliance's."""
+        if ip in self._own_in(self.prev):
+            return True
+        asset = self.prev.hosts[ip]
+        return not asset.get("mac") and _only_overheard(asset) \
+            and any(ip in self._own_in(run) for run in self._earlier())
+
     def service_changes(self) -> dict:
         out: dict = {"new_services": [], "first_checked_services": [], "closed_services": [],
                      "not_checked_services": [], "changed_versions": []}
         if not self.hosts_comparable:
             return out
-        for ip in sorted(self.cur.hosts, key=_ip_order):
+        for ip in sorted(self.cur.hosts.keys() - self.second.keys(), key=_ip_order):
             now = self.cur.services(ip)
             reference = self._reference(ip)
             if reference is None:
@@ -1383,7 +1496,7 @@ def compute_changes(current: dict, previous: Optional[dict],
         "previous_started_at": str((previous or {}).get("started_at") or ""),
         "notes": [], "passed_over": [],
         "new_hosts": [], "returned_hosts": [], "first_checked_hosts": [], "missing_hosts": [],
-        "not_checked_hosts": [], "moved_hosts": [], "replaced_hosts": [],
+        "not_checked_hosts": [], "moved_hosts": [], "replaced_hosts": [], "second_addresses": {},
         "new_services": [], "first_checked_services": [], "closed_services": [],
         "not_checked_services": [], "changed_versions": [],
         "new_vulns": [], "first_checked_vulns": [], "resolved_vulns": [],
@@ -1566,22 +1679,25 @@ def _about(asset: dict) -> str:
 
 def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict]) -> None:
     ports = _by_host(s["new_services"])
+    also = {main: f" It also had the address {second} during this run."
+            for second, main in s["second_addresses"].items()}
     for ip in s["new_hosts"]:
         about = _about(hosts.get(ip, {}))
         out.add("change_new_host", ip, f"New host since last run: {ip}",
                 "This host was not present in the previous comparable run."
                 + (f" {about}." if about else "")
-                + (f" Open ports: {_listing(ports[ip])}." if ports.get(ip) else ""),
+                + (f" Open ports: {_listing(ports[ip])}." if ports.get(ip) else "")
+                + also.get(ip, ""),
                 ["new-host"])
     for h in s["returned_hosts"]:
         a = hosts.get(h["host"], {})
         name = str(a.get("hostname") or a.get("vendor") or "")
         out.add("change_host_returned", h["host"],
                 f"Host is back: {_host_label(h['host'], name)}",
-                "It did not respond in the previous run. It was last seen in the run of "
-                f"{h['last_seen'][:16].replace('T', ' ')} UTC"
-                + (f", at {h['from']}" if h["from"] != h["host"] else "")
-                + ", and is compared with that run.", ["host-returned"])
+                "The previous scan of this kind did not see it. The last scan of this kind that "
+                f"did was on {h['last_seen'][:16].replace('T', ' ')} UTC"
+                + (f", at {h['from']}" if h["from"] != h["host"] else "") + "."
+                + also.get(h["host"], ""), ["host-returned"])
     for h in s["replaced_hosts"]:
         out.add("change_host_replaced", h["host"],
                 f"A different device answers at {h['host']}",
@@ -1590,7 +1706,8 @@ def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict]) -> None:
                 "its MAC.", ["host-replaced"])
     for h in s["moved_hosts"]:
         out.add("change_host_moved", h["host"], f"Host moved from {h['from']} to {h['host']}",
-                f"The same device ({h['mac']}) had another address in the previous run.",
+                f"The same device ({h['mac']}) had another address in the previous run."
+                + also.get(h["host"], ""),
                 ["host-moved"])
     for h in s["missing_hosts"]:
         detail = "It was present in the previous comparable run and did not respond in this one"
@@ -1685,7 +1802,8 @@ def _write_not_checked(out: _Writer, s: dict, target: str) -> None:
     first = s["first_checked_vulns"] + s["first_checked_chains"]
     if first:
         parts.append(f"{_plural(len(first), 'finding')} reported for the first time where no "
-                     "earlier run is known to have looked, so not known to be new: "
+                     "earlier run is known to have looked, or had the CVE data for it, so not "
+                     "known to be new: "
                      + _listing([f"{v['title']} ({v['target']})" for v in first], 12) + ".")
     if not parts:
         return

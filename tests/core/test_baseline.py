@@ -432,6 +432,100 @@ def test_a_repeater_mac_does_not_identify_a_device():
     assert [h["host"] for h in s["missing_hosts"]] == ["10.77.1.6"]
 
 
+def _seen(ip, mac, ports=(), at=1.0, late=False):
+    return _host(ip, mac, ports, extra={"discovery": {"late": late, "first_seen_s": at}})
+
+
+def test_a_device_that_changed_its_address_during_the_run_is_reported_once(tmp_path):
+    # .57 has the ports; .104 is the address the same device got while the scan went on
+    lamp = [_seen("10.77.1.57", M1, [6053]), _seen("10.77.1.104", M1, at=7942.7, late=True)]
+    gateway = _host("10.77.1.1", M3, [80])
+    older = _run("r1", "2026-01-01", assets=[gateway, _host("10.77.1.57", M1, [3232, 6053])],
+                 stats=_recon("ports 80"))
+    asleep = _run("r2", "2026-01-02", assets=[gateway], stats=_recon())
+    now = _run("r3", "2026-01-03", assets=[gateway, *lamp], stats=_recon("ports 80"))
+    s = compute_changes(now, asleep, [older])
+    assert s["new_hosts"] == [] and [h["host"] for h in s["returned_hosts"]] == ["10.77.1.57"]
+    assert {x["host"] for x in s["not_checked_services"]} == {"10.77.1.57"}
+    assert s["second_addresses"] == {"10.77.1.104": "10.77.1.57"}
+    # one that nobody knew is one new host, and the other address is named
+    ctx, store = _pass(tmp_path, [_run("r1", "2026-01-01T00:00:00Z", assets=[gateway],
+                                       stats=_recon())], [gateway, *lamp])
+    run_baseline(ctx)
+    new, = [f for f in store.findings() if f.type == "change_new_host"]
+    assert new.target == "10.77.1.57" and "also had the address 10.77.1.104" in new.detail
+
+
+def test_a_changed_address_does_not_match_the_device_that_was_there_before():
+    # the phone was at .100; in the last run that has .105, another device was there
+    phone = [_seen("10.77.1.102", M1), _seen("10.77.1.105", M1, at=9674.2, late=True)]
+    gateway = _host("10.77.1.1", M3, [80])
+    runs = [_run("r3", "2026-01-03", assets=[gateway], stats=_recon()),
+            _run("r2", "2026-01-02", assets=[gateway, _host("10.77.1.105", M2)], stats=_recon()),
+            _run("r1", "2026-01-01", assets=[gateway, _host("10.77.1.100", M1)], stats=_recon())]
+    now = _run("r4", "2026-01-04", assets=[gateway, *phone], stats=_recon())
+    s = compute_changes(now, runs[0], runs[1:])
+    assert s["new_hosts"] == []
+    assert [(h["host"], h["from"], h["last_run"]) for h in s["returned_hosts"]] == [
+        ("10.77.1.105", "10.77.1.100", "r1")]
+    # The other way round: a later device at .102 is not that phone.
+    later = _run("r5", "2026-01-05", assets=[gateway, _host("10.77.1.102", M2)], stats=_recon())
+    s = compute_changes(later, {**runs[0], "run_id": "r4b"}, [now, runs[1]])
+    assert [(h["from"], h["last_run"]) for h in s["returned_hosts"]] == [("10.77.1.105", "r2")]
+
+
+def test_the_old_one_of_two_addresses_is_not_a_missing_host():
+    gateway = _host("10.77.1.1", M3, [80])
+    def lost(late, stays=M1):
+        prev = _run("r1", "2026-01-01", stats=_recon(), assets=[
+            gateway, _seen("10.77.1.102", M1), _seen("10.77.1.105", M1, at=900, late=late)])
+        cur = _run("r2", "2026-01-02", stats=_recon(),
+                   assets=[gateway, _host("10.77.1.105", stays)])
+        return [h["host"] for h in compute_changes(cur, prev)["missing_hosts"]]
+    assert lost(True) == []
+    # Nobody saw the change, or another device is there now: a repeater may have spoken for two.
+    assert lost(False) == lost(True, M2) == ["10.77.1.102"]
+
+
+def test_two_devices_behind_a_repeater_are_two_hosts():
+    behind = [_seen("10.77.1.57", M1, [22]), _seen("10.77.1.104", M1, [443], late=True)]
+    prev = _run("r1", "2026-01-01", assets=[_host("10.77.1.5", M2)], stats=_recon())
+    cur = _run("r2", "2026-01-02", assets=[_host("10.77.1.5", M2), *behind], stats=_recon())
+    s = compute_changes(cur, prev)
+    assert s["new_hosts"] == ["10.77.1.57", "10.77.1.104"] and not s["second_addresses"]
+
+
+def test_the_appliances_former_address_says_nothing_about_who_has_it_now():
+    others = [_host(f"10.77.1.{n}", f"02:00:00:00:03:{n:02x}", [80]) for n in (1, 2, 3)]
+    itself = _host("10.77.1.101", "", [22, 80])            # a scanner never sees its own MAC
+    service = _finding("red.recon_nmap", "open_service", "10.77.1.101", "ssh (22/tcp) open")
+    first = _run("r1", "2026-01-01", assets=[*others, itself], findings=[service], stats=_recon())
+    asleep = _run("r2", "2026-01-02", assets=others, stats=_recon())
+    now = _run("r3", "2026-01-03", assets=[*others, _host("10.77.1.101", M1)], stats=_recon())
+    for before in ([first], [asleep, first]):
+        s = compute_changes(now, before[0], before[1:])
+        assert s["new_hosts"] == ["10.77.1.101"]
+        assert s["closed_services"] == s["not_checked_services"] == s["missing_hosts"] == []
+        assert s["findings"]["resolved"] == []
+    # it is not missing either, wherever it is now
+    assert compute_changes(asleep, first)["missing_hosts"] == []
+    # but in a run that does not say where it is, a host without a MAC may still be it
+    s = compute_changes({**first, "run_id": "r4", "started_at": "2026-01-04"}, first)
+    assert s["new_hosts"] == [] and s["findings"]["new"] == []
+
+
+def test_the_appliance_that_was_only_overheard_is_not_a_host_nobody_looked_for():
+    others = [_host(f"10.77.1.{n}", f"02:00:00:00:03:{n:02x}", [80]) for n in (1, 2, 3)]
+    scanned = _run("r1", "2026-01-01", assets=[*others, _host("10.77.1.80", "", [22])],
+                   stats=_recon())
+    overheard = _run("r2", "2026-01-02", stats=_recon(), assets=[*others, {
+        "ip": "10.77.1.80", "alive": True, "discovered_by": ["passive"],
+        "extra": {"observed_by": "ids_monitor"}}])
+    now = _run("r3", "2026-01-03", assets=others, stats=_recon())
+    assert compute_changes(now, overheard, [scanned])["not_checked_hosts"] == []
+    assert compute_changes(now, overheard)["not_checked_hosts"] == ["10.77.1.80"]
+
+
 # --- ports ---------------------------------------------------------------------
 def test_a_port_is_closed_only_when_it_was_checked():
     prev = _run("r1", "2026-01-01", stats=_recon("all 65535 ports"),
@@ -1117,6 +1211,34 @@ def test_a_known_finding_is_worse_than_when_it_was_last_reported():
     assert worse(run(4, "high"), blind) == worse(run(4, "high"), run(2), run(1, "low")) == []
 
 
+def test_a_cve_is_not_new_because_the_earlier_run_had_no_cve_data():
+    def run(n, cves=(), data=None, version="2012.55", ports=(22,), tags=()):
+        host = _host("10.77.1.5", M1, [{"port": p, "service": "ssh", "product": "Dropbear sshd",
+                                        "version": version} for p in ports])
+        return _run(f"r{n}", f"2026-01-0{n}", assets=[host], stats={
+            **_recon(), **_steps("red.recon_nmap", "blue.vuln_match"),
+            **({"vuln_data": data} if data else {})},
+            findings=[_cve(c, port=22, tags=tags) for c in cves])
+
+    def standing(before, now):
+        s = compute_changes(now, before)
+        return len(s["new_vulns"]), len(s["first_checked_vulns"])
+    full, cve = {"cves": 400000, "complete": True}, ["CVE-2016-7406"]
+    now = run(5, cve, full, tags=["kev"])
+    assert standing(run(1), now) == (0, 1)                      # the same software, no data then
+    assert standing(run(1, data={"cves": 0}), now) == (0, 1)
+    assert standing(run(1, data={"cves": 90, "complete": False}), now) == (0, 1)
+    s = compute_changes(now, run(1))
+    assert [v["first_checked"] for v in s["new_kev"]] == [True]
+    # Data that has only grown since: the CVE was published meanwhile.
+    assert standing(run(1, data={"cves": 399000, "complete": True}), now) == (1, 0)
+    # Another version, or a port that was closed: that is new whatever was known then.
+    assert standing(run(1, version="2011.54"), now) == (1, 0)
+    assert standing(run(1, ports=()), now) == (1, 0)
+    # Neither run says anything about its data.
+    assert standing(run(1), run(5, cve)) == (1, 0)
+
+
 def test_a_host_that_was_away_for_a_run_is_back_not_new():
     there = [_host("10.77.1.5", M1), _host("10.77.1.9", M2, [22])]
     cve = _cve("CVE-2020-0001", "10.77.1.9", 22)
@@ -1330,7 +1452,9 @@ def test_pass_says_when_a_host_is_back_and_what_was_first_looked_at(tmp_path):
     said = {f.type: f for f in store.findings()}
     assert set(said) == {"vuln", "change_host_returned", "change_not_checked"}
     assert "nas" in said["change_host_returned"].title
-    assert "2026-01-01 09:30" in said["change_host_returned"].detail
+    assert said["change_host_returned"].detail == (
+        "The previous scan of this kind did not see it. The last scan of this kind that did was "
+        "on 2026-01-01 09:30 UTC.")
     left = said["change_not_checked"].detail
     assert "10.77.1.5: 41999" in left and "CVE-2020-0001" in left and "not known to be new" in left
     assert store.annotation("changes")["counts"]["returned_hosts"] == 1
