@@ -544,10 +544,10 @@ class App:
         except actions.NoCode as e:
             self.open(overlays.Message("No join code", e.args))
 
-    def prepare(self, request: Request) -> None:
+    def prepare(self, request: Request, *, anew: bool = False) -> None:
         """Have the engine work out what this scan would do; the model has the plan once it is
-        known. Asking twice for the same one costs nothing."""
-        if request == self._asked:
+        known. Asking twice for the same one costs nothing, unless ``anew``."""
+        if request == self._asked and not anew:
             return
         self._asked, self.plan = request, None
 

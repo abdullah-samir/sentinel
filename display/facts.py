@@ -52,7 +52,9 @@ SKIP_INTERFACES = ("lo", "docker", "veth", "br-", "virbr")
 ATTENTION = risk.SEVERITY_WEIGHT["medium"]      # from here on somebody has to look at it
 RELIST_S = 60.0                                 # the longest the list of results is kept
 AIM_S = 300.0                                   # ... and what a quick scan would look at
-TITLES = {"quick_recon": "Quick scan"}          # as on the panel's own button for it
+# As on the rows that start them (display/facts_scan.py): a scan has one name on the panel.
+TITLES = {"vuln_audit": "Vulnerabilities", "watch": "Watch", "wireless_survey": "Wireless",
+          "quick_recon": "Quick scan", "full_spectrum": "Everything"}
 BROKEN = "Ended by an error. The dashboard has the details."
 
 
@@ -269,7 +271,7 @@ def _runs(facts: "Facts") -> List[tuple]:
 
 def _last_scan(facts: "Facts", running_since: Optional[datetime]) -> Optional[Scan]:
     """The newest run that has ended. Its file can be megabytes, so it is read once and
-    remembered; the file of the scan that is running now is not opened at all."""
+    remembered; the one of the scan that is running now is not among them."""
     before = running_since.astimezone(timezone.utc).strftime("%Y%m%d%H%M") if running_since \
         else ""
     seen = facts.runs_seen
@@ -293,10 +295,13 @@ def _last_scan(facts: "Facts", running_since: Optional[datetime]) -> Optional[Sc
 
 
 def read_scan(facts: "Facts") -> dict:
-    now = active_run(facts.config)
-    running = Running(_title(now.get("workflow")), str(now.get("target") or ""),
-                      _time(now.get("started_at")), bool(now.get("stop_requested")),
-                      str(now.get("started_at") or "")) if now else None
+    now, running = active_run(facts.config), None
+    if now:
+        from display.facts_scan import progress     # here: it needs this module
+        since = _time(now.get("started_at"))
+        running = Running(_title(now.get("workflow")), str(now.get("target") or ""), since,
+                          bool(now.get("stop_requested")), str(now.get("started_at") or ""),
+                          **progress(facts, now, since))
     return {"running": running, "scan": _last_scan(facts, running.since if running else None)}
 
 

@@ -224,14 +224,15 @@ def hint(page, m, **view):
 
 @pytest.mark.parametrize("page, words, arrows", [
     ("home", "OK menu page", 2), ("provisioning", "OK switch page", 4), ("hotspot", "OK switch page", 4),
-    ("scan", "hold OK : scan page", 2), ("system", "page more", 4)])
+    ("scan", "OK open page", 4), ("system", "page more", 4)])
 def test_the_hint_names_every_key_that_does_something(page, words, arrows):
     assert hint(page, MODEL) == (words, arrows)
 
 
 def test_when_the_hint_is_full_words_go_and_no_key():
-    m = replace(MODEL, outcome=Outcome(False, "Not started: no network."))
-    assert hint("scan", m) == ("hold OK : scan", 4)
+    m = replace(MODEL, running=Running("Quick scan", "192.0.2.0/24", NOW), outcome=Outcome(
+        False, "Not started: no network."))
+    assert hint("scan", m) == ("hold OK : stop", 4)
     assert hint("provisioning", MODEL, focus="code") == ("OK show page", 4)
 
 
@@ -239,7 +240,8 @@ def test_a_read_only_panel_says_so_where_the_switch_is():
     m = replace(MODEL, readonly=True)
     assert hint("hotspot", m)[0].startswith("OK why")
     assert "Read-only panel" in written("hotspot", m)
-    assert hint("scan", m) == ("page", 2) and "192.0.2.0/24" in written("scan", m)
+    assert hint("scan", m) == ("OK results page", 2) and "192.0.2.0/24" in written("scan", m)
+    assert "Quick scan | 2 h ago" in written("scan", m) and "Watch" not in written("scan", m)
 
 
 @pytest.mark.parametrize("page", discover(), ids=lambda p: p.name)
@@ -261,20 +263,20 @@ def test_before_the_set_up_every_page_says_how_to_start_it(page):
     ("scan", "Busy: starting a scan")])
 def test_while_the_panel_is_busy_the_other_rows_say_so_and_offer_nothing(job, words):
     m = replace(MODEL, job=Job(job, 0.0))
-    for page, own in (("provisioning", "provisioning"), ("hotspot", "mgmt"), ("scan", "scan")):
+    for page, own in (("provisioning", "provisioning"), ("hotspot", "mgmt")):
         text = written(page, m)
         assert (words in text) is (job != own), page
         assert "OK" not in hint(page, m)[0]
+    # the kinds of scan can be looked at meanwhile: their sheets say that they cannot start
+    assert ("Starting" in written("scan", m)) is (job == "scan") is ("OK" not in hint("scan", m)[0])
     assert "Working" in written("hotspot", replace(MODEL, job=Job("mgmt", 0.0)))
 
 
-def test_the_scan_page_names_the_network():
-    m = replace(MODEL, target="198.51.100.0/24")
-    assert written("scan", m).index("198.51.100.0/24") < written("scan", m).index(SCAN.target)
-    assert "Hold OK to start" in written("scan", MODEL)         # it is not known beforehand
-    now = replace(m, running=Running("Quick scan", "203.0.113.0/24", NOW))
-    assert "203.0.113.0/24" in written("scan", now)
-    assert "198.51.100.0/24" in written("scan", replace(m, job=Job("scan", 0.0)))
+def test_the_scan_page_names_the_network_that_is_scanned():
+    now = replace(MODEL, target="198.51.100.0/24", running=Running(
+        "Quick scan", "203.0.113.0/24", NOW))
+    text = written("scan", now)
+    assert "203.0.113.0/24" in text and "198.51.100.0/24" not in text
 
 
 @pytest.mark.parametrize("page", ["home", "scan"])
@@ -397,6 +399,7 @@ def test_home_has_the_name_the_owner_gave():
     assert "Lab box" in text and "Sentinel" not in text
 
 
+SCAN_PAGE = next(p for p in discover() if p.name == "scan")
 CUT = replace(SCAN, status="stopped", reason="Stopped early: the disk is nearly full.")
 FAILED = replace(SCAN, status="error", reason="Ended by an error. The dashboard has the details.")
 FINISHED, REFUSED = Outcome(True, "Finished."), Outcome(False, "Not started: no network.")
@@ -406,18 +409,19 @@ FINISHED, REFUSED = Outcome(True, "Finished."), Outcome(False, "Not started: no 
                                          (replace(CUT, status="complete"), "failed")])
 def test_a_scan_that_fell_short_says_so_on_both_pages(scan, label):
     """Whoever started it, and for as long as it is the last one."""
-    text = written("scan", replace(MODEL, scan=scan))
+    text = everything_written(SCAN_PAGE, replace(MODEL, scan=scan))
     assert label in text and scan.reason.split()[0] in text and "info" not in text
     assert label.capitalize() + ", 2 h ago" in written("home", replace(MODEL, scan=scan))
     for page in ("home", "scan"):
-        assert not {"cut short", "failed"} & set(written(page, MODEL).lower().split(" | "))
+        said = everything_written(next(p for p in discover() if p.name == page), MODEL)
+        assert not {"cut short", "failed"} & set(said.lower().split(" | "))
 
 
 @pytest.mark.parametrize("scan", [CUT, FAILED])
 def test_one_message_about_a_scan_and_never_finished_beside_cut_short(scan):
-    text = written("scan", replace(MODEL, scan=scan, outcome=FINISHED))
+    text = everything_written(SCAN_PAGE, replace(MODEL, scan=scan, outcome=FINISHED))
     assert "Finished." not in text and scan.reason.split()[0] in text
-    text = written("scan", replace(MODEL, scan=scan, outcome=REFUSED))     # only we know that
+    text = everything_written(SCAN_PAGE, replace(MODEL, scan=scan, outcome=REFUSED))    # only ours
     assert "Not started" in text and scan.reason.split()[0] not in text
     assert "Finished." in written("scan", replace(MODEL, outcome=FINISHED))
 
@@ -431,11 +435,10 @@ def test_while_a_scan_runs_nothing_is_said_about_the_one_before_it():
 
 
 def test_a_long_message_ends_in_an_ellipsis():
-    page = next(p for p in discover() if p.name == "scan")
-    blocks = page.blocks(MODELS["nothing-scanned"], CLOCK)
-    text = written("scan", MODELS["nothing-scanned"], 20)
-    assert next(b.height for b in blocks if b.name == "message") == 9 + 12 * 6
-    assert "a very long" in text and text.count("…") == 1
+    m = replace(MODELS["nothing-scanned"], readonly=True)       # then it is at the top
+    height = next(b.height for b in SCAN_PAGE.blocks(m, CLOCK) if b.name == "message")
+    text = written("scan", m)
+    assert height == 9 + 12 * 6 and "a very | long" in text and text.count("…") == 1
 
 
 # --------------------------------------------------------------------------- #
