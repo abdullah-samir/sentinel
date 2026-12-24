@@ -7,6 +7,8 @@ once, and asks for that part again while something runs (GET /api/health/updates
 """
 from __future__ import annotations
 
+import re
+import time
 from datetime import datetime
 from typing import List, Optional, Sequence
 
@@ -16,6 +18,9 @@ from core.schema import NO_TIME, moment
 _JOB = {"running": ("running", "run"), "done": ("done", "ok"), "failed": ("failed", "bad"),
         "interrupted": ("cut short", "bad")}
 _STEP = {**_JOB, "waiting": ("waiting", ""), "skipped": ("left out", "warn")}
+# What a step says when all went well; the message of the job then says as much.
+_PLAIN = re.compile(r"(Updated(, with \d+ packages? that it needs)?\.|Repaired\.|"
+                    r"There is nothing newer\.)?")
 DAILY_HOW = ("How to install it is described in deploy/README.md, \"Keeping the CVE, IDS and "
              "template data fresh\".")
 
@@ -42,8 +47,10 @@ def when(stamp: str) -> Optional[dict]:
 # --------------------------------------------------------------------------- #
 # a job: what runs now, or how the last one ended
 # --------------------------------------------------------------------------- #
-def _step(step: dict) -> dict:
+def _step(step: dict, ended: bool) -> dict:
     label, level = _STEP.get(step["state"], (step["state"], ""))
+    if ended and step["state"] == "waiting":                      # and it waits for nothing now
+        label = "not begun"
     before, after = step.get("from") or "", step.get("to") or ""
     moved = bool(before and after and before != after)
     why = step.get("why") or ""
@@ -53,21 +60,28 @@ def _step(step: dict) -> dict:
 
 
 def job(seen: Optional[dict]) -> Optional[dict]:
-    """What ``updates.view`` returns, for the page."""
+    """What ``updates.view`` returns, for the page. ``tell``: what somebody who does not see the
+    page hears when the job begins and when it ends."""
     if seen is None:
         return None
     label, level = _JOB[seen["state"]]
+    states, ended = [s["state"] for s in seen["steps"]], seen["state"] != "running"
     if seen["kind"] == "check" and seen["state"] == "failed":     # the sources that answered count
         label, level = "not complete", "warn"
-    steps = [_step(s) for s in seen["steps"]]
-    ended = seen["state"] != "running"
+    elif seen["state"] == "failed" and "done" in states and "failed" in states:
+        label, level = "partly done", "warn"
+
+    def in_message(step: dict) -> bool:
+        why = step.get("why") or ""
+        return step["state"] == "done" and _PLAIN.fullmatch(why) is not None or \
+            len(states) == 1 and why in seen["message"]
     return {"kind": seen["kind"], "title": seen["title"], "state": seen["state"],
             "label": label, "level": level, "message": seen["message"],
             "started": when(seen["started_at"]), "ended": when(seen["finished_at"]),
             "elapsed": None if seen["elapsed"] is None else round(seen["elapsed"]),
-            # Afterwards the message says it all, unless each one has a reason of its own.
-            "steps": [] if ended and (len(steps) == 1 or all(
-                s["state"] == "done" for s in seen["steps"])) else steps,
+            "steps": [] if ended and all(map(in_message, seen["steps"])) else
+            [_step(s, ended) for s in seen["steps"]],
+            "tell": " ".join(filter(None, (f"{seen['title']}: {label}.", seen["message"]))),
             "output": seen["output"].strip()}
 
 
@@ -80,18 +94,9 @@ def _lead(seen: dict, rows: List[dict]) -> str:
         return ("The installed tools are being looked at. This takes a few seconds."
                 if seen["reading"] else "The installed tools could not be looked at.")
     if not seen["checked_at"]:
-        return "Nobody has looked for newer versions yet."
-    by_hand = sum(r["newer"] and r["state"] == "manual" for r in rows)
-    broken = sum(r["state"] in ("damaged", "missing") for r in rows)
-    said = [f"{count(seen['updates'], 'tool has', 'tools have')} an update." if seen["updates"]
-            else "Every tool is up to date." if not by_hand and all(
-                r["state"] in ("current", "manual") for r in rows) else "No update is known."]
-    if by_hand:
-        said.append(f"{count(by_hand, 'tool has', 'tools have')} a newer version, but "
-                    f"{'is' if by_hand == 1 else 'are'} updated by hand.")
-    if broken:
-        said.append(f"{count(broken, 'tool is', 'tools are')} damaged or not installed.")
-    return " ".join(said)
+        return "No look for newer versions has got an answer yet." if seen["problems"] else \
+            "Nobody has looked for newer versions yet."
+    return seen["said"]
 
 
 def _summary(rows: List[dict]) -> str:
@@ -105,12 +110,14 @@ def _summary(rows: List[dict]) -> str:
     by_hand = sum(r["newer"] and r["state"] == "manual" for r in rows)
     if by_hand:
         said.append(f"{by_hand} with a newer version, updated by hand")
-    unknown = sum(r["state"] == "unchecked" for r in rows)
-    if unknown:
-        said.append(f"{unknown} not checked yet")
+    for state, words in (("unchecked", "not checked yet"), ("unknown", "with unknown version")):
+        n = sum(r["state"] == state for r in rows)
+        if n:
+            said.append(f"{n} {words}")
     if len(said) == 1:
-        said.append("up to date" if all(r["state"] == "current" for r in rows) else
-                    "nothing newer" if any(r["newest"] for r in rows) else "versions only")
+        known = [bool(r["newest"]) for r in rows]
+        said.append("up to date" if all(known) else "nothing newer is known" if any(known) else
+                    "versions only")
     return ", ".join(said)
 
 
@@ -121,6 +128,7 @@ def _row(row: dict, permission: str) -> dict:
     notes = [row["note"], "" if wanted_root else row["why_not"]]
     if row["needed_by"]:
         notes.append(f"These parts of a scan go without it: {', '.join(row['needed_by'])}.")
+    notes.append(row["how"])                                      # last: the command follows it
     return {**row, "notes": [n for n in notes if n], "needs_permission": wanted_root,
             "button": "Repair" if row["state"] == "damaged" else "Update"}
 
@@ -152,6 +160,17 @@ def _system(system: dict) -> dict:
                     "suits you:", "names": system["names"], "command": system["command"]}
 
 
+def _problems(seen: dict) -> List[dict]:
+    """The sources that gave no answer, as sentences; without internet they are one."""
+    if seen["offline"]:
+        times = [p["last_good"] for p in seen["problems"] if p["last_good"]]
+        return [{"said": "No source could be reached, perhaps there is no internet.",
+                 "since": "What is known is from", "last_good": when(min(times, default=""))}]
+    return [{"said": f"No complete answer from {p['source']}: {p['why']}.",
+             "since": "What is known from there is from", "last_good": when(p["last_good"])}
+            for p in seen["problems"]]
+
+
 def tools_section(config) -> dict:
     seen = tools.overview(config)
     permission = "" if seen["permission"]["ready"] is not False else seen["permission"]["why"]
@@ -168,7 +187,7 @@ def tools_section(config) -> dict:
     return {
         "lead": _lead(seen, rows), "groups": groups, "reading": seen["reading"],
         "checked": when(seen["checked_at"]), "permission": permission,
-        "problems": [{**p, "last_good": when(p["last_good"])} for p in seen["problems"]],
+        "problems": _problems(seen),
         "chosen": chosen, "no_update": seen["refusal"], "no_check": no_check,
         # What runs in this section is shown by itself, and needs no sentence about it.
         "why": "" if running else no_check or seen["refusal"],
@@ -188,8 +207,8 @@ def _feed(feed: dict) -> dict:
     wrong = feed["old"] or not feed["present"]
     return {"name": feed["label"][0].upper() + feed["label"][1:], "label": label,
             "level": "warn" if wrong else "ok" if age is not None else "",
-            "notes": [n for n in (f"from {feed['date']}." if feed["date"] else "",
-                                  f"Update with: {feed['command']}" if wrong else "") if n]}
+            "notes": [f"from {feed['date']}."] if feed["date"] else [],
+            "how": [f"Update with: {feed['command']}"] if wrong else []}    # without a button
 
 
 def _daily(now: dict) -> dict:
@@ -201,8 +220,12 @@ def _daily(now: dict) -> dict:
     if not now["active"]:
         return {"said": "The daily update is installed, but switched off. To switch it on:",
                 "command": f"sudo systemctl enable --now {updates.DAILY}"}
-    return {"said": "Once a day the Pi refreshes by itself what is at least 6 days old, and looks "
-                    "for newer tools.", "next": when(now["next"])}
+    said = "Once a day the Pi refreshes by itself what is at least 6 days old"
+    if now["tools"]:
+        return {"said": f"{said}, and looks for newer tools.", "next": when(now["next"])}
+    return {"said": f"{said}. It does not look for newer tools yet: copy sentinel-feeds.service "
+                    "once more, as described in deploy/README.md, \"Updating the tools\".",
+            "next": when(now["next"])}
 
 
 def data_section(config, feeds: Optional[List[dict]] = None) -> dict:
@@ -215,8 +238,14 @@ def data_section(config, feeds: Optional[List[dict]] = None) -> dict:
 
 
 def page(config, feeds: Optional[List[dict]] = None) -> dict:
-    """Both sections, and ``busy``: "reading" or "job" while the page should soon look again."""
+    """Both sections, and ``busy``: "reading" or "job" while the page should soon look again.
+    ``reload``: how a browser without JavaScript does that. It goes to the section where the job
+    is, by an address that is new each time: to another place in the same page it would only
+    scroll."""
     data, seen = data_section(config, feeds), tools_section(config)
-    running = any(j and j["state"] == "running" for j in (data["job"], seen["job"], seen["look"]))
-    return {"data": data, "tools": seen,
-            "busy": "job" if running else "reading" if seen["reading"] else ""}
+    jobs = ("data", data["job"]), ("tools", seen["job"]), ("tools", seen["look"])
+    at = next((place for place, j in jobs if j and j["state"] == "running"), "")
+    busy = "job" if at else "reading" if seen["reading"] else ""
+    where = f"/health?at={int(time.time())}" + (f"#{at}" if at else "")
+    return {"data": data, "tools": seen, "busy": busy,
+            "reload": f"{10 if at else 3}; url={where}" if busy else ""}

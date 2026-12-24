@@ -4,9 +4,13 @@ their buttons. The machine and the internet are the stand-ins of tests/core/test
 """
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -104,6 +108,29 @@ def test_what_the_tools_section_says(known):
     assert "Wi-Fi monitor driver built again" in seen["system"]["said"]
 
 
+def test_a_tool_that_is_missing_or_done_by_hand_says_what_to_do(known):
+    """The command stands last, after the words that lead to it."""
+    known.program("ngrok", "ngrok version 3.39.11")
+    rows = {r["name"]: r for g in updates_view.tools_section(_read_again(known))["groups"]
+            for r in g["tools"]}
+    assert rows["tshark"]["notes"][-1] == "To install it, in the terminal:"
+    assert rows["tshark"]["command"] == "sudo apt install tshark"
+    assert rows["kismet"]["notes"][-1].startswith("How to install it") and not \
+        rows["kismet"]["command"]
+    assert rows["ngrok"]["notes"][-1].endswith("is not checked from here.")
+    assert rows["ngrok"]["command"] == "sudo ngrok update"
+
+
+def test_a_group_says_in_short_what_is_known(known):
+    def summary(*rows):
+        return updates_view._summary([{"state": state, "newest": newest, "newer": False}
+                                      for state, newest in rows])
+    assert summary(("current", "1"), ("manual", "2")) == "2 tools, up to date"
+    assert summary(("current", "1"), ("manual", "")) == "2 tools, nothing newer is known"
+    assert summary(("manual", "")) == "1 tool, versions only"
+    assert summary(("current", "1"), ("unknown", "")) == "2 tools, 1 with unknown version"
+
+
 def test_before_anybody_has_looked(stocked):  # noqa: F811
     tools.read_versions(stocked.config)
     seen = updates_view.tools_section(stocked.config)
@@ -113,20 +140,17 @@ def test_before_anybody_has_looked(stocked):  # noqa: F811
     assert "known after a look" in seen["system"]["said"]
 
 
-def _lead(*states, checked="2026-12-24T10:00:00Z", newer=()):
-    rows = [{"state": s, "newer": i in newer or s == "update"} for i, s in enumerate(states)]
-    return updates_view._lead({"updates": states.count("update"), "checked_at": checked,
-                               "reading": False}, rows)
-
-
-def test_nothing_is_called_up_to_date_without_knowing():
-    assert _lead("current", "manual") == "Every tool is up to date."
-    assert _lead("current", "unchecked") == "No update is known."
-    assert _lead("current", "missing") == \
-        "No update is known. 1 tool is damaged or not installed."
-    assert _lead("current", "manual", newer=(1,)) == \
-        "No update is known. 1 tool has a newer version, but is updated by hand."
-    assert _lead("update", "current") == "1 tool has an update."
+def test_nothing_is_called_up_to_date_without_knowing(known):
+    """The first line of the section is the one that a look for updates ends with, too."""
+    for changed in (lambda: None, lambda: known.program("ngrok", "ngrok version 3.39.11")):
+        changed()
+        assert updates_view.tools_section(_read_again(known))["lead"] == \
+            tools.outlook(known.config)
+    known.update_says, known.releases = (100, "E: broken\n"), {}
+    (updates.folder(known.config) / "newest.json").unlink()
+    tools.check(known.config)
+    assert updates_view.tools_section(known.config)["lead"] == \
+        "No look for newer versions has got an answer yet."
 
 
 def test_a_damaged_tool_can_be_repaired(known):
@@ -142,7 +166,8 @@ def _read_again(machine):
 
 
 @pytest.mark.parametrize("state,label,level", [
-    ("done", "done", "ok"), ("failed", "failed", "bad"), ("interrupted", "cut short", "bad")])
+    ("done", "done", "ok"), ("failed", "partly done", "warn"),
+    ("interrupted", "cut short", "bad")])
 def test_how_a_job_ended(known, state, label, level):
     record(known.config, "update", state, "Why.", [
         step("A", "done", "1", "2", "Updated."), step("B", "failed", "1", "1", "No room."),
@@ -156,9 +181,36 @@ def test_how_a_job_ended(known, state, label, level):
 
 
 def test_the_message_is_enough_when_all_went_the_same_way(known):
-    for steps in ([step("A", "done", "1", "2")] * 2, [step("A", "failed", why="No room.")]):
-        record(known.config, "update", "done", "All said.", steps)
+    for steps in ([step("A", "done", "1", "2", "Updated.")] * 2,
+                  [step("A", "failed", why="No room.")],
+                  [step("A", "done", "1", "2", "Updated, with 2 packages that it needs.")]):
+        record(known.config, "update", "done", "All said. No room.", steps)
         assert updates_view.tools_section(known.config)["job"]["steps"] == []
+    # what else there was to say about one that went well is not left out
+    record(known.config, "update", "done", "Updated: A 2.", [
+        step("A", "done", "1", "2", "Updated. /usr/bin/b may no longer capture without root.")])
+    (said,) = updates_view.tools_section(known.config)["job"]["steps"]
+    assert "may no longer capture" in said["why"]
+
+
+def test_an_update_of_which_a_part_worked_has_not_failed(known):
+    record(known.config, "update", "failed", "Updated: A 2. Not updated: B.", [
+        step("A", "done", "1", "2", "Updated."), step("B", "failed", "1", "1", "No room.")])
+    job = updates_view.tools_section(known.config)["job"]
+    assert (job["label"], job["level"]) == ("partly done", "warn")
+    assert job["tell"] == "The update job: partly done. Updated: A 2. Not updated: B."
+    record(known.config, "update", "failed", "Not updated: B. No room.", [
+        step("B", "failed", "1", "1", "No room.")])
+    job = updates_view.tools_section(known.config)["job"]
+    assert (job["label"], job["level"], job["steps"]) == ("failed", "bad", [])
+
+
+def test_after_the_end_no_step_waits(known):
+    record(known.config, "update", "interrupted", "", [
+        step("A", "done", "1", "2"), step("B", "running"), step("C", "waiting")])
+    job = updates_view.tools_section(known.config)["job"]
+    assert [s["label"] for s in job["steps"]] == ["done", "cut short", "not begun"]
+    assert (job["label"], job["level"]) == ("cut short", "bad")
 
 
 def test_a_look_that_not_every_source_answered_has_not_failed(known):
@@ -167,15 +219,30 @@ def test_a_look_that_not_every_source_answered_has_not_failed(known):
     record(known.config, "check", "failed", said)
     seen = updates_view.tools_section(known.config)
     assert not ok and (seen["look"]["label"], seen["look"]["level"]) == ("not complete", "warn")
-    assert [p["source"] for p in seen["problems"]] == ["GitHub"]
-    assert seen["problems"][0]["last_good"]
+    (problem,) = seen["problems"]
+    assert "from GitHub:" in problem["said"] and problem["last_good"]
+
+
+def test_without_internet_one_line_is_enough(known):
+    path = updates.folder(known.config) / "newest.json"
+    noted = updates.read_json(path)
+    for source, day in (("apt", "03"), ("github", "02")):
+        noted["sources"][source] = {"at": f"2026-12-{day}T10:00:00Z", "why":
+                                    "it cannot be reached; perhaps there is no internet"}
+    updates.write_json(path, noted)
+    (problem,) = updates_view.tools_section(known.config)["problems"]
+    assert problem["said"] == "No source could be reached, perhaps there is no internet."
+    assert problem["last_good"]["iso"] == "2026-12-02T10:00:00Z"              # of the oldest
 
 
 @pytest.mark.parametrize("now,words", [
     ({}, "could not be read"),
-    ({"installed": False, "active": False, "next": ""}, "no daily update"),
-    ({"installed": True, "active": False, "next": ""}, "switched off"),
-    ({"installed": True, "active": True, "next": "2026-12-25T03:12:00Z"}, "Once a day")])
+    ({"installed": False, "active": False, "next": "", "tools": False}, "no daily update"),
+    ({"installed": True, "active": False, "next": "", "tools": True}, "switched off"),
+    ({"installed": True, "active": True, "next": "2026-12-25T03:12:00Z", "tools": True},
+     "Once a day the Pi refreshes by itself what is at least 6 days old, and looks for newer"),
+    ({"installed": True, "active": True, "next": "2026-12-25T03:12:00Z", "tools": False},
+     "does not look for newer tools yet: copy sentinel-feeds.service once more")])
 def test_when_the_daily_update_runs(known, monkeypatch, now, words):
     monkeypatch.setattr(updates, "daily", lambda: now)
     said = updates_view.data_section(known.config)["daily"]
@@ -214,7 +281,9 @@ def buttons(text):
 def test_the_page_lists_the_tools(site):
     text = site().get("/health", headers=HTML).text
     assert "3 tools have an update." in text and "Exploit-DB" in text
-    assert re.search(r'"Installed">1\.13\.0<.*?"Newest">1\.13\.1<', text, re.S)
+    assert re.search(r'"Installed">1\.13\.0<.*?"Newest">1\.13\.1<span class="from">GitHub<', text,
+                     re.S)
+    assert re.search(r'"Newest">7\.96<span class="from">packages<', text)
     assert buttons(text) == {"data": True, "check": True, "all": True, "httpx": True}
     assert text.count("needs root, which is not set up yet") == 1
     assert text.count(">needs root<") == 2
@@ -228,7 +297,11 @@ def test_the_same_part_alone_for_the_script(site):
     assert part.headers["cache-control"] == "no-store" and "<html" not in part.text
     page = client.get("/health", headers=HTML).text
     ids = re.findall(r'id="([\w-]+)" data-part', part.text)
-    assert len(ids) == 11 and ids == re.findall(r'id="([\w-]+)" data-part', page)
+    assert len(ids) == 12 and ids == re.findall(r'id="([\w-]+)" data-part', page)
+    # where each button lets the script look for its job
+    assert set(re.findall(r'data-shows="([\w-]+)"', page)) == {"data-job", "tools-job",
+                                                                "tools-look"} <= set(ids)
+    assert page.count("data-tells") == 2
 
 
 def test_a_first_visit_does_not_wait_for_the_versions(stocked, monkeypatch):  # noqa: F811
@@ -236,12 +309,14 @@ def test_a_first_visit_does_not_wait_for_the_versions(stocked, monkeypatch):  # 
     gate = threading.Event()
     read = tools.read_versions
     monkeypatch.setattr(tools, "read_versions", lambda config: gate.wait(20) and read(config))
+    monkeypatch.setattr(updates_view.time, "time", lambda: 1700000000.5)
     client = TestClient(make_env(stocked.config.root)[2])
     login_csrf(client)
     try:
         text = client.get("/health", headers=HTML).text
         assert "The installed tools are being looked at." in text and 'data-busy="reading"' in text
-        assert '<noscript><meta http-equiv="refresh" content="3"></noscript>' in text
+        assert ('<noscript><meta http-equiv="refresh" content="3; url=/health?at=1700000000">'
+                '</noscript>') in text
         assert re.findall(r'id="([\w-]+)" data-part', text)[-1] == "tools-system"  # to be filled in
     finally:
         gate.set()
@@ -255,14 +330,20 @@ def test_a_first_visit_does_not_wait_for_the_versions(stocked, monkeypatch):  # 
 def test_a_running_update_is_shown_and_nothing_can_be_pressed(site):
     client = site()
     with at_work(site.config, "update", ["httpx", "nuclei"]):
-        text = client.get("/health", headers=HTML).text
-        assert 'data-busy="job"' in text and 'http-equiv="refresh" content="10"' in text
-        assert re.search(r'id="tools-job" data-part data-elapsed="\d+"', text)
+        text = client.get("/health?at=1", headers=HTML).text
+        assert 'data-busy="job"' in text
+        # Another address each time: to a place in the same page a browser only scrolls.
+        assert re.search(r'http-equiv="refresh" content="10; url=/health\?at=\d+#tools"', text)
+        assert re.search(r'id="tools-job" data-part data-tell="A job: running." data-elapsed="\d+"',
+                         text)
         assert "halfway &lt;b&gt;there&lt;/b&gt;" in text and text.count(">waiting<") == 2
         assert not any(buttons(text).values())
         assert text.count("an update of the tools is running") == 1       # at the other section
     text = client.get("/health", headers=HTML).text
     assert 'data-busy=""' in text and "Good." in text and all(buttons(text).values())
+    assert 'data-tell="A job: done. Good."' in text and "http-equiv" not in text
+    with at_work(site.config, "data"):
+        assert '#data"></noscript>' in client.get("/health", headers=HTML).text
 
 
 def test_while_a_scan_runs_only_a_look_is_possible(site):
@@ -277,6 +358,9 @@ def test_read_only_shows_everything_and_has_no_button(site):
     client = site(readonly=True)
     text = client.get("/health", headers=HTML).text
     assert "1.13.1" in text and "Read-only mode" in text and buttons(text) == {}
+    assert text.count("is the newest that the package sources of this Pi offer") == 1
+    assert "Update with: sentinel" in text                         # there is no button for it
+    assert "Update with:" not in site().get("/health", headers=HTML).text
     assert not any(path in text for path in BUTTONS)
     for path in BUTTONS:
         r = client.post(path, data={"csrf": client.csrf, "tool": "httpx"})
@@ -370,3 +454,154 @@ def test_a_silent_source_is_named_on_the_page(site, known):
     text = site().get("/health", headers=HTML).text
     assert "No complete answer from GitHub: it cannot be reached; perhaps there is no" in text
     assert "What is known from there is from <time" in text and "1.13.1" in text   # still stands
+
+
+# --------------------------------------------------------------------------- #
+# the script of the page
+# --------------------------------------------------------------------------- #
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+SCRIPT = Path(updates_view.__file__).parent / "static" / "js" / "health-page.js"
+
+# As much of a browser as the script needs. The pages are those of the server.
+BROWSER = r"""
+let active = null, moved = false;
+class El {
+  constructor(tag, attrs, up) {
+    Object.assign(this, { tagName: tag.toUpperCase(), attrs, parentNode: up, kids: [], html: "",
+      textContent: "", on: {}, hidden: "hidden" in attrs, open: "open" in attrs,
+      classList: { toggle() {} } });
+  }
+  get id() { return this.attrs.id || ""; }
+  get dataset() { return { shows: this.attrs["data-shows"] }; }
+  get disabled() { return "disabled" in this.attrs; }
+  set disabled(yes) {
+    if (yes) this.attrs.disabled = ""; else delete this.attrs.disabled;
+    if (yes && active === this) active = null;             // for good: seen in Chromium
+  }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(k, f) { this.on[k] = f; }
+  contains(el) { return !!el && (el === this || this.contains(el.parentNode)); }
+  focus(how) { active = this; moved = !(how && how.preventScroll); }
+  all() { return this.kids.flatMap(k => [k, ...k.all()]); }
+  is(what) {
+    const [, tag, id, cls, attr] =
+      what.match(/^(\w+)?(?:#([\w-]+))?(?:\.([\w-]+))?(?:\[([\w-]+)\])?$/);
+    return (!tag || this.tagName === tag.toUpperCase()) && (!id || this.id === id) &&
+      (!cls || (this.attrs.class || "").split(" ").includes(cls)) && (!attr || attr in this.attrs);
+  }
+  querySelectorAll(what) {
+    const [first, child] = what.split(">"), found = this.all().filter(e => e.is(first));
+    return child ? found.flatMap(e => e.kids.filter(k => k.is(child))) : found;
+  }
+  querySelector(what) { return this.querySelectorAll(what)[0] || null; }
+  closest(what) { return this.is(what) ? this : this.parentNode && this.parentNode.closest(what); }
+  get innerHTML() { return this.html; }
+  set innerHTML(html) {
+    this.kids.forEach(k => { k.parentNode = null; });
+    this.html = html; this.kids = [];
+    let at = this;
+    for (const m of html.matchAll(/<(\/?)([a-z]\w*)([^>]*)>/g)) {
+      if (m[1]) { at.html = html.slice(at.from, m.index); at = at.parentNode; continue; }
+      const attrs = {};
+      for (const a of m[3].matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[a[1]] = a[2] ?? "";
+      const el = new El(m[2], attrs, at);
+      at.kids.push(el);
+      if (m[2] !== "input") { el.from = m.index + m[0].length; at = el; }
+    }
+  }
+}
+const [script, started, pages] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const body = new El("body", {}, null), timers = [];
+body.innerHTML = pages.shift();
+globalThis.document = { hidden: false, body, addEventListener() {},
+  getElementById: id => body.querySelector("#" + id), querySelector: w => body.querySelector(w),
+  get activeElement() {
+    return active && body.contains(active) && !active.disabled ? active : body;
+  } };
+globalThis.DOMParser = class { parseFromString(html) {
+  const root = new El("html", {}, null);
+  root.innerHTML = html;
+  return { getElementById: id => root.querySelector("#" + id) };
+} };
+globalThis.window = { DOMParser };
+globalThis.FormData = class { *[Symbol.iterator]() {} };
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = f => { timers[0] = f; };
+globalThis.clearTimeout = () => {};
+globalThis.fetch = () => Promise.resolve({ ok: true, status: 200,
+  json: () => Promise.resolve(started), text: () => Promise.resolve(pages.shift() || "") });
+eval(script);
+const settle = async () => { for (let i = 0; i < 30; i++) await null; };
+const look = async () => { timers[0](); await settle(); };           // the time has come to ask
+const press = async id => {
+  const button = document.getElementById(id);
+  button.focus();
+  document.getElementById("updates").on.submit({ target: button.closest("form"),
+                                                 preventDefault() {} });
+  await settle();
+};
+const now = () => {
+  const el = document.activeElement;
+  return [el.id || (el === body ? "" : el.tagName + " of " + el.parentNode.id),
+          body.querySelectorAll("[data-tells]").map(e => e.textContent).filter(Boolean).join()];
+};
+"""
+
+
+def in_browser(does, pages, started=None):
+    """What the script does with these answers of the server: ``does`` is JavaScript that
+    returns it. The first one is the page that is opened."""
+    js = BROWSER + "(async () => { " + does + " })().then(r => console.log(JSON.stringify(r)));"
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30, check=False,
+                       input=json.dumps([SCRIPT.read_text(encoding="utf-8"),
+                                         started or {"ok": True, "message": ""}, pages]))
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@needs_node
+@pytest.mark.parametrize("button,kind,part", [
+    ("do-check", "check", "tools-look"), ("do-httpx", "update", "tools-job"),
+    ("do-data", "data", "data-job")])
+def test_a_button_leads_to_its_job_and_the_job_is_told(site, button, kind, part):
+    """For those who use the keyboard, or do not see the page. Both the button and the row it is
+    in are replaced while the job runs."""
+    client = site()
+
+    def page():
+        return client.get("/api/health/updates").text
+    pages = [page()]
+    with at_work(site.config, kind, ["httpx"]):
+        pages.append(page())
+    pages += [page()] * 2
+    seen = in_browser(f"await press('{button}'); const seen = [now(), moved]; await look(); "
+                      f"seen.push(now()); return seen;", pages)
+    assert seen == [[part, "A job: running."], True, [part, "A job: done. Good."]]
+    # one that ends at once, and as the last one did
+    assert in_browser(f"await press('{button}'); return now();", pages[2:]) == \
+        [part, "A job: done. Good."]
+
+
+@needs_node
+def test_a_refusal_leaves_the_keyboard_at_the_button(site):
+    text = site().get("/api/health/updates").text
+    seen = in_browser("await press('do-check'); const said = body.querySelectorAll('.said')[1]; "
+                      "return [...now(), said.textContent, said.hidden];", [text, text],
+                      {"ok": False, "message": "Not now."})
+    assert seen == ["do-check", "", "Not now.", False]
+
+
+@needs_node
+def test_the_keyboard_keeps_its_place_when_a_part_changes(site):
+    """Somebody else has started a job: the buttons of this page can no longer be pressed."""
+    client = site()
+    pages = [client.get("/api/health/updates").text]
+    with at_work(site.config, "update", ["httpx"]):
+        pages.append(client.get("/api/health/updates").text)
+    for place, after in (("#fold-scan>summary", "SUMMARY of fold-scan"), ("#do-all", "tools-top"),
+                         ("#do-httpx", "tools-scan"), ("#nowhere", "")):
+        seen = in_browser(f"const el = document.querySelector('{place}'); if (el) el.focus(); "
+                          "await look(); return now()[0];", pages)
+        assert seen == after

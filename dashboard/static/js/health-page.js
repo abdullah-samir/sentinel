@@ -39,6 +39,7 @@
   if (!box || !window.DOMParser) return;
   var EVERY = { reading: 1500, job: 2000, "": 30000 };        // milliseconds, by data-busy
   var known = {}, timer = null, asking = false, again = false, over = false;
+  var wanted = "";                    // the part where a job that was just started will be seen
 
   function each(list, fn) { Array.prototype.forEach.call(list, fn); }
   function parts(root) { return root.querySelectorAll("[data-part]"); }
@@ -56,10 +57,22 @@
       (m ? m + "m " : "") + s % 60 + "s");
   }
 
+  /* --- where the keyboard is ------------------------------------------------ */
+  function address(el) {              // of an element of a part, to find it in the new content
+    var fold = el.tagName === "SUMMARY" ? el.parentNode : null;
+    return el.id ? "#" + el.id : fold && fold.id ? "#" + fold.id + ">summary" : "";
+  }
+  function stay(part, at) {           // else the next Tab would begin at the top of the page
+    var el = at && document.querySelector(at);
+    if (!el || el.disabled) { el = part; part.tabIndex = -1; }
+    el.focus({ preventScroll: true });
+  }
+
   /* --- a part with other content ----------------------------------------- */
   function replace(old, fresh) {
     var folds = {}, scrolled = {}, at = document.activeElement;
-    at = at && old.contains(at) ? at.id : "";
+    var here = at && old.contains(at);
+    at = here && at !== old ? address(at) : "";
     each(old.querySelectorAll("details[id]"), function (d) {      // opened or closed by hand
       if (d.open !== (d.getAttribute("data-open") === "1")) folds[d.id] = d.open;
     });
@@ -73,8 +86,14 @@
     each(old.querySelectorAll("pre[id]"), function (p) {
       if (p.id in scrolled) p.scrollTop = scrolled[p.id] < 0 ? p.scrollHeight : scrolled[p.id];
     });
-    at = at && document.getElementById(at);
-    if (at) at.focus({ preventScroll: true });
+    if (here) stay(old, at);
+  }
+
+  /* --- a job that begins or ends is said once, for who does not see it --- */
+  function tell(part, text) {
+    if (text === (part.getAttribute("data-tell") || "")) return;
+    part.setAttribute("data-tell", text);
+    if (text) part.closest("[data-section]").querySelector("[data-tells]").textContent = text;
   }
 
   function show(html) {
@@ -87,8 +106,15 @@
       if (!old) return;
       if (age === null) old.removeAttribute("data-elapsed"); else old.setAttribute("data-elapsed", age);
       if (known[p.id] !== p.innerHTML) replace(old, known[p.id] = p.innerHTML);
+      tell(old, p.getAttribute("data-tell") || "");
       tellAge(old);
     });
+    if (wanted) {                                                 // the card may be far away
+      var card = document.getElementById(wanted);
+      wanted = "";
+      card.tabIndex = -1;
+      card.focus();
+    }
     if (window.SentinelUI) window.SentinelUI.refresh();           // the times, tap to copy
   }
 
@@ -124,14 +150,27 @@
     }
     e.preventDefault();
     if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
+    var here = document.activeElement === button;                 // a disabled one loses that
+    function release() {
+      button.disabled = false;
+      if (here && document.activeElement === document.body) button.focus({ preventScroll: true });
+    }
     button.disabled = true;
     say("Starting …");
     fetch(form.action, { method: "POST", headers: { Accept: "application/json" },
                          body: new URLSearchParams(new FormData(form)) })
       .then(function (r) { return r.json(); })
-      .then(function (d) { button.disabled = false; say(d.ok ? "" : d.message, !d.ok); ask(); })
+      .then(function (d) {
+        release();
+        say(d.ok ? "" : d.message, !d.ok);
+        if (d.ok) {
+          wanted = form.dataset.shows;                 // and tell it, if it ends as the last one
+          document.getElementById(wanted).setAttribute("data-tell", "");
+        }
+        ask();
+      })
       .catch(function () {
-        button.disabled = false;
+        release();
         say("That did not get through. Look again in a moment, and try it once more.", true);
       });
   });

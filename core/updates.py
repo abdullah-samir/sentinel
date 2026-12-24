@@ -47,11 +47,13 @@ MIN_FREE = 500_000_000                  # bytes that must stay free on the disk
 _WAIT_S = 0.5                           # outlasts another process that is only looking
 _MAX_LOG = 400_000                      # bytes kept of a job's output
 _SHOWN = 60_000                         # characters of it that view() returns
-# Root's program, its unit, and where it says how it is doing.
+# Root's program, its unit, where it says how it is doing, and where it notes what it has begun.
 ROOT_RUN = Path("/run/sentinel-tool-update")
+ROOT_STATE = Path("/var/lib/sentinel-tool-update")
 ROOT_PROGRAM = Path("/usr/local/libexec/sentinel-tool-update")
 ROOT_UNIT = Path("/etc/systemd/system/sentinel-tool-update@.service")
 _CGROUP = Path("/proc/self/cgroup")
+_LOCKS = Path("/proc/locks")
 DASHBOARD_UNIT = "sentinel-dashboard.service"
 NOT_SET_UP = ("Updating the tools that come from the system's packages needs root, which is not "
               "set up yet: see \"Updating the tools\" in deploy/README.md.")
@@ -145,12 +147,21 @@ def running(config) -> Optional[dict]:
 
 
 def root_update_runs() -> bool:
-    """Is root's program replacing a tool? It goes on when the job that asked for it dies."""
-    fd = _locked(ROOT_RUN / "lock")
-    if fd is None:
-        return False
-    os.close(fd)
-    return True
+    """Is root's program replacing a tool? It goes on when the job that asked for it dies. Only
+    root can open its lock file, or anybody could hold it; the kernel tells everybody which files
+    are locked."""
+    try:
+        st, locks = os.stat(ROOT_RUN / "lock"), _LOCKS.read_text(encoding="ascii")
+    except (OSError, ValueError):
+        return False                              # it has not run since the Pi was started
+    name = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    return any(name in line.split() for line in locks.splitlines())
+
+
+def root_unfinished() -> dict:
+    """``{tool: what is still to be put right}`` for every update by root's program that was cut
+    short. The next one that starts does it first."""
+    return {} if root_update_runs() else read_json(ROOT_STATE / "begun.json")
 
 
 @dataclass(frozen=True)
@@ -564,21 +575,25 @@ KEPT = "What was there before stays in use."
 
 
 def daily() -> dict:
-    """The daily update as systemd sees it: ``{installed, active, next}``, ``next`` being an
-    ISO time or "". Nothing when systemd cannot be asked."""
+    """The daily update as systemd sees it: ``{installed, active, next, tools}``, ``next`` being
+    an ISO time or "", ``tools`` whether it looks for newer tools too: a service that was
+    installed before there was such a look does not. Nothing when systemd cannot be asked."""
     try:
-        said = subprocess.run(["systemctl", "show", "--no-pager",
-                               "--property=LoadState,ActiveState,NextElapseUSecRealtime", DAILY],
+        said = subprocess.run(["systemctl", "show", "--no-pager", "--property=LoadState,"
+                               "ActiveState,NextElapseUSecRealtime,ExecStart", DAILY,
+                               DAILY.replace(".timer", ".service")],
                               capture_output=True, text=True, timeout=5, check=False,
                               env={**os.environ, "TZ": "UTC", "LC_ALL": "C.UTF-8"}).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
-    now = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
+    timer, _, service = said.partition("\n\n")
+    now = dict(line.split("=", 1) for line in timer.splitlines() if "=" in line)
     if "LoadState" not in now:
         return {}
     at = re.search(r"(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC", now.get("NextElapseUSecRealtime", ""))
     return {"installed": now["LoadState"] == "loaded", "active": now.get("ActiveState") == "active",
-            "next": f"{at[1]}T{at[2]}Z" if at else ""}
+            "next": f"{at[1]}T{at[2]}Z" if at else "",
+            "tools": bool(re.search(r"^ExecStart=.*\btools --check\b", service, re.MULTILINE))}
 
 
 def not_refreshed(said: str) -> List[str]:

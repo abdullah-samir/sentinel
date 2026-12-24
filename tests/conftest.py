@@ -105,7 +105,7 @@ def _no_processes_of_the_machine(monkeypatch):
 def _no_update_of_this_machine(monkeypatch):
     """Whether this machine can update its tools as root, or does so just now, is not for a
     test to depend on either."""
-    for name in ("ROOT_RUN", "ROOT_PROGRAM", "ROOT_UNIT"):
+    for name in ("ROOT_RUN", "ROOT_STATE", "ROOT_PROGRAM", "ROOT_UNIT"):
         monkeypatch.setattr(f"core.updates.{name}", Path("/proc/none") / name)
     monkeypatch.setattr("core.updates._asked", {})
 

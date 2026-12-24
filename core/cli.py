@@ -827,6 +827,7 @@ def cmd_tools(args) -> int:
         if args.check or names:
             with updates.job(config, kind, title) as now:
                 if args.check:
+                    tool_update.tidy(config)
                     ok, said = tools.check(config)
                     now.end(ok, said)
                 if names:
@@ -848,9 +849,10 @@ def _print_tools(seen: dict) -> None:
         for t in group["tools"]:
             state = t["label"] + (f": {t['newest']}" if t["newer"] else "")
             print(f"  {t['name']:<16} {t['installed'] or '-':<22} {state}")
-            for more in (t["why_not"], t["note"] if t["state"] == "damaged" else "",
+            for more in (t["why_not"], t["note"] if t["state"] in ("damaged", "unknown") else "",
                          f"missing for: {', '.join(t['needed_by'])}" if t["needed_by"] else "",
-                         t["command"]):
+                         f"{t['how']} {t['command']}".strip()
+                         if t["command"] or t["state"] == "missing" else ""):
                 if more:
                     print(f"  {'':<16} {more}")
     system = seen["system"]
@@ -860,8 +862,10 @@ def _print_tools(seen: dict) -> None:
     for problem in seen["problems"]:
         print(f"No complete answer from {problem['source']}: {problem['why']}"
               + (f" (last one: {problem['last_good']})" if problem["last_good"] else ""))
-    print(f"Last looked for updates: {seen['checked_at'] or 'never'}"
-          + ("" if seen["checked_at"] else "; do it with `sentinel tools --check` (online)"))
+    if seen["checked_at"]:
+        print(f"{seen['said']}\nLast looked for updates: {seen['checked_at']}")
+    else:
+        print("Last looked for updates: never; do it with `sentinel tools --check` (online)")
 
 
 def cmd_dashboard(args) -> int:

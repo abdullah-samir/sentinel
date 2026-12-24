@@ -6,27 +6,43 @@
 //
 // Who: only what runs in the system service sentinel-dashboard.service, as the user sentinel.
 // That is the dashboard and what it starts, so also its web terminal, when that is switched on.
-// What: only `start`, and only that unit. Which tool, the name after the @ says; the program
-// behind the unit has its own list and refuses every other name. Nothing is said here about any
-// other service, about stop or restart, or about installing packages in another way.
+// What: only `start`, and only that unit with one of the names below, which are those that the
+// program behind it takes ("check" does nothing: the page asks with it whether it may). Nothing
+// is said here about any other service, about stop or restart, or about installing packages in
+// another way.
+// Only while the unit is installed: for a name without a file of its own, systemd would let
+// whoever may start it make up what it runs as root. So the rule looks whether the file is there.
 //
-// Install (polkit 124 or newer, for subject.system_unit; Debian 13 has 126), together with the
-// program and the unit:
+// Install it last, after the program and the unit (polkit 124 or newer, for subject.system_unit;
+// Debian 13 has 126):
 //   sudo install -o root -g root -m 0644 \
 //        ~/sentinel/deploy/polkit/51-sentinel-tool-update.rules /etc/polkit-1/rules.d/
 // polkit reads it at once. A mistake in it would be in: journalctl -u polkit
 //
-// Remove:
+// Remove it first, before the unit and the program:
 //   sudo rm /etc/polkit-1/rules.d/51-sentinel-tool-update.rules
 
 polkit.addRule(function(action, subject) {
     if (subject.system_unit !== "sentinel-dashboard.service" || subject.user !== "sentinel") {
         return polkit.Result.NOT_HANDLED;
     }
-    if (action.id === "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("verb") === "start" &&
-        /^sentinel-tool-update@[a-z0-9-]+\.service$/.test(action.lookup("unit"))) {
-        return polkit.Result.YES;
+    // The same names are in deploy/sentinel-tool-update and core/tool_list.py;
+    // tests/core/test_tool_update_root.py compares the three.
+    var units = [
+        "check", "nmap", "tshark", "suricata", "suricata-update", "zeek", "kismet",
+        "aircrack-ng", "iw", "p0f", "tcpdump", "bettercap", "ettercap", "mdk4", "reaver",
+        "bully", "pixiewps", "hcxdumptool", "hcxtools", "hashcat", "john", "crunch",
+        "macchanger", "lighttpd", "dnsmasq", "kea"
+    ].map(function(name) { return "sentinel-tool-update@" + name + ".service"; });
+    if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+        action.lookup("verb") !== "start" || units.indexOf(action.lookup("unit")) < 0) {
+        return polkit.Result.NOT_HANDLED;
     }
-    return polkit.Result.NOT_HANDLED;
+    try {                                // throws when the answer is no, or does not come
+        polkit.spawn(["/usr/bin/test", "-f",
+                      "/etc/systemd/system/sentinel-tool-update@.service"]);
+    } catch (error) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    return polkit.Result.YES;
 });

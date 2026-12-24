@@ -6,6 +6,7 @@ and the system is a stand-in for systemctl.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import stat
@@ -116,14 +117,24 @@ def test_a_program_that_does_not_run_any_more_is_replaced(config, site, httpx):
 
 @pytest.mark.parametrize("offer, words", [
     ({"checksum": "f" * 64}, "does not match its published checksum"),
-    ({"program": script("9.9.9")}, "does not run on this Pi"),
-    ({"program": "#!/bin/sh\nexit 1\n"}, "does not run on this Pi"),
+    ({"program": script("9.9.9")}, "does not say its version on this Pi"),
+    ({"program": "#!/bin/sh\nexit 1\n"}, "does not say its version on this Pi"),
     ({"member": "../httpx"}, "does not hold what was expected"),
     ({"member": "bin/httpx"}, "does not hold what was expected"),
     ({"arch": "amd64"}, "has no file httpx_1.13.1_linux_arm64.zip")])
 def test_a_download_that_is_not_right_changes_nothing(config, site, httpx, offer, words):
     site.offer("1.13.1", **offer)
     with pytest.raises(tool_update.Failed, match=words):
+        tool_update.update_release(config, HTTPX)
+    assert httpx.read_text() == script("1.13.0") and alone(httpx)
+
+
+def test_a_new_one_that_is_too_slow_is_not_used(config, site, httpx, monkeypatch):
+    site.offer("1.13.1")
+    real = tools._ask
+    monkeypatch.setattr(tools, "_ask", lambda argv, timeout: None if tool_update.WORK in argv[0]
+                        else real(argv, timeout))
+    with pytest.raises(tool_update.Failed, match="the old one stays"):
         tool_update.update_release(config, HTTPX)
     assert httpx.read_text() == script("1.13.0") and alone(httpx)
 
@@ -194,6 +205,23 @@ def test_a_download(tmp_path, monkeypatch):
         tool_update.download("https://github.com/there", into, 6000)
     with pytest.raises(tool_update.Failed, match="does not know this address"):
         tool_update.download("https://github.com/gone", into, 5000)
+
+
+def test_a_download_that_drips_is_given_up(tmp_path, monkeypatch):
+    """Each byte comes in time, all of them never. The lock is held as long as that."""
+    import httpx as client
+    minutes = itertools.count()
+
+    def drip():
+        for _ in range(100):
+            yield b"x"
+        pytest.fail("nobody looked at the clock")
+    real = client.Client(transport=client.MockTransport(
+        lambda request: client.Response(200, content=drip())))
+    monkeypatch.setattr(client, "stream", lambda *a, **how: real.stream(*a))
+    monkeypatch.setattr(tool_update, "time", SimpleNamespace(monotonic=lambda: 60 * next(minutes)))
+    with pytest.raises(tool_update.Failed, match="longer than half an hour"):
+        tool_update.download("https://github.com/x", tmp_path / "f", 1_000_000)
 
 
 # --------------------------------------------------------------------------- #
@@ -331,6 +359,17 @@ def test_a_lock_of_a_git_that_was_killed(config, exploits):
     assert tool_update.update_git(config, tool) == "2026-12-24"
 
 
+def test_git_that_is_too_slow_does_not_say_that_there_are_commits(config, exploits, monkeypatch):
+    here, publish, tool = exploits
+    publish()
+    real = tools.git
+    monkeypatch.setattr(tools, "git", lambda folder, *argv, **how: (-1, "timed out") if argv[0] ==
+                        "merge-base" else real(folder, *argv, **how))
+    with pytest.raises(tool_update.Failed, match="git gave no answer: timed out"):
+        tool_update.update_git(config, tool)
+    assert (here / "files_exploits.csv").read_text() == "exploits of 2026-12-04\n"
+
+
 def test_a_repository_that_cannot_be_reached(config, exploits):
     _here, _publish, tool = exploits
     with pytest.raises(tool_update.Failed, match="The download failed"):
@@ -424,9 +463,10 @@ def test_at_a_terminal_systemd_may_ask_for_a_password(system, monkeypatch):
 # --------------------------------------------------------------------------- #
 @pytest.fixture
 def several(config, monkeypatch):
-    """httpx, nuclei and Exploit-DB have an update, and so has nmap; `does` says how each goes."""
+    """httpx, nuclei and Exploit-DB have an update, and so has nmap; `does` says how each goes:
+    "same", an error, or both. `silent` ones do not say their version afterwards."""
     have = {"httpx": "1", "nuclei": "1", "exploitdb": "1", "nmap": "1"}
-    does, asked, broken = {}, [], set()
+    does, asked, broken, silent = {}, [], set(), set()
 
     def one(tool):
         asked.append(tool.name)
@@ -435,16 +475,23 @@ def several(config, monkeypatch):
             raise now
         if now != "same":
             have[tool.name] = "2"
+            broken.discard(tool.name)
+        if isinstance(now, tuple):
+            raise now[0]
         return "Updated, with 1 package that it needs." if tool.kind == "apt" else "2"
     monkeypatch.setattr(tool_update, "update_release", lambda config, tool: one(tool))
     monkeypatch.setattr(tool_update, "update_git", lambda config, tool: one(tool))
     monkeypatch.setattr(tool_update, "update_apt", lambda tool, since: one(tool))
     monkeypatch.setattr(tool_update, "tidy", lambda config: None)
 
-    def known(config=None):
-        return {"tools": {name: {"version": have.get(name, ""), "full": have.get(name, ""),
-                                 "state": "damaged" if name in broken else "ok"}
+    def known(config=None, again=()):
+        read.extend(again)
+        return {"tools": {name: {"version": tools.short(have.get(name, "")),
+                                 "full": have.get(name, ""), "note": "It is broken.",
+                                 "state": "damaged" if name in broken else "ok",
+                                 **({"tried": {"key": "", "at": 0}} if name in silent else {})}
                           for name in {**have, **dict.fromkeys(broken)}}}
+    read = []
     monkeypatch.setattr(tools, "read_versions", known)
     monkeypatch.setattr(tools, "_known", known)
     updates.write_json(updates.folder(config) / "newest.json", {
@@ -460,6 +507,7 @@ def several(config, monkeypatch):
         assert seen["state"] == ("done" if ok else "failed")
         return seen
     go.does, go.asked, go.have, go.broken = does, asked, have, broken
+    go.silent, go.read = silent, read
     return go
 
 
@@ -470,7 +518,7 @@ def test_all_that_have_an_update(several, config):
     assert seen["state"] == "done" and seen["message"] == "Updated: httpx 2, Exploit-DB 2, Nmap 2."
     assert [(s["from"], s["to"], s["state"]) for s in seen["steps"]] == [("1", "2", "done")] * 3
     assert seen["steps"][2]["why"] == "Updated, with 1 package that it needs."
-    assert several("all")["message"] == "Nothing to update: every tool is up to date."
+    assert several("all")["message"] == "Every tool is up to date."
     newest = updates.read_json(updates.folder(config) / "newest.json")["tools"]
     assert newest["httpx"]["at"] > "2026-12-20T00:00:00Z"
 
@@ -478,7 +526,47 @@ def test_all_that_have_an_update(several, config):
 def test_all_includes_what_an_update_can_repair(several):
     several.have.update(httpx="2", nuclei="2", exploitdb="2", nmap="2")
     several.broken.update({"nuclei", "wifi-driver"})                   # the driver: by hand
-    assert several("all")["message"] == "Nothing newer for Nuclei." and several.asked == ["nuclei"]
+    seen = several("all")
+    assert seen["message"] == "Repaired: Nuclei." and several.asked == ["nuclei"]
+    assert seen["state"] == "done" and several.read == ["nuclei"]            # read in any case
+
+
+def test_what_is_still_broken_afterwards_is_not_repaired(several):
+    several.broken.add("nuclei")
+    several.does["nuclei"] = "same"
+    seen = several("nuclei")
+    assert (seen["state"], seen["message"]) == ("failed", "Not updated: Nuclei. It is broken.")
+
+
+def test_a_newer_version_that_has_a_fault_is_told_as_both(several, config):
+    """The package was replaced, and then its service did not start."""
+    several.does["nmap"] = (tool_update.Failed("Its service did not start."),)
+    seen = several("nmap")
+    assert seen["state"] == "failed" and seen["message"] == (
+        "Updated, but something is wrong with it: Nmap 2. Its service did not start.")
+    assert [seen["steps"][0][key] for key in ("from", "to", "state")] == ["1", "2", "failed"]
+    noted = updates.read_json(updates.folder(config) / "newest.json")["tools"]["nmap"]
+    assert noted["at"] > "2026-12-20T00:00:00Z"
+
+
+def test_when_only_the_packaging_is_newer_that_is_shown(several, monkeypatch):
+    several.have["nmap"] = "1:2-1+deb13u4"
+
+    def packaged(tool, since):
+        several.have["nmap"] = "1:2-1+deb13u5"
+        return "Updated."
+    monkeypatch.setattr(tool_update, "update_apt", packaged)
+    seen = several("nmap")
+    assert seen["message"] == "Updated: Nmap 2-1+deb13u5."
+    assert (seen["steps"][0]["from"], seen["steps"][0]["to"]) == ("2-1+deb13u4", "2-1+deb13u5")
+
+
+def test_a_version_that_cannot_be_read_afterwards_is_not_called_the_same(several):
+    several.does["httpx"] = "same"
+    several.silent.add("httpx")
+    seen = several("httpx")
+    assert seen["message"] == "Done, but the version cannot be read: httpx."
+    assert several.read == ["httpx", "httpx"]                                 # asked twice
 
 
 def test_one_that_fails_does_not_stop_the_others(several):
@@ -486,23 +574,26 @@ def test_one_that_fails_does_not_stop_the_others(several):
     seen = several("all")
     assert len(several.asked) == 4 and seen["state"] == "failed"
     assert [s["state"] for s in seen["steps"]] == ["failed", "failed", "done", "done"]
-    assert "Updated: Exploit-DB 2, Nmap 2. Not updated: httpx, Nuclei. Each one says why." \
-        == seen["message"]
+    # each of them says why in its own line
+    assert seen["message"] == "Updated: Exploit-DB 2, Nmap 2. Not updated: httpx, Nuclei."
     assert seen["steps"][0]["why"] == "Why." and "odd" in seen["steps"][1]["why"]
 
 
 def test_what_may_not_be_done_is_skipped(several):
     several.does["nmap"] = tool_update.NotDone("It needs root.")
     seen = several("all")
-    assert seen["state"] == "done" and seen["message"].endswith("Not updated: Nmap. It needs root.")
-    assert seen["steps"][-1]["state"] == "skipped"
-    assert several("nmap")["state"] == "failed"                               # nothing was done
+    assert seen["state"] == "done" and seen["message"].endswith("Not updated: Nmap.")
+    assert (seen["steps"][-1]["state"], seen["steps"][-1]["why"]) == ("skipped", "It needs root.")
+    seen = several("nmap")
+    assert seen["state"] == "failed"                                          # nothing was done
+    assert seen["message"] == "Not updated: Nmap. It needs root."             # a single one
 
 
 def test_one_by_name(several):
     several.does["httpx"] = "same"
     seen = several("httpx", "httpx")
     assert several.asked == ["httpx"] and seen["message"] == "Nothing newer for httpx."
+    several.have["cloudflared"] = "1"
     seen = several("cloudflared")
     assert "It is updated by hand" in seen["message"] and "cloudflared update" in seen["message"]
 
@@ -513,3 +604,21 @@ def test_all_looks_first_when_the_last_look_is_old(several, config, monkeypatch)
     looked = []
     monkeypatch.setattr(tools, "check", lambda config: looked.append(1) or (False, "No GitHub."))
     assert several("all")["message"].endswith("No GitHub.") and looked == [1]
+
+
+def test_all_looks_first_when_a_source_gave_no_answer(several, config, monkeypatch):
+    path = updates.folder(config) / "newest.json"
+    for why, times in (("", 0), ("it did not answer in time", 1)):
+        updates.write_json(path, {**updates.read_json(path), "sources": {
+            "github": {"at": "2099-01-01T00:00:00Z", "why": why}, "apt": {"at": "x", "why": ""}}})
+        looked = []
+        monkeypatch.setattr(tools, "check", lambda config: looked.append(1) or (True, ""))
+        several("all")
+        assert len(looked) == times
+
+
+def test_with_nothing_to_do_it_is_said_what_is_not_known(several, config):
+    several.have.clear()
+    several.have.update(httpx="2", ngrok="3")
+    assert several("all")["message"] == ("No update is known. Whether there is a newer version is "
+                                         "not known for 1 tool (ngrok).")

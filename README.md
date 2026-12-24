@@ -120,6 +120,7 @@ sentinel analyze <file.pcap>                                # offline
 sentinel wifi-check                                         # the monitor-mode adapter
 sentinel feeds [--update]                                   # age of the downloaded data
 sentinel vuln-sync | ids-update | pd-update | oui-update    # refresh one of them
+sentinel tools [--check] [--update NAME|all]                # versions of the tools, and updates
 sentinel dashboard | dashboard-setpass
 ```
 

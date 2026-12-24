@@ -3,7 +3,7 @@
 {% block title %}Health{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="/static/css/health.css?v={{ asset_v }}">
-{% if updates.busy %}<noscript><meta http-equiv="refresh" content="{{ 3 if updates.busy == 'reading' else 10 }}"></noscript>{% endif %}
+{% if updates.reload %}<noscript><meta http-equiv="refresh" content="{{ updates.reload }}"></noscript>{% endif %}
 {% endblock %}
 {% macro meter(key, label, m) %}
   <div class="card" data-meter="{{ key }}">

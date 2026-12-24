@@ -119,7 +119,8 @@ def test_a_browser_gets_the_page_once_signed_in(client):
     page = client.get("/health", headers=HTML)
     assert page.status_code == 200 and "51 °C" in page.text
     assert "airodump-ng not installed" in page.text and "no root, so slower scans" in page.text
-    assert "Update with: sentinel vuln-sync" in page.text             # nothing downloaded here
+    assert "CVE records (NVD)" in page.text and ">missing<" in page.text      # none downloaded here
+    assert 'id="do-data"' in page.text and "Update with:" not in page.text    # there is a button
     assert client.get("/api/health/meters").json()["disk"]["pct"] == 50
 
 

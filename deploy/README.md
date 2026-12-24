@@ -261,15 +261,24 @@ mode the page only shows.
 
 The daily update (the section above) looks for newer versions too, if you have installed it. It
 never installs one: that happens only when somebody asks for it. If its service was installed
-before this section existed, copy `sentinel-feeds.service` once more, as described there.
+before this section existed, it does not look yet, and the page says so. Then copy it once more:
+```
+sudo cp deploy/systemd/sentinel-feeds.service /etc/systemd/system/
+sudo systemctl daemon-reload
+```
 
 For tools from the system's packages "newest" means the newest that the package sources of this
-Pi offer. Their makers may be further ahead.
+Pi offer. Their makers may be further ahead. Nothing here says whether there is a newer ngrok or
+Wi-Fi monitor driver.
 
 While a tool is being replaced no scan starts, and none is replaced while a scan runs. What was
 printed and how it ended stays readable in `data/state/updates` until the next update. That
 folder also holds the package lists of the last look (about 25 MB); it can be deleted at any
 time, and is not worth a place in a backup.
+
+A tool that is there but does not work is shown as "damaged", with the button "Repair" where an
+update may help. "Update all" repairs those too. No tool is installed from here that is not
+there yet; the list says how to get it.
 
 How a tool is updated depends on where it came from:
 
@@ -280,8 +289,9 @@ How a tool is updated depends on where it came from:
 - **Tools from the system's packages** (nmap, tshark, Suricata, Zeek, Kismet, ...): needs root,
   and is **not set up** until you do it, see below.
 - **By hand**: what carries the network connection (NetworkManager, wpa_supplicant, hostapd,
-  Tailscale, cloudflared, ngrok) and what was compiled on this Pi (the Wi-Fi monitor driver,
-  hostapd-mana, BeEF). The list shows the command where there is one.
+  nftables, OpenSSH, Raspberry Pi Connect, Tailscale, cloudflared, ngrok) and what was compiled
+  on this Pi (the Wi-Fi monitor driver, hostapd-mana, BeEF). The list shows the command where
+  there is one.
 
 All other packages of the system are only counted. Update them in the terminal, at a time when
 the Pi may restart: `sudo apt update && sudo apt full-upgrade`. With a new kernel the Wi-Fi
@@ -296,30 +306,42 @@ root's own program update one tool from a fixed list.
   package or touch the kernel, the firmware or what carries the connection. Configuration files
   that you changed stay. The right to capture without root, which Suricata, Zeek and p0f lose
   when they are replaced, is given back. A service that ran before runs afterwards, and one
-  that did not stays off. An update that a power cut had interrupted is finished first.
-- `deploy/systemd/sentinel-tool-update@.service`, which runs it as root.
-- `deploy/polkit/51-sentinel-tool-update.rules`, which allows the dashboard to start that unit.
+  that did not stays off. While another program installs packages, it waits for up to five
+  minutes.
+- `deploy/systemd/sentinel-tool-update@.service`, which runs it as root. When the Pi shuts down
+  meanwhile, an installation that has begun is finished first; anything before it just ends.
+- `deploy/polkit/51-sentinel-tool-update.rules`, which allows the dashboard to start that unit,
+  for the names in its list.
+
+After a power cut in the middle of an update the page calls the tool damaged. "Repair" finishes
+the update, and gives back the rights and starts the service that it had before.
 
 Whoever can sign in to the dashboard, or use its web terminal, can then start such an update.
 What gets installed is still only what the package sources of this Pi offer and have signed.
+Keep to the order: the program, the unit, and the rule last.
 ```
 sudo install -d -o root -g root -m 0755 /usr/local/libexec
 sudo install -o root -g root -m 0755 deploy/sentinel-tool-update /usr/local/libexec/
 sudo install -o root -g root -m 0644 deploy/systemd/sentinel-tool-update@.service \
      /etc/systemd/system/
-sudo install -o root -g root -m 0644 deploy/polkit/51-sentinel-tool-update.rules \
-     /etc/polkit-1/rules.d/
 sudo systemctl daemon-reload
 sudo systemctl start sentinel-tool-update@check     # does nothing, and says nothing if all is well
+sudo install -o root -g root -m 0644 deploy/polkit/51-sentinel-tool-update.rules \
+     /etc/polkit-1/rules.d/
 journalctl -u 'sentinel-tool-update@*'              # what it did
 ```
 Without the rule it still works in the terminal: `sentinel tools --update nmap` asks for the
-password. The program is a copy, on purpose: after a new version of Sentinel install it again.
-To take the permission back:
+password. All three are copies, on purpose: after a new version of Sentinel install them again.
+
+To take the permission back, remove the rule, and that first. It must not stay on a system
+without the unit: systemd lets whoever may start a unit that has no file make up what it runs, as
+root. (The rule looks for the file itself, and allows nothing without it.) The rest can go after
+it:
 ```
-sudo rm /etc/polkit-1/rules.d/51-sentinel-tool-update.rules \
-        /etc/systemd/system/sentinel-tool-update@.service /usr/local/libexec/sentinel-tool-update
+sudo rm /etc/polkit-1/rules.d/51-sentinel-tool-update.rules
+sudo rm /etc/systemd/system/sentinel-tool-update@.service /usr/local/libexec/sentinel-tool-update
 sudo systemctl daemon-reload
+sudo rm -r /var/lib/sentinel-tool-update            # its package lists and notes
 ```
 
 ## Backup and restore

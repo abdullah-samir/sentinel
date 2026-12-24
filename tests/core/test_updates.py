@@ -60,7 +60,7 @@ def worker(config):
 
 @pytest.fixture
 def root_at_work(tmp_path, monkeypatch):
-    """Root's program as others see it: switch it on and off."""
+    """Root's program as others see it: switch it on and off. They cannot open its lock."""
     import fcntl
     run = tmp_path / "run"
     run.mkdir()
@@ -71,6 +71,7 @@ def root_at_work(tmp_path, monkeypatch):
         if on:
             held.append(os.open(run / "lock", os.O_RDWR | os.O_CREAT))
             fcntl.flock(held[0], fcntl.LOCK_EX)
+            os.chmod(run / "lock", 0)
         else:
             os.close(held.pop())
     yield SimpleNamespace(switch=switch, run=run)
@@ -207,6 +208,18 @@ def test_no_scan_and_no_update_while_the_system_updates_a_tool(config, root_at_w
     assert updates.refusal(config, "check") == ""
     root_at_work.switch(False)
     assert updates.refusal(config, "update") == ""
+
+
+def test_what_root_has_not_finished_is_known_when_it_is_not_at_work(root_at_work, tmp_path,
+                                                                    monkeypatch):
+    monkeypatch.setattr(updates, "ROOT_STATE", tmp_path)
+    assert updates.root_unfinished() == {}
+    noted = {"suricata": {"rights": {}, "services": ["suricata.service"]}}
+    (tmp_path / "begun.json").write_text(json.dumps(noted))
+    root_at_work.switch(True)                      # it is just being done
+    assert updates.root_unfinished() == {}
+    root_at_work.switch(False)
+    assert updates.root_unfinished() == noted
 
 
 def test_of_a_scan_and_an_update_that_begin_together_only_one_works(config):
@@ -483,14 +496,20 @@ def test_outside_the_dashboard_only_at_a_terminal(installed, tmp_path, monkeypat
 # --------------------------------------------------------------------------- #
 # the daily update
 # --------------------------------------------------------------------------- #
+_ARGV = "ExecStart={{ path=/x/sentinel ; argv[]=/x/sentinel {} ; ignore_errors=no ; pid=0 }}\n"
+_FEEDS = _ARGV.format("feeds --update --older-than 6")
+
+
 @pytest.mark.parametrize("says, seen", [
-    ("NextElapseUSecRealtime=Fri 2026-12-25 02:32:31 UTC\nLoadState=loaded\nActiveState=active\n",
-     {"installed": True, "active": True, "next": "2026-12-25T02:32:31Z"}),
-    ("NextElapseUSecRealtime=\nLoadState=loaded\nActiveState=inactive\n",
-     {"installed": True, "active": False, "next": ""}),
-    ("LoadState=not-found\nActiveState=inactive\n",
-     {"installed": False, "active": False, "next": ""}),
+    ("NextElapseUSecRealtime=Fri 2026-12-25 02:32:31 UTC\nLoadState=loaded\nActiveState=active\n\n"
+     + _ARGV.format("tools --check") + _FEEDS + "LoadState=loaded\nActiveState=inactive\n",
+     {"installed": True, "active": True, "next": "2026-12-25T02:32:31Z", "tools": True}),
+    ("NextElapseUSecRealtime=\nLoadState=loaded\nActiveState=inactive\n\n"     # an older one
+     + _FEEDS + "LoadState=loaded\nActiveState=active\n",
+     {"installed": True, "active": False, "next": "", "tools": False}),
+    ("LoadState=not-found\nActiveState=inactive\n\nLoadState=not-found\nActiveState=inactive\n",
+     {"installed": False, "active": False, "next": "", "tools": False}),
     ("", {})])
-def test_when_the_daily_update_runs_next(monkeypatch, says, seen):
+def test_when_the_daily_update_runs_next_and_what_it_does(monkeypatch, says, seen):
     monkeypatch.setattr(updates.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=says))
     assert updates.daily() == seen

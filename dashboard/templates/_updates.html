@@ -2,10 +2,13 @@
    The Health page's sections "Downloaded data" and "Tools" (dashboard/updates_view.py). Part of
    health.html, and sent alone by GET /api/health/updates: health-page.js then replaces every
    element with data-part whose content is another. So each of these is always there, if empty,
-   and whatever changes by itself (the seconds) stands in an attribute of it. #}
+   and whatever changes by itself (the seconds) stands in an attribute of it. data-tell is what
+   the script says in the section's data-tells, for those who do not see the page, when it has
+   changed. #}
 {% from "_ui.html" import state, time %}
-{% macro start(action, label, blocked, id, tool='', cls='', what='', confirm='') %}
-  <form method="post" action="{{ action }}"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>
+{# shows: the part where the job will be seen #}
+{% macro start(action, label, blocked, id, shows, tool='', cls='', what='', confirm='') %}
+  <form method="post" action="{{ action }}" data-shows="{{ shows }}"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     {% if tool %}<input type="hidden" name="tool" value="{{ tool }}">{% endif %}
     <button class="btn {{ cls }}" type="submit" id="do-{{ id }}"{% if what %} aria-label="{{ label }} {{ what }}"{% endif %} {{ 'disabled' if blocked }}>{{ label }}</button>
@@ -35,7 +38,7 @@
   </div>
   {% endif %}
 {% endmacro %}
-{% macro seconds(job) %}{% if job and job.elapsed is not none %} data-elapsed="{{ job.elapsed }}"{% endif %}{% endmacro %}
+{% macro about(job) %}{% if job %} data-tell="{{ job.tell }}"{% if job.elapsed is not none %} data-elapsed="{{ job.elapsed }}"{% endif %}{% endif %}{% endmacro %}
 
 <div id="updates" data-busy="{{ updates.busy }}">
 <section class="panel" id="data" data-section>
@@ -43,17 +46,17 @@
   <h2>Downloaded data</h2>
   <p class="lead">Scans compare what they find with this data, without asking anybody. New vulnerabilities only show up after an update.</p>
   <ul class="states" id="data-list" data-part>
-    {% for f in d.feeds %}{{ state(f.name, f.label, f.level, f.notes) }}{% endfor %}
+    {% for f in d.feeds %}{{ state(f.name, f.label, f.level, f.notes + (f.how if readonly else [])) }}{% endfor %}
   </ul>
   <div id="data-do" data-part>
     {% if not readonly %}
-    <div class="acts">{{ start('/health/data/update', 'Update data now', d.no_update, 'data') }}
+    <div class="acts">{{ start('/health/data/update', 'Update data now', d.no_update, 'data', 'data-job') }}
       <span class="muted">{{ d.why or 'Fetches all of it from the internet, which takes some minutes.' }}</span></div>
     {% endif %}
     <p class="small">{{ d.daily.said }}{% if d.daily.command %} <code class="copyable">{{ d.daily.command }}</code>{% endif %}{% if d.daily.next %} Next time: {{ time(d.daily.next) }}.{% endif %}</p>
   </div>
-  <p class="said" role="status" hidden></p>
-  <div id="data-job" data-part{{ seconds(d.job) }}>{{ card(d.job) }}</div>
+  <p class="said" role="status" hidden></p><p class="vh" role="status" data-tells></p>
+  <div id="data-job" data-part{{ about(d.job) }}>{{ card(d.job) }}</div>
 </section>
 
 <section class="panel" id="tools" data-section>
@@ -62,25 +65,30 @@
   <div id="tools-top" data-part>
     <p class="lead">{{ t.lead }}{% if t.checked %} <span class="muted">Last looked: {{ time(t.checked) }}.</span>{% endif %}</p>
     {% for p in t.problems %}
-    <p class="small warned">No complete answer from {{ p.source }}: {{ p.why }}.{% if p.last_good %} What is known from there is from {{ time(p.last_good) }}.{% endif %}</p>
+    <p class="small warned">{{ p.said }}{% if p.last_good %} {{ p.since }} {{ time(p.last_good) }}.{% endif %}</p>
     {% endfor %}
     {% if t.permission and not readonly %}<p class="small" id="tools-permission">{{ t.permission }}</p>{% endif %}
     {% if readonly %}
     <p class="small">Read-only mode: nothing can be updated here.</p>
     {% else %}
     <div class="acts">
-      {{ start('/health/tools/check', 'Check for updates', t.no_check, 'check') }}
-      {% if t.chosen %}{{ start('/health/tools/update', 'Update all', t.no_update, 'all', tool='all', cls='primary', confirm='Update ' ~ t.chosen ~ '? No scan can start until that is done.') }}{% endif %}
+      {{ start('/health/tools/check', 'Check for updates', t.no_check, 'check', 'tools-look') }}
+      {% if t.chosen %}{{ start('/health/tools/update', 'Update all', t.no_update, 'all', 'tools-job', tool='all', cls='primary', confirm='Update ' ~ t.chosen ~ '? No scan can start until that is done.') }}{% endif %}
       <span class="muted">{{ t.why }}</span>
     </div>
     {% endif %}
   </div>
-  <p class="said" role="status" hidden></p>
-  <div id="tools-job" data-part{{ seconds(t.job) }}>{{ card(t.job) }}</div>
-  <div id="tools-look" data-part{{ seconds(t.look) }}>
+  <p class="said" role="status" hidden></p><p class="vh" role="status" data-tells></p>
+  <div id="tools-job" data-part{{ about(t.job) }}>{{ card(t.job) }}</div>
+  <div id="tools-look" data-part{{ about(t.look) }}>
     {% if t.look and t.look.state != 'done' %}{{ card(t.look) }}{% elif t.look %}{{ output(t.look, 'What the last look for updates printed') }}{% endif %}
   </div>
 
+  <div id="tools-newest" data-part>
+    {% if t.groups | selectattr('tools') | list %}
+    <p class="small">For tools from the system's packages, "newest" is the newest that the package sources of this Pi offer. Their makers may be further ahead.</p>
+    {% endif %}
+  </div>
   {% for g in t.groups %}
   <div id="tools-{{ g.key }}" data-part>
     {% if g.tools %}
@@ -94,9 +102,9 @@
           <td class="t-name"><b>{{ r.title }}</b> <span class="muted">{{ r.purpose }}</span>
             {% if r.notes or r.command %}<p class="small">{{ r.notes | join(' ') }}{% if r.command %} <code class="copyable">{{ r.command }}</code>{% endif %}</p>{% endif %}</td>
           <td class="t-have mono" data-label="Installed">{{ r.installed or '–' }}</td>
-          <td class="t-new mono{{ ' newer' if r.newer }}" data-label="Newest">{{ r.newest or 'unknown' }}</td>
+          <td class="t-new mono{{ ' newer' if r.newer }}" data-label="Newest">{{ r.newest or 'unknown' }}{% if r.newest_from %}<span class="from">{{ r.newest_from }}</span>{% endif %}</td>
           <td class="t-state"><span class="pill lv-{{ r.level }}">{{ r.label }}</span></td>
-          {% if not readonly %}<td class="t-act">{% if r.can_update %}{{ start('/health/tools/update', r.button, t.no_update, r.name, tool=r.name, cls='sm', what=r.title) }}{% elif r.needs_permission %}<a class="small" href="#tools-permission">needs root</a>{% endif %}</td>{% endif %}
+          {% if not readonly %}<td class="t-act">{% if r.can_update %}{{ start('/health/tools/update', r.button, t.no_update, r.name, 'tools-job', tool=r.name, cls='sm', what=r.title) }}{% elif r.needs_permission %}<a class="small" href="#tools-permission">needs root</a>{% endif %}</td>{% endif %}
         </tr>
         {% endfor %}
         </tbody>

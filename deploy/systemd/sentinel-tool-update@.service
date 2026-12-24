@@ -22,4 +22,8 @@ PrivateTmp=yes
 UMask=0022
 # Installing takes minutes on this Pi, fetching over a slow link much longer.
 TimeoutStartSec=1h
+# When the Pi shuts down, only the program is told, not apt and dpkg. It ends at once as long as
+# nothing is being changed; what is being installed is finished first.
+KillMode=mixed
+TimeoutStopSec=15min
 Nice=10

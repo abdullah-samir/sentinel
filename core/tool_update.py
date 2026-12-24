@@ -37,7 +37,7 @@ log = logging.getLogger("sentinel.tools")
 WORK = ".sentinel-update"               # beside the tool: the same disk, and nothing else in it
 _ARCH = {"aarch64": "arm64", "x86_64": "amd64", "armv7l": "arm", "armv6l": "arm", "i686": "386"}
 _MAX_PROGRAM = 1_000_000_000
-_GIT_S = 1800
+_DOWNLOAD_S = _GIT_S = 1800
 # What a git that was killed, or lost its power, leaves in .git; the next one stops at it.
 _LOCKS = ("index.lock", "HEAD.lock", "shallow.lock", "refs/heads/main.lock")
 CHECK_COUNTS_S = 24 * 3600              # "all" looks for updates first when the last look is older
@@ -66,12 +66,18 @@ def download(url: str, into: Path, size: int) -> str:
     """Fetch a file of known size; returns its SHA-256."""
     import httpx
     digest, got, told = hashlib.sha256(), 0, 0
+    ends = time.monotonic() + _DOWNLOAD_S
     try:
         with httpx.stream("GET", url, follow_redirects=True, timeout=60.0,
                           headers={"User-Agent": tools.USER_AGENT}) as answer:
             answer.raise_for_status()
             with open(into, "wb") as out:
-                for part in answer.iter_bytes(1 << 18):
+                # In parts as they come: while a slow server is gathering a larger one, nobody
+                # would look at the clock.
+                for part in answer.iter_bytes():
+                    if time.monotonic() > ends:
+                        raise Failed("The download took longer than half an hour, so it was given "
+                                     "up.")
                     got += len(part)
                     if got > size:
                         raise Failed("The download is larger than announced, so it was not used.")
@@ -96,7 +102,7 @@ def _asset(tool: Tool, release: dict, name: str) -> dict:
 
 
 def _says(tool: Tool, program: Path) -> str:
-    return tools.version_in(tool, tools._ask([str(program), *tool.ask], 60))
+    return tools.version_in(tool, tools._ask([str(program), *tool.ask], 60) or "")
 
 
 def _clear(work: Path) -> None:
@@ -148,7 +154,8 @@ def update_release(config, tool: Tool) -> str:
         (work / "packed").unlink()
         os.chmod(new, stat.S_IMODE(program.stat().st_mode) | stat.S_IRWXU)
         if _says(tool, new) != version:
-            raise Failed("The new version does not run on this Pi, so the old one stays.")
+            raise Failed("The new version does not say its version on this Pi, so the old one "
+                         "stays.")
         os.link(program, work / "old")
         os.replace(new, program)
         if _says(tool, program) != version:
@@ -229,7 +236,10 @@ def update_git(config, tool: Tool) -> str:
         what="The download failed", timeout=_GIT_S)
     new = git("rev-parse", "FETCH_HEAD", what="The download cannot be read")
     if new != old:
-        if tools.git(folder, "merge-base", "--is-ancestor", old, new)[0]:
+        apart, said = tools.git(folder, "merge-base", "--is-ancestor", old, new, timeout=600)
+        if apart < 0:
+            raise Failed(f"git gave no answer: {said[:200]}.")
+        if apart:
             raise NotDone("It has commits of its own, so it can only be updated by hand.")
         updates.write_json(notes, {**begun(), str(folder): new})
         try:
@@ -327,14 +337,32 @@ def _chosen(config, names: Sequence[str]) -> Tuple[List[Tool], str]:
     if list(names) != ["all"]:
         return [BY_NAME[name] for name in dict.fromkeys(names)], ""
     trouble = ""
-    checked = updates.read_json(updates.folder(config) / "newest.json").get("checked_at") or ""
+    newest = updates.read_json(updates.folder(config) / "newest.json")
+    sources = newest.get("sources") if isinstance(newest.get("sources"), dict) else {}
     limit = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - CHECK_COUNTS_S))
-    if checked < limit:
+    if (newest.get("checked_at") or "") < limit or any(s.get("why") for s in sources.values()):
         ok, said = tools.check(config)
         trouble = "" if ok else said
     kinds = ("release", "git", "apt")
     chosen = {t.name: t for t in (*tools.with_update(config), *tools.damaged(config))}
     return sorted(chosen.values(), key=lambda t: kinds.index(t.kind)), trouble
+
+
+# How the tools of a job have fared, and how that is told; the last ones have a reason.
+_LINES = {"updated": "Updated: {}.", "repaired": "Repaired: {}.",
+          "same": "Nothing newer for {}.", "unread": "Done, but the version cannot be read: {}.",
+          "wrong": "Updated, but something is wrong with it: {}.", "left": "Not updated: {}."}
+
+
+def _fared(state: str, have: dict, after: dict) -> str:
+    """The key of _LINES for one tool: from the state of its step, and what was read of it before
+    and afterwards."""
+    changed = after.get("full") != have.get("full")
+    if state != "done":
+        return "wrong" if changed and state == "failed" else "left"
+    if after.get("tried"):
+        return "unread"
+    return "updated" if changed else "repaired" if have.get("state") == "damaged" else "same"
 
 
 def update(config, now: updates.Job, names: Sequence[str]) -> bool:
@@ -345,11 +373,11 @@ def update(config, now: updates.Job, names: Sequence[str]) -> bool:
     tools.read_versions(config)
     chosen, trouble = _chosen(config, names)
     if not chosen:
-        now.end(not trouble, trouble or "Nothing to update: every tool is up to date.")
+        now.end(not trouble, trouble or tools.outlook(config))
         return not trouble
     now.plan([(t.name, t.title, t.kind) for t in chosen])
-    results: Dict[str, List[str]] = {"updated": [], "same": [], "failed": [], "skipped": []}
-    reasons = {}
+    fared: Dict[str, List[str]] = {key: [] for key in _LINES}
+    reason, failed = "", False
     for tool in chosen:
         have = tools._known(config)["tools"].get(tool.name) or {}
         step = now.step(tool.name, "running", **{"from": have.get("version", "")})
@@ -373,30 +401,31 @@ def update(config, now: updates.Job, names: Sequence[str]) -> bool:
         except Exception as e:  # noqa: BLE001 - the others still get theirs
             log.exception("update of %s", tool.name)
             state, why = "failed", f"It failed: {e or type(e).__name__}."
-        after = tools.read_versions(config)["tools"].get(tool.name) or {}
-        changed = after.get("full") != have.get("full")
-        if state == "done" and (changed or tool.kind != "apt"):
+        for _attempt in range(2):                      # here it matters that it answers
+            after = tools.read_versions(config, again=[tool.name])["tools"][tool.name]
+            if not after.get("tried"):
+                break
+        if state == "done" and after["state"] == "damaged" and not after.get("tried"):
+            state, why = "failed", after["note"]
+        key = _fared(state, have, after)
+        if key in ("updated", "wrong") or state == "done" and tool.kind != "apt":
             _note_newest(config, tool)
-            why = why or ("Updated." if changed else "There is nothing newer.")
-        now.step(tool.name, state, to=after.get("version", ""), why=why)
+        why = why or {"updated": "Updated.", "repaired": "Repaired.",
+                      "same": "There is nothing newer.",
+                      "unread": "Its version could not be read afterwards."}[key]
+        old, new = tools.told_apart({"version": "", "full": "", **have}, after)
+        now.step(tool.name, state, why=why, **{"from": old, "to": "" if key == "unread" else new})
         print(f"  {why}")
-        key = state if state in ("skipped", "failed") else "updated" if changed else "same"
-        results[key].append(f"{tool.title} {after.get('version', '')}".strip()
-                            if key == "updated" else tool.title)
-        reasons[tool.title] = why
+        fared[key].append(f"{tool.title} {new}" if key in ("updated", "wrong") else tool.title)
+        failed |= state == "failed"
+        reason = why
     tools.read_versions(config)
-    lines = []
-    if results["updated"]:
-        lines.append(f"Updated: {', '.join(results['updated'])}.")
-    if results["same"]:
-        lines.append(f"Nothing newer for {', '.join(results['same'])}.")
-    left = results["failed"] + results["skipped"]
-    if len(left) == 1 or left and len(set(map(reasons.get, left))) == 1:
-        lines.append(f"Not updated: {', '.join(left)}. {reasons[left[0]]}")
-    elif left:
-        lines.append(f"Not updated: {', '.join(left)}. Each one says why.")
+    # With several tools the reasons stand beside each of them (now.step), not here once more.
+    lines = [_LINES[key].format(", ".join(titles)) + (
+        f" {reason}" if len(chosen) == 1 and key in ("wrong", "left") else "")
+        for key, titles in fared.items() if titles]
     if trouble:
         lines.append(trouble)
-    ok = not results["failed"] and bool(results["updated"] or results["same"])
+    ok = not failed and any(titles for key, titles in fared.items() if key != "left")
     now.end(ok, " ".join(lines))
     return ok
