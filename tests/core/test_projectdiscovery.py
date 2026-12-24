@@ -169,3 +169,6 @@ def test_parse_nuclei_keeps_what_matched():
     assert said[0] == "1.2 [31m" and len(said) == 4 and max(map(len, said)) == 80
     # what such a template extracts is the secret itself
     assert one(**{"extracted-results": ["AKIA"]}, tags="exposure,token")["extracted"] == []
+    hashes, = parse_nuclei([{"template-id": "t", "extracted-results": ["md5abc"],
+                             "matcher-name": "users", "info": {"severity": "high"}}])
+    assert hashes["extracted"] == [] and hashes["matcher"] == "users"

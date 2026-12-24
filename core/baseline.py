@@ -1035,9 +1035,9 @@ class Comparison:
         """The addresses of an earlier run that were the appliance's own and are not now. A host
         without a MAC may still be the appliance, in a run that does not name its own address."""
         if id(run) not in self._own:
-            hosts = {} if vantage.recorded(self.cur.run) else self.cur.hosts
-            self._own[id(run)] = {ip for ip in vantage.own_addresses(run.run)[0]
-                                  if ip not in hosts or _mac(hosts[ip].get("mac"))}
+            now = vantage.recorded(self.cur.run) or {
+                ip for ip, a in self.cur.hosts.items() if not _mac(a.get("mac"))}
+            self._own[id(run)] = vantage.own_addresses(run.run)[0] - now
         return self._own[id(run)]
 
     def _same_mac(self, ip: str, asset: dict) -> bool:
@@ -1151,10 +1151,11 @@ class Comparison:
             target = str(f.get("target", ""))
             if not _is_ip(target):
                 ip: Optional[str] = ""
+            elif target in self._own_in(self.prev):
+                ip, target = None, f"{target} (then)"
             elif target in self.prev.hosts:
                 ip = self.now.get(target)
-                if not ip and (target in self.pairs      # another known device is there now
-                               or target in self._own_in(self.prev)):
+                if not ip and target in self.pairs:      # another known device is there now
                     target = f"{target} (then)"
             else:
                 ip = target if target in self.cur.hosts else None
@@ -1311,7 +1312,10 @@ class Comparison:
     def host_changes(self) -> dict:
         out: dict = {"new_hosts": [], "returned_hosts": [], "first_checked_hosts": [],
                      "missing_hosts": [], "not_checked_hosts": [], "moved_hosts": [],
-                     "replaced_hosts": [], "second_addresses": dict(self.second)}
+                     "replaced_hosts": [], "second_addresses": dict(self.second),
+                     # the ones that the device did not have in the previous run
+                     "added_addresses": [ip for ip in sorted(self.second, key=_ip_order)
+                                         if self.hosts_comparable and ip not in self.pairs]}
         cur, prev = self.cur, self.prev
         if self.hosts_comparable:
             for ip in sorted(cur.hosts.keys() - self.second.keys(), key=_ip_order):
@@ -1378,12 +1382,16 @@ class Comparison:
                      "not_checked_services": [], "changed_versions": []}
         if not self.hosts_comparable:
             return out
-        for ip in sorted(self.cur.hosts.keys() - self.second.keys(), key=_ip_order):
+        for ip in sorted(self.cur.hosts, key=_ip_order):
             now = self.cur.services(ip)
             reference = self._reference(ip)
+            if ip in self.second:                    # only what its main address does not have
+                now = {k: p for k, p in now.items()
+                       if k not in self.cur.services(self.second[ip])}
             if reference is None:
                 if self._would_have_seen(ip):
-                    out["new_services"] += [_service(ip, *k) for k in sorted(now)]
+                    out["new_services"] += [_service(self.second.get(ip, ip), *k)
+                                            for k in sorted(now)]
                 continue
             run, there = reference
             before = run.services(there)
@@ -1392,7 +1400,7 @@ class Comparison:
                                           lambda r, at: r.port_checked(at, *k))
                 if standing != "known":
                     out[f"{standing}_services"].append(_service(ip, *k))
-            for k in sorted(set(before) - set(now)):
+            for k in sorted(set(before) - set(now)) if ip not in self.second else ():
                 closed = self.cur.port_checked(ip, *k) is True
                 out["closed_services" if closed else "not_checked_services"].append(
                     _service(ip, *k))
@@ -1497,6 +1505,7 @@ def compute_changes(current: dict, previous: Optional[dict],
         "notes": [], "passed_over": [],
         "new_hosts": [], "returned_hosts": [], "first_checked_hosts": [], "missing_hosts": [],
         "not_checked_hosts": [], "moved_hosts": [], "replaced_hosts": [], "second_addresses": {},
+        "added_addresses": [],
         "new_services": [], "first_checked_services": [], "closed_services": [],
         "not_checked_services": [], "changed_versions": [],
         "new_vulns": [], "first_checked_vulns": [], "resolved_vulns": [],
@@ -1709,6 +1718,16 @@ def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict]) -> None:
                 f"The same device ({h['mac']}) had another address in the previous run."
                 + also.get(h["host"], ""),
                 ["host-moved"])
+    told = {*s["new_hosts"], *(h["host"] for h in s["returned_hosts"] + s["moved_hosts"])}
+    for ip in s["added_addresses"]:
+        main = s["second_addresses"][ip]
+        if main not in told:                     # nothing above has named it
+            out.add("change_second_address", ip,
+                    f"{_host_label(main, str(hosts.get(main, {}).get('hostname') or ''))} "
+                    f"also answers at {ip}",
+                    f"Both addresses belong to the hardware address {_mac(hosts[main].get('mac'))}. "
+                    "Usual cause: the device got a new address during the scan. A Wi-Fi repeater "
+                    "that speaks for a device behind it looks the same.", ["second-address"])
     for h in s["missing_hosts"]:
         detail = "It was present in the previous comparable run and did not respond in this one"
         detail += (", not even to a direct probe" if h["probed_directly"] else "") + "."

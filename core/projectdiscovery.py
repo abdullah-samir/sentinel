@@ -264,13 +264,14 @@ def parse_nuclei(records: Iterable[dict]) -> List[dict]:
             "host": _host_only(host), "port": port, "matched_at": matched[:256],
             "type": _s(r.get("type")),
             "matcher": _one_line(r.get("matcher-name") or r.get("matcher_name")),
-            "extracted": [] if _SECRET_TAGS & {str(t).lower() for t in tags}
+            "extracted": [] if sev != "info" or _SECRET_TAGS & {str(t).lower() for t in tags}
             else _extracted(r.get("extracted-results") or r.get("extracted_results")),
         })
     return out
 
 
-# Templates with one of these tags extract keys and passwords; those stay out of a report.
+# What these templates extract may be a key or a password, and so may be what proves a
+# weakness (a password hash, a file). Only what other info templates found gets in a report.
 _SECRET_TAGS = frozenset({"token", "tokens", "exposure", "disclosure", "default-login"})
 _MAX_EXTRACTED = 5
 

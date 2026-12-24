@@ -456,6 +456,40 @@ def test_a_device_that_changed_its_address_during_the_run_is_reported_once(tmp_p
     assert new.target == "10.77.1.57" and "also had the address 10.77.1.104" in new.detail
 
 
+def test_a_second_address_of_a_known_device_is_not_passed_over_in_silence(tmp_path):
+    lamp = [_seen("10.77.1.57", M1, [6053]), _seen("10.77.1.104", M1, at=7942.7, late=True)]
+    before = _run("r1", "2026-01-01T00:00:00Z", assets=[_host("10.77.1.57", M1, [6053])],
+                  stats=_recon())
+    ctx, store = _pass(tmp_path, [before], lamp)
+    run_baseline(ctx)
+    said, = [f for f in store.findings() if f.type.startswith("change_") and "host" not in f.type
+             and f.type != "change_not_checked"]
+    assert (said.type, said.target) == ("change_second_address", "10.77.1.104")
+    assert "10.77.1.57 also answers at 10.77.1.104" in said.title and "repeater" in said.detail
+    # it had both before: no change
+    both = _run("r1", "2026-01-01", assets=lamp, stats=_recon())
+    assert compute_changes(_run("r2", "2026-01-02", assets=lamp, stats=_recon()),
+                           both)["added_addresses"] == []
+
+
+def test_a_port_that_only_the_second_address_has_is_still_reported():
+    snmp = {"port": 161, "proto": "udp"}
+    lamp = [_seen("10.77.1.57", M1, [80, 6053]), _seen("10.77.1.104", M1, [80, snmp], late=True)]
+    scope = {"stats": _recon("ports 80,6053 + UDP 161")}
+    known = _run("r1", "2026-01-01", assets=[_host("10.77.1.57", M1, [80, 6053])], **scope)
+    other = _run("r1", "2026-01-01", assets=[_host("10.77.1.1", M3, [80])], **scope)
+    now = _run("r2", "2026-01-02", assets=lamp, **scope)
+    s = compute_changes(now, known)
+    assert [(x["host"], x["port"]) for x in s["new_services"] + s["first_checked_services"]] \
+        == [("10.77.1.104", "161")]
+    assert s["closed_services"] == s["not_checked_services"] == []
+    # a new device: all under the one address that is reported
+    s = compute_changes(now, other)
+    assert s["new_hosts"] == ["10.77.1.57"]
+    assert {(x["host"], x["port"]) for x in s["new_services"]} == {
+        ("10.77.1.57", p) for p in ("80", "6053", "161")}
+
+
 def test_a_changed_address_does_not_match_the_device_that_was_there_before():
     # the phone was at .100; in the last run that has .105, another device was there
     phone = [_seen("10.77.1.102", M1), _seen("10.77.1.105", M1, at=9674.2, late=True)]
@@ -493,6 +527,17 @@ def test_two_devices_behind_a_repeater_are_two_hosts():
     cur = _run("r2", "2026-01-02", assets=[_host("10.77.1.5", M2), *behind], stats=_recon())
     s = compute_changes(cur, prev)
     assert s["new_hosts"] == ["10.77.1.57", "10.77.1.104"] and not s["second_addresses"]
+
+
+def test_the_appliance_at_the_address_it_always_had_is_not_a_new_host():
+    others = [_host(f"10.77.1.{n}", f"02:00:00:00:03:{n:02x}", [80]) for n in (1, 2, 3)]
+    itself = _host("10.77.1.99", "", [22])
+    stats = {**_recon(), "network": {"scanner_ips": ["10.77.1.99"]}}
+    now = _run("r3", "2026-01-03", assets=[*others, itself], stats=stats)
+    for then in (_recon(), stats):               # worked out, or said by the run itself
+        s = compute_changes(now, _run("r1", "2026-01-01", assets=[*others, itself], stats=then))
+        assert not any(s[k] for k in ("new_hosts", "first_checked_hosts", "missing_hosts",
+                                      "not_checked_hosts", "new_services"))
 
 
 def test_the_appliances_former_address_says_nothing_about_who_has_it_now():
