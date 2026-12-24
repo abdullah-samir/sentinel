@@ -20,7 +20,8 @@ injectable so tests run with zero network.
 "0 confirmed" has very different meanings, so every candidate gets an OUTCOME
 (tested and not confirmed, no template exists, template not usable, blocked by the
 gate, check failed...). The run carries ONE summary finding with the totals, updated
-as further candidates are handled, and the details under ``stats["cve_verify"]``.
+as further candidates are handled, and the details under ``stats["cve_verify"]``. A CVE
+that was tested and not confirmed says so in its own finding too (tag ``tested-negative``).
 
 Only a template that tests the flaw itself is run. One that settles for the reported
 version (see core.vuln.templates) would "confirm" what vuln_match had only assumed -
@@ -41,7 +42,7 @@ from core.module import Manifest, Module
 from core.projectdiscovery import (ToolRun, find_tool, load_jsonl, parse_nuclei, request_rate,
                                    run_tool, templates_dir, templates_present)
 from core.registry import register
-from core.schema import Severity
+from core.schema import SEVERITY_RANK, Severity
 from core.vuln.templates import Template, nuclei_ignores, read_template, template_index
 
 log = logging.getLogger("sentinel.red.cve_verify")
@@ -89,6 +90,12 @@ _INDEX_KEY = "cve_verify.templates"        # CVE -> template files
 _EXPLOITS_KEY = "cve_verify.exploits"      # CVE -> its public exploits, whole run
 _MISSED_KEY = "cve_verify.missed"          # CVE -> why it was not looked up
 _MISSED_NOTE_KEY = "cve_verify.missed_note"      # the run's one Finding about those
+
+_NEGATIVE_TAG = "tested-negative"
+_NEGATIVE_TEXT = "A CVE-specific check ran against this port and did not confirm it."
+_POSITIVE_TEXT = "A CVE-specific check ran against this port and confirmed it."
+# What core.vuln.match says against a match by version; a confirmed check settles it.
+_DOUBT_TAGS = ("backport-possible", "conditional", "client-only")
 
 
 def _gate_ok(ctx) -> bool:
@@ -324,10 +331,14 @@ class CveVerify(Module):
         should_stop = getattr(ctx, "should_stop", None) or (lambda: False)
         matches = run_verify(v["cve"], target, ctx.config, gate_ok=gate, templates=templates,
                              should_stop=should_stop)
+        if matches is None:
+            return STOPPED if should_stop() else ERROR
         if not matches:
-            return NOT_CONFIRMED if matches is not None else STOPPED if should_stop() else ERROR
+            self._mark_negative(ctx, v)
+            return NOT_CONFIRMED
         self._fact(ctx, {"host": host, "port": port, "cve": v["cve"],
                          "verified": True, "state": "confirmed"}, 0.95)
+        self._mark_confirmed(ctx, v)
         ctx.store.add_finding(
             module=self.manifest.name, type="vuln_confirmed", severity=Severity.HIGH,
             target=host,
@@ -339,6 +350,35 @@ class CveVerify(Module):
             tags=["vuln", "cve-verified", "confirmed", f"cve:{v['cve']}"]
                  + ([f"port:{port}"] if port not in (None, "") else []))
         return CONFIRMED
+
+    @staticmethod
+    def _reported(ctx, v) -> list:
+        """The findings that report this CVE on this host, those for its port first."""
+        found = [f for f in ctx.store.findings()
+                 if f.type in ("vuln", "vuln_confirmed", "nse_vuln") and f.target == v["host"]
+                 and f"cve:{v['cve']}" in f.tags]
+        return sorted(found, key=lambda f: f"port:{v['port']}" not in f.tags)
+
+    def _version_matches(self, ctx, v) -> list:
+        """blue.vuln_match's own findings about this CVE on this very port."""
+        return [f for f in self._reported(ctx, v)
+                if f.module == "blue.vuln_match" and f"port:{v['port']}" in f.tags]
+
+    def _mark_negative(self, ctx, v) -> None:
+        """Say in the version match itself that a check did not confirm it. It stays listed:
+        not confirmed is not cleared. What nuclei found by another template is left alone."""
+        for f in self._version_matches(ctx, v):
+            if not {"nuclei", _NEGATIVE_TAG} & set(f.tags):
+                f.detail = f"{f.detail} {_NEGATIVE_TEXT}".strip()
+                f.tags.append(_NEGATIVE_TAG)
+
+    def _mark_confirmed(self, ctx, v) -> None:
+        """Take the doubts off the version match: the correlation rules leave a doubtful
+        one out, and a proven KEV hole must not be missing there."""
+        for f in self._version_matches(ctx, v):
+            if _POSITIVE_TEXT not in f.detail:
+                f.detail = f"{f.detail} {_POSITIVE_TEXT}".strip()
+            f.tags = [t for t in f.tags if t not in _DOUBT_TAGS]
 
     @staticmethod
     def _port_record(ctx, host, port) -> dict:
@@ -434,17 +474,33 @@ class CveVerify(Module):
 
     def _flag_exploit(self, ctx, v, hits: List[dict]) -> None:
         top = hits[0]
+        reported = self._reported(ctx, v)
+        # No worse than the CVE itself: that an exploit exists does not show it fits here.
+        # (info is a CVE without a score, which says nothing.)
+        severity = max((f.severity for f in reported if f.severity != "info"),
+                       key=lambda s: SEVERITY_RANK.get(s, 0), default=Severity.MEDIUM)
+        # (A generic nuclei sweep may rest on the version too: no confirmation, but more than
+        # our own comparison.)
+        confirmed = any(f.type == "vuln_confirmed" for f in reported)
+        by_version = all(f.module == "blue.vuln_match" and "nuclei" not in f.tags
+                         for f in reported)
+        cpe = next((t for f in reported for t in f.tags if t.startswith("cpe:")), "")
         self._fact(ctx, {"host": v["host"], "port": v["port"], "cve": v["cve"],
                          "exploit_available": True, "exploit_count": len(hits)}, 0.7)
         ctx.store.add_finding(
-            module=self.manifest.name, type="exploit_available", severity=Severity.HIGH,
+            module=self.manifest.name, type="exploit_available", severity=severity,
             target=v["host"],
-            title=f"Public exploit available for {v['cve']} on {v['host']}",
+            title=f"Public exploit code exists for {v['cve']} "
+                  + (f"on {v['host']}" if confirmed else f"(potential match on {v['host']})"),
             detail=f"{len(hits)} Exploit-DB entr{'y' if len(hits) == 1 else 'ies'} "
-                   f"(e.g. {top.get('title','')}, EDB-ID {top.get('edb_id','')}).",
+                   f"(e.g. {top.get('title','')}, EDB-ID {top.get('edb_id','')}). "
+                   + ("The CVE was matched by version only, and the exploit may be written "
+                      "for another product." if by_version else
+                      "The exploit may be written for another product."),
             evidence=f"searchsploit --cve {v['cve']} -> {len(hits)} result(s)",
             tags=["vuln", "exploit-available", f"cve:{v['cve']}"]
-                 + ([f"edb:{top.get('edb_id')}"] if top.get("edb_id") else []))
+                 + ([f"edb:{top.get('edb_id')}"] if top.get("edb_id") else [])
+                 + ([cpe] if cpe else []))
 
     # --- helpers ----------------------------------------------------------
     def _note(self, ctx, key: str, tags: List[str], **text: str) -> None:

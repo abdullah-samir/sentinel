@@ -10,7 +10,7 @@ Findings are framed as POTENTIAL matches to verify: each carries a confidence an
 a "vuln data as of <dates>" line. Below the configured min confidence a match is
 skipped rather than inflated. A host with many CVEs is bounded — individual
 findings for KEV-listed + above-threshold CVEs (capped per service) plus one
-rollup for the rest.
+rollup that names the rest.
 
 ``is_available`` stays True (the module is operational whenever it loads). An empty
 result is always explained, once per run however often the module is triggered: no
@@ -272,16 +272,24 @@ class VulnMatch(Module):
 
         if remaining:
             kev_n = sum(1 for m in remaining if m.kev)
+            # Left out by the cap alone: not "lower-priority".
+            cut = sum(1 for m in remaining if surfaces(m) and not m.client_only)
+            listed = ", ".join(
+                f"{m.cve} ({'no score' if m.cvss_base is None else m.cvss_base}"
+                f"{', KEV' if m.kev else ''}{', client only' if m.client_only else ''})"
+                for m in remaining)
             ctx.store.add_finding(
                 module=self.manifest.name, type="vuln_rollup", severity=Severity.INFO,
                 target=host,
-                title=f"{len(remaining)} additional lower-priority CVE(s) — "
-                      f"{label} ({port}/{proto})",
+                title=(f"{len(remaining)} more CVE(s), {cut} of them above the reporting "
+                       "thresholds" if cut else
+                       f"{len(remaining)} additional lower-priority CVE(s)")
+                      + f" — {label} ({port}/{proto})",
                 detail=(f"{len(remaining)} further potential CVE match(es) below the "
                         f"surfacing thresholds (EPSS>={epss_thr}, CVSS>={cvss_thr}) or "
                         f"beyond the per-service cap of {cap}"
                         + (f", including {kev_n} KEV-listed" if kev_n else "")
-                        + f". Review the full list after verifying. Vuln data as of {asof}."),
+                        + f". The CVE(s), with CVSS score: {listed}. Vuln data as of {asof}."),
                 evidence=f"{port}/{proto} remaining={len(remaining)}",
                 tags=["vuln", "vuln-rollup", f"port:{port}", f"count:{len(remaining)}"])
         return len(emitted)

@@ -480,6 +480,47 @@ def test_a_version_alone_says_little_about_a_distribution_package(cvss, kev, dis
     assert m.severity == reported
 
 
+# Shaped like the texts NVD has for OpenSSH and Dropbear.
+@pytest.mark.parametrize("text, client", [
+    ("The dropbearconvert command in Dropbear SSH before 2016.74 allows ...", True),
+    ("The dbclient in Dropbear SSH before 2016.74 allows ... a crafted -m argument.", True),
+    ("scp.c in Dropbear before 2020.79 mishandles the filename of .", True),
+    ("Due to a check in the client-side SSH code, an SSH server can change the login.", True),
+    ("The client in OpenSSH before 7.2 mishandles failed cookie generation.", True),
+    ("ssh in OpenSSH before 10.4 can have a use-after-free when a server changes its key.", True),
+    ("The PKCS#11 feature in ssh-agent in OpenSSH before 9.3p2 has a search path flaw.", True),
+    # the server is affected as well, or it is not clear that it is not
+    ("The dbclient and server in Dropbear SSH before 2016.74 allows ... the -v argument.", False),
+    ("In sshd and ssh in OpenSSH before 10.6, there is no check for the packet length.", False),
+    ("sshd in OpenSSH before 9.8 has a race condition; a client-side timeout helps.", False),
+    ("scp in OpenSSH through 8.3p1 allows command injection in the toremote function.", False),
+    ("The process_open function in sftp-server.c in OpenSSH before 7.6 allows ...", False),
+    ("Memory consumption grows on the server side until the client side stops.", False),
+    ("OpenSSH 2.0 through 3.0.2 allows local users or remote malicious servers ...", False)])
+def test_client_cves_of_an_ssh_package_are_told_from_server_ones(tmp_path, text, client):
+    record = cve("CVE-2024-0001", (crit("openbsd", "openssh"), between(end="9.8")))
+    other = cve("CVE-2024-0002", (crit("acme", "widget"), between(end="9.8")))
+    for r in (record, other):
+        r["descriptions"][0]["value"] = text
+    db = database(tmp_path, record, other)
+    m = found(db, cpe="cpe:/a:openbsd:openssh:9.2")["CVE-2024-0001"]
+    assert m.client_only is client and m.severity == ("low" if client else "high")
+    assert any("not the service on this port" in c for c in m.caveats()) is client
+    # only for SSH packages: elsewhere the words may mean something else
+    assert not found(db, product="widget", version="9.2")["CVE-2024-0002"].client_only
+
+
+def test_the_doubts_about_a_match_travel_in_its_tags():
+    plain = VulnMatch("CVE-2024-0001", cvss_severity="high")
+    doubtful = VulnMatch("CVE-2024-0001", cvss_severity="high", conditional=True, client_only=True)
+    for m, said in ((plain, False), (doubtful, True)):
+        tags = vuln_finding_tags(m, 22, {})
+        assert ("conditional" in tags, "client-only" in tags) == (said, said)
+        row = parse_vuln_finding({"tags": tags, "target": "10.0.0.5", "severity": "high"})
+        assert (row["conditional"], row["client_only"]) == (said, said)
+        assert row["tested_negative"] is False
+
+
 
 def test_unbounded_and_platform_specific_rows(tmp_path):
     ssh = crit("openbsd", "openssh")

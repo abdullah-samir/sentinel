@@ -155,30 +155,57 @@ rules:
         bind: {alert: "tag:alert"}
         reason: Kismet alert about the same address
 
-  # --- a KEV-listed CVE on a host that is also running a live service. Not for a
+  # --- a KEV-listed CVE in a live service, on that service's own port. Not for a
   # distribution's package (backport-possible): it may well be patched already, and the
-  # version number does not show it. The CVE finding itself says so.
+  # version number does not show it. Nor for a hole in the package's client or tools
+  # (client-only): the port does not lead there. The CVE finding itself says so.
   - id: kev_exposed_service
     name: KEV-listed vulnerability on an exposed service
-    join: host
+    join: host|port
     severity: critical
     target_from: host
     narrative: >-
-      A service on {host} reports a version that is listed as open to {cve}, and
-      attackers are known to use that hole. Only the version was compared, so check this
-      one first: update the service, or keep it off the network until you have.
+      The service on port {port} of {host} reports a version that is listed as open to
+      {cve}, and attackers are known to use that hole. That rests on the reported version,
+      so check this one first: update the service, or keep it off the network until you have.
     clauses:
       - select: finding
         type: vuln
         tags_all: [kev]
-        tags_none: [backport-possible]
-        key: {host: target}
+        tags_none: [backport-possible, conditional, client-only]
+        key: {host: target, port: port}
         bind: {cve: "tag:cve"}
         reason: KEV-listed CVE match
       - select: fact
         kind: service
-        key: {host: host}
-        reason: live service on the host
+        key: {host: host, port: port}
+        reason: live service on that port
+
+  # --- the same for a CVE that only applies to certain platforms or configurations: the
+  # version alone does not show that this host is one of them.
+  - id: kev_exposed_service_conditional
+    name: KEV-listed vulnerability that may apply to an exposed service
+    join: host|port
+    severity: high
+    target_from: host
+    narrative: >-
+      The service on port {port} of {host} reports a version that is listed as open to
+      {cve}, and attackers are known to use that hole. It only applies to certain platforms
+      or configurations, and the version does not show whether this host is one of them.
+      Check that first (the CVE's description names the condition); if it applies, update
+      the service or keep it off the network until you have.
+    clauses:
+      - select: finding
+        type: vuln
+        tags_all: [kev, conditional]
+        tags_none: [backport-possible, client-only]
+        key: {host: target, port: port}
+        bind: {cve: "tag:cve"}
+        reason: KEV-listed CVE match, for certain platforms or configurations only
+      - select: fact
+        kind: service
+        key: {host: host, port: port}
+        reason: live service on that port
 
   # --- a significant CVE on the same host:port as something exposed there that should
   # not be. (A missing security header or an old TLS setting is no step on the way to
@@ -236,7 +263,8 @@ rules:
 
   # --- (S2) an IDS alert on a host that ALSO carries a KEV-listed CVE: the
   # signature firing against a known-exploited vulnerability is a strong signal
-  # of active exploitation in progress.
+  # of active exploitation in progress. Not for a CVE that may well not apply here (see
+  # kev_exposed_service).
   - id: ids_alert_on_kev_host
     name: Possible active exploitation of a known-exploited CVE
     join: host
@@ -256,6 +284,6 @@ rules:
       - select: finding
         type: vuln
         tags_all: [kev]
-        tags_none: [backport-possible]
+        tags_none: [backport-possible, conditional, client-only]
         key: {host: target}
         reason: KEV-listed CVE matched on the host
