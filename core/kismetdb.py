@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
+from core import deauth
+
 log = logging.getLogger("sentinel.kismetdb")
 
 # Kismet alert header → Sentinel severity (documented). Unknown → "low".
@@ -37,6 +39,11 @@ ALERT_SEVERITY: Dict[str, str] = {
     "KARMAOUI": "high",
 }
 DEFAULT_ALERT_SEVERITY = "low"
+# Alerts that only count disconnect frames, which access points send themselves too: how
+# serious one is depends on who sent them (core.deauth).
+_DISCONNECT_ALERTS = frozenset({"DEAUTHFLOOD", "BCASTDISCON", "DISASSOCTRAFFIC"})
+_DISCONNECT_SEVERITY = {deauth.OWN: "low", deauth.FORGED: "high", deauth.UNCLEAR: "medium"}
+_MAX_PACKETS = 200_000
 
 
 # Kismet's device types that beacon a network. "Wi-Fi WDS" alone is a bridge link, and
@@ -51,6 +58,7 @@ class KismetResult:
     wifi_aps: List[dict] = field(default_factory=list)
     clients: List[dict] = field(default_factory=list)
     findings: List[dict] = field(default_factory=list)
+    deauth: Dict[str, deauth.Verdict] = field(default_factory=dict)      # by sender
 
 
 def _columns(conn, table: str) -> set:
@@ -144,6 +152,7 @@ def parse_kismetdb(path, *, scope=(), max_records: int = 5000) -> KismetResult:
     try:
         conn.row_factory = sqlite3.Row
         _read_devices(conn, res, max_records)
+        res.deauth = _read_disconnects(conn)
         _read_alerts(conn, res, max_records)
     finally:
         conn.close()
@@ -199,7 +208,22 @@ def _read_devices(conn, res: KismetResult, max_records: int) -> None:
 
 def _vendor(dev: dict) -> str:
     name = str(_dev_get(dev, "kismet.device.base.manuf")).strip()
-    return "" if name.lower() == "unknown" else name
+    return "" if name.lower() in ("unknown", "randomized") else name
+
+
+def _read_disconnects(conn) -> Dict[str, deauth.Verdict]:
+    """Who sent the recorded disconnect frames. {} without a recording of the frames."""
+    if not {"ts_sec", "dlt", "packet"} <= (cols := _columns(conn, "packets")):
+        return {}
+    usec = "ts_usec" if "ts_usec" in cols else "0"
+    signal = "signal" if "signal" in cols else "NULL"
+    try:
+        rows = conn.execute(f"SELECT ts_sec, {usec}, {signal}, dlt, packet FROM packets "
+                            f"ORDER BY ts_sec, 2 LIMIT {_MAX_PACKETS}")
+        return deauth.judge((r[0] + (r[1] or 0) / 1e6, r[2], r[3], r[4]) for r in rows)
+    except (sqlite3.Error, TypeError, ValueError) as e:
+        log.warning("kismetdb: the recorded frames could not be read: %s", e)
+        return {}
 
 
 def _read_alerts(conn, res: KismetResult, max_records: int) -> None:
@@ -224,11 +248,16 @@ def _read_alerts(conn, res: KismetResult, max_records: int) -> None:
         text = str(info.get("kismet.alert.text") or info.get("text") or header)
         devmac = str(r["devmac"] if "devmac" in sel else "") or \
             str(info.get("kismet.alert.transmitter_mac") or "")
+        said = []
+        if header in _DISCONNECT_ALERTS:
+            who = res.deauth.get(devmac.upper()) or deauth.Verdict(devmac.upper())
+            sev, said = _DISCONNECT_SEVERITY[who.verdict], [f"deauth:{who.verdict}"]
+            text = f"{text.rstrip('.')}. {who.words()}"
         res.findings.append({
             "type": "wireless_alert", "severity": sev,
             "target": devmac or header,
             "title": f"Kismet alert: {header}",
-            "detail": text[:400],
+            "detail": text[:600],
             "evidence": f"header={header} devmac={devmac} {text}"[:1024],
-            "tags": ["wireless", "kismet", "alert", f"alert:{header}"]
+            "tags": ["wireless", "kismet", "alert", f"alert:{header}", *said]
                     + ([f"mac:{devmac}"] if devmac else [])})

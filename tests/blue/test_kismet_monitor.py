@@ -82,7 +82,7 @@ def test_parse_only_run_emits(tmp_path):
     KismetMonitor().run(ctx)
     aps = [a for a in store.assets() if a.kind == "wifi_ap"]
     assert any(a.ip == "AA:BB:CC:DD:EE:FF" and a.ssid == "CorpWiFi" for a in aps)
-    assert any(f.type == "wireless_alert" and f.severity == "high"
+    assert any(f.type == "wireless_alert" and f.severity == "medium"
                for f in store.findings())
     wifi_facts = kbobj.get_facts("r1", "wifi_ap")
     assert any(f.attributes.get("bssid") == "AA:BB:CC:DD:EE:FF" for f in wifi_facts)
@@ -105,6 +105,18 @@ def test_clients_are_listed_as_clients(tmp_path):
                      mac + "8": "wifi_client"}
     extra = {a.ip: a.extra for a in store.assets()}
     assert extra[mac + "7"]["bssid"] == ap and "bssid" not in extra[mac + "8"]
+
+
+def test_own_radios_and_guessed_channels(tmp_path, monkeypatch):
+    monkeypatch.setattr("plugins.blue.kismet_monitor._own_macs", lambda: {"02:00:00:00:00:0A"})
+    ctx, store, _ = _ctx(tmp_path, Config(root=tmp_path))
+    ap, m = "02:00:00:00:00:01", "02:00:00:00:00:0"
+    KismetMonitor()._emit(ctx, KismetResult(
+        wifi_aps=[{"bssid": ap, "ssid": "LabNet", "channel": 6}],
+        clients=[{"mac": m + "a", "type": "Wi-Fi Client", "bssid": ap},     # this appliance
+                 {"mac": m + "7", "type": "Wi-Fi Client", "bssid": ap, "channel": "4"},
+                 {"mac": m + "8", "type": "Wi-Fi Client", "bssid": "", "channel": "4"}]))
+    assert {a.ip: a.channel for a in store.assets()} == {ap: "6", m + "7": "6", m + "8": "4"}
 
 
 def test_a_scanned_host_on_wifi_is_that_host(tmp_path):
@@ -215,7 +227,7 @@ def test_kismet_corroborates_esp_deauth_chain():
     findings = [{"finding_id": "f", "module": "blue.esp_sensor", "type": "deauth_flood_src",
                  "target": "AA:BB:CC:DD:EE:FF", "severity": "high",
                  "title": "deauth", "evidence": "12x mac=AA:BB:CC:DD:EE:FF ch=6",
-                 "tags": ["wireless", "esp"]}]
+                 "tags": ["wireless", "esp", "deauth:forged"]}]
     facts = [Fact(run_id="r", kind="wifi_ap", key="AA:BB:CC:DD:EE:FF",
                   attributes={"bssid": "AA:BB:CC:DD:EE:FF", "ssid": "CorpWiFi"})]
     chains = [c for c in evaluate(rules, findings, facts)

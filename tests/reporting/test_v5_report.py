@@ -1132,6 +1132,7 @@ def test_every_field_the_real_sensor_module_records_is_shown(tmp_path, monkeypat
     monkeypatch.setattr(mod, "_now", lambda: now[0])
     monkeypatch.setattr(mod, "_wifi_links", lambda: [])
     monkeypatch.setattr(mod, "_own_macs", lambda: set())
+    monkeypatch.setattr(mod, "_router", lambda: ("", ""))
     rctx = make_ctx(tmp_path)
     mod.EspSensor().run(rctx)
     rf = rctx.store.annotation("rf")

@@ -28,7 +28,8 @@ def test_parse_aps_and_clients():
 def test_alert_severity_map():
     r = parse_kismetdb(FIX)
     assert any(f["type"] == "wireless_alert" and "DEAUTHFLOOD" in f["title"]
-               and f["severity"] == "high" for f in r.findings)
+               and f["severity"] == "medium" and "deauth:unclear" in f["tags"]
+               for f in r.findings)                    # it has no recorded frames to judge by
 
 
 def _db(path, devices):

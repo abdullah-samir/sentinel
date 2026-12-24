@@ -19,6 +19,8 @@ rules:
   # --- the unique cross-sensor chain: an ESP-observed active Wi-Fi attack whose
   # target MAC matches an AP we actually saw on the wire. The offender MAC is
   # read from the ESP detection's evidence ("... mac=AA:BB:CC:DD:EE:FF ...").
+  # Access points send disconnect frames themselves, so their number proves nothing: only
+  # frames that the recording shows to be forged count (tag deauth:forged, core/deauth.py).
   # The antenna hears the neighbours too: a detection that nothing (ambient) or only the
   # channel ties to this network stays a note. An evil twin is not an attack on the access
   # point it names; esp_lab_network_twin is about those.
@@ -28,13 +30,14 @@ rules:
     severity: escalate
     target_from: bssid
     narrative: >-
-      ESP sensor observed an active {type} whose target MAC matches AP
-      "{ssid}" ({bssid}) seen during this assessment — treat as a live
-      wireless attack against that access point.
+      The ESP sensor counted a flood of disconnect messages in the name of access point
+      "{ssid}" ({bssid}), and the recorded messages look forged: they do not continue that
+      access point's own frame counter. Somebody nearby is probably throwing devices off it.
     clauses:
       - select: finding
         module: blue.esp_sensor
         type: [deauth_flood_src, deauth_flood_aggregate]
+        tags_all: ["deauth:forged"]
         tags_none: [ambient, "lab_match:channel"]
         key: {bssid: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
         bind: {type: type}
@@ -62,6 +65,7 @@ rules:
         module: blue.esp_sensor
         type: [deauth_flood_src, beacon_flood, beacon_ssid_spam, evil_twin]
         severity: [high, critical]               # a few stray frames are no attack
+        tags_none: ["deauth:own", "deauth:unclear"]
         key: {host: "tag:asset"}
         bind: {type: type, mac: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
         reason: ESP detection with that host's MAC address
@@ -139,12 +143,14 @@ rules:
         module: blue.esp_sensor
         type: [deauth_flood_src, beacon_flood, beacon_ssid_spam, evil_twin]
         tags_all: [lab_correlated]
+        tags_none: ["deauth:own", "deauth:unclear"]      # both count the same frames
         key: {bssid: "regex:evidence:mac=([0-9A-F:]{17})"}
         bind: {type: type}
         reason: ESP wireless-attack detection
       - select: finding
         module: blue.kismet_monitor
         type: wireless_alert
+        tags_none: ["deauth:own", "deauth:unclear"]
         key: {bssid: "regex:target:^[0-9A-F:]{17}$"}
         bind: {alert: "tag:alert"}
         reason: Kismet alert about the same address

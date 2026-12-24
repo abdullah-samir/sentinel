@@ -27,6 +27,7 @@ from typing import List, Optional, Tuple
 
 from core.module import Module, Manifest
 from core.oui import hosts_by_mac, mac_key
+from core.this_device import own_macs as _own_macs
 from core.registry import register
 from core.schema import Severity
 from core.kismetdb import parse_kismetdb
@@ -35,6 +36,17 @@ from core.state import (default_route_iface, get_interface_registry,
                         interface_safety_check, ssh_iface)
 
 _SYS_NET = Path("/sys/class/net")
+
+
+def _receivers(receivers: Dict[str, int], hosts: Dict[str, list], limit: int = 8) -> str:
+    """' They went to: ...', the devices by address and, where this scan knows it, IP."""
+    if not receivers:
+        return ""
+    names = ["every device" if mac == "FF:FF:FF:FF:FF:FF" else
+             " ".join([mac, *(f"({h.ip})" for h in hosts.get(mac_key(mac), [])[:1])]) + f" {n}x"
+             for mac, n in list(receivers.items())[:limit]]
+    more = f" and {len(receivers) - limit} more" if len(receivers) > limit else ""
+    return f" They went to: {', '.join(names)}{more}."
 
 
 def _kismet_path(config) -> str:
@@ -244,10 +256,11 @@ class KismetMonitor(Module):
                     "channel": str(ap.get("channel", "")),
                     "encryption": ap.get("encryption", ""), "observed": "passive"},
                     mod, 0.7)
-        access_points = set(networks) | {
-            a.ip for a in ctx.store.assets() if a.kind == "wifi_ap"}
+        access_points = {a.ip: {"ssid": a.ssid, "channel": a.channel}
+                         for a in ctx.store.assets() if a.kind == "wifi_ap"} | networks
+        mine = _own_macs()
         for c in result.clients:
-            if not c.get("mac"):
+            if not c.get("mac") or mac_key(c["mac"]) in mine:
                 continue
             owners = hosts.get(mac_key(c["mac"]), [])
             # A "bridged" device is a wired machine heard through an AP: noted below, but
@@ -256,19 +269,28 @@ class KismetMonitor(Module):
                 pass
             elif len(owners) == 1:               # a scanned host is that host, not a second one
                 bssid = c.get("bssid", "")
-                self._on_wifi(ctx, owners[0].ip, "client", bssid, networks.get(bssid, {}), c)
+                self._on_wifi(ctx, owners[0].ip, "client", bssid,
+                              access_points.get(bssid, {}), c)
             else:
                 extra = {"observed_by": "kismet", "kismet_type": c.get("type", "")}
                 if c.get("bssid") in access_points:
                     extra["bssid"] = c["bssid"]
                 ctx.store.add_asset(ip=c["mac"], kind="wifi_client", mac=c["mac"],
-                                    channel=c.get("channel", ""), signal=c.get("signal", ""),
+                                    # its own is just the one the receiver was tuned to
+                                    channel=str(access_points.get(c.get("bssid"), {}).get(
+                                        "channel") or c.get("channel", "")),
+                                    signal=c.get("signal", ""),
                                     vendor=c.get("vendor", ""), extra=extra)
             if kb is not None:
                 self._fact(kb, "observation", {
                     "type": "wifi_client", "hash": c["mac"], "target": c["mac"],
                     "observed": "passive"}, mod, 0.5)
+        # What the frames show about each sender: blue.esp_sensor only gets their number.
+        ctx.store.set("wifi.deauth", {mac: v.as_dict() for mac, v in result.deauth.items()})
         for f in result.findings:
+            who = result.deauth.get(f.get("target", "").upper())
+            if who and any(t.startswith("deauth:") for t in f.get("tags") or []):
+                f["detail"] += _receivers(who.receivers, hosts)
             ctx.store.add_finding(
                 module=mod, type=f["type"], severity=f.get("severity", "info"),
                 target=f.get("target", ""), title=f.get("title", ""),

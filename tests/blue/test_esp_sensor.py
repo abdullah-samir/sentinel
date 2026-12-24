@@ -75,7 +75,16 @@ def as_asked(frame, command):
     return frame
 
 
-def make_ctx(tmp_path, *, kb=False, **cfg_over):
+class _AllForged(dict):
+    """What blue.kismet_monitor hands over when its frames show a forger, for any address."""
+
+    def get(self, _mac, _default=None):
+        return {"verdict": "forged", "frames": 50}
+
+
+def make_ctx(tmp_path, *, kb=False, frames="forged", **cfg_over):
+    """`frames`: what Kismet recorded in this run, {address: verdict}. Most tests here are
+    about something else than who sent the disconnect frames, so an attack is one."""
     cfg = Config(root=tmp_path, esp_serial_port="/dev/fake")
     for k, v in cfg_over.items():
         setattr(cfg, k, v)
@@ -86,6 +95,9 @@ def make_ctx(tmp_path, *, kb=False, **cfg_over):
                      events=EventBus())
     if kb:
         ctx.kb = RunKB(KnowledgeBase(tmp_path / "kb.sqlite"), "t")
+    if frames:
+        store.set("wifi.deauth", _AllForged(any={"verdict": "forged"}) if frames == "forged" else
+                  {m: {"verdict": v, "frames": 50} for m, v in frames.items()})
     return ctx
 
 
@@ -117,6 +129,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(mod, "_sleep", t.advance)
     monkeypatch.setattr(mod, "_wifi_links", lambda: [])        # never runs iw
     monkeypatch.setattr(mod, "_own_macs", lambda: set())
+    monkeypatch.setattr(mod, "_router", lambda: ("", ""))
     monkeypatch.setattr(mod, "_port_holder", lambda port: "")
     return t
 
@@ -1597,6 +1610,69 @@ def test_attack_on_the_labs_own_access_point(tmp_path, serial, on_lab_wifi):
     assert c.severity == "critical" and "LabNet" in c.narrative
 
 
+@pytest.mark.parametrize("frames, times, severity, says", [
+    ({LAB_AP["bssid"]: "own"}, 30, "low", "That is no attack"),
+    ({LAB_AP["bssid"]: "unclear"}, 30, "medium", "no proof of an attack"),
+    ({"02:00:00:00:00:77": "own"}, 30, "medium", "no proof of an attack"),   # another sender
+    (None, 30, "medium", "no proof of an attack"),                          # no Kismet
+    (None, 2, "low", "only heard a few times")])
+def test_disconnect_frames_are_no_attack_by_their_number(tmp_path, serial, on_lab_wifi, frames,
+                                                         times, severity, says):
+    """An access point sends them itself, by the hundred. The sensor cannot tell."""
+    ctx = make_ctx(tmp_path, kb=True, frames=frames)
+    ctx.store.add_asset("10.0.0.1", mac=LAB_AP["bssid"], alive=True)
+    seen_by_wifi_scan(ctx, LAB_AP["bssid"], "LabNet", 6)
+    serial([det(mac=LAB_AP["bssid"], severity="critical")] * times)
+    EspSensor().run(ctx)
+    (f,) = detections(ctx)
+    assert f.severity == severity and says in f.detail
+    assert f"deauth:{(frames or {}).get(LAB_AP['bssid'], 'unclear')}" in f.tags
+    assert chains(ctx) == {}
+
+
+@pytest.mark.parametrize("frames, severity", [
+    ({"02:00:00:00:00:06": "own", "02:00:00:00:00:07": "own"}, "low"),
+    ({"02:00:00:00:00:06": "own", "02:00:00:00:00:07": "forged"}, "medium"),
+    ({"02:00:00:00:00:06": "own", "02:00:00:00:00:07": "unclear"}, "medium"), (None, "medium")])
+def test_the_flood_that_names_nobody(tmp_path, serial, on_lab_wifi, frames, severity):
+    ctx = make_ctx(tmp_path, frames=frames)
+    serial([det(type="deauth_flood_aggregate", mac="", channel=6, severity="critical")] * 9)
+    EspSensor().run(ctx)
+    assert detections(ctx)[0].severity == severity
+
+
+@pytest.mark.parametrize("gateway, count, severity", [
+    ("10.0.0.1", 2, "info"), ("10.0.0.1", 3, "medium"), ("10.0.0.254", 2, "medium")])
+def test_two_access_points_that_are_both_mine(tmp_path, serial, on_lab_wifi, gateway, count,
+                                              severity):
+    """The one the appliance uses and the router. A third, or an unexplained host that is an
+    access point, may be the impostor."""
+    ctx = make_ctx(tmp_path, kb=True)
+    ctx.store.annotate("network", {"gateway": gateway})
+    ctx.store.add_asset("10.0.0.1", mac="02:00:00:00:00:16", alive=True)
+    seen_by_wifi_scan(ctx, "02:00:00:00:00:16", "LabNet", 6)
+    said = f"SSID advertised by {count} BSSIDs (thr 2)"
+    serial([det(type="evil_twin", ssid="LabNet", mac=mac, severity="high", evidence=said)
+            for mac in (LAB_AP["bssid"], "02:00:00:00:00:16")])
+    EspSensor().run(ctx)
+    assert {f.severity for f in detections(ctx)} == {severity} and chains(ctx) == {}
+    assert all(("are yours" in f.detail) == (severity == "info") for f in detections(ctx))
+
+
+@pytest.mark.parametrize("mac, severities", [("02:00:00:00:00:16", {"info"}),
+                                            ("02:00:00:00:00:77", {"medium", "high"})])
+def test_the_router_is_known_without_a_host_scan(tmp_path, serial, on_lab_wifi, monkeypatch, mac,
+                                                 severities):
+    monkeypatch.setattr(mod, "_router", lambda: ("10.0.0.1", "02:00:00:00:00:16"))
+    ctx = make_ctx(tmp_path, kb=True)
+    seen_by_wifi_scan(ctx, mac, "LabNet", 6)
+    serial([det(type="evil_twin", ssid="LabNet", mac=m, severity="high",
+                evidence="SSID advertised by 2 BSSIDs (thr 2)") for m in (LAB_AP["bssid"], mac)])
+    EspSensor().run(ctx)
+    assert {f.severity for f in detections(ctx)} == severities
+    assert bool(chains(ctx)) is ("high" in severities)
+
+
 def test_attack_with_a_scanned_hosts_address(tmp_path, serial, on_lab_wifi):
     ctx = make_ctx(tmp_path, kb=True)
     ctx.store.add_asset("10.0.0.44", mac="02:00:00:00:00:44", alive=True)
@@ -1733,6 +1809,9 @@ def test_two_sensors_agree(tmp_path, serial, on_lab_wifi, mac, confirmed):
              "target": mac, "title": "", "evidence": "", "tags": ["alert:DEAUTHFLOOD"]}
     got = chains(ctx, [alert])
     assert ("wifi_attack_seen_by_two_sensors" in got) is confirmed      # not a neighbour's
+    for says in ("own", "unclear"):              # two counters of the same harmless frames
+        alert["tags"] = ["alert:DEAUTHFLOOD", f"deauth:{says}"]
+        assert "wifi_attack_seen_by_two_sensors" not in chains(ctx, [alert])
     if confirmed:
         assert "DEAUTHFLOOD" in got["wifi_attack_seen_by_two_sensors"].narrative
 

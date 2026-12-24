@@ -260,6 +260,7 @@ def test_scan_uses_the_sensor_while_the_bridge_owns_the_port(tmp_path, monkeypat
                      log=get_logger("sentinel.test"), hw=build_hardware(cfg), events=EventBus())
     monkeypatch.setattr(esp_sensor, "_wifi_links", lambda: [])
     monkeypatch.setattr(esp_sensor, "_own_macs", lambda: set())
+    monkeypatch.setattr(esp_sensor, "_router", lambda: ("", ""))
     monkeypatch.setattr(esp_sensor, "_serial_present", lambda port: False)
     module = esp_sensor.EspSensor()
     assert module.is_available(ctx)[0] is False            # no bridge, no device

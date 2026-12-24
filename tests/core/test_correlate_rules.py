@@ -36,7 +36,7 @@ def test_shipped_rules_validate_and_expected_ids():
 def test_esp_wifi_active_attack_fires():
     rules = _rules()
     findings = [_finding("blue.esp_sensor", "deauth_flood_src", "AA:BB:CC:DD:EE:FF",
-                         severity="high",
+                         severity="high", tags=["deauth:forged"],
                          evidence="18x type=deauth_flood_src mac=AA:BB:CC:DD:EE:FF ch=6")]
     facts = [Fact(run_id="r", kind="wifi_ap", key="AA:BB:CC:DD:EE:FF",
                   attributes={"bssid": "AA:BB:CC:DD:EE:FF", "ssid": "CorpWiFi"})]
@@ -46,13 +46,17 @@ def test_esp_wifi_active_attack_fires():
     c = chains[0]
     assert c.target == "AA:BB:CC:DD:EE:FF"
     assert c.severity == "critical"              # escalate from high
-    assert "CorpWiFi" in c.narrative and "deauth_flood_src" in c.narrative
+    assert "CorpWiFi" in c.narrative and "look forged" in c.narrative
+    for tags in ([], ["deauth:own"], ["deauth:unclear"]):    # their number alone is no attack
+        findings[0]["tags"] = tags
+        assert evaluate(rules, findings, facts) == []
 
 
 def test_esp_rule_requires_matching_ap():
     rules = _rules()
     findings = [_finding("blue.esp_sensor", "deauth_flood_src", "AA:BB:CC:DD:EE:FF",
-                         severity="high", evidence="mac=AA:BB:CC:DD:EE:FF ch=6")]
+                         severity="high", tags=["deauth:forged"],
+                         evidence="mac=AA:BB:CC:DD:EE:FF ch=6")]
     # AP with a DIFFERENT bssid -> no chain
     facts = [Fact(run_id="r", kind="wifi_ap", key="11:22:33:44:55:66",
                   attributes={"bssid": "11:22:33:44:55:66", "ssid": "Other"})]

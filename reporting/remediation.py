@@ -57,8 +57,11 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
                "access point to the quieter channel named in the finding.",
         "risk": "A busy channel makes Wi-Fi slow and scans over Wi-Fi less reliable."},
     "wireless_alert": {
-        "fix": "Investigate the RF environment; locate the source of the wireless attack.",
-        "risk": "A wireless IDS alert (e.g. deauth/spoof) can indicate an active RF attack."},
+        "fix": "Read what the finding says about who sent the frames. If the access point sent "
+               "them itself, look at the devices it names: one that is refused again and again "
+               "often has an old password or sits between two access points. If they look "
+               "forged, locate the transmitter by signal strength.",
+        "risk": "A wireless alert can mean an attack, or a device that cannot stay connected."},
     "cleartext_cred": {
         "fix": "Move the service to an encrypted channel (TLS/SSH) and ROTATE the exposed credentials.",
         "risk": "Credentials observed in cleartext can be captured and replayed by anyone on-path."},
@@ -103,10 +106,13 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "risk": "The WPS PIN can be brute-forced to obtain the Wi-Fi password."},
     # --- Wi-Fi attacks seen on air
     "deauth_flood_src": {
-        "fix": "Enable Protected Management Frames (802.11w, mandatory with WPA3) on the access "
-               "point and locate the transmitter by signal strength.",
+        "fix": "If the access point sent the frames itself, look for devices that cannot stay "
+               "connected (old password, weak signal, between two access points). If they look "
+               "forged, enable Protected Management Frames (802.11w, mandatory with WPA3) on "
+               "the access point and locate the transmitter by signal strength.",
         "risk": "Forged deauthentication frames knock clients offline and are often the first "
-                "step of a handshake capture or an evil-twin attack."},
+                "step of a handshake capture or an evil-twin attack. Sent by the access point "
+                "itself they only mean that a device is not getting on."},
     "beacon_flood": {
         "fix": "Locate the transmitter by signal strength; tell users to join only known "
                "networks while it is active.",

@@ -2,6 +2,7 @@
 mocked; NO live radio, no real monitor-mode changes, no subprocess to a radio."""
 from __future__ import annotations
 
+import re
 import struct
 import subprocess
 
@@ -305,6 +306,21 @@ def test_repeater_mac_is_not_pinned_on_one_of_its_hosts(tmp_path, monkeypatch):
     radio = next(a for a in store.assets() if a.ip == mac)
     assert radio.extra["answers_for"] == ["10.0.0.7", "10.0.0.8"]
     assert not any("wifi" in a.extra for a in store.assets())
+
+
+def test_a_repeater_stays_an_access_point(tmp_path, monkeypatch):
+    """It is also a station of the router it repeats."""
+    line = next(x for x in LAB_CSV.splitlines() if x.startswith("02:CC:00:00:00:0"))
+    csv = LAB_CSV + line.replace(line[:17], AP + "4").replace(line.split(",")[5].strip(), AP + "1")
+    kinds = {a.ip: a for a in _scan(tmp_path, monkeypatch, csv=csv).assets()}
+    assert kinds[AP + "4"].kind == "wifi_ap" and kinds[AP + "4"].extra["uplink"] == AP + "1"
+
+
+def test_unknown_signal_is_left_out(tmp_path, monkeypatch):
+    csv = "\n".join(re.sub(r", *-\d+,", ", -1,", x, count=1) if x.startswith("02:CC") else x
+                    for x in LAB_CSV.splitlines())
+    clients = [a for a in _scan(tmp_path, monkeypatch, csv=csv).assets() if a.kind == "wifi_client"]
+    assert clients and all(a.signal == "" for a in clients)
 
 
 def test_the_appliances_own_radio_is_not_a_device(tmp_path, monkeypatch):

@@ -355,7 +355,7 @@ def _parse_airodump_csv(text: str) -> Tuple[List[dict], List[dict]]:
             "encryption": _norm_enc(r.get("privacy", "")),
             "cipher": r.get("cipher", ""),
             "auth": r.get("authentication", ""),
-            "signal": (r.get("power", "") or "").strip(),
+            "signal": _power(r.get("power")),
         })
 
     clients = []
@@ -366,7 +366,7 @@ def _parse_airodump_csv(text: str) -> Tuple[List[dict], List[dict]]:
         clients.append({
             "mac": mac,
             "bssid": r.get("bssid", ""),
-            "signal": (r.get("power", "") or "").strip(),
+            "signal": _power(r.get("power")),
         })
     return aps, clients
 
@@ -439,6 +439,12 @@ def _wps_from_capture(path: Path, max_bytes: int = _MAX_CAPTURE_BYTES) -> Dict[s
 # --------------------------------------------------------------------------- #
 # which networks belong to the lab
 # --------------------------------------------------------------------------- #
+def _power(value) -> str:
+    """A signal in dBm as text, "" when unknown (airodump writes -1)."""
+    text = str(value or "").strip()
+    return "" if text == "-1" else text
+
+
 def _own_macs() -> set:
     """The appliance's own interface addresses."""
     out = set()
@@ -852,6 +858,10 @@ class WifiScan(Module):
             if mac in mine:
                 continue                         # the appliance's own Wi-Fi connection
             joined = mac_key(cl["bssid"])        # '' = "(not associated)"
+            if mac in by_bssid:                  # a repeater: an access point that is also
+                if joined:                       # connected to another one
+                    ctx.store.add_asset(ip=mac, extra={"uplink": joined})
+                continue
             ap = by_bssid.get(joined)
             owners = hosts.get(mac, [])
             if len(owners) == 1:
@@ -872,7 +882,8 @@ class WifiScan(Module):
                 on_air.append((silent[mac], mac, cl["signal"]))
             ctx.store.add_asset(
                 ip=mac, kind="wifi_client", mac=mac, alive=True, signal=cl["signal"],
-                vendor=vendor, ssid=(ap or {}).get("essid", ""), extra=extra)
+                vendor=vendor, ssid=(ap or {}).get("essid", ""),
+                channel=(ap or {}).get("channel", ""), extra=extra)
         if on_air:
             ctx.store.add_finding(
                 module=self.manifest.name, type="wifi_known_host_on_air",
