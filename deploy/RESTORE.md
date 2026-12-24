@@ -196,16 +196,13 @@ newest one. It asks for a **token**: on GitHub under *Settings, Developer settin
 access tokens, Fine-grained tokens*, make one for the repository `sentinel` with *Contents:
 Read and write*. It is only used for the upload and not stored.
 
-**Think before you upload it to a public repository.** Everybody can download a release there.
-With what is in the archive a stranger can sign in to your dashboard without the password, take
-over the tunnel, and join your Wi-Fi. The script says so and only goes on when you type
-`public`. The safe way: a private repository for the backups,
+Releases of a public repository can be downloaded by everybody, so for one of those the script
+only goes on when you type `public`. To keep the backups in a private repository:
 ```
 SENTINEL_BACKUP_GITHUB=<owner>/<private repository> deploy/publish-backup.sh <archive>
 ```
 (the token has to be for that one). `install.sh` cannot see it there: download the file in your
-browser, and install [from the file](#step-3-the-one-command). If an archive has been public,
-change the dashboard password, the Wi-Fi passwords, and the credentials of the tunnel.
+browser, and install [from the file](#step-3-the-one-command).
 
 `deploy/backup.sh` without `--small` also saves what could be downloaded again (scanners, CVE
 data): an archive several times as large, with which the Pi can be rebuilt with less internet.
@@ -439,9 +436,12 @@ systemctl status sentinel-dashboard.service cloudflared.service --no-pager
 optional (see [`README.md`](README.md)):
 ```bash
 sudo systemctl enable --now sentinel-panel.service     # the screen and the buttons
-sudo install -m 0644 deploy/polkit/*.rules /etc/polkit-1/rules.d/     # its page System > Power
+sudo install -m 0644 deploy/polkit/50-sentinel-panel.rules /etc/polkit-1/rules.d/     # its page System > Power
 sudo systemctl enable --now sentinel-feeds.timer       # keeps the downloaded data fresh
 ```
+The buttons "Update" on the Health page and "Restart network" on the panel each need a program
+of root's, a unit and a rule. [`README.md`](README.md) has the commands, under "Updating the
+tools" and "Restart network on the panel".
 
 ### 11. Flash the ESP32-S3
 A sensor that worked with the old Pi has its program already: plug it in, that is all. To write

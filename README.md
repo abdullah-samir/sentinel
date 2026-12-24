@@ -37,6 +37,8 @@ All pictures show an invented home network.
 - **Run by itself:** a dashboard with live view, schedules, list of devices and network map; a front
   panel with a small screen; hotspots to reach it without a network; alerts by webhook or e-mail
   (off by default)
+- **Stay up to date:** vulnerability data, IDS rules and templates can refresh themselves once a
+  day; the Health page shows the version of every tool and updates most of them
 
 ## Pictures
 
@@ -49,11 +51,11 @@ All pictures show an invented home network.
 <td width="50%" valign="top"><b>Keep track of devices.</b> One row each, put together from every saved scan.<br><br><img src="docs/images/assets.webp" alt="Assets page with devices in groups"></td>
 <td width="50%" valign="top"><b>Read the report.</b> Grade, main reason and totals come first.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
 </tr>
+<tr>
+<td width="50%" valign="top"><b>Open a host in it.</b> Hosts start folded, and their findings are grouped by severity.<br><br><img src="docs/images/report-hosts.webp" alt="List of hosts in a report, one of them opened"></td>
+<td width="50%" valign="top"><b>Keep it up to date.</b> Every tool with its version, and a button where there is a newer one.<br><br><img src="docs/images/health.webp" alt="Health page with the installed and the newest version of each tool; two have an update"></td>
+</tr>
 </table>
-
-**Open a host in the report.** Hosts start folded, and their findings are grouped by severity.
-
-![List of hosts in a report, one of them opened](docs/images/report-hosts.webp)
 
 The screens of the [front panel](#front-panel) are further down.
 
