@@ -13,7 +13,7 @@ from display.gfx import CYAN, DANGER, DIM, INK, MUTED, OK, WARN, Canvas, Colour,
 from display.model import SIGNS, Model, Seen, System
 from display.pages import Block, Clock, Look
 from display.sheets import Sheet
-from display.words import few
+from display.words import few, moment
 
 # sign: (its name, what it means)
 WORDS = {
@@ -61,11 +61,6 @@ def row(m: Model) -> Block:
                  on_ok=lambda app: app.open(SupplySheet()))
 
 
-def _when(at: datetime, now: datetime) -> str:
-    local = at.astimezone(now.tzinfo)
-    return local.strftime("%H:%M" if local.date() == now.date() else "%-d %b, %H:%M")
-
-
 def _times(n: int) -> str:
     return "once" if n == 1 else f"{few(n)} times"
 
@@ -83,7 +78,7 @@ def sign_card(sign: str, m: Model, now: datetime) -> Block:
             began = m.supply.since.astimezone(now.tzinfo)
             rows.append((f"Since {began:%-d %b}", _times(seen.times)))
         if seen.last:
-            rows.append(("Last", _when(seen.last, now)))
+            rows.append(("Last", moment(seen.last, now)))
     lines = wrap(means, w.INNER, "text", 10)
     first = 27 + 12 * sum(w.pair_lines(*row) for row in rows)      # the baseline of the text
 

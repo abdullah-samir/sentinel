@@ -159,8 +159,8 @@ class App:
             self.outcome = None             # another scan has ended since
         ran, self._ran = self._ran, m.running.began if m.running else ""
         if ran and not self._ran and self.asleep and self.prefs.wake:
-            self.asleep, self.last_press = False, self.clock()
-            self.show_page("results")       # somebody has waited for this
+            self.light_up()
+            self.show_page("results")
         if self.overlay is not None:
             self.overlay.news(self)
 
@@ -461,6 +461,10 @@ class App:
             self.open(message)
         else:
             self._waiting.append(message)
+
+    def light_up(self) -> None:
+        """Somebody has waited for what is shown now: the screen goes on, as after a press."""
+        self.asleep, self.last_press = False, self.clock()
 
     def go_home(self) -> None:
         """Leave everything and turn to the first page, which is System."""

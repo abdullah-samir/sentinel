@@ -142,6 +142,10 @@ def read_dropouts(facts: Facts) -> dict:
     if record is None:
         record = facts.cache["dropouts"] = Record(facts.config, t, now)
     lacks = missing(facts)
+    if facts.cache.setdefault("lacked", lacks) != lacks:    # the pages show what these say, too
+        facts.cache["lacked"] = lacks
+        facts.soon("network")
+        facts.soon("links")
     repair = facts.values("repair").get("repair")
     record.look(lacks, facts.clock(), now, expected=bool(repair and repair.step))
     return {"fault": lacks if lacks in KINDS else "", "dropouts": record.shown()}

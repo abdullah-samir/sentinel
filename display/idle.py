@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
+from display import net_sheets
 from display import widgets as w
 from display.gfx import (BLACK, CYAN, DANGER, DIM, HEIGHT, INK, MUTED, OK, WARN, WIDTH, Canvas,
                          Colour, choose, fit, grade_colour, level_colour, mix, size_for,
@@ -68,10 +69,9 @@ def warnings(m: Model) -> List[Warn]:
         out.append(Warn("supply", WORDS[now[0]][0], DANGER if now[0] == "voltage" else WARN))
     if hot:
         out.append(Warn("heat", f"Hot: {s.temperature:.0f} °C", DANGER))
-    if m.ready and "network" not in m.failed:
-        said = "No network" if not m.online else {
-            "no": "No internet", "sign in": "Sign-in needed"}.get(m.network.internet)
-        out += [Warn("internet", said)] if said else []
+    said, colour = net_sheets.alert(m)
+    if said:
+        out.append(Warn("internet", said, colour))
     if s.disk is not None and s.disk >= .95:
         out.append(Warn("storage", "Disk nearly full"))
     if s.memory is not None and s.memory >= .95:
@@ -88,8 +88,8 @@ def signs(m: Model) -> tuple:
     the signal, wait for the next minute."""
     run = m.running
     return ([warning.what for warning in warnings(m)], m.system.signs, m.address,
-            m.network.internet, m.mgmt.short, m.provisioning.short, m.scan and (
-                m.scan.at, m.scan.grade), run and (run.began, run.place, run.stopping))
+            net_sheets.alert(m), net_sheets.state(m), m.mgmt.short, m.provisioning.short,
+            m.scan and (m.scan.at, m.scan.grade), run and (run.began, run.place, run.stopping))
 
 
 # --------------------------------------------------------------------------- #
@@ -184,15 +184,17 @@ def _ungraded(m: Model, clock: Clock) -> Optional[Part]:
                  tint=WARN if s.trouble else DIM)
 
 
-def _loud(warning: Warn) -> Part:
+def _loud(warning: Warn, since: str) -> Part:
     room = WIDE - 20
+    icons = {"supply": "bolt", "heat": "heat", "internet": "globe"}
 
     def paint(c: Canvas, x: int, y: int) -> None:
-        w.icon(c, {"supply": "bolt", "heat": "heat"}.get(warning.what, "warning"), x, y + 2,
-               _ink(warning.colour), BLACK, size=14)
+        w.icon(c, icons.get(warning.what, "warning"), x, y + 2, _ink(warning.colour), BLACK,
+               size=14)
         c.text(x + 20, y + 14, warning.text, width=room, face="strong", colour=_ink(warning.colour),
                size=size_for(warning.text, room, "strong", (15, 14, 13, 12, 11)))
-    return Part(18, paint)
+        c.text(x + 20, y + 26, since, width=room, size=10, colour=_shade(DIM))
+    return Part(30 if since else 18, paint)
 
 
 def _line(sign: str, text: str, colour: Colour = MUTED, *, face: str = "text",
@@ -210,13 +212,15 @@ def _line(sign: str, text: str, colour: Colour = MUTED, *, face: str = "text",
     return Part(LINE_H, paint)
 
 
-def _cells(m: Model, said: Tuple[str, ...]) -> List[tuple]:
+def _cells(m: Model, now: datetime, said: Tuple[str, ...]) -> List[tuple]:
     """The small facts, two on a line: ``(icon, its colour, words, their colour)``. ``said``:
     what a warning has already told."""
     s, out = m.system, []
-    if m.network.internet and "internet" not in said:
-        out.append(("globe", OK, "online", DIM) if m.network.internet == "yes" else
-                   ("globe", WARN, "sign in" if m.network.internet == "sign in" else "none", WARN))
+    word, colour = net_sheets.state(m)
+    if word != "unknown" and "internet" not in said:
+        if word == "works":
+            word = net_sheets.lost(m, now) or "online"
+        out.append(("globe", colour, word, colour if colour == WARN else DIM))
     if s.temperature is not None and "heat" not in said:
         warm = WARN if s.temperature >= 70 else DIM
         out.append(("heat", warm if warm == WARN else MUTED, f"{s.temperature:.0f} °C", warm))
@@ -276,9 +280,11 @@ def picture(m: Model, clock: Clock) -> Frame:
     loud = warnings(m)[:LOUD]
     said = tuple(warning.what for warning in loud)
     main = _running(m, clock) if m.running else _last(m, clock)
-    middle = ([main] if main else []) + [_loud(warning) for warning in loud]
+    middle = [main] if main else []
+    middle += [_loud(warning, net_sheets.since(m, clock.now) if warning.what == "internet" else "")
+               for warning in loud]
     link = next((link for link in m.network.links if link.uplink), None)
-    cells = _cells(m, said)
+    cells = _cells(m, clock.now, said)
     lines = [_line("wifi" if link and link.kind == "Wi-Fi" else "device", m.address, face="mono",
                    signal=link.signal if link else None)] if m.address else []
     lines += [_pair(cells[i:i + 2]) for i in range(0, len(cells), 2)]

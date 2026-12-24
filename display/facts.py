@@ -3,7 +3,7 @@
 :class:`~display.model.Model`; the pages draw from that and never wait for anything.
 
 Each :class:`Source` is a function that returns the values it knows. It is read more
-often while a page that shows them is open, and less often while the ambient page is up.
+often while a page that shows them is open, and less often while the idle screen is up.
 A source that fails gives up its values (the pages then say "unknown" instead of showing
 old ones), is logged once and is tried again later.
 
@@ -367,7 +367,7 @@ class Source:
     name: str
     read: Callable[["Facts"], dict]
     every: float                                # seconds between two looks
-    asleep: float                               # ... while the ambient page is up
+    asleep: float                               # ... while the idle screen is up
     pages: Tuple[str, ...] = ()                 # the pages that show it
     open: float = 0.0                           # ... while one of those is open
     late: bool = False                          # may take seconds: the first picture does not

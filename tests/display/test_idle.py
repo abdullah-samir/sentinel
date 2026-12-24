@@ -10,7 +10,9 @@ import pytest
 
 from display import gfx, idle
 from display.gfx import HEIGHT, WIDTH
-from display.model import Hotspot, Link, Model, Network, Planned, Running, Service
+from display.model import (Dropout, Hotspot, Link, Model, Network, Planned, Repair, Running,
+                           Service)
+from display.net_sheets import SHORT
 from display.pages import Clock
 from display.preview_pi import NETWORK
 from display.preview_scan import under_way
@@ -29,7 +31,12 @@ def bits(m, value, **more):
     return replace(m, system=replace(m.system, throttled=value, **more))
 
 
+LASTS = Dropout(NOW - timedelta(days=30), None, ("link",))              # with the longest time
 ALL = {**MODELS, "much": MUCH, "much-running": replace(MUCH, running=RUN),
+       **{f"without-{fault}": replace(MUCH, fault=fault, dropouts=(LASTS,)) for fault in SHORT},
+       "reconnecting": bits(replace(GONE, running=RUN, repair=Repair(True, "driver"),
+                                    dropouts=(LASTS,)), 0xF),
+       "lost-often": replace(MUCH, dropouts=(Dropout(NOW, 60),) * 50),
        "much-wrong": bits(replace(GONE, running=RUN), 0xF000F, temperature=85.0, disk=.99,
                           memory=.99),
        "was-low": bits(MUCH, 0x50000), "no-numbers": bits(
@@ -73,7 +80,9 @@ def test_much_is_told_at_once():
 
 
 @pytest.mark.parametrize("name", ["usual", "long-addresses", "over-an-hour", "thousands", "much",
-                                  "much-running", "much-wrong", "was-low", "no-numbers"])
+                                  "much-running", "much-wrong", "was-low", "no-numbers",
+                                  "reconnecting", "lost-often",
+                                  *(n for n in ALL if n.startswith("without"))])
 def test_ordinary_values_are_shown_whole(name):
     assert "…" not in text(ALL[name])
 
@@ -183,12 +192,24 @@ def test_numbers_that_waver_wait_for_the_next_minute(asleep):
     {"system": replace(MUCH.system, throttled=0x50005)}, {"address": "192.0.2.18"},
     {"running": RUN}, {"mgmt": replace(MGMT, on=False, label="OFF", level="off")},
     {"provisioning": replace(SETUP, label="NO HOTSPOT", level="warn")},
-    {"network": replace(NETWORK, internet="no")}, {"scan": replace(SCAN, at=NOW, grade="A")}])
+    {"network": replace(NETWORK, internet="no")}, {"scan": replace(SCAN, at=NOW, grade="A")},
+    {"fault": "address"}, {"repair": Repair(True, "reconnect")}])
 def test_what_matters_is_shown_at_once(asleep, change):
     before = len(asleep.panel.pictures)
     asleep.facts_are(**change)
     asleep.wait(1)
     assert len(asleep.panel.pictures) == before + 1
+
+
+def test_a_dropout_from_its_beginning_to_its_end_takes_few_pictures(asleep):
+    """Each change of what is missing is worth one, and the steps of a repair are not."""
+    before = len(asleep.panel.pictures)
+    asleep.facts_are(fault="link")
+    asleep.facts_are(fault="address")
+    for step in ("reconnect", "services", "driver", "hotspot"):
+        asleep.facts_are(repair=Repair(True, step))
+    asleep.facts_are(fault="", repair=Repair(True, helped="driver"), dropouts=(Dropout(NOW, 99),))
+    assert len(asleep.panel.pictures) == before + 4
 
 
 def test_a_running_scan_is_drawn_once_a_minute_and_at_each_step(asleep):

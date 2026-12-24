@@ -25,16 +25,12 @@ nothing just now.
 
 The pages, in this order:
 
-* **System**, where the panel starts: *All pages*, the power supply (see below), health, stuck
-  buttons, addresses, and the rows *Services*, *Screen* (when it goes dark, and whether the end of a
-  scan lights it up), *Set up buttons*, *About* and *Restart or off*.
-* **Network**: internet, Wi-Fi signal, addresses and every interface. Whether the internet works is
-  known only while the provisioning service runs. Without internet the page says what is missing: no
-  network, no address from the router, a router that does not answer, no internet behind it, or only
-  names (DNS). **Restart** (hold OK) brings the connection back without a restart of the Pi; it has
-  to be installed once ([deploy/README.md](../deploy/README.md#restart-network-on-the-panel)).
-  *Dropouts* counts the times without internet: the number today, the last three, and with OK the
-  last twenty with what was missing.
+* **System**, where the panel starts: *All pages*, the power supply and the internet (both are
+  described below), health, stuck buttons, addresses, and the rows *Services*, *Screen* (when it
+  goes dark, and whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or
+  off*.
+* **Network**: the internet with *Restart* and *Dropouts* (see below), the Wi-Fi's signal, the
+  addresses and every interface.
 * **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
   and the last scan. OK opens the sheet of a scan; its first row starts it: OK, then hold OK. The
   other rows change one thing each, and only those are there that do something for this scan:
@@ -76,22 +72,30 @@ The pages, in this order:
 **The idle screen.** After three minutes without a press (*System*, *Screen* changes that) the
 screen goes dark and shows, as far as it is known: the time; the last scan's grade with its age, how
 many devices there are and how many of them to check, or how far the running scan is; and in small
-the address with the Wi-Fi's strength, the internet, the temperature, the supply (bolt), the free
-disk space, both hotspots with the number of devices in them, and the next planned scan.
-What needs somebody is large and in colour: low voltage, heat, no network or internet, a full disk
-or memory, a service that is down. Two of them fit; the most urgent come first. The picture moves a
-little every minute, so that nothing burns in. It is drawn once a minute, and at once when
-something begins or ends. The press that wakes the panel does nothing else.
+the address with the Wi-Fi's strength, the internet (globe) or how often it was lost today, the
+temperature, the supply (bolt), the free disk space, both hotspots with the number of devices in
+them, and the next planned scan.
+What needs somebody is large and in colour: low voltage, heat, no internet, a full disk or memory, a
+service that is down. Two of them fit; the most urgent come first. The picture moves a little every
+minute, so that nothing burns in. It is drawn once a minute, and at once when something begins or
+ends. The press that wakes the panel does nothing else.
+
+**The internet.** The page Network, the row *Internet* on System, which leads there, and the idle
+screen say the same about it: that it works and how often it was lost today, or what is missing and
+since when. That is one of these: no network, no address from the router, a router that does not
+answer, no internet behind it, names (DNS) that are not found, or a sign-in on a web page. Whether
+it works is known only while the provisioning service runs.
+**Restart** on the page Network (hold OK) brings the connection back without a restart of the Pi. It
+has to be installed once ([deploy/README.md](../deploy/README.md#restart-network-on-the-panel)).
+Meanwhile System and the idle screen say "Reconnecting". At the end the screen lights up and says
+what has helped, or what to do. *Dropouts* counts the times without internet: the number today, the
+last three, and with OK the last twenty with what was missing.
 
 **The power supply.** The Pi's firmware tells of four things, whether they are so now and whether
 they have been since the start: low voltage, a throttled processor, a limit on its speed, and too
 much heat. The row on System names those that there were, or says "fine"; "unknown" means that the
 firmware did not answer. OK opens what each one means, what to do, and how often and when it was
-noticed, also before the last restart. That is kept in `data/state/supply.json`, which is written
-when something new has happened, at most once a minute; delete the file to begin anew. Low voltage is
-looked for every two seconds, as often as the kernel does, and the other three once a minute or so.
-Only what happens while the panel runs is counted, and what the firmware noticed before counts once.
-Why it happened, nobody can tell from this.
+noticed, also before the last restart. Why it happened, nobody can tell from this.
 
 **The first start.** The software cannot know which button sits where. Press any button, then
 the five it asks for, try them, and hold OK to save. The answer is kept in
@@ -128,11 +132,11 @@ Only `display/actions.py` and `display/actions_pi.py` change anything outside th
   shows it as started outside the dashboard.
 * **Update now** is `python -m core.cli feeds --update`, also a process of its own. The panel stays
   usable meanwhile, but no scan starts beside it.
-* **Restart or off**: restart the dashboard, restart the Pi, shut down. The panel runs without root, so the
-  system has to allow this first; until then the sheet offers nothing. The rule is
-  `deploy/polkit/50-sentinel-panel.rules`; its first lines say how to install and remove it. It allows
-  the unit `sentinel-panel.service` these three things. A scan started from the panel runs in the
-  same unit, so it has the same permission. After *Shut down*, unplug the Pi only when its green
+* **Restart or off**: restart the dashboard, restart the Pi, shut down. The panel runs without root,
+  so the system has to allow this first; until then the sheet offers nothing. The rule is
+  `deploy/polkit/50-sentinel-panel.rules`; its first lines say how to install and remove it. It
+  allows the unit `sentinel-panel.service` these three things. A scan started from the panel runs in
+  the same unit, so it has the same permission. After *Shut down*, unplug the Pi only when its green
   light has gone out.
 * **Restart** on the page Network starts `sentinel-network-restart.service`, a part of its own that
   works as root and takes nothing from the panel. It goes up in steps and stops at the first that
@@ -147,15 +151,6 @@ Only `display/actions.py` and `display/actions_pi.py` change anything outside th
 
 What the panel did, and what went wrong, is in its log: `journalctl -u sentinel-panel`.
 
-**The record of dropouts** is kept by the panel whatever page is open, also while the screen is
-dark and on a read-only panel. It has times, lengths and what was missing, and no name or address of
-a network. What is over within 20 seconds is no dropout, nor is a *Restart*, nor the first two
-minutes after the start of the Pi. The SD card is written to when one begins, every five minutes
-while it lasts, and when it ends. It comes from what the panel reads anyway, with one exception:
-while the router answers but the internet does not, the panel opens a connection to two public
-addresses and looks up one name, once a minute at most. Nothing else can tell "no internet" from "no
-names".
-
 A button that is down when the panel starts, or for more than ten seconds, counts as stuck: it
 is ignored until it has been up for a second, and the System page names it.
 
@@ -164,6 +159,26 @@ take no press.
 
 A hotspot's password is never written on the screen, in a log or in an error. The join code
 contains it, as every Wi-Fi code does: whoever can photograph the screen can join.
+
+## What it writes down
+
+The panel keeps two records in `data/state`, whatever page is open, also while the screen is dark
+and on a read-only panel: the times without internet in `panel_dropouts.json`, and what the firmware
+has told of the power supply in `panel_supply.json`. They hold when, how long or how often, and
+what it was, and no name or address of a network. Both are written in the same way, to spare the SD
+card: only when there is something new, once a minute at most, and always as a whole. What cannot be
+written is tried again. The Pi has no clock of its own, so when the time comes late from the
+internet, the times that were noted before are put right. To begin a record anew, stop the panel,
+delete the file and start the panel again.
+
+* **Dropouts.** What is over within 20 seconds is none, nor is a *Restart*, nor the first two
+  minutes after the start of the Pi. While one lasts, its length is noted every five minutes. All of
+  this comes from what the panel reads anyway, with one exception: while the router answers but the
+  internet does not, the panel opens a connection to two public addresses and looks up one name,
+  once a minute at most. Nothing else can tell "no internet" from "no names".
+* **Power supply.** Low voltage is looked for every two seconds, as often as the kernel does, and
+  the other three once a minute or so. Only what happens while the panel runs is counted, and what
+  the firmware noticed before counts once.
 
 ## Settings
 
@@ -223,9 +238,10 @@ change meanwhile. `rows` says between which lines a tall block may be cut, so th
 never ends in half a line. The layout, scrolling, highlight, page dots and key hint are done
 for you. A file that cannot be loaded, or a page that raises an exception, costs only that page.
 
-New data comes from a `Source` in a file `facts_<name>.py`, which runs in the background: a page must
-never read a file or start a program itself. Work that somebody asked for goes through `App.do(...)`; with `look=True` it only reads, and also
-runs on a read-only panel. Add a scene to a file `preview_<name>.py` and look at it.
+New data comes from a `Source` in a file `facts_<name>.py`, which runs in the background: a page
+must never read a file or start a program itself. Work that somebody asked for goes through
+`App.do(...)`; with `look=True` it only reads, and also runs on a read-only panel. Add a scene to a
+file `preview_<name>.py` and look at it.
 
 | File | What is in it |
 |---|---|
@@ -235,15 +251,16 @@ runs on a read-only panel. Add a scene to a file `preview_<name>.py` and look at
 | `parts.py` | ready-made rows and cards, for pages and sheets |
 | `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
 | `idle.py` | the idle screen |
-| `supply.py` | the power supply: its row, its sheet and its words; `facts_supply.py` counts |
+| `net_sheets.py` | the internet: its row and its words, Restart network, the list of dropouts |
+| `supply.py` | the power supply: its row, its sheet and its words |
 | `scan_setup.py` | putting a scan together |
 | `pi_sheets.py` | links, data, tools, services, the screen, about, restart or off |
 | `report_sheets.py` | a finding, a device, a whole scan |
 | `overlays.py` | the question, messages, join code, set-up |
 | `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
-| `net_sheets.py` | Restart network: the row, its steps, the result; the list of dropouts |
+| `dropouts.py`, `facts_supply.py` | what the two records hold: dropouts, the power supply |
+| `records.py` | how both are written and read again |
 | `actions.py`, `actions_pi.py` | everything that changes something |
-| `dropouts.py` | the record of the times without internet, in `data/state/panel_dropouts.json` |
 | `prefs.py` | the panel's own settings, in `data/state/panel_prefs.json` |
 | `gfx.py`, `widgets.py`, `words.py` | drawing and wording |
 | `preview.py`, `preview_*.py` | pictures of every page and state |

@@ -1,48 +1,35 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The record of the times without internet: when, how long, and what was missing. Kept in
-``data/state/panel_dropouts.json``, without the name or address of any network.
-
-The SD card is spared: a dropout is written when it has begun, every five minutes while it lasts,
-and when it is over. Lengths are measured with the steady clock, because the Pi has no clock of
-its own and the wall clock can jump when the internet is back.
+"""The record of the times without internet: when, how long, and what was missing. It has no name
+or address of any network, and is kept as display/records.py describes: written when a dropout
+has begun, every five minutes while it lasts, and when it is over.
 """
 from __future__ import annotations
 
-import json
-import logging
 import math
-import os
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
+from display import records
 from display.model import Dropout
-
-log = logging.getLogger("sentinel.panel.dropouts")
 
 KINDS = ("link", "address", "router", "internet", "names", "sign in")
 MOST = 50                                   # dropouts that are kept
 SHORTEST_S = 20.0                           # what is over sooner is no dropout; a pause that is
                                             # shorter belongs to the same one
 START_S = 120.0                             # after the start of the Pi the Wi-Fi may take so long
-SAVE_S = 300.0
+LENGTH_S = 300.0                            # how often the length of one that lasts is noted
 RESUME_S = 900.0                            # ... since it was last seen: it still is the same one
-
-
-def path(config) -> Path:
-    return Path(config.root) / "data" / "state" / "panel_dropouts.json"
 
 
 def _entry(said) -> Optional[dict]:
     """One line of the file, None when it makes no sense."""
     try:
-        at = datetime.fromisoformat(said["since"])
-        seconds, kinds = float(said["seconds"]), said.get("kinds")
-        at = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
-        if not math.isfinite(seconds) or seconds < 0:
+        since, seconds = records.time_of(said["since"]), float(said["seconds"])
+        kinds = said.get("kinds")
+        if since is None or not math.isfinite(seconds) or seconds < 0:
             return None
-        return {"since": at, "seconds": seconds, "open": said.get("open") is True,
-                "kinds": {k: float(v) for k, v in kinds.items() if k in KINDS}
+        return {"since": since, "seconds": seconds, "open": said.get("open") is True,
+                "kinds": {k: v for k, v in kinds.items() if k in KINDS and math.isfinite(v)}
                 if isinstance(kinds, dict) else {}}
     except (TypeError, KeyError, ValueError, AttributeError, OverflowError):
         return None
@@ -50,56 +37,32 @@ def _entry(said) -> Optional[dict]:
 
 class Record:
     """``look`` is told every few seconds what is missing. The last entry of ``entries`` is
-    ``open`` while its dropout lasts."""
+    ``open`` while its dropout lasts. Those that have ``began``, on the steady clock, began since
+    the start of the Pi: their time of day can still be put right."""
 
     def __init__(self, config, t: float, now: datetime) -> None:
-        self.path = path(config)
-        self.entries: List[dict] = self._load()
+        self.file = records.File(config, "dropouts", "the record of dropouts")
+        said = self.file.read().get("dropouts")
+        found = [e for e in map(_entry, said if isinstance(said, list) else ()) if e]
+        self.entries: List[dict] = found[-MOST:]
+        for early in self.entries[:-1]:
+            early["open"] = False
         self.began: Optional[float] = None      # since when something is missing, steady clock
         self.back: Optional[float] = None       # ... and since when it is there again
         self.kinds: Dict[str, float] = {}       # seconds without each of these
         self.seen = t                           # the last look, ...
         self.lacked = t                         # ... and the last that found something missing
-        self.saved = t
-        self._told = False                      # the log knows that it cannot be written
+        self.noted = t                          # when the length of the open one was
         last = self.entries[-1] if self.entries else None
         if last is not None and last["open"]:
             gap = (now - last["since"]).total_seconds() - last["seconds"]
             if abs(gap) <= RESUME_S:            # the panel or the Pi was started again meanwhile
                 self.began = t - last["seconds"] - max(0.0, gap)
                 self.kinds = dict(last["kinds"])
+                if self.began >= 0:             # only the panel: this clock starts with the Pi
+                    last["began"] = self.began
             else:
                 last["open"] = False            # its end was not seen
-
-    def _load(self) -> List[dict]:
-        try:
-            said = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError, RecursionError) as e:
-            log.warning("the record of dropouts cannot be read (%s)", type(e).__name__)
-            return []
-        said = said.get("dropouts") if isinstance(said, dict) else None
-        found = [e for e in map(_entry, said if isinstance(said, list) else ()) if e]
-        for early in found[:-1]:
-            early["open"] = False
-        return found[-MOST:]
-
-    def _save(self, t: float) -> None:
-        self.saved = t
-        rows = [{"since": e["since"].isoformat(timespec="seconds"),
-                 "seconds": round(e["seconds"]), "open": e["open"],
-                 "kinds": {k: round(v) for k, v in e["kinds"].items()}} for e in self.entries]
-        new = self.path.with_suffix(".new")
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            new.write_text(json.dumps({"version": 1, "dropouts": rows}), encoding="utf-8")
-            os.replace(new, self.path)
-            self._told = False
-        except OSError as e:
-            if not self._told:
-                log.error("the record of dropouts cannot be saved: %s", type(e).__name__)
-            self._told = True
 
     def look(self, missing: Optional[str], t: float, now: datetime, *,
              expected: bool = False) -> None:
@@ -113,38 +76,48 @@ class Record:
                 self.began, self.kinds, passed = t, {}, 0.0
             self.kinds[missing] = self.kinds.get(missing, 0.0) + passed
             if lasts is None and not expected and t >= START_S and t - self.began >= SHORTEST_S:
-                lasts = {"open": True}
+                lasts = {"began": self.began, "since": None, "open": True}
                 self.entries = [*self.entries, lasts][-MOST:]
-                self.saved = -math.inf
+                self.noted = -math.inf
             if lasts is not None:
-                self._measure(lasts, t, t, now)
-                if t - self.saved >= SAVE_S:
-                    self._save(t)
+                self._measure(lasts, t)
+                if t - self.noted >= LENGTH_S:
+                    self.noted, self.file.changed = t, True
         elif missing == "" and self.began is not None:
             self.back = t if self.back is None else self.back
             if lasts is None:
                 self.began = None
             elif t - self.back >= SHORTEST_S:
-                self._close(lasts, self.back, t, now)
+                self._close(lasts, self.back)
         elif missing is None and lasts is not None and t - self.lacked > RESUME_S:
-            self._close(lasts, self.lacked, t, now)     # nobody can tell when it was over
+            self._close(lasts, self.lacked)     # nobody can tell when it was over
+        self._settle(t, now)
+        self.file.save(t, self._content)
 
-    def _close(self, entry: dict, end: float, t: float, now: datetime) -> None:
-        self._measure(entry, end, t, now)
-        entry["open"], self.began = False, None
-        self._save(t)
-
-    def _measure(self, entry: dict, end: float, t: float, now: datetime) -> None:
-        """Write down what is known about it so far. Its start follows from its length, so it
-        is right as soon as the clock is; it keeps still while the two agree."""
-        since = now.astimezone(timezone.utc) - timedelta(seconds=t - self.began)
-        if "since" not in entry or abs((since - entry["since"]).total_seconds()) > 60:
-            entry["since"] = since
+    def _measure(self, entry: dict, end: float) -> None:
         entry.update(seconds=max(0.0, end - self.began), kinds=dict(self.kinds))
+
+    def _close(self, entry: dict, end: float) -> None:
+        self._measure(entry, end)
+        entry["open"], self.began, self.file.changed = False, None, True
+
+    def _settle(self, t: float, now: datetime) -> None:
+        """Put the times of day right. The clock is often set only after a dropout is over,
+        because the time comes from the internet."""
+        for entry in self.entries:
+            if "began" in entry:
+                since = records.put_right(entry["since"], t - entry["began"], now)
+                if since != entry["since"]:
+                    entry["since"], self.file.changed = since, True
+
+    def _content(self) -> dict:
+        return {"dropouts": [
+            {"since": e["since"].isoformat(timespec="seconds"), "seconds": round(e["seconds"]),
+             "open": e["open"], "kinds": {k: round(v) for k, v in e["kinds"].items()}}
+            for e in self.entries]}
 
     def shown(self) -> Tuple[Dropout, ...]:
         """For the model, the newest first."""
-        return tuple(Dropout(e["since"].replace(microsecond=0),
-                             None if e["open"] else round(e["seconds"]),
+        return tuple(Dropout(e["since"], None if e["open"] else round(e["seconds"]),
                              tuple(sorted(e["kinds"], key=e["kinds"].get, reverse=True)))
                      for e in reversed(self.entries))

@@ -267,8 +267,9 @@ packages, tool paths, the capabilities Zeek and Suricata need, groups. `--no-too
 
 ## Front panel (screen and buttons)
 `sentinel-panel.service` runs `python -m display`: a 1.8 inch screen and five buttons on the
-appliance itself. It shows what Sentinel is doing, starts a quick scan and moves the two
-hotspot switches. [`display/README.md`](../display/README.md) describes its use,
+appliance itself. It shows what Sentinel is doing, how the Pi, its power supply and its internet
+are, starts scans, moves the two hotspot switches and restarts the network.
+[`display/README.md`](../display/README.md) describes its use,
 [`HARDWARE-WIRING.md`](../HARDWARE-WIRING.md) the wiring and how to switch the SPI bus on.
 
 It is **not installed** by anything, because it is useful only on a Pi that has the panel.

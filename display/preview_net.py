@@ -1,5 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Pictures of "Restart network" and of the record of dropouts."""
+"""Pictures of "Restart network", of the record of dropouts, and of what System and the idle
+screen say about both."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -9,6 +10,7 @@ from display import actions_pi, net_sheets
 from display.model import Dropout, Job, Network, Repair, Running
 from display.overlays import Message
 from display.pages import Layout
+from display.preview_idle import Idle
 from display.preview_pi import LINKS, NETWORK
 
 DROPOUTS = (("0:05", 367, ("address", "link")), ("3:40", 45, ("link",)),
@@ -26,19 +28,21 @@ def add(show, over) -> None:
                      for at, n, kinds in DROPOUTS)
     ready = Repair(installed=True)
     no_hotspot = replace(MODEL.mgmt, on=False, label="OFF", level="off", clients=None)
-    fine = replace(MODEL, network=NETWORK, repair=ready, dropouts=dropouts)
+    fine = replace(MODEL, repair=ready, dropouts=dropouts)
     quiet = replace(fine, mgmt=no_hotspot)
     scanning = replace(fine, running=Running("Full audit", "192.0.2.0/24",
                                              NOW - timedelta(minutes=12), began="x"))
 
     def gone(fault: str, /, *, base=quiet, **repair):
         """Without internet, for want of ``fault``."""
-        linked = fault in ("router", "internet", "names")
+        linked = fault not in ("link", "address")
         links = LINKS if linked else (replace(
             LINKS[0], up=fault == "address", uplink=False, address="", ssid=""), *LINKS[1:])
         now = Dropout(NOW - timedelta(minutes=6), None, (fault,))
-        return replace(base, online=linked, fault=fault, dropouts=(now, *dropouts),
-                       network=replace(NETWORK, internet="no", links=links) if linked else
+        return replace(base, address=base.address if linked else "", online=linked, fault=fault,
+                       dropouts=(now, *dropouts),
+                       network=replace(NETWORK, links=links, internet="sign in" if fault ==
+                                       "sign in" else "no") if linked else
                        Network(internet="no", links=links), repair=replace(ready, **repair))
 
     def at_work(step: str, *tried: str, after: float, base=None, **more):
@@ -87,3 +91,17 @@ def add(show, over) -> None:
         f"How to allow it: {actions_pi.NETWORK_RULES}")))
     show("network-dropouts", "network", gone("address"), offset=90)
     over("network-dropouts-all", net_sheets.Dropouts, gone("address"))
+    show("network-unread", "network", replace(gone("link"), network=Network(),
+                                              failed=("links",)), offset=90)
+
+    show("system-internet-lost-today", "system", fine)
+    for fault in net_sheets.SHORT:
+        name, m = fault.replace(" ", "-"), gone(fault)
+        show(f"system-internet-{name}", "system", m)
+        over(f"idle-internet-{name}", Idle, m)
+    show("system-internet-reconnecting", "system", at_work("services", "reconnect", after=47))
+    show("system-internet-unknown", "system", replace(fine, network=replace(
+        NETWORK, internet="")))
+    over("idle-internet-lost-today", Idle, fine)
+    over("idle-internet-lost-a-moment-ago", Idle, replace(gone("link"), dropouts=()))
+    over("idle-internet-reconnecting", Idle, at_work("services", "reconnect", after=47))

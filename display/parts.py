@@ -32,9 +32,10 @@ def heading(name: str, text: str) -> Block:
 def row(name: str, title: str, *, sub: str = "", icon: str = "", value: str = "",
         colour: Colour = CYAN, value_colour: Colour = DIM, sub_colour: Colour = DIM,
         on_ok: Optional[Callable] = None, ok: str = "open", lines: int = 1,
-        faint: bool = False) -> Block:
+        faint: bool = False, edge: bool = False) -> Block:
     """``icon  title      value >`` and ``sub`` below it. ``on_ok(app)`` makes it a row that can
-    be highlighted. ``lines``: how many the title may take. ``faint``: there, but not usable."""
+    be highlighted. ``lines``: how many the title may take. ``faint``: there, but not usable.
+    ``edge``: it stands out with the colour's edge while it is not highlighted."""
     left = _TEXT if icon else w.PAD
     room = w.INNER + w.PAD - left - (9 if on_ok else 0)
     used = text_width(value, "strong", 10) + 5 if value else 0
@@ -48,7 +49,8 @@ def row(name: str, title: str, *, sub: str = "", icon: str = "", value: str = ""
 
     def paint(c: Canvas, box, look: Look) -> None:
         x0, y0, x1, y1 = box
-        back = w.card(c, box, focused=look.focused)
+        back = w.card(c, box, focused=look.focused,
+                      colour=colour if edge and not look.focused else None)
         if icon:
             w.icon(c, icon, x0 + 5, y0 + 4, MUTED if faint else colour, back, size=ICON)
         for i, line in enumerate(words):

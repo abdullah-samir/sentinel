@@ -380,8 +380,8 @@ SOURCES = (
     # the idle screen shows the signal, and whether there is internet
     Source("links", read_links, 900, 60, ("network",), 5, direct=True),
     Source("feeds", read_feeds, 300, 1800, ("data",), 30, late=True, direct=True),
-    # for the sheet "Restart or off" as well: a restart of the Pi would cut it off
-    Source("updating", read_updating, 30, 600, ("data", "off"), 3, direct=True),
+    # for "Restart or off" and for "Restart network" as well: these would cut it off
+    Source("updating", read_updating, 30, 600, ("data", "off", "network"), 3, direct=True),
     Source("tools", read_tools, 1800, 7200, ("data",), 60, late=True, direct=True),
     Source("about", read_about, 3600, 7200, direct=True),
     Source("powers", read_powers, 300, 3600, ("off",), 15, direct=True),

@@ -24,7 +24,8 @@ platform engineering around the tools.
 - **Reporting** (`reporting/`) — renders a run to HTML, and to PDF or Markdown on
   request.
 - **Front panel** (`display/`) — a 1.8 inch screen and five buttons on the appliance
-  itself, as a service of its own: what it is doing, a quick scan, the two hotspot switches.
+  itself, as a service of its own: how the Pi, its power supply and its internet are, scans
+  and what they found, the two hotspot switches, a restart of the network.
 - **ESP32 firmware** (`esp32/`) — an ESP32-S3 passive wireless-attack detector.
 - **Hardware backends** (`core/hardware/`) — the drivers of the panel's screen and buttons.
   Modules only ever get mock versions of them, so a scan cannot take the panel's pins.

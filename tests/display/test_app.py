@@ -369,7 +369,7 @@ def test_ten_seconds_is_no_press_but_a_defect(rig, switched):
 
 
 # --------------------------------------------------------------------------- #
-# the ambient page
+# the idle screen
 # --------------------------------------------------------------------------- #
 def test_three_minutes_without_a_press_and_the_press_that_wakes(rig, switched):
     rig.go("hotspot")
@@ -395,7 +395,7 @@ def test_the_waking_press_does_not_turn_the_page_either(rig, key):
     assert rig.app.page.name == "scan" and rig.panel.restarts == 0
 
 
-def test_the_ambient_page_changes_once_a_minute(rig):
+def test_the_idle_screen_changes_once_a_minute(rig):
     rig.wait(181)
     count = len(rig.panel.pictures)
     rig.wait(600)

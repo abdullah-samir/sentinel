@@ -1,12 +1,12 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""System, the page the panel starts with: the way to all others, how the Pi and its power supply
-are doing, the services, the panel's own settings, what runs here, restart and shutdown, and where
-the Pi can be reached."""
+"""System, the page the panel starts with: the way to all others, how the power supply, the internet
+and the Pi are doing, the services, the panel's own settings, what runs here, restart and shutdown,
+and where the Pi can be reached."""
 from __future__ import annotations
 
 from typing import List
 
-from display import parts, supply
+from display import net_sheets, parts, supply
 from display.gfx import CYAN, DANGER, INK, MUTED, OK, WARN
 from display.keys import stuck_words
 from display.model import Model, System
@@ -35,7 +35,7 @@ class SystemPage(Page):
         if m.stuck:
             out.append(parts.warning("stuck", " ".join(stuck_words(m.stuck, m.keys))))
         out += [parts.row("pages", "All pages", icon="list", on_ok=lambda app: app.open_menu()),
-                supply.row(m)]
+                supply.row(m), net_sheets.row(m, clock.now)]
         # the page has no ``source``: whatever cannot be read, the way to the others is here
         out.append(parts.warning("unread", "How the Pi is doing cannot be read.")
                    if "health" in m.failed else parts.pairs("health", self._health(s)))

@@ -15,12 +15,13 @@ import pytest
 from core import provisioning_iface, provisioning_state
 from display import actions_pi, dropouts, facts as F
 from display import facts_net as N
-from display import net_sheets
+from display import idle, net_sheets, records
 from display.actions import Answer
 from display.dropouts import Record
 from display.facts import Facts
+from display.gfx import WARN, Canvas
 from display.model import UP, Dropout, Hotspot, Job, Network, Repair, Running
-from display.pages import Clock, View, compose
+from display.pages import Clock, Look, View, compose
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_facts import asked, sysfs  # noqa: F401 - fixtures
 from tests.display.test_pages import CLOCK as PAGE_CLOCK
@@ -33,12 +34,23 @@ CLOCK = Clock(NOW, T)
 READY = replace(USUAL, repair=Repair(installed=True), mgmt=Hotspot(on=False, label="OFF"))
 SCANNING = Running("Full audit", "192.0.2.0/24", NOW, began="2026-03-14T14:07:00Z")
 WIFI = replace(USUAL.network.links[0], up=True, uplink=False, address="")
+BACK = {"fault": "", "online": True, "network": USUAL.network}      # the internet is there again
 
 
 def gone(fault, m=READY, **more):
-    linked = fault in ("router", "internet", "names")
-    return replace(m, online=linked, fault=fault, network=Network(
-        internet="no", links=m.network.links if linked else (WIFI,)), **more)
+    linked = fault in ("router", "internet", "names", "sign in")
+    return replace(m, **{"online": linked, "fault": fault, "network": Network(
+        internet="sign in" if fault == "sign in" else "no",
+        links=m.network.links if linked else (WIFI,)), **more})
+
+
+def text_of(frame):
+    return " ".join(what[6:-1] for c in frame.canvases for what, _, _ in c.ink
+                    if what.startswith("text"))
+
+
+def idle_text(m):
+    return text_of(idle.picture(m, CLOCK))
 
 
 # --------------------------------------------------------------------------- #
@@ -112,6 +124,29 @@ def test_no_internet_and_no_names_are_told_apart_once_a_minute(here, asked):  # 
     assert N.missing(here.facts) == "" and here.reached == 3
 
 
+def test_what_the_others_have_read_is_read_again_when_something_else_is_missing(config, here):
+    """Awake, "links" is read every quarter of an hour, and says whether there is internet."""
+    read = []
+
+    def quiet(name):
+        return F.Source(name, lambda facts: read.append(name) or {}, 900, 900)
+    facts = Facts(config, sources=(quiet("network"), N.SOURCES[1], quiet("links")),
+                  clock=lambda: here.t)
+    facts.cache.update(here.facts.cache)
+
+    def later():
+        read.clear()
+        here.t += 10
+        for _ in range(3):
+            facts.read_due()
+        return read
+    later()
+    assert later() == []
+    no_route(here)
+    assert sorted(later()) == ["links", "network"] and facts.model().fault == "link"
+    assert later() == []
+
+
 def test_a_connection_that_is_taken_and_two_that_are_not(monkeypatch):
     monkeypatch.setattr(N, "PUBLIC", ("127.0.0.1", "127.0.0.2"))
     server = socket.create_server(("127.0.0.2", 0))
@@ -124,6 +159,10 @@ def test_a_connection_that_is_taken_and_two_that_are_not(monkeypatch):
 # --------------------------------------------------------------------------- #
 # the record
 # --------------------------------------------------------------------------- #
+def file(config):
+    return records.path(config, "dropouts")
+
+
 class Watch:
     """A record that is asked every ten seconds, with both clocks."""
 
@@ -133,8 +172,9 @@ class Watch:
 
     def again(self):
         self.record = Record(self.config, self.t, self.now)
-        save = self.record._save
-        self.record._save = lambda t: (setattr(self, "writes", self.writes + 1), save(t))
+        write = self.record.file._write
+        self.record.file._write = lambda content: (setattr(self, "writes", self.writes + 1),
+                                                   write(content))
 
     def see(self, missing, seconds, **more):
         for _ in range(int(seconds) // 10):
@@ -160,7 +200,7 @@ def test_a_dropout_from_its_first_moment_to_its_last(config):
     w.see("", 60)
     assert w.shown == (Dropout(began, 250, ("address", "link")),)
     assert w.writes == 2                            # when it had begun, and at its end
-    text = dropouts.path(config).read_text()
+    text = file(config).read_text()
     assert set(json.loads(text)["dropouts"][0]) == {"since", "seconds", "open", "kinds"}
     w.again()                                       # what the next start of the panel reads
     assert w.shown == (Dropout(began, 250, ("address", "link")),)
@@ -226,9 +266,8 @@ def test_only_the_last_ones_are_kept(config):
     w = Watch(config)
     for _ in range(dropouts.MOST + 8):
         w.see("link", 30).see("", 30)
-    assert len(w.shown) == dropouts.MOST == len(json.loads(dropouts.path(config).read_text())[
-        "dropouts"])
-    assert dropouts.path(config).stat().st_size < 10_000
+    assert len(w.shown) == dropouts.MOST == len(json.loads(file(config).read_text())["dropouts"])
+    assert file(config).stat().st_size < 10_000
 
 
 @pytest.mark.parametrize("text", [
@@ -236,13 +275,13 @@ def test_only_the_last_ones_are_kept(config):
     '{"dropouts": [{"since": "2026-03-14T10:00:00", "seconds": NaN}]}',
     '{"dropouts": [{"since": "2026-03-14T10:00:00", "seconds": -5}]}', "[" * 100_000])
 def test_a_file_that_makes_no_sense_is_as_good_as_none(config, text):
-    dropouts.path(config).write_text(text)
+    file(config).write_text(text)
     w = Watch(config).see("link", 60).see("", 60)
     assert [d.seconds for d in w.shown] == [60]
 
 
 def test_a_part_of_the_file_that_makes_sense_is_kept(config):
-    dropouts.path(config).write_text(json.dumps({"dropouts": [
+    file(config).write_text(json.dumps({"dropouts": [
         {"since": "2026-03-14T10:00:00", "seconds": 60, "kinds": {"link": 60, "nonsense": 3}},
         {"since": None}]}))
     assert Watch(config).shown == (Dropout(datetime(2026, 3, 14, 10, tzinfo=timezone.utc), 60,
@@ -252,7 +291,7 @@ def test_a_part_of_the_file_that_makes_sense_is_kept(config):
 def test_a_full_disk_costs_the_file_and_nothing_else(config, monkeypatch, caplog):
     def full(*_args, **_more):
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(dropouts.os, "replace", full)
+    monkeypatch.setattr(records.os, "replace", full)
     w = Watch(config).see("link", 900).see("", 60)
     assert w.shown[0].seconds == 900
     assert caplog.text.count("cannot be saved") == 1
@@ -270,7 +309,7 @@ def test_the_panel_records_by_itself_whatever_page_is_open(config, here, monkeyp
         here.t += 10
     m = facts.model()
     assert m.fault == "link" and m.dropouts[0].kinds == ("link",) and not m.failed
-    assert dropouts.path(config).exists()
+    assert file(config).exists()
 
 
 # --------------------------------------------------------------------------- #
@@ -325,10 +364,80 @@ def test_a_note_that_makes_no_sense(noted, text):
 
 
 # --------------------------------------------------------------------------- #
+# the same words on Network, on System and on the idle screen
+# --------------------------------------------------------------------------- #
+OPEN = (Dropout(NOW - timedelta(minutes=65), None, ("link",)), Dropout(NOW, 45, ("link",)))
+
+
+def on_system(m):
+    return next(b for b in page("system").blocks(m, CLOCK) if b.name == "internet")
+
+
+@pytest.mark.parametrize("fault, short", net_sheets.SHORT.items())
+def test_what_is_missing_has_one_name_everywhere(fault, short):
+    assert set(net_sheets.SHORT) == set(net_sheets.MISSING) == set(dropouts.KINDS)
+    m = gone(fault, dropouts=OPEN)
+    assert net_sheets.MISSING[fault][:30] in shown("network", m)
+    for text in (shown("system", m), idle_text(m)):
+        assert short in text and "since 13:02" in text and "…" not in text
+    assert "since" not in shown("system", gone(fault)) + idle_text(gone(fault))
+
+
+def test_what_is_missing_without_the_exact_answer():
+    """Its source has not looked yet, or fails: then there is what the others know."""
+    linked, alone = replace(READY, network=gone("router").network), gone("", READY)
+    assert (net_sheets.lacks(READY), net_sheets.lacks(linked)) == ("", "internet")
+    assert net_sheets.lacks(alone) == "link" and "No network" in shown("system", alone)
+    assert "the internet does not answer" in shown("network", linked)     # the router: unknown
+    for m in (replace(alone, ready=False), replace(alone, failed=("network",))):
+        assert not net_sheets.offline(m)
+    assert net_sheets.lacks(gone("names", ready=False)) == "names"
+
+
+@pytest.mark.parametrize("m, system, idle_", [
+    (READY, "Internet works", "online"),
+    (replace(READY, dropouts=OPEN[1:]), "Internet works lost 1x today", "lost 1x"),
+    (replace(READY, dropouts=OPEN[1:] * 23), "lost 23x today", "lost 23x"),
+    (replace(READY, dropouts=OPEN[1:] * 50), "lost 50+ today", "lost 50+"),
+    (replace(READY, dropouts=(Dropout(NOW - timedelta(days=1), 45),)), "Internet works", "online"),
+    (replace(READY, network=replace(USUAL.network, internet="")), "Internet unknown", ""),
+    (gone("address", repair=Repair(True, "services")), "Reconnecting", "Reconnecting"),
+    (replace(READY, job=Job("network", 0)), "Reconnecting", "Reconnecting")])
+def test_how_the_internet_is_and_how_often_it_was_gone_today(m, system, idle_):
+    text = shown("system", m)
+    assert system in " ".join(text.split()) and "…" not in text
+    assert ("today" in text) is ("today" in system)
+    said = idle_text(m)
+    assert idle_ in said and ("lost" in said) is ("lost" in idle_)
+    assert ("online" in said) is (idle_ == "online")
+
+
+def test_only_what_is_wrong_has_an_edge_beside_the_highlight():
+    def edge(m):
+        c = Canvas()
+        on_system(m).paint(c, (3, 3, 125, 40), Look())
+        return c.img.getpixel((60, 3))
+    fine, bad = edge(READY), edge(gone("router"))
+    assert bad == WARN != fine
+    assert edge(replace(READY, job=Job("network", 0))) == fine      # cyan is the highlight's
+
+
+# --------------------------------------------------------------------------- #
 # the page
 # --------------------------------------------------------------------------- #
 def rows(m):
     return {b.name: b for b in page("network").blocks(m, CLOCK)}
+
+
+def test_restart_is_there_also_when_the_interfaces_cannot_be_read(config, monkeypatch):
+    asked_for = []
+    monkeypatch.setattr(actions_pi, "restart_network", lambda: asked_for.append(1) or Answer(True))
+    rig = Rig(config, gone("link", network=Network(), failed=("links",))).begin().go("network")
+    text = shown("network", rig.app.model())
+    assert "cannot be read" in text and "not connected to any network" in text
+    hold(rig, "restart")
+    rig.finish_job()
+    assert asked_for
 
 
 def test_the_row_stands_out_while_there_is_no_internet():
@@ -420,14 +529,37 @@ def test_who_has_turned_to_another_page_gets_a_message(rig):
         rig.go("network")
         hold(rig, "restart")
         rig.tap("right")
-        well = {"fault": "", "network": USUAL.network} if repair.helped else {}
-        rig.facts_are(repair=replace(repair, ended=rig.t), **well)
+        rig.facts_are(repair=replace(repair, ended=rig.t), **(BACK if repair.helped else {}))
         rig.finish_job()
         assert rig.app.overlay.title == title
         assert said in " ".join(rig.app.overlay.texts)
         rig.wait(.1)
         rig.tap("ok")
-        rig.facts_are(fault="address", network=gone("address").network)
+        rig.facts_are(fault="address", online=False, network=gone("address").network)
+
+
+@pytest.mark.parametrize("page_, ok, title", [
+    ("network", True, ""), ("system", True, "Connected again"),
+    ("network", False, "Not restarted")])
+def test_the_screen_lights_up_at_the_end_for_who_has_waited(rig, page_, ok, title):
+    """It can take longer than the screen stays on."""
+    hold(rig, "restart")
+    if page_ == "system":
+        rig.tap("left")
+    rig.answer = Answer(ok, () if ok else ("No.",))
+    rig.wait(rig.app.prefs.sleep_s + 1)
+    assert rig.app.asleep
+    rig.facts_are(repair=Repair(True, helped="driver", seconds=190, ended=rig.t), **BACK)
+    assert rig.app.asleep
+    rig.finish_job()
+    assert not rig.app.asleep and rig.app.page.name == page_
+    assert (rig.app.overlay.title if rig.app.overlay else "") == title
+    if not title:
+        assert "Connected again after 3 min" in text_of(rig.app.frame(rig.app.model(), rig.t))
+    rig.wait(rig.app.prefs.sleep_s - 5)
+    assert not rig.app.asleep                       # as long as after a press
+    rig.wait(10)
+    assert rig.app.asleep
 
 
 def test_a_refusal_is_told_everywhere(rig):
@@ -467,7 +599,7 @@ def test_the_result_stays_until_it_is_old_news():
     bad = gone("address", repair=Repair(True, fault="address", seconds=170, ended=T - 9))
     assert result(bad) == (False, "The router gives no address. Restart the router.")
     assert "why" not in rows(bad) and rows(bad)["restart"].hold
-    assert result(replace(bad, fault="", network=USUAL.network)) is None    # it has come back
+    assert result(replace(bad, **BACK)) is None
     assert "cable" in result(replace(bad, repair=replace(
         bad.repair, cable=True, fault="link")))[1]
     assert "hotspot is not back" in result(replace(good, repair=replace(

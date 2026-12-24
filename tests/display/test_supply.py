@@ -8,12 +8,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from core import state
 from display import facts as F
 from display import facts_supply as S
-from display import supply
+from display import records, supply
 from display.facts import Facts
 from display.model import SIGNS, Model, Seen, Supply, System
 from display.pages import Layout, View
+from display.words import moment
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_pages import CLOCK, check, edges, everything_written, written
 from tests.display.test_pi import words
@@ -33,7 +35,7 @@ class Pi:
         self.low(False)
         self.boot.write_text("first\n")
         monkeypatch.setattr(S, "HWMON", folder)
-        monkeypatch.setattr(S, "BOOT", self.boot)
+        monkeypatch.setattr(state, "_BOOT_ID", self.boot)
         monkeypatch.setattr(S, "_now", lambda: self.now)
         self.bits = 0
         self.panel_starts()
@@ -63,8 +65,12 @@ class Pi:
         return self.look()
 
     @property
+    def path(self):
+        return records.path(self.config, "supply")
+
+    @property
     def file(self):
-        return json.loads(S.path(self.config).read_text())
+        return json.loads(self.path.read_text())
 
 
 @pytest.fixture
@@ -165,8 +171,9 @@ def test_the_time_is_put_right_when_the_clock_is_set(pi):
 
 
 def test_the_file_is_written_seldom_and_not_at_all_when_nothing_is_new(pi, monkeypatch):
-    writes, replaced = [], S.os.replace
-    monkeypatch.setattr(S.os, "replace", lambda a, b: (writes.append(pi.up), replaced(a, b)))
+    writes, replaced = [], records.os.replace
+    monkeypatch.setattr(records.os, "replace", lambda a, b: (writes.append(pi.up),
+                                                             replaced(a, b)))
     pi.look()
     assert len(writes) == 1
     for _ in range(300):                                # an hour of a supply that is too weak
@@ -187,8 +194,8 @@ def test_the_file_is_written_seldom_and_not_at_all_when_nothing_is_new(pi, monke
     '{"boot": "first", "since": "0001-01-01", "signs": {"voltage": {"times": 1, "here": 1, '
     '"up": null, "last": "9999-12-31T23:59:59"}}}'])
 def test_a_damaged_file_does_no_harm(pi, text):
-    S.path(pi.config).parent.mkdir(parents=True, exist_ok=True)
-    S.path(pi.config).write_text(text)
+    pi.path.parent.mkdir(parents=True, exist_ok=True)
+    pi.path.write_text(text)
     pi.look()
     seen = pi.dip()["voltage"]
     assert seen.times in (1, 2) and seen.last == pi.now.replace(microsecond=0)
@@ -197,8 +204,8 @@ def test_a_damaged_file_does_no_harm(pi, text):
 
 
 def test_a_file_that_cannot_be_written_is_said_once_and_the_counting_goes_on(pi, caplog):
-    S.path(pi.config).parent.mkdir(parents=True, exist_ok=True)
-    (S.path(pi.config).with_suffix(".new")).mkdir()
+    pi.path.parent.mkdir(parents=True, exist_ok=True)
+    pi.path.with_suffix(".new").mkdir()
     for n in range(1, 4):
         pi.look(100)
         assert pi.dip()["voltage"].times == n
@@ -324,8 +331,10 @@ def test_the_row_is_shown_whole(name):
 def test_a_clock_in_another_zone_shows_its_own_day():
     late = datetime(2026, 3, 14, 23, 30, tzinfo=timezone.utc)
     east = timezone(timedelta(hours=2))
-    assert supply._when(late, late.astimezone(east) + timedelta(hours=1)) == "01:30"
-    assert supply._when(late, late + timedelta(hours=1)) == "14 Mar, 23:30"
+    assert moment(late, late.astimezone(east) + timedelta(hours=1)) == "01:30"
+    assert moment(late, late + timedelta(hours=1)) == "Sat 23:30"
+    assert moment(late, late + timedelta(days=7)) == "14 Mar 23:30"
+    assert moment(late, late + timedelta(days=300)) == "14 Mar 2026"
 
 
 def test_the_system_page_still_says_everything_when_nothing_is_known():
