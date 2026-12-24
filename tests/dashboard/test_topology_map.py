@@ -2429,6 +2429,22 @@ def test_new_devices_are_counted_once_each(config):
     assert _map(config, before, after)["changes"]["counts"]["new"] == 2
 
 
+def test_a_known_device_with_another_address_is_marked_there(config):
+    before = _run([ROUTER, _host(40, "Phone"), _host(42, "Phone"), _host(20, "Server", [22])],
+                  day=19, me="")
+    def moved(now):
+        data = _map(config, before, now)
+        assert data["changes"]["counts"]["new"] == 0 and data["changes"]["counts"]["moved"] == 1
+        return {h["ip"]: " ".join(h["change"]["notes"]) for h in data["hosts"]
+                if h["change"]["state"] == "moved"}
+    (ip, said), = moved(_twice()).items()               # the new address has the open port
+    assert ip == f"{NET}41" and f"It had the address {NET}40" in said
+    now = _run([ROUTER, _host(40, "Phone", [46888]), _host(41, "Phone", mac=_mac(40)),
+                _host(42, "Phone"), _host(20, "Server", [22])], me="")
+    (ip, said), = moved(now).items()                    # the old one has it
+    assert ip == f"{NET}41" and f"Probably the same device as {NET}40" in said
+
+
 def test_the_list_of_scans_counts_devices():
     rows = [{"run_id": "a", "hosts_up": 5, "devices_up": 4}, {"run_id": "b", "hosts_up": 3}]
     assert [c["devices"] for c in topology_data.choices(rows)] == [4, 3]

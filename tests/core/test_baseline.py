@@ -432,6 +432,17 @@ def test_a_repeater_mac_does_not_identify_a_device():
     assert [h["host"] for h in s["missing_hosts"]] == ["10.77.1.6"]
 
 
+def test_a_script_result_is_the_same_whichever_step_ran_the_script():
+    host = [_host("10.77.1.5", M1, [80])]
+    for tags in (["port:80"], ["port:80", "cve:CVE-2007-6750"]):
+        runs = [_run(r, d, assets=host, stats=_recon("ports 80"), findings=[
+            _finding(module, "nse_vuln", "10.77.1.5", "http-slowloris-check on 10.77.1.5", tags)])
+            for r, d, module in (("r1", "2026-01-01", "red.nse_enum"),
+                                 ("r2", "2026-01-02", "red.recon_nmap"))]
+        s = compute_changes(runs[1], runs[0])
+        assert s["new_vulns"] == s["resolved_vulns"] == []
+
+
 def _seen(ip, mac, ports=(), at=1.0, late=False):
     return _host(ip, mac, ports, extra={"discovery": {"late": late, "first_seen_s": at}})
 

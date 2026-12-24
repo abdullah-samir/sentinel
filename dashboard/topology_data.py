@@ -511,6 +511,10 @@ def _changes(run: dict, before: dict, rows: Dict[str, dict], own: set,
         note(ip, "The earlier scan did not look for it, so it may have been here before.")
     for h in hosts["moved_hosts"]:
         note(h["host"], f"It had the address {h['from']} in the earlier scan.", "moved")
+    for ip in hosts["added_addresses"]:
+        if ip not in own:
+            note(ip, f"Probably the same device as {hosts['second_addresses'][ip]}, which got "
+                     "another address.", "moved")
     opened: Dict[str, List[str]] = {}
     closed: Dict[str, List[str]] = {}
     for name, out in (("new_services", opened), ("closed_services", closed)):

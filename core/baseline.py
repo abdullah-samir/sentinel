@@ -195,8 +195,10 @@ def finding_key(f: dict, target: Optional[str] = None) -> str:
     """Stable identity for diffing: module|type|target|port|signature. Version strings
     and evidence text are left out, so an upgraded service is the same finding.
     ``target`` overrides the finding's own (a device that changed its address)."""
+    # Recon and the script step run the same nmap scripts; whichever came first reports it.
+    module = "red.nse_enum" if f.get("type") == "nse_vuln" else str(f.get("module", ""))
     return "|".join([
-        str(f.get("module", "")), str(f.get("type", "")),
+        module, str(f.get("type", "")),
         str(f.get("target", "")) if target is None else target,
         _port_of(f), _signature(f)])
 
@@ -1315,7 +1317,8 @@ class Comparison:
                      "replaced_hosts": [], "second_addresses": dict(self.second),
                      # the ones that the device did not have in the previous run
                      "added_addresses": [ip for ip in sorted(self.second, key=_ip_order)
-                                         if self.hosts_comparable and ip not in self.pairs]}
+                                         if self.hosts_comparable and ip not in self.pairs
+                                         and self.pairs.get(self.second[ip]) != ip]}
         cur, prev = self.cur, self.prev
         if self.hosts_comparable:
             for ip in sorted(cur.hosts.keys() - self.second.keys(), key=_ip_order):

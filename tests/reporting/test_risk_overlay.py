@@ -25,6 +25,10 @@ def test_kev_backed_tag_also_counts():
     assert risk.apply_overlay("B", [_f("info", tags=["kev-backed"])])[0] == "D"
 
 
+def test_a_hole_in_a_client_program_does_not_count_against_the_service():
+    assert risk.apply_overlay("B", [_f("low", tags=["kev", "client-only"])]) == ("B", [])
+
+
 def test_high_chain_bumps_one_worse_capped_f():
     assert risk.apply_overlay("C", [_f("high", tags=["chain"])])[0] == "D"
     assert risk.apply_overlay("D", [_f("critical", tags=["chain"])])[0] == "F"

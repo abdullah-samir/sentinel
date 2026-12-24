@@ -150,8 +150,9 @@ OVERLAY_TEXT = (
 
 
 def is_kev_finding(f) -> bool:
-    return isinstance(f, dict) and bool(
-        {"kev", "kev-backed"} & set(map(str, _list(f.get("tags")))))
+    tags = set(map(str, _list(f.get("tags")))) if isinstance(f, dict) else set()
+    # The hole in a client program says nothing about the service of that name.
+    return bool({"kev", "kev-backed"} & tags) and "client-only" not in tags
 
 
 def base_findings(findings: Iterable) -> List:

@@ -892,6 +892,7 @@ _CHANGE_LABELS = (                       # a count of the change pass, one of th
     ("returned_hosts", "host is back", "hosts are back"),
     ("missing_hosts", "host did not respond", "hosts did not respond"),
     ("moved_hosts", "host with a new address", "hosts with a new address"),
+    ("added_addresses", "second address of a known device", "second addresses of known devices"),
     ("replaced_hosts", "address now used by another device",
      "addresses now used by other devices"),
     ("new_services", "new open port", "new open ports"),
