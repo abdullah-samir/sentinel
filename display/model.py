@@ -249,6 +249,8 @@ class Past:
     depth: str = ""
     scan: Scan = Scan()
     took: Optional[int] = None
+    began: Optional[datetime] = None
+    repeats: bool = False                       # its workflow can be started again
 
 
 @dataclass(frozen=True)
@@ -259,7 +261,14 @@ class Planned:
     when: str = ""                              # "daily at 03:00"
     next: Optional[datetime] = None
     depth: str = ""
-    problem: str = ""
+    problem: str = ""                           # what kept it from starting the last time
+    key: str = ""                               # stable: its id in the schedule
+    workflow: str = ""
+    last: Optional[datetime] = None             # when it last started
+    missed: int = 0                             # how often it did not start, in total
+    waiting: bool = False                       # it is due, and another scan is running
+    paused: bool = False                        # the dashboard is read-only: nothing starts
+    repeats: bool = False                       # it can be started by hand as it is
 
 
 @dataclass(frozen=True)
@@ -272,16 +281,26 @@ class Radio:
     security: str = ""
     own: bool = False
     clients: Optional[int] = None
+    maker: str = ""
+    device: str = ""                            # the device of ours it belongs to, by its name
+    why: str = ""                               # what makes it one of ours
+    wps: str = ""                               # "on" or "locked", "" = not announced
+    issues: Tuple[Issue, ...] = ()              # what is wrong with it; only for our own
 
 
 @dataclass(frozen=True)
 class Air:
     """What the last scan that listened to Wi-Fi heard."""
-    title: str = ""
+    title: str = ""                             # "" = none could listen, ``note`` says why
     at: Optional[datetime] = None
-    radios: Tuple[Radio, ...] = ()              # the strongest first
-    alarms: Tuple[Issue, ...] = ()
-    clients: Optional[int] = None
+    radios: Tuple[Radio, ...] = ()              # our own first, then the strongest
+    alarms: Tuple[Issue, ...] = ()              # the worst first
+    clients: Optional[int] = None               # devices heard on Wi-Fi
+    listed: Optional[datetime] = None           # when the networks were heard: ``at``, or an
+                                                # earlier scan when that one could not list them
+    note: str = ""                              # why the newest attempt has no list, ...
+    noted: Optional[datetime] = None            # ... and when that was
+    watched: bool = True                        # a step that notices attacks took part
 
 
 # --------------------------------------------------------------------------- #
