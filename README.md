@@ -228,16 +228,24 @@ found by then is kept.
 ## Front panel
 
 <!-- PANEL -->
-![Six screens of the front panel: home, scan, running scan, provisioning, hotspot and system](docs/images/panel.webp)
+![Twelve screens of the front panel: home, the scans, setting one up, a running scan, results, devices, changes, Wi-Fi, an earlier scan, network, data and system](docs/images/panel.webp)
 
-A 1.8 inch screen and five buttons on the case. Five pages: **Home** (grade of the last scan, or
-the scan that is running), **Provisioning** and **Hotspot** (their switches, and a code that
-brings a phone onto the network), **Scan** (start a quick scan, or stop any scan) and **System**
-(health, addresses, button set-up).
+A 1.8 inch screen and five buttons on the case do most of what the dashboard does:
 
-LEFT and RIGHT change the page, UP and DOWN move, OK acts. Whatever changes something asks for OK
-to be held for a second and a half. The panel is a service of its own: if it fails, scans and
-dashboard go on, and the other way round.
+- **Scan:** the five goals and every other workflow. Choose depth, network or device, ports, speed and
+  listening time, see which steps will run, and hold OK to start. A running scan shows its step,
+  what it found so far and its log, and can be stopped.
+- **Results, Devices, Changes:** grade, problems with what to do about them, each device with its
+  ports, and what is different from the scan before
+- **Wi-Fi, History, Planned:** networks and alarms, the last 15 scans, the schedule. Each can start
+  its scan again.
+- **Network, Provisioning, Hotspot, Data, System:** connection and interfaces, the two hotspot
+  switches with a code that brings a phone onto the network, the age of the downloaded data and its
+  update, services, screen, restart and shut down
+
+OK on Home opens a menu of all pages. LEFT and RIGHT change the page, UP and DOWN move, OK opens.
+Whatever starts or changes something asks for OK to be held for a second and a half. The panel is
+a service of its own: if it fails, scans and dashboard go on, and the other way round.
 
 To see every page without the hardware:
 
@@ -357,7 +365,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display
 ```
 
-There are about 7,300. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 8,900. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
