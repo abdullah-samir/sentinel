@@ -1,17 +1,228 @@
-# Sentinel — Restore & Redeploy Runbook
+# Bringing Sentinel back on another Raspberry Pi
 
-**One backup archive is enough**: `sentinel-backup-<host>-<YYYYMMDD-HHMM>.tar.gz`, produced
-by `deploy/backup.sh`. It holds the code with every commit, and everything a clone cannot
-regenerate: secrets, state, run history, tunnel credentials, the hand-built pentest toolkit,
-the scanners, and lists of what else was installed. The GitHub repo,
-`https://github.com/abdullah-samir/sentinel.git`, is a second copy of the code, as far as it
-was pushed.
+This is for somebody who has never seen this project. You need no knowledge of Linux: write a
+memory card, type one command, answer three questions. The result is the same appliance as
+the old one: its code, settings, scan results, reports, tunnel and tools.
 
-> The archive holds **secrets** (dashboard hash + session secret, `sentinel.env`,
-> cloudflared/ngrok credentials, AP PSKs). Keep it `chmod 600`, move it over a trusted
-> channel (`scp`), and delete stray copies when done.
+**What has been tried, and what not.** The scripts were run on a test system in the computer (a
+bare Debian 13), with a real backup and also with the internet cut off in the middle. **Nobody has
+yet brought a Raspberry Pi back from an empty memory card with them.** The first real start, the
+hotspots, the screen and the Wi-Fi adapters are therefore untested. Keep the old card until the
+new Pi does everything you need.
+
+- [What you need](#what-you-need)
+- [Step 1: write the card](#step-1-write-the-card)
+- [Step 2: start the Pi and log in](#step-2-start-the-pi-and-log-in)
+- [Step 3: the one command](#step-3-the-one-command)
+- [What the questions mean](#what-the-questions-mean)
+- [Step 4: sign in again](#step-4-sign-in-again)
+- [Step 5: look whether it works](#step-5-look-whether-it-works)
+- [When something does not work](#when-something-does-not-work)
+- [Making a new backup and uploading it](#making-a-new-backup-and-uploading-it)
+- [What a backup does not hold](#what-a-backup-does-not-hold)
+- By hand, for those who want to: [the archive](#archive-layout),
+  [a new Pi](#part-1--a-new-pi-by-hand), [the same Pi](#part-2--the-same-pi-by-hand)
+
+## What you need
+- A **Raspberry Pi 4 or 5** with 4 GB of memory or more. (A Pi 3 works, but deep scans are
+  slow; with less than 2 GB they can fail.)
+- A **memory card of 32 GB** or more, and a computer that can write it.
+- The power supply that belongs to the Pi. A weak one causes errors that look like something
+  else.
+- **Internet** for the Pi: best a network cable, else Wi-Fi.
+- If you have them: the TP-Link WN722N Wi-Fi adapter, the screen with its buttons
+  ([wiring](../HARDWARE-WIRING.md)), the ESP32 sensor. Everything else works without them.
+- Switch the **old Pi off** if it still runs. Two of them would share one tunnel address and
+  one name.
+
+## Step 1: write the card
+1. Install **Raspberry Pi Imager** from <https://www.raspberrypi.com/software/> and start it.
+2. Device: your Pi. Operating system: *Raspberry Pi OS (other)*, then **Raspberry Pi OS Lite
+   (64-bit)**. It has to be this one: 64-bit, and Debian 13 "trixie".
+3. Storage: your card. Everything on it will be erased.
+4. When it asks for settings, fill them in:
+   - user name `sentinel` and a password you will remember (another name works, too, but then
+     you have two users),
+   - your Wi-Fi, if there is no cable,
+   - under *Services* or *Remote access*: **switch SSH on**.
+5. Write it, and put the card into the Pi.
+
+## Step 2: start the Pi and log in
+Plug in the network cable, then the power. The first start takes about two minutes. On your
+computer open a terminal (Windows: *PowerShell*) and type, with the name you gave the Pi:
+```
+ssh sentinel@raspberrypi.local
+```
+Answer `yes` to the question, then type the password; it is not shown. If the name is not
+found, look up the address of the Pi in your router and use that: `ssh sentinel@<address>`.
+A screen and a keyboard on the Pi do as well.
+
+## Step 3: the one command
+Copy this line, paste it into that terminal, and press Enter:
+```
+curl -fsSL https://raw.githubusercontent.com/abdullah-samir/sentinel/main/deploy/install.sh | sudo bash
+```
+It checks the Pi, downloads the newest backup from the
+[releases](https://github.com/abdullah-samir/sentinel/releases) of this repository, asks what
+to install, and does everything else by itself. How long it takes depends mostly on the
+internet connection and the card: count on an hour or more, most of it for the CVE data. When
+it is done, it says in plain words what works and what does not, and offers to restart.
+
+**If the connection breaks or something fails: run the same command again.** What is done is
+kept, and only the rest is tried. A part that cannot be downloaded does not stop the others.
+
+**With a backup from a file**, for example from a USB stick, or when the repository is not
+public any more. Copy the file to the Pi (`scp sentinel-backup-... sentinel@raspberrypi.local:`),
+then on the Pi:
+```
+sudo apt update && sudo apt install -y zstd
+tar --zstd -xf sentinel-backup-*-small.tar.zst --wildcards '*/MANIFEST/install.sh'
+sudo bash sentinel-backup-*/MANIFEST/install.sh --backup sentinel-backup-*-small.tar.zst
+```
+The code comes from the backup then, if GitHub does not give it.
+
+**A new appliance without old data:** the same command ending in `| sudo bash -s -- --no-backup`.
+
+## What the questions mean
+**What should be installed?** *Recommended* is right for most: all that Sentinel's own scans
+use. *Everything* also brings the tools for use by hand and all other programs of the old Pi.
+*Let me choose* shows a list; type the numbers you want to switch on or off, then Enter.
+
+| Part | What it is for | Download | Needed? |
+|---|---|---|---|
+| (always) | Sentinel, nmap, tshark, Suricata, Python, CVE data and rules | 330 MB | yes |
+| `zeek` | Zeek: lists devices, services and names by listening to the traffic | 10 MB | recommended |
+| `kismet` | Kismet: finds Wi-Fi access points and devices by listening (needs a monitor adapter) | 23 MB | recommended with the Wi-Fi adapter |
+| `scanners` | nuclei, httpx, tlsx: test web services, and confirm possible CVEs | 70 MB | recommended |
+| `exploitdb` | Exploit-DB: says offline whether an exploit for a CVE is public | 75 MB | recommended |
+| `wifi` | Driver for the TP-Link WN722N v2/v3 Wi-Fi adapter (compiled here) | 100 MB | yes with a TP-Link WN722N v2/v3, else no |
+| `pentest` | Wi-Fi and password tools for use by hand: hashcat, bettercap, airgeddon, BeEF, ... | 205 MB | no |
+| `esp32` | PlatformIO and esptool: only to write the ESP32 sensor's program to it, or to change it | 30 MB | no: the sensor also works without |
+| `claude` | Claude Code, the assistant the project is maintained with (needs an account) | 345 MB | no |
+| `tailscale` | Tailscale: reach the Pi from anywhere over a private network (needs an account) | 38 MB | no |
+| `cloudflared` | Cloudflare tunnel: the dashboard at its public address (from the backup) | 40 MB | yes for the public address |
+| `ngrok` | ngrok tunnel: the second way to a public address (from the backup) | 11 MB | no |
+| `old-packages` | Every other Debian package that was installed by hand on the old Pi | 430 MB | no |
+
+A scan that needs a part which is not there leaves that check out and says so in its report.
+You can add a part at any time: the same command ending in `| sudo bash -s -- --minimal --with zeek,kismet`.
+
+**Add the networks the old Pi knew?** *Yes* adds the saved Wi-Fi networks, so that the Pi gets
+online wherever the old one did. The connection you are using is not touched. Networks with a
+fixed address, VPNs and hotspots are left out, because the old Pi may still have that address;
+when it is off, `--network all` adds them, too.
+
+**This Pi has Sentinel data of its own. Put it aside?** Only asked when Sentinel was used on it
+before. *No* keeps everything as it is. *Yes* moves its data and settings to a folder
+`sentinel-before-...` in the home folder, and takes those of the backup.
+
+**A password for the dashboard** is only asked for without a backup. Otherwise it is the old one.
+
+### Without questions
+```
+curl -fsSL https://raw.githubusercontent.com/abdullah-samir/sentinel/main/deploy/install.sh \
+  | sudo bash -s -- --yes --recommended --with esp32 --without exploitdb --network wifi --reboot
+```
+`--dry-run` only says what would be done, `--help` lists all options.
+
+## Step 4: sign in again
+A backup holds no sign-ins to other people's services. After the restart, log in as `sentinel`:
+
+- **The user itself.** If you gave the card another user name, `sentinel` was made without a
+  password. Give it one: `sudo passwd sentinel`.
+- **GitHub**, to upload changes. Make a new key and show it:
+  ```
+  ssh-keygen -t ed25519
+  cat ~/.ssh/id_ed25519.pub
+  ```
+  Paste that line at <https://github.com/settings/keys> (*New SSH key*). Then:
+  ```
+  cd ~/sentinel && git remote set-url origin git@github.com:abdullah-samir/sentinel.git
+  git push
+  ```
+- **Claude Code**, if installed: type `claude` and follow what it says. The conversation of the
+  old Pi is not there; the one that starts by itself with the Pi is a new one:
+  `tmux attach -t claude` shows it (leave it with Ctrl-B, then D).
+- **Tailscale**, if installed: `sudo tailscale up`, and open the address it shows.
+- **Raspberry Pi Connect**, if you use it: `rpi-connect signin`.
+- The **tunnel** needs nothing: the public address leads to the new Pi.
+
+## Step 5: look whether it works
+```
+cd ~/sentinel
+curl http://127.0.0.1:8000/health       # the dashboard answers
+venv/bin/sentinel modules               # every check, and what it is missing
+venv/bin/sentinel feeds                 # how old the CVE data and the rules are
+venv/bin/sentinel wifi-check            # the Wi-Fi adapter
+systemctl --failed                      # should list nothing
+```
+The dashboard only listens on the Pi itself. Open it at its public address, or from your
+computer with `ssh -L 8000:127.0.0.1:8000 sentinel@<address of the Pi>`, then
+<http://127.0.0.1:8000>. The password is the one of the old Pi. Under *Reports* are its old
+reports.
+
+## When something does not work
+| What you see | What to do |
+|---|---|
+| `STOPPED: this system is armhf` or another version of Debian | The card has the wrong system: step 1 again, 64-bit |
+| `STOPPED: ... newer than Debian 13` | Raspberry Pi OS has moved on. Take the newest file that says "trixie" from <https://downloads.raspberrypi.com/raspios_lite_arm64/images/>, and in Imager *Use custom* as the operating system |
+| `STOPPED: no internet` | Cable in? Wi-Fi: `sudo nmtui`. Then the same command again |
+| `STOPPED: the clock of this Pi is wrong` | Wait a minute, then the same command again |
+| `STOPPED: GitHub does not say whether there is a backup` | The same command again a little later, or [from a file](#step-3-the-one-command) |
+| `STOPPED: the backup could not be downloaded` | The same command again: it goes on where it stopped |
+| `STOPPED: not enough room` | A larger card, or choose less |
+| `Could not get lock` | The Pi is updating itself. It waits up to 10 minutes; then the same command again |
+| A part "did not work" | The same command again. The reason is in `/var/log/sentinel-install.log` |
+| The dashboard does not answer | `sudo journalctl -u sentinel-dashboard -n 30` |
+| "wifi" fails, or `wifi-check` finds no driver | `sudo apt full-upgrade`, restart, then the command with `--minimal --with wifi` |
+| The screen stays dark | Restart once (its bus counts from then on), then `journalctl -u sentinel-panel` |
+| The ESP32 sensor is not found | `ls /dev/ttyACM*`; to write its program again see [Part 1, step 11](#11-flash-the-esp32-s3) |
+| The public address shows the old Pi, or changes back and forth | The old Pi is still on |
+| The hotspot of the Pi does not come up | Its adapter is remembered by its hardware address: choose the new one in Settings |
+
+## Making a new backup and uploading it
+On the running Pi:
+```
+cd ~/sentinel
+sudo deploy/backup.sh --small                       # about 70 MB, takes a few minutes
+deploy/publish-backup.sh ~/sentinel-backup-*-small.tar.zst
+```
+With `sudo`, because the saved networks and a few settings can only be read that way. It ends
+with `BACKUP COMPLETE`, or with a list of what is missing. When there is more than one archive
+in the home folder, name the one you mean.
+
+`publish-backup.sh` uploads it with its checksum as a new release, and `install.sh` takes the
+newest one. It asks for a **token**: on GitHub under *Settings, Developer settings, Personal
+access tokens, Fine-grained tokens*, make one for the repository `sentinel` with *Contents:
+Read and write*. It is only used for the upload and not stored.
+
+**Think before you upload it to a public repository.** Everybody can download a release there.
+With what is in the archive a stranger can sign in to your dashboard without the password, take
+over the tunnel, and join your Wi-Fi. The script says so and only goes on when you type
+`public`. The safe way: a private repository for the backups,
+```
+SENTINEL_BACKUP_GITHUB=<owner>/<private repository> deploy/publish-backup.sh <archive>
+```
+(the token has to be for that one). `install.sh` cannot see it there: download the file in your
+browser, and install [from the file](#step-3-the-one-command). If an archive has been public,
+change the dashboard password, the Wi-Fi passwords, and the credentials of the tunnel.
+
+`deploy/backup.sh` without `--small` also saves what could be downloaded again (scanners, CVE
+data): an archive several times as large, with which the Pi can be rebuilt with less internet.
+Copy that one to another computer.
+
+## What a backup does not hold
+- The passwords of Linux users, and the key by which your computer recognises the Pi. `ssh` therefore
+  warns once: `ssh-keygen -R <name or address of the Pi>`, then connect again.
+- Sign-ins: GitHub, Claude and its conversations, Tailscale, Raspberry Pi Connect.
+- In a small one: what `install.sh` downloads. `MANIFEST/left-out.txt` in the archive lists it.
+- Logs of the system, and changes in other working copies that were in no commit.
+
+---
 
 ## Archive layout
+`sentinel-backup-<host>-<YYYYMMDD-HHMM>-small.tar.zst`, or without `--small`
+`sentinel-backup-<host>-<YYYYMMDD-HHMM>.tar.gz`:
 ```
 sentinel-backup-<host>-<stamp>/
   repo/             # sentinel.bundle (every commit of every branch, also those never
@@ -19,34 +230,44 @@ sentinel-backup-<host>-<stamp>/
   repo-ignored/     # git-ignored repo files, repo-relative (data/, deploy/sentinel.env,
                     #   esp32/config.h, captures/, esp32/.pio/build/<board>/firmware.bin, …)
   system/
-    systemd/        # sentinel-*.service, .socket and .timer, cloudflared.service
+    systemd/        # sentinel-*.service, .socket and .timer, cloudflared*
     systemd-user/   # units of the user itself (~/.config/systemd/user)
     sudoers.d/      # sentinel-wifi      (restore as 0440 root:root)
     modprobe.d/     # sentinel-rtl8188eus-blacklist.conf
     apt/            # package sources and their keys (Zeek and Kismet are not in Debian)
+    etc/            # settings in /etc that no package brought, or that were changed: host
+                    #   name, time zone, language, udev, sysctl, …
+    boot/           # config.txt and cmdline.txt of /boot/firmware
+    network/        # the saved networks: system-connections/ and netplan/
+    cron/           # the cron tables of the owner and of root
+    dkms/           # source of the self-built Wi-Fi driver
+    local-bin/      # commands in /usr/local/bin that no package has
+  home/             # .bashrc, .profile, .gitconfig, .ssh/authorized_keys, …
   tunnel/
     cloudflared/    # etc-config.yml, home-config.yml, <tunnel-id>.json, cert.pem
     ngrok/          # ngrok.yml
-  pentest-tools/    # ~/pentest-tools (hostapd-mana, BeEF, airgeddon, …)
+  pentest-tools/    # ~/pentest-tools (hostapd-mana, BeEF, …)
   tools/            # the scanners deploy/sentinel.env points at, as they were in the home
-                    #   directory (nuclei, httpx, tlsx, …). Not there after --no-tools
-  MANIFEST/         # git-remote.txt, commit.txt, pip-freeze.txt, apt-selections.txt,
-                    #   dpkg-selections.txt, tools.txt, file-capabilities.txt, uname.txt,
-                    #   os-release.txt, lsusb.txt, enabled-units.txt, SUMMARY.txt (groups),
-                    #   REBUILD.txt (this runbook in short)
+                    #   directory (nuclei, httpx, tlsx, …). Not there after --small or --no-tools
+  MANIFEST/         # install.sh, REBUILD.txt (this in short), SUMMARY.txt (groups),
+                    #   settings.txt (model, time zone, Wi-Fi country), git-remote.txt,
+                    #   commit.txt, units.txt, enabled-units.txt, user-units.txt,
+                    #   packages-manual.txt, package-versions.txt, apt-selections.txt,
+                    #   dpkg-selections.txt, pip-freeze.txt, tools.txt, tool-versions.txt,
+                    #   file-capabilities.txt, changed-settings.txt, left-out.txt, uname.txt,
+                    #   os-release.txt, lsusb.txt
 ```
 Unpack it in the home directory, not in `/tmp`: that is memory on a Pi, and the archive can
 be large. Throughout, `A` is the folder that comes out of it; set it again in every new shell:
 ```bash
-tar xzf sentinel-backup-<host>-<stamp>.tar.gz && A="$PWD/sentinel-backup-<host>-<stamp>"
+tar xf sentinel-backup-<host>-<stamp>.tar.zst && A="$PWD/sentinel-backup-<host>-<stamp>"
 ```
 
 ---
 
-## Part 1 — Fresh Pi (full rebuild)
-
-Target: Raspberry Pi OS / Debian-based, 64-bit. Check `MANIFEST/os-release.txt` +
-`MANIFEST/uname.txt` for the exact image this backup came from.
+## Part 1 — A new Pi, by hand
+What `install.sh` does, as single steps. Raspberry Pi OS Lite (64-bit), Debian 13; what the old
+one was is in `MANIFEST/os-release.txt` and `MANIFEST/uname.txt`.
 
 ### 1. Create the `sentinel` user
 ```bash
@@ -67,9 +288,9 @@ sudo cp "$A"/system/apt/{security-zeek,kismet}.list /etc/apt/sources.list.d/
 sudo apt update
 sudo apt install -y git python3-venv build-essential dkms \
      linux-headers-rpi-v8 \
-     nmap tshark aircrack-ng iw rfkill network-manager
+     nmap tshark aircrack-ng iw rfkill network-manager dnsmasq-base nftables p0f ieee-data
 # the optional sensors (deploy/SCAN-ENGINE-V3.md describes them)
-sudo apt install -y suricata suricata-update zeek-8.0 kismet
+sudo apt install -y suricata suricata-update zeek-8.0-core kismet
 # PDF reports
 sudo apt install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
 # front panel (screen and buttons): the libraries it drives the pins with
@@ -143,10 +364,20 @@ cp "$A"/system/systemd-user/* /home/sentinel/.config/systemd/user/ 2>/dev/null |
 # scoped sudoers — MUST be 0440 root:root or sudo ignores it
 sudo install -m 0440 -o root -g root "$A/system/sudoers.d/sentinel-wifi" /etc/sudoers.d/sentinel-wifi
 sudo visudo -cf /etc/sudoers.d/sentinel-wifi      # syntax check
-# rtl8188 modprobe blacklist (keeps the in-kernel driver out of the way)
-sudo cp "$A"/system/modprobe.d/* /etc/modprobe.d/ 2>/dev/null || true
 sudo systemctl daemon-reload
+# the owner's shell settings and keys, the cron tables, commands without a package
+cp -a "$A/home/." /home/sentinel/
+[ -s "$A/system/cron/owner" ] && crontab "$A/system/cron/owner"
+sudo cp -a "$A"/system/local-bin/* /usr/local/bin/
 ```
+Do not copy these three as a whole; look into them and take over what you need:
+
+- `$A/system/etc/`: settings without a package. The host name: `sudo raspi-config`.
+- `$A/system/boot/config.txt`: the screen needs the line `dtparam=spi=on` in
+  `/boot/firmware/config.txt`.
+- `$A/system/network/`: the saved networks. At the very end, copy the ones you want to the
+  folder of the same name in `/etc/NetworkManager/` or to `/etc/netplan/`, with mode 0600 and
+  owned by root, and restart. One with a fixed address must not be used by two Pis at once.
 
 ### 7. Restore the Cloudflare tunnel (and ngrok, if used)
 ```bash
@@ -165,8 +396,7 @@ chown -R sentinel:sentinel /home/sentinel/.cloudflared
 install -d -m 0700 /home/sentinel/.config/ngrok
 install -m 0600 "$A/tunnel/ngrok/ngrok.yml" /home/sentinel/.config/ngrok/ngrok.yml 2>/dev/null || true
 ```
-> DNS note: the cloudflared config routes `sentinel-p.online` / `dash.sentinel-p.online`
-> to `http://127.0.0.1:8000`. The tunnel credential is tied to the tunnel **ID** in
+> DNS note: the cloudflared config leads the public host names to `http://127.0.0.1:8000`. The tunnel credential is tied to the tunnel **ID** in
 > `config.yml`; the public hostnames must still point at that tunnel in the Cloudflare
 > dashboard (DNS CNAME → `<id>.cfargotunnel.com`). Reuse the same tunnel, or create a new
 > one and update `config.yml` + DNS.
@@ -181,45 +411,51 @@ Without a `tools/` folder (`backup.sh --no-tools`), `MANIFEST/tools.txt` names w
 there, and [`SCAN-ENGINE-V3.md`](SCAN-ENGINE-V3.md) and [`SCAN-ENGINE-V4.md`](SCAN-ENGINE-V4.md)
 say where to get it.
 
-### 9. Wi-Fi monitor driver (kernel-specific — REBUILD, never copy)
-The USB adapter driver is a DKMS module tied to the running kernel, so it is **not** in
-the backup. Rebuild it on the target:
+### 9. Wi-Fi monitor driver (compiled for the kernel, so never copied)
+The driver of the USB adapter belongs to one kernel. The archive has its source; `dkms`
+compiles it, and does so again after every kernel update:
 ```bash
-cd /home/sentinel/sentinel
-sudo deploy/wifi-monitor-setup.sh
+sudo cp -a "$A"/system/dkms/* /usr/src/
+sudo dkms install realtek-rtl8188eus/5.3.9~20221105      # name and version of the folder
+sudo cp "$A"/system/modprobe.d/* /etc/modprobe.d/        # only when that worked
 sudo reboot
 ```
-After reboot, confirm a monitor-capable adapter: `venv/bin/sentinel wifi-check`.
+Without the source: `sudo deploy/wifi-monitor-setup.sh` downloads it. After the restart:
+`venv/bin/sentinel wifi-check`.
 
 ### 10. Install + start Sentinel services
 ```bash
 cd /home/sentinel/sentinel
-deploy/sentinel-ctl.sh install          # installs/enables the dashboard (+ its env)
+sudo systemctl daemon-reload
+sudo systemctl enable --now sentinel-dashboard.service
 sudo systemctl enable --now cloudflared.service        # the active tunnel
 # management hotspot + its forwarder (both ship inert until enabled in the dashboard):
 sudo systemctl enable --now sentinel-mgmt-ap.service sentinel-mgmt-proxy.socket
 # ngrok tunnel is OPTIONAL and was disabled on the source Pi — enable only if you use it:
 # sudo systemctl enable --now sentinel-tunnel.service
-sudo systemctl daemon-reload
 systemctl status sentinel-dashboard.service cloudflared.service --no-pager
 ```
 `MANIFEST/enabled-units.txt` says which units were switched on on the old Pi. These two are
 optional (see [`README.md`](README.md)):
 ```bash
 sudo systemctl enable --now sentinel-panel.service     # the screen and the buttons
+sudo install -m 0644 deploy/polkit/*.rules /etc/polkit-1/rules.d/     # its page System > Power
 sudo systemctl enable --now sentinel-feeds.timer       # keeps the downloaded data fresh
 ```
 
 ### 11. Flash the ESP32-S3
-Fastest — use the backed-up image (no rebuild):
+A sensor that worked with the old Pi has its program already: plug it in, that is all. To write
+the image of the backup onto such a board again (no rebuild):
 ```bash
-. /home/sentinel/sentinel/venv/bin/activate   # or use pipx platformio
-esptool.py --chip esp32s3 -p /dev/ttyACM0 write_flash 0x10000 \
+sudo apt install -y pipx && pipx install esptool
+~/.local/bin/esptool --chip esp32s3 -p /dev/ttyACM0 write-flash 0x10000 \
   "$A/repo-ignored/esp32/.pio/build/esp32-s3-devkitc-1/firmware.bin"
 ```
-Or rebuild from source with the restored secrets (`esp32/config.h` was restored in step 5):
+A new, empty board also needs what goes before the program. That comes with a build from source
+(`esp32/config.h` was restored in step 5):
 ```bash
-cd /home/sentinel/sentinel/esp32 && pio run -t upload
+pipx install platformio
+cd /home/sentinel/sentinel/esp32 && ~/.local/bin/pio run -t upload
 ```
 
 ### 12. Verify
@@ -235,7 +471,7 @@ hotspot can be toggled on in **Settings → Management hotspot**.
 
 ---
 
-## Part 2 — Same Pi (quick restore / disaster recovery)
+## Part 2 — The same Pi, by hand
 The OS, user, driver and binaries are already in place — you only need the code at the
 backed-up commit plus the ignored files. Git refuses the checkout while files you have
 changed since are in the way: commit them first.

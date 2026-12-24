@@ -248,15 +248,23 @@ sudo systemctl disable --now sentinel-feeds.timer      # to stop it again
 
 ## Backup and restore
 ```
-deploy/backup.sh --dry-run     # only list what would be saved
-deploy/backup.sh               # one archive in your home directory
+deploy/backup.sh --dry-run          # only list what would be saved
+sudo deploy/backup.sh --small       # one archive: only what cannot be downloaded again
+sudo deploy/backup.sh               # one archive: with the scanners and the CVE data
+deploy/publish-backup.sh <archive>  # upload a small one as a release on GitHub
 ```
+**On a new Pi** `deploy/install.sh` puts it back with one command: it takes the newest release (or
+a file), downloads the rest and asks what to install. [`RESTORE.md`](RESTORE.md) is the guide.
+
 The archive rebuilds the appliance even without GitHub: every commit, including those
 never pushed (a git bundle), uncommitted work, all git-ignored files (settings, secrets,
 run history, state), the unit files, the tunnel credentials, `~/pentest-tools`, and the
-scanner folders `deploy/sentinel.env` points at. `MANIFEST/` inside it lists the rest:
-packages, tool paths, the capabilities Zeek and Suricata need, groups. `--no-tools` and
-`--no-feeds` leave out what can be downloaded again.
+scanner folders `deploy/sentinel.env` points at. It also has the saved networks, the settings
+in `/etc` that no package brought, the boot settings, cron tables and the source of the Wi-Fi
+driver. `MANIFEST/` inside it lists the rest: packages and their versions, tool paths, the
+capabilities Zeek and Suricata need, groups, which services were on. `--no-tools` and
+`--no-feeds` leave out what can be downloaded again; `--small` does both, leaves out what
+compiling left behind, and packs tighter. Databases are copied while the services run.
 
 - **It contains secrets, and it is worth nothing on the SD card it is meant to replace:**
   copy it to another machine (the script prints the command) and delete it on the Pi.

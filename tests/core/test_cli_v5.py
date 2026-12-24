@@ -914,6 +914,7 @@ class Pi:
         for name, body in {"sudo": "exit 1", "systemctl": "", "dpkg": "", "lsusb": "",
                            "getcap": "echo '/usr/bin/suricata cap_net_admin,cap_net_raw=eip'",
                            "dpkg-query": "exit 1", "hostname": "echo testpi",
+                           "crontab": "exit 1", "apt-mark": "",
                            "getent": f"echo 'me:x:1:1::{self.home}:/bin/sh'"}.items():
             self.command(name, body)
         self.env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": "/nonexistent",
@@ -1018,7 +1019,7 @@ def test_backup_dry_run_only_looks(pi):
     assert rc == 0 and "nothing was written" in said
     assert list(pi.out.iterdir()) == []
     called = pi.log.read_text(encoding="utf-8")
-    assert "sudo" not in called and "systemctl" not in called
+    assert not re.search(r"(?m)^(sudo|systemctl) ", called)
     # it names what a real run would take
     assert "2 commits, 1 of them on no remote" in said
     assert "uncommitted changes to 1 file(s)" in said
@@ -1185,7 +1186,7 @@ def test_backup_does_not_miss_what_was_only_passing(pi):
 def test_backup_survives_a_log_that_grows_meanwhile(pi):
     # tar then ends with 1, which used to end the script without an archive or a word.
     pi.command("tar", '/usr/bin/tar "$@" || exit $?\n'
-                      f'case "$*" in *-czf*) stat -c "mode %a" {pi.out}/* >> {pi.log}; exit 1;; esac')
+                      f'case "$*" in "-c "*) stat -c "mode %a" {pi.out}/* >> {pi.log}; exit 1;; esac')
     rc, said = pi.backup()
     assert rc == 0 and "BACKUP COMPLETE" in said and pi.archive().exists()
     # and nobody else may read the archive while it is still being written

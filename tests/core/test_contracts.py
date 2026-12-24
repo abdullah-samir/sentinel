@@ -207,7 +207,8 @@ DOCUMENTS = ["README.md", "display/README.md", "deploy/sentinel.env.example",
 def settings():
     """Every setting that a program reads, by the name it has in the environment."""
     code = [p for package in ("core", "plugins", "dashboard", "display", "reporting")
-            for p in (REPO / package).rglob("*.py")] + [REPO / "deploy" / "backup.sh"]
+            for p in (REPO / package).rglob("*.py")]
+    code += [REPO / "deploy" / name for name in ("backup.sh", "install.sh", "publish-backup.sh")]
     return {name for p in code
             for name in re.findall(r'["{](SENTINEL_[A-Z0-9_]+)\b', p.read_text(encoding="utf-8"))}
 

@@ -184,6 +184,14 @@ every setting with its `SENTINEL_*` name. The ones that matter most:
 
 ## Install
 
+**On a new Raspberry Pi, with everything the old one had:** write Raspberry Pi OS Lite (64-bit)
+to a card and run one command. [`deploy/RESTORE.md`](deploy/RESTORE.md) explains it from the
+start, also without a backup:
+```
+curl -fsSL https://raw.githubusercontent.com/abdullah-samir/sentinel/main/deploy/install.sh | sudo bash
+```
+**By hand, for development:**
+
 Raspberry Pi OS or Debian, 64 bit; developed on Debian 13 with Python 3.13 (3.11 is the
 minimum).
 
