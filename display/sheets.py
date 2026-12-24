@@ -36,7 +36,9 @@ class Sheet(Overlay):
             bool(block.on_ok) and block.name == focus,
             held if block.on_ok and block.name == focus else 0.0, clock.t))
         w.arrow(c, 4, 4, "left", CYAN, size=9)
-        c.text(13, 13, self.title, width=WIDTH - 17, face="title", size=13)
+        # other alphabets and emoji, in a network's name for example, reach higher
+        c.text(13, 13, self.title, width=WIDTH - 17, face="title",
+               size=13 if self.title.isascii() else 12)
         w.key_hint(c, hints_for(layout, self.view, back=True))
         block = layout.focused(self.view)
         return Frame(c.img, [c, column], block.asks if block else None)

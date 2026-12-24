@@ -68,10 +68,6 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
              held: float = 0.0) -> None:
         out.append((name, lambda: overlay().draw(m, CLOCK, held)))
 
-    for info in pkgutil.iter_modules(display.__path__):
-        if info.name.startswith("preview_"):
-            importlib.import_module(f"display.{info.name}").add(show, over)
-
     def ask(name: str, which: str, m: Model, held: float = 0.0) -> None:
         over(name, lambda: overlays.Dialog(actions.question(which, m)), m, held)
 
@@ -190,6 +186,9 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
     out.append(("ambient-later", lambda: overlays.ambient(
         replace(MODEL, running=scanning), Clock(NOW + timedelta(minutes=5), 0))))
     out.append(("broken-page", lambda: overlays.broken("Scan", (3, len(pages)))))
+    for info in pkgutil.iter_modules(display.__path__):
+        if info.name.startswith("preview_"):
+            importlib.import_module(f"display.{info.name}").add(show, over)
     return out
 
 
