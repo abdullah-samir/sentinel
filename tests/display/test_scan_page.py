@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""What the Scan page and Home know about the kinds of scan and about the one that is running:
+"""What the Scan page and Overview know about the kinds of scan and about the one that is running:
 read from made-up result files and logs, and drawn with all kinds of data."""
 from __future__ import annotations
 
@@ -373,10 +373,10 @@ def test_the_stop_row_is_in_the_first_view_and_so_are_the_steps(config):
                                                     if box[3] <= 130}
 
 
-def test_home_says_how_far_it_is_too():
-    text = written("home", replace(MODEL, running=NOWRUN))
+def test_the_overview_says_how_far_it_is_too():
+    text = written("overview", replace(MODEL, running=NOWRUN))
     assert "Step 2 of 4" in text and "Vuln audit" in text and "12:00" in text
-    text = written("home", replace(MODEL, running=replace(NOWRUN, steps=())))
+    text = written("overview", replace(MODEL, running=replace(NOWRUN, steps=())))
     assert "Step" not in text and "Vuln audit" in text
 
 
@@ -431,7 +431,7 @@ EXTREME = {
                          ids=["", "read-only", "busy", "stop"])
 def test_the_pages_stay_in_their_boxes(name, state):
     m = replace(MODEL, running=EXTREME[name], **state)
-    for page in (p for p in discover() if p.name in ("home", "scan")):
+    for page in (p for p in discover() if p.name in ("overview", "scan")):
         everything_written(page, m)
         for held in (0.0, .5, 1.0):
             check(compose(page, m, CLOCK, View(), place=(1, 5), held=held))

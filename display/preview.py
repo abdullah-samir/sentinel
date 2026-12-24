@@ -90,19 +90,19 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
         return replace(MODEL, mgmt=replace(MGMT, **more))
 
     out.append(("splash", lambda: overlays.splash(CLOCK)))
-    show("home", "home")
-    show("home-scanning", "home", replace(MODEL, running=scanning))
-    show("home-over-an-hour", "home", replace(MODEL, running=long))
-    show("home-large-numbers", "home", replace(MODEL, scan=big, address="192.168.178.234"))
-    show("home-first-start", "home", replace(off, needs_setup=True, keys={}, scan=None))
-    show("home-button-stuck", "home", replace(MODEL, needs_setup=True, setup_left=True, keys={},
-                                              stuck=(21,)))
-    show("home-no-buttons", "home", replace(MODEL, buttons=False, keys={},
-                                            provisioning=Hotspot(), mgmt=Hotspot()))
-    show("home-offline", "home", replace(
+    show("overview", "overview")
+    show("overview-scanning", "overview", replace(MODEL, running=scanning))
+    show("overview-over-an-hour", "overview", replace(MODEL, running=long))
+    show("overview-large-numbers", "overview", replace(MODEL, scan=big, address="192.168.178.234"))
+    show("overview-first-start", "overview", replace(off, needs_setup=True, keys={}, scan=None))
+    show("overview-button-stuck", "overview", replace(
+        MODEL, needs_setup=True, setup_left=True, keys={}, stuck=(21,)))
+    show("overview-no-buttons", "overview", replace(
+        MODEL, buttons=False, keys={}, provisioning=Hotspot(), mgmt=Hotspot()))
+    show("overview-offline", "overview", replace(
         MODEL, address="", interface="", online=False, system=replace(SYSTEM, throttled=0x50005),
         provisioning=replace(SETUP, label="NO HOTSPOT", level="warn")))
-    show("home-named-cut-short", "home", replace(MODEL, name="Lab box", scan=cut_short))
+    show("overview-named-cut-short", "overview", replace(MODEL, name="Lab box", scan=cut_short))
 
     show("provisioning-ready", "provisioning")
     show("provisioning-off", "provisioning", off)
@@ -182,9 +182,6 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
             ("setup-saving", done, {"lit": "ok"}, (), .5)):
         over(name, lambda found=found, more=more: _setup(found, **more),
              replace(MODEL, stuck=stuck), held)
-    out.append(("ambient", lambda: overlays.ambient(MODEL, CLOCK)))
-    out.append(("ambient-later", lambda: overlays.ambient(
-        replace(MODEL, running=scanning), Clock(NOW + timedelta(minutes=5), 0))))
     out.append(("broken-page", lambda: overlays.broken("Scan", (3, len(pages)))))
     for info in pkgutil.iter_modules(display.__path__):
         if info.name.startswith("preview_"):

@@ -37,7 +37,7 @@ def _why(m: Model) -> str:
 
 @page
 class NetworkPage(Page):
-    name, title, order, source = "network", "Network", 90, "links"
+    name, title, order, source = "network", "Network", 20, "links"
     icon = "globe"
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:

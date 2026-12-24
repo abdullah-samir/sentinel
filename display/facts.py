@@ -381,10 +381,10 @@ SOURCES = (
     Source("switches", read_switches, 3, 15),
     Source("scan", read_scan, 3, 10),
     Source("target", read_target, 5, 60),
-    Source("status", read_status, 30, 30, ("provisioning", "hotspot"), 5),
+    Source("status", read_status, 30, 60, ("provisioning", "hotspot"), 5),
     Source("clients", read_clients, 30, 60, ("hotspot",), 5),
     Source("health", read_health, 30, 60, ("system",), 5),
-    Source("power", read_power, 30, 60, ("system",), 10),
+    Source("power", read_power, 30, 60, ("system", "supply"), 10),
 )
 
 
@@ -428,6 +428,7 @@ class Facts:
         self._model = Model()
         self._page, self._asleep = "", False
         self._hurry = False                     # the services' words are out of date
+        self._soon: set = set()                 # see soon()
         self._wake, self._ended = threading.Event(), threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -474,7 +475,13 @@ class Facts:
     def _next(self, source: Source) -> float:
         """When it is due. ``due`` holds the time of the last look."""
         state = self._state[source.name]
-        return state.due + self._period(source) if state.due else 0.0
+        if not state.due or source.name in self._soon:
+            return 0.0
+        return state.due + self._period(source)
+
+    def soon(self, name: str) -> None:
+        """For a source that has noticed that what another one has read is out of date."""
+        self._soon.add(name)
 
     def idle_time(self) -> float:
         now = self.clock()
@@ -502,6 +509,7 @@ class Facts:
 
     def _read(self, source: Source) -> None:
         state = self._state[source.name]
+        self._soon.discard(source.name)
         try:
             values, failed = source.read(self), ""
         except Exception as e:  # noqa: BLE001 - one bad source must not stop the others

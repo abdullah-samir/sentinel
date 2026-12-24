@@ -35,7 +35,7 @@ def compared(m: Model) -> Optional[Report]:
 
 @page
 class ChangesPage(Page):
-    name, title, order, source = "changes", "Changes", 50, "report"
+    name, title, order, source = "changes", "Changes", 90, "report"
     icon = "change"
 
     def moving(self, m: Model) -> float:

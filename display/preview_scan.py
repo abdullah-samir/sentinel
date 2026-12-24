@@ -118,8 +118,8 @@ def add(show, over) -> None:
                      stage="Active web recon")
     over("scan-steps-follow-up", lambda: Text("Steps", _steps), replace(near, running=follow))
     over("scan-log", lambda: Text("Log", _log), busy)
-    show("home-progress", "home", busy)
-    show("home-progress-hours", "home", replace(near, running=late))
+    show("overview-progress", "overview", busy)
+    show("overview-progress-hours", "overview", replace(near, running=late))
 
     # --- putting one together ---------------------------------------------------
     can = {"steps": tuple(Step(STEPS[i]) for i in (2, 4, 7)), "effort": "slow", "ports": "100",

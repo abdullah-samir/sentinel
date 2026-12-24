@@ -9,8 +9,8 @@ from dashboard.asset_view import signal_word
 from display import actions_pi, parts
 from display import widgets as w
 from display.actions import READONLY_WORDS, Answer
-from display.gfx import (CYAN, DANGER, DIM, INK, LINE, MUTED, OK, WARN, Canvas, Colour, text_width,
-                         wrap)
+from display.gfx import (CYAN, DANGER, DIM, INK, LINE, MUTED, OK, WARN, Canvas, Colour, mix,
+                         text_width, wrap)
 from display.model import Feed, Link, Model, Service
 from display.overlays import Message
 from display.pages import Block, Clock, Look
@@ -69,14 +69,14 @@ def gone(what: str) -> List[Block]:
 # --------------------------------------------------------------------------- #
 # Network
 # --------------------------------------------------------------------------- #
-def bars(c: Canvas, x: int, y: int, dbm: int, back: Colour) -> None:
+def bars(c: Canvas, x: int, y: int, dbm: int, back: Colour, shade: float = 1.0) -> None:
     """The strength of a signal as four bars, 15 x 11 pixels, in the steps of the dashboard's
-    words for it."""
+    words for it. ``shade``: how much of its colour is left on ``back``."""
     lit = {"very strong": 4, "strong": 3, "fair": 2}.get(signal_word(dbm), 1)
     for i in range(4):
         top = y + 7 - 2 * i
         c.rect((x + 4 * i, top, x + 4 * i + 3, y + 11),
-               fill=(OK if lit > 2 else WARN) if i < lit else LINE)
+               fill=mix(back, (OK if lit > 2 else WARN) if i < lit else LINE, shade))
 
 
 def signal_words(dbm: Optional[int]) -> str:
@@ -223,7 +223,7 @@ def service_words(s: Service, now: datetime) -> Tuple[str, Colour]:
 
 
 class ServicesSheet(Sheet):
-    title = "Services"
+    title, shows = "Services", "services"
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         there = sorted((s for s in m.services if s.installed), key=lambda s: not trouble(s))
@@ -241,7 +241,7 @@ class ServicesSheet(Sheet):
 
 
 class ServiceSheet(Sheet):
-    title = "Service"
+    title, shows = "Service", "services"
 
     def __init__(self, unit: str) -> None:
         super().__init__()
@@ -287,8 +287,8 @@ class ScreenSheet(Sheet):
                               (True, "Light up", "The dark screen shows the results."),
                               (False, "Stay dark", "Until a button is pressed.")],
                           app.prefs.wake, lambda app, wake: app.set_prefs(wake=wake)))),
-            parts.text("white", "All white? Hold LEFT to go Home, then hold it once more: the "
-                       "screen starts again.")]
+            parts.text("white", "All white? Hold LEFT to go to System, then hold it once more: "
+                       "the screen starts again.")]
 
 
 def about_sheet() -> Text:
@@ -317,7 +317,7 @@ GOING = {
 
 
 class Power(Sheet):
-    title = "Power"
+    title, shows = "Restart or off", "off"
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         if m.readonly:

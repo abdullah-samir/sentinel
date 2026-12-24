@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Home: the state of everything at a glance. The last scan's grade is the big thing,
+"""Overview: the state of everything at a glance. The last scan's grade is the big thing,
 or the scan that is running now; below it where the Pi can be reached and one mark each
 for the two hotspot switches."""
 from __future__ import annotations
@@ -10,32 +10,21 @@ from display import widgets as w
 from display.gfx import (CYAN, DIM, INK, MUTED, WARN, WIDTH, Canvas, choose, fit, grade_colour,
                          level_colour, size_for, text_width)
 from display.keys import stuck_words
-from display.model import Hotspot, Model
+from display.model import Model
 from display.pages import Block, Clock, Look, Page, page
 from display.words import ago, elapsed, few
 
 
-def short_state(h: Hotspot) -> str:
-    """The switch's state in a word or two; the details are on its own page."""
-    if h.on is None:
-        return "?"
-    if not h.on:
-        return "check" if h.lingers else "off"
-    if h.up:
-        return "up"
-    return "ready" if h.level == "ok" else "check"
-
-
 @page
-class Home(Page):
-    name, title, order = "home", "Sentinel", 10
+class Overview(Page):
+    name, title, order = "overview", "Overview", 60
     ok = "menu"
 
     def on_ok(self, app) -> None:
         app.open_menu()
 
     def heading(self, c: Canvas, m: Model, clock: Clock, place: Optional[tuple]) -> None:
-        if m.system.undervoltage == "now":          # it matters most on battery
+        if m.system.signs.get("voltage") == "now":          # it matters most on battery
             w.icon(c, "bolt", 3, 2, WARN)
         else:
             w.icon(c, "shield", 3, 2, CYAN)
@@ -136,7 +125,7 @@ class Home(Page):
             h, base = m.hotspot(which), y0 + 12 + 15 * i
             colour = level_colour(h.level) if h.on or h.lingers else MUTED
             w.icon(c, sign, x0 + 5, base - 9, colour, back, size=11)
-            state = short_state(h)
+            state = h.short
             lead = text_width(name, "text", 10)
             c.text(x0 + 20, base, name, width=lead, size=10, colour=INK if h.on else DIM)
             c.text(x0 + 22 + lead, base, state, width=x1 - x0 - 28 - lead, face="strong",

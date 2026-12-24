@@ -1,7 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """What can lie over a page: the question before a switch moves, a message, the join
-code, the button set-up. Also the two pictures without keys: the ambient page and the one
-for a page that broke.
+code, the button set-up. Also the pictures for the first seconds and for a page that broke; the
+idle screen is in display/idle.py.
 
 An overlay draws itself and says what a key does to it. It asks the panel
 (:class:`display.app.App`) for everything else, so none of this touches the hardware, a
@@ -15,8 +15,7 @@ from core.hardware.gpio_buttons import pin_name
 from display import widgets as w
 from display.actions import NAMES, JoinCode, Question, question
 from display.gfx import (BG, BLACK, CARD, CYAN, DIM, HEIGHT, INK, LINE, MUTED, OK, TOKENS, WARN,
-                         WHITE, WIDTH, Canvas, grade_colour, level_colour, mix, size_for,
-                         text_width, wrap)
+                         WHITE, WIDTH, Canvas, mix, size_for, wrap)
 from display.keys import KEYS, stuck_words
 from display.model import Model
 from display.pages import (HOLD_S, Block, Clock, Frame, Layout, Look, View, bottom_line,
@@ -316,39 +315,6 @@ class Setup(Overlay):
 # --------------------------------------------------------------------------- #
 # pictures without keys
 # --------------------------------------------------------------------------- #
-_SHIFTS = ((0, 0), (3, -7), (-3, 9), (5, 4), (-5, -11), (2, 12), (-2, -4), (4, -14), (-4, 6))
-
-
-def ambient(m: Model, clock: Clock) -> Frame:
-    """After three minutes without a press: the time, and a mark for each thing that is on.
-    Nearly all black, and never in the same place for long."""
-    c = Canvas(colour=BLACK)
-    dx, dy = _SHIFTS[(clock.now.hour * 60 + clock.now.minute) % len(_SHIFTS)]
-    time, day = clock.now.strftime("%H:%M"), clock.now.strftime("%a %-d %b")
-    used = text_width(time, "title", 38)
-    c.text((WIDTH - used) // 2 + dx, 82 + dy, time, width=used, face="title", size=38,
-           colour=mix(BLACK, INK, .62))
-    c.text(14 + dx, 99 + dy, day, width=WIDTH - 28, size=12, colour=mix(BLACK, DIM, .55),
-           align="center")
-    marks = [(sign, level_colour(h.level)) for sign, h in
-             (("wifi", m.provisioning), ("broadcast", m.mgmt)) if h.on or h.lingers]
-    if m.running:
-        marks.append(("radar", CYAN))
-    if m.system.undervoltage == "now":
-        marks.append(("bolt", WARN))
-    graded = bool(m.scan) and m.scan.grade in tuple("ABCDF")
-    wide = 20 * len(marks) + (12 if graded else 0) - (0 if graded else 8)
-    x = (WIDTH - wide) // 2 + dx
-    if graded:
-        c.text(x, 121 + dy, m.scan.grade, width=12, face="title", size=14,
-               colour=mix(BLACK, grade_colour(m.scan.grade), .6))
-        x += 20
-    for sign, colour in marks:
-        w.icon(c, sign, x, 110 + dy, mix(BLACK, colour, .6), BLACK)
-        x += 20
-    return Frame(c.img, [c])
-
-
 def splash(clock: Clock) -> Frame:
     """While everything is being read for the first time."""
     c = Canvas()

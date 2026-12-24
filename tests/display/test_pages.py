@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import display
-from display import actions, gfx, overlays, pages, words
+from display import actions, gfx, idle, overlays, pages, words
 from display.actions import UNITS, JoinCode, Question, question
 from display.gfx import HEIGHT, TOKENS, WIDTH, Canvas
 from display.keys import KEYS
@@ -177,7 +177,7 @@ def test_ordinary_values_are_shown_whole(page, name):
     text = everything_written(page, MODELS[name])
     assert "…" not in text
     m = MODELS[name]
-    if page.name == "home":
+    if page.name == "overview":
         assert m.address in text
         assert ("1 h 12 min" if m.running else words.ago(m.scan.at, NOW)) in text
     if page.name in ("provisioning", "hotspot"):
@@ -223,8 +223,8 @@ def hint(page, m, **view):
 
 
 @pytest.mark.parametrize("page, words, arrows", [
-    ("home", "OK menu page", 2), ("provisioning", "OK switch page", 4), ("hotspot", "OK switch page", 4),
-    ("scan", "OK open page", 4), ("system", "OK open page", 4)])
+    ("overview", "OK menu page", 2), ("provisioning", "OK switch page", 4),
+    ("hotspot", "OK switch page", 4), ("scan", "OK open page", 4), ("system", "OK open page", 4)])
 def test_the_hint_names_every_key_that_does_something(page, words, arrows):
     assert hint(page, MODEL) == (words, arrows)
 
@@ -279,7 +279,7 @@ def test_the_scan_page_names_the_network_that_is_scanned():
     assert "203.0.113.0/24" in text and "198.51.100.0/24" not in text
 
 
-@pytest.mark.parametrize("page", ["home", "scan"])
+@pytest.mark.parametrize("page", ["overview", "scan"])
 def test_a_scan_that_was_asked_to_stop_says_so(page):
     m = replace(MODEL, running=Running("Quick scan", "192.0.2.0/24", NOW))
     assert "Scanning" in written(page, m) and "Stopping" not in written(page, m)
@@ -288,7 +288,7 @@ def test_a_scan_that_was_asked_to_stop_says_so(page):
 
 
 def test_a_switch_that_was_not_read_is_a_question_mark():
-    text = written("home", replace(MODEL, mgmt=Hotspot(), provisioning=Hotspot()))
+    text = written("overview", replace(MODEL, mgmt=Hotspot(), provisioning=Hotspot()))
     assert text.count("| ?") == 2
 
 
@@ -299,10 +299,10 @@ def test_a_stuck_button_is_named_as_the_user_knows_it():
     m = replace(MODEL, stuck=(5, 13), keys=PINS)
     text = written("system", m).replace(" | ", " ")
     assert "The buttons" in text and "are stuck" in text
-    # before anybody has said which button is which only the pin tells, also on Home
+    # before anybody has said which button is which only the pin tells, also on Overview
     lost = replace(MODEL, needs_setup=True, setup_left=True, stuck=(21,))
-    assert "GPIO21 is stuck" in written("home", lost)
-    assert "GPIO21" not in written("home", replace(lost, needs_setup=False))
+    assert "GPIO21 is stuck" in written("overview", lost)
+    assert "GPIO21" not in written("overview", replace(lost, needs_setup=False))
 
 
 def drawn(page, m, offset=0, now=NOW):
@@ -356,13 +356,13 @@ def test_a_hotspot_that_does_not_go_down_does_not_look_switched_off():
         said = f"| {written(page, replace(MODEL, **{field: replace(h, **gone)}))} |"
         assert off in said and "STILL" not in said
         home = replace(MODEL, provisioning=replace(SETUP, **gone), mgmt=replace(MGMT, **gone))
-        assert "check" not in written("home", home)
+        assert "check" not in written("overview", home)
         lit = replace(home, **{field: replace(h, **stays)})
-        assert "check" in written("home", lit)
-        assert pixels("home", lit, gfx.WARN) > pixels("home", home, gfx.WARN)
+        assert "check" in written("overview", lit)
+        assert pixels("overview", lit, gfx.WARN) > pixels("overview", home, gfx.WARN)
         # the idle screen has a mark for everything that is on the air
-        assert overlays.ambient(home, CLOCK).img.tobytes() != \
-            overlays.ambient(lit, CLOCK).img.tobytes()
+        assert idle.picture(home, CLOCK).img.tobytes() != \
+            idle.picture(lit, CLOCK).img.tobytes()
 
 
 def test_the_adapter_shown_is_the_one_the_hotspot_is_on():
@@ -379,7 +379,7 @@ def test_the_adapter_shown_is_the_one_the_hotspot_is_on():
 def test_a_switch_that_is_on_without_effect_does_not_look_fine():
     m = replace(MODEL, mgmt=replace(MGMT, label="ON, BUT NOT RUNNING", level="warn"))
     assert "NOT RUNNING" in written("hotspot", m)
-    assert "check" in written("home", m) and "ready" in written("home", m)
+    assert "check" in written("overview", m) and "ready" in written("overview", m)
 
 
 def test_the_join_code_is_offered_only_when_it_leads_somewhere():
@@ -388,16 +388,16 @@ def test_the_join_code_is_offered_only_when_it_leads_somewhere():
             MGMT, **change)))
 
 
-def test_home_shows_a_running_scan_instead_of_the_last_one():
-    text = written("home", replace(MODEL, running=Running(
+def test_the_overview_shows_a_running_scan_instead_of_the_last_one():
+    text = written("overview", replace(MODEL, running=Running(
         "Full audit", "", NOW - timedelta(minutes=12, seconds=34))))
     assert "Scanning" in text and "12:34" in text and "devices" not in text
 
 
-def test_home_has_the_name_the_owner_gave():
-    assert "Sentinel" in written("home", MODEL)
-    text = written("home", replace(MODEL, name="Lab box"))
-    assert "Lab box" in text and "Sentinel" not in text
+def test_the_overview_has_the_name_the_owner_gave():
+    assert "Overview" in written("overview", MODEL)
+    text = written("overview", replace(MODEL, name="Lab box"))
+    assert "Lab box" in text and "Overview" not in text
 
 
 SCAN_PAGE = next(p for p in discover() if p.name == "scan")
@@ -412,8 +412,8 @@ def test_a_scan_that_fell_short_says_so_on_both_pages(scan, label):
     """Whoever started it, and for as long as it is the last one."""
     text = everything_written(SCAN_PAGE, replace(MODEL, scan=scan))
     assert label in text and scan.reason.split()[0] in text and "info" not in text
-    assert label.capitalize() + ", 2 h ago" in written("home", replace(MODEL, scan=scan))
-    for page in ("home", "scan"):
+    assert label.capitalize() + ", 2 h ago" in written("overview", replace(MODEL, scan=scan))
+    for page in ("overview", "scan"):
         said = everything_written(next(p for p in discover() if p.name == page), MODEL)
         assert not {"cut short", "failed"} & set(said.lower().split(" | "))
 
@@ -550,19 +550,6 @@ def test_the_set_up_pictures(steps):
     check(s.draw(MODEL, CLOCK, 0.0))
 
 
-@pytest.mark.parametrize("name", MODELS)
-def test_the_ambient_page_is_nearly_black_and_wanders(name):
-    places = set()
-    for minute in range(60):
-        now = Clock(NOW + timedelta(minutes=minute), 0)
-        frame = check(overlays.ambient(MODELS[name], now))
-        histogram = frame.img.convert("L").histogram()
-        assert sum(histogram[:8]) > .85 * WIDTH * HEIGHT
-        assert sum(histogram[170:]) == 0
-        places.add(frame.img.getbbox()[:2])
-    assert len(places) >= 5
-
-
 def test_the_other_pictures():
     check(overlays.splash(CLOCK))
     check(overlays.broken(WIDE, (4, 5)))
@@ -596,7 +583,7 @@ def test_a_page_is_added_by_dropping_in_a_file(tmp_path, monkeypatch, caplog):
         sys.modules.pop("display.page_battery", None)
     names = [p.name for p in found]
     at = names.index("battery")
-    assert names[0] == "home" and names[at - 1] == "hotspot" and names[-1] == "system"
+    assert names[0] == "system" and names[at - 1] == "history" and names[-1] == "data"
     check(compose(found[at], MODEL, CLOCK))
     assert "page_wrong.py cannot be loaded" in caplog.text
 
@@ -604,7 +591,7 @@ def test_a_page_is_added_by_dropping_in_a_file(tmp_path, monkeypatch, caplog):
 def test_two_pages_with_one_name_are_a_mistake(monkeypatch):
     monkeypatch.setattr(pages, "PAGES", dict(pages.PAGES))
     with pytest.raises(ValueError):
-        pages.page(type("Other", (pages.Page,), {"name": "home", "__module__": "elsewhere"}))
+        pages.page(type("Other", (pages.Page,), {"name": "scan", "__module__": "elsewhere"}))
 
 
 # --------------------------------------------------------------------------- #

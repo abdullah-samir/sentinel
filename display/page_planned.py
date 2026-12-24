@@ -56,7 +56,7 @@ def standstill(m: Model) -> str:
 
 @page
 class PlannedPage(Page):
-    name, title, order, source = "planned", "Planned", 80, "planned"
+    name, title, order, source = "planned", "Planned", 120, "planned"
     icon = "calendar"
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
