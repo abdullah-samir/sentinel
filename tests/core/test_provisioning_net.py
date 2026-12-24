@@ -63,6 +63,7 @@ def test_build_ap_profile_args_pins_everything():
     assert val("ipv4.addresses") == "10.42.0.1/24"
     assert val("wifi-sec.key-mgmt") == "wpa-psk"
     assert val("wifi-sec.psk") == "a-strong-psk-123"      # arg, never shell-interpolated
+    assert val("wifi-sec.pmf") == "disable"
     assert val("802-11-wireless.hidden") == "no"
     assert val("connection.autoconnect") == "no"
 
@@ -365,6 +366,26 @@ def test_probe_is_not_fooled_by_a_sign_in_page(web):
     web.answer = (302, web.base + "/landed")
     assert N.run_probe(web.base + "/generate_204", 3) == N.SIGN_IN
     assert "/landed" not in web.hits                            # not even fetched
+
+
+@pytest.mark.parametrize("url, https, verdict, asked", [
+    ("http://check.test/generate_204", N.ONLINE, N.ONLINE, 2),
+    ("http://check.test/generate_204", N.SIGN_IN, N.SIGN_IN, 2),
+    ("http://check.test/generate_204", N.NO_ANSWER, N.SIGN_IN, 2),     # a forged certificate
+    ("http://check.test:8080/generate_204", N.ONLINE, N.SIGN_IN, 1),
+    ("https://check.test/generate_204", N.SIGN_IN, N.SIGN_IN, 1)])
+def test_a_network_that_only_diverts_plain_http_has_internet(monkeypatch, url, https, verdict,
+                                                             asked):
+    """It raised the setup hotspot again and again on a Pi that was online."""
+    calls = []
+
+    def fetch(address, timeout, ifname):
+        calls.append((address, ifname))
+        return N.SIGN_IN if len(calls) == 1 else https
+    monkeypatch.setattr(N, "_fetch", fetch)
+    assert N.run_probe(url, 3, "wlan0") == verdict and len(calls) == asked
+    assert {i for _, i in calls} == {"wlan0"}
+    assert asked == 1 or calls[1][0] == "https://check.test/generate_204"
 
 
 def test_probe_follows_a_chosen_address_to_its_other_name(web):

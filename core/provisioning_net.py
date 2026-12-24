@@ -107,6 +107,9 @@ def build_ap_profile_args(settings: dict, con_name: str = AP_CON_NAME) -> dict:
               "ipv4.addresses", f"{ap_ip}/{prefix}",
               "wifi-sec.key-mgmt", "wpa-psk",
               "wifi-sec.psk", psk,
+              # Protected management frames, which NetworkManager offers by default: the USB
+              # adapters' driver cannot do them and then refuses to start the hotspot at all.
+              "wifi-sec.pmf", "disable",
               "connection.autoconnect", "no"]
     up = ["connection", "up", con_name]
     return {"con_name": con_name, "add": add, "modify": modify, "up": up}
@@ -316,7 +319,21 @@ def _through(ifname: str) -> list:
 
 
 def run_probe(url: str, timeout: float, ifname: str = "") -> str:
-    """Fetch the probe address once, through ``ifname`` when one is given.
+    """Is there internet, through ``ifname`` when one is given?
+
+    Some networks answer plain http with their sign-in page although everything else gets
+    through. A page cannot imitate the same address over https, with its certificate, so that
+    answer settles it."""
+    verdict = _fetch(url, timeout, ifname)
+    parts = urlsplit(str(url))
+    if verdict == SIGN_IN and wants_204(url) and parts.scheme == "http" and ":" not in parts.netloc \
+            and _fetch(parts._replace(scheme="https").geturl(), timeout, ifname) == ONLINE:
+        return ONLINE
+    return verdict
+
+
+def _fetch(url: str, timeout: float, ifname: str) -> str:
+    """Fetch a probe address once.
 
     At a 204 address a redirect is the answer: it is the sign-in page of the network.
     Any other address may send the request on, to another host as well, which is what

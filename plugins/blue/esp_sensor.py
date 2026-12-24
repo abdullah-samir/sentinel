@@ -633,7 +633,6 @@ class _AccessPoint:
     linked: bool = False                   # this appliance is connected to it
     seen: bool = False                     # it is on the air, not only in the settings
     guessed: bool = False                  # only known by being next to another one
-    trusted: bool = False                  # meant to be there: see _Lab.trust
 
 
 @dataclass
@@ -651,6 +650,7 @@ class _Lab:
     foreign: Set[str] = field(default_factory=set)         # access points of other networks
     hosts: Dict[str, str] = field(default_factory=dict)    # MAC -> IP of a scanned host
     own: Set[str] = field(default_factory=set)             # this appliance's addresses
+    gateway: str = ""                                      # the router's IP
 
     @property
     def bssids(self) -> Set[str]:
@@ -678,13 +678,14 @@ class _Lab:
         if ssid:
             self.ssids.setdefault(ssid, "The network name is that of the lab's access point.")
 
-    def trust(self, gateway: str) -> None:
-        """Mark the access points that are certainly meant to be there: the one this appliance
-        joined with the network's password, the router, and those named in the settings. Any
-        other host that happens to be an access point may be the impostor."""
-        for mac, ap in self.points.items():
-            ap.trusted = not ap.guessed and (ap.linked or not ap.seen or bool(
-                gateway and self.host(mac) == gateway))
+    def trusted(self, mac: str) -> bool:
+        """Is this access point certainly meant to be there? The one this appliance joined with
+        the network's password, the router, and those named in the settings are. Any other
+        host that happens to be an access point may be the impostor."""
+        if self.gateway and self.host(mac) == self.gateway:
+            return True                    # also when no Wi-Fi scan saw it announce the network
+        ap = self.points.get(mac)
+        return ap is not None and not ap.guessed and (ap.linked or not ap.seen)
 
     def host(self, mac: str) -> str:
         """The scanned host with this address, or whose radio has it; "" for none. The sensor
@@ -810,7 +811,7 @@ def _lab_network(ctx) -> _Lab:
             lab.same_name.add(mac)
         elif ssid and lab.ssids:
             lab.foreign.add(mac)
-    lab.trust(gateway)
+    lab.gateway = gateway
     return lab
 
 
@@ -1253,7 +1254,7 @@ class EspSensor(Module):
             counts = [re.search(r"\bby (\d+) BSSIDs", str(g["frame"].get("evidence") or ""))
                       for g in group]
             if len(named) > 1 and all(m and int(m[1]) <= len(named) for m in counts) and all(
-                    mac in lab.points and lab.points[mac].trusted for mac in named):
+                    lab.trusted(mac) for mac in named):
                 for g in group:
                     g["cap"] = "info"
                     g["words"] = (f"All {len(named)} access points that announce this name are "

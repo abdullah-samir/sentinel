@@ -1659,18 +1659,20 @@ def test_two_access_points_that_are_both_mine(tmp_path, serial, on_lab_wifi, gat
     assert all(("are yours" in f.detail) == (severity == "info") for f in detections(ctx))
 
 
+@pytest.mark.parametrize("scanned", [True, False])
 @pytest.mark.parametrize("mac, severities", [("02:00:00:00:00:16", {"info"}),
                                             ("02:00:00:00:00:77", {"medium", "high"})])
 def test_the_router_is_known_without_a_host_scan(tmp_path, serial, on_lab_wifi, monkeypatch, mac,
-                                                 severities):
+                                                 severities, scanned):
     monkeypatch.setattr(mod, "_router", lambda: ("10.0.0.1", "02:00:00:00:00:16"))
     ctx = make_ctx(tmp_path, kb=True)
-    seen_by_wifi_scan(ctx, mac, "LabNet", 6)
+    if scanned:
+        seen_by_wifi_scan(ctx, mac, "LabNet", 6)
     serial([det(type="evil_twin", ssid="LabNet", mac=m, severity="high",
                 evidence="SSID advertised by 2 BSSIDs (thr 2)") for m in (LAB_AP["bssid"], mac)])
     EspSensor().run(ctx)
     assert {f.severity for f in detections(ctx)} == severities
-    assert bool(chains(ctx)) is ("high" in severities)
+    assert not scanned or bool(chains(ctx)) is ("high" in severities)
 
 
 def test_attack_with_a_scanned_hosts_address(tmp_path, serial, on_lab_wifi):
