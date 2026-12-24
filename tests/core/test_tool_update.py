@@ -426,7 +426,7 @@ def test_at_a_terminal_systemd_may_ask_for_a_password(system, monkeypatch):
 def several(config, monkeypatch):
     """httpx, nuclei and Exploit-DB have an update, and so has nmap; `does` says how each goes."""
     have = {"httpx": "1", "nuclei": "1", "exploitdb": "1", "nmap": "1"}
-    does, asked = {}, []
+    does, asked, broken = {}, [], set()
 
     def one(tool):
         asked.append(tool.name)
@@ -442,8 +442,9 @@ def several(config, monkeypatch):
     monkeypatch.setattr(tool_update, "tidy", lambda config: None)
 
     def known(config=None):
-        return {"tools": {name: {"version": v, "full": v, "state": "ok"}
-                          for name, v in have.items()}}
+        return {"tools": {name: {"version": have.get(name, ""), "full": have.get(name, ""),
+                                 "state": "damaged" if name in broken else "ok"}
+                          for name in {**have, **dict.fromkeys(broken)}}}
     monkeypatch.setattr(tools, "read_versions", known)
     monkeypatch.setattr(tools, "_known", known)
     updates.write_json(updates.folder(config) / "newest.json", {
@@ -458,7 +459,7 @@ def several(config, monkeypatch):
         seen = updates.view(config, "update")
         assert seen["state"] == ("done" if ok else "failed")
         return seen
-    go.does, go.asked, go.have = does, asked, have
+    go.does, go.asked, go.have, go.broken = does, asked, have, broken
     return go
 
 
@@ -472,6 +473,12 @@ def test_all_that_have_an_update(several, config):
     assert several("all")["message"] == "Nothing to update: every tool is up to date."
     newest = updates.read_json(updates.folder(config) / "newest.json")["tools"]
     assert newest["httpx"]["at"] > "2026-12-20T00:00:00Z"
+
+
+def test_all_includes_what_an_update_can_repair(several):
+    several.have.update(httpx="2", nuclei="2", exploitdb="2", nmap="2")
+    several.broken.update({"nuclei", "wifi-driver"})                   # the driver: by hand
+    assert several("all")["message"] == "Nothing newer for Nuclei." and several.asked == ["nuclei"]
 
 
 def test_one_that_fails_does_not_stop_the_others(several):

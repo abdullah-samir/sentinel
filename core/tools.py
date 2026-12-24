@@ -610,6 +610,13 @@ def with_update(config, *, by_hand: bool = False) -> List[Tool]:
             and _is_newer(newest, t, known["tools"].get(t.name) or {})]
 
 
+def damaged(config) -> List[Tool]:
+    """The tools that are there and do not work, and that an update may repair."""
+    known = _known(config)["tools"]
+    return [t for t in TOOLS if t.kind != "manual"
+            and (known.get(t.name) or {}).get("state") == "damaged"]
+
+
 # --------------------------------------------------------------------------- #
 # for a page
 # --------------------------------------------------------------------------- #

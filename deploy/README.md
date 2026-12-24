@@ -255,6 +255,10 @@ sentinel tools --check               # ask for the newest versions (online; inst
 sentinel tools --update nuclei       # update one tool, or several
 sentinel tools --update all          # every tool that has an update
 ```
+On the page, "Check for updates", "Update" and "Update all" do the same, and "Update data now"
+does what `sentinel feeds --update` does. Each shows what it prints and how it ended. In read-only
+mode the page only shows.
+
 The daily update (the section above) looks for newer versions too, if you have installed it. It
 never installs one: that happens only when somebody asks for it. If its service was installed
 before this section existed, copy `sentinel-feeds.service` once more, as described there.

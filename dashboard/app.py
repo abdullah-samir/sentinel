@@ -40,6 +40,8 @@ from core.config import Config
 from core.events import EventBus
 from core import readiness as readiness_mod
 from core import scope as scope_mod
+from core import tools as tools_mod
+from core import updates as updates_mod
 from core.device_match import device_count
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
@@ -50,6 +52,7 @@ from core.enrichment import (ALL_CATEGORIES, CATEGORY_HELP, PROFILES,
                              profile_presets_public, resolve_options)
 from core.nse import nse_category_meta_public
 from core.resources import read_resources
+from core.tool_list import BY_NAME as TOOLS
 from core.workflows import depth_for, load_workflows, steps_for
 from core import goals as goals_mod
 from dashboard.auth import (
@@ -77,7 +80,7 @@ from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
 from dashboard import overview as overview_mod
-from dashboard import topology_data
+from dashboard import topology_data, updates_view
 from core import provisioning as prov_mod
 from core import provisioning_net as prov_net
 from core import mgmt_ap as mgmt_mod
@@ -546,6 +549,8 @@ def create_app(core_config: Optional[Config] = None,
             return None                        # the service is on its way down
         if active_run() is not None:
             return None                        # ours, or one started outside the dashboard
+        if updates_mod.tools_being_replaced(core_config):
+            return None                        # a scheduled scan then waits, as for another scan
         # A copy: the scheduler hands over the options stored with the schedule.
         options = {**options, "profile": depth_for(core_config, workflow,
                                                    options.get("profile"))}
@@ -607,7 +612,8 @@ def create_app(core_config: Optional[Config] = None,
                           services=health_mod.services(
                               state["tunnel_active"], prov_disc.service_status(core_config),
                               prov_disc.unit_states(health_mod.UNITS)),
-                          modules=module_rows(), feeds=state["feeds"])
+                          modules=module_rows(),
+                          updates=updates_view.page(core_config, state["feeds"]))
         try:
             registry.discover()
             modules = len(registry.all_modules())
@@ -890,6 +896,65 @@ def create_app(core_config: Optional[Config] = None,
         return JSONResponse(health_mod.meters(read_resources()),
                             headers={"Cache-Control": "no-store"})
 
+    # --- updates of the tools and of the downloaded data ------------------
+    @app.get("/api/health/updates")
+    def api_health_updates(request: Request):
+        """The two sections of the Health page that change while something is updated, as
+        HTML: the page puts them in place of what it shows."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        resp = render("_updates.html", request, active=None, nav_alerts=0,
+                      updates=updates_view.page(core_config))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    async def _start_update(request: Request, kind: str, back: str):
+        """Start a job of core/updates.py. The page's script asks for JSON and stays where it
+        is; a browser without JavaScript is sent back to the section, or told why not."""
+        as_json = "application/json" in request.headers.get("accept", "")
+
+        def refused(code: int, message: str):
+            if as_json:
+                return JSONResponse({"ok": False, "message": message}, status_code=code)
+            return error_page(request, code, "Nothing was updated", message)
+
+        user = current_user(request)
+        if not user:
+            return refused(401, "You are not signed in any more. Load the page again.") \
+                if as_json else login_redirect()
+        if dash_config.readonly:
+            return refused(403, "Read-only mode: updating is disabled.")
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return refused(403, "CSRF validation failed. Load the page again.")
+        names = []
+        if kind == "update":
+            tool = form.get("tool", "")
+            if tool != "all" and tool not in TOOLS:
+                return refused(404, "There is no such tool.")
+            seen = await run_in_threadpool(tools_mod.overview, core_config)
+            names = [n for n in seen["can_update"] if tool in ("all", n)]     # what the page offers
+            if not names:
+                return refused(409, updates_view.why_not(seen, tool))
+        started = await run_in_threadpool(updates_mod.start, core_config, kind, names)
+        if not started.ok:
+            return refused(409, started.message)
+        log.info("job %s started by user=%s %s", kind, user, " ".join(names))
+        return JSONResponse({"ok": True, "message": ""}) if as_json else \
+            RedirectResponse(back, status_code=303)
+
+    @app.post("/health/tools/check")
+    async def tools_check(request: Request):
+        return await _start_update(request, "check", "/health#tools")
+
+    @app.post("/health/tools/update")
+    async def tools_update(request: Request):
+        return await _start_update(request, "update", "/health#tools")
+
+    @app.post("/health/data/update")
+    async def data_update(request: Request):
+        return await _start_update(request, "data", "/health#data")
+
     @app.get("/api/resources")
     def api_resources(request: Request):
         """Live appliance resource snapshot (CPU/mem/temp/load/disk) — polled by the
@@ -940,7 +1005,10 @@ def create_app(core_config: Optional[Config] = None,
                               f"The target was left blank, but {e}.")
         began = _begin_run(workflow, target, options)
         if began is None:
-            other = active_run()
+            other, replaced = active_run(), updates_mod.tools_being_replaced(core_config)
+            if replaced and not other:
+                return error_page(request, 409, "Not while tools are updated",
+                                  f"No scan was started: {replaced['updating']}.")
             if other and not other["run_id"]:
                 on = f" on {other['target']}" if other["target"] else ""
                 return error_page(request, 409, "Scan already running",

@@ -333,12 +333,14 @@ def _chosen(config, names: Sequence[str]) -> Tuple[List[Tool], str]:
         ok, said = tools.check(config)
         trouble = "" if ok else said
     kinds = ("release", "git", "apt")
-    return sorted(tools.with_update(config), key=lambda t: kinds.index(t.kind)), trouble
+    chosen = {t.name: t for t in (*tools.with_update(config), *tools.damaged(config))}
+    return sorted(chosen.values(), key=lambda t: kinds.index(t.kind)), trouble
 
 
 def update(config, now: updates.Job, names: Sequence[str]) -> bool:
-    """Update these tools, or ["all"] that have an update, one after the other. One that fails
-    does not keep the others from theirs. Tells the job how it went, and returns that."""
+    """Update these tools, or ["all"] that have an update or are damaged, one after the other. One
+    that fails does not keep the others from theirs. Tells the job how it went, and returns
+    that."""
     tidy(config)
     tools.read_versions(config)
     chosen, trouble = _chosen(config, names)

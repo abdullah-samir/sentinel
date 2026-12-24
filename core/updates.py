@@ -255,8 +255,8 @@ def refusal(config, kind: str, *, holding: bool = False) -> str:
     by the one that has the update lock."""
     scan = readiness.active_run(config) if kind != "check" else None
     if scan is not None:
-        return ("A scan is running" + readiness.describe_run(scan)
-                + ". Try again when it has finished.")
+        about = f" ({scan['workflow']})" if scan.get("workflow") else ""
+        return f"A scan is running{about}. Try again when it has finished."
     now = None if holding else running(config)
     if now is not None:
         return f"Not now: {_NAMES[now['kind']]} is running. Try again when it has finished."

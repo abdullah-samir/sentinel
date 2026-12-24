@@ -1,0 +1,8 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Small pieces that the Health page and its part "_updates.html" share. #}
+{# one line of a <ul class="states">: a name, its state in words, and what there is to say #}
+{% macro state(name, label, level, notes) %}
+  <li><b>{{ name }}</b><span class="pill lv-{{ level }}">{{ label }}</span>{% if notes %}<span class="why">{{ notes|join(' ') }}</span>{% endif %}</li>
+{% endmacro %}
+{# a time {iso, text}: base.html makes "3 hr ago" of it #}
+{% macro time(at) %}<time datetime="{{ at.iso }}">{{ at.text }}</time>{% endmacro %}
