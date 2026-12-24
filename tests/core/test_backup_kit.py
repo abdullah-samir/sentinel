@@ -53,6 +53,7 @@ def old(pi):                                                             # noqa:
         _write(pi.repo / name, text)
     pi.git("add", *ours)
     pi.git("commit", "-q", "--amend", "-m", "never pushed")
+    _write(pi.repo / "data" / "state" / "updates" / "lists" / "Packages", "of today")
     _write(pi.repo / "data" / "logs" / "claude.log", "key sk-ant-" + "x1Y2" * 8)
     _write(pi.repo / "2026-01-31-120000-a-talk.txt", "TALK-WITH-CLAUDE")
     _write(pi.repo / "data" / "logs" / "shell.log", f"git push https://{TOKEN}@github.com/x")
@@ -135,7 +136,8 @@ def test_the_small_backup_has_what_nobody_can_download(old):
     assert "sentinel-feeds.timer\tdisabled" in (top / "MANIFEST" / "units.txt").read_text()
 
     # what is downloaded or compiled again, and what belongs to a package
-    for gone in ("/tools/", "vuln.sqlite", "local-bin/cloudflared", "main.o", "mana.o", "50-packaged"):
+    for gone in ("/tools/", "vuln.sqlite", "local-bin/cloudflared", "main.o", "mana.o",
+                 "50-packaged", "/state/updates/"):
         assert not [f for f in have if gone in f"/{f}" and not f.startswith("tunnel/")], gone
     # sign-ins, and what is nobody else's business
     text = "".join((top / f).read_text(errors="replace") for f in have if (top / f).is_file()
@@ -341,6 +343,33 @@ def test_an_appliance_comes_back(old, archive, new):
     assert "cloudflared.service" not in new.called and "tunnel" not in said
     # nobody was asked about the networks, so none was touched; and it says so
     assert new.networks() == [] and "saved networks of the old Pi were not put back" in said
+
+
+def test_a_program_of_root_comes_with_its_unit_and_its_rule(old, new):
+    """The program is a copy that is root's own, renewed with the code; the rule that lets the
+    dashboard start it comes only where its unit is."""
+    unit = "[Service]\nExecStart=/usr/local/libexec/sentinel-tool-update %i\n"
+    for name, text in {"systemd/sentinel-tool-update@.service": unit,
+                       "sentinel-tool-update": "the program\n",
+                       "polkit/51-sentinel-tool-update.rules": "may update\n",
+                       "polkit/52-sentinel-panel-network.rules": "may reconnect\n"}.items():
+        _write(old.repo / "deploy" / name, text)
+    old.git("add", "deploy")
+    old.git("commit", "-q", "-m", "updates")
+    _write(old.etc / "systemd" / "system" / "sentinel-tool-update@.service", unit)
+    old.backup("--small")
+    program = new.root / "usr" / "local" / "libexec" / "sentinel-tool-update"
+    rules = new.etc / "polkit-1" / "rules.d"
+    for _ in range(2):
+        rc, said = new.install(*BARE, "--backup", old.archive())
+        assert rc == 0, said
+        assert program.read_text() == "the program\n"
+        assert stat.S_IMODE(program.stat().st_mode) == 0o755
+        assert {p.name: p.read_text() for p in rules.iterdir()} == {
+            "50-panel.rules": "may restart\n", "51-sentinel-tool-update.rules": "may update\n"}
+        # as an older version of Sentinel left them; the second time puts that right
+        program.write_text("an old program\n")
+        (rules / "51-sentinel-tool-update.rules").write_text("an old rule\n")
 
 
 def new_git(new, *args):

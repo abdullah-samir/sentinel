@@ -1,29 +1,15 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_ui.html" import state %}
 {% block title %}Health{% endblock %}
 {% block head %}
-<style>
-  .meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:20px}
-  .meters .card .n{font-size:24px} .meters .card p{margin:2px 0 0;font-size:12px;color:var(--ink-dim)}
-  .bar{height:6px;border-radius:3px;background:var(--surface-3);margin-top:12px;overflow:hidden}
-  .bar i{display:block;height:100%;border-radius:3px;background:var(--cyan);transition:width .6s}
-  .bar[data-level=warn] i{background:var(--warn)} .bar[data-level=bad] i{background:var(--danger)}
-  .states{list-style:none;margin:0;padding:0}
-  .states li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:11px 0;border-top:1px solid var(--hairline)}
-  .states li:first-child{border-top:0;padding-top:2px} .states b{font-weight:600;min-width:210px}
-  .states .why{flex:1 1 280px;font-size:13px;color:var(--ink-dim);overflow-wrap:anywhere}
-  .lv-ok{color:#34D399;border-color:#1f5a4a} .lv-warn{color:#FF9B3D;border-color:#6b4a1f}
-  .panel>p.lead{margin:0 0 12px;font-size:14px}
-</style>
+<link rel="stylesheet" href="/static/css/health.css?v={{ asset_v }}">
+{% if updates.reload %}<noscript><meta http-equiv="refresh" content="{{ updates.reload }}"></noscript>{% endif %}
 {% endblock %}
 {% macro meter(key, label, m) %}
   <div class="card" data-meter="{{ key }}">
     <div class="l">{{ label }}</div><div class="n">{{ m.value }}</div><p>{{ m.note }}</p>
     <div class="bar" data-level="{{ m.level }}" role="meter" aria-label="{{ label }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ m.pct }}"><i style="width:{{ m.pct }}%"></i></div>
   </div>
-{% endmacro %}
-{% macro state(name, label, level, notes) %}
-  <li><b>{{ name }}</b><span class="pill lv-{{ level }}">{{ label }}</span>{% if notes %}<span class="why">{{ notes|join(' ') }}</span>{% endif %}</li>
 {% endmacro %}
 {% block content %}
 <h1>Health</h1>
@@ -55,17 +41,7 @@
   <p style="margin:12px 0 0"><a class="btn sm" href="/modules">All modules</a></p>
 </div>
 
-<div class="panel">
-  <h2>Downloaded data</h2>
-  <p class="lead">Scans compare what they find with this data, without asking anybody. New vulnerabilities only show up after an update.</p>
-  <ul class="states">
-    {% for f in feeds %}
-    {{ state(f.label[0] | upper ~ f.label[1:],
-             'missing' if not f.present else ('today' if f.age_days == 0 else f.age_days ~ ' day' ~ ('' if f.age_days == 1 else 's') ~ ' old') if f.age_days is not none else 'age unknown',
-             'warn' if f.old or not f.present else 'ok' if f.age_days is not none else '',
-             [('from ' ~ f.date ~ '.') if f.date else '', ('Update with: ' ~ f.command) if f.old or not f.present else '']) }}
-    {% endfor %}
-  </ul>
-</div>
+{% include "_updates.html" %}
+
 <script src="/static/js/health-page.js?v={{ asset_v }}" defer></script>
 {% endblock %}

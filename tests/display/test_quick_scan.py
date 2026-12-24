@@ -83,6 +83,8 @@ def test_it_is_the_projects_own_command_line_and_outlives_the_panel(config, chil
     (3, "error: an nmap left over from an earlier scan is still running (process 47); it ends by "
         "itself, or stop it with kill 47\n  nothing was started\n",
      "Not started: an nmap left over from an earlier scan is still running (process 47)."),
+    (3, "error: the tools are being updated; a scan can start when that is done\n"
+        "  nothing was started\n", "Not started: the tools are being updated."),
     (2, "error: the appliance is not connected to a local network; name one with --target\n",
      "Not started: the appliance is not connected to a local network."),
     (2, "error: target 192.0.2.0/24 refused: it is outside the declared scope "

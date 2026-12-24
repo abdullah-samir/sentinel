@@ -1,0 +1,29 @@
+[Unit]
+# Updates one tool from the packages of the system, as root: sentinel-tool-update@nmap.service
+# updates nmap. The dashboard starts it when somebody presses "Update" on its Health page; the
+# rule deploy/polkit/51-sentinel-tool-update.rules allows it that, and nothing else.
+# NOT part of `sentinel-ctl.sh install`: installing it is your decision (deploy/README.md,
+# "Updating the tools").
+Description=Sentinel tool update: %i
+Documentation=file:/home/sentinel/sentinel/deploy/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The program has its own list of names and refuses every other word.
+ExecStart=/usr/local/libexec/sentinel-tool-update %i
+# It says here how it is doing. The folder stays, so that the result can still be read.
+RuntimeDirectory=sentinel-tool-update
+RuntimeDirectoryPreserve=yes
+StateDirectory=sentinel-tool-update
+# It has no business in the homes, where the user sentinel can write.
+ProtectHome=tmpfs
+PrivateTmp=yes
+UMask=0022
+# Installing takes minutes on this Pi, fetching over a slow link much longer.
+TimeoutStartSec=1h
+# When the Pi shuts down, only the program is told, not apt and dpkg. It ends at once as long as
+# nothing is being changed; what is being installed is finished first.
+KillMode=mixed
+TimeoutStopSec=15min
+Nice=10

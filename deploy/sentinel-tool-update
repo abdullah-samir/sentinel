@@ -1,0 +1,555 @@
+#!/usr/bin/python3 -I
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Updates one tool from the packages of the system. The only part of Sentinel's updates that
+runs as root; deploy/README.md, "Updating the tools", says how to install it.
+
+    sentinel-tool-update NAME        NAME: one of TOOLS below, or "check", which does nothing
+
+It is started by systemd alone (sentinel-tool-update@NAME.service), when the dashboard asks for
+it. Whoever asks can choose a name from the list, and nothing else: no option, no path, no
+version. The program reads nothing that an ordinary user can write, takes nothing from its
+environment, and imports nothing but Python's own library.
+
+What it does: it fetches the package lists (into a folder of its own), lets apt work out the
+update, and refuses it when that would remove a package or touch the kernel, the firmware or
+what carries the network connection. Then it fetches the newer version of the tool, with what
+that needs, installs it, and keeps configuration files that were changed. Programs that may
+capture without root keep that right, which dpkg would take from them; a service that ran
+before runs afterwards, and one that did not stays off.
+
+What has to be put right after the installation is noted before it (begun.json). So the next
+start can finish an update that was cut short, by a power cut say; until then the dashboard,
+which can read that note, offers to repair the tool. When the Pi shuts down, or the unit is
+stopped, an installation that has begun is finished first, and anything before it ends at once.
+
+It says how it is doing in /run/sentinel-tool-update: NAME.log (what apt prints) and NAME.json.
+Exit status: 0 done, or there was nothing newer; 1 failed; 2 refused; 3 another one is at work.
+"""
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+# name: (the source packages whose installed parts are updated together, the services). "x*"
+# stands for all whose names begin with x.
+# The same names are in core/tool_list.py and in deploy/polkit/51-sentinel-tool-update.rules;
+# tests/core/test_tool_update_root.py compares the three.
+TOOLS = {
+    "nmap": (("nmap",), ()),
+    "tshark": (("wireshark",), ()),
+    "suricata": (("suricata",), ("suricata.service",)),
+    "suricata-update": (("suricata-update",), ()),
+    "zeek": (("zeek-8.0", "zeek-9.0", "zeek-lts", "zeek"), ()),
+    "kismet": (("kismet*",), ("kismet.service",)),
+    "aircrack-ng": (("aircrack-ng",), ()),
+    "iw": (("iw",), ()),
+    "p0f": (("p0f",), ()),
+    "tcpdump": (("tcpdump",), ()),
+    "bettercap": (("bettercap",), ()),
+    "ettercap": (("ettercap",), ()),
+    "mdk4": (("mdk4",), ()),
+    "reaver": (("reaver",), ()),
+    "bully": (("bully",), ()),
+    "pixiewps": (("pixiewps",), ()),
+    "hcxdumptool": (("hcxdumptool",), ()),
+    "hcxtools": (("hcxtools",), ()),
+    "hashcat": (("hashcat",), ()),
+    "john": (("john",), ()),
+    "crunch": (("crunch",), ()),
+    "macchanger": (("macchanger",), ()),
+    "lighttpd": (("lighttpd",), ("lighttpd.service",)),
+    "dnsmasq": (("dnsmasq",), ()),
+    "kea": (("isc-kea",), ("kea-dhcp4-server.service",)),
+}
+# Not even as something that a tool needs: these want a restart, a new Wi-Fi driver, or would cut
+# off whoever is connected.
+NEVER = re.compile(r"(linux-(image|headers|base|modules|kbuild)|raspi-firmware|firmware-|"
+                   r"bluez-firmware|rpi-eeprom|raspberrypi-(kernel|bootloader)|initramfs-tools|"
+                   r"network-manager|wpasupplicant|openssh-server|tailscale|cloudflared|"
+                   r"rpi-connect|nftables)")
+
+RUN = Path("/run/sentinel-tool-update")
+STATE = Path("/var/lib/sentinel-tool-update")
+DPKG = Path("/var/lib/dpkg")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LC_ALL": "C.UTF-8",
+       "DEBIAN_FRONTEND": "noninteractive", "DEBCONF_NONINTERACTIVE_SEEN": "true",
+       "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "l", "UCF_FORCE_CONFFOLD": "1"}
+RIGHTS = "security.capability"          # where the kernel keeps a file's capabilities
+MIN_FREE = 500_000_000
+LISTS_REST_S = 3600                     # several tools in a row ask the sources once
+LOCK_S = 300                            # to wait for another program that installs packages
+LISTEN_S = 5                            # to hear out a program that has ended
+KEEP_CONF = ("--force-confdef", "--force-confold")
+
+
+class Refused(Exception):
+    """The update must not be made; the text says why, as a sentence."""
+
+
+class Failed(Exception):
+    """The update did not work; the text says why, as a sentence."""
+
+
+# --------------------------------------------------------------------------- #
+# programs, and what is said about them
+# --------------------------------------------------------------------------- #
+_log = None
+
+
+def say(line):
+    """To the journal, and to NAME.log for the page. When one of them cannot be written, because
+    /run is full or the journal is gone, the work goes on: an exception here would end apt."""
+    text = (line + "\n").encode("utf-8", "replace")
+    try:
+        os.write(1, text)
+    except OSError:
+        pass
+    try:
+        if _log is not None:
+            _log.write(text)
+    except (OSError, ValueError):        # ValueError: it is closed; see the end of do()
+        pass
+
+
+STOPPED = "It was stopped before the tool was changed."
+_stop_asked = False
+_may_stop = False                       # nothing is being changed: a stop counts at once
+
+
+def on_stop(*_):
+    """SIGTERM: the Pi shuts down, or somebody stops the unit. apt and dpkg do not get it
+    (KillMode=mixed in the unit), and what they have begun is finished."""
+    global _stop_asked
+    _stop_asked = True
+    if _may_stop:
+        raise Failed(STOPPED)
+    say("Asked to stop: what has begun is finished first.")
+
+
+def ask(*argv):
+    """(status, output) of a program that only looks."""
+    done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV,
+                          check=False)
+    return done.returncode, done.stdout
+
+
+def do(*argv, may_stop=False):
+    """(status, output) of a program that works; what it says is passed on while it says it.
+    ``may_stop``: it changes nothing yet, so a stop ends it."""
+    global _may_stop
+    said = []
+    child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV)
+
+    def listen():
+        with child.stdout:
+            for line in child.stdout:
+                said.append(line)
+                say(line.rstrip())
+    listener = threading.Thread(target=listen, daemon=True)
+    listener.start()
+    try:
+        _may_stop = may_stop
+        if may_stop and _stop_asked:     # that was while nobody waited for a program
+            raise Failed(STOPPED)
+        child.wait()
+    except Failed:
+        child.kill()
+        raise
+    finally:
+        _may_stop = False
+    # The program has ended. What it has left running may keep the output open for hours.
+    listener.join(LISTEN_S)
+    return child.returncode, "".join(said)
+
+
+def last_error(said):
+    lines = [line for line in said.splitlines() if re.match(r"(E|dpkg|Err|Error):", line)]
+    return lines[-1].removeprefix("E: ").strip()[:300] if lines else "it gave no reason"
+
+
+def write_json(path, value):
+    new = path.with_name(f".{path.name}.new")
+    with open(new, "w", encoding="utf-8") as f:
+        json.dump(value, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(new, 0o644)
+    os.replace(new, path)
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# --------------------------------------------------------------------------- #
+# packages
+# --------------------------------------------------------------------------- #
+def installed(sources):
+    """{package: (version, status)} of the packages here that are built from these sources. The
+    status is "installed", or says how far dpkg has come."""
+    code, said = ask("dpkg-query", "-W", "-f",
+                     "${Package}\\t${Version}\\t${db:Status-Status}\\t${source:Package}\\n")
+    if code:
+        raise Failed("The list of installed packages cannot be read.")
+    rows = [line.split("\t") for line in said.splitlines()]
+    return {r[0]: (r[1], r[2]) for r in rows if len(r) == 4
+            and any(r[3] == s or s.endswith("*") and r[3].startswith(s[:-1]) for s in sources)
+            and r[2] not in ("not-installed", "config-files")}
+
+
+def apt_options():
+    """The system's sources and keys, with lists of our own, so that the system's stay as they
+    are. Nothing that is not signed, nothing older, nothing removed. The packages lie in a folder
+    of our own too: apt deletes only those that it fetches and installs in one go."""
+    shutil.rmtree(STATE / "archives", ignore_errors=True)
+    for part in ("lists", "archives"):
+        (STATE / part / "partial").mkdir(parents=True, exist_ok=True)
+    code, arch = ask("dpkg", "--print-architecture")
+    options = {"Dir::State::lists": STATE / "lists", "Dir::Cache::archives": STATE / "archives",
+               "Dir::Cache::pkgcache": "",
+               "Dir::Cache::srcpkgcache": "", "Acquire::Languages": "none",
+               "Acquire::GzipIndexes": "true", "Acquire::PDiffs": "false",
+               "Acquire::AllowInsecureRepositories": "false",
+               "Acquire::AllowDowngradeToInsecureRepositories": "false",
+               "APT::Get::AllowUnauthenticated": "false", "APT::Get::AutomaticRemove": "false",
+               "APT::Install-Recommends": "false", "APT::Keep-Downloaded-Packages": "false",
+               "DPkg::Lock::Timeout": "300", "Dpkg::Use-Pty": "0"}
+    if code == 0 and re.fullmatch(r"[a-z0-9-]+", arch.strip()):
+        options["APT::Architectures"] = arch.strip()
+    words = [w for name, value in options.items() for w in ("-o", f"{name}={value}")]
+    return words + [w for force in KEEP_CONF for w in ("-o", f"Dpkg::Options::={force}")]
+
+
+def wait_for_dpkg():
+    """Until no other program installs packages: what that one is working on would look like
+    something that was cut short."""
+    lock = os.open(DPKG / "lock-frontend", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW,
+                   0o640)
+    try:
+        for second in range(LOCK_S):
+            try:
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return                   # and closing it gives it free again
+            except BlockingIOError:
+                if _stop_asked:
+                    raise Failed(STOPPED) from None
+            if second == 0:
+                say("Another program is installing packages; waiting for it ...")
+            time.sleep(1)
+    finally:
+        os.close(lock)
+    raise Failed("Another program is installing packages. Try again when it has finished.")
+
+
+def finish_what_was_cut_short():
+    """First what dpkg had begun, then what the updates of tools had still to put right. Was there
+    something that is finished now, and what is still wrong, as {tool: sentences}."""
+    wait_for_dpkg()
+    begun = [p for p in (DPKG / "updates").glob("*") if p.name.isdigit()]
+    code, said = ask("dpkg", "--audit")
+    finished, wrong = False, {}
+    if begun or code or said.strip():
+        say("An earlier installation was cut short; it is finished first.")
+        code, said = do("dpkg", *KEEP_CONF, "--configure", "-a")
+        if code:
+            raise Failed("An earlier installation was cut short and cannot be finished: "
+                         f"{last_error(said)}")
+        finished = not ask("dpkg", "--audit")[1].strip()
+    for tool, was in unfinished().items():
+        say(f"The last update of {tool} was not finished; that is done first.")
+        found = put_right(tool, was["rights"], dict.fromkeys(was["services"], True))
+        if found:
+            wrong[tool] = " ".join(found)
+        finished = True
+    return finished, wrong
+
+
+def lists_are_new():
+    """Were the package lists fetched within the last hour?"""
+    try:
+        return 0 <= time.time() - (STATE / "lists.stamp").stat().st_mtime < LISTS_REST_S
+    except OSError:
+        return False
+
+
+def fetch_lists(options):
+    """The newest package lists. "", or a sentence when not every source has answered."""
+    say("Fetching the package lists ...")
+    code, said = do("apt-get", "-q", *options, "update", may_stop=True)
+    if code or "Failed to fetch" in said or "GPG error" in said:
+        return "Not every package source answered."
+    (STATE / "lists.stamp").touch()
+    return ""
+
+
+def plan(options, what):
+    """The packages that apt would replace for this. Refused when it would do more than that."""
+    code, said = ask("apt-get", "-s", "-q", *options, *what)
+    steps = re.findall(r"^(Inst|Remv) (\S+)", said, re.M)
+    if any(kind == "Remv" for kind, _ in steps):
+        raise Refused("The update would remove other packages, so it was not made. Do it in the "
+                      "terminal, where you can see which.")
+    if code:
+        raise Failed(f"The system's package manager cannot do it: {last_error(said)}")
+    names = [name.partition(":")[0] for _, name in steps]
+    held = [name for name in names if NEVER.match(name)]
+    if held:
+        raise Refused(f"The update would also replace {', '.join(held)}, so it was not made. Do "
+                      "it in the terminal.")
+    return names
+
+
+# --------------------------------------------------------------------------- #
+# rights and services
+# --------------------------------------------------------------------------- #
+def rights_of(packages):
+    """{file: (its capabilities, owner, group, mode)} of the files in these packages."""
+    found = {}
+    for package in packages:
+        for path in ask("dpkg", "-L", package)[1].splitlines():
+            try:
+                st = os.lstat(path)
+                if stat.S_ISREG(st.st_mode):
+                    found[path] = [os.getxattr(path, RIGHTS, follow_symlinks=False).hex(),
+                                   st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)]
+            except (OSError, ValueError):
+                continue                 # no such file, or it has none
+    return found
+
+
+def give_back_rights(noted):
+    """What rights_of() has found, to every file that has lost it. A file whose package has given
+    it new ones keeps those. Returns the part of ``noted`` that could not be given back."""
+    lost = {}
+    for path, (rights, uid, gid, mode) in noted.items():
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except OSError:
+            continue                     # the new version does not have this program
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode) and RIGHTS not in os.listxattr(fd):
+                os.fchown(fd, uid, gid)          # first: a new owner takes them away again
+                os.fchmod(fd, mode)
+                os.setxattr(fd, RIGHTS, bytes.fromhex(rights))
+                say(f"{path} may capture without root again.")
+        except OSError as e:
+            say(f"{path} did not get its rights back: {e}")
+            lost[path] = noted[path]
+        finally:
+            os.close(fd)
+    return lost
+
+
+def active(service):
+    return ask("systemctl", "is-active", "--quiet", service)[0] == 0
+
+
+def restore_services(before):
+    """``before``: {service: did it run?}. Returns what did not work, as sentences."""
+    wrong = []
+    for service, ran in before.items():
+        if active(service) != ran:
+            verb = "start" if ran else "stop"
+            say(f"{service} is started again." if ran else
+                f"{service} is stopped again: it did not run before.")
+            if do("systemctl", verb, service)[0]:
+                wrong.append(f"{service} could not be {'started' if ran else 'stopped'}; see: "
+                             f"systemctl status {service}")
+    return wrong
+
+
+def unfinished():
+    """What begun.json notes: {tool: {"rights": what rights_of() has found, "services": those that
+    ran}} for every update that has begun and has not put these right yet."""
+    try:
+        return json.loads((STATE / "begun.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def note(tool, was):
+    """Note this about the update of the tool, on the disk; None when there is nothing left to
+    put right."""
+    noted = {**unfinished(), tool: was}
+    noted = {name: value for name, value in noted.items() if value is not None}
+    if noted:
+        write_json(STATE / "begun.json", noted)
+    else:
+        (STATE / "begun.json").unlink(missing_ok=True)
+
+
+def put_right(tool, rights, services):
+    """Rights and services as they were before the update of this tool. Returns what is still
+    wrong then, as sentences. One that fails does not keep the other from being done, and rights
+    that could not be given back stay noted."""
+    wrong, lost = [], rights
+    try:
+        lost = give_back_rights(rights)
+        if lost:
+            wrong.append(f"{', '.join(lost)} may no longer capture without root.")
+    except Exception as e:               # noqa: BLE001 - the services are still to be seen to
+        wrong.append(f"The right to capture without root could not be given back: {e}.")
+    try:
+        wrong += restore_services(services)
+    except Exception as e:               # noqa: BLE001 - as above
+        wrong.append(f"Its service could not be seen to: {e}.")
+    note(tool, {"rights": lost, "services": []} if lost else None)
+    return wrong
+
+
+# --------------------------------------------------------------------------- #
+# one update
+# --------------------------------------------------------------------------- #
+def update(name):
+    """The sentence about how it went. Raises Refused or Failed."""
+    finished, wrong = finish_what_was_cut_short()
+    before = installed(TOOLS[name][0])
+    if not before:
+        raise Refused("It is not installed from the packages of this system.")
+    if shutil.disk_usage(DPKG).free < MIN_FREE:
+        raise Refused("The disk is too full.")
+    # A package that was not even unpacked as a whole is not finished by dpkg: it has to come
+    # once more, also when there is nothing newer.
+    half = any(status != "installed" for _version, status in before.values())
+    what = ["install", "--only-upgrade", "--no-remove", *(["--reinstall"] if half else []),
+            "--", *sorted(before)]
+    try:
+        options = apt_options()
+        rested = lists_are_new()
+        silent = "" if rested else fetch_lists(options)
+        changes = plan(options, what)
+        if rested and not changes:       # the page may have looked later than this program
+            silent = fetch_lists(options)
+            changes = plan(options, what)
+        if changes:
+            replace(name, options, what, changes, sorted(before))
+    finally:
+        shutil.rmtree(STATE / "archives", ignore_errors=True)
+    own = wrong.pop(name, "")
+    if changes:
+        more = len(set(changes) - set(before))
+        said = ("Repaired" if half else "Updated") + (
+            f", with {more} package{'s' if more > 1 else ''} that it needs" if more else "") + "."
+    elif half:
+        raise Failed("It is only half installed, and no package source offers it now.")
+    elif own:
+        raise Failed(own)
+    elif finished:
+        said = "The last update was cut short; it is finished now."
+    elif silent:
+        raise Failed("What the package sources said earlier names nothing newer, and not all of "
+                     "them can be reached now.")
+    else:
+        said = "There is nothing newer."
+    return " ".join(filter(None, (said, silent, *wrong.values())))
+
+
+def replace(name, options, what, changes, packages):
+    """Fetch the ``changes`` and install them. Raises Failed; whatever happens, rights and
+    services are seen to."""
+    code, said = do("apt-get", "-y", "-q", *options, "--download-only", *what, may_stop=True)
+    if code:
+        raise Failed(f"The download failed: {last_error(said)}")
+    ran = {service: active(service) for service in TOOLS[name][1]}
+    # Naming a package tells apt that somebody wants it for itself. For those that are only here
+    # because another one needs them, that is taken back.
+    needed = [p for p in ask("apt-mark", "showauto", *packages)[1].split() if p in packages]
+    # With those that an earlier update could not give back.
+    rights = {**unfinished().get(name, {}).get("rights", {}), **rights_of(changes)}
+    if _stop_asked:
+        raise Failed(STOPPED)
+    # On the disk before anything changes: after a power cut the next start puts it right.
+    note(name, {"rights": rights, "services": [service for service in ran if ran[service]]})
+    problems = []
+    try:
+        code, said = do("apt-get", "-y", "-q", *options, *what)
+        if code:
+            problems.append(f"The installation failed: {last_error(said)}")
+            do("dpkg", *KEEP_CONF, "--configure", "-a")
+        if needed:
+            ask("apt-mark", "auto", *needed)
+    except Exception as e:               # noqa: BLE001 - it is told with what comes after it
+        problems.append(f"The installation failed: {type(e).__name__}: {e}.")
+    finally:
+        problems += put_right(name, rights, ran)
+    if problems:
+        raise Failed(" ".join(problems))
+
+
+def version_of(name):
+    """The version to show: that of the package named like the tool, else of the first one."""
+    try:
+        found = installed(TOOLS[name][0])
+    except Failed:
+        return ""
+    return (found.get(name) or next((found[p] for p in sorted(found)), ("", "")))[0]
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] not in (*TOOLS, "check"):
+        print("sentinel-tool-update: one name, please: " + " ".join(sorted(TOOLS)), file=sys.stderr)
+        return 2
+    name = argv[0]
+    if os.geteuid() != 0:
+        print("sentinel-tool-update: only root can do this", file=sys.stderr)
+        return 2
+    if name == "check":                  # the dashboard asks whether it may start this at all
+        return 0
+    os.umask(0o022)
+    for folder in (RUN, STATE):
+        folder.mkdir(mode=0o755, parents=True, exist_ok=True)
+    # For root alone: whoever can open it could hold it, and keep updates and scans from starting.
+    # That it is held, others learn from the kernel (core/updates.py, root_update_runs).
+    lock = os.open(RUN / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock)
+        print("sentinel-tool-update: another update is at work", file=sys.stderr)
+        return 3
+    # A handler, and not SIG_IGN, which apt and dpkg would inherit.
+    before = signal.signal(signal.SIGTERM, on_stop)
+    try:
+        return report(name)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+        os.close(lock)
+
+
+def report(name):
+    """Do the update, and write down how it goes. The exit status."""
+    global _log
+    said = {"name": name, "started_at": now(), "finished_at": "", "ok": None, "message": "",
+            "from": version_of(name), "to": ""}
+    (RUN / f"{name}.log").unlink(missing_ok=True)
+    with open(RUN / f"{name}.log", "xb", buffering=0) as _log:
+        write_json(RUN / f"{name}.json", said)
+        code = 1
+        try:
+            said["message"], code = update(name), 0
+        except Refused as e:
+            said["message"], code = str(e), 2
+        except Failed as e:
+            said["message"] = str(e)
+        except Exception as e:           # noqa: BLE001 - whoever asked must learn of it
+            said["message"] = f"It failed: {type(e).__name__}: {e}"
+        say(said["message"])
+        said.update(finished_at=now(), ok=code == 0, to=version_of(name))
+        write_json(RUN / f"{name}.json", said)
+    _log = None
+    return code
+
+
+if __name__ == "__main__":
+    os.environ.clear()
+    sys.exit(main(sys.argv[1:]))

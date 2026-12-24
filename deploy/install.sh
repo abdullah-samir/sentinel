@@ -1024,10 +1024,29 @@ do_services() {
     install -m 0440 -o root -g root "$sudoers" "$SYS/etc/sudoers.d/sentinel-wifi"; log "OK: the sudo rule"
   else failed "the sudo rule for the Wi-Fi and nmap was not installed (visudo refuses it)"; fi
 
-  # The panel may restart the dashboard and the Pi, and switch it off: this rule says so.
+  # Sentinel's own programs that run as root: a copy that only root can change, for each unit
+  # that starts one. They are renewed with the code, and are here before a rule allows them.
+  for f in "$to"/sentinel-*.service; do
+    path="$(sed -n 's|^ExecStart=\(/usr/local/libexec/sentinel-[a-z-]*\).*|\1|p' "$f" 2>/dev/null | head -n 1)"
+    if [ -z "$path" ]; then continue; fi
+    if [ -f "$REPO/deploy/${path##*/}" ]; then
+      install -D -m 0755 -o root -g root "$REPO/deploy/${path##*/}" "$SYS$path"; log "OK: ${path##*/}"
+    else failed "${f##*/}: its program deploy/${path##*/} is not in the code"; fi
+  done
+
+  # What the screen's buttons and the dashboard may start as root, each rule only where the
+  # unit is that it speaks of. The first one stays as it is here; the others belong to a
+  # program and are renewed with it.
   for f in "$REPO"/deploy/polkit/*.rules; do
-    if [ ! -e "$f" ] || [ ! -e "$to/sentinel-panel.service" ] || [ -e "$SYS/etc/polkit-1/rules.d/${f##*/}" ]; then continue; fi
-    install -D -m 0644 -o root -g root "$f" "$SYS/etc/polkit-1/rules.d/${f##*/}"; log "OK: the rule for the screen's buttons"
+    if [ ! -e "$f" ]; then continue; fi
+    path="$SYS/etc/polkit-1/rules.d/${f##*/}"
+    case "${f##*/}" in
+      51-*) u=sentinel-tool-update@.service ;;
+      52-*) u=sentinel-network-restart.service ;;
+      *)    u=sentinel-panel.service; if [ -e "$path" ]; then continue; fi ;;
+    esac
+    if [ ! -e "$to/$u" ]; then continue; fi
+    install -D -m 0644 -o root -g root "$f" "$path"; log "OK: the rule ${f##*/}"
   done
 
   # Capturing without root, for the programs that need it.

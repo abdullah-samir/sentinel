@@ -281,7 +281,7 @@ fi
 # ---------------------------------------------------------------------------- #
 sect "git-ignored files: run history, secrets, settings, state"
 if [ "$FEEDS" -eq 0 ]; then
-  SKIP="$SKIP|^data/state/(vuln\.sqlite|suricata-rules/|nuclei-templates|makers\.txt$)"
+  SKIP="$SKIP|^data/state/(vuln\.sqlite|suricata-rules/|nuclei-templates|makers\.txt$|updates/)"
   left "the CVE, IDS and template data (sentinel feeds --update downloads it)"
 fi
 if [ "$SMALL" -eq 1 ]; then
