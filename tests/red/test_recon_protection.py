@@ -334,7 +334,7 @@ def test_devices_that_answer_again_after_the_pause_do_not_stop_it(tmp_path, monk
     _wifi(monkeypatch)
     monkeypatch.setattr(recon_mod, "_BREAKER_PAUSE_S", 20.0)
     slept = []
-    monkeypatch.setattr(recon_mod, "time", SimpleNamespace(monotonic=time.monotonic,
+    monkeypatch.setattr(recon_mod, "time", SimpleNamespace(monotonic=time.monotonic, time=time.time,
                                                            sleep=slept.append))
 
     def prep(ctx, lan, net):

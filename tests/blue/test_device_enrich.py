@@ -194,3 +194,38 @@ def test_switched_off_is_said_and_does_nothing(tmp_path):
     DeviceEnrich().run(ctx)
     note, = store.findings()
     assert why in note.detail and _typed(ctx) == set()
+
+
+# --- one device, one description ----------------------------------------------
+@pytest.mark.parametrize("raw, ports, shown", [
+    ("Switch", [56800], "Smart-home device"),                    # nmap's guess; the port tells
+    ("Computer / general-purpose host", [62078], "Phone or tablet"),
+    ("Host", [], ""),                                            # nobody knows: left out
+    ("Printer", [9100], "Printer")])
+def test_the_finding_says_what_the_report_says(tmp_path, raw, ports, shown):
+    from core.device_kinds import judge, wording
+    ctx, store = _ctx(tmp_path, Config(root=tmp_path, oui_db_path=_oui(tmp_path)))
+    why = "nmap OS fingerprint matched class 'x'"
+    store.add_asset(ip="10.77.1.5", open_ports=ports, device_type=raw, device_confidence="high",
+                    device_reasoning=why, mac="00:11:22:00:00:01")
+    ctx.kb.add_fact("host", {"ip": "10.77.1.5", "mac": "00:11:22:00:00:01", "device_type": raw},
+                    source_module="red.recon_nmap")
+    DeviceEnrich().run(ctx)
+    f, = store.findings()
+    kind, _why = judge(raw, "Acme Networks Inc", ports, reasoning=why, confidence="high")
+    assert wording(kind, raw) == shown
+    assert f.title == "10.77.1.5 — Acme Networks Inc" + (f" ({shown})" if shown else "")
+    assert (f"classified as {shown}. " in f.detail) if shown else "classified" not in f.detail
+    # what recon recorded stays as it was, for the rules that read it
+    assert store.assets()[0].device_type == raw and f"device:{raw}" in f.tags
+    obs, = ctx.kb.get_facts("observation")
+    assert obs.attributes["device_type"] == raw
+
+
+def test_the_gateway_is_called_a_router(tmp_path):
+    ctx, store = _ctx(tmp_path, Config(root=tmp_path, oui_db_path=_oui(tmp_path)))
+    store.annotate("network", {"gateway": "10.77.1.1", "scanner_ips": []})
+    ctx.kb.add_fact("host", {"ip": "10.77.1.1", "mac": "00:11:22:00:00:01"})
+    DeviceEnrich().run(ctx)
+    f, = store.findings()
+    assert f.title.endswith("(Router)")

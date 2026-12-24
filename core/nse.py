@@ -1,9 +1,10 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """core/nse.py — Nmap Scripting Engine helpers (Scan Engine v4, Phase E3).
 
-Pure + dependency-free: a curated service-type -> NSE-script registry and an
-nmap XML parser. The plugin ``red.nse_enum`` shells out to nmap with the scripts
-this module selects; everything here is unit-tested from canned XML.
+A curated service-type -> NSE-script registry, an nmap XML parser, and the rules for
+reading what a script said (:func:`verdicts`, :func:`says_nothing`), which ``red.nse_enum``
+and ``red.recon_nmap`` share. Nothing here starts nmap; everything is unit-tested from
+canned output.
 
 The curated catalog covers the safe / default / discovery / vuln categories, and offers
 only the subset the run enabled (``nse_categories``). A script flagged ``intrusive`` is
@@ -13,12 +14,18 @@ from nmap's own database, as explicit ids (:func:`resolve_scripts`).
 from __future__ import annotations
 
 import fnmatch
+import logging
 import os
 import re
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
+
+from core.schema import Severity
+from core.vuln import db_path_for, open_db
+
+log = logging.getLogger("sentinel.nse")
 
 # The curated, service-aware catalog below only vets these four "safe-ish" categories.
 # The scripts of all others are resolved from nmap's script database, and the gated ones
@@ -386,6 +393,11 @@ def script_is_vuln(script_id: str) -> bool:
     return bool(sc and "vuln" in sc.categories)
 
 
+def checks_vuln(script_id: str) -> bool:
+    """Is it one of nmap's vulnerability checks, curated or not?"""
+    return script_is_vuln(script_id) or "vuln" in script_db().get(script_id, ())
+
+
 _SCRIPT_INDEX: Dict[str, NseScript] = {
     sc.id: sc for scs in _SERVICE_SCRIPTS.values() for sc in scs
 }
@@ -431,3 +443,158 @@ def parse_nmap_xml(xml_text: str) -> List[NseResult]:
                 out.append(NseResult(addr, None, "",
                                      sc.get("id", ""), (sc.get("output", "") or "").strip()))
     return out
+
+
+# --------------------------------------------------------------------------- #
+# what a script said
+# --------------------------------------------------------------------------- #
+# How these scripts begin when they found nothing, or could not look (the texts are
+# nmap 7.95's). It is no finding: an operator would read past it, and because a finding
+# is identified by its script, "appears to be clean" would keep last run's "appears to
+# be infected" alive. Only a known text is dropped; anything else a script says stays.
+NOTHING_FOUND: Dict[str, Tuple[str, ...]] = {
+    # Silent when nmap selects them by category. Naming a script raises its verbosity
+    # (nse_main.lua), and then these say so.
+    "http-iis-webdav-vuln": (
+        "Could not determine vulnerability", "WebDAV is DISABLED",
+        "WebDAV is ENABLED. Folder is NOT vulnerable", "WebDAV is ENABLED. Could not determine",
+        "WebDAV is ENABLED. Protected folder found but could not be exploited",
+        "WebDAV is ENABLED. No protected folder found"),
+    "http-malware-host": ("Host appears to be clean",),
+    "pjl-ready-message": ("No response from printer", "Error reading printer response"),
+    "smb-psexec": ("Can't find the service file",),
+    # Said however they were selected, most of them about nearly every host, web or SSH
+    # server.
+    "amqp-info": ("Unable to open connection", "ERROR: AMQP:handshake"),
+    "dns-brute": ("Can't guess domain", "DNS Brute-force hostnames: No results."),
+    "dns-nsec-enum": ("Can't determine domain", "No NSEC records found"),
+    "dns-nsec3-enum": ("Can't determine domain", "DNSSEC NSEC3 not supported"),
+    "http-csrf": ("Couldn't find any",),
+    "http-devframework": ("Couldn't determine the underlying framework",),
+    "http-dombased-xss": ("Couldn't find any",),
+    "http-errors": ("Couldn't find any",),
+    "http-feed": ("Couldn't find any",),
+    "http-server-header": ("<empty>",),            # it hides its banner, as it should
+    "http-stored-xss": ("Couldn't find any",),
+    "smb-enum-users": ("Couldn't find any",),
+    "sniffer-detect": ("Unknown (tests:",),
+    "ssh-auth-methods": ("Failed to connect",),
+    "ssh-publickey-acceptance": ("Accepted Public Keys: No public keys accepted",),
+    "ssh-run": ("Failed to specify credentials", "Failed to connect"),
+}
+# nmap's own words for a script that crashed.
+SCRIPT_CRASHED = "ERROR: Script execution failed"
+_NEEDS_SV = "depends on Nmap's service/version detection (-sV)"
+# These repeat the host's own words, and a page may well be titled "ERROR: ...".
+_ECHOES: FrozenSet[str] = frozenset({"banner", "http-title"})
+_VERDICT_RE = re.compile(
+    r"^[ \t]*(\S.*?)[ \t]*\n[ \t]*State: ((?:LIKELY |NOT )?VULNERABLE\b.*?|UNKNOWN\b.*?)[ \t]*$",
+    re.M)
+_CLEARED = "NOT VULNERABLE"
+_RISK_RE = re.compile(r"^[ \t]*Risk factor: (\w+)", re.M | re.I)
+_IDS_RE = re.compile(r"^[ \t]*IDs:(.*)$", re.M)
+_CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
+_LEVELS = (Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What a script says about one vulnerability, through nmap's vulns library."""
+    name: str
+    state: str           # "VULNERABLE", "VULNERABLE (Exploitable)", "LIKELY VULNERABLE", ...
+    risk: str            # "high" | "medium" | "low" | "" (not stated)
+    cves: Tuple[str, ...]
+
+    @property
+    def bad(self) -> bool:
+        return self.state.startswith(("VULNERABLE", "LIKELY"))
+
+    @property
+    def given(self) -> bool:
+        return self.bad or self.state.startswith(_CLEARED)
+
+
+def verdicts(output: str) -> List[Verdict]:
+    text = output or ""
+    starts = list(_VERDICT_RE.finditer(text))
+    out = []
+    for m, following in zip(starts, starts[1:] + [None]):
+        part = text[m.start():following.start() if following else len(text)]
+        risk, ids = _RISK_RE.search(part), _IDS_RE.search(part)
+        out.append(Verdict(m[1], m[2], risk[1].lower() if risk else "", tuple(sorted(
+            {c.upper() for c in _CVE_RE.findall(ids[1])})) if ids else ()))
+    return out
+
+
+def says_nothing(script_id: str, output: str) -> bool:
+    """True when a script's output reports no result at all (see NOTHING_FOUND), or
+    verdicts of which none is bad (nmap prints those with ``vulns.showall``)."""
+    text = (output or "").strip()
+    found = verdicts(text)
+    return (text in ("", "false") or text.startswith(NOTHING_FOUND.get(script_id, ()))
+            or bool(found) and not any(v.bad for v in found))
+
+
+def script_failed(script_id: str, output: str) -> bool:
+    """True when the output only says that the script could not do its work."""
+    text = (output or "").strip()
+    if script_id in _ECHOES:
+        return text.startswith(SCRIPT_CRASHED)
+    return text.startswith(("ERROR:", "Could not negotiate a connection")) or _NEEDS_SV in text
+
+
+def _level(verdict: Verdict, ratings: Iterable[str], exploited: bool) -> int:
+    """How bad it is that a script calls the host vulnerable, as an index of _LEVELS: the
+    risk it states or the CVSS `ratings` of its CVEs, whichever is worse, and medium
+    without either. "Likely" counts one step less; a hole that the script proved, or that
+    is `exploited` in the wild, is high at least."""
+    known = {verdict.risk, *ratings}
+    level = max((i for i, s in enumerate(_LEVELS) if s.value in known), default=1)
+    if verdict.state.startswith("LIKELY"):
+        return max(0, level - 1)
+    return max(level, 2) if exploited or "Exploitable" in verdict.state else level
+
+
+def judge(config, bad: List[Verdict], port: Optional[int],
+          proto: str = "tcp") -> Tuple[Severity, str, List[str]]:
+    """(severity, title, tags) for what one script calls vulnerable, the worst first."""
+    ratings: Dict[str, str] = {}
+    exploited = set()
+    try:
+        db = open_db(db_path_for(config))
+        if db is not None:
+            with db:
+                for cve in {c for v in bad for c in v.cves}:
+                    info = db.cve_info(cve)
+                    ratings[cve] = str(info["cvss_severity"] or "").lower() if info else ""
+                    exploited |= {cve} if db.kev_for(cve) else set()
+    except Exception as e:  # noqa: BLE001 — the script's own word is enough
+        log.warning("nse: no lookup in the vulnerability database: %s", e)
+    ranked = sorted(((_level(v, [ratings.get(c, "") for c in v.cves],
+                             bool(exploited & set(v.cves))), v) for v in bad),
+                    key=lambda pair: -pair[0])
+    level, worst = ranked[0]
+    title = (("Likely: " if worst.state.startswith("LIKELY") else "") + worst.name[:150]
+             + (f", and {len(bad) - 1} more" if len(bad) > 1 else "")
+             + (f" ({port}/{proto})" if port is not None else ""))
+    cves = list(dict.fromkeys(c for _, v in ranked for c in v.cves))
+    return (_LEVELS[level], title,
+            ["vuln"] + (["kev"] if exploited else []) + [f"cve:{c}" for c in cves])
+
+
+def record_verdict(store, script_id: str, host: str, ports: Iterable[int]) -> None:
+    """Keep on record (``stats["nse"]["verdicts"]``) that a script gave its verdict there,
+    whatever it was: only that tells "no longer vulnerable" from "did not run" in the next
+    comparison."""
+    record = store.annotation("nse") or {}
+    hosts = record.setdefault("verdicts", {}).setdefault(script_id, {})
+    hosts[host] = sorted({*hosts.get(host, ()), *ports})
+    store.annotate("nse", record)
+
+
+def already_reported(store, host: str, port, script_id: str) -> bool:
+    """Is there a finding from this script about this host (and port) already? Recon and
+    nse_enum may both have run it."""
+    return any(f.target == host and script_id in (f.tags or [])
+               and (port in (None, "") or f"port:{port}" in (f.tags or []))
+               for f in store.findings())
