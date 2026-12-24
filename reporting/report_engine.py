@@ -528,7 +528,7 @@ def _cve_status(r: dict) -> str:
     parts = ["reported by nuclei" if r["nuclei"] else "to verify"]
     for tag, text in _CVE_REMARKS:
         ports = r["remarks"][tag]
-        if tag == "tested-negative" and r["refuted"] and not r["nuclei"]:
+        if tag == "tested-negative" and r["refuted"]:
             parts = [text]
         elif ports:
             some = [] if set(r["ports"]) <= set(ports) else [p for p in ports if p]
@@ -580,8 +580,9 @@ def _cve_rows(findings: List[dict]) -> List[dict]:
                            for tag, ports in base["remarks"].items()}
         rows[(row["cve"], row["host"])] = base
     for r in rows.values():
-        tested = r["remarks"]["tested-negative"]
-        r["refuted"] = bool(tested) and not r["verified"] and set(r["ports"]) <= set(tested)
+        tested = r["remarks"]["tested-negative"]         # (nuclei found it: one says yes, one no)
+        r["refuted"] = bool(tested) and not (r["verified"] or r["nuclei"]) \
+            and set(r["ports"]) <= set(tested)
     out = sorted(rows.values(), key=lambda r: (
         0 if r["kev"] else 1, 0 if r["verified"] else 1, r["refuted"],
         -(r["epss"] if r["epss"] is not None else -1.0),
@@ -600,6 +601,16 @@ def _cve_rows(findings: List[dict]) -> List[dict]:
 
 
 _PORT_IN_TITLE = re.compile(r"\((\d{1,5}/(?:tcp|udp|sctp))\)")
+
+
+def _doubt(remarks: Dict[str, str]) -> str:
+    """The remark under a CVE that is one line for all its hosts: one that holds for some of
+    them only names them, or it would seem to clear the others too."""
+    if len(set(remarks.values())) == 1:
+        text = next(iter(remarks.values()))
+        return text[:1].upper() + text[1:]
+    some = [f"{host}: {text}" for host, text in remarks.items() if text]
+    return ". ".join(some[:4]) + (f". And {len(some) - 4} more" if len(some) > 4 else "")
 
 
 def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
@@ -628,11 +639,14 @@ def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
             if v and v not in g[name]:
                 g[name].append(v)
 
+    doubts: Dict[str, Dict[str, str]] = {}               # CVE -> host -> its remark or ""
+    for r in cves:
+        doubts.setdefault(r["cve"], {})[r["host"]] = (
+            r["status"] if any(r["remarks"].values()) and not r["verified"] else "")
     for r in cves:
         add(("cve", r["cve"]), "cve", r["cve"], r["severity"], r["host"], kev=r["kev"],
             epss=r["epss"], cvss=r["cvss"], verified=r["verified"], exploit=r["exploit"],
-            refuted=r["refuted"], note="" if r["verified"] or not any(r["remarks"].values())
-            else r["status"][:1].upper() + r["status"][1:])
+            refuted=r["refuted"], note=_doubt(doubts[r["cve"]]))
     for c in chains:
         add(("chain", c["title"] or c["rule"]), "chain", c["title"] or c["rule"],
             c["severity"], c["target"], kev=c["kev"])
@@ -1033,7 +1047,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         card["key"] = key
         if ip in twins:
             card["facts"].insert(0, {"k": "Same device as", "v": ", ".join(twins[ip])
-                                     + " (the same hardware address)"})
+                                     + " (probably: it has the same hardware address)"})
         hosts.append(card)
     overlay_factors = graded["factors"]
 

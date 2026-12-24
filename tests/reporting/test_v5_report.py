@@ -1485,13 +1485,14 @@ def test_a_device_at_two_addresses_is_counted_once_and_named():
     html, md = plain(eng.render_html(ctx)), eng.render_markdown(ctx)
     assert "Hosts up (4 devices)" in html and "| Hosts up | 5 (4 devices, some at two" in md
     note, = [n for n in ctx["coverage"]["notes"] if "hardware address" in n]
-    assert note.startswith("10.0.0.5 and 10.0.0.7 have") and "probably one device" in note
+    assert note.startswith("10.0.0.5 and 10.0.0.7 have") and "probably one device" in note \
+        and "ARP spoofing" in note                 # it can also be an attack
     gaps = {g["key"]: g["items"] for g in ctx["coverage"]["gaps"]}
     assert gaps["late"] == ["10.0.0.5 · the same device as 10.0.0.7"]
     assert gaps["sweep_no_answer"] == ["10.0.0.7 · the same device as 10.0.0.5"]
     for ip, other in (("10.0.0.5", "10.0.0.7"), ("10.0.0.7", "10.0.0.5")):
-        assert {"k": "Same device as", "v": f"{other} (the same hardware address)"} \
-            in _host(ctx, ip)["facts"]
+        said, = [f["v"] for f in _host(ctx, ip)["facts"] if f["k"] == "Same device as"]
+        assert said == f"{other} (probably: it has the same hardware address)"
     phones, = [c for c in ctx["topology"]["composition_legend"] if c["name"].startswith("Phones")]
     assert phones["count"] == 3                                 # two others, and this one once
     # nothing to add when every address is a device of its own
@@ -1635,6 +1636,31 @@ def test_a_cve_that_was_tested_and_not_confirmed_ranks_below_the_untested():
                               "configurations") and top[1]["note"] == ""
     for text in (plain(eng.render_html(ctx)), eng.render_markdown(ctx)):
         assert "only on specific platforms or configurations" in text
+
+
+def test_a_negative_test_on_one_host_does_not_clear_the_others():
+    one, two = _cve("CVE-2021-1", 22, "tested-negative"), _cve("CVE-2021-1", 22, host="10.0.0.21")
+
+    def note(*fs):
+        top = eng.build_context(run(findings=list(fs)))["exec_summary"]["top_risks"]
+        assert len(top) == 1
+        return top[0]["note"]
+
+    assert note(one, two) == note(two, one) == "10.0.0.20: tested, not confirmed"
+    assert note(one, dict(two, tags=one["tags"])) == "Tested, not confirmed"
+    proof = finding("c", "vuln_confirmed", "high", "10.0.0.21", "CVE-2021-1 CONFIRMED",
+                    module="red.cve_verify", tags=["vuln", "cve-verified", "cve:CVE-2021-1", "port:22"])
+    assert note(one, two, proof) == "10.0.0.20: tested, not confirmed"
+
+
+def test_what_nuclei_reported_is_not_ranked_down_by_another_check():
+    r = run(findings=[_cve("CVE-2021-1", 22, "tested-negative", epss="0.94"),
+                      finding("n", "nuclei_finding", "high", "10.0.0.20", "CVE-2021-1", module="red.pd_scan",
+                              tags=["vuln", "nuclei", "cve:CVE-2021-1", "port:22"]),
+                      _cve("CVE-2021-2", 22, epss="0.1")])
+    rows = eng.build_context(r)["prioritized"]
+    assert [v["cve"] for v in rows] == ["CVE-2021-1", "CVE-2021-2"]
+    assert rows[0]["status"] == "reported by nuclei; tested, not confirmed"
 
 
 # --------------------------------------------------------------------------- #

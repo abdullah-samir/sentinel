@@ -590,7 +590,7 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
     late = sorted(set(ips("late")) | set(ips("late", disc)), key=ip_sort_key)
     if late:
         gaps.append(_gap("late", f"{_plural(len(late), 'host')} appeared during the scan",
-                         "Not on the network when discovery ran. They were added and "
+                         "Nothing answered there when discovery ran. They were added and "
                          "scanned as well unless listed above.", with_twin(late)))
     gaps += _chain_gaps(stats, module_label)
     cve_facts, cve_gaps = _cve_coverage(stats)
@@ -645,7 +645,8 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
                      "from more than one MAC (see the findings).")
     for pair in one_device[:_MAX_PAIRS]:
         notes.append(f"{_and(sorted(pair, key=ip_sort_key))} have the same hardware address: "
-                     "probably one device that got a new address during the scan.")
+                     "probably one device that got a new address during the scan, so they are "
+                     "counted once. A Wi-Fi repeater or ARP spoofing can look the same.")
     for group in unclear_macs[:_MAX_PAIRS]:
         notes.append(f"{_and(sorted(group, key=ip_sort_key))} have the same hardware address: "
                      "a repeater may answer for the devices behind it, so they are counted one "
