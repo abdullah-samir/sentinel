@@ -1,11 +1,12 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Network: is there internet, through what, and what every network interface is doing."""
+"""Network: is there internet, through what, what to do when it is gone, when that was the case,
+and what every network interface is doing."""
 from __future__ import annotations
 
 from typing import List
 
 from dashboard.provisioning_discovery import PROV_UNIT
-from display import parts
+from display import net_sheets, parts
 from display import widgets as w
 from display.gfx import DIM, MUTED, OK, WARN, Canvas, choose, size_for, text_width
 from display.model import Link, Model
@@ -21,7 +22,9 @@ def _why(m: Model) -> str:
     """What to add to "none" or "not known", "" for nothing."""
     said = m.network.internet
     if said == "sign in":
-        return "This network wants a sign-in on a web page. The Pi cannot do that."
+        return net_sheets.MISSING[said]
+    if said == "no" and m.fault:
+        return net_sheets.MISSING.get(m.fault, "")
     if said == "no":
         return "The Pi is connected, but the internet does not answer." if m.online else \
             "The Pi is not connected to any network."
@@ -42,9 +45,16 @@ class NetworkPage(Page):
         up = next((link for link in n.links if link.uplink), None)
         out = [Block("internet", 48 if up else 20, lambda c, box, look: self._internet(
             c, box, m, up))]
-        why = _why(m)
-        if why:
-            out.append(parts.text("why", why))
+        how, why = net_sheets.outcome(m, clock), _why(m)
+        if net_sheets.working(m):
+            out.insert(0, net_sheets.progress(m, clock))
+        else:
+            if how is not None:
+                out.append(net_sheets.result(how))
+            elif why:
+                out.append(parts.text("why", why))
+            out += net_sheets.restart_rows(m)
+        out += net_sheets.dropout_rows(m, clock)
         rows = [("Address", up.address)] if up and up.address else []
         rows += [("Router", n.gateway)] if n.gateway else []
         rows += [("DNS" if i == 0 else "", address) for i, address in enumerate(n.dns)]
@@ -56,6 +66,9 @@ class NetworkPage(Page):
         if n.links:
             out.append(parts.heading("interfaces", "Interfaces"))
         return out + parts.some(n.links, MOST, self._link, rest="{} more interfaces")
+
+    def moving(self, m: Model) -> float:
+        return 4.0 if net_sheets.working(m) else 0.0
 
     @staticmethod
     def _link(i: int, link: Link) -> Block:

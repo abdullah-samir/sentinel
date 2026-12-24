@@ -59,8 +59,13 @@ The pages, in this order:
 * **History**: the last 15 scans. OK opens one, with *Findings* and *Scan again*.
 * **Planned**: the scans of the dashboard's schedule, the next one first, and *Start it now*. Plans
   are made and changed in the dashboard.
-* **Network**: internet, Wi-Fi signal, addresses and every interface. The page sends no packet;
-  whether the internet works is known only while the provisioning service runs.
+* **Network**: internet, Wi-Fi signal, addresses and every interface. Whether the internet works is
+  known only while the provisioning service runs. Without internet the page says what is missing: no
+  network, no address from the router, a router that does not answer, no internet behind it, or only
+  names (DNS). **Restart** (hold OK) brings the connection back without a restart of the Pi; it has
+  to be installed once ([deploy/README.md](../deploy/README.md#restart-network-on-the-panel)).
+  *Dropouts* counts the times without internet: the number today, the last three, and with OK the
+  last twenty with what was missing.
 * **Provisioning** and **Hotspot**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.
 * **Data**: how old the data is that scans compare with, *Update now*, and which tools can run.
@@ -111,11 +116,27 @@ Only `display/actions.py` and `display/actions_pi.py` change anything outside th
   the unit `sentinel-panel.service` these three things. A scan started from the panel runs in the
   same unit, so it has the same permission. After *Shut down*, unplug the Pi only when its green
   light has gone out.
+* **Restart** on the page Network starts `sentinel-network-restart.service`, a part of its own that
+  works as root and takes nothing from the panel. It goes up in steps and stops at the first that
+  helps: the uplink connects again; the network services restart; the driver of the built-in
+  Wi-Fi is loaded again. The page shows the step, the time and the result, also after a restart of
+  the panel. While a scan or an update of the data runs, a question comes first, because both use
+  the network. The rule is `deploy/polkit/52-sentinel-panel-network.rules`: only this unit, only its
+  start. A network that is saved is never changed by it.
 * **The end of a scan.** While one runs, whoever started it, holding OK for 1.5 s asks it to
   stop, as the dashboard's Stop button and `sentinel stop` do. The panel says "Stopping" until
   the tool that is running lets go; what the scan has found by then is kept.
 
 What the panel did, and what went wrong, is in its log: `journalctl -u sentinel-panel`.
+
+**The record of dropouts** is kept by the panel whatever page is open, also while the screen is
+dark and on a read-only panel. It has times, lengths and what was missing, and no name or address of
+a network. What is over within 20 seconds is no dropout, nor is a *Restart*, nor the first two
+minutes after the start of the Pi. The SD card is written to when one begins, every five minutes
+while it lasts, and when it ends. It comes from what the panel reads anyway, with one exception:
+while the router answers but the internet does not, the panel opens a connection to two public
+addresses and looks up one name, once a minute at most. Nothing else can tell "no internet" from "no
+names".
 
 A button that is down when the panel starts, or for more than ten seconds, counts as stuck: it
 is ignored until it has been up for a second, and the System page names it.
@@ -200,7 +221,9 @@ runs on a read-only panel. Add a scene to a file `preview_<name>.py` and look at
 | `report_sheets.py` | a finding, a device, a whole scan |
 | `overlays.py` | the question, messages, join code, set-up, ambient page |
 | `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
+| `net_sheets.py` | Restart network: the row, its steps, the result; the list of dropouts |
 | `actions.py`, `actions_pi.py` | everything that changes something |
+| `dropouts.py` | the record of the times without internet, in `data/state/panel_dropouts.json` |
 | `prefs.py` | the panel's own settings, in `data/state/panel_prefs.json` |
 | `gfx.py`, `widgets.py`, `words.py` | drawing and wording |
 | `preview.py`, `preview_*.py` | pictures of every page and state |

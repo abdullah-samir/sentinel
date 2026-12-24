@@ -340,6 +340,33 @@ class Network:
 
 
 @dataclass(frozen=True)
+class Repair:
+    """"Restart network": the one that runs, or how the last one went. The times are
+    time.monotonic(), as the root part notes them (display/facts_net.py)."""
+    installed: bool = False                     # can it be started at all?
+    step: str = ""                              # what it does now: "reconnect", "services",
+    #                                             "driver", "hotspot"; "" = it does not run
+    since: float = 0.0
+    step_since: float = 0.0
+    tried: Tuple[str, ...] = ()                 # the steps so far, also the present one
+    cable: bool = False                         # the way to the internet is a cable
+    helped: str = ""                            # the step that brought the internet back
+    fault: str = ""                             # ... or what was still missing at the end
+    seconds: int = 0                            # how long it took
+    ended: Optional[float] = None               # None = none has run since the Pi has started
+    no_hotspot: bool = False                    # one that was up did not come back in time
+
+
+@dataclass(frozen=True)
+class Dropout:
+    """A time without internet."""
+    since: datetime
+    seconds: Optional[int] = None               # None = it still lasts
+    kinds: Tuple[str, ...] = ()                 # what was missing, the longest first: "link",
+    #                                             "address", "router", "internet", "names", ...
+
+
+@dataclass(frozen=True)
 class Service:
     unit: str
     title: str
@@ -410,7 +437,8 @@ class Job:
         return {"provisioning": "Busy: Provisioning", "mgmt": "Busy: Hotspot",
                 "scan": "Busy: starting a scan", "stop": "Busy: stopping a scan",
                 "update": "Busy: updating data", "restart": "Busy: restarting",
-                "power": "Busy: shutting down"}.get(self.what, "Busy")
+                "power": "Busy: shutting down", "network": "Busy: network"}.get(
+                    self.what, "Busy")
 
 
 @dataclass(frozen=True)
@@ -448,6 +476,10 @@ class Model:
     planned: Tuple[Planned, ...] = ()                   # the next first
     air: Optional[Air] = None
     network: Network = Network()
+    fault: str = ""                                     # what the internet lacks now, as in
+    #                                                     Dropout.kinds; "" = nothing, or unknown
+    repair: Repair = Repair()
+    dropouts: Tuple[Dropout, ...] = ()                  # the newest first
     services: Tuple[Service, ...] = ()
     feeds: Tuple[Feed, ...] = ()
     updating: Optional[datetime] = None                 # since when somebody refreshes them

@@ -24,7 +24,7 @@ import pytest
 
 _NEVER = {"sudo", "nmap", "nuclei", "httpx", "tlsx", "ping", "arping", "zeek", "suricata",
           "suricata-update", "kismet", "dumpcap", "tcpdump", "airodump-ng", "airmon-ng",
-          "aireplay-ng", "hostapd", "dnsmasq", "nft"}
+          "aireplay-ng", "hostapd", "dnsmasq", "nft", "modprobe", "rmmod"}
 _NOT_WITH = {                                     # looking is fine, changing is not
     "tshark": {"-i"},
     "ip": {"add", "del", "delete", "set", "flush", "replace", "change"},

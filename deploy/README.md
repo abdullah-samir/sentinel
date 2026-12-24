@@ -295,6 +295,60 @@ journalctl -u sentinel-panel                    # what it did, and what went wro
 - `SENTINEL_PANEL_READONLY=1` in `deploy/sentinel.env` makes it show everything and change
   nothing. `SENTINEL_TFT_SPEED_HZ` lowers the clock of the screen's bus for long wires.
 
+### Restart network on the panel
+When the internet is gone but the Pi is fine, **Restart** on the panel's page *Network* (hold OK)
+brings the connection back without a restart of the whole Pi. It needs three files of root's, which
+**nothing installs by itself**. Read them first; then:
+```
+cd /home/sentinel/sentinel
+sudo install -D -o root -g root -m 0755 -t /usr/local/libexec deploy/sentinel-network-restart
+sudo install -o root -g root -m 0644 deploy/systemd/sentinel-network-restart.service /etc/systemd/system/
+sudo install -o root -g root -m 0644 deploy/polkit/52-sentinel-panel-network.rules /etc/polkit-1/rules.d/
+sudo systemctl daemon-reload
+```
+There is nothing to enable: it runs only when it is started. The row on the panel works within a
+minute. Repeat the first line after an update of Sentinel that changed the script; the unit runs that
+copy on purpose, never the one in the Sentinel folder, which is not root's. By hand, and to see
+what it did:
+```
+sudo systemctl start sentinel-network-restart     # returns when it is done
+journalctl -u sentinel-network-restart            # the steps, without names of networks
+```
+Try it once while somebody is near the Pi: it cuts the connection it repairs.
+
+It goes up in steps, and stops as soon as an address, the router, the internet and names are all
+there:
+
+| Step | What it does | At most | What else notices it |
+|---|---|---|---|
+| 1. Connect again | `nmcli connection up` for the network in use, else the saved ones in their order | 40 s | nothing: other adapters, hotspots and a scan that listens go on. Only a hotspot on the uplink's own adapter ends |
+| 2. Restart services | `wpa_supplicant` and `NetworkManager` | 60 s | every hotspot drops out; `sentinel-mgmt-ap` and `sentinel-provisioning` raise theirs again: they look every 5 s. An adapter in monitor mode is handed back to its scan after some seconds |
+| 3. Reload the driver | takes `brcmfmac` out and loads it again | 60 s | only the built-in Wi-Fi. Left out when the uplink is another adapter or a cable, when a hotspot runs on the same chip, or when the router answers and the fault lies behind it |
+
+- **Why step 1 is often enough.** After four failed attempts (a router that gives no address counts:
+  45 s each) NetworkManager stops trying that network for 300 s. The block only concerns connecting
+  by itself; a request to connect is not held back by it, and a success resets it.
+- **It changes nothing that is saved**: no network, password, address, route or DNS setting, no
+  firewall rule, nothing of Tailscale or the tunnels (they reconnect by themselves). It never uses
+  a network that is set not to connect automatically, unless it is in use just then.
+- **Left out on purpose:** `nmcli networking off/on` and `nmcli radio wifi off/on`, because
+  NetworkManager remembers "off" across a restart of the Pi, so that a run that is cut off in
+  between would leave the Pi offline for good; and `nmcli device connect`, because it creates a new
+  saved network when it finds none.
+- **Cut off in the middle:** the unit's `ExecStopPost` loads a driver that was taken out, and so
+  does the next run. systemd finishes a restart of a service by itself. A restart of the Pi starts
+  with everything as it was saved.
+- To find out what is missing it asks `connectivitycheck.gstatic.com` for an empty page and opens
+  a connection to 1.1.1.1 and 8.8.8.8. How far it got is in `/run/sentinel-network/state.json`.
+
+To remove it:
+```
+sudo rm /etc/polkit-1/rules.d/52-sentinel-panel-network.rules \
+        /etc/systemd/system/sentinel-network-restart.service \
+        /usr/local/libexec/sentinel-network-restart
+sudo systemctl daemon-reload
+```
+
 ## Security (read this)
 This deployment is **public + network-scan-capable + unattended**. Therefore:
 - **Use a long, random admin password** (e.g. `openssl rand -base64 24`). Anyone who

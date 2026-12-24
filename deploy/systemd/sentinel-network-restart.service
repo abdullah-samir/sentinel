@@ -1,0 +1,32 @@
+[Unit]
+# Sentinel: "Restart network" on the front panel. Brings the internet connection back in steps:
+# the uplink connects again; wpa_supplicant and NetworkManager are restarted; the driver of the
+# built-in Wi-Fi is loaded again. It stops at the first step that helps.
+# NOT INSTALLED BY ANYTHING. It runs only when it is started, by hand or with the panel
+# (deploy/polkit/52-sentinel-panel-network.rules), and has nothing to enable. See
+# "Restart network on the panel" in deploy/README.md.
+Description=Sentinel: restart of the network connection
+Documentation=file:/home/sentinel/sentinel/deploy/README.md
+# No After=, Wants= or Requires= on NetworkManager: this unit restarts it, and would be drawn
+# into that restart.
+
+[Service]
+Type=oneshot
+# nmcli, a restart of two services, the driver of the Wi-Fi: only root may do these.
+User=root
+# A copy that belongs to root. NEVER point this at the one in the Sentinel folder: whoever can
+# write there would be root. It takes no arguments and reads no settings.
+ExecStart=/usr/local/libexec/sentinel-network-restart
+# However it ended: a driver that was taken out is loaded again.
+ExecStopPost=/usr/local/libexec/sentinel-network-restart put-back
+# It ends by itself after about four minutes at most. This is for something that hangs.
+TimeoutStartSec=300
+# How far it got, for the panel. Stays until the Pi restarts.
+RuntimeDirectory=sentinel-network
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
