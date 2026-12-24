@@ -34,27 +34,40 @@
 </div>
 {% endmacro %}
 
-{# A module's findings as one collapsible card. #}
+{# In a damaged run file a severity can be anything. #}
+{% macro sev_name(sev) %}{{ sev if sev in ('critical', 'high', 'medium', 'low') else 'unrated' }}{% endmacro %}
+
+{# Findings of one severity (or "informational") behind a line that opens them. #}
+{% macro fold(findings, kind, color='') %}
+<details class="more finds"><summary>{% if color %}<span class="dot" style="background:{{ color }}"></span> {% endif %}{{ findings | length }} {{ kind }} finding{{ '' if findings | length == 1 else 's' }}</summary>
+  {% for f in findings %}
+  {{ finding(f) }}
+  {% endfor %}
+</details>
+{% endmacro %}
+
+{# A module's findings as one card; closed at first, like the hosts. #}
 {% macro group(g) %}
 <section class="host" data-module="{{ g.module }}">
-  <div class="hh">
+  <details class="card">
+  <summary class="hh">
     <span class="ip">{{ g.label }}</span>
     {{ chip(g.worst, g.worst_color) }}
     <span class="muted">{{ g.count }} finding{{ '' if g.count == 1 else 's' }}</span>
     <span class="muted mono">{{ g.module }}</span>
-    <button type="button" class="collapse-btn" aria-label="Toggle group" aria-expanded="true">–</button>
-  </div>
+  </summary>
   <div class="host-body">
     {% for f in g.findings[:6] %}
     {{ finding(f, true) }}
     {% endfor %}
     {% if g.findings | length > 6 %}
-    <details class="more"><summary>{{ g.findings | length - 6 }} more</summary>
+    <details class="more finds"><summary>{{ g.findings | length - 6 }} more</summary>
       {% for f in g.findings[6:] %}
       {{ finding(f, true) }}
       {% endfor %}
     </details>
     {% endif %}
   </div>
+  </details>
 </section>
 {% endmacro %}

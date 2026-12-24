@@ -79,17 +79,24 @@
   .controls input[type=search]{background:var(--surface-1);border:1px solid var(--border);color:var(--ink);border-radius:8px;padding:9px 11px;min-width:220px;font:inherit;flex:1}
   .sev-filter,.tool-actions{display:flex;gap:8px;flex-wrap:wrap}
   .sev-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:999px;padding:5px 11px;font-size:13px;background:var(--surface-1);cursor:pointer}
-  .tool-actions button,.collapse-btn{background:var(--surface-1);border:1px solid var(--border);color:var(--ink);border-radius:8px;padding:8px 11px;font:inherit;cursor:pointer}
+  .tool-actions button{background:var(--surface-1);border:1px solid var(--border);color:var(--ink);border-radius:8px;padding:8px 11px;font:inherit;cursor:pointer}
   #f-count{font-size:13px}
   /* hosts + findings */
   .host{padding:16px;margin-bottom:14px}
-  .host .hh{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-bottom:6px}
+  .host .hh{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+  /* the line that opens a card: all of it can be pressed */
+  .card>.hh{margin:-16px;padding:16px;border-radius:12px;list-style:none}
+  .card>.hh::-webkit-details-marker{display:none}
+  .card>.hh::before{content:"";width:0;height:0;border:5px solid transparent;border-left:8px solid var(--cyan);border-right:0}
+  .card[open]>.hh::before{transform:rotate(90deg)}
+  .card>.hh:hover{background:var(--surface-1)}
+  .card>.host-body{margin-top:22px}
+  .sevs{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+  .finds>summary .dot{display:inline-block;margin:0 2px}
+  .finds .finding:first-of-type{margin-top:8px}
   .host .ip{font-family:var(--mono);font-size:16px;font-weight:700}
   .gbadge{font-weight:800;border-radius:8px;padding:2px 10px;color:#0E1420;font-size:15px}
   .gbadge.none{background:none;border:1px dashed var(--border-strong);color:var(--muted);font-size:12px;font-weight:600}
-  .collapse-btn{display:none;margin-left:auto;width:32px;height:32px;padding:0;font-size:16px;line-height:1}
-  html.js .collapse-btn{display:inline-block}
-  .host.collapsed .host-body{display:none}
   .finding{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--border)}
   .f-body{min-width:0;flex:1}
   .chip{display:inline-block;flex:none;align-self:flex-start;color:#0E1420;font-weight:700;font-size:12px;border-radius:6px;padding:2px 8px;min-width:62px;text-align:center}
@@ -122,10 +129,9 @@
     --ink:#142033; --muted:#55627A; --cyan:#0B6E8A; --bar:#1976A8; --warn:#A85A00;}
     body{-webkit-print-color-adjust:exact;print-color-adjust:exact;font-size:12px}
     .wrap{max-width:none;padding:0}
-    .controls,.collapse-btn,.noprint{display:none !important}
+    .controls,.noprint,.card>.hh::before{display:none !important}
     .print-only{display:block}
-    .host-body{display:block !important}              /* expand collapsed cards */
-    details::details-content{display:block;content-visibility:visible}
+    details::details-content{display:block;content-visibility:visible}    /* paper opens nothing */
     pre{max-height:none !important;overflow:visible !important}
     .scroll{overflow:visible}
     .finding,tr,.kpi,.gap{break-inside:avoid;page-break-inside:avoid}
@@ -402,6 +408,7 @@
   <!-- Hosts, in address order -->
   <div class="sec" id="hosts">
     <h2>Findings by host</h2>
+    {% if hosts %}<p class="muted small noprint">Select a host to see its ports and findings.</p>{% endif %}
     {% for h in hosts %}
     {% include '_host.html.j2' %}
     {% else %}
@@ -677,13 +684,27 @@
   try { DATA = JSON.parse(document.getElementById("sentinel-data").textContent); } catch (e) {}
   var byId = {};
   DATA.findings.forEach(function(f){
-    f._s = ((f.host||"")+" "+(f.module||"")+" "+(f.title||"")+" "+(f.detail||"")+" "+(f.evidence||"")).toLowerCase();
+    f._own = ((f.module||"")+" "+(f.title||"")+" "+(f.detail||"")+" "+(f.evidence||"")).toLowerCase();
+    f._s = (f.host||"").toLowerCase()+" "+f._own;
     byId[f.id] = f;
   });
 
   var search = document.getElementById("f-search");
   var counter = document.getElementById("f-count");
   var sevBoxes = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
+
+  // What the search opened closes again when it no longer matches. What the reader opened
+  // stays open, and what they closed stays closed until they search for something else.
+  function reveal(d, on){
+    if (on && !d.open && !d._shut){ d.open = true; d._auto = true; }
+    else if (!on && d._auto){ d.open = false; d._auto = false; }
+  }
+  each("details > summary", function(s){
+    s.addEventListener("click", function(){
+      s.parentNode._shut = s.parentNode.open;           // still as it was before the click
+      for (var d = s.parentNode; d; d = d.parentElement.closest("details")) d._auto = false;
+    });
+  });
 
   function apply(){
     var q = (search && search.value || "").trim().toLowerCase();
@@ -698,6 +719,9 @@
       var txt = ids.map(function(i){ return byId[i] ? byId[i]._s : ""; }).join(" ").trim() || (el.textContent||"").toLowerCase();
       var vis = (active[el.getAttribute("data-sev")] !== false) && (!q || (card && card._hit) || txt.indexOf(q) !== -1);
       el.classList.toggle("filtered", !vis);
+      // the address of a host heads its card already; in other cards it is on each finding
+      var said = card && card.hasAttribute("data-host") ? "_own" : "_s";
+      el._match = vis && !!q && ids.some(function(i){ return (byId[i] ? byId[i][said] : txt).indexOf(q) !== -1; });
       if (vis) ids.forEach(function(i){ shown[i] = 1; });
     });
     each(".host", function(card){
@@ -706,33 +730,36 @@
       if (!narrowed) vis = true;
       card.classList.toggle("filtered", !vis);
       if (vis && card.hasAttribute("data-host")) shownHosts++;
-      // a match inside a closed list must be visible
-      if (q) each("details.more", function(d){ if (d.querySelector(".finding:not(.filtered)")) d.open = true; }, card);
+      // a match must be visible: it opens the card, and the list that has the finding
+      each("details.card", function(d){ reveal(d, vis && !!q); }, card);
+      each("details.finds", function(d){
+        var match = false, left = false;
+        each(".finding", function(f){ match = match || f._match; left = left || !f.classList.contains("filtered"); }, d);
+        reveal(d, match);
+        d.classList.toggle("filtered", !left);
+      }, card);
     });
     if (counter) counter.textContent = Object.keys(shown).length + " findings · " + shownHosts + " hosts";
   }
-  window.addEventListener("beforeprint", function(){ each("details", function(d){ d.open = true; }); });
+  window.addEventListener("beforeprint", function(){
+    each("details:not([open])", function(d){ d.open = d._print = true; });
+  });
+  window.addEventListener("afterprint", function(){
+    each("details", function(d){ if (d._print) d.open = d._print = false; });
+  });
 
-  if (search) search.addEventListener("input", apply);
+  if (search) search.addEventListener("input", function(){
+    each(".host details", function(d){ d._shut = false; });
+    apply();
+  });
   sevBoxes.forEach(function(b){ b.addEventListener("change", apply); });
 
-  each(".collapse-btn", function(btn){
-    btn.addEventListener("click", function(){
-      var h = btn.closest(".host"), c = h.classList.toggle("collapsed");
-      btn.textContent = c ? "+" : "–";
-      btn.setAttribute("aria-expanded", c ? "false" : "true");
-    });
-  });
-  function setAll(coll){
-    each(".host", function(h){
-      h.classList.toggle("collapsed", coll);
-      var b = h.querySelector(".collapse-btn");
-      if (b){ b.textContent = coll ? "+" : "–"; b.setAttribute("aria-expanded", coll ? "false":"true"); }
-    });
+  function setAll(open){
+    each(".host .card, .host .finds", function(d){ d.open = open; d._shut = !open; d._auto = false; });
   }
   var ea = document.getElementById("expand-all"), ca = document.getElementById("collapse-all");
-  if (ea) ea.addEventListener("click", function(){ setAll(false); });
-  if (ca) ca.addEventListener("click", function(){ setAll(true); });
+  if (ea) ea.addEventListener("click", function(){ setAll(true); });
+  if (ca) ca.addEventListener("click", function(){ setAll(false); });
 
   function keyOf(cell, type){
     if (!cell) return "";

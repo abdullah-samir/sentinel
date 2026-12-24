@@ -13,6 +13,7 @@
 {% macro mark(name, sign) %}<span class="tp-sample" aria-hidden="true"><i class="tp-mark {{ name }}">{{ sign }}</i></span>{% endmacro %}
 {% macro tag(word, cls='') %}<span class="tp-sample" aria-hidden="true"><i class="tp-tag is-{{ word|lower }} {{ cls }}">{{ word }}</i></span>{% endmacro %}
 
+{% block authors %}Malak Mohamed, Abdullah Samir{% endblock %}
 {% block content %}
 {% set run = topo.run %}
 {% set following = active and (not pinned_run or (run and run.running)) %}{# a chosen scan changes only while it runs #}
