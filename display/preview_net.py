@@ -51,9 +51,11 @@ def add(show, over) -> None:
         return replace(base or gone("address"), job=Job("network", began), repair=replace(
             ready, step=step, since=began, step_since=CLOCK.t - 4, tried=(*tried, step), **more))
 
-    def at_the_end(sheet, m):
+    def on_the_row(sheet, m):
+        """The sheet after DOWN was pressed until its row is highlighted."""
         for _ in range(9):
-            Layout(sheet.blocks(m, CLOCK)).move(sheet.view, 1)
+            if sheet.view.focus != "restart":
+                Layout(sheet.blocks(m, CLOCK)).move(sheet.view, 1)
         return sheet
 
     ended = {"ended": CLOCK.t - 5}
@@ -76,19 +78,25 @@ def add(show, over) -> None:
             helped="services")))
     show("network-restart-helped", "network", replace(quiet, repair=replace(
         ready, helped="reconnect", seconds=6, tried=("reconnect",), **ended)))
-    show("network-restart-helped-no-hotspot", "network", replace(quiet, repair=replace(
-        ready, helped="services", seconds=52, no_hotspot=True, **ended)))
-    for fault in ("link", "address", "router", "internet", "names"):
-        show(f"network-restart-failed-{fault}", "network", gone(fault, fault=fault, seconds=171,
-                                                                **ended))
+    away = replace(MODEL.mgmt, label="NO HOTSPOT", level="warn", clients=None)
+    show("network-restart-helped-no-hotspot", "network", replace(quiet, mgmt=away, repair=replace(
+        ready, helped="services", seconds=52, no_hotspot=True, **ended)), offset=60)
+    for fault in ("link", "address", "router", "internet", "names", "services", "adapter"):
+        show(f"network-restart-failed-{fault}", "network", gone(
+            fault if fault in net_sheets.SHORT else "link", fault=fault, seconds=171, **ended))
     show("network-restart-cut-off", "network", gone("link", fault="cut off", **ended))
     over("network-restart-ask", net_sheets.Ask, scanning)
     both = replace(scanning, updating=NOW - timedelta(minutes=2))
-    over("network-restart-ask-holding", lambda: at_the_end(net_sheets.Ask(), both), both, held=.6)
+    over("network-restart-ask-holding", lambda: on_the_row(net_sheets.Ask(), both), both, held=.6)
     over("network-restart-how", net_sheets.NotInstalled, fine)
     over("network-restart-refused", lambda: Message("Not restarted", (
         "The system does not allow the panel to do this.",
         f"How to allow it: {actions_pi.NETWORK_RULES}")))
+    for name, m in (("good", replace(quiet, repair=replace(ready, helped="services", seconds=24,
+                                                           **ended))),
+                    ("bad", gone("address", fault="address", seconds=171, **ended))):
+        over(f"network-restart-end-{name}", lambda m=m: net_sheets.at_the_end(
+            net_sheets.outcome(m, CLOCK)), m)
     show("network-dropouts", "network", gone("address"), offset=90)
     over("network-dropouts-all", net_sheets.Dropouts, gone("address"))
     show("network-unread", "network", replace(gone("link"), network=Network(),
@@ -99,6 +107,8 @@ def add(show, over) -> None:
         name, m = fault.replace(" ", "-"), gone(fault)
         show(f"system-internet-{name}", "system", m)
         over(f"idle-internet-{name}", Idle, m)
+    show("system-internet-long-gone", "system", replace(gone("link"), dropouts=(
+        Dropout(NOW - ago("960:00"), None, ("link",)),)))
     show("system-internet-reconnecting", "system", at_work("services", "reconnect", after=47))
     show("system-internet-unknown", "system", replace(fine, network=replace(
         NETWORK, internet="")))

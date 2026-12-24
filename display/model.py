@@ -508,8 +508,9 @@ class Model:
     planned: Tuple[Planned, ...] = ()                   # the next first
     air: Optional[Air] = None
     network: Network = Network()
-    fault: str = ""                                     # what the internet lacks now, as in
-    #                                                     Dropout.kinds; "" = nothing, or unknown
+    fault: Optional[str] = None                         # what the internet lacks now, as in
+    #                                                     Dropout.kinds; "" = nothing, None =
+    #                                                     nobody knows
     repair: Repair = Repair()
     dropouts: Tuple[Dropout, ...] = ()                  # the newest first
     services: Tuple[Service, ...] = ()

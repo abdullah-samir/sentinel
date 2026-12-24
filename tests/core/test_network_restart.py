@@ -1,9 +1,11 @@
 """deploy/sentinel-network-restart against a made-up Pi: its adapters, NetworkManager, the
 services that own the hotspots, and a clock that does not wait."""
 import ast
+import ctypes
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -27,7 +29,8 @@ def load():
 
 
 class Pi:
-    """`fault` is what is wrong with the uplink until the step `cure` was taken."""
+    """`fault` is what is wrong with the uplink until the step `cure` was taken. `others` says the
+    same of adapters with which it is something else."""
 
     def __init__(self, module, root, fault="address", cure="reconnect"):
         self.m, self.root, self.fault, self.cure = module, root, fault, cure
@@ -37,9 +40,18 @@ class Pi:
         self.known = {"wlan0", "wlan1", "wlan2"}
         self.up = {}                    # adapter -> [profile, id of the attempt, since when]
         self.adapters = {}
-        self.owners = {}                # services that run -> what they last looked for
+        self.others, self.metrics = {}, {}
+        self.listeners = set()          # adapters that a program listens on
+        self.modules = {"brcmfmac_cyw", "brcmfmac"}
+        self.owners = {}                # services that run -> the hotspot each of them owns
+        self.owners_late = 0            # how much later than the uplink they raise it again
         self.refuse = set()             # profiles that cannot be used
+        self.blocked = set()            # names that a filter does not answer
         self.pending = None             # an attempt that begins soon
+        self.events = []                # (when, what) else happens meanwhile
+        self.takes = {}                 # how long a command takes, by its first words
+        self.late = 0                   # ... of that, what is left when nobody waits any more
+        self.networks_at = self.hotspots_at = None      # when they come up by themselves
         self.taken_out = 0
         self.profiles = {
             HOME: dict(type="802-11-wireless", auto="yes", rank=0, used=900, name=NETWORK_NAME,
@@ -59,6 +71,8 @@ class Pi:
     def plug(self, name, driver, wireless=True):
         at = self.root / "sys/class/net" / name
         (at / "device/driver").mkdir(parents=True)
+        self.index = getattr(self, "index", 1) + 1
+        (at / "ifindex").write_text(f"{self.index}\n")
         if driver:
             module = self.root / "sys/module" / driver
             (module / "holders").mkdir(parents=True, exist_ok=True)
@@ -72,7 +86,6 @@ class Pi:
         (at / "carrier").write_text("0\n")
 
     def unplug(self, name):
-        import shutil
         shutil.rmtree(self.root / "sys/class/net" / name)
         self.adapters.pop(name)
         self.up.pop(name, None)
@@ -80,6 +93,9 @@ class Pi:
     def tick(self, seconds):
         self.t += seconds
         lines = ["Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask"]
+        for event in [e for e in self.events if self.t >= e[0]]:
+            self.events.remove(event)
+            event[1]()
         if self.pending and self.t >= self.pending[0]:
             self.activate(*self.pending[1:])
             self.pending = None
@@ -90,10 +106,29 @@ class Pi:
             at = self.root / "sys/class/net" / name
             (at / "operstate").write_text("up\n" if state >= 70 else "dormant\n")
             if state == 100 and self.profile(name)["mode"] != "ap":
-                lines += [f"{name}\t00000000\t010200C0\t0003\t0\t0\t600\t00000000",
-                          f"{name}\t000200C0\t00000000\t0001\t0\t0\t600\t00FFFFFF"]
+                metric = self.metric(name)
+                lines += [f"{name}\t00000000\t010200C0\t0003\t0\t0\t{metric}\t00000000",
+                          f"{name}\t000200C0\t00000000\t0001\t0\t0\t{metric}\t00FFFFFF"]
         (self.root / "proc/net").mkdir(parents=True, exist_ok=True)
         (self.root / "proc/net/route").write_text("\n".join(lines) + "\n")
+        rows = ["sk               RefCnt Type Proto  Iface R Rmem   User   Inode"]
+        for name in sorted(self.adapters):
+            index = (self.root / "sys/class/net" / name / "ifindex").read_text().strip()
+            for kind in ("888e", "0003") if name in self.listeners else ("888e",):
+                rows.append(f"0000000000000000 3      3    {kind}   {index}     1 0      0      7")
+        (self.root / "proc/net/packet").write_text("\n".join(rows) + "\n")
+
+    def metric(self, name):
+        return self.metrics.get(name, 100 if name == "eth0" else 600)
+
+    def way(self):
+        """The adapter that is used for the internet, as the kernel sees it."""
+        return min((n for n in self.up if n in self.adapters and self.state(n) == 100
+                    and self.profile(n)["mode"] != "ap"), key=lambda n: (self.metric(n), n),
+                   default="")
+
+    def wrong(self):
+        return self.others.get(self.way(), self.fault)
 
     # NetworkManager and the services
 
@@ -105,10 +140,10 @@ class Pi:
             return 0
         if name not in self.up:
             return 30 if name != "eth0" or self.adapters[name].get("carrier") else 20
-        waited = self.t - self.up[name][2]
-        if self.profile(name)["mode"] == "ap" or self.fault not in ("link", "address"):
+        waited, fault = self.t - self.up[name][2], self.others.get(name, self.fault)
+        if self.profile(name)["mode"] == "ap" or fault not in ("link", "address"):
             return 50 if waited < 2 else 70 if waited < 4 else 100
-        if self.fault == "link":
+        if fault == "link":
             limit, late = 25, 50
         else:
             limit, late = 48, 70
@@ -124,20 +159,24 @@ class Pi:
             del self.up[at]
         self.count += 1
         self.up[name] = [uuid, f"/ActiveConnection/{self.count}", self.t]
+        self.metrics.pop(name, None)    # "device modify" is for the connection that is up
 
     def by_themselves(self):
         """What happens after a restart without being asked for."""
-        if not getattr(self, "fresh", False) or self.t < self.ready + 3:
-            return
-        for uuid, p in self.profiles.items():
-            free = [n for n in sorted(self.adapters) if n in self.known and n not in self.up
-                    and p["bound"] in ("", n)]
-            if p["auto"] == "yes" and free and uuid not in {u for u, *_ in self.up.values()}:
-                self.activate(uuid, free[0])
-        self.fresh = False
-        for service, uuid in self.owners.items():
-            if service != "sentinel-provisioning.service" or self.fault:
-                self.activate(uuid, self.profiles[uuid]["bound"])
+        if self.networks_at and self.t >= self.networks_at:
+            self.networks_at = None
+            for uuid, p in self.profiles.items():
+                free = [n for n in sorted(self.adapters) if n in self.known and n not in self.up
+                        and p["bound"] in ("", n)]
+                if p["auto"] == "yes" and free and uuid not in {u for u, *_ in self.up.values()}:
+                    self.activate(uuid, free[0])
+        if self.hotspots_at and self.t >= self.hotspots_at:
+            self.hotspots_at = None
+            for service, uuid in self.owners.items():
+                where = self.profiles[uuid]["bound"]
+                if where not in self.up and (service != "sentinel-provisioning.service"
+                                             or self.fault):
+                    self.activate(uuid, where)
 
     def cured_by(self, step):
         if step == self.cure:
@@ -146,11 +185,14 @@ class Pi:
     # the commands
 
     def run(self, *argv, limit=15):
-        self.ran.append(" ".join(argv))
-        self.tick(0.1)
+        words = " ".join(argv)
+        self.ran.append(words)
+        takes = next((s for first, s in self.takes.items() if words.startswith(first)), 0.1)
+        self.tick(min(takes, limit))
+        self.late = max(0, takes - limit)
         code, out = getattr(self, f"do_{argv[0]}")(*argv[1:])
         self.tick(0)
-        return code, out
+        return (124, "") if takes > limit else (code, out)
 
     def do_nmcli(self, *argv):
         if not self.answers or self.t < self.ready:
@@ -177,6 +219,11 @@ class Pi:
             p = self.profiles[words[4]]
             more = f"802-11-wireless.mode:{p['mode']}\n" if p["mode"] else ""
             return 0, f"connection.interface-name:{p['bound']}\n{more}"
+        if words[:2] == ["device", "modify"]:
+            assert words[3::2] == ["ipv4.route-metric", "ipv6.route-metric"], words
+            assert self.state(words[2]) == 100 and words[4] == words[6]
+            self.metrics[words[2]] = int(words[4])
+            return 0, ""
         assert words[1:4] == ["connection", "up", "uuid"], words
         name = words[6]
         if words[4] in self.refuse or name not in self.known:
@@ -193,40 +240,59 @@ class Pi:
             return (0 if argv[2] in self.owners else 3), ""
         assert argv == ("restart", "wpa_supplicant.service", "NetworkManager.service")
         self.cured_by("services")
-        self.answers, self.fresh, self.up = True, True, {}
-        self.ready = self.t + 2
+        for name in self.known & set(self.adapters):
+            self.adapters[name]["down"] = True          # NetworkManager ends
+        self.answers, self.up = True, {}
+        self.ready = self.t + self.late + 2
+        self.networks_at = self.ready + 3
+        self.hotspots_at = self.networks_at + self.owners_late
         self.known = {n for n, a in self.adapters.items() if a["type"] == "1"}
+        for name in self.known:
+            self.adapters[name]["down"] = False         # ... and starts again
         return 0, ""
 
     def do_rmmod(self, *argv):
-        assert argv == ("brcmfmac_cyw", "brcmfmac")
         assert self.saved()["driver"] == "brcmfmac"     # noted before it is taken out
         self.taken_out += 1
+        return max(self.take_out(module) for module in argv), ""
+
+    def take_out(self, module):
+        """As the kernel does it: the adapter goes with the first of the two, and the second one
+        cannot go before it."""
+        assert module in ("brcmfmac_cyw", "brcmfmac")
+        if module not in self.modules or module == "brcmfmac" and "brcmfmac_cyw" in self.modules:
+            return 1
+        self.modules.remove(module)
         if "wlan0" in self.adapters:
             self.unplug("wlan0")
         self.known.discard("wlan0")
-        return 0, ""
+        at = self.root / "sys/module/brcmfmac"
+        shutil.rmtree(at if module == "brcmfmac" else at / "holders/brcmfmac_cyw")
+        return 0
 
     def do_modprobe(self, *argv):
         assert argv == ("brcmfmac",)
+        if "brcmfmac" in self.modules:
+            return 0, ""                # it is loaded, so there is nothing to do
+        self.modules |= {"brcmfmac_cyw", "brcmfmac"}
         self.cured_by("driver")
-        if "wlan0" not in self.adapters:
-            self.plug("wlan0", "brcmfmac")
+        self.plug("wlan0", "brcmfmac")
         self.known.add("wlan0")
-        self.fresh, self.ready = True, self.t
+        self.networks_at = self.t + 3
         return 0, ""
 
     def do_ip(self, *argv):
         if argv[:2] == ("-4", "neigh"):
             return 0, "192.0.2.1 lladdr 02:00:00:00:00:01 " + (
-                "FAILED" if self.fault == "router" else "REACHABLE")
+                "FAILED" if self.wrong() == "router" else "REACHABLE")
         assert argv[:2] == ("link", "set")
+        assert argv[3] == "up" or argv[2] not in self.listeners     # a scan goes on
         self.adapters[argv[2]]["down"] = argv[3] == "down"
         return 0, ""
 
     def do_iw(self, *argv):
         name, kind = argv[1], argv[4]
-        assert self.adapters[name]["down"]
+        assert self.adapters[name]["down"] and name not in self.listeners
         self.set_type(name, {"monitor": "803", "managed": "1"}[kind])
         return 0, ""
 
@@ -235,18 +301,18 @@ class Pi:
         (self.root / "sys/class/net" / name / "type").write_text(number + "\n")
 
     def do_ping(self, *argv):
-        return (1 if self.fault == "router" else 0), ""
+        return (1 if self.wrong() == "router" else 0), ""
 
     def do_getent(self, *argv):
-        if self.fault in ("router", "internet", "names"):
+        if self.wrong() in ("router", "internet", "names") or argv[1] in self.blocked:
             return 2, ""
-        return 0, "198.51.100.7    STREAM connectivitycheck.gstatic.com\n"
+        return 0, f"198.51.100.7    STREAM {argv[1]}\n"
 
     def page(self, _address, port):
-        return {"sign in": 302 if port == 80 else 0}.get(self.fault, 204)
+        return {"sign in": 302 if port == 80 else 0}.get(self.wrong(), 204)
 
     def reach(self, _address, _port):
-        return self.fault in ("", "names")
+        return self.wrong() in ("", "names")
 
     # what a test asks
 
@@ -329,18 +395,39 @@ def test_what_no_step_helps_against_is_named_and_everything_ends_in_time(world, 
     assert state["tried"] == ["reconnect", "services", "driver"]
     assert (state["fault"], state["helped"], state["running"]) == (fault, "", False)
     assert "wlan0" in pi.adapters               # the driver is back
-    unit = (DEPLOY / "systemd/sentinel-network-restart.service").read_text()
-    limit = int(re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M).group(1))
-    assert pi.t - began <= pi.m.TOTAL < limit
+    assert pi.t - began <= pi.m.TOTAL < limits()[0]
 
 
-@pytest.mark.parametrize("fault", ["internet", "names"])
-def test_behind_the_router_the_driver_is_left_alone(world, fault):
-    pi = world(fault=fault, cure="never")
+def test_names_that_are_not_found_are_no_matter_for_the_driver(world):
+    pi = world(fault="names", cure="never")
     pi.m.main([])
     state = pi.saved()
-    assert state["tried"] == ["reconnect", "services"] and state["fault"] == fault
+    assert state["tried"] == ["reconnect", "services"] and state["fault"] == "names"
     assert not pi.taken_out
+
+
+def test_without_internet_behind_the_router_no_hotspot_is_cut_off_for_nothing(world):
+    pi = world(fault="internet", cure="never")
+    pi.activate(SETUP, "wlan1")
+    pi.activate(MGMT, "wlan2")
+    pi.owners = {"sentinel-provisioning.service": SETUP, "sentinel-mgmt-ap.service": MGMT}
+    pi.tick(10)
+    hotspots = [list(pi.up["wlan1"]), list(pi.up["wlan2"])]
+    pi.m.main([])
+    state = pi.saved()
+    assert state["tried"] == ["reconnect"] and state["fault"] == "internet"
+    assert pi.changes() == [UP]
+    assert [pi.up["wlan1"], pi.up["wlan2"]] == hotspots and state["hotspot"] == ""
+
+
+def test_a_filter_that_blocks_the_name_it_asks_for_is_no_missing_dns(world):
+    pi = world(fault="")
+    pi.activate(HOME, "wlan0")
+    pi.tick(10)
+    pi.blocked = {"connectivitycheck.gstatic.com"}
+    assert pi.m.missing("wlan0") == ""
+    pi.blocked.add("one.one.one.one")
+    assert pi.m.missing("wlan0") == "names"
 
 
 def test_a_network_that_wants_a_sign_in_ends_it_at_once(world):
@@ -391,13 +478,116 @@ def test_a_network_manager_that_does_not_answer_is_restarted(world):
     assert pi.saved()["tried"] == ["services"] and pi.saved()["helped"] == "services"
 
 
-def test_a_cable_works_too_and_the_wifi_driver_is_none_of_its_business(world):
-    pi = world(fault="address", cure="never")
+def test_a_network_manager_that_hangs_gets_the_time_it_needs(world):
+    """systemd kills it after 90 seconds, and starts it only then."""
+    pi = world(cure="services")
+    pi.answers = False
+    pi.takes = {"systemctl restart": 94}
+    pi.m.main([])
+    assert pi.changes() == [RESTART] and pi.saved()["helped"] == "services"
+
+
+def test_a_network_manager_that_does_not_come_back_is_not_a_missing_network(world):
+    pi = world()
+    pi.answers = False
+    pi.do_systemctl = lambda *_: (1, "")
+    pi.m.main([])
+    assert pi.changes() == [RESTART]            # without it, nothing else can help
+    assert pi.saved()["fault"] == "services"
+
+
+def test_what_network_manager_has_connected_itself_is_not_asked_for_again(world):
+    pi = world(fault="router", cure="never")
+    pi.m.main([])
+    assert pi.changes() == [UP, RESTART, "rmmod brcmfmac_cyw brcmfmac", "modprobe brcmfmac"]
+    assert pi.saved()["fault"] == "router"
+
+
+# ---- more than one way to the internet ------------------------------------------------------
+
+def second(pi, fault="", name="wlan1"):
+    """A second saved network, on an adapter of its own."""
+    pi.profiles[OTHER] = {**pi.profiles[HOME], "bound": name, "name": "Example Office"}
+    pi.others = {name: fault}
+
+
+def cable(pi, fault=""):
     pi.profiles[WIRE] = dict(type="802-3-ethernet", auto="yes", rank=-999, used=10,
                              name="Wired connection 1", bound="eth0", mode="")
-    pi.adapters["eth0"]["carrier"] = True
-    (pi.root / "sys/class/net/eth0/carrier").write_text("1\n")
     pi.known.add("eth0")
+    pi.others = {"eth0": fault}
+
+    def plugged_in():
+        pi.adapters["eth0"]["carrier"] = True
+        (pi.root / "sys/class/net/eth0/carrier").write_text("1\n")
+        pi.activate(WIRE, "eth0")
+    return plugged_in
+
+
+def test_the_network_with_internet_keeps_its_place_before_one_without(world):
+    """The provisioning service has put the second network first. A new connection undoes that."""
+    pi = world(fault="internet", cure="never")
+    second(pi)
+    pi.activate(HOME, "wlan0")
+    pi.activate(OTHER, "wlan1")
+    pi.metrics = {"wlan0": 600, "wlan1": 49}
+    pi.tick(10)
+    pi.m.main([])
+    assert pi.changes() == [
+        f"nmcli --wait 0 connection up uuid {OTHER} ifname wlan1",
+        "nmcli device modify wlan1 ipv4.route-metric 599 ipv6.route-metric 599"]
+    assert pi.saved()["helped"] == "reconnect" and pi.way() == "wlan1"
+
+
+def test_a_cable_that_is_plugged_in_meanwhile_ends_it(world):
+    pi = world(fault="address", cure="never")
+    pi.events = [(pi.t + 12, cable(pi))]
+    pi.m.main([])
+    state = pi.saved()
+    assert pi.changes() == [UP]                 # nothing is cut off any more
+    assert (state["helped"], state["link"]) == ("reconnect", "cable") and state["seconds"] < 20
+
+
+def test_a_cable_that_leads_nowhere_ends_nothing_and_does_not_stand_in_the_way(world):
+    pi = world(fault="address", cure="services")
+    pi.events = [(pi.t + 12, cable(pi, fault="internet"))]
+    pi.m.main([])
+    assert pi.changes() == [
+        UP, RESTART, "nmcli device modify wlan0 ipv4.route-metric 99 ipv6.route-metric 99"]
+    state = pi.saved()
+    assert (state["helped"], state["link"]) == ("services", "wifi") and pi.way() == "wlan0"
+
+
+def test_a_second_network_with_internet_spares_the_steps_that_would_cut_it(world):
+    pi = world(fault="router", cure="never")
+    second(pi)
+    pi.activate(HOME, "wlan0")
+    pi.activate(OTHER, "wlan1")
+    pi.metrics = {"wlan1": 601}
+    pi.tick(10)
+    pi.cured_by = lambda _step: setattr(pi, "fault", "address")     # it only gets worse
+    pi.m.main([])
+    assert pi.changes() == [UP] and pi.saved()["helped"] == "reconnect"
+
+
+def test_a_cable_that_works_is_not_given_up_for_the_wifi_behind_it(world):
+    """While the cable connects again, the way over the Wi-Fi is there and has internet."""
+    pi = world(fault="")
+    pi.activate(HOME, "wlan0")
+    cable(pi)()
+    pi.tick(10)
+    pi.m.main([])
+    assert pi.changes() == [f"nmcli --wait 0 connection up uuid {WIRE} ifname eth0"]
+    state = pi.saved()
+    assert (state["helped"], state["link"]) == ("reconnect", "cable") and pi.way() == "eth0"
+
+
+# ---- cable, driver, adapters ----------------------------------------------------------------
+
+def test_a_cable_works_too_and_the_wifi_driver_is_none_of_its_business(world):
+    pi = world(fault="address", cure="never")
+    cable(pi, fault="address")()
+    pi.up.clear()
     pi.m.main([])
     state = pi.saved()
     assert pi.changes()[0] == f"nmcli --wait 0 connection up uuid {WIRE} ifname eth0"
@@ -425,6 +615,7 @@ def test_a_management_hotspot_is_back_before_it_says_that_it_is_done(world, caps
     pi = world(cure="services")
     pi.activate(MGMT, "wlan2")
     pi.owners = {"sentinel-mgmt-ap.service": MGMT}
+    pi.owners_late = 15
     pi.tick(10)
     pi.m.main([])
     assert pi.saved()["hotspot"] == "back" and pi.up["wlan2"][0] == MGMT
@@ -437,23 +628,46 @@ def test_a_hotspot_that_does_not_come_back_is_reported(world):
     pi = world(cure="services")
     pi.activate(MGMT, "wlan2")
     pi.owners = {"sentinel-mgmt-ap.service": MGMT}
+    pi.owners_late = 1000
     pi.tick(10)
-    pi.by_themselves = lambda: "wlan0" in pi.up or pi.activate(HOME, "wlan0")
     pi.m.main([])
     state = pi.saved()
     assert (state["helped"], state["hotspot"]) == ("services", "missing")
 
 
-def test_the_setup_hotspot_is_awaited_only_while_there_is_no_internet(world):
-    for cure, hotspot in (("services", ""), ("never", "back")):
-        pi = world(cure=cure) if cure == "services" else pi
-        if cure == "never":
-            pi.fault, pi.cure = "address", "never"
-        pi.activate(SETUP, "wlan1")
-        pi.owners = {"sentinel-provisioning.service": SETUP}
-        pi.tick(10)
-        pi.m.main([])
-        assert pi.saved()["hotspot"] == hotspot
+@pytest.mark.parametrize("cure, hotspot", [("services", ""), ("never", "back")])
+def test_the_setup_hotspot_is_awaited_only_while_there_is_no_internet(world, cure, hotspot):
+    pi = world(cure=cure)
+    pi.activate(SETUP, "wlan1")
+    pi.owners = {"sentinel-provisioning.service": SETUP}
+    pi.owners_late = 130                        # some seconds after the last step
+    pi.tick(10)
+    pi.m.main([])
+    assert pi.saved()["hotspot"] == hotspot
+
+
+def test_a_hotspot_that_the_first_step_takes_down_is_not_forgotten(world):
+    """The only adapter: the setup hotspot is on it, and the uplink needs it to connect."""
+    pi = world(fault="address", cure="never")
+    pi.profiles[SETUP]["bound"] = "wlan0"
+    pi.activate(SETUP, "wlan0")
+    pi.owners = {"sentinel-provisioning.service": SETUP}
+    pi.owners_late = 1000
+    pi.tick(10)
+    pi.m.main([])
+    assert pi.changes()[0] == UP and pi.saved()["hotspot"] == "missing"
+
+
+def test_a_hotspot_whose_adapter_the_uplink_has_now_is_not_awaited(world):
+    """The management hotspot does not go anywhere else, so it cannot come back."""
+    pi = world(cure="reconnect")
+    pi.profiles[MGMT]["bound"] = "wlan0"
+    pi.activate(MGMT, "wlan0")
+    pi.owners = {"sentinel-mgmt-ap.service": MGMT}
+    pi.tick(10)
+    pi.m.main([])
+    state = pi.saved()
+    assert (state["helped"], state["hotspot"]) == ("reconnect", "") and state["seconds"] < 15
 
 
 def test_a_hotspot_without_a_service_is_raised_from_here(world):
@@ -466,16 +680,35 @@ def test_a_hotspot_without_a_service_is_raised_from_here(world):
     assert pi.saved()["hotspot"] == "back"
 
 
-def test_an_adapter_that_listens_for_a_scan_listens_again_and_stays_known(world):
+def test_a_scan_that_listens_goes_on_undisturbed(world):
+    pi = world(cure="services")
+    pi.set_type("wlan2", "803")
+    pi.listeners = {"wlan2"}
+    pi.m.main([])
+    # Only this: NetworkManager takes its adapters down when it ends.
+    assert pi.changes() == [UP, RESTART, "ip link set wlan2 up"]
+    assert pi.adapters["wlan2"] == {"driver": "usbwifi", "type": "803", "down": False}
+
+
+def test_an_adapter_that_a_scan_has_left_in_monitor_mode_can_be_used_again(world):
     pi = world(cure="services")
     pi.set_type("wlan2", "803")
     pi.m.main([])
     assert pi.changes() == [
         UP, "ip link set wlan2 down", "iw dev wlan2 set type managed", "ip link set wlan2 up",
-        RESTART,
-        "ip link set wlan2 down", "iw dev wlan2 set type monitor", "ip link set wlan2 up"]
-    assert pi.adapters["wlan2"] == {"driver": "usbwifi", "type": "803", "down": False}
+        RESTART]
+    # NetworkManager knows it, and neither it nor a hotspot finds it in monitor mode.
     assert "wlan2" in pi.known
+    assert pi.adapters["wlan2"] == {"driver": "usbwifi", "type": "1", "down": False}
+
+
+def test_only_a_program_that_wants_every_packet_is_a_listener(world):
+    pi = world()
+    pi.listeners = {"wlan2"}
+    pi.tick(0)
+    # wlan1 has the socket that wpa_supplicant keeps on every adapter.
+    assert pi.m.somebody_listens("wlan2") and not pi.m.somebody_listens("wlan1")
+    assert not pi.m.somebody_listens("wlan7")
 
 
 def test_the_first_step_leaves_every_other_adapter_alone(world):
@@ -491,12 +724,15 @@ def test_the_first_step_leaves_every_other_adapter_alone(world):
 
 # ---- cut off in the middle ------------------------------------------------------------------
 
-def test_a_stop_while_the_driver_is_out_puts_it_back(world):
+@pytest.mark.parametrize("parts", [["brcmfmac_cyw"], ["brcmfmac_cyw", "brcmfmac"]])
+def test_a_stop_while_the_driver_is_out_puts_it_back(world, parts):
     pi = world(cure="never")
-    take_out = pi.do_rmmod
 
     def stopped(*argv):
-        take_out(*argv)
+        if argv != ("brcmfmac_cyw", "brcmfmac"):
+            return Pi.do_rmmod(pi, *argv)
+        for part in parts:
+            pi.take_out(part)
         raise SystemExit(1)
 
     pi.do_rmmod = stopped
@@ -507,19 +743,129 @@ def test_a_stop_while_the_driver_is_out_puts_it_back(world):
     assert (state["running"], state["driver"], state["fault"]) == (False, "", "cut off")
 
 
-def test_put_back_repairs_what_a_killed_run_left(world):
+def test_a_stop_while_the_driver_is_on_its_way_back_is_made_good_afterwards(world):
     pi = world(cure="never")
+
+    def stopped(*_):
+        raise SystemExit(1)
+
+    pi.do_modprobe = stopped
+    with pytest.raises(SystemExit):
+        pi.m.main([])
+    assert "wlan0" not in pi.adapters
+    state = pi.saved()
+    assert (state["running"], state["driver"], state["fault"]) == (False, "brcmfmac", "cut off")
+    del pi.do_modprobe
+    pi.m.main(["put-back"])                     # systemd does that after every run
+    assert "wlan0" in pi.adapters and pi.saved()["driver"] == ""
+
+
+def half(pi):
+    """rmmod takes out the two parts of the driver one after the other. Here it is killed in
+    between: the adapter is gone, and the driver itself still there."""
+    def do_rmmod(*argv):
+        if len(argv) == 1:
+            return Pi.do_rmmod(pi, *argv)
+        pi.take_out("brcmfmac_cyw")
+        return 124, ""
+    pi.do_rmmod = do_rmmod
+
+
+def test_a_driver_that_was_only_half_taken_out_is_loaded_again_all_the_same(world):
+    pi = world(cure="driver")
+    half(pi)
+    pi.m.main([])
+    assert [c for c in pi.changes() if c != UP] == [
+        RESTART, "rmmod brcmfmac_cyw brcmfmac", "modprobe brcmfmac",    # which does nothing
+        "rmmod brcmfmac", "modprobe brcmfmac"]
+    state = pi.saved()
+    assert (state["helped"], state["driver"]) == ("driver", "") and "wlan0" in pi.adapters
+
+
+def killed(pi, *parts):
+    """What is left of a run that was killed while it took out the driver."""
     at = pi.root / "run/sentinel-network/state.json"
-    at.parent.mkdir(parents=True)
+    at.parent.mkdir(parents=True, exist_ok=True)
     at.write_text(json.dumps({"running": True, "step": "driver", "driver": "brcmfmac",
                               "tried": ["reconnect", "services", "driver"]}))
-    pi.unplug("wlan0")
+    for part in parts:
+        pi.take_out(part)
+
+
+@pytest.mark.parametrize("parts, needed", [
+    (["brcmfmac_cyw", "brcmfmac"], ["modprobe brcmfmac"]),
+    (["brcmfmac_cyw"], ["modprobe brcmfmac", "rmmod brcmfmac", "modprobe brcmfmac"])])
+def test_put_back_repairs_what_a_killed_run_left(world, parts, needed):
+    pi = world(cure="never")
+    killed(pi, *parts)
     assert pi.m.main(["put-back"]) == 0
-    assert pi.changes() == ["modprobe brcmfmac"] and "wlan0" in pi.adapters
+    assert pi.changes() == needed and "wlan0" in pi.adapters
     assert pi.saved()["fault"] == "cut off" and not pi.saved()["running"]
     pi.ran.clear()
     pi.m.main(["put-back"])                     # after every run: nothing more to do
     assert pi.ran == []
+
+
+def test_the_next_run_begins_with_what_a_killed_one_left(world):
+    pi = world(cure="reconnect")
+    killed(pi, "brcmfmac_cyw")
+    pi.m.main([])
+    assert pi.changes() == ["modprobe brcmfmac", "rmmod brcmfmac", "modprobe brcmfmac", UP]
+    assert pi.saved()["helped"] == "reconnect" and pi.saved()["driver"] == ""
+
+
+def test_a_built_in_wifi_that_does_not_come_back_has_a_name_of_its_own(world):
+    pi = world(cure="driver")
+    pi.do_modprobe = lambda *_: (0, "")
+    pi.m.main([])
+    state = pi.saved()
+    assert (state["fault"], state["helped"], state["running"]) == ("adapter", "", False)
+    assert state["driver"] == "brcmfmac"        # for the next run
+    # The advice is to restart the Pi, so nothing must hold that up now.
+    pi.ran.clear()
+    pi.m.main(["put-back"])
+    assert pi.ran == []
+    del pi.do_modprobe
+    pi.m.main([])
+    assert pi.changes()[0] == "modprobe brcmfmac" and "wlan0" in pi.adapters
+    assert pi.saved()["helped"] and pi.saved()["driver"] == ""
+
+
+def limits():
+    unit = (DEPLOY / "systemd/sentinel-network-restart.service").read_text()
+    return [int(re.search(rf"^Timeout{what}Sec=(\d+)$", unit, re.M).group(1))
+            for what in ("Start", "Stop")]
+
+
+@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("fault", ["address", "router"])
+def test_systemd_does_not_end_it_while_everything_takes_as_long_as_it_can(
+        world, monkeypatch, fault, answers):
+    """A driver that hangs in both parts, a router and names that never answer, a hotspot that
+    does not come back."""
+    pi = world(fault=fault, cure="never")
+    pi.activate(MGMT, "wlan2")
+    pi.owners = {"sentinel-mgmt-ap.service": MGMT}
+    pi.owners_late = 1000
+    pi.tick(10)
+    pi.answers = answers
+    pi.takes = {word: 1000 for word in ("rmmod", "modprobe", "getent", "ping", "systemctl r")}
+    for name, seconds in (("page", 8), ("reach", 3)):
+        monkeypatch.setattr(pi.m, name, lambda *_, s=seconds: pi.tick(s) or 0)
+    half(pi)
+    began = pi.t
+    pi.m.main([])
+    assert not pi.saved()["running"] and "wlan0" in pi.adapters
+    assert pi.t - began < limits()[0]
+
+
+def test_nor_while_it_puts_the_driver_back(world):
+    pi = world(cure="never")
+    killed(pi, "brcmfmac_cyw")
+    pi.takes = {"rmmod": 1000, "modprobe": 1000}
+    began = pi.t
+    pi.m.main(["put-back"])
+    assert "wlan0" in pi.adapters and pi.t - began < limits()[1]
 
 
 @pytest.mark.parametrize("text", ["", "{", "[]", '{"driver": "something_else"}'])
@@ -543,11 +889,12 @@ def test_a_state_that_cannot_be_written_does_not_stop_the_repair(world, capsys):
 ALLOWED = [
     r"nmcli -t -f [\w.,-]+ (general|device show \w+|connection show( --active| uuid [\w-]+)?)",
     r"nmcli --wait (0|10) connection up uuid [\w-]+( ifname \w+)?",
+    r"nmcli device modify \w+ ipv4\.route-metric (\d+) ipv6\.route-metric \1",
     re.escape(RESTART), r"systemctl --quiet is-active sentinel-(provisioning|mgmt-ap)\.service",
-    r"rmmod brcmfmac_cyw brcmfmac", r"modprobe brcmfmac",
+    r"rmmod( brcmfmac_cyw)? brcmfmac", r"modprobe brcmfmac",
     r"ip link set wlan2 (up|down)", r"iw dev wlan2 set type (managed|monitor)",
     r"ip -4 neigh show to [\d.]+ dev \w+", r"ping -n -c 1 -W 2 -I \w+ [\d.]+",
-    r"getent ahostsv4 connectivitycheck\.gstatic\.com"]
+    r"getent ahostsv4 (connectivitycheck\.gstatic\.com|one\.one\.one\.one)"]
 
 
 @pytest.mark.parametrize("fault", ["link", "address", "router", "internet", "names", "sign in"])
@@ -597,6 +944,71 @@ def test_the_unit_runs_a_file_of_roots_without_arguments():
         assert key not in ("After", "Wants", "Requires", "BindsTo", "PartOf", "EnvironmentFile",
                            "Environment", "WantedBy", "WorkingDirectory")
     assert "[Install]" not in unit
+
+
+# ---- who may start it -----------------------------------------------------------------------
+
+RULE = DEPLOY / "polkit/52-sentinel-panel-network.rules"
+UNIT = "sentinel-network-restart.service"
+DUKTAPE = next(Path("/usr/lib").glob("*/libduktape.so.2*"), None)
+ASK = """
+var rules = [], looked = [], given = %s;
+var polkit = {Result: {YES: "yes", NOT_HANDLED: "not handled"},
+              addRule: function(f) { rules.push(f); },
+              spawn: function(argv) { looked.push(argv.join(" "));
+                                      if (!given.unit_there) { throw new Error("status 1"); } }};
+%s
+JSON.stringify([rules.map(function(f) {
+    return f({id: given.id, lookup: function(key) { return given[key]; }}, given.subject);
+}), looked]);
+"""
+
+
+def rule(unit_there=True, **asked):
+    """What the rule answers, and what it looked at. It runs in the engine that polkit uses."""
+    subject = {"system_unit": "sentinel-panel.service", "user": "sentinel"}
+    subject.update((key, asked.pop(key)) for key in list(asked) if key in subject)
+    given = {"id": "org.freedesktop.systemd1.manage-units", "unit": UNIT, "verb": "start",
+             **asked, "subject": subject, "unit_there": unit_there}
+    engine = ctypes.CDLL(str(DUKTAPE))
+    engine.duk_create_heap.restype = ctypes.c_void_p
+    engine.duk_eval_raw.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t,
+                                    ctypes.c_uint)
+    engine.duk_safe_to_lstring.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p)
+    engine.duk_safe_to_lstring.restype = ctypes.c_char_p
+    engine.duk_destroy_heap.argtypes = (ctypes.c_void_p,)
+    heap = engine.duk_create_heap(None, None, None, None, None)
+    try:                                        # the flags are those of duk_peval_string()
+        source = (ASK % (json.dumps(given), RULE.read_text(encoding="utf-8"))).encode()
+        failed = engine.duk_eval_raw(heap, source, 0, 0b111010001000)
+        said = engine.duk_safe_to_lstring(heap, -1, None).decode()
+    finally:
+        engine.duk_destroy_heap(heap)
+    assert not failed, said
+    (answer,), looked = json.loads(said)
+    return answer, looked
+
+
+needs_duktape = pytest.mark.skipif(DUKTAPE is None, reason="needs the engine that polkit uses")
+
+
+@needs_duktape
+def test_the_panel_may_start_it_and_nothing_else():
+    assert rule()[0] == "yes"
+    for other in ({"verb": "stop"}, {"verb": "restart"}, {"verb": "set-property"}, {"verb": None},
+                  {"unit": "ssh.service"}, {"unit": f"x-{UNIT}"}, {"unit": f"{UNIT}\n"},
+                  {"unit": None}, {"id": "org.freedesktop.systemd1.manage-unit-files"},
+                  {"system_unit": "sentinel-dashboard.service"}, {"system_unit": ""},
+                  {"user": "somebody"}):
+        assert rule(**other) == ("not handled", []), other
+
+
+@needs_duktape
+def test_nobody_may_start_it_while_the_unit_is_not_installed():
+    """For a name without a file, whoever may start it could say what it runs, as root:
+    systemd-run --unit=sentinel-network-restart.service COMMAND asks for the same permission."""
+    assert rule(unit_there=False) == ("not handled", [
+        f"/usr/bin/test -f /etc/systemd/system/{UNIT}"])
 
 
 # ---- the parts that talk to the outside -----------------------------------------------------

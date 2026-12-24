@@ -3,6 +3,7 @@
 they can change."""
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
@@ -23,6 +24,7 @@ from display.actions import Answer
 from display.facts import Facts
 from display.gfx import WIDTH, Canvas
 from display.model import (About, Feed, Job, Link, Network, Running, Service, Tool)
+from display.overlays import Message
 from display.pages import Clock, Layout, Look, View, compose, discover
 from display.supply import SupplySheet
 from tests.display.fakes import MODEL, NOW, Rig
@@ -608,6 +610,14 @@ def test_a_service_that_crashes_again_and_again_is_not_fine(config, asked,  # no
     assert got[0].state == "failed" and pi_sheets.trouble(got[0])
 
 
+def test_a_service_that_is_down_is_in_the_first_view():
+    down = (replace(SERVICES[0], state="failed"), *SERVICES[1:])
+    for m in (USUAL, replace(USUAL, services=down)):
+        layout = Layout(page("system").blocks(m, CLOCK))
+        assert [b.name for b, _ in layout.spots].count("services") == 1
+        assert ("services" in layout.usable(0)) is (m is not USUAL)
+
+
 def test_a_service_that_has_just_begun():
     s = Service("x", "X", "active", since=NOW - timedelta(seconds=20))
     assert pi_sheets.service_words(s, NOW)[0] == "has just started"
@@ -688,8 +698,24 @@ def test_a_refused_shutdown_does_not_look_like_one(power):
 def test_the_dashboard_is_restarted(power):
     hold(power, "dashboard")
     power.finish_job()
-    assert power.done == ["dashboard"] and power.app.overlay.title == "Dashboard restarted"
+    assert power.done == ["dashboard"] and power.app.overlay.title == "Restarted"
     assert ("services", "power") in power.facts.refreshed
+
+
+def test_every_title_of_a_message_is_whole():
+    """It has one line of its own beside the sign. Those that are put together of other parts
+    are not looked at here."""
+    titles = set()
+    for path in (ROOT / "display").glob("*.py"):
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(call, ast.Call) and call.args and \
+                    getattr(call.func, "id", getattr(call.func, "attr", "")) == "Message":
+                titles |= {part.value for part in ast.walk(call.args[0])
+                           if isinstance(part, ast.Constant) and isinstance(part.value, str)}
+    assert {"Restarted", "Online again", "Not all updated"} <= titles
+    for title in titles:
+        c = Message(title, ("",)).draw(MODEL, CLOCK, 0.0).canvases[0]
+        assert any(what == f"text {title!r}" for what, _, _ in c.ink), title
 
 
 def test_a_short_press_or_right_restarts_nothing(power):

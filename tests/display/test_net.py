@@ -21,7 +21,7 @@ from display.dropouts import Record
 from display.facts import Facts
 from display.gfx import WARN, Canvas
 from display.model import UP, Dropout, Hotspot, Job, Network, Repair, Running
-from display.pages import Clock, Look, View, compose
+from display.pages import Clock, Layout, Look, View, compose
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_facts import asked, sysfs  # noqa: F401 - fixtures
 from tests.display.test_pages import CLOCK as PAGE_CLOCK
@@ -118,6 +118,8 @@ def test_no_internet_and_no_names_are_told_apart_once_a_minute(here, asked):  # 
     assert here.reached == 1 and not asked.argv
     here.public, here.t = True, here.t + 61
     assert N.missing(here.facts) == "names"
+    # Both at once, and one is enough: a filter may block the other.
+    assert asked.argv == [["getent", "ahostsv4", *N.NAMES]] and len(set(N.NAMES)) == 2
     asked.answers["getent ahostsv4"], here.t = "198.51.100.7 STREAM x", here.t + 61
     assert N.missing(here.facts) == ""              # the service has not noticed it yet
     here.internet("online")
@@ -145,6 +147,16 @@ def test_what_the_others_have_read_is_read_again_when_something_else_is_missing(
     no_route(here)
     assert sorted(later()) == ["links", "network"] and facts.model().fault == "link"
     assert later() == []
+
+
+def test_nothing_is_missing_and_nobody_knows_are_two_things(config, here):
+    facts = Facts(config, sources=N.SOURCES, clock=lambda: here.t)
+    facts.cache.update(here.facts.cache)
+    facts.refresh("dropouts")
+    assert facts.model().fault == ""
+    facts.cache["provisioning began"] = None                    # its service does not run
+    facts.refresh("dropouts")
+    assert facts.model().fault is None
 
 
 def test_a_connection_that_is_taken_and_two_that_are_not(monkeypatch):
@@ -330,6 +342,7 @@ def noted(config, tmp_path, monkeypatch):
         facts.refresh("repair")
         assert not facts.model().failed
         return facts.model().repair
+    read.facts = facts
     return read
 
 
@@ -355,6 +368,24 @@ def test_a_run_and_its_end(noted):
 def test_a_run_that_was_killed_does_not_run_for_ever(noted):
     r = noted({"running": True, "step": "driver", "began": 4000.0})
     assert (r.step, r.fault) == ("", "cut off")
+    r = noted({"running": True, "step": "driver", "began": 4500.0})
+    assert r.step == "driver"                       # a driver that hangs takes so long
+
+
+def test_after_a_run_it_is_looked_anew_what_is_missing(noted):
+    """What was found shortly before its end would be the opposite of what it says."""
+    state = {"running": True, "step": "services", "began": 4950.0}
+    noted(state)
+    cache = noted.facts.cache
+    cache["behind the router"] = (4995.0, "internet")
+    noted(state)
+    assert "behind the router" in cache
+    done = {**state, "running": False, "helped": "services", "ended": 4999.0}
+    noted(done)
+    assert "behind the router" not in cache
+    cache["behind the router"] = (5000.0, "names")
+    noted(done)
+    assert "behind the router" in cache                         # once for each run
 
 
 @pytest.mark.parametrize("text", ["", "{", "[]", "null", '{"running": true}', '{"began": "x"}',
@@ -385,13 +416,42 @@ def test_what_is_missing_has_one_name_everywhere(fault, short):
 
 def test_what_is_missing_without_the_exact_answer():
     """Its source has not looked yet, or fails: then there is what the others know."""
-    linked, alone = replace(READY, network=gone("router").network), gone("", READY)
+    linked, alone = replace(READY, network=gone("router").network), gone(None, READY)
     assert (net_sheets.lacks(READY), net_sheets.lacks(linked)) == ("", "internet")
     assert net_sheets.lacks(alone) == "link" and "No network" in shown("system", alone)
     assert "the internet does not answer" in shown("network", linked)     # the router: unknown
     for m in (replace(alone, ready=False), replace(alone, failed=("network",))):
         assert not net_sheets.offline(m)
     assert net_sheets.lacks(gone("names", ready=False)) == "names"
+
+
+def test_it_is_back_everywhere_as_soon_as_nothing_is_missing():
+    """What is missing is looked at every ten seconds; the links, which say the same less exactly,
+    every quarter of an hour."""
+    m = replace(READY, fault="", network=replace(USUAL.network, internet="no"),
+                dropouts=(Dropout(NOW, 100, ("internet",)),))
+    assert net_sheets.state(m)[0] == "works" and "works" in shown("system", m)
+    assert "lost 1x" in idle_text(m)
+    for text in (shown("network", m), shown("system", m), idle_text(m)):
+        assert "No internet" not in text and "no internet" not in text
+    assert net_sheets.lacks(replace(m, online=False)) == "link"         # newer still
+
+
+def test_the_time_beside_what_is_wrong_is_whole_whatever_it_is():
+    for days in (0, 1, 3, 5, 6, 7, 45, 320, 700):
+        for hour, minute in ((0, 0), (10, 48), (20, 44)):
+            began = (NOW - timedelta(days=days)).replace(hour=hour, minute=minute)
+            m = gone("link", dropouts=(Dropout(began, None, ("link",)),))
+            for text in (shown("system", m), idle_text(m)):
+                assert "since " in text and "…" not in text, (text, began)
+    assert "since 8 Mar" in shown("system", gone("link", dropouts=(
+        Dropout(NOW - timedelta(days=6), None),)))
+
+
+def test_while_it_reconnects_the_time_of_the_dropout_is_not_beside_it():
+    m = gone("link", dropouts=OPEN, repair=Repair(True, "driver", T - 5))
+    for text in (shown("system", m), idle_text(m)):
+        assert "Reconnecting" in text and "since" not in text
 
 
 @pytest.mark.parametrize("m, system, idle_", [
@@ -521,10 +581,59 @@ def test_there_is_a_question_first_while_something_uses_the_network(rig, change,
     assert rig.done == ["network"]
 
 
+@pytest.mark.parametrize("change", [{"running": SCANNING}, {"updating": NOW}])
+def test_the_question_shows_what_it_asks_without_a_press(change):
+    """Also with a hotspot: what it says about phones comes after the row."""
+    m, sheet = replace(READY, mgmt=Hotspot(on=True, label=UP), **change), net_sheets.Ask()
+    frame = sheet.draw(m, CLOCK, 0.0)
+    assert "network + hotspot" in text_of(frame) and sheet.view.focus == "restart"
+    assert frame.asks and "Phones on a hotspot" in words(sheet, m)
+
+
+def visible(rig):
+    """What can be read on the page without a press, from top to bottom."""
+    m = rig.app.model()
+    column, view = rig.app.frame(m, rig.t).canvases[1], rig.app.view()
+    end = Layout(rig.app.page.blocks(m, Clock(NOW, rig.t))).end(view.offset)
+    return " ".join(what[6:-1] for what, (_, top, _, bottom), _ in column.ink
+                    if what.startswith("text") and view.offset <= top and bottom <= end)
+
+
+@pytest.mark.parametrize("fault", ["internet", "router", "names", "address"])
+def test_how_it_goes_and_how_it_went_stay_in_view(rig, fault):
+    """After an earlier try, the advice stands between the internet and the row that is held."""
+    failed = gone(fault, dropouts=(Dropout(NOW, None, (fault,)),), repair=Repair(
+        True, fault=fault, ended=rig.t - 9, seconds=171))
+    rig.app.views.clear()                           # the page is opened anew, from its top
+    rig.facts_are(**{key: getattr(failed, key) for key in (
+        "fault", "online", "network", "repair", "dropouts")})
+    hold(rig, "restart")
+    rig.facts_are(repair=Repair(True, "services", rig.t - 20, rig.t - 5, ("reconnect",)))
+    rig.wait(.3)
+    assert "Restarting" in visible(rig) and "Reload the driver" in visible(rig)
+    rig.wait(.1)
+    rig.tap("ok")                                   # nothing to agree to, and nothing happens
+    assert rig.overlay == "" and "Restarting" in visible(rig)
+    rig.facts_are(repair=Repair(True, fault=fault, ended=rig.t, seconds=171))
+    rig.finish_job()
+    rig.wait(.3)
+    assert net_sheets.ADVICE[fault] in visible(rig)
+
+
+def test_the_steps_stay_in_view_when_the_wifi_is_joined_meanwhile(rig):
+    rig.facts_are(dropouts=(Dropout(NOW, None, ("address",)),))
+    hold(rig, "restart")
+    joined = gone("internet")
+    rig.facts_are(repair=Repair(True, "services", rig.t - 20, rig.t - 5, ("reconnect",)),
+                  fault=joined.fault, online=joined.online, network=joined.network)
+    rig.wait(.3)
+    assert "Restarting" in visible(rig)
+
+
 def test_who_has_turned_to_another_page_gets_a_message(rig):
     for repair, title, said in (
-            (Repair(True, helped="reconnect", seconds=6), "Connected again", "after 6 s"),
-            (Repair(True, fault="address", seconds=170), "Still no internet",
+            (Repair(True, helped="reconnect", seconds=6), "Online again", "after 6 s"),
+            (Repair(True, fault="address", seconds=170), "Still offline",
              "The router gives no address. Restart the router.")):
         rig.go("network")
         hold(rig, "restart")
@@ -533,13 +642,14 @@ def test_who_has_turned_to_another_page_gets_a_message(rig):
         rig.finish_job()
         assert rig.app.overlay.title == title
         assert said in " ".join(rig.app.overlay.texts)
+        assert "…" not in text_of(rig.app.frame(rig.app.model(), rig.t))
         rig.wait(.1)
         rig.tap("ok")
         rig.facts_are(fault="address", online=False, network=gone("address").network)
 
 
 @pytest.mark.parametrize("page_, ok, title", [
-    ("network", True, ""), ("system", True, "Connected again"),
+    ("network", True, ""), ("system", True, "Online again"),
     ("network", False, "Not restarted")])
 def test_the_screen_lights_up_at_the_end_for_who_has_waited(rig, page_, ok, title):
     """It can take longer than the screen stays on."""
@@ -578,10 +688,31 @@ def test_the_steps_while_it_runs():
     m = at_work("services", "reconnect")
     text = shown("network", m)
     assert "Restarting" in text and "0:47" in text and "Reload the driver" in text
-    assert "restart" not in rows(m) and "why" not in rows(m)
+    assert not rows(m)["restart"].hold and "why" not in rows(m)
     assert "driver" not in shown("network", at_work("services", "reconnect", cable=True))
     assert "Hotspot returns" in shown("network", at_work("hotspot", "services",
                                                          helped="services"))
+
+
+@pytest.mark.parametrize("seconds, time", [(47, "0:47"), (589, "9:49"), (600, "10:00"),
+                                           (889, "14:49")])
+def test_the_time_is_whole_however_long_it_takes(seconds, time):
+    """Ten minutes and more: only when the driver hangs and systemd has to end it."""
+    m = at_work("driver", "reconnect", "services")
+    m = replace(m, repair=replace(m.repair, since=T - seconds))
+    assert f" {time} " in f" {shown('network', m)} "
+
+
+@pytest.mark.parametrize("seconds", [9, 47, 589])
+def test_the_dots_touch_neither_the_word_nor_the_time(seconds):
+    m = at_work("driver", "reconnect", "services")
+    m = replace(m, repair=replace(m.repair, since=T - seconds))
+    ink = compose(page("network"), m, Clock(NOW, T), View()).canvases[1].ink
+    word, time = (next(box for what, box, _ in ink if said in what) for said in ("Restarting", ":"))
+    dots = [box for what, box, _ in ink
+            if what == "shape" and box[2] - box[0] == box[3] - box[1] == 5]
+    assert len(dots) == 3
+    assert dots[0][0] - word[2] >= 3 and time[0] - dots[-1][2] >= 3
 
 
 def result(m, t=T):
@@ -602,18 +733,39 @@ def test_the_result_stays_until_it_is_old_news():
     assert result(replace(bad, **BACK)) is None
     assert "cable" in result(replace(bad, repair=replace(
         bad.repair, cable=True, fault="link")))[1]
-    assert "hotspot is not back" in result(replace(good, repair=replace(
-        good.repair, no_hotspot=True)))[1]
     for fault in ("link", "address", "router", "internet", "names", "sign in", "none", "cut off",
-                  "something new"):
+                  "services", "adapter", "something new"):
         assert result(replace(bad, repair=replace(bad.repair, fault=fault)))[1].endswith((".", "?"))
+
+
+def test_names_that_are_not_found_can_be_the_fault_of_the_pi():
+    """Its own resolver, say. Then a restart of the router alone helps nothing."""
+    said = result(gone("names", repair=Repair(True, fault="names", seconds=68, ended=T - 9)))[1]
+    assert said.endswith("Restart the router, then the Pi.")
+
+
+def test_a_hotspot_is_missed_only_until_it_is_back():
+    up, down, off = (Hotspot(on=True, label=UP), Hotspot(on=True, label="READY"),
+                     Hotspot(on=False, label="OFF"))
+
+    def missed(repair, **more):
+        m = replace(gone("address") if repair.fault else READY, repair=replace(
+            repair, no_hotspot=True, ended=T - 9), **more)
+        return "hotspot is not back" in result(m)[1]
+    good, bad = Repair(True, helped="services", seconds=60), Repair(True, fault="address")
+    for repair in (good, bad):
+        assert missed(repair, mgmt=down, provisioning=off)
+        assert not missed(repair, mgmt=up, provisioning=off)
+        assert not missed(repair, mgmt=off, provisioning=off)           # not wanted any more
+    assert missed(bad, mgmt=up, provisioning=down)
+    assert not missed(good, mgmt=up, provisioning=down)     # that one is for a Pi without internet
 
 
 def test_the_root_part_and_the_panel_know_the_same_words():
     text = (ROOT / "deploy" / "sentinel-network-restart").read_text()
-    for word in (*N.STEPS, *dropouts.KINDS, "none", "cut off"):
+    assert set(net_sheets.ADVICE) == {*dropouts.KINDS, "none", "services", "adapter", "cut off"}
+    for word in (*N.STEPS, *net_sheets.ADVICE):
         assert f'"{word}"' in text
-        assert word in N.STEPS or word in net_sheets.ADVICE
     assert set(net_sheets.STEPS) == set(net_sheets.HELPED) < set(N.STEPS)
     assert str(N.STATE) == "/run/sentinel-network/state.json" and str(N.STATE)[1:] in text
 
@@ -690,8 +842,12 @@ def test_the_system_is_asked_for_exactly_this(monkeypatch, code, said, words_):
     assert answer.ok is (code == 0) and words_ in " ".join(answer.lines)
     (argv, timeout), = calls
     assert argv == ["systemctl", "--no-ask-password", "start", "sentinel-network-restart.service"]
+    # systemd answers when the unit has ended: after what it may take, then to stop, then to
+    # put the driver back. Only then a state that says "running" is that of a run that is gone.
     unit = (ROOT / "deploy" / "systemd" / "sentinel-network-restart.service").read_text()
-    assert timeout > int(re.search(r"TimeoutStartSec=(\d+)", unit)[1])
+    start, stop = (int(re.search(rf"Timeout{what}Sec=(\d+)", unit)[1])
+                   for what in ("Start", "Stop"))
+    assert start + 2 * stop < timeout <= N.LONGEST_S
 
 
 def test_the_rule_allows_the_panel_this_and_nothing_else():
@@ -700,7 +856,8 @@ def test_the_rule_allows_the_panel_this_and_nothing_else():
     code = "\n".join(line for line in text.splitlines() if not line.startswith("//"))
     assert set(re.findall(r'"([^"]+)"', code)) == {
         "sentinel-panel.service", "sentinel", "org.freedesktop.systemd1.manage-units", "unit",
-        "sentinel-network-restart.service", "verb", "start"}
+        "sentinel-network-restart.service", "verb", "start",
+        "/usr/bin/test", "-f", str(N.UNIT)}
     assert not re.search(r"indexOf|match|test\(|startsWith|isInGroup", code)    # whole names only
     assert code.count("polkit.Result.YES") == 1
     assert actions_pi.NETWORK_RULES.replace(" ", "") == str(path.relative_to(ROOT))

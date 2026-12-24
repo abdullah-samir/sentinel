@@ -374,6 +374,6 @@ def restart_dashboard(app) -> None:
 
     def done(answer: Optional[Answer]) -> None:
         answer = answer or BROKE
-        app.tell(Message("Dashboard restarted" if answer.ok else "Not restarted", answer.lines,
+        app.tell(Message("Restarted" if answer.ok else "Not restarted", answer.lines,
                          good=answer.ok))
     app.do("restart", work, done)

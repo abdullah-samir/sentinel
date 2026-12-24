@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from display import idle
-from display.model import Hotspot, Model, Network, Planned, Running, Seen, Supply
+from display.model import Hotspot, Model, Network, Planned, Running, Seen, Service, Supply
 from display.pages import Clock, Frame, Layout, discover
 from display.preview_pi import NETWORK
 from display.preview_scan import under_way
@@ -64,6 +64,12 @@ def add(show, over) -> None:
     over("idle-listened-only", Idle, replace(much, scan=replace(
         SCAN, title="Wireless", grade="–", devices=0, attention=0,
         at=NOW - timedelta(minutes=12))))
+    over("idle-scan-just-over", Idle, replace(much, scan=replace(
+        SCAN, at=NOW - timedelta(minutes=48))))
+    down = Service("sentinel-provisioning.service", "Provisioning", state="failed", wanted=True)
+    over("idle-service-down", Idle, replace(much, services=(down,)))
+    over("idle-services-down", Idle, replace(much, services=(down, replace(down, title="Hotspot"))))
+    over("idle-long-address", Idle, replace(much, address="198.51.100.234"))
     over("idle-little", Idle, replace(off, scan=None))
     over("idle-nothing-known", Idle, Model())
 
@@ -71,6 +77,7 @@ def add(show, over) -> None:
     show("system-low-voltage", "system", bits(0x50005))
     show("system-voltage-was-low", "system", bits(0x50000))
     show("system-supply-all-four", "system", bits(0xF000A))
+    show("system-voltage-low-before-the-start", "system", bits(0))
     show("system-supply-unknown", "system", bits(None))
 
     def sheet(m: Model, downs: int = 0) -> SupplySheet:

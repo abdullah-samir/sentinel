@@ -35,13 +35,17 @@ class SystemPage(Page):
         if m.stuck:
             out.append(parts.warning("stuck", " ".join(stuck_words(m.stuck, m.keys))))
         out += [parts.row("pages", "All pages", icon="list", on_ok=lambda app: app.open_menu()),
-                supply.row(m), net_sheets.row(m, clock.now)]
+                supply.row(m, clock.now), net_sheets.row(m, clock.now)]
+        down = any(map(trouble, m.services))
+        if down:                                # else below what can be seen at first
+            out.append(self._services(m))
         # the page has no ``source``: whatever cannot be read, the way to the others is here
         out.append(parts.warning("unread", "How the Pi is doing cannot be read.")
                    if "health" in m.failed else parts.pairs("health", self._health(s)))
-        out += [self._services(m),
-                parts.row("screen", "Screen", icon="eye", value=SLEEP_WORDS.get(
-                    m.prefs.sleep_s, ""), on_ok=lambda app: app.open(ScreenSheet()))]
+        if not down:
+            out.append(self._services(m))
+        out.append(parts.row("screen", "Screen", icon="eye", value=SLEEP_WORDS.get(
+            m.prefs.sleep_s, ""), on_ok=lambda app: app.open(ScreenSheet())))
         if m.buttons:
             out.append(parts.row("setup", "Set up buttons", icon="pad", ok="start",
                                  on_ok=lambda app: app.start_setup()))

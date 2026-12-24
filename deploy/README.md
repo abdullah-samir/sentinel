@@ -415,18 +415,19 @@ journalctl -u sentinel-panel                    # what it did, and what went wro
 ### Restart network on the panel
 When the internet is gone but the Pi is fine, **Restart** on the panel's page *Network* (hold OK)
 brings the connection back without a restart of the whole Pi. It needs three files of root's, which
-**nothing installs by itself**. Read them first; then:
+**nothing installs by itself**: the script, the unit, and the rule that lets the panel start it. Read
+them first; then, in this order, the rule last:
 ```
 cd /home/sentinel/sentinel
 sudo install -D -o root -g root -m 0755 -t /usr/local/libexec deploy/sentinel-network-restart
 sudo install -o root -g root -m 0644 deploy/systemd/sentinel-network-restart.service /etc/systemd/system/
-sudo install -o root -g root -m 0644 deploy/polkit/52-sentinel-panel-network.rules /etc/polkit-1/rules.d/
 sudo systemctl daemon-reload
+sudo install -o root -g root -m 0644 deploy/polkit/52-sentinel-panel-network.rules /etc/polkit-1/rules.d/
 ```
 There is nothing to enable: it runs only when it is started. The row on the panel works within a
-minute. Repeat the first line after an update of Sentinel that changed the script; the unit runs that
-copy on purpose, never the one in the Sentinel folder, which is not root's. By hand, and to see
-what it did:
+minute. All three are copies. Repeat the lines after an update of Sentinel that changed them; the unit
+runs its copy on purpose, never the one in the Sentinel folder, which is not root's. By hand, and to
+see what it did:
 ```
 sudo systemctl start sentinel-network-restart     # returns when it is done
 journalctl -u sentinel-network-restart            # the steps, without names of networks
@@ -434,35 +435,51 @@ journalctl -u sentinel-network-restart            # the steps, without names of 
 Try it once while somebody is near the Pi: it cuts the connection it repairs.
 
 It goes up in steps, and stops as soon as an address, the router, the internet and names are all
-there:
+there. It also stops when the internet is there over another adapter meanwhile, a cable that was
+plugged in, say:
 
-| Step | What it does | At most | What else notices it |
+| Step | What it does | Left out when | At most |
 |---|---|---|---|
-| 1. Connect again | `nmcli connection up` for the network in use, else the saved ones in their order | 40 s | nothing: other adapters, hotspots and a scan that listens go on. Only a hotspot on the uplink's own adapter ends |
-| 2. Restart services | `wpa_supplicant` and `NetworkManager` | 60 s | every hotspot drops out; `sentinel-mgmt-ap` and `sentinel-provisioning` raise theirs again: they look every 5 s. An adapter in monitor mode is handed back to its scan after some seconds |
-| 3. Reload the driver | takes `brcmfmac` out and loads it again | 60 s | only the built-in Wi-Fi. Left out when the uplink is another adapter or a cable, when a hotspot runs on the same chip, or when the router answers and the fault lies behind it |
+| 1. Connect again | `nmcli connection up` for the network in use, else the saved ones in their order | | 40 s |
+| 2. Restart services | `wpa_supplicant` and `NetworkManager` | the router answers and only the internet behind it is gone | 60 s; 3 minutes when one of the two hangs |
+| 3. Reload the driver | takes `brcmfmac` out and loads it again | the uplink is another adapter or a cable; a hotspot runs on the same chip; the router answers and the fault lies behind it | 60 s; 5 minutes when the driver hangs |
 
+All together that is four minutes at most, and seven and a half when something hangs. After 500 s
+systemd ends it.
+
+- **What else notices it.** Steps 1 and 3 leave other adapters, their hotspots and a scan that
+  listens alone. Step 2 cuts off every hotspot; `sentinel-mgmt-ap` and `sentinel-provisioning` raise
+  theirs again, they look every 5 s. A scan that listens goes on, but NetworkManager then leaves its
+  adapter alone until that is plugged in again or the Pi restarts.
+- **A hotspot on the uplink's own adapter** ends with step 1. If the uplink stays without a
+  connection, its service raises it again, but only after NetworkManager's own attempts. That can
+  take some minutes.
 - **Why step 1 is often enough.** After four failed attempts (a router that gives no address counts:
   45 s each) NetworkManager stops trying that network for 300 s. The block only concerns connecting
   by itself; a request to connect is not held back by it, and a success resets it.
 - **It changes nothing that is saved**: no network, password, address, route or DNS setting, no
   firewall rule, nothing of Tailscale or the tunnels (they reconnect by themselves). It never uses
-  a network that is set not to connect automatically, unless it is in use just then.
+  a network that is set not to connect automatically, unless it is in use just then. When two
+  connections are up and the one in front has no internet, it puts the uplink in front, as
+  `sentinel-provisioning` does it: that holds until the uplink connects the next time.
 - **Left out on purpose:** `nmcli networking off/on` and `nmcli radio wifi off/on`, because
   NetworkManager remembers "off" across a restart of the Pi, so that a run that is cut off in
   between would leave the Pi offline for good; and `nmcli device connect`, because it creates a new
   saved network when it finds none.
-- **Cut off in the middle:** the unit's `ExecStopPost` loads a driver that was taken out, and so
-  does the next run. systemd finishes a restart of a service by itself. A restart of the Pi starts
-  with everything as it was saved.
+- **Cut off in the middle:** the unit's `ExecStopPost` loads a driver that was taken out, also when
+  only half of it was, and so does the next run. systemd finishes a restart of a service by itself. A
+  restart of the Pi starts with everything as it was saved.
 - To find out what is missing it asks `connectivitycheck.gstatic.com` for an empty page and opens
-  a connection to 1.1.1.1 and 8.8.8.8. How far it got is in `/run/sentinel-network/state.json`.
+  a connection to 1.1.1.1 and 8.8.8.8. When only that name is not found, it looks for
+  `one.one.one.one` too, because a filter may block the first. How far it got is in
+  `/run/sentinel-network/state.json`.
 
-To remove it:
+To take it back, remove the rule first. It must not stay on a system without the unit: systemd lets
+whoever may start a unit that has no file make up what it runs, as root. (The rule looks for the file
+itself, and allows nothing without it.) The rest can go after it:
 ```
-sudo rm /etc/polkit-1/rules.d/52-sentinel-panel-network.rules \
-        /etc/systemd/system/sentinel-network-restart.service \
-        /usr/local/libexec/sentinel-network-restart
+sudo rm /etc/polkit-1/rules.d/52-sentinel-panel-network.rules
+sudo rm /etc/systemd/system/sentinel-network-restart.service /usr/local/libexec/sentinel-network-restart
 sudo systemctl daemon-reload
 ```
 

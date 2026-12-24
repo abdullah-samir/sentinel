@@ -19,8 +19,12 @@ User=root
 ExecStart=/usr/local/libexec/sentinel-network-restart
 # However it ended: a driver that was taken out is loaded again.
 ExecStopPost=/usr/local/libexec/sentinel-network-restart put-back
-# It ends by itself after about four minutes at most. This is for something that hangs.
-TimeoutStartSec=300
+# It ends by itself: after about four minutes at most, and after seven and a half when the driver
+# hangs on its way out and back. This is for something that hangs longer.
+TimeoutStartSec=500
+# However it is ended, it loads the driver first if that is out just then. The panel waits for
+# all of this (display/actions_pi.py).
+TimeoutStopSec=180
 # How far it got, for the panel. Stays until the Pi restarts.
 RuntimeDirectory=sentinel-network
 RuntimeDirectoryMode=0755

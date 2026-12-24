@@ -8,26 +8,37 @@
 // is the panel and what the panel starts, so also a scan that was started with its buttons. It
 // is not the dashboard, not its terminal, and nobody who is logged in.
 // What: only the start of sentinel-network-restart.service. Not its stop, no other service.
-// What that one does is fixed in two files of root's; the panel can pass nothing on to it.
+// What that one does is fixed in two files of root's: it takes no words from whoever starts it.
+// The one thing they can choose is how systemd queues it (systemctl --job-mode): with that, other
+// jobs can be cancelled, or a shutdown held up while it runs. Rule 50 already lets the same
+// programs restart the Pi and switch it off.
+// Only while the unit is installed: for a name without a file of its own, systemd would let
+// whoever may start it make up what it runs as root. So the rule looks whether the file is there.
 //
-// Install (polkit 124 or newer, for subject.system_unit; Debian 13 has 126), together with the
-// script and the unit: deploy/README.md, "Restart network on the panel".
+// Install it last, after the script and the unit (polkit 124 or newer, for subject.system_unit;
+// Debian 13 has 126): deploy/README.md, "Restart network on the panel".
 //   sudo install -o root -g root -m 0644 \
 //        ~/sentinel/deploy/polkit/52-sentinel-panel-network.rules /etc/polkit-1/rules.d/
 // polkit reads it at once, nothing has to be restarted. A mistake in it would be in
 //   journalctl -u polkit
 //
-// Remove:
+// Remove it first, before the unit and the script:
 //   sudo rm /etc/polkit-1/rules.d/52-sentinel-panel-network.rules
 
 polkit.addRule(function(action, subject) {
     if (subject.system_unit !== "sentinel-panel.service" || subject.user !== "sentinel") {
         return polkit.Result.NOT_HANDLED;
     }
-    if (action.id === "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("unit") === "sentinel-network-restart.service" &&
-        action.lookup("verb") === "start") {
-        return polkit.Result.YES;
+    if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+        action.lookup("unit") !== "sentinel-network-restart.service" ||
+        action.lookup("verb") !== "start") {
+        return polkit.Result.NOT_HANDLED;
     }
-    return polkit.Result.NOT_HANDLED;
+    try {                                // throws when the answer is no, or does not come
+        polkit.spawn(["/usr/bin/test", "-f",
+                      "/etc/systemd/system/sentinel-network-restart.service"]);
+    } catch (error) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    return polkit.Result.YES;
 });

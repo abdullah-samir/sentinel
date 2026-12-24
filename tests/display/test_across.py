@@ -215,7 +215,8 @@ def test_a_restart_goes_on_while_the_screen_is_dark(offline):
     rig.wait(1.7)
     rig.up("ok")
     rig.wait(rig.app.prefs.sleep_s + 1)
-    assert rig.app.asleep and "Reconnecting since 14:07" in on_screen(rig)
+    assert rig.app.asleep and "Reconnecting" in on_screen(rig)
+    assert "since" not in on_screen(rig)                # that would be since when it is gone
     rig.tap("down")
     assert not rig.app.asleep and "Restarting" in on_screen(rig)
 

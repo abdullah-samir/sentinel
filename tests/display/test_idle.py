@@ -10,8 +10,9 @@ import pytest
 
 from display import gfx, idle
 from display.gfx import HEIGHT, WIDTH
-from display.model import (Dropout, Hotspot, Link, Model, Network, Planned, Repair, Running,
-                           Service)
+from display.facts_pi import SERVICES
+from display.model import (Dropout, Hotspot, Link, Model, Network, Planned, Repair, Running, Seen,
+                           Service, Supply)
 from display.net_sheets import SHORT
 from display.pages import Clock
 from display.preview_pi import NETWORK
@@ -102,7 +103,7 @@ def test_little_is_shown_when_little_is_known():
 
 
 @pytest.mark.parametrize("change, said", [
-    (dict(at=NOW - timedelta(minutes=12)), "Wireless, 12 min"), (dict(at=None), "Wireless"),
+    (dict(at=NOW - timedelta(minutes=12)), "Wireless, 12 m ago"), (dict(at=None), "Wireless"),
     (dict(title="Wi-Fi", at=NOW - timedelta(minutes=12)), "Wi-Fi, 12 min ago"),
     (dict(status="error"), "Wireless, failed")])
 def test_a_scan_without_a_grade_leaves_a_line(change, said):
@@ -129,9 +130,34 @@ def test_what_needs_somebody_stands_out(m, said):
 
 def test_a_service_that_is_down_is_named_and_several_are_counted():
     down = Service("a.service", "Dashboard", state="failed", wanted=True)
-    assert "| Dashboard down |" in text(replace(MUCH, services=(down,)))
+    assert "| Dashboard | not running |" in text(replace(MUCH, services=(down,)))
     both = replace(MUCH, services=(down, replace(down, title="Tunnel")))
-    assert "| 2 services down |" in text(both)
+    assert "| 2 services | not running |" in text(both)
+    for _, title, _ in SERVICES:
+        assert f"| {title} | not running |" in text(replace(MUCH, services=(
+            replace(down, title=title),)))
+
+
+def test_every_sign_stands_for_one_thing(monkeypatch):
+    """The setup hotspot must not look like the Wi-Fi of the address above it."""
+    signs, icon = [], idle.w.icon
+    monkeypatch.setattr(idle.w, "icon", lambda c, name, *place, **style: (
+        signs.append(name), icon(c, name, *place, **style)))
+    text(MUCH)
+    assert len(signs) >= 7 and len(set(signs)) == len(signs)
+
+
+def test_the_longest_address_is_shown_whole():
+    """It takes the place of the bars beside it, which are on the page Network as well."""
+    for address in ("198.51.100.23", "198.51.100.234", "255.255.255.255"):
+        assert f"| {address} |" in text(replace(MUCH, address=address))
+
+
+def test_the_age_of_a_grade_reads_as_an_age():
+    for minutes, said in ((0, "just now"), (12, "12 m ago"), (59, "59 m ago"), (61, "1 h ago"),
+                          (1439, "23 h ago"), (8640, "6 d ago")):
+        assert f"| {said} |" in text(replace(MUCH, scan=replace(
+            SCAN, at=NOW - timedelta(minutes=minutes))))
 
 
 def test_two_warnings_at_most_and_the_supply_comes_first():
@@ -149,6 +175,12 @@ def test_nothing_is_claimed_before_the_network_was_read():
 def test_what_was_low_since_the_start_stays_visible_as_a_word():
     assert "| was low |" in text(bits(MUCH, 0x50000)) and not idle.warnings(bits(MUCH, 0x50000))
     assert "| slowed |" in text(bits(MUCH, 0x40000))
+    # Also after a start of the Pi, for a day, as on System.
+    for sign, said in (("voltage", "was low"), ("throttled", "slowed")):
+        for hours, there in ((2, True), (25, False)):
+            m = replace(bits(MUCH, 0), supply=Supply(NOW - timedelta(days=9), {
+                sign: Seen(3, 0, NOW - timedelta(hours=hours))}))
+            assert (f"| {said} |" in text(m)) is there and ("| fine |" in text(m)) is not there
 
 
 @pytest.mark.parametrize("change, said", [

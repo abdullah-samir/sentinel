@@ -25,11 +25,12 @@ log = logging.getLogger("sentinel.panel.actions")
 
 UPDATE_WAIT_S = 6 * 3600                        # then the panel stops waiting for its end
 RESTART_WAIT_S = 90
-NETWORK_WAIT_S = 330                            # systemd ends it after 300 seconds
+NETWORK_WAIT_S = 900                            # systemd ends it before that (500 + 2 x 180 s)
 READ_S = 5.0                                    # to read what comes before the screen goes dark
 RULES = "deploy/polkit/ 50-sentinel-panel.rules"        # the space: a place to break the line
 NETWORK_RULES = "deploy/polkit/ 52-sentinel-panel- network.rules"
 NETWORK_UNIT = "sentinel-network-restart.service"
+ANSWERS_SOON = "The dashboard answers again in a few seconds."
 
 
 # --------------------------------------------------------------------------- #
@@ -102,7 +103,7 @@ def _command(argv: list, what: str, timeout: float, rules: str = RULES) -> Answe
 def restart_dashboard() -> Answer:
     done = _command(["systemctl", "--no-ask-password", "restart", DASHBOARD_UNIT],
                     "restart of the dashboard", RESTART_WAIT_S)
-    return Answer(True, ("It answers again in a few seconds.",)) if done.ok else done
+    return Answer(True, (ANSWERS_SOON,)) if done.ok else done
 
 
 def restart_network() -> Answer:
