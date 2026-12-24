@@ -78,6 +78,37 @@ def test_kev_exposed_service_fires():
     assert chains[0].kev is True
 
 
+def _kev_on(port, *more):
+    return _finding("blue.vuln_match", "vuln", "10.0.0.8", severity="high",
+                    evidence=f"{port}/tcp cve=CVE-2024-{port:04}",
+                    tags=["vuln", "kev", f"cve:CVE-2024-{port:04}", f"port:{port}", *more])
+
+
+def _services(*ports):
+    return [Fact(run_id="r", kind="service", key=f"10.0.0.8|{p}|tcp",
+                 attributes={"host": "10.0.0.8", "port": p}) for p in ports]
+
+
+def test_kev_chain_names_the_service_the_cve_is_about():
+    chains = evaluate(_rules(), [_kev_on(22), _kev_on(443)], _services(111, 22, 443))
+    assert [c.rule_id for c in chains] == ["kev_exposed_service"] * 2
+    for c, port in zip(chains, (22, 443)):
+        assert f"port {port} of 10.0.0.8" in c.narrative and f"CVE-2024-{port:04}" in c.narrative
+        assert c.evidence_lines[1].startswith(f"fact:service:10.0.0.8|{port}|tcp")
+        assert "more)" not in c.evidence_lines[1]
+    assert evaluate(_rules(), [_kev_on(22)], _services(111)) == []
+
+
+def test_a_kev_cve_for_certain_platforms_only_is_no_critical_chain():
+    alert = _finding("blue.ids_monitor", "ids_alert", "10.0.0.8", severity="medium")
+    chain, = evaluate(_rules(), [_kev_on(22, "conditional"), alert], _services(22, 111))
+    assert (chain.rule_id, chain.severity) == ("kev_exposed_service_conditional", "high")
+    assert "certain platforms or configurations" in chain.narrative and "port 22" in chain.narrative
+    for doubt in ("backport-possible", "client-only"):
+        assert evaluate(_rules(), [_kev_on(22, "conditional", doubt), alert], _services(22)) == []
+        assert evaluate(_rules(), [_kev_on(22, doubt), alert], _services(22)) == []
+
+
 def test_kev_rule_needs_kev_tag():
     rules = _rules()
     findings = [_finding("blue.vuln_match", "vuln", "10.0.0.8",

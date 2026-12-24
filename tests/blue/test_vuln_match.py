@@ -170,9 +170,45 @@ def test_per_service_cap_and_rollup(tmp_path):
     individual = [f for f in store.findings() if f.type == "vuln"]
     rollup = [f for f in store.findings() if f.type == "vuln_rollup"]
     assert len(individual) == 1                  # capped
-    assert len(rollup) == 1 and "additional lower-priority" in rollup[0].title
+    # two that pass the thresholds were cut: calling them "lower-priority" would hide that
+    assert [f.title for f in rollup] == [
+        "2 more CVE(s), 2 of them above the reporting thresholds — Apache httpd (443/tcp)"]
     assert "count:2" in rollup[0].tags
+    assert "per-service cap of 1" in rollup[0].detail          # core.baseline reads it
+    assert "CVE-HIEPSS (5.0), CVE-LOW (3.0)" in rollup[0].detail
     kb.close()
+
+
+def test_rollup_of_minor_cves_names_them(tmp_path):
+    cfg = _cfg(tmp_path, _cache(tmp_path), vuln_min_confidence="high")
+    ctx, store, kb = _ctx(tmp_path, cfg, assets=[HTTP_ASSET])
+    VulnMatch().run(ctx)
+    rollup, = [f for f in store.findings() if f.type == "vuln_rollup"]
+    assert rollup.title == "1 additional lower-priority CVE(s) — Apache httpd (443/tcp)"
+    assert "CVE-LOW (3.0)" in rollup.detail
+    assert not any(t.startswith("cve:") for t in rollup.tags)
+    kb.close()
+
+
+def test_a_client_cve_is_low_and_never_takes_the_place_of_a_server_one(tmp_path):
+    feed = _feed(("CVE-2024-0001", "openbsd", "openssh", "9.8"),
+                 ("CVE-2024-0002", "openbsd", "openssh", "9.8"))
+    feed["cve_items"][0]["descriptions"][0]["value"] = "ssh in OpenSSH before 9.8 has a flaw."
+    port = {**SSH_PORT, "version": "9.2", "cpe": "cpe:/a:openbsd:openssh:9.2", "cpes": []}
+    ctx, store, kb = _run(tmp_path, port, feed)
+    ctx.config.vuln_max_findings_per_service = 1
+    VulnMatch().run(ctx)
+    vuln, rollup = [f for f in store.findings() if f.type.startswith("vuln")]
+    assert "cve:CVE-2024-0002" in vuln.tags and vuln.severity == "high"
+    assert rollup.title == "1 additional lower-priority CVE(s) — OpenSSH (22/tcp)"
+    ctx, store, kb2 = _ctx(tmp_path, _cfg(tmp_path, tmp_path / "vuln.sqlite"), assets=[
+        {"ip": "10.0.0.5", "open_ports": [22], "ports": [port]}])
+    VulnMatch().run(ctx)
+    client = next(f for f in store.findings() if "cve:CVE-2024-0001" in f.tags)
+    assert client.severity == "low" and "client-only" in client.tags
+    assert "not the service on this port" in client.detail
+    kb.close()
+    kb2.close()
 
 
 def test_in_run_dedup_same_host_port(tmp_path):

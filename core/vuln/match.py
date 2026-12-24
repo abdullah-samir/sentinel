@@ -131,6 +131,20 @@ _DISTRIBUTIONS = tuple((name, re.compile(pattern)) for name, pattern in (
 ))
 
 
+# An SSH package is more than its server: NVD files CVEs of the client and of tools such as
+# ssh-agent under the same product, and none of those is behind the open port. Only texts
+# that name such a part count, and not when they name the server as well. (Plain "scp in
+# OpenSSH" is left out: its CVE-2020-15778 runs commands on the server.)
+_SSH_PRODUCTS = {"openssh", "dropbear_ssh", "dropbear_ssh_server"}
+_SSH_CLIENT_PART = re.compile(
+    r"\bclient[- ]side\b|\bclient in OpenSSH\b|\bdownloaded by scp\b"
+    r"|^(?:The )?(?:dbclient|dropbearconvert)\b|^scp\.c in Dropbear\b"
+    r"|^(?:In )?(?:ssh|sftp|ssh-add|ssh-keygen) in OpenSSH\b"
+    r"|\bssh-(?:agent|keysign) in OpenSSH\b", re.I)
+_SSH_SERVER_PART = re.compile(
+    r"\bsshd\b|\b(?:and|or) server\b|\bserver (?:and|or) client\b|\bserver[- ]side\b", re.I)
+
+
 def distribution(*texts) -> str:
     """The distribution whose package this is, judging by version/banner/CPE text;
     '' when nothing says so."""
@@ -157,6 +171,7 @@ class VulnMatch:
     component: str = ""                  # matched on a component, not the service itself
     conditional: bool = False            # NVD ties it to a platform/configuration
     listed_as: str = ""                  # vendor:product in the CVE, when only the name fits
+    client_only: bool = False            # about a client or local tool, not the service
 
     def severity_label(self) -> str:
         return self.cvss_severity or "unknown"
@@ -165,16 +180,23 @@ class VulnMatch:
     def severity(self) -> str:
         """How serious to call it. A patched distribution package keeps its upstream
         version number, so there the version proves little: medium at most, high when the
-        CVE is known to be exploited. (An active check that confirms it says so itself.)"""
+        CVE is known to be exploited. (An active check that confirms it says so itself.)
+        A hole in the client or a local tool cannot be reached through the port: low."""
         severity = self.cvss_severity or "info"
-        if not self.distro:
+        if self.client_only:
+            limit = "low"
+        elif self.distro:
+            limit = "high" if self.kev else "medium"
+        else:
             return severity
-        return min(severity, "high" if self.kev else "medium",
-                   key=lambda s: SEVERITY_RANK.get(s, 0))
+        return min(severity, limit, key=lambda s: SEVERITY_RANK.get(s, 0))
 
     def caveats(self) -> List[str]:
         """Plain sentences on why this may NOT apply (empty for a clean match)."""
         out = []
+        if self.client_only:
+            out.append("Affects the client or a local tool of this package, not the service "
+                       "on this port.")
         if self.distro:
             out.append(f"The host runs a {self.distro} package: distributions fix "
                        "vulnerabilities without changing the upstream version number, "
@@ -456,6 +478,13 @@ def match_service(db: VulnDB, **service) -> List[VulnMatch]:
     return check_service(db, **service).matches
 
 
+def _client_only(m: VulnMatch) -> bool:
+    """Is this CVE of an SSH package clearly not about its server?"""
+    return bool(_SSH_PRODUCTS & set(m.matched_cpe.split(":"))) \
+        and bool(_SSH_CLIENT_PART.search(m.description)) \
+        and not _SSH_SERVER_PART.search(m.description)
+
+
 def _enrich(db: VulnDB, m: VulnMatch) -> VulnMatch:
     info = db.cve_info(m.cve)
     if info is not None:
@@ -463,6 +492,7 @@ def _enrich(db: VulnDB, m: VulnMatch) -> VulnMatch:
         m.cvss_base = info["cvss_base"]
         m.cvss_severity = (info["cvss_severity"] or "")
         m.description = info["description"] or ""
+        m.client_only = _client_only(m)
     ep = db.epss_for(m.cve)
     if ep is not None:
         m.epss = ep["epss"]
@@ -477,8 +507,10 @@ def _enrich(db: VulnDB, m: VulnMatch) -> VulnMatch:
 
 def _priority_key(m: VulnMatch):
     """KEV first, then EPSS desc, then CVSS desc, then CVE id for determinism.
-    (CVSS and EPSS stay separate signals — never multiplied.)"""
+    (CVSS and EPSS stay separate signals — never multiplied.) What does not affect the
+    service itself comes last, so it never takes the place of something that does."""
     return (
+        m.client_only,
         0 if m.kev else 1,
         -(m.epss if m.epss is not None else -1.0),
         -(m.cvss_base if m.cvss_base is not None else -1.0),
@@ -522,6 +554,10 @@ def vuln_finding_tags(m: VulnMatch, port, dates: Dict[str, str]) -> List[str]:
         tags.append(f"cpe:{m.matched_cpe}")
     if m.distro:
         tags.append("backport-possible")
+    if m.conditional:
+        tags.append("conditional")
+    if m.client_only:
+        tags.append("client-only")
     tags.append(asof_tag(dates))
     return tags
 
@@ -567,6 +603,9 @@ def parse_vuln_finding(finding: Dict) -> Optional[Dict]:
         "kev": "kev" in flags,
         "ransomware": "ransomware" in flags,
         "backport_possible": "backport-possible" in flags,
+        "conditional": "conditional" in flags,
+        "client_only": "client-only" in flags,
+        "tested_negative": "tested-negative" in flags,       # added by red.cve_verify
         "confidence": kv.get("conf", ""),
         "rank": int(kv["rank"]) if kv.get("rank", "").isdigit() else 0,
         "cpe": kv.get("cpe", ""),

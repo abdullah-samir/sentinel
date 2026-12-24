@@ -117,6 +117,69 @@ def test_verify_no_match_no_finding(tmp_path, monkeypatch):
     assert store.annotation("cve_verify")["status"] == "none-confirmed"
 
 
+def _report_vuln(store, cve="CVE-2021-1234", port=443, severity="medium", tags=(), **more):
+    return store.add_finding(**{
+        "module": "blue.vuln_match", "type": "vuln", "severity": severity,
+        "target": "10.77.1.7", "title": f"{cve} — httpd ({port}/tcp)", "detail": "Potential match.",
+        "tags": ["vuln", f"cve:{cve}", f"port:{port}", *tags], **more})
+
+
+def test_a_negative_check_is_noted_in_the_cve_finding(tmp_path, monkeypatch):
+    _template(tmp_path, "CVE-2021-1234")
+    _nuclei(monkeypatch)
+    ctx, store = _ctx(tmp_path, Config(root=tmp_path))
+    _seed_vuln(ctx)
+    tested = _report_vuln(store)
+    others = [_report_vuln(store, port=8443), _report_vuln(store, cve="CVE-2021-5678"),
+              _report_vuln(store, tags=["nuclei"], title="proved by another template")]
+    for _ in range(2):
+        CveVerify().run(ctx)
+    assert tested.tags.count("tested-negative") == 1
+    assert tested.detail == "Potential match. A CVE-specific check ran against this port and " \
+                            "did not confirm it."
+    assert tested.severity == "medium"                                # not cleared
+    assert not any("tested-negative" in f.tags or "did not confirm" in f.detail for f in others)
+
+
+def test_a_check_that_failed_is_not_a_negative_one(tmp_path, monkeypatch):
+    _template(tmp_path, "CVE-2021-1234")
+    _nuclei(monkeypatch, rc=1)
+    ctx, store = _ctx(tmp_path, Config(root=tmp_path))
+    _seed_vuln(ctx)
+    f = _report_vuln(store)
+    CveVerify().run(ctx)
+    assert "tested-negative" not in f.tags
+    assert store.annotation("cve_verify")["outcomes"] == {"error": 1}
+
+
+@pytest.mark.parametrize("seen, severity, title, by_version", [
+    ([], "medium", "(potential match on 10.77.1.7)", True),
+    ([{"severity": "low"}], "low", "(potential match on 10.77.1.7)", True),
+    ([{"severity": "info"}], "medium", "(potential match on 10.77.1.7)", True),   # no score
+    ([{"severity": "medium"}, {"port": 80, "severity": "critical"}], "critical",
+     "(potential match on 10.77.1.7)", True),
+    ([{"severity": "medium"}, {"type": "vuln_confirmed", "module": "red.cve_verify",
+                               "severity": "high"}], "high", "on 10.77.1.7", False),
+    ([{"module": "red.nse_enum", "type": "nse_vuln", "severity": "high"}], "high",
+     "(potential match on 10.77.1.7)", False),
+], ids=["unknown", "low", "no-score", "worst-port", "confirmed", "nse"])
+def test_a_public_exploit_is_rated_like_its_cve(tmp_path, monkeypatch, seen, severity, title,
+                                                by_version):
+    _no_nuclei(monkeypatch)
+    monkeypatch.setattr(cv, "search_cve", lambda cve, cfg: [{"title": "RCE", "edb_id": "50123"}])
+    ctx, store = _ctx(tmp_path, Config(root=tmp_path))
+    _seed_vuln(ctx)
+    for f in seen:
+        _report_vuln(store, tags=["cpe:acme:httpd:1.0"], **f)
+    CveVerify().run(ctx)
+    ex, = [f for f in store.findings() if f.type == "exploit_available"]
+    assert ex.severity == severity
+    assert ex.title == f"Public exploit code exists for CVE-2021-1234 {title}"
+    assert ("matched by version only" in ex.detail) is by_version
+    assert "written for another product" in ex.detail
+    assert ("cpe:acme:httpd:1.0" in ex.tags) is bool(seen)            # names the product
+
+
 def test_exploit_lookup_flag(tmp_path, monkeypatch):
     _no_nuclei(monkeypatch)
     monkeypatch.setattr(cv, "search_cve",
