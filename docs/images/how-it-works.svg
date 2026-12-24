@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 316" width="1160" height="316" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif">
+  <title>How a scan runs: a start, the orchestrator, the modules, the result store and the report; facts go to the knowledge base, whose trigger engine starts follow-up modules</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#5eead4"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#22d3ee"/></marker>
+  </defs>
+  <rect width="1160" height="316" rx="14" fill="#0b1220"/>
+  <g fill="#151d2e" stroke="#33435f" stroke-width="1.5">
+    <rect x="20" y="44" width="184" height="72" rx="10"/>
+    <rect x="260" y="44" width="184" height="72" rx="10"/>
+    <rect x="756" y="44" width="172" height="72" rx="10"/>
+    <rect x="968" y="44" width="172" height="72" rx="10"/>
+  </g>
+  <g fill="#12303a" stroke="#22d3ee" stroke-width="1.5">
+    <rect x="500" y="44" width="136" height="72" rx="10"/>
+    <rect x="340" y="212" width="204" height="72" rx="10"/>
+    <rect x="604" y="212" width="184" height="72" rx="10"/>
+  </g>
+  <g fill="none" stroke-width="2">
+    <g stroke="#5eead4" marker-end="url(#a)">
+      <path d="M204 80H256"/><path d="M444 80H496"/><path d="M636 80H752"/><path d="M928 80H964"/>
+    </g>
+    <g stroke="#22d3ee" marker-end="url(#b)">
+      <path d="M600 116 664 208"/><path d="M604 248H548"/><path d="M476 212 536 120"/>
+    </g>
+  </g>
+  <g text-anchor="middle" fill="#e6edf7" font-size="16" font-weight="600">
+    <text x="112" y="74">Start</text><text x="352" y="74">Orchestrator</text><text x="568" y="74">Modules</text>
+    <text x="842" y="74">Result store</text><text x="1054" y="74">Report</text>
+    <text x="442" y="242">Trigger engine</text><text x="696" y="242">Knowledge base</text>
+  </g>
+  <g text-anchor="middle" fill="#a9b8d0" font-size="13">
+    <text x="112" y="92">dashboard, shell,</text><text x="112" y="107">schedule, front panel</text>
+    <text x="352" y="97">runs the workflow's steps</text><text x="568" y="97">red and blue</text>
+    <text x="842" y="97">one JSON file per run</text><text x="1054" y="92">also on the dashboard</text><text x="1054" y="107">and the front panel</text>
+    <text x="442" y="265">follow-ups, only in scope</text><text x="696" y="265">what is known so far</text>
+  </g>
+  <g fill="#a9b8d0" font-size="13">
+    <text x="694" y="70" text-anchor="middle">findings, devices</text>
+    <text x="646" y="164">facts</text><text x="492" y="164" text-anchor="end">further checks</text>
+  </g>
+</svg>

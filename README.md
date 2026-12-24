@@ -61,16 +61,7 @@ The screens of the [front panel](#front-panel) are further down.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    start["Dashboard, shell,<br/>schedule or front panel"] --> orch["Orchestrator<br/>runs the workflow's steps"]
-    orch --> mods["Modules<br/>red and blue"]
-    mods -->|findings, devices| store["Result store<br/>one JSON file per run"]
-    mods -->|facts| kb["Knowledge base"]
-    kb --> trig["Trigger engine<br/>follow-ups inside the scope"]
-    trig --> mods
-    store --> out["Report, dashboard,<br/>front panel"]
-```
+![How a scan runs: started from the dashboard, a shell, the schedule or the front panel, the orchestrator runs the steps of the workflow. Modules write findings and devices to the result store, from which the report is made, and facts to the knowledge base, whose trigger engine starts further checks inside the scope](docs/images/how-it-works.svg)
 
 1. **Discover.** Known hosts are asked again directly, the network is swept, nmap pings, and a
    listener notes who speaks. This goes on in rounds until nothing new turns up or its time is
