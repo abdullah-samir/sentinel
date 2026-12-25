@@ -632,3 +632,19 @@ def test_one_radio_feature_does_not_take_the_adapter_from_another(tmp_path):
     assert not book.reservations()["wlan8"].get("wanted")
     assert not book.claim("wlan8", "a-scan")[0]
     assert book.reservations()["wlan8"]["wanted"]          # a scan still gets it
+
+
+def test_a_few_pings_to_a_weak_device_never_take_a_rest():
+    from core.radio.asking import Pinger
+
+    class Failed:
+        def __init__(self, args, **_more):
+            pass
+
+        def poll(self):
+            return 1
+    pinger = Pinger(Failed, lambda: 0.0)
+    assert pinger.begin("find", "192.0.2.40", 4) == ""
+    for at in range(10, 100, 10):
+        pinger.turn(float(at))
+    assert pinger.target("find") == "192.0.2.40"
