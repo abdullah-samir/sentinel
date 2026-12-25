@@ -2,7 +2,7 @@
 """Movement radar, an experiment: does something move between the box and its router?
 
 A moving body changes the shape of the router's radio waves. The addition on the board measures
-that shape on the router's answers to the Pi's pings and says four times a second how much it
+that shape on the router's answers to the box's pings and says four times a second how much it
 changed; ``motion_math`` makes "yes", "no" or "cannot tell" of it.
 
 A person switches it on, steps away, and it learns for a minute how calm looks here. Everything
@@ -32,6 +32,10 @@ HARM = 10                                  # frames that the board lost while it
 CRASHES, REST_S = 2, 12 * 3600.0           # restarts of the board, then no more for half a day
 REPAIR_S = 35.0                            # the board reports itself every 30 s
 TOP = 2.5                                  # the curve's upper edge, in limits: limit = 0.4
+# Asking whether the router may be pinged starts programs (0.1 s on a busy Pi): seldom. A "no"
+# is asked again sooner, somebody may be correcting the scope.
+SCOPE_S, NO_SCOPE_S = 300.0, 30.0
+PING_AGAIN = 5.0                           # between two tries to start pings that do not run
 
 SCAN = "A scan is running. Try it again when it has ended."
 LEARNS = "It learns how the waves look while nothing moves."
@@ -44,6 +48,7 @@ ENDED = {
     "broken": ("Switched off", "Something went wrong, so the radar is off."),
     "lost": ("Switched off", "Too little was heard. Put the box nearer to {to}."),
     "unread": ("No waves read", "The sensor board cannot read the answers of {to} here."),
+    "unasked": ("Switched off", "The box could not ping {to}. Try it again later."),
     "thin": ("Not learned", "Too little was heard. Put the box nearer to {to}."),
     "restless": ("Not learned", "Something moved while it learned. Pets and fans count too."),
     "cut": ("Not learned", "A scan came in between. Let it learn again."),
@@ -71,16 +76,17 @@ class _Run:
     restarts: int                                      # of the board, when it began ...
     dropped: int                                       # ... and what it had lost by then
     lost: int
+    at: float                                          # of the newest line or turn
+    since: float                                       # when ``now`` became so
     now: str = "away"
-    since: float = 0.0                                 # when ``now`` became so
     heard: Optional[float] = None                      # the last second with enough samples
     seconds: maths.Seconds = field(default_factory=maths.Seconds)
     calm: List[Tuple[Optional[float], Optional[int]]] = field(default_factory=list)
-    level: Optional[maths.Level] = None
+    level: Optional[maths.Level] = None                # what it has learned
     judge: Optional[maths.Judge] = None
     hour: maths.Hour = field(default_factory=maths.Hour)
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
-    off_level: int = 0                                 # seconds with another strength
+    strange: int = 0                                   # seconds with another strength
 
 
 @part
@@ -90,8 +96,11 @@ class MotionPart(Part):
     def start(self) -> None:
         self.run: Optional[_Run] = None
         self.reason = "off"                            # a key of ENDED
-        self.crashes: List[float] = []
-        self._asked, self._asked_at, self._repaired = "", self.box.mono(), False
+        self.crashes: Deque[float] = deque(maxlen=CRASHES)
+        self._asked = ""                               # whose waves the board was told to measure
+        self._asked_at, self._repaired = self.box.mono(), False
+        self._pinged = -PING_AGAIN                     # when the pings were last asked for
+        self._scope = ("", 0.0, True)                  # router, checked again when, in the scope
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
@@ -100,84 +109,113 @@ class MotionPart(Part):
             return Answer(True, "Switched off. The curve is deleted.")
         if verb != "on":
             return super().act(verb, args, by)
-        if self.run and self.run.now in ("away", "learning"):
+        if self.run and self.run.level is None:
             return Answer(False, f"It is learning already: {self._left(self.run, True)} s left.")
         way = self._in_the_way()
         if way:
-            return Answer(False, way[2])
-        link, board = self.box.home().link, self.box.board
-        mono = self.box.mono()
+            return Answer(False, way["why"])
+        link, board, mono = self.box.home().link, self.box.board, self.box.mono()
         self.run = _Run(link.bssid, link.channel, mono, board.restarts, board.dropped,
-                        board.addition.lost, since=mono)
+                        board.addition.lost, at=mono, since=mono)
         self.box.need_addition(self.key, True)
         return Answer(True, f"Step away now. In {AWAY_S} seconds it begins to learn.")
 
-    def _in_the_way(self, board: bool = True) -> Optional[Tuple[str, str, str]]:
-        """Why it cannot be switched on now: (state, headline, why). ``board`` False: only
-        what is wrong with the place, for a board that has no addition yet."""
+    # --- can it be switched on? ---------------------------------------------------
+    def _in_the_way(self) -> Optional[dict]:
+        """A view that says why it cannot be switched on now, None when it can."""
+        board, mono = self.box.board, self.box.mono()
+        missing = self.missing(addition=True)
+        if missing:
+            return missing
+        if board.addition.trial or not self._ready():
+            return self.short("waiting", "The box has just started. Try it again in a minute.",
+                              "Waiting", "none")
+        if not board.addition.csi:
+            return self.short("unavailable", "The radar needs a radio addition that can measure "
+                              "waves.", "No wave data", "none")
+        if len(self.crashes) == CRASHES and mono - self.crashes[0] < REST_S:
+            return self.short("unavailable", "The sensor board restarted twice while the radar "
+                              "was on. Try it again tomorrow.", "Not today", "none")
+        return self._bad_place()
+
+    def _ready(self) -> bool:
+        return self.box.home().ready and self.box.known().ready
+
+    def _bad_place(self) -> Optional[dict]:
+        """The same for the place alone, which can be told without the addition, too."""
         box, home = self.box, self.box.home()
         link, on = home.link, box.board.channel
-        if board:
-            missing = self.missing(addition=True)
-            if missing:
-                return missing["state"], missing["headline"], missing["why"]
-            if box.board.addition.trial or not home.ready or not box.known().ready:
-                return "waiting", "Waiting", "The box has just started. Try it again in a minute."
-            if not box.board.addition.csi:
-                return ("unavailable", "No wave data",
-                        "The radar needs a radio addition that can measure waves.")
-            if len([t for t in self.crashes if box.mono() - t < REST_S]) >= CRASHES:
-                return ("unavailable", "Not today", "The sensor board restarted twice while the "
-                        "radar was on. Try it again tomorrow.")
         if link is None:
-            return "unavailable", "No Wi-Fi", "The box is not on your Wi-Fi. Connect it first."
+            return self.short("unavailable", "The box is not on your Wi-Fi. Connect it first.",
+                              "No Wi-Fi", "none")
         if not link.uplink:
-            return ("unavailable", "On a cable", "The box reaches your router by cable. The radar "
-                    "needs Wi-Fi between the two.")
+            return self.short("unavailable", "The box reaches your router by cable. The radar "
+                              "needs Wi-Fi between the two.", "On a cable", "none")
         if link.channel is None:
-            return ("unavailable", "Wi-Fi on 5 GHz", "The sensor board hears only 2.4 GHz. "
-                    "Connect the box to your Wi-Fi on 2.4 GHz.")
+            return self.short("unavailable", "The sensor board hears only 2.4 GHz. Connect the "
+                              "box to your Wi-Fi on 2.4 GHz.", "Wi-Fi on 5 GHz", "none")
         if on and link.channel != on:
-            return ("unavailable", "Wrong channel", f"Your Wi-Fi is on channel {link.channel}, "
-                    f"the sensor board on {on}. Set the router to channel {on}.")
+            return self.short("unavailable", f"Your Wi-Fi is on channel {link.channel}, the "
+                              f"sensor board on {on}. Set the router to channel {on}.",
+                              "Wrong channel", "none")
         if box.scanning():
-            return "waiting", "Switched off", SCAN
+            return self.short("waiting", SCAN, "Switched off", "none")
         if self._carried():
-            return ("waiting", "Box is carried", "Find it or Reach test is running, so the box is "
-                    "being carried. Put it down first.")
+            return self.short("waiting", "Find it or Reach test is running, so the box is being "
+                              "carried. Put it down first.", "Box is carried", "none")
         if box.known().by_ip(home.router[0]) is None:
-            return ("waiting", "Scan first", "The box pings only devices that a scan has found. "
-                    "Run a quick scan first.")
-        if not box.may_ask(home.router[0])[0]:
-            return ("unavailable", "Out of scope",
-                    "Your router is outside the lab scope, so the box may not ping it.")
+            return self.short("waiting", "The box pings only devices that a scan has found. Run "
+                              "a quick scan first.", "Scan first", "none")
+        if not self._in_scope(home.router[0]):
+            return self.short("unavailable", "Your router is outside the lab scope, so the box "
+                              "may not ping it.", "Out of scope", "none")
         return None
 
     def _carried(self) -> bool:
         return bool(self.box.view_of("find").get("active")
                     or self.box.view_of("reach").get("running"))
 
+    def _in_scope(self, router: str) -> bool:
+        """Only asked over Wi-Fi and without a scan: then a "no" can only mean the scope."""
+        mono = self.box.mono()
+        if self._scope[0] != router or mono >= self._scope[1]:
+            may = self.box.may_ask(router)[0]
+            self._scope = router, mono + (SCOPE_S if may else NO_SCOPE_S), may
+        return self._scope[2]
+
     # --- while it runs ----------------------------------------------------------
     def frame(self, f: dict, at: float) -> None:
         said, run = self.box.said, self.run
         if run and isinstance(said, protocol.Motion) and said.bssid == run.bssid \
                 and not self.box.scanning():
-            for second in run.seconds.line(self.box.mono(), said.score, said.samples, said.rssi):
-                self._second(run, *second)
+            self._time(run, at)
+            self._take(run, run.seconds.line(run.at, said.score, said.samples, said.rssi))
 
     def tick(self, now: float) -> None:
         run, mono = self.run, self.box.mono()
         if run:
-            for second in run.seconds.until(mono):
-                if self.run:
-                    self._second(run, *second)
+            self._time(run, now)
+            self._take(run, run.seconds.until(run.at))
         if self.run:
-            why = self._over(run, mono)
+            why = self._over(self.run, mono)
             if why:
                 self._end(why)
             else:
-                self._show(run, mono)
-        self._keep_asking(mono)
+                self._show(self.run, mono)
+        self._ping(mono)
+        self._measure(mono)
+
+    def _time(self, run: _Run, at: float) -> None:
+        """Go on to ``at``, a time of day, on the steady clock. A line counts for the second in
+        which it came: when the engine is late for once, that must not look like a silence.
+        Never backwards, also when somebody sets the clock meanwhile."""
+        late = max(0.0, self.box.now() - at)
+        run.at = max(run.at, self.box.mono() - late)
+
+    def _take(self, run: _Run, seconds: list) -> None:
+        for at, value, rssi in seconds:
+            if self.run is run:                        # a bad minute of learning ends it
+                self._second(run, at, value, rssi)
 
     def _second(self, run: _Run, at: int, value: Optional[float], rssi: Optional[int]) -> None:
         """One second has ended; ``value`` None: too little was measured in it."""
@@ -194,7 +232,7 @@ class MotionPart(Part):
                          round(min(1.0, value / run.level.limit / TOP), 2))
         if rssi is not None and run.level.rssi is not None:
             far = abs(rssi - run.level.rssi) >= MOVED_DB
-            run.off_level = run.off_level + 1 if far else 0
+            run.strange = run.strange + 1 if far else 0
 
     def _learned(self, run: _Run) -> None:
         level = maths.learn([v for v, _ in run.calm], [r for _, r in run.calm])
@@ -209,7 +247,7 @@ class MotionPart(Part):
         """The key of the reason why this run has to end now, "" while it may go on."""
         board, link = self.box.board, self.box.home().link
         if board.restarts != run.restarts:
-            self.crashes = [*self.crashes[-3:], mono]
+            self.crashes.append(mono)
             return "restarted"
         if self.missing(addition=True):
             return "restarted"                         # unplugged, silent, or blamed
@@ -217,18 +255,18 @@ class MotionPart(Part):
             return "overload"
         if mono - run.began >= RUN_S:
             return "ended"
-        if self._carried() or run.off_level >= MOVED_S or link and (
-                link.bssid != run.bssid or link.channel != run.channel) \
-                or board.channel != run.channel:
+        if link and (link.bssid, link.channel) != (run.bssid, run.channel) \
+                or board.channel not in (None, run.channel) \
+                or run.strange >= MOVED_S or self._carried():
             return "moved"
         if self.box.scanning():
             if run.level is None:
                 return "cut"
             run.heard = mono                           # a pause is no silence
-        elif run.heard is None:
-            return "unread" if mono - run.began >= NEVER_S else ""
+        elif run.heard is None and mono - run.began >= NEVER_S:
+            return "unread" if self.box.pinging(self.key) else "unasked"
         elif run.level is not None and mono - run.heard >= LOST_S:
-            return "lost"
+            return "lost" if self.box.pinging(self.key) else "unasked"
         return ""
 
     def _show(self, run: _Run, mono: float) -> None:
@@ -244,17 +282,29 @@ class MotionPart(Part):
     def _end(self, reason: str) -> None:
         self.run, self.reason = None, reason
         self.box.need_addition(self.key, False)
-        self._keep_asking(self.box.mono())
+        mono = self.box.mono()
+        self._ping(mono)
+        self._measure(mono)
 
-    def _keep_asking(self, mono: float) -> None:
-        """The pings, and the board's measuring: both only while they are used."""
-        run = None if self.box.scanning() else self.run
-        if run:
-            self.box.ping(self.key, self.box.home().router[0], RATE)
-        elif self.box.pinging(self.key):
-            self.box.ping(self.key, "")
-        said, whose = self.box.board.addition, run.bssid if run else ""
-        if said is None or whose and not said.on:
+    # --- what it needs of others, only while it is used -----------------------------
+    def _ping(self, mono: float) -> None:
+        home, asked = self.box.home(), self.box.pinging(self.key)
+        wifi = home.link is not None and home.link.uplink
+        router = home.router[0] if self.run and wifi and not self.box.scanning() else ""
+        if not router:
+            if asked:
+                self.box.ping(self.key, "")
+        elif mono - self._pinged >= (SCOPE_S if asked == router else PING_AGAIN):
+            self._pinged = mono
+            self.box.ping(self.key, router, RATE)
+
+    def _measure(self, mono: float) -> None:
+        """Have the board measure the waves, or not any longer."""
+        said = self.box.board.addition
+        whose = self.run.bssid if self.run and not self.box.scanning() else ""
+        if said is None or not said.on:                # it measures nothing; the engine will
+            if not whose:                              # switch it on if that is wanted
+                self._asked = ""
             return
         if whose == self._asked:
             # Lost on the way, left over from before a restart, or the addition was off for a
@@ -279,9 +329,10 @@ class MotionPart(Part):
 
     # --- shown --------------------------------------------------------------------
     def _to(self) -> str:
+        """What the box is connected to, in words: many homes have more than the router."""
         home = self.box.home()
-        other = home.link and home.router[1] and not same_device(
-            home.link.bssid, home.router[1], router=True)
+        bssid = self.run.bssid if self.run else home.link.bssid if home.link else ""
+        other = bssid and home.router[1] and not same_device(bssid, home.router[1], router=True)
         return "your access point" if other else "your router"
 
     def _left(self, run: _Run, all_of_it: bool = False) -> int:
@@ -292,33 +343,33 @@ class MotionPart(Part):
 
     def view(self, now: float) -> dict:
         run, to = self.run, self._to()
-        more = {"now": "off", "can": False, "ended": False, "to": to,
-                "hour": [], "place": "", "pinging": bool(self.box.pinging(self.key))}
+        own = {"now": "off", "can": False, "ended": False, "to": to, "hour": [], "place": "",
+               "pinging": bool(self.box.pinging(self.key))}
         if run:
             state, headline, why, level = RUNNING[run.now]
-            minutes = run.hour.minutes()
-            more.update(now=run.now, hour=[None] * (60 - len(minutes)) + [
-                None if m is None else round(100 * m) for m in minutes] if run.level else [])
-            return self.short(state, why.format(to=to), headline, level, **more)
+            own["now"] = run.now
+            if run.level:
+                minutes = [None if m is None else round(100 * m) for m in run.hour.minutes()]
+                own["hour"] = [None] * (60 - len(minutes)) + minutes
+            return self.short(state, why.format(to=to), headline, level, **own)
         way = self._in_the_way()
         if way:
-            view = self.missing(addition=True) or self.short(way[0], way[2], way[1], "none")
-            if view["state"] == "not_installed":
-                also = self._in_the_way(board=False)
-                more["place"] = f"Also in the way: {also[2]}" if also else \
+            if way["state"] == "not_installed" and self._ready():
+                bad = self._bad_place()
+                own["place"] = f"Also in the way: {bad['why']}" if bad else \
                     "This place would do for it."
-            return {**view, **more, "ended": True}
+            return {**way, **own, "ended": True}
         headline, why = ENDED[self.reason]
-        loud = self.reason not in ("off", "ended")
-        return self.short("off", why.format(to=to), headline, "warn" if loud else "none",
-                          **{**more, "can": True, "ended": self.reason != "off"})
+        own.update(can=True, ended=self.reason != "off")
+        return self.short("off", why.format(to=to), headline,
+                          "none" if self.reason in ("off", "ended") else "warn", **own)
 
     def pulse(self, now: float) -> Optional[dict]:
         run = self.run
         if run is None:
             return None
-        learning = run.level is None
         lasts = min(3600, int(self.box.mono() - run.since))       # no older than the curve
-        return {"now": run.now, "lasts": lasts, "left": self._left(run) if learning else None,
-                "series": [] if learning else
-                [None] * (60 - len(run.curve)) + list(run.curve)}
+        if run.level is None:
+            return {"now": run.now, "lasts": lasts, "left": self._left(run), "series": []}
+        return {"now": run.now, "lasts": lasts, "left": None,
+                "series": [None] * (60 - len(run.curve)) + list(run.curve)}
