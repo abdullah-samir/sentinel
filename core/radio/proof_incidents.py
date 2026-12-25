@@ -325,11 +325,6 @@ class Book:
         elif now - self._more.setdefault(ssid, now) >= JOIN:
             self._second("", ssid, channel, now, scan)     # its own alarm must have got lost
 
-    @property
-    def shared_name(self) -> bool:
-        """Do two of the own access points announce one name?"""
-        return any(len(own) > 1 for own in self._standing.values())
-
     def _second(self, mac: str, ssid: str, channel: Optional[int], now: float, scan: bool
                 ) -> None:
         mine = [c for c in self.cases if c.kind == SECOND and c.ssid == ssid
@@ -454,12 +449,12 @@ class Book:
         return next((c for c in self.cases if c.kind == AWAY and c.source == bssid
                      and c.ended is None), None)
 
-    def back(self, bssid: str, how: str, now: float) -> Optional[Incident]:
+    def back(self, bssid: str, how: str, now: float) -> None:
+        """It is heard again. ``how``: "back", "restarted" or "other", as its clock says."""
         case = self.away(bssid)
         if case is not None:
             case.ended = case.last = now
             case.how, case.level, self.dirty = how, "note", True
-        return case
 
     def lose(self, case: Incident, listened: float) -> None:
         """Nobody listens to this access point any more: how it ended is not known."""

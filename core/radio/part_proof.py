@@ -28,9 +28,8 @@ from core.radio.beacons import Meter
 from core.radio.files import number
 from core.radio.link import Reading
 from core.radio.parts import Answer, Part, part
-from core.radio.proof_incidents import (AGAIN, ATTACK, AWAY, DAY, DEVICES, DISCONNECT, JOIN,
-                                        NAMES, NETWORKS, OWN, PAUSE, SECOND, TRIES, TWINS,
-                                        UNCLEAR, Book, Incident)
+from core.radio.proof_incidents import (AGAIN, ATTACK, AWAY, DAY, DEVICES, JOIN, NAMES, NETWORKS,
+                                        OWN, PAUSE, SECOND, TRIES, TWINS, UNCLEAR, Book, Incident)
 from core.radio.proof_passport import BoardClock, Passport
 
 COLLECT = 3.0                              # seconds for the parts of one proof to come in
