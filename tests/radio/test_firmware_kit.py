@@ -24,7 +24,6 @@ import signal
 import struct
 import subprocess
 import sys
-import termios
 import time
 import tty
 import zlib
@@ -343,7 +342,6 @@ class Board:
         if not getattr(line, "known", False):
             line.known = self.listener = True
             self.out = b""
-            termios.tcflush(line.fd, termios.TCIOFLUSH)
             self.opened += 1
             if self.opened in self.rules.get("opening_restarts", []):
                 self.boot()
@@ -606,7 +604,10 @@ class Lab:
                 board.program = None
         else:
             self.good = work.run()
-        return work.progress["said"]
+        said = work.progress["said"]
+        if any("did not expect" in s for s in said):       # every stop must have a reason
+            raise AssertionError((self.private / "log.txt").read_text()[-3000:])
+        return said
 
     def back(self, *args: str, typed=()) -> tuple:
         """~/sentinel-board/back: (exit code, what it said). ``typed``: by a person who sits at
@@ -1073,6 +1074,15 @@ def test_an_addition_that_never_widens_is_not_compared(lab):
     assert lab.good, said
 
 
+def test_old_words_on_the_line_are_not_taken_for_a_start(lab):
+    """What the board said before belongs to somebody else: it must not hide that it waits."""
+    mods = lab.modules()
+    os.write(lab.boards[-1].master, b"something old\r\n")
+    lab.boards[-1].put("loader")
+    lab.boards[-1].program = None
+    assert mods.back.runs_again(str(lab.world / "port"), 20)
+
+
 def test_opening_the_port_may_restart_the_board(lab):
     """It starts by itself when the line is opened: then nobody restarts it a second time."""
     said = lab.run(opening_restarts=[4])
@@ -1164,6 +1174,14 @@ def test_killed_before_the_copy_is_noted(lab):
     lab.boards[-1].program = None
     code, said = lab.back()
     assert code == 0 and lab.mode() == "old", said
+
+
+def test_no_copy_is_ever_written_over(lab, monkeypatch):
+    mods = lab.modules()
+    monkeypatch.setattr(mods.kit.time, "strftime", lambda form: "2026-12-25-120000")
+    work = lab.work(mods)
+    names = [work.new_copy_folder() for _ in range(3)]
+    assert len(set(names)) == 3 and all((lab.private / name).is_dir() for name in names)
 
 
 def test_killed_while_it_copies_and_started_again(lab):

@@ -804,8 +804,7 @@ class Work:
         if not re.search(r"^Secure Boot: Disabled$", text, re.M) \
                 or not re.search(r"^Flash Encryption: Disabled$", text, re.M):
             raise b.Stop("Your board is locked (secure start or encryption), so I stop here.")
-        self.made = f"copies/{time.strftime('%Y-%m-%d-%H%M%S')}"
-        (self.folder / self.made).mkdir(mode=0o700, parents=True)
+        self.made = self.new_copy_folder()
         path = self.folder / self.made / "chip.bin"
         self.chip.call("read-flash", "--no-progress", "0", hex(seen.size), path, size=seen.size)
         if path.stat().st_size != seen.size or not self.chip.same([(0, path)]):
@@ -831,6 +830,15 @@ class Work:
         self.note("")
         self.lent.give(for_good=False)
         self.say("The copy is complete and checked.")
+
+    def new_copy_folder(self) -> str:
+        """Every copy has a folder of its own: none is ever written over."""
+        copies, day = self.folder / "copies", time.strftime("%Y-%m-%d-%H%M%S")
+        copies.mkdir(mode=0o700, exist_ok=True)
+        others = len(list(copies.glob(day + "*")))
+        name = f"{day}-{others + 1}" if others else day
+        (copies / name).mkdir(mode=0o700)
+        return f"copies/{name}"
 
     def starts_in(self) -> float:
         """Start the board again, and see how long it takes to its first heartbeat."""

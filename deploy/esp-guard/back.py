@@ -253,6 +253,7 @@ class Line:
             a[4] = a[5] = termios.B115200
             a[6][termios.VMIN] = a[6][termios.VTIME] = 0
             termios.tcsetattr(self.fd, termios.TCSANOW, a)
+            termios.tcflush(self.fd, termios.TCIOFLUSH)            # what was said to somebody else
             self.wires(reset=False)
         except BaseException:
             os.close(self.fd)
