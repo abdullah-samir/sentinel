@@ -622,3 +622,13 @@ def test_the_width_of_a_text_is_the_width_of_its_picture():
             for words in ("", "fj1f", "Kitchen lamp", "Ünï 网络 مقهى", "12:04 · 100 %", "W" * 40):
                 assert gfx.text_width(words, face, size) == gfx._stamp(words, face, size)[3]
     assert gfx.wrap("a word", -5, "text", 10) is not None       # comes back at all
+
+
+def test_one_radio_feature_does_not_take_the_adapter_from_another(tmp_path):
+    from core import state
+    book = state.InterfaceRegistry(tmp_path / "interfaces.json")
+    assert book.claim("wlan8", f"{state.LOAN}reach")[0]
+    assert not book.claim("wlan8", f"{state.LOAN}ears")[0]
+    assert not book.reservations()["wlan8"].get("wanted")
+    assert not book.claim("wlan8", "a-scan")[0]
+    assert book.reservations()["wlan8"]["wanted"]          # a scan still gets it

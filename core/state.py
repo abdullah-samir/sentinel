@@ -318,8 +318,10 @@ class InterfaceRegistry:
             reason = self._busy(iface, run_id)
             if reason:
                 held = self._res[iface]
-                if str(held.get("run_id") or "").startswith(LOAN) and not held.get("wanted"):
-                    held["wanted"] = True          # a radio feature gives it back at once
+                if str(held.get("run_id") or "").startswith(LOAN) \
+                        and not run_id.startswith(LOAN) and not held.get("wanted"):
+                    # A radio feature gives it back at once to whoever is no radio feature.
+                    held["wanted"] = True
                     self._save()
                 return (False, reason)
             self._res[iface] = {"mode": mode, "run_id": run_id, "label": label,

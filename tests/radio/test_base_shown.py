@@ -353,3 +353,9 @@ def test_a_record_is_complete_and_only_of_a_known_feature():
     assert list(record.of({"stats": store.kept})) == ["guard", "ears"]
     with pytest.raises(ValueError):
         record.put(store, "weather", {})
+
+
+def test_a_feature_keeps_its_name_while_the_engine_is_stopped(monkeypatch):
+    from core.radio.parts import PARTS
+    monkeypatch.setitem(PARTS, "guard", Listener)
+    assert radio_mod.snapshot(None)["titles"]["guard"] == "Listener"
