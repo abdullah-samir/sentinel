@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core.oui import mac_key
@@ -83,7 +84,12 @@ class Door:
 # --------------------------------------------------------------------------- the address
 def octets(mac) -> Tuple[int, ...]:
     """The six numbers of a device's address, () for anything else (also for groups)."""
-    parts = str(mac or "").split(":")
+    return _octets(mac) if isinstance(mac, str) else ()
+
+
+@lru_cache(maxsize=4096)                   # the same addresses come with every roster
+def _octets(mac: str) -> Tuple[int, ...]:
+    parts = mac.split(":")
     try:
         nums = tuple(int(p, 16) for p in parts if len(p) == 2)
     except ValueError:
@@ -161,10 +167,16 @@ def presence(device, heard: Sequence[Heard], home,
     return None, "answered" if (answered or {}).get(mac) else ""
 
 
-def own_channels(spots: Iterable[Spot], home) -> Set[Optional[int]]:
+def tied(spots: Iterable[Spot], home) -> Set[str]:
+    """The addresses of those that belong to the own network."""
+    near = {octets(b)[1:5] for b in home.points}       # asking home is slow, so only for these
+    return {s.bssid for s in spots if octets(s.bssid)[1:5] in near and home.tie(s.bssid)}
+
+
+def own_channels(spots: Iterable[Spot], own: Set[str], home) -> Set[Optional[int]]:
     """The channels of the own access points: as heard in this look, else as remembered (a
     router moves at night, and then an old number would prove nonsense). None = not known."""
-    now = {s.bssid: s.channel for s in spots if s.channel and home.tie(s.bssid)}
+    now = {s.bssid: s.channel for s in spots if s.channel and s.bssid in own}
     return {now.get(b, p.channel) for b, p in home.points.items()} | set(now.values())
 
 
@@ -204,10 +216,11 @@ def hotspots(spots: Sequence[Spot], heard: Sequence[Heard], book: Index, home,
              now: float = 0.0) -> Tuple[List[Door], int]:
     """(the hotspots of our devices, how many access points belong to others)."""
     doors: List[Door] = []
-    others, channels = 0, own_channels(spots, home)
+    others, own = 0, tied(spots, home)
+    channels = own_channels(spots, own, home)
     for spot in spots:
         middle = octets(spot.bssid)[1:5]
-        if not middle or not spot.beacon or spot.bssid in home.own or home.tie(spot.bssid):
+        if not middle or not spot.beacon or spot.bssid in home.own or spot.bssid in own:
             continue
         fits = [(d, rule, *presence(d, heard, home, answered, asked))
                 for d in book.get(middle, ()) if (rule := address_rule(spot.bssid, d.mac))]

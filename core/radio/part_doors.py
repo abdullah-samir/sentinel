@@ -280,7 +280,8 @@ class DoorsPart(Part):
                 self._joined[s.mac] = (mono, s.bssid, _calm(old and old[2], s.rssi))
         self._joined = {m: j for m, j in self._joined.items() if mono - j[0] <= JOINED}
         ours = {ap for ap in {j[1] for j in self._joined.values()} if home.tie(ap)}
-        connected = {mac: now for mac, j in self._joined.items() if j[1] in ours}
+        # Back is only who has sent data now: older data may be from before the hotspot.
+        connected = {mac: now for mac, j in self._joined.items() if j[1] in ours and j[0] == mono}
         self._roster_at = mono
         self._router(mono, any(s.ap and s.mac in home.points and _alive(s) for s in rows))
         doors = self._doors_in(rows, home, now, mono)
@@ -306,7 +307,10 @@ class DoorsPart(Part):
         spots = [Spot(s.mac, s.ssid, s.channel or 0, s.open, _calm(strength.get(s.mac), s.rssi),
                       bool(s.ssid or s.open is not None), now)
                  for s in rows if s.ap and _alive(s) and octets(s.mac)[1:5] in near]
-        heard = [Heard(mac, ap, None, rssi) for mac, (_at, ap, rssi) in self._joined.items()]
+        # Nor can strangers, unless they use a hotspot of ours: these are counted.
+        ours, others = self._scans.devices, {s.bssid for s in spots} - home.points.keys()
+        heard = [Heard(mac, ap, None, rssi) for mac, (_at, ap, rssi) in self._joined.items()
+                 if mac in ours or ap in others]
         doors, _others = hotspots(spots, heard, book, home, now=now)
         # A device that comes back closes its hotspot and connects within one roster. It has
         # both at the same time only when that is heard a second time.

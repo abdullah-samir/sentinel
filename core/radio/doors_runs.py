@@ -17,7 +17,7 @@ from core.baseline import RunRecord
 from core.oui import mac_key
 from core.radio import files, protocol
 from core.radio.doors_rules import Door, Heard, Index, Spot, dbm, elsewhere, hotspots, \
-    index, spot_of_asset
+    index, spot_of_asset, tied
 from core.radio.known import private
 from core.schema import NO_TIME, host_assets, is_up, moment
 
@@ -164,7 +164,7 @@ def judge(look: Look, known, home, book: Optional[Index] = None) -> Judged:
     doors, others = hotspots(look.spots, look.heard, book, home, answered, look.asked, look.at)
     away, ask = elsewhere(look.spots, look.heard, known.devices, home, look.hosts or ())
     return Judged(look, (*doors, *away), others,
-                  any(s.beacon and home.tie(s.bssid) for s in look.spots), ask)
+                  bool(tied((s for s in look.spots if s.beacon), home)), ask)
 
 
 class Looks:

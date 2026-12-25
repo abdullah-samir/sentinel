@@ -237,6 +237,16 @@ def test_a_device_that_comes_back_within_one_roster_has_closed_its_hotspot(tmp_p
     assert lab.view("doors")["doors"] == [] and lab.view("doors")["earlier"][0]["back"]
 
 
+def test_old_data_does_not_bring_a_device_back(tmp_path):
+    lab = lab_with(tmp_path).run(60)
+    rosters(lab, 30, ROUTER_ROW, LAMP_ROW)
+    rosters(lab, 30, ROUTER_ROW, HOTSPOT_ROW)
+    rosters(lab, 30, ROUTER_ROW)                               # it was too weak once
+    assert len(lab.view("doors")["doors"]) == 1
+    rosters(lab, 30, ROUTER_ROW, HOTSPOT_ROW)
+    assert events(lab) == [("door_open", "warn")]
+
+
 def test_both_at_the_same_time_for_good_is_beside_and_never_closed(tmp_path):
     lab = lab_with(tmp_path).run(60)
     rosters(lab, 300, ROUTER_ROW, HOTSPOT_ROW, LAMP_ROW)
