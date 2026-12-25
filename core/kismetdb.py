@@ -9,18 +9,28 @@ fixtures stay small). Caps records; deterministic order; opened READ-ONLY.
 
 Only a device Kismet itself classed as an access point is one. Kismet also lists
 phones, laptops, sensors and wired machines it saw behind an AP; those are clients.
+
+The recording also says how well the adapter heard: a router sends about ten beacons a second,
+so :class:`OwnBeacons` counts how many of the own ones arrived while it was on their channel.
 """
 from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import sqlite3
+import struct
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List
+from statistics import median
+from typing import Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from core import deauth
+from core.oui import mac_key
+from core.radio.ears_math import TOO_MANY
 
 log = logging.getLogger("sentinel.kismetdb")
 
@@ -44,6 +54,7 @@ DEFAULT_ALERT_SEVERITY = "low"
 _DISCONNECT_ALERTS = frozenset({"DEAUTHFLOOD", "BCASTDISCON", "DISASSOCTRAFFIC"})
 _DISCONNECT_SEVERITY = {deauth.OWN: "low", deauth.FORGED: "high", deauth.UNCLEAR: "medium"}
 _MAX_PACKETS = 200_000
+_HEAD = 160                 # bytes of a frame that are read: radio header, addresses, channel
 
 
 # Kismet's device types that beacon a network. "Wi-Fi WDS" alone is a bridge link, and
@@ -59,6 +70,9 @@ class KismetResult:
     clients: List[dict] = field(default_factory=list)
     findings: List[dict] = field(default_factory=list)
     deauth: Dict[str, deauth.Verdict] = field(default_factory=dict)      # by sender
+    beacons: Dict[str, dict] = field(default_factory=dict)      # see OwnBeacons.result
+    counting: str = ""                                          # how they were counted
+    recorded: Optional[Tuple[float, float]] = None              # first and last frame, epoch
 
 
 def _columns(conn, table: str) -> set:
@@ -137,9 +151,20 @@ def _signal(dev: dict) -> str:
     return ""
 
 
-def parse_kismetdb(path, *, scope=(), max_records: int = 5000) -> KismetResult:
+def _channel(dev: dict) -> str:
+    """The channel an access point names in its beacons. Kismet's own field is the one that the
+    receiver was tuned to when it caught the last frame, often a neighbour of the real one."""
+    named = str(_record(dev, "dot11.device.last_beaconed_ssid_record").get(
+        "dot11.advertisedssid.channel") or "").strip()
+    return named if named.isascii() and named.isdigit() and int(named) else \
+        str(_dev_get(dev, "channel", "kismet.device.base.channel"))
+
+
+def parse_kismetdb(path, *, scope=(), own: Optional[Mapping[str, Optional[int]]] = None,
+                   max_records: int = 5000) -> KismetResult:
     """Read a kismetdb file into a :class:`KismetResult`. Never raises on a
-    malformed/absent DB — returns whatever was readable."""
+    malformed/absent DB — returns whatever was readable. ``own``: the own access points and
+    their channels, whose beacons are to be counted."""
     res = KismetResult()
     p = Path(path)
     if not p.exists():
@@ -152,7 +177,11 @@ def parse_kismetdb(path, *, scope=(), max_records: int = 5000) -> KismetResult:
     try:
         conn.row_factory = sqlite3.Row
         _read_devices(conn, res, max_records)
-        res.deauth = _read_disconnects(conn)
+        count = OwnBeacons(own or {})
+        res.deauth = _read_frames(conn, count)
+        res.recorded = count.recorded
+        res.beacons = count.result(*_hop_list(conn))
+        res.counting = count.how
         _read_alerts(conn, res, max_records)
     finally:
         conn.close()
@@ -191,8 +220,7 @@ def _read_devices(conn, res: KismetResult, max_records: int) -> None:
         dtype = str(r["type"] if "type" in sel else "") or str(
             _dev_get(dev, "kismet.device.base.type"))
         row = {
-            "type": dtype, "channel": str(_dev_get(dev, "channel",
-                                                   "kismet.device.base.channel")),
+            "type": dtype, "channel": _channel(dev),
             "vendor": _vendor(dev), "signal": _signal(dev),
             "first_seen": r["first_time"] if "first_time" in sel else "",
             "last_seen": r["last_time"] if "last_time" in sel else ""}
@@ -211,19 +239,45 @@ def _vendor(dev: dict) -> str:
     return "" if name.lower() in ("unknown", "randomized") else name
 
 
-def _read_disconnects(conn) -> Dict[str, deauth.Verdict]:
-    """Who sent the recorded disconnect frames. {} without a recording of the frames."""
+def _read_frames(conn, count: "OwnBeacons") -> Dict[str, deauth.Verdict]:
+    """Who sent the recorded disconnect frames; {} without a recording of the frames. The same
+    pass hands every frame to ``count``: a file of a long scan takes seconds to read."""
     if not {"ts_sec", "dlt", "packet"} <= (cols := _columns(conn, "packets")):
         return {}
-    usec = "ts_usec" if "ts_usec" in cols else "0"
-    signal = "signal" if "signal" in cols else "NULL"
+    if not {"ts_usec", "frequency"} <= cols:
+        count.forget()                               # when, or on which channel: not known
+
+    def column(name: str, without: str) -> str:
+        return name if name in cols else without
+
+    def frames() -> Iterator[tuple]:
+        for sec, usec, signal, dlt, packet, khz, error in rows:
+            at = sec + (usec or 0) / 1e6
+            if not error:                            # one that arrived damaged proves nothing
+                count.feed(at, khz, signal, dlt, packet)
+            yield at, signal, dlt, packet
     try:
-        rows = conn.execute(f"SELECT ts_sec, {usec}, {signal}, dlt, packet FROM packets "
-                            f"ORDER BY ts_sec, 2 LIMIT {_MAX_PACKETS}")
-        return deauth.judge((r[0] + (r[1] or 0) / 1e6, r[2], r[3], r[4]) for r in rows)
+        rows = conn.execute(
+            f"SELECT ts_sec, {column('ts_usec', '0')}, {column('signal', 'NULL')}, dlt, "
+            f"substr(packet, 1, {_HEAD}), {column('frequency', 'NULL')}, {column('error', '0')} "
+            f"FROM packets ORDER BY ts_sec, 2 LIMIT {_MAX_PACKETS}")
+        return deauth.judge(frames())
     except (sqlite3.Error, TypeError, ValueError) as e:
         log.warning("kismetdb: the recorded frames could not be read: %s", e)
         return {}
+
+
+def _hop_list(conn) -> Tuple[List[str], bool]:
+    """The channels between which Kismet's adapter changed (one that it visits more often is
+    there more often), and whether it did change."""
+    try:
+        row = conn.execute("SELECT json FROM datasources LIMIT 1").fetchone()
+    except sqlite3.Error:
+        row = None
+    source = _loads(row[0]) if row else {}
+    hops = source.get("kismet.datasource.hop_channels")
+    return [str(h) for h in hops] if isinstance(hops, list) else [], \
+        bool(source.get("kismet.datasource.hopping", True))
 
 
 def _read_alerts(conn, res: KismetResult, max_records: int) -> None:
@@ -261,3 +315,157 @@ def _read_alerts(conn, res: KismetResult, max_records: int) -> None:
             "evidence": f"header={header} devmac={devmac} {text}"[:1024],
             "tags": ["wireless", "kismet", "alert", f"alert:{header}", *said]
                     + ([f"mac:{devmac}"] if devmac else [])})
+
+
+# --------------------------------------------------------------------------- #
+# how well the adapter heard
+# --------------------------------------------------------------------------- #
+_UNIT_S = 0.001024          # beacon intervals are counted in this
+_USUAL = 100                # of these units between two beacons
+_VISIT_S = 0.25             # Kismet stays 0.2 s on a channel and is away for at least 0.8 s
+_ENOUGH = 30                # beacons that were due; a share of fewer is worth nothing
+_STALLED_S = 20.0           # frames go on, beacons of anybody do not: that is the adapter
+
+
+def _beacon(dlt: int, packet: bytes) -> Optional[Tuple[str, int, Optional[int]]]:
+    """(sender, interval, the channel it names) of a beacon, else None."""
+    if dlt == deauth.DLT_RADIOTAP and len(packet) >= 4:
+        packet = packet[struct.unpack_from("<H", packet, 2)[0]:]
+    elif dlt != deauth.DLT_RAW:
+        return None
+    if len(packet) < 36 or packet[0] != 0x80:
+        return None
+    interval, channel, at = struct.unpack_from("<H", packet, 32)[0], None, 36
+    while at + 3 <= len(packet):
+        kind, size = packet[at], packet[at + 1]
+        if kind == 3 and size == 1:
+            channel = packet[at + 2]
+            break
+        at += 2 + size
+    return (":".join(f"{b:02X}" for b in packet[10:16]),
+            interval if 20 <= interval <= 1000 else _USUAL, channel)
+
+
+def _between(mine: Sequence[float], others: Sequence[float], interval_s: float,
+             gap: float) -> Tuple[int, float]:
+    """(heard, due) of the beacons at ``mine`` within the visits that ``others`` prove."""
+    heard, due, i = 0, 0.0, 0
+    while i < len(others):
+        j = i
+        while j + 1 < len(others) and others[j + 1] - others[j] <= gap:
+            j += 1
+        a, b, i = others[i], others[j], j + 1
+        got = bisect_right(mine, b) - bisect_left(mine, a)
+        if mine:                                     # the nearest one heard gives the rhythm
+            near = bisect_left(mine, a)
+            ref = min(mine[max(0, near - 1):near + 1], key=lambda t: abs(t - a))
+            fit = math.floor((b - ref) / interval_s) - math.ceil((a - ref) / interval_s) + 1
+        else:
+            fit = (b - a) / interval_s
+        heard, due = heard + got, due + fit
+    return heard, due
+
+
+def _hop_channel(entry: str) -> Optional[int]:
+    """6 of "6", "6HT40+", "6HT40-"."""
+    number = re.match(r"\d{1,3}(?!\d)", entry)
+    return int(number[0]) if number else None
+
+
+class OwnBeacons:
+    """How many beacons of the own access points did the adapter hear while it was on their
+    channel? It hops, so the time it spent there has to be found first. Two frames of OTHER
+    senders on that channel, a quarter of a second apart at most, prove that it was there in
+    between, and every beacon due between them should have been heard. The own beacons must not
+    serve as that proof: a visit would then be found only where one was heard, and the most
+    deaf adapter would hear 100 of 100. On a quiet channel, where the others prove too little,
+    the time comes from Kismet's list of channels, which does not know what a change costs."""
+
+    def __init__(self, own: Mapping[str, Optional[int]]) -> None:
+        self._own = {mac_key(bssid): channel for bssid, channel in own.items()}
+        self._air: Dict[int, List[Tuple[float, str]]] = defaultdict(list)     # by MHz
+        self._mine: Dict[str, List[Tuple[float, int, Optional[int]]]] = defaultdict(list)
+        self._said: Dict[str, Counter] = defaultdict(Counter)    # (interval, channel)
+        self._frames = 0
+        self._last_beacon: Optional[float] = None                # of anybody
+        self.recorded: Optional[Tuple[float, float]] = None
+        self.how = ""
+
+    def forget(self) -> None:
+        """Nothing can be counted in this recording."""
+        self._own = {}
+
+    def feed(self, at: float, khz, signal, dlt, packet) -> None:
+        """One frame; they come in the order of time."""
+        self.recorded = (self.recorded or (at, at))[0], at
+        if not self._own:
+            return
+        self._frames += 1
+        mhz = round(khz / 1000) if isinstance(khz, (int, float)) and 0 < khz < 1e8 else 0
+        beacon = _beacon(dlt, packet) if isinstance(packet, bytes) else None
+        sender = ""
+        if beacon:
+            self._last_beacon = at
+            if beacon[0] in self._own:
+                sender = beacon[0]
+                self._mine[sender].append((at, mhz, signal))
+                self._said[sender][beacon[1:]] += 1
+        self._air[mhz].append((at, sender))
+
+    def result(self, hops: Sequence[str], hopping: bool = True) -> Dict[str, dict]:
+        """``{BSSID: {"channel", "heard", "wanted", "seconds" (on that channel, about),
+        "signal", "about" (True: from the list of channels alone)}}``. An access point about
+        which the recording is too short is not in it: that is not the same as 0."""
+        if not self.recorded or self._last_beacon is None:
+            return {}
+        begin, end = self.recorded
+        if end - self._last_beacon > _STALLED_S:
+            end = self._last_beacon
+        out, told = {}, []
+        for bssid, channel in self._own.items():
+            said = self._said[bssid].most_common(1)
+            interval, named = said[0][0] if said else (_USUAL, None)
+            channel = named or channel
+            if isinstance(channel, int) and 1 <= channel <= 13:
+                visits = sum(1 for h in hops if _hop_channel(h) == channel)
+                row, way = self._count(bssid, channel, interval * _UNIT_S, begin, end, hopping,
+                                       visits / len(hops) if hops else 0.0)
+                out.update({bssid: row} if row else {})
+                told.append(f"own access point on channel {channel} ({visits} of {len(hops)} "
+                            f"entries of the list): beacons in each tenth {self._tenths(bssid)}, "
+                            + (f"{row['heard']} of {row['wanted']} {way}" if row else
+                               "not counted"))
+        self.how = (f"{self._frames} frames in {end - begin:.0f} s; " + "; ".join(told[:4])
+                    if told else "")
+        return out
+
+    def _count(self, bssid: str, channel: int, interval_s: float, begin: float, end: float,
+               hopping: bool, part: float) -> Tuple[Optional[dict], str]:
+        """The row of one access point, and by which way it was counted."""
+        mhz = 2407 + 5 * channel
+        mine = [(at, dbm) for at, on, dbm in self._mine[bssid] if on == mhz]
+        others = [at for at, who in self._air.get(mhz, ()) if who != bssid and at <= end]
+        if not hopping:
+            part = 1.0 if mhz in self._air else 0.0  # it stood still, here or elsewhere
+        heard, due = _between([at for at, _ in mine], others, interval_s,
+                              _VISIT_S if hopping else math.inf)
+        way = "between other frames"
+        if due < _ENOUGH:
+            way = "by the list of channels" if hopping else "in the whole time"
+            heard, due = len(mine), part * (end - begin) / interval_s
+        if due < _ENOUGH or heard > TOO_MANY * due + 3:
+            return None, way                         # too short, or two senders use the address
+        due = max(heard, round(due))
+        strengths = [dbm for _, dbm in mine if isinstance(dbm, (int, float)) and dbm < 0]
+        return {"channel": channel, "heard": heard, "wanted": due,
+                "seconds": round(part * (end - begin)) or round(due * interval_s),
+                "signal": round(median(strengths)) if strengths else None,
+                "about": way == "by the list of channels"}, way
+
+    def _tenths(self, bssid: str) -> str:
+        """For the log: does the adapter hand over beacons until the end? Nobody has looked at
+        a real recording yet."""
+        begin, end = self.recorded
+        n = Counter(min(9, int(10 * (at - begin) / ((end - begin) or 1)))
+                    for at, _, _ in self._mine[bssid])
+        return " ".join(str(n[i]) for i in range(10))
