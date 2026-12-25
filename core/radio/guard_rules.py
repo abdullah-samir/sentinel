@@ -33,6 +33,7 @@ POINT_S = 120.0            # an own access point sends 10 beacons a second
 UNHEARD_S = 600.0          # none of them for so long: the own network is not here
 MOVED_S = 120.0            # so long on another channel before it is said
 KEEP = 500                 # addresses
+GAPS_MAX = 500             # a loose cable makes many a day, and each one counts
 
 
 # --------------------------------------------------------------------------- #
@@ -41,7 +42,7 @@ KEEP = 500                 # addresses
 class Gap(NamedTuple):
     start: float                             # steady seconds
     end: Optional[float]                     # None: it goes on
-    why: str                                 # silent, closed, restart, nothing, channel, off
+    why: str                                 # a key of guard_words.GAPS
 
 
 class _Pause:
@@ -72,17 +73,19 @@ class Listening:
         self.heard = 0.0
         self.first: Optional[float] = None
         self.since: Optional[float] = None
-        self._gaps: Deque[Gap] = deque(maxlen=64)
+        self._gaps: Deque[Gap] = deque(maxlen=GAPS_MAX)
         self._rates: Deque[float] = deque(maxlen=6)
         self._up: Optional[int] = None
         self._count = 0
         self._at = mono
         self._now: Optional[_Pause] = _Pause(mono, "silent")
 
-    def heartbeat(self, up_ms: int, count: int, mono: float, block: str = "") -> float:
+    def heartbeat(self, up_ms: int, count: int, mono: float, block: str = "",
+                  blocked: Optional[float] = None) -> float:
         """``count``: the frames that the board has heard since its start. ``block``: why this
         listening is worth nothing ("off": nobody wants it, "channel": the own network is on
-        another one). Returns the seconds that this heartbeat proves, 0 for none."""
+        another one, "unheard": it is not heard any more), ``blocked``: since when, if that
+        shows only later. Returns the seconds that this heartbeat proves, 0 for none."""
         up, seen, before = self._up, self._count, self._at
         self._up, self._count, self._at = up_ms, count, mono
         if up is None:
@@ -97,21 +100,22 @@ class Listening:
         else:
             why = "nothing" if (count - seen) / step < MIN_RATE else block
         if why:
-            self._pause(before, why, mono)
+            self._pause(before if why != block or blocked is None else min(before, blocked),
+                        why, mono)
             return 0.0
         self._rates.append((count - seen) / step)
         self._resume(before)
         self.heard += step
         return step
 
-    def tick(self, mono: float, last_line: Optional[float], open_: bool,
+    def tick(self, mono: float, last_line: Optional[float], quiet: str,
              block: str = "") -> None:
-        """``last_line``: when the board said something last, ``open_``: is its port open?"""
+        """``last_line``: when the board said something last, ``quiet``: why nothing comes, if
+        nothing comes ("silent", "closed": no board, "unlinked": somebody has cut the link)."""
         if block == "off":
             self._pause(mono, "off", mono)
         elif last_line is None or mono - last_line > BEAT_MAX:
-            self._pause(mono if last_line is None else last_line,
-                        "silent" if open_ else "closed", mono)
+            self._pause(mono if last_line is None else last_line, quiet, mono)
 
     @property
     def why(self) -> str:
@@ -287,24 +291,29 @@ class Channel(NamedTuple):
 
 
 def channel(board: Optional[int], link: Optional[int], link_bssid: str,
-            points: Dict[str, float], mono: float, listening: float) -> Channel:
+            points: Dict[str, float], mono: float, missed: float,
+            named: Dict[str, int]) -> Channel:
     """``link``: the 2.4 GHz channel of the Pi's own connection, None on a cable, on 5 GHz or
-    without one. ``points``: own access point -> when the board heard it last. ``listening``:
-    how long the board has been listening without a gap."""
+    without one. ``points``: own access point -> when the board heard it last. ``missed``:
+    how long the board has been listening without any of them. ``named``: own access point ->
+    the channel that its beacons name: slow ones can be read up to two channels away, so hearing
+    one proves nothing when it names another channel."""
     near = [b for b, at in points.items() if mono - at <= POINT_S]
+    here = [b for b in near if named.get(b, board) == board]
     if board is None:
         return Channel(None, link, "unknown")
     if link == board:
         return Channel(True, link, "link")
     if link is not None:
-        # Slow beacons can be read up to two channels away: hearing the one the Pi uses proves
-        # nothing then, hearing another of the own access points does.
-        if any(b != link_bssid for b in near):
+        # The one that the Pi uses is elsewhere, whatever its beacons said last.
+        if any(b != link_bssid for b in here):
             return Channel(True, board, "heard")
         return Channel(False, link, "adjacent" if near else "moved")
-    if near:
+    if here:
         return Channel(True, board, "heard")
-    return Channel(None, None, "unheard" if listening >= UNHEARD_S else "unknown")
+    if near:
+        return Channel(False, min(named[b] for b in near), "adjacent")
+    return Channel(None, None, "unheard" if missed >= UNHEARD_S else "unknown")
 
 
 class Steady:

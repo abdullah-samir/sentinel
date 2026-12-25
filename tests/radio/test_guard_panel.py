@@ -185,11 +185,11 @@ def test_the_reason_is_always_there_when_the_engine_gives_one():
 
 
 def test_small_print_counts_neighbours_and_never_names_them():
-    for count, words in ((40, "about 40 devices"), (3, "3 devices"), (1, "1 device,"),
+    for count, words in ((40, "about 40 addresses"), (3, "3 addresses"), (1, "1 address,"),
                          (0, "none heard"), (None, "")):
         said = drawn(state("listening", neighbours_now=count))
         assert words in said and ("Neighbours" in said) is (count is not None)
-        assert "it is counted, not reported" in " ".join(said.split())
+        assert "a stranger's is counted, not reported" in " ".join(said.split())
     assert "It hears 69 Wi-Fi" in drawn(state("basic"))
 
 

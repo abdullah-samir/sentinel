@@ -26,9 +26,9 @@ from core.oui import load_oui, mac_key, maker_lists, vendor_for
 from core.radio import beacons, files, guard_store, guard_words as words, history, protocol, \
     settings
 from core.radio.guard_list import NOW_S, Here
-from core.radio.guard_rules import (BEAT_MAX, DEAF_S, GAP_S, LEARN_S, MOVED_S, POINT_S, Channel,
-                                    Listening, Newcomers, Steady, channel, epoch, heard, join,
-                                    previous_end)
+from core.radio.guard_rules import (BEAT_MAX, DEAF_S, GAP_S, GAPS_MAX, LEARN_S, MOVED_S, POINT_S,
+                                    UNHEARD_S, Channel, Listening, Newcomers, Steady, channel,
+                                    epoch, heard, join, previous_end)
 from core.radio.known import Home, Known, private
 from core.radio.parts import NO_BOARD, SILENT, Answer, Part, part
 from core.radio.words import signal_word
@@ -40,9 +40,9 @@ NOBODY_S = 900.0                           # so long nobody was heard before it 
 NEW_DAYS = 7                               # a new device without an answer stays so long
 SAVE_S = 600.0                             # between two writes, if nothing has happened
 QUIET_S = 3600.0                           # between two "the board fell silent"
-SETTLE_S = 600.0                           # so long to wait for the right time of day
 LIST_S = 30.0                              # the list is put together again at least this often
 SHOWN, NEW_FIRST = 64, 16                  # devices in the view, and how many new ones of them
+GAPS_SHOWN = 64
 NAME_MAX = 64                              # letters
 CLOCK_SET = "/run/systemd/timesync/synchronized"       # there once the time of day is right
 OURS = ("own", "through")                  # not "beside": that is often the guest network
@@ -83,11 +83,12 @@ class GuardPart(Part):
         self._asked = False                            # ... have the records been asked, ...
         self._ended: Optional[Tuple[Optional[float]]] = None       # ... and what did they say?
         self._saved: Optional[dict] = None
-        self._save_due = 0.0
+        self._save_due = 0.0 if self._settled else mono + SAVE_S
         self._listening = Listening(mono)
         self._first: Optional[float] = None            # the first line of the board, the last
         self._last: Optional[float] = None
         self._points: Dict[str, float] = {}            # own access point -> heard last
+        self._could = mono                             # ... and since when one could be missed
         self._meter = beacons.Meter()
         self._verdict = Channel(None, None, "unknown")
         self._right = Steady(MOVED_S)
@@ -135,7 +136,7 @@ class GuardPart(Part):
         elif f.get("t") == "heartbeat":
             up, count = protocol.whole(f.get("uptime_ms")), protocol.whole(f.get("frames_seen"))
             if up is not None and count is not None:
-                self._listening.heartbeat(up, count, mono, self._block())
+                self._listening.heartbeat(up, count, mono, self._block(), self._own_heard())
                 if self._listening.first is not None and self._begun_at() is None:
                     self._begun = self._listening.first
         elif f.get("t") == "detection":
@@ -146,7 +147,22 @@ class GuardPart(Part):
 
     def _block(self) -> str:
         """Why listening is worth nothing now."""
-        return "off" if not self._on() else "channel" if self._verdict.right is False else ""
+        return "off" if not self._on() else "channel" if self._verdict.right is False else \
+            "unheard" if self._unheard() else ""
+
+    def _unheard(self) -> bool:
+        """No own access point is heard any more. Without the addition only one that was named
+        before can be missed."""
+        return self._verdict.why == "unheard" and (bool(self._points) or self._full())
+
+    def _own_heard(self) -> float:
+        """The latest moment in which the own network was there, as far as anybody knows."""
+        return max([self._could, *self._points.values()])
+
+    def _unlinked(self) -> bool:
+        """Has somebody switched the bridge off, or lent the board? That is no fault."""
+        board = self.box.board
+        return not board.open and board.why not in ("", NO_BOARD)
 
     def _beacons(self, said: protocol.Beacons, mono: float) -> None:
         for p in said.points:
@@ -163,7 +179,7 @@ class GuardPart(Part):
         """Who is on the own Wi-Fi? Asked once for each list, when its last part is there."""
         if not self._on():
             return
-        self._here.feed(said)
+        self._here.feed(said, mono)
         if said.part != said.of - 1:
             return
         book, home, seen = self.box.known(), self.box.home(), self.box.presence.seen
@@ -202,7 +218,7 @@ class GuardPart(Part):
         self._here.trim(mono, self._keeps)
         self._lists_since = self._lists_since or mono
         self._list_due = 0.0
-        self.box.diary().note(self.box.now(), stations=len(self._here.now(mono)))
+        self.box.diary().note(self.box.now(), mode="full", stations=len(self._here.now(mono)))
         if told:
             self._tell_new(told, mono)
 
@@ -228,7 +244,8 @@ class GuardPart(Part):
     # ----------------------------------------------------------------------- #
     def tick(self, now: float) -> None:
         mono, board = self.box.mono(), self.box.board
-        self._listening.tick(mono, self._last, board.open, self._block())
+        self._listening.tick(mono, self._last, "silent" if board.open else "unlinked"
+                             if self._unlinked() else "closed", self._block())
         if mono < self._next:
             return
         self._next = mono + 1.0
@@ -248,7 +265,7 @@ class GuardPart(Part):
         self._tell_silence(mono)
         if not self._settled:
             self._settle(mono)
-        elif mono >= self._save_due and self._begun_at() is not None:
+        if mono >= self._save_due and self._begun_at() is not None:
             self._save(mono)
 
     def _have_makers(self, lists: Optional[List[dict]], _error: Optional[Exception]) -> None:
@@ -262,10 +279,13 @@ class GuardPart(Part):
         if not home.ready:
             return
         link, lis = home.link, self._listening
+        if lis.why not in ("", "unheard") or (link and link.channel == board.channel):
+            self._could = mono
+        seen = self.box.presence.seen
         self._verdict = v = channel(
             board.channel, link.channel if link else None, link.bssid if link else "",
-            self._points, mono, mono - lis.since if lis.since is not None and not lis.why
-            else 0.0)
+            self._points, mono, mono - self._own_heard(),
+            {b: seen[b].channel for b in self._points if b in seen and seen[b].channel})
         before = self._right_at
         if v.why == "link" and link:
             self._right_at = (link.bssid, v.own)
@@ -285,7 +305,7 @@ class GuardPart(Part):
         board, on = self.box.board, self._on()
         if not self._settled and self._ended is None:
             return                                     # was it told before this start?
-        if not on or not (board.open or board.why == NO_BOARD):
+        if not on or self._unlinked():
             # Nobody wants to listen, or somebody has switched the bridge off or lent the board:
             # no fault, and what comes after it begins anew.
             self._quiet, self._told_silent = mono, self._told_silent and on
@@ -309,13 +329,14 @@ class GuardPart(Part):
     # ----------------------------------------------------------------------- #
     def _settle(self, mono: float) -> None:
         """Once after a start: how long did nobody listen before it? The board's record knows
-        when the last line came. A Pi has no clock of its own, so nothing is worked out before
-        the time of day has been set, or ten minutes have shown that it will not be."""
+        when the last line came. A Pi has no clock of its own, so after a start of the machine
+        nothing is worked out before the time of day has been set, however late."""
         ran, talks = mono - self._began, self._first is not None
         if not self._asked and (mono - self._first >= BEAT_MAX if talks else ran >= GAP_S):
             self._asked = self.box.job("guard record", lambda: self._look_back(talks),
                                        self._have_end)
-        if self._ended is not None and (ran >= SETTLE_S or os.path.exists(CLOCK_SET)):
+        same = bool(self._boot) and self._kept.boot == self._boot
+        if self._ended is not None and (same or os.path.exists(CLOCK_SET)):
             self._clear_up(mono)
 
     def _look_back(self, talks: bool) -> Tuple[Optional[float], bool]:
@@ -345,7 +366,7 @@ class GuardPart(Part):
         end = self._epoch(first if first - self._began < GAP_S else self._began)
         if gap is not None and end - gap["from"] >= GAP_S:
             kept.gaps = join([*kept.gaps, {**gap, "to": end}])
-        kept.alive = None
+        kept.alive, self._save_due = None, 0.0
         kept.begun = min(kept.begun, self.box.now())   # the clock was ahead when it began
 
     def _save(self, mono: float, alive: Optional[float] = None) -> bool:
@@ -355,7 +376,7 @@ class GuardPart(Part):
             alive=alive if self._settled else self._kept.alive, met=self._newcomers.met,
             learned={b: round(s) for b, s in self._newcomers.learned.items()},
             gaps=join([*([self._open] if self._open else ()), *self._gaps(mono)])
-            [-guard_store.GAPS_MAX:]).dump()
+            [-GAPS_MAX:]).dump()
         self._save_due = mono + SAVE_S
         if kept != self._saved:
             if not self.box.store(guard_store.NAME, kept):
@@ -530,18 +551,22 @@ class GuardPart(Part):
             name, values = self._how_it_goes(mono, listed)
             since = None if name == "starting" else self._since(gaps)
         state, level = STATES[name]
+        said = words.state(name, **values)
+        half = self._half(mono) if level == "good" else ""
+        if half:
+            level, said["why"] = "note", half
         first = now - self.box.settings.keep_days * DAY
         return {
             "state": state, "level": "note" if level == "good" and deaf else level,
-            **words.state(name, **values),
+            **said,
             "at": self._epoch(self._began if self._last is None else self._last),
             "on": self._on(), "mode": "full" if self._full() and name != "starting" else "basic",
             "since": since, "by": (self._kept.off or {}).get("by", "") if name == "off" else "",
             "channel": board.channel if board.open else None, "own_channel": verdict.own,
             "right_channel": verdict.right if board.open else None, "net": self._net(home),
-            "heard_day": self._heard_day(gaps, now), "begun": self._begun_at(),
+            "heard_day": self._heard_day(gaps, now), "begun": self._window_from(),
             "gaps": [{**g, "words": words.gap(g["why"])} for g in reversed(gaps)
-                     if g["to"] is None or g["to"] >= first][:guard_store.GAPS_MAX],
+                     if g["to"] is None or g["to"] >= first][:GAPS_SHOWN],
             "learned_h": self._learned_hours(), "devices": listed.devices,
             "devices_now": listed.now, "hidden_now": listed.hidden, "new_now": len(self._kept.new),
             "crowd": self._newcomers.crowded(mono), "neighbours_now": listed.others,
@@ -577,8 +602,7 @@ class GuardPart(Part):
         if wrong:
             return "channel", self._epoch(self._right.since), {"own": verdict.own,
                                                                "channel": board.channel}
-        # Without the addition only an access point that was named before can be missed.
-        if verdict.why == "unheard" and (self._points or self._full()):
+        if self._unheard():
             last = self._epoch(max(self._points.values())) if self._points else None
             return "unheard", last, {"channel": board.channel}
         if not self._full():
@@ -596,12 +620,23 @@ class GuardPart(Part):
             return "starting", {}                      # the first list is on its way
         if self._newcomers.crowded(mono):
             return "crowd", {}
+        listening = min(mono - (self._full_since or mono), mono - (self._listening.since or mono))
+        if not listed.now and listening >= NOBODY_S:
+            return "nobody", {}                        # before a new one that left days ago
         if self._kept.new:
             return "new", {"new": words.many(len(self._kept.new), "new device")}
         if listed.now:
             return "listening", {"devices": words.many(listed.now, "device")}
-        listening = min(mono - (self._full_since or mono), mono - (self._listening.since or mono))
-        return "nobody" if listening >= NOBODY_S else "nobody_yet", {}
+        return "nobody_yet", {}
+
+    def _half(self, mono: float) -> str:
+        """What a guard that has nothing in its way still misses, "" for nothing."""
+        home, on = self.box.home(), self.box.board.channel
+        if on and home.link and home.link.channel not in (None, on):
+            return words.ELSEWHERE.format(channel=home.link.channel)
+        return words.STILL_LEARNS if any(
+            self._newcomers.learned.get(b, 0.0) < LEARN_S for b in home.points
+            if mono - self._points.get(b, -1e9) <= UNHEARD_S) else ""
 
     def _since(self, gaps: List[dict]) -> Optional[int]:
         """Since when it has been listening."""
@@ -611,10 +646,16 @@ class GuardPart(Part):
         ended = [g["to"] for g in gaps if g["to"] is not None]
         return max(ended) if ended else self._begun_at()
 
+    def _window_from(self) -> Optional[int]:
+        """From when on it can say how long it listened: since it began, or only since this
+        start while the time before it is not clear."""
+        begun = self._begun_at()
+        return begun if self._settled or begun is None else max(begun, self._epoch(self._began))
+
     def _heard_day(self, gaps: List[dict], now: float) -> Optional[float]:
         """The share of the last 24 hours, or of the time since it began, rounded down: 1.0
         only without any gap. None in the first hour, when it would say nothing."""
-        begun = self._begun_at()
+        begun = self._window_from()
         window = 0.0 if begun is None else min(DAY, now - begun)
         return None if window < 3600 else \
             int(heard(gaps, now - window, now)[0] / window * 100 + 1e-9) / 100
@@ -690,6 +731,8 @@ class GuardPart(Part):
         row, new, known = self._here.rows.get(mac), self._kept.new.get(mac), book.exact(mac)
         made_by = maker(known.vendor) if known and known.vendor else self._maker(mac)
         beside = book.by_mac(mac) if new and not known else None
+        # Of one that only the router still talks to, nobody knows how strong it is.
+        rssi = row.rssi if row and mono - row.spoke <= NOW_S else None
         # A device says its name itself, so it can hold anything.
         name = protocol.text(known.name if known else self._names.get(mac.lower()), NAME_MAX)
         return {
@@ -701,8 +744,7 @@ class GuardPart(Part):
             "known": known is not None, "new": new is not None,
             "joined": True if (row and row.joined) or (new and new["joined"]) else None,
             "near": protocol.text(beside.name, NAME_MAX) if beside else "",
-            "rssi": row.rssi if row else None,
-            "signal": signal_word(row.rssi) if row else "", "now": now,
+            "rssi": rssi, "signal": signal_word(rssi) if rssi is not None else "", "now": now,
             "first": new["first"] if new else None,
             "last": self._epoch(row.last) if row and not now else None}
 

@@ -12,11 +12,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.radio import files, protocol
-from core.radio.guard_rules import join, times
+from core.radio.guard_rules import GAPS_MAX, join, times
 
 NAME = "guard"
 VERSION = 1
-NEW_MAX, GAPS_MAX = 64, 64
+NEW_MAX = 64
 BY = ("panel", "dashboard")
 
 

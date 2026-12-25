@@ -308,7 +308,7 @@ def test_hosts_of_the_scan_that_are_heard_get_a_note(house):
     assert "client of Lab-WiFi, channel 6, -61 dBm, heard by the sensor board" in html
     facts = dict(section["facts"])
     assert facts["Devices heard now"] == "at least 5, 2 of them hide their address"
-    assert facts["Others nearby"] == "about 40, only counted"
+    assert facts["Others nearby"] == "about 40 addresses, only counted. One phone can use many"
     assert facts["Channel"] == "6 (Lab-WiFi)"
     # No diary of the household: whose device was heard is not in the record.
     assert "laptop" not in json.dumps(run["stats"]) and sim.LAPTOP not in json.dumps(run)
@@ -357,7 +357,7 @@ def test_who_only_talks_to_the_access_point_is_not_said_to_be_in(house):
     house.write({})
     run = house.scan(TEN)
     (f,) = run["findings"]
-    assert f["title"] == "An unknown device talks to your access point"
+    assert f["title"] == "An unknown device talked to your access point"
     assert "Whether it got in is not known." in f["detail"]
     assert "this one" not in f["detail"]        # this scan did not look for hosts
     assert shown(run)[0]["rows"][0][3] == "not known"
@@ -378,9 +378,32 @@ def test_many_new_devices_are_five_findings_and_a_number(house):
     assert "14 unknown devices were heard" in shown(run)[0]["lead"]
 
 
+def test_of_many_at_once_the_number_is_a_lower_limit(house):
+    house.new(NEW, TEN - 2 * HOUR)
+    house.write({"devices_now": 0, "hidden_now": 0})
+    history.add_event(house.config, TEN - 2 * HOUR, "guard", "new_crowd", "note", "x")
+    run = house.scan(TEN)
+    (f,) = run["findings"]
+    assert f["title"] == "An unknown device used your Wi-Fi"
+    assert "More new devices were heard at the same time" in f["detail"]
+    section = shown(run)[0]
+    assert "at least 1 unknown device was heard" in section["lead"]
+    assert dict(section["facts"])["Devices heard now"] == "none"
+
+
+def test_the_report_says_in_how_much_of_the_time_somebody_new_could_be_noticed():
+    record = {"heard_s": 10 * HOUR, "window_s": 10 * HOUR, "mode": "full", "noticed_s": HOUR,
+              "attacks": None}
+    said = block.view(record, {"assets": []}, {})
+    assert "New devices could be noticed in 1 h of it only: no new device" in said["lead"]
+    assert said["level"] == "note" and dict(said["facts"])["Attacks"] == "not judged"
+    said = block.view({**record, "noticed_s": 0}, {"assets": []}, {})
+    assert "could not be noticed" in said["lead"] and "o new device" not in said["lead"]
+
+
 def test_a_device_that_a_later_step_finds_is_found_in_the_report(house):
     house.new(NEW, TEN - HOUR)
-    house.write({})
+    house.write({"devices_now": 1})
     run = house.scan(TEN, [(ROUTER_IP, sim.ROUTER)])
     run["assets"].append({"ip": NEW_IP, "mac": NEW, "kind": "host", "alive": True})
     section = shown(run)[0]
@@ -433,7 +456,8 @@ def test_judged_and_none_is_said_as_that(house):
     run = house.scan(TEN)
     section = shown(run)[0]
     assert kept(run)["attacks"] == [] and dict(section["facts"])["Attacks"] == "none proven"
-    assert "No new device was heard, and no attack was proven." in section["lead"]
+    assert ("in 2 days of it only: no new device with a fixed address was heard, and no attack was proven."
+            in section["lead"])
 
 
 def test_eight_attacks_are_five_findings(house):

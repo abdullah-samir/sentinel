@@ -21,7 +21,9 @@ STEP = 5                                   # dB; a smaller change of the strengt
 
 @dataclass
 class Row:
-    last: float                            # steady: its latest sign of life
+    last: float                            # steady: its latest sign of life, perhaps only the
+    #                                        router's words to it
+    spoke: float                           # ... and the latest frame of its own
     rssi: Optional[int] = None
     joined: bool = False                   # it has sent encrypted data: it is on the network
 
@@ -29,31 +31,27 @@ class Row:
 class Here:
     def __init__(self) -> None:
         self.rows: Dict[str, Row] = {}
-        self._proven: Dict[str, str] = {}  # device -> the access point that it sent
-        #                                    encrypted data to
 
-    def feed(self, roster: protocol.Roster) -> None:
-        """Every part of every list: who has proven to be on a network? Only what a device sends
-        itself counts: an access point also answers somebody with a wrong password."""
+    def feed(self, roster: protocol.Roster, mono: float) -> None:
+        """Every part of every list: who has sent something himself? A router goes on calling a
+        phone that has left."""
         for s in roster.stations:
-            if s.data and s.bssid:
-                self._proven.pop(s.mac, None)
-                self._proven[s.mac] = s.bssid
-        while len(self._proven) > 2 * KEEP:
-            del self._proven[next(iter(self._proven))]
+            if s.mac in self.rows and (s.frames or s.frames is None and s.rssi is not None):
+                self.rows[s.mac].spoke = mono
 
-    def joined(self, seen: Seen, open_network: bool) -> Optional[bool]:
+    @staticmethod
+    def joined(seen: Seen, open_network: bool) -> Optional[bool]:
         """Is it on the network, or does it only knock? True: proven. None: most likely, in a
         network without encryption or when the board does not count encrypted frames: there
         were signs of life in four lists. False: nothing says so."""
-        if self._proven.get(seen.mac) == seen.bssid:
+        if seen.connected:
             return True
         return None if (open_network or not seen.tells) and seen.rosters >= LISTS else False
 
     def note(self, seen: Seen, joined: bool) -> None:
         row = self.rows.get(seen.mac)
         if row is None:
-            row = self.rows[seen.mac] = Row(seen.last)
+            row = self.rows[seen.mac] = Row(seen.last, seen.last)
         row.last, row.joined = max(row.last, seen.last), row.joined or joined
         if seen.rssi is not None and (row.rssi is None or abs(seen.rssi - row.rssi) >= STEP):
             row.rssi = seen.rssi

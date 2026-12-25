@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from core.radio import guard_words as words
 from core.radio.parts import Answer
 from display import parts, radio_parts, scan_setup
 from display import widgets as w
@@ -32,8 +33,6 @@ MOST_GAPS = 64                              # the engine keeps no more
 SUB_W = 86                                  # the room below the title of a row with an icon
 SETTLE_S = 2.0                              # from an answer until the engine's view shows it
 KINDS = ("Phone", "Tablet", "Computer", "TV", "Speaker", "Lamp", "Plug", "Camera", "Printer")
-NOT_HEARD = ("Not heard: 5 GHz, other channels, cables and sleeping devices. A stranger's phone "
-             "hides its address: it is counted, not reported.")
 
 
 @radio_part
@@ -95,7 +94,7 @@ class GuardPanel(RadioPart):
             can_say = v.get("devices_now") is not None and v.get("state") != "learning"
             return [parts.row("new", "New devices", value="none")] if can_say else []
         if v.get("crowd"):
-            title, sub = "Many new at once", "maybe made up"
+            title, sub = "Many new at once", "not all are listed"
         elif count > 1:
             last = _at(_first(new), clock.now)
             title, sub = f"{count} new devices", f"last {last}" if last else ""
@@ -285,8 +284,7 @@ def _open(key: str) -> Optional[Callable]:
 
 def _nobody(v: dict) -> bool:
     """It has listened for a while, and heard no device of the own Wi-Fi."""
-    return v.get("devices_now") == 0 and bool(v.get("why")) and v.get("state") == "ok" \
-        and not v.get("crowd") and not v.get("new_now")
+    return v.get("why") == words.STATES["nobody"][2]
 
 
 def _ears(v: dict) -> List[Block]:
@@ -328,11 +326,11 @@ def _gaps(v: dict) -> Block:
                      value_colour=INK, on_ok=lambda app: app.open(GapsSheet()))
 
 
-def _busy(name: str, words: str) -> Block:
+def _busy(name: str, said: str) -> Block:
     """In the place of a row that was pressed, and as that: the highlight stays there."""
     def paint(c: Canvas, box, look: Look) -> None:
         back = w.card(c, box, focused=look.focused)
-        used = c.text(box[0] + 21, box[1] + 13, words, width=74, face="strong", colour=DIM)
+        used = c.text(box[0] + 21, box[1] + 13, said, width=74, face="strong", colour=DIM)
         w.dots(c, box[0] + 27 + used, box[1] + 7, look.t, back)
     return Block(name, 19, paint, on_ok=lambda app: None)
 
@@ -340,12 +338,10 @@ def _busy(name: str, words: str) -> Block:
 def _small_print(v: dict) -> List[Block]:
     """What it does not hear stands wherever "no new devices" can be read."""
     if v.get("devices_now") is not None:
-        near, words = v.get("neighbours_now"), "The guard only listens and cannot stop anybody."
+        near, only = v.get("neighbours_now"), words.ONLY_LISTENS
         if near is not None:
-            about = "none heard" if not near else "1 device, only counted" if near == 1 else \
-                f"{'about ' if near >= 10 else ''}{near} devices, only counted"
-            words += f" Neighbours: {about}."
-        return [parts.text("not heard", NOT_HEARD), parts.text("only", words)]
+            only += f" Neighbours: {words.neighbours(near)}."
+        return [parts.text("not heard", words.NOT_HEARD), parts.text("only", only)]
     if v.get("state") == "ok" and v.get("frames_s") is not None:
         n = _count(v["frames_s"])
         where = f" on channel {v['channel']}" if v.get("channel") else ""
@@ -400,7 +396,7 @@ class HeardSheet(GuardSheet):
                                   "say whose they are." if hidden > 1 else f"{who} hides its "
                                   "address, as phones do. Nobody can say whose it is."))
         if not out:
-            out.append(parts.text("none", "No device of your Wi-Fi was heard for 15 minutes."
+            out.append(parts.text("none", words.STATES["nobody"][2]
                                   if _nobody(v) else "Nothing yet. The board sends a new list "
                                                      "every half minute."))
         if v.get("more"):
@@ -408,8 +404,7 @@ class HeardSheet(GuardSheet):
         if quiet:
             out += [parts.heading("quiet", "Quiet now"),
                     *(_device_row(self.part, d, clock) for d in quiet),
-                    parts.text("why quiet", "Nothing heard for 15 minutes: asleep, switched off "
-                                            "or out of reach.")]
+                    parts.text("why quiet", words.QUIET)]
         return out
 
 
@@ -423,7 +418,7 @@ class NewSheet(GuardSheet):
         self.part = part
 
     def rows(self, v: dict, m: Model, clock: Clock) -> List[Block]:
-        out = [parts.text("crowd", "They are probably made up. Only the first ones are listed.")
+        out = [parts.text("crowd", words.CROWD_WHY)
                ] if v.get("crowd") else []
         out += [_device_row(self.part, d, clock) for d in _devices(v, new=True)]
         return out or [parts.text("none", "No new device waits for an answer.")]
@@ -435,6 +430,7 @@ def _device_row(part: GuardPanel, d: dict, clock: Clock) -> Block:
     first, last = _time(d.get("first"), clock.now), _time(d.get("last"), clock.now, ago)
     about = choose((f"new since {first}", f"new: {first}"), SUB_W, "text", 10) \
         if new and first else f"heard {last}" if not now and last else \
+        words.NO_SCAN if not d.get("known") else \
         str(d.get("ip") or d.get("maker") or d.get("kind") or "")
     mac = str(d.get("mac"))
 
@@ -543,8 +539,8 @@ class NewDeviceSheet(GuardSheet):
             self.saving = False
 
 
-def saved(words: str, named: bool) -> Message:
-    return Message("Saved", (words, f"{'Change' if named else 'Name'} it in the dashboard, under "
+def saved(said: str, named: bool) -> Message:
+    return Message("Saved", (said, f"{'Change' if named else 'Name'} it in the dashboard, under "
                                     "Assets, once a scan has found it."), good=True)
 
 

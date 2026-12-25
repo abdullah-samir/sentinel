@@ -49,7 +49,7 @@ M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
 {% macro card(d) %}
 <div class="rg-new" data-key="{{ d.mac }}">
   <p><b data-name>New: {{ d.name }}</b>
-    <span class="dim"><span data-about>{{ 'It uses your Wi-Fi.' if d.joined else 'It talks to your router. Whether it got in is not known.' }} First heard {{ ago(d.first) if d.first }}, last heard {{ 'just now' if d.now else ago(d.last) if d.last else 'before that' }}{% if d.now and d.signal %}, signal {{ d.signal }}{% endif %}.</span>
+    <span class="dim"><span data-about>It {{ ('uses' if d.now else 'used') ~ ' your Wi-Fi.' if d.joined else ('talks' if d.now else 'talked') ~ ' to your router. Whether it got in is not known.' }} First heard {{ ago(d.first) if d.first }}, last heard {{ 'just now' if d.now else ago(d.last) if d.last else 'before that' }}{% if d.now and d.signal %}, signal {{ d.signal }}{% endif %}.</span>
     <span data-near{{ ' hidden' if not d.near }}>Its address is next to that of "{{ d.near }}".</span>
     <span class="mono" data-mac>{{ d.mac }}</span></span></p>
   {% if not readonly %}
@@ -64,8 +64,8 @@ M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
 
 {% macro device(d) %}
 {% set bars = {'very strong': 4, 'strong': 3, 'fair': 2, 'weak': 1}.get(d.signal, 0) if d.now else 0 %}
-{% set about = [('new, first heard ' ~ ago(d.first)) if d.new and d.first, d.kind, d.ip]|select|list %}
-<li data-key="{{ d.mac }}"><span class="rg-bars b{{ bars }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span><a data-name{% if d.known %} href="/assets/{{ d.key|urlencode }}"{% endif %}>{{ d.name }}</a><span class="sub" data-about>{{ (about or [(d.maker if d.known else d.mac) or ''])|join(', ') }}</span><span class="sub when" data-when>{{ d.signal if d.now else ago(d.last) if d.last }}</span></li>
+{% set about = [('new, first heard ' ~ ago(d.first)) if d.new and d.first, 'in no scan yet' if not d.known and not d.new, d.kind, d.ip]|select|list %}
+<li data-key="{{ d.mac }}"><span class="rg-bars b{{ bars }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span><a data-name{% if d.known %} href="/assets/{{ d.key|urlencode }}"{% endif %}>{{ d.name }}</a><span class="sub" data-about>{{ (about + ([d.mac] if not d.known else [] if about else [d.maker or '']))|select|join(', ') }}</span><span class="sub when" data-when>{{ d.signal if d.now else ago(d.last) if d.last }}</span></li>
 {% endmacro %}
 
 {% macro gap(g) %}
@@ -99,7 +99,7 @@ M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
 </div>
 
 {% set new = devices|selectattr('new')|list %}
-<div class="rg-row" data-row="crowd"{{ ' hidden' if not v.crowd }}><b>Many new at once</b><span class="v note">maybe made up</span></div>
+<div class="rg-row" data-row="crowd"{{ ' hidden' if not v.crowd }}><b>Many new at once</b><span class="v note">not all are listed</span></div>
 <div data-news{{ ' hidden' if not new }}>
   <div data-cards>{% for d in new[:3] %}{{ card(d) }}{% endfor %}</div>
   <details class="rg-fold" data-fold{{ ' hidden' if new|length <= 3 }}><summary><b data-fold-count>{{ new|length - 3 }} more new device{{ 's' if new|length != 4 }}</b></summary><div data-cards-more>{% for d in new[3:] %}{{ card(d) }}{% endfor %}</div></details>
@@ -115,13 +115,13 @@ M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
     <ul class="rg-list" data-here>{% for d in here %}{{ device(d) }}{% endfor %}</ul>
     <p class="rg-foot" data-hidden{{ ' hidden' if not hidden }}>{{ hidden }} {{ 'more' if here else 'devices' if hidden != 1 else 'device' }} {{ 'hide their address, as phones do. Nobody can say whose they are.' if hidden != 1 else 'hides its address, as phones do. Nobody can say whose it is.' }}</p>
     <p class="rg-foot" data-cut{{ ' hidden' if not (v.more or (v.devices_now or 0) > here|length + hidden) }}>The list is not complete: too many devices nearby.</p>
-    <div data-quiet{{ ' hidden' if not quiet }}><h3>Quiet now</h3><p class="rg-foot">Nothing heard for 15 minutes: asleep, switched off or out of reach.</p><ul class="rg-list" data-silent>{% for d in quiet %}{{ device(d) }}{% endfor %}</ul></div>
+    <div data-quiet{{ ' hidden' if not quiet }}><h3>Quiet now</h3><p class="rg-foot">Nothing heard for 15 minutes: asleep, switched off, out of reach or on another channel.</p><ul class="rg-list" data-silent>{% for d in quiet %}{{ device(d) }}{% endfor %}</ul></div>
   </details>
   <div class="rg-row" data-row="alarms"{{ ' hidden' if not judges or attacks }}><a data-proof{% if live.parts.proof %} href="#radio-proof"{% endif %}><b>Alarms</b><span class="v {{ 'warn' if alarms and alarms.unclear else 'dim' }}" data-v>{{ 'not judged' if not alarms else '%d unclear'|format(alarms.unclear) if alarms.unclear else 'none heard' }}</span></a></div>
   <div class="rg-row" data-row="no-gaps"{{ ' hidden' if gaps or not listened }}><b>Gaps</b><span class="v dim">none</span></div>
   {% set lost = namespace(s=0) %}{% for g in gaps %}{% set lost.s = lost.s + (now if g.to is none else g.to) - g.from %}{% endfor %}
   <details data-row="gaps"{{ ' hidden' if not gaps or not v.begun }}>
-    <summary><b>Gaps</b><span class="v" data-v>{{ gaps|length }}, {{ length(lost.s) }} in all</span></summary>
+    <summary><b>Gaps</b><span class="v" data-v>{{ 'the last ' if gaps|length >= 64 }}{{ gaps|length }}, {{ length(lost.s) }} in all</span></summary>
     <ul class="rg-list rg-gaps" data-gaps>{% for g in gaps %}{{ gap(g) }}{% endfor %}</ul>
     <p class="rg-foot">What was over in less than a minute is not counted.</p>
   </details>
@@ -129,7 +129,7 @@ M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
 </div>
 
 {% set others = v.neighbours_now %}
-<p class="rg-foot" data-foot{{ ' hidden' if not lists }}>Not heard: 5 GHz, other channels, cables and sleeping devices. A stranger's phone hides its address: it is counted, not reported. The guard only listens and cannot stop anybody. <span data-others>{% if others %}Neighbours: {{ 'about ' if others >= 10 }}{{ others }} device{{ 's' if others != 1 }}, only counted.{% elif v.get('neighbours_now') is not none %}Neighbours: none heard.{% endif %}</span>{% if live.parts.ears %} <a href="#radio-ears">How well it hears: Ear check</a>{% endif %}</p>
+<p class="rg-foot" data-foot{{ ' hidden' if not lists }}>Not heard: 5 GHz, other channels, cables and sleeping devices. Most phones hide their address: a stranger's is counted, not reported. The guard only listens and cannot stop anybody. <span data-others>{% if others %}Neighbours: {{ 'about ' if others >= 10 }}{{ others }} address{{ 'es' if others != 1 }}, only counted. One phone can use many.{% elif v.get('neighbours_now') is not none %}Neighbours: none heard.{% endif %}</span>{% if live.parts.ears %} <a href="#radio-ears">How well it hears: Ear check</a>{% endif %}</p>
 
 {% if readonly %}
 <p class="rg-foot">Read-only mode: nothing can be changed here.</p>

@@ -77,7 +77,7 @@ class RadioGuard(Module):
         unknown = _sort_new(ctx, rec, hosts)
         for n in unknown:
             _add_station(ctx, rec, n, heard_now.get(n["mac"]))
-        self._new_devices(ctx, rec, unknown, looked=bool(hosts))
+        self._new_devices(ctx, rec, unknown, heard_now, looked=bool(hosts))
         self._attacks(ctx, rec)
         self._deaf(ctx, rec)
         record.put(ctx.store, "guard", rec)
@@ -91,7 +91,8 @@ class RadioGuard(Module):
             title=title, detail=detail, evidence=evidence,
             tags=record.tags(ctx.store, "guard", *tags))
 
-    def _new_devices(self, ctx, rec: dict, unknown: List[dict], looked: bool) -> None:
+    def _new_devices(self, ctx, rec: dict, unknown: List[dict], heard_now: Dict[str, dict],
+                     looked: bool) -> None:
         """``looked``: this scan knows hosts, so it can say that this is none of them."""
         for i, n in enumerate(unknown[:EACH_MAX]):
             rest = rec["new_n"] - EACH_MAX if i == EACH_MAX - 1 else 0
@@ -103,14 +104,16 @@ class RadioGuard(Module):
                 + ("No saved scan knows it, and this one has not found it so far. " if looked
                    else "No saved scan knows it. ")
                 + "It can be a new device of yours, a guest, or somebody who knows the password."
-                + (f" {rest} more like it {'was' if rest == 1 else 'were'} heard and "
-                   f"{'is' if rest == 1 else 'are'} not listed one by one." if rest > 0 else "")
+                + (f" {guard_run.at_least(rec)}{rest} more like it "
+                   f"{'was' if rest == 1 else 'were'} heard and "
+                   f"{'is' if rest == 1 else 'are'} not listed one by one." if rest > 0 else
+                   " More new devices were heard at the same time and are not listed."
+                   if rec["crowd"] and n is unknown[-1] else "")
                 + "\nRemediation: Compare the address with the labels of your devices. If it is "
                   "yours, say so on the page Radio. If nobody knows it, change the Wi-Fi "
                   "password: then it has to leave.")
             self._add(ctx, "radio_new_device", Severity.LOW, n["mac"],
-                      "An unknown device uses your Wi-Fi" if uses else
-                      "An unknown device talks to your access point", detail,
+                      f"An unknown device {_verb(uses, n['mac'] in heard_now)}", detail,
                       f"mac={n['mac']} first={iso_utc(n['first'])} "
                       f"encrypted_data={'yes' if uses else 'not seen'}", *_ssid(n["ssid"]))
 
@@ -123,8 +126,8 @@ class RadioGuard(Module):
                 f"{_span(a['first'], a['last'])}, before this scan, somebody nearby sent "
                 "messages that disconnect devices, in the name of your access point. "
                 + (f"What shows it: {signs}. " if signs else "")
-                + "Such messages throw devices off the Wi-Fi, so cameras and sensors may have "
-                  "missed something then."
+                + "Such messages can throw devices off the Wi-Fi, so cameras and sensors may "
+                  "have missed something then."
                 + (f" There {'was' if rest == 1 else 'were'} at least {rest} more, not listed "
                    "one by one." if rest > 0 else "")
                 + '\nRemediation: Switch on "protected management frames" (802.11w) in the '
@@ -237,6 +240,12 @@ def _summary(rec: dict) -> str:
 # --------------------------------------------------------------------------- #
 # words
 # --------------------------------------------------------------------------- #
+def _verb(uses: bool, now: bool) -> str:
+    """It may have left days ago."""
+    return ("uses" if now else "used") + " your Wi-Fi" if uses else \
+        ("talks" if now else "talked") + " to your access point"
+
+
 def _text(value) -> str:
     return "" if value is None else str(value)
 

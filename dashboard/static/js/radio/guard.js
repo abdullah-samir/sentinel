@@ -143,8 +143,8 @@
       card.querySelector("button").disabled = false;
     }
     R.text(get("name", card), "New: " + d.name);
-    R.text(get("about", card), (d.joined ? "It uses your Wi-Fi." :
-      "It talks to your router. Whether it got in is not known.") + " First heard " + when(d.first) +
+    R.text(get("about", card), (d.joined ? "It " + (d.now ? "uses" : "used") + " your Wi-Fi." :
+      "It " + (d.now ? "talks" : "talked") + " to your router. Whether it got in is not known.") + " First heard " + when(d.first) +
       ", last heard " + (d.now ? "just now" : d.last ? R.ago(d.last) : "before that") +
       (d.now && d.signal ? ", signal " + d.signal : "") + ".");
     R.text(get("mac", card), d.mac);
@@ -187,12 +187,14 @@
 
   /* --- who is heard, and the gaps ---------------------------------------------------------- */
   function fillDevice(li, d) {
-    var about = [d["new"] && d.first ? "new since " + R.clock(d.first) : "", d.kind, d.ip].filter(Boolean);
+    var about = [d["new"] && d.first ? "new since " + R.clock(d.first) : "",
+      !d.known && !d["new"] ? "in no scan yet" : "", d.kind, d.ip].filter(Boolean);
+    if (!d.known) about.push(d.mac); else if (!about.length) about.push(d.maker);
     var name = get("name", li);
     set(li.firstElementChild, "class", "rg-bars b" + (d.now && BARS[d.signal] || 0));
     R.text(name, d.name);
     link(name, d.known ? "/assets/" + encodeURIComponent(d.key) : "");
-    R.text(get("about", li), about.length ? about.join(", ") : d.known ? d.maker : d.mac);
+    R.text(get("about", li), about.join(", "));
     R.text(get("when", li), d.now ? d.signal : d.last ? R.ago(d.last) : "");
   }
   function drawHeard(devices, lists) {
@@ -220,7 +222,7 @@
   function drawGaps(gaps) {
     var lost = gaps.reduce(function (s, g) { return s + (g.to === null ? now() : g.to) - g.from; }, 0);
     row("no-gaps", !gaps.length && share());
-    row("gaps", v.begun && gaps.length, gaps.length + ", " + length(lost) + " in all");
+    row("gaps", v.begun && gaps.length, (gaps.length >= 64 ? "the last " : "") + gaps.length + ", " + length(lost) + " in all");
     sync(get("gaps"), gaps, "rg-gap", function (g) { return Math.floor(g.from); }, fillGap);
   }
 
@@ -244,7 +246,7 @@
     row("rate", rate !== null && rate !== undefined, many(rate, "Wi-Fi message") + " a second");
     show(get("foot"), lists);
     R.text(get("others"), !known ? "" : !n ? "Neighbours: none heard." :
-      "Neighbours: " + (n >= 10 ? "about " : "") + many(n, "device") + ", only counted.");
+      "Neighbours: " + (n >= 10 ? "about " : "") + n + (n === 1 ? " address" : " addresses") + ", only counted. One phone can use many.");
   }
 
   function draw() {

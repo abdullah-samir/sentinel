@@ -21,7 +21,8 @@ log = logging.getLogger("sentinel.radio")
 
 GAPS, NEW, ATTACKS = 20, 10, 10            # rows in the record ...
 BYTES = 4000                               # ... which stays small
-DEAF = ("silent", "closed", "restart", "nothing", "channel")     # Sentinel ran, but in vain
+DEAF = ("silent", "closed", "restart", "nothing", "channel")     # Sentinel ran, but in vain. Not
+#   here: "unheard" (a router may be switched off at night) and "unlinked" (somebody wanted it)
 
 
 def has_run(config) -> bool:
@@ -47,12 +48,21 @@ def headline(rec: dict) -> Tuple[str, str]:
     if attacks:
         return f"{words.many(attacks, 'attack')} on your Wi-Fi", "bad"
     if new:
-        return words.many(new, "unknown device"), "warn"
+        return at_least(rec) + words.many(new, "unknown device"), "warn"
     listened, window = rec["heard_s"], rec["window_s"]
-    unit, name = (60, "minutes") if window < 7200 else (3600, "hours")
+    unit, name = (60, "minutes") if window < 6 * 3600 else (3600, "hours")
     whole = window // unit if listened >= window else round(window / unit)
-    level = "none" if not listened else "good" if listened >= window / 2 else "note"
+    # It is good only when somebody new could have been noticed for most of the time.
+    noticed = rec.get("noticed_s")
+    good = (listened if noticed is None else noticed) >= window / 2 \
+        and (rec.get("counts") or {}).get("now") != 0
+    level = "none" if not listened else "good" if good else "note"
     return f"Listened {listened // unit} of {whole} {name}", level
+
+
+def at_least(rec: dict) -> str:
+    """Of many at once only the first are told, so their number is a lower limit."""
+    return "At least " if rec.get("crowd") is True else ""
 
 
 def _since_last(config, until: float) -> Optional[dict]:
@@ -62,7 +72,9 @@ def _since_last(config, until: float) -> Optional[dict]:
     begun = view["begun"] if asked else kept.begun
     if begun is None:
         return None
-    gaps = list(view.get("gaps") or ()) if asked else list(kept.gaps)
+    # The view has only the latest gaps, and the file ends some minutes ago.
+    gaps = [*(g for g in kept.gaps if g["to"] is not None), *(view.get("gaps") or ())] \
+        if asked else list(kept.gaps)
     if not live.fresh:
         gaps.append({"from": max(filter(None, (kept.alive, esp_link.last_recorded(config),
                                                begun))), "to": None, "why": "engine"})
@@ -71,12 +83,21 @@ def _since_last(config, until: float) -> Optional[dict]:
     since = begun if last is None else last
     oldest = until - settings.load(config).keep_days * 86400
     cut, since = since < oldest, min(until, max(since, oldest))
-    if begun > since:                      # the guard's file was lost meanwhile
+    if begun > since:      # the file was lost meanwhile, or the time of day is not set yet
         gaps.append({"from": since, "to": begun, "why": "other"})
     seconds, gaps = heard(gaps, since, until)
     new = sorted(((n["first"], mac, n) for mac, n in kept.new.items()
                   if since <= n["first"] < until), reverse=True)
     full = _full(view, kept)
+    learning = full and (view.get("learned_h") is not None if asked else
+                         max(kept.learned.values(), default=0.0) < LEARN_S)
+    learned = max(kept.learned.values(), default=0.0)
+    if cut:
+        taught = 0.0                       # it learned before this time, as far as anybody knows
+    else:
+        taught = max(0.0, learned - (files.number(before[2].get("learned_s"), LEARN_S)
+                                     if before else 0.0))
+    watched = seconds - _basic(config, live, gaps, since, until, seconds)
     rec = {
         "state": "ok", "why": str(view.get("why") or "") if asked else live.why,
         "since": round(since, 1), "until": round(until, 1), "first": last is None, "cut": cut,
@@ -92,9 +113,14 @@ def _since_last(config, until: float) -> Optional[dict]:
         "new": [{"mac": mac, "maker": maker(maker_for(mac, config)), "first": round(first),
                  "joined": n["joined"], "ssid": n["ssid"]} for first, mac, n in new[:NEW]],
         "new_n": len(new), "attacks": _attacks(config, since, until, full and live.part(
-            "proof")["state"] == "ok"),
-        "learning": full and (view.get("learned_h") is not None if asked else
-                              max(kept.learned.values(), default=0.0) < LEARN_S)}
+            "proof")["state"] == "ok" and not _short(watched, seconds)),
+        "learning": learning, "learned_s": round(learned),
+        # Seconds in which a new device could be noticed; None: all of them, or (while it
+        # learns, or without the addition) none, which has its own words.
+        "noticed_s": round(max(0.0, watched - taught)) if full and not learning
+        and _short(watched - taught, seconds) else None,
+        "crowd": any(e["kind"] == "new_crowd" for e in history.events(
+            config, since, until, "guard"))}
     if not rec["heard_s"]:
         rec["state"] = view["state"] if asked and view["state"] != "ok" else "unavailable"
         rec["why"] = rec["why"] or (rec["gaps"][0]["words"] if rec["gaps"] else "")
@@ -111,6 +137,21 @@ def _full(view: dict, kept: guard_store.Kept) -> bool:
     if view.get("state") in ("ok", "learning"):
         return view.get("mode") == "full"
     return bool(kept.learned)
+
+
+def _short(part: float, heard_s: float) -> bool:
+    """Is so much missing of the time listened that "none" would claim too much?"""
+    return heard_s - part >= min(3600.0, heard_s / 2) > 0
+
+
+def _basic(config, live: client.Live, gaps: List[dict], since: float, until: float,
+           seconds: float) -> float:
+    """Of the ``seconds`` listened, those without the radio addition: nobody could be named
+    and no attack judged then. The listening diary knows it."""
+    rows = [*history.diary(config, since), *([live.slot] if live.slot else ())]
+    without = [{"from": r["at"], "to": r["at"] + history.SLOT, "why": "basic"}
+               for r in rows if r["mode"] != "full"]
+    return seconds - heard([*gaps, *without], since, until)[0] if without else 0.0
 
 
 def _attacks(config, since: float, until: float, judged: bool) -> Optional[List[dict]]:

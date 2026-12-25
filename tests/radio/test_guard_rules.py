@@ -16,7 +16,7 @@ def beats(lis, mono, n, up=100_000, count=0, rate=70, block=""):
     for _ in range(n):
         lis.heartbeat(up, count, mono, block)
         mono, up, count = mono + 5, up + 5000, count + 5 * rate
-        lis.tick(mono - 4.9, mono - 5, True, block)
+        lis.tick(mono - 4.9, mono - 5, "silent", block)
     return mono, up, count
 
 
@@ -34,14 +34,15 @@ def test_a_crash_of_the_board_costs_seconds_and_is_not_listed():
     assert 975 <= lis.heard <= 990 and lis.listed(m + 600) == []
 
 
-@pytest.mark.parametrize("open_, up, pause, why", [
-    (False, 5_000, 600, "closed"), (True, None, 600, "silent"), (True, 5_000, 100, "restart"),
-    (True, 5_000, 600, "silent")])
-def test_pulled_plug_silence_and_restart_are_told_apart(open_, up, pause, why):
+@pytest.mark.parametrize("quiet, up, pause, why", [
+    ("closed", 5_000, 600, "closed"), ("silent", None, 600, "silent"),
+    ("silent", 5_000, 100, "restart"), ("silent", 5_000, 600, "silent"),
+    ("unlinked", 5_000, 600, "unlinked")])
+def test_pulled_plug_silence_and_restart_are_told_apart(quiet, up, pause, why):
     lis = Listening()
     m, up_next, count = beats(lis, 0.0, 10)
     for t in range(int(m), int(m + pause), 5):
-        lis.tick(float(t), m - 5, open_)
+        lis.tick(float(t), m - 5, quiet)
     beats(lis, m + pause, 10, up=up or up_next + 1000 * pause, count=count if up is None else 0)
     assert lis.listed(m + pause + 60) == [Gap(m - 5, m + pause, why)]
 
@@ -49,7 +50,7 @@ def test_pulled_plug_silence_and_restart_are_told_apart(open_, up, pause, why):
 def test_a_gap_that_goes_on_has_no_end():
     lis = Listening()
     m, _, _ = beats(lis, 0.0, 10)
-    lis.tick(m + 90, m - 5, True)
+    lis.tick(m + 90, m - 5, "silent")
     assert lis.listed(m + 90) == [Gap(m - 5, None, "silent")]
     assert lis.why == "silent" and lis.frames_s is None
 
@@ -57,7 +58,7 @@ def test_a_gap_that_goes_on_has_no_end():
 def test_a_board_that_never_speaks_was_deaf_from_the_start():
     lis = Listening(100.0)
     for t in range(100, 400, 5):
-        lis.tick(float(t), None, False)
+        lis.tick(float(t), None, "closed")
     assert lis.listed(400.0) == [Gap(100.0, None, "closed")] and lis.first is None
     beats(lis, 400.0, 3)
     assert lis.listed(420.0) == [Gap(100.0, 400.0, "closed")] and lis.first == lis.since == 400
@@ -68,7 +69,7 @@ def test_a_gap_is_called_by_the_reason_that_held_longest():
     lis = Listening()
     m, _, _ = beats(lis, 0.0, 10)
     for t in range(int(m), int(m) + 120, 5):
-        lis.tick(float(t), m - 5, True)
+        lis.tick(float(t), m - 5, "silent")
     end, up, count = beats(lis, m + 120, 3600, block="channel")
     assert lis.listed(end) == [Gap(m - 5, None, "channel")] and lis.why == "channel"
     beats(lis, end, 5, up, count)
@@ -81,7 +82,7 @@ def test_switched_off_is_a_gap_of_its_own_whatever_the_board_does():
     m, up, count = beats(lis, 0.0, 10)
     m, up, count = beats(lis, m, 100, up, count, block="off")
     for t in range(int(m), int(m) + 200, 5):             # the cable is pulled meanwhile
-        lis.tick(float(t), m - 5, False, "off")
+        lis.tick(float(t), m - 5, "closed", "off")
     assert lis.why == "off" and lis.heard == 45
     beats(lis, m + 200, 10, up + 200_000, count)
     (gap,) = lis.listed(m + 300)
@@ -92,13 +93,13 @@ def test_a_late_reader_costs_nothing():
     """The Pi was busy for 20 s, then four lines arrive at once: the board's own clock counts."""
     lis = Listening()
     m, up, count = beats(lis, 0.0, 10)
-    lis.tick(m + 14, m - 5, True)
+    lis.tick(m + 14, m - 5, "silent")
     for i in range(4):
         lis.heartbeat(up + i * 5000, count + i * 350, m + 15)
     assert lis.heard == 45 + 20 and lis.listed(m + 15) == []
     lis = Listening()                                    # the same, two minutes late
     m, up, count = beats(lis, 0.0, 10)
-    lis.tick(m + 114, m - 5, True)
+    lis.tick(m + 114, m - 5, "silent")
     for i in range(24):
         lis.heartbeat(up + i * 5000, count + i * 350, m + 115)
     assert lis.heard == 45 + 120 and lis.listed(m + 115) == []
@@ -228,14 +229,29 @@ def test_a_flood_never_takes_the_place_of_a_known_device():
 # --- the channel --------------------------------------------------------------------------
 def test_the_channel_verdict():
     near = {OWN: 1000.0}
-    assert channel(6, 6, OWN, {}, 0.0, 0.0) == Channel(True, 6, "link")
-    assert channel(6, 11, OWN, {OWN: 100.0}, 1000.0, 900.0) == Channel(False, 11, "moved")
-    assert channel(6, 7, OWN, near, 1000.0, 900.0) == Channel(False, 7, "adjacent")
-    assert channel(6, 11, OWN2, near, 1000.0, 900.0) == Channel(True, 6, "heard")
-    assert channel(6, None, "", near, 1000.0, 900.0) == Channel(True, 6, "heard")
-    assert channel(6, None, "", {}, 1000.0, 900.0).why == "unheard"
-    assert channel(6, None, "", {}, 1000.0, 300.0).why == "unknown"
-    assert channel(None, 6, OWN, {}, 0.0, 0.0).right is None
+    assert channel(6, 6, OWN, {}, 0.0, 0.0, {}) == Channel(True, 6, "link")
+    assert channel(6, 11, OWN, {OWN: 100.0}, 1000.0, 900.0, {}) == Channel(False, 11, "moved")
+    assert channel(6, 7, OWN, near, 1000.0, 900.0, {}) == Channel(False, 7, "adjacent")
+    assert channel(6, 11, OWN2, near, 1000.0, 900.0, {}) == Channel(True, 6, "heard")
+    assert channel(6, None, "", near, 1000.0, 900.0, {}) == Channel(True, 6, "heard")
+    assert channel(6, None, "", {}, 1000.0, 900.0, {}).why == "unheard"
+    assert channel(6, None, "", {}, 1000.0, 300.0, {}).why == "unknown"
+    assert channel(None, 6, OWN, {}, 0.0, 0.0, {}).right is None
+
+
+def test_a_beacon_that_leaks_from_another_channel_does_not_make_this_one_right():
+    near = {OWN: 1000.0, OWN2: 1000.0}
+    assert channel(6, None, "", near, 1000.0, 0.0, {OWN: 8, OWN2: 8}) == Channel(
+        False, 8, "adjacent")
+    assert channel(6, None, "", near, 1000.0, 0.0, {OWN: 8, OWN2: 6}).right is True
+    assert channel(6, 11, OWN, near, 1000.0, 0.0, {OWN2: 8}).right is False
+
+
+def test_a_loss_that_shows_late_counts_from_its_begin():
+    lis = Listening()
+    m, up, count = beats(lis, 0.0, 200)
+    lis.heartbeat(up, count, m, "unheard", 400.0)
+    assert lis.listed(m) == [Gap(400.0, None, "unheard")]
 
 
 def test_a_move_is_said_once_and_a_short_visit_to_another_channel_never():

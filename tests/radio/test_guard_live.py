@@ -260,7 +260,9 @@ def test_two_own_access_points_and_the_one_of_the_pi_moves(tmp_path):
         sim.ROUTER_2, sim.OWN_NAME, 6)}))
     lab.run(1200, STEP)
     v = lab.view("guard")
-    assert events(lab) == [] and v["right_channel"] is True and v["level"] == "good"
+    assert events(lab) == [] and v["right_channel"] is True and v["level"] == "note"
+    assert v["why"] == ("Another access point of yours is on channel 11: its devices are not "
+                        "heard.")
 
 
 def test_an_own_network_that_is_not_there_is_said(tmp_path):
@@ -439,7 +441,7 @@ def test_a_new_device_is_told_once_and_waits_for_an_answer(tmp_path):
                                "label.")
     assert event["data"] == {"mac": sim.STRANGER, "joined": True}
     v = lab.view("guard")
-    assert (v["headline"], v["level"], v["new_now"]) == ("1 new device on your Wi-Fi", "note", 1)
+    assert (v["headline"], v["level"], v["new_now"]) == ("1 new device heard", "note", 1)
     new = v["devices"][0]
     assert (new["mac"], new["new"], new["known"], new["joined"], new["now"]) == (
         sim.STRANGER, True, False, True, True)
@@ -516,7 +518,8 @@ def test_it_calls_nobody_new_while_it_learns(tmp_path):
     v = lab.view("guard")
     assert (v["state"], v["level"], v["learned_h"]) == ("learning", "note", 1)
     assert v["headline"] == "Learning, 1 of 24 hours done"
-    assert v["why"] == "It reports new devices after 24 hours." and v["devices_now"] == 5
+    assert v["why"].startswith("It reports new devices after 24 hours. Who is here")
+    assert v["devices_now"] == 5
     quick(lab, 24 * HOUR)
     v = lab.view("guard")
     assert v["state"] == "ok" and events(lab) == [] and v["learned_h"] is None
@@ -643,7 +646,7 @@ def test_a_flood_of_invented_addresses(tmp_path):
     del part.frame
     v = lab.view("guard")
     assert events(lab) == ["new_device"] * 3 + ["new_crowd"]
-    assert v["crowd"] is True and v["headline"] == "Many unknown addresses at once"
+    assert v["crowd"] is True and v["headline"] == "Many new devices at once"
     assert len(v["devices"]) == 64
     assert {"lamp", "camera", "laptop", "Sam's phone"} <= set(by_name(v))
     assert path(lab).stat().st_size < 100_000
@@ -949,3 +952,156 @@ def test_lines_of_nonsense_do_no_harm(tmp_path):
         lab.engine._waiting.append((lab.time, f))
     lab.run(60, STEP)
     assert lab.view("guard")["state"] == "ok" and lab.view("guard")["devices_now"] == 4
+
+
+# --- does it say only what it can know? ------------------------------------------------------
+def begun_now(tmp_path) -> Lab:
+    """A guard that has learned, and began a minute ago."""
+    lab = make(tmp_path)
+    write(lab, begun=START - 60, learned={sim.ROUTER: LEARN_S})
+    return lab.run(120, STEP)
+
+
+def plug(lab, mac, **more):
+    lab.air.radios[mac] = sim.Radio(mac, -60, bssid=sim.ROUTER, **more)
+
+
+def test_time_in_which_the_own_wifi_was_not_heard_is_a_gap(tmp_path):
+    lab = make(tmp_path)
+    go_home(lab, replace(home(), link=None))                     # the Pi is on a cable
+    write(lab, begun=START - 60, learned={sim.ROUTER: LEARN_S})
+    lab.run(120, STEP)
+    quick(lab, 2 * HOUR)
+    lab.air.scene("move_channel", 11)
+    quick(lab, 6 * HOUR)
+    v = lab.view("guard")
+    (gap,) = v["gaps"]
+    assert gap["words"] == "Your Wi-Fi was not heard." and gap["to"] is None
+    assert gap["from"] == pytest.approx(v["since"], abs=6) == pytest.approx(
+        START + 120 + 2 * HOUR, abs=40)
+    assert v["heard_day"] == pytest.approx(.25, abs=.02)
+    lab.air.scene("move_channel", 6)
+    quick(lab, 60)
+    v = lab.view("guard")
+    assert v["level"] == "good" and v["gaps"][0]["to"]
+
+
+def test_a_router_that_restarts_is_not_on_another_channel(tmp_path):
+    lab = begun_now(tmp_path)
+    quick(lab, HOUR)
+    lab.air.scene("router_off")
+    go_home(lab, replace(home(), link=None))
+    lab.run(180, STEP)
+    v = lab.view("guard")
+    assert v["word"] == "Listening" and v["gaps"] == []
+
+
+def test_many_new_devices_are_not_called_made_up(tmp_path):
+    lab = begun_now(tmp_path)
+    for i in range(6):
+        plug(lab, f"00:00:5E:00:53:{0x60 + 4 * i:02X}")
+    quick(lab, HOUR / 2)
+    v = lab.view("guard")
+    assert v["headline"] == "Many new devices at once" and v["why"] == guard_words.CROWD_WHY
+    assert sum(d["new"] for d in v["devices"]) == 3
+    assert sum(not d["new"] and not d["known"] for d in v["devices"]) == 3
+
+
+def test_a_night_off_and_a_clock_that_comes_late(tmp_path, monkeypatch, machine):
+    lab = begun_now(tmp_path)
+    quick(lab, 2 * HOUR)
+    lab.engine.close()
+    monkeypatch.setattr(part_guard, "boot_id", lambda: "boot-2")
+    machine.unlink()
+    lab.time += 60                                               # it goes on where it stopped
+    began = lab.time
+    lab.engine = lab._engine((GuardPart,))
+    lab.run(120, STEP)
+    v = lab.view("guard")
+    assert v["heard_day"] is None and v["begun"] == pytest.approx(began, abs=6)
+    quick(lab, 900)
+    lab.time += 8 * HOUR
+    machine.touch()
+    quick(lab, 600)
+    v = lab.view("guard")
+    assert v["heard_day"] < .4 and v["begun"] == START - 60
+    assert v["gaps"][0]["why"] == "pi"
+    assert v["gaps"][0]["to"] - v["gaps"][0]["from"] == pytest.approx(8 * HOUR, abs=120)
+    assert files.read_json(path(lab))["gaps"][0]["why"] == "pi"  # at once, not ten minutes later
+
+
+def test_every_gap_counts_also_when_they_are_too_many_to_show(tmp_path):
+    lab = begun_now(tmp_path)
+    for _ in range(144):
+        quick(lab, 300)
+        quick(lab, 300, lines=False)
+    quick(lab, 60)
+    v = lab.view("guard")
+    assert v["heard_day"] == pytest.approx(.5, abs=.03) and len(v["gaps"]) == 64
+    lab.engine.close()
+    assert len(files.read_json(path(lab))["gaps"]) > 140
+    assert path(lab).stat().st_size < 100_000
+
+
+def test_a_second_own_access_point_that_is_still_learned_is_said(tmp_path):
+    lab = begun_now(tmp_path)
+    lab.air.scene("second_point")
+    go_home(lab, replace(home(), points={**home().points, sim.ROUTER_2: Point(
+        sim.ROUTER_2, sim.OWN_NAME, 6, "through")}))
+    lab.run(120, STEP)
+    v = lab.view("guard")
+    assert (v["state"], v["level"], v["why"]) == ("ok", "note", guard_words.STILL_LEARNS)
+    quick(lab, 24 * HOUR)
+    assert lab.view("guard")["level"] == "good"
+
+
+@pytest.mark.parametrize("why, gap", [("The bridge is switched off (ESP page).", "unlinked"),
+                                      (NO_BOARD, "closed")])
+def test_a_link_that_somebody_cut_is_no_fault_of_the_board(tmp_path, why, gap):
+    lab = begun_now(tmp_path)
+    board = lab.engine.board
+    board.open, board.why = False, why
+    quick(lab, HOUR, lines=False)
+    board.open, board.why = True, ""
+    quick(lab, 600)
+    assert [g["why"] for g in lab.view("guard")["gaps"]] == [gap]
+
+
+def test_the_diary_tells_when_the_addition_did_not_listen(tmp_path):
+    lab = make(tmp_path, addition=False)
+    lab.run(2 * HOUR, STEP)
+    lab.board.has_addition = True
+    lab.run(HOUR, STEP)
+    lab.engine.close()
+    modes = [row["mode"] for row in history.diary(lab.config)]
+    assert modes[:11] == ["basic"] * 11 and modes[14:] == ["full"] * len(modes[14:])
+    assert len(modes) > 16
+
+
+def test_an_old_visitor_does_not_hide_that_nobody_is_heard(tmp_path):
+    lab = begun_now(tmp_path)
+    lab.air.scene("stranger")
+    quick(lab, HOUR)
+    assert lab.view("guard")["headline"] == "1 new device heard"
+    for radio in lab.air.radios.values():
+        radio.on = radio.ap
+    quick(lab, HOUR)
+    v = lab.view("guard")
+    assert v["headline"] == "Listening, no device heard" and v["new_now"] == 1 and v["why"]
+
+
+def test_who_is_only_spoken_to_has_no_strength(tmp_path):
+    lab = begun_now(tmp_path)
+    assert by_name(lab.view("guard"))["Sam's phone"]["signal"]
+    lab.air.radios[sim.PHONE].on = False
+    real = lab.board.say
+
+    def say(**f):
+        if f.get("t") == "wifi_roster" and f["part"] == 0:
+            f["stations"] = [s for s in f["stations"] if s["mac"] != sim.PHONE] + [
+                {"mac": sim.PHONE, "ap": False, "bssid": sim.ROUTER, "n": 0, "to": 9, "ago": 0}]
+        real(**f)
+    lab.board.say = say
+    quick(lab, HOUR)
+    phone = by_name(lab.view("guard"))["Sam's phone"]
+    assert phone["now"] and phone["rssi"] is None and phone["signal"] == ""

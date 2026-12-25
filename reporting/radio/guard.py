@@ -17,9 +17,7 @@ from core.radio.files import number
 from core.schema import host_assets
 
 COLUMNS = ["New device", "Address", "First heard", "Connected", "Found by this scan"]
-SMALL_PRINT = ("Not heard: 5 GHz, other channels, cables and sleeping devices. A stranger's "
-               "phone hides its address: it is counted, not reported. The guard only listens and "
-               "cannot stop anybody.")
+SMALL_PRINT = f"{words.NOT_HEARD} {words.ONLY_LISTENS}"
 BASIC = ("Needs the radio addition on the board: without it the box counts hours, but cannot say "
          "who is on the Wi-Fi.")
 
@@ -35,13 +33,15 @@ def view(data: dict, run: dict, extra: dict) -> dict:
     said = [_listened(data, listened, window, gaps),
             *_what(data, listened, new, unknown, attacks),
             *_rest(data, listened, window, gaps)]
-    _headline, level = guard_run.headline({"attacks": attacks, "new_n": unknown,
-                                           "heard_s": listened, "window_s": window})
+    counts = data["counts"] if isinstance(data.get("counts"), dict) else {}
+    _headline, level = guard_run.headline({
+        "attacks": attacks, "new_n": unknown, "heard_s": listened, "window_s": window,
+        "noticed_s": number(data.get("noticed_s")), "counts": counts})
     full = data.get("mode") == "full"
     return {
         "level": level, "lead": " ".join(said[:3]),
         "facts": [("Listened", _share(listened, window)), ("Gaps", _gap_words(
-            gaps, window - listened)), ("Channel", _channel(data)), *_people(data),
+            gaps, window - listened)), ("Channel", _channel(data)), *_people(data, counts),
             ("Attacks", _attack_words(attacks))],
         "columns": COLUMNS if new else [],
         "rows": [[n["name"], n["mac"], _at(n["first"]), "yes" if n["joined"] else "not known",
@@ -83,12 +83,16 @@ def _what(data: dict, listened: float, new: List[dict], unknown: int,
                f"{'was' if len(attacks) == 1 else 'were'} proven")
     else:
         hit = "no attack was proven" if attacks is not None and listened >= 1 else ""
+    noticed, many = number(data.get("noticed_s")), guard_run.at_least(data)
     if unknown:
-        who = f"{words.many(unknown, 'unknown device')} {'was' if unknown == 1 else 'were'} heard"
+        who = f"{many}{words.many(unknown, 'unknown device')} " \
+              f"{'was' if unknown == 1 else 'were'} heard"
     elif new:
-        who = f"{words.many(len(new), 'new device')} " + (
+        who = f"{many}{words.many(len(new), 'new device')} " + (
             "was heard and found by this scan" if len(new) == 1 else
             "were heard and found by this scan")
+    elif many:
+        who = "Many new devices were heard at once"
     elif listened < 1:
         who = ""
     elif data.get("mode") != "full":
@@ -97,9 +101,14 @@ def _what(data: dict, listened: float, new: List[dict], unknown: int,
     elif data.get("learning") is True:
         return [*([f"{hit}."] if attacks else []),
                 "It is still learning who belongs here, so it calls nothing new yet."]
+    elif noticed is not None and noticed < 60:
+        who = "New devices could not be noticed in that time"
     else:
-        who = "No new device was heard"
+        who = "No new device with a fixed address was heard"
     both = ", and ".join(t for t in (who, hit) if t)
+    if noticed is not None and noticed >= 60:
+        both = (f"New devices could be noticed in {words.length(noticed)} of it only: "
+                f"{both[0].lower()}{both[1:]}")
     return [f"{both[0].upper()}{both[1:]}."] if both else []
 
 
@@ -138,18 +147,16 @@ def _channel(data: dict) -> str:
     return "" if channel is None else f"{int(channel)}" + (f" ({net})" if net else "")
 
 
-def _people(data: dict) -> List[Tuple[str, str]]:
-    counts = data["counts"] if isinstance(data.get("counts"), dict) else {}
+def _people(data: dict, counts: dict) -> List[Tuple[str, str]]:
     now, hidden, others = (number(counts.get(k)) for k in ("now", "hidden", "others"))
     if now is None:
         why = str(data.get("why") or "")
         return [("Devices heard now", f"not known. {why}")] \
             if why and data.get("live") is True and data.get("mode") == "full" else []
-    return [("Devices heard now", f"at least {int(now)}" + (
+    return [("Devices heard now", "none" if now < 1 else f"at least {int(now)}" + (
         f", {int(hidden)} of them {'hides its' if hidden == 1 else 'hide their'} address"
         if hidden else "")),
-        ("Others nearby", "" if others is None else
-         f"{'about ' if others >= 10 else ''}{int(others)}, only counted")]
+        ("Others nearby", "" if others is None else words.neighbours(int(others)))]
 
 
 def _attack_words(attacks: Optional[list]) -> str:

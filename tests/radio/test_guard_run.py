@@ -81,6 +81,9 @@ def test_from_the_scan_before_to_this_one(box, monkeypatch):
     assert [d["mac"] for d in rec["devices"]] == [OWN]
     assert (rec["headline"], rec["level"], rec["state"]) == ("1 unknown device", "warn", "ok")
     assert guard_run.headline({**rec, "new_n": 0}) == ("Listened 8 of 10 hours", "good")
+    assert guard_run.headline({**rec, "new_n": 0, "counts": {"now": 0}})[1] == "note"
+    assert guard_run.headline({"heard_s": 10740, "window_s": 10800})[0] == (
+        "Listened 179 of 180 minutes")
     scan(box, NOW, NOW + HOUR, guard=rec)                        # the next one begins there
     assert guard_run.since_last(box, NOW + 2 * HOUR)["new_n"] == 0
 
@@ -181,3 +184,52 @@ def test_the_record_stays_small_and_nothing_raises(box, monkeypatch):
     assert len(files.dumps(rec)) <= 4000 and rec["new_n"] == 59 and len(rec["new"]) == 10
     monkeypatch.setattr(guard_run.record, "newest", lambda *a: 1 / 0)
     assert guard_run.since_last(box, NOW) is None
+
+
+def diary(config, since, until, mode):
+    log = history._diary(config)
+    for at in range(int(since), int(until), history.SLOT):
+        log.add({"at": at, "heard_s": 600, "own_s": 600, "mode": mode})
+
+
+def test_hours_in_which_nobody_could_tell_are_not_none(box, monkeypatch):
+    write(box)
+    running(monkeypatch, guard=VIEW, proof={"state": "ok"})
+    scan(box, NOW - 11 * HOUR, NOW - 10 * HOUR, guard={"until": NOW - 10 * HOUR,
+                                                       "learned_s": LEARN_S})
+    diary(box, NOW - 10 * HOUR, NOW - HOUR, "basic")
+    diary(box, NOW - HOUR, NOW, "full")
+    rec = guard_run.since_last(box, NOW)
+    assert rec["heard_s"] == 10 * HOUR and rec["noticed_s"] == HOUR and rec["attacks"] is None
+    assert rec["level"] == "note"
+    attack(box, NOW - 2 * HOUR)
+    assert len(guard_run.since_last(box, NOW)["attacks"]) == 1
+    scan(box, NOW - 1.5 * HOUR, NOW - 1.4 * HOUR, guard={"until": NOW - HOUR,
+                                                       "learned_s": LEARN_S})
+    rec = guard_run.since_last(box, NOW)
+    assert rec["noticed_s"] is None and rec["attacks"] == []
+
+
+def test_the_day_of_learning_is_not_a_day_without_new_devices(box, monkeypatch):
+    write(box, begun=NOW - 30 * HOUR)
+    running(monkeypatch, guard={**VIEW, "begun": NOW - 30 * HOUR}, proof={"state": "ok"})
+    rec = guard_run.since_last(box, NOW)
+    assert rec["noticed_s"] == 6 * HOUR and rec["attacks"] == []
+    scan(box, NOW - 2 * HOUR, NOW - HOUR, guard={**rec, "until": NOW - 2 * HOUR})
+    assert guard_run.since_last(box, NOW)["noticed_s"] is None
+
+
+def test_many_at_once_is_a_lower_limit(box, monkeypatch):
+    write(box, new={STRANGER: new(NOW - HOUR), OTHER: new(NOW - HOUR)})
+    running(monkeypatch, guard=VIEW)
+    history.add_event(box, NOW - HOUR, "guard", "new_crowd", "note", "x")
+    assert guard_run.since_last(box, NOW)["headline"] == "At least 2 unknown devices"
+
+
+def test_gaps_that_the_view_has_no_room_for_count_too(box, monkeypatch):
+    write(box, gaps=[{"from": NOW - 9 * HOUR, "to": NOW - 7 * HOUR, "why": "silent"},
+                     {"from": NOW - 2 * HOUR, "to": None, "why": "silent"}])
+    running(monkeypatch, guard={**VIEW, "gaps": [
+        {"from": NOW - 2 * HOUR, "to": NOW - HOUR, "why": "silent", "words": "x"}]})
+    scan(box, NOW - 11 * HOUR, NOW - 10 * HOUR, guard={"until": NOW - 10 * HOUR})
+    assert guard_run.since_last(box, NOW)["heard_s"] == 7 * HOUR

@@ -161,20 +161,20 @@ SAYS = {
              "listened 99%", "New devices none heard", "Heard now at least 3 devices",
              "Camera Camera, 192.0.2.64 strong", "2 more hide their address", "Quiet now",
              "Laptop Camera, 192.0.2.80 3 h ago", "Alarms none heard", "Gaps 2, 9 min in all",
-             "5 h ago 2 min The board was silent", "Not heard: 5 GHz", "about 40 devices"),
+             "5 h ago 2 min The board was silent", "Not heard: 5 GHz", "about 40 addresses"),
     "new": ("New: Example device It uses your Wi-Fi. First heard 3 h ago, last heard just now, "
             "signal strong. 00:00:5E:00:53:99", "Change it at the router",
             "new, first heard 3 h ago"),
-    "crowd": ("Many new at once maybe made up", "2 more new devices", "Whether it got in is not "
+    "crowd": ("Many new at once not all are listed", "2 more new devices", "Whether it got in is not "
               "known.", "The list is not complete"),
     "nobody": ("No device of your Wi-Fi was heard", "Heard now no device heard",
-               "Nothing heard so far.", "Neighbours: 4 devices, only counted."),
+               "Nothing heard so far.", "Neighbours: 4 addresses, only counted."),
     "nobody yet": ("Listening for 50 s", "Heard now no device heard",
                    "Nothing yet. The first list comes within a minute."),
     "just started": ("Listening for 2 h", "Heard now at least 3 devices"),
-    "deaf for a minute": ("Listening", "Gaps 1, 1 min in all", "ongoing The board heard no Wi-Fi"),
+    "deaf for a minute": ("Listening", "Gaps 1, 1 min in all", "ongoing The board heard hardly any Wi-Fi"),
     "learning": ("Learning 4 of 24 hours done", "listened 4 of 24 hours", "Gaps none",
-                 "Example device 00:00:5E:00:53:99 strong Camera Example strong"),
+                 "Example device in no scan yet, 00:00:5E:00:53:99 strong Camera Example strong"),
     "first minute": ("Learning 0 of 24 hours done", "listened less than 1 hour",
                      "Nothing yet. The first list comes within a minute.",
                      "Neighbours: none heard."),
@@ -400,7 +400,7 @@ Object.assign(document, { hidden: false, activeElement: null, createElement: t =
 input.page.forEach(t => grow(t, document));
 const streams = [], posts = [], timers = [];
 let answer = { ok: true, words: "Done.", data: {} };
-const world = { document, console, URLSearchParams, Date, location: {}, setTimeout: () => 0, clearTimeout() {},
+const world = { document, console, AbortController, URLSearchParams, Date, location: {}, setTimeout: () => 0, clearTimeout() {},
   setInterval: (act, every) => timers.push([act, every]), addEventListener() {}, innerHeight: 900,
   EventSource: class { constructor(url) { this.on = {}; streams.push(this); } addEventListener(n, act) { this.on[n] = act; } close() {} },
   fetch: (url, how) => { posts.push([url, JSON.parse(how.body.get("args"))]); return Promise.resolve({ status: 200, json: () => Promise.resolve(answer) }); } };

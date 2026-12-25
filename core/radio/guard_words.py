@@ -17,8 +17,10 @@ GAPS: Dict[str, str] = {
     "silent": "The board was silent: cable or power.",
     "closed": "The sensor board was not connected.",
     "restart": "The board restarted.",
-    "nothing": "The board heard no Wi-Fi at all.",
+    "unlinked": "The link to the board was switched off.",
+    "nothing": "The board heard hardly any Wi-Fi.",
     "channel": "Your Wi-Fi was on another channel.",
+    "unheard": "Your Wi-Fi was not heard.",
     "off": "The radio guard was switched off.",
     "other": "The reason is not known.",
 }
@@ -31,6 +33,7 @@ def gap(why: str) -> str:
 # --------------------------------------------------------------------------- #
 # the states: the word on the card, the headline (34 letters at most), the reason
 # --------------------------------------------------------------------------- #
+CROWD_WHY = "Not all of them are listed. They can be yours, guests or made-up addresses."
 STATES: Dict[str, Tuple[str, str, str]] = {
     "off": ("Switched off", "Switched off", "New devices and attacks go unnoticed."),
     "no_board": ("No board", "No sensor board", "{why}"),
@@ -39,18 +42,18 @@ STATES: Dict[str, Tuple[str, str, str]] = {
     "starting": ("Starting", "Starting", "The guard has just started."),
     "which": ("Which Wi-Fi?", "Which Wi-Fi is yours?", "Sentinel does not know yet which "
               "Wi-Fi is yours. Connect the Pi to it once."),
-    "nothing": ("Hears nothing", "The board hears no Wi-Fi",
-                "The board works but hears no Wi-Fi. Is its antenna plugged in?"),
+    "nothing": ("Hears nothing", "The board hears hardly any Wi-Fi",
+                "The board works but hears hardly any Wi-Fi. Is its antenna plugged in?"),
     "channel": ("Wrong channel", "Wrong channel: Wi-Fi {own}, board {channel}",
                 "It hears little now, and goes on when your Wi-Fi is on channel {channel} again."),
     "unheard": ("Not heard", "Your Wi-Fi is not on channel {channel}", "The board hears only "
                 "channel {channel} on 2.4 GHz, and your Wi-Fi is not there now."),
     "basic": ("Listening", "Listening for attacks only", "{why}"),
     "learning": ("Learning", "Learning, {hours} of 24 hours done",
-                 "It reports new devices after 24 hours."),
-    "crowd": ("Listening", "Many unknown addresses at once",
-              "They are probably made up. Only the first ones are listed."),
-    "new": ("Listening", "{new} on your Wi-Fi", ""),
+                 "It reports new devices after 24 hours. Who is here until then is not reported: "
+                 "look through \"Heard now\"."),
+    "crowd": ("Listening", "Many new devices at once", CROWD_WHY),
+    "new": ("Listening", "{new} heard", ""),
     "nobody": ("Listening", "Listening, no device heard",
                "No device of your Wi-Fi was heard for 15 minutes."),
     "nobody_yet": ("Listening", "Listening, no device heard yet", ""),
@@ -58,6 +61,18 @@ STATES: Dict[str, Tuple[str, str, str]] = {
 }
 NOT_INSTALLED = "Needs the radio addition on the board to name devices."
 SWITCHING = "The radio addition is being switched on."
+# Why a guard that listens does not hear or report everybody.
+ELSEWHERE = "Another access point of yours is on channel {channel}: its devices are not heard."
+STILL_LEARNS = ("It still learns one of your access points: new devices there are not reported "
+                "yet.")
+
+# Below every list of devices.
+NOT_HEARD = ("Not heard: 5 GHz, other channels, cables and sleeping devices. Most phones hide "
+             "their address: a stranger's is counted, not reported.")
+ONLY_LISTENS = "The guard only listens and cannot stop anybody."
+QUIET = ("Nothing heard for 15 minutes: asleep, switched off, out of reach or on another "
+         "channel.")
+NO_SCAN = "in no scan yet"
 
 
 def state(name: str, **values) -> Dict[str, str]:
@@ -69,6 +84,14 @@ def state(name: str, **values) -> Dict[str, str]:
 def many(n: int, one: str) -> str:
     """"1 new device", "3 new devices"."""
     return f"{n} {one}" if n == 1 else f"{n} {one}s"
+
+
+def neighbours(n: int) -> str:
+    """What is counted are addresses: a phone that looks for networks uses many."""
+    if not n:
+        return "none heard"
+    return (f"{'about ' if n >= 10 else ''}{n} address{'' if n == 1 else 'es'}, only counted. "
+            "One phone can use many")
 
 
 # --------------------------------------------------------------------------- #
@@ -93,7 +116,7 @@ def named(name: str) -> str:
 # --------------------------------------------------------------------------- #
 JOINED = "It uses your Wi-Fi."
 TALKS = "It talks to your access point. Whether it got in is not known."
-CROWD = ("Many unknown addresses at once", "They are probably made up.")
+CROWD = ("Many new devices at once", CROWD_WHY)
 SILENT = ("The sensor board fell silent", "Check its cable.")
 
 
