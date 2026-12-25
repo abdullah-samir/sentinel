@@ -35,8 +35,8 @@
   function ago(at) {
     if (!at) return "never";
     var s = Math.max(0, Math.round((Date.now() + skew) / 1000 - at));
-    return s < 2 ? "now" : s < 120 ? s + " s ago" : s < 7200 ? Math.round(s / 60) + " min ago" :
-      s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago";
+    return s < 2 ? "now" : s < 120 ? s + " s ago" : s < 7200 ? Math.floor(s / 60) + " min ago" :
+      s < 172800 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " days ago";
   }
   function clock(at) {
     if (!at) return "";
@@ -108,6 +108,10 @@
     source.onerror = function () {               /* signed out, or the box restarts */
       source.close(); source = null;
       text(document.getElementById("rb-about"), "The connection to the box is lost. Trying again.");
+      level(document.getElementById("rb-dot"), "warn");
+      each(document.querySelectorAll("[data-tile]"), function (tile) {      /* what they say is old now */
+        level(tile.querySelector(".r-dot"), "none"); text(tile.querySelector(".r-head"), "Not up to date");
+      });
       setTimeout(function () { if (!source && !document.hidden) connect(); }, retry);
       retry = Math.min(30000, retry * 2);
     };
@@ -137,15 +141,19 @@
   function ask(key, verb, args, quiet) {
     var body = new URLSearchParams();
     body.set("csrf", board.dataset.csrf); body.set("args", JSON.stringify(args || {}));
+    // Whoever walks around with the phone may leave the reach of the box in the middle of a press.
+    var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 10000);
     return fetch("/api/radio/" + encodeURIComponent(key) + "/" + encodeURIComponent(verb),
-                 { method: "POST", body: body, headers: { Accept: "application/json" } })
+                 { method: "POST", body: body, headers: { Accept: "application/json" }, signal: stop.signal })
       .then(function (r) {
         if (r.status === 401) { location.href = "/login"; }
         return r.json();
       })
-      .catch(function () { return { ok: false, words: "The box did not answer. Try again." }; })
+      .catch(function () { return { ok: false, lost: true, words: "The box did not answer. Try again." }; })
       .then(function (a) {
-        a = { ok: a.ok === true, words: a.words || (a.ok ? "" : "That did not work."), data: a.data || {} };
+        clearTimeout(late);
+        a = { ok: a.ok === true, words: a.words || (a.ok ? "" : "That did not work."), data: a.data || {},
+              lost: a.lost === true };
         if (!quiet && a.words) tell(a.words, a.ok);
         return a;
       });
