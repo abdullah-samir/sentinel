@@ -1,0 +1,40 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Jamming alarm: is something stopping the Wi-Fi around the box, and what can be done about it?
+   The sentences come ready-made from core/radio/jam_words.py; only what the page alone needs is
+   written here. In an alarm `why` is "since 14:02", which means nothing without the headline: so
+   it stands beside it, and jam.css hides the one that radio.html draws above every section.
+   js/radio/jam.js writes the same into every place marked data-jam and draws exactly the same:
+   a change here needs the same change there (tests/radio/test_jam_page.py compares them). #}
+{% set signs = v.signs or [] %}
+{% set todo = v.todo or [] %}
+{% set last = (v.last_alarm or {}).text or '' %}
+{% set learning = v.state == 'learning' %}
+{% set name_it = v.state == 'ok' and v.verdict == 'strong' and sections|selectattr('key', 'equalto', 'air')|list %}
+{# "carried" and "your Wi-Fi is on another channel" wait for a person: no look by itself #}
+{% set by_itself = v.can_look and (learning or v.state == 'unavailable' or v.verdict) %}
+
+{#- the text of a sign may say already what the sign is #}
+{%- macro about(s) %}
+  {%- set what = s.about or '' %}
+  {{- [s.text, s.usual, '' if what|lower in (s.text or '')|lower else what]|select|join(' ') }}
+{%- endmacro %}
+
+<div class="jam-now{{ {'bad': ' banner err', 'warn': ' banner warn'}.get(v.level, '') }}" data-jam="now">
+  <p class="jam-head"><span class="r-dot lv-{{ v.level }}" data-jam="dot" aria-hidden="true"></span><span><b role="status" data-jam="headline">{{ v.headline }}</b> <span data-jam="why">{{ v.why }}</span></span></p>
+  <div class="jam-bar" data-jam="bar" aria-hidden="true"{{ ' hidden' if not learning }}><i style="width:{{ [100 * (v.learned_h or 0) // (v.need_h or 1), 100]|min if learning else 0 }}%"></i></div>
+  <ol class="jam-todo" data-jam="todo"{{ ' hidden' if not todo }}>{% for t in todo %}<li>{{ t }}</li>{% endfor %}</ol>
+  <p class="jam-air" data-jam="air"{{ ' hidden' if not name_it }}><a href="#radio-air">What is it? The live picture of the air may name it.</a></p>
+</div>
+{% if readonly %}
+<p class="r-note" data-jam="itself"{{ ' hidden' if not by_itself }}>Read-only mode. It looks by itself every 15 minutes.</p>
+{% else %}
+<div class="r-acts" data-jam="acts" hidden></div>
+{% endif %}
+<details class="jam-fold" data-jam="hears"{{ ' open' if learning or signs|selectattr('bad')|list }}{{ ' hidden' if not signs }}><summary>What it hears: <span data-jam="summary">{{ v.summary or '' }}</span></summary>
+  <ul class="r-list jam-signs" data-jam="signs">{% for s in signs %}<li><b>{{ s.name or '' }}</b><span class="pill{{ ' jam-odd' if s.bad }}"{{ ' hidden' if not s.word }}>{{ s.word or '' }}</span><span>{{ about(s) }}</span></li>{% endfor %}</ul>
+</details>
+<p class="r-note" data-jam="missing"{{ ' hidden' if not v.not_measured }}>{{ v.not_measured or '' }}</p>
+<p class="jam-last" data-jam="last"{{ ' hidden' if not last }}>{{ 'Last alarm: ' ~ last if last }}</p>
+<details class="jam-fold" data-jam="limits"{{ ' hidden' if v.state not in ('ok', 'learning') }}><summary>What it can and cannot tell</summary>
+  <p class="r-note">It watches 2.4 GHz only, not 5 GHz, and only where the box stands: a camera in another room can be disturbed while nothing is noticed here. It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is done on purpose. Short disturbances can be missed. It was tried with made-up disturbances only, so nobody knows yet how many it notices.</p>
+</details>
