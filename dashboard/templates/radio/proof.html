@@ -1,0 +1,91 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Wi-Fi alarms: is somebody attacking my Wi-Fi, what do I do now, and can I believe it?
+   The sentences of the cases come ready-made from core/radio/proof_words.py; radio.html has
+   written the title and the reason above this. js/radio/proof.js keeps it up to date: it fills
+   the places marked data-..., and makes new rows from the <template>s at the end, which are the
+   same macros with nothing in them. So the shape of a row is written down only here. #}
+{% set cases, cleared, others = v.incidents or [], v.cleared or [], v.others or {} %}
+{% set own = v.router %}
+{% set first_bad = cases|selectattr('level', 'equalto', 'bad')|map(attribute='id')|first %}
+
+{# "63k" from a thousand on, like the numbers in the cases (proof_words.number) #}
+{% macro number(n) %}{{ n if n < 1000 else n // 1000 ~ 'k' }}{% endmacro %}
+
+{% macro sign(s) %}
+{% set look, mark, says = {True: ('yes', '✓', 'fits'), False: ('no', '✕', 'does not fit')}.get(s.fits, ('open', '–', 'not known')) %}
+<li class="pf-{{ look }}"><span role="img" aria-label="{{ says }}">{{ mark }}</span><span>{{ s.long }}</span></li>
+{% endmacro %}
+
+{% macro row(c, open=False) %}
+<li data-id="{{ c.id }}">
+  <span class="r-dot lv-{{ c.level or 'none' }}" aria-hidden="true"></span>
+  <b data-title>{{ c.title }}</b>
+  <span class="pill" data-when>{{ 'now' if c.runs else c.when }}</span>
+  <span class="pf-words" data-words>{{ c.words }}</span>
+  <details{{ ' open' if open }}>
+    <summary data-fold>{{ 'Why, and what to do' if c.do else 'Why' if c.signs or c.notes else 'More' }}</summary>
+    <div class="pf-more">
+      <div data-todo{{ ' hidden' if not c.do }}>
+        <h4>What to do</h4>
+        <p data-do>{{ c.do }}</p>
+        {% if not readonly %}<button class="btn sm" type="button" data-mine hidden>It is mine</button>{% endif %}
+      </div>
+      <div>
+        <h4 data-asks{{ ' hidden' if not c.signs }}>{{ c.asks }}</h4>
+        <ul class="pf-signs" data-signs>{% for s in c.signs or [] %}{{ sign(s) }}{% endfor %}</ul>
+        <dl class="r-facts" data-facts>{% for label, value in c.facts or [] %}<dt>{{ label }}</dt><dd><bdi>{{ value }}</bdi></dd>{% endfor %}</dl>
+      </div>
+    </div>
+    <div data-notes>{% for n in c.notes or [] %}<p class="r-note">{{ n }}</p>{% endfor %}</div>
+  </details>
+</li>
+{% endmacro %}
+
+{% macro old(c) %}
+<li data-id="{{ c.id }}"><span class="r-dot lv-{{ c.level or 'none' }}" aria-hidden="true"></span><b data-title>{{ c.title }}</b><span class="pill" data-when>{{ c.when }}</span></li>
+{% endmacro %}
+
+<div class="pf" data-proof>
+  <p class="pf-now"><span class="r-dot lv-{{ v.level }}" data-dot aria-hidden="true"></span><b tabindex="-1" data-headline>{{ v.headline }}</b></p>
+  <p class="pf-limits" data-limits{{ ' hidden' if not v.limits }}>{{ v.limits }}</p>
+
+  <div data-look{{ ' hidden' if not cases }}>
+    <h3>Needs a look</h3>
+    <ul class="r-list" data-cases>{% for c in cases %}{{ row(c, c.id == first_bad) }}{% endfor %}</ul>
+    <p class="r-note" data-more{{ ' hidden' if not v.more }}>Not shown here for want of room: <b>{{ v.more or 0 }}</b></p>
+  </div>
+
+  <div data-normal{{ ' hidden' if not own }}>
+    <h3 data-verdict>{{ 'Normal alarms' if own and own.verdict == 'own' else 'Probably normal alarms' }}</h3>
+    <ul class="r-list" data-own>{% if own %}{{ row(own) }}{% endif %}</ul>
+  </div>
+  <p class="r-note" data-others{{ ' hidden' if not (others.devices or others.networks) }}>Other alarms are only counted, for 24 hours at most.
+    <span data-devices{{ ' hidden' if not others.devices }}>In the name of your devices: <b>{{ number(others.devices or 0) }}</b>, not checked. Devices send such messages when they leave.</span>
+    <span data-networks{{ ' hidden' if not others.networks }}>About other networks: <b>{{ number(others.networks or 0) }}</b>.</span></p>
+
+  {% if readonly %}
+  <p class="r-note" data-clearable{{ ' hidden' if not v.can_clear }}>Read-only here. The front panel can clear the list.</p>
+  {% else %}
+  <div class="r-acts">
+    <a class="btn sm" href="/scan?goal=wireless" data-scan{{ ' hidden' if not v.can_scan or v.scanning }}>Check with a scan</a>
+    <span class="r-note" data-scanning{{ ' hidden' if not (v.can_scan and v.scanning) }}>A scan is running. If it listens to Wi-Fi, it checks the alarms of its time.</span>
+    <button class="btn sm" type="button" data-clear hidden>Clear the list</button>
+  </div>
+  {% endif %}
+
+  <details data-cleared{{ ' hidden' if not cleared }}><summary>Cleared earlier (<span data-count>{{ cleared|length }}</span>)</summary>
+    <ul class="r-list" data-old>{% for c in cleared %}{{ old(c) }}{% endfor %}</ul>
+  </details>
+  <details><summary>How this is judged</summary>
+    <ul class="pf-how">
+      <li>The board raises an alarm when it hears 10 or more disconnect messages in a second. Routers send such messages themselves, attackers send them in a router's name.</li>
+      <li>An attack is only named when at least two signs do not fit your router.</li>
+      <li>The board hears one channel from one place. A careful attacker can copy the numbers.</li>
+      <li>Tried only with made-up messages, never with a real attack.</li>
+    </ul>
+  </details>
+  <noscript><p class="r-note">This is how it was when the page was loaded. Load it again for newer news.</p></noscript>
+  <template data-new-row>{{ row({}) }}</template>
+  <template data-new-sign>{{ sign({}) }}</template>
+  <template data-new-old>{{ old({}) }}</template>
+</div>
