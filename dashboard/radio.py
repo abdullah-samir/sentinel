@@ -16,7 +16,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Sequence
 
 from core.radio import KEYS, adapter
 from core.radio.engine import Engine
-from core.radio.parts import Answer, complete
+from core.radio.parts import Answer, complete, discover
 from dashboard.live import sse
 
 log = logging.getLogger("sentinel.dashboard.radio")
@@ -55,7 +55,8 @@ def snapshot(engine: Optional[Engine], readonly: bool = False) -> dict:
     is often on a wall: it tells nobody whether something moves in the room."""
     if engine is None or not engine.running:
         why = NOT_RUNNING if engine is None else "The radio features are not running."
-        return {"running": False, "why": why, "at": 0.0, "board": {}, "parts": {}, "titles": {}}
+        return {"running": False, "why": why, "at": 0.0, "board": {}, "parts": {},
+                "titles": {p.key: p.title for p in discover()}}
     live = engine.live()
     parts = live["parts"]
     if readonly and "motion" in parts:
