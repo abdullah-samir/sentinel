@@ -78,6 +78,12 @@ def shown(spot: dict, outside: bool, finished: bool) -> dict:
             "big": (_strength(spot["big"]) or "nothing") if spot["big_on"] else ""}
 
 
+def listening(n: int, label: str) -> dict:
+    """The spot that is being measured, in the same shape."""
+    return {"n": n, "label": label, "state": "listening", "bars": 0, "word": "", "tone": "plain",
+            "about": "", "why": "", "signal": None, "strength": "", "big": ""}
+
+
 def _strength(dbm: Optional[int]) -> str:
     return "" if dbm is None else f"{dbm} dBm" if dbm >= EDGE else f"below {EDGE} dBm"
 
