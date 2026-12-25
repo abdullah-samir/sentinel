@@ -3,8 +3,8 @@
 
 The only thing the radio features ever send, and all of it goes through here: small, few, only
 to devices in the network that may be checked, never while a scan runs, and only while the part
-that wants them says so. They go out in pieces of ten seconds, so they end by themselves when
-this process dies. Some routers lock out who pings too much: if most answers stay away twice in
+that wants them says so. They go out in pieces of ten seconds at most, so they end by
+themselves when this process dies. Some routers lock out who pings too much: if most answers stay away twice in
 a row, there are no more for this part for some minutes.
 """
 from __future__ import annotations
@@ -36,8 +36,11 @@ class Pinger:
         self._rest: Dict[str, float] = {}  # part -> until when it gets none
 
     def _piece(self, row: _Row) -> bool:
+        """With both limits ping ends when so many *answers* came, and with code 1 when the
+        time was over first. Half of what fits into the time: a busy Pi sends a little slower
+        than it was told, and that must not look like a router that does not answer."""
         args = ["ping", "-n", "-q", "-i", f"{1 / row.rate:.3f}", "-s", "8", "-c",
-                str(max(1, row.rate * PIECE)), "-w", str(PIECE + 1), row.ip]
+                str(max(1, row.rate * PIECE // 2)), "-w", str(PIECE), row.ip]
         try:
             row.proc = self._start(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
@@ -67,7 +70,7 @@ class Pinger:
             code = row.proc.poll() if row.proc else 0
             if code is None:
                 continue
-            row.bad = row.bad + 1 if code else 0       # 1: fewer answers than questions in time
+            row.bad = row.bad + 1 if code else 0       # 1: less than half was answered
             if row.bad >= 2:
                 self._rest[key] = mono + REST
                 del self._rows[key]
