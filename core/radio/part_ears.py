@@ -82,6 +82,7 @@ class EarsPart(Part):
 
     def start(self) -> None:
         mono, kept = self.box.mono(), self.box.load(self.key)
+        self._line = mono
         self._due.update(slot=mono + SLOT_S, store=mono + STORE_EVERY)
         try:
             if isinstance(kept, dict) and kept.get("v") == 1:
