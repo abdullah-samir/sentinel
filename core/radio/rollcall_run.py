@@ -26,6 +26,7 @@ from core.schema import host_assets, is_up, moment, run_networks
 EARS = {"airodump-ng": "adapter", "kismet": "kismet", "esp": "board"}
 STEPS = {"adapter": "red.wifi_scan", "kismet": "blue.kismet_monitor", "board": "blue.esp_sensor"}
 RECON = "red.recon_nmap"
+TOOK_MAX = 1e7             # seconds: a damaged file may say anything
 CHANNELS = 13              # over which the adapter hops in these steps
 SEARCH_S = 100.0           # how long a search for hosts asks, for a run that does not say
 
@@ -77,10 +78,10 @@ def step_time(started: float, steps: Iterable[Mapping], module: str
     follow-ups took, so the times are added up. Right to a few seconds."""
     at = started
     for step in steps:
-        took = number(step.get("seconds"), 0.0)
+        took = min(number(step.get("seconds"), 0.0), TOOK_MAX)
         if step.get("module") == module:
             return (at, at + took) if step.get("status") == "ran" and took > 0 else None
-        at += took + number(step.get("chain_seconds"), 0.0)
+        at += took + min(number(step.get("chain_seconds"), 0.0), TOOK_MAX)
     return None
 
 

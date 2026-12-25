@@ -5,8 +5,8 @@
 comes out is the live view and ``stats["radio"]["rollcall"]`` of a scan alike, so the panel,
 the page and the report only draw it and cannot disagree.
 
-What the words must not do: call a device lost, or say that all is well. A device that gave no
-answer IS here, and one that was not heard may be here, too.
+What the words must not do: call a device lost, say that all is well, or say "here": it was
+heard, perhaps hours ago. And one that was not heard may be here all the same.
 """
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ from core.device_kinds import describe
 from core.radio import protocol
 from core.radio.files import number
 from core.radio.known import Device, Home, Known
-from core.radio.rollcall_match import DAY_S, Call, Heard, Host, one_cause
+from core.radio.rollcall_match import (ASK_MAX, DAY_S, HERE, UNKNOWN, Call, Heard, Host,
+                                       one_cause)
 from core.radio.rollcall_run import Lists, dicts, reasons
 from core.radio.words import signal_word
 
@@ -35,7 +36,7 @@ GUESS = {
     "moved": ("other address now",
               "Another device has its old address now. It probably has a new one."),
     "rare": ("perhaps asleep",
-             "It speaks rarely: it may be asleep. Wake it, then call again."),
+             "It is heard rarely: it may be asleep. Wake it, then call again."),
     "weak": ("weak signal",
              "Its signal is weak: the question or its answer may have got lost."),
     "often": ("awake, but silent",
@@ -43,6 +44,7 @@ GUESS = {
     "": ("did not answer", "It did not answer."),
 }
 ASKED_TWICE = ("asked twice, silent", "It was asked twice and did not answer.")
+ASKED_AGAIN = ("asked again, silent", "It did not answer when it was asked again.")
 NEVER = "never scanned"                    # an unknown device, in the row
 RUNNING = "A scan is running: this is the one before."
 APART = "Your access point seems to keep devices apart, so a scan cannot reach them."
@@ -50,8 +52,8 @@ APART = "Your access point seems to keep devices apart, so a scan cannot reach t
 # Everything the view holds besides state, why, headline, level, at, run, source, running and
 # notes. None: there was nothing to compare.
 _NUMBERS = ("answered", "heard", "both", "unheard")
-_PARTS = ("only_spoken", "overheard", "since_run", "private", "behind", "not_asked",
-          "missing_n")
+_PARTS = ("only_spoken", "hinted", "points", "overheard", "since_run", "private", "behind",
+          "not_asked", "missing_n", "unmet", "later_scan")
 _ROW = ("mac", "key", "name", "kind", "ip", "signal", "guess", "short", "why")
 
 
@@ -68,13 +70,16 @@ def _nothing() -> Dict[str, Any]:
 def facts_of(call: Call, lists: Lists, known: Known, home: Home, *,
              asked: Collection[str] = (), back: Optional[Mapping[str, str]] = None,
              left: int = 0, now: Collection[str] = (), seconds: float = 0, by: str = "",
-             more: bool = False, maker: Callable[[str], str] = lambda mac: "") -> Dict[str, Any]:
+             more: bool = False, first: bool = False,
+             maker: Callable[[str], str] = lambda mac: "") -> Dict[str, Any]:
     """Numbers, lists and reasons; no state and no headline.
 
     ``asked``: the MACs that were asked a second time, ``back``: MAC -> address of those that
     answered then, ``left``: how many there was no time for. ``now``: the MACs heard in the
     last quarter of an hour (live only). ``seconds``, ``by``: how long the own channel was
-    listened to, and by which ear ("" when nobody did: then there is nothing to compare)."""
+    listened to, and by which ear ("" when nobody did: then there is nothing to compare).
+    ``first``: no earlier scan has asked this network. Then every device that slept is unknown,
+    so they are only counted (``unmet``)."""
     out = _nothing()
     out["listened"] = {"seconds": int(seconds), "by": by}
     out["asked"] = {"n": len(asked), "left": left, "back": [
@@ -90,15 +95,22 @@ def facts_of(call: Call, lists: Lists, known: Known, home: Home, *,
             out["private"] += 1
         elif guess == "not_asked":
             out["not_asked"] += 1
+        elif guess == "behind":
+            out["behind"] += 1
         else:
             rows.append(_row(s, device, guess, call.places.get(s.mac, ""), s.mac in asked,
                              s.mac in now))
     rows.sort(key=lambda r: (r["name"].lower(), r["mac"]))
-    apart = one_cause(len(rows) + len(new), call.heard)
+    apart = one_cause(len(rows) + len(new), call)
+    if first:
+        out["unmet"], new = len(new), []
     out.update(
         answered=call.answered, heard=call.heard, both=len(call.both),
         unheard=len(call.spoken) + len(call.unheard), only_spoken=len(call.spoken),
-        overheard=call.overheard, since_run=len(call.later), behind=call.unclear,
+        hinted=sum(guess != "not_asked" for _s, _device, guess in reasons(
+            call.hinted, call, lists, known)), points=call.points,
+        overheard=call.overheard, since_run=len(call.later),
+        behind=out["behind"] + call.unclear,
         not_asked=out["not_asked"] + call.guests, more=more, apart=apart,
         missing=[] if apart else rows[:ROWS_MAX], missing_n=len(rows),
         unknown={"n": len(new), "proven": all(s.proven for s in new),
@@ -115,7 +127,8 @@ def _row(s: Heard, device: Optional[Device], guess: str, place: str, asked: bool
     ip = place or (device.ip if device else "")
     named = _named(device, ip, s.mac)
     label = describe(device.kind).label if device and device.kind != "unknown" else ""
-    short, why = ASKED_TWICE if asked and not guess else GUESS[guess]
+    short, why = GUESS[guess] if guess or not asked else \
+        ASKED_TWICE if s.then in (HERE, UNKNOWN) else ASKED_AGAIN
     return {"mac": s.mac, **named, "kind": "" if label == named["name"] else label, "ip": ip,
             "signal": signal_word(s.rssi), "now": now, "guess": guess, "short": short,
             "why": why, "scan": bool(ip) and guess != "moved"
@@ -173,6 +186,51 @@ def facts_in(record: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
+# --- what has become known since -----------------------------------------------------------
+def _come(facts: Dict[str, Any], answered: Callable[[str], bool]) -> tuple:
+    """``(the rows of those without an answer who have given one since, the facts without
+    them)``."""
+    unknown = facts["unknown"]
+    came = [r for r in facts["missing"] if answered(r["mac"])]
+    met = [r for r in unknown["list"] if answered(r["mac"])]
+    return [*came, *met], {
+        **facts, "overheard": facts["overheard"] - sum(r["guess"] == "overheard" for r in came),
+        "missing": [r for r in facts["missing"] if r not in came],
+        "missing_n": facts["missing_n"] - len(came),
+        "unknown": {**unknown, "n": unknown["n"] - len(met),
+                    "list": [r for r in unknown["list"] if r not in met]}}
+
+
+def by_now(facts: Dict[str, Any], lists: Lists) -> Dict[str, Any]:
+    """A record is written before the follow-up checks. Held against the final hosts of its run:
+    who has become one with an answer did answer."""
+    there = {h.mac: h.ip for h in lists.hosts if h.mac and h.answered}
+    came, out = _come(facts, there.__contains__)
+    asked = facts["asked"]
+    back = [*asked["back"], *(
+        {"mac": r["mac"], "key": r.get("key") or r["mac"].lower(),
+         "name": r.get("name") or there[r["mac"]], "ip": there[r["mac"]]} for r in came)]
+    return {**out, "answered": out["answered"] + len(came), "both": out["both"] + len(came),
+            "asked": {**asked, "n": max(asked["n"], len(back)), "back": back}}
+
+
+def up_to_date(facts: Dict[str, Any], known: Known, end: float) -> Dict[str, Any]:
+    """The facts of a scan that ended at ``end``, with the names of today, and without those who
+    have answered a later scan (of one device, for example): they are only counted."""
+    def answered(mac: str) -> bool:
+        device = known.exact(mac)
+        return device is not None and device.answered is True and device.last_seen > end
+
+    def named(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        devices = [known.by_key(r["key"]) for r in rows]
+        return [{**r, "name": protocol.text(d.name, 200) or r["name"]} if d else r
+                for r, d in zip(rows, devices)]
+
+    came, out = _come(facts, answered)
+    return {**out, "later_scan": len(came), "missing": named(out["missing"]),
+            "names": {k: named(rows) for k, rows in out["names"].items()}}
+
+
 def _rows(value: Any, keys: Collection[str], most: int = ROWS_MAX) -> List[Dict[str, str]]:
     return [{k: protocol.text(r.get(k), 200) for k in keys} for r in dicts(value)[:most]]
 
@@ -194,7 +252,7 @@ def finish(facts: Dict[str, Any], now: float, *, run: Optional[Mapping[str, Any]
     if guarded:
         out["unknown"] = {**out["unknown"], "list": []}
     ended = number((run or {}).get("end")) or now
-    headline, level = _headline(out, now - ended, source, guarded)
+    headline, level = _headline(out, now - ended, source == "live", guarded, deaf)
     return {**out, "state": "ok", "why": deaf, "headline": headline, "level": level,
             "at": ended if source == "scan" else now, "run": dict(run) if run else None,
             "source": source, "running": running, "notes": _notes(out, guarded)}
@@ -207,28 +265,36 @@ def without(state: str, headline: str, why: str, now: float, level: str = "none"
             "at": now, "run": None, "source": "", "running": running, "notes": []}
 
 
-def _headline(v: Mapping[str, Any], age: float, source: str, guarded: bool) -> tuple:
+def _headline(v: Mapping[str, Any], age: float, live: bool, guarded: bool, deaf: str) -> tuple:
     heard, both, new = v["heard"], v["both"], v["unknown"]["n"]
+    silent = v["missing_n"] + v["unmet"]
     if v["answered"] is None or heard is None:
         return "Nothing to compare", "none"
     if not heard:
         return "No device heard", "none"
     if v["apart"]:
         return "Most did not answer", "note"
-    if new and not guarded:
-        return f"{new} unknown device{'s' if new > 1 else ''} here", \
+    if new and not guarded and (live or age <= OLD_S):         # else that is old news
+        return f"{new} unknown device{'s' if new > 1 else ''} heard", \
             "warn" if v["unknown"]["proven"] else "note"
     if age > OLD_S:
         return f"The scan is {int(age // DAY_S)} days old", "note"
-    if v["missing_n"]:
-        return f"{v['missing_n']} here, no\u00a0answer", "note"
+    if silent:
+        return f"{silent} heard, no\u00a0answer", "note"
     if both < heard:                       # the notes say why the others are not to blame
-        return f"{both} of {heard} heard answered", "none"
-    # Green is earned: somebody listens now, long enough, and the scan is of today.
-    sure = source == "live" and v["listened"]["seconds"] >= LEARN_S and not v["more"] \
-        and -60 <= age <= DAY_S
-    return "The one heard answered" if heard == 1 else f"All {heard} heard answered", \
+        return f"{both} of {heard} we heard answered", "none"
+    if v["points"] == heard:
+        return only_points(heard), "none"
+    # Green is earned: somebody listens now, long enough, still hears the Wi-Fi, and the scan is
+    # of today.
+    sure = live and not deaf and v["listened"]["seconds"] >= LEARN_S and not v["more"] \
+        and not v["hinted"] and -60 <= age <= DAY_S
+    return "The one we heard answered" if heard == 1 else f"All {heard} we heard answered", \
         "good" if sure else "none"
+
+
+def only_points(n: int) -> str:
+    return "Only your router was heard" if n == 1 else "Only your access points were heard"
 
 
 def _notes(v: Mapping[str, Any], guarded: bool) -> List[str]:
@@ -247,6 +313,11 @@ def _notes(v: Mapping[str, Any], guarded: bool) -> List[str]:
         f" Your router talks to {spoken} of them."
     say(unheard, f"1 answered, but was not heard: {where}{talks}",
         f"answered, but were not heard: {where}{talks}")
+    say(v["unmet"], "1 did not answer. This was the first scan here, so it is not known yet.",
+        "did not answer. This was the first scan here, so they are not known yet.")
+    say(v["hinted"], "1 gave no answer; only your router was heard speaking to it.",
+        "gave no answer; only your router was heard speaking to them.")
+    say(v["later_scan"], "1 has answered a later scan.", "have answered a later scan.")
     if v["missing_n"] <= len(v["missing"]):            # else nobody can see which those are
         say(v["overheard"] - sum(r["guess"] == "overheard" for r in v["missing"]),
             "1 more was only overheard on the network: it did not answer.",
@@ -261,8 +332,8 @@ def _notes(v: Mapping[str, Any], guarded: bool) -> List[str]:
         "behind your repeater cannot be told apart.")
     say(v["unknown"]["n"] if guarded else 0, "1 unknown device: see Radio guard.",
         "unknown devices: see Radio guard.")
-    say(v["asked"]["left"], "1 could not be asked again in time.",
-        "could not be asked again in time.")
+    say(v["asked"]["left"], f"1 was not asked again: {ASK_MAX} at most in one scan.",
+        f"were not asked again: {ASK_MAX} at most in one scan.")
     if v["more"]:
         out.append("There may be more devices than the board can list.")
     out.append("This appliance itself is not counted.")
@@ -273,17 +344,17 @@ def unknown_why(n: int, proven: bool) -> str:
     """The sentence about ``n`` unknown devices. ``proven``: all of them sent encrypted data, so
     they are really connected."""
     if n == 1:
-        return "No scan has ever found it. " + (
+        return "No saved scan has found it. " + (
             "If it is not yours, change the Wi-Fi password." if proven else
             "It talks to your access point, but it is not known whether it got in.")
-    return "No scan has ever found them. " + (
+    return "No saved scan has found them. " + (
         "If they are not yours, change the Wi-Fi password." if proven else
         "They talk to your access point, but it is not known whether they got in.") + (
         " So many at once: somebody may be making them up." if n > CROWD else "")
 
 
 def not_now(why: str, installed: bool) -> str:
-    """The small sentence under a result of the last scan: why nobody listens now."""
+    """The small sentence under a result: why it says nothing about now."""
     return f"{why} So it is not known who is here now." if installed else \
         "Needs the radio addition on the board to say who is here now."
 
@@ -299,6 +370,12 @@ SWITCHED_OFF = ("off", "Switched off", "Listening all day is switched off in the
 NOT_LISTENING = ("waiting", "Waiting", "The board is not listening at the moment.", "none")
 NOT_KNOWN = ("waiting", "Your Wi-Fi is not known", "The box does not know your Wi-Fi yet.",
              "none")
+
+
+# --- the same under a result: for not_now -------------------------------------------------
+NO_ROUTER = "Your router has not been heard for a while."
+NO_DEVICE = "No device of yours has been heard for a while."
+NOT_LONG = "The board has listened for less than 10 minutes."
 
 
 def learning(since: float) -> tuple:
@@ -332,5 +409,6 @@ def heard_for(listened: Mapping[str, Any]) -> str:
     return ("" if listened["by"] == "board" else "about ") + spell(listened["seconds"])
 
 
-__all__ = ["APART", "ASKED_TWICE", "EARS", "GUESS", "LEARN_S", "NEVER", "RUNNING", "facts_in",
-           "facts_of", "finish", "heard_for", "not_now", "spell", "unknown_why", "without"]
+__all__ = ["APART", "ASKED_TWICE", "EARS", "GUESS", "LEARN_S", "NEVER", "RUNNING", "by_now",
+           "facts_in", "facts_of", "finish", "heard_for", "not_now", "only_points", "spell",
+           "unknown_why", "up_to_date", "without"]

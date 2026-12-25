@@ -104,7 +104,7 @@ def test_no_screen_calls_a_device_lost_or_says_that_all_is_well(name):
 
 def test_the_list_of_features_shows_the_headline():
     frame = check(compose(RadioPage(), model(result(heard([LAMP]))), CLOCK))
-    assert "1 here, no answer" in " ".join(str(what) for c in frame.canvases for what, *_ in
+    assert "1 heard, no answer" in " ".join(str(what) for c in frame.canvases for what, *_ in
                                            c.ink).replace("\\xa0", " ")
 
 
@@ -119,7 +119,7 @@ def test_what_needs_somebody_comes_first():
 def test_the_numbers_stand_with_time_and_ear():
     v = result(heard(both=19, unheard=5, by="board", seconds=8700))
     said = written(radio_parts.RadioSheet(RollcallPanel()), model(v))
-    for text in ("All 19 heard", "Roll call, 2 h ago", "Answered 24", "Heard on Wi-Fi 19",
+    for text in ("All 19 we heard", "Roll call, 2 h ago", "Answered 24", "Heard on Wi-Fi 19",
                  "Both 19", "Listened 2 h 25 min", "By big antenna"):
         assert text in said
     # nobody listened, and nothing was compared: no numbers at all, and never a 0 for "unknown"
@@ -217,7 +217,7 @@ def test_a_device_that_answers_while_its_sheet_is_open():
     # what says nothing about this device changes nothing
     for other in (OFF, {k: v[k] for k in OK},
                   result(heard(missing_n=19, both=1, unheard=0, apart=True))):
-        assert "It speaks rarely" in written(sheet, model(other))
+        assert "It is heard rarely" in written(sheet, model(other))
     later = written(sheet, model(result(heard())))
     assert "Kitchen lamp" in later and "It answered, or it is" in later
 

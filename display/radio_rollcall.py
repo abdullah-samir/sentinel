@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Roll call on the panel: who is here on the Wi-Fi, but gave no answer to the last scan.
+"""Roll call on the panel: who was heard on the Wi-Fi, but gave no answer to the last scan.
 
 The sentences come ready-made from the engine (core/radio/rollcall_words.py), so that the panel,
 the dashboard and the report cannot say different things. This file only arranges them: what needs
@@ -37,11 +37,7 @@ LEFT = "It answered, or it is not heard any longer."
 class RollcallPanel(RadioPart):
     key, title, icon, order = KEY, "Roll call", "list", 20
 
-    def __init__(self) -> None:
-        self.last: dict = {}                # see whole()
-
     def blocks(self, v: dict, m: Model, clock: Clock) -> List[Block]:
-        v = self.whole(v)
         if v["state"] == "ok":
             return _result(v, m, clock) if "answered" in v else [_top(v), parts.waiting()]
         ways = [parts.text("running", "A scan is running.")] if _running(v, m) else _new_call(m)
@@ -51,15 +47,6 @@ class RollcallPanel(RadioPart):
             return self.trouble(v)
         return self.trouble(v) + [below(way.name, "Works without it:", way) if way.on_ok else way
                                   for way in ways]
-
-    def whole(self, v: dict) -> dict:
-        """While another page or a message is open, only the headline is read. For the moment after
-        that the sheet goes on with what it had, or it would jump back to its beginning."""
-        if "answered" in v:
-            self.last = v
-        elif v["state"] == "ok" and v["headline"] == self.last.get("headline"):
-            return self.last
-        return v
 
 
 # --------------------------------------------------------------------------- #
@@ -155,7 +142,7 @@ def _new_call(m: Model) -> List[Block]:
 class DeviceSheet(Sheet):
     """One of our devices that gave no answer. It is looked up again in every new view: it may
     have answered a scan that was started from here."""
-    title, shows = "Here, no answer", SHOWS
+    title, shows = "No answer", SHOWS
 
     def __init__(self, v: dict, d: dict) -> None:
         super().__init__()

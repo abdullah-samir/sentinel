@@ -37,7 +37,7 @@ PI = "This appliance itself is not counted."
 def silent(name="lamp", mac=LAMP, ip="192.0.2.31", **more):
     return {"mac": mac, "key": mac.lower(), "name": name, "kind": "Smart-home device", "ip": ip,
             "signal": "fair", "now": True, "guess": "rare", "short": "perhaps asleep",
-            "why": "It speaks rarely: it may be asleep. Wake it, then call again.",
+            "why": "It is heard rarely: it may be asleep. Wake it, then call again.",
             "scan": True, **more}
 
 
@@ -96,6 +96,9 @@ STATES = {
     "one cause for nearly all": result(apart=True, answered=1, heard=20, both=1, unheard=0,
                                        only_spoken=0, missing_n=19,
                                        names={"both": many(1), "unheard": []}),
+    "the router alone": result(heard=1, both=1, points=1, unheard=23, hinted=1, names={
+        "both": many(1), "unheard": many(23)}, deaf=words_mod.not_now(words_mod.NO_DEVICE, True)),
+    "the first scan here": result(heard=20, unmet=2, later_scan=0, source="scan"),
     "nobody heard": result(heard=0, both=0, unheard=24, only_spoken=24,
                            names={"both": [], "unheard": many(24)}),
     "one of each": result(answered=2, heard=1, both=1, unheard=1, only_spoken=1,
@@ -247,9 +250,9 @@ def shown(tree):
 # --------------------------------------------------------------------------- #
 def test_the_result_can_be_read_without_javascript(load):
     said = words(load(STATES["one unknown"]))
-    for part in ("1 unknown device here", "The scan: Full spectrum, 2 h ago.",
-                 "Here, no answer (3)", "Espressif, 00:00:5E:00:53:00", "strong signal",
-                 "lamp It speaks rarely: it may be asleep.", "last at 192.0.2.31",
+    for part in ("1 unknown device heard", "The scan: Full spectrum, 2 h ago.",
+                 "Heard, no answer (3)", "Espressif, 00:00:5E:00:53:00", "strong signal",
+                 "lamp It is heard rarely: it may be asleep.", "last at 192.0.2.31",
                  "fair signal, now", "fair signal, earlier", "Answered 24", "Heard on Wi-Fi 21",
                  "Listened 2 h 25 min by the big antenna", "Answered, but not heard (6)",
                  "Your router talks to 4 of them.", "Answered and heard (18)", PI):
@@ -283,20 +286,28 @@ def test_without_a_result_the_page_says_why_and_offers_what_works(load):
 
 def test_one_cause_for_nearly_all_names_nobody(load):
     said = words(load(STATES["one cause for nearly all"]))
-    assert words_mod.APART in said and "Here, no answer" not in said and "Heard on Wi-Fi 20" in said
+    assert words_mod.APART in said and "Heard, no answer" not in said
+    assert "Heard on Wi-Fi 20" in said
 
 
 def test_many_unknown_ones_are_a_number(load):
     said = words(load(STATES["a dozen unknown"]))
-    assert "12 unknown devices No scan has ever found them." in said
+    assert "12 unknown devices No saved scan has found them." in said
     assert "among them Espressif, Example" in said and STRANGER[:-2] not in said
     assert "at once" not in said
     assert "somebody may be making them up" in words(load(STATES["far too many unknown"]))
 
 
+def test_amber_is_for_unknown_devices_that_really_got_in(load):
+    for name, amber in (("one unknown", 1), ("a dozen unknown", 1),
+                        ("unknown, perhaps not let in", 0), ("far too many unknown", 0)):
+        rows = [e for e in below(section(load(STATES[name]))) if e[0] == "li"]
+        assert sum(e[1].get("class") == "unknown" for e in rows) == amber, name
+
+
 def test_what_does_not_fit_is_counted(load):
     said = words(load(STATES["more than fit"]))
-    assert "Here, no answer (70)" in said and "and 6 more" in said and "and 26 more" in said
+    assert "Heard, no answer (70)" in said and "and 6 more" in said and "and 26 more" in said
 
 
 def test_a_scan_of_tomorrow_has_no_age(load):
@@ -390,7 +401,7 @@ async function visit(page, steps) {
     querySelectorAll: w => root.querySelectorAll(w), get activeElement() { return active; } };
   class EventSource { constructor() { this.on = {}; streams.push(this); } addEventListener(k, f) { this.on[k] = f; } close() {} }
   const world = vm.createContext(Object.assign(window, { window, document, EventSource, URLSearchParams, location: { hash: "" },
-    setInterval: f => timers.push(f), setTimeout: () => 0, clearTimeout() {},
+    setInterval: f => timers.push(f), setTimeout: () => 0, clearTimeout() {}, AbortController,
     fetch: (to, how) => { asked.push(to + " " + how.body.get("args")); return Promise.resolve({ status: 200, json: () => ({ ok: true }) }); } }));
   vm.runInContext(core, world); vm.runInContext(script, world);
   const part = document.getElementById("radio-rollcall"), out = [part.tree()];

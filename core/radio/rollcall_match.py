@@ -286,6 +286,11 @@ class Call:
         return len(self.both) + len(self.spoken) + len(self.unheard)
 
     @property
+    def points(self) -> int:
+        """How many of ``both`` are own access points."""
+        return sum(s.mac == s.bssid for s, _host in self.both)
+
+    @property
     def heard(self) -> int:
         return len(self.both) + len(self.silent) + len(self.later) + self.guests + self.unclear
 
@@ -375,9 +380,10 @@ GUESSES = ("overheard",      # its calls were overheard in this scan, but it ans
            "new",            # in no scan so far
            "new_private",    # the same, with an address that phones make up: only counted
            "not_asked",      # the scan did not ask where it was last
+           "behind",         # its repeater answers at its address: nobody can tell who that was
            "moved",          # another device has its old address now
-           "rare",           # silent in half of the rosters or more
            "weak",           # a weak signal: the question or the answer may have got lost
+           "rare",           # silent in half of the rosters or more
            "often",          # something from it in four of five rosters, and yet no answer
            "")               # nothing better is known
 
@@ -394,19 +400,21 @@ def why(s: Heard, known: Optional[object], taken: Mapping[str, str],
     ip = known.ip
     if known.here is False or ip and not covers(ip):
         return "not_asked"
-    if ip and taken.get(ip, s.mac) not in ("", s.mac):
-        return "moved"
+    holder = taken.get(ip, "") if ip else ""
+    if holder not in ("", s.mac):
+        return "behind" if s.bssid and is_equipment(holder, (s.bssid,)) else "moved"
+    if s.rssi is not None and s.rssi <= WEAK_DBM:            # far away it is heard rarely, too
+        return "weak"
     if s.quiet is not None and s.quiet >= RARE:
         return "rare"
-    if s.rssi is not None and s.rssi <= WEAK_DBM:
-        return "weak"
     return "often" if s.quiet is not None and s.quiet <= OFTEN else ""
 
 
-def one_cause(silent: int, heard: int) -> bool:
+def one_cause(silent: int, call: Call) -> bool:
     """So many gave no answer that it is not their fault: the access point keeps its devices
-    apart, for example."""
-    return silent >= ALL_SILENT and 2 * silent > heard
+    apart, for example. One other device on the Wi-Fi that did answer proves the opposite."""
+    return silent >= ALL_SILENT and 2 * silent > call.heard \
+        and not call.spoken and len(call.both) == call.points
 
 
 def ask_again(rows: Iterable[Tuple[Heard, Optional[object], str]],
@@ -422,7 +430,7 @@ def ask_again(rows: Iterable[Tuple[Heard, Optional[object], str]],
         if places.get(s.mac):
             out.append((places[s.mac], s.mac))
         elif known is not None and known.ip and known.here is not False \
-                and reason not in ("moved", "not_asked"):
+                and reason not in ("behind", "moved", "not_asked"):
             out.append((known.ip, s.mac))
     seen = Counter(ip for ip, _mac in out)
     return [(ip, mac) for ip, mac in out if seen[ip] == 1][:ASK_MAX]
@@ -431,8 +439,9 @@ def ask_again(rows: Iterable[Tuple[Heard, Optional[object], str]],
 def settle(call: Call, asked: Collection[str], answered: Mapping[str, str], at: float) -> Call:
     """The result after the second question, which was asked at ``at``. ``asked``: the MACs that
     were asked. ``answered``: MAC -> address of those that answered now; they are hosts of the
-    run. Who was heard within the last quarter of an hour, was asked and gave no answer is
-    here, whenever it came. One that was last heard long ago has probably gone again."""
+    run. Who was heard within the last quarter of an hour, was asked and gave no answer is here,
+    whenever it came; its ``then`` still tells whether it was here for the first question. One
+    that was last heard long ago has probably gone again."""
     asked = set(asked)
     out = replace(call, both=list(call.both), spoken=list(call.spoken), silent=[], later=[],
                   hinted=[], overheard=call.overheard - sum(m in call.places for m in answered))
@@ -443,7 +452,7 @@ def settle(call: Call, asked: Collection[str], answered: Mapping[str, str], at: 
                 host = Host(s.mac, answered[s.mac])
                 out.both.append((s, host)) if s.itself else out.spoken.append(host)
             elif s.itself and s.mac in asked and at - s.last <= FRESH_S:
-                out.silent.append(replace(s, then=HERE))
+                out.silent.append(s)
             else:
                 before.append(s)
     return out

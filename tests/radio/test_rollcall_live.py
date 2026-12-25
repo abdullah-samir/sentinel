@@ -110,7 +110,7 @@ def test_the_lamp_was_here_and_the_phone_came_later(tmp_path):
     lab.run(8 * 60, step=30)
     v = lab.view("rollcall")
     assert (v["state"], v["source"], v["headline"], v["level"], v["why"]) == (
-        "ok", "live", "1 here, no\u00a0answer", "note", "")
+        "ok", "live", "1 heard, no\u00a0answer", "note", "")
     assert names(v) == ["lamp"] and v["missing"][0]["now"] and v["since_run"] == 1
     assert (v["answered"], v["heard"], v["both"], v["unheard"]) == (3, 5, 3, 0)
     assert v["run"] == {"id": "run-1", "at": START + 3900, "end": START + 8040,
@@ -132,7 +132,7 @@ def test_who_has_left_long_ago_is_still_in_the_list_but_not_here_now(tmp_path):
 def test_all_that_were_heard_answered(tmp_path):
     lab = lab_with(tmp_path).run(900, step=30)
     v = lab.view("rollcall")
-    assert (v["headline"], v["level"], v["heard"]) == ("All 5 heard answered", "good", 5)
+    assert (v["headline"], v["level"], v["heard"]) == ("All 5 we heard answered", "good", 5)
     assert v["names"]["both"][0] == {"key": sim.CAMERA.lower(), "name": "camera"}
     assert v["notes"] == ["This appliance itself is not counted."]
     lab.board.room = 3                                     # a full hall: some have no place
@@ -222,7 +222,8 @@ def test_lost_lines_and_a_restart_of_the_board_change_no_list(tmp_path):
 
 def test_after_a_restart_of_the_dashboard(tmp_path):
     record = {"answered": 4, "heard": 5, "both": 4, "unheard": 0, "missing_n": 1,
-              "missing": [LAMP_ROW], "listened": {"seconds": 9, "by": "adapter"}}
+              "missing": [LAMP_ROW], "silent": [sim.LAMP],
+              "listened": {"seconds": 9, "by": "adapter"}}
     for told in (record, None):
         lab = Lab(tmp_path / str(bool(told)), RollcallPart, addition=True).run(900, step=30)
         scan(lab, sim.LAMP, at=START + 900, took=300, record=told)
@@ -277,8 +278,9 @@ def test_a_crowd_of_invented_devices(tmp_path):
     scan(lab, sim.LAMP, name="run-2", at=lab.time, took=60)           # now they are here as well
     lines(lab, 900, *invented, *own_radios(lab))
     v = lab.view("rollcall")
-    assert (v["headline"], v["missing"], v["unknown"]["list"]) == ("Most did not answer", [], [])
-    assert v["missing_n"] == 1 and v["unknown"]["n"] == rollcall_match.STATIONS_MAX - 4
+    assert (v["headline"], v["level"]) == ("252 unknown devices heard", "warn")
+    assert names(v) == ["lamp"] and len(v["unknown"]["list"]) == 5         # not lost among them
+    assert v["unknown"]["n"] == rollcall_match.STATIONS_MAX - 4
 
 
 def test_a_name_from_the_address_book_is_only_text(tmp_path):
@@ -313,7 +315,7 @@ def test_an_unknown_device_that_was_here_when_the_scan_asked(tmp_path, monkeypat
     scan(lab, at=START + 900, took=300)
     lab.run(1200, step=30)
     v = lab.view("rollcall")
-    assert (v["headline"], v["level"], v["private"]) == ("1 unknown device here", "warn", 1)
+    assert (v["headline"], v["level"], v["private"]) == ("1 unknown device heard", "warn", 1)
     assert v["unknown"] == {"n": 1, "proven": True, "list": [
         {"mac": sim.STRANGER, "maker": "Espressif", "signal": "strong"}]}
     assert asked == [sim.STRANGER]                         # once, and never on the engine's turn
@@ -335,11 +337,135 @@ def test_what_the_guard_reports_already_is_only_a_note(tmp_path):
     lab.run(1200, step=30)
     v = lab.view("rollcall")
     assert (v["headline"], v["level"], v["unknown"]["list"]) == (
-        "5 of 6 heard answered", "none", [])
+        "5 of 6 we heard answered", "none", [])
     assert "1 unknown device: see Radio guard." in v["notes"]
     lab.engine.parts["guard"].mode = "basic"               # it cannot see devices then
     lab.run(3)
-    assert lab.view("rollcall")["headline"] == "1 unknown device here"
+    assert lab.view("rollcall")["headline"] == "1 unknown device heard"
+
+
+# --- is that still true? ------------------------------------------------------------------
+def test_green_ends_when_the_own_wifi_is_not_heard_any_more(tmp_path):
+    lab = lab_with(tmp_path, ears=False).run(1200, step=30)
+    assert lab.view("rollcall")["level"] == "good"
+    lab.air.scene("router_off")
+    lab.run(HOUR, step=30)
+    v = lab.view("rollcall")
+    assert (v["level"], v["why"]) == ("none", "Your router has not been heard for a while. So it "
+                                              "is not known who is here now.")
+    for r in lab.air.radios.values():                      # it is back, but none of the devices
+        r.on = r.bssid != sim.ROUTER
+    lines(lab, 300)
+    v = lab.view("rollcall")
+    assert v["level"] == "none" and v["why"].startswith("No device of yours has been heard")
+
+
+def test_the_router_alone_is_not_everybody(tmp_path):
+    lab = Lab(tmp_path, RollcallPart)
+    scan(lab, ears=False)
+    lines(lab, 1200)
+    v = lab.view("rollcall")
+    assert (v["headline"], v["level"], v["heard"]) == ("Only your router was heard", "none", 1)
+
+
+def record_of_unknown(*macs, **more):
+    return {"answered": 5, "heard": 5 + len(macs), "both": 5, "unheard": 0, "silent": [*macs],
+            "unknown": {"n": len(macs), "proven": True, "list": [
+                {"mac": m, "maker": "", "signal": "fair"} for m in macs[:5]]},
+            "listened": {"seconds": 900, "by": "board"}, **more}
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+def test_an_unknown_device_stays_one_after_a_restart(tmp_path, guarded):
+    lab, record = Lab(tmp_path, RollcallPart), record_of_unknown(sim.STRANGER)
+    if guarded:                                            # then the record lists nobody
+        record["unknown"]["list"] = []
+    scan(lab, at=START - HOUR, took=300, ears=False, record=record)
+    lines(lab, 900, *own_radios(lab), station(sim.STRANGER))
+    v = lab.view("rollcall")
+    assert (v["headline"], v["level"], v["since_run"]) == ("1 unknown device heard", "warn", 0)
+
+
+def test_old_news_says_its_age_first(tmp_path):
+    lab = Lab(tmp_path, RollcallPart, addition=False)
+    scan(lab, at=START - 30 * 86400, record=record_of_unknown(sim.STRANGER))
+    v = lab.run(120).view("rollcall")
+    assert (v["headline"], v["level"]) == ("The scan is 29 days old", "note")
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("addition", [True, False])
+def test_the_first_scan_calls_nobody_a_stranger(tmp_path, told, addition):
+    """The box has just been carried here: whoever slept is not known yet."""
+    lab = Lab(tmp_path, RollcallPart, addition=addition)
+    at = START - HOUR
+    lab.known = replace(lab.known, devices=tuple(
+        replace(d, first_seen=at) for d in lab.known.devices if d.mac != sim.LAMP))
+    record = {**record_of_unknown(), "heard": 5, "both": 4, "answered": 4, "unmet": 1,
+              "first": True, "silent": [sim.LAMP]}
+    run = scan(lab, at=at, record=record if told else None)
+    run["assets"].append({"ip": sim.LAMP, "mac": sim.LAMP, "kind": "wifi_client", "signal": "-70",
+                          "extra": {"bssid": sim.ROUTER, "observed_by": "airodump-ng"}})
+    (lab.config.results_dir / "run-1.json").write_text(json.dumps(run))
+    lab.run(30)
+    if addition:
+        lines(lab, 900, *own_radios(lab), station(sim.LAMP))
+    v = lab.view("rollcall")
+    assert v["source"] == ("live" if addition else "scan") and v["unknown"]["n"] == 0
+    if told or not addition:
+        assert (v["unmet"], v["headline"], v["level"]) == (1, "1 heard, no\u00a0answer", "note")
+        assert "1 did not answer. This was the first scan here, so it is not known yet." \
+            in v["notes"]
+
+
+@pytest.mark.parametrize("addition, told", [(True, True), (False, True), (False, False)])
+def test_who_has_answered_a_later_scan_leaves_the_list(tmp_path, addition, told):
+    """"Scan this device" was pressed, and there the lamp answered."""
+    lab = Lab(tmp_path, RollcallPart, addition=addition)
+    scan(lab, sim.LAMP, record={
+        "answered": 4, "heard": 5, "both": 4, "unheard": 0, "missing_n": 1,
+        "missing": [LAMP_ROW], "silent": [sim.LAMP],
+        "listened": {"seconds": 9, "by": "adapter"}} if told else None)
+    lab.run(30)
+    if addition:
+        lines(lab, 900, *own_radios(lab))
+    assert names(lab.view("rollcall")) == ["lamp"]
+    lab.known = replace(lab.known, devices=tuple(
+        replace(d, answered=True, last_seen=START - 1800) if d.mac == sim.LAMP else d
+        for d in lab.known.devices))
+    lab.engine._due["facts"] = 0
+    lab.run(90, step=30)
+    v = lab.view("rollcall")
+    assert (v["missing_n"], v["later_scan"], v["heard"]) == (0, 1, 5)
+    assert v["headline"] == "4 of 5 we heard answered"
+    assert "1 has answered a later scan." in v["notes"]
+
+
+def test_a_record_shows_the_names_of_today_and_who_was_found_after_it(tmp_path):
+    camera = {**LAMP_ROW, "mac": sim.CAMERA, "key": sim.CAMERA.lower(), "name": "camera"}
+    record = {"answered": 3, "heard": 5, "both": 3, "unheard": 0, "missing_n": 2,
+              "missing": [camera, LAMP_ROW], "listened": {"seconds": 9, "by": "adapter"}}
+    lab = Lab(tmp_path, RollcallPart, addition=False)
+    lab.known = replace(lab.known, devices=tuple(
+        replace(d, name="desk lamp") if d.mac == sim.LAMP else d for d in lab.known.devices))
+    scan(lab, sim.LAMP, record=record)                     # the camera is a host of that scan
+    v = lab.run(60).view("rollcall")
+    assert names(v) == ["desk lamp"] and (v["answered"], v["both"]) == (4, 4)
+
+
+def test_a_little_while_of_listening_says_so_under_the_old_result(tmp_path):
+    v = lab_with(tmp_path, sim.LAMP).run(120, step=30).view("rollcall")
+    assert (v["source"], v["why"]) == ("scan", "The board has listened for less than 10 minutes. "
+                                               "So it is not known who is here now.")
+
+
+def test_absurd_times_in_a_file_break_nothing(tmp_path):
+    lab = Lab(tmp_path, RollcallPart)
+    run = scan(lab, sim.LAMP)
+    for step in run["stats"]["steps"]:
+        step["seconds"] = 1e308
+    (lab.config.results_dir / "run-1.json").write_text(json.dumps(run))
+    assert lab.run(120, step=30).view("rollcall")["state"] == "ok"
 
 
 # --------------------------------------------------------------------------- #
@@ -349,10 +475,10 @@ def test_todays_board_shows_the_record_of_the_last_scan(tmp_path):
     record = {"state": "ok", "answered": 24, "heard": 15, "both": 14, "unheard": 10,
               "only_spoken": 6, "missing_n": 1, "missing": [{**LAMP_ROW, "guess": "weak"}],
               "listened": {"seconds": 69, "by": "adapter"}, "headline": "old", "why": "old"}
-    lab = lab_with(tmp_path, addition=False, record=record).run(60)
+    lab = lab_with(tmp_path, sim.LAMP, addition=False, record=record).run(60)
     v = lab.view("rollcall")
     assert (v["state"], v["source"], v["headline"], v["level"]) == (
-        "ok", "scan", "1 here, no\u00a0answer", "note")
+        "ok", "scan", "1 heard, no\u00a0answer", "note")
     assert v["why"] == "Needs the radio addition on the board to say who is here now."
     assert (v["answered"], v["heard"], v["at"], names(v)) == (24, 15, START - 3000, ["lamp"])
     lab.time, lab.steady = lab.time + 9 * 86400, lab.steady + 9 * 86400
@@ -463,7 +589,7 @@ def test_refresh_reads_once_and_asks_no_device(tmp_path, monkeypatch):
     lab.hold = {"rollcall-run"}
     answers = [lab.ask("rollcall", "refresh") for _ in range(20)]
     answers.append(lab.ask("rollcall", "refresh", ip="192.0.2.9"))
-    assert {(a.ok, a.words) for a in answers} == {(True, "Compared again.")}
+    assert {(a.ok, a.words) for a in answers} == {(True, "The scan is being read again.")}
     assert list(lab.held) == ["rollcall-run"]
     before = lists(lab.view("rollcall"))
     scan(lab, sim.LAMP, sim.CAMERA)
@@ -551,4 +677,4 @@ def test_an_odd_line_harms_nothing(tmp_path):
         lab.engine._waiting.append((lab.time + 1e9, {"t": "wifi_roster", **junk}))
         lab.run(1)
     lab.run(900, step=30)
-    assert lab.view("rollcall")["headline"] == "All 5 heard answered"
+    assert lab.view("rollcall")["headline"] == "All 5 we heard answered"

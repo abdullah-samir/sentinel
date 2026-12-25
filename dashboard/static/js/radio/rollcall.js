@@ -42,10 +42,10 @@
   }
   function neverFound(n, proven) {
     if (n <= 5) {
-      return "No scan has ever found it. " + (proven ? "If it is not yours, change the Wi-Fi password." :
+      return "No saved scan has found it. " + (proven ? "If it is not yours, change the Wi-Fi password." :
         "It talks to your access point, but it is not known whether it got in.");
     }
-    return "No scan has ever found them. " + (proven ? "If they are not yours, change the Wi-Fi password." :
+    return "No saved scan has found them. " + (proven ? "If they are not yours, change the Wi-Fi password." :
       "They talk to your access point, but it is not known whether they got in.") +
       (n > 20 ? " So many at once: somebody may be making them up." : "");
   }
@@ -60,15 +60,15 @@
     return li;
   }
   function unknownRows(unknown) {
-    var n = unknown.n, why = neverFound(n, unknown.proven);
+    var n = unknown.n, why = neverFound(n, unknown.proven), cls = unknown.proven ? "unknown" : "";
     if (n > 5) {                                 /* only five of them are in the list */
       var makers = unknown.list.map(function (one) { return one.maker; }).filter(function (maker, i, all) {
         return maker && all.indexOf(maker) === i;
       });
-      return [row("unknown", n + " unknown devices", why, makers.length ? "among them " + makers.join(", ") : "")];
+      return [row(cls, n + " unknown devices", why, makers.length ? "among them " + makers.join(", ") : "")];
     }
     return unknown.list.map(function (one) {
-      return row("unknown", n === 1 ? "1 unknown device" : "Unknown device", why,
+      return row(cls, n === 1 ? "1 unknown device" : "Unknown device", why,
                  (one.maker || "Maker not known") + ", ", one.mac, one.signal && one.signal + " signal");
     });
   }

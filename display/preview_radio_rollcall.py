@@ -44,7 +44,8 @@ def heard(missing=(), *, unknown: int = 0, proven: bool = True, both: int = 14, 
           by: str = "adapter", seconds: int = 9, **more) -> dict:
     """What came of a comparison; the sums hold as they do in the engine."""
     n = more.pop("missing_n", len(missing))
-    came = sum(more.get(k, 0) for k in ("since_run", "private", "behind", "not_asked"))
+    came = sum(more.get(k, 0) for k in ("since_run", "private", "behind", "not_asked",
+                                        "unmet", "later_scan"))
     return {"answered": both + unheard, "heard": both + n + unknown + came, "both": both,
             "unheard": unheard, "missing": list(missing), "missing_n": n,
             "unknown": {"n": unknown, "proven": proven, "list": [
@@ -105,6 +106,9 @@ def add(show, over) -> None:
     sheet("unknown-guarded", model(result(heard([lamp], unknown=1), guarded=True)), 999)
     sheet("most-silent", model(result(heard(missing_n=19, both=1, unheard=0, apart=True))), 90)
     sheet("nobody", model(result(heard(both=0, unheard=24))))
+    sheet("first-scan", model(result(heard(unmet=3))), 90)
+    alone = result(heard(both=1, unheard=23, points=1, hinted=1, **all_day), live=True)
+    sheet("router-alone", model({**alone, "why": words.not_now(words.NO_DEVICE, True)}), 90)
     sheet("old", model(result(heard([lamp]), days=9)))
     sheet("many", model(result(heard([device(i, f"Lamp {i}", "weak") for i in range(1, 12)],
                                      both=1204, unheard=30, overheard=2, more=True,

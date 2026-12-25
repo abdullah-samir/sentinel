@@ -589,21 +589,28 @@ def unknown(n, proven=True):
     ({"answered": None}, {}, "Nothing to compare", "none"),
     ({"heard": 0, "both": 0}, {}, "No device heard", "none"),
     ({"apart": True, "missing_n": 15}, {}, "Most did not answer", "note"),
-    ({"unknown": unknown(1)}, {"age": 9 * 86400}, "1 unknown device here", "warn"),
-    ({"unknown": unknown(2, False), "missing_n": 1}, {}, "2 unknown devices here", "note"),
-    ({"missing_n": 1, "missing": ONE}, {"age": 9.5 * 86400}, "The scan is 9 days old", "note"),
-    ({"missing_n": 1, "missing": ONE}, {}, "1 here, no\u00a0answer", "note"),
-    ({"unknown": unknown(1), "missing_n": 3}, {"guarded": True}, "3 here, no\u00a0answer",
+    ({"unknown": unknown(1)}, {"age": 9 * 86400}, "1 unknown device heard", "warn"),
+    ({"unknown": unknown(1)}, {"age": 9 * 86400, "source": "scan"}, "The scan is 9 days old",
      "note"),
-    ({"unknown": unknown(1), "heard": 20}, {"guarded": True}, "19 of 20 heard answered", "none"),
-    ({"since_run": 1, "heard": 20}, {}, "19 of 20 heard answered", "none"),
-    ({}, {}, "All 19 heard answered", "good"),
-    ({"heard": 1, "both": 1}, {}, "The one heard answered", "good"),
-    ({}, {"source": "scan"}, "All 19 heard answered", "none"),
-    ({}, {"age": 2 * 86400}, "All 19 heard answered", "none"),
-    ({}, {"age": -3 * 86400}, "All 19 heard answered", "none"),
-    ({"more": True}, {}, "All 19 heard answered", "none"),
-    ({"listened": {"seconds": 540, "by": "board"}}, {}, "All 19 heard answered", "none")])
+    ({"unmet": 3}, {}, "3 heard, no\u00a0answer", "note"),
+    ({"heard": 1, "both": 1, "points": 1}, {}, "Only your router was heard", "none"),
+    ({"heard": 2, "both": 2, "points": 2}, {}, "Only your access points were heard", "none"),
+    ({"hinted": 1}, {}, "All 19 we heard answered", "none"),
+    ({}, {"deaf": "x"}, "All 19 we heard answered", "none"),
+    ({"unknown": unknown(2, False), "missing_n": 1}, {}, "2 unknown devices heard", "note"),
+    ({"missing_n": 1, "missing": ONE}, {"age": 9.5 * 86400}, "The scan is 9 days old", "note"),
+    ({"missing_n": 1, "missing": ONE}, {}, "1 heard, no\u00a0answer", "note"),
+    ({"unknown": unknown(1), "missing_n": 3}, {"guarded": True}, "3 heard, no\u00a0answer",
+     "note"),
+    ({"unknown": unknown(1), "heard": 20}, {"guarded": True}, "19 of 20 we heard answered", "none"),
+    ({"since_run": 1, "heard": 20}, {}, "19 of 20 we heard answered", "none"),
+    ({}, {}, "All 19 we heard answered", "good"),
+    ({"heard": 1, "both": 1}, {}, "The one we heard answered", "good"),
+    ({}, {"source": "scan"}, "All 19 we heard answered", "none"),
+    ({}, {"age": 2 * 86400}, "All 19 we heard answered", "none"),
+    ({}, {"age": -3 * 86400}, "All 19 we heard answered", "none"),
+    ({"more": True}, {}, "All 19 we heard answered", "none"),
+    ({"listened": {"seconds": 540, "by": "board"}}, {}, "All 19 we heard answered", "none")])
 def test_the_headline(more, how, headline, level):
     v = finish(more, **how)
     assert (v["state"], v["headline"], v["level"]) == ("ok", headline, level)
@@ -632,7 +639,7 @@ def test_the_notes_say_each_number_that_is_not_nothing():
         "2 use made-up addresses, as phones do.",
         "3 behind your repeater cannot be told apart.",
         "2 unknown devices: see Radio guard.",
-        "2 could not be asked again in time.",
+        "2 were not asked again: 16 at most in one scan.",
         "There may be more devices than the board can list.",
         "This appliance itself is not counted."]
     assert many["unknown"] == {"n": 2, "proven": True, "list": []}    # the guard shows them
@@ -664,6 +671,22 @@ def test_one_cause_for_nearly_all_names_nobody():
     assert not words.facts_of(c, lists, book(*names), home(), by="board")["apart"]
 
 
+def test_one_answer_on_the_wifi_proves_that_nobody_is_kept_apart():
+    names = [device(mac(i), f"192.0.2.{i + 2}") for i in range(6)]
+    router, cable = Host(ROUTER, "192.0.2.1"), Host(mac(77), "192.0.2.77")
+    for ear, apart in ((True, False), (False, False)):               # or only spoken to
+        rows = [heard(d.mac) for d in names[:5]] + [heard(names[5].mac, itself=ear)]
+        c = call(rows, [router, cable, Host(names[5].mac, names[5].ip)])
+        v = words.facts_of(c, Lists(aired={ROUTER}), book(*names), home(), by="board")
+        assert v["apart"] is apart and v["missing_n"] == len(v["missing"]) == 5
+    c = call([heard(d.mac) for d in names], [router, cable])         # a cable proves nothing
+    assert words.facts_of(c, Lists(aired={ROUTER}), book(*names), home(), by="board")["apart"]
+
+
+def test_far_away_is_not_asleep():
+    assert match.why(heard(LAMP, rssi=-91, quiet=.7), device(LAMP, "192.0.2.8"), {}) == "weak"
+
+
 def test_long_lists_are_cut_and_the_numbers_are_not():
     many = [device(mac(i), f"192.0.2.{i + 2}", f"device {i:03}") for i in range(200)]
     hosts = [Host(d.mac, d.ip) for d in many[:130]]
@@ -685,7 +708,7 @@ def test_the_row_of_a_device():
     assert lamp == {"mac": LAMP, "key": LAMP.lower(), "name": "lamp", "ip": "192.0.2.8",
                     "kind": "Smart-home device", "signal": "fair", "now": True, "guess": "rare",
                     "short": "perhaps asleep", "scan": True,
-                    "why": "It speaks rarely: it may be asleep. Wake it, then call again."}
+                    "why": "It is heard rarely: it may be asleep. Wake it, then call again."}
     assert (camera["kind"], camera["guess"], camera["scan"], camera["now"]) == (
         "", "moved", False, False)
     assert (plug["ip"], plug["short"]) == ("192.0.2.99", "only overheard")
@@ -722,14 +745,17 @@ def test_a_stored_record_comes_back_as_it_was():
 
 
 def test_no_text_calls_a_device_lost_or_everything_well():
-    texts = [t for pair in (*words.GUESS.values(), words.ASKED_TWICE) for t in pair]
+    texts = [t for pair in (*words.GUESS.values(), words.ASKED_TWICE, words.ASKED_AGAIN)
+             for t in pair]
+    texts += [words.NO_ROUTER, words.NO_DEVICE, words.NOT_LONG]
     texts += [words.NEVER, words.RUNNING, words.APART, words.not_now("x.", True),
               words.not_now("", False), *words.EARS.values()]
     texts += [t for about in (words.READING, words.NOT_CALLED, words.NOT_READABLE,
                               words.SWITCHED_OFF, words.NOT_LISTENING, words.NOT_KNOWN,
                               words.learning(T), words.other_channel(6, 11)) for t in about[1:3]]
     texts += [words.unknown_why(n, p) for n in (1, 2, 21) for p in (True, False)]
-    texts += finish({"unheard": 5, "private": 1, "behind": 1, "not_asked": 1})["notes"]
+    texts += finish({"unheard": 5, "private": 1, "behind": 1, "not_asked": 1, "unmet": 2,
+                     "hinted": 2, "later_scan": 2})["notes"]
     for text in texts:
         assert not {"missing", "gone", "safe", "clear"} & set(
             text.lower().replace(".", " ").replace(",", " ").split()), text

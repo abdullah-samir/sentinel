@@ -33,7 +33,8 @@ from core.module import Manifest, Module
 from core.oui import mac_key, maker_for
 from core.radio import adapter, client, known, record
 from core.radio import rollcall_words as words
-from core.radio.rollcall_match import ASK_MAX, Call, Heard, ask_again, merge, settle
+from core.radio.rollcall_match import (ASK_MAX, HERE, STATIONS_MAX, Call, Heard, ask_again, merge,
+                                       settle)
 from core.radio.rollcall_run import (EARS, Lists, call_of, from_rows, from_table, listened, ours,
                                      own_points, read_run, reasons)
 from core.registry import register
@@ -122,10 +123,10 @@ class RollCall(Module):
         ear = self._listen(ctx, lists, home, points, searched)
         call = call_of(ear.rows, lists, home, book)
         said = {"seconds": ear.seconds, "by": ear.by, "more": ear.more,
-                "maker": lambda mac: maker_for(mac, ctx.config)}
+                "first": not book.census, "maker": lambda mac: maker_for(mac, ctx.config)}
         facts = words.facts_of(call, lists, book, home, **said)
         if not searched or not ear.by:
-            self._keep(ctx, run, lists, facts, nobody_asked=not searched)
+            self._keep(ctx, run, lists, facts, {}, nobody_asked=not searched)
             ctx.log.info("roll_call: nothing to compare")
             return
         pairs, left = self._whom(ctx, call, lists, book, facts["apart"])
@@ -135,9 +136,11 @@ class RollCall(Module):
                 self._hand_over(ctx, s, back[s.mac], home)
         call = settle(call, asked, back, time.time())
         facts = words.facts_of(call, lists, book, home, asked=asked, back=back, left=left, **said)
-        new = {s.mac for s, _device, guess in reasons(call.silent, call, lists, book)
+        new = {s.mac: s.then for s, _device, guess in reasons(call.silent, call, lists, book)
                if guess == "new"}
-        self._tell(ctx, run, lists, facts, new, asked)
+        # Who was silent, for the live part: after a restart it remembers nobody.
+        noted = {"first": not book.census, "silent": [s.mac for s in call.silent][:STATIONS_MAX]}
+        self._tell(ctx, run, lists, facts, new, asked, noted)
 
     # --- listening ----------------------------------------------------------
     def _listen(self, ctx, lists: Lists, home: known.Home, points: Collection[str],
@@ -186,7 +189,8 @@ class RollCall(Module):
         except (RuntimeError, OSError, ValueError) as e:       # also NoAdapter
             ctx.log.info("roll_call: the USB adapter did not listen: %s", e)
             return _Ear()
-        return _Ear(from_table(table, seconds, points, time.time()), seconds)
+        # Two channels share the time: on each one it has listened for half of it.
+        return _Ear(from_table(table, seconds, points, time.time()), seconds / len(channels))
 
     # --- asking once more ---------------------------------------------------
     def _whom(self, ctx, call: Call, lists: Lists, book: known.Known, apart: bool
@@ -246,29 +250,32 @@ class RollCall(Module):
                             source_module=self.manifest.name, confidence=0.9)
 
     # --- telling ------------------------------------------------------------
-    def _tell(self, ctx, run: dict, lists: Lists, facts: Dict[str, Any], new: Collection[str],
-              asked: Collection[str]) -> None:
-        """The record, what side doors wants to know, one line in the log, the findings. A
-        device in ``radio.new`` has been reported by the radio guard."""
+    def _tell(self, ctx, run: dict, lists: Lists, facts: Dict[str, Any], new: Dict[str, str],
+              asked: Collection[str], noted: Dict[str, Any]) -> None:
+        """The record, what side doors wants to know, one line in the log, the findings. ``new``:
+        the unknown ones, and where each was when the scan asked. A device in ``radio.new`` has
+        been reported by the radio guard."""
         reported = {mac_key(mac) for mac in ctx.store.get("radio.new") or ()}
-        self._keep(ctx, run, lists, facts, guarded=bool(new) and reported.issuperset(new))
+        self._keep(ctx, run, lists, facts, noted,
+                   guarded=bool(new) and reported.issuperset(new))
         ctx.store.set("rollcall.missing", {
             r["mac"]: {"name": r["name"], "ip": r["ip"], "guess": r["guess"],
                        "asked": r["mac"] in asked} for r in facts["missing"]})
-        ctx.log.info("roll_call: %d answered, %d heard, %d here without an answer",
+        ctx.log.info("roll_call: %d answered, %d heard, %d heard without an answer",
                      facts["answered"], facts["heard"],
-                     facts["missing_n"] + facts["unknown"]["n"])
+                     facts["missing_n"] + facts["unmet"] + facts["unknown"]["n"])
         if facts["missing"]:
             self._silent(ctx, facts)
         for device in facts["unknown"]["list"]:
             if device["mac"] not in reported:
-                self._unknown(ctx, device, facts)
+                self._unknown(ctx, device, facts, new.get(device["mac"]) == HERE)
 
-    def _keep(self, ctx, run: dict, lists: Lists, facts: Dict[str, Any], **how: bool) -> None:
+    def _keep(self, ctx, run: dict, lists: Lists, facts: Dict[str, Any],
+              noted: Dict[str, Any], **how: bool) -> None:
         now, began = time.time(), moment(run["started_at"])
-        self._put(ctx, lists, began, words.finish(
+        self._put(ctx, lists, began, {**noted, **words.finish(
             facts, now, run={"id": run["run_id"], "at": began, "end": now,
-                             "workflow": run["workflow"]}, source="scan", **how))
+                             "workflow": run["workflow"]}, source="scan", **how)})
 
     @staticmethod
     def _put(ctx, lists: Lists, began: float, view: Dict[str, Any]) -> None:
@@ -279,25 +286,36 @@ class RollCall(Module):
         n, rows = facts["missing_n"], facts["missing"][:NAMED]
         text = " ".join(f"{_called(r)}: {r['why']}" for r in rows)
         more = f" And {n - len(rows)} more." if n > len(rows) else ""
+        # Waking helps one that may be asleep, not one that refuses or has another address.
+        sleepy = sum(r["guess"] in ("", "rare") for r in rows)
+        advice = "Scan again later." if not sleepy else "Wake it, then scan again." if n == 1 \
+            else "Wake them, then scan again." if sleepy == len(rows) \
+            else "Wake those that may be asleep, then scan again."
         ctx.store.add_finding(
             module=self.manifest.name, type="radio_missing_in_scan", severity=Severity.INFO,
             target=ctx.target,
             title=f"{n} device{'s' if n > 1 else ''} on your Wi-Fi did not answer the scan",
             detail=f"So the list of devices of this scan is not complete. {text}{more} "
-                   f"Wake {'them' if n > 1 else 'it'}, then scan again.",
+                   f"{advice}",
             evidence=f"answered={facts['answered']}; heard={facts['heard']}; "
                      f"both={facts['both']}; {_listening(facts)}",
             tags=record.tags(ctx.store, KEY))
 
-    def _unknown(self, ctx, device: Dict[str, str], facts: Dict[str, Any]) -> None:
+    def _unknown(self, ctx, device: Dict[str, str], facts: Dict[str, Any], here: bool) -> None:
+        """``here``: it was heard while the scan looked for devices, so it was asked. Only
+        encrypted data proves that it is on the Wi-Fi; a wrong password is heard as well."""
+        proven = facts["unknown"]["proven"]
         seen = [f"maker={device['maker']}"] if device["maker"] else []
         seen += [f"signal={device['signal']}"] if device["signal"] else []
         ctx.store.add_finding(
-            module=self.manifest.name, type="radio_new_device", severity=Severity.LOW,
-            target=device["mac"],
-            title="A device on your Wi-Fi that no scan has found yet",
-            detail=words.unknown_why(1, facts["unknown"]["proven"])
-            + " It did not answer, so nothing on it was checked.",
+            module=self.manifest.name, type="radio_new_device",
+            severity=Severity.LOW if proven else Severity.INFO, target=device["mac"],
+            title="A device on your Wi-Fi that no scan has found yet" if proven
+            else "An unknown device talks to your access point",
+            detail=words.unknown_why(1, proven) + (
+                " It did not answer, so nothing on it was checked." if here else
+                " It was heard, but not while this scan looked for devices, so nothing on it was "
+                "checked."),
             evidence="; ".join([*seen, _listening(facts)]),
             tags=record.tags(ctx.store, KEY))
 

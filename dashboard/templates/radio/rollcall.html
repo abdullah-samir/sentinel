@@ -17,8 +17,8 @@
 {%- set may_ask = not readonly and not v.running %}
 
 {%- macro ago(s) -%}
-  {% if s < 2 %}now{% elif s < 120 %}{{ (s + 0.5)|int }} s ago{% elif s < 7200 %}{{ (s / 60 + 0.5)|int }} min ago
-  {%- elif s < 172800 %}{{ (s / 3600 + 0.5)|int }} h ago{% else %}{{ (s / 86400 + 0.5)|int }} days ago{% endif %}
+  {% if s < 2 %}now{% elif s < 120 %}{{ (s + 0.5)|int }} s ago{% elif s < 7200 %}{{ (s // 60)|int }} min ago
+  {%- elif s < 172800 %}{{ (s // 3600)|int }} h ago{% else %}{{ (s // 86400)|int }} days ago{% endif %}
 {%- endmacro %}
 {%- macro spell(s) -%}
   {% set hours, minutes = (s // 3600)|int, (s % 3600 // 60)|int %}
@@ -42,14 +42,14 @@
 <p class="r-why" data-rc="apart"{{ ' hidden' if not (ok and v.apart) }}>Your access point seems to keep devices apart, so a scan cannot reach them.</p>
 
 <div data-rc="silent"{{ ' hidden' if not (ok and strangers_n + silent_n) }}>
-  <h3>Here, no&nbsp;answer (<span>{{ strangers_n + silent_n }}</span>)</h3>
+  <h3>Heard, no&nbsp;answer (<span>{{ strangers_n + silent_n }}</span>)</h3>
   <ul class="r-list rc-list">
   {%- if strangers_n > 5 %}
     {%- set makers = strangers|map(attribute='maker')|select|unique|join(', ') %}
-    <li class="unknown"><div class="who"><b>{{ strangers_n }} unknown devices</b>No scan has ever found them. {{ 'If they are not yours, change the Wi-Fi password.' if unknown.proven else 'They talk to your access point, but it is not known whether they got in.' }}{{ ' So many at once: somebody may be making them up.' if strangers_n > 20 }}</div>
+    <li{{ ' class="unknown"'|safe if unknown.proven }}><div class="who"><b>{{ strangers_n }} unknown devices</b>No saved scan has found them. {{ 'If they are not yours, change the Wi-Fi password.' if unknown.proven else 'They talk to your access point, but it is not known whether they got in.' }}{{ ' So many at once: somebody may be making them up.' if strangers_n > 20 }}</div>
       <div>{{ 'among them ' ~ makers if makers }}</div><div></div><div class="do"></div></li>
   {%- else %}{% for one in strangers %}
-    <li class="unknown"><div class="who"><b>{{ '1 unknown device' if strangers_n == 1 else 'Unknown device' }}</b>No scan has ever found it. {{ 'If it is not yours, change the Wi-Fi password.' if unknown.proven else 'It talks to your access point, but it is not known whether it got in.' }}</div>
+    <li{{ ' class="unknown"'|safe if unknown.proven }}><div class="who"><b>{{ '1 unknown device' if strangers_n == 1 else 'Unknown device' }}</b>No saved scan has found it. {{ 'If it is not yours, change the Wi-Fi password.' if unknown.proven else 'It talks to your access point, but it is not known whether it got in.' }}</div>
       <div>{{ one.maker or 'Maker not known' }}, <span class="mono">{{ one.mac }}</span></div><div>{{ one.signal ~ ' signal' if one.signal }}</div><div class="do"></div></li>
   {%- endfor %}{% endif %}
   {%- for one in silent %}

@@ -123,6 +123,7 @@ class House:
         self.assets = [ROUTER_HOST]
         self.steps = steps("red.recon_nmap", "blue.kismet_monitor", "red.wifi_scan")
         self.known, self.home = [], home()
+        self.first = False                  # no earlier scan has asked this network
         self.lan = FakeLAN({}, net=NET, gateway="192.0.2.1", own="192.0.2.2")
         self.adapter, self.board, self.questions = Adapter(), None, []
         self.scope, self.stopped, self.new = [NET], False, None
@@ -134,7 +135,8 @@ class House:
             listen=self.adapter.listen, Stopped=airodump.Stopped))
         monkeypatch.setattr(rc, "client", SimpleNamespace(ask=self._board))
         monkeypatch.setattr(rc, "known", SimpleNamespace(
-            known=lambda _c: Known(tuple(self.known), ready=True),
+            known=lambda _c: Known(tuple(self.known), ready=True, census={} if self.first else {
+                "id": "run-0", "at": NOW - 90000, "end": NOW - 89000}),
             home=lambda _c, _b: self.home))
 
     def _board(self, _config, key, verb, args, by=""):
@@ -285,7 +287,7 @@ def test_one_more_minute_on_the_own_channel(house):
     house.call()
     assert house.adapter.asked == [[6, 11]]
     assert [m["mac"] for m in house.record["missing"]] == [mac(40)]
-    assert house.record["listened"] == {"seconds": 60, "by": "adapter"}
+    assert house.record["listened"] == {"seconds": 30, "by": "adapter"}     # each
 
 
 def test_only_channels_of_2_4_ghz_are_worth_a_minute(house):
@@ -392,7 +394,7 @@ def test_who_answers_now_becomes_a_host_and_nobody_else(house):
     assert r["missing"][0]["why"] == "It was asked twice and did not answer."
     assert house.store.get("rollcall.missing") == {
         mac(41): {"name": "device 41", "ip": "192.0.2.41", "guess": "", "asked": True}}
-    assert "roll_call: 6 answered, 7 heard, 1 here without an answer" in house.lines
+    assert "roll_call: 6 answered, 7 heard, 1 heard without an answer" in house.lines
     assert not (house.root / "data" / "state" / "known_hosts.json").exists()
     assert not Path("unused").exists()
 
@@ -400,7 +402,7 @@ def test_who_answers_now_becomes_a_host_and_nobody_else(house):
 def test_somebody_else_has_the_old_address(house):
     silent(house, 40)
     house.assets += [host(n, "-60") for n in range(10, 14)]
-    house.answers(9, at=40)
+    house.answers(0x70, at=40)
     house.lan.hosts["192.0.2.40"]["broadcast"] = True           # the camera answers there
     house.call()
     assert house.added == [] and house.kb.get_facts("host") == []
@@ -443,7 +445,7 @@ def test_forty_silent_devices_are_not_all_asked(house):
     house.call()
     assert len(house.asked) == 16 and house.lan.t < 30          # seconds of the network's clock
     assert house.record["asked"]["n"] == 16 and house.record["asked"]["left"] == 24
-    assert "24 could not be asked again in time." in house.record["notes"]
+    assert "24 were not asked again: 16 at most in one scan." in house.record["notes"]
     finding, = house.findings
     assert finding.title == "40 devices on your Wi-Fi did not answer the scan"
     assert "And 30 more." in finding.detail and finding.detail.count("(last at ") == 10
@@ -485,18 +487,23 @@ def test_an_unknown_device_is_reported_once(house):
     house.assets += [client(mac(98)), client("02:00:00:00:21:01")]          # and a visitor
     house.call()
     f, = house.findings
-    assert (f.type, f.severity, f.target) == ("radio_new_device", "low", mac(98))
+    assert (f.type, f.severity, f.target) == ("radio_new_device", "info", mac(98))
+    assert f.title == "An unknown device talks to your access point"
+    assert f.detail.endswith("It was heard, but not while this scan looked for devices, so "
+                             "nothing on it was checked.")
     assert "it is not known whether it got in" in f.detail      # the adapter cannot tell
     assert house.asked == [] and house.record["private"] == 1
-    assert house.record["headline"] == "1 unknown device here"
+    assert house.record["headline"] == "1 unknown device heard"
+
+    assert house.report()["lead"].startswith("1 device was heard at your access point, but did")
 
     house.new = {mac(98): {"at": NOW}}                          # the radio guard was first
     house.call()
     assert not house.findings and "1 unknown device: see Radio guard." in house.record["notes"]
     block = house.report()
     assert block["rows"] == [] and "1 unknown device: see Radio guard." in block["notes"]
-    assert block["lead"] == ("1 device was heard on your Wi-Fi, but did not answer this scan. "
-                             "Nothing on it was checked.")
+    assert block["lead"] == ("1 device was heard at your access point, but did not answer this "
+                             "scan. Nothing on it was checked.")
 
 
 def test_a_mistake_in_here_does_not_end_the_scan(house, monkeypatch):
@@ -570,6 +577,78 @@ def finished(house: House, *more: dict, **stats) -> dict:
     run["assets"] += more
     run["stats"].update(stats)
     return {**run, "finished_at": "2027-01-15T08:30:00Z"}
+
+
+def test_an_unknown_device_that_got_in(house):
+    house.assets += [host(10, "-60")]
+    house.board = Answer(True, "", {"rows": [heard_by_board(98, proven=True)], "seconds": 990})
+    f, = house.call().findings
+    assert (f.severity, f.title) == ("low", "A device on your Wi-Fi that no scan has found yet")
+    assert f.detail.endswith("It did not answer, so nothing on it was checked.")
+    assert house.record["silent"] == [mac(98)] and house.record["first"] is False
+
+
+def test_the_first_scan_reports_no_strangers(house):
+    house.first = True
+    house.assets += [client(mac(n)) for n in (40, 41, 42)]
+    r = house.call().record
+    assert (r["headline"], r["unmet"], r["unknown"]["n"], r["first"]) == (
+        "3 heard, no\u00a0answer", 3, 0, True)
+    assert not house.findings and r["silent"] == [mac(n) for n in (40, 41, 42)]
+    block = house.report()
+    assert block["lead"].startswith("3 devices were heard on your Wi-Fi, but did not answer")
+    assert "3 did not answer. This was the first scan here, so they are not known yet." \
+        in block["notes"]
+
+
+def test_only_the_router_was_heard(house):
+    house.assets += [host(n) for n in range(10, 20)]
+    house.call()
+    assert house.report()["lead"] == ("Only your router was heard on your Wi-Fi, so this says "
+                                      "nothing about the other devices.")
+
+
+def test_an_access_point_with_answers_keeps_nobody_apart(house):
+    house.assets += [host(n, "-60") for n in (10, 11, 12)]
+    silent(house, 40, 41, 42, 43, 44)
+    r = house.call().record
+    assert not r["apart"] and len(r["missing"]) == 5 and r["asked"]["n"] == 5
+
+
+def test_a_silent_device_that_only_the_router_speaks_to_is_mentioned(house):
+    house.assets += [host(10, "-60"), client(mac(40), "-1")]
+    house.known = [device(40, "lamp")]
+    assert "1 gave no answer; only your router was heard speaking to it." \
+        in house.call().record["notes"]
+
+
+def test_behind_a_repeater_nobody_has_moved(house):
+    house.home = home(repeater=6)
+    house.assets += [{**host(0xF0), "ip": "192.0.2.3"}, {**host(40), "mac": REPEATER.lower()},
+                     client(mac(40), ap=REPEATER)]
+    house.known = [device(40, "lamp")]
+    r = house.call().record
+    assert (r["missing_n"], r["behind"]) == (0, 1) and not house.findings
+    assert r["heard"] == r["both"] + 1
+
+
+def test_who_came_later_was_asked_once(house):
+    house.known = [device(40, "phone")]
+    house.board = Answer(True, "", {"rows": [heard_by_board(40, then="later", quiet=None)],
+                                    "seconds": 990})
+    row, = house.call().record["missing"]
+    assert row["why"] == "It did not answer when it was asked again."
+
+
+@pytest.mark.parametrize("quiet, last", [
+    ((.05,), "Scan again later."), ((.7,), "Wake it, then scan again."),
+    ((None, .7), "Wake them, then scan again."),
+    ((.05, .7), "Wake those that may be asleep, then scan again.")])
+def test_the_advice_of_the_finding_fits_its_reasons(house, quiet, last):
+    house.known = [device(40 + i) for i in range(len(quiet))]
+    house.board = Answer(True, "", {"rows": [heard_by_board(40 + i, quiet=q)
+                                             for i, q in enumerate(quiet)], "seconds": 990})
+    assert house.call().findings[0].detail.endswith(last)
 
 
 def test_the_block(house):

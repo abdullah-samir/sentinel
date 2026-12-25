@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from core.device_kinds import maker
-from core.oui import maker_for
+from core.oui import mac_key, maker_for
 from core.radio import files, protocol, record
 from core.radio import rollcall_words as words
 from core.radio.known import Home, Known
@@ -39,6 +39,7 @@ class Census:
     lists: Lists
     record: Optional[Dict[str, Any]]       # its own roll call
     blamed: FrozenSet[str]                 # who gave no answer, says that record
+    first: bool                            # it was the first one here, says that record
     moved: float = 0.0                     # so far the clock was set since it ran
 
 
@@ -49,10 +50,14 @@ def read_census(config, about: Mapping[str, Any]) -> Optional[Census]:
         if valid_run_id(name) else None
     if not isinstance(run, dict):
         return None
-    facts = words.facts_in(record.of(run).get("rollcall"))
+    lists, said = read_run(run), record.of(run).get("rollcall")
+    facts = words.facts_in(said)
+    silent = said.get("silent") if facts else None
     return Census({"id": name, "at": about.get("at"), "end": about.get("end"),
-                   "workflow": str(run.get("workflow") or "")}, read_run(run), facts,
-                  frozenset(row["mac"] for row in facts["missing"]) if facts else frozenset())
+                   "workflow": str(run.get("workflow") or "")}, lists,
+                  words.by_now(facts, lists) if facts else None,
+                  frozenset(map(mac_key, silent if isinstance(silent, list) else ())),
+                  bool(facts) and said.get("first") is True)
 
 
 def _times(value: Any) -> Optional[Times]:
@@ -87,6 +92,7 @@ class RollcallPart(Part):
         self._new = self._news = False                 # other facts; another list of the board
         self._minute = 0
         self._live: Optional[dict] = None              # what the board's ear makes of it ...
+        self._faint = ""                               # why that says nothing about now
         self._scan: Optional[dict] = None              # ... and what the scan's ears made
         self._makers: Dict[str, str] = {}              # of unknown devices
         self._version = 0
@@ -152,7 +158,7 @@ class RollcallPart(Part):
             if not self._book.census.get("id"):
                 return Answer(False, "No scan has asked the whole network yet.")
             self._read()
-            return Answer(True, "Compared again.")
+            return Answer(True, "The scan is being read again.")
         if verb == "heard":
             return self._who_was_heard(_times(args.get("asked")))
         return super().act(verb, args, by)
@@ -242,26 +248,42 @@ class RollcallPart(Part):
                  for h in self._heard(now, lists.asked, since)]
         lists = replace(lists, aired=set())            # only what the board itself has heard
         seconds = self.air.listened_s(since, now)
-        return words.facts_of(
+        lately = [h for h in heard if h.itself and now - h.last <= NOW_S]
+        points = sum(h.mac == h.bssid for h in lately)
+        self._faint = words.NO_ROUTER if not points else \
+            words.NO_DEVICE if points == len(lately) else ""
+        return self._up_to_date(words.facts_of(
             call_of(heard, lists, self._home, self._book), lists, self._book, self._home,
-            now={h.mac for h in heard if now - h.last <= NOW_S}, by="board",
+            now={h.mac for h in lately}, by="board", first=self._first(),
             # in steps of ten minutes, or the view would change every minute
             seconds=seconds - seconds % 600 if seconds >= 600 else seconds,
-            more=self.air.crowded, maker=lambda mac: self._makers.get(mac, ""))
+            more=self.air.crowded, maker=lambda mac: self._makers.get(mac, "")))
+
+    def _first(self) -> bool:
+        """Was this the first scan of this network? For a run without a record: nobody in the
+        address book has been found before it."""
+        return self.census.first or not any(
+            d.first_seen < (self.census.run["at"] or 0) for d in self._book.devices
+            if d.here is not False)
+
+    def _up_to_date(self, facts: dict) -> dict:
+        return words.up_to_date(facts, self._book, self.census.run["end"] or 0)
 
     def _by_the_scan(self) -> Optional[dict]:
         """What the scan's own ears have heard: its record, for an older run its file. None
         when it had no ear."""
-        if self.census is None or self.census.record:
-            return self.census and self.census.record
+        if self.census is None:
+            return None
+        if self.census.record:
+            return self._up_to_date(self.census.record)
         lists = self.census.lists
         seconds, by = listened(lists)
         if not by or not self._points:
             return None
-        return words.facts_of(
+        return self._up_to_date(words.facts_of(
             call_of(ours(lists, self._points), lists, self._home, self._book), lists,
-            self._book, self._home, seconds=seconds, by=by,
-            maker=lambda mac: self._makers.get(mac, ""))
+            self._book, self._home, seconds=seconds, by=by, first=self._first(),
+            maker=lambda mac: self._makers.get(mac, "")))
 
     def _find_makers(self) -> None:
         """Who made the unknown devices? The list of makers takes seconds to read."""
@@ -290,11 +312,13 @@ class RollcallPart(Part):
             self._shown = shown
             if self._live and not deaf:
                 self._view = words.finish(self._live, now, run=run, source="live",
+                                          deaf=self._faint and words.not_now(self._faint, True),
                                           guarded=guarded, running=running)
             elif self._scan:
                 installed = deaf[0] != "not_installed" or self.box.board.other_version
+                why = words.NOT_LONG if deaf[0] == "learning" else deaf[2]
                 self._view = words.finish(self._scan, now, run=run, source="scan",
-                                          deaf=words.not_now(deaf[2], installed),
+                                          deaf=words.not_now(why, installed),
                                           guarded=guarded, running=running)
             else:
                 state, headline, why, level = deaf
