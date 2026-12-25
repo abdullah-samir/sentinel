@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core.config import Config
+from core.radio.part_proof import ProofPart
 from core.radio.parts import HEADLINE_MAX, Answer
 from display import preview, radio_parts
 from display.gfx import WIDTH, Canvas, wrap
@@ -21,6 +22,7 @@ from display.radio_proof import CaseSheet, ProofPanel
 from display.widgets import INNER
 from tests.display.fakes import MODEL, Rig
 from tests.display.test_pages import check, edges
+from tests.radio.helpers import Lab
 from tests.radio.proof_views import NOW, VIEWS
 
 CLOCK = Clock(datetime.fromtimestamp(NOW, timezone.utc), 5.0)
@@ -284,6 +286,21 @@ def test_long_and_hostile_names_stay_inside_the_screen(name):
     if name == LONG:
         shown = said(CaseSheet(case), model(view)).replace(" ", "")
         assert shown.count(LONG) == 3               # whole, on as many lines as it needs
+
+
+@pytest.mark.parametrize("scene, title", [("attack", "Attack"), ("twin", "Second Wi-Fi")])
+def test_what_the_engine_really_shows_can_be_drawn(tmp_path, scene, title):
+    """The views above are prepared. These come from the part itself, in the simulated air."""
+    lab = Lab(tmp_path, ProofPart, addition=True)
+    lab.run(60)
+    lab.air.scene(scene)
+    lab.run(30)
+    view = lab.view("proof")
+    then = Clock(datetime.fromtimestamp(lab.time, timezone.utc))
+    assert title in [c["sheet"] for c in view["incidents"]]
+    for sheet in [panel(), *(CaseSheet(c) for c in cases(view))]:
+        check(sheet.draw(model(view), then, 0.0))
+        assert "cannot be shown" not in said(sheet, model(view), then)
 
 
 # --------------------------------------------------------------------------- #
