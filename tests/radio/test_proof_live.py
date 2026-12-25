@@ -576,6 +576,17 @@ def test_the_router_goes_off_and_comes_back(tmp_path):
     assert events(lab)[1]["detail"] in ("It was gone for 5 min.", "It was gone for 6 min.")
 
 
+def test_the_router_keeps_its_name_when_the_connection_is_lost_with_it(tmp_path):
+    lab = make(tmp_path, two=True)
+    lab.home = replace(lab.home, router=("192.0.2.1", ""))
+    Kept(lab)
+    lab.run(130)
+    lab.air.scene("router_off")
+    lab.home, lab.reading = replace(lab.home, link=None), LOST
+    lab.run(60)
+    assert cases(lab, "gone")[0]["words"].startswith("Your router is not heard")
+
+
 def test_other_words_when_something_disturbs_the_radio(tmp_path):
     lab = make(tmp_path)
     Kept(lab)

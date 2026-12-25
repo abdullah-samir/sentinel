@@ -112,10 +112,12 @@ class ProofPart(Part):
         return device is not None and device.here is not False
 
     def whose(self, mac: str) -> str:
+        """The router is the one that the Pi uses, or used last: when it is gone, so is the
+        connection."""
         home = self.box.home()
+        linked = home.link.bssid if home.link else self._linked
         own = [b for b in home.points if self.tie(b) == "own"]
-        if (home.link and home.link.bssid == mac) or own == [mac] \
-                or same_device(mac, home.router[1], router=True):
+        if mac == linked or own == [mac] or same_device(mac, home.router[1], router=True):
             return words.YOUR_ROUTER
         return words.YOUR_POINT
 
