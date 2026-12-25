@@ -570,6 +570,29 @@ def test_energy_on_every_channel_gets_no_name(share):
         assert watch.reason == "full" and watch.labels == [] and watch.new is None
 
 
+@pytest.mark.parametrize("own, reason", [(.001, "full"), (.2, "own")])
+@pytest.mark.parametrize("after, names", [({}, {"wifi", "beacons"}), ({"quiet": True}, set())])
+def test_a_band_that_is_full_no_longer_is_not_called_full(own, reason, after, names):
+    for seed in range(6):
+        watch, seen = fed(rows_of(seed, 24, own=own, full=.7)), []
+        assert watch.reason == reason
+        for i, row in enumerate(rows_of(seed + 50, 24, **after)):
+            watch.add(row, 24 + i, (6,))
+            seen.append((watch.reason, watch.names_in))
+        assert seen[8] == ("", 7) and {r for r, _left in seen[8:]} == {""}
+        assert watch.names_in == 0 and {x.kind for x in watch.labels} == names
+
+
+def test_a_full_band_that_never_stops_is_judged_all_the_time():
+    """Neither chance nor a pause of some seconds makes it "Listening" for ever."""
+    for seed in range(4):
+        rows = rows_of(seed, 100, full=.06)
+        assert not any(air_rules.was_everything(rows[:n]) for n in range(10, 101, 2))
+    lit, dark = rows_of(1, 60, full=.6), rows_of(2, 60)
+    watch = fed([dark[i] if i % 12 < 4 else lit[i] for i in range(60)])
+    assert watch.reason == "full" and watch.names_in == 0
+
+
 def test_a_lit_band_while_this_box_sends_much_is_blamed_on_the_box():
     assert fed(rows_of(own=.2, full=.3)).reason == "own"
     assert "wifi" in kinds(fed(rows_of(own=.001, download=6)))

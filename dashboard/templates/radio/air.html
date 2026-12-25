@@ -33,7 +33,7 @@
       {%- for l in labels %}{{ row(l.name, l.sure, l.about) }}{% endfor %}
       {%- if say and not say.line %}{{ row(say.remark, '', say.about, v.level == 'warn') }}{% endif -%}
     </ul>
-    <p class="air-none muted" data-air="none"{{ ' hidden' if say or labels }}>{{ 'Names come about 15 seconds after the start.' if v.state in ('ok', 'off') else 'No names now.' }}</p>
+    <p class="air-none muted" data-air="none"{{ ' hidden' if say or labels }}>{{ 'Names come after about 15 seconds of listening.' if v.state in ('ok', 'off') else 'No names now.' }}</p>
     <p class="r-note" data-air="note"{{ ' hidden' if not v.note }}>{{ v.note }}</p>
   </div>
 </div>

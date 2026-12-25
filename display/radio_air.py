@@ -265,7 +265,7 @@ class Explain(Sheet):
             out.append(card(f"name{i}", str(label.get("short") or "Unknown"),
                             str(label.get("about") or ""), value=_sure(label)))
         if not out:
-            out.append(parts.text("none", "Names come about 15 seconds after the start."))
+            out.append(parts.text("none", "Names come after about 15 seconds of listening."))
         if v.get("note"):
             out.append(parts.text("note", str(v["note"])))
         return [*out, parts.heading("how", "How to read it"),

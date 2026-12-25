@@ -126,6 +126,11 @@ class Watch:
     # --- judging --------------------------------------------------------------
     def _judge(self, known: Sequence[int], model: Optional[air_model.Model]) -> None:
         rows = list(self._rows)
+        if air_rules.was_everything(rows):
+            self._again()                                      # judge what came after it
+            self._rows.extend(rows[-air_rules.GONE:])
+            self._count = len(self._rows)
+            return
         reason, found = air_rules.verdict(rows, known)
         self.signals = air_rules.signals(rows[-air_rules.MAX_ROWS:])
         found = self._one_each(air_model.settle(found, rows, model))

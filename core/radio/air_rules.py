@@ -236,6 +236,16 @@ def everything(w: Window) -> bool:
     return sum(s) >= 4 and middle >= .03 and quantile(s, .1) >= .3 * middle
 
 
+def was_everything(rows: Sequence[Row]) -> bool:
+    """Has energy on every channel come to its end? Two such rows among twenty still light the
+    whole window, so the picture would long be dark beside "The band is full"."""
+    w, now = add_up(rows[-MAX_ROWS:]), add_up(rows[-GONE:])
+    if w is None or not everything(w):
+        return False
+    before, after = (quantile([x.share[c] for c in w.heard], .5) for x in (w, now))
+    return 2 * after < before
+
+
 # --------------------------------------------------------------------------- wide patches
 @dataclass
 class Block:

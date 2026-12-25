@@ -84,4 +84,4 @@ def own_channel(home) -> Optional[int]:
     """The 2.4 GHz channel of the own network: that of the Pi's connection, else that of the
     first access point that is certainly ours. None when it is not known."""
     return linked(home) or next((ch for p in _here(home) if home.tie(p.bssid) == "own"
-                           and (ch := _in_band(p.channel))), None)
+                                 and (ch := _in_band(p.channel))), None)

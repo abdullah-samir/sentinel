@@ -29,7 +29,7 @@ EVIL = "<img src=x onerror=alert(1)>\"'`{{ 7 * 7 }}</script>\u202e" + "W" * 80
 MEANING = ("Brighter means more often, not stronger. Only strong, near senders show, and only on "
            "2.4 GHz: a dark spot may still be in use. The names tell the kind of sender, never "
            "which device.")
-LATER = "Names come about 15 seconds after the start."
+LATER = "Names come after about 15 seconds of listening."
 
 WIFI = Label("wifi", 3, 28, 46, wifi=6)
 OTHER = Label("wifi", 2, 54, 71, wifi=11)
