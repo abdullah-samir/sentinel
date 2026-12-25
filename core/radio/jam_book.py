@@ -25,6 +25,7 @@ from core.radio.protocol import text, whole
 
 NAME = "jam"                               # of the file, for box.load and box.store
 PLACES, SPELLS, CALM = 6, 50, 8            # so many are kept
+LATEST = 4e9                               # epoch; no time of ours is after the year 2096
 VERDICTS = ("strong", "reserved", "router_off", "unclear")
 _PLACE = re.compile(r"((?:[0-9A-F]{2}:){5}[0-9A-F]{2}|-)/([1-9]|1[0-4])")
 
@@ -37,6 +38,11 @@ def empty() -> dict:
     return {"v": 1, "at": 0.0, "places": {}, "spells": []}
 
 
+def place() -> dict:
+    """One that nothing is known of."""
+    return {"at": 0.0, "rows": [], "calm": []}
+
+
 def clean(raw: Any) -> dict:
     """What can be believed of a file that was read."""
     if not isinstance(raw, dict) or raw.get("v") != 1:
@@ -46,13 +52,15 @@ def clean(raw: Any) -> dict:
     book = {"v": 1, "at": files.number(raw.get("at"), 0.0),
             "places": {k: _place(v) for k, v in places.items()
                        if _PLACE.fullmatch(k) and isinstance(v, dict)},
-            "spells": sorted(spells, key=lambda s: s["from"])}
+            "spells": spells}                  # in the order in which they happened: the clock
+    #                                            may have been set back meanwhile
     return trim(book)
 
 
-def trim(book: dict) -> dict:
-    """Only so much as is kept: the places that were used last, the newest rows and spells."""
-    newest = sorted(book["places"].items(), key=lambda kv: -kv[1]["at"])[:PLACES]
+def trim(book: dict, here: str = "") -> dict:
+    """Only so much as is kept: the place where we are (``here``) and the ones that were used
+    last, the newest rows and spells."""
+    newest = sorted(book["places"].items(), key=lambda kv: (kv[0] != here, -kv[1]["at"]))[:PLACES]
     for _key, place in newest:
         del place["rows"][:-rules.WEEK], place["calm"][:-CALM]
     book["places"] = dict(newest)
@@ -91,8 +99,8 @@ def _spell(raw: Any) -> Optional[dict]:
     if not isinstance(raw, dict) or raw.get("verdict") not in VERDICTS:
         return None
     begin, end = files.number(raw.get("from")), files.number(raw.get("to"))
-    if begin is None or begin < 0 or (end is None) != (raw.get("to") is None) \
-            or end is not None and end < begin:
+    if begin is None or (end is None) != (raw.get("to") is None) \
+            or not 0 <= begin <= (begin if end is None else end) <= LATEST:
         return None
     signs: List[dict] = [{"key": s["key"], "text": text(s.get("text"), 200),
                           "usual": text(s.get("usual"), 200)}

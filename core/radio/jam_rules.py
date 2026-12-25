@@ -42,11 +42,9 @@ class Energy:
 @dataclass(frozen=True)
 class Look:
     """What was heard in ten seconds. None: cannot be said. (A): needs the addition."""
-    at: float                                      # steady seconds
     frames: Optional[float] = None                 # frames a second, from the heartbeats
     own: Optional[float] = None                    # share of the own router's beacons (A)
-    weaker: Optional[float] = None                 # the networks not stronger than it (A)
-    stronger: Optional[float] = None               # ... and the stronger ones; 1 = as before (A)
+    weaker: Optional[float] = None                 # ... of the networks not stronger than it (A)
     reserved: Optional[Tuple[float, float, float]] = None      # see reserved() (A)
     energy: Optional[Energy] = None                # measured in the last 15 s
     link: Optional[bool] = None                    # the box's connection over this channel works
@@ -55,7 +53,6 @@ class Look:
 @dataclass(frozen=True)
 class Usual:
     """What is normal at this place."""
-    hours: int = 0
     frames: Optional[float] = None                 # a second, in the quietest usual hour
     own: Optional[float] = None                    # in the worst usual hour
     energy: Optional[float] = None                 # the highest of the last calm looks
@@ -82,7 +79,7 @@ def usual(hours: Sequence[Mapping[str, float]], calm: Sequence[Energy]) -> Usual
         v = sorted(r[name] for r in hours if r.get(name) is not None)
         return v[len(v) // 20] if v else None
     known = len(calm) >= 2
-    return Usual(len(hours), low("frames"), low("own"),
+    return Usual(low("frames"), low("own"),
                  max(e.share for e in calm) if known else None,
                  max(e.steady for e in calm) if known else 0)
 
@@ -107,17 +104,17 @@ class Others:
         self.before: Dict[str, List[float]] = {}       # BSSID -> [beacons per look, dBm]
 
     def turn(self, now: Mapping[str, Tuple[int, Optional[int]]], own_dbm: Optional[float],
-             calm: bool, full: bool = False) -> Tuple[Optional[float], Optional[float]]:
-        """`now`: {BSSID: (beacons, dBm)} of all but the own router. (weaker, stronger) as
-        shares of what was heard before; all count as weaker when `own_dbm` is None. `full`:
-        the board had no room for all, so one that is not in the list is not known."""
-        got, had = [0.0, 0.0], [0.0, 0.0]
+             calm: bool, full: bool = False) -> Optional[float]:
+        """``now``: {BSSID: (beacons, dBm)} of all but the own router. Which share of what was
+        heard of the networks that are not stronger than the own router (``own_dbm``; None: of
+        all) is still heard; None when that was too little to judge by. ``full``: the board had
+        no room for all, so one that is not in the list is not known."""
+        got = had = 0.0
         for mac, (n, dbm) in self.before.items():
-            if full and mac not in now:
+            if full and mac not in now or own_dbm is not None and dbm > own_dbm + 3:
                 continue
-            i = int(own_dbm is not None and dbm > own_dbm + 3)
-            had[i] += n
-            got[i] += min(n, now.get(mac, (0, None))[0])
+            had += n
+            got += min(n, now.get(mac, (0, None))[0])
         if calm:                                       # learn only while nothing is wrong
             for mac in set(now) if full else set(now) | set(self.before):
                 n, dbm = now.get(mac, (0, None))
@@ -126,7 +123,7 @@ class Others:
                 old[1] += ((dbm if dbm is not None else old[1]) - old[1]) / 30
             kept = sorted(self.before.items(), key=lambda row: -row[1][0])[:OTHERS_MAX]
             self.before = {m: v for m, v in kept if v[0] >= .5}
-        return tuple(g / h if h >= FEW_BEACONS else None for g, h in zip(got, had))
+        return got / had if had >= FEW_BEACONS else None
 
 
 def newest(sweeps: Sequence[Tuple[float, object]], now: float, within: float = 15.0) -> list:
@@ -140,14 +137,25 @@ def newest(sweeps: Sequence[Tuple[float, object]], now: float, within: float = 1
     return out if passes >= PASSES else []
 
 
+def inside_of(channel: int) -> range:
+    """The 17 MHz that a Wi-Fi signal on this channel fills."""
+    middle = esp_link.wifi_center(channel)
+    return range(middle - 8, middle + 9)
+
+
+def covers(sweep, channel: int) -> bool:
+    """Did this sweep listen to the whole channel, in a mode for the whole band?"""
+    inside = inside_of(channel)
+    return sweep.whole and inside[0] in sweep.covered and inside[-1] in sweep.covered
+
+
 def energy(sweeps: Sequence, channel: int) -> Optional[Energy]:
     """One look at the band: the sweeps (``core.radio.band.Sweep``) of the last seconds, 36 passes
     together. Both radios must say it: the calmer one counts. None: not measured."""
-    middle = esp_link.wifi_center(channel)
-    inside = range(middle - 8, middle + 9)
+    inside = inside_of(channel)
     radios: Dict[int, List[List[float]]] = {}
     for s in sweeps:
-        if not s.whole or inside[0] not in s.covered or inside[-1] not in s.covered:
+        if not covers(s, channel):
             return None
         for m in s.working:
             radios.setdefault(m.id, []).append([s.passes * m.shares.get(f, 0.0) for f in inside])
@@ -200,11 +208,23 @@ def hearing(l: Look, u: Usual) -> Optional[str]:
     return "lost" if l.frames < LOST * u.frames else "fine"
 
 
+def filled(e: Energy, u: Usual) -> bool:
+    """Most of what is usually free in the channel is strong energy now."""
+    return (e.share - u.energy) / (1 - u.energy) >= FILLED
+
+
 def strong(e: Optional[Energy], u: Usual) -> bool:
-    """Strong energy that was not there before."""
+    """Strong energy that was not there before: in the whole channel, or all the time in some
+    slices of it."""
     if e is None or u.energy is None or u.energy > BLIND:
         return False
-    return (e.share - u.energy) / (1 - u.energy) >= FILLED or e.steady >= u.steady + 2
+    return filled(e, u) or e.steady >= u.steady + 2
+
+
+def much(r: Tuple[float, float, float]) -> bool:
+    """Is so much of the time reserved that something is wrong? See :func:`reserved`."""
+    share, each, among = r
+    return share >= RESERVED and each >= EACH or share >= EMPTY and among >= NEARLY
 
 
 def judge(l: Look, u: Usual) -> str:
@@ -255,12 +275,3 @@ class Watch:
         self.now = proven or max(("router_off", "unclear"), key=bad.count)
         self.since = at - (NEED - 1) * STEP
         return "begins"
-
-
-def clock_says(before: Tuple[float, int], after: Tuple[float, int]) -> str:
-    """The own router's clock before and after the silence, each (steady seconds, microseconds):
-    "ran on" (it was never off) | "restarted" | "another" (not the same clock)."""
-    gone, ahead = after[0] - before[0], (after[1] - before[1]) / 1e6
-    if abs(ahead - gone) <= 12 + gone * 1e-4:          # a report covers ten seconds
-        return "ran on"
-    return "restarted" if after[1] / 1e6 <= gone + 12 else "another"

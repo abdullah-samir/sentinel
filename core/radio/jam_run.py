@@ -33,7 +33,7 @@ def spells(config, since: float, until: float) -> List[dict]:
         if s["from"] < until and to >= since:
             out.append({**s, "to": to, "lasts": open_ and runs, "cut": s["cut"] or
                         open_ and not runs})
-    return out
+    return sorted(out, key=lambda s: s["from"])
 
 
 def step_times(steps: Sequence[dict], began: float, now: float) -> List[Tuple[str, float, float]]:
