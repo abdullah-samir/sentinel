@@ -27,7 +27,7 @@ OLD_S = 7 * DAY_S                          # from here on the age of the scan co
 ROWS_MAX, UNKNOWN_MAX = 64, 5
 CROWD = 20                                 # more unknown devices at once are hard to believe
 
-EARS = {"board": "big antenna", "adapter": "USB adapter", "both": "both"}
+EARS = {"board": "big antenna", "adapter": "USB adapter", "both": "antenna + adapter"}
 
 # guess -> (in the row, in full)
 GUESS = {

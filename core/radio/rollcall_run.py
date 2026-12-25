@@ -22,12 +22,14 @@ from core.radio.rollcall_match import UNKNOWN, Call, Heard, Host, compare, merge
 from core.schema import host_assets, is_up, moment, run_networks
 
 # Who heard it, as the scan's modules sign -> the ear, and the step in which it listened. The
-# first runs did not sign: there was only the adapter.
+# first runs did not sign: there was only the adapter. Any other name is no ear of the run: the
+# radio guard notes on hosts what the board knows, and the board is asked by the roll call itself.
 EARS = {"airodump-ng": "adapter", "kismet": "kismet", "esp": "board"}
 STEPS = {"adapter": "red.wifi_scan", "kismet": "blue.kismet_monitor", "board": "blue.esp_sensor"}
 RECON = "red.recon_nmap"
 TOOK_MAX = 1e7             # seconds: a damaged file may say anything
 CHANNELS = 13              # over which the adapter hops in these steps
+WHOLE = 28                 # a target of at least this size, for a run that names no own network
 SEARCH_S = 100.0           # how long a search for hosts asks, for a run that does not say
 
 
@@ -43,6 +45,7 @@ class Lists:
     aired: Set[str] = field(default_factory=set)             # access points that were heard
     by: Set[str] = field(default_factory=set)                # the ears that heard anything
     nets: list = field(default_factory=list)                 # the networks it asked
+    whole: bool = True                                       # ... are the whole own network
 
     def covers(self, ip: str) -> bool:
         """Did the run ask at this address? A run that names no network is no boundary."""
@@ -109,8 +112,24 @@ def did_answer(asset: Mapping) -> bool:
     return not isinstance(by, (list, tuple)) or list(by) != ["passive"]
 
 
+def _whole(run: Mapping) -> bool:
+    """Did the run ask in every network of ours, and not only at one device of it? Only its
+    target tells: a declared scope says where it may ask, not where it did."""
+    if not run.get("target"):
+        return True                                          # a Wi-Fi survey: it asked nobody
+    asked = [n for n in run_networks({"target": run["target"]}) if n.version == 4]
+    lans, own = _dict(_dict(run.get("stats")).get("network")).get("lans"), []
+    for lan in lans if isinstance(lans, list) else ():
+        try:
+            own.append(ipaddress.IPv4Network(str(lan)))
+        except ValueError:
+            continue
+    return all(any(lan.subnet_of(n) for n in asked) for lan in own) if own \
+        else any(n.prefixlen <= WHOLE for n in asked)
+
+
 def read_run(run: Mapping) -> Lists:
-    out = Lists(nets=run_networks(run))
+    out = Lists(nets=run_networks(run), whole=_whole(run))
     _read_times(run, out)
     _read_hosts(run, out)
     for a in dicts(run.get("assets")):
@@ -153,7 +172,9 @@ def _read_radio(a: Mapping, out: Lists) -> None:
     or an entry of its own."""
     extra, kind = _dict(a.get("extra")), a.get("kind")
     wifi = _dict(extra.get("wifi"))
-    by = EARS.get(str(wifi.get("seen_by") or extra.get("observed_by") or ""), "adapter")
+    by = EARS.get(str(wifi.get("seen_by") or extra.get("observed_by") or "airodump-ng"))
+    if by is None:
+        return
     if wifi.get("role") == "client":
         row = a.get("mac"), wifi.get("ap"), wifi.get("ssid"), wifi.get("signal")
     elif kind == "wifi_client":

@@ -15,7 +15,7 @@ What it is careful about. A device is asked only at an address that this run or 
 ties to it, inside the scope, and only if nobody else has that address now. An answer counts only
 from the same hardware address. And nobody is handed over without an answer: a host in the store
 or a ``host`` fact brings a device to life that may be switched off. A run that looked for no
-hosts (a Wi-Fi survey) blames nobody and asks nobody.
+hosts (a Wi-Fi survey), or only at a part of the own network, blames nobody and asks nobody.
 
 The comparison itself is ``core/radio/rollcall_match.py``, which the live part uses as well.
 """
@@ -29,6 +29,7 @@ from typing import Any, Collection, Dict, List, Sequence, Tuple
 
 from core import airodump, hostdisc
 from core.baseline import RunRecord
+from core.device_kinds import maker
 from core.module import Manifest, Module
 from core.oui import mac_key, maker_for
 from core.radio import adapter, client, known, record
@@ -113,7 +114,7 @@ class RollCall(Module):
         run = ctx.store.to_dict()
         lists, book = read_run(run), known.known(ctx.config)
         home = known.home(ctx.config, book)
-        points, searched = own_points(home), _searched(run)
+        points, searched = own_points(home), lists.whole and _searched(run)
         ctx.store.set("rollcall.missing", {})
         if not points:
             self._put(ctx, lists, moment(run["started_at"]),
@@ -123,7 +124,7 @@ class RollCall(Module):
         ear = self._listen(ctx, lists, home, points, searched)
         call = call_of(ear.rows, lists, home, book)
         said = {"seconds": ear.seconds, "by": ear.by, "more": ear.more,
-                "first": not book.census, "maker": lambda mac: maker_for(mac, ctx.config)}
+                "first": not book.census, "maker": lambda mac: maker(maker_for(mac, ctx.config))}
         facts = words.facts_of(call, lists, book, home, **said)
         if not searched or not ear.by:
             self._keep(ctx, run, lists, facts, {}, nobody_asked=not searched)
@@ -196,8 +197,9 @@ class RollCall(Module):
     def _whom(self, ctx, call: Call, lists: Lists, book: known.Known, apart: bool
               ) -> Tuple[Dict[str, str], int]:
         """``({address: MAC}, how many more there was no room for)``. When nearly nobody
-        answered, a few are enough to see whether that is still so."""
-        if ctx.should_stop():
+        answered, a few are enough to see whether that is still so. The switch "Remember hosts
+        between scans" is about just this: whom earlier scans have found is asked by address."""
+        if ctx.should_stop() or not ctx.config.nmap_discovery_memory:
             return {}, 0
         rows = reasons([*call.silent, *call.later, *call.hinted], call, lists, book)
         pairs: List[Tuple[str, str]] = []

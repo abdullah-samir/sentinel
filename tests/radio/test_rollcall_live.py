@@ -129,6 +129,17 @@ def test_who_has_left_long_ago_is_still_in_the_list_but_not_here_now(tmp_path):
     assert [r["now"] for r in lab.view("rollcall")["missing"]] == [False]
 
 
+def test_who_leaves_just_before_the_scan_is_no_silent_device(tmp_path):
+    """The next roster still tells of the half minute before the scan began."""
+    lab = Lab(tmp_path, RollcallPart, addition=True).run(20 * 60 + 15, step=5)
+    lab.air.scene("phone_leaves")
+    scan(lab, sim.PHONE, at=lab.time + 2, took=60)
+    lab.run(15 * 60, step=5)
+    v = lab.view("rollcall")
+    assert (v["source"], v["hinted"], names(v), v["headline"]) == (
+        "live", 0, [], "All 4 we heard answered")
+
+
 def test_all_that_were_heard_answered(tmp_path):
     lab = lab_with(tmp_path).run(900, step=30)
     v = lab.view("rollcall")

@@ -21,7 +21,8 @@ NOW_S = 900                # "here now": heard within a quarter of an hour
 FRESH_S = NOW_S            # heard so shortly before the second question: still here
 JOIN_S = 300               # sightings this close together are one stay
 GAP_S = 1800               # heard before and after the question, at most this far apart: here
-LINES_S = 120              # the board sends a roster every 30 s; so close: no gap in listening
+ROSTER_S = 30              # so often the board sends a roster
+LINES_S = 120              # rosters this close together: no gap in listening
 DAY_S = 86400              # what is older is forgotten
 STAYS_MAX = 300            # a day of a device that speaks every five minutes
 STATIONS_MAX = 256
@@ -140,8 +141,9 @@ class OnAir:
             s = self.stations[row.mac] = Station(row.mac)
         s.bssid, s.ssid = row.bssid, row.ssid or s.ssid
         s.joined = s.joined or bool(row.data)
-        if row.to:
-            s.spoken = max(s.spoken, at)
+        if row.to:                                   # at some time since the last roster. The
+            s.spoken = max(s.spoken, at - ROSTER_S)  # earliest: else who has just left when the
+            #                                          scan begins seems to be spoken to in it
         # Search calls ("probes", if the board counts them) do not count: with those a device
         # that has lost the network looks for it. Without a new frame "ago" still tells of the
         # last one, unless the access point spoke meanwhile: then nobody knows whose time it is.

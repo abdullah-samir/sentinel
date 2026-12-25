@@ -15,12 +15,14 @@ import pytest
 from core import airodump, hostdisc, orchestrator, registry
 from core.config import Config
 from core.context import RunContext
+from core.device_kinds import maker
 from core.enrichment import options_for_profile
 from core.kb import KnowledgeBase, RunKB
 from core.module import Manifest, Module
 from core.radio import client as client_
 from core.radio.known import Device, Home, Known, Link, Point
 from core.radio.parts import Answer
+from core.radio.rollcall_run import read_run
 from core.schema import RunResult, moment
 from core.store import Store
 from plugins.blue import roll_call as rc
@@ -127,6 +129,7 @@ class House:
         self.lan = FakeLAN({}, net=NET, gateway="192.0.2.1", own="192.0.2.2")
         self.adapter, self.board, self.questions = Adapter(), None, []
         self.scope, self.stopped, self.new = [NET], False, None
+        self.target = NET
         self.time = SimpleNamespace(time=lambda: NOW)
         monkeypatch.setattr(hostdisc, "default_backend", lambda: self.lan)
         monkeypatch.setattr(rc, "time", self.time)
@@ -150,7 +153,7 @@ class House:
 
     def call(self) -> "House":
         run = RunResult(run_id="2027-01-15_08-00_test_000001", workflow="full_spectrum",
-                        started_at=STARTED, target=NET)
+                        started_at=STARTED, target=self.target)
         self.store = Store(run, self.root / "run.json")
         for a in copy.deepcopy(self.assets):
             self.store.add_asset(**a)
@@ -244,6 +247,46 @@ def test_who_asked_nobody_misses_nobody(house):
     assert house.store.get("rollcall.missing") == {}
     assert house.report()["lead"] == ("This scan listened, but asked nobody, so there is nothing "
                                       "to compare. 2 devices were heard on your Wi-Fi.")
+
+
+def test_a_scan_of_one_address_is_no_roll_call(house):
+    """It asked one device, so it must not say of the others that they gave no answer."""
+    silent(house, 40)
+    house.assets += [host(10, "-60"), client(mac(77))]         # and one that nobody knows
+    house.adapter.table, house.target = ([], []), "192.0.2.10"
+    house.call()
+    assert house.record["headline"] == "Nothing to compare"
+    assert not (house.findings or house.asked or house.adapter.asked or house.questions)
+    assert house.report()["lead"] == (
+        "This scan asked only a part of your network, so there is nothing to compare. 3 devices "
+        "were heard on your Wi-Fi.")
+
+
+BOTH = [NET, "198.51.100.0/24"]
+
+
+@pytest.mark.parametrize("lans, target, whole", [
+    ([NET], NET, True), ([NET], "192.0.0.0/16", True), ([NET], "192.0.2.0/25", False),
+    (BOTH, NET, False), (BOTH, ",".join(BOTH), True), (None, NET, True),
+    (None, "192.0.2.10", False), (["junk", 5], NET, True), ([NET], "", True),
+    ([NET], "camera.lan", False)])
+def test_did_the_scan_ask_the_whole_network(lans, target, whole):
+    """The declared scope is only the limit: a scan of one device in it asked one device."""
+    for scope in ([], [NET]):
+        run = {"target": target, "stats": {"network": {"lans": lans}, "scope": scope}}
+        assert read_run(run).whole is whole
+
+
+def test_what_the_guard_has_noted_on_a_host_is_no_ear_of_the_run(house):
+    """The board has heard it, not the adapter: that one still has to listen for a minute."""
+    marked = host(10, "-60")
+    marked["extra"]["wifi"]["seen_by"] = "the sensor board"
+    house.steps, house.assets = steps("red.recon_nmap"), [host(1), marked]
+    house.adapter.table = ([ap_row()], [])
+    house.call()
+    assert house.adapter.asked == [[6]] and house.record["listened"] == {
+        "seconds": 60, "by": "adapter"}
+    assert house.record["heard"] == 1                          # the router
 
 
 def test_a_run_without_an_ear_says_so(house):
@@ -411,12 +454,14 @@ def test_somebody_else_has_the_old_address(house):
     assert row["why"].startswith("Another device has its old address now.")
 
 
-@pytest.mark.parametrize("why", ["no scope", "outside the scope", "stopped", "found elsewhere"])
+@pytest.mark.parametrize("why", ["no scope", "outside the scope", "stopped", "found elsewhere",
+                                 "switched off"])
 def test_who_may_not_be_asked_is_not_asked(house, why):
     silent(house, 40, here=why != "found elsewhere")
     house.answers(40)
     house.scope = {"no scope": None, "outside the scope": ["192.0.2.0/28"]}.get(why, [NET])
     house.stopped = why == "stopped"
+    house.config.nmap_discovery_memory = why != "switched off"
     house.call()
     assert house.asked == [] and house.added == [] and house.record["asked"]["n"] == 0
 
@@ -586,6 +631,13 @@ def test_an_unknown_device_that_got_in(house):
     assert (f.severity, f.title) == ("low", "A device on your Wi-Fi that no scan has found yet")
     assert f.detail.endswith("It did not answer, so nothing on it was checked.")
     assert house.record["silent"] == [mac(98)] and house.record["first"] is False
+
+
+def test_the_maker_is_written_as_the_live_part_writes_it(house):
+    house.mp.setattr(rc, "maker_for", lambda _mac, _config: "Tuya Smart Inc.")
+    house.board = Answer(True, "", {"rows": [heard_by_board(98, proven=True)], "seconds": 990})
+    f, = house.call().findings
+    assert house.record["unknown"]["list"][0]["maker"] == maker("Tuya Smart Inc.") in f.evidence
 
 
 def test_the_first_scan_reports_no_strangers(house):

@@ -358,7 +358,7 @@ def test_a_device_that_is_only_spoken_to():
     air, known = OnAir(), {LAMP}
     end = feed(air, [Row(LAMP, rssi=None, frames=0, ago=None, to=3)], 4, known=known)
     [one] = on_air(air, end, known)
-    assert not one.itself and one.rssi is None and one.last == end
+    assert not one.itself and one.rssi is None and one.last == end - match.ROSTER_S
     air.feed([Row(LAMP, rssi=-82, frames=0, ago=1, to=2)], end + 15, POINTS, known)
     assert not on_air(air, end + 15, known)[0].itself     # "ago" may be the access point's time
     air.feed([Row(LAMP, rssi=-82, frames=1, ago=4)], end + 30, POINTS, known)

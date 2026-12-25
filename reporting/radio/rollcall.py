@@ -50,8 +50,9 @@ def _nothing(data: dict, run: dict) -> str:
     steps = _dict(run.get("stats")).get("steps")
     looked = any(_dict(s).get("module") == RECON for s in steps or ())
     heard = data.get("heard")
-    return ("This scan listened, but its search for devices did not come to an end"
-            if looked else "This scan listened, but asked nobody") \
+    return ("This scan listened, but asked nobody" if not looked else
+            "This scan asked only a part of your network" if not read_run(run).whole else
+            "This scan listened, but its search for devices did not come to an end") \
         + ", so there is nothing to compare." \
         + (f" {_devices(heard)} heard on your Wi-Fi." if isinstance(heard, int) else "")
 
