@@ -389,9 +389,9 @@ class Book:
                     if now - c.last <= PAUSE:
                         self._on_again(c)
             tie = self.tie(c.source)
-            c.judged["beside"] = bool(tie)
-            verdict, level = second_point(tie=tie, open_=c.open,
-                                          own_open=own_open(c.ssid), two_senders=(), known=1,
+            c.judged.update(beside=bool(tie), own_open=own_open(c.ssid))
+            verdict, level = second_point(tie=tie, open_=c.open, own_open=c.judged["own_open"],
+                                          two_senders=(), known=1,
                                           hours=(c.last - c.first) / 3600)
             if verdict == OWN:             # marked as the owner's meanwhile
                 self.cases.remove(c)
@@ -728,7 +728,8 @@ def _read(row: Mapping[str, Any], offset: float) -> Optional[Incident]:
         (checked[0] - offset, checked[1] - offset, int(checked[2])) if checked else None,
         judged={**{k: whole(judged.get(k), -200, 10 ** 6) for k in (
             "compared", "odd", "fitting", "weaker", "broadcast")},
-            "one_row": judged["one_row"] if isinstance(judged.get("one_row"), bool) else None,
+            **{k: judged[k] if isinstance(judged.get(k), bool) else None
+               for k in ("one_row", "own_open")},
             "jam": protocol.text(judged.get("jam")),
             **{k: judged.get(k) is True for k in ("beside", "copy")}} if judged else {},
         channel=protocol.channel(row.get("channel")), ended=None if ended is None

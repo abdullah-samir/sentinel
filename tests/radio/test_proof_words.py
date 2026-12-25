@@ -140,6 +140,20 @@ def test_a_long_list_stays_small():
     assert v["incidents"][0]["id"] == 1 and len(v["incidents"]) >= 5
 
 
+def test_like_yours_is_only_said_when_yours_was_heard():
+    i = Incident(1, SECOND, sim.TWIN, 10, 20, level="warn", open=False)
+    long = lambda: words.case(i, words.Around(21, NOW))["signs"][-1]["long"]     # noqa: E731
+    assert long() == "It has a password."
+    i.judged["own_open"] = False
+    assert long() == "It has a password, like yours."
+
+
+def test_the_question_whose_it_is_ends_with_an_answer():
+    i = Incident(1, SECOND, sim.TWIN, 10, 20, level="warn")
+    assert words.case(i, words.Around(21, NOW))["mine"] == sim.TWIN
+    assert words.case(i, words.Around(21, NOW, not_mine={sim.TWIN}))["mine"] == ""
+
+
 def test_a_second_one_is_only_called_probably_yours_beside_yours():
     beside = Incident(1, SECOND, sim.TWIN, 10, 20, level="note", judged={"beside": True})
     stays = Incident(2, SECOND, sim.TWIN, 10, 90_000, level="note", judged={"beside": False})

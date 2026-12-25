@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core import deauth
 from core.radio import protocol
@@ -71,6 +71,7 @@ class Around:
     device: Callable[[str], str] = lambda mac: ""              # the name of an own device
     since: float = 0.0                     # when the listening began ...
     calm: float = 0.0                      # ... and when the last attack ended, if later
+    not_mine: Collection[str] = ()         # access points of which the owner has said so
 
     def epoch(self, at: float) -> int:
         return int(at + self.offset)
@@ -218,7 +219,8 @@ def case(i: Incident, a: Around) -> dict:
             "source": i.source, "title": title, "when": "" if runs else _when(i, a, on),
             "sheet": sheet, "words": words, "do": do, "asks": asks, "signs": rows,
             "facts": _facts(i, a, on), "notes": notes,
-            "mine": i.source if i.kind == SECOND and not i.how else ""}
+            "mine": i.source if i.kind == SECOND and not i.how and i.source not in a.not_mine
+            else ""}
 
 
 def title(i: Incident) -> str:
@@ -347,7 +349,8 @@ def _asks(i: Incident, a: Around, whose: str) -> Tuple[str, List[Dict[str, Any]]
         out.append(_sign("open", False if i.verdict == ATTACK else None, "No password",
                          "It wants no password, your Wi-Fi does." if i.verdict == ATTACK
                          else "It wants no password.") if i.open else
-                   _sign("open", None, "Has a password", "It has a password, like yours."))
+                   _sign("open", None, "Has a password", "It has a password, like yours."
+                         if i.judged.get("own_open") is False else "It has a password."))
     return IS_IT if out else "", out
 
 

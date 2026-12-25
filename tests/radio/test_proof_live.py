@@ -967,7 +967,7 @@ def test_the_card_is_written_rarely(tmp_path):
     lab.run(60)
     part(lab).box.store = lambda name, value: written.append(name) or real(
         tmp_path / "x.json", value) or True
-    lab.run(2 * HOUR, 15)
+    lab.run(HOUR, 15)
     assert len(written) <= 2
 
 

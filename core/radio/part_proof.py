@@ -545,7 +545,7 @@ class ProofPart(Part):
             mono, self.offset, self._talking, board.channel, self._own_channel(),
             str(self.box.view_of("jam").get("verdict") or ""), self.box.scanning(), self.whose,
             self.ssid, self.device, self.began if self.began is not None else mono,
-            last_attack if last_attack is not None else 0.0)
+            last_attack if last_attack is not None else 0.0, self.box.home().not_mine)
 
     def _heard_s(self, now: float, last_attack: Optional[int]) -> float:
         """Seconds of the last day in which the own network was heard, after the last attack.

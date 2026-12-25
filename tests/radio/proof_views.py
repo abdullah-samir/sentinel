@@ -48,7 +48,7 @@ def _attack(id_: int, ago: float, long: float = 0.0, over: bool = True, **more: 
 def _second(id_: int, ago: float, long: float = 0.0, over: bool = False, **more: Any) -> Incident:
     return _case(id_, SECOND, ago, long, over=over, **{
         "source": sim.TWIN, "count": 640, "ssid": sim.OWN_NAME, "level": "warn", "channel": 11,
-        "open": False, **more})
+        "open": False, "judged": {"beside": False, "own_open": False}, **more})
 
 
 def _odd(id_: int, ago: float, long: float) -> Incident:
