@@ -1,0 +1,195 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Every sentence of the reach test, as pure functions of a test. Panel, page, report and
+module only draw what comes from here, so they cannot disagree.
+
+A test is stored as {"id", "outside", "began", "end", "network", "router", "points", "ear":
+"adapter" | "link", "open", "more", "alone", "spots"}, a spot as {"n", "label", "at", "signal",
+"ap", "why", "sure", "big", "big_on"} (docs in ``reach_book``). Sentences call a spot by its
+number: the list with the names stands right below, and a name can be changed, hostile, or
+written from right to left.
+"""
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from core.radio.reach_math import advice as judge
+from core.radio.words import signal_word
+
+ROOMS = ("Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Office", "Stairs",
+         "Balcony", "Garage", "Basement", "Attic", "Garden", "Lab", "Classroom", "Room 1",
+         "Room 2", "Room 3")
+OUTSIDE = ("Front door", "Street", "Garden", "Parking", "Courtyard", "Gate", "Corner",
+           "Next door", "Stairwell", "Roof")
+EDGE = -90                                 # below it only the best beacons arrive: no number
+NOTHING = ("Your Wi-Fi was not heard at any spot. Is it switched on, and at 2.4 GHz? "
+           "Nothing was kept.")
+OFFLINE = ("The box has lost its connection. It comes back by itself, that can take 6 min. "
+           "The test goes on.")
+BY_LINK = "This test listens with the box's own connection, which is less exact."
+_BARS = {"very strong": 4, "strong": 3, "fair": 2, "weak": 1, "": 0}
+_ABOUT = ("not by this box", "devices may drop out", "usually enough",
+          "nothing to do here", "nothing to do here")
+# why a spot was not measured: (21 letters for its card, what to do, later in the result)
+WHY: Dict[str, Tuple[str, str, str]] = {
+    "scan": ("a scan has started", "A scan is using the USB Wi-Fi adapter. Your spots are "
+             "kept: go on when it is over.", "a scan had started"),
+    "busy": ("the adapter is busy", "Something else needs the USB Wi-Fi adapter now. Measure "
+             "here again in a minute.", "the USB Wi-Fi adapter was needed elsewhere"),
+    "gone": ("the adapter is gone", "The USB Wi-Fi adapter does not answer. Is it plugged in?",
+             "the USB Wi-Fi adapter did not answer"),
+    "router": ("your Wi-Fi went quiet", "Your Wi-Fi fell silent although it was strong just "
+               "before. Has the router restarted? Measure here again.",
+               "your Wi-Fi fell silent although it was strong just before"),
+    "unheard": ("not heard so far", "Your Wi-Fi was not heard yet. Is it on, and at 2.4 GHz? "
+                "Begin beside the router.", "your Wi-Fi had not been heard yet"),
+    "offline": ("the box is offline", "The box has lost its connection, and nothing else can "
+                "listen now. It comes back by itself, that can take 6 min.",
+                "the box had lost its connection"),
+}
+
+
+def bars(dbm: Optional[int]) -> int:
+    return _BARS[signal_word(dbm)]
+
+
+def state(spot: dict) -> str:
+    return "failed" if spot["why"] else \
+        "silent" if spot["signal"] is None and spot["big"] is None else "heard"
+
+
+def shown(spot: dict, outside: bool, finished: bool) -> dict:
+    """One spot as every screen draws it."""
+    how, small = state(spot), spot["signal"]
+    lit = 0 if how == "failed" else bars(small if small is not None else spot["big"])
+    unsure = how == "silent" and finished and not spot["sure"]
+    word = "Not measured" if how == "failed" else "Not sure" if unsure else \
+        signal_word(small if small is not None else spot["big"]).capitalize() or "Nothing heard"
+    if how == "failed":
+        about, why = WHY.get(spot["why"], WHY["gone"])[:2]
+    else:
+        about, why = _ABOUT[lit], ""
+        if outside:
+            about = "not by this antenna" if how == "silent" else \
+                "only the big antenna" if small is None else "can be heard here"
+    return {"n": spot["n"], "label": spot["label"], "state": how, "bars": lit, "word": word,
+            "tone": "weak" if how == "failed" or lit < 2 and not outside else
+                    "plain" if outside or lit == 2 else "good",
+            "about": about, "why": why, "signal": small, "strength": _strength(small),
+            "big": (_strength(spot["big"]) or "nothing") if spot["big_on"] else ""}
+
+
+def _strength(dbm: Optional[int]) -> str:
+    return "" if dbm is None else f"{dbm} dBm" if dbm >= EDGE else f"below {EDGE} dBm"
+
+
+def _seen(test: dict) -> List[dict]:
+    return [s for s in test["spots"] if state(s) != "failed"]
+
+
+def _unsure(test: dict) -> List[int]:
+    return [s["n"] for s in test["spots"] if state(s) == "silent" and not s["sure"]]
+
+
+def so_far(n: int) -> str:
+    return "No spot yet" if not n else "1 spot so far" if n == 1 else f"{n} spots so far"
+
+
+def headline(test: dict) -> str:
+    """Of a finished test."""
+    seen, unsure = _seen(test), _unsure(test)
+    lit = [bars(s["signal"]) for s in seen if s["n"] not in unsure]
+    if test["outside"]:
+        word, n = "Heard", sum(state(s) == "heard" for s in seen)
+    else:
+        weak, fair = sum(b < 2 for b in lit), sum(b == 2 for b in lit)
+        word, n = ("Weak", weak) if weak else ("Fair", fair) if fair else ("Strong", len(lit))
+    of = len(seen)
+    return f"{word} at 1 spot" if of == 1 else f"{word} at all {of} spots" if n == of else \
+        f"{word} at {n} of {of} spots"
+
+
+def level(test: dict) -> str:
+    """Never "warn" or "bad": those colours stay for alarms."""
+    return "good" if not test["outside"] and all(bars(s["signal"]) > 2 for s in _seen(test)) \
+        else "note"
+
+
+def advice(test: dict) -> str:
+    """One or two sentences below the headline."""
+    seen, unsure = _seen(test), _unsure(test)
+    if test["outside"]:
+        return "Your Wi-Fi has no password: anybody can use it there." if test["open"] else \
+            "A stranger with such an antenna can hear your Wi-Fi there, too. Getting in is " \
+            "another matter: that depends on your password."
+    heard = [s["signal"] for s in seen if s["signal"] is not None]
+    if len(heard) == len(seen) > 2 and max(heard) - min(heard) <= 3:
+        return "All spots are alike. Did you carry the box?"
+    a = judge([dict(s, why="unsure") if s["n"] in unsure else s for s in test["spots"]])
+    if unsure and a["kind"] in ("few", "fine", "fair"):
+        return f"Nothing was heard at spot {unsure[0]}, and nothing after it. Next time walk " \
+               "back towards the router before you finish."
+    if a["kind"] == "fall":
+        up, down = (next(s for s in seen if s["n"] == a[k]) for k in ("from", "to"))
+        return f"From spot {up['n']} to spot {down['n']} it falls from " \
+               f"{signal_word(up['signal'])} to {signal_word(down['signal']) or 'nothing'}. If " \
+               f"spot {up['n']} is on the way, an access point there may help."
+    return {"few": "One spot only. More spots show where it falls.",
+            "fine": "Strong enough for calls and video chat at every spot you measured.",
+            "fair": f"None of the spots you measured is weak. The lowest is spot {a['to']}.",
+            "nowhere": "None of the spots is strong enough for a second access point. Begin "
+                       "beside the router next time.",
+            "gap": f"Spot {a['to']} is weak, and no spot near it is strong enough for a second "
+                   "access point. Measure one on the way there."}[a["kind"]]
+
+
+def notes(test: dict) -> List[str]:
+    """The small print below the list, the most important first."""
+    out, unsure = [], _unsure(test)
+    if unsure:
+        out.append(f"{_named(unsure, 'is', 'are')} not sure: your Wi-Fi was not heard again "
+                   "afterwards.")
+    for why, (_, _, later) in WHY.items():
+        ns = [s["n"] for s in test["spots"] if s["why"] == why]
+        if ns:
+            out.append(f"{_named(ns, 'was', 'were')} not measured: {later}.")
+    if test["outside"] and any(state(s) == "silent" for s in test["spots"]):
+        out.append("Nothing heard means: not with this antenna. A better one hears farther.")
+    out.append("Heard with the box's own Wi-Fi connection, only at 2.4 GHz." if test["ear"] ==
+               "link" else "Heard with the small antenna of the USB Wi-Fi adapter, only at 2.4 "
+               "GHz.")
+    if test["outside"] and not any(s["big_on"] for s in test["spots"]):
+        out.append("The big antenna may hear farther. Needs the radio addition on the board.")
+    if test["more"]:
+        out.append("1 more access point has the name of your Wi-Fi, but is not known to be "
+                   "yours." if test["more"] == 1 else f"{test['more']} more access points have "
+                   "the name of your Wi-Fi, but are not known to be yours.")
+    if test["alone"]:
+        out.append("It ended by itself after 30 min without a key.")
+    return out
+
+
+def _named(ns: Sequence[int], one: str, many: str) -> str:
+    if len(ns) == 1:
+        return f"Spot {ns[0]} {one}"
+    some = list(map(str, ns[:4]))
+    return f"Spots {', '.join(some[:-1])} and {some[-1]}{' and more' if len(ns) > 4 else ''} " \
+           f"{many}"
+
+
+def names(before: Sequence[str], used: Sequence[str], outside: bool) -> List[str]:
+    """Ready names for the next spot: those of the last walk of this kind in its order, then
+    the usual ones; a word that is used already comes last, with a number."""
+    words = list(dict.fromkeys([*(b for b in before if b), *(OUTSIDE if outside else ROOMS)]))
+    free = [name for name in words if name not in used]
+    again = [f"{name} {i}" for name in words if name in used and name[-1:].isalpha()
+             for i in [next(i for i in range(2, 99) if f"{name} {i}" not in used)]]
+    return list(dict.fromkeys(free + again))[:24]
+
+
+def finished(test: dict) -> dict:
+    """What a screen or a report shows of a finished test."""
+    return {"id": test["id"], "outside": test["outside"], "at": test["began"],
+            "end": test["end"], "network": test["network"], "ear": test["ear"],
+            "headline": headline(test), "level": level(test), "advice": advice(test),
+            "notes": notes(test),
+            "spots": [shown(s, test["outside"], True) for s in test["spots"]]}
