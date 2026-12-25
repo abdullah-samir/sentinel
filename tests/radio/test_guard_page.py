@@ -172,10 +172,10 @@ SAYS = {
     "nobody yet": ("Listening for 50 s", "Heard now no device heard",
                    "Nothing yet. The first list comes within a minute."),
     "just started": ("Listening for 2 h", "Heard now at least 3 devices"),
-    "deaf for a minute": ("Listening", "Gaps 1, 1 min in all", "ongoing The board heard hardly any Wi-Fi"),
+    "deaf for a minute": ("Listening", "Gaps 1, 70 s in all", "ongoing The board heard hardly any Wi-Fi"),
     "learning": ("Learning 4 of 24 hours done", "listened 4 of 24 hours", "Gaps none",
                  "Example device in no scan yet, 00:00:5E:00:53:99 strong Camera Example strong"),
-    "first minute": ("Learning 0 of 24 hours done", "listened less than 1 hour",
+    "first minute": ("Learning 0 of 24 hours done",
                      "Nothing yet. The first list comes within a minute.",
                      "Neighbours: none heard."),
     "basic": ("Listening for attacks only", words.NOT_INSTALLED, "Works already: attack reports",
@@ -183,7 +183,7 @@ SAYS = {
     "off": ("Switched off for 2 h, on the panel", "New devices and attacks go unnoticed.",
             "Gaps 1, 2 h in all", "ongoing The radio guard was switched off."),
     "silent": ("Board silent for 2 h", "The reason.", "listened 99%", "Gaps 1, 2 h in all"),
-    "starting": ("Starting", "The guard has just started.", "Alarms not judged"),
+    "starting": ("Starting", "The guard or its board has just started.", "Alarms not judged"),
     "which": ("Which Wi-Fi?", "Connect the Pi to it once."),
     "nothing": ("Hears nothing for 2 h", "Is its antenna plugged in?"),
     "channel": ("Wrong channel for 2 h", "Your Wi-Fi is on channel 11, the board listens on "
@@ -219,7 +219,8 @@ def test_nothing_is_said_about_alarms_when_nobody_listens(site):  # noqa: F811
     assert "New devices none" not in learning, "it reports none yet, which is not the same"
 
 
-@pytest.mark.parametrize("name", ["just started", "starting", "which", "off", "never a board"])
+@pytest.mark.parametrize("name", ["just started", "first minute", "starting", "which", "off",
+                                  "never a board"])
 def test_no_share_of_the_day_before_it_is_known(site, name):  # noqa: F811
     text = drawn(site, VIEWS[name])
     assert "Last 24 hours" not in text and "Gaps none" not in text
@@ -249,7 +250,7 @@ def test_the_strip_has_a_hole_for_every_gap_of_the_last_24_hours(site):  # noqa:
 
 SHARES = [(1.0, 30 * DAY, "100%"), (.99, 30 * DAY, "99%"), (.9, 30 * DAY, "90%"),
           (.57, 30 * DAY, "13 of 24 hours"), (.02, 30 * DAY, "less than 1 hour"),
-          (None, 600, "less than 1 hour"), (1.0, 13 * HOUR, "13 of 24 hours"),
+          (1.0, 13 * HOUR, "13 of 24 hours"),
           (1.0, 23.9 * HOUR, "99%")]
 
 
@@ -306,7 +307,7 @@ def test_the_suggested_names_are_those_of_the_panel(site):  # noqa: F811
 
 def test_the_view_of_the_real_guard_fits(site, tmp_path):  # noqa: F811
     lab = Lab(tmp_path / "lab", GuardPart, addition=True)
-    lab.run(HOUR, step=5)
+    lab.run(HOUR + 60, step=5)
     site.app.state.radio = engine = _Engine({})
     engine.live = lab.engine.live
     text = shown(section(_Tree(site.get("/radio").text)))

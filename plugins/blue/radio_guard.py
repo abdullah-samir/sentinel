@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""blue.radio_guard — what the antenna board heard since the last scan.
+"""blue.radio_guard — what the sensor board heard since the last scan.
 
 The radio guard (``core/radio/part_guard.py``) listens day and night inside the dashboard. A
 scan sees minutes, the guard sees the hours between two scans, and this step puts them into
@@ -40,7 +40,7 @@ class RadioGuard(Module):
         name="blue.radio_guard",
         category="blue",
         title="Radio guard",
-        description="What the antenna board heard since the last scan: how long it listened, "
+        description="What the sensor board heard since the last scan: how long it listened, "
                     "who was on your Wi-Fi, new devices and proven attacks. Listens only.",
         requires_hw=["esp_sensor"],
         provides=["radio_guard"],

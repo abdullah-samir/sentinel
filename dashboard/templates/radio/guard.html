@@ -15,7 +15,7 @@
 
 {% macro length(seconds) -%}
 {% set s = [seconds|int, 0]|max -%}
-{% if s < 60 %}{{ s }} s{% elif s < 3600 %}{{ s // 60 }} min
+{% if s < 120 %}{{ s }} s{% elif s < 3600 %}{{ s // 60 }} min
 {%- elif s < 2 * day %}{{ s // 3600 }} h{{ ' %d min'|format(s % 3600 // 60) if s % 3600 // 60 }}
 {%- else %}{{ s // day }} days{{ ' %d h'|format(s % day // 3600) if s % day // 3600 }}{% endif %}
 {%- endmacro %}
@@ -28,8 +28,8 @@
 
 {# "" when it cannot be said: not while it starts, and not before the box knows what was before #}
 {% macro share() -%}
-{% if v.begun and v.since and v.level != 'none' and (v.heard_day is not none or now - v.begun < 3700) -%}
-{% set heard = (v.heard_day or 0) * [day, now - v.begun]|min -%}
+{% if v.begun and v.since and v.level != 'none' and v.heard_day is not none -%}
+{% set heard = v.heard_day * [day, now - v.begun]|min -%}
 {% if heard >= 0.9 * day %}listened {{ (heard / day * 100 + 0.001)|int }}%
 {%- elif heard >= 3600 %}listened {{ (heard / 3600 + 0.001)|int }} of 24 hours
 {%- else %}listened less than 1 hour{% endif %}{% endif %}

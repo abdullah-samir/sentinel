@@ -6,7 +6,7 @@ every firmware, from the heartbeats alone. With the radio addition on the board 
 who is on the own Wi-Fi, names them from the address book of the scans, and tells of a device
 that nobody has met before, once.
 
-It judges no attack (that is "Alarm with proof"), stops nobody, sends nothing, and keeps no
+It judges no attack (that is "Wi-Fi alarms"), stops nobody, sends nothing, and keeps no
 record of who came and went. An address that a phone makes up is counted and never told.
 
 The rules are in ``guard_rules.py``, the words in ``guard_words.py``, the file in
@@ -592,7 +592,7 @@ class GuardPart(Part):
         wrong = self._right.value is False and verdict.right is False
         missing = self.missing(addition=True)
         if not (self.box.known().ready and self.box.home().ready and board.talking) \
-                or (lis.first is None and not nothing and not wrong) \
+                or ((lis.first is None or self._resuming(gaps)) and not nothing and not wrong) \
                 or (missing and missing["state"] == "waiting"):
             return "starting", None, {}
         if not self.box.home().points:
@@ -610,6 +610,11 @@ class GuardPart(Part):
                 "why": words.SWITCHING if missing is None else missing["why"]
                 if board.fault or board.other_version else words.NOT_INSTALLED}
         return "", None, {}
+
+    def _resuming(self, gaps: List[dict]) -> bool:
+        """What made it deaf is over, but no heartbeat has proven yet that it listens again."""
+        why = self._listening.why
+        return bool(gaps) and gaps[-1]["to"] is None and why not in ("nothing", self._block())
 
     def _how_it_goes(self, mono: float, listed: Listed) -> Tuple[str, dict]:
         """The state of a guard that has nothing in its way, and the values for its words."""
@@ -681,14 +686,16 @@ class GuardPart(Part):
         return self._rate[1]
 
     def _alarms(self) -> Optional[dict]:
-        """What "Alarm with proof" has judged in the last 24 hours, None when it did not."""
+        """What "Wi-Fi alarms" has judged in the last 24 hours. None: nobody can judge now,
+        because that needs the addition. An attack that was proven stays, whatever is wrong now."""
         proof = self.box.view_of("proof")
         today = proof.get("today")
-        if proof.get("state") != "ok" or not isinstance(today, dict):
+        if not isinstance(today, dict):
             return None
-        return {**{k: protocol.whole(today.get(k)) or 0 for k in ("attack", "own", "gone",
-                                                                  "unclear")},
-                "last": files.number(today.get("last"))}
+        day = {**{k: protocol.whole(today.get(k)) or 0 for k in ("attack", "own", "gone",
+                                                                 "unclear")},
+               "last": files.number(today.get("last"))}
+        return day if day["attack"] or (proof.get("state") == "ok" and self._full()) else None
 
     # --- the devices ----------------------------------------------------------
     def _list(self, now: float, mono: float, counting: bool) -> Listed:
@@ -733,8 +740,10 @@ class GuardPart(Part):
         beside = book.by_mac(mac) if new and not known else None
         # Of one that only the router still talks to, nobody knows how strong it is.
         rssi = row.rssi if row and mono - row.spoke <= NOW_S else None
-        # A device says its name itself, so it can hold anything.
-        name = protocol.text(known.name if known else self._names.get(mac.lower()), NAME_MAX)
+        # A device says its name itself, so it can hold anything. The owner's name comes first:
+        # the address book is read again only some time after he gave it.
+        name = protocol.text(self._names.get(mac.lower()) or (known.name if known else ""),
+                             NAME_MAX)
         return {
             "mac": mac, "key": known.key if known else mac.lower(),
             "name": name or called(known.kind if known else "unknown", made_by),

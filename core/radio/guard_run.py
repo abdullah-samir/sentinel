@@ -50,11 +50,13 @@ def headline(rec: dict) -> Tuple[str, str]:
     if new:
         return at_least(rec) + words.many(new, "unknown device"), "warn"
     listened, window = rec["heard_s"], rec["window_s"]
-    unit, name = (60, "minutes") if window < 6 * 3600 else (3600, "hours")
+    unit, name = (1, "seconds") if window < 120 else (60, "minutes") if window < 6 * 3600 \
+        else (3600, "hours")
     whole = window // unit if listened >= window else round(window / unit)
     # It is good only when somebody new could have been noticed for most of the time.
     noticed = rec.get("noticed_s")
-    good = (listened if noticed is None else noticed) >= window / 2 \
+    good = rec.get("mode") == "full" and rec.get("learning") is not True \
+        and (listened if noticed is None else noticed) >= window / 2 \
         and (rec.get("counts") or {}).get("now") != 0
     level = "none" if not listened else "good" if good else "note"
     return f"Listened {listened // unit} of {whole} {name}", level
@@ -76,8 +78,10 @@ def _since_last(config, until: float) -> Optional[dict]:
     gaps = [*(g for g in kept.gaps if g["to"] is not None), *(view.get("gaps") or ())] \
         if asked else list(kept.gaps)
     if not live.fresh:
-        gaps.append({"from": max(filter(None, (kept.alive, esp_link.last_recorded(config),
-                                               begun))), "to": None, "why": "engine"})
+        # A line from the future was written before the clock was set back: it proves nothing.
+        ends = (kept.alive, esp_link.last_recorded(config), begun)
+        gaps.append({"from": max((t for t in ends if t and t <= until), default=until),
+                     "to": None, "why": "engine"})
     before = record.newest(config, "guard")
     last = files.number(before[2].get("until")) if before else None
     since = begun if last is None else last

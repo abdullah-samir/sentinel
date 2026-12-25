@@ -84,6 +84,9 @@ def test_from_the_scan_before_to_this_one(box, monkeypatch):
     assert guard_run.headline({**rec, "new_n": 0, "counts": {"now": 0}})[1] == "note"
     assert guard_run.headline({"heard_s": 10740, "window_s": 10800})[0] == (
         "Listened 179 of 180 minutes")
+    assert guard_run.headline({"heard_s": 38, "window_s": 44})[0] == "Listened 38 of 44 seconds"
+    for unable in ({"mode": "basic"}, {"learning": True}):       # nobody could call one new
+        assert guard_run.headline({**rec, "new_n": 0, **unable})[1] == "note"
     scan(box, NOW, NOW + HOUR, guard=rec)                        # the next one begins there
     assert guard_run.since_last(box, NOW + 2 * HOUR)["new_n"] == 0
 
@@ -101,6 +104,9 @@ def test_without_a_dashboard_the_file_tells_it_up_to_its_end(box):
     spool.parent.mkdir(parents=True)
     spool.write_text(json.dumps({"at": NOW - HOUR, "seq": 5, "frame": {"t": "heartbeat"}}) + "\n")
     assert guard_run.since_last(box, NOW)["heard_s"] == 8 * HOUR
+    # The clock was ahead when a line came: this must not count as listened until now.
+    spool.write_text(json.dumps({"at": NOW + 90, "seq": 5, "frame": {"t": "heartbeat"}}) + "\n")
+    assert guard_run.since_last(box, NOW)["heard_s"] == 6 * HOUR
 
 
 def test_only_the_kept_days_and_the_first_time(box, monkeypatch):

@@ -309,10 +309,13 @@ def test_a_board_that_falls_silent_and_comes_back(tmp_path):
     assert v["since"] == pytest.approx(START + 600, abs=6) and events(lab) == []
     lab.run(60, STEP)
     lab.board.silent = False
-    lab.run(120, STEP)
+    lab.run(5, STEP)
+    v = lab.view("guard")                                        # it talks, but proves nothing yet
+    assert (v["word"], v["since"], v["gaps"][0]["to"]) == ("Starting", None, None)
+    lab.run(115, STEP)
     silent, back = history.events(lab.config, part="guard")
     assert (silent["kind"], silent["level"]) == ("board_silent", "warn")
-    assert back["title"] == "The sensor board is back after 1 min"
+    assert back["title"] == "The sensor board is back after 95 s"
     assert back["data"]["seconds"] == pytest.approx(92, abs=8)
     v = lab.view("guard")
     assert v["gaps"][0]["why"] == "silent" and v["gaps"][0]["to"] and v["devices_now"] == 4
@@ -479,6 +482,19 @@ def test_a_name_from_the_owner_is_shown_without_any_scan(tmp_path):
     d = by_name(lab.view("guard"))["Lamp 2"]
     assert not d["new"] and not d["known"] and d["now"] and d["first"] is None
     assert not lab.ask("guard", "know", mac=sim.STRANGER, name="again").ok
+
+
+def test_a_new_name_is_shown_at_once_for_a_device_that_a_scan_has_found(tmp_path):
+    """The address book is read again only every half minute."""
+    lab = make(tmp_path)
+    lab.air.scene("stranger")
+    lab.run(120, STEP)
+    book(lab, *devices(), Device(sim.STRANGER.lower(), sim.STRANGER, "192.0.2.77",
+                                 "Unidentified device", "unknown", here=True))
+    lab.run(15, STEP)
+    assert lab.ask("guard", "know", mac=sim.STRANGER, name="hall lamp").ok
+    d = by_name(lab.view("guard"))["hall lamp"]
+    assert d["known"] and not d["new"] and d["ip"] == "192.0.2.77"
 
 
 def test_a_name_given_on_another_page_is_an_answer_too(tmp_path):
@@ -936,9 +952,26 @@ def test_alarms_are_those_that_proof_has_judged(tmp_path):
     lab.run(10, STEP)
     assert lab.view("guard")["alarms_day"] == {"attack": 1, "own": 300, "gone": 0, "unclear": 0,
                                                "last": 5.5}
-    Proof.said = {"state": "unavailable", "today": {"attack": 1}}
+    quiet = {"attack": 0, "own": 3, "gone": 0, "unclear": 1, "last": None}
+    Proof.said = {"state": "unavailable", "today": quiet}
     lab.run(10, STEP)
     assert lab.view("guard")["alarms_day"] is None
+    Proof.said = {"state": "unavailable", "today": {**quiet, "attack": 1}}
+    lab.run(10, STEP)
+    assert lab.view("guard")["alarms_day"]["attack"] == 1, "a pulled cable does not undo it"
+
+
+def test_without_the_addition_nobody_has_judged_the_alarms(tmp_path):
+    """"Wi-Fi alarms" counts them then, and calls all of them unclear."""
+    class Proof(Part):
+        key, title, order = "proof", "Wi-Fi alarms", 30
+
+        def view(self, now):
+            return {"state": "ok", "today": {"attack": 0, "own": 0, "gone": 0, "unclear": 1}}
+    lab = make(tmp_path, Proof, addition=False)
+    lab.run(120, STEP)
+    v = lab.view("guard")
+    assert v["mode"] == "basic" and v["alarms_day"] is None
 
 
 def test_lines_of_nonsense_do_no_harm(tmp_path):

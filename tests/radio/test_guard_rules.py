@@ -293,6 +293,6 @@ def test_every_state_and_reason_has_words_that_fit():
 
 
 def test_lengths_read_like_lengths():
-    assert [guard_words.length(s) for s in (0, 59, 90, 3600, 11_400, 200_000, -5)] == [
-        "0 s", "59 s", "1 min", "1 h", "3 h 10 min", "2 days 7 h", "0 s"]
+    assert [guard_words.length(s) for s in (0, 59, 119, 150, 3600, 11_400, 200_000, -5)] == [
+        "0 s", "59 s", "119 s", "2 min", "1 h", "3 h 10 min", "2 days 7 h", "0 s"]
     assert GAP_S == 60

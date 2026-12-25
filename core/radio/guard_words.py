@@ -39,7 +39,7 @@ STATES: Dict[str, Tuple[str, str, str]] = {
     "no_board": ("No board", "No sensor board", "{why}"),
     "not_connected": ("Not connected", "The link to the board is off", "{why}"),
     "silent": ("Board silent", "The board is silent", "{why}"),
-    "starting": ("Starting", "Starting", "The guard has just started."),
+    "starting": ("Starting", "Starting", "The guard or its board has just started."),
     "which": ("Which Wi-Fi?", "Which Wi-Fi is yours?", "Sentinel does not know yet which "
               "Wi-Fi is yours. Connect the Pi to it once."),
     "nothing": ("Hears nothing", "The board hears hardly any Wi-Fi",
@@ -140,9 +140,9 @@ def right_again(channel) -> Tuple[str, str]:
 
 
 def length(seconds: float) -> str:
-    """"40 s", "7 min", "3 h 10 min", "2 days 4 h"."""
+    """"117 s", "7 min", "3 h 10 min", "2 days 4 h"."""
     s = max(0, int(seconds))
-    if s < 60:
+    if s < 120:                            # as on the panel; "1 min" for 117 s would be half
         return f"{s} s"
     if s < 3600:
         return f"{s // 60} min"

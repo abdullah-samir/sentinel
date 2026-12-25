@@ -41,7 +41,7 @@
   function when(at) { return at ? (today(at) ? "today " : "") + R.clock(at) : ""; }
   function length(seconds) {                     /* as core/radio/guard_words.py says it */
     var s = Math.max(0, Math.floor(seconds)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
-    return s < 60 ? s + " s" : s < 3600 ? m + " min" : s < 2 * DAY ? h + " h" + (m ? " " + m + " min" : "") :
+    return s < 120 ? s + " s" : s < 3600 ? m + " min" : s < 2 * DAY ? h + " h" + (m ? " " + m + " min" : "") :
       Math.floor(s / DAY) + " days" + (h % 24 ? " " + h % 24 + " h" : "");
   }
 
@@ -76,9 +76,8 @@
 
   /* --- the last 24 hours, one unit a minute ------------------------------------------ */
   function share() {                             /* "" when it cannot be said, as in guard.html */
-    var known = v.heard_day !== null || now() - v.begun < 3700;
-    if (!v.begun || !v.since || v.level === "none" || !known) return "";
-    var heard = (v.heard_day || 0) * Math.min(DAY, now() - v.begun);
+    if (!v.begun || !v.since || v.level === "none" || v.heard_day === null) return "";
+    var heard = v.heard_day * Math.min(DAY, now() - v.begun);
     return heard >= 0.9 * DAY ? "listened " + Math.floor(heard / DAY * 100 + 0.001) + "%" :
       heard >= 3600 ? "listened " + Math.floor(heard / 3600 + 0.001) + " of 24 hours" :
       "listened less than 1 hour";

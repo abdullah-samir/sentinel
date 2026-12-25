@@ -36,7 +36,8 @@ def view(data: dict, run: dict, extra: dict) -> dict:
     counts = data["counts"] if isinstance(data.get("counts"), dict) else {}
     _headline, level = guard_run.headline({
         "attacks": attacks, "new_n": unknown, "heard_s": listened, "window_s": window,
-        "noticed_s": number(data.get("noticed_s")), "counts": counts})
+        "noticed_s": number(data.get("noticed_s")), "counts": counts,
+        "mode": data.get("mode"), "learning": data.get("learning")})
     full = data.get("mode") == "full"
     return {
         "level": level, "lead": " ".join(said[:3]),
