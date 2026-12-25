@@ -7,7 +7,8 @@ engine and never raises.
 
 TEST  id        a number that only grows. It is the order; the time of day can jump
       outside   where can it be heard (True), or where is it weak (False)
-      began, end, touched     epoch; the last one is that of the last press
+      began, end, touched     epoch; the last one is that of the last press, and for a test
+                that ended by itself this is also its end
       network, router, points, channels       whose Wi-Fi: its name, the router's hardware
                 address, the own access points and their channels, as they were at the start
       ear       "adapter": the free USB adapter listened; "link": the box's own connection
