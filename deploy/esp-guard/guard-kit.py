@@ -627,8 +627,9 @@ class Work:
                      else f"{reason} I do not hear your board now. {b.CABLE}")
         else:
             runs = not self.in_loader or b.runs_again(self.port, self.habits.starts_in + 15)
-            self.say(reason + (" Your old program is still there" if self.reached == "write" else
-                               " Nothing was changed on your board")
+            self.say(reason + ("" if reason.endswith("\n") else " ")
+                     + ("Your old program is still there" if self.reached == "write" else
+                        "Nothing was changed on your board")
                      + (" and running." if self.reached == "write" and runs else ".")
                      + ("" if runs else " I do not hear it at the moment: pull its cable and plug "
                                         "it in again."))
@@ -1095,13 +1096,17 @@ class Work:
         narrowly as the old program does: does the wider way cost the old program frames?"""
         seen = number(self.watch.guard, "seen") or 0
         frames = number(self.watch.heart, "frames_seen") or 0
-        turns = []
+        turns, slow = [], 0
         for command in ("guard narrow", "guard on") * 2:
             self.command(talk, command)
             self.watch.rounds = []
             talk.hear(70)
             turns.append(share_heard(self.watch.rounds))
-            self.fit(self.command(talk, "guard status"))
+            status = self.command(talk, "guard status")
+            self.fit(status)
+            slow += (number(status, "cb") or 0) >= 40
+        if slow >= 3:                      # one alone can be another part of the chip in between
+            raise Red("the addition takes too much time")
         if (number(self.watch.guard, "seen") or 0) <= seen \
                 and (number(self.watch.heart, "frames_seen") or 0) > frames:
             raise Red("the addition hears nothing")
@@ -1115,8 +1120,6 @@ class Work:
         """What the addition says about itself."""
         if (number(status, "late") or 0) >= 5:
             raise Red("the line of the board is too busy for both")
-        if (number(status, "cb") or 0) >= 40:
-            raise Red("the addition takes too much time")
         if (number(status, "stack") or 9999) <= 700:
             raise Red("the addition has too little memory for its own work")
 

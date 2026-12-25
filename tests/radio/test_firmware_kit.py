@@ -187,7 +187,7 @@ class Program:
         self.on = self.narrow = False
         self.beats, self.seen, self.guards, self.rounds = 0, 0, 0, 0
         self.on_at = self.wide_at = began
-        self.alive = True
+        self.alive, self.asked = True, 0
 
     def say(self, frame) -> None:
         self.board.say(frame if isinstance(frame, str) else json.dumps(frame))
@@ -242,10 +242,11 @@ class Program:
     def status(self) -> None:
         r = self.rules
         self.seen += 0 if r.get("deaf") else 50
+        cb = r.get("cb", 9) if self.on and self.asked not in r.get("quick_at", []) else 9
         frame = {"t": "guard_status", "v": 1, "on": self.on, "ch": 6, "up": round(self.up() * 1000),
                  "seen": self.seen if self.on else 0, "lost": 0, "track": "", "motion": False,
                  "wide": self.on and not self.narrow and not r.get("never_wide"),
-                 "late": r.get("late", 0), "cb": r.get("cb", 9), "stack": r.get("stack", 1200)}
+                 "late": r.get("late", 0), "cb": cb, "stack": r.get("stack", 1200)}
         if self.trial and not r.get("hides_trial"):
             frame["trial"] = True
         if r.get("why") and not self.on:
@@ -277,6 +278,7 @@ class Program:
 
     def obey(self, words) -> None:
         what, r = words[0] if words else "", self.rules
+        self.asked += what == "status"
         if r.get("chatty"):                # its regular status comes at the same moment
             self.status()
         if what in ("on", "narrow"):
@@ -1066,6 +1068,12 @@ def test_a_loader_that_knows_no_trial_is_noticed(lab):
 def test_small_differences_are_no_reason(lab):
     said = lab.run(new={"loses": 4, "late_at": 30, "late_ms": 45, "heap": 165000, "late": 4,
                         "chatty": True})
+    assert lab.good, said
+
+
+def test_a_few_long_calls_are_no_reason(lab):
+    """The longest call may have been interrupted by another part of the chip."""
+    said = lab.run(new={"cb": 90, "quick_at": [2, 4]})
     assert lab.good, said
 
 
