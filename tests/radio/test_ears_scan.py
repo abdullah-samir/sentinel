@@ -20,6 +20,7 @@ from core.radio import client, hearing, history, known, record
 from core.radio.link import Reading
 from core.radio.part_ears import EarsPart
 from core.schema import RunResult
+from core.state import LOAN, get_interface_registry
 from core.store import Store
 from plugins.blue import ear_check, kismet_monitor
 from plugins.blue.ear_check import EarCheck
@@ -246,6 +247,26 @@ def test_which_adapter_kismet_may_take(tmp_path, monkeypatch, route, uplink, usb
     assert kismet_monitor.detect_adapter(Config(root=tmp_path)) == free
 
 
+def test_kismet_takes_the_adapter_that_is_free(tmp_path, monkeypatch):
+    config, names = Config(root=tmp_path), ["wlan0", "wlan1", "wlan2"]
+    usb = {"wlan0": True, "wlan1": True, "wlan2": False}
+    for name, value in (("default_route_iface", lambda: "wlan2"), ("ssh_iface", lambda: ""),
+                        ("_wifi_ifaces", lambda: names), ("_supports_monitor", lambda iface: True),
+                        ("wifi_adapters", lambda: {n: {"usb": u, "mac": ""}
+                                                   for n, u in usb.items()})):
+        monkeypatch.setattr(kismet_monitor, name, value)
+    registry = get_interface_registry(config)
+    assert registry.claim("wlan0", "mgmt", mode="ap", label="hotspot")[0]
+    assert kismet_monitor.detect_adapter(config) == "wlan1"
+    assert registry.claim("wlan1", "other", label="a scan")[0]
+    assert kismet_monitor.detect_adapter(config) == "wlan0"     # so that the reason names it
+    # borrowed by a radio feature: in monitor mode, so it is not in the list
+    registry.release("wlan0", "mgmt")
+    assert registry.claim("wlan0", f"{LOAN}find")[0]
+    del usb["wlan0"]
+    assert kismet_monitor.detect_adapter(config) == "wlan0"
+
+
 # --------------------------------------------------------------------------- #
 # the step blue.ear_check
 # --------------------------------------------------------------------------- #
@@ -381,7 +402,7 @@ def test_kismet_alone(tmp_path, monkeypatch, at_home):
     said = _run(ctx)
     assert set(_ears(said)) == {"adapter", "link"}
     assert said["why"] == "The big antenna was not part of this scan."
-    assert hearing.said(said)[0] is False                  # 7 seconds carry no calm sentence
+    assert hearing.said(said) is None                      # no step has read the alarms
 
 
 def test_nothing_to_measure_is_a_step_that_was_skipped(tmp_path, monkeypatch, at_home):
@@ -456,7 +477,8 @@ def test_no_finding_while_the_box_was_carried_or_something_disturbs(
 def test_two_senders_or_too_short_a_time_give_no_number(tmp_path, monkeypatch, at_home):
     ctx = _scan(monkeypatch, tmp_path, .5, heard=11000, told=None)
     said = _run(ctx)
-    assert "two senders use its address" in said["why"] and _ears(said)["board"]["share"] is None
+    assert "two senders may use its address" in said["why"]
+    assert _ears(said)["board"]["share"] is None
     ctx = _scan(monkeypatch, tmp_path, .5, heard=40, wanted=80, seconds=8, told=None)
     assert _run(ctx)["why"] == "Too short to say."
 

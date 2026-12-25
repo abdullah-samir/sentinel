@@ -16,6 +16,7 @@ from core.radio.beacons import Tally
 from core.radio.ears_check import AHEAD, SECONDS, Check
 from core.radio.files import number
 from core.radio.known import Point
+from core.radio.link import Reading
 from core.radio.parts import Answer
 
 KEEP = 5
@@ -24,22 +25,25 @@ REFUSED_S = 600.0                          # so long it is said why no adapter w
 SWEEP_PASSES, SWEEP_WITHIN = 8, 20.0       # one sweep of the small radios belongs to a check
 SURE = 100                                 # calls that were due before a number is shown
 NOT_FREE = "The USB adapter is not free now. Try again in a moment."
-TWO_SENDERS = "More calls came than one router can send: two senders use its address. See Wi-Fi " \
-              "alarms."
-NO_CHECK = {"running": False, "at": 0, "by": "", "rows": [], "best": "", "cut": "", "words": ""}
+TWO_SENDERS = "These calls cannot all come from one router: two senders may use its address. " \
+              "See Wi-Fi alarms."
+ELSEWHERE_DB = 10                          # the link's strength moved so far: another place
+NO_CHECK = {"running": False, "at": 0, "clock": "", "by": "", "rows": [], "best": "", "cut": "",
+            "words": ""}
 
 
 class Checks:
     def __init__(self, box, key: str, router_talks: Callable[[str], bool],
-                 kept: Callable[[], None]) -> None:
+                 kept: Callable[[], None], link: Callable[[], Optional[Reading]]) -> None:
         """``router_talks``: does the Pi's own connection prove that this access point sends?
-        ``kept``: there is a new check to store."""
+        ``kept``: there is a new check to store. ``link``: the Pi's connection as last read."""
         self._box, self._key = box, key
-        self._router_talks, self._kept = router_talks, kept
+        self._router_talks, self._kept, self._link = router_talks, kept, link
         self.now: Optional[Check] = None
         self.compare: dict = NO_CHECK      # the last one, or that one runs
         self.last: List[dict] = []         # the complete ones, the newest first
         self._made: Optional[float] = None         # steady: when the newest was, if since the start
+        self._place: Optional[Reading] = None      # ... and the connection at that moment
         self._refused: Tuple[float, str] = (-REFUSED_S, "")
         self._sweep_by = 0.0
         self._quick: Tuple[int, List[dict]] = (-1, [])
@@ -106,7 +110,9 @@ class Checks:
             self._keep(check)
 
     def _ended(self, check: Check, **result: Any) -> None:
-        self.compare = {**NO_CHECK, "at": round(self._box.now(), 1), "by": check.by, **result}
+        now = self._box.now()
+        self.compare = {**NO_CHECK, "at": round(now, 1), "clock": hearing.clock(now),
+                        "by": check.by, **result}
 
     def _keep(self, check: Check) -> None:
         rows, best = check.rows(self._box.mono()), check.best()
@@ -114,7 +120,7 @@ class Checks:
             rows, best, check.deaf_adapter, self._router_talks(check.bssid)))
         self._refused = -REFUSED_S, ""
         if any(r["share"] for r in rows):          # else it says nothing about the ears
-            self._made = self._box.mono()
+            self._made, self._place = self._box.mono(), self._link()
             self.last = [{"at": self.compare["at"], "rows": rows, "best": best,
                           "channel": check.channel,
                           "seconds": round(check.ended - check.begun)}, *self.last][:KEEP]
@@ -154,12 +160,20 @@ class Checks:
         row = next((r for r in check["rows"] if r["key"] == "adapter"), None)
         if row is None or row["share"] is None:
             return None, False
-        # the time of day may have been set since; the steady clock knows better
-        ago = self._box.mono() - self._made if self._made is not None else \
-            abs(self._box.now() - check["at"])
+        # after a restart nobody knows where the box has been since
+        here = self._made is not None and self._box.mono() - self._made <= FRESH_S \
+            and not self._box.carried() and not self._moved()
         return {**row, "at": check["at"], "channel": check["channel"], "seconds": check["seconds"],
                 "lonely": not any(r["share"] for r in check["rows"] if r is not row)}, \
-            ago <= FRESH_S
+            here
+
+    def _moved(self) -> bool:
+        """Does the Pi's connection say that the box is not where it was checked? Without one at
+        that time it cannot tell."""
+        then, now = self._place, self._link()
+        return bool(then and then.connected and now) and (
+            not now.connected or now.bssid != then.bssid
+            or abs((now.signal or 0) - (then.signal or 0)) >= ELSEWHERE_DB)
 
     @property
     def refused(self) -> str:
@@ -185,7 +199,7 @@ def _whole(check: dict) -> dict:
                      "signal": protocol.strength(r["signal"]),
                      "networks": protocol.whole(r["networks"])})
     at, seconds = number(check["at"]), protocol.whole(check["seconds"])
-    if at is None or seconds is None or len(rows) not in (1, 2) \
+    if at is None or not 0 <= at < 4e9 or seconds is None or len(rows) not in (1, 2) \
             or check["best"] not in ("", "board", "adapter"):
         raise ValueError("not a check")
     return {"at": at, "rows": rows, "best": check["best"],

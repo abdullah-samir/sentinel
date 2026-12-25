@@ -24,8 +24,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from core import esp_link
 from core.module import Manifest, Module
 from core.radio import client, hearing, history, known, link, record
+from core.radio.ears_checks import TWO_SENDERS
 from core.radio.ears_math import TOO_MANY
-from core.radio.ears_view import NAMES
+from core.radio.ears_view import NAMES, WEAKER
 from core.radio.files import number
 from core.radio.part_ears import PROVEN
 from core.registry import register
@@ -97,7 +98,8 @@ class EarCheck(Module):
         if not ears:
             self._skip(ctx, "no radio of the box listened in this scan")
             return
-        store_record(store, ears, _why(board, bool(rf), live), since, until, before, sweep)
+        store_record(store, ears, _why(board, bool(rf), live), since, until, before, sweep,
+                     _listened(rf) if rf else None)
         self._tell(ctx, ears)
         if board and self._deaf(config, board, since, live):
             self._report(ctx, board)
@@ -171,7 +173,7 @@ class EarCheck(Module):
 def _row(key: str, **more) -> dict:
     return {"key": key, "name": NAMES[key], "channel": None, "seconds": None, "heard": None,
             "wanted": None, "share": None, "about": False, "signal": None, "worst": None,
-            "words": "", **more}
+            "words": "", "weaker": "", **more}
 
 
 def _whole(value: Any) -> Optional[int]:
@@ -187,22 +189,27 @@ def board_row(counted: Optional[dict], rf: Mapping[str, Any]) -> Optional[dict]:
     if heard is not None and wanted:
         share = counted.get("share")
         n = hearing.of_100(share)
-        words = ("More calls came than one router can send: two senders use its address."
-                 if n is None and heard > TOO_MANY * wanted + 3 else
+        words = (TWO_SENDERS if n is None and heard > TOO_MANY * wanted + 3 else
                  "Too short to say." if n is None else hearing.words(share) + "."
                  + ("" if PROVEN else " This count is new and not proven yet."))
         return _row("board", channel=_whole(counted.get("channel")),
                     seconds=_whole(counted.get("seconds")) or 0, heard=heard, wanted=wanted,
                     share=None if n is None else share, signal=_whole(counted.get("signal")),
-                    worst=counted.get("worst"), words=words)
-    channels = rf.get("wifi_channels_heard") or []
-    seconds = rf.get("heard_seconds")
-    if seconds is None and channels:                 # read over the network: only asked
-        seconds = rf.get("window_seconds")
-    if not _whole(seconds):
+                    worst=counted.get("worst"), words=words,
+                    weaker=str(counted.get("weaker") or ""))
+    channels, seconds = rf.get("wifi_channels_heard") or [], _listened(rf)
+    if not seconds:
         return None
     return _row("board", channel=channels[0] if len(channels) == 1 else None,
-                seconds=_whole(seconds), words="Your router's calls were not counted.")
+                seconds=seconds, words="Your router's calls were not counted.")
+
+
+def _listened(rf: Mapping[str, Any]) -> int:
+    """The seconds in which the sensor step read what the big antenna reports."""
+    seconds = rf.get("heard_seconds")
+    if seconds is None and rf.get("wifi_channels_heard"):    # read over the network: only asked
+        seconds = rf.get("window_seconds")
+    return _whole(seconds) or 0
 
 
 def adapter_row(beacons: Optional[Mapping[str, dict]], recorded: Optional[Mapping[str, float]],
@@ -274,16 +281,22 @@ def _why(board: Optional[dict], asked: bool, live: client.Live) -> str:
 
 
 def store_record(store, ears: List[dict], why: str, since: float, until: float,
-                 before: Optional[dict], sweep: Optional[hearing.Sweep]) -> None:
+                 before: Optional[dict], sweep: Optional[hearing.Sweep],
+                 alarms_s: Optional[int]) -> None:
+    """``alarms_s``: so long its alarms were read, None when no step of this scan did."""
+    board = next((e for e in ears if e["key"] == "board"), {})
     share = {e["key"]: e.get("share") for e in ears}
     data = {"state": "ok", "why": why, "headline": "Not counted in this scan", "level": "none",
-            "since": since, "until": until, "watched": "board", "before": before, "ears": ears,
+            "since": since, "until": until, "watched": "board",
+            "alarms_s": alarms_s, "before": before, "ears": ears,
             "sweep": sweep._asdict() if sweep else None}
     if share.get("board") is not None:
         data["headline"], data["level"] = hearing.headline(share["board"]), \
             hearing.level(share["board"])
-        if data["level"] == "good" and hearing.said(data)[0] is not True:
-            data["level"] = "note"                   # a hole, or it listened only for a while
+        if data["level"] == "good" and board["weaker"]:
+            data["headline"] = WEAKER
+        if data["level"] == "good" and (hearing.said(data) or (True,))[0] is not True:
+            data["level"] = "note"                   # a hole, weaker, or only for a while
     elif share.get("adapter") is not None:
         data["headline"] = f"USB adapter: {hearing.about(share['adapter'])}"
     record.put(store, KEY, data, until)

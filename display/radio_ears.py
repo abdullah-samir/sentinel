@@ -74,7 +74,7 @@ class EarsPanel(RadioPart):
         if check.get("running"):
             return self._running(ears, check, m, clock)
         age = clock.now.timestamp() - number(check.get("at"), 0.0)
-        rows = _dicts(check.get("rows")) if -60 < age < RESULT_S else []
+        rows = _dicts(check.get("rows")) if -60 < age < RESULT_S and not _over(check, v) else []
         main = next((e for e in ears if e.get("key") == v.get("main")
                      and _of_100(e) is not None), None)
         shown, note, why = rows, _note(check, rows, v, clock.now), _why(v, main)
@@ -152,6 +152,15 @@ def _of_100(e: dict) -> Optional[int]:
     """The number people see. The rows of a check that is over have only their share."""
     n = e["of100"] if "of100" in e else hearing.of_100(e.get("share"))
     return n if type(n) is int and 0 <= n <= 100 else None
+
+
+def _over(check: dict, v: dict) -> bool:
+    """The big antenna heard well in the check, and by now it hears badly or has nothing to
+    hear: then the old numbers must not stand above the present ones."""
+    was, now = (next((e for e in _dicts(x.get(k)) if e.get("key") == "board"), {})
+                for x, k in ((check, "rows"), (v, "ears")))
+    return (_of_100(was) or 0) >= hearing.HALF and (now.get("level") == "warn"
+                                                    or v.get("main") is None)
 
 
 def _name(e: dict, ears: Sequence[dict]) -> str:
@@ -334,7 +343,7 @@ def _note(check: dict, rows: Sequence[dict], v: dict, now: datetime) -> List[Blo
         words = ""
     if len(rows) > 1:
         words += (f" Both in the same minute, at {_when({**check, 'by': 'check'}, now)[0]}. "
-                  "Networks: how many each ear hears on this channel.")
+                  "Networks: how many each ear hears well.")
     if not rows or not words:
         return []
     deaf = any(_of_100(r) == 0 for r in rows)

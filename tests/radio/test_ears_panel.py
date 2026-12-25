@@ -104,7 +104,7 @@ def test_number_sentence_and_advice_stand_in_one_card_above_the_action(share, do
     assert names[:2] == ["main", "check"] and "why" not in names
 
 
-@pytest.mark.parametrize("words", [one for pair in ears_view._SCAN.values() for one in pair])
+@pytest.mark.parametrize("words", [one for pair in ears_view._CHECK.values() for one in pair])
 def test_the_sentences_about_a_scan_take_three_lines_at_most(words):
     assert len(wrap(words, w.INNER, "text", 10)) <= radio_ears.LINES
 
@@ -148,7 +148,8 @@ def test_what_is_wrong_with_a_small_radio_is_said_once():
 
 
 def test_without_a_number_the_headline_explains_the_sentence():
-    assert "Your Wi-Fi is gone since 14:02 So there is nothing to count." in _words("gone")
+    assert "Router not heard since 14:02 It is off, on another channel or too far away." \
+        in _words("gone")
     assert "5 GHz only The ears of the box hear 2.4 GHz." in _words("5-ghz")    # not said twice
 
 
@@ -419,7 +420,7 @@ def test_today_without_the_addition_a_check_gives_the_number(tmp_path):
     lab.finish("adapter ears")
     lab.run(2)
     names, words = _sheet(lab)
-    assert names[:2] == ["main", "check"] and "A scan hears well here." in words
+    assert names[:2] == ["main", "check"] and "The USB adapter hears well here." in words
     assert "Check again" in words
 
 

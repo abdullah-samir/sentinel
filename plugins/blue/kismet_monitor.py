@@ -38,7 +38,7 @@ from core.registry import register
 from core.schema import Severity
 from core.kismetdb import parse_kismetdb
 from core.sensor import EngineRun, run_engine
-from core.state import (LOAN_WAIT, default_route_iface, get_interface_registry,
+from core.state import (LOAN, LOAN_WAIT, default_route_iface, get_interface_registry,
                         interface_safety_check, ssh_iface)
 
 log = logging.getLogger("sentinel.kismet_monitor")
@@ -109,10 +109,11 @@ def _supports_monitor(iface: str) -> bool:
 
 def detect_adapter(config) -> Optional[str]:
     """A free, monitor-capable adapter that is NOT the default-route / SSH
-    interface. An explicit kismet_interface pin is honored (still safety-checked
-    later). Capability-based — never by name: names change at every start, so the
-    built-in radio is told by not being USB. While the Pi's connection is lost, the
-    adapter that carried it is left alone: it is trying to come back."""
+    interface; when all of them are in use the first one, so that the reason names it.
+    An explicit kismet_interface pin is honored (still safety-checked later).
+    Capability-based — never by name: names change at every start, so the built-in
+    radio is told by not being USB. While the Pi's connection is lost, the adapter
+    that carried it is left alone: it is trying to come back."""
     pin = (getattr(config, "kismet_interface", "") or "").strip()
     if pin:
         return pin
@@ -120,15 +121,21 @@ def detect_adapter(config) -> Optional[str]:
     ssh = ssh_iface()
     lost = "" if route else known.uplink_mac(config)
     adapters = wifi_adapters() if route or lost else {}    # else only the name can warn us
+    held, first = get_interface_registry(config).reservations(), None
     for iface in _wifi_ifaces():
         about = adapters.get(iface)       # None: nothing is known but its name
-        built_in = not about["usb"] if about else iface == "wlan0"
+        # what a radio feature has borrowed is a USB adapter (and in monitor mode: not listed)
+        lent = str(held.get(iface, {}).get("run_id") or "").startswith(LOAN)
+        built_in = not about["usb"] if about else iface == "wlan0" and not lent
         if iface in (route, ssh) or built_in or (
                 about and lost and about["mac"].upper() == lost):
             continue                      # never the uplink / SSH / built-in
         if _supports_monitor(iface):
-            return iface
-    return None
+            if interface_safety_check(iface, route_fn=lambda: route, ssh_fn=lambda: ssh,
+                                      config=config, lent_is_free=True)[0]:
+                return iface
+            first = first or iface
+    return first
 
 
 def _own_points(config) -> Dict[str, Optional[int]]:

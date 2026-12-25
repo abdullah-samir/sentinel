@@ -24,6 +24,9 @@ FLOOR = 0.2                                # the quietest tenth of the channels 
 APART, BUSY = 0.25, 0.1                    # the two modules differ so much, in blocks of 5 MHz,
 #                                            while at least one is busier than this
 RATE_ROWS = 36                             # rows of the diary (six hours) before "usual" counts
+DEAF_AFTER, OTHER_HEARS = 3, 10            # sweeps in a row in which a small radio had no hit,
+#                                            while the other one had some on so many channels
+_MEANS = ", so this means something"
 
 
 def of_100(share) -> Optional[int]:
@@ -92,7 +95,7 @@ def nothing_heard(what: str, share: Optional[float], seconds: Optional[float],
     may = can_say_nothing_heard(share, seconds, window)
     if may:
         return f"No {what} was heard{on} in {span(heard_for)}. The {ear} " + (
-            f"heard {n} of 100 calls of your router, so this means something." if n >= WELL
+            f"heard {n} of 100 calls of your router{_MEANS}." if n >= WELL
             else f"missed {100 - n} of 100 calls of your router: a short one can have been "
             "missed.")
     if may is None:
@@ -114,15 +117,24 @@ def said(record: Optional[dict], what: str = "Wi-Fi attack"
     """From ``stats["radio"]["ears"]`` of a run or the live view: (True: the calm words may
     stand; None: only without a green sign; False: not at all, and the sentence that belongs
     there). It speaks for the ear that watched for attacks, never for another one. None as a
-    whole: there is no record, the caller keeps the words it had before."""
-    if not isinstance(record, dict) or not isinstance(record.get("ears"), list):
+    whole: there is no record, or no step of that scan read the alarms (``alarms_s`` None): the
+    caller keeps the words it had before."""
+    if not isinstance(record, dict) or not isinstance(record.get("ears"), list) \
+            or record.get("alarms_s", 0) is None:
         return None
-    ear = next((e for e in record["ears"] if isinstance(e, dict)
-                and e.get("key") == (record.get("watched") or "board")), None)
-    if ear is None or not _seconds(ear.get("seconds")):
-        return False, f"No ear listened long enough to say whether there was a {what}."
+    ear = _watching(record)
+    nobody = f"so nobody can say whether there was a {what}."
+    if ear is None:
+        return False, f"The big antenna did not listen, {nobody}"
+    if ear.get("state") == "unavailable":
+        return False, f"The big antenna is not listening now, {nobody}"
+    if ear.get("seconds") is None:             # it listens, only its calls are not counted
+        return None, "How much the big antenna misses is not known."
+    seconds = _seconds(ear["seconds"])
+    if "alarms_s" in record:                   # counted longer than its alarms were read
+        seconds = min(seconds, _seconds(record["alarms_s"]))
     window = _seconds(record.get("until")) - _seconds(record.get("since"))
-    args = ear.get("share"), ear.get("seconds")
+    args = ear.get("share"), seconds
     may = can_say_nothing_heard(*args, window)
     sentence = nothing_heard(what, *args, ear.get("channel"), window)
     hole = ear.get("worst")
@@ -131,12 +143,33 @@ def said(record: Optional[dict], what: str = "Wi-Fi attack"
         may, sentence = None, (f"{sentence} Except from {clock(hole.get('from'))} to "
                                f"{clock(hole.get('to'))}: then we could not hear well enough "
                                "to say.")
+    if may and ear.get("weaker"):              # every call is heard, but distant devices are lost
+        may, sentence = None, f"{sentence.replace(_MEANS, '')} {ear['weaker']}"
     return may, sentence
+
+
+def shown(record: Optional[dict], what: str = "Wi-Fi attack") -> Optional[Tuple[str, str]]:
+    """The colour that goes with :func:`said`, for every place that shows one: "well" (green),
+    "open" (no colour), "bad" (amber: it was measured that more than half is missed), and the
+    sentence. None: nothing is known about the big antenna, the caller keeps its own words."""
+    told = said(record, what)
+    ear = _watching(record) if told else None
+    if ear is None:
+        return None
+    n = of_100(ear.get("share"))
+    return ("well" if told[0] else "bad" if told[0] is False and n is not None and n < HALF
+            else "open"), told[1]
+
+
+def _watching(record: dict) -> Optional[dict]:
+    """The row of the ear that watched for attacks."""
+    return next((e for e in record["ears"] if isinstance(e, dict)
+                 and e.get("key") == (record.get("watched") or "board")), None)
 
 
 # --- the two small radios ----------------------------------------------------------------- #
 class Sweep(NamedTuple):
-    """``believe`` None: it cannot be judged. ``kind``: ok | none | narrow | one | differ |
+    """``believe`` None: it cannot be judged. ``kind``: ok | none | narrow | one | deaf | differ |
     everywhere (the box itself, most likely) | disturbed (a real one, see jam) | unclear."""
     believe: Optional[bool]
     kind: str
@@ -162,6 +195,9 @@ def sweep(frames: Sequence[dict], beacons: Optional[float] = None,
     silent = sorted({m.id for s in whole for m in s.modules if not m.ok})
     if silent:
         return Sweep(None, "one", f"Small radio {silent[0]} does not answer. Check its wires.")
+    quiet = deaf([b for b in map(busy, whole) if tells(b)])
+    if quiet is not None:
+        return Sweep(None, "deaf", f"Small radio {quiet} hears nothing. Check its antenna.")
     each = _joined(whole)
     if len(each) == 2:
         a, b = map(_blocks, each)
@@ -185,6 +221,25 @@ def sweep(frames: Sequence[dict], beacons: Optional[float] = None,
     if as_ever is None:
         return Sweep(None, "unclear", f"{_EVERYWHERE}. Whether that is true cannot be told now.")
     return Sweep(True, "disturbed", f"{_EVERYWHERE}. See Jamming alarm.")
+
+
+def busy(read: Optional[band.Sweep]) -> Dict[int, int]:
+    """Radio -> channels with hits; {} unless the sweep was whole and both radios worked."""
+    return {m.id: sum(share > 0 for share in m.shares.values()) for m in read.modules} \
+        if read and read.whole and len(read.working) == len(read.modules) == 2 else {}
+
+
+def tells(channels: Dict[int, int]) -> bool:
+    """Can this sweep show that a small radio is deaf, or that none is? Not a quiet band."""
+    return bool(channels) and (max(channels.values()) >= OTHER_HEARS or all(channels.values()))
+
+
+def deaf(sweeps: Sequence[Dict[int, int]]) -> Optional[int]:
+    """The small radio that had no hit in the last sweeps (each :func:`busy` and
+    :func:`tells`). It answers like a sound one; only its silence beside it gives it away."""
+    last = sweeps[-DEAF_AFTER:]
+    return next((n for n in last[-1] if not any(s.get(n, 1) for s in last)), None) \
+        if len(last) == DEAF_AFTER else None
 
 
 def _joined(sweeps: Sequence[band.Sweep]) -> List[Dict[int, float]]:

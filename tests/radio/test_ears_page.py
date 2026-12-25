@@ -53,7 +53,7 @@ def _adapter(n=None, **more) -> dict:
         return _ear("adapter", "USB adapter", **{"small": "not checked yet", **more})
     return _ear("adapter", "USB adapter", **{
         "state": "ok", "level": hearing.level(n / 100), "of100": n, "value": "",
-        "words": "A scan hears well here.", "heard": round(5.86 * n), "wanted": 586,
+        "words": "The USB adapter hears well here.", "heard": round(5.86 * n), "wanted": 586,
         "share": n / 100, "seconds": 60, "signal": -61, "at": NOW - 5 * MIN, "by": "check",
         "networks": 9, **more})
 
@@ -84,14 +84,15 @@ def _view(*ears, n=None, **more) -> dict:
 
 
 BOTH = _counted(.97, .81, best="board")
-SCANNING = {"short": "a scan is running", "words": "A scan is running and needs the USB adapter. "
-                                                   "Check again when it has ended."}
+SCANNING = {"short": "a scan is running", "words": "A scan is running. Check "
+                                                   "again when it has ended."}
 STATES = {
     "well": _view(_board(97), SCAN, n=97, checks=[
         BOTH, _counted(None, .62, at=NOW - 2 * HOUR), _counted(1.0, .999, at=NOW - 3 * 86400)]),
     "badly": _view(_board(31, signal=-88), _adapter(81), n=31, why="Check the antenna's plug."),
     "result": _view(_board(97), _adapter(81), n=97, checks=[BOTH], compare={
-        **NO_CHECK, **BOTH, "words": "The big antenna hears your router better here."}),
+        **NO_CHECK, **BOTH, "clock": "14:06",
+        "words": "The big antenna hears your router better here."}),
     "alike": _view(_board(99), _adapter(98), n=99, compare={
         **NO_CHECK, **_counted(.99, .98), "words": "Both hear the router equally well here. "
                                                    "Check again farther from it."}),
@@ -106,7 +107,7 @@ STATES = {
     "today": _view(_board(), _adapter(), state="waiting", headline="Not checked yet", main=None,
                    why="The big antenna needs the radio addition on the board. The USB adapter "
                        "counts in a check without it."),
-    "today, checked": _view(_board(), _adapter(97), headline="A scan hears well: 97 of 100",
+    "today, checked": _view(_board(), _adapter(97), headline="USB adapter hears well: 97 of 100",
                             level="good", main="adapter", say="", compare={
                                 **NO_CHECK, **_counted(None, .97)}),
     "silent": _view(_board(small="silent since 14:02", words="Silent since 14:02."), _adapter(81),
@@ -179,15 +180,15 @@ def _words(html: str) -> str:
                                "asked 12 min ago", "97 of 100, 14 networks 81 of 100, 9 networks",
               "2 h ago – 62 of 100, 9 networks", "3 days ago 100 of 100, 14 networks 99 of 100"]),
     ("badly", ["Check the antenna's plug.", "31 of 100", "“No alarm” means little here."]),
-    ("result", ["Checked: big antenna 97 of 100, USB adapter 81 of 100. The big antenna hears "
-                "your router better here.", "check 5 min ago · 475 of 586 calls · −61 dBm · "
-                                            "9 networks heard on this channel"]),
+    ("result", ["Checked at 14:06: big antenna 97 of 100, USB adapter 81 of 100. The big "
+                "antenna hears your router better here.", "check 5 min ago · 475 of 586 calls · −61 dBm · "
+                                            "9 networks heard well"]),
     ("alike", ["Both hear the router equally well here."]),
     ("nobody", ["Checked: big antenna 0 of 100, USB adapter 0 of 100. No ear hears your router."]),
     ("cut", ["Stopped after 23 s: a scan has begun.", SCANNING["words"]]),
     ("running", ["Checking all ears", "A check is running. It takes about a minute."]),
     ("today", ["Not checked yet", "Needs the addition", "Not checked yet"]),
-    ("today, checked", ["A scan hears well: 97 of 100", "Checked: USB adapter 97 of 100."]),
+    ("today, checked", ["USB adapter hears well: 97 of 100", "Checked: USB adapter 97 of 100."]),
     ("silent", ["The board is silent", "Silent since 14:02", "81 of 100"]),
     ("busy radios", ["Not on Wi-Fi", "In use", "Asked when they rest.", "about 8 of 10"]),
     ("no router", ["Which Wi-Fi is yours?", "No number", "Sentinel does not know yet"]),
@@ -528,8 +529,8 @@ def test_what_the_real_engine_shows_fits_the_page(web, tmp_path, addition):
         assert _alike(words) == _alike(served), name
         assert view["headline"].replace("\xa0", " ") in served and "None" not in served, name
         assert all(e["words"] in served for e in view["ears"]), name
-    assert re.search(r"Checked: (big antenna 9\d of 100, )?USB adapter [78]\d of 100", out["seen"][
+    assert re.search(r"Checked at \d\d:\d\d: (big antenna 9\d of 100, )?USB adapter [78]\d of 100", out["seen"][
         names.index("checked")])
-    assert ("Checked: big" in out["seen"][names.index("checked")]) == addition
+    assert (": big antenna" in out["seen"][names.index("checked")]) == addition
     assert re.fullmatch(r"\d+ s left\.|Almost done\.", out["runs"][0])
     assert re.fullmatch(r"[78]\d of 100", out["runs"][1]) and " calls · −" in out["runs"][2]

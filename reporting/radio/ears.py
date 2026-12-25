@@ -55,10 +55,14 @@ def _lead(data: dict, board: Optional[dict], alarmed: bool) -> str:
         why = why.replace("the big antenna missed", "it missed")
         return f"The big antenna listened for {listened}. {why}"
     near = " Put the box nearer to the router and scan again." if n < hearing.HALF else ""
+    said = hearing.said(data)
+    if said is None and not alarmed:
+        return f"The big antenna heard {n} of 100 calls of your router in {listened}. This scan " \
+               f"did not read its alarms.{near}"
     if alarmed:
         more = " There can have been more than this scan reports." if n < hearing.WELL else ""
         return f"The big antenna heard {n} of 100 calls of your router in {listened}.{more}{near}"
-    return f"{hearing.said(data)[1]}{near}"
+    return f"{said[1]}{near}"
 
 
 def _heard(e: dict) -> str:

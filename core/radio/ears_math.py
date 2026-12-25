@@ -110,8 +110,9 @@ class Ear:
             for kept in (self._rows, self._last, self._silent, self._clock, self._jumps):
                 kept.pop(bssid, None)
         for p in said.points:
-            if p.bssid in own and p.heard and p.clock_us is not None:
-                self._check_clock(p.bssid, p.clock_us, p.at_ms or up, mono)
+            # without the moment of that call the two clocks cannot be compared
+            if p.bssid in own and p.heard and None not in (p.clock_us, p.at_ms):
+                self._check_clock(p.bssid, p.clock_us, p.at_ms, mono)
         return tallies
 
     def _check_clock(self, bssid: str, clock_us: int, at_ms: int, mono: float) -> None:
@@ -123,7 +124,8 @@ class Ear:
         if abs(by_board - by_router) <= CLOCK_SLACK_S + CLOCK_DRIFT * abs(by_board):
             self.was_on(bssid, before_last=True)              # it went on: we were deaf
             return
-        self._jumps.setdefault(bssid, deque(maxlen=JUMPS)).append(mono)
+        if clock_us / 1e6 > by_board + CLOCK_SLACK_S:         # else it only began again
+            self._jumps.setdefault(bssid, deque(maxlen=JUMPS)).append(mono)
         rows = self._rows.get(bssid)
         while rows and rows[-1].mono >= old[2]:               # since it was last heard before
             rows.pop()

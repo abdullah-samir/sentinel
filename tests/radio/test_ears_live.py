@@ -196,7 +196,7 @@ def test_a_hole_is_named_and_takes_the_green_away():
 
 def test_no_record_leaves_the_words_of_before():
     assert hearing.said(None) is None and hearing.said({}) is None
-    assert hearing.said(_record())[0] is False
+    assert hearing.said({**_record(share=.9, seconds=10800), "alarms_s": None}) is None
 
 
 def _sweep(scene: str = "", without: int = 0, passes: int = 12, **module) -> dict:
@@ -355,7 +355,7 @@ def test_a_router_that_is_off_is_not_blamed_on_the_ear(tmp_path):
     _no_link(lab)
     lab.run(60)
     v = lab.view("ears")
-    assert v["headline"] == f"Your Wi-Fi is gone since {hearing.clock(START + 300)}"
+    assert v["headline"] == f"Router not heard since {hearing.clock(START + 300)}"
     assert (v["level"], v["state"], _row(lab)["share"]) == ("none", "waiting", None)
     assert _window(lab, 360)["share"] > .95
 
@@ -367,7 +367,7 @@ def test_a_look_at_the_link_from_before_the_silence_proves_nothing(tmp_path):
     for ago in range(0, 60):                      # the driver still says "connected" a while
         lab.reading = Reading(True, sim.ROUTER, signal=-53, inactive_ms=1000 * ago)
         lab.run(1)
-    assert "gone since" in lab.view("ears")["headline"]
+    assert "not heard since" in lab.view("ears")["headline"]
     assert _window(lab, 360)["share"] > .95
 
 
@@ -379,7 +379,7 @@ def test_a_neighbour_that_comes_and_goes_does_not_change_the_story(tmp_path):
     headline = lab.view("ears")["headline"]
     lab.air.radios[sim.NEIGHBOUR].on = False
     lab.run(60)
-    assert lab.view("ears")["headline"] == headline and "gone since" in headline
+    assert lab.view("ears")["headline"] == headline and "not heard since" in headline
 
 
 def test_nobody_is_heard_and_nothing_proves_whose_silence_it_is(tmp_path):
@@ -399,6 +399,7 @@ def test_a_router_on_another_channel_is_named_with_both_numbers(tmp_path):
     lab.run(30)
     v = lab.view("ears")
     assert v["headline"] == "Wrong channel: Wi-Fi 11, board 6" and v["level"] == "warn"
+    assert "Set the router to channel 6" in v["why"]
     assert _row(lab)["share"] is None and v["busy"] is None        # the adapter can still count
 
 
@@ -509,7 +510,7 @@ def test_a_flood_of_calls_under_the_routers_address_gives_no_number(tmp_path):
                                      if f["t"] == "guard_beacons" else f)
     lab.run(70)
     v = lab.view("ears")
-    assert v["headline"] == "Two senders use one address" and _row(lab)["share"] is None
+    assert v["headline"] == "Maybe two senders on one address" and _row(lab)["share"] is None
     lab.board.say = said
     lab.run(80)
     assert _row(lab)["of100"] >= 95
@@ -537,8 +538,8 @@ def test_weaker_than_usual_is_said_although_every_call_is_heard(tmp_path, shift,
     assert _row(lab)["share"] > .9 and _row(lab)["usual"] == pytest.approx(-53, abs=1)
     assert v["level"] == level
     if level == "note":
-        assert v["headline"] == "Weaker than usual" and "less than usual" in v["say"]
-        assert "−78, usually −53" in v["why"].replace("−77", "−78").replace("−79", "−78")
+        assert v["headline"] == "Weaker than usual" and "means less now" in v["say"]
+        assert "−78, usually −53" in v["say"].replace("−77", "−78").replace("−79", "−78")
         lab.air.box_shift = 0
         assert lab.run(20 * 60, step=10).view("ears")["level"] == "good"
 
@@ -718,7 +719,7 @@ def test_both_ears_are_checked_in_the_same_minute(tmp_path):
     assert v["checks"][0]["rows"] == c["rows"] and v["main"] == "board"
     usb = _row(lab, "adapter")
     assert usb["by"] == "check" and usb["level"] == "note" and usb["networks"] == 2
-    assert usb["words"] == "A scan misses some here."
+    assert usb["words"] == "The USB adapter misses some here."
     assert _row(lab, "radios")["value"] == "answer"              # one sweep belongs to it
     assert [c for c in lab.board.commands if c.startswith("scan")] == ["scan 8"]
 
@@ -736,13 +737,14 @@ def test_without_the_addition_the_adapter_counts_alone(tmp_path):
     assert lab.view("ears")["headline"] == "Not checked yet"
     v = _check(lab, .97)
     n = v["ears"][1]["of100"]
-    assert v["headline"] == f"A scan hears well: {n}\u00a0of\u00a0100" and v["main"] == "adapter"
-    assert v["say"] == "A scan hears well here." and "needs the radio addition" in v["why"]
+    assert v["headline"] == f"USB adapter hears well: {n}\u00a0of\u00a0100"
+    assert v["main"] == "adapter"
+    assert v["say"] == "The USB adapter hears well here." and "needs the radio addition" in v["why"]
     assert [r["key"] for r in v["compare"]["rows"]] == ["adapter"] and not v["compare"]["words"]
     lab.run(3700, step=10)
     v = lab.view("ears")
     assert v["headline"] == f"Last check: {n}\u00a0of\u00a0100" and v["level"] == "none"
-    assert v["say"] == "A scan heard well there."
+    assert v["say"] == "The USB adapter heard well there."
     lab.restart_engine()
     lab.run(60)
     assert lab.view("ears")["checks"] == v["checks"]             # it outlasts a restart
@@ -881,6 +883,9 @@ def test_the_estimate_of_the_newest_scan_is_shown_as_one(tmp_path):
     '{"v": 1, "usual": [], "checks": [5]}', '{"v": 1, "usual": [], "checks": [{"rows": [1]}]}',
     '{"v": 1, "usual": [], "checks": [{"at": 1, "best": "", "channel": 6, "seconds": 60, "rows": '
     '[]}]}',
+    '{"v": 1, "usual": [], "checks": [{"at": 1e17, "best": "", "channel": 6, "seconds": 60, '
+    '"rows": [{"key": "adapter", "heard": 1, "wanted": 2, "share": 0.5, "signal": -50, '
+    '"networks": 1}]}]}',
     '{"v": 1, "usual": [], "checks": [{"at": 1, "best": "", "channel": 6, "seconds": 60, "rows": '
     '[{"key": "adapter", "heard": 1, "wanted": 2, "share": 7, "signal": 1, "networks": 1}]}]}'])
 def test_a_damaged_file_costs_only_what_was_in_it(tmp_path, kept):

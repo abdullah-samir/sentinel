@@ -58,7 +58,7 @@
         e.seconds < 120 ? " in " + Math.floor(e.seconds) + " s" : " in " + Math.floor(e.seconds / 60) + " min"));
     }
     if (isNumber(e.signal)) out.push(dbm(e.signal) + (isNumber(e.usual) ? ", usually " + dbm(e.usual) : ""));
-    if (isNumber(e.networks)) out.push(networks(e.networks) + " heard on this channel");
+    if (isNumber(e.networks)) out.push(networks(e.networks) + " heard well");
     return out.join(" \u00b7 ");
   }
   function find(list, key) {
@@ -101,7 +101,7 @@
       var r = find(last.rows, key);
       return r && NAMES[key] + " " + of100(r.share);
     }).filter(Boolean);
-    return said.length ? "Checked: " + said.join(", ") + "." + (last.words ? " " + last.words : "") : "";
+    return said.length ? "Checked" + (last.clock ? " at " + last.clock : "") + ": " + said.join(", ") + "." + (last.words ? " " + last.words : "") : "";
   }
   function drawChecks(checks) {
     show(at.checks, checks.length > 0);

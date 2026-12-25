@@ -36,6 +36,7 @@ WINDOW, DEAF_WINDOW = 300.0, 60.0          # the number is about the last five m
 MINUTE, STEP = 60.0, 3                     # a new number is shown once a minute, or at once
 #                                            when it has moved by so many calls of 100
 FULL_S = 30.0                              # so long without a place in the board's list
+SHORT_HOLES = (240.0, 120.0)               # seconds without hearing that a scan names, too
 OWN_MAX = 8                                # own access points on one channel
 LINES_S = 60.0                             # a line is due every ten seconds
 OTHERS_LINES = 60                          # lines (ten minutes) for the usual number of others
@@ -55,7 +56,8 @@ class EarsPart(Part):
         super().__init__(box)
         self.ear, self._round = Ear(), Round()
         self.usual, self.radios = Usual(), Radios()
-        self.checks = Checks(box, self.key, self._router_talks, self._new_check)
+        self.checks = Checks(box, self.key, self._router_talks, self._new_check,
+                             lambda: self.link)
         self.weaker: Optional[Weaker] = None
         self.main: Optional[Point] = None          # whose calls make the number
         self.own: List[str] = []                   # the own ones on the board's channel
@@ -63,7 +65,7 @@ class EarsPart(Part):
         self._line = 0.0                           # when the last line came, or none was due
         # a silence: whose is it?
         self.whose, self._quiet_from = "", None    # "" | "router" | "ear" | "unclear"
-        self._others = 0                           # foreign access points in the last line
+        self._others = 0                           # other access points in the last line
         self._usual_others: Deque[int] = deque(maxlen=OTHERS_LINES)
         self._no_place: Optional[float] = None     # since when the list has had no room
         self._since: Tuple[Optional[float], str] = (None, "")
@@ -112,10 +114,9 @@ class EarsPart(Part):
         self._line = mono
         self.checks.feed(mono, self.ear.feed(said, self.own, mono), bool(said.more))
         self.usual.hear(said.points)
-        ours = self.box.home().points
-        self._others = sum(p.heard > 0 and p.bssid not in ours for p in said.points)
         if self.main is None:
             return
+        self._others = sum(p.heard > 0 and p.bssid != self.main.bssid for p in said.points)
         if not said.more or any(p.bssid == self.main.bssid for p in said.points):
             self._no_place = None
         elif self._no_place is None:
@@ -240,9 +241,19 @@ class EarsPart(Part):
         """The access point whose calls a check counts."""
         home = self.box.home()
         there = home.link.channel if home.link else None
-        return self.main or (home.main(there) if there else None) or next(
+        return (None if self._elsewhere() else self.main) or (
+            home.main(there) if there else None) or next(
             (p for p in home.points.values() if p.channel and 1 <= p.channel <= 14
              and p.bssid not in home.own), None)
+
+    def _elsewhere(self) -> Optional[int]:
+        """The channel of the Pi's connection, when it is another one than the board's and the
+        own access point that should be on the board's was never heard: an old one."""
+        link = self.box.home().link
+        there = link.channel if link else None
+        return there if there and there != self.box.board.channel and self.main \
+            and self.whose in ("router", "unclear") \
+            and self.ear.last_heard(self.main.bssid) is None else None
 
     def _nowhere(self) -> Optional[views.Case]:
         """There is no access point that a check could count."""
@@ -271,8 +282,10 @@ class EarsPart(Part):
             return views.NO_LINES, None
         if self.ear.two_senders(main.bssid, mono):
             return views.TWO, None
+        if self._elsewhere():
+            return views.channel(self._elsewhere(), board.channel), None
         if self.whose == "router":
-            return views.gone(self._time_of(self.ear.last_heard(main.bssid))), None
+            return views.not_heard(self._time_of(self.ear.last_heard(main.bssid))), None
         if self.whose == "unclear":
             return views.NOTHING, None
         if self._no_place is not None and mono - self._no_place >= FULL_S:
@@ -322,7 +335,9 @@ class EarsPart(Part):
         checked, fresh = self.checks.adapter()
         ear = views.adapter(checked, fresh, self.scan, self.checks.refused, now)
         ears = [self._shown["board"], ear, self._shown["link"], self._shown["radios"]]
-        less = None if self.box.carried() else self.weaker
+        less = self._less()
+        if self._row and less:
+            ears[0] = {**ears[0], "weaker": views.weaker(less)}
         counted = views.of_board(self._number(), less, self._advice()) if self._row else None
         nowhere = self._nowhere() if self.box.home().ready else None
         front = views.front(nowhere or self._case, counted, checked, fresh, ear, kind, words)
@@ -335,6 +350,9 @@ class EarsPart(Part):
                 "best": self.checks.compare["best"],
                 "busy": views.busy(nowhere, self.box.home().ready, self.box.scanning()),
                 "ears": ears, "compare": self.checks.compare, "checks": self.checks.last}
+
+    def _less(self) -> Optional[Weaker]:
+        return None if self.box.carried() else self.weaker
 
     def _take_over(self, mono: float) -> None:
         """New numbers once a minute, all at the same moment, so that the open pages move no
@@ -409,8 +427,9 @@ class EarsPart(Part):
         if busy:
             return Answer(False, busy["words"])
         self._link_asked = -LINK_EVERY
-        board = self.main is not None and self._board_case() is None
-        return self.checks.begin(self._target(), board, by)
+        target = self._target()
+        board = target is self.main and self._board_case() is None
+        return self.checks.begin(target, board, by)
 
     def _window(self, since: Optional[float], until: Optional[float]) -> Answer:
         """What the board heard in exactly this time, for a scan."""
@@ -420,18 +439,32 @@ class EarsPart(Part):
         mono, now, rows = self.box.mono(), self.box.now(), []
         end = min(mono, mono - (now - until))
         seconds = max(0.0, end - (mono - (now - since)))
+        weaker = views.weaker(self._less())
         for bssid in self.own:
-            row, worst = self.ear.count(bssid, end, seconds), self.ear.worst(bssid, end, seconds)
+            row, worst = self.ear.count(bssid, end, seconds), self._hole(bssid, end, seconds)
             low = share(worst) if worst else None
             rows.append({
                 "bssid": bssid, "channel": self.box.board.channel, "heard": shown(row),
                 "wanted": row.sent, "share": _short(share(row)), "seconds": round(row.seconds),
-                "signal": row.signal, "worst": None if low is None else {
+                "signal": row.signal, "weaker": weaker if self.main and bssid == self.main.bssid
+                else "", "worst": None if low is None else {
                     "from": self._epoch(worst.mono - worst.seconds),
                     "to": self._epoch(worst.mono), "share": _short(low)}})
         known = [t for t in map(self.ear.since, self.own) if t is not None]
         return Answer(True, "", {"from": self._epoch(min(known)) if known else None,
                                  "rows": rows})
+
+    def _hole(self, bssid: str, end: float, seconds: float) -> Optional[Row]:
+        """The worst ten minutes. When they are no hole, a shorter time in which it was as good
+        as deaf: that disappears in the average of ten minutes."""
+        worst = self.ear.worst(bssid, end, seconds)
+        if worst and (hearing.of_100(share(worst)) or 0) >= hearing.HALF:
+            for span in SHORT_HOLES:
+                short = self.ear.worst(bssid, end, seconds, span)
+                n = hearing.of_100(share(short)) if short else None
+                if n is not None and n < hearing.HARDLY:
+                    return short
+        return worst
 
     # ----------------------------------------------------------------------- #
     # the end

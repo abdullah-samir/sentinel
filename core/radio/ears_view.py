@@ -41,7 +41,7 @@ class Case(NamedTuple):
         return self.aside or self.why
 
 
-START = Case("start", "", "Waiting", "Reading which Wi-Fi is yours.")
+START = Case("start", "", "Waiting", "Finding out which Wi-Fi is yours.")
 NO_ROUTER = Case("no_router", "", "Which Wi-Fi is yours?", "Sentinel does not know yet which "
                  "Wi-Fi is yours. Connect the Pi to it once.")
 FIVE_GHZ = Case("5ghz", "nothing to count", "Your Wi-Fi is on 5 GHz only", "Your Wi-Fi is on "
@@ -58,9 +58,10 @@ TRIAL = Case("trial", "on trial", "Not checked yet", "The board is trying out a 
 OFF = Case("off", "guard is off", "Radio guard is switched off", "The big antenna counts only in "
            "a check then.", state="off", row="off", aside="Radio guard is switched off, so the "
            "big antenna counts only in a check.")
-NO_LINES = Case("no_lines", "no counts come", "No counts from the board", "The board does not say "
-                "what it counts now." + WITHOUT)
-TWO = Case("two", "two senders", "Two senders use one address", TWO_SENDERS, "warn", row="ok")
+NO_LINES = Case("no_lines", "no counts come", "No counts from the board", "The board sends no "
+                "counts." + WITHOUT)
+TWO = Case("two", "two senders", "Maybe two senders on one address",
+           TWO_SENDERS, "warn", row="ok")
 NOTHING = Case("nothing", "nothing to count", "Nothing to count now", "Neither your router nor "
                "another network is heard. See Jamming alarm.")
 FULL = Case("full", "channel too full", "Too many networks to count", "The board cannot count "
@@ -68,21 +69,22 @@ FULL = Case("full", "channel too full", "Too many networks to count", "The board
 FIRST = Case("first", "first minute", "Counting the first minute", "The first number comes in "
              "half a minute.", state="learning", row="learning")
 # These say more than an old number does. The others make room for the number of a check.
-LOUD = ("no_router", "5ghz", "unplugged", "silent", "channel", "two", "gone", "nothing")
+LOUD = ("no_router", "5ghz", "unplugged", "silent", "channel", "two", "not_heard",
+        "nothing")
 
 
-def gone(since: str) -> Case:
+def not_heard(since: str) -> Case:
     """``since``: a time of day, "" when it has not been heard at all."""
-    return Case("gone", "nothing to count", f"Your Wi-Fi is gone since {since}" if since else
-                "Your Wi-Fi is not heard", "So there is nothing to count. See Wi-Fi alarms.",
-                aside=f"Your Wi-Fi is {f'gone since {since}' if since else 'not heard'}, so there "
-                "is nothing to count. See Wi-Fi alarms.")
+    why = "It is off, on another channel or too far away. See Wi-Fi alarms."
+    return Case("not_heard", "nothing to count", f"Router not heard since {since}" if since else
+                "Router not heard", why, aside=(f"Your router was last heard at {since}. "
+                                                if since else "Your router is not heard. ") + why)
 
 
 def channel(router: Optional[int], board: Optional[int]) -> Case:
     return Case("channel", "on another channel", f"Wrong channel: Wi-Fi {router}, board {board}",
                 f"Your router is on channel {router}. The big antenna hears only channel "
-                f"{board}.", "warn")
+                f"{board}. Set the router to channel {board}, or use the check.", "warn")
 
 
 def broken(key: str, small: str, base: dict) -> Case:
@@ -95,8 +97,8 @@ def broken(key: str, small: str, base: dict) -> Case:
 def busy(nowhere: Optional[Case], ready: bool, scanning: bool) -> Optional[dict]:
     """Why no check can be started now. ``nowhere``: there is no access point to count."""
     if scanning:
-        return {"short": "a scan is running", "words": "A scan is running and needs the USB "
-                "adapter. Check again when it has ended."}
+        return {"short": "a scan is running", "words": "A scan is running. Check again "
+                "when it has ended."}
     if not ready:
         return {"short": "one moment", "words": f"{START.why} Try again in a moment."}
     if nowhere:
@@ -112,7 +114,7 @@ def row(key: str, **more) -> dict:
     return {"key": key, "name": NAMES[key], "state": "waiting", "level": "none", "of100": None,
             "about": False, "value": "–", "small": "", "words": "", "heard": None,
             "wanted": None, "share": None, "seconds": None, "signal": None, "usual": None,
-            "channel": None, "at": None, "by": "", "networks": None, **more}
+            "channel": None, "at": None, "by": "", "networks": None, "weaker": "", **more}
 
 
 def dbm(n: Optional[int]) -> str:
@@ -126,12 +128,15 @@ def stamp(at: float, now: float) -> str:
         f"{then.tm_mday} {time.strftime('%b', then)}"
 
 
-_SCAN = {"Hears well": ("A scan hears well here.", "A scan heard well there."),
-         "Misses some": ("A scan misses some here.", "A scan missed some there."),
-         "Hears badly": ("A scan hears badly here. Put the box nearer.",
-                         "A scan heard badly there."),
-         "Hears almost nothing": ("A scan hears almost nothing here. Is the router on?",
-                                  "A scan heard almost nothing there.")}
+# In a check it stands still on the router's channel. In a scan it is there for seconds only, so
+# nothing here may sound as if a scan heard as much.
+_CHECK = {"Hears well": ("The USB adapter hears well here.", "The USB adapter heard well there."),
+          "Misses some": ("The USB adapter misses some here.",
+                          "The USB adapter missed some there."),
+          "Hears badly": ("The USB adapter hears badly here. Put the box nearer.",
+                          "The USB adapter heard badly there."),
+          "Hears almost nothing": ("The USB adapter hears almost nothing here. Is the router on?",
+                                   "The USB adapter heard almost nothing there.")}
 
 
 def adapter(check: Optional[dict], fresh: bool, scan: Optional[dict], refused: str,
@@ -150,7 +155,7 @@ def adapter(check: Optional[dict], fresh: bool, scan: Optional[dict], refused: s
         words, level = f"An estimate from only {round(last['seconds'])} s on your channel, an " \
                        "experiment.", "none"
     else:
-        words = _SCAN[hearing.words(share)][0 if fresh else 1]
+        words = _CHECK[hearing.words(share)][0 if fresh else 1]
         if not check["lonely"]:
             words = words.replace(" Is the router on?", "")
         level = hearing.level(share) if fresh else "none"
@@ -202,17 +207,24 @@ def _of_case(case: Case) -> Front:
     return Front(case.state, case.headline, case.level, case.why)
 
 
+WEAKER = "Weaker than usual"
+
+
+def weaker(less: Optional[Weaker]) -> str:
+    return "" if less is None else (
+        "Everything arrives weaker than usual. If the box was not moved, check the antenna's plug."
+        if less.everything else "Your router arrives weaker than usual. Was the box moved?")
+
+
 def of_board(share: float, less: Optional[Weaker], advice: str) -> Front:
     n = hearing.of_100(share)
     if less and n >= hearing.WELL:
         numbers = f"{dbm(less.now)}, usually {dbm(less.usual)}".replace("\u00a0dBm,", ",", 1)
-        return Front("ok", "Weaker than usual", "note",
-                     f"Everything arrives weaker: your router {numbers}. If the box was not "
-                     "moved, check the antenna's plug." if less.everything else
-                     f"Your router arrives weaker: {numbers}. Was the box moved?",
-                     "“No alarm” means less than usual here.", "board")
+        return Front("ok", WEAKER, "note", weaker(less),
+                     f"“No alarm” means less now: {numbers}.", "board")
     return Front("ok", hearing.headline(share), hearing.level(share),
-                 advice if n < hearing.HALF else "", hearing.meaning(share), "board")
+                 weaker(less) or (advice if n < hearing.HALF else ""), hearing.meaning(share),
+                 "board")
 
 
 def front(case: Optional[Case], number: Optional[Front], checked: Optional[dict], fresh: bool,
@@ -229,7 +241,7 @@ def front(case: Optional[Case], number: Optional[Front], checked: Optional[dict]
     if checked is not None and (fresh or case.key not in ("start", "first")):
         share, shown = checked["share"], ear["by"] == "check"      # else its row tells of a
         told = hearing.headline(share)                             # scan that was made since
-        return Front("ok", f"A scan {told[0].lower()}{told[1:]}" if fresh else
+        return Front("ok", f"USB adapter {told[0].lower()}{told[1:]}" if fresh else
                      f"Last check: {hearing.of_100(share)}\u00a0of\u00a0100",
                      hearing.level(share) if fresh else "none", case.words,
                      ear["words"] if shown else "", "adapter" if shown else None)
