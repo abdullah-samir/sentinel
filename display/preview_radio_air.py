@@ -12,10 +12,11 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from core.radio import air_words
 from core.radio.air_rules import LIKELY, MAYBE, SURE, Label
+from core.radio.air_watch import LETTERS, NOT_HEARD
 from core.radio.client import NOT_RUNNING
 from core.radio.parts import NO_BOARD, SILENT
 from display.model import Model, RadioNow
-from display.radio_air import LETTERS, AirPanel, Explain
+from display.radio_air import AirPanel, Explain
 from display.radio_parts import RadioSheet
 
 BOARD = {"open": True, "talking": True, "why": "", "channel": 6, "addition": False, "fault": ""}
@@ -62,7 +63,7 @@ def rows(*parts: Tuple[int, Optional[Callable[[int], float]]]) -> List[str]:
     """``(seconds, air)`` one after the other, the newest first; None: nobody listened."""
     rng = random.Random(7)
     return ["".join(LETTERS[sum(rng.random() < air(mhz) for _ in range(20))]
-                    if 1 <= mhz <= 80 else "-" for mhz in range(84)) if air else ""
+                    if 1 <= mhz <= 80 else NOT_HEARD for mhz in range(84)) if air else ""
             for seconds, air in parts for _ in range(seconds)]
 
 

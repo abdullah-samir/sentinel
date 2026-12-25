@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from core.radio import client
 from core.radio.air_rules import CHANNELS, centre
+from core.radio.air_watch import LETTERS, NOT_HEARD
 from core.radio.parts import Answer
 from display import parts, radio_parts
 from display import widgets as w
@@ -35,10 +36,10 @@ WIDE = 120                                  # pixels for the 84 MHz: a card from
 BARS = 20                                   # how high the bars above the picture can get
 FALL = 14                                   # rows of the picture, 2 pixels each
 NOW = 5                                     # rows that the bars are the mean of
-LETTERS = "0123456789ABCDEFGHIJK"           # in so many of 20 looks; "-" = not listened to
 HATCH = mix(CARD, LINE, .8)
 MOST = 3                                    # names that fit below the picture without scrolling
-BEGIN_S = 3.0                               # so long a start may take before we say it did not work
+BEGIN_S = 3.0                               # after a start "Listening" stands there so long, then
+                                            # the button again if the engine still shows nothing
 
 BRIGHT = "Bright = more often"
 READONLY = ("This panel is set to read-only. Start the picture on the dashboard, then it shows "
@@ -126,7 +127,8 @@ def _hatch():
 def _fall(rows: Sequence[str], still: bool):
     """The rows as one picture: a thousand small rectangles would take the Pi far longer."""
     colours, size = _FAINT if still else _BRIGHT, (CHANNELS, FALL)
-    letters = "".join(row or "-" * CHANNELS for row in rows).ljust(CHANNELS * FALL, "-")
+    letters = "".join(row or NOT_HEARD * CHANNELS for row in rows)
+    letters = letters.ljust(CHANNELS * FALL, NOT_HEARD)         # nor before the first row
     seen = Image.frombytes("RGB", size, b"".join(colours.get(c, _DARK) for c in letters))
     deaf = Image.frombytes("L", size, bytes(0 if c in colours else 255 for c in letters))
     seen = seen.resize((WIDE, FALL), Image.Resampling.BOX)
