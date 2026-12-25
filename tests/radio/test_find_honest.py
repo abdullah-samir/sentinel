@@ -307,8 +307,7 @@ class Program:
 
 
 def test_a_quiet_device_is_asked_during_the_whole_search(make):  # noqa: F811
-    """The box stops all pings of a feature for five minutes after two pieces of ten seconds
-    without answers. Find it becomes slow before that."""
+    """Slower after a while, but never not at all: it may wake up, or come into reach."""
     lab, starts = make(), []
     lab.engine.pinger = asking.Pinger(lambda args, **more: Program(lab, starts, args),
                                       lambda: lab.steady)

@@ -41,9 +41,8 @@ LOAN_S = 15.0                              # until the last loan of the adapter 
 ROUND_S, AGAIN_S = 20.0, 60.0              # without a sign, then the next own channel; the second
 #                                            where it was heard: it may only be asleep
 LINK_S = 2.0                               # the driver has no newer value before
-ASK_S, SLOW_S, HOPE_S = 0.5, 5.0, 18.0     # a look at the pings; without a sign for 18 s only one
-#                                            every 5 s: after 20 s without an answer the box
-#                                            would send no more at all for five minutes
+ASK_S, SLOW_S, HOPE_S = 0.5, 5.0, 18.0     # a look at the pings; without a sign for 18 s one
+#                                            every 5 s is enough: it is asleep or out of reach
 ENDED_S = 600.0                            # so long the end of a search is told
 FREE_EVERY, FREE_S = 30.0, 60.0            # looking for a free adapter, and what that is worth
 
