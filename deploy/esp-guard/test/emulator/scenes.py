@@ -7,6 +7,7 @@ written in README.md.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Dict, List
 
 import tape as air
@@ -43,9 +44,13 @@ ODD = [
 
 HOME = tuple(air.home(40))
 CROWD = tuple(air.crowd(12000))
+# Short frames, for a chip that has no 4 KB left to take a long one in.
+SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
        "guard_proof", "wifi_roster")
 LOUD = "beat=700 det=60"
+# The chip loses what comes while its queue is full. The emulator does so only when asked to.
+LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")
 TALKS = ("guard_status", "guard_track")
 
 SHORT = [*typed("status", "guard status"), ON, FLOOD, b"di", b"ag\n", *typed("search 10"),
@@ -110,10 +115,10 @@ def scenes() -> Dict[str, Scene]:
                                                            "port 5", "port 1", "port 200",
                                                            "search 10"), WAIT],
               "beat=700 det=100000", CROWD, settle=0.6),
-        Scene("console is busy", [ON, b"busy 4000\n" + b"guard status\n" * 3 + b"status\n" * 50
-                                  + b"z" * 211 + b"\n", *typed("status"), WAIT],
-              LOUD, CROWD, loses_input=True,
-              options=("-global", "esp32s3_soc.uart.rx-overflow=on")),
+        Scene("console is busy", [ON, FLOOD, WAIT, b"busy 4000\n" + b"guard status\n" * 3
+                                  + b"status\n" * 50 + b"z" * 211 + b"\n",
+                                  4.0, *typed("", "status"), WAIT],
+              LOUD, CROWD, options=LOSES, loses_input=9 + 16 + 5 + 10 + 256),
     ]
     for way, voice, what in (("b", "sss", "in blocks"), ("p", "sus", "with peek"),
                              ("c", "sts", "by an event"), ("d", "uuu", "waits for ever"),
@@ -125,12 +130,11 @@ def scenes() -> Dict[str, Scene]:
         every.append(Scene(f"writes with {what}", SHORT, f"{LOUD} voice={voice}", CROWD, TALKS))
     every += [
         Scene("writes into a queue of the driver", SHORT, LOUD + " buffer=1024", CROWD, TALKS),
-        Scene("no driver at all", SHORT, LOUD + " read=g voice=pwp", CROWD, loses_input=True,
-              silent=True),
+        Scene("no driver at all", SHORT, LOUD + " read=g voice=pwp", CROWD, silent=True),
     ]
-    for free in (60000, 40000, 20000, 8000):
+    for free, frames in ((60000, CROWD), (40000, CROWD), (20000, CROWD), (8000, SMALL)):
         every.append(Scene(f"{free} bytes free", [*SHORT, *COMMANDS], f"{LOUD} leave={free}",
-                           CROWD, stays_off="memory"))
+                           frames, stays_off="memory"))
     every += [
         Scene("100000 bytes free", [*SHORT, *COMMANDS], LOUD + " leave=100000", CROWD, TALKS),
         Scene("memory in small pieces", [*SHORT, *COMMANDS], LOUD + " holes=20000", CROWD,

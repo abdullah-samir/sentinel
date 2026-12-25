@@ -21,7 +21,7 @@ import re
 import zlib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import tape as air
 from chip import LINE, NO_BRAKE, Chip
@@ -40,7 +40,8 @@ SLOW = {b"wait": b'"cmd":"wait","arg":0}', b"rest": b'"cmd":"rest","arg":0}', b"
 class Scene:
     """What the stand-in does, what is typed, what is in the air."""
     name: str
-    typed: Sequence[bytes]                 # pieces, as a person or a program would send them
+    # Pieces, as a person or a program would send them. A number: seconds in which nothing is typed.
+    typed: Sequence[Union[bytes, float]]
     how: str = ""                          # see readScene() in the stand-in
     frames: Tuple[air.Frame, ...] = ()
     brings: Tuple[str, ...] = ()           # kinds of line that the addition must say
@@ -49,8 +50,14 @@ class Scene:
     settle: float = 0.25                   # seconds after each piece
     slow: float = 1.0                      # wait so many times longer for everything
     stays_off: str = ""                    # the reason that "guard on" must be refused with
-    loses_input: bool = False              # more is typed than a busy console can take
+    # More is typed than the queue of a busy console holds. How much of it gets lost is a matter
+    # of time, also without the addition: at least so many bytes must arrive.
+    loses_input: int = 0
     silent: bool = False                   # no driver on the line: the addition cannot speak
+
+    @property
+    def text(self) -> bytes:
+        return b"".join(p for p in self.typed if isinstance(p, bytes))
 
     def setting(self, key: str, other: str) -> str:
         found = re.search(rf"\b{key}=(\S+)", self.how)
@@ -106,6 +113,9 @@ def play(flash: Path, scene: Scene, joined: bool) -> Run:
         if joined and not scene.silent:    # it says that it is there before anybody asks
             chip.turn(moment, OWN_WAY, 0)
         for piece in scene.typed:
+            if not isinstance(piece, bytes):
+                chip.turn(piece * scene.slow)
+                continue
             at = len(chip.out)
             typed += piece
             chip.say(piece)
@@ -191,7 +201,7 @@ def frame_sums(frames: Sequence[air.Frame], order: Sequence[int], filter_mask: i
 def played(scene: Scene) -> List[int]:
     """Which frames of the recording the typed ``play`` and ``flood`` commands brought."""
     order: List[int] = []
-    for line in b"".join(scene.typed).replace(b"\r", b"").split(b"\n"):
+    for line in scene.text.replace(b"\r", b"").split(b"\n"):
         found = re.match(rb"(?:play|flood) (\d+)", line)
         if found:
             order += [i % len(scene.frames) for i in range(int(found.group(1)))]
@@ -265,20 +275,23 @@ def judge_old(scene: Scene, run: Run, plain: Run, sure: bytes = b"") -> List[str
             if not all_of_it.startswith(b[kind]) or bool(a[kind]) != bool(b[kind]):
                 bad.append(_difference(f"{kind}, not what the stand-in must say", all_of_it,
                                        b[kind]))
-        if a["answer"] != b["answer"]:
+        if a["answer"] != b["answer"] and not scene.loses_input:
             bad.append(_difference("answers", a["answer"], b["answer"]))
     sums, before = run.last("sums"), plain.last("sums")
     if not sums or not before:
         return bad + ["no sums"]
-    if not scene.loses_input and (sums["rx"], int(sums["rx_crc"], 16)) \
+    if scene.loses_input:
+        if sums["rx"] < scene.loses_input:
+            bad.append(f"the old console got only {sums['rx']} bytes of {len(run.typed)}")
+    # (Without a driver the system itself changes the ends of lines: compared with A only.)
+    elif not scene.silent and (sums["rx"], int(sums["rx_crc"], 16)) \
             != (len(run.typed), zlib.crc32(run.typed)):
         bad.append(f"the old console got other bytes: {sums['rx']} instead of {len(run.typed)}")
     for key in ("rx", "rx_crc", "frames", "frames_crc", "bytes", "frames2", "frames2_crc",
                 "played"):
-        if sums[key] != before[key]:
+        if sums[key] != before[key] and not (scene.loses_input and key.startswith("rx")):
             bad.append(f"{key}: {sums[key]} instead of {before[key]}")
-    if scene.frames and not re.search(rb"wifi ", b"".join(scene.typed)) \
-            and scene.setting("nocb", "0") == "0":
+    if scene.frames and b"wifi " not in scene.text and scene.setting("nocb", "0") == "0":
         for key, value in frame_sums(scene.frames, played(scene)).items():
             if sums[key] != value:
                 bad.append(f"{key} of the old callback: {sums[key]}, computed {value}")
@@ -286,6 +299,9 @@ def judge_old(scene: Scene, run: Run, plain: Run, sure: bytes = b"") -> List[str
         bad.append(f"{sums['wrong_writes']} writes gave back a wrong number")
     if not sums["heap_ok"]:
         bad.append("the heap is damaged")
+    if scene.stays_off and plain.last("x")["free"] - run.last("x")["free"] > 1500:
+        bad.append("it stayed off, but keeps memory all the same: "
+                   f"{run.last('x')['free']} bytes free instead of {plain.last('x')['free']}")
     return bad
 
 
@@ -310,7 +326,7 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
         bad.append(f"the number of frames it has seen goes down: {seen}")
     if run.unanswered:
         bad.append(f"not answered: {run.unanswered[:4]} ({len(run.unanswered)} in all)")
-    asked = b"guard on\n" in b"".join(scene.typed)
+    asked = b"guard on\n" in scene.text
     if scene.stays_off:
         if any(s["on"] for s in status):
             bad.append("it says that it is on, although it must refuse")
