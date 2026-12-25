@@ -49,10 +49,12 @@ def tests(config) -> List[dict]:
 
 def same_network(test: dict, home) -> bool:
     """Was this test made in the network where the box is now (a ``known.Home``)? The box is
-    portable, and a walk through one house says nothing about another."""
+    portable, and a walk through one house says nothing about another. Of ``points`` only the
+    first counts, the one the box was connected to: the others are also those that the owner has
+    listed in the settings, wherever he walks."""
     here = protocol.address(home.router[1])
     return bool(here and here == test["router"]
-                or home.link and home.link.bssid in test["points"])
+                or home.link and home.link.bssid in test["points"][:1])
 
 
 def newest(config, home, now: float, days: int = 30) -> Optional[dict]:

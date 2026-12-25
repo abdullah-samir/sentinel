@@ -67,16 +67,20 @@ def test_what_only_the_big_antenna_heard_is_heard():
 @pytest.mark.parametrize("heard, headline, level", [
     ((-60, -80, None), "Weak at 2 of 3 spots", "note"),
     ((-60, -70), "Fair at 1 of 2 spots", "note"),
-    ((-60, -45), "Strong at all 2 spots", "good"),
+    ((-60, -45), "Strong at both spots", "good"),
+    ((-60, -45, -52), "Strong at all 3 spots", "good"),
+    ((-60, -61, -62), "Strong at all 3 spots", "note"),    # was the box carried at all?
     ((-60,), "Strong at 1 spot", "good"),
     ((-60, "?"), "Strong at 1 of 2 spots", "note"),
-    ((-60, "scan"), "Strong at 1 spot", "good")])          # nobody listened at the second one
-def test_the_headline_counts_only_what_was_measured(heard, headline, level):
+    ((-59, "router", "router", "router", -60), "Strong at 2 of 5 spots", "note"),
+    ((-60, "scan"), "Strong at 1 of 2 spots", "note")])    # nobody listened at the second one
+def test_the_headline_counts_every_spot(heard, headline, level):
     assert (W.headline(walk(*heard)), W.level(walk(*heard))) == (headline, level)
 
 
 @pytest.mark.parametrize("heard, sentence", [
-    ((-40, -80, -82), "Spot 3 is weak, and no spot near it"),      # beside the router: no help
+    ((-40, -80, -82), "Spot 3 is weak. Measure one or two spots on the way there"),
+    ((-60, -45), "The signal is strong enough for calls"),
     ((-40, -63, -80), "From spot 2 to spot 3 it falls from strong to weak"),
     ((-40, -63, None), "it falls from strong to nothing"),
     ((-60, -61, -62), "All spots are alike. Did you carry the box?"),
@@ -90,8 +94,11 @@ def test_the_small_print_says_what_is_missing():
     notes = " ".join(W.notes(walk(-60, "scan", "gone", "gone", "?", alone=True, more=2)))
     for words in ("Spot 5 is not sure", "Spot 2 was not measured: a scan had started.",
                   "Spots 3 and 4 were not measured", "only at 2.4 GHz", "2 more access points",
-                  "ended by itself"):
+                  "ended by itself", "a busy channel can still be slow"):
         assert words in notes
+    assert notes.startswith("2 more access points")        # it can turn the advice round
+    many = W.notes(walk(-60, *["scan"] * 6))
+    assert many[0].startswith("Spots 2, 3, 4, 5 and more were not measured")
     assert "own Wi-Fi connection" in W.notes(walk(-60, ear="link"))[0]
     assert not any("big antenna" in n for n in W.notes(walk(-60)))
 

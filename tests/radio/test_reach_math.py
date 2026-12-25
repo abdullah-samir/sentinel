@@ -62,15 +62,16 @@ def test_everything_gone_at_once_is_a_closed_door():
     assert (r["signal"], r["why"]) == (None, "")
 
 
-def test_without_neighbours_only_a_sudden_end_is_the_router():
+def test_without_neighbours_only_who_faded_before_is_far_away():
     e = ear((OURS, -60, 0, 18))
-    assert spot(e)["why"] == "router" and spot(e, 60, 66)["why"] == ""
+    assert spot(e)["why"] == spot(e, 60, 66)["why"] == "router"
+    assert spot(ear((OURS, -60, 0, 10), (OURS, -84, 10, 18)))["why"] == ""
 
 
-def test_a_few_strong_beacons_are_no_value_and_no_weak_spot():
+def test_a_few_strong_beacons_are_no_value_but_one_faint_one_is_heard():
     assert spot(ear((OURS, -60, 0, 20.4), (NEXT_DOOR, -80, 0, 30)))["why"] == "router"
     faint = spot(ear((OURS, -90, 0, 20.4), (NEXT_DOOR, -80, 0, 30)))
-    assert (faint["signal"], faint["why"]) == (None, "")
+    assert (faint["signal"], faint["why"]) == (-90, "")
 
 
 def test_silence_means_nothing_before_the_network_was_heard_once():
@@ -99,9 +100,17 @@ def test_the_tuner_stays_searches_and_never_during_a_spot():
     assert {t.next(e, 40 + i / 2, True) for i in range(13)} == {6}
     e.add(Frame(45.0, OURS, -60, Said("Lab-WiFi", 11, True)))
     assert {t.next(e, 45.5 + i / 2, False) for i in range(6)} == {6, 11} and t.seconds() == 6.0
-    faded = ear((OURS, -88, 0, 20))
-    assert M.Tuner([6], 0.0).next(faded, 40, False) == 6     # far away: nothing to search for
+    far, t = ear((OURS, -88, 0, 20)), M.Tuner([6], 0.0)      # it may have changed meanwhile
+    assert {t.next(far, 40 + i / 2, False) for i in range(13)} == set(range(1, 14))
     assert M.Tuner([1, 6, 11], 0.0).seconds() == 9.0
+
+
+def test_forged_channels_do_not_make_a_spot_longer():
+    e, t = ear((OURS, -60, 0, 20)), M.Tuner([6], 0.0)
+    for channel in range(1, 14):
+        e.add(Frame(20.0, OURS, -60, Said("Lab-WiFi", channel, True)))
+    t.next(e, 20.5, False)
+    assert t.plan == (6, 13) and t.seconds() == 6.0
 
 
 def walk(*levels):
@@ -116,8 +125,9 @@ def walk(*levels):
     ((-45, -62, -79), "fall", 2, 3),
     ((-45, -62, None), "fall", 2, 3),
     ((-40, -80, -82), "gap", 0, 3),                          # one beside the router helps nobody
+    ((-40, -42, -84), "gap", 0, 3),                          # both in the router's room
     ((-45, -70, -79, -90), "fall", 2, 4),                    # 9 dB are no fall yet
-    ((-45, -60, -72, -80, -84, -64, -45), "fall", 6, 5),     # back again: both ways count
+    ((-51, -60, -72, -80, -84, -64, -51), "fall", 6, 5),     # back again: both ways count
 ])
 def test_one_piece_of_advice(levels, kind, near, to):
     a = M.advice(walk(*levels))

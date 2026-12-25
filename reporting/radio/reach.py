@@ -20,12 +20,11 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
         return None
     weak_here = bool(here) and here["word"] == "weak"
     missed = _MISSED if weak_here and _asked_over_wifi(run) else ""
-    network = [(walk or here)["network"], "only 2.4 GHz" if walk else ""]
     out = {"lead": f"{data['headline']}.{' ' + walk['advice'] if walk else missed}",
            "facts": [("Where this scan ran", f"{here['signal']} dBm, {here['word']} (the box's "
                                              "own connection)" if here else ""),
                      ("Walk", _when(walk) if walk else ""),
-                     ("Network", ", ".join(part for part in network if part))]}
+                     ("Network", (walk or here)["network"])]}
     if not walk:
         return out
     big = any(s["big"] for s in walk["spots"])
@@ -45,9 +44,9 @@ def _asked_over_wifi(run: dict) -> bool:
 
 
 def _when(walk: dict) -> str:
-    """Inside, 25 Dec 2026, 18:04 to 18:11 (3 days before this scan)"""
+    """Inside, 25 Dec 2026, 18:04 to 18:11 (3 days before this scan), only 2.4 GHz"""
     began, end = (datetime.fromtimestamp(walk[k]) for k in ("at", "end"))
     days = walk["days"]
     ago = f" ({days} day{'' if days == 1 else 's'} before this scan)" if days else ""
     return f"{'Outside' if walk['outside'] else 'Inside'}, {began.day} {began:%b %Y, %H:%M} " \
-           f"to {end:%H:%M}{ago}"
+           f"to {end:%H:%M}{ago}, only 2.4 GHz"

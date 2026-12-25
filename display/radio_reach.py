@@ -33,6 +33,9 @@ CARD_H = 49                                 # with the three rows below it: exac
 BIG = (17, 15, 13)                          # sizes of the one word that is read while walking
 TONES: Dict[str, Colour] = {"good": OK, "plain": INK, "weak": WARN}
 READ_ONLY = "This panel is set to read-only: it starts no test."
+# in the list, in the place of the bars: the usual words, and those beside a long name
+IN_PLACE = {"Nothing heard": ("nothing", "none"), "Not sure": ("not sure", "?"),
+            "Not measured": ("not measured", "–")}
 SPOT = {"n": 0, "label": "", "state": "heard", "bars": 0, "word": "", "tone": "plain",
         "about": "", "why": "", "strength": "", "big": ""}
 
@@ -42,11 +45,9 @@ class ReachPanel(RadioPart):
     key, title, icon, order = "reach", "Reach test", "wifi", 90
 
     def __init__(self) -> None:
-        self._kept: dict = {}               # the last whole view, see _whole()
         self._asked: Optional[tuple] = None  # (verb, the view then, until when), see _doing()
 
     def open(self, app) -> None:
-        self._kept = {}
         app.open(ReachSheet(self))
 
     def awake(self, v: dict) -> bool:
@@ -60,7 +61,7 @@ class ReachPanel(RadioPart):
     # --- what is on the sheet -----------------------------------------------------
     def blocks(self, v: dict, m: Model, clock: Clock, new: bool = False) -> List[Block]:
         """``new``: a new test is wanted, so the result of the last one is not in the way."""
-        doing, v = self._doing(v, m, clock), self._whole(v)
+        doing = self._doing(v, m, clock)
         if v["state"] in ("unavailable", "error"):
             return [*self.trouble(v), _about("trouble")]
         if "start" not in v:
@@ -186,16 +187,6 @@ class ReachPanel(RadioPart):
             self._asked = None
         return ""
 
-    def _whole(self, v: dict) -> dict:
-        """While a message lies over the sheet the panel reads only the headline of each
-        feature (facts_radio.py). In the first picture after it the sheet still needs the rest:
-        without it the highlight would be lost."""
-        if "start" in v:
-            self._kept = v
-        elif self._kept and v["state"] in ("ok", "waiting"):
-            return self._kept
-        return v
-
 
 # --------------------------------------------------------------------------- #
 # the sheet, and those above it
@@ -224,7 +215,7 @@ class NewTest(ReachSheet):
         self.title = "New test"
 
     def rows(self, m: Model, clock: Clock) -> List[Block]:
-        v = m.radio.part(self.part.key)
+        v = self._seen(m)
         return self.part.blocks(v, m, clock, new=True) if v else [parts.waiting()]
 
 
@@ -253,7 +244,8 @@ class About(_Above, Sheet):
                     "strength of that time counts.",
                     "It listens for your own access points at 2.4 GHz. 5 GHz reaches less far.",
                     _scale(),
-                    f"It listens with the small antenna of the USB Wi-Fi adapter. {big}",
+                    "It listens with the small antenna of the USB Wi-Fi adapter or, without one, "
+                    f"with the box's own connection. {big}",
                     "A phone or a camera can hear more or less than this box.",
                     "Unplug the box only if its battery is connected.",
                     "The last 20 tests are kept.",
@@ -336,7 +328,9 @@ def _line(words: str):
 def _spot(s: dict) -> Block:
     """What was heard, or why nothing was measured."""
     colour = TONES.get(s["tone"], INK)
-    line = _line(choose((f"big antenna: {s['big']}", f"big: {s['big']}"), w.INNER, "text", 10)
+    only = "only " if s["state"] == "heard" and s.get("signal") is None else ""
+    line = _line(choose((f"{only}big antenna: {s['big']}", f"{only}big: {s['big']}"),
+                        w.INNER, "text", 10)
                  if s["big"] else str(s["about"]))
 
     def more(c: Canvas, box) -> None:
@@ -400,8 +394,8 @@ def _list(spots: List[dict]) -> Block:
         for i, s in enumerate(spots):
             base, used = box[1] + 13 + 14 * i, 15
             name = str(s["label"])
-            if s["state"] == "failed" or s["word"] == "Not sure":
-                word = choose((str(s["word"]).lower(), "?" if s["state"] == "silent" else "–"),
+            if s["state"] in ("failed", "silent"):
+                word = choose(IN_PLACE.get(s["word"], IN_PLACE["Not measured"]),
                               wide - 4 - text_width(name, "text", 10), "text", 10)
                 used = c.text(x + 15, base, word, width=wide, size=10, colour=MUTED,
                               align="right")

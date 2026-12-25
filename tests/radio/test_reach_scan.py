@@ -22,7 +22,7 @@ from plugins.blue import reach_test
 from reporting import report_engine
 from tests.radio import simboard as sim
 from tests.radio.helpers import home as lab_home
-from tests.radio.reach_walk import WalkLab
+from tests.radio.reach_walk import WalkLab, walks_end  # noqa: F401
 
 NOW = datetime(2026, 12, 25, 21, 0).timestamp()
 DAY = 86400
@@ -247,8 +247,8 @@ def test_the_block_tells_the_walk_and_the_place(house):
                                     "strong to weak.")
     assert dict(block["facts"]) == {
         "Where this scan ran": "-64 dBm, strong (the box's own connection)",
-        "Walk": "Inside, 22 Dec 2026, 18:00 to 18:07 (3 days before this scan)",
-        "Network": "Lab-WiFi, only 2.4 GHz"}
+        "Walk": "Inside, 22 Dec 2026, 18:00 to 18:07 (3 days before this scan), only 2.4 GHz",
+        "Network": "Lab-WiFi"}
     assert block["columns"] == ["Spot", "Name", "Wi-Fi", "Strength"]
     assert block["rows"][3] == ["4", "Bedroom", "Weak", "-81 dBm"]
     assert block["rows"][5] == ["6", "Garage", "Nothing heard", ""]
@@ -263,7 +263,7 @@ def test_the_block_of_a_walk_outside_judges_nothing(house):
     block = shown(run)
     assert block["columns"][-1] == "Big antenna"
     assert [row[-1] for row in block["rows"]] == ["-55 dBm", "nothing", ""]
-    assert dict(block["facts"])["Walk"] == "Outside, 25 Dec 2026, 18:00 to 18:07"
+    assert dict(block["facts"])["Walk"] == "Outside, 25 Dec 2026, 18:00 to 18:07, only 2.4 GHz"
     said = json.dumps([block["lead"], block["facts"], block["rows"], block["notes"]]).lower()
     assert not any(word in said for word in ("good", "safe", "out of reach", "metre"))
 
@@ -327,7 +327,7 @@ def test_a_walk_with_the_real_engine_comes_into_the_report(house, addition):
     assert block["lead"] == f"{last['headline']}. {last['advice']}"
     assert [row[2] for row in block["rows"]] == [s["word"] for s in last["spots"]]
     assert ("Big antenna" in block["columns"]) is addition
-    assert any("Needs the radio addition" in note for note in block["notes"]) is not addition
+    assert any("needs the radio addition" in note for note in block["notes"]) is not addition
 
 
 def test_every_reason_for_a_missing_spot_can_be_told(house):

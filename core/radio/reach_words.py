@@ -23,8 +23,8 @@ OUTSIDE = ("Front door", "Street", "Garden", "Parking", "Courtyard", "Gate", "Co
 EDGE = -90                                 # below it only the best beacons arrive: no number
 NOTHING = ("Your Wi-Fi was not heard at any spot. Is it switched on, and at 2.4 GHz? "
            "Nothing was kept.")
-OFFLINE = ("The box has lost its connection. It comes back by itself, that can take 6 min. "
-           "The test goes on.")
+OFFLINE = ("The box has lost its connection. Back in reach it connects by itself, that can take "
+           "6 min. The test goes on.")
 BY_LINK = "This test listens with the box's own connection, which is less exact."
 _BARS = {"very strong": 4, "strong": 3, "fair": 2, "weak": 1, "": 0}
 _ABOUT = ("not by this box", "devices may drop out", "usually enough",
@@ -37,13 +37,16 @@ WHY: Dict[str, Tuple[str, str, str]] = {
              "here again in a minute.", "the USB Wi-Fi adapter was needed elsewhere"),
     "gone": ("the adapter is gone", "The USB Wi-Fi adapter does not answer. Is it plugged in?",
              "the USB Wi-Fi adapter did not answer"),
-    "router": ("your Wi-Fi went quiet", "Your Wi-Fi fell silent although it was strong just "
-               "before. Has the router restarted? Measure here again.",
-               "your Wi-Fi fell silent although it was strong just before"),
+    "router": ("your Wi-Fi went quiet", "Your Wi-Fi was strong when it was last heard, now it "
+               "is silent. Either the router has restarted, or something here blocks it. Go back "
+               "to a good spot, then try again.",
+               "your Wi-Fi was strong when it was last heard, and then silent"),
     "unheard": ("not heard so far", "Your Wi-Fi was not heard yet. Is it on, and at 2.4 GHz? "
                 "Begin beside the router.", "your Wi-Fi had not been heard yet"),
+    "high": ("connected at 5 GHz", "The box is connected at 5 GHz, and this test hears only "
+             "2.4 GHz. It needs the USB Wi-Fi adapter.", "the box was connected at 5 GHz"),
     "offline": ("the box is offline", "The box has lost its connection, and nothing else can "
-                "listen now. It comes back by itself, that can take 6 min.",
+                "listen now. Back in reach it connects by itself, that can take 6 min.",
                 "the box had lost its connection"),
 }
 
@@ -109,15 +112,24 @@ def headline(test: dict) -> str:
     else:
         weak, fair = sum(b < 2 for b in lit), sum(b == 2 for b in lit)
         word, n = ("Weak", weak) if weak else ("Fair", fair) if fair else ("Strong", len(lit))
-    of = len(seen)
-    return f"{word} at 1 spot" if of == 1 else f"{word} at all {of} spots" if n == of else \
-        f"{word} at {n} of {of} spots"
+    of = len(test["spots"])                # also those that could not be measured
+    if n < of:
+        return f"{word} at {n} of {of} spots"
+    return f"{word} at " + ("1 spot" if of == 1 else "both spots" if of == 2 else
+                            f"all {of} spots")
 
 
 def level(test: dict) -> str:
-    """Never "warn" or "bad": those colours stay for alarms."""
-    return "good" if not test["outside"] and all(bars(s["signal"]) > 2 for s in _seen(test)) \
-        else "note"
+    """Never "warn" or "bad": those colours stay for alarms. "good" only when every spot was
+    measured, and when we believe it."""
+    strong = all(not s["why"] and bars(s["signal"]) > 2 for s in test["spots"])
+    return "good" if strong and not test["outside"] and not _alike(test) else "note"
+
+
+def _alike(test: dict) -> bool:
+    """The same strength everywhere: the box probably stood still."""
+    seen = [s["signal"] for s in _seen(test)]
+    return len(seen) > 2 and None not in seen and max(seen) - min(seen) <= 3
 
 
 def advice(test: dict) -> str:
@@ -125,10 +137,9 @@ def advice(test: dict) -> str:
     seen, unsure = _seen(test), _unsure(test)
     if test["outside"]:
         return "Your Wi-Fi has no password: anybody can use it there." if test["open"] else \
-            "A stranger with such an antenna can hear your Wi-Fi there, too. Getting in is " \
-            "another matter: that depends on your password."
-    heard = [s["signal"] for s in seen if s["signal"] is not None]
-    if len(heard) == len(seen) > 2 and max(heard) - min(heard) <= 3:
+            "A stranger with an antenna like the box's can hear your Wi-Fi there, too. Getting " \
+            "in is another matter: that depends on your password."
+    if _alike(test):
         return "All spots are alike. Did you carry the box?"
     a = judge([dict(s, why="unsure") if s["n"] in unsure else s for s in test["spots"]])
     if unsure and a["kind"] in ("few", "fine", "fair"):
@@ -140,17 +151,23 @@ def advice(test: dict) -> str:
                f"{signal_word(up['signal'])} to {signal_word(down['signal']) or 'nothing'}. If " \
                f"spot {up['n']} is on the way, an access point there may help."
     return {"few": "One spot only. More spots show where it falls.",
-            "fine": "Strong enough for calls and video chat at every spot you measured.",
+            "fine": "The signal is strong enough for calls and video chat at every spot you "
+                    "measured.",
             "fair": f"None of the spots you measured is weak. The lowest is spot {a['to']}.",
             "nowhere": "None of the spots is strong enough for a second access point. Begin "
                        "beside the router next time.",
-            "gap": f"Spot {a['to']} is weak, and no spot near it is strong enough for a second "
-                   "access point. Measure one on the way there."}[a["kind"]]
+            "gap": f"Spot {a['to']} is weak. Measure one or two spots on the way there: they show "
+                   "where a second access point may help."}[a["kind"]]
 
 
 def notes(test: dict) -> List[str]:
     """The small print below the list, the most important first."""
-    out, unsure = [], _unsure(test)
+    out, unsure, big = [], _unsure(test), any(s["big"] for s in test["spots"])
+    if test["more"]:                       # it can turn the advice round
+        out.append(("1 more access point has the name of your Wi-Fi, but is not known to be yours. "
+                    "If it is" if test["more"] == 1 else f"{test['more']} more access points have "
+                    "the name of your Wi-Fi, but are not known to be yours. If they are") +
+                   " yours, a spot may be better than shown here.")
     if unsure:
         out.append(f"{_named(unsure, 'is', 'are')} not sure: your Wi-Fi was not heard again "
                    "afterwards.")
@@ -160,15 +177,14 @@ def notes(test: dict) -> List[str]:
             out.append(f"{_named(ns, 'was', 'were')} not measured: {later}.")
     if test["outside"] and any(state(s) == "silent" for s in test["spots"]):
         out.append("Nothing heard means: not with this antenna. A better one hears farther.")
-    out.append("Heard with the box's own Wi-Fi connection, only at 2.4 GHz." if test["ear"] ==
-               "link" else "Heard with the small antenna of the USB Wi-Fi adapter, only at 2.4 "
-               "GHz.")
-    if test["outside"] and not any(s["big_on"] for s in test["spots"]):
-        out.append("The big antenna may hear farther. Needs the radio addition on the board.")
-    if test["more"]:
-        out.append("1 more access point has the name of your Wi-Fi, but is not known to be "
-                   "yours." if test["more"] == 1 else f"{test['more']} more access points have "
-                   "the name of your Wi-Fi, but are not known to be yours.")
+    ear = "the box's own Wi-Fi connection" if test["ear"] == "link" else \
+        "the small antenna of the USB Wi-Fi adapter"
+    out.append(f"Heard with {ear}{' and the big antenna' if big else ''}, only at 2.4 GHz.")
+    if not test["outside"]:
+        out.append("Strong is not the same as fast: a busy channel can still be slow.")
+    elif not any(s["big_on"] for s in test["spots"]):
+        out.append("The big antenna may hear farther. This test has nothing from it: that needs "
+                   "the radio addition on the board, and your Wi-Fi on the board's channel.")
     if test["alone"]:
         out.append("It ended by itself after 30 min without a key.")
     return out
@@ -177,9 +193,8 @@ def notes(test: dict) -> List[str]:
 def _named(ns: Sequence[int], one: str, many: str) -> str:
     if len(ns) == 1:
         return f"Spot {ns[0]} {one}"
-    some = list(map(str, ns[:4]))
-    return f"Spots {', '.join(some[:-1])} and {some[-1]}{' and more' if len(ns) > 4 else ''} " \
-           f"{many}"
+    some = [*map(str, ns)] if len(ns) < 5 else [*map(str, ns[:4]), "more"]
+    return f"Spots {', '.join(some[:-1])} and {some[-1]} {many}"
 
 
 def names(before: Sequence[str], used: Sequence[str], outside: bool) -> List[str]:

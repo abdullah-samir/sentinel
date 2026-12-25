@@ -9,11 +9,27 @@ from __future__ import annotations
 
 import threading
 
+import pytest
+
 from core import airodump, ear
 from core.radio import adapter
 from core.radio.engine import NoAdapter
 from tests.radio import simboard as sim
 from tests.radio.helpers import Lab, LabEngine
+
+
+MADE: list = []                            # the laboratories of the test that runs
+
+
+@pytest.fixture(autouse=True)
+def walks_end():
+    """Every walk ends with its test. Its thread has put false ears in the place of the real
+    ones, and the next test would take them for real. Import this where walks are made."""
+    yield
+    while MADE:
+        lab = MADE.pop()
+        lab.engine.ended.set()
+        lab.breathe()
 
 
 class _WalkEngine(LabEngine):
@@ -60,6 +76,7 @@ class WalkLab(Lab):
     def _engine(self, parts):
         import tests.radio.helpers as helpers
         self.mine, self.theirs = threading.Event(), threading.Event()
+        MADE.append(self)
         real, helpers.LabEngine = helpers.LabEngine, _WalkEngine
         try:
             return super()._engine(parts)

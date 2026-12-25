@@ -237,7 +237,7 @@
       clearTimeout(busyTimer);
       busyTimer = setTimeout(function () { ready(); draw(); }, a.ok ? 1500 : 0);
       if (a.words && (!a.ok || verb !== "finish")) {        /* the result says it itself */
-        Radio.tell(view.running && a.words.indexOf("The box did not answer") === 0 ?
+        Radio.tell(view.running && a.lost ?
           "The box did not answer. Press OK on the box instead." : a.words, a.ok);
       }
       return a;

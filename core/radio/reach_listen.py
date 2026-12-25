@@ -66,8 +66,9 @@ class Listener:
                 self._end = self._start + self.tuner.seconds()
         if self._busy and now >= self._end:
             r = by_adapter(self.ear, self._start, self._end)
-            if r["signal"] is None and not r["why"] and not self._longer:
-                self._end, self._longer = self._end + MORE_S, True     # look twice for nothing
+            if r["signal"] is None and r["why"] in ("", "cut") and not self._longer:
+                # Look twice for nothing. Also when changing the channel took too much of the time.
+                self._end, self._longer = self._end + MORE_S, True
             else:
                 self.said.put((self._doing.id, r))
                 self._busy = False

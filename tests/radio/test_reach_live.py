@@ -9,18 +9,23 @@ from dataclasses import replace
 
 import pytest
 
-from core.radio import files, history, reach_book, reach_words
-from core.radio.known import Home, Point
+from core import ear
+from core.radio import adapter, files, history, reach_book, reach_listen, reach_words
+from core.radio.adapter import NoAdapter
+from core.radio.known import Home, Link, Point
 from core.radio.link import Reading
 from core.radio.part_reach import ReachPart
 from core.radio.parts import Answer, Part
+from core.radio.reach_listen import Listener, Order
+from core.radio.reach_math import Ear, Tuner
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, Lab, home
-from tests.radio.reach_walk import WalkLab
+from tests.radio.reach_walk import WalkLab, walks_end  # noqa: F401
 
 FAR, GONE = -24, -60                       # dB: a weak room, and one where nothing arrives
 SCAN = {"id": "run-2"}
 PHONE_SPOT, BESIDE = "00:00:5E:00:53:E1", "00:00:5E:00:53:02"
+MY_HOME = "00:00:5E:00:53:77"
 
 
 class FindStub(Part):
@@ -363,7 +368,7 @@ def test_a_connection_at_5_ghz_does_not_pass_for_a_strength_at_2_4(tmp_path):
     lab = WalkLab(tmp_path, ReachPart).run(1)
     lab.adapter = ""
     points(lab, link=replace(lab.home.link, channel=None, mhz=5180))
-    assert spot(begin(lab), 8)["about"] == "not heard so far"
+    assert spot(begin(lab), 8)["about"] == "connected at 5 GHz"
 
 
 def test_an_adapter_that_cannot_listen_at_all_gives_way_to_the_connection(tmp_path):
@@ -530,7 +535,7 @@ def test_older_tests_can_be_shown_renamed_and_deleted(tmp_path):
     view = lab.view("reach")
     assert view["last"]["id"] == second
     assert view["tests"] == [{"id": first, "outside": False, "at": view["tests"][0]["at"],
-                              "headline": "Strong at all 2 spots"}]
+                              "headline": "Strong at both spots"}]
     assert lab.ask("reach", "rename", id=first, n=2, label="Stairs").ok
     shown = lab.ask("reach", "show", id=first).data
     assert [s["label"] for s in shown["spots"]] == ["Hall", "Stairs"]
@@ -902,3 +907,252 @@ def test_what_is_stored_is_read_back_unchanged(tmp_path):
     lab.run(1)
     raw = json.loads((files.folder(lab.config) / "reach.json").read_text())
     assert reach_book.clean(raw) == raw
+
+
+# --------------------------------------------------------------------------- #
+# what the reviewers found
+# --------------------------------------------------------------------------- #
+def _lab(tmp_path, **more):
+    return WalkLab(tmp_path, ReachPart, **more).run(1)
+
+
+def _finish(lab):
+    assert lab.ask("reach", "finish").ok
+    lab.run(2)
+
+
+class EarsStub(Part):
+    key, title, order = "ears", "Ear check", 50
+
+    def view(self, now):
+        return {"state": "ok", "headline": "x", "compare": {"running": True}}
+
+
+def test_a_router_that_changes_its_channel_while_we_are_far_away_is_found_again(tmp_path):
+    lab = walking(tmp_path)
+    spot(lab)
+    lab.air.radios[sim.ROUTER].rssi = -75
+    lab.run(8)
+    spot(lab)
+    lab.air.move_channel(11)
+    lab.run(10)
+    lab.air.radios[sim.ROUTER].rssi = -40
+    lab.run(30)
+    assert spot(lab)["word"] in ("Very strong", "Strong")
+
+
+def test_different_namesakes_at_different_spots_are_added_up(tmp_path):
+    lab = walking(tmp_path)
+    for i in range(3):
+        mac = f"00:00:5E:00:53:D{i}"
+        lab.air.radios[mac] = sim.Radio(mac, -50, ssid=sim.OWN_NAME, ap=True)
+        lab.run(1)
+        spot(lab)
+        lab.air.radios[mac].on = False
+        lab.run(2)
+    assert lab.engine.parts["reach"]._test["more"] == 3
+
+
+def by_link(tmp_path, signal, outside=False):
+    lab = WalkLab(tmp_path, ReachPart).run(1)
+    lab.adapter, lab.reading = "", Reading(True, sim.ROUTER, signal=signal, inactive_ms=5)
+    return begin(lab, outside=outside)
+
+
+def test_one_look_in_a_pause_does_not_make_a_heard_spot_silent(tmp_path):
+    lab = by_link(tmp_path, -84)
+    assert lab.ask("reach", "spot").ok
+    lab.run(5.5)
+    lab.reading = replace(lab.reading, inactive_ms=1100)
+    lab.run(2)
+    assert running(lab)["spots"][0]["word"] == "Weak"
+
+
+def test_outside_a_lost_connection_is_not_silence(tmp_path):
+    lab = by_link(tmp_path, -84, outside=True)
+    lab.reading = Reading(False)
+    assert spot(lab, 8)["about"] == "the box is offline"
+
+
+def test_after_a_restart_the_network_has_been_heard_before(tmp_path):
+    lab = walking(tmp_path)
+    spot(lab)
+    lab.air.radios[sim.ROUTER].rssi = -140
+    lab.restart_engine()
+    lab.run(5)
+    assert spot(lab)["word"] == "Nothing heard"
+
+
+def test_the_big_antenna_that_follows_another_access_point_says_nothing(tmp_path):
+    lab = walking(tmp_path, outside=True, addition=True)
+    lab.run(5)
+    part = lab.engine.parts["reach"]
+    assert lab.ask("reach", "spot").ok
+    part._now.lines = 20
+    part._write_down(signal=-70, ap="00:00:5E:00:53:02")
+    assert running(lab)["spots"][0]["big"] == ""
+
+
+def test_no_walk_begins_while_the_ear_check_compares(tmp_path):
+    lab = WalkLab(tmp_path, ReachPart, EarsStub)
+    lab.run(2)
+    assert not lab.ask("reach", "begin", outside=False).ok
+
+
+def test_an_adapter_that_is_just_given_back_is_still_the_ear(tmp_path):
+    lab = WalkLab(tmp_path, ReachPart)
+    lab.run(1)
+    real, free = lab.engine._borrow, lab.steady + 2
+    def borrow(key, work, channel=None):
+        if lab.steady < free:
+            raise NoAdapter("The USB Wi-Fi adapter is in use: wlan8 is busy — in use by Find it.")
+        return real(key, work, channel)
+    lab.engine._borrow = borrow
+    lab.ask("reach", "begin", outside=False)
+    lab.run(12)
+    assert lab.view("reach")["running"]["note"] == ""
+
+
+def test_an_adapter_that_fails_at_once_is_not_switched_all_the_time(tmp_path):
+    lab = WalkLab(tmp_path, ReachPart)
+    lab.run(1)
+    lab.ask("reach", "begin", outside=False)
+    lab.run(5)
+    lab.ask("reach", "spot")
+    lab.run(12)
+    tries = []
+    def borrow(key, work, channel=None):
+        tries.append(lab.steady)
+        raise RuntimeError("dumpcap ended by itself")
+    lab.engine._borrow = borrow
+    lab.adapter = ""
+    lab.run(600)
+    assert len(tries) <= 20, len(tries)
+
+
+def test_a_walk_elsewhere_is_not_told_at_home_because_home_is_listed(tmp_path):
+    lab = _lab(tmp_path)                                   # a visit; wifi_own_networks = home
+    lab.home = replace(lab.home, points={**lab.home.points,
+                                         MY_HOME: Point(MY_HOME, "", None, "listed")})
+    lab.engine.home = lab.home
+    lab.ask("reach", "begin")
+    lab.run(2)
+    spot(lab, 8)
+    _finish(lab)
+    link = Link("w", MY_HOME, "Home", 1, 2412, -50, True)
+    at_home = Home({MY_HOME: Point(MY_HOME, "Home", 1)}, frozenset({"Home"}),
+                   ("198.51.100.1", "00:00:5E:00:53:88"), frozenset(), link, True)
+    assert reach_book.newest(lab.config, at_home, lab.time) is None
+
+
+def test_no_walk_begins_in_a_strange_network_because_home_is_listed(tmp_path):
+    lab = _lab(tmp_path)
+    lab.home = lab.engine.home = replace(lab.home, points={
+        MY_HOME: Point(MY_HOME, "", None, "listed")})
+    answer = lab.ask("reach", "begin")
+    assert not answer.ok and "marked as not yours" in answer.words
+
+
+def test_a_dead_spot_on_two_channels_is_silent_although_tuning_takes_time(monkeypatch):
+    now, said = [100.0], []
+
+    def tune(_iface, _channel):
+        now[0] += .06                                      # sudo + iw
+        return True
+
+    def tap(_iface, each, stopping, *, beacons, turn):
+        while not stopping():
+            now[0] += .125
+            if now[0] < 115:                               # it fades: -60, then -84
+                each(ear.Frame(now[0], sim.ROUTER, "", -60 if now[0] < 105 else -84,
+                               ear.Beacon(sim.OWN_NAME, 6, .1024, True, 0, 0)))
+            if now[0] > 130 and listener.order is None:
+                listener.order = Order(1, now[0])
+            turn()
+            if not listener.said.empty():
+                said.append(listener.said.get()[1])
+                listener.ended = True
+    monkeypatch.setattr(adapter, "tune", tune)
+    monkeypatch.setattr(reach_listen.adapter_ear, "tap", tap)
+    listener = Listener(Ear({sim.ROUTER}.__contains__, lambda _s: False), Tuner([6, 11], 100.0),
+                        lambda: now[0], lambda: False)
+    listener.run("w", 6)
+    assert said[0]["why"] == ""                            # is "cut", shown as "adapter is gone"
+
+
+def test_forged_channels_do_not_end_the_walk(tmp_path):
+    lab = _lab(tmp_path)
+    lab.ask("reach", "begin")
+    lab.run(2)
+    for channel in range(1, 14):
+        lab.engine.parts["reach"]._ear.add(ear.Frame(
+            lab.steady, sim.ROUTER, "", -60, ear.Beacon(sim.OWN_NAME, channel, .1024, True, 0, 0)))
+    lab.run(30)                                            # it was one moment, long ago
+    spot(lab, 30)
+    assert lab.view("reach")["running"]["spots"][-1]["state"] == "heard"
+
+
+def test_yesterdays_walk_stays_of_yesterday_when_the_clock_is_set(tmp_path):
+    lab = _lab(tmp_path)
+    lab.ask("reach", "begin")
+    lab.run(2)
+    spot(lab, 8)
+    path = tmp_path / "data/state/radio/reach.json"
+    raw = path.read_text()
+    lab.restart_engine()                                   # the battery was empty; the Pi's
+    path.write_text(raw)                                   # clock goes on where it stopped
+    lab.engine = lab._engine((ReachPart,))
+    lab.run(5)
+    lab.set_clock(86400)
+    lab.run(3)
+    test = reach_book.clean(json.loads(path.read_text()))
+    assert test["running"] is None and test["tests"][0]["began"] < START + 60
+
+
+def test_a_walk_that_ended_before_the_clock_was_set_is_of_today(tmp_path):
+    lab = _lab(tmp_path)
+    lab.ask("reach", "begin")
+    lab.run(2)
+    spot(lab, 8)
+    _finish(lab)
+    lab.set_clock(40 * 86400)
+    lab.run(3)
+    assert reach_book.newest(lab.config, lab.home, lab.time) is not None
+
+
+def test_an_addition_that_is_there_is_not_asked_for(tmp_path):
+    lab = _lab(tmp_path, addition=True)
+    lab.air.move_channel(11)                               # the board stays on 6
+    lab.home = lab.engine.home = home(channel=11)
+    lab.run(40)
+    assert lab.board.on
+    lab.ask("reach", "begin", outside=True)
+    lab.run(5)
+    spot(lab)
+    _finish(lab)
+    assert "Needs the radio" not in " ".join(lab.view("reach")["last"]["notes"])
+
+
+def test_a_strength_at_5_ghz_never_passes_for_one_at_2_4(tmp_path):
+    lab, five = _lab(tmp_path), "00:00:5E:00:53:02"
+    lab.home = replace(lab.home, points={**lab.home.points,
+                                         five: Point(five, sim.OWN_NAME, None, "joined")})
+    lab.engine.home, lab.adapter = lab.home, ""
+    lab.ask("reach", "begin")
+    lab.run(2)
+    lab.reading = Reading(True, five, signal=-58, inactive_ms=5)     # home() says so in 30 s
+    spot(lab, 8)
+    assert lab.view("reach")["running"]["spots"][0]["signal"] is None
+
+
+def test_a_router_that_the_big_antenna_hears_has_not_fallen_silent(tmp_path):
+    lab = _lab(tmp_path, addition=True)
+    lab.run(40)
+    lab.ask("reach", "begin", outside=True)
+    lab.run(5)
+    spot(lab)
+    lab.air.radios[sim.ROUTER].rssi -= 42                  # through the front door; the
+    lab.run(3)                                             # neighbours are as strong as before
+    spot(lab)
+    shown = lab.view("reach")["running"]["spots"][-1]
+    assert (shown["state"], shown["about"]) == ("heard", "only the big antenna")

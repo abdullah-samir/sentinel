@@ -19,7 +19,7 @@ from collections import deque
 from dataclasses import dataclass
 from statistics import median
 from typing import (TYPE_CHECKING, Callable, Deque, Dict, List, Mapping, Optional, Sequence,
-                    Tuple)
+                    Set, Tuple)
 
 if TYPE_CHECKING:
     from core.ear import Frame             # .at .sender .dbm .beacon(.ssid .channel .protected)
@@ -28,10 +28,11 @@ SPOT_S, MORE_S = 6.0, 4.0                  # one turn; once more when hardly any
 HOP_S = 0.5                                # on each channel when the own network has several
 ENOUGH = 5                                 # beacons that make a value (58 are sent in 6 s)
 NEAR = -78                                 # whoever was this strong does not fade in a second
-SUDDEN_S = 20.0
+SUDDEN_S = 20.0                            # so long ago says nothing about this spot
 # the advice, in dBm and dB
 FINE, WEAK = -67, -78                      # calls and video work; devices may drop out
 BASE = -70                                 # a second access point must hear the router so well
+BESIDE = -50                               # from here on it is the router's own room
 DEEP, STEPS = 10, 2                        # a real fall; spots apart that are neighbours
 
 
@@ -52,18 +53,20 @@ class Ear:
 
     KEEP_S = 90.0
 
-    def __init__(self, own: Callable[[str], bool], named: Callable[[str], bool]) -> None:
+    def __init__(self, own: Callable[[str], bool], named: Callable[[str], bool],
+                 before: bool = False) -> None:
         self.own, self.named = own, named
+        self._before = before              # heard in this walk before the box was restarted
         self._mine: Deque[Frame] = deque(maxlen=5000)
         self._others: Dict[int, int] = {}                 # half second -> their beacons
-        self._namesakes: Dict[str, float] = {}            # not ours, but with our name
+        self._namesakes: Set[str] = set()                 # not ours, but with our name
         self._tuned: Deque[Tuple[float, int]] = deque(maxlen=600)
         self.company = 0.0                 # neighbours' beacons a second when ours came last
 
     @property
     def ever(self) -> bool:
         """Was one of ours heard at all in this walk? Before that, silence means nothing."""
-        return bool(self._mine)
+        return self._before or bool(self._mine)
 
     def tune(self, at: float, channel: int) -> None:
         """From now on it listens to this channel; 0: it does not listen any more."""
@@ -87,7 +90,7 @@ class Ear:
                             if slot - s < 2 * self.KEEP_S}
         self._others[slot] = self._others.get(slot, 0) + 1
         if self.named(f.beacon.ssid) and len(self._namesakes) < 200:
-            self._namesakes[f.sender] = f.at
+            self._namesakes.add(f.sender)
 
     def listened(self, start: float, end: float) -> float:
         """Seconds between the two times in which it listened at all."""
@@ -114,9 +117,10 @@ class Ear:
         n = sum(self._others.get(slot, 0) for slot in range(int(start * 2), int(end * 2)))
         return n / max(0.5, end - start)
 
-    def namesakes(self, since: float) -> int:
-        """How many access points that we do not know as ours have used our network's name."""
-        return sum(1 for at in self._namesakes.values() if at >= since)
+    def namesakes(self) -> int:
+        """How many access points that we do not know as ours have used our network's name in
+        this walk."""
+        return len(self._namesakes)
 
     def last(self, before: float) -> Optional[Tuple[float, int]]:
         """(when an own access point was heard last before this time, how strong its last ten
@@ -130,14 +134,15 @@ class Ear:
                     break
         return (at, round(median(strengths))) if strengths else None
 
-    def named_channels(self, start: float) -> Tuple[int, ...]:
-        """The channels that the own access points have named since then."""
-        out = set()
+    def named_channels(self, start: float) -> Dict[str, int]:
+        """The channel that each own access point has named last since then."""
+        out: Dict[str, int] = {}
         for f in reversed(self._mine):
             if f.at < start:
                 break
-            out.add(f.beacon.channel)
-        return tuple(sorted(c for c in out if c))
+            if f.beacon.channel:
+                out.setdefault(f.sender, f.beacon.channel)
+        return out
 
 
 def spot_seconds(channels: int) -> float:
@@ -147,18 +152,25 @@ def spot_seconds(channels: int) -> float:
 
 class Tuner:
     """Which channel next? Ask every HOP_S. Usually the channels of the own access points, half
-    a second each. When these are nowhere to be heard although they should be (at the start,
-    or when a strong one ended all at once: a router that restarts may choose another
-    channel), all of them in turn; but never while a spot is being measured."""
+    a second each. When these are nowhere to be heard, all of them in turn: a router may choose
+    another channel at any time, also while we are too far away to notice. But never while a
+    spot is being measured.
+
+    To the channels of the start comes one for each access point, the one it named last. A
+    forged beacon can name any channel: kept for ever, a few of them would make a spot last for
+    most of a minute."""
 
     def __init__(self, plan: Sequence[int], since: float) -> None:
-        self.plan, self._since, self._turn = tuple(sorted(set(plan))), since, -1
+        self._first, self._since, self._turn = set(plan), since, -1
+        self._named: Dict[str, int] = {}
+        self.plan = tuple(sorted(self._first))
 
     def next(self, ear: Ear, now: float, measuring: bool) -> int:
-        self.plan = tuple(sorted(set(self.plan) | set(ear.named_channels(now - 5))))
+        self._named.update(ear.named_channels(now - 5))
+        self.plan = tuple(sorted(self._first.union(self._named.values())))
         last = ear.last(now + 1)
         lost = now - self._since > 8 if last is None else \
-            now - last[0] > 5 and last[1] >= NEAR
+            now - last[0] > (5 if last[1] >= NEAR else 8)
         ring = self.plan if self.plan and (measuring or not lost) else tuple(range(1, 14))
         self._turn += 1
         return ring[self._turn % len(ring)]
@@ -181,28 +193,29 @@ def _result(signal: Optional[int] = None, ap: str = "", why: str = "", more: int
 
 def by_adapter(ear: Ear, start: float, end: float) -> dict:
     """One spot, from the adapter that listens. Ask right at its end."""
-    heard, seconds, more = ear.window(start, end), ear.listened(start, end), ear.namesakes(start)
+    heard, seconds, more = ear.window(start, end), ear.listened(start, end), ear.namesakes()
     best = next((h for h in heard if h.n >= ENOUGH), None)
     if seconds < SPOT_S / 2 or best is None and seconds < 0.9 * SPOT_S:
         return _result(why="cut")
+    if best is None and heard and heard[0].dbm < NEAR:
+        best = heard[0]                    # one faint beacon proves that it can be heard here
     if best is not None:
         return _result(best.dbm, best.bssid, more=more, open_=best.open)
     if not ear.ever:
         return _result(why="unheard", more=more)
-    silent = heard[0].dbm >= NEAR if heard else _router_silent(ear, start, end)
+    silent = bool(heard) or _router_silent(ear, start, end)
     return _result(why="router" if silent else "", more=more)
 
 
 def _router_silent(ear: Ear, start: float, end: float) -> bool:
     """Nothing of our own was heard: has the router fallen silent, rather than being too far
     away? Then it was strong when it was heard last, and the neighbours go on as before.
-    Where there are none to compare with, only a sudden end counts."""
+    Where there are none to compare with, the strength alone counts: who walks away hears it
+    fade first."""
     last = ear.last(end)
     if last is None or last[1] < NEAR:
         return False
-    if ear.company >= 3:
-        return ear.others(start, end) >= ear.company / 2
-    return start - last[0] < SUDDEN_S
+    return ear.company < 3 or ear.others(start, end) >= ear.company / 2
 
 
 def by_link(now: Optional[Tuple[str, int]], before: Optional[Tuple[float, int]]) -> dict:
@@ -229,7 +242,8 @@ def advice(spots: Sequence[Mapping]) -> dict:
     fair    none is weak; ``to`` is the lowest
     nowhere not one spot could carry a second access point: begin beside the router
     fall    between ``from`` and ``to`` it falls: a second one there, nearer to ``from``, may help
-    gap     ``to`` is weak, and no spot near it is strong enough: measure one on the way"""
+    gap     ``to`` is weak, and no spot near it is the place for a second one: measure on the
+            way there"""
     s = [(x["n"], -100.0 if x["signal"] is None else float(x["signal"]))
          for x in spots if not x["why"]]
     out = {"kind": "few", "from": 0, "to": 0, "also": []}
@@ -240,10 +254,11 @@ def advice(spots: Sequence[Mapping]) -> dict:
         return {**out, "kind": "fine" if low >= FINE else "fair", "to": lowest}
     if high < BASE:
         return {**out, "kind": "nowhere", "to": lowest}
-    # Neighbours in the walk are neighbours in the house, as far as we can know. The strongest
-    # spot is where the router stands: a second access point there would help nobody.
+    # Neighbours in the walk are neighbours in the house, as far as we can know. Where it is
+    # strongest, or very strong, the router stands: a second one there would help nobody.
     pairs = [(abs(i - j), b, m, n) for i, (m, a) in enumerate(s) for j, (n, b) in enumerate(s)
-             if abs(i - j) <= STEPS and BASE <= a < high and b < WEAK and a - b >= DEEP]
+             if abs(i - j) <= STEPS and BASE <= a < min(high, BESIDE)
+             and b < WEAK and a - b >= DEEP]
     _, _, near, weak = min(pairs) if pairs else (0, 0, 0, lowest)
     return {**out, "kind": "fall" if pairs else "gap", "from": near, "to": weak,
             "also": [n for n, v in s if v < WEAK and n != weak]}

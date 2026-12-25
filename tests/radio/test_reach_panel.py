@@ -19,10 +19,10 @@ from display.overlays import Message
 from display.pages import Clock, Look, View, compose, discover
 from display.preview import CLOCK, MODEL, NOW
 from display.radio_parts import RadioSheet
-from display.radio_reach import SPOT, About, NewTest, ReachPanel, ReachSheet
+from display.radio_reach import SPOT, About, NewTest, ReachPanel, ReachSheet, _list
 from tests.display.conftest import _no_hardware_no_programs, config, rig  # noqa: F401
 from tests.display.fakes import Rig
-from tests.radio.reach_walk import WalkLab
+from tests.radio.reach_walk import WalkLab, walks_end  # noqa: F401
 
 BLOCKED = words.WHY["scan"][1]
 
@@ -481,3 +481,16 @@ def test_an_odd_result_is_shown_as_far_as_it_goes(last):
     assert ReachPanel().blocks(m.radio.part("reach"), m, CLOCK)
     frame = RadioSheet(ReachPanel()).draw(m, CLOCK, 0.0)
     assert [p for c in frame.canvases for p in c.problems()] == []
+
+
+def test_weak_for_the_big_antenna_alone_does_not_look_like_weak(config, monkeypatch):
+    seen = [Hand(config, monkeypatch, pr.walking(list(pr.WITH_BIG[:n]), outside=True)).texts()
+            for n in (2, 3)]
+    assert "| big antenna: -70 dBm" in seen[0] and "| only big: -88 dBm" in seen[1]
+
+
+def test_a_spot_with_nothing_heard_has_a_word_in_the_list():
+    block, canvas = _list([words.shown(s, False, True) for s in (
+        pr.spot(1, "Hall", -60), pr.spot(2, "Shed"))]), Canvas(WIDTH, 60)
+    block.paint(canvas, (0, 0, WIDTH, 60), Look())
+    assert [what for what, _, _ in canvas.ink if "nothing" in what]

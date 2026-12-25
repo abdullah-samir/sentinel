@@ -19,7 +19,7 @@ from core.config import Config
 from core.radio import reach_words as words
 from core.radio.part_reach import ReachPart
 from core.radio.parts import complete
-from tests.radio.reach_walk import WalkLab
+from tests.radio.reach_walk import WalkLab, walks_end  # noqa: F401
 
 STATIC = Path(__file__).parents[2] / "dashboard" / "static"
 SCRIPT = STATIC / "js" / "radio" / "reach.js"
@@ -567,9 +567,8 @@ def test_without_a_test_silence_means_nothing(page):
 
 @needs_node
 def test_a_press_without_an_answer_points_to_the_keys_of_the_box(page):
-    assert '"The box did not answer.' in (STATIC / "js" / "radio" / "core.js").read_text()
     assert run("""
-      answers.spot = { ok: false, words: "The box did not answer. Try again." };
+      answers.spot = { ok: false, lost: true, words: "The box did not answer. Try again." };
       await press(b("spot")); await wait(1, { left: 0 });
       answers.finish = { ok: false, words: "No test is running." };
       await press(b("finish")); await wait(1, { left: 0 });
