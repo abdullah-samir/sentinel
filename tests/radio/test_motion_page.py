@@ -271,7 +271,9 @@ class Node {
     this.kids = kids.map(k => typeof k === "string" ? k : new Node(...k, this));
   }
   get firstChild() { return this.kids[0]; }
-  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
+  get textContent() {
+    return this.kids.map(k => typeof k === "string" ? k : k.textContent).join("");
+  }
   set textContent(t) { written.push(this); this.kids = t === "" ? [] : [String(t)]; }
   set innerHTML(t) { throw new Error("HTML was written"); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
@@ -279,7 +281,8 @@ class Node {
   get className() { return this.attrs.class || ""; }
   set className(c) { this.attrs.class = c; }
   get classList() { return { toggle: (c, yes) => {
-    this.className = this.className.split(" ").filter(x => x && x !== c).concat(yes ? c : []).join(" "); } }; }
+    const others = this.className.split(" ").filter(x => x && x !== c);
+    this.className = others.concat(yes ? c : []).join(" "); } }; }
   all() { return this.kids.flatMap(k => typeof k === "string" ? [] : [k, ...k.all()]); }
   fits(css) {
     const m = css.match(/^\[([\w-]+)(?:="(.*)")?\]$/);
@@ -294,7 +297,9 @@ class Node {
   focus() { if (!this.closest("[hidden]") && !this.disabled) active = this; }
   click() { if (!this.disabled && !this.closest("[hidden]")) { active = this; this.on.click({}); } }
   getBoundingClientRect() { return { top: 0, bottom: 10 }; }
-  tree() { return [this.tag, this.attrs, this.kids.map(k => typeof k === "string" ? k : k.tree())]; }
+  tree() {
+    return [this.tag, this.attrs, this.kids.map(k => typeof k === "string" ? k : k.tree())];
+  }
 }
 for (const flag of ["hidden", "disabled"]) Object.defineProperty(Node.prototype, flag, {
   get() { return flag in this.attrs; },
@@ -311,25 +316,31 @@ function load(tree) {
   document = { hidden: false, body, get activeElement() { return active; },
     addEventListener: (w, fn) => { (seen[w] = seen[w] || []).push(fn); },
     getElementById: id => page.all().find(n => n.attrs.id === id) || null,
-    querySelector: css => page.querySelector(css), querySelectorAll: css => page.querySelectorAll(css) };
-  window = { innerHeight: 900, addEventListener() {}, console: { error: (...a) => { throw a[1]; } } };
+    querySelector: css => page.querySelector(css),
+    querySelectorAll: css => page.querySelectorAll(css) };
+  window = { innerHeight: 900, addEventListener() {},
+    console: { error: (...a) => { throw a[1]; } } };
   const EventSource = class { constructor() { this.on = {}; streams.push(this); }
     addEventListener(w, fn) { this.on[w] = fn; } close() {} };
   const fetch = (url, how) => new Promise(done => { asked.push([url, how.body.get("args")]);
     reply = a => done({ status: 200, json: () => Promise.resolve(a) }); });
   const NOW = class extends Date { static now() { return clock; } };
-  const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval", "setTimeout",
-    "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch, fn => every.push(fn),
-    () => 0, () => {}, {}, NOW);
+  const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
+    "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,
+    fn => every.push(fn), () => 0, () => {}, {}, NOW);
   run(CORE); run(MOTION);
   return document.getElementById("radio-motion");
 }
-const live = v => streams.at(-1).on.live({ data: JSON.stringify({ running: true, at: 5, board: {}, parts: { motion: v } }) });
+const live = v => streams.at(-1).on.live({ data: JSON.stringify(
+  { running: true, at: 5, board: {}, parts: { motion: v } }) });
 const pulse = p => streams.at(-1).on.pulse({ data: JSON.stringify({ motion: p }) });
-const pass = seconds => { for (; seconds > 0; seconds--) { clock += 1000; every.forEach(fn => fn()); } };
+const pass = seconds => {
+  for (; seconds > 0; seconds--) { clock += 1000; every.forEach(fn => fn()); }
+};
 const settle = async () => { for (let i = 0; i < 30; i++) await null; };
 const mo = (el, name) => el.querySelector(`[data-mo="${name}"]`);
-const tile = el => ["word", "count", "small"].map(n => mo(el, n).textContent).concat(mo(el, "tile").className.includes("is-moving"));
+const tile = el => ["word", "count", "small"].map(n => mo(el, n).textContent)
+  .concat(mo(el, "tile").className.includes("is-moving"));
 """
 
 
@@ -397,7 +408,8 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
 def test_the_countdown_and_the_end_of_it(section):
     out = in_browser("""
       const el = load(D.page), out = [], look = () => out.push([...tile(el).slice(0, 3),
-        ...["away", "learning", "minute", "hour", "learn"].filter(n => !mo(el, n).closest("[hidden]"))]);
+        ...["away", "learning", "minute", "hour", "learn"].filter(
+          n => !mo(el, n).closest("[hidden]"))]);
       live(D.away); look();
       pulse(D.away20); look(); pulse(D.learn60); look(); pulse(D.learn7); look();
       pulse(D.still); look();                          // the view follows within a second
@@ -450,9 +462,11 @@ def test_the_buttons_ask_only_for_on_and_off_and_wait_for_the_answer(section):
         const el = load(page), b = mo(el, name);
         b.click(); b.click(); out.push([asked.length, asked[0], b.disabled]);
         await settle(); reply({ ok: false, words: "Not now." }); await settle();
-        out.at(-1).push(b.disabled, active === b, document.getElementById("radio-said").textContent);
+        out.at(-1).push(b.disabled, active === b,
+                        document.getElementById("radio-said").textContent);
       }
-      return out;""", presses=[(section(AGAIN["off"])[1], "on"), (section(RUNS["still"])[1], "learn"),
+      return out;""", presses=[(section(AGAIN["off"])[1], "on"),
+                               (section(RUNS["still"])[1], "learn"),
                                (section(RUNS["still"])[1], "off")])
     assert out == [[1, [f"/api/radio/motion/{verb}", "{}"], True, False, True, "Not now."]
                    for verb in ("on", "on", "off")]
@@ -487,7 +501,8 @@ def test_the_keyboard_stays_in_the_section(section):
 def test_nothing_is_written_when_nothing_has_changed(section):
     out = in_browser("""
       const el = load(D.page), n = []; live(D.view); pulse(D.pulse);
-      for (const send of [() => pulse(D.pulse), () => live(D.view), () => pulse({ ...D.pulse, lasts: 13 })]) {
+      for (const send of [() => pulse(D.pulse), () => live(D.view),
+                          () => pulse({ ...D.pulse, lasts: 13 })]) {
         written = []; send(); n.push(written.filter(e => el.contains(e)).map(e => e.dataset.mo)); }
       return n;""", page=section(RUNS["still"])[1], view=RUNS["still"],
                      pulse=pulse("still", 12, None, SERIES))
@@ -514,13 +529,14 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
     out = in_browser("""
       const el = load(D.page), out = [];
       for (const v of D.odd) { live(v); pulse(D.pulse); out.push(el.textContent); }
-      for (const p of [null, {}, { now: 5 }, { now: "off" }, { now: "still", lasts: "x", series: 7 },
-                       { now: "away", left: "x" }]) { live(D.still); pulse(p); out.push(tile(el)[2]); }
+      for (const p of [null, {}, { now: 5 }, { now: "off" }, { now: "away", left: "x" },
+                       { now: "still", lasts: "x", series: 7 }]) {
+        live(D.still); pulse(p); out.push(tile(el)[2]); }
       live(D.evil); out.push(mo(el, "place").textContent, mo(el, "place").kids.length);
       return out;""", page=section(RUNS["still"])[1], odd=odd, pulse=pulse("moving"),
                      still=RUNS["still"], evil=blocked("ok", EVIL, EVIL, place=EVIL))
     assert not any(EVIL in words for words in out[:len(odd)])
-    assert out[len(odd):] == ["", "", "", "", "noticed for 0 s", "seconds", EVIL, 1]
+    assert out[len(odd):] == ["", "", "", "", "seconds", "noticed for 0 s", EVIL, 1]
 
 
 def test_the_script_writes_no_html():
