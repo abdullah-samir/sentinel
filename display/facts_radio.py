@@ -24,7 +24,10 @@ def read_radio(facts: Facts) -> dict:
     now = client.live(facts.config)
     views = {key: now.part(key) for key in KEYS}
     if facts.page not in SHEETS:
+        known = views["find"].get("candidates")         # a device's sheet offers to look for it
         views = {key: {f: v[f] for f in _SEEN} for key, v in views.items()}
+        views["find"]["candidates"] = [{f: d.get(f) for f in ("key", "name", "ip")}
+                                       for d in known or () if isinstance(d, dict)]
     return {"radio": RadioNow(now.fresh, now.why, {f: now.board.get(f) for f in _BOARD},
                               views, _quick(facts))}
 

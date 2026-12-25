@@ -24,6 +24,7 @@ from core.state import new_file
 EVENTS_MAX, DIARY_MAX = 1_000_000, 400_000   # bytes, twice each on the card at most
 SLOT = 600                                   # seconds per row of the diary
 LEVELS = ("good", "note", "warn", "bad", "none")
+_WORTH = 5                                   # frames a second: with fewer it is hardly hearing
 _SILENCE = 15.0                              # three heartbeats missing: nobody listened
 
 
@@ -180,7 +181,8 @@ class DiaryWriter:
             before, count = self._beat
             new = int(seen - count if seen >= count else seen)
             row["frames"] += new
-            if new > 0 and 0 <= at - before <= _SILENCE and row["ch"] in self.own_channels:
+            if new >= _WORTH * (at - before) > 0 and at - before <= _SILENCE \
+                    and row["ch"] in self.own_channels:
                 row["own_s"] += min(at - before, at - row["at"])
         self._beat = (at, int(seen))
 
