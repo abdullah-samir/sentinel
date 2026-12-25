@@ -1,0 +1,46 @@
+{
+ "about": "What check.py knows about the framework: read in its machine code on 25 Dec 2026, true only for these versions. 'inside': calls inside one object, which --wrap never reaches, looked at and harmless.",
+ "packages": {
+  "framework-arduinoespressif32": "4.30312.261024",
+  "framework-arduinoespressif32-esp32s3-libs": "3.3.12",
+  "toolchain-xtensa-esp-elf": "14.2.0+20260121"
+ },
+ "libraries": {
+  "libesp_driver_uart.a": {
+   "sha256": "2a468a27d3d6cb69ddf5db8833946a702ebaf37d27db3fc100b65be5d0037921",
+   "names": ["uart_write_bytes", "uart_write_bytes_with_break", "uart_tx_chars", "uart_read_bytes", "uart_driver_delete"]
+  },
+  "libvfs.a": {
+   "sha256": "b126e5c97ba209b6ca3b34ec2372e4c9de725ced6d33ddab9807fc81fd5bd3a9",
+   "names": ["esp_vfs_register_fs"]
+  },
+  "libnet80211.a": {
+   "sha256": "acf1af8d20976e3c4792094b7eb67c5ce1dc47ea92124e572b8603ec08db23e3",
+   "names": ["esp_wifi_set_promiscuous_rx_cb", "esp_wifi_set_promiscuous_filter", "esp_wifi_get_promiscuous_filter",
+             "esp_wifi_set_promiscuous_ctrl_filter", "esp_wifi_get_promiscuous_ctrl_filter",
+             "esp_wifi_set_csi_rx_cb", "esp_wifi_set_csi_config", "esp_wifi_set_csi"]
+  },
+  "libpp.a": {
+   "sha256": "f0adb57a8377f4c18909b58bc261f842fdb5ec15f1c5fe53c98a8328fd299a1d",
+   "names": []
+  },
+  "libesp_wifi.a": {
+   "sha256": "56b83b45ad14f84eb63a242843799ed67b215f2f6d2cc6e92d276d5c71c33c29",
+   "names": ["esp_wifi_deinit"]
+  },
+  "libapp_update.a": {
+   "sha256": "03c06e44e96aebc3adedf1d3f0acb817b79a2ce16528c9947a7c5b0f43d9ddc9",
+   "names": ["esp_ota_mark_app_valid_cancel_rollback"]
+  }
+ },
+ "inside": {
+  "uart_driver_delete": ["uart_driver_install"]
+ },
+ "around_the_line": ["UART0", "ets_printf", "ets_write_char_uart", "esp_rom_printf", "esp_rom_output_putc",
+                     "esp_rom_output_tx_one_char", "esp_rom_uart_tx_one_char", "esp_rom_uart_putc", "uart_tx_one_char",
+                     "log_printf", "log_printfv", "__wrap_log_printf"],
+ "around_the_radio": ["ppRegisterPromisRxCallback", "ic_register_promis_rx_cb", "ic_register_csi_rx_cb",
+                      "ic_get_promis_filter", "wdev_set_promis", "wdev_set_promis_filter",
+                      "wifi_set_promis_filter_process", "wifi_set_promis_ctrl_filter_process",
+                      "esp_wifi_promiscuous_scan_start"]
+}
