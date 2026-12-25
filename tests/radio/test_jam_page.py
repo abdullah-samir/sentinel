@@ -27,7 +27,8 @@ AIR = "What is it? The live picture of the air may name it."
 FILL = {"ch": 6, "own": 11, "h": "5 h", "look": "Last look at 14:02.", "day": "today 13:20",
         "at": "14:02", "took": "4 min", "cause": "Strong signals", "n": 3, "need": 6,
         "quiet": "13:24", "seen": "14:07", "what": "Nothing heard, reason unclear"}
-SILENT = {"start", "scan", "after_scan", "scan_alarm", "carried", "channel", "off"}       # nothing is judged
+SILENT = {"start", "scan", "after_scan", "scan_alarm", "carried", "channel",
+          "off"}                           # nothing is judged
 NO_LOOK = {"start", "scan", "after_scan", "scan_alarm", "off", "used", "no_sweeps"}
 VERDICTS = ("strong", "reserved", "router_off", "unclear")
 

@@ -970,7 +970,8 @@ def test_an_alarm_goes_on_during_a_scan_and_after_it(tmp_path):
     lab.scan = {"workflow": "full_audit"}
     v = lab.run(60, 1).view("jam")
     assert v["headline"] == "Paused by a scan" and v["level"] == "warn"
-    assert v["why"].startswith("Strong signals disturb the Wi-Fi, since ") and v["verdict"] == "strong"
+    assert v["why"].startswith("Strong signals disturb the Wi-Fi, since ")
+    assert v["verdict"] == "strong"
     lab.scan = None
     assert lab.run(80, 1).view("jam")["headline"] == "Strong signals disturb the Wi-Fi"
     assert kinds(lab) == ["jam"]
