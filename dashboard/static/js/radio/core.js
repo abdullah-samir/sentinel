@@ -137,15 +137,19 @@
   function ask(key, verb, args, quiet) {
     var body = new URLSearchParams();
     body.set("csrf", board.dataset.csrf); body.set("args", JSON.stringify(args || {}));
+    // Whoever walks around with the phone may leave the reach of the box in the middle of a press.
+    var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 10000);
     return fetch("/api/radio/" + encodeURIComponent(key) + "/" + encodeURIComponent(verb),
-                 { method: "POST", body: body, headers: { Accept: "application/json" } })
+                 { method: "POST", body: body, headers: { Accept: "application/json" }, signal: stop.signal })
       .then(function (r) {
         if (r.status === 401) { location.href = "/login"; }
         return r.json();
       })
-      .catch(function () { return { ok: false, words: "The box did not answer. Try again." }; })
+      .catch(function () { return { ok: false, lost: true, words: "The box did not answer. Try again." }; })
       .then(function (a) {
-        a = { ok: a.ok === true, words: a.words || (a.ok ? "" : "That did not work."), data: a.data || {} };
+        clearTimeout(late);
+        a = { ok: a.ok === true, words: a.words || (a.ok ? "" : "That did not work."), data: a.data || {},
+              lost: a.lost === true };
         if (!quiet && a.words) tell(a.words, a.ok);
         return a;
       });

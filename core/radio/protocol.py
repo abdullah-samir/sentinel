@@ -75,6 +75,7 @@ class Status:
     csi: bool = False                      # can it measure the shape of the waves?
     free: Optional[int] = None             # bytes of memory
     version: int = 1
+    why: str = ""                          # why it is off by itself: "memory", "crashed" ...
     trial: bool = False                    # the program is new and still on trial: any restart
     #                                        brings the old one back, so leave it alone
 
@@ -94,6 +95,7 @@ class Station:
     to: Optional[int] = None               # an access point sent to it since the last roster
     ago: Optional[int] = None              # seconds since its last frame; a row stays for
     #                                        five minutes, so a row alone means nothing
+    probes: Optional[int] = None           # how many of its frames only looked for a Wi-Fi
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,7 @@ class Beacon:
     number: Optional[int] = None           # of its latest beacon, 0 to 4095
     clock_us: Optional[int] = None         # its own clock in that beacon ...
     at_ms: Optional[int] = None            # ... and the board's uptime when it came
+    jumps: Optional[int] = None            # how often that clock jumped since the last line
 
 
 @dataclass(frozen=True)
@@ -152,7 +155,9 @@ class Beacons:
     points: Tuple[Beacon, ...] = ()
     channel: Optional[int] = None
     uptime_ms: int = 0
-    more: int = 0                          # access points for which there was no room
+    more: int = 0                          # known access points that are not in this line
+    part: int = 0                          # a round can come in several lines, all with the
+    of: int = 1                            # same uptime
 
 
 @dataclass(frozen=True)
@@ -210,7 +215,7 @@ def _status(f: dict) -> Status:
                   seen=_n(f, "seen"), lost=_n(f, "lost"), track=address(f.get("track")),
                   motion=f.get("motion") is True, csi=f.get("csi") is True,
                   free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1,
-                  trial=f.get("trial") is True)
+                  why=text(f.get("why"), 16), trial=f.get("trial") is True)
 
 
 def _station(s: dict) -> Optional[Station]:
@@ -222,7 +227,7 @@ def _station(s: dict) -> Optional[Station]:
                    address(s.get("bssid")), text(s.get("ssid")),
                    s["open"] if ap and isinstance(s.get("open"), bool) else None,
                    *(whole(s.get(k), 0, 10 ** 7) for k in ("n", "d", "to")),
-                   whole(s.get("ago"), 0, 86400))
+                   whole(s.get("ago"), 0, 86400), whole(s.get("p"), 0, 10 ** 7))
 
 
 def _roster(f: dict) -> Roster:
@@ -251,13 +256,14 @@ def _beacon(a: dict) -> Optional[Beacon]:
                   whole(a.get("n"), 0, 100_000) or 0, whole(a.get("want"), 0, 100_000),
                   whole(a.get("iv"), 1, 65535) or 100, whole(a.get("seq"), 0, 4095),
                   clock if isinstance(clock, int) and not isinstance(clock, bool)
-                  and 0 <= clock < 2 ** 64 else None, whole(a.get("at")))
+                  and 0 <= clock < 2 ** 64 else None, whole(a.get("at")),
+                  whole(a.get("jumps"), 0, 100_000))
 
 
 def _beacons(f: dict) -> Beacons:
     points = (_beacon(a) for a in _dicts(f.get("aps"), POINTS_MAX))
     return Beacons(tuple(p for p in points if p), channel(f.get("ch")), _n(f, "up"),
-                   _n(f, "more"))
+                   _n(f, "more"), *_parts(f))
 
 
 def _proof(f: dict) -> Optional[Proof]:
