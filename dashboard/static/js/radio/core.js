@@ -35,8 +35,8 @@
   function ago(at) {
     if (!at) return "never";
     var s = Math.max(0, Math.round((Date.now() + skew) / 1000 - at));
-    return s < 2 ? "now" : s < 120 ? s + " s ago" : s < 7200 ? Math.round(s / 60) + " min ago" :
-      s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago";
+    return s < 2 ? "now" : s < 120 ? s + " s ago" : s < 7200 ? Math.floor(s / 60) + " min ago" :
+      s < 172800 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " days ago";
   }
   function clock(at) {
     if (!at) return "";
