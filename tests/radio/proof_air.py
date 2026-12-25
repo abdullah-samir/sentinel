@@ -92,9 +92,10 @@ def restart(at: float = 0.0, *, two_counters: bool = False, to: str = sim.EVERYB
 def rings(rows: Sequence[Row], size: int = 32) -> List[Row]:
     """What the board keeps: the last beacons and the last disconnect messages; when there is no
     room, the oldest message of the pair (sender, receiver) with the most of them goes."""
+    rows = sorted(rows, key=lambda r: r[0])
     beacons = [r for r in rows if r[3][0] >> 4 == BEACON][-size:]
     kicks: List[Row] = []
-    for r in sorted((r for r in rows if r[3][0] >> 4 != BEACON), key=lambda r: r[0]):
+    for r in (r for r in rows if r[3][0] >> 4 != BEACON):
         if r[3][1] & 8:                    # a repeat is not kept
             continue
         kicks.append(r)

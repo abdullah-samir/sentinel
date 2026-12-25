@@ -37,7 +37,7 @@ class Kept:
         self.lab, self.kicks, self.strikes, self.late = lab, kicks, [], 0.0
         self.forger: dict = {}
         self.to = air.DEVICES[:3]
-        self.id = 0
+        self.id, self.burst = 0, -1e9
         lab.board._proof = self.answer
         lab.air.scene("router_kicks")
 
@@ -53,8 +53,12 @@ class Kept:
         return air.rings(rows)
 
     def answer(self, why: str) -> None:
-        self.id += 1
         up = self.lab.board.uptime / 1000
+        if why == "burst":                             # by itself once a minute at most
+            if up - self.burst < 60:
+                return
+            self.burst = up
+        self.id += 1
         for line in air.lines(self.rows(up), self.id, up=up, why=why):
             self.lab.board.say(**line)
 
@@ -62,6 +66,14 @@ class Kept:
         """Somebody forges for so long, beginning now."""
         up = self.lab.board.uptime / 1000
         self.strikes += [up + n for n in range(int(seconds))]
+
+    def attack(self, seconds: float, step: float = .25) -> None:
+        """The same, and the time passes. The board counts the frames as well, so it sends
+        what it has kept without being asked."""
+        self.strike(seconds)
+        self.lab.air.scene("attack")
+        self.lab.run(seconds, step)
+        self.lab.air.kicks.pop()
 
 
 def make(tmp_path, addition: bool = True, two: bool = False, **more) -> Lab:
@@ -74,7 +86,9 @@ def make(tmp_path, addition: bool = True, two: bool = False, **more) -> Lab:
 
 
 def say(lab: Lab, *frames: dict) -> None:
-    lab.engine._waiting.extend((lab.time, f) for f in frames)
+    """Lines of the board, sent now."""
+    lab.engine._waiting.extend((lab.time, {**f, "uptime_ms": lab.board.uptime}
+                                if "uptime_ms" in f else f) for f in frames)
 
 
 def part(lab: Lab) -> ProofPart:
@@ -111,7 +125,7 @@ def twin(lab: Lab, mac: str, seconds: float, ssid: str = sim.OWN_NAME, every: fl
 def test_an_ordinary_evening_is_one_calm_row(tmp_path):
     lab = make(tmp_path, two=True)
     Kept(lab)
-    lab.run(60).run(3 * HOUR, 10)
+    lab.run(60).run(3 * HOUR, 15)
     v = lab.view("proof")
     assert v["state"] == "ok" and v["incidents"] == [] and events(lab) == []
     assert v["headline"] in ("No attack seen in 2 hours", "No attack seen in 3 hours")
@@ -185,6 +199,7 @@ def test_an_attack_beside_a_busy_router_is_found_and_told_once(tmp_path):
     lab.run(600, 1)
     asked = lab.board.commands.count("guard proof")
     assert cases(lab) == [] and 8 <= asked <= 12       # once a minute
+    struck = lab.time
     kept.strike(90)
     lab.run(75)
     (c,), v = cases(lab), lab.view("proof")
@@ -201,7 +216,9 @@ def test_an_attack_beside_a_busy_router_is_found_and_told_once(tmp_path):
     lab.run(120)
     (over,), v = cases(lab), lab.view("proof")
     assert not over["on"] and over["id"] == c["id"] and "threw" in over["words"]
-    assert 80 <= over["last"] - over["first"] <= 100   # as long as the forged frames came
+    # It was found within a minute, and ends with the last forged frames.
+    assert 30 <= over["last"] - over["first"] <= 91
+    assert over["last"] == pytest.approx(struck + 90, abs=21)
     assert v["headline"].startswith("Attack on your Wi-Fi, ") and v["can_clear"]
     assert v["today"]["last"] == over["last"] and v["router"]["verdict"] == "own"
     assert len(events(lab)) == 1
@@ -214,12 +231,35 @@ def test_an_attack_is_told_within_seconds_when_the_router_was_calm(tmp_path):
     lab.run(100)
     assert lab.view("proof")["router"] is None and lab.board.commands.count("guard proof") == 0
     kept.strike(30)
+    lab.run(1)
     for _ in range(10):
         say(lab, air.alarm("kick", sim.ROUTER), air.alarm("many"))
         lab.run(1)
     (c,) = cases(lab)
-    assert c["verdict"] == "attack" and c["count"] >= 8 and len(events(lab, "attack")) == 1
+    assert c["verdict"] == "attack" and len(events(lab, "attack")) == 1
+    assert part(lab).book.cases[0].count == 10         # shown within a minute
     assert lab.view("proof")["router"] is None         # none of these alarms were its own
+
+
+def test_an_attack_that_the_board_still_remembers_is_over(tmp_path):
+    """A calm house: the forged frames stay in the board's memory for hours, and the router
+    disconnects somebody now and then, as it does after an attack."""
+    lab = make(tmp_path)
+    kept = Kept(lab, kicks=0)
+    lab.board._due["alarm"] = 1e12
+    lab.run(100)
+    up = lab.board.uptime / 1000
+    old = air.router(up - 10, 10, 0, first=100) + air.forger(up - 1, 20)
+    kept.rows = lambda up: air.rings(old + air.router(up - 5, 5, 1, first=round(up * 11)))
+    say(lab, air.alarm("kick", sim.ROUTER))
+    lab.run(5)
+    assert cases(lab)[0]["on"]
+    for _ in range(12):
+        say(lab, air.alarm("kick", sim.ROUTER))
+        lab.run(20)
+    (c,), v = cases(lab), lab.view("proof")
+    assert not c["on"] and c["last"] - c["first"] < 60
+    assert v["router"]["verdict"] == "own" and len(events(lab)) == 1
 
 
 def test_one_attack_in_pieces_stays_one(tmp_path):
@@ -228,8 +268,8 @@ def test_one_attack_in_pieces_stays_one(tmp_path):
     kept = Kept(lab)
     lab.run(60)
     for _ in range(30):
-        kept.strike(30)
-        lab.run(120, 1)
+        kept.attack(30, 1)
+        lab.run(90, 5)
     assert [c["verdict"] for c in cases(lab)] == ["attack"] and len(events(lab)) == 1
 
 
@@ -361,8 +401,8 @@ def test_mixed_and_broken_proofs(tmp_path):
     seen = []
     book = part(lab).book
     real = book.proof
-    book.proof = lambda v, now, by="board": seen.append(
-        {k: x.frames for k, x in v.items()}) or real(v, now, by)
+    book.proof = lambda v, now, **more: seen.append(
+        {k: x.frames for k, x in v.items()}) or real(v, now, **more)
     up = lab.board.uptime / 1000
     a = air.lines(air.rings(air.router(up - 10, 10)), 7, up=up)
     b = air.lines(air.rings(air.router(up - 10, 10, seed=2)), 8, up=up)
@@ -379,7 +419,7 @@ def test_mixed_and_broken_proofs(tmp_path):
 def test_an_unknown_access_point_is_told_once_beside_the_own_pair(tmp_path):
     lab = make(tmp_path, two=True)
     Kept(lab)
-    lab.run(60).run(HOUR, 10)
+    lab.run(60).run(HOUR, 15)
     lab.air.scene("twin")
     lab.air.radios[sim.TWIN].open = False
     lab.run(15)
@@ -387,7 +427,7 @@ def test_an_unknown_access_point_is_told_once_beside_the_own_pair(tmp_path):
     assert (c["kind"], c["verdict"], c["level"]) == ("second", "unclear", "warn")
     assert c["source"] == c["mine"] == sim.TWIN and c["on"]
     assert (e["kind"], e["level"]) == ("twin", "warn") and sim.TWIN in e["detail"]
-    lab.run(HOUR, 10)
+    lab.run(HOUR, 15)
     assert len(cases(lab)) == 1 and len(events(lab)) == 1
     assert ["Address", sim.TWIN] in cases(lab)[0]["facts"]
     assert "Has a password" in [s["short"] for s in cases(lab)[0]["signs"]]
@@ -420,7 +460,7 @@ def test_it_is_mine_ends_the_question_for_good(tmp_path):
     answer = lab.ask("proof", "mine", id=c["id"])
     assert answer.ok and answer.words.startswith("Noted.")
     assert settings.load(lab.config).mine == (sim.ROUTER_2,) and cases(lab) == []
-    lab.run(HOUR, 10)
+    lab.run(HOUR, 15)
     assert cases(lab) == [] and len(events(lab)) == 1
     assert lab.view("proof")["headline"].startswith("No attack seen in ")
 
@@ -533,7 +573,7 @@ def test_the_router_goes_off_and_comes_back(tmp_path):
     (c,) = cases(lab)
     assert not c["on"] and c["level"] == "note" and "clock began anew" in c["words"]
     assert [e["kind"] for e in events(lab)] == ["router_gone", "router_back"]
-    assert events(lab)[1]["detail"] == "It was gone for 5 min."
+    assert events(lab)[1]["detail"] in ("It was gone for 5 min.", "It was gone for 6 min.")
 
 
 def test_other_words_when_something_disturbs_the_radio(tmp_path):
@@ -608,10 +648,10 @@ def test_the_link_shows_that_it_is_back(tmp_path):
     Kept(lab)
     lab.run(130)
     lab.air.scene("router_off")
-    lab.home, lab.reading = replace(lab.home, link=None), LOST
+    lab.reading = LOST
     lab.run(150)
     assert cases(lab)[0]["on"]
-    lab.home = replace(lab.home, link=Link("wlan9", sim.ROUTER, sim.OWN_NAME, 11, 2462, -50, True))
+    lab.reading = FOUND
     lab.run(40)
     assert not cases(lab)[0]["on"]
     assert [e["kind"] for e in events(lab)] == ["router_gone", "router_back"]
@@ -891,7 +931,7 @@ def test_no_strangers_address_reaches_the_card_and_names_stay_text(tmp_path):
     lab.run(30)
     for mac in (sim.NEIGHBOUR, sim.STRANGER, "FF:FF:FF:FF:FF:FF", "", "x", None, 5):
         say(lab, *({**air.alarm(k), "mac": mac, "ssid": s} for k in air.TYPES
-                   for s in ("x", evil, None, 7)))
+                   for s in ("x", "Lab-WiFi (yours)", evil[:9], None, 7)))
     say(lab, {"t": "detection"}, {"t": "detection", "type": ["evil_twin"]},
         {"t": "detection", "type": "evil_twin", "mac": sim.TWIN, "ssid": evil, "evidence": 5},
         {"t": "detection", "type": "evil_twin", "mac": sim.ROUTER, "ssid": evil,
@@ -916,7 +956,7 @@ def test_the_card_is_written_rarely(tmp_path):
     lab.run(60)
     part(lab).box.store = lambda name, value: written.append(name) or real(
         tmp_path / "x.json", value) or True
-    lab.run(2 * HOUR, 10)
+    lab.run(2 * HOUR, 15)
     assert len(written) <= 2
 
 

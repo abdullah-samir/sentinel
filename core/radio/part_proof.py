@@ -18,7 +18,7 @@ proven: an attacker uses exactly the router's address.
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from core import deauth
 from core.device_kinds import same_device
@@ -34,12 +34,14 @@ from core.radio.proof_incidents import (AGAIN, ATTACK, AWAY, DAY, DEVICES, DISCO
 from core.radio.proof_passport import BoardClock, Passport
 
 COLLECT = 3.0                              # seconds for the parts of one proof to come in
-ROWS_MAX = 128                             # frames of one proof that are judged
+ROWS_MAX = 128                             # frames of one proof that are judged ...
+FRESH = 30.0                               # ... and not older than so many seconds
 TURN = 1.0                                 # between two looks at everything that is slow
 MINUTE = 60.0                              # how often numbers in the view may move
 SAVE_EVERY = 300.0
 TWIN_AFTER = 10.0                          # a big network shows itself by then
 SENDERS_EVERY = 60.0                       # a look at an address that two may be using
+LINK_EVERY = 30.0                          # a look at the Pi's connection while one is gone
 POINTS_MAX, HABITS_MAX = 16, 16
 SILENCES = 200
 ROWS_ANSWER, CASES_ANSWER = 32, 20         # for a scan
@@ -81,7 +83,7 @@ class ProofPart(Part):
         self._written: Dict[float, float] = {}         # ... of them already in the diary
         self._scan_run = ""                            # the run whose record was read last
         self._scan_used = ""                           # ... and gave its cases to the list
-        self._due = {"turn": 0.0, "numbers": 0.0}
+        self._due = {"turn": 0.0, "numbers": 0.0, "link": 0.0}
         self._saved = -1e9
         self._shown: Optional[dict] = None
         self._shown_for: tuple = ()
@@ -246,22 +248,23 @@ class ProofPart(Part):
             return
         parts, carried = self._parts[done]["rows"], self.box.carried()
         # On the box's steady clock. While somebody walks with the box a strength says nothing.
-        rows = [(at + start, None if carried else dbm, dlt, raw) for n in sorted(parts)
-                for at, dbm, dlt, raw in parts[n]][:ROWS_MAX]
+        rows, late = _fresh([(at + start, None if carried else dbm, dlt, raw)
+                             for n in sorted(parts) for at, dbm, dlt, raw in parts[n]][:ROWS_MAX],
+                            self._parts[done]["at"] - FRESH)
         usual = self._usual()
         look = [b for b, asked in self._look_again.items() if mono - asked <= JOIN]
         if self.box.job("proof judge", lambda: (
                 deauth.judge(rows, usual), deauth.same_address(rows) if look else {}),
-                lambda said, error: self._judged(said, error, carried, look)):
+                lambda said, error: self._judged(said, error, carried, look, late)):
             del self._parts[done]
 
     def _judged(self, said: Optional[tuple], error: Optional[Exception], carried: bool,
-                look: List[str]) -> None:
+                look: List[str], late: Set[str]) -> None:
         if error is not None:
             raise error                                # the engine writes it into the log
         mono, hour = self.box.mono(), int(self.box.now() // 3600)
         verdicts, senders = said
-        self.book.proof(verdicts, mono)
+        self.book.proof(verdicts, mono, late=late)
         if not carried:                                # nothing that is "usual" is learned then
             for source, v in verdicts.items():
                 if self.tie(source):
@@ -336,7 +339,7 @@ class ProofPart(Part):
                 self._line(passport, line, None)
 
     def _ask_link(self) -> None:
-        if self._silent and not self._link_asked:      # another part may be asking just now
+        if not self._link_asked:                       # another part may be asking just now
             self._link_asked = self.box.look_at_link(self._have_link)
 
     def _have_link(self, reading: Reading) -> None:
@@ -344,6 +347,9 @@ class ProofPart(Part):
         for passport, line in self._silent:
             self._line(passport, line, reading.connected and reading.bssid == passport.bssid)
         self._silent.clear()
+        away = self.book.away(reading.bssid) if reading.connected else None
+        if away is not None and self.box.mono() - away.first > 2 * PAUSE:
+            self.book.back(reading.bssid, "back", self.box.mono())     # on another channel?
 
     def _line(self, passport: Passport, line: dict, linked: Optional[bool]) -> None:
         bssid, mono = passport.bssid, line["at"]
@@ -381,7 +387,8 @@ class ProofPart(Part):
         if home.ready and home.link:
             self._linked = home.link.bssid
         self._count_hours()
-        self._ask_link()
+        if self._silent:
+            self._ask_link()
         if not self._talking:
             self.book.hold(mono)
         if home.ready:
@@ -403,7 +410,6 @@ class ProofPart(Part):
     def _watch_the_absent(self, mono: float) -> None:
         """An own access point is gone: which words are true now, and can anybody still hear
         that it comes back?"""
-        home = self.box.home()
         listened = self._beacons_at if self._beacons_at is not None else self.began or mono
         for c in self.book.cases:
             if c.kind != AWAY or c.ended is not None:
@@ -412,10 +418,11 @@ class ProofPart(Part):
                        for x in self.book.cases)
             jam = str(self.box.view_of("jam").get("verdict") or "")
             c.judged = {"jam": jam, "copy": copy or bool(c.judged.get("copy"))}
-            if home.link and home.link.bssid == c.source and mono - c.first > 2 * PAUSE:
-                self.book.back(c.source, "back", mono)         # perhaps on another channel
-            elif self.tie(c.source) != "own" or mono - listened > AGAIN:
+            if self.tie(c.source) != "own" or mono - listened > AGAIN:
                 self.book.lose(c, listened)
+            elif mono >= self._due["link"]:            # the Pi may find it before the board
+                self._due["link"] = mono + LINK_EVERY
+                self._ask_link()
 
     def _count_hours(self) -> None:
         """How long the own network could be heard, per ten minutes of the diary."""
@@ -505,7 +512,7 @@ class ProofPart(Part):
         hindrance, why = self._in_the_way()
         cases = self.book.listed(mono)
         jam = str(self.box.view_of("jam").get("verdict") or "")
-        key = (hindrance, why, self._talking, jam, self.box.scanning(), self._judges(),
+        key = (hindrance, why, self._talking, self.offset, jam, self.box.scanning(), self._judges(),
                frozenset((b, e.asked_too_late) for b, e in self.book.episodes.items()),
                frozenset(self.book.sent_itself),
                tuple(self.book.by_scan.items()), len(self.book.cleared()),
@@ -669,6 +676,20 @@ class ProofPart(Part):
                 "addition": self._judges(), "rows": rows[:ROWS_ANSWER],
                 "cases": [words.case(c, around) for c in cases[:CASES_ANSWER]],
                 "others": {k: others[k] for k in (DEVICES, NETWORKS)}}
+
+
+def _fresh(rows: Sequence[tuple], since: float) -> Tuple[List[tuple], Set[str]]:
+    """The frames of the moment, and who sent disconnect messages only before it. A board that
+    hears few of them keeps them for hours: an attack that is long over would be found again
+    and again, and hide what the router sends now."""
+    out, old, new = [], set(), set()
+    for row in rows:
+        beacon, late = row[3][0] >> 4 == 8, row[0] < since
+        if not beacon:
+            (old if late else new).add(row[3][10:16].hex(":").upper())
+        if not late or beacon:             # beacons show where its row of numbers stood
+            out.append(row)
+    return out, old - new
 
 
 # --------------------------------------------------------------------------- #

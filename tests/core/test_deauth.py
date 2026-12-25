@@ -170,6 +170,19 @@ def test_a_router_of_whatever_habit_is_never_an_attack(more, seed):
         assert judge(rows, usual)[AP].verdict != FORGED
 
 
+def test_two_hundred_random_routers():
+    for seed in range(200):
+        r = random.Random(seed)
+        two = r.random() < .25
+        rows = proof_air.rings(proof_air.router(
+            0, 6, r.choice([10, 15, 30, 60]), mac=AP, two_counters=two, seed=seed,
+            to=(ALL,) if r.random() < .05 else proof_air.DEVICES[:r.randint(1, 5)],
+            repeats=r.choice([0, 0, 3, 12]), weaker=round(r.gauss(0, 3)),
+            signal=r.randint(-80, -35), first=r.randrange(4096), loss=r.choice([0, .3, .6])))
+        v = judge(rows, NOT_YET if two or r.random() < .3 else PROVEN)[AP]
+        assert v.verdict != FORGED and (two or not v.odd), seed
+
+
 def test_one_and_the_same_number_again_and_again():
     rows = proof_air.router(mac=AP, kicks=0) + proof_air.forger(3, 30, mac=AP, number=lambda n: 0)
     assert judge(rows, PROVEN)[AP].verdict == FORGED

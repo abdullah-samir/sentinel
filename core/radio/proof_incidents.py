@@ -467,11 +467,15 @@ class Book:
         case.last, self.dirty = case.ended, True
 
     # --- proofs -------------------------------------------------------------------
-    def proof(self, verdicts: Mapping[str, deauth.Verdict], now: float, by: str = "board"
-              ) -> None:
+    def proof(self, verdicts: Mapping[str, deauth.Verdict], now: float, by: str = "board",
+              late: Collection[str] = ()) -> None:
         """What the judge said about one set of frames, ``first`` and ``last`` of each verdict
         on the box's steady clock. Only what was sent in the name of an own access point is
-        looked at; a harmless verdict counts only for alarms of the same seconds."""
+        looked at; a harmless verdict counts only for alarms of the same seconds. ``late``:
+        addresses of which the board had only older frames."""
+        for source in late:
+            if source in self.episodes:
+                self.episodes[source].asked_too_late = self.episodes[source].checked is None
         for source, v in verdicts.items():
             if not self.tie(source):
                 continue
@@ -552,6 +556,8 @@ class Book:
                     and since - JOIN <= c.last and c.first <= until + JOIN]
         case.count += sum(c.count for c in nameless)
         self.cases = [c for c in self.cases if all(c is not n for n in nameless)]
+        if by == "board":
+            self.ledger.check(source, until, own=False)
         if until > case.last:
             case.first, case.last = min(case.first, since), until
         if now - case.last <= PAUSE:
@@ -564,8 +570,6 @@ class Book:
             case.checked, case.by, self.dirty = (since, until, v.compared), by, True
         if forged:
             self._judge(case, ATTACK, "bad")
-        if by == "board":
-            self.ledger.check(source, until, own=False)
 
     # --- the list -------------------------------------------------------------------
     def _add(self, kind: str, source: str, first: float, **more: Any) -> Incident:
@@ -701,6 +705,7 @@ _ONE_OF = {"kind": (DISCONNECT, SECOND, AWAY, NAMES), "verdict": (ATTACK, GONE, 
            "level": ("note", "warn", "bad"), "by": ("", "board", "scan"),
            "how": ("", "back", "restarted", "other", "many", "same_address"),
            "told": ("", "warn", "bad", "back")}
+
 
 def _read(row: Mapping[str, Any], offset: float) -> Optional[Incident]:
     first, last, ended = (number(row.get(k)) for k in ("first", "last", "ended"))
