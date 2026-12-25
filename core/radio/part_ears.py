@@ -20,7 +20,6 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from core.radio import ears_view as views
 from core.radio import hearing, history, protocol, record
-from core.radio.beacons import Meter
 from core.radio.ears_checks import Checks
 from core.radio.ears_math import KNOWN, SILENT_S, Ear, Round, Row, share, shown, who_is_silent
 from core.radio.ears_radios import Radios
@@ -54,8 +53,7 @@ class EarsPart(Part):
 
     def __init__(self, box) -> None:
         super().__init__(box)
-        self.ear, self.meter = Ear(), Meter()      # the own access points; all of them
-        self._round = Round()
+        self.ear, self._round = Ear(), Round()
         self.usual, self.radios = Usual(), Radios()
         self.checks = Checks(box, self.key, self._router_talks, self._new_check)
         self.weaker: Optional[Weaker] = None
@@ -111,9 +109,8 @@ class EarsPart(Part):
     def _count(self, said: protocol.Beacons, mono: float) -> None:
         self._find_own()
         self._line = mono
-        self.ear.feed(said, self.own, mono)
+        self.checks.feed(mono, self.ear.feed(said, self.own, mono), bool(said.more))
         self.usual.hear(said.points)
-        self.checks.feed(mono, self.meter.feed(said), bool(said.more))
         ours = self.box.home().points
         self._others = sum(p.heard > 0 and p.bssid not in ours for p in said.points)
         if self.main is None:

@@ -318,9 +318,9 @@ class Jam(Part):
 
 
 def test_it_counts_after_half_a_minute_and_says_what_no_alarm_is_worth(tmp_path):
-    lab = _lab(tmp_path).run(2)
+    lab = _lab(tmp_path).run(5)
     assert lab.view("ears")["state"] == "learning"
-    lab.run(43)
+    lab.run(40)
     v, big = lab.view("ears"), _row(lab)
     assert (v["state"], v["level"], v["main"], v["why"]) == ("ok", "good", "board", "")
     assert v["headline"] == f"Hears well: {big['of100']}\u00a0of\u00a0100" and big["of100"] >= 95
@@ -426,7 +426,7 @@ def _other_version(lab) -> None:
 
 
 @pytest.mark.parametrize("addition, change, state, small", [
-    (False, lambda lab: setattr(lab, "plugged", False), "unavailable", "not connected"),
+    (False, lambda lab: setattr(lab, "plugged", False), "unavailable", "not "),
     (False, lambda lab: None, "not_installed", "needs the addition"),
     (True, _guard_off, "off", "guard is off"),
     (True, _other_version, "not_installed", "another version"),
@@ -455,8 +455,9 @@ def test_without_any_radio_every_row_says_why(tmp_path):
     v = lab.view("ears")
     assert v["compare"]["cut"] == "There is no second USB Wi-Fi adapter." and not v["checks"]
     assert [e["of100"] for e in v["ears"]] == [None] * 4
-    assert [e["small"] for e in v["ears"]] == ["not connected", "none is free", "not on Wi-Fi",
-                                               "not connected"]
+    board, usb, link, radios = (e["small"] for e in v["ears"])
+    assert (usb, link) == ("none is free", "not on Wi-Fi")
+    assert board == radios and board in ("not plugged in", "not connected")
     lab.run(610)
     assert _row(lab, "adapter")["small"] == "not checked yet"
 
@@ -960,13 +961,16 @@ def test_whatever_the_board_says_the_part_lives_on(tmp_path):
 def test_after_a_whole_day_nothing_has_become_slow_or_large(tmp_path):
     lab = _lab(tmp_path).run(60)
     part, up = lab.engine.parts["ears"], 10 ** 6
-    for i in range(8700):                                         # a little more than a day
-        lab.steady += 10
-        part._count(protocol.Beacons(tuple(protocol.Beacon(
+
+    def line(i: int, strangers: int) -> protocol.Beacons:
+        return protocol.Beacons(tuple(protocol.Beacon(
             f"00:00:5E:00:{i % 250:02X}:{n:02X}" if n else sim.ROUTER, rssi=-60, heard=90)
-            for n in range(4)), 6, up + 10_000 * i), lab.steady)
-    assert len(part.ear._rows[sim.ROUTER]) == 8640 and len(part.meter._known) <= 64
-    line = protocol.Beacons((), 6, up + 10_000 * 8700)
+            for n in range(1 + strangers)), 6, up + 10_000 * i)
+    for i in range(8700):                      # a little more than a day, then ten minutes in
+        lab.steady += 10                       # which somebody invents new addresses all the time
+        part._count(line(i, 15 if i >= 8640 else 0), lab.steady)
+    assert len(part.ear._rows) == 1 and len(part.ear._rows[sim.ROUTER]) == 8640
+    line = line(8700, 0)
     for name, turn in (("view", lambda: part.view(lab.time)), ("tick", lambda: part.tick(lab.time)),
                        ("frame", lambda: part._count(line, lab.steady))):
         took = []

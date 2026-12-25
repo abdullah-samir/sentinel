@@ -8,7 +8,7 @@ from dataclasses import replace
 from statistics import median
 from typing import Deque, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from core.radio.beacons import Meter
+from core.radio.beacons import Meter, Tally
 from core.radio.protocol import Beacons
 
 KNOWN = 100                 # beacons that must have been due before a share means anything: 10 s
@@ -83,8 +83,9 @@ class Ear:
         self._clock: Dict[str, Tuple[int, int, float]] = {}   # its clock, the board's, mono
         self._jumps: Dict[str, Deque[float]] = {}
 
-    def feed(self, said: Beacons, own: Iterable[str], mono: float) -> None:
-        """``own``: the own access points that send on the board's channel."""
+    def feed(self, said: Beacons, own: Iterable[str], mono: float) -> Dict[str, Tally]:
+        """``own``: the own access points that send on the board's channel. Returns what was
+        heard of each access point, everybody's, since the line before."""
         own, up = list(own), said.uptime_ms
         ms = up - self._up if self._up is not None else 0
         self._up = up
@@ -111,6 +112,7 @@ class Ear:
         for p in said.points:
             if p.bssid in own and p.heard and p.clock_us is not None:
                 self._check_clock(p.bssid, p.clock_us, p.at_ms or up, mono)
+        return tallies
 
     def _check_clock(self, bssid: str, clock_us: int, at_ms: int, mono: float) -> None:
         old = self._clock.get(bssid)
