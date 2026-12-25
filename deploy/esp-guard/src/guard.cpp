@@ -6,7 +6,7 @@
 //
 // The promise: what the old program does today it still does, bit for bit on its side of the
 // line. So every joint calls the real function with the same values and returns its answer.
-// While the addition is off a joint is one comparison (on the serial line also a lock); nothing
+// While the addition is off a joint is one comparison (on the serial line: counting); nothing
 // is listened to, no table exists, the old callback stands directly in the driver.
 //
 // Rules of this file, all for reasons that cost somebody a restart:
@@ -80,10 +80,10 @@ static_assert(configTICK_RATE_HZ == 1000, "one tick is one millisecond");
 namespace {
 
 constexpr uint32_t STACK = 3584;
-constexpr uint32_t OLD_WAITS_MS = 100;        // so long an old write waits for our lock, then
-                                              // it goes on without it: the old bytes always win
-constexpr uint32_t END_WAITS_MS = 2000;       // only the end of the driver waits longer: our line
-                                              // may still be inside it, 42 ms at most
+constexpr uint32_t OLD_WAITS_MS = 1000;       // an old write waits for the end of a line of ours:
+                                              // 42 ms. Longer only if our task is dead; then it
+                                              // goes on, and nobody waits for us again
+constexpr uint32_t END_WAITS_MS = 2000;       // the end of the driver: our line may be inside it
 constexpr uint32_t SETTLED_MS = 300;          // a new driver is set up in this time
 constexpr uint32_t FREE_TO_START = 65536, PIECE_TO_START = 26624;
 constexpr uint32_t FREE_LOW = 24576, FREE_AGAIN = 32768;      // while on
@@ -108,31 +108,35 @@ uint64_t uptime() { return static_cast<uint64_t>(esp_timer_get_time()) / 1000; }
 void wake() { if (task) xTaskNotifyGive(task); }
 
 // ---------------------------------------------------------------- the serial line
-// One writer at a time on UART0. Recursive, because printf can come through the driver; with
-// priority inheritance, because our task has the lowest priority of all writers.
+// The old program's writers do not wait for each other here: what they do among themselves
+// stays as it is. They are only counted. A line of ours begins when nobody writes and the last
+// byte ended a line; who comes while it goes out waits for its end. Our task holds `lock` in
+// this time, a mutex, so that whoever waits lends it his priority.
 SemaphoreHandle_t lock;
+portMUX_TYPE line_lock = portMUX_INITIALIZER_UNLOCKED;        // for the words below
+volatile uint32_t writers;                    // old writers at work now
 volatile bool line_end = true;                // the last byte of the old program ended a line
+volatile bool ours;                           // a line of ours goes out
+volatile bool gave_up;                        // somebody has waited for its end in vain
 volatile bool driver_known;                   // false: a new driver may have come
-volatile uint32_t alone;                      // old writers that go on without the lock now
-portMUX_TYPE alone_lock = portMUX_INITIALIZER_UNLOCKED;
 
-// For the joints: take() before the old program's write, done() after it. Who does not get the
-// lock in time writes all the same, but is counted: until he is done no line of ours begins,
-// else it could wait behind his first bytes in the driver and come out inside his line.
-void count_alone(int more) {
-  portENTER_CRITICAL_SAFE(&alone_lock);
-  alone = alone + static_cast<uint32_t>(more);
-  portEXIT_CRITICAL_SAFE(&alone_lock);
+// For the joints: enter() before the old program's write, leave() after it.
+void enter(uint32_t patience = 0) {
+  portENTER_CRITICAL_SAFE(&line_lock);
+  writers = writers + 1;
+  const bool wait = ours;
+  portEXIT_CRITICAL_SAFE(&line_lock);
+  if (!wait || (gave_up && !patience) || xPortInIsrContext() ||
+      xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return;
+  if (xSemaphoreTake(lock, patience ? patience : OLD_WAITS_MS) == pdTRUE) xSemaphoreGive(lock);
+  else gave_up = true;
 }
-bool take(uint32_t ms = OLD_WAITS_MS) {
-  if (lock && !xPortInIsrContext() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING &&
-      xSemaphoreTakeRecursive(lock, ms) == pdTRUE) return true;
-  count_alone(1);
-  return false;
-}
-void done(bool taken, const void* from = nullptr, int n = 0) {
-  if (n > 0) line_end = static_cast<const char*>(from)[n - 1] == '\n';
-  if (taken) xSemaphoreGiveRecursive(lock); else count_alone(-1);
+void leave(const void* from = nullptr, int n = 0) {
+  const bool end = n > 0 && static_cast<const char*>(from)[n - 1] == '\n';
+  portENTER_CRITICAL_SAFE(&line_lock);
+  if (n > 0) line_end = end;
+  writers = writers - 1;
+  portEXIT_CRITICAL_SAFE(&line_lock);
 }
 
 struct Port {                                 // what say() needs, for our own lines
@@ -141,9 +145,17 @@ struct Port {                                 // what say() needs, for our own l
     if (room && room->radio.wave_on) room->talk.moving.gather(room->radio);
     vTaskDelay(ms);
   }
-  bool take(uint32_t ms) { return xSemaphoreTakeRecursive(lock, ms) == pdTRUE; }
-  void give() { xSemaphoreGiveRecursive(lock); }
-  bool may() { return line_end && !alone && ready(); }
+  bool take(uint32_t ms) { return xSemaphoreTake(lock, ms) == pdTRUE; }
+  void give() {
+    claim(false);
+    gave_up = false;
+    xSemaphoreGive(lock);
+  }
+  bool may() {                                // from true on until give() every old writer waits
+    claim(true);
+    if (ours && !ready()) claim(false);       // asked now, when nobody can take the driver away
+    return ours;
+  }
   int write(const char* s, int n) {
     return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));
   }
@@ -154,6 +166,13 @@ struct Port {                                 // what say() needs, for our own l
     return ticks() - since >= SETTLED_MS;
   }
   uint32_t since = 0;
+
+ private:
+  void claim(bool yes) {
+    portENTER_CRITICAL(&line_lock);
+    ours = yes && line_end && !writers;
+    portEXIT_CRITICAL(&line_lock);
+  }
 } port;
 Pace pace;
 
@@ -179,9 +198,9 @@ ssize_t (*files_write)(int, const void*, size_t);
 
 ssize_t file_write(int uart, const void* from, size_t n) {
   if (uart != UART_NUM_0) return files_write(uart, from, n);
-  const bool taken = take();
+  enter();
   const ssize_t r = files_write(uart, from, n);
-  done(taken, from, static_cast<int>(r));
+  leave(from, static_cast<int>(r));
   return r;
 }
 
@@ -773,38 +792,38 @@ extern "C" {
 // The start. Our task comes after everything that the real one does; it does not matter whether
 // setup() ever returns, because that runs in a task of its own.
 void __wrap_app_main(void) {
-  lock = xSemaphoreCreateRecursiveMutexStatic(&lock_room);
+  lock = xSemaphoreCreateMutexStatic(&lock_room);
   __real_app_main();
   task = xTaskCreateStaticPinnedToCore(run, "guard", STACK, nullptr, 1, stack, &task_room, 0);
 }
 
 int __wrap_uart_write_bytes(uart_port_t uart, const void* from, size_t n) {
   if (uart != UART_NUM_0) return __real_uart_write_bytes(uart, from, n);
-  const bool taken = take();
+  enter();
   const int r = __real_uart_write_bytes(uart, from, n);
-  done(taken, from, r);
+  leave(from, r);
   return r;
 }
 int __wrap_uart_write_bytes_with_break(uart_port_t uart, const void* from, size_t n, int brk) {
   if (uart != UART_NUM_0) return __real_uart_write_bytes_with_break(uart, from, n, brk);
-  const bool taken = take();
+  enter();
   const int r = __real_uart_write_bytes_with_break(uart, from, n, brk);
-  done(taken, from, r);
+  leave(from, r);
   return r;
 }
 int __wrap_uart_tx_chars(uart_port_t uart, const char* from, uint32_t n) {
   if (uart != UART_NUM_0) return __real_uart_tx_chars(uart, from, n);
-  const bool taken = take();
+  enter();
   const int r = __real_uart_tx_chars(uart, from, n);
-  done(taken, from, r);
+  leave(from, r);
   return r;
 }
 esp_err_t __wrap_uart_driver_delete(uart_port_t uart) {
   if (uart != UART_NUM_0) return __real_uart_driver_delete(uart);
-  const bool taken = take(END_WAITS_MS);      // else a line of ours writes into freed memory
+  enter(END_WAITS_MS);                        // else a line of ours writes into freed memory
   const esp_err_t r = __real_uart_driver_delete(uart);
   driver_known = false;
-  done(taken);
+  leave();
   return r;
 }
 esp_err_t __wrap_esp_vfs_register_fs(const char* path, const esp_vfs_fs_ops_t* ops, int flags,
