@@ -1,0 +1,113 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Jamming alarm: what a scan writes down about it, ``stats["radio"]["jam"]``.
+
+The alarm runs in the dashboard and keeps its disturbances in a file; this puts together which
+of them fell into a scan, or between the last scan and this one, and which steps were hit. Only
+files are read: nothing is asked for, nothing is sent, and it works without the dashboard as
+well. Times are epoch seconds.
+"""
+from __future__ import annotations
+
+from typing import Dict, List, Sequence, Tuple
+
+from core import registry
+from core.radio import client, files, history, jam_book, record
+
+DAY = 86400.0
+BACK = 7 * DAY                             # nothing older than this belongs to a scan
+SPELLS = 20                                # in the record; the newest
+STILL = ("strong", "reserved")             # something disturbed ("unclear": it was only silent)
+
+
+def spells(config, since: float, until: float) -> List[dict]:
+    """The disturbances that touch this time (``until`` is now), the oldest first, each with its
+    true ``from`` and ``to``. ``lasts``: it is not over, and ``to`` is ``until``. When the
+    alarm ended in the middle of one (a power cut), nobody knows how long it went on: then
+    ``to`` is when it was last written down, and ``cut`` says so."""
+    book = jam_book.clean(files.read_json(jam_book.path(config)))
+    runs = client.live(config, until).fresh
+    out = []
+    for s in book["spells"]:
+        open_ = s["to"] is None
+        to = s["to"] if not open_ else until if runs else max(s["from"], book["at"])
+        if s["from"] < until and to >= since:
+            out.append({**s, "to": to, "lasts": open_ and runs, "cut": s["cut"] or
+                        open_ and not runs})
+    return out
+
+
+def step_times(steps: Sequence[dict], began: float, now: float) -> List[Tuple[str, float, float]]:
+    """(module, from, to) of every step of a run that has begun, from ``stats["steps"]``. A row
+    says only how long a step and its follow-ups took; added up, that was right to 6 s in a
+    scan of 104 minutes."""
+    out, at = [], began
+    for s in steps or ():
+        if not isinstance(s, dict):
+            continue
+        name = str(s.get("module") or "")
+        took = sum(max(0.0, files.number(s.get(k), 0.0)) for k in ("seconds", "chain_seconds"))
+        if s.get("status") == "running":
+            out.append((name, at, max(at, now)))
+        elif took:
+            out.append((name, at, at + took))
+        at += took
+    return out
+
+
+def _shared(a: float, b: float, c: float, d: float) -> float:
+    """How many seconds the times from a to b and from c to d have in common."""
+    return max(0.0, min(b, d) - max(a, c))
+
+
+def steps_hit(times: Sequence[Tuple[str, float, float]], found: Sequence[dict],
+              least: float = 5.0) -> List[str]:
+    """The modules that ran for at least ``least`` seconds during one of these spells."""
+    out = [module for module, a, b in times
+           if sum(_shared(a, b, s["from"], s["to"]) for s in found) >= least]
+    return list(dict.fromkeys(out))
+
+
+def _named(module: str) -> str:
+    cls = registry.all_modules().get(module)
+    return cls.manifest.display or cls.manifest.title if cls else module
+
+
+def _listened(rows: Sequence[dict], since: float, until: float) -> int:
+    """How many seconds of this time the board was heard, by the listening diary. Of a slot
+    that is only partly in it, as much as may have been."""
+    heard: Dict[float, float] = {}
+    for r in rows:
+        at = files.number(r.get("at"))
+        if at is not None:
+            heard[at] = heard.get(at, 0.0) + max(0.0, files.number(r.get("heard_s"), 0.0))
+    return round(sum(min(s, _shared(at, at + history.SLOT, since, until))
+                     for at, s in heard.items()))
+
+
+def _since(config, began: float) -> float:
+    """The end of the newest scan that has such a record, else a day before this one."""
+    last = record.newest(config, "jam")
+    return min(began, max(last[1], began - BACK)) if last else began - DAY
+
+
+def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict:
+    """The record of a run that began at ``began``. ``steps``: its ``stats["steps"]``."""
+    live = client.live(config, now)
+    view, since = live.part("jam"), _since(config, began)
+    found = spells(config, since, now)
+    inside = [s for s in found if s["to"] > began]
+    diary = [*history.diary(config, since), live.slot]
+    lasted = {v: sum(_shared(s["from"], s["to"], began, now) for s in inside
+                     if s["verdict"] == v) for v in jam_book.VERDICTS}
+    return {
+        "state": view["state"], "why": view["why"], "headline": view["headline"],
+        "level": view["level"], "since": since, "until": now,
+        **{k: view.get(k) for k in ("verdict", "channel", "learned_h", "need_h")},
+        "signs": view.get("signs") or [], "not_measured": view.get("not_measured") or "",
+        "began": began,
+        "listened_s": [_listened(diary, began, now), _listened(diary, since, now)],
+        "disturbed_s": round(sum(lasted[v] for v in STILL)),
+        "silent_s": round(lasted["unclear"]),
+        "spells": [{**{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts", "signs")},
+                    "in_run": s["to"] > began} for s in found[-SPELLS:]],
+        "steps": [_named(m) for m in steps_hit(step_times(steps, began, now), inside)]}
