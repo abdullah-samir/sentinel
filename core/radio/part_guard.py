@@ -43,6 +43,7 @@ QUIET_S = 3600.0                           # between two "the board fell silent"
 SETTLE_S = 600.0                           # so long to wait for the right time of day
 LIST_S = 30.0                              # the list is put together again at least this often
 SHOWN, NEW_FIRST = 64, 16                  # devices in the view, and how many new ones of them
+NAME_MAX = 64                              # letters
 CLOCK_SET = "/run/systemd/timesync/synchronized"       # there once the time of day is right
 OURS = ("own", "through")                  # not "beside": that is often the guest network
 
@@ -688,16 +689,17 @@ class GuardPart(Part):
         row, new, known = self._here.rows.get(mac), self._kept.new.get(mac), book.exact(mac)
         made_by = maker(known.vendor) if known and known.vendor else self._maker(mac)
         beside = book.by_mac(mac) if new and not known else None
+        # A device says its name itself, so it can hold anything.
+        name = protocol.text(known.name if known else self._names.get(mac.lower()), NAME_MAX)
         return {
             "mac": mac, "key": known.key if known else mac.lower(),
-            "name": known.name if known else self._names.get(mac.lower())
-            or called("unknown", made_by),
+            "name": name or called(known.kind if known else "unknown", made_by),
             "kind": KINDS[known.kind].label if known and known.kind in KINDS
             and known.kind != "unknown" else "",
             "ip": known.ip if known and known.here is not False else "", "maker": made_by,
             "known": known is not None, "new": new is not None,
             "joined": True if (row and row.joined) or (new and new["joined"]) else None,
-            "near": beside.name if beside else "", "rssi": row.rssi if row else None,
+            "near": protocol.text(beside.name, NAME_MAX) if beside else "", "rssi": row.rssi if row else None,
             "signal": signal_word(row.rssi) if row else "", "now": now,
             "first": new["first"] if new else None,
             "last": self._epoch(row.last) if row and not now else None}

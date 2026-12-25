@@ -591,6 +591,17 @@ def test_a_known_lamp_far_away_counts_without_encrypted_data(tmp_path):
     assert v["devices_now"] == 1 and by_name(v)["lamp"]["now"] and by_name(v)["lamp"]["joined"] is None
 
 
+def test_a_name_that_a_device_gives_itself_is_cleaned(tmp_path):
+    lab = make(tmp_path)
+    lab.run(5, STEP)
+    book(lab, *(replace(d, name="\x1b[2J<b>\n" + "x" * 300 if d.mac == sim.LAMP else "\x00")
+                for d in devices()))
+    lab.run(60, STEP)
+    names = {d["mac"]: d["name"] for d in lab.view("guard")["devices"]}
+    assert names[sim.LAMP].startswith("[2J<b> xxx") and len(names[sim.LAMP]) == 64
+    assert names[sim.CAMERA] == "Example camera"
+
+
 def test_made_up_addresses_are_counted_and_never_told(tmp_path):
     lab = make(tmp_path)
     lab.air.scene("guest_phone")
