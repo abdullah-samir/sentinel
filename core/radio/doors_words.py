@@ -25,7 +25,6 @@ SHARERS = PEOPLE[:2]                       # phones and computers: their owner o
 
 SMART = "Smart devices do this by themselves when they cannot reach the Wi-Fi."
 SHARED = "Phones and laptops do this when somebody shares their internet."
-SAME_TIME = "It was in your network at the same time."
 OPEN = {True: "Without a password, anybody nearby can get at the device, past your router.",
         False: "It asks for a password. Whether that is still the factory's cannot be heard.",
         None: "Whether it asks for a password was not heard."}
@@ -126,17 +125,19 @@ def _title(door: Door, one_of: Sequence[str]) -> str:
 def _means(door: Door, last: float) -> str:
     if door.kind == "elsewhere":
         return "What it sends goes through a Wi-Fi that is not known to be yours."
-    beside, kind = door.where == "beside", getattr(door.device, "kind", "")
+    beside = door.where == "beside"
     if door.imitated:
-        said = f"{SAME_TIME} Either it always offers a hotspot, or somebody imitates it." \
-            if beside else "Either it cannot reach the Wi-Fi, or somebody imitates it."
-    elif kind in SHARERS:
-        said = f"{SAME_TIME} {SHARED}" if beside else SHARED
+        said = "Either it always offers a hotspot, or somebody imitates it." if beside else \
+            "Either it cannot reach the Wi-Fi, or somebody imitates it."
+    elif getattr(door.device, "kind", "") in SHARERS:
+        said = SHARED
     elif beside:
-        said = f"{SAME_TIME} Printers, TVs and some switches always offer a hotspot. Or " \
-               "somebody imitates it."
+        said = "Printers, TVs and some switches always offer a hotspot. Or somebody imitates it."
     else:
         said = SMART
+    # A printer's "DIRECT-..." is beside the Wi-Fi by its name, also while the printer sleeps.
+    if beside and {"joined", "answers"} & set(door.signs):
+        said = f"It was in your network at the same time. {said}"
     said = f"{said} {OPEN[door.spot.open]}"
     if door.where == "back":
         said += " It answers in your network again."

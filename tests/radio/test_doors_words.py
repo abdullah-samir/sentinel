@@ -99,11 +99,20 @@ def test_an_imitated_hotspot_is_never_said_to_be_opened_by_the_device():
     beside = entry(replace(LEFT, sure=False, where="beside", imitated=True,
                            signs=("next", "joined", "channel")))
     assert "opened" not in beside["title"]
-    assert "Either it always offers a hotspot, or somebody imitates it." in beside["means"]
+    assert beside["means"].startswith("It was in your network at the same time. Either it always "
+                                      "offers a hotspot, or somebody imitates it.")
     apart = entry(replace(LEFT, sure=False, imitated=True, signs=("next", "missing", "strength")))
     assert apart["title"].startswith("lamp probably opened")
     assert "Either it cannot reach the Wi-Fi, or somebody imitates it." in apart["means"]
     assert "they hardly stand in one place" in apart["why"]
+
+
+def test_a_printer_that_sleeps_was_not_in_the_network_at_the_same_time():
+    printer = replace(LEFT, sure=False, where="beside", device=replace(LAMP, kind="printer"))
+    asleep, awake = (entry(replace(printer, signs=("marked", sign)))["means"]
+                     for sign in ("missing", "answers"))
+    assert asleep.startswith("Printers, TVs and some switches always offer a hotspot.")
+    assert awake.startswith("It was in your network at the same time. Printers, TVs")
 
 
 def test_one_of_two_names_both():
