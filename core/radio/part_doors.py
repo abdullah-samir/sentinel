@@ -380,7 +380,8 @@ class DoorsPart(Part):
         if not events:
             return
         self._view = None
-        shown = [s for part_ in self._merged(mono) for s in part_ if s.door.device]
+        current, earlier = self._merged(mono)
+        shown = [s for s in current + earlier if s.door.device and s.door.kind == "hotspot"]
         for kind, level, macs in events:
             mine = [s for s in shown if s.door.device.mac in macs]
             data = {"ids": [s.key for s in mine[:DOORS_MAX]],
