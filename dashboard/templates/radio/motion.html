@@ -1,0 +1,94 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Movement radar, an experiment (core/radio/part_motion.py): off, a countdown, or running.
+
+   All blocks are here from the start, also the hidden ones; js/radio/motion.js shows, hides and
+   fills them (data-mo = its name for them, data-do = what a button asks for). What the server
+   writes is only as new as the page: so beside its word stands when it was true, the script
+   replaces it at once by what the box says now, and the buttons are grey until that runs.
+   A read-only dashboard is for showing to others: it says on or off, never whether something
+   moves at home. The style below hides the reason that radio.html writes above every section. #}
+
+{# --- all words, for this file and for the script ------------------------------------ #}
+{% set words = {
+  "tile": {"reading": ["Reading", ""], "away": ["Step away", "seconds"], "learning": ["Learning", "to go"],
+           "still": ["No movement", "noticed for {t}"], "moving": ["Movement", "for {t}"],
+           "unsure": ["Cannot tell", "no clear answer yet"], "paused": ["Paused", "a scan is running"]},
+  "moving": "Your hand counts too, if you are beside the box.",
+  "long": "Not true? Then a fan may be running, or the box was moved: learn again.",
+  "hour": {"some": "Movement in {m} of the {of} minutes it measured.",
+           "some_1": "Movement in the 1 minute it measured.",
+           "none": "No movement noticed in the {of} minutes it measured.",
+           "none_1": "No movement noticed in the 1 minute it measured.",
+           "gap": "Not measured for {gap} minutes.", "gap_1": "Not measured for 1 minute.",
+           "nothing": "No minute with an answer in the last hour."},
+  "on": "The radar is on. A read-only dashboard says no more about it.", "off": "The radar is off."} %}
+
+{% set now = v.now if v.now is string and v.now in words.tile and v.now != "reading" else "off" %}
+{% set runs, counts = now != "off", now in ("away", "learning") %}
+{% set can = not runs and v.can is true %}
+{% set place = v.place if not runs and v.place is string else "" %}
+{% set to = "your access point" if v.to == "your access point" else "your router" %}
+{% macro router() %}<span data-mo="to">{{ to }}</span>{% endmacro %}
+
+<p class="mo-lead">An experiment: notices when something moves between the box and {{ router() }}. It misses people who sit still or pass by quickly.</p>
+{% if readonly %}
+<style>#radio-motion > [data-why]{display:none}</style>
+<p class="mo-say" data-mo="readonly" data-words='{{ words | tojson }}'>{{ words.on if runs or v.now == "on" else words.off }}</p>
+{% else %}
+
+{# --- the last hour: 60 columns, as high as the share of the minute with movement ----- #}
+{% set hour = ([none] * 60 + (v.hour | list if v.hour is sequence and v.hour is not string else []))[-60:] %}
+{% set h = namespace(m=0, of=0, gap=0, bars="", calm="", holes="") %}
+{%- for x in hour %}{% set at = 10 * loop.index0 %}
+  {%- if x is number and 0 <= x <= 100 %}
+    {%- set h.of = h.of + 1 %}{% set h.calm = h.calm ~ "M" ~ at ~ " 101h10" %}
+    {%- if x > 0 %}{% set h.m = h.m + 1 %}{% set h.bars = h.bars ~ "M" ~ (at + 1) ~ " 100V" ~ (100 - [x | int, 8] | max) ~ "h8V100Z" %}{% endif %}
+  {%- else %}{% set h.gap = h.gap + (1 if h.of else 0) %}{% set h.holes = h.holes ~ "M" ~ at ~ " -8h10V104h-10Z" %}{% endif %}
+{%- endfor %}
+{% set said = words.hour %}
+
+<ol class="mo-steps" data-mo="steps"{{ " hidden" if not can }}>
+  <li>Put the box where it is to stay.</li>
+  <li>Press the button and step away. You have 20 seconds.</li>
+  <li>For one minute nothing should move there: it learns how that looks.</li>
+</ol>
+<p class="mo-say" data-mo="without"{{ " hidden" if not place }}><a href="#radio-find">Find it</a> and <a href="#radio-reach">Reach test</a> work without it. <span data-mo="place">{{ place }}</span></p>
+
+<div class="mo-top" data-mo="top" data-words='{{ words | tojson }}'{{ " hidden" if not runs }}>
+  <div class="mo-tile{{ ' is-moving' if now == 'moving' }}" data-mo="tile" tabindex="-1">
+    <b class="r-big" data-mo="word" aria-live="polite">{{ words.tile[now][0] if runs }}</b>
+    <span class="mo-count" data-mo="count" hidden></span>
+    <span class="mo-small" data-mo="small">{{ words.tile[now][1] if now in ("unsure", "paused") else "when this page was loaded" }}</span>
+  </div>
+  <p class="mo-lead" data-mo="away"{{ " hidden" if now != "away" }}>Keep the way between the box and {{ router() }} clear.</p>
+  <p class="mo-lead" data-mo="learning"{{ " hidden" if now != "learning" }}>Nothing should move now. Pets and fans count too.</p>
+  <div data-mo="minute" hidden>
+    <p class="mo-cap">Last minute</p>
+    <div class="mo-plot"><svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true"><path class="mo-hole" data-mo="holes"/><path class="mo-wash" data-mo="wash"/><path class="mo-limit" d="M0 60H600"/><path class="mo-line" data-mo="line"/></svg></div>
+    <p class="mo-ends"><span>1 min ago</span><span class="mo-key"><span>above the dashed line for 3 seconds: movement</span> <span>grey: not measured</span></span><span>now</span></p>
+  </div>
+</div>
+
+<div class="r-acts" data-mo="acts"{{ " hidden" if not runs and not can }}>
+  <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
+  <button type="button" class="btn" data-do="on" data-mo="learn"{{ " hidden" if not runs or counts }} disabled>Learn again</button>
+  <button type="button" class="btn" data-do="off" data-mo="off"{{ " hidden" if not runs }} disabled>Switch off</button>
+  <span class="mo-say" data-mo="tell"{{ " hidden" if not can }}>Tell the people there that it is on. It switches itself off after 2 hours.</span>
+  <span class="mo-say mo-beside" data-mo="beside"{{ " hidden" if not runs or counts }}>{{ words.moving if now == "moving" }}</span>
+</div>
+{% if runs or can %}<noscript><p class="mo-say">The buttons and the curve of the last minute need JavaScript.</p></noscript>{% endif %}
+
+<div class="mo-hour" data-mo="hour"{{ " hidden" if not runs or counts }}>
+  <p class="mo-cap">Last hour</p>
+  <div class="mo-plot"><svg viewBox="0 -8 600 112" preserveAspectRatio="none" aria-hidden="true"><path class="mo-hole" data-mo="hour-holes" d="{{ h.holes }}"/><path class="mo-calm" data-mo="hour-calm" d="{{ h.calm }}"/><path class="mo-bars" data-mo="hour-bars" d="{{ h.bars }}"/></svg></div>
+  <p class="mo-ends"><span>1 h ago</span><span>30 min ago</span><span>now</span></p>
+  <p class="mo-say" data-mo="hour-words">
+    {%- if not h.of %}{{ said.nothing }}
+    {%- else %}{{ (said["some" if h.m else "none"] if h.of > 1 else said["some_1" if h.m else "none_1"]) | replace("{m}", h.m) | replace("{of}", h.of) }}
+    {%- if h.gap %} {{ (said.gap if h.gap > 1 else said.gap_1) | replace("{gap}", h.gap) }}{% endif %}{% endif -%}
+  </p>
+</div>
+
+<p class="r-note">Not an alarm system. It tells that something moves, not who, where or how many. Pets and fans count, and so can neighbours behind a wall.</p>
+<p class="r-note">While it is on, the box pings {{ router() }} 20 times a second; during scans it pauses. The curves are only in memory, and switching it off deletes them.</p>
+{% endif %}

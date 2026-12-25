@@ -1,0 +1,28 @@
+/* Sentinel - © 2026 Abdullah Samir. All rights reserved.
+   The section "Movement radar" of the page Radio. Movement is another word on a bright tile,
+   so it can be told from calm without colours, too. The rest comes from radio.css. */
+#radio-motion{overflow-wrap:break-word} #radio-motion:focus{outline:none} #radio-motion [hidden]{display:none!important}
+.mo-lead{margin:0 0 14px;font-size:14px;max-width:760px}
+.mo-steps{margin:0;padding-left:20px;font-size:14px;max-width:760px} .mo-steps li{padding:3px 0}
+.mo-say{margin:0;font-size:13.5px;color:var(--ink-dim)}
+.mo-top{display:grid;grid-template-columns:minmax(250px,320px) minmax(0,1fr);gap:14px 18px;align-items:center}
+.mo-tile{display:flex;flex-direction:column;justify-content:center;gap:4px;min-height:136px;padding:14px 18px;
+  border-radius:var(--r);background:var(--surface-3);border:1px solid var(--border)}
+.mo-tile:focus{outline:none} .mo-tile:focus-visible{box-shadow:0 0 0 3px var(--glow-soft)}
+.mo-small{min-height:1.55em;color:var(--ink-dim);font-variant-numeric:tabular-nums}
+.mo-count{font:700 56px/1 var(--font-display);color:var(--cyan)}
+.mo-tile.is-moving{background:var(--cyan);border-color:var(--cyan)} .mo-tile.is-moving *{color:#04121a}
+.mo-cap{margin:0 0 6px;font-weight:600;font-size:12.5px;color:var(--ink-dim)}
+.mo-plot{position:relative;height:104px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg);overflow:hidden}
+.mo-plot svg{position:absolute;inset:0;width:100%;height:100%} .mo-plot path{fill:none;vector-effect:non-scaling-stroke}
+.mo-plot .mo-hole{fill:var(--surface-4)} .mo-plot .mo-wash{fill:var(--glow-soft)} .mo-plot .mo-bars{fill:var(--cyan)}
+.mo-line{stroke:var(--cyan);stroke-width:2;stroke-linejoin:round} .mo-calm{stroke:var(--cyan-600);stroke-width:2}
+.mo-limit{stroke:var(--ink-dim);stroke-width:1.5;stroke-dasharray:6 4}
+.mo-ends{display:flex;white-space:nowrap;justify-content:space-between;gap:8px;margin:4px 0 0;font-size:12px;color:var(--muted)}
+.mo-ends .mo-key{display:flex;flex-wrap:wrap;white-space:normal;text-align:center;justify-content:center;gap:0 16px} noscript .mo-say{margin-top:10px}
+.mo-hour{margin-top:18px} .mo-hour .mo-plot{height:64px} .mo-hour .mo-say{margin-top:6px}
+#radio-motion .r-note{max-width:900px}
+/* The sentence beside the buttons comes and goes: its place stays, so nothing below it jumps. */
+@media (max-width:700px){.mo-top{grid-template-columns:minmax(0,1fr)} .mo-top .mo-lead{margin:0}
+  #radio-motion .r-acts .btn{flex:1 1 120px;justify-content:center} #radio-motion .r-acts .mo-say{flex:1 1 100%}
+  .mo-beside{min-height:3.1em} .mo-hour{margin-top:4px}}
