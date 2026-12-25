@@ -399,7 +399,7 @@ class SimBoard:
                 row.update(ssid=r.ssid, open=r.open)
             elif r.bssid:
                 row.update(bssid=r.bssid, d=row["n"] * 9 // 10 if r.joined else 0,
-                           to=row["n"] * 2 if r.joined else 0)
+                           to=row["n"] * 2 if r.joined else 6)
             rows.append(row)
         self.frames = {}
         parts = [rows[i:i + 16] for i in range(0, len(rows), 16)] or [[]]

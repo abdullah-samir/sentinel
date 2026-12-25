@@ -193,6 +193,14 @@ def test_a_sheet_draws_every_state_inside_the_screen(view):
     assert sheet.shows == "radio-find"
 
 
+def test_a_sheet_does_not_jump_when_a_message_lay_over_it():
+    whole = {"state": "ok", "why": "", "headline": "Near", "level": "good", "at": 5, "share": .5}
+    short = {k: whole[k] for k in ("state", "why", "headline", "level")}
+    sheet = radio_parts.RadioSheet(Demo())
+    assert sheet._seen(_model(find=whole)) == whole == sheet._seen(_model(find=short))
+    assert "share" not in sheet._seen(_model(find={**short, "headline": "Far"}))
+
+
 def test_the_page_lists_the_features_and_says_when_nothing_runs():
     page = page_radio.RadioPage()
     page.features = [Demo()]

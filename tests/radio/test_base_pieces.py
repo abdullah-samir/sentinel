@@ -84,6 +84,21 @@ def test_the_boards_own_time_says_how_many_beacons_there_were():
     assert meter.feed(_beacons(900)) == {}                            # the board began again
 
 
+def test_a_round_in_several_lines_counts_once_and_a_lost_line_makes_nobody_silent():
+    def line(up, part, more, *points):
+        return protocol.parse({"t": "guard_beacons", "up": up, "part": part, "of": 2, "more": more,
+                               "aps": [{"b": b, "n": n} for b, n in points]})
+    meter, a, b, c = beacons.Meter(), sim.ROUTER, sim.NEIGHBOUR, sim.TWIN
+    for up in (10_000, 20_000, 30_000):
+        assert meter.feed(line(up, 0, 1, (a, 97), (b, 90))) == {}
+        said = meter.feed(line(up, 1, 2, (c, 80)))
+    assert {k: t.heard for k, t in said.items()} == {a: 97, b: 90, c: 80}
+    meter.feed(line(40_000, 1, 2, (c, 80)))                # the first line got lost
+    assert meter.feed(line(50_000, 0, 1, (a, 97), (b, 90))) == {}
+    said = meter.feed(line(50_000, 1, 2, (c, 80)))
+    assert (said[a].heard, said[a].sent) == (97, 195)      # its time is counted, so not silent
+
+
 def test_a_sweep_is_read_module_by_module_and_unheard_is_not_quiet():
     board = sim.SimBoard(sim.Air())
     board.air.scene("ghost_energy")
@@ -113,8 +128,8 @@ def test_only_who_is_really_connected_is_on_the_own_network():
     p, h = Presence(), home()
     p.feed(_roster({"mac": sim.LAMP, "bssid": sim.ROUTER, "rssi": -70, "n": 5, "d": 4, "to": 9},
                    {"mac": sim.UNINVITED, "bssid": sim.ROUTER, "rssi": -60, "n": 9, "d": 0,
-                    "to": 0},
-                   {"mac": sim.CAMERA, "bssid": sim.ROUTER, "n": 0, "d": 0, "to": 40},
+                    "to": 6},
+                   {"mac": sim.CAMERA, "bssid": sim.ROUTER, "n": 1, "d": 1, "to": 40},
                    {"mac": sim.PI, "bssid": sim.ROUTER, "rssi": -20, "n": 99, "d": 90, "to": 9},
                    {"mac": sim.LAPTOP, "bssid": sim.NEIGHBOUR, "n": 9, "d": 9, "to": 9},
                    {"mac": sim.ROUTER, "ap": True, "ssid": "x", "n": 99, "rssi": -50}), 100.0)
@@ -129,11 +144,11 @@ def test_a_row_alone_is_no_sign_of_life():
     p, h = Presence(), home()
     lamp = {"mac": sim.LAMP, "bssid": sim.ROUTER, "rssi": -70, "n": 5, "d": 4, "to": 9}
     p.feed(_roster(lamp), 0.0)
-    for i in range(1, 12):
+    for i in range(1, 32):
         p.feed(_roster({**lamp, "n": 0, "d": 0, "to": 0, "ago": 30 * i}), 30.0 * i)
-    assert p.own(h, 330.0) == [] and p.seen[sim.LAMP].rosters == 1
-    p.feed(_roster({"mac": sim.LAMP, "bssid": sim.ROUTER, "rssi": -70}), 400.0)
-    assert [s.mac for s in p.own(h, 400.0)] == [sim.LAMP]  # a board that says less
+    assert p.own(h, 930.0) == [] and p.seen[sim.LAMP].rosters == 1
+    p.feed(_roster({"mac": sim.LAMP, "bssid": sim.ROUTER, "rssi": -70}), 1000.0)
+    assert [s.mac for s in p.own(h, 1000.0)] == [sim.LAMP]  # a board that says less
 
 
 def test_a_crowd_does_not_grow_without_end():
@@ -465,17 +480,37 @@ def test_pings_go_only_where_they_may_and_end_with_the_scan(tmp_path):
     assert lab.air.pings == 0 and not box.ping("guard", "192.0.2.1", 20)[0]
 
 
-def test_the_ping_program_is_small_slow_and_ends_by_itself():
-    from core.radio.asking import Pinger
-    calls = []
+def test_pings_come_in_short_pieces_and_stop_when_nobody_answers():
+    from core.radio.asking import UNANSWERED, Pinger
+    calls, code, clock = [], [None], [0.0]
 
-    def start(args, **more):
-        calls.append(args)
-        return subprocess.Popen(["sleep", "30"], **more)
-    pinger = Pinger(start)
-    assert pinger.begin("motion", "192.0.2.1", 500) and pinger.target("motion") == "192.0.2.1"
-    assert pinger.begin("motion", "192.0.2.1", 500) and len(calls) == 1
-    assert calls[0] == ["ping", "-n", "-q", "-i", "0.040", "-s", "8", "-w", "900", "192.0.2.1"]
+    class Program:
+        def __init__(self, args, **_more):
+            calls.append(args)
+
+        def poll(self):
+            return code[0]
+
+        def terminate(self):
+            code[0] = 0
+
+        def wait(self, timeout):
+            return 0
+    pinger = Pinger(Program, lambda: clock[0])
+    assert pinger.begin("motion", "192.0.2.1", 500) == "" == pinger.begin("motion", "192.0.2.1", 500)
+    assert calls == [["ping", "-n", "-q", "-i", "0.040", "-s", "8", "-c", "125", "-w", "10",
+                      "192.0.2.1"]]
+    pinger.turn(1.0)
+    assert len(calls) == 1
+    code[0] = 0
+    pinger.turn(10.0)
+    assert len(calls) == 2 and pinger.target("motion") == "192.0.2.1"
+    code[0] = 1                                            # hardly any answers, twice
+    pinger.turn(20.0)
+    pinger.turn(30.0)
+    assert pinger.target("motion") == "" and pinger.begin("motion", "192.0.2.1", 20) == UNANSWERED
+    clock[0] = 400.0
+    assert pinger.begin("motion", "192.0.2.1", 20) == ""
     pinger.end()
     assert pinger.target("motion") == ""
 
@@ -539,6 +574,15 @@ def test_a_program_on_trial_is_left_alone(tmp_path):
     assert lab.board.commands == []
 
 
+def test_the_old_consoles_complaint_about_the_addition_is_nobodys_business(tmp_path):
+    from dashboard.esp_bridge import EspBridge
+    bridge, told = EspBridge(Config(root=tmp_path)), []
+    bridge.add_tap(told.append)
+    bridge._route_line('{"t":"cmd_error","cmd":"guard on","msg":"unknown command"}')
+    bridge._route_line('{"t":"cmd_error","cmd":"scna","msg":"unknown command"}')
+    assert [f["cmd"] for f in told] == ["scna"] and len(bridge.recent_logs()) == 1
+
+
 def test_the_parts_share_what_the_board_follows(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(5)
     box = lab.engine.parts["guard"].box
@@ -564,3 +608,17 @@ def test_the_laboratory_can_be_carried_around(tmp_path):
         lab.run(.5)
     assert [r.signal for r in got[::2]] == [-53, -73, None]
     assert len(got[1]) == 1 and got[5] == []
+
+
+def test_a_number_of_hundreds_of_digits_is_no_number():
+    from core.radio import files
+    assert files.number(10 ** 400, 7) == 7 and files.number(-3) == -3
+
+
+def test_the_width_of_a_text_is_the_width_of_its_picture():
+    from display import gfx
+    for face in ("text", "strong"):
+        for size in (10, 12, 15):
+            for words in ("", "fj1f", "Kitchen lamp", "Ünï 网络 مقهى", "12:04 · 100 %", "W" * 40):
+                assert gfx.text_width(words, face, size) == gfx._stamp(words, face, size)[3]
+    assert gfx.wrap("a word", -5, "text", 10) is not None       # comes back at all

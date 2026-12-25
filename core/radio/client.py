@@ -29,6 +29,7 @@ class Live:
     slot: Dict[str, Any] = field(default_factory=dict)       # the diary's row of this moment
     parts: Dict[str, dict] = field(default_factory=dict)
     titles: Dict[str, str] = field(default_factory=dict)
+    carried: bool = False                  # somebody walks around with the box, or just did
 
     def part(self, key: str) -> dict:
         """The view of one feature; it always has state, why, headline, level and at."""
@@ -56,7 +57,8 @@ def live(config, now: Optional[float] = None) -> Live:
                 "The radio features do not answer. Restart the dashboard.",
                 at, _dict(data.get("board")), _dict(data.get("slot")),
                 {str(k): complete(v, at) for k, v in _dict(data.get("parts")).items()},
-                {str(k): str(v) for k, v in _dict(data.get("titles")).items()})
+                {str(k): str(v) for k, v in _dict(data.get("titles")).items()},
+                data.get("carried") is True)
 
 
 def pulses(config) -> Dict[str, dict]:
