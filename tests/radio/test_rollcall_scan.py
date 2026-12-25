@@ -493,6 +493,10 @@ def test_an_unknown_device_is_reported_once(house):
     house.new = {mac(98): {"at": NOW}}                          # the radio guard was first
     house.call()
     assert not house.findings and "1 unknown device: see Radio guard." in house.record["notes"]
+    block = house.report()
+    assert block["rows"] == [] and "1 unknown device: see Radio guard." in block["notes"]
+    assert block["lead"] == ("1 device was heard on your Wi-Fi, but did not answer this scan. "
+                             "Nothing on it was checked.")
 
 
 def test_a_mistake_in_here_does_not_end_the_scan(house, monkeypatch):
