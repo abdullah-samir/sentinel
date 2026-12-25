@@ -11,7 +11,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List
 
 from core import device_names
 from core.radio import files
@@ -20,6 +20,17 @@ log = logging.getLogger("sentinel.radio")
 
 _MAX = 2000
 _lock = threading.Lock()
+
+# Ready words, because the front panel has no keyboard. One list for all features, so that
+# "the lamp stands in the garage" and "the garage has weak Wi-Fi" speak of the same garage.
+ROOMS = ("Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Office", "Stairs",
+         "Balcony", "Garage", "Basement", "Attic", "Garden", "Lab", "Classroom", "Room 1",
+         "Room 2", "Room 3")
+OUTSIDE = ("Front door", "Street", "Garden", "Parking", "Courtyard", "Gate", "Corner",
+           "Next door", "Stairwell", "Roof")
+SPOTS = ("In a cupboard", "On a shelf", "On a table", "Behind the TV", "On the wall",
+         "On the ceiling", "On the floor", "At a socket", "By the window", "By the door",
+         "In a bag")
 
 
 def path(config) -> Path:
@@ -44,7 +55,7 @@ def set_place(config, key: str, place: str, now: float = 0.0) -> str:
     if not key or len(key) > 200:
         raise ValueError("no such device")
     with _lock:
-        if path(config).exists() and files.read_json(path(config)) is None:
+        if path(config).exists() and not isinstance(files.read_json(path(config)), dict):
             path(config).replace(path(config).with_suffix(".damaged"))     # not lost silently
             log.error("the list of places was damaged; it is kept as places.damaged")
         known = places(config)
@@ -72,3 +83,10 @@ def move(config, moves: Dict[str, str]) -> Dict[str, dict]:
             except OSError as e:
                 log.warning("the places could not be moved: %s", e)
     return now
+
+
+def used(known: Dict[str, dict], most: int = 8) -> List[str]:
+    """The different places of ``places(config)``, the newest first: the owner's own words, to
+    be offered again."""
+    newest = sorted(known.values(), key=lambda v: -v["at"])
+    return list(dict.fromkeys(v["place"] for v in newest))[:most]
