@@ -466,12 +466,7 @@ def judge(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008) 
         shut.update(range(lo, hi + 1))
     rest = stray_hits(w, shut)
     oven = any(x.kind == "oven" for x in labels)
-    clicks = (len(rows) >= 15 and beat_shows(rows[-1].n, rows[-1].channels) and rest.share >= .012
-              and rest.lumps <= .5 * (1 - rest.share) and w.own < .3 * rest.share)
-    if clicks:                                              # hits on all channels that keep the mains' beat
-        labels = [replace(x, sure=LIKELY, signs=x.signs + ("clicks",)) if x.kind == "oven" else x for x in labels]
-        labels += [] if oven else [Label("oven", MAYBE, 2, 82, signs=("clicks",))]
-    elif full:
+    if full:
         labels = [x for x in labels if x.kind != "unknown"] or [Label("everything", LIKELY, 0, CHANNELS - 1)]
     else:
         # the last ten rows are enough for a near sender, a farther one needs all of them; the surer one counts
