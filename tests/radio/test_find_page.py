@@ -161,7 +161,8 @@ def test_a_hostile_name_stays_a_name(site):  # noqa: F811
                        places=[_place('"><i>', EVIL, EVIL)], used=[EVIL]),
                  _search(name=EVIL, ip=EVIL, note=EVIL)):
         page = _page(site, view)
-        assert "<img" not in page and "<i>" not in page and EVIL in _words(page)
+        ours = page.split('id="radio-find"', 1)[1].split('id="radio-', 1)[0]     # not the others'
+        assert "<img" not in page and "<i>" not in ours and EVIL in _words(page)
 
 
 def test_with_nothing_to_look_for_only_the_reason_and_the_way_out(site):  # noqa: F811
