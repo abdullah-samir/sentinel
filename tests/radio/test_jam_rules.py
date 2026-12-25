@@ -266,7 +266,8 @@ def test_a_damaged_row_or_spell_costs_only_itself():
 
 def test_the_order_in_which_they_happened_is_kept():
     """The clock was set back between the two."""
-    raw = {"v": 1, "at": 9, "places": {}, "spells": [spell(), spell(**{"from": 50.0, "to": 60.0})]}
+    raw = {"v": 1, "at": 9, "places": {},
+           "spells": [spell(), spell(**{"from": 50.0, "to": 60.0})]}
     assert [s["from"] for s in jam_book.clean(raw)["spells"]] == [100.0, 50.0]
 
 

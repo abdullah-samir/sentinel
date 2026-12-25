@@ -766,19 +766,19 @@ def test_an_alarm_goes_on_during_a_scan_and_after_it(tmp_path):
     assert kinds(lab) == ["jam"]
 
 
-def test_a_disturbance_proven_as_the_scan_begins_is_told_after_it(tmp_path):
-    lab = lab_at(tmp_path)
-    disturb(lab)
-    part = lab.engine.parts["jam"]
-    while list(part.watch.last).count("strong") < 2:
-        lab.run(1, 1)
-    if part.watch.now == "clear":
-        lab.scan = {"workflow": "full_audit"}
-        lab.run(30, 1)
-        assert part.watch.now == "strong" and events(lab) == []
-        lab.scan = None
-        lab.run(75, 1)
-    assert kinds(lab) == ["jam"]
+def test_a_disturbance_proven_as_the_scan_begins_is_told_after_it():
+    box = Quick(learned_book()).run(300)
+    box.disturb()
+    box.part.watch.last.extend(("strong", "strong"))        # one look more, and it is certain
+    box.scan = True
+    box.run(30)
+    assert box.part.spells.open["verdict"] == "strong" and box.events == []
+    assert box.view()["headline"] == "Paused by a scan" and box.view()["level"] == "warn"
+    box.scan = False
+    box.run(50)
+    assert box.events == []                                 # the minute after the scan
+    box.run(30)
+    assert box.kinds == ["jam"] and box.part.spells.open["scan"]
 
 
 # --------------------------------------------------------------------------- #
