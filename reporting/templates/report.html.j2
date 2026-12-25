@@ -483,7 +483,7 @@
       {% if s.columns %}<thead><tr>{% for c in s.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>{% endif %}
       <tbody>{% for row in s.rows %}<tr>{% for v in row %}<td>{{ v or '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table></div>
-    {% if s.more %}<p class="muted">{{ s.more }} more rows in the run file.</p>{% endif %}
+    {% if s.more %}<p class="muted">{{ s.more }} more rows are not shown here.</p>{% endif %}
     {% endif %}
     {% for n in s.notes %}<p class="muted small">{{ n }}</p>{% endfor %}
     {% endfor %}
