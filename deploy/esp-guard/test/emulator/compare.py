@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import tape as air
-from chip import LINE, Chip
+from chip import LINE, NO_BRAKE, Chip
 
 LONGEST = 480                              # bytes of a line of the addition, its end included
 OURS = re.compile(rb'(?:^|(?<=\n))\{"t":"(?:guard_[a-z]+|wifi_roster)"[^\n]*\n')
@@ -33,7 +33,7 @@ GUARD = re.compile(rb"^guard(?: [^\r\n]*)?$")
 OWN_WAY = b'"t":"guard_'
 # Commands of the stand-in that take their time, and the end of their answers.
 SLOW = {b"wait": b'"cmd":"wait","arg":0}', b"rest": b'"cmd":"rest","arg":0}', b"scan": b"]}]}",
-        b"search": b"]}]}", b"stacks": b'"task":""'}
+        b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"'}
 
 
 @dataclass(frozen=True)
@@ -47,8 +47,10 @@ class Scene:
     options: Tuple[str, ...] = ()          # of the emulator
     speed: float = LINE
     settle: float = 0.25                   # seconds after each piece
+    slow: float = 1.0                      # wait so many times longer for everything
     stays_off: str = ""                    # the reason that "guard on" must be refused with
     loses_input: bool = False              # more is typed than a busy console can take
+    silent: bool = False                   # no driver on the line: the addition cannot speak
 
     def setting(self, key: str, other: str) -> str:
         found = re.search(rf"\b{key}=(\S+)", self.how)
@@ -79,33 +81,42 @@ class Run:
 
     @property
     def ours(self) -> List[bytes]:
-        return OURS.findall(self.body)
+        """The lines of the addition; the first one may come before the stand-in says a word."""
+        return OURS.findall(self.out)
 
 
 # --------------------------------------------------------------------------- #
 # one run
 # --------------------------------------------------------------------------- #
-def play(flash: Path, scene: Scene, joined: bool, patience: float = 240.0) -> Run:
+def calm(scene: Scene) -> Scene:
+    """The same scene by a clock that counts instructions. A busy Pi then no longer looks like a
+    board that stands still for seconds, and times mean something; but it takes much longer."""
+    return replace(scene, options=(*scene.options, "-icount", "shift=2"), speed=NO_BRAKE, slow=10)
+
+
+def play(flash: Path, scene: Scene, joined: bool) -> Run:
     """``joined``: with the addition, so a ``guard`` line is answered before the next piece."""
     typed = b""
     unanswered = []
+    patience, moment = 240.0 * scene.slow, 40.0 * scene.slow
     with Chip(flash, scene.how, air.tape(scene.frames) if scene.frames else b"",
               scene.speed, scene.options) as chip:
-        chip.boot()
+        chip.boot(90.0 * scene.slow)
         chip.turn(1.0)
-        if joined:                         # it says that it is there before anybody asks
-            chip.turn(15.0, OWN_WAY, 0)
+        if joined and not scene.silent:    # it says that it is there before anybody asks
+            chip.turn(moment, OWN_WAY, 0)
         for piece in scene.typed:
             at = len(chip.out)
             typed += piece
             chip.say(piece)
-            if joined and any(GUARD.match(line) for line in piece.splitlines()) \
-                    and piece.endswith(b"\n"):
-                if not chip.turn(12.0, OWN_WAY, at):
+            first = re.split(rb"[ \n]", piece)[0]
+            if first in SLOW:
+                chip.turn(patience, SLOW[first], at)
+            elif joined and not scene.silent and piece.endswith(b"\n") \
+                    and any(GUARD.match(line) for line in piece.splitlines()):
+                if not chip.turn(moment, OWN_WAY, at):
                     unanswered.append(piece)
                 chip.turn(0.05)
-            elif piece.split(b" ")[0].strip() in SLOW:
-                chip.turn(patience, SLOW[piece.split(b" ")[0].strip()], at)
             else:
                 chip.turn(scene.settle)
         for piece, seconds in ((b"quiet 1\n", 1.5), (b"end\n", 0.0)):
@@ -115,6 +126,7 @@ def play(flash: Path, scene: Scene, joined: bool, patience: float = 240.0) -> Ru
         finished = chip.turn(patience, b'"write_us"', 0)
         chip.turn(0.6)
         out = chip.stop()
+        out = out[:out.rfind(b"\n") + 1]      # the end came in the middle of a line
         return Run(out, typed, chip.starts, chip.changed(), finished, unanswered)
 
 
@@ -250,7 +262,7 @@ def judge_old(scene: Scene, run: Run, plain: Run, sure: bytes = b"") -> List[str
     else:
         a, b = streams(plain.body), streams(rest)
         for kind, all_of_it in (("heartbeat", heartbeats(3000)), ("detection", detections(9000))):
-            if not b[kind] or not all_of_it.startswith(b[kind]):
+            if not all_of_it.startswith(b[kind]) or bool(a[kind]) != bool(b[kind]):
                 bad.append(_difference(f"{kind}, not what the stand-in must say", all_of_it,
                                        b[kind]))
         if a["answer"] != b["answer"]:
@@ -280,6 +292,8 @@ def judge_old(scene: Scene, run: Run, plain: Run, sure: bytes = b"") -> List[str
 def judge_ours(scene: Scene, run: Run) -> List[str]:
     """Everything that is wrong with the lines of the addition, and with its silence."""
     bad: List[str] = []
+    if scene.silent:
+        return ["it speaks without a driver on the line"] if run.ours else []
     lines: List[dict] = []
     for raw in run.ours:
         if len(raw) > LONGEST:

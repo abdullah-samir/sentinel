@@ -25,6 +25,7 @@ struct Scene {
   bool whole = true;          // whole lines; else two tasks write pieces without a lock
   bool usb = false;           // the same text on the native USB too
   uint32_t beat = 5000, detect = 200, late = 0, leave = 0, holes = 0;
+  uint32_t buffer = 0;        // bytes of a sending queue of the driver's own
   char read = 'r';            // how the console reads, see console()
   char voice[4] = "sss";      // how heartbeat, answers and detections write, see Voice
   bool stay = false;          // setup() never returns
@@ -295,6 +296,10 @@ void console() {
         take(c);
       }
       break;
+    case 'g':                         // the system's own input, without any driver on the line
+      for (int c; (c = getchar()) != EOF;) take(c);
+      clearerr(stdin);
+      break;
     default: break;                   // 'd' and 'q' have a task of their own
   }
 }
@@ -328,6 +333,7 @@ void readScene() {
   scene.beat = number(s, " beat=", 5000); scene.detect = number(s, " det=", 200);
   scene.leave = number(s, " leave=", 0); scene.holes = number(s, " holes=", 0);
   scene.late = number(s, " late=", 0); scene.stay = number(s, " stay=", 0);
+  scene.buffer = number(s, " buffer=", 0);
   scene.deafStart = number(s, " nocb=", 0);
   if (const char* p = strstr(s, " read=")) scene.read = p[6];
   if (const char* p = strstr(s, " voice=")) memcpy(scene.voice, p + 7, 3);
@@ -362,7 +368,8 @@ void setup() {
         .parity = UART_PARITY_DISABLE,
                              .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE};
     uart_param_config(UART_NUM_0, &c); uart_driver_install(UART_NUM_0, 256, 0, 20, &events, 0);
-  } else {
+  } else if (scene.read != 'g') {
+    if (scene.buffer) Serial0.setTxBufferSize(scene.buffer);
     Serial0.begin(115200);
   }
   Serial.begin(115200);

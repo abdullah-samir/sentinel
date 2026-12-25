@@ -30,10 +30,10 @@ def run(flash: Path, minutes: float) -> Tuple[Dict[str, int], List[str]]:
             old, ours = OLD[asked % len(OLD)], guard[asked % len(guard)]
             asked += 1
             silent += not chip.ask(old, ENDS[old])
-            silent += not chip.ask(ours, b'"t":"guard_', 20)
+            silent += not chip.ask(ours, b'"t":"guard_', 60)
             if asked % 20 == 0:                # off and on again, now and then
-                silent += not chip.ask(b"guard off", b'"on":false', 20)
-                silent += not chip.ask(b"guard on", b'"on":true', 20)
+                silent += not chip.ask(b"guard off", b'"on":false', 60)
+                silent += not chip.ask(b"guard on", b'"on":true', 60)
         chip.ask(b"quiet 1", b'"quiet"')
         chip.turn(2)
         finished = chip.ask(b"end", b'"write_us"', 240)

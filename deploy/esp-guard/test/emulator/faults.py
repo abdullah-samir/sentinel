@@ -41,14 +41,14 @@ WRITE = "  const int r = __real_uart_write_bytes(uart, from, n);\n"
 READ = "  const int r = __real_uart_read_bytes(uart, to, n, wait);\n"
 OLD_FIRST = "  if (theirs && !(withheld >> type & 1)) theirs(buf, type);\n"
 OUR_WRITE = "    return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));\n"
-MAY = "bool may() { return line_end && !alone && ready(); }"
+BEGIN = "    ours = yes && line_end && !writers;\n"
+OLD_WAITS = "constexpr uint32_t OLD_WAITS_MS = 1000;"
 
-# Old writes that wait only one millisecond for our lock and then go on without it. No mistake: the
-# addition must be right in this case too, and an ordinary run shows it only by chance.
-IMPATIENT = ("guard.cpp", "constexpr uint32_t OLD_WAITS_MS = 100;",
-             "constexpr uint32_t OLD_WAITS_MS = 1;")
-WAITS_FOR_EVER = ("guard.cpp", "constexpr uint32_t OLD_WAITS_MS = 100;",
-                  "constexpr uint32_t OLD_WAITS_MS = portMAX_DELAY;")
+# Old writes that wait only one millisecond for the end of our line and then go on. No mistake:
+# through the serial driver the order must hold in this case too, and an ordinary run shows it
+# only by chance, when the board stands still for a second.
+IMPATIENT = ("guard.cpp", OLD_WAITS, "constexpr uint32_t OLD_WAITS_MS = 1;")
+WAITS_FOR_EVER = ("guard.cpp", OLD_WAITS, "constexpr uint32_t OLD_WAITS_MS = portMAX_DELAY;")
 # Our task stops for ever in the middle of a line, with the lock in its hands.
 DIES = ("guard.cpp", OUR_WRITE,
         "    static int k;\n"
@@ -58,9 +58,9 @@ DIES = ("guard.cpp", OUR_WRITE,
 
 FAULTS = (
     Fault("our line does not wait for the end of an old one", "everything",
-          _in_guard(MAY, "bool may() { return ready(); }")),
-    Fault("who writes without the lock is not counted", "two tasks mix",
-          (IMPATIENT, ("guard.cpp", MAY, "bool may() { return line_end && ready(); }"))),
+          _in_guard(BEGIN, "    ours = yes && !writers;\n")),
+    Fault("our line does not mind who is just writing", "two tasks mix",
+          _in_guard(BEGIN, "    ours = yes && line_end;\n")),
     Fault("one byte lost in every 5,000th write", "long",
           _in_guard(WRITE, "  static uint32_t k;\n"
                            "  const bool less = ++k % 5000 == 0 && n > 1;\n"
@@ -146,7 +146,7 @@ def look_for(fault: Fault, joined: Joined) -> Tuple[bool, str]:
 
 
 def impatient(joined: Joined) -> compare.Verdict:
-    """The comparison with old writes that hardly ever wait for our lock."""
+    """The comparison with old writes that hardly ever wait for the end of our line."""
     copy = planted("impatient", joined, IMPATIENT)
     flash = picture(joined.variant(copy.name, copy / "src/guard.cpp"))
     return compare.compare(picture(joined.plain), flash, scenes()["two tasks mix"])

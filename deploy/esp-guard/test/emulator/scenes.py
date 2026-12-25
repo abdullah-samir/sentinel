@@ -110,8 +110,8 @@ def scenes() -> Dict[str, Scene]:
                                                            "port 5", "port 1", "port 200",
                                                            "search 10"), WAIT],
               "beat=700 det=100000", CROWD, settle=0.6),
-        Scene("console is busy", [ON, *typed("busy 4000"), b"guard status\n" * 3 + b"status\n" * 50
-                                  + b"z" * 211 + b"\n", WAIT, *typed("status")],
+        Scene("console is busy", [ON, b"busy 4000\n" + b"guard status\n" * 3 + b"status\n" * 50
+                                  + b"z" * 211 + b"\n", *typed("status"), WAIT],
               LOUD, CROWD, loses_input=True,
               options=("-global", "esp32s3_soc.uart.rx-overflow=on")),
     ]
@@ -123,6 +123,11 @@ def scenes() -> Dict[str, Scene]:
     for voice, what in (("ppp", "printf"), ("www", "write"), ("lll", "esp_log_write"),
                         ("ttt", "uart_tx_chars"), ("spu", "three ways at once")):
         every.append(Scene(f"writes with {what}", SHORT, f"{LOUD} voice={voice}", CROWD, TALKS))
+    every += [
+        Scene("writes into a queue of the driver", SHORT, LOUD + " buffer=1024", CROWD, TALKS),
+        Scene("no driver at all", SHORT, LOUD + " read=g voice=pwp", CROWD, loses_input=True,
+              silent=True),
+    ]
     for free in (60000, 40000, 20000, 8000):
         every.append(Scene(f"{free} bytes free", [*SHORT, *COMMANDS], f"{LOUD} leave={free}",
                            CROWD, stays_off="memory"))

@@ -87,7 +87,7 @@ def comparison(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> N
         except chip.NoStart as fault:
             tell(f"compared: {name}", [str(fault)], "")
     v = faults.impatient(joined)
-    tell("compared: old writes that go on without our lock", v.bad,
+    tell("compared: old writes that do not wait for us", v.bad,
          f"{len(v.joined.ours)} lines of the addition")
 
 

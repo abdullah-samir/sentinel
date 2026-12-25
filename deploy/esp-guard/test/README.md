@@ -21,7 +21,7 @@ checksum is compared) and compiles the framework once.
 | `host` | the logic alone, on this Pi, with checks for wrong memory accesses: every kind of frame at every length, floods, the proof rings against their rule, the command reader against a simple model, the longest wait of an old write (41.7 ms), weeks of listening, clocks that run over |
 | `joints` | the way in from outside: PlatformIO builds the stand-in, then once more with `join/join.py`; the project's folder and every old part stay as they are; `join/check.py` looks at the result |
 | `real` | the same with the real Wi-Fi library: every joint holds there too. This program is linked, not run |
-| `compare` | the promise: 25 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
+| `compare` | the promise: 30 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; our task stops in the middle of a line and the old program goes on |
 | `faults` | twelve mistakes planted on a copy: a test that cannot fail proves nothing |

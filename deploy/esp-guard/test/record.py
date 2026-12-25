@@ -2,7 +2,8 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Records what the emulated board says, for the tests of the Pi's side.
 
-Run it after a change of the lines (``prove.py joints`` must have built the board before):
+Run it after a change of the lines (``prove.py joints`` must have built the board before; a
+quarter of an hour, more on a busy Pi):
 
     record.py            -> tests/fixtures/radio/guard_lines.jsonl   every line of the addition
                             tests/fixtures/radio/guard_board.txt     a short talk, old and new lines
@@ -27,12 +28,12 @@ FIXTURES = HERE.parents[2] / "tests/fixtures/radio"
 
 def main() -> int:
     board = picture(BENCH / "air/joined")
-    whole = scenes()["all lines"]
+    whole = compare.calm(scenes()["all lines"])
     talk = compare.play(board, whole, True)
     bad = compare.judge_ours(whole, talk)
-    short = compare.play(board, Scene("short", [
+    short = compare.play(board, compare.calm(Scene("short", [
         *typed("status", "guard on", OWN, "play 1200", "diag", "search 10", "nonsense"), WAIT,
-        *typed("guard proof", "guard off")], "beat=1500 det=400", HOME), True)
+        *typed("guard proof", "guard off")], "beat=1500 det=400", HOME)), True)
     if bad or not talk.finished or not short.finished or short.unanswered:
         print("not recorded:", bad or "a run did not end as it should")
         return 1

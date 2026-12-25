@@ -20,6 +20,8 @@ from chip import NO_BRAKE, Chip, lines
 
 SCENE = "beat=700 det=100000"
 START = b"ESP-ROM:"
+PATIENCE = 45.0                            # seconds; the Pi may be busy
+CRASH_RECORD = range(0x7F0000, 0x800000, 4096)      # the chip's own system writes it at a crash
 ON_TRIAL = 0                               # "new": the first restart without "keep" ends it
 
 
@@ -39,18 +41,35 @@ def _status(chip: Chip, since: int = 0) -> dict:
 def _ask(chip: Chip, line: bytes) -> dict:
     """Type a guard command; the status that answers it, {} for none."""
     at = len(chip.out)
-    return _status(chip, at) if chip.ask(line, b'"t":"guard_status"', 10) \
-        and (chip.turn(0.3) or True) else {}
+    chip.ask(line, b'"t":"guard_status"', PATIENCE)
+    chip.turn(0.3)
+    return _status(chip, at)
 
 
-def _again(chip: Chip, how: bytes) -> dict:
-    """Restart the board this way; the first status after it, {} when nobody says one."""
+def _again(chip: Chip, how: bytes, joined: bool = True) -> dict:
+    """Restart the board this way; the first status after it, {} when nobody says one.
+    ``joined``: a program with the addition is expected, so wait for its status."""
     at = len(chip.out)
     chip.say(how + b"\n")
     if not chip.turn(90, START, at) or not chip.turn(90, b'"fw":"stand-in"}', at):
         return {"none": "it did not start again"}
-    return _status(chip, at) if chip.turn(6, b'"t":"guard_status"', at) \
-        and (chip.turn(0.3) or True) else {}
+    if joined:
+        chip.turn(PATIENCE, b'"t":"guard_status"', at)
+    chip.turn(0.3 if joined else 6)
+    return _status(chip, at)
+
+
+def _first(chip: Chip) -> dict:
+    chip.boot().turn(PATIENCE, b'"t":"guard_status"', 0)
+    chip.turn(0.3)
+    return _status(chip)
+
+
+def _written(chip: Chip) -> List[str]:
+    """Places of the flash that nobody but the kit or the addition can have changed."""
+    chip.stop()
+    allowed = {SWITCH, SWITCH + 4096, *CRASH_RECORD}
+    return [f"the flash changed at {hex(at)}" for at in chip.changed() if at not in allowed]
 
 
 def trial(plain: Path, joined: Path) -> List[str]:
@@ -59,25 +78,21 @@ def trial(plain: Path, joined: Path) -> List[str]:
     flash = picture(plain, joined, switch())
     for how in (b"restart", b"crash"):
         with Chip(flash, SCENE, speed=NO_BRAKE) as chip:
-            chip.boot().turn(5, b'"t":"guard_status"', 0)
-            chip.turn(0.3)
-            first = _status(chip)
+            first = _first(chip)
             if first.get("trial") is not True or first.get("on"):
                 bad.append(f"first start: {first} instead of on trial and off")
             if not _ask(chip, b"guard on").get("on"):
                 bad.append("on trial it does not go on")
-            after = _again(chip, how)
+            after = _again(chip, how, joined=False)
             if after:
                 bad.append(f"after a {how.decode()} on trial the old program does not run: {after}")
             at = len(chip.out)
-            chip.ask(b"guard status", b"cmd_error", 10)
+            chip.ask(b"guard status", b"cmd_error", PATIENCE)
             if b'"t":"guard_' in chip.out[at:]:
                 bad.append(f"after a {how.decode()} on trial the addition still answers")
-            chip.stop()
-            if not set(chip.changed()) <= {SWITCH, SWITCH + 4096}:
-                bad.append(f"the flash changed at {[hex(a) for a in chip.changed()]}")
+            bad += _written(chip)
     with Chip(flash, SCENE, speed=NO_BRAKE) as chip:
-        chip.boot().turn(5, b'"t":"guard_status"', 0)
+        _first(chip)
         kept = _ask(chip, b"guard keep")
         if not kept or kept.get("trial"):
             bad.append(f"after 'guard keep' it is still on trial: {kept}")
@@ -85,9 +100,7 @@ def trial(plain: Path, joined: Path) -> List[str]:
             after = _again(chip, how)
             if not after or after.get("trial") or after.get("on"):
                 bad.append(f"after 'guard keep' and a {how.decode()}: {after}, not there and off")
-        chip.stop()
-        if not set(chip.changed()) <= {SWITCH, SWITCH + 4096}:
-            bad.append(f"the flash changed at {[hex(a) for a in chip.changed()]}")
+        bad += _written(chip)
     return bad
 
 
@@ -98,10 +111,9 @@ def memory_of_crashes(joined: Path) -> List[str]:
     router = air.ROUTER.encode()
     frames = air.home(10)
     with Chip(picture(joined), SCENE, air.tape(frames), speed=NO_BRAKE) as chip:
-        chip.boot().turn(5, b'"t":"guard_status"', 0)
-        chip.turn(0.3)
-        if _status(chip).get("boot") != "power":
-            bad.append(f"first start: {_status(chip)}, not boot:power")
+        first = _first(chip)
+        if first.get("boot") != "power":
+            bad.append(f"first start: {first}, not boot:power")
         for how, wants in ((b"crash", "crash"), (b"restart", "soft")):
             after = _again(chip, how)
             if after.get("boot") != wants:
@@ -122,7 +134,7 @@ def memory_of_crashes(joined: Path) -> List[str]:
         after = _ask(chip, b"guard on")
         if after.get("on") or after.get("why") != "crashed":
             bad.append(f"after two crashes while it was on it does not refuse: {after}")
-        if not chip.ask(b"status", b'"status_result"', 10):
+        if not chip.ask(b"status", b'"status_result"', PATIENCE):
             bad.append("the old console does not answer after the crashes")
     return bad
 

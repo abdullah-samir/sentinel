@@ -285,4 +285,12 @@ void airPlay(uint32_t frames) { start(frames, 0); }
 void airFlood(uint32_t frames, uint32_t perSecond) { start(frames, perSecond ? perSecond : 1000); }
 bool airBusy() { return left != 0 || (queue && uxQueueMessagesWaiting(queue)); }
 AirTotals airTotals() { return totals; }
+#else
+// The program with the real Wi-Fi library: linked and looked through, never run.
+#include "air.h"
+void airBegin() {}
+void airPlay(uint32_t) {}
+void airFlood(uint32_t, uint32_t) {}
+bool airBusy() { return false; }
+AirTotals airTotals() { return {}; }
 #endif
