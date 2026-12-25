@@ -609,6 +609,12 @@ def test_a_scan_ends_a_search_by_the_adapter_and_forbids_a_new_one(make):
     assert (view["state"], view["headline"]) == ("unavailable", "Waits for the scan to end")
     assert ask(lab, "start", key=LAMP).words == \
         "Not started: a scan is using the USB Wi-Fi adapter. Look again when it is over."
+    lab.scan = None
+    lab.run(1)
+    assert lab.view("find")["ended"]["again"] is True, "the scan is over"
+    no_adapter(lab)
+    lab.run(1)
+    assert lab.view("find")["ended"]["again"] is False, "now only the router can be followed"
 
 
 def test_a_scan_only_ends_the_pings_when_the_board_listens(make):

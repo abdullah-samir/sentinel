@@ -117,9 +117,7 @@ class _Search:
     elsewhere: bool = False                # ... or goes to another access point
     asked: float = 0.0                     # when the pings were looked at last
     slow: float = 0.0                      # the next single ping
-    wish: tuple = ()                       # what the box was asked for last ...
-    wished: float = 0.0
-    refused: str = ""                      # ... and why it did not do it
+    refused: str = ""                      # why the box sent none of them
     note: str = ""
     over: bool = False
     heard: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=400))
@@ -205,6 +203,9 @@ class FindPart(Part):
         rows = devices.rows
         if source == "link":                           # it can follow nobody but the router
             rows = [r for r in rows if r["key"] in devices.linked]
+        # "Look again" is offered while something can follow it, so also when the scan is over.
+        ended = self._ended and {**self._ended, "again": bool(source) and any(
+            r["key"] == self._ended["key"] for r in rows)}
         target = None
         if s is not None:
             source, state, level, why = s.ear, "ok", "note", ""
@@ -214,7 +215,7 @@ class FindPart(Part):
         return {"state": state, "why": why, "headline": headline, "level": level, "at": now,
                 "active": s is not None, "target": target, "by": s.by if s else "",
                 "since": s.since if s else None, "source": source,
-                "note": s.note if s else words.EARS[source], "ended": self._ended,
+                "note": s.note if s else words.EARS[source], "ended": ended,
                 "candidates": rows, "places": devices.places, "used": devices.used}
 
     def pulse(self, now: float) -> Optional[dict]:
@@ -360,16 +361,16 @@ class FindPart(Part):
             self.box.track(self.key, "")
             self.box.need_addition(self.key, False)
 
-    def _lost(self, s: _Search, why: str, again: bool = True) -> None:
+    def _lost(self, s: _Search, why: str) -> None:
         """The present ear cannot go on. Before the first sign of the device the next one may
         try; after it another antenna would be another scale."""
         if s.sign is None and s.ears:
             self._close(s)
             self._open(s, self.box.mono())
         else:
-            self._end(s, why, again)
+            self._end(s, why)
 
-    def _end(self, s: _Search, why: str = "", again: bool = True, by: str = "") -> None:
+    def _end(self, s: _Search, why: str = "", by: str = "") -> None:
         """The one way out. Does nothing when this search is over already."""
         s.over = True                                  # the adapter's thread sees it
         if self._search is not s:
@@ -380,8 +381,7 @@ class FindPart(Part):
         if why:
             self._ended_at = self.box.mono()
             self._ended = {"id": s.id, "key": s.key, "name": s.name or s.ip or s.what,
-                           "door": s.door, "why": why, "again": again, "by": by,
-                           "at": self.box.now()}
+                           "door": s.door, "why": why, "by": by, "at": self.box.now()}
 
     # --- the three ears --------------------------------------------------------------
     def _keep_board(self, s: _Search, mono: float) -> None:
@@ -416,7 +416,7 @@ class FindPart(Part):
                 if channel:
                     self._tune(s, channel, mono)
         elif self.box.scanning():
-            self._lost(s, words.SCAN, again=False)
+            self._lost(s, words.SCAN)
         elif self.box.adapter(self.key, self._listen(s), partial(self._returned, s),
                               channel=s.channel):
             s.lent, s.tuned = True, mono
@@ -459,7 +459,7 @@ class FindPart(Part):
             log.warning("radio: Find it cannot listen with the adapter: %s", error)
             self._lost(s, words.DEAF)
         elif self.box.scanning():
-            self._lost(s, words.SCAN, again=False)
+            self._lost(s, words.SCAN)
         else:
             self._lost(s, words.WANTED)
 
@@ -519,15 +519,11 @@ class FindPart(Part):
         if not self.box.settings.find_ping:
             ip, why = "", words.PINGS_OFF
         rate = self._pace(s, mono) if ip and self.box.watched(self.key) else 0
-        if not rate:
+        if rate:
+            s.refused = self.box.ping(self.key, ip, rate)[1]
+        else:
             self.box.ping(self.key, "")
-        # The box checks every request with care, and that takes time: only when something is
-        # different, or it does not run, tried again every few seconds.
-        wish = (ip, rate, self.box.scanning(), self.box.home().link is None)
-        if rate and (wish != s.wish or (not self.box.pinging(self.key)
-                                        and mono - s.wished >= SLOW_S)):
-            s.refused, s.wished = self.box.ping(self.key, ip, rate)[1], mono
-        s.wish, why = wish, why or s.refused
+        why = why or s.refused
         s.note = f"The box only listens now. {why}" if why else ""
 
     @staticmethod
