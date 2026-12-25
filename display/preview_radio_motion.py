@@ -49,7 +49,7 @@ IN_THE_WAY = {
     "missing": ("not_installed", "Addition not installed",
                 "Needs the radio addition on the board."),
 }
-PLACE = "This place would do for it."
+PLACE = "Nothing else is in the way, as far as the box can tell without it."
 ALSO = f"Also in the way: {IN_THE_WAY['channel'][2]}"
 # The base makes these when the part or the engine does not run: they have no "now".
 FAILED = {
@@ -109,7 +109,7 @@ def curve(kind: str) -> List[Optional[float]]:
     """The last minute, one value a second. The limit is at 0.4."""
     r, out = random.Random(4), []
     for i in range(60):
-        moves = {"moving": i > 47, "restless": True, "still": 9 < i < 18}.get(kind, False)
+        moves = {"moving": i > 47, "restless": True, "still": 9 < i < 12}.get(kind, False)
         hole = {"begun": i < 50, "paused": i > 35, "unsure": i > 48}.get(kind, False)
         calm = .1 + .05 * math.sin(i / 2.5) + .05 * r.random()
         out.append(None if hole else round(.5 + .5 * r.random() if moves else calm, 2))

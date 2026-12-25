@@ -12,7 +12,7 @@
 {% set words = {
   "tile": {"reading": ["Reading", ""], "away": ["Step away", "seconds"], "learning": ["Learning", "to go"],
            "still": ["No movement", "noticed for {t}"], "moving": ["Movement", "for {t}"],
-           "unsure": ["Cannot tell", "too little was heard"], "paused": ["Paused", "a scan is running"]},
+           "unsure": ["Cannot tell", "no clear answer yet"], "paused": ["Paused", "a scan is running"]},
   "moving": "Your hand counts too, if you are beside the box.",
   "long": "Not true? Then a fan may be running, or the box was moved: learn again.",
   "hour": {"some": "Movement in {m} of the {of} minutes it measured.",
@@ -20,7 +20,7 @@
            "none": "No movement noticed in the {of} minutes it measured.",
            "none_1": "No movement noticed in the 1 minute it measured.",
            "gap": "Not measured for {gap} minutes.", "gap_1": "Not measured for 1 minute.",
-           "nothing": "Nothing measured yet.", "paused": "Nothing measured in the last hour."},
+           "nothing": "No answer yet.", "paused": "Nothing measured in the last hour."},
   "on": "The radar is on. A read-only dashboard says no more about it.", "off": "The radar is off."} %}
 
 {% set now = v.now if v.now is string and v.now in words.tile and v.now != "reading" else "off" %}
@@ -30,7 +30,7 @@
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
 {% macro router() %}<span data-mo="to">{{ to }}</span>{% endmacro %}
 
-<p class="mo-lead">An experiment: notices when something moves between the box and {{ router() }}. Who sits still is not noticed.</p>
+<p class="mo-lead">An experiment: notices when something moves between the box and {{ router() }}. It misses people who sit still or pass by quickly.</p>
 {% if readonly %}
 <style>#radio-motion > [data-why]{display:none}</style>
 <p class="mo-say" data-mo="readonly" data-words='{{ words | tojson }}'>{{ words.on if runs or v.now == "on" else words.off }}</p>
@@ -60,12 +60,12 @@
     <span class="mo-count" data-mo="count" hidden></span>
     <span class="mo-small" data-mo="small">{{ words.tile[now][1] if now in ("unsure", "paused") else "when this page was loaded" }}</span>
   </div>
-  <p class="mo-lead" data-mo="away"{{ " hidden" if now != "away" }}>Leave the way from the box to {{ router() }} free.</p>
+  <p class="mo-lead" data-mo="away"{{ " hidden" if now != "away" }}>Keep the way between the box and {{ router() }} clear.</p>
   <p class="mo-lead" data-mo="learning"{{ " hidden" if now != "learning" }}>Nothing should move now. Pets and fans count too.</p>
   <div data-mo="minute" hidden>
     <p class="mo-cap">Last minute</p>
     <div class="mo-plot"><svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true"><path class="mo-hole" data-mo="holes"/><path class="mo-wash" data-mo="wash"/><path class="mo-limit" d="M0 60H600"/><path class="mo-line" data-mo="line"/></svg></div>
-    <p class="mo-ends"><span>1 min ago</span><span class="mo-key"><span>above the dashed line: movement</span> <span>grey: not measured</span></span><span>now</span></p>
+    <p class="mo-ends"><span>1 min ago</span><span class="mo-key"><span>above the dashed line for 3 seconds: movement</span> <span>grey: not measured</span></span><span>now</span></p>
   </div>
 </div>
 

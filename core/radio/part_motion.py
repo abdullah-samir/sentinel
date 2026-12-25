@@ -30,12 +30,9 @@ LOST_S = 120.0                             # ... or since the last one
 MOVED_DB, MOVED_S = 10, 20                 # so far from the learned strength, for so long
 HARM = 10                                  # frames that the board lost while it runs
 CRASHES, REST_S = 2, 12 * 3600.0           # restarts of the board, then no more for half a day
-REPAIR_S = 35.0                            # the board reports itself every 30 s
+REPAIR_S = 8.0                             # the board answers a command within 3 s
 TOP = 2.5                                  # the curve's upper edge, in limits: limit = 0.4
-# Asking whether the router may be pinged starts programs (0.1 s on a busy Pi): seldom. A "no"
-# is asked again sooner, somebody may be correcting the scope.
-SCOPE_S, NO_SCOPE_S = 300.0, 30.0
-PING_AGAIN = 5.0                           # between two tries to start pings that do not run
+PING_AGAIN = 5.0                           # the pings are asked for again so often
 
 SCAN = "A scan is running. Try it again when it has ended."
 LEARNS = "It learns how the waves look while nothing moves."
@@ -43,16 +40,18 @@ LEARNS = "It learns how the waves look while nothing moves."
 ENDED = {
     "off": ("Switched off", "It is off until you switch it on."),
     "ended": ("Switched off", "It switched itself off after 2 hours."),
-    "restarted": ("Switched off", "The sensor board restarted, so the radar is off."),
+    "restarted": ("Switched off", "The sensor board was silent or restarted, so the radar is "
+                  "off."),
     "overload": ("Switched off", "The sensor board could not keep up. Try it again later."),
     "broken": ("Switched off", "Something went wrong, so the radar is off."),
     "lost": ("Switched off", "Too little was heard. Put the box nearer to {to}."),
     "unread": ("No waves read", "The sensor board cannot read the answers of {to} here."),
-    "unasked": ("Switched off", "The box could not ping {to}. Try it again later."),
+    "unasked": ("Switched off", "Too few pings to {to} were answered. Try it again later."),
     "thin": ("Not learned", "Too little was heard. Put the box nearer to {to}."),
-    "restless": ("Not learned", "Something moved while it learned. Pets and fans count too."),
-    "cut": ("Not learned", "A scan came in between. Let it learn again."),
-    "moved": ("Learn again", "The box was moved, or something large is in the way."),
+    "restless": ("Not learned", "Something moved, or the waves are noisy here. A fan or a "
+                 "pet is enough."),
+    "cut": ("Not learned", "A scan interrupted it. Let it learn again."),
+    "moved": ("Learn again", "The box, the router or the way between them has changed."),
 }
 # What is shown while it runs: state, headline, why, level.
 RUNNING = {
@@ -61,7 +60,7 @@ RUNNING = {
     "still": ("ok", "No movement noticed", "", "none"),
     "moving": ("ok", "Movement now", "", "note"),
     "unsure": ("waiting", "Cannot tell now",
-               "Too little is heard of {to}. It goes on by itself.", "none"),
+               "Too little was heard, or it is not clear yet. It goes on by itself.", "none"),
     "paused": ("waiting", "Paused by a scan",
                "The radar goes on by itself when the scan has ended.", "none"),
 }
@@ -74,8 +73,8 @@ class _Run:
     channel: int
     began: float
     restarts: int                                      # of the board, when it began ...
-    dropped: int                                       # ... and what it had lost by then
-    lost: int
+    dropped: Optional[int]                             # ... and what it had lost by then,
+    lost: int                                          # None: it has not said yet
     at: float                                          # of the newest line or turn
     since: float                                       # when ``now`` became so
     now: str = "away"
@@ -100,7 +99,6 @@ class MotionPart(Part):
         self._asked = ""                               # whose waves the board was told to measure
         self._asked_at, self._repaired = self.box.mono(), False
         self._pinged = -PING_AGAIN                     # when the pings were last asked for
-        self._scope = ("", 0.0, True)                  # router, checked again when, in the scope
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
@@ -114,7 +112,10 @@ class MotionPart(Part):
         way = self._in_the_way()
         if way:
             return Answer(False, way["why"])
-        link, board, mono = self.box.home().link, self.box.board, self.box.mono()
+        home, board, mono = self.box.home(), self.box.board, self.box.mono()
+        link = home.link
+        if not self.box.ping(self.key, home.router[0], RATE)[0]:
+            return Answer(False, ENDED["unasked"][1].format(to=self._to()))
         self.run = _Run(link.bssid, link.channel, mono, board.restarts, board.dropped,
                         board.addition.lost, at=mono, since=mono)
         self.box.need_addition(self.key, True)
@@ -133,9 +134,15 @@ class MotionPart(Part):
         if not board.addition.csi:
             return self.short("unavailable", "The radar needs a radio addition that can measure "
                               "waves.", "No wave data", "none")
-        if len(self.crashes) == CRASHES and mono - self.crashes[0] < REST_S:
+        if len(self.crashes) == CRASHES and mono - self.crashes[-1] < REST_S \
+                and self.crashes[-1] - self.crashes[0] < REST_S:
             return self.short("unavailable", "The sensor board restarted twice while the radar "
                               "was on. Try it again tomorrow.", "Not today", "none")
+        if self.box.scanning():
+            return self.short("waiting", SCAN, "Switched off", "none")
+        if self._carried():
+            return self.short("waiting", "Find it or Reach test is running, so the box is being "
+                              "carried. Put it down first.", "Box is carried", "none")
         return self._bad_place()
 
     def _ready(self) -> bool:
@@ -158,15 +165,12 @@ class MotionPart(Part):
             return self.short("unavailable", f"Your Wi-Fi is on channel {link.channel}, the "
                               f"sensor board on {on}. Set the router to channel {on}.",
                               "Wrong channel", "none")
-        if box.scanning():
-            return self.short("waiting", SCAN, "Switched off", "none")
-        if self._carried():
-            return self.short("waiting", "Find it or Reach test is running, so the box is being "
-                              "carried. Put it down first.", "Box is carried", "none")
-        if box.known().by_ip(home.router[0]) is None:
+        # The router of another place may have the same address as the one at home.
+        router = box.known().exact(home.router[1]) or box.known().by_ip(home.router[0])
+        if router is None or router.here is False:
             return self.short("waiting", "The box pings only devices that a scan has found. Run "
                               "a quick scan first.", "Scan first", "none")
-        if not self._in_scope(home.router[0]):
+        if not box.scanning() and not box.may_ask(home.router[0])[0]:    # no cable, no scan: scope
             return self.short("unavailable", "Your router is outside the lab scope, so the box "
                               "may not ping it.", "Out of scope", "none")
         return None
@@ -174,14 +178,6 @@ class MotionPart(Part):
     def _carried(self) -> bool:
         return bool(self.box.view_of("find").get("active")
                     or self.box.view_of("reach").get("running"))
-
-    def _in_scope(self, router: str) -> bool:
-        """Only asked over Wi-Fi and without a scan: then a "no" can only mean the scope."""
-        mono = self.box.mono()
-        if self._scope[0] != router or mono >= self._scope[1]:
-            may = self.box.may_ask(router)[0]
-            self._scope = router, mono + (SCOPE_S if may else NO_SCOPE_S), may
-        return self._scope[2]
 
     # --- while it runs ----------------------------------------------------------
     def frame(self, f: dict, at: float) -> None:
@@ -227,7 +223,11 @@ class MotionPart(Part):
                 if len(run.calm) == maths.LEARN_S:
                     self._learned(run)
             return
-        run.hour.second(run.judge.second(value))
+        moving = run.judge.second(value)
+        # The answer waits for ten calm seconds: those are no movement, so the hour counts only
+        # the seconds above the limit. While there is no answer it counts nothing.
+        run.hour.second(None if value is None or moving is None else
+                        moving and value > run.level.limit)
         run.curve.append(None if value is None else
                          round(min(1.0, value / run.level.limit / TOP), 2))
         if rssi is not None and run.level.rssi is not None:
@@ -237,7 +237,7 @@ class MotionPart(Part):
     def _learned(self, run: _Run) -> None:
         level = maths.learn([v for v, _ in run.calm], [r for _, r in run.calm])
         if isinstance(level, str):
-            self._end(level)
+            self._end("unasked" if level == "thin" and not self.box.pinging(self.key) else level)
             return
         run.level, run.judge = level, maths.Judge(level.limit)
         for value, _ in run.calm[-maths.NO_S:]:
@@ -251,7 +251,10 @@ class MotionPart(Part):
             return "restarted"
         if self.missing(addition=True):
             return "restarted"                         # unplugged, silent, or blamed
-        if max(board.dropped - run.dropped, board.addition.lost - run.lost) >= HARM:
+        if run.dropped is None:
+            run.dropped = board.dropped                # what was lost before is not our doing
+        dropped = 0 if run.dropped is None else board.dropped - run.dropped
+        if max(dropped, board.addition.lost - run.lost) >= HARM:
             return "overload"
         if mono - run.began >= RUN_S:
             return "ended"
@@ -294,7 +297,7 @@ class MotionPart(Part):
         if not router:
             if asked:
                 self.box.ping(self.key, "")
-        elif mono - self._pinged >= (SCOPE_S if asked == router else PING_AGAIN):
+        elif mono - self._pinged >= PING_AGAIN:
             self._pinged = mono
             self.box.ping(self.key, router, RATE)
 
@@ -357,7 +360,7 @@ class MotionPart(Part):
             if way["state"] == "not_installed" and self._ready():
                 bad = self._bad_place()
                 own["place"] = f"Also in the way: {bad['why']}" if bad else \
-                    "This place would do for it."
+                    "Nothing else is in the way, as far as the box can tell without it."
             return {**way, **own, "ended": True}
         headline, why = ENDED[self.reason]
         own.update(can=True, ended=self.reason != "off")

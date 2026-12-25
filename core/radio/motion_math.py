@@ -26,7 +26,8 @@ FACTOR, ABOVE = 1.5, 10
 # One second so far above the middle one: something moved. Up to 25 it is only noise.
 RESTLESS, RESTLESS_FROM = 3.0, 25
 LIMIT_MAX = 60                             # above it: movement all the time, or a noisy place
-YES_S, NO_S, NONE_S = 3, 10, 3             # seconds in a row until the answer changes
+YES_S, NO_S = 3, 10                        # seconds in a row until the answer changes
+NONE_S = 3                                 # so many of the last NO_S not measured: no answer
 MINUTE_MIN = 30                            # seconds with an answer, else the minute is a hole
 
 Line = Tuple[int, int, Optional[int]]      # score, samples since the last line, dBm
@@ -96,25 +97,26 @@ class Judge:
     """Does something move? True, False, or None for "cannot tell".
 
     Yes and no need several seconds in a row, so that the answer does not flicker. A second
-    that was not measured breaks both rows; one or two of them keep the last answer."""
+    that was not measured breaks both rows; one or two of the last ten keep the answer."""
 
     def __init__(self, limit: float) -> None:
         self.limit = limit
         self.moving: Optional[bool] = None
-        self._above = self._below = self._holes = 0        # in a row, up to now
+        self._above = self._below = 0                      # in a row, up to now
+        self._holes: Deque[bool] = deque(maxlen=NO_S)
 
     def second(self, value: Optional[float]) -> Optional[bool]:
         """The answer after one more second."""
         hole = value is None
         above = not hole and value > self.limit
-        self._holes = self._holes + 1 if hole else 0
+        self._holes.append(hole)
         self._above = self._above + 1 if above else 0
         self._below = self._below + 1 if not hole and not above else 0
         if self._above >= YES_S:
             self.moving = True
         elif self._below >= NO_S:
             self.moving = False
-        elif self._holes >= NONE_S:
+        elif sum(self._holes) >= NONE_S:
             self.moving = None
         return self.moving
 

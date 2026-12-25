@@ -19,7 +19,7 @@
 .mo-line{stroke:var(--cyan);stroke-width:2;stroke-linejoin:round} .mo-calm{stroke:var(--cyan-600);stroke-width:2}
 .mo-limit{stroke:var(--ink-dim);stroke-width:1.5;stroke-dasharray:6 4}
 .mo-ends{display:flex;white-space:nowrap;justify-content:space-between;gap:8px;margin:4px 0 0;font-size:12px;color:var(--muted)}
-.mo-ends .mo-key{display:flex;flex-wrap:wrap;justify-content:center;gap:0 16px} noscript .mo-say{margin-top:10px}
+.mo-ends .mo-key{display:flex;flex-wrap:wrap;white-space:normal;text-align:center;justify-content:center;gap:0 16px} noscript .mo-say{margin-top:10px}
 .mo-hour{margin-top:18px} .mo-hour .mo-plot{height:64px} .mo-hour .mo-say{margin-top:6px}
 #radio-motion .r-note{max-width:900px}
 /* The sentence beside the buttons comes and goes: its place stays, so nothing below it jumps. */

@@ -20,7 +20,7 @@ from tests.radio.test_base_shown import _Running, site  # noqa: F401 - site is a
 STATIC = Path(__file__).resolve().parents[2] / "dashboard" / "static"
 EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
 LEAD = ("An experiment: notices when something moves between the box and your router. "
-        "Who sits still is not noticed.")
+        "It misses people who sit still or pass by quickly.")
 STEP = "Press the button and step away. You have 20 seconds."
 HOUR = [None] * 4 + [0] * 10 + [30, 60, 100] + [None] * 8 + [0] * 30 + [5] * 5      # 48 measured
 HOUR_SAID = "Movement in 8 of the 48 minutes it measured. Not measured for 8 minutes."
@@ -52,7 +52,7 @@ def blocked(state, headline, why, **more):
 
 
 MISSING = "Needs the radio addition on the board."
-FITS = "This place would do for it."
+FITS = "Nothing else is in the way, as far as the box can tell without it."
 RUNS = {now: running(now) for now in RUNNING}
 AGAIN = {reason: off(reason) for reason in ENDED}
 NO_BUTTON = {
@@ -192,7 +192,7 @@ def test_the_hour_is_drawn_and_told(section):
 
 
 @pytest.mark.parametrize("now,hour,said", [
-    ("still", [None] * 60, "Nothing measured yet."),
+    ("still", [None] * 60, "No answer yet."),
     ("paused", [None] * 60, "Nothing measured in the last hour."),
     ("still", [None] * 59 + [0], "No movement noticed in the 1 minute it measured."),
     ("still", [None] * 59 + [7], "Movement in the 1 minute it measured."),
@@ -398,7 +398,7 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
                    ["No movement", "", "noticed for 2 min", False],
                    ["No movement", "", "noticed for over 1 h", False],
                    ["Movement", "", "for 0 s", True],
-                   ["Cannot tell", "", "too little was heard", False],
+                   ["Cannot tell", "", "no clear answer yet", False],
                    ["Paused", "", "a scan is running", False],
                    ["Paused", "", "a scan is running", False], reading, ["", ""],
                    ["No movement", "", "noticed for 119 s", False], reading]
@@ -554,7 +554,7 @@ def test_the_page_shows_what_the_real_part_says(tmp_path, section):
     assert "Step away" in text(section(lab.view("motion"))[0])
     lab.run(85)
     part, _, _ = section(json.loads(json.dumps(lab.view("motion"))))
-    assert "No movement" in text(part) and "Nothing measured yet." in text(part)
+    assert "No movement" in text(part) and "No answer yet." in text(part)
     assert lab.ask("motion", "off").ok
     assert STEP in text(section(lab.view("motion"))[0])
 

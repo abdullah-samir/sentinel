@@ -157,6 +157,14 @@ def test_a_short_hole_keeps_the_answer_and_a_longer_one_ends_it(before, answer):
     assert judge.second(10) is None                            # one calm second is no answer
 
 
+@pytest.mark.parametrize("seconds", [[None, None, 10], [None, None, 90], [90, 90, None]])
+def test_an_answer_does_not_live_on_among_regular_holes(seconds):
+    judge = maths.Judge(20)
+    for _ in range(10):
+        judge.second(10)
+    assert [judge.second(v) for v in seconds * 20][-30:] == [None] * 30
+
+
 def test_four_high_lines_in_one_second_change_nothing():
     """The board looks back over a whole second, so its four lines are one observation."""
     recording = [(at / 4, 90 if at // 4 == 12 else 10, 5, -53) for at in range(4 * 30)]

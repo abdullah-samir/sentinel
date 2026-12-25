@@ -10,12 +10,14 @@ from dataclasses import replace
 import pytest
 
 from core.radio import files, history, protocol, settings
+from core.radio import motion_math as maths
 from core.radio import part_motion as motion
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab, home, sim
 
 OTHER = "00:00:5E:00:53:77"                # an access point that is not the router
 MEASURE, REST = f"guard motion on {sim.ROUTER}", "guard motion off"
+FITS = "Nothing else is in the way, as far as the box can tell without it."
 OWN = {"now", "can", "ended", "to", "hour", "place", "pinging"}
 
 
@@ -167,6 +169,36 @@ def test_a_board_that_crashes_is_never_asked_again_by_itself(lab):
     assert view(lab)["can"] and lab.ask("motion", "on").ok
 
 
+def test_two_crashes_rest_from_the_second_on_and_only_when_they_are_close(tmp_path):
+    for name, between, headline in (("close", motion.REST_S - 400, "Not today"),
+                                    ("far", motion.REST_S + 400, "Switched off")):
+        lab = lab_(tmp_path / name)
+        for pause in (between, 3600):
+            on(lab, 30)
+            lab.board.restart()
+            lab.run(40)
+            lab.steady += pause
+            lab.run(6)
+        assert view(lab)["headline"] == headline
+
+
+def test_a_board_that_was_only_silent_is_not_said_to_have_restarted(learned):
+    learned.board.silent = True
+    learned.run(20)
+    learned.board.silent = False
+    learned.run(40)
+    assert learned.engine.board.restarts == 0
+    assert "was silent or restarted" in view(learned)["why"]
+
+
+def test_it_can_be_switched_on_before_the_first_heartbeat(tmp_path):
+    lab = Lab(tmp_path, MotionPart, addition=True).run(2)     # its status has come by then
+    lab.board.dropped = 400                                   # lost long before the radar
+    assert lab.engine.board.dropped is None and lab.ask("motion", "on").ok
+    lab.run(10)
+    assert lab.engine.board.dropped == 400 and now(lab) == "away"
+
+
 def test_what_was_not_measured_is_never_called_calm(learned):
     learned.air.scene("movement")
     learned.run(5)
@@ -179,7 +211,7 @@ def test_what_was_not_measured_is_never_called_calm(learned):
     assert seen[:2] == ["moving", "moving"] and set(seen[4:]) == {"unsure"}
     v = view(learned)
     assert v["state"] == "waiting" and v["why"] == \
-        "Too little is heard of your router. It goes on by itself."
+        "Too little was heard, or it is not clear yet. It goes on by itself."
     assert pulse(learned)["series"][-60:] == [None] * 60
     learned.run(25)
     assert is_off(learned, "lost")
@@ -340,6 +372,18 @@ def test_it_makes_room_for_a_scan_and_goes_on_after_it(learned):
     assert now(learned) == "still" and learned.engine.parts["motion"].run.level.limit == limit
 
 
+def test_the_hour_counts_the_movement_and_not_the_wait_for_the_answer(learned):
+    run = learned.engine.parts["motion"].run
+    part, high = learned.engine.parts["motion"], run.level.limit + 20
+    run.hour = maths.Hour()
+    for at, value in enumerate([5] * 54 + [high] * 4 + [5] * 62):
+        part._second(run, at, value, None)
+    assert run.hour.minutes() == [pytest.approx(2 / 60), 0]   # from the third second on
+    for at, value in enumerate([5, None] * 30):
+        part._second(run, at, value, None)
+    assert run.hour.minutes()[-1] is None                     # too little was measured
+
+
 def test_a_scan_while_it_learns_ends_the_learning(lab):
     on(lab, 40)
     lab.scan = {"id": 1}
@@ -371,7 +415,7 @@ def no_wave_data(lab):
 
 def outside(lab):
     lab.engine._allowed = ["198.51.100.0/24"]
-    lab.run(motion.SCOPE_S)
+    lab.run(1)
 
 
 @pytest.mark.parametrize("change, state, headline, why", [
@@ -398,6 +442,15 @@ def test_it_says_what_is_in_the_way_and_does_nothing(lab, change, state, headlin
     cannot(lab, headline, why, state)
 
 
+def test_the_router_of_another_place_is_not_pinged(lab):
+    """It has the same address as the one at home, but no scan has found it."""
+    lab.known = replace(lab.known, devices=tuple(replace(d, here=False)
+                                                 for d in lab.known.devices))
+    facts(link(lab, bssid=OTHER), router=("192.0.2.1", OTHER))
+    cannot(lab, "Scan first", "The box pings only devices that a scan has found. Run a quick "
+           "scan first.", "waiting")
+
+
 def test_it_waits_until_the_network_and_the_address_book_are_read(tmp_path):
     for what in ("home", "known"):
         lab = lab_(tmp_path / what)
@@ -413,10 +466,14 @@ def test_todays_firmware_gets_no_command_and_the_place_is_checked(tmp_path):
     v = view(lab)
     cannot(lab, "Addition not installed", "Needs the radio addition on the board.",
            "not_installed")
-    assert v["place"] == "This place would do for it."
+    assert v["place"] == FITS
     link(lab, channel=11)
     assert view(lab)["place"] == "Also in the way: Your Wi-Fi is on channel 11, the sensor " \
                                  "board on 6. Set the router to channel 6."
+    link(lab, channel=6)
+    lab.scan = {"id": 1}                                      # says nothing about the place
+    lab.run(1)
+    assert view(lab)["place"] == FITS
     lab.home = replace(lab.home, ready=False)
     facts(lab)
     assert view(lab)["place"] == ""                           # nothing read yet, nothing said
@@ -453,7 +510,7 @@ def test_other_access_points_than_the_router_are_named_so(lab):
     lab.air.pings = 0
     lab.run(5)
     facts(lab, link=None)                                     # still the one that was measured
-    assert view(lab)["why"] == "Too little is heard of your access point. It goes on by itself."
+    assert view(lab)["to"] == "your access point"
 
 
 # --------------------------------------------------------------------------- #
@@ -515,24 +572,49 @@ def test_pinging_is_told_exactly_while_pings_run(lab):
     assert agree() and not view(lab)["pinging"]
 
 
-def test_whether_the_router_may_be_pinged_is_asked_seldom(lab):
-    """The question starts programs; a turn of the engine must not wait for them."""
-    questions, real = [], lab.engine.may_ask
-    lab.engine.may_ask = lambda ip: questions.append(lab.steady) or real(ip)
-    lab.run(1200, step=5)
-    assert 1 <= len(questions) <= 1200 / motion.SCOPE_S + 1
-    questions.clear()
-    on(lab, 320)
-    assert now(lab) == "still" and len(questions) <= 3
-
-
-def test_pings_that_cannot_start_are_not_tried_all_the_time(lab):
+def no_more_pings(lab) -> list:
+    """The base has stopped them and refuses new ones, as after too many without an answer."""
     tries = []
+    lab.engine.pinger.end("motion")
     lab.engine.ping = lambda key, ip, rate: (tries.append(ip), (False, "no"))[1]
-    on(lab, 29)
-    assert len(tries) <= 6
+    return tries
+
+
+def test_it_does_not_begin_when_the_router_cannot_be_pinged(lab):
+    no_more_pings(lab)
+    answer = lab.ask("motion", "on")
+    assert not answer.ok and answer.words == \
+        "Too few pings to your router were answered. Try it again later."
     lab.run(3)
-    assert is_off(lab, "unasked") and not lab.air.pings       # not: "cannot read the answers"
+    assert now(lab) == "off" and not asked(lab) and "motion" not in lab.engine._needs
+
+
+def test_pings_that_ended_are_not_blamed_on_the_board_or_the_place(tmp_path):
+    lab = lab_(tmp_path / "at-once")
+    lab.air.pings = -motion.RATE
+    tries = no_more_pings(on(lab))
+    lab.run(29)
+    assert len(tries) <= 6                                    # not tried all the time
+    lab.run(3)
+    assert is_off(lab, "unasked")                             # not: "cannot read the answers"
+    lab = on(lab_(tmp_path / "while-it-learns"), 25)
+    no_more_pings(lab)
+    lab.run(60)
+    assert is_off(lab, "unasked")                             # not: "nearer to your router"
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_a_command_that_was_lost_is_said_once_more_before_it_learns(lab, answers):
+    real, lost = lab.board.command, []
+
+    def once(line):
+        if line == MEASURE and not lost:
+            lost.append(line)
+            return lab.board._status() if answers else None
+        return real(line)
+    lab.board.command = once
+    on(lab, 85)
+    assert lost and now(lab) == "still"
 
 
 # --------------------------------------------------------------------------- #

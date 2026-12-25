@@ -239,8 +239,8 @@ def test_a_minute_that_was_not_measured_has_not_even_a_line_at_the_bottom():
 
 
 @pytest.mark.parametrize("hour, sentence", [
-    (past(), "Moved in 8 of 52 min."), (past(moved=False), "Nothing in 52 min."),
-    ([None] * 60, "Not measured yet."), ([], "Not measured yet."), ([30] * 60, "In 60 of 60 min.")])
+    (past(), "Moved in 8 of 52 min."), (past(moved=False), "None seen in 52 min."),
+    ([None] * 60, "No answer yet."), ([], "No answer yet."), ([30] * 60, "In 60 of 60 min.")])
 def test_the_hour_is_one_line_in_words(hour, sentence):
     m = model(fakes.MODEL, running("still", hour=hour), pulse("still", 5))
     note = next(b for b in blocks(m, hour=True) if b.name == "note")
@@ -487,7 +487,7 @@ def of(lab: Lab) -> Model:
 
 
 def test_a_whole_run_of_the_real_engine_can_be_followed(lab):
-    assert re.search(r"Step away (19|20) Leave the way", words(of(lab)))
+    assert re.search(r"Step away (19|20) Keep the way", words(of(lab)))
     lab.run(20)
     assert re.search(r"Learning (0:5\d|1:00) Nothing should move", words(of(lab)))
     lab.run(62)
@@ -508,7 +508,8 @@ def test_the_real_engine_without_the_addition(tmp_path):
     lab = Lab(tmp_path, MotionPart).run(60)         # it has had the time to report itself
     said = words(of(lab))
     assert said.startswith("Addition not installed Needs the radio addition on the board.")
-    assert "Find it and Reach test work without it. This place would do for it." in said
+    assert "Find it and Reach test work without it. Nothing else is in the way, as far as " \
+        "the box can tell without it." in said
     assert not lab.ask("motion", "on").ok
     assert not [c for c in lab.board.commands if "motion" in c]
 

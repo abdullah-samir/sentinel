@@ -26,28 +26,29 @@ JUDGING = ("still", "moving", "unsure", "paused")
 RUNNING = (*COUNTING, *JUDGING)                 # what "now" can be besides "off"
 
 # The large word, the line below it, and the line below the curve.
-WORDS = {"still": ("No movement", "noticed for {t}", "It misses who sits still."),
+WORDS = {"still": ("No movement", "noticed for {t}", "Sitting still is missed."),
          "moving": ("Movement", "for {t}", "Your hand counts too."),
-         "unsure": ("Cannot tell", "too little was heard", "It goes on by itself."),
+         "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
          "paused": ("Paused", "a scan is running", "It goes on by itself.")}
 READING = ("Reading", "", "It goes on by itself.")
 LONG_S, NOT_TRUE = 600, "Not true? Learn again."
 
 INTRO = ("An experiment: notices movement between the box and {to}. Put the box down first. Tell "
-         "the people here.")
-COUNTDOWN = {"away": ("Step away", "Leave the way from the box to {to} free."),
+         "people it is on.")
+COUNTDOWN = {"away": ("Step away", "Keep the way to {to} clear."),
              "learning": ("Learning", "Nothing should move now. Pets and fans count too.")}
 WITHOUT = "Find it and Reach test work without it."
 READONLY = "This panel is set to read-only."
 SMALL_PRINT = (
-    ("limits", "It tells that something moves, not who, where or how many. Who sits still is not "
-     "noticed."),
+    ("limits", "It tells that something moves, not who, where or how many. It misses people who "
+     "sit still or pass by quickly."),
     ("alarm", "An experiment, not an alarm system. A pet, a fan or a neighbour counts too."))
-CURVE_IS = "Above the dashed line: movement. A gap: not measured. All of it is only in memory."
+CURVE_IS = ("Above the dashed line for 3 seconds: movement. A gap: not measured. All of it is only "
+            "in memory.")
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
 ROWS = {"on": ("on", "Switch on", "for up to 2 hours", "on", "power"),
-        "learn": ("on", "Learn again", "takes 1 minute", "learn", "again"),
+        "learn": ("on", "Learn again", "takes 80 seconds", "learn", "again"),
         "off": ("off", "Switch off", "deletes the curve", "off", "power")}
 
 
@@ -105,7 +106,7 @@ class MotionPanel(RadioPart):
             note = NOT_TRUE
         if self.hour:
             values = _sixty(v.get("hour"), 100)
-            note = _hour_in_words(values)
+            note = _hour_in_words(values, now == "paused")
         else:
             values = _sixty(pulse.get("series"), 1)
         busy = "A scan is running" if now == "paused" else ""
@@ -240,13 +241,13 @@ def _lasted(seconds: float) -> str:
     return "over 1 h" if s >= 3600 else f"{s} s" if s < 120 else f"{s // 60} min"
 
 
-def _hour_in_words(hour: Sequence[Optional[float]]) -> str:
+def _hour_in_words(hour: Sequence[Optional[float]], paused: bool = False) -> str:
     """One line: a second one would push it off the first screen."""
     of = sum(share is not None for share in hour)
     moved = sum(bool(share) for share in hour)
     if not of:
-        return "Not measured yet."
+        return "Not measured." if paused else "No answer yet."
     if not moved:
-        return f"Nothing in {of} min."
+        return f"None seen in {of} min."
     return choose((f"Moved in {moved} of {of} min.", f"In {moved} of {of} min."), w.INNER,
                   "text", 10)
