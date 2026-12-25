@@ -294,7 +294,7 @@ class LinkPublisher:
             kind = frame.get("t")
             if kind in PASSING:
                 return
-            self._dirty = True
+            self._dirty = self._dirty or not self.is_quiet(frame)
             if kind == "heartbeat":
                 self._last_heartbeat_at = now
             line = self._guard(_line, Record(now, self._seq, frame))
@@ -364,11 +364,14 @@ class LinkPublisher:
                              "quiet": True, "done": done}
             return True
 
-    def is_quiet(self, frame: dict) -> bool:
-        """Is this the answer to a question that asked not to be recorded?"""
+    def is_quiet(self, frame: dict, acks: bool = False) -> bool:
+        """Is this the answer to a question that asked not to be recorded (or, with ``acks``,
+        its acknowledgement, after which the control page would ask the board again)?"""
         with self._lock:
-            return bool(self._pending and self._pending["quiet"]
-                        and answers(frame, self._pending["cmd"]) == "result")
+            if not self._pending or not self._pending["quiet"]:
+                return False
+            return answers(frame, self._pending["cmd"]) == "result" or (
+                acks and frame.get("t") == "ack")
 
     # --- internals (called with the lock held) ------------------------------
     def _guard(self, fn, *args):

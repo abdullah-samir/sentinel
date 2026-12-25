@@ -553,6 +553,42 @@ def serial_claimed_by_other(port: str, config=None) -> str:
 _ESP_BRIDGE_LOCK = threading.Lock()
 
 
+# A program on this Pi that needs the board's port for a while (the one that installs the radio
+# addition) says so in a small file. The dashboard's bridge lets go within a second, and takes
+# the port back when the file is gone or its writer is dead: nothing is a setting, so neither a
+# crash nor a power cut can leave the dashboard without its board.
+def _wanted_path(config=None) -> Path:
+    return serial_state_path(config).with_name("serial_wanted.json")
+
+
+def want_serial(port: str, label: str, config=None) -> None:
+    """Ask the bridge for this port, for as long as this process lives."""
+    with _SERIAL_LOCK:
+        path = _wanted_path(config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _save_serial_claims(path, {port: {"label": label, "pid": os.getpid(),
+                                          "boot": boot_id(), "ts": utcnow_iso()}})
+
+
+def drop_serial(port: str, config=None) -> None:
+    """Give it back."""
+    try:
+        _wanted_path(config).unlink()
+    except OSError:
+        pass
+
+
+def serial_wanted(port: str, config=None) -> str:
+    """Who wants this port now, "" for nobody. Cheap: the reader of the port asks all the time."""
+    path = _wanted_path(config)
+    if not path.exists():
+        return ""
+    held = _load_serial_claims(path).get(port)
+    if not isinstance(held, dict) or not owner_alive(held) or held.get("pid") == os.getpid():
+        return ""
+    return str(held.get("label") or "another program")
+
+
 def esp_bridge_state_path(config=None) -> Path:
     if config is None:
         from core.config import Config

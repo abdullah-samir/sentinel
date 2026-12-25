@@ -7,10 +7,11 @@ A record carries the fields of every view (state, why, headline, level) and ``si
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.radio import KEYS
 from core.radio.parts import complete
+from core.this_device import router
 
 
 def put(store, key: str, data: Dict[str, Any], now: float = 0.0) -> None:
@@ -20,6 +21,16 @@ def put(store, key: str, data: Dict[str, Any], now: float = 0.0) -> None:
     radio = store.annotation("radio")
     store.annotate("radio", {**(radio if isinstance(radio, dict) else {}),
                              key: complete(data, now or data.get("until") or 0.0)})
+
+
+def tags(store, key: str, *more: str) -> List[str]:
+    """The tags for a finding of a radio feature that counts for this network: it belongs to
+    the router's address. (With ``own_network`` instead, one noisy evening would pull the
+    router's grade from A to D; with neither, nobody would count it.)"""
+    network = store.annotation("network")
+    ip = str(network.get("gateway") or "") if isinstance(network, dict) else ""
+    ip = ip or router()[0]
+    return ["radio", key, "wireless", *([f"asset:{ip}"] if ip else []), *more]
 
 
 def of(run: Any) -> Dict[str, dict]:

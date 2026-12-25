@@ -44,6 +44,9 @@ def set_place(config, key: str, place: str, now: float = 0.0) -> str:
     if not key or len(key) > 200:
         raise ValueError("no such device")
     with _lock:
+        if path(config).exists() and files.read_json(path(config)) is None:
+            path(config).replace(path(config).with_suffix(".damaged"))     # not lost silently
+            log.error("the list of places was damaged; it is kept as places.damaged")
         known = places(config)
         known.pop(key, None)
         if place:

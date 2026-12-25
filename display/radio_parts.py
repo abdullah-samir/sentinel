@@ -107,8 +107,8 @@ class RadioPart:
         return False
 
     def trouble(self, v: dict) -> List[Block]:
-        """Why it does not work now, as a block; [] when all is well. The same everywhere."""
-        if v.get("state") in ("ok", None) or not v.get("why"):
+        """Why it does not work now, or only half, as a block; [] when all is well."""
+        if not v.get("why"):
             return []
         level = str(v.get("level"))
         return [parts.text("why", str(v["why"]), sign="warning" if level in ("warn", "bad")

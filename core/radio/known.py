@@ -73,6 +73,8 @@ class Device:
     first_seen: float = 0.0                # epoch of the first saved scan that found it
     last_seen: float = 0.0                 # ... and of the last one
     in_last_run: bool = False              # the newest finished scan that found hosts had it
+    answered: Optional[bool] = None        # it answered the scan that saw it last; False: it
+    #                                        was only overheard; None: that scan did not say
     named: bool = False                    # the name was given by the owner
     here: Optional[bool] = None            # was it found behind the router we are behind now?
     #                                        None: that scan did not say. The box is portable
@@ -158,7 +160,7 @@ def _digest(run: dict) -> Digest:
                        os_guess=a.get("os_guess") or "", is_gateway=ip == gateway)
         row = {"key": device_names.key_of(ip, a, shared=shared), "ip": ip,
                "mac": "" if mac.lower() in shared else mac, "vendor": vendor, "kind": kind,
-               "host": short_name(a.get("hostname")), "air": None}
+               "host": short_name(a.get("hostname")), "air": None, "answered": _answered(a)}
         wifi = (a.get("extra") or {}).get("wifi") if isinstance(a.get("extra"), dict) else None
         if isinstance(wifi, dict):
             ap = mac_key(wifi.get("ap"))
@@ -193,6 +195,17 @@ def _digest(run: dict) -> Digest:
                   tuple((b, protocol.text((aps.get(b) or {}).get("ssid")),
                          _announced(aps.get(b)), how) for b, how in radios.items() if b),
                   record.of(run))
+
+
+def _answered(asset: dict) -> Optional[bool]:
+    """Did it answer the scan (True), or was it only overheard (False)? None: an older run
+    that does not say."""
+    if asset.get("open_ports"):
+        return True
+    found = (asset.get("extra") or {}).get("discovery") if isinstance(asset.get("extra"), dict) \
+        else None
+    said = found.get("confirmed") if isinstance(found, dict) else None
+    return said if isinstance(said, bool) else None
 
 
 def _asked_all(run: dict, lans) -> bool:
@@ -338,7 +351,7 @@ def _join(runs: Sequence[Digest], names: Dict[str, str], stand: Dict[str, dict],
         devices.append(Device(key, r["mac"], r["ip"], name or r["host"]
                               or called(r["kind"], r["vendor"]), r["kind"], r["vendor"],
                               stand.get(key, {}).get("place", ""), r["first"], r["at"], last,
-                              bool(name), r["here"], r["air"]))
+                              r["answered"], bool(name), r["here"], r["air"]))
     devices.sort(key=lambda d: (-d.last_seen, d.name.lower(), d.key))
     return Known(tuple(devices), _about(newest), _about(census), tuple(radios.values()), True)
 
@@ -387,9 +400,9 @@ class Link:
 @dataclass(frozen=True)
 class Point:
     """An access point of the own network. ``how`` we know: "linked" (the Pi is connected to it
-    now), "marked" (its owner has said so), "listed" (in the configuration), "joined" (the Pi was connected before), "router" (a radio
-    of a router or access point that was scanned), "through" (devices that answered a scan
-    were connected through it)."""
+    now), "marked" (its owner has said so), "listed" (in the configuration), "joined" (the Pi
+    was connected before), "router" (a radio of a router or access point that was scanned),
+    "through" (devices that answered a scan were connected through it)."""
     bssid: str
     ssid: str = ""
     channel: Optional[int] = None

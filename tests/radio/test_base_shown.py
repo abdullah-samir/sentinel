@@ -35,7 +35,8 @@ def site(tmp_path):
     from dashboard.config import DashConfig
     config = Config(root=tmp_path)
     config.results_dir.mkdir(parents=True)
-    dash = DashConfig(user="admin", password_hash=hash_password("pw"), secret="s" * 32, readonly=False,
+    dash = DashConfig(user="admin", password_hash=hash_password("pw"), secret="s" * 32,
+                      readonly=False,
                       path=tmp_path / "data" / "dashboard.json")
     app = create_app(config, dash)
     web = TestClient(app)
@@ -225,7 +226,8 @@ def test_a_refusal_is_shown_and_an_answer_handed_on(monkeypatch):
     monkeypatch.setattr(radio_parts.client, "ask", lambda *a, **k: Answer(False, "Not now."))
     Demo().ask(app, "start", mac="x")
     assert len(app.told) == 1
-    monkeypatch.setattr(radio_parts.client, "ask", lambda *a, **k: Answer(True, "", {"args": a[3]}))
+    monkeypatch.setattr(radio_parts.client, "ask",
+                        lambda *a, **k: Answer(True, "", {"args": a[3]}))
     Demo().ask(app, "start", lambda _app, a: got.append(a.data), mac="x")
     assert got == [{"args": {"mac": "x"}}] and len(app.told) == 1
     app.readonly = True
@@ -301,7 +303,8 @@ def test_what_is_written_down_after_the_scan_is_in_the_report(tmp_path, monkeypa
     import reporting.radio as r
     (tmp_path / "find.py").write_text("")
     module = types.SimpleNamespace(ALWAYS=True, view=lambda data, run, extra: {
-        "lead": ", ".join(p["place"] for p in extra["places"].values())} if extra["places"] else None)
+        "lead": ", ".join(p["place"] for p in extra["places"].values())}
+        if extra["places"] else None)
     monkeypatch.setattr(r, "_HERE", tmp_path)
     monkeypatch.setattr(r.importlib, "import_module", lambda name: module)
     context = report_engine.build_context(_run(), places={"x": {"place": "cupboard", "at": 1}})

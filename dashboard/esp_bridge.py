@@ -38,7 +38,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from core.esp_link import PASSING, LinkPublisher, RadioWatch
 from core.radio.protocol import is_command
-from core.state import claim_serial, release_serial
+from core.radio.parts import NO_BOARD
+from core.state import claim_serial, release_serial, serial_wanted
 
 log = logging.getLogger("sentinel.dashboard.esp_bridge")
 
@@ -49,6 +50,8 @@ _RECONNECT_DELAY = 2.0     # seconds between reconnect attempts
 _READ_TIMEOUT = 0.5        # serial read timeout (also the stop-flag poll cadence)
 _WRITE_TIMEOUT = 1.0       # never block a getter behind a stuck write
 _BUFFER_MAX = 65536        # bytes without a newline: line noise, not a frame
+
+OFF = "The ESP bridge is switched off. Switch it on in the dashboard: page ESP."
 
 _RESULT_KINDS = ("scan_result", "search_result", "status_result")
 
@@ -91,8 +94,9 @@ class EspBridge:
 
         self._listeners: List[Tuple] = []     # (loop, queue)
         self._taps: List[Callable[[dict], None]] = []   # see add_tap
+        self._lent_to = ""                    # a program that needs the port for a while
         self._connected = False               # for disconnect/reconnect transition logs
-        self._why = "The ESP bridge is switched off."   # ... and why it is not
+        self._why = OFF                       # ... and why it is not
         # What scans read, and where they ask. Writes nothing until the port opens or
         # fails to, i.e. never for a bridge that is not started.
         self._link = LinkPublisher(config, self._port, self.send_command)
@@ -148,6 +152,10 @@ class EspBridge:
     def _session(self) -> None:
         """One connect→read→(error/close) cycle. Opening may reset the ESP, so
         boot-ROM noise simply flows through as non-JSON log lines."""
+        self._lent_to = serial_wanted(self._port, self._config)
+        if self._lent_to:
+            self._on_disconnect("lent")
+            return
         try:
             ser = self._serial_factory(port=self._port, baudrate=self._baud,
                                        timeout=_READ_TIMEOUT, write_timeout=_WRITE_TIMEOUT,
@@ -166,6 +174,9 @@ class EspBridge:
         self._on_connect()
         try:
             while not self._stop.is_set():
+                self._lent_to = serial_wanted(self._port, self._config)
+                if self._lent_to:
+                    break
                 data = self._read_available(ser)
                 if data:
                     self._feed(data)
@@ -214,7 +225,7 @@ class EspBridge:
             # The addition's lines and the rows of a live picture are for the radio features;
             # there are several a second.
             quiet = obj is not None and (obj.get("t") in (*PASSING, "guard_status")
-                                         or self._link.is_quiet(obj))
+                                         or self._link.is_quiet(obj, acks=True))
             if not quiet:
                 self._publish("line", line)
             if obj is None:
@@ -276,8 +287,8 @@ class EspBridge:
         with self._lock:
             was = self._connected
             self._connected = False
-            self._why = "The ESP bridge is switched off." if self._stop.is_set() else \
-                "The sensor board is not connected."
+            self._why = OFF if self._stop.is_set() else \
+                f"The board is lent to: {self._lent_to}." if self._lent_to else NO_BOARD
         self._link.disconnected(why)
         if was:
             log.info("esp_bridge: disconnected from %s (will retry)", self._port)

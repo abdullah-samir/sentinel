@@ -179,8 +179,9 @@ class Air:
             self.radios[mac] = Radio(mac, self.random.randint(-90, -55), rate=.3)
 
     def bluetooth(self) -> None:
-        """Hops over the whole band, a little everywhere."""
-        self.energy = {mhz: .06 for mhz in range(2402, 2481)}
+        """Music to a loudspeaker: it hops over the whole band, one channel at a time, so each
+        single one is busy for half a per cent."""
+        self.energy = {mhz: .005 for mhz in range(2402, 2481)}
 
     def download(self) -> None:
         """A big download on the own channel."""
@@ -240,6 +241,7 @@ class SimBoard:
 
     def _reset_addition(self) -> None:
         self.on, self.track, self.motion = False, "", ""      # motion: whose waves
+        self.own: List[str] = []               # access points it was told are ours
         self.frames: Dict[str, int] = {}       # address -> frames since the last roster
         self.last: Dict[str, float] = {}
         self.beacons: Dict[str, List[int]] = {}    # BSSID -> [heard, sent]
@@ -294,7 +296,8 @@ class SimBoard:
                 n += got
             self.seen += n
             if n:
-                if r.mac in self.last or len(self.last) < self.room:
+                if r.mac in self.last or len(self.last) < self.room or r.mac in self.own \
+                        or r.bssid in self.own:
                     self.frames[r.mac] = self.frames.get(r.mac, 0) + n
                     self.last[r.mac] = self.now
         for _name, _to, _dbm, rate, _forged in air.kicks:
@@ -411,7 +414,7 @@ class SimBoard:
     def _track(self) -> None:
         r = self.air.radios.get(self.track)
         n = self._chance(r.rate * .2) if r and r in self.air.heard(self.channel) else 0
-        line = {"t": "guard_track", "m": self.track, "ms": 200, "n": n}
+        line = {"t": "guard_track", "m": self.track, "ms": 200, "n": n, "up": self.uptime}
         if n:
             dbm = self.air.strength(r)
             line.update(rssi=dbm, max=min(-1, dbm + 2))
@@ -464,6 +467,8 @@ class SimBoard:
             self.on, self.on_at = what == "on", self.now
             if not self.on:
                 self.track = self.motion = ""
+        elif what == "own":
+            self.own = [*self.own, arg][-4:]
         elif what == "track" and self.on:
             self.track = "" if arg == "off" else arg
         elif what == "motion" and self.on:
@@ -474,22 +479,25 @@ class SimBoard:
         self._status()
 
     def _sweep(self, verb: str, passes: int) -> None:
-        busy = {mhz: .004 for mhz in range(2400, 2484)}
+        # The real board covers 2401 to 2480 MHz. An ordinary evening: hardly anything but
+        # the three places where Bluetooth devices announce themselves.
+        busy = {mhz: .02 if mhz in (*range(2401, 2405), *range(2424, 2429),
+                                    *range(2478, 2481)) else .001 for mhz in range(2401, 2481)}
         for r in self.air.radios.values():
             if r.on and r.rssi + self.air.box_shift > -62:
                 middle = 2407 + 5 * r.channel
-                for mhz in range(middle - 9, middle + 10):
-                    busy[mhz] = min(1.0, busy.get(mhz, 0) + min(.3, r.rate / 400))
-        for mhz, share in self.air.energy.items():
-            busy[mhz] = max(busy.get(mhz, 0), share)
+                for mhz in set(range(middle - 9, middle + 10)) & set(busy):
+                    busy[mhz] = min(1.0, busy[mhz] + min(.3, r.rate / 1200))
+        for mhz in set(self.air.energy) & set(busy):
+            busy[mhz] = max(busy[mhz], self.air.energy[mhz])
         modules = []
         for i in (1, 2):
             hits = [{"ch": mhz - 2400, "freq": mhz, "hits": n} for mhz, share in busy.items()
                     if (n := sum(self.air.random.random() < share for _ in range(passes)))]
             modules.append({"id": i, "name": f"radio {i}", "ok": True, "status": "ok",
                             "active_count": len(hits), "hits": hits})
-        self.say(t=f"{verb}_result", passes=passes, channels_total=84, dwell_us=130, mode="r",
-                 mode_name="full band", modules=modules)
+        self.say(t=f"{verb}_result", passes=passes, channels_total=80, dwell_us=220, mode="r",
+                 mode_name="random bluetooth odd/even", modules=modules)
 
 
 def _frame(kind: int, sender: str, to: str, number: int, more: int) -> bytes:

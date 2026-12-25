@@ -33,6 +33,8 @@ log = logging.getLogger("sentinel.radio")
 STATES = ("ok", "learning", "waiting", "off", "not_installed", "unavailable", "error")
 LEVELS = ("good", "note", "warn", "bad", "none")
 HEADLINE_MAX = 34                          # letters; more does not fit on the panel
+NO_BOARD = "Plug the sensor board into a USB port of the Pi. It starts by itself then."
+SILENT = "The sensor board says nothing. Unplug it and plug it in again."
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,10 @@ class Part:
         """This part has just raised and is left alone for a minute: end what it had going
         (pings, a tracked address, a borrowed adapter)."""
 
+    def blamed(self, why: str) -> None:
+        """The board has restarted while it measured waves for the movement radar (the one
+        part that asks more of it than listening). Do not simply ask for it again."""
+
     def stop(self) -> None:
         """The engine ends: store what must not be lost. Quick."""
 
@@ -92,11 +98,9 @@ class Part:
         (and, if asked for, has the addition). The same words in every feature."""
         board = self.box.board
         if not board.open:
-            return self.short("unavailable", board.why or "The sensor board is not connected.",
-                              "No sensor board")
+            return self.short("unavailable", board.why or NO_BOARD, "No sensor board")
         if not board.talking:
-            return self.short("unavailable", "The sensor board is connected but says nothing.",
-                              "The board is silent")
+            return self.short("unavailable", SILENT, "The board is silent")
         if addition and board.fault:
             return self.short("unavailable", board.fault, "Addition switched off")
         if addition and board.other_version:

@@ -69,10 +69,19 @@ class Presence:
 
     def own(self, home, mono: float, window: float = WINDOW) -> List[Seen]:
         """The devices that are connected to the own network now, the strongest first. Not
-        the Pi itself, no access points, and nobody who only tries to join."""
+        the Pi itself, no access points, nobody who only tries to join, and nobody on an
+        access point that is only *beside* an own one: that is often the guest network."""
+        return self._on(home, mono, window, ("own", "through"))
+
+    def beside(self, home, mono: float, window: float = WINDOW) -> int:
+        """How many are on an access point that is probably ours, but not certainly: for
+        example the router's guest network. Visitors are nobody's list."""
+        return len(self._on(home, mono, window, ("beside",)))
+
+    def _on(self, home, mono: float, window: float, ties: tuple) -> List[Seen]:
         out = [s for s in self.seen.values() if not s.ap and mono - s.last <= window
-               and s.mac not in home.own and home.is_own(s.bssid)
-               and (s.connected or not s.tells)]
+               and s.mac not in home.own and (s.connected or not s.tells)
+               and home.tie(s.bssid) in ties]
         return sorted(out, key=lambda s: (-(s.rssi or -127), s.mac))
 
     def points(self, mono: float, window: float = WINDOW) -> List[Seen]:
@@ -83,7 +92,7 @@ class Presence:
     def others(self, home, mono: float, window: float = WINDOW) -> int:
         """How many devices and access points of other people. Only the number is anybody's
         business."""
-        own = {s.mac for s in self.own(home, mono, window)}
+        own = {s.mac for s in self._on(home, mono, window, ("own", "through", "beside"))}
         return sum(mono - s.last <= window and s.mac not in own and s.mac not in home.own
                    and not (s.ap and home.is_own(s.mac)) for s in self.seen.values())
 

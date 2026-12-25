@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from core import airodump, esp_link, state
+from core import airodump, ear, esp_link, state
 from core.config import Config
 from core.radio import adapter, band, beacons, known, link, places, protocol, record, settings
 from core.radio.presence import Presence
@@ -121,6 +121,8 @@ def test_only_who_is_really_connected_is_on_the_own_network():
     assert [(s.mac, s.rssi) for s in p.own(h, 100.0)] == [(sim.LAMP, -70), (sim.CAMERA, None)]
     assert [s.mac for s in p.points(100.0)] == [sim.ROUTER]
     assert p.others(h, 100.0) == 2                        # the uninvited one and the laptop
+    p.feed(_roster({"mac": sim.GUEST_PHONE, "bssid": "00:00:5E:00:53:02", "n": 5, "d": 5}), 101.0)
+    assert len(p.own(h, 101.0)) == 2 and p.beside(h, 101.0) == 1     # the guest network
 
 
 def test_a_row_alone_is_no_sign_of_life():
@@ -381,20 +383,44 @@ def test_broken_off_is_not_the_same_as_nothing_heard():
     assert said.value.seconds == pytest.approx(1) and said.value.table[0]
 
 
-def test_following_one_device_reads_its_own_frames_only():
-    script = "import sys,time\nprint('1700000000.5\\t-61,-64',flush=True)\nprint('x',flush=True)\n" \
-             "print('1700000001.0\\t-58',flush=True)\ntime.sleep(9)"
+def _radio(body, dbm=-61, present=0x20):
+    head = bytes(2) + (9 if present else 8).to_bytes(2, "little") + present.to_bytes(4, "little")
+    return head + (dbm.to_bytes(1, "little", signed=True) if present else b"") + body
+
+
+def _pcap(*packets):
+    out = b"\xd4\xc3\xb2\xa1" + bytes(16) + (127).to_bytes(4, "little")
+    for p in packets:
+        out += bytes(8) + len(p).to_bytes(4, "little") * 2 + p
+    return out
+
+
+def test_the_ear_hands_over_every_frame_of_a_device_with_its_own_strength(tmp_path):
+    beacon = sim._frame(0x80, sim.ROUTER, sim.EVERYBODY, 77, 0) + (123456).to_bytes(8, "little") \
+        + (100).to_bytes(2, "little") + (0x11).to_bytes(2, "little") + b"\x00\x08Lab-WiFi\x03\x01\x06"
+    data = sim._frame(0x08, sim.LAMP, sim.ROUTER, 5, 0)
+    file = tmp_path / "out"
+    file.write_bytes(_pcap(_radio(beacon), _radio(data, -72), _radio(data, 0), _radio(data[:9]),
+                           b"junk"))
     heard, asked = [], []
 
     def start(args, **more):
         asked.extend(args)
-        return subprocess.Popen([__import__("sys").executable, "-c", script], **more)
-    airodump.follow("wlan2", sim.LAMP, lambda: len(heard) >= 2,
-                    lambda at, dbm: heard.append((at, dbm)), start=start)
-    assert heard == [(1700000000.5, -61), (1700000001.0, -58)]
-    assert f"wlan addr2 {sim.LAMP.lower()}" in asked
-    with pytest.raises(ValueError):
-        airodump.follow("wlan2", "any", lambda: True, print)
+        return subprocess.Popen(["cat", str(file)], **more)
+    with pytest.raises(RuntimeError, match="ended by itself"):
+        ear.tap("wlan2", heard.append, lambda: False, senders=[sim.LAMP, sim.ROUTER],
+                start=start, mono=lambda: 5.0)
+    assert [(f.sender, f.receiver, f.dbm) for f in heard] == [
+        (sim.ROUTER, sim.EVERYBODY, -61), (sim.LAMP, sim.ROUTER, -72), (sim.LAMP, sim.ROUTER, None)]
+    about = heard[0].beacon
+    assert (about.ssid, about.channel, about.protected, about.clock_us, about.number) == (
+        "Lab-WiFi", 6, True, 123456, 77)
+    assert asked[asked.index("-f") + 1] == \
+        f"wlan addr2 {sim.LAMP.lower()} or wlan addr2 {sim.ROUTER.lower()}"
+    assert ear._filter([], True) == "type mgt subtype beacon"
+    for wrong in (((), False), (["any"], False), (["any"], True)):
+        with pytest.raises(ValueError):
+            ear._filter(*wrong)
 
 
 def test_the_link_is_read_and_a_missing_counter_is_not_zero():
@@ -425,6 +451,92 @@ def test_a_question_from_the_same_process_leaves_no_trace(tmp_path):
     kinds = [r.frame["t"] for r in esp_link.read_frames(config, 0).records]
     assert kinds == ["heartbeat"]
     assert "scan_result" not in publisher._latest
+
+
+def test_pings_go_only_where_they_may_and_end_with_the_scan(tmp_path):
+    lab = Lab(tmp_path, Listener).run(1)
+    box = lab.engine.parts["guard"].box
+    assert box.ping("guard", "192.0.2.30") == (True, "") and box.pinging("guard") == "192.0.2.30"
+    assert not box.ping("guard", "198.51.100.7")[0] and box.pinging("guard") == ""
+    box.ping("guard", "192.0.2.1", 20)
+    assert lab.air.pings == 20
+    lab.scan = {"workflow": "quick_recon"}
+    lab.run(1)
+    assert lab.air.pings == 0 and not box.ping("guard", "192.0.2.1", 20)[0]
+
+
+def test_the_ping_program_is_small_slow_and_ends_by_itself():
+    from core.radio.asking import Pinger
+    calls = []
+
+    def start(args, **more):
+        calls.append(args)
+        return subprocess.Popen(["sleep", "30"], **more)
+    pinger = Pinger(start)
+    assert pinger.begin("motion", "192.0.2.1", 500) and pinger.target("motion") == "192.0.2.1"
+    assert pinger.begin("motion", "192.0.2.1", 500) and len(calls) == 1
+    assert calls[0] == ["ping", "-n", "-q", "-i", "0.040", "-s", "8", "-w", "900", "192.0.2.1"]
+    pinger.end()
+    assert pinger.target("motion") == ""
+
+
+def test_a_program_may_have_the_port_for_a_while(tmp_path):
+    from dashboard.esp_bridge import EspBridge
+    config, opened = Config(root=tmp_path, esp_serial_port="/dev/fake"), []
+
+    def factory(**_more):
+        opened.append(1)
+        raise OSError("no board in this test")
+    bridge = EspBridge(config, serial_factory=factory)
+    bridge._session()
+    assert opened == [1] and "USB port" in bridge.port_state()[1]
+    state.want_serial("/dev/fake", "the installer", config)
+    bridge._session()
+    assert len(opened) == 2                                # its own process is no stranger
+    path = state._wanted_path(config)
+    held = json.loads(path.read_text())
+    held["/dev/fake"]["pid"] = 1
+    path.write_text(json.dumps(held))
+    bridge._session()
+    assert len(opened) == 2 and bridge.port_state()[1] == "The board is lent to: the installer."
+    held["/dev/fake"]["boot"] = "an earlier start"         # it has died, or the power went
+    path.write_text(json.dumps(held))
+    bridge._session()
+    assert len(opened) == 3
+    state.drop_serial("/dev/fake", config)
+    assert state.serial_wanted("/dev/fake", config) == ""
+
+
+def test_the_board_is_told_which_access_points_are_ours_one_command_at_a_time(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(3)
+    assert lab.board.commands == ["guard on", f"guard own {sim.ROUTER}"]
+    box = lab.engine.parts["guard"].box
+    lab.board.silent = True                                # it does not answer
+    for _ in range(3):
+        box.board.send(protocol.command("proof"))
+        box.board.send(protocol.command("status"))
+    before = len(lab.board.commands)
+    assert before == 3
+    lab.run(3.5)
+    assert lab.board.commands[2:] == ["guard proof", "guard status"]
+
+
+def test_a_radar_that_makes_the_board_restart_is_blamed_alone(tmp_path):
+    lab, blamed = Lab(tmp_path, Listener, addition=True).run(5), []
+    lab.engine.parts["guard"].blamed = blamed.append
+    for _ in range(4):
+        lab.engine.parts["guard"].box.board.send(protocol.command("motion", "on", sim.ROUTER))
+        lab.run(5)
+        lab.board.restart()
+        lab.run(10)
+    assert len(blamed) == 4 and not lab.engine.board.fault and lab.board.on
+
+
+def test_a_program_on_trial_is_left_alone(tmp_path):
+    lab = Lab(tmp_path, Listener).run(2)
+    lab.board.say(t="guard_status", v=1, on=False, trial=True, up=lab.board.uptime)
+    lab.run(20)
+    assert lab.board.commands == []
 
 
 def test_the_parts_share_what_the_board_follows(tmp_path):

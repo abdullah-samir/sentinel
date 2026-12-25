@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Type
 
-from core import airodump
+from core import airodump, ear
 from core.config import Config
 from core.radio import known as known_
 from core.radio.engine import Engine, NoAdapter
@@ -54,23 +54,55 @@ class LabEngine(Engine):
     def _facts(self) -> tuple:
         return self.lab.known, self.lab.home
 
-    def _look_around(self, now: float, mono: float) -> None:
-        super()._look_around(now, mono)
-        self.scan = self.lab.scan
+    def _running_scan(self) -> Optional[dict]:
+        return self.lab.scan
 
-    def _borrow(self, key: str, work: Callable):
+    def job(self, name: str, work: Callable, done: Callable) -> bool:
+        if name in self.lab.hold and name not in self._jobs:
+            self._jobs[name] = True
+            self.lab.held[name] = (work, done)
+            return True
+        return super().job(name, work, done)
+
+    def _borrow(self, key: str, work: Callable, channel=None):
         """The work runs at once and hears the simulated air."""
         if not self.lab.adapter:
             raise NoAdapter("There is no second USB Wi-Fi adapter.")
-        real = airodump.listen, airodump.follow
-        airodump.listen, airodump.follow = self.lab.listen, self.lab.follow
+        real, self.lab.tuned = (airodump.listen, ear.tap), channel or self.lab.board.channel
+        airodump.listen, ear.tap = self.lab.listen, self.lab.tap
         try:
             return work(self.lab.adapter)
         finally:
-            airodump.listen, airodump.follow = real
+            airodump.listen, ear.tap = real
 
     def _read_link(self, now: Optional[Link]) -> Reading:
         return self.lab.reading if self.lab.home.link else Reading(False)
+
+
+class _Pinger:
+    """The Pi's pings, as the simulated air sees them: who is asked talks more."""
+
+    def __init__(self, lab: "Lab") -> None:
+        self.lab, self.asked = lab, {}
+
+    def begin(self, key: str, ip: str, rate: int) -> bool:
+        self.end(key)
+        mac = next((d.mac for d in self.lab.known.devices if d.ip == ip), "")
+        self.asked[key] = (ip, mac, rate)
+        if mac in self.lab.air.radios:
+            self.lab.air.radios[mac].rate += rate
+        self.lab.air.pings += rate if mac == sim.ROUTER else 0
+        return True
+
+    def end(self, key: Optional[str] = None) -> None:
+        for k in [key] if key else list(self.asked):
+            _ip, mac, rate = self.asked.pop(k, ("", "", 0))
+            if mac in self.lab.air.radios:
+                self.lab.air.radios[mac].rate -= rate
+            self.lab.air.pings -= rate if mac == sim.ROUTER else 0
+
+    def target(self, key: str) -> str:
+        return self.asked.get(key, ("",))[0]
 
 
 class _Bridge:
@@ -114,6 +146,9 @@ class Lab:
         self.reading = Reading(True, sim.ROUTER, signal=-53, inactive_ms=20)     # of the link
         self.scan: Optional[dict] = None       # set it while "a scan runs"
         self.questions: List[tuple] = []
+        self.tuned = 6                         # the channel of the borrowed adapter
+        self.hold: set = set()                 # jobs that stay open ("adapter find") ...
+        self.held: Dict[str, tuple] = {}       # ... until finish() runs them
         self.engine = self._engine(parts)
 
     def _engine(self, parts) -> LabEngine:
@@ -121,7 +156,18 @@ class Lab:
                            mono=lambda: self.steady, threads=False,
                            parts=parts or None)
         engine.lab = self
+        engine.pinger = _Pinger(self)
+        engine._allowed = ["192.0.2.0/24"]
         return engine
+
+    def finish(self, name: str) -> None:
+        """A job that was held open runs now and comes to its end."""
+        work, done = self.held.pop(name)
+        try:
+            result, error = work(), None
+        except Exception as e:  # noqa: BLE001 - as the engine does it
+            result, error = None, e
+        self.engine._finished.put((name, done, result, error))
 
     def run(self, seconds: float, step: float = .25) -> "Lab":
         """Let time pass, a quarter of a second at a time (``step=30`` for whole days)."""
@@ -182,12 +228,17 @@ class Lab:
             each((rows, clients))
         return rows, clients
 
-    def follow(self, iface: str, mac: str, stopping, each) -> None:
-        """Ten frames of this device, if it can be heard."""
-        for r in self.air.heard(self.board.channel):
-            if r.mac == mac and not stopping():
-                for i in range(10):
-                    each(self.time - 1 + i / 10, self.air.strength(r) - 6)
+    def tap(self, iface: str, each, stopping, *, senders=(), beacons=False,
+            turn=lambda: None, **_more) -> None:
+        """What core.ear.tap would hand over in the first two seconds, then it returns."""
+        for r in self.air.heard(self.tuned):
+            if stopping() or (senders and r.mac not in senders) or (beacons and not r.ap):
+                continue
+            about = ear.Beacon(r.ssid, r.channel, .1024, not r.open, 0, 0) if beacons else None
+            for i in range(20 if beacons else min(40, round(2 * r.rate + .5))):
+                each(ear.Frame(self.steady - 2 + i / 10, r.mac, r.bssid or sim.EVERYBODY,
+                               self.air.strength(r) - 6, about))
+        turn()
 
     def walk(self, *steps) -> None:
         """Somebody carries the box: ``(seconds, dB)`` after each other. All strengths change

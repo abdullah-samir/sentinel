@@ -7,13 +7,12 @@ hands over the table once a second.
 
 A trap in that table: the strength of a *device* is that of the last frame it sent, but its
 packet count also grows when the access point only talks *to* it. So a device that cannot be
-heard at all can look present and strong. To follow one device use :func:`follow`, which reports
-each frame that the device itself has sent, with its own time and strength.
+heard at all can look present and strong. Use the table to see who is there; to measure or to
+follow somebody use ``core/ear.py``, which reports every frame with its own time and strength.
 """
 from __future__ import annotations
 
 import os
-import select
 import shutil
 import signal
 import subprocess
@@ -21,8 +20,6 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
-
-from core.oui import mac_key
 
 PROGRAM = "airodump-ng"
 
@@ -170,50 +167,6 @@ def listen(iface: str, seconds: float, channels: Sequence[int],
         return table
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-
-
-def follow(iface: str, mac: str, stopping: Callable[[], bool],
-           each: Callable[[float, int], None], *,
-           start: Callable[..., subprocess.Popen] = subprocess.Popen) -> None:
-    """Call ``each(epoch, dBm)`` for every frame that ``mac`` itself sends, until
-    ``stopping()``. tshark reads the headers only; the adapter must be on the right channel.
-    Raises ``RuntimeError`` when tshark is missing or ends by itself."""
-    if not mac_key(mac):
-        raise ValueError("not a hardware address")
-    args = ["tshark", "-i", iface, "-n", "-l", "-Q", "-s", "64", "-M", "20000", "-f",
-            f"wlan addr2 {mac_key(mac).lower()}", "-T", "fields", "-E", "separator=/t",
-            "-e", "frame.time_epoch", "-e", "radiotap.dbm_antsignal"]
-    try:
-        proc = start(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                     stderr=subprocess.DEVNULL)
-    except OSError as e:
-        raise RuntimeError(f"tshark cannot be started: {e.strerror or e}") from e
-    try:
-        rest = b""
-        while not stopping():
-            if not select.select([proc.stdout], [], [], 0.25)[0]:
-                continue
-            data = os.read(proc.stdout.fileno(), 65536)
-            if not data:
-                raise RuntimeError(f"tshark ended by itself (code {proc.poll()})")
-            *lines, rest = (rest + data).split(b"\n")
-            for line in lines:
-                heard = _heard(line)
-                if heard:
-                    each(*heard)
-    finally:
-        _end(proc)
-        proc.stdout.close()
-
-
-def _heard(line: bytes) -> Optional[Tuple[float, int]]:
-    """(epoch, dBm) of one line; a frame can carry one strength per antenna: the first counts."""
-    at, _, dbm = line.decode("ascii", "replace").strip().partition("\t")
-    try:
-        strength = int(dbm.split(",")[0])
-        return (float(at), strength) if -127 <= strength < 0 else None
-    except ValueError:
-        return None
 
 
 def _end(proc: subprocess.Popen) -> None:

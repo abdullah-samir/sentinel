@@ -51,7 +51,8 @@ def whole(value: Any, low: int = 0, high: int = 2 ** 53) -> Optional[int]:
 
 
 def strength(value: Any) -> Optional[int]:
-    return whole(value, -127, -1)
+    """dBm; 0 and values near it are what a chip says that has measured nothing."""
+    return whole(value, -110, -5)
 
 
 def channel(value: Any) -> Optional[int]:
@@ -74,6 +75,8 @@ class Status:
     csi: bool = False                      # can it measure the shape of the waves?
     free: Optional[int] = None             # bytes of memory
     version: int = 1
+    trial: bool = False                    # the program is new and still on trial: any restart
+    #                                        brings the old one back, so leave it alone
 
 
 @dataclass(frozen=True)
@@ -206,7 +209,8 @@ def _status(f: dict) -> Status:
     return Status(on=f.get("on") is True, channel=channel(f.get("ch")), uptime_ms=_n(f, "up"),
                   seen=_n(f, "seen"), lost=_n(f, "lost"), track=address(f.get("track")),
                   motion=f.get("motion") is True, csi=f.get("csi") is True,
-                  free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1)
+                  free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1,
+                  trial=f.get("trial") is True)
 
 
 def _station(s: dict) -> Optional[Station]:
@@ -310,6 +314,8 @@ def command(verb: str, arg: str = "", mac: str = "") -> str:
         return f"guard {verb}"
     if verb == "motion" and (arg == "off" and not mac or arg == "on" and address(mac)):
         return f"guard motion {arg} {address(mac)}".rstrip()
+    if verb == "own" and not mac and address(arg):
+        return f"guard own {address(arg)}"             # an access point of the own network
     if verb == "track" and not mac and (arg == "off" or address(arg)):
         return f"guard track {arg if arg == 'off' else address(arg)}"
     raise ValueError(f"no such command of the addition: {verb!r} {arg!r}")

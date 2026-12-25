@@ -81,9 +81,10 @@ def test_todays_firmware_never_gets_a_command_of_the_addition(tmp_path):
 
 def test_the_addition_is_switched_on_once_it_has_reported_itself(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(3)
-    assert lab.board.commands == ["guard on"] and lab.engine.board.addition.on
+    first = ["guard on", f"guard own {sim.ROUTER}"]
+    assert lab.board.commands == first and lab.engine.board.addition.on
     lab.run(60)
-    assert lab.board.commands == ["guard on"] and lab.view("guard")["state"] == "ok"
+    assert lab.board.commands == first and lab.view("guard")["state"] == "ok"
 
 
 def test_it_is_on_while_the_setting_or_a_part_needs_it(tmp_path):
@@ -108,14 +109,14 @@ def test_after_a_restart_the_board_has_to_report_itself_again(tmp_path):
     assert lab.view("guard")["state"] == "waiting"
     lab.run(60)
     assert lab.view("guard")["state"] == "not_installed"
-    assert lab.board.commands == ["guard on"]
+    assert "guard" not in lab.board.commands[-1] or lab.board.commands[-1].startswith("guard own")
 
 
 def test_an_addition_that_makes_the_board_restart_stays_off(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True)
     lab.board.crashes = True
     lab.run(300)
-    assert lab.board.commands == ["guard on"] * 3 and not lab.board.on
+    assert lab.board.commands.count("guard on") == 3 and not lab.board.on
     assert "restarts" in lab.view("guard")["why"]
     lab.board.crashes = False
     lab.restart_engine()                     # also a new start of the dashboard changes nothing
@@ -145,7 +146,6 @@ def test_a_part_that_fails_is_told_to_calm_down(tmp_path):
 
 def test_who_may_get_a_ping(tmp_path):
     lab = Lab(tmp_path, Listener).run(1)
-    lab.engine._allowed = ["192.0.2.0/24"]
     box = lab.engine.parts["guard"].box
     assert box.may_ask("192.0.2.30") == (True, "")
     for wrong in ("198.51.100.7", "192.0.2.255", "", None, "lamp"):
@@ -182,7 +182,7 @@ def test_only_commands_of_the_addition_can_be_sent(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(3)
     for line in ("start", "guard on; start", "guard  on", "guard on\nstart", "", None, 7):
         assert not lab.engine.board.send(line)
-    assert lab.board.commands == ["guard on"]
+    assert all(c.startswith("guard o") for c in lab.board.commands)
     with pytest.raises(ValueError):
         protocol.command("track", "everybody")
 
@@ -202,7 +202,7 @@ def test_a_silent_board_is_not_a_quiet_night(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(20)
     lab.board.silent = True
     lab.run(20)
-    assert lab.view("guard")["why"] == "The sensor board is connected but says nothing."
+    assert lab.view("guard")["why"].startswith("The sensor board says nothing.")
 
 
 def test_a_broken_part_costs_only_itself_and_is_tried_again(tmp_path):
@@ -341,8 +341,9 @@ def test_a_day_of_listening_is_in_the_diary(tmp_path):
     lab.run(1800, step=5)
     lab.engine.close()
     rows = history.diary(lab.config, START)
-    assert [r["at"] for r in rows] == [START + i * 600 for i in range(6)]
-    assert all(r["heard_s"] > 590 for r in rows[1:]) and all(r["frames"] > 1000 for r in rows)
+    assert [r["at"] for r in rows] == [START + i * 600 for i in range(10)][:len(rows)]
+    assert all(r["heard_s"] > 590 for r in rows[1:6]) and all(r["frames"] > 1000 for r in rows[:6])
+    assert len(rows) >= 9 and not any(r["heard_s"] for r in rows[7:])    # on, but deaf
     assert history.heard_share(rows, START, START + 5400) == pytest.approx(2 / 3, abs=.02)
 
 

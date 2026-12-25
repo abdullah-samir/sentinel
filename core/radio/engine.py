@@ -32,9 +32,10 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple, 
 
 from core import esp_link
 from core.radio import KEYS, adapter, files, history, link, protocol, settings
+from core.radio.asking import Pinger
 from core.radio import known as known_
 from core.radio.adapter import NoAdapter
-from core.radio.parts import Answer, Part, complete, discover
+from core.radio.parts import NO_BOARD, Answer, Part, complete, discover
 from core.radio.presence import Presence
 from core.readiness import active_run
 from core.scope import is_scannable_host, parse_scope, this_network
@@ -53,6 +54,8 @@ RETRY = 60.0                               # a part that has failed is left alon
 WAITING_MAX = 4000                         # lines; more than a minute of a busy board
 JOBS_MAX = 6
 SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
+ANSWER_IN = 3.0                            # its status follows every command of the addition
+OWN_MAX = 4                                # own access points that the addition remembers
 FAULT_WITHIN = 90.0                        # a restart so soon after that is its fault ...
 FAULTS = 3                                 # ... and after three it stays off
 DROPS, DROPS_WITHIN = 20, 600.0            # as many lost frames after switching on: also harm
@@ -72,7 +75,7 @@ class Board:
         self._engine = engine
         self._radios = esp_link.RadioWatch()
         self.open = False                              # is its port open?
-        self.why = ""                                  # ... and if not, why
+        self.why = NO_BOARD                            # ... and if not, why
         self.since: Optional[float] = None             # steady: when it was connected or began
         self.last: Optional[float] = None              # steady: when its latest line came
         self.addition: Optional[protocol.Status] = None
@@ -82,6 +85,7 @@ class Board:
         self.restarts = 0
         self.dropped = 0                               # frames that the old firmware lost
         self._uptime: Optional[int] = None             # the board's, by its latest line
+        self.waves = False                             # did it measure waves when it restarted?
 
     @property
     def talking(self) -> bool:
@@ -104,7 +108,8 @@ class Board:
         ``box.need_addition``."""
         if self.addition is None or not protocol.is_command(line):
             return False
-        return self._engine.send(line)
+        self._engine.send(line)
+        return True
 
     # --- for the engine -----------------------------------------------------
     def port(self, open_: bool, why: str = "") -> None:
@@ -118,6 +123,7 @@ class Board:
         self._radios.feed(f)
         self.last = self._engine.mono()
         if self._restarted(f):
+            self.waves = bool(self.addition and self.addition.motion)
             self.addition, self.since = None, self.last    # it is off again, if it is there
             self.restarts += 1
         if f.get("t") == "heartbeat":
@@ -128,6 +134,7 @@ class Board:
             self.other_version = said.version != protocol.VERSION
             self.addition = None if self.other_version else said
             self.channel = said.channel or self.channel
+            self._engine.answered()
 
     def _restarted(self, f: dict) -> bool:
         """Does this line show that the board has begun again? Every restart counts once,
@@ -209,6 +216,16 @@ class Box:
         in the scope, or without one in the own network, and only over the Wi-Fi."""
         return self._e.may_ask(ip)
 
+    def ping(self, key: str, ip: str, rate: int = 1) -> Tuple[bool, str]:
+        """Have this device answer ``rate`` small pings a second, so that it can be heard; ""
+        ends it. (True, "") or (False, why). The engine ends them when a scan begins or the
+        connection is lost: say it again every few seconds while you need them."""
+        return self._e.ping(key, ip, rate)
+
+    def pinging(self, key: str) -> str:
+        """Who is being asked for this part now, "" for nobody."""
+        return self._e.pinger.target(key)
+
     def watched(self, key: str) -> bool:
         """Has somebody opened this part right now?"""
         return self._e.watched(key)
@@ -273,12 +290,13 @@ class Box:
         return self._e.sweep(passes, done, who)
 
     def adapter(self, key: str, work: Callable[[str], Any],
-                done: Callable[[Any, Optional[Exception]], None]) -> bool:
+                done: Callable[[Any, Optional[Exception]], None],
+                channel: Optional[int] = None) -> bool:
         """Borrow a free USB Wi-Fi adapter as an ear: ``work(interface)`` on a thread, with the
-        interface in monitor mode, then ``done``. Claiming it, switching it and putting it
-        back is done here. ``done(None, NoAdapter)`` when none is free. False while a scan
+        interface in monitor mode (and on ``channel``), then ``done``. Claiming it, switching
+        it and putting it back is done here. ``done(None, NoAdapter)`` when none is free. False while a scan
         runs or this part still has one."""
-        return self._e.adapter(key, work, done)
+        return self._e.adapter(key, work, done, channel)
 
 
 def _name(name: str) -> str:
@@ -306,9 +324,13 @@ class Engine:
         self.scan: Optional[dict] = None
         self.diary = history.DiaryWriter(config)
         self.presence = Presence()
+        self.pinger = Pinger()
         self.carried = self.wanted_back = False
         self._carried_until = 0.0
         self._track: Tuple[str, str] = ("", "")        # who follows which address
+        self._commands: Deque[str] = deque(maxlen=16)  # for the addition, one after the other
+        self._answer_by = 0.0                          # ... the next one when it has answered
+        self._own_sent: Tuple[str, ...] = ()           # access points it was told are ours
         self.on_event: List[Callable[[dict], None]] = []     # told of every event
         box = Box(self)
         self.parts: Dict[str, Part] = {}
@@ -330,7 +352,7 @@ class Engine:
         self._failing: Dict[str, float] = {}           # part -> when it is tried again
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
         self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
-                     "switch": 0.0, "scan": 0.0, "track": 0.0}
+                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0}
         self._settings_mark: Optional[int] = -1
         self._complained: Dict[str, float] = {}
         self._needs: set = set()                       # the parts that need the addition
@@ -439,6 +461,7 @@ class Engine:
             self.presence.forget()
         self._switch(mono, self.board.restarts > restarts)
         self._follow(mono)
+        self._send_next()
         self._look_around(now, mono)
         while not self._asked.empty():
             key, verb, args, by, until, answer = self._asked.get()
@@ -449,6 +472,7 @@ class Engine:
         self._publish(now, mono)
 
     def close(self) -> None:
+        self.pinger.end()
         for p in self.parts.values():
             self._run(p, "stop")
         self._guard(self.diary.save)
@@ -488,6 +512,9 @@ class Engine:
                           p.key, what)
             self._failing[p.key] = self.mono() + RETRY
             self._guard(p.calm)
+            self.pinger.end(p.key)
+            if self._track[0] == p.key:
+                self.track(p.key, "")
             return None
 
     def _guard(self, fn: Callable, *args: Any) -> Any:
@@ -541,6 +568,10 @@ class Engine:
     def _switch(self, mono: float, restarted: bool) -> None:
         """Have the addition on when somebody needs it, and only then."""
         board, ago = self.board, mono - (self._switched or 0.0)
+        if restarted and board.waves:                  # not the addition as such: its radar
+            restarted, board.waves, self._switched = False, False, None
+            for p in self.parts.values():
+                self._run(p, "blamed", "The board restarted while it measured waves.")
         if self._switched is not None and not board.fault:
             if restarted and ago < FAULT_WITHIN:
                 self._faults, self._switched = self._faults + 1, None
@@ -553,18 +584,38 @@ class Engine:
                 self._blame("The board loses frames when the radio addition is switched on")
         said = board.addition
         wanted = (self.settings.guard or bool(self._needs)) and not board.fault
-        if said is None or said.on == wanted or mono < self._due["switch"]:
+        if said is None or said.trial:
+            return
+        if said.on == wanted:
+            if wanted:
+                self._name_own()
+            return
+        if mono < self._due["switch"]:
             return
         self._due["switch"] = mono + SWITCH_EVERY
-        self._due["track"] = 0.0
-        if self.send(protocol.command("on" if wanted else "off")) and wanted:
+        self._due["track"], self._own_sent = 0.0, ()
+        self.send(protocol.command("on" if wanted else "off"))
+        if wanted:
             self._switched, self._dropped = mono, board.dropped
+
+    def _name_own(self) -> None:
+        """Tell the addition which access points are ours: they never lose their place in its
+        tables, not in a crowd and not in a flood of invented addresses."""
+        points = [p for p in self.home.points.values() if p.channel in (None, self.board.channel)]
+        points.sort(key=lambda p: (not p.linked, self.home.tie(p.bssid) != "own", p.bssid))
+        own = tuple(p.bssid for p in points[:OWN_MAX])
+        if own != self._own_sent:
+            self._own_sent = own
+            for bssid in own:
+                self.send(protocol.command("own", bssid))
 
     def _look_around(self, now: float, mono: float) -> None:
         self._take_requests(now)
         if mono >= self._due["scan"]:
             self._due["scan"] = mono + 0.5
-            self.scan = self._guard(active_run, self.config)
+            self.scan = self._guard(self._running_scan)
+            if self.scan is not None or not self.home.link:
+                self.pinger.end()
             self.wanted_back = any(t.is_alive() for t in self._lent) \
                 and bool(self._guard(adapter.wanted_back, self.config))
         if mono >= self._due["slow"]:
@@ -579,6 +630,9 @@ class Engine:
                 self.job("forget", lambda: history.forget_before(
                     self.config, now - self.settings.keep_days * 86400), lambda r, e: None)
             self._due["forget"] = mono + 6 * 3600
+
+    def _running_scan(self) -> Optional[dict]:
+        return active_run(self.config)
 
     def _read_settings(self) -> None:
         try:
@@ -699,7 +753,9 @@ class Engine:
             if self.carried:
                 self.diary.note(now, carried=True)
             live = self.live()
-            raw = files.dumps({k: v for k, v in live.items() if k != "at"})
+            raw = files.dumps({**live, "at": 0, "slot": 0, "board": {
+                k: v for k, v in live["board"].items() if k != "last"}, "parts": {
+                k: {f: x for f, x in v.items() if f != "at"} for k, v in self.views.items()}})
             if raw != self._live_raw or mono >= self._due["beat"]:
                 changed, self._live_raw = raw != self._live_raw, raw
                 self._due["beat"] = mono + BEAT
@@ -711,12 +767,13 @@ class Engine:
             pulse = self._run(p, "pulse", now) if self.watched(p.key) else None
             if isinstance(pulse, dict):
                 pulses[p.key] = pulse
-        if pulses != self.pulses:
+        if pulses != self.pulses or (pulses and mono >= self._due["pulse"]):
+            self._due["pulse"] = mono + PUBLISH        # also unchanged: it is still true
             self.pulses = pulses
             self.beat += 1
             if self._folder:
                 self._guard(files.write_json, self._folder / "pulse.json",
-                            {"at": now, "parts": pulses})
+                            {"at": now, "mono": mono, "parts": pulses})
 
     def live(self) -> dict:
         """Everything that is shown, as in ``live.json``."""
@@ -726,10 +783,39 @@ class Engine:
                 "titles": {p.key: p.title for p in self.parts.values()}}
 
     # --- what the parts may use ---------------------------------------------------
-    def send(self, line: str) -> bool:
+    def send(self, line: str) -> None:
+        """One command at a time, the next when the board has answered: its buffer is small,
+        and what a person types must not be pushed out of it."""
+        if line not in self._commands:
+            self._commands.append(line)
+        self._send_next()
+
+    def answered(self) -> None:
+        self._answer_by = 0.0
+
+    def _send_next(self) -> None:
+        mono = self.mono()
+        if not self._commands or mono < self._answer_by:
+            return
+        if self.board.addition is None or self.bridge is None:
+            self._commands.clear()                     # it was for another connection
+            return
+        line = self._commands.popleft()
+        self._answer_by = mono + ANSWER_IN
         if line == protocol.command("proof"):
-            self._quiet_line = self.mono() + 1.5       # no sweep beside it: 11 KB a second
-        return bool(self.bridge is not None and self._guard(self.bridge.send_guard, line))
+            self._quiet_line = mono + 1.5              # no sweep beside it: 11 KB a second
+        self._guard(self.bridge.send_guard, line)
+
+    def ping(self, key: str, ip: str, rate: int) -> Tuple[bool, str]:
+        if not ip:
+            self.pinger.end(key)
+            return True, ""
+        ok, why = self.may_ask(ip)
+        if ok and not self.pinger.begin(key, ip, rate):
+            ok, why = False, "The program for pings cannot be started."
+        if not ok:
+            self.pinger.end(key)
+        return ok, why
 
     def may_ask(self, ip: str) -> Tuple[bool, str]:
         if not self.home.link or not self.home.link.uplink:
@@ -825,14 +911,20 @@ class Engine:
             self._finished.put(("", lambda said, _error: then(said), (ok, words, frame), None))
         return bool(self.bridge is not None and self._guard(self.bridge.ask, command, came))
 
-    def adapter(self, key: str, work: Callable[[str], Any], done: Callable) -> bool:
+    def adapter(self, key: str, work: Callable[[str], Any], done: Callable,
+                channel: Optional[int] = None) -> bool:
         if self.scan is not None:
             return False
-        return self.job(f"adapter {key}", lambda: self._borrow(key, work), done)
+        return self.job(f"adapter {key}", lambda: self._borrow(key, work, channel), done)
 
-    def _borrow(self, key: str, work: Callable[[str], Any]) -> Any:
+    def _borrow(self, key: str, work: Callable[[str], Any], channel: Optional[int]) -> Any:
         title = self.parts[key].title if key in self.parts else "Radio"
-        return adapter.borrow(self.config, key, title, work)
+
+        def on_channel(iface: str) -> Any:
+            if channel and not adapter.tune(iface, channel):
+                raise NoAdapter(f"The USB Wi-Fi adapter cannot listen on channel {channel}.")
+            return work(iface)
+        return adapter.borrow(self.config, key, title, on_channel)
 
 
 __all__ = ["Board", "Box", "Engine", "NoAdapter"]

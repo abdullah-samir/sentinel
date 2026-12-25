@@ -29,7 +29,7 @@
 {% for s in sections %}
 <section class="panel r-part" id="radio-{{ s.key }}" data-part="{{ s.key }}" aria-labelledby="rt-{{ s.key }}">
   <h2 id="rt-{{ s.key }}">{{ s.title }}</h2>
-  <p class="r-why" data-why {{ 'hidden' if s.v.state == 'ok' or not s.v.why }}>{{ s.v.why }}</p>
+  <p class="r-why" data-why {{ 'hidden' if not s.v.why }}>{{ s.v.why }}</p>
   {% with v = s.v, key = s.key %}{% include "radio/" ~ s.key ~ ".html" %}{% endwith %}
 </section>
 {% endfor %}

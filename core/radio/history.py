@@ -86,8 +86,9 @@ def events(config, since: float = 0.0, until: Optional[float] = None,
 
 def diary(config, since: float = 0.0) -> List[dict]:
     """The rows from ``since`` on, the oldest first, one per slot: ``{"at", "heard_s", "ch",
-    "own_s", "mode", "frames", "own_beacons": [heard, wanted], "stations"}``. A slot without a
-    row is one in which nobody listened. The slot of this moment is still in memory (``live.json``)."""
+    "own_s", "mode", "frames", "own_beacons": [heard, wanted], "stations", "carried"}``. A slot
+    without a row is one in which Sentinel was not running; one with ``heard_s`` 0 is one in
+    which it ran and heard nothing. The slot of this moment is still in memory (``live.json``)."""
     out: Dict[float, dict] = {}
     for r in _rows(_diary(config)):
         at = files.number(r.get("at"))
@@ -107,7 +108,8 @@ def _row(r: dict) -> dict:
             "own_s": max(0.0, min(SLOT, files.number(r.get("own_s"), 0.0))),
             "ch": r.get("ch") if isinstance(r.get("ch"), int) else None,
             "mode": "full" if r.get("mode") == "full" else "basic",
-            "frames": int(files.number(r.get("frames"), 0)), "own_beacons": pair, "carried": r.get("carried") is True,
+            "frames": int(files.number(r.get("frames"), 0)), "own_beacons": pair,
+            "carried": r.get("carried") is True,
             "stations": int(files.number(r.get("stations"), 0))}
 
 
@@ -203,13 +205,14 @@ class DiaryWriter:
         return _round(self._row) if self._row else None
 
     def turn(self, at: float) -> None:
-        """Write a slot that has ended, also when nothing arrives any more."""
-        if self._row is not None and at >= self._row["at"] + SLOT:
-            self.save()
+        """Write a slot that has ended and begin the next, also when nothing arrives."""
+        self._slot(at)
 
     def save(self) -> None:
+        """Also a row in which nothing was heard: it says that the box was on but deaf. No row
+        at all means that Sentinel was not running."""
         row, self._row = self._row, None
-        if row and row["heard_s"]:
+        if row:
             self._log.add(_round(row))
 
 

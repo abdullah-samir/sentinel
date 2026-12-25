@@ -4,7 +4,8 @@
      Radio.part("find", {
        init:  function (el, view) {},     once; el = its <section>, view = what it shows now
        view:  function (view, all) {},    whenever something has changed, about once a second
-       pulse: function (values) {}        up to 4 times a second, while the section is on screen
+       pulse: function (values) {}        up to 4 times a second, while the section is on screen;
+                                          null when nothing has come for 3 seconds: clear it
      });
      Radio.ask("find", "start", {mac: "..."}).then(function (a) { a.ok, a.words, a.data });
 
@@ -80,7 +81,7 @@
       var tile = document.querySelector('[data-tile="' + key + '"]');
       if (tile) { level(tile.querySelector(".r-dot"), v.level); text(tile.querySelector(".r-head"), v.headline); }
       var why = shown[key].querySelector("[data-why]");
-      if (why) { why.hidden = v.state === "ok" || !v.why; text(why, v.why); }
+      if (why) { why.hidden = !v.why; text(why, v.why); }
       safely(key, "view", v, data);
     });
   }
@@ -91,7 +92,7 @@
     if (document.hidden) return "";
     Object.keys(shown).forEach(function (key) {
       var r = shown[key].getBoundingClientRect();
-      if (parts[key] && parts[key].pulse && r.bottom > 0 && r.top < window.innerHeight) out.push(key);
+      if (r.bottom > 0 && r.top < window.innerHeight) out.push(key);
     });
     return out.join(",");
   }
@@ -102,7 +103,7 @@
     source.addEventListener("live", function (e) { retry = 1000; show(JSON.parse(e.data)); });
     source.addEventListener("pulse", function (e) {
       var all = JSON.parse(e.data);
-      Object.keys(all).forEach(function (key) { safely(key, "pulse", all[key]); });
+      Object.keys(all).forEach(function (key) { pulsed[key] = Date.now(); safely(key, "pulse", all[key]); });
     });
     source.onerror = function () {               /* signed out, or the box restarts */
       source.close(); source = null;
@@ -111,6 +112,12 @@
       retry = Math.min(30000, retry * 2);
     };
   }
+  var pulsed = {};                               /* when each feature's last quick values came */
+  setInterval(function () {
+    Object.keys(pulsed).forEach(function (key) {
+      if (Date.now() - pulsed[key] > 3000) { delete pulsed[key]; safely(key, "pulse", null); }
+    });
+  }, 1000);
   var settle = null;
   function looked() {                            /* scrolled, or came back to this tab */
     clearTimeout(settle);

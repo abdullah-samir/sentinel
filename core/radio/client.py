@@ -15,6 +15,7 @@ from core.radio.parts import Answer, complete
 from core.state import owner_alive
 
 STALE = 12.0                               # seconds; the engine writes at least every 5
+PULSE_STALE = 3.0                          # ... and the quick values every second
 NOT_RUNNING = "The dashboard is not running, and the radio features run in it."
 
 
@@ -59,9 +60,12 @@ def live(config, now: Optional[float] = None) -> Live:
 
 
 def pulses(config) -> Dict[str, dict]:
-    """The quickly changing values of the features that somebody looks at now."""
+    """The quickly changing values of the features that somebody looks at now; {} as soon as
+    they are older than a few seconds: an old "very hot" must not stay on a screen."""
     folder = files.live_dir(config)
     data = files.read_json(folder / "pulse.json") if files.ours(folder, config) else None
+    if not 0 <= time.monotonic() - files.number(_dict(data).get("mono"), -1e9) < PULSE_STALE:
+        return {}
     return {k: v for k, v in _dict(_dict(data).get("parts")).items() if isinstance(v, dict)}
 
 
