@@ -498,7 +498,7 @@ def test_pings_come_in_short_pieces_and_stop_when_nobody_answers():
             return 0
     pinger = Pinger(Program, lambda: clock[0])
     assert pinger.begin("motion", "192.0.2.1", 500) == "" == pinger.begin("motion", "192.0.2.1", 500)
-    assert calls == [["ping", "-n", "-q", "-i", "0.040", "-s", "8", "-c", "250", "-w", "11",
+    assert calls == [["ping", "-n", "-q", "-i", "0.040", "-s", "8", "-c", "125", "-w", "10",
                       "192.0.2.1"]]
     pinger.turn(1.0)
     assert len(calls) == 1

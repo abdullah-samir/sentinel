@@ -54,6 +54,7 @@ RETRY = 60.0                               # a part that has failed is left alon
 WAITING_MAX = 4000                         # lines; more than a minute of a busy board
 JOBS_MAX = 6
 SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
+ROUND = 15_000                             # ms: so much older a line may be than the last one
 KEEP_ON = 300.0                            # without a command for 15 minutes it goes off
 ANSWER_IN = 3.0                            # its status follows every command of the addition
 OWN_MAX = 4                                # own access points that the addition remembers
@@ -145,7 +146,10 @@ class Board:
         up = 0 if boot else protocol.whole(f.get("uptime_ms", f.get("up")))
         if up is None:
             return False
-        before, self._uptime = self._uptime, up
+        before = self._uptime
+        if before is not None and not boot and 0 < before - up <= ROUND:
+            return False                               # one round comes in several lines, all with
+        self._uptime = up                              # the same time, and others in between
         if before is None:
             return boot
         # its counter begins again after 49 days as well
