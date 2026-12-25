@@ -72,7 +72,8 @@ def test_from_the_scan_before_to_this_one(box, monkeypatch):
     assert (rec["since"], rec["until"], rec["first"], rec["cut"]) == (
         NOW - 10 * HOUR, NOW, False, False)
     assert rec["window_s"] == 10 * HOUR and rec["heard_s"] == 8 * HOUR and rec["deaf_s"] == HOUR
-    assert [(g["why"], g["to"] - g["from"]) for g in rec["gaps"]] == [("silent", HOUR), ("pi", HOUR)]
+    assert [(g["why"], g["to"] - g["from"]) for g in rec["gaps"]] == [
+        ("silent", HOUR), ("pi", HOUR)]
     assert rec["gaps"][0]["words"] == "The board was silent: cable or power."
     assert [n["mac"] for n in rec["new"]] == [STRANGER] and rec["new_n"] == 1
     assert rec["new"][0]["maker"] == "Example" and "ip" not in rec["new"][0]
@@ -121,7 +122,8 @@ def attack(config, at, first=None, last=None, **data):
 def test_an_attack_is_told_once(box, monkeypatch):
     write(box)
     running(monkeypatch, guard=VIEW, proof={"state": "ok"})
-    scan(box, NOW - 10 * HOUR, NOW - 9 * HOUR, guard={"until": NOW - 10 * HOUR}, proof={"state": "ok"})
+    scan(box, NOW - 10 * HOUR, NOW - 9 * HOUR, guard={"until": NOW - 10 * HOUR},
+         proof={"state": "ok"})
     assert guard_run.since_last(box, NOW)["attacks"] == []       # judged, and none
     attack(box, NOW - 12 * HOUR)                                 # before the scan before
     attack(box, NOW - 9.5 * HOUR)                                # that scan told it
@@ -151,9 +153,9 @@ def test_today_s_firmware_counts_hours(box, monkeypatch):
 
 def test_a_board_that_is_pulled_at_the_moment_had_the_addition(box, monkeypatch):
     write(box)
-    running(monkeypatch, guard={**VIEW, "state": "unavailable", "mode": "basic", "why": "Plug it in.",
-                                "devices_now": None, "devices": [], "gaps": [
-                                    {"from": NOW - 20 * DAY, "to": None, "why": "closed"}]})
+    running(monkeypatch, guard={
+        **VIEW, "state": "unavailable", "mode": "basic", "why": "Plug it in.", "devices": [],
+        "devices_now": None, "gaps": [{"from": NOW - 20 * DAY, "to": None, "why": "closed"}]})
     rec = guard_run.since_last(box, NOW)
     assert rec["mode"] == "full" and rec["heard_s"] == 0 and rec["state"] == "unavailable"
     assert rec["why"] == "Plug it in." and rec["level"] == "none"
@@ -169,7 +171,8 @@ def test_an_odd_record_of_the_scan_before(box, monkeypatch, record):
 
 
 def test_the_record_stays_small_and_nothing_raises(box, monkeypatch):
-    gaps = [{"from": NOW - i * HOUR, "to": NOW - i * HOUR + 600, "why": "silent"} for i in range(1, 64)]
+    gaps = [{"from": NOW - i * HOUR, "to": NOW - i * HOUR + 600, "why": "silent"}
+            for i in range(1, 64)]
     write(box, gaps=gaps, new={f"00:00:5E:00:54:{i:02X}": new(NOW - i * 60) for i in range(1, 60)})
     for i in range(1, 20):
         attack(box, NOW - i * 900, signs=["s" * 160] * 4)

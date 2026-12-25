@@ -332,6 +332,7 @@ class GuardPart(Part):
         self._ended = (end,)
 
     def _clear_up(self, mono: float) -> None:
+        """The time before this start becomes a gap, if it was one, and is settled."""
         kept, lis = self._kept, self._listening
         gap, self._open, self._settled = self._open, None, True
         ends = [t for t in (kept.alive, *(self._ended or ())) if t is not None]
@@ -541,8 +542,8 @@ class GuardPart(Part):
             "heard_day": self._heard_day(gaps, now), "begun": self._begun_at(),
             "gaps": [{**g, "words": words.gap(g["why"])} for g in reversed(gaps)
                      if g["to"] is None or g["to"] >= first][:guard_store.GAPS_MAX],
-            "learned_h": self._learned_hours(), "devices": listed.devices, "devices_now": listed.now,
-            "hidden_now": listed.hidden, "new_now": len(self._kept.new),
+            "learned_h": self._learned_hours(), "devices": listed.devices,
+            "devices_now": listed.now, "hidden_now": listed.hidden, "new_now": len(self._kept.new),
             "crowd": self._newcomers.crowded(mono), "neighbours_now": listed.others,
             "more": listed.now is not None and self.box.presence.more > 0,
             "frames_s": self._frames_s(mono) if name == "basic" else None,
@@ -699,7 +700,8 @@ class GuardPart(Part):
             "ip": known.ip if known and known.here is not False else "", "maker": made_by,
             "known": known is not None, "new": new is not None,
             "joined": True if (row and row.joined) or (new and new["joined"]) else None,
-            "near": protocol.text(beside.name, NAME_MAX) if beside else "", "rssi": row.rssi if row else None,
+            "near": protocol.text(beside.name, NAME_MAX) if beside else "",
+            "rssi": row.rssi if row else None,
             "signal": signal_word(row.rssi) if row else "", "now": now,
             "first": new["first"] if new else None,
             "last": self._epoch(row.last) if row and not now else None}

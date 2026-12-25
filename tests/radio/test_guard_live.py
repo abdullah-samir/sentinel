@@ -451,7 +451,8 @@ def test_a_new_device_is_told_once_and_waits_for_an_answer(tmp_path):
                                  here=True))
     lab.run(120, STEP)
     new = lab.view("guard")["devices"][0]                        # a scan has found it meanwhile
-    assert (new["name"], new["new"], new["known"], new["ip"]) == ("esp-77", True, True, "192.0.2.77")
+    assert (new["name"], new["new"], new["known"], new["ip"]) == (
+        "esp-77", True, True, "192.0.2.77")
     a = lab.ask("guard", "know", mac=sim.STRANGER.lower(), name="hall  lamp")
     assert a.ok and a.words == 'Its name is "hall lamp" from now on.'
     assert device_names.load(lab.config) == {sim.STRANGER.lower(): "hall lamp"}
@@ -493,7 +494,8 @@ def test_known_without_a_name(tmp_path):
     lab.air.scene("stranger")
     lab.run(120, STEP)
     a = lab.ask("guard", "know", mac=sim.STRANGER, name="")
-    assert a.ok and a.words == "It counts as known from now on." and not device_names.load(lab.config)
+    assert a.ok and a.words == "It counts as known from now on."
+    assert not device_names.load(lab.config)
     lab.run(600, STEP)
     assert lab.view("guard")["new_now"] == 0 and events(lab) == ["new_device"]
 
@@ -588,7 +590,8 @@ def test_a_known_lamp_far_away_counts_without_encrypted_data(tmp_path):
     lab = no_rosters(make(tmp_path))
     roster(lab, {"mac": sim.LAMP, "bssid": sim.ROUTER, "n": 2, "d": 0, "ago": 3, "rssi": -92})
     v = lab.view("guard")
-    assert v["devices_now"] == 1 and by_name(v)["lamp"]["now"] and by_name(v)["lamp"]["joined"] is None
+    lamp = by_name(v)["lamp"]
+    assert v["devices_now"] == 1 and lamp["now"] and lamp["joined"] is None
 
 
 def test_a_name_that_a_device_gives_itself_is_cleaned(tmp_path):
@@ -641,7 +644,8 @@ def test_a_flood_of_invented_addresses(tmp_path):
     v = lab.view("guard")
     assert events(lab) == ["new_device"] * 3 + ["new_crowd"]
     assert v["crowd"] is True and v["headline"] == "Many unknown addresses at once"
-    assert len(v["devices"]) == 64 and {"lamp", "camera", "laptop", "Sam's phone"} <= set(by_name(v))
+    assert len(v["devices"]) == 64
+    assert {"lamp", "camera", "laptop", "Sam's phone"} <= set(by_name(v))
     assert path(lab).stat().st_size < 100_000
     lists = sorted(t for t, kind in slow if kind == "wifi_roster")
     others = sorted(t for t, kind in slow if kind != "wifi_roster")
@@ -732,7 +736,8 @@ def test_lost_lines_and_a_restart_of_the_board_empty_nothing(tmp_path):
     lab.air.radios[sim.LAPTOP].on = False
     quick(lab, HOUR)
     v = lab.view("guard")
-    assert (v["headline"], v["level"], v["devices_now"]) == ("Listening, no device heard", "note", 0)
+    assert (v["headline"], v["level"], v["devices_now"]) == (
+        "Listening, no device heard", "note", 0)
 
 
 def test_two_looks_without_news_are_equal(tmp_path):
@@ -747,7 +752,7 @@ def test_two_looks_without_news_are_equal(tmp_path):
     assert lab.engine.turn - turns < 40                          # strengths tremble, the list not
 
 
-# --- on, off, forget, and odd questions --------------------------------------------------------------
+# --- on, off, forget, and odd questions ------------------------------------------------------
 def test_off_means_off_whoever_else_listens(tmp_path):
     lab = make(tmp_path)
     lab.run(300, STEP)
@@ -757,7 +762,8 @@ def test_off_means_off_whoever_else_listens(tmp_path):
     lab.run(600, STEP)
     v = lab.view("guard")
     assert lab.board.on and (v["state"], v["level"], v["mode"]) == ("off", "none", "basic")
-    assert v["on"] is False and v["by"] == "panel" and v["since"] == pytest.approx(START + 300, abs=2)
+    assert v["on"] is False and v["by"] == "panel"
+    assert v["since"] == pytest.approx(START + 300, abs=2)
     assert v["devices"] == [] and v["devices_now"] is None and events(lab) == []
     assert v["gaps"][0]["why"] == "off" and v["gaps"][0]["to"] is None
     lab.restart_engine()
@@ -838,7 +844,7 @@ def test_a_full_disk_refuses_in_words(tmp_path, monkeypatch):
     assert v["on"] and v["new_now"] == 1 and v["state"] == "ok"
 
 
-# --- the file ------------------------------------------------------------------------------------------
+# --- the file --------------------------------------------------------------------------------
 @pytest.mark.parametrize("raw", [b"", b"\x00" * 500, b"[]", b'{"v":1,"met":{"00:', b"null",
                                  b'{"v":2,"begun":1,"learned":{}}', b'{"v":1,"gaps":7,"new":[1]}'])
 def test_a_damaged_file_only_makes_it_learn_again(tmp_path, raw):
