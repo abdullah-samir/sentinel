@@ -140,6 +140,11 @@ class Ear:
         return tuple(sorted(c for c in out if c))
 
 
+def spot_seconds(channels: int) -> float:
+    """How long a spot takes: one turn, and three seconds on every channel."""
+    return max(SPOT_S, 3.0 * channels)
+
+
 class Tuner:
     """Which channel next? Ask every HOP_S. Usually the channels of the own access points, half
     a second each. When these are nowhere to be heard although they should be (at the start,
@@ -159,8 +164,7 @@ class Tuner:
         return ring[self._turn % len(ring)]
 
     def seconds(self) -> float:
-        """How long a spot takes: one turn, and three seconds on every channel."""
-        return max(SPOT_S, 3.0 * len(self.plan))
+        return spot_seconds(len(self.plan))
 
 
 # --------------------------------------------------------------------------- #

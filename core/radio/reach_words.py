@@ -31,8 +31,8 @@ _ABOUT = ("not by this box", "devices may drop out", "usually enough",
           "nothing to do here", "nothing to do here")
 # why a spot was not measured: (21 letters for its card, what to do, later in the result)
 WHY: Dict[str, Tuple[str, str, str]] = {
-    "scan": ("a scan has started", "A scan is using the USB Wi-Fi adapter. Your spots are "
-             "kept: go on when it is over.", "a scan had started"),
+    "scan": ("a scan has started", "A scan is running. Your spots are kept: go on when it is "
+             "over.", "a scan had started"),
     "busy": ("the adapter is busy", "Something else needs the USB Wi-Fi adapter now. Measure "
              "here again in a minute.", "the USB Wi-Fi adapter was needed elsewhere"),
     "gone": ("the adapter is gone", "The USB Wi-Fi adapter does not answer. Is it plugged in?",
