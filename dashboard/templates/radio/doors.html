@@ -1,0 +1,133 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   "Side doors" on the page Radio: hotspots of the owner's own devices. The sentences about a
+   door come ready-made in the view (core/radio/doors_words.py). Every value has a place with a
+   name (data-f); js/radio/doors.js writes newer values into the same places, so what is open
+   or has the focus stays as it is. What only works with JavaScript is hidden until it runs. #}
+{% macro ago(at) -%}
+  {% set s = ((live.at or 0) - (at or 0) + 0.5) | int %}
+  {{- 'never' if not at else 'now' if s < 2 else s ~ ' s ago' if s < 120
+      else (s / 60 + 0.5) | int ~ ' min ago' if s < 7200
+      else (s / 3600 + 0.5) | int ~ ' h ago' if s < 172800
+      else (s / 86400 + 0.5) | int ~ ' days ago' }}
+{%- endmacro %}
+{% macro signal(dbm) -%}
+  {{ 'not known' if dbm is none or dbm is undefined else ('very strong' if dbm >= -50 else 'strong'
+     if dbm >= -65 else 'fair' if dbm >= -78 else 'weak') ~ ' (' ~ dbm ~ ' dBm)' }}
+{%- endmacro %}
+{# a line that is only there when it has something to say #}
+{% macro line(name, words, class='') -%}
+  <p class="{{ class }}" data-f="{{ name }}"{{ ' hidden' if not words }}>{{ words or '' }}</p>
+{%- endmacro %}
+{% macro how() -%}
+  {% set c = v.checked %}{% set where = c.channels %}
+  {# not when that scan, or the board after it, did hear one and its device is back since #}
+  {%- set back = v.earlier and v.earlier[0].back and v.earlier[0].last >= c.at %}
+  {%- if not v.doors and not v.burst and not back and c.networks and v.known %}
+    {{- 'No hotspot of your one known device was heard. ' if v.known == 1
+        else 'No hotspot of your ' ~ v.known ~ ' known devices was heard. ' }}
+  {%- endif %}
+  {%- set s = (c.seconds or 0) | round | int %}
+  {{- 'Listened' }}{{ ' for' if s }}{{ ' %d min' % (s // 60) if s >= 60 }}{{ ' %d s' % (s % 60) if s % 60 }}
+  {%- if where == 'all' %} over all 2.4 GHz channels{% elif where %} on channel {{ where | join(' and ') }} only{% endif -%}
+  , {{ ago(c.at) }}.
+{%- endmacro %}
+{% macro door(d, first=false, old=false) %}
+{% set device = d.device or {} %}
+<li class="door is-{{ ('back' if d.back else 'old') if old else d.level }}" id="door-{{ d.id }}">
+  <div class="door-head"><b data-f="title">{{ d.title }}</b><span data-f="when">{{ 'heard now' if d.now else 'heard ' ~ ago(d.last) }}</span></div>
+  {{ line('which', d.why if d.one_of) }}
+  {{ line('guests', '' if old else d.guests, 'door-guests') }}
+  {{ line('after', '' if not old else 'Seen back in your network ' ~ ago(d.back) ~ '.' if d.back
+          else 'Not heard there since then.' if d.kind == 'elsewhere'
+          else 'Not heard since then. That does not prove that it is closed.', 'door-after') }}
+  <div class="door-more">
+  <details{{ ' open' if first }}>
+    <summary data-f="more">{{ 'What was heard' if d.back else 'What it means, and what to do' }}</summary>
+    <div class="door-two">
+      <div><b>What it means</b><p data-f="means">{{ d.means }}</p></div>
+      <div data-f="do"{{ ' hidden' if d.back }}><b>What to do</b><p data-f="todo">{{ d.todo }}</p></div>
+    </div>
+    <dl class="r-facts">
+      <dt data-f="whose">{{ 'The other Wi-Fi' if d.kind == 'elsewhere' else 'Name of the hotspot' }}</dt>
+      <dd data-f="ssid">{{ '“' ~ d.ssid ~ '”' if d.ssid else 'hidden' }}</dd>
+      <dt>Its radio address</dt><dd class="mono" data-f="bssid">{{ d.bssid }}</dd>
+      <dt>Password</dt><dd data-f="lock">{{ 'none' if d.open else 'asks for one' if d.open is false else 'not known' }}</dd>
+      <dt>Channel</dt><dd data-f="channel">{{ d.channel or 'not known' }}</dd>
+      <dt>Signal</dt><dd data-f="signal">{{ signal(d.rssi) }}</dd>
+      <dt>First heard</dt><dd data-f="first">{{ ago(d.first) }}</dd>
+      <dt>In scans</dt><dd data-f="scans">{{ d.seen ~ ' of ' ~ d.looks ~ ' that listened' if d.seen else 'not yet, only the sensor board has heard it' }}</dd>
+      <dt data-f="reason"{{ ' hidden' if d.one_of }}>{{ 'How we know' if d.kind == 'elsewhere' else 'Why yours' if d.sure else 'Why it may be yours' }}</dt>
+      <dd data-f="why"{{ ' hidden' if d.one_of }}>{{ d.why }}</dd>
+    </dl>
+  </details>
+  <div class="r-acts" data-f="acts"{{ ' hidden' if not device.key }}>
+    {% if not readonly %}<button type="button" class="btn sm" data-f="find" hidden>Find it</button>{% endif %}
+    <a class="btn sm" data-f="about" href="/assets/{{ (device.key or '') | urlencode }}">About the device</a>
+  </div>
+  </div>
+</li>
+{% endmacro %}
+
+{# When the features do not run there is no "doors", and only the reason stands here. Until the
+   saved scans have been read nobody knows which button is the right one. #}
+{% set there = v.doors is defined and v.state != 'error' and v.headline != 'Reading the scans' %}
+{% set nobody = there and v.known == 0 %}
+<div class="door-top">
+  <div>
+    <p class="door-lead" data-f="headline">{{ v.headline }}</p>
+    {{ line('how', how() if v.checked, 'door-how') }}
+    {{ line('problem', 'The last scan could not listen: ' ~ (v.checked.problem.split('. ')[0].rstrip('.') | truncate(120, true, '…', 0)) ~ '.'
+            if v.checked and v.checked.problem and not v.why, 'door-problem') }}
+    {{ line('busy', 'A scan is running. What it hears appears here when it ends.' if v.scanning, 'door-how') }}
+  </div>
+  {% if not readonly %}
+  <div class="door-do">
+    <a class="btn" href="/scan?goal=quick" data-f="scan"{{ ' hidden' if not nobody }}>Scan my network</a>
+    <form method="post" action="/run/wireless_survey" data-f="listen"{{ ' hidden' if not there or nobody }}>
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="target" value="">
+      <button class="btn" type="submit" data-f="button"{{ ' disabled' if v.scanning }}>Listen {{ 'again' if v.checked else 'now' }} (3 min)</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+{% set burst = v.burst or {} %}
+<div class="door-burst is-{{ burst.level }}" data-f="burst"{{ ' hidden' if not v.burst }}>
+  <b data-f="burst-title">{{ burst.title }}</b>
+  {{ line('burst-means', burst.means) }}
+  {{ line('burst-todo', burst.todo) }}
+</div>
+
+<ul class="doors" data-list="doors">
+  {%- for d in v.doors or [] %}{{ door(d, first=loop.first) }}{% endfor -%}
+</ul>
+
+{% set point = v.unknown_point or {} %}
+<div class="door-ask" data-f="ask"{{ ' hidden' if not v.unknown_point }}>
+  <p data-f="question">{{ point.count }} of your devices use{{ 's' if point.count == 1 }} an access point that is not known as yours. Is it yours?</p>
+  {{ line('point-name', ('Its name: “' ~ point.ssid ~ '”' if point.ssid else 'Its name is hidden')
+          ~ (', channel ' ~ point.channel if point.channel else '') ~ '.' if point, 'door-how') }}
+  <p class="door-how">Its radio address: <span class="mono" data-f="point">{{ point.bssid }}</span></p>
+  {% if not readonly %}
+  <div class="r-acts" data-f="answers" hidden>
+    <button type="button" class="btn sm" data-answer="yes">Yes, it is mine</button>
+    <button type="button" class="btn sm" data-answer="no">No</button>
+  </div>
+  <noscript><p class="door-how">To answer here, this page needs JavaScript.</p></noscript>
+  {% else %}
+  <p class="door-how">This page is read-only: it cannot be answered here.</p>
+  {% endif %}
+</div>
+
+<div data-f="earlier"{{ ' hidden' if not v.earlier }}>
+  <h3>Earlier</h3>
+  <ul class="doors" data-list="earlier">
+    {%- for d in v.earlier or [] %}{{ door(d, old=true) }}{% endfor -%}
+  </ul>
+</div>
+
+<p class="r-note"><span data-f="between">{{ (v.live or {}).words }}</span>
+  {% if v.doors is defined and not readonly %}<a href="/schedule?workflow=wireless_survey">Listen every night</a>{% endif %}</p>
+
+<template>{{ door({}) }}</template>
