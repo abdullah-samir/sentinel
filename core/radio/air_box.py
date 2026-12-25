@@ -9,25 +9,33 @@ where an access point was read as well may the picture call it sure.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable, Optional, Tuple
+from typing import Any, Iterable, List, Optional, Tuple
 
 from core.radio.air_rules import own_share
 from core.radio.known import wifi_ifaces
 
 STALE = 5.0                                # seconds; older counters say nothing about one row
+LOOK = 30.0                                # ... between two looks at which adapters there are
 
 
 class Sending:
-    """The share of its time in which this box was on the air, from the kernel's counters."""
+    """The share of its time in which this box was on the air, from the kernel's counters. Asked
+    for every row on the engine's thread, so it looks only now and then which adapters there are."""
 
     def __init__(self, net: Path = Path("/sys/class/net")) -> None:
         self._net = net
+        self._ifaces: Optional[List[str]] = None
+        self._looked = 0.0
         self._last: Optional[Tuple[float, int, int]] = None        # when, frames, bytes
 
     def share(self, mono: float) -> Optional[float]:
-        """Since the last call. None at the first one, after a pause, or when a counter went
-        back (an adapter was unplugged)."""
-        frames, octets = (sum(self._counter(i, name) for i in wifi_ifaces(self._net))
+        """Since the last call. None at the first one, after a pause, or when the counters say
+        nothing: an adapter came or went, or one began again."""
+        if self._ifaces is None or not 0 <= mono - self._looked < LOOK:
+            self._looked, there = mono, wifi_ifaces(self._net)
+            if there != self._ifaces:
+                self._ifaces, self._last = there, None
+        frames, octets = (sum(self._counter(i, name) for i in self._ifaces)
                           for name in ("tx_packets", "tx_bytes"))
         before, self._last = self._last, (mono, frames, octets)
         if before is None or not 0 < mono - before[0] <= STALE \
@@ -37,7 +45,8 @@ class Sending:
 
     def _counter(self, iface: str, name: str) -> int:
         try:
-            return int((self._net / iface / "statistics" / name).read_text("ascii"))
+            with open(f"{self._net}/{iface}/statistics/{name}", "rb") as fh:
+                return int(fh.read(32))
         except (OSError, ValueError):
             return 0
 

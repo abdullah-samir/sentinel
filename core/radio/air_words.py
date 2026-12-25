@@ -191,13 +191,15 @@ def state(reason: str) -> Tuple[str, str, str, str]:
 
 # --------------------------------------------------------------------------- examples
 DAMAGED = "That request was damaged."
-CANCELLED, NOTHING_SAVED, NONE_THERE = (
-    "Cancelled.", "Nothing is being saved.", "There are none.")
+CANCELLED, NOTHING_SAVED = "Cancelled.", "Nothing is being saved."
+NONE_THERE, NOT_DELETED = "There are none.", "They could not be deleted."
 TOO_MANY = f"Not saved: {EXAMPLES_MAX} examples are the limit. Delete some first."
 NOT_SAVED = {
     "scan": "Not saved: a scan began. Try again when it has ended.",
     "ended": "Not saved: the picture was stopped.",
     "silent": "Not saved: the sensor board fell silent.",
+    "radios": "Not saved: the two radios on the sensor board do not answer.",
+    "few": "Not saved: the board is set to a few channels only.",
     "in use": "Not saved: something else needed the radios.",
     "changed": "Not saved: the board was set to other channels meanwhile.",
     "disk": "Not saved: the disk is full.",
