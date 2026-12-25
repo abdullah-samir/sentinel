@@ -460,23 +460,27 @@ def test_the_buttons_ask_only_for_on_and_off_and_wait_for_the_answer(section):
 
 @needs_node
 def test_the_keyboard_stays_in_the_section(section):
-    """Pressing "Switch on" takes that button away; the next key must not begin at the top."""
+    """A button that was pressed goes away; the next key must not begin at the top of the page."""
     out = in_browser("""
-      const at = () => active === body ? "" : active.dataset.mo, out = [];
-      for (const first of ["view", "answer"]) {
-        const el = load(D.page);
-        mo(el, "on").focus(); mo(el, "on").click(); out.push(at());
+      const at = () => active === body ? "" : active.dataset.mo || active.attrs.id, out = [];
+      for (const [page, name, then] of D.presses) for (const first of ["view", "answer"]) {
+        const el = load(page);
+        mo(el, name).focus(); mo(el, name).click();
+        const seen = [at()];
         for (const what of [first, first === "view" ? "answer" : "view"]) {
-          if (what === "view") live(D.away);
-          else { reply({ ok: true, words: "Step away now." }); await settle(); }
-          out.push(at());
+          if (what === "view") live(then);
+          else { reply({ ok: true, words: "Done." }); await settle(); }
+          seen.push(at());
         }
-        live(D.off); out.push(at());
+        out.push(seen);
       }
-      const el = load(D.page);                         // who is elsewhere is left there
-      live(D.away); out.push(at());
-      return out;""", page=section(AGAIN["off"])[1], away=RUNS["away"], off=AGAIN["off"])
-    assert out == ["", "", "tile", "on", "", "on", "tile", "on", ""]
+      const el = load(D.presses[0][0]);                // who is elsewhere is left there
+      live(D.presses[0][2]); out.push(at());
+      return out;""", presses=[(section(AGAIN["off"])[1], "on", RUNS["away"]),
+                               (section(RUNS["away"])[1], "off", AGAIN["off"]),
+                               (section(RUNS["still"])[1], "off", NO_BUTTON["scan"])])
+    assert out == [["", "", "tile"], ["", "on", "tile"], ["", "", "on"], ["", "off", "on"],
+                   ["", "", "radio-motion"], ["", "off", "radio-motion"], ""]
 
 
 @needs_node

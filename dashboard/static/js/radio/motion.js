@@ -61,18 +61,17 @@
 
   /* --- the section -------------------------------------------------------------------- */
   function draw() {
-    var runs = has(RUNS, v.now), p = runs ? quick : null, now = p ? p.now : "reading";
-    var counts = has(COUNTS, p ? p.now : v.now), can = !runs && v.can === true;
-    var focused = document.activeElement;
+    var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
+    var now = p ? p.now : "reading", phase = p ? p.now : v.now, counts = has(COUNTS, phase);
+    var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
     R.each(el.querySelectorAll('[data-mo="to"]'), function (e) { R.text(e, to); });
-    show(f.steps, can); show(f.on, can); show(f.tell, can);
+    show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);
     var place = !runs && typeof v.place === "string" ? v.place : "";
     show(f.without, place); R.text(f.place, place);
 
     show(f.top, runs); show(f.off, runs);
-    show(f.away, runs && counts && (p ? p.now : v.now) === "away");
-    show(f.learning, runs && counts && f.away.hidden);
+    show(f.away, phase === "away"); show(f.learning, phase === "learning");
     R.each([f.minute, f.learn, f.beside, f.hour], function (e) { show(e, runs && !counts); });
     if (runs) {
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
@@ -87,29 +86,27 @@
       minute(p ? p.series : []);
       hour(v.hour, v.now === "paused");
     }
-    keepFocus(focused);
+    if (held && el.contains(held) && held.closest("[hidden]")) focus(held);
   }
 
   /* Whoever uses the keyboard does not fall out of the section when a button goes. */
-  function keepFocus(was) {
-    if (was && el.contains(was) && was.closest("[hidden]")) {
-      (f.top.hidden ? f.on : f.tile).focus({ preventScroll: true });
-    }
+  function focus(first) {
+    [first, f.tile, f.on, el].filter(function (e) { return !e.closest("[hidden]"); })[0].focus({ preventScroll: true });
   }
-
   function press(button) {
     var held = document.activeElement === button;
     button.disabled = true;                      /* until its answer is there */
     R.ask("motion", button.dataset.do).then(function () {
-      button.disabled = false;
       var at = document.activeElement;
-      if (held && (!at || at === document.body)) (button.closest("[hidden]") ? f.tile : button).focus({ preventScroll: true });
+      button.disabled = false;
+      if (held && (!at || at === document.body)) focus(button);
     });
   }
 
   R.part("motion", {
     init: function (section) {
       el = section;
+      el.tabIndex = -1;                          /* not on the way of the Tab key */
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       words = JSON.parse((f.top || f.readonly).dataset.words);
       R.each(el.querySelectorAll("[data-do]"), function (b) {
@@ -119,7 +116,7 @@
     },
     view: function (view) {
       v = view;
-      if (f.readonly) { R.text(f.readonly, v.now && v.now !== "off" ? words.on : words.off); return; }
+      if (f.readonly) { R.text(f.readonly, has(RUNS, v.now) || v.now === "on" ? words.on : words.off); return; }
       if (!has(RUNS, v.now)) quick = null;       /* what it said last is over */
       draw();
     },

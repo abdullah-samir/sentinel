@@ -65,11 +65,11 @@
   <div data-mo="minute" hidden>
     <p class="mo-cap">Last minute</p>
     <div class="mo-plot"><svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true"><path class="mo-hole" data-mo="holes"/><path class="mo-wash" data-mo="wash"/><path class="mo-limit" d="M0 60H600"/><path class="mo-line" data-mo="line"/></svg></div>
-    <p class="mo-ends"><span>1 min ago</span><span>above the dashed line: movement</span><span>now</span></p>
+    <p class="mo-ends"><span>1 min ago</span><span class="mo-key"><span>above the dashed line: movement</span> <span>grey: not measured</span></span><span>now</span></p>
   </div>
 </div>
 
-<div class="r-acts">
+<div class="r-acts" data-mo="acts"{{ " hidden" if not runs and not can }}>
   <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
   <button type="button" class="btn" data-do="on" data-mo="learn"{{ " hidden" if not runs or counts }} disabled>Learn again</button>
   <button type="button" class="btn" data-do="off" data-mo="off"{{ " hidden" if not runs }} disabled>Switch off</button>
