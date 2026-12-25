@@ -409,6 +409,16 @@ def test_look_again_starts_with_the_same_device(panel, engine):
     assert engine.asked[-1] == ("start", {"key": "cam"})
 
 
+def test_look_again_for_a_hotspot_that_the_dashboard_followed(panel, engine):
+    door = {**searching(LAMP)["target"], "door": True}
+    panel.shows(searching(LAMP, target=door), WORDS["same"])
+    panel.tap("up", "up", "ok")
+    panel.shows(ended("Stopped after 10 minutes.", d=LAMP))
+    panel.tap("ok")
+    panel.finish_jobs()
+    assert engine.asked == [("start", {"key": "lamp", "door": True})]
+
+
 def test_look_again_refused_leaves_the_way_to_the_place(panel, engine):
     search(panel)
     panel.shows(ENDS["time"])
@@ -584,8 +594,9 @@ def test_all_sheets_ask_for_the_quick_values():
 
 def test_the_panel_shows_what_the_real_engine_says(tmp_path, monkeypatch):
     """The whole way with the simulated board: choose, listen, warm words, stop, and the end."""
-    from core.radio import part_find
-    monkeypatch.setattr(part_find, "neighbours", lambda: [])
+    from core.radio import adapter, part_find
+    monkeypatch.setattr(part_find, "neighbours", lambda: [])        # both look at the real Pi
+    monkeypatch.setattr(adapter, "choose", lambda config: ([], "There is none."))
     lab = Lab(tmp_path, FindPart, addition=True)
     lab.run(40)
 

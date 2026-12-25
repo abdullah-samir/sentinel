@@ -94,7 +94,7 @@ class FindPanel(RadioPart):
         when a search begins or ends."""
         def look(app) -> None:
             app.open(MeterSheet(self, str(target.get("key")), _name(target),
-                                search=target.get("id")))
+                                door=target.get("door") is True, search=target.get("id")))
         return parts.row(f"dev-{target.get('key')}", _name(target), icon="target", edge=True,
                          sub="Searching now", on_ok=None if readonly else look, ok="look")
 
