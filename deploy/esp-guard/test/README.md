@@ -5,7 +5,7 @@ our own that behaves like the outside of such a firmware (a console, a heartbeat
 listening). Espressif's emulator runs it as real chip code, once alone and once with the addition. Both get the same bytes
 typed, and both must say the same, byte for byte.
 
-    deploy/esp-guard/test/prove.sh             everything but the last two rows of the table, about half an hour
+    deploy/esp-guard/test/prove.sh             everything but the last two rows of the table: an hour on a quiet Pi
     deploy/esp-guard/test/prove.sh --quick     four scenes instead of all
     deploy/esp-guard/test/prove.sh --faults    also plants the known mistakes: each must be found
     deploy/esp-guard/test/prove.sh --long 60   also an hour without a pause
@@ -24,8 +24,12 @@ checksum is compared) and compiles the framework once.
 | `compare` | the promise: 30 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; our task stops in the middle of a line and the old program goes on |
-| `faults` | twelve mistakes planted on a copy: a test that cannot fail proves nothing |
+| `faults` | fourteen mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
+
+A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must
+be the same in that case too, so nothing is done against it: it found three gaps in the addition that a quiet run did not show.
+Only the recordings are made by a clock that counts instructions (`compare.calm`), which is right at any load and slow.
 
 `emulator/scenes.py` holds the scenes, `emulator/compare.py` the verdict, `emulator/tape.py` the invented air,
 `standin/src/air.cpp` the invented Wi-Fi driver. `record.py` renews the recordings that the tests of the Pi's side use

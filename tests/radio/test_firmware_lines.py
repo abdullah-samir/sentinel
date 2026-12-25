@@ -9,6 +9,7 @@ asked of a recording of the emulated board (``tests/fixtures/radio``, made by
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
@@ -21,15 +22,26 @@ from pathlib import Path
 
 import pytest
 
+from core.config import Config
 from core.radio import beacons, protocol
 from dashboard.esp_bridge import EspBridge
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCH = ROOT / "deploy/esp-guard/test"
 RECORDED = ROOT / "tests/fixtures/radio"
-sys.path.insert(0, str(BENCH / "emulator"))
-import tape as air  # noqa: E402
 
+
+def _of_the_bench(name):
+    """A module of the bench. It is no package of the project, so its folder stands on Python's
+    path only while it is loaded."""
+    sys.path.insert(0, str(BENCH / "emulator"))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(BENCH / "emulator"))
+
+
+air = _of_the_bench("tape")
 LONGEST = 480                              # bytes of a line, its end included (the design)
 FLAGS = ("-std=c++17 -O1 -pthread -fsanitize=undefined,bounds-strict,object-size "
          "-fno-sanitize-recover=all").split()
@@ -196,7 +208,8 @@ def test_the_kept_frames_are_the_real_ones(said):
     for parts in series.values():
         assert [p.part for p in parts] == list(range(parts[0].of))
         rows = [row for p in parts for row in p.rows]
-        assert rows and all(row[3] in there for row in rows)
+        assert rows or len(parts) == 1                     # nothing kept yet: one line says so
+        assert all(row[3] in there for row in rows)
         assert [row[0] for row in rows] == sorted(row[0] for row in rows)
     full = max(series.values(), key=lambda parts: sum(len(p.rows) for p in parts))
     kicks = [row for p in full for row in p.rows if row[3][:1] != b"\x80"]
@@ -332,7 +345,6 @@ def _until(what, seconds=60.0):
 
 def _heard(tmp_path, raw):
     """What the bridge makes of these bytes: (status, detections, results, everything)."""
-    from core.config import Config
     port, frames = _Port(raw), []
     bridge = EspBridge(Config(root=tmp_path, esp_serial_port="/dev/recorded"),
                        serial_factory=lambda *_a, **_k: port)
@@ -367,18 +379,26 @@ def test_the_old_lines_reach_the_bridge_as_before(tmp_path):
         sum(line.startswith(ours) for line in whole.splitlines())
 
 
+def _emulated_port(**kw):
+    """pyserial on a pseudo-terminal. The project's tests open no real port (conftest.py), and
+    this one does not either: it refuses everything else."""
+    from serial.serialposix import Serial
+    assert kw["port"].startswith("/dev/pts/"), kw["port"]
+    return Serial(**kw)
+
+
 def test_the_bridge_and_the_emulated_board(tmp_path):
     """The real bridge through pyserial, the real program of the chip behind it. Only where the
     bench has built it (``ESP_GUARD_BENCH`` names its folder)."""
     folder = os.environ.get("ESP_GUARD_BENCH")
     if not folder or not (Path(folder) / "air/joined/firmware.flash").exists():
         pytest.skip("the emulated board is not built: deploy/esp-guard/test/prove.sh does it")
-    import chip
-    from core.config import Config
+    chip = _of_the_bench("chip")
     said = []
     with chip.on_a_port(Path(folder) / "air/joined/firmware.flash", "beat=700 det=300",
                         air.tape(HOME)) as port:
-        bridge = EspBridge(Config(root=tmp_path, esp_serial_port=port))
+        bridge = EspBridge(Config(root=tmp_path, esp_serial_port=port),
+                           serial_factory=_emulated_port)
         bridge.add_tap(lambda frame: said.append(protocol.parse(frame)))
         bridge.start()
         try:

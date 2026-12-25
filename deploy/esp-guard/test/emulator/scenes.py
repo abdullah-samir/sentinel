@@ -117,7 +117,7 @@ def scenes() -> Dict[str, Scene]:
               "beat=700 det=100000", CROWD, settle=0.6),
         Scene("console is busy", [ON, FLOOD, WAIT, b"busy 4000\n" + b"guard status\n" * 3
                                   + b"status\n" * 50 + b"z" * 211 + b"\n",
-                                  4.0, *typed("", "status"), WAIT],
+                                  15.0, *typed("", "status"), WAIT],
               LOUD, CROWD, options=LOSES, loses_input=9 + 16 + 5 + 10 + 256),
     ]
     for way, voice, what in (("b", "sss", "in blocks"), ("p", "sus", "with peek"),

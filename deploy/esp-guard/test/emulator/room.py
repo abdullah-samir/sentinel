@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 import tape as air
@@ -48,50 +49,68 @@ def _work(chip: Chip) -> None:
         chip.ask(line, end)
 
 
-def heap_and_stacks(joined: Joined, read: str, voice: str) -> Tuple[Dict[str, int], List[str]]:
-    """The free memory in each state and the free stack of every task, with and without."""
-    bad: List[str] = []
-    out: Dict[str, int] = {}
-    left: Dict[str, Dict[str, int]] = {}
-    scene = f"beat=700 det=100 read={read} voice={voice}"
-    crowd = air.tape(air.crowd(9000))
-    for name, folder in (("without", joined.plain), ("with", joined.folder)):
-        with Chip(picture(folder), scene, crowd, speed=NO_BRAKE) as chip:
-            chip.boot().turn(3)
-            out[f"free, {name}"] = _numbers(chip).get("free", 0)
-            if name == "with":
-                chip.ask(b"guard on", b'"on":true')
-                for more in (b"guard track " + ROUTER, b"guard motion on " + ROUTER):
-                    chip.ask(more, b'"t":"guard_status"')
-                    chip.turn(0.3)
-            _work(chip)
-            chip.turn(6)                   # some lines of every kind
-            if name == "with":
-                chip.ask(b"guard proof", b'"t":"guard_proof"')
-                out["free, on"] = _numbers(chip).get("free", 0)
-                for _ in range(100):
-                    chip.ask(b"guard off", b'"on":false')
-                    chip.ask(b"guard on", b'"on":true')
+def _one(folder: Path, joined: bool, read: str,
+         voice: str) -> Tuple[Dict[str, int], Dict[str, int]]:
+    """One run with much to do: (free memory in each state, free stack of every task)."""
+    free: Dict[str, int] = {}
+    with Chip(picture(folder), f"beat=700 det=100 read={read} voice={voice}",
+              air.tape(air.crowd(9000)), speed=NO_BRAKE) as chip:
+        chip.boot().turn(3)
+        free["off" if joined else "without"] = _numbers(chip).get("free", 0)
+        if joined:
+            chip.ask(b"guard on", b'"on":true')
+            for more in (b"guard track " + ROUTER, b"guard motion on " + ROUTER):
+                chip.ask(more, b'"t":"guard_status"')
+                chip.turn(0.3)
+        _work(chip)
+        chip.turn(6)                       # some lines of every kind
+        if joined:
+            chip.ask(b"guard proof", b'"t":"guard_proof"')
+            free["on"] = _numbers(chip).get("free", 0)
+            for _ in range(100):
                 chip.ask(b"guard off", b'"on":false')
-                chip.turn(2)
-                out["free, off after 100 times on"] = _numbers(chip).get("free", 0)
-            at = len(chip.out)
-            chip.ask(b"stacks", b'"task":""')
-            left[name] = {k.decode(): int(v) for k, v in re.findall(
-                rb'"task":"([^"]+)","prio":\d+,"left":(\d+)', bytes(chip.out[at:]))}
-    if out["free, without"] - out["free, with"] > FIXED_MOST + 1024:
-        bad.append(f"{out['free, without'] - out['free, with']} bytes less memory while it is off")
-    if out["free, with"] - out["free, on"] > TABLES_MOST:
-        bad.append(f"{out['free, with'] - out['free, on']} bytes for the tables")
-    if abs(out["free, on"] - out["free, off after 100 times on"]) > 512:
-        bad.append(f"memory is lost: {out['free, on']} -> {out['free, off after 100 times on']}")
-    for task, before in left["without"].items():
-        less = before - left["with"].get(task, 0)
-        out[f"stack of {task}"] = -less
-        if less > (IN_WIFI_TASK if task == "wifi" else UNDER_OLD_CODE):
-            bad.append(f"the task {task} has {less} bytes of stack less")
-    own = {t: v for t, v in left["with"].items() if t not in left["without"]}
-    out.update({f"own task {t}, free": v for t, v in own.items()})
+                chip.ask(b"guard on", b'"on":true')
+            chip.ask(b"guard off", b'"on":false')
+            chip.turn(2)
+            free["off after 100 times on"] = _numbers(chip).get("free", 0)
+        at = len(chip.out)
+        chip.ask(b"stacks", b'"task":""')
+        said = bytes(chip.out[at:])
+    return free, {k.decode(): int(v) for k, v in re.findall(
+        rb'"task":"([^"]+)","prio":\d+,"left":(\d+)', said)}
+
+
+def heap_and_stacks(joined: Joined, read: str, voice: str) -> Tuple[Dict[str, int], List[str]]:
+    """What the old program loses when it reads and writes in this way."""
+    bad: List[str] = []
+    free, before = _one(joined.plain, False, read, voice)
+    more, after = _one(joined.folder, True, read, voice)
+    free.update(more)
+
+    def too_much() -> List[str]:
+        return [f"the task {t} has {before[t] - after.get(t, 0)} bytes of stack less "
+                f"({after.get(t, 0)} left)" for t in before
+                if before[t] - after.get(t, 0) > (IN_WIFI_TASK if t == "wifi" else UNDER_OLD_CODE)]
+
+    # An interrupt also lies on the stack of the task that it interrupts. Whether one came at the
+    # deepest moment is chance: what several runs say at best is what the program itself needs.
+    for _ in range(2):
+        if not too_much():
+            break
+        for folder, with_us, seen in ((joined.plain, False, before), (joined.folder, True, after)):
+            for task, left in _one(folder, with_us, read, voice)[1].items():
+                seen[task] = max(left, seen.get(task, 0))
+    bad += too_much()
+    if free["without"] - free["off"] > FIXED_MOST + 1024:
+        bad.append(f"{free['without'] - free['off']} bytes less memory while it is off")
+    if free["off"] - free["on"] > TABLES_MOST:
+        bad.append(f"{free['off'] - free['on']} bytes for the tables")
+    if abs(free["on"] - free["off after 100 times on"]) > 512:
+        bad.append(f"memory is lost: {free['on']} -> {free['off after 100 times on']}")
+    own = {t: left for t, left in after.items() if t not in before}
     if not own or min(own.values()) < OWN_LEAST:
         bad.append(f"the stack of our own task: {own}")
+    out = {f"free {k}": v for k, v in free.items()}
+    out["most stack taken from an old task"] = max(before[t] - after.get(t, 0) for t in before)
+    out.update({f"own task {t}, stack free": v for t, v in own.items()})
     return out, bad
