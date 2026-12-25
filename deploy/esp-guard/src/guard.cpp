@@ -1,0 +1,929 @@
+// Sentinel — © 2026 Abdullah Samir. All rights reserved.
+//
+// The addition itself: it stands between a firmware that nobody here has read and the system
+// below it, and only listens. The linker option --wrap sends 17 functions of the ready-made
+// libraries through this file (../join/names.txt); no file of the firmware is changed.
+//
+// The promise: what the old program does today it still does, bit for bit on its side of the
+// line. So every joint calls the real function with the same values and returns its answer.
+// While the addition is off a joint is one comparison (on the serial line also a lock); nothing
+// is listened to, no table exists, the old callback stands directly in the driver.
+//
+// Rules of this file, all for reasons that cost somebody a restart:
+//  - The real functions only as __real_...: by their plain names we would call ourselves.
+//  - No lock of ours around a Wi-Fi call. Such a call waits for the Wi-Fi task, and that one
+//    may be in the old callback, which waits for the lock. Plain words and a turn number do.
+//  - In the Wi-Fi task: no waiting, no memory, no text, no floating point.
+//  - No printf, no log, no memory taken after the first `guard on`, nothing of Arduino.
+//  - Our joints run on stacks that we do not know: they are small, and most of what they need
+//    is used after the real call has returned.
+#include <stddef.h>
+#include <string.h>
+
+#include "driver/uart.h"
+#include "esp_attr.h"
+#include "esp_cpu.h"
+#include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_random.h"
+#include "esp_rom_sys.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_vfs.h"
+#include "esp_vfs_ops.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+#include "guard_talk.h"
+
+using namespace guard;
+
+extern "C" {
+void __real_app_main(void);
+int __real_uart_write_bytes(uart_port_t, const void*, size_t);
+int __real_uart_write_bytes_with_break(uart_port_t, const void*, size_t, int);
+int __real_uart_tx_chars(uart_port_t, const char*, uint32_t);
+int __real_uart_read_bytes(uart_port_t, void*, uint32_t, TickType_t);
+esp_err_t __real_uart_driver_delete(uart_port_t);
+esp_err_t __real_esp_vfs_register_fs(const char*, const esp_vfs_fs_ops_t*, int, void*);
+esp_err_t __real_esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t);
+esp_err_t __real_esp_wifi_set_promiscuous_filter(const wifi_promiscuous_filter_t*);
+esp_err_t __real_esp_wifi_get_promiscuous_filter(wifi_promiscuous_filter_t*);
+esp_err_t __real_esp_wifi_set_promiscuous_ctrl_filter(const wifi_promiscuous_filter_t*);
+esp_err_t __real_esp_wifi_get_promiscuous_ctrl_filter(wifi_promiscuous_filter_t*);
+esp_err_t __real_esp_wifi_deinit(void);
+esp_err_t __real_esp_wifi_set_csi_rx_cb(wifi_csi_cb_t, void*);
+esp_err_t __real_esp_wifi_set_csi_config(const wifi_csi_config_t*);
+esp_err_t __real_esp_wifi_set_csi(bool);
+esp_err_t __real_esp_ota_mark_app_valid_cancel_rollback(void);
+}
+
+static_assert(F_MGMT == WIFI_PROMIS_FILTER_MASK_MGMT && F_CTRL == WIFI_PROMIS_FILTER_MASK_CTRL &&
+              F_DATA == WIFI_PROMIS_FILTER_MASK_DATA && F_MISC == WIFI_PROMIS_FILTER_MASK_MISC &&
+              F_MPDU == WIFI_PROMIS_FILTER_MASK_DATA_MPDU &&
+              F_AMPDU == WIFI_PROMIS_FILTER_MASK_DATA_AMPDU, "the driver's filter");
+static_assert(C_BAR == WIFI_PROMIS_CTRL_FILTER_MASK_BAR &&
+              C_BA == WIFI_PROMIS_CTRL_FILTER_MASK_BA &&
+              C_POLL == WIFI_PROMIS_CTRL_FILTER_MASK_PSPOLL &&
+              C_RTS == WIFI_PROMIS_CTRL_FILTER_MASK_RTS &&
+              C_CTS == WIFI_PROMIS_CTRL_FILTER_MASK_CTS &&
+              C_ACK == WIFI_PROMIS_CTRL_FILTER_MASK_ACK &&
+              C_END == WIFI_PROMIS_CTRL_FILTER_MASK_CFEND, "its filter for control frames");
+static_assert(WIFI_PKT_MGMT == 0 && WIFI_PKT_CTRL == 1 && WIFI_PKT_DATA == 2, "its kinds");
+static_assert(sizeof(wifi_pkt_rx_ctrl_t) == 48, "what it puts before a frame");
+static_assert(configTICK_RATE_HZ == 1000, "one tick is one millisecond");
+
+namespace {
+
+constexpr uint32_t STACK = 3584;
+constexpr uint32_t OLD_WAITS_MS = 100;        // so long an old write waits for our lock, then
+                                              // it goes on without it: the old bytes always win
+constexpr uint32_t SETTLED_MS = 300;          // a new driver is set up in this time
+constexpr uint32_t FREE_TO_START = 65536, PIECE_TO_START = 26624;
+constexpr uint32_t FREE_LOW = 24576, FREE_AGAIN = 32768;      // while on
+constexpr uint32_t FLOOD_PER_S = 4000, FLOOD_REST_MS = 30000;
+constexpr uint32_t SILENT_MS = 500, CHECK_MS = 5000, STATUS_MS = 30000;
+constexpr uint32_t LEASE_MS = 15 * 60000, TRACK_ENDS_MS = 20 * 60000, TAIL_MS = 1000;
+constexpr uint32_t MEMORY_CHECK_MS = 200, HOUR_MS = 3600000;
+constexpr uint32_t INSIDE_8BIT = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+
+struct Room { Radio radio; Talk talk; };      // everything big, taken at the first `guard on`
+static_assert(sizeof(Room) <= 20480, "it has to fit into the largest free piece easily");
+
+StackType_t stack[STACK];
+StaticTask_t task_room;
+StaticSemaphore_t lock_room;
+TaskHandle_t task;
+Room* room;
+char line[LINE_LONGEST + 1];
+
+uint32_t ticks() { return xTaskGetTickCount(); }
+uint64_t uptime() { return static_cast<uint64_t>(esp_timer_get_time()) / 1000; }
+void wake() { if (task) xTaskNotifyGive(task); }
+
+// ---------------------------------------------------------------- the serial line
+// One writer at a time on UART0. Recursive, because printf can come through the driver; with
+// priority inheritance, because our task has the lowest priority of all writers.
+SemaphoreHandle_t lock;
+volatile bool line_end = true;                // the last byte of the old program ended a line
+volatile bool driver_known;                   // false: a new driver may have come
+
+bool take() {
+  return lock && !xPortInIsrContext() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING &&
+         xSemaphoreTakeRecursive(lock, OLD_WAITS_MS) == pdTRUE;
+}
+void give(bool taken) { if (taken) xSemaphoreGiveRecursive(lock); }
+void wrote(const void* from, int n) {
+  if (n > 0) line_end = static_cast<const char*>(from)[n - 1] == '\n';
+}
+
+struct Port {                                 // what say() needs, for our own lines
+  uint32_t now() { return ticks(); }
+  void rest(uint32_t ms) {                    // only a few wave samples can wait
+    if (room && room->radio.wave_on) room->talk.moving.gather(room->radio);
+    vTaskDelay(ms);
+  }
+  bool take(uint32_t ms) { return xSemaphoreTakeRecursive(lock, ms) == pdTRUE; }
+  void give() { xSemaphoreGiveRecursive(lock); }
+  bool may() { return line_end && ready(); }
+  int write(const char* s, int n) {
+    return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));
+  }
+  // The driver is there first and gets its speed a moment later: no line of ours in between.
+  bool ready() {
+    if (!uart_is_driver_installed(UART_NUM_0)) { driver_known = false; return false; }
+    if (!driver_known) { driver_known = true; since = ticks(); }
+    return ticks() - since >= SETTLED_MS;
+  }
+  uint32_t since = 0;
+} port;
+Pace pace;
+
+// The commands. The old console gets every byte, also of ours; we only read along.
+Ear ear;
+portMUX_TYPE ear_lock = portMUX_INITIALIZER_UNLOCKED;
+
+void read_along(const uint8_t* b, int n) {
+  bool waiting = false;
+  for (int at = 0; at < n; at += 32) {
+    portENTER_CRITICAL(&ear_lock);
+    waiting = ear.feed(b + at, n - at < 32 ? n - at : 32);
+    portEXIT_CRITICAL(&ear_lock);
+  }
+  if (waiting) wake();
+}
+
+// printf, puts and ESP_LOG go past the driver through the system's table of functions for
+// "/dev/uart". The system gets a copy of that table with our write in it. Its members are
+// constant, so it is copied byte by byte into plain memory.
+alignas(esp_vfs_fs_ops_t) char files[sizeof(esp_vfs_fs_ops_t)];
+ssize_t (*files_write)(int, const void*, size_t);
+
+ssize_t file_write(int uart, const void* from, size_t n) {
+  if (uart != UART_NUM_0) return files_write(uart, from, n);
+  const bool taken = take();
+  const ssize_t r = files_write(uart, from, n);
+  wrote(from, static_cast<int>(r));
+  give(taken);
+  return r;
+}
+
+// ---------------------------------------------------------------- Wi-Fi: who gets which frame
+// What the old program has set last, and what we add to it. `turn` counts every change: whoever
+// tells the driver something looks afterwards whether it is still true, and repeats it if not.
+enum : uint32_t { ASKED = 1, MEMORY = 2, FLOOD = 4 };         // why we are not wide
+portMUX_TYPE words = portMUX_INITIALIZER_UNLOCKED;
+volatile uint32_t turn;
+volatile uint32_t old_filter = F_MGMT | F_DATA, old_ctrl;     // the driver's own start values
+volatile uint32_t withheld = lacking(F_MGMT | F_DATA);        // kinds that only we ask for
+wifi_promiscuous_cb_t volatile old_cb;
+volatile bool on;                             // the Pi wants us to listen, and the room is there
+volatile bool standing;                       // our callback stands in the driver
+volatile bool away;                           // Wi-Fi is being taken down: hands off
+volatile bool aside, inside;                  // our part of the callback stands aside / runs
+volatile bool look_soon;                      // the old program has registered its callback anew
+volatile uint32_t telling;                    // so many are telling the driver something now
+volatile uint32_t narrow;
+volatile bool waves;                          // acknowledgements are wanted too
+
+// Changes some of these words in one piece: both cores and the Wi-Fi task use them. Only plain
+// words inside, never a call.
+template <class Work> inline void at_once(Work work) {
+  portENTER_CRITICAL(&words);
+  work();
+  turn = turn + 1;
+  portEXIT_CRITICAL(&words);
+}
+void changed() { at_once([] {}); }
+void begin_telling() { at_once([] { telling = telling + 1; }); }
+void end_telling() { at_once([] { telling = telling - 1; }); }
+void set_narrow(uint32_t why) { at_once([=] { narrow = narrow | why; }); }
+void end_narrow(uint32_t why) { at_once([=] { narrow = narrow & ~why; }); }
+
+bool wide() { return on && !away && !narrow; }
+uint32_t filter_now() { return wide() ? widened(old_filter) : old_filter; }
+uint32_t ctrl_now() { return wide() ? widened_ctrl(old_filter, old_ctrl, waves) : old_ctrl; }
+
+void remember_filter(uint32_t mask) {
+  at_once([=] { old_filter = mask; withheld = lacking(mask); });
+}
+void remember_ctrl(uint32_t mask) { at_once([=] { old_ctrl = mask; }); }
+
+// Tells the driver what it shall take. The second call is needed too: the first one alone does
+// not reach the chip's own switch for control frames. Returns the driver's answer to the first,
+// or to the second if `second`.
+esp_err_t set_filters(bool second = false) {
+  esp_err_t r = ESP_OK, r2 = ESP_OK;
+  uint32_t before;
+  int rounds = 0;
+  do {
+    before = turn;
+    wifi_promiscuous_filter_t f = {filter_now()};
+    r = __real_esp_wifi_set_promiscuous_filter(&f);
+    f.filter_mask = ctrl_now();
+    r2 = __real_esp_wifi_set_promiscuous_ctrl_filter(&f);
+  } while (before != turn && ++rounds < 8);
+  return second ? r2 : r;
+}
+
+// ---- in the Wi-Fi task ----
+volatile uint32_t flood_ms;
+uint32_t second_ms, in_second;
+uint32_t longest, longest_seen;               // of our part, in cycles, since the last status
+volatile uint32_t longest_turn;
+
+void took(uint32_t cycles) {
+  if (longest_seen != longest_turn) { longest_seen = longest_turn; longest = 0; }
+  if (cycles > longest) longest = cycles;
+}
+
+// Our part. A function of its own, so that its stack is not below the old callback's.
+__attribute__((noinline)) void look(const wifi_promiscuous_pkt_t* p, int kind, uint32_t ms) {
+  inside = true;
+  fence();
+  if (on && !aside && !away) {
+    const uint32_t from = esp_cpu_get_cycle_count();
+    const int len = static_cast<int>(p->rx_ctrl.sig_len) - 4;
+    if (!p->rx_ctrl.rx_state && len >= 10)    // a broken frame: none of its bytes is true
+      room->radio.frame(kind, {p->payload, ms, p->rx_ctrl.timestamp, static_cast<uint16_t>(len),
+                               static_cast<int8_t>(p->rx_ctrl.rssi),
+                               static_cast<uint8_t>(p->rx_ctrl.channel)});
+    took(esp_cpu_get_cycle_count() - from);
+    if (ms - second_ms >= 1000) { second_ms = ms; in_second = 0; }
+    if (++in_second > FLOOD_PER_S && !narrow && withheld) {
+      // The driver copies every frame it takes. If that fills core 0, our task cannot help any
+      // more, so the brake is here: called from this task the driver obeys at once.
+      flood_ms = ms;
+      begin_telling();
+      set_narrow(FLOOD);
+      const wifi_promiscuous_filter_t f = {old_filter};
+      __real_esp_wifi_set_promiscuous_filter(&f);
+      end_telling();
+    }
+  }
+  fence();
+  inside = false;
+}
+
+// Stands in the driver while we are on. The old callback comes first, with the untouched
+// buffer, and gets exactly the kinds of frames that its own filter lets through.
+void on_frame(void* buf, wifi_promiscuous_pkt_type_t type) {
+  const uint32_t ms = xTaskGetTickCount();
+  const wifi_promiscuous_cb_t theirs = old_cb;
+  if (theirs && !(withheld >> type & 1)) theirs(buf, type);
+  // MISC is a frame that the radio cannot read: behind its 48 bytes there is not one of it.
+  if (on && type < WIFI_PKT_MISC)
+    look(static_cast<const wifi_promiscuous_pkt_t*>(buf), static_cast<int>(type), ms);
+}
+
+void on_wave(void*, wifi_csi_info_t* d) {
+  if (!d || !d->hdr || !d->buf || d->rx_ctrl.rx_state) return;
+  inside = true;
+  fence();
+  if (on && !aside && !away) {
+    const uint32_t from = esp_cpu_get_cycle_count();
+    room->radio.waves_in(d->hdr, static_cast<int>(d->rx_ctrl.sig_len),
+                         static_cast<uint8_t>(d->rx_ctrl.sig_mode),
+                         static_cast<int8_t>(d->rx_ctrl.rssi), xTaskGetTickCount(), d->buf,
+                         d->len, d->first_word_invalid);
+    took(esp_cpu_get_cycle_count() - from);
+  }
+  fence();
+  inside = false;
+}
+
+// ---- in our task ----
+// Changes something that the callback uses, while its part of ours stands aside.
+template <class Work> void quietly(Work work) {
+  aside = true;
+  fence();
+  while (inside) vTaskDelay(1);               // only possible when Wi-Fi runs on the other core
+  work();
+  fence();
+  aside = false;
+}
+
+// What the driver has now is what the old program wants. False: there is no Wi-Fi yet.
+bool ask_for_the_old() {
+  for (;;) {
+    const uint32_t before = turn;
+    wifi_promiscuous_filter_t f = {}, c = {};
+    if (__real_esp_wifi_get_promiscuous_filter(&f) != ESP_OK ||
+        __real_esp_wifi_get_promiscuous_ctrl_filter(&c) != ESP_OK) return false;
+    portENTER_CRITICAL(&words);
+    const bool still = before == turn;        // else somebody has set it anew in the meantime
+    if (still) {
+      old_filter = f.filter_mask;
+      withheld = lacking(f.filter_mask);
+      old_ctrl = c.filter_mask;
+    }
+    portEXIT_CRITICAL(&words);
+    if (still) return true;
+  }
+}
+
+// Our callback goes into the driver. The filters are asked from the driver itself; nobody can
+// ask it for the old callback, that one we know from its registration.
+void stand() {
+  if (away || (!standing && !ask_for_the_old())) return;
+  if (__real_esp_wifi_set_promiscuous_rx_cb(on_frame) == ESP_OK) standing = true;
+}
+
+// One second after `off`: frames that we asked for have left the driver's queue, so the old
+// callback can stand there itself again.
+void stand_down() {
+  uint32_t before;
+  do {
+    before = turn;
+    if (on || away) return;
+    __real_esp_wifi_set_promiscuous_rx_cb(old_cb);
+  } while (before != turn);
+  standing = false;
+}
+
+// ---------------------------------------------------------------- the fuse
+// Survives a restart, not a power cut. A note is made before we switch on and wiped out when we
+// switch off. A start after a crash that finds the note counts against us: after one no wave
+// data, after two no `on`, until the board has run for an hour.
+enum : uint32_t { NOTHING_ON = 0, LISTENING = 1, WAVES_TOO = 2 };
+struct Fuse { uint32_t note, strikes, sum; };
+RTC_NOINIT_ATTR Fuse fuse;
+
+uint32_t fuse_sum() { return ~((fuse.note * 2654435761u) ^ (fuse.strikes * 40503u) ^ 0x47554152u); }
+__attribute__((noinline)) void note(uint32_t what) {
+  fuse.note = what;
+  fuse.sum = fuse_sum();
+}
+
+const char* boot = "other";
+bool trial;                                   // a new program that the kit has not accepted yet
+
+bool on_trial() {
+  // Without that block nobody can be on trial, and the system would print an error text.
+  if (!esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr))
+    return false;
+  esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+  return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+         state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+void begin() {
+  const esp_reset_reason_t why = esp_reset_reason();
+  bool crash = false;
+  switch (why) {
+    case ESP_RST_POWERON: boot = "power"; break;
+    case ESP_RST_SW: boot = "soft"; break;
+    case ESP_RST_PANIC: boot = "crash"; crash = true; break;
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT:
+      boot = "watchdog"; crash = true; break;
+    case ESP_RST_BROWNOUT: boot = "brownout"; break;
+    default: break;
+  }
+  if (why == ESP_RST_POWERON || fuse.sum != fuse_sum() || fuse.strikes > 100) fuse.strikes = 0;
+  else if (crash && fuse.note != NOTHING_ON) fuse.strikes++;
+  note(NOTHING_ON);
+  trial = on_trial();
+}
+
+// ---------------------------------------------------------------- wave data
+// The old program comes first here too: from its first own call on we never touch them again.
+volatile bool their_waves;                    // the old program uses wave data itself
+volatile bool waves_set;                      // ours are switched on in the driver
+bool waves_possible = true;                   // the driver was started with them
+// Only the training field that every fast frame has, whatever else it carries. These settings go
+// into the chip's receiver itself, so afterwards it gets back the ones it starts with (as the
+// system's header names them). `dump_ack_en` is the same switch in the chip as the one of the
+// filter for control frames and would undo it: so the filters are always set after this.
+const wifi_csi_config_t OUR_CONFIG = {.lltf_en = true, .htltf_en = false, .stbc_htltf2_en = false,
+                                      .ltf_merge_en = false, .channel_filter_en = false,
+                                      .manu_scale = false, .shift = 0, .dump_ack_en = false};
+const wifi_csi_config_t FIRST_CONFIG = {.lltf_en = true, .htltf_en = true, .stbc_htltf2_en = true,
+                                        .ltf_merge_en = true, .channel_filter_en = true,
+                                        .manu_scale = false, .shift = 0, .dump_ack_en = false};
+
+void waves_out() {
+  if (!waves_set) return;
+  waves_set = false;
+  __real_esp_wifi_set_csi(false);
+  __real_esp_wifi_set_csi_rx_cb(nullptr, nullptr);
+  __real_esp_wifi_set_csi_config(&FIRST_CONFIG);
+}
+void their_turn() {                           // in the old program's task
+  if (their_waves) return;
+  their_waves = true;
+  waves_out();
+  wake();
+}
+void waves_in() {
+  if (waves_set || their_waves || away) return;
+  // This one first: without wave data in the driver it says so quietly, set_csi would print.
+  esp_err_t r = __real_esp_wifi_set_csi_config(&OUR_CONFIG);
+  if (r == ESP_FAIL) waves_possible = false;
+  if (r != ESP_OK) return;                    // no Wi-Fi yet: tried again with the next check
+  waves_set = true;
+  if (__real_esp_wifi_set_csi_rx_cb(on_wave, nullptr) != ESP_OK ||
+      __real_esp_wifi_set_csi(true) != ESP_OK) waves_out();
+}
+void end_waves() {
+  quietly([] { room->radio.wave_on = 0; });
+  waves = false;
+  changed();
+  if (!their_waves) waves_out();
+  if (fuse.note == WAVES_TOO) note(LISTENING);
+}
+
+// ---------------------------------------------------------------- what the Pi asks for
+const char* refused;                          // why the last wish was not granted
+uint32_t seen_before, lost_before;            // from the times it was on before
+uint32_t last_command, track_began, off_ms, check_ms, memory_ms, ask_ms, channel_ms;
+uint32_t status_ms, status_wait, late, idle_at, idle_was;
+uint16_t empty_proofs;
+bool answer_status = true, answer_no_proof, hearing;
+uint8_t channel;
+
+void switch_on(uint32_t now) {
+  refused = nullptr;
+  if (fuse.strikes >= 2) { refused = "crashed"; return; }
+  if (!room) {
+    if (heap_caps_get_free_size(INSIDE_8BIT) >= FREE_TO_START &&
+        heap_caps_get_largest_free_block(INSIDE_8BIT) >= PIECE_TO_START)
+      room = static_cast<Room*>(heap_caps_calloc(1, sizeof(Room), INSIDE_8BIT));
+    if (!room) { refused = "memory"; return; }
+    room->talk.proofs.id = empty_proofs;
+  }
+  if (!on) {
+    quietly([] {
+      seen_before += room->radio.c.seen - room->radio.c.shed;
+      lost_before += room->radio.c.shed;
+      room->radio.clear(esp_random());
+    });
+    room->talk.begin(room->radio, now);
+    note(LISTENING);
+    narrow = 0;
+    waves = false;
+    hearing = false;
+    channel = 0;
+    check_ms = now;
+    ask_ms = now - SILENT_MS;
+    channel_ms = now - CHECK_MS;
+    idle_at = static_cast<uint32_t>(esp_timer_get_time());
+    idle_was = ulTaskGetIdleRunTimeCounterForCore(0);
+    on = true;
+    changed();
+    stand();
+  } else {
+    end_narrow(ASKED);
+  }
+  if (standing) set_filters();
+}
+
+void switch_off(uint32_t now) {
+  if (!on) return;
+  end_waves();
+  on = false;
+  changed();
+  quietly([] { room->radio.follow.on = 0; });
+  room->talk.end();
+  if (standing && !away) {
+    set_filters();
+    // Frames taken with the wide filter may still wait in the driver's queue. The filter call
+    // waits in the same queue, so when a second one returns they are gone.
+    const wifi_promiscuous_filter_t f = {old_filter};
+    __real_esp_wifi_set_promiscuous_filter(&f);
+  }
+  off_ms = now;
+  note(NOTHING_ON);
+}
+
+void obey(const Command& c, uint32_t now) {
+  last_command = now;
+  answer_status = c.verb != Verb::PROOF;
+  switch (c.verb) {
+    case Verb::ON: switch_on(now); break;
+    case Verb::OFF: switch_off(now); refused = nullptr; break;
+    case Verb::NARROW: if (on) { set_narrow(ASKED); if (standing) set_filters(); } break;
+    case Verb::PROOF:
+      if (on) room->talk.prove(room->radio, now, uptime()); else answer_no_proof = true;
+      break;
+    case Verb::TRACK: {
+      if (!on || !c.named) break;
+      track_began = now;
+      Follow& follow = room->radio.follow;
+      if (follow.on && same(follow.mac, c.mac)) break;        // the same again: only for longer
+      quietly([&] { memcpy(follow.mac, c.mac, 6); follow.n = 0; follow.on = 1; });
+      room->talk.follow(room->radio, now);
+      break;
+    }
+    case Verb::TRACK_OFF: if (on) quietly([] { room->radio.follow.on = 0; }); break;
+    case Verb::OWN: if (on && c.named) quietly([&] { room->radio.name_own(c.mac); }); break;
+    case Verb::MOTION: {
+      if (!on || !c.named || their_waves || !waves_possible) break;
+      refused = fuse.strikes ? "crashed" : nullptr;
+      if (refused) break;
+      Radio& radio = room->radio;
+      if (radio.wave_on && same(radio.wave_from, c.mac)) break;
+      quietly([&] { memcpy(radio.wave_from, c.mac, 6); radio.wave_on = 1; });
+      room->talk.waves(radio, now);
+      note(WAVES_TOO);
+      waves = true;
+      changed();
+      waves_in();
+      if (!waves_possible) end_waves();
+      if (standing) set_filters();
+      break;
+    }
+    case Verb::MOTION_OFF:
+      refused = nullptr;
+      if (on && room->radio.wave_on) { end_waves(); if (standing) set_filters(); }
+      break;
+    case Verb::KEEP:
+      if (trial && __real_esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) trial = false;
+      break;
+    case Verb::STATUS: case Verb::NONE: break;
+  }
+}
+
+// Do we hear at all, and on which channel? While frames come they tell it themselves.
+void ask_the_driver(uint32_t now) {
+  Radio& radio = room->radio;
+  if (standing && radio.c.seen && since(now, radio.at_ms) < SILENT_MS) {
+    hearing = true;
+    channel = radio.ch;
+    ask_ms = now;
+    return;
+  }
+  if (now - ask_ms < SILENT_MS) return;
+  ask_ms = now;
+  bool listens = false;
+  hearing = standing && !away && esp_wifi_get_promiscuous(&listens) == ESP_OK && listens;
+  if (hearing && now - channel_ms >= CHECK_MS) {              // silence, or an empty channel?
+    channel_ms = now;
+    uint8_t first = 0;
+    wifi_second_chan_t second;
+    if (esp_wifi_get_channel(&first, &second) == ESP_OK && first <= 14) channel = first;
+  }
+}
+
+// Is our callback, is our filter still there? After a new start of Wi-Fi both are gone.
+void look_after_the_driver(uint32_t now) {
+  if (away || (!look_soon && now - check_ms < CHECK_MS)) return;
+  look_soon = false;
+  check_ms = now;
+  if (standing) {
+    const uint32_t before = turn;
+    wifi_promiscuous_filter_t f = {};
+    if (__real_esp_wifi_get_promiscuous_filter(&f) != ESP_OK) return;
+    const bool other = f.filter_mask != filter_now();
+    if (telling || before != turn) { look_soon = true; return; }      // just being changed
+    if (other) ask_for_the_old();
+    else if (waves_set || !room->radio.wave_on) return;       // all as it should be
+  }
+  stand();
+  if (room->radio.wave_on) waves_in();
+  if (standing) set_filters();
+}
+
+void look_after_the_memory(uint32_t now) {
+  if (now - memory_ms < MEMORY_CHECK_MS) return;
+  memory_ms = now;
+  const uint32_t free = heap_caps_get_free_size(INSIDE_8BIT);
+  if (!(narrow & MEMORY) && free < FREE_LOW) set_narrow(MEMORY);
+  else if (narrow & MEMORY && free > FREE_AGAIN) end_narrow(MEMORY);
+  else return;
+  if (standing) set_filters();
+}
+
+void look_after_the_flood(uint32_t now) {
+  static bool known;
+  if (narrow & FLOOD && since(now, flood_ms) >= FLOOD_REST_MS) end_narrow(FLOOD);
+  const bool flood = narrow & FLOOD;
+  if (flood != known && standing) set_filters();              // the callback has set only one
+  known = flood;
+}
+
+// Everything that has to happen without a command.
+void housekeeping(uint32_t now) {
+  if (fuse.strikes && uptime() >= HOUR_MS) { fuse.strikes = 0; note(fuse.note); }
+  if (!on) {
+    if (standing && now - off_ms >= TAIL_MS) stand_down();
+    return;
+  }
+  if (now - last_command >= LEASE_MS) { switch_off(now); return; }  // a Pi that does not know us
+  Radio& radio = room->radio;
+  if (radio.follow.on && now - track_began >= TRACK_ENDS_MS)
+    quietly([] { room->radio.follow.on = 0; });
+  if (radio.wave_on && (their_waves || !waves_possible)) {
+    end_waves();
+    if (standing) set_filters();
+  }
+  look_after_the_flood(now);
+  look_after_the_memory(now);
+  look_after_the_driver(now);
+  ask_the_driver(now);
+  if (radio.wave_on) room->talk.moving.gather(radio);
+  room->talk.listen(radio, now, hearing, channel, complete(filter_now(), ctrl_now()));
+}
+
+// ---------------------------------------------------------------- what is said
+uint32_t looks() {                            // changes when something changed by itself
+  const bool motion = on && room->radio.wave_on && waves_set;
+  return (on ? 1u : 0u) | (motion ? 2u : 0u) | (wide() ? 4u : 0u) | (trial ? 8u : 0u) |
+         (on && hearing ? 16u : 0u) | (on && room->radio.follow.on ? 32u : 0u) |
+         (their_waves || !waves_possible || fuse.strikes ? 64u : 0u) | narrow << 8;
+}
+uint32_t looked;                              // ... when the last status went out
+
+bool status_due(uint32_t now) {
+  const uint32_t age = now - status_ms;
+  return age >= status_wait || (age >= 1000 && looks() != looked);
+}
+
+int build_status() {
+  Status s = {};
+  s.on = on;
+  s.trial = trial;
+  s.up = uptime();
+  s.csi = !their_waves && waves_possible && !fuse.strikes;
+  s.wide = wide() && withheld;
+  s.seen = seen_before;
+  s.lost = lost_before;
+  s.late = late;
+  s.free = heap_caps_get_free_size(INSIDE_8BIT);
+  s.stack = uxTaskGetStackHighWaterMark(nullptr);
+  s.boot = boot;
+  s.idle = -1;
+  s.why = refused;
+  if (on) {
+    const Radio& radio = room->radio;
+    s.motion = radio.wave_on && waves_set;
+    s.ch = hearing ? channel : 0;
+    s.seen += radio.c.seen - radio.c.shed;
+    s.lost += radio.c.shed;
+    s.track = radio.follow.on ? radio.follow.mac : nullptr;
+    const uint32_t cycles = longest_seen == longest_turn ? longest : 0;
+    const uint32_t each = esp_rom_get_cpu_ticks_per_us();
+    s.cb = each ? (cycles + each - 1) / each : 0;
+    const uint32_t passed = static_cast<uint32_t>(esp_timer_get_time()) - idle_at;
+    const uint32_t idle = ulTaskGetIdleRunTimeCounterForCore(0) - idle_was;
+    if (passed >= 100000) s.idle = idle >= passed ? 100 : static_cast<int>(idle / (passed / 100));
+    if (!s.why)
+      s.why = narrow & FLOOD ? "flood" : narrow & MEMORY ? "memory" : hearing ? nullptr : "deaf";
+  }
+  return write_status(line, s);
+}
+
+void status_told(uint32_t now, uint32_t as_it_was) {
+  status_ms = now;
+  status_wait = STATUS_MS;
+  looked = as_it_was;
+  longest_turn = longest_turn + 1;
+  idle_at = static_cast<uint32_t>(esp_timer_get_time());
+  idle_was = ulTaskGetIdleRunTimeCounterForCore(0);
+}
+
+// Says at most one line. Returns how long our task may sleep.
+uint32_t speak(uint32_t now) {
+  const uint32_t longest_sleep = on ? 50 : 1000;
+  if (!port.ready()) return on ? 50 : SETTLED_MS;             // no line to talk on yet
+  const uint32_t wait = pace.wait(now);
+  if (wait) return wait < longest_sleep ? wait : longest_sleep;
+
+  enum { NO, STATUS_LINE, EMPTY_PROOF, TALK } what = NO;
+  int n = 0;
+  if (answer_status) {
+    what = STATUS_LINE;
+  } else if (answer_no_proof) {
+    what = EMPTY_PROOF;
+    n = write_no_proof(line, static_cast<uint16_t>(empty_proofs + 1), uptime());
+  } else if (on) {
+    n = room->talk.next(room->radio, now, uptime(), status_due(now), line);
+    what = room->talk.what == Say::NOTHING ? NO
+         : room->talk.what == Say::STATUS ? STATUS_LINE : TALK;
+  } else if (status_due(now)) {
+    what = STATUS_LINE;
+  }
+  const uint32_t as_it_was = looks();
+  if (what == STATUS_LINE) n = build_status();
+  if (what == NO) {
+    if (on) return 50;
+    // Off: until the next status, or until the old callback goes back to its place.
+    const uint32_t age = now - status_ms, rest = age < status_wait ? status_wait - age : 1;
+    return standing && rest > TAIL_MS ? TAIL_MS : rest;
+  }
+
+  const bool out = n > 0 && say(port, pace, line, n,
+                                what == TALK ? Talk::patience(room->talk.what) : PATIENCE_MS);
+  if (!out) late++;
+  switch (what) {
+    case STATUS_LINE:
+      answer_status = false;
+      if (out) status_told(now, as_it_was);
+      else { status_ms = now; status_wait = CHECK_MS; }       // soon again
+      break;
+    case EMPTY_PROOF:
+      answer_no_proof = false;
+      empty_proofs = static_cast<uint16_t>(empty_proofs + 1);
+      if (room) room->talk.proofs.id = empty_proofs;
+      break;
+    case TALK:
+      if (out) room->talk.went(room->radio, now, complete(filter_now(), ctrl_now()));
+      else room->talk.failed(room->radio, now);
+      if (room->talk.what == Say::PROOF) empty_proofs = room->talk.proofs.id;
+      break;
+    case NO: break;
+  }
+  vTaskDelay(1);
+  return 1;
+}
+
+void run(void*) {
+  begin();
+  for (;;) {
+    if (!answer_status && !answer_no_proof && !(on && room->talk.answering())) {
+      char text[COMMAND_LONGEST + 1];         // one command after the other, each is answered
+      portENTER_CRITICAL(&ear_lock);
+      const int n = ear.next(text);
+      portEXIT_CRITICAL(&ear_lock);
+      if (n >= 0) obey(read_command(text, n), ticks());
+    }
+    housekeeping(ticks());
+    const uint32_t sleep = speak(ticks());
+    ulTaskNotifyTake(pdTRUE, sleep ? sleep : 1);
+  }
+}
+
+}  // namespace
+
+// ================================================================ the joints
+extern "C" {
+
+// The start. Our task comes after everything that the real one does; it does not matter whether
+// setup() ever returns, because that runs in a task of its own.
+void __wrap_app_main(void) {
+  lock = xSemaphoreCreateRecursiveMutexStatic(&lock_room);
+  __real_app_main();
+  task = xTaskCreateStaticPinnedToCore(run, "guard", STACK, nullptr, 1, stack, &task_room, 0);
+}
+
+int __wrap_uart_write_bytes(uart_port_t uart, const void* from, size_t n) {
+  if (uart != UART_NUM_0) return __real_uart_write_bytes(uart, from, n);
+  const bool taken = take();
+  const int r = __real_uart_write_bytes(uart, from, n);
+  wrote(from, r);
+  give(taken);
+  return r;
+}
+int __wrap_uart_write_bytes_with_break(uart_port_t uart, const void* from, size_t n, int brk) {
+  if (uart != UART_NUM_0) return __real_uart_write_bytes_with_break(uart, from, n, brk);
+  const bool taken = take();
+  const int r = __real_uart_write_bytes_with_break(uart, from, n, brk);
+  wrote(from, r);
+  give(taken);
+  return r;
+}
+int __wrap_uart_tx_chars(uart_port_t uart, const char* from, uint32_t n) {
+  if (uart != UART_NUM_0) return __real_uart_tx_chars(uart, from, n);
+  const bool taken = take();
+  const int r = __real_uart_tx_chars(uart, from, n);
+  wrote(from, r);
+  give(taken);
+  return r;
+}
+esp_err_t __wrap_uart_driver_delete(uart_port_t uart) {
+  if (uart != UART_NUM_0) return __real_uart_driver_delete(uart);
+  const bool taken = take();                  // else a line of ours would write into freed memory
+  const esp_err_t r = __real_uart_driver_delete(uart);
+  driver_known = false;
+  give(taken);
+  return r;
+}
+esp_err_t __wrap_esp_vfs_register_fs(const char* path, const esp_vfs_fs_ops_t* ops, int flags,
+                                     void* ctx) {
+  if (!path || !ops || strcmp(path, "/dev/uart") || (flags & ESP_VFS_FLAG_CONTEXT_PTR) ||
+      !ops->write || ops->write == file_write)
+    return __real_esp_vfs_register_fs(path, ops, flags, ctx);
+  ssize_t (*const ours)(int, const void*, size_t) = file_write;
+  files_write = ops->write;
+  memcpy(files, ops, sizeof(files));
+  memcpy(files + offsetof(esp_vfs_fs_ops_t, write), &ours, sizeof(ours));
+  return __real_esp_vfs_register_fs(path, reinterpret_cast<const esp_vfs_fs_ops_t*>(files), flags,
+                                    ctx);
+}
+int __wrap_uart_read_bytes(uart_port_t uart, void* to, uint32_t n, TickType_t wait) {
+  const int r = __real_uart_read_bytes(uart, to, n, wait);
+  if (uart == UART_NUM_0 && r > 0) read_along(static_cast<const uint8_t*>(to), r);
+  return r;
+}
+
+esp_err_t __wrap_esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t cb) {
+  const wifi_promiscuous_cb_t before = old_cb;
+  old_cb = cb;
+  changed();
+  esp_err_t r;
+  uint32_t seen;
+  bool ours;
+  begin_telling();
+  do {
+    seen = turn;
+    ours = on && !away;
+    if (ours && !standing) ask_for_the_old(); // Wi-Fi was started anew: so was its filter
+    r = __real_esp_wifi_set_promiscuous_rx_cb(ours ? on_frame : cb);
+  } while (seen != turn);
+  end_telling();
+  if (r != ESP_OK) { old_cb = before; return r; }
+  standing = ours;
+  if (ours) { look_soon = true; wake(); }     // our filter comes from our own task
+  return r;
+}
+esp_err_t __wrap_esp_wifi_set_promiscuous_filter(const wifi_promiscuous_filter_t* f) {
+  if (!f || !standing) {
+    const esp_err_t r = __real_esp_wifi_set_promiscuous_filter(f);
+    if (r == ESP_OK) {
+      remember_filter(f->filter_mask);
+      if (standing) set_filters();            // we came in between
+    }
+    return r;
+  }
+  const uint32_t before = old_filter;
+  begin_telling();
+  remember_filter(f->filter_mask);
+  const esp_err_t r = set_filters();
+  if (r != ESP_OK) remember_filter(before);
+  end_telling();
+  return r;
+}
+esp_err_t __wrap_esp_wifi_set_promiscuous_ctrl_filter(const wifi_promiscuous_filter_t* f) {
+  if (!f || !standing) {
+    const esp_err_t r = __real_esp_wifi_set_promiscuous_ctrl_filter(f);
+    if (r == ESP_OK) {
+      remember_ctrl(f->filter_mask);
+      if (standing) set_filters();
+    }
+    return r;
+  }
+  const uint32_t before = old_ctrl;
+  begin_telling();
+  remember_ctrl(f->filter_mask);
+  const esp_err_t r = set_filters(true);
+  if (r != ESP_OK) remember_ctrl(before);
+  end_telling();
+  return r;
+}
+esp_err_t __wrap_esp_wifi_get_promiscuous_filter(wifi_promiscuous_filter_t* f) {
+  const esp_err_t r = __real_esp_wifi_get_promiscuous_filter(f);
+  if (standing && r == ESP_OK) f->filter_mask = old_filter;
+  return r;
+}
+esp_err_t __wrap_esp_wifi_get_promiscuous_ctrl_filter(wifi_promiscuous_filter_t* f) {
+  const esp_err_t r = __real_esp_wifi_get_promiscuous_ctrl_filter(f);
+  if (standing && r == ESP_OK) f->filter_mask = old_ctrl;
+  return r;
+}
+// The driver goes, and our callback with it. We come back when the old program registers its own
+// again, or with the next check. If the driver refuses, everything stays as it was.
+esp_err_t __wrap_esp_wifi_deinit(void) {
+  if (!standing && !waves_set) {
+    const esp_err_t r = __real_esp_wifi_deinit();
+    if (r == ESP_OK) old_cb = nullptr;
+    return r;
+  }
+  away = true;
+  changed();
+  set_filters();                              // back to its own, should the driver keep them
+  const esp_err_t r = __real_esp_wifi_deinit();
+  if (r == ESP_OK) {
+    standing = false;
+    waves_set = false;
+    old_cb = nullptr;
+  }
+  away = false;
+  changed();
+  if (r != ESP_OK) set_filters();
+  return r;
+}
+
+esp_err_t __wrap_esp_wifi_set_csi_rx_cb(wifi_csi_cb_t cb, void* ctx) {
+  their_turn();
+  return __real_esp_wifi_set_csi_rx_cb(cb, ctx);
+}
+esp_err_t __wrap_esp_wifi_set_csi_config(const wifi_csi_config_t* config) {
+  their_turn();
+  return __real_esp_wifi_set_csi_config(config);
+}
+esp_err_t __wrap_esp_wifi_set_csi(bool yes) {
+  their_turn();
+  return __real_esp_wifi_set_csi(yes);
+}
+
+// Whoever says "this new program is good" (the system does at every start) says it too early:
+// that is for the kit to decide, with `guard keep`. Until then any restart brings the old
+// program back. Not on trial: straight through.
+esp_err_t __wrap_esp_ota_mark_app_valid_cancel_rollback(void) {
+  return on_trial() ? ESP_OK : __real_esp_ota_mark_app_valid_cancel_rollback();
+}
+
+}  // extern "C"
