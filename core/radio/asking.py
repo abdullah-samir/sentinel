@@ -71,7 +71,8 @@ class Pinger:
             code = row.proc.poll() if row.proc else 0
             if code is None:
                 continue
-            row.bad = row.bad + 1 if code and row.rate > GENTLE else 0       # 1: less than half was answered
+            # 1: less than half was answered in time
+            row.bad = row.bad + 1 if code and row.rate > GENTLE else 0
             if row.bad >= 2:
                 self._rest[key] = mono + REST
                 del self._rows[key]
