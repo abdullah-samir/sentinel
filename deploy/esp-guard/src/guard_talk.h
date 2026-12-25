@@ -24,13 +24,16 @@ constexpr int BEACON_POINTS = 12;             // access points in one round of g
 constexpr uint32_t PATIENCE_MS = 2000, QUICK_PATIENCE_MS = 150;
 
 // ------------------------------------------------------------------ writing text
+// Its pieces are kept out of line: written into every place that uses them they would make the
+// program 14 KB bigger, and nothing here is in a hurry.
+#define GUARD_ONCE __attribute__((noinline))
 class Text {
  public:
   explicit Text(char* out, int room = LINE_LONGEST) : from_(out), at_(out), end_(out + room) {}
   void raw(char c) { if (at_ < end_) *at_++ = c; else full_ = true; }
-  void raw(const char* s) { while (*s) raw(*s++); }
+  GUARD_ONCE void raw(const char* s) { while (*s) raw(*s++); }
   void raw(const char* s, int n) { for (int i = 0; i < n; i++) raw(s[i]); }
-  void number(uint64_t n) {
+  GUARD_ONCE void number(uint64_t n) {
     char digit[20];
     int k = 0;
     while (n > 0xffffffffu) { digit[k++] = static_cast<char>('0' + n % 10); n /= 10; }
@@ -38,34 +41,39 @@ class Text {
     do { digit[k++] = static_cast<char>('0' + small % 10); small /= 10; } while (small);
     while (k) raw(digit[--k]);
   }
-  void field(const char* name) { raw(",\""); raw(name); raw("\":"); }
-  void put(const char* name, uint64_t n) { field(name); number(n); }
-  void put(const char* name, int n) {
+  GUARD_ONCE void field(const char* name) { raw(",\""); raw(name); raw("\":"); }
+  GUARD_ONCE void put(const char* name, uint64_t n) { field(name); number(n); }
+  GUARD_ONCE void put(const char* name, int n) {
     field(name);
     if (n < 0) raw('-');
     number(static_cast<uint32_t>(n < 0 ? -n : n));
   }
-  void put(const char* name, uint32_t n) { put(name, static_cast<uint64_t>(n)); }
-  void put(const char* name, bool yes) { field(name); raw(yes ? "true" : "false"); }
-  void word(const char* name, const char* s) { field(name); raw('"'); raw(s); raw('"'); }
+  GUARD_ONCE void put(const char* name, uint32_t n) { put(name, static_cast<uint64_t>(n)); }
+  GUARD_ONCE void put(const char* name, bool yes) { field(name); raw(yes ? "true" : "false"); }
+  GUARD_ONCE void word(const char* name, const char* s) { field(name); raw('"'); raw(s); raw('"'); }
   void time(const char* name, uint64_t ms) {  // 317 years: 13 digits, so its room is known
     put(name, ms < 9999999999999u ? ms : static_cast<uint64_t>(9999999999999u));
   }
-  void hex(const uint8_t* b, int n) {
+  GUARD_ONCE void hex(const uint8_t* b, int n) {
     for (int i = 0; i < n; i++) {
       raw("0123456789abcdef"[b[i] >> 4]);
       raw("0123456789abcdef"[b[i] & 15]);
     }
   }
-  void address(const uint8_t* m) {
+  GUARD_ONCE void address(const uint8_t* m) {
     for (int i = 0; i < 6; i++) {
       if (i) raw(':');
       raw("0123456789ABCDEF"[m[i] >> 4]);
       raw("0123456789ABCDEF"[m[i] & 15]);
     }
   }
-  void mac(const char* name, const uint8_t* m) { field(name); raw('"'); address(m); raw('"'); }
-  void name(const char* field_name, const uint8_t* s, int n) {
+  GUARD_ONCE void mac(const char* name, const uint8_t* m) {
+    field(name);
+    raw('"');
+    address(m);
+    raw('"');
+  }
+  GUARD_ONCE void name(const char* field_name, const uint8_t* s, int n) {
     field(field_name);
     raw('"');
     for (int i = 0; i < n;) {
