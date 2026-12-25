@@ -76,6 +76,12 @@ class WalkLab(Lab):
             self.mine.set()
             self.wait()
 
+    def restart_engine(self) -> None:
+        parts = tuple(type(p) for p in self.engine.parts.values())
+        self.engine.close()
+        self.breathe()                                 # its listening thread sees that and ends
+        self.engine = self._engine(parts)
+
     def tune(self, iface: str, channel: int) -> bool:
         self.tuned = channel
         return True

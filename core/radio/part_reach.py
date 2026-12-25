@@ -51,8 +51,8 @@ class _Now:
     ok: float                              # steady: when it was asked for
     at: float                              # epoch
     label: str = ""
-    before: Optional[Tuple[float, int]] = None     # the connection's last contact before that:
-    #                                                seconds, dBm
+    before: Optional[Tuple[float, int]] = None     # the connection's last contact: how many
+    #                                                seconds before that, and its dBm
     lines: int = 0                         # of the big antenna, meanwhile
     big: Deque[int] = field(default_factory=lambda: deque(maxlen=200))
 
@@ -153,7 +153,7 @@ class ReachPart(Part):
         return sorted(ours, key=lambda p: (not p.linked, p.bssid))
 
     def _spot(self, args: dict) -> Answer:
-        why = self._no_spot()
+        why = self._no_spot(args.get("after"))
         if why:
             return Answer(False, why)
         mono = self.box.mono()
@@ -164,11 +164,18 @@ class ReachPart(Part):
             self._listener.order = Order(self._now.id, mono)
         return Answer(True, "", {"n": len(self._test["spots"]) + 1})
 
-    def _no_spot(self) -> str:
-        """Why no spot can be measured now, "" when one can."""
-        return self._not_now() or self._blocked() or (
+    def _no_spot(self, after: object) -> str:
+        """Why no spot can be measured now, "" when one can. ``after``: how many spots the page
+        shows. A phone in a dead spot gets rid of its press only when it is back in reach, and
+        by then it would count for another room."""
+        why = self._not_now() or self._blocked()
+        if why:
+            return why
+        there = len(self._test["spots"])
+        if after is not None and not _same(after, there):
+            return "The list has changed. Press again."
+        return "" if there < SPOTS_MAX else \
             f"{SPOTS_MAX} spots are the most. Finish this test, then start a new one."
-            if len(self._test["spots"]) >= SPOTS_MAX else "")
 
     def _not_now(self) -> str:
         if self._test is None:
@@ -281,6 +288,7 @@ class ReachPart(Part):
     def _close(self) -> None:
         self._test, self._dirty = None, True
         self._quiet()
+        self._ear = self._tuner = None
 
     def _quiet(self) -> None:
         """Give back everything that was borrowed."""
@@ -317,7 +325,7 @@ class ReachPart(Part):
             self._save()
 
     def _listen(self, mono: float) -> None:
-        scan, by_link_ = self.box.scanning(), self._test["ear"] == "link"
+        scan, linked = self.box.scanning(), self._test["ear"] == "link"
         self._take_result()
         if scan:
             self._stuck = "scan"
@@ -327,13 +335,13 @@ class ReachPart(Part):
         elif self._listener is not None and self._listener.since is not None:
             self._stuck = ""
         if not scan:
-            if not by_link_ and self._listener is None and mono >= self._try:
+            if not linked and self._listener is None and mono >= self._try:
                 self._borrow()
             if mono >= self._look:
-                self._look_at_link(mono, LINK_S if by_link_ else REMARK_S)
+                self._look_at_link(mono, LINK_S if linked else REMARK_S)
         self._see_alive()
         if self._now is not None and mono - self._now.ok > self._seconds() + MORE_S + LATE_S:
-            self._write_down(why="offline" if by_link_ else "gone")
+            self._write_down(why="offline" if linked else "gone")
         self._have_board_follow()
 
     # --- one spot ---------------------------------------------------------------
