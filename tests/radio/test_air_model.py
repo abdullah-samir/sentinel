@@ -321,9 +321,22 @@ def test_files_that_cannot_be_used_are_left_out(tmp_path, train, capsys):
     (folder / "music-20270114-cccccc.json").write_text(json.dumps(
         {"v": 1, "kind": "music", "day": DAYS[0], "passes": 10, "channels": 80,
          "rows": [["x", "", ""]] * 30}))
+    good = json.loads((folder / "quiet-20270114-aaaaaa.json").read_text())
+    none = [[None, "0" * 84, "0" * 84]] * 45
+    for i, wrong in enumerate(({"passes": 0, "rows": none}, {"passes": -1},
+                               {"channels": 10 ** 400}, {"channels": 0})):
+        (folder / f"quiet-20270114-{i:06x}.json").write_text(json.dumps({**good, **wrong}))
     assert train.main([], config) == 1
     said = capsys.readouterr().out
-    assert "3 files in" in said and "1 example from 1 day: 1 Nothing special." in said
+    assert "7 files in" in said and "1 example from 1 day: 1 Nothing special." in said
+
+
+def test_odd_channels_in_an_example_are_no_channels(tmp_path, train):
+    path = tmp_path / "x.json"
+    path.write_text(json.dumps({"v": 1, "kind": "quiet", "day": DAYS[0], "passes": 10,
+                                "channels": 80, "known": [6, 10 ** 400, 0, 14, True, "1"],
+                                "rows": [packed(r) for r in rows(20)]}))
+    assert train.read_example(path).known == (6,)
 
 
 def test_without_examples_it_says_where_they_come_from(tmp_path, train, capsys):

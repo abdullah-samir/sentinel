@@ -55,17 +55,33 @@ def _in_band(channel: Any) -> Optional[int]:
     return channel if type(channel) is int and 1 <= channel <= 13 else None
 
 
+def _here(home) -> Tuple[Any, ...]:
+    """The own access points of this place. Without any connection the box may be anywhere, and
+    what it remembers is from everywhere."""
+    return tuple(home.points.values()) if home.link or home.router[1] else ()
+
+
 def channels(home, points: Iterable = ()) -> Tuple[int, ...]:
     """The Wi-Fi channels on which an access point was really heard here: the own ones, and
     those of ``points`` (``box.presence.points``, only with the addition). Networks of earlier
     runs do not count: the box is carried around."""
-    return tuple(sorted({ch for p in (*home.points.values(), *points)
+    return tuple(sorted({ch for p in (*_here(home), *points)
                          if (ch := _in_band(p.channel))}))
+
+
+def linked(home) -> Optional[int]:
+    """The 2.4 GHz channel on which this box itself sends to its network, None when it is on
+    5 GHz, on a cable or not connected."""
+    return _in_band(home.link.channel) if home.link else None
+
+
+def beside(home, share: Optional[float]) -> Optional[float]:
+    """What of the box's own sending the two small radios can hear: nothing of it on 5 GHz."""
+    return None if home.link and linked(home) is None else share
 
 
 def own_channel(home) -> Optional[int]:
     """The 2.4 GHz channel of the own network: that of the Pi's connection, else that of the
     first access point that is certainly ours. None when it is not known."""
-    linked = _in_band(home.link.channel) if home.link else None
-    return linked or next((ch for p in home.points.values() if home.tie(p.bssid) == "own"
+    return linked(home) or next((ch for p in _here(home) if home.tie(p.bssid) == "own"
                            and (ch := _in_band(p.channel))), None)

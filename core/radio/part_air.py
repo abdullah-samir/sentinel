@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.radio import air_box, air_model, air_rules, air_words, files, protocol
-from core.radio.air_watch import HOLE, PICTURE, Watch, packed
+from core.radio.air_watch import HOLE, NAMED, PICTURE, Watch, packed
 from core.radio.parts import Answer, Part, part
 
 log = logging.getLogger("sentinel.radio")
@@ -34,11 +34,13 @@ EVERY = 1.0                                # seconds from one question to the ne
 HOUR = 3600.0
 LOST = 25.0                                # a question that is open for longer is lost
 SILENT = 15.0                              # so long without a row, and people are told
+SLOW = 45.0                                # so long without enough rows on end for a name
 BROKEN = 5                                 # answers in a row that cannot be used
 AGAIN = {"busy": 1.0, "in use": 5.0, "few": 10.0, "silent": 10.0, "no answer": 30.0}
 RESTARTS = 2                               # of the board while it runs, then it ends
 EXAMPLE = 60.0                             # seconds
 ROWS_MIN = 40                              # ... and rows in it: busy air brings one in 1.2 s
+DELETE = 20                                # examples at once: each costs the engine some ms
 SHOWN = 20.0                               # how long the end of an example stands there
 _FILE = re.compile(r"(quiet|download|music|oven|other)-\d{8}-[0-9a-f]{6}\.json")
 # why an example came to nothing, by the reason why there were no rows; else "in use"
@@ -65,6 +67,8 @@ class AirPart(Part):
         self._trouble = ""                     # why the last question gave no row: AGAIN's keys
         self._bad = 0                          # answers in a row that could not be used
         self._well = 0.0                       # when a row came, or none could have come
+        self._named = 0.0                      # when names were possible, or no rows were
+        self._ticked = 0.0
         # what the picture may do to the board
         self._restarts = 0                     # of the board, as far as they were seen here
         self._restarts_now = 0                 # ... and since the start
@@ -105,7 +109,8 @@ class AirPart(Part):
                 self.watch.wipe()              # the picture is kept nowhere
             return
         self._see_restarts(mono)
-        if self.active and mono - self._started >= HOUR:
+        before, self._ticked = self._ticked, mono
+        if self.active and mono - self._started >= HOUR and not self._example:
             self._end("hour")
         elif self.active and not self._example and not self.box.watched(self.key):
             self._end("left")
@@ -113,7 +118,8 @@ class AirPart(Part):
             return
         if self._blocked():
             self._void()
-            self._well = mono
+            self._well = self._named = mono
+            self._started += mono - before     # an hour of the radios, not of waiting
         elif self._asking:
             if mono - self._asked > LOST:
                 self._void()
@@ -160,7 +166,8 @@ class AirPart(Part):
         if self.active:
             return
         mono = self.box.mono()
-        self.active, self.ended, self._started = True, "", mono
+        self.active, self.ended = True, ""
+        self._started = self._ticked = self._named = mono
         self.watch.begin(mono)
         self._void()
         self._next, self._well, self._trouble, self._bad = mono, mono, "", 0
@@ -224,7 +231,8 @@ class AirPart(Part):
         self._ticket += 1
 
     def _came(self, ticket: int, frame: Optional[dict], why: str) -> None:
-        own = self.sending.share(self.box.mono())      # always: it counts since the last time
+        home, share = self.box.home(), self.sending.share(self.box.mono())
+        own = air_box.beside(home, share)          # asked always: it counts since the last time
         if ticket != self._ticket or not self._asking:
             return
         self._asking = False
@@ -246,8 +254,10 @@ class AirPart(Part):
         self._trouble, self._bad, self._restarted = "", 0, False
         self._well, self._row_since_beat = self.box.mono(), True
         points = self.box.presence.points(self._well)
-        known = air_box.channels(self.box.home(), points)
+        known = air_box.channels(home, points)
         self.watch.add(row, self._asked, known, self.model)
+        if not self.watch.names_in:
+            self._named = self._well
         if self._example:
             self._keep(row, known)
         self._pulse = (0.0, None)
@@ -354,7 +364,7 @@ class AirPart(Part):
     def _delete(self, kind: str) -> Answer:
         folder = self._folder()
         there = [name for name in _names(folder) if name.startswith(f"{kind}-")]
-        gone = sum(files.unlink(folder / name) for name in there)
+        gone = sum(files.unlink(folder / name) for name in there[:DELETE])
         self._saved = _count(folder)
         if not there:
             return Answer(False, air_words.NONE_THERE)
@@ -363,29 +373,39 @@ class AirPart(Part):
 
     # ------------------------------------------------------------------------- what is shown
     def view(self, now: float) -> dict:
-        mono, watch, own = self.box.mono(), self.watch, air_box.own_channel(self.box.home())
-        labels = air_words.shown(watch.labels, own, watch.new) if self.active else []
-        view, say = self.missing(), None
+        mono, watch, home = self.box.mono(), self.watch, self.box.home()
+        own, view, say = air_box.own_channel(home), self.missing(), None
         reason = "" if view else self._reason(mono) if self.active else self.ended or "left"
+        # beside a reason the last names stay, as those of before; without one they are of now
+        now_known = view is not None or reason or not self._stale(mono)
+        labels = air_words.shown(watch.labels, own, watch.new, ours=air_box.channels(home),
+                                 linked=air_box.linked(home)) if self.active and now_known else []
         if reason:
             state, level, headline, why = air_words.state(reason)
             view = self.short(state, why, headline, level)
         elif view is None:
-            early = watch.names_in and watch.reason in ("", "one")
-            word = "few" if early else watch.reason
-            say = air_words.say(word, bool(labels), watch.new is not None)
-            view = self.short("ok", "", air_words.headline(labels, word), air_words.level(word))
+            word = watch.reason
+            if not now_known or watch.names_in and word in ("", "one"):
+                word = "slow" if mono - self._named > SLOW else "few"
+            say = air_words.say(word, bool(labels), watch.new is not None, watch.signals)
+            view = self.short("ok", "", air_words.headline(labels, word, watch.signals),
+                              air_words.level(word))
         if watch.last is not None:
             view["at"] = round(now - (mono - watch.last), 1)
         return {**view, "active": self.active,
                 "ended": "guard" if self.ended in ("lost", "restarts") else self.ended,
                 "own_channel": own, "labels": labels, "say": say,
+                "note": air_words.NO_OVEN if self.active and watch.beat_lost else "",
                 "example": self._example_shown(),
                 "examples": [{"kind": kind, "name": name, "hint": hint,
                               "saved": self._saved[kind]}
                              for kind, name, hint in air_words.EXAMPLES],
                 "model": {"made": self.model.made, "examples": self.model.examples,
                           "days": self.model.days} if self.model else None}
+
+    def _stale(self, mono: float) -> bool:
+        """Is the newest row from before a pause?"""
+        return self.watch.last is not None and mono - self.watch.last > SILENT
 
     def _example_shown(self) -> Optional[Dict[str, str]]:
         if not self._example and not self._said:
@@ -402,7 +422,7 @@ class AirPart(Part):
         mono, (at, last) = self.box.mono(), self._pulse
         if last is None or mono - at > 1.5 * EVERY:
             last = {"rows": self.watch.picture, "start": self.watch.start,
-                    "names_in": self.watch.names_in,
+                    "names_in": NAMED if self._stale(mono) else self.watch.names_in,
                     "example_left": self._left(mono) if self._example else None}
             self._pulse = (mono, last)
         return last

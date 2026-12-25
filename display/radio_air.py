@@ -46,7 +46,7 @@ READONLY = ("This panel is set to read-only. Start the picture on the dashboard,
             "here too.")
 ENDED = {"hour": "an hour is over", "stopped": "it was stopped", "guard": ""}
 HOW_TO_READ = (
-    "Left to right: Wi-Fi channels 1 to 13. Top: now. Each row is one second.",
+    "Left to right: Wi-Fi channels 1 to 13. Top: now. Each row is about one second.",
     "Brighter means more often, not stronger. Hatched: not listened.",
     "Only strong, near senders show, and only on 2.4 GHz. A dark spot may still be in use.",
     "It tells the kind of sender, never which device.")
@@ -266,6 +266,8 @@ class Explain(Sheet):
                             str(label.get("about") or ""), value=_sure(label)))
         if not out:
             out.append(parts.text("none", "Names come about 15 seconds after the start."))
+        if v.get("note"):
+            out.append(parts.text("note", str(v["note"])))
         return [*out, parts.heading("how", "How to read it"),
                 *(parts.text(f"how{i}", text) for i, text in enumerate(HOW_TO_READ))]
 

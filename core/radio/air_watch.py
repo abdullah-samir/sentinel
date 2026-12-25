@@ -77,7 +77,8 @@ class Watch:
         """What belongs to one start."""
         self._first: List[Row] = []
         self._usual: Optional[air_rules.Window] = None         # ... added up, when complete
-        self._then: Set[_Key] = set()                          # names of the first rows
+        self._then: Set[_Key] = set()                          # names of the first rows ...
+        self._settled = False                                  # ... which had time to show
         self.start = ""                                        # their mean, as text
         self._again()
 
@@ -90,6 +91,7 @@ class Watch:
         self._moving: Dict[_Key, int] = {}                     # judgements that saw it elsewhere
         self._judged = ""                                      # the reason of the last judgement
         self.reason = ""
+        self.signals = False                                   # anything strong at all?
 
     def begin(self, at: float) -> None:
         """Somebody has started the picture. What is on the screen still stays for its minute."""
@@ -125,6 +127,7 @@ class Watch:
     def _judge(self, known: Sequence[int], model: Optional[air_model.Model]) -> None:
         rows = list(self._rows)
         reason, found = air_rules.verdict(rows, known)
+        self.signals = air_rules.signals(rows[-air_rules.MAX_ROWS:])
         found = self._one_each(air_model.settle(found, rows, model))
         busier = self._busier(rows) if reason in ("", "one", "full") else None
         if busier:
@@ -136,8 +139,10 @@ class Watch:
         there = {_key(x) for x in found}
         self._shown = {k: self._steady(k, x, k in there) for k, x in stay.items()}
         self._moving = {k: n for k, n in self._moving.items() if k in self._shown}
-        if rows[-1] is self._first[-1]:
+        # a hole among the first rows keeps their names back until after them
+        if rows[-1] is self._first[-1] or not self._settled:
             self._then |= set(self._shown)
+        self._settled = self._settled or self.names_in == 0
 
     def _one_each(self, found: Sequence[Label]) -> List[Label]:
         """Two patches of one name are one line: the patch that it stands for already, else the
@@ -193,6 +198,12 @@ class Watch:
     def names_in(self) -> int:
         """Rows, which are seconds, until names can come."""
         return max(0, NAMED - self._count)
+
+    @property
+    def beat_lost(self) -> bool:
+        """In this setting of the board no microwave oven can be told (``beat_shows``)."""
+        return bool(self._rows) and not air_rules.beat_shows(self._rows[-1].n,
+                                                             self._rows[-1].channels)
 
     @property
     def picture(self) -> List[str]:

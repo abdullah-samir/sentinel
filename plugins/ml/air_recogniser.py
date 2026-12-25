@@ -36,6 +36,8 @@ IN_A_SUM = ("wifi", "beacons", "steady")   # kinds that one long sum can show
 NOT_LOOKED = "The air was not looked at in this scan: "
 ONE_LOOK = ("There was only one long look at the band. In that, nobody can tell what jumps from "
             "what stays.")
+LONG_LOOKS = ("There were only long looks at the band. In those, nobody can tell what jumps from "
+              "what stays.")
 NO_LINK = "the dashboard's connection to the sensor board is missing"
 NO_ANSWER = "the sensor board did not answer"
 IN_USE = "the board's two small radios are in use, so they were left alone"
@@ -89,14 +91,14 @@ class AirRecogniser(Module):
                 detail=f"{type(e).__name__}: {e}", tags=["radio", KEY, "error"])
 
     def _run(self, ctx) -> None:
-        heard = self._listen(ctx)
         home = known.home(ctx.config)
+        heard = self._listen(ctx, home)
         own = air_box.own_channel(home) or _lab_channel(ctx)
         read = _read_channels(ctx, home)
         if len(heard.rows) >= air_rules.MIN_ROWS:
-            said = self._name(ctx, heard, own, read)
+            said = self._name(ctx, heard, home, own, read)
         else:
-            said = _from_sums(ctx, own, read)
+            said = _from_sums(ctx, home, own, read)
             if said is None:
                 self._not_looked(ctx, heard.why)
                 return
@@ -106,7 +108,7 @@ class AirRecogniser(Module):
         ctx.log.info("air_recogniser: %s", f"heard {names}" if names else said["headline"])
 
     # --- listening --------------------------------------------------------
-    def _listen(self, ctx) -> _Heard:
+    def _listen(self, ctx, home) -> _Heard:
         cfg, port = ctx.config, _port(ctx.config)
         heard, stop = _Heard(), ctx.should_stop
 
@@ -134,7 +136,7 @@ class AirRecogniser(Module):
                 break
             asked = _monotonic()
             frame = ask(f"scan {air_rules.PASSES}")
-            own = sending.share(_monotonic())
+            own = air_box.beside(home, sending.share(_monotonic()))
             wrong = air_rules.unusable(frame, air_rules.PASSES) if frame else "no answer"
             row = None if wrong else air_rules.read_row(frame, air_rules.PASSES, own)
             if row is None:
@@ -151,7 +153,8 @@ class AirRecogniser(Module):
         return heard
 
     # --- what it was --------------------------------------------------------
-    def _name(self, ctx, heard: _Heard, own: Optional[int], read: Sequence[int]) -> dict:
+    def _name(self, ctx, heard: _Heard, home, own: Optional[int],
+              read: Sequence[int]) -> dict:
         rows = heard.rows
         reason, found = air_rules.verdict(rows, read)
         model, _why = air_model.load(ctx.config)
@@ -159,9 +162,9 @@ class AirRecogniser(Module):
         by = f"rules {air_rules.RULES}"
         if model and labels != air_model.settle(found, rows):
             by += f" and model {model.made}"
-        shown = air_words.shown(labels, own)
+        shown = _shown(labels, home, own)
         disturber = self._disturber(ctx, labels, own, rows) if reason in ("", "one") else ""
-        return _said(shown, reason, since=heard.until - heard.seconds, until=heard.until,
+        return _said(shown, reason, rows, since=heard.until - heard.seconds, until=heard.until,
                      looks=len(rows), passes=sum(r.n for r in rows),
                      seconds=max(1, round(heard.seconds)), by=by, disturber=disturber)
 
@@ -200,7 +203,8 @@ class AirRecogniser(Module):
         record.put(ctx.store, KEY, {
             "state": "unavailable", "why": f"{NOT_LOOKED}{why}.", "headline": "Not looked at",
             "level": "none", "since": now, "until": now, "looks": 0, "passes": 0, "seconds": 0,
-            "reason": "", "labels": [], "by": "", "disturber": ""})
+            "reason": "", "labels": [], "signals": False, "note": "", "by": "",
+            "disturber": ""})
 
 
 # kind -> what the strong signals do, during which time, when to scan again
@@ -244,7 +248,11 @@ def _read_channels(ctx, home) -> Tuple[int, ...]:
     return tuple(sorted({*air_box.channels(home), *filter(None, (*listed, _lab_channel(ctx)))}))
 
 
-def _from_sums(ctx, own: Optional[int], read: Sequence[int]) -> Optional[dict]:
+def _shown(labels: Sequence[Label], home, own: Optional[int]) -> List[dict]:
+    return air_words.shown(labels, own, ours=air_box.channels(home), linked=air_box.linked(home))
+
+
+def _from_sums(ctx, home, own: Optional[int], read: Sequence[int]) -> Optional[dict]:
     """What the sweeps that this run has made already can tell; None without a usable one."""
     sweeps = ctx.store.get("rf.sweeps")
     rows = [r for r in map(air_rules.read_row, sweeps if isinstance(sweeps, list) else ()) if r]
@@ -262,15 +270,20 @@ def _from_sums(ctx, own: Optional[int], read: Sequence[int]) -> Optional[dict]:
     since, until = (at if (at := moment(rf.get(k))) != NO_TIME else _now()
                     for k in ("window_start", "window_end"))
     seconds = sum(r.n * r.channels for r in rows) * air_rules.CHANNEL_MS / 1000
-    return _said(air_words.shown(labels, own), reason, since=since, until=until, looks=0,
-                 passes=sum(r.n for r in rows), seconds=max(1, round(seconds)),
+    return _said(_shown(labels, home, own), reason, rows, since=since, until=until, looks=0,
+                 sums=len(rows), passes=sum(r.n for r in rows), seconds=max(1, round(seconds)),
                  by=f"rules {air_rules.RULES}")
 
 
-def _said(shown: List[dict], reason: str, *, looks: int, disturber: str = "", **more: Any) -> dict:
-    """The record of this step. ``looks`` 0: it speaks about the run's own sums."""
+def _said(shown: List[dict], reason: str, rows: Sequence[Row], *, looks: int, sums: int = 0,
+          disturber: str = "", **more: Any) -> dict:
+    """The record of this step. ``looks`` 0: it speaks about the run's own ``sums``."""
+    signals = air_rules.signals(rows)
     said = air_words.say(reason, bool(shown)) if reason else None
-    why = " ".join(t for t in ("" if looks else ONE_LOOK, said["about"] if said else "") if t)
-    return {"state": "ok", "why": why, "headline": air_words.headline(shown, reason),
+    only = "" if looks else ONE_LOOK if sums == 1 else LONG_LOOKS
+    why = " ".join(t for t in (only, said["about"] if said else "") if t)
+    beat = air_rules.beat_shows(air_rules.PASSES, rows[-1].channels)
+    return {"state": "ok", "why": why, "headline": air_words.headline(shown, reason, signals),
+            "signals": signals, "sums": sums, "note": "" if beat else air_words.NO_OVEN,
             "level": "note" if reason or disturber else "none", "looks": looks,
             "reason": reason, "labels": shown, "disturber": disturber, **more}

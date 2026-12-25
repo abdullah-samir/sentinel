@@ -38,18 +38,20 @@ OVEN = Label("oven", 1, 41, 73)
 
 
 # --------------------------------------------------------------------------- what the box says
-def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, **more):
+def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, signals=False,
+         **more):
     """The view of ``part_air`` in one state: ``key`` of ``air_words.STATES``, "" = it runs."""
-    shown = air_words.shown(labels, own, new)
+    shown = air_words.shown(labels, own, new, linked=own)
     state, level, head, why = air_words.state(key) if key else (
-        "ok", air_words.level(reason), air_words.headline(shown, reason), "")
+        "ok", air_words.level(reason), air_words.headline(shown, reason, signals), "")
     return complete({
         "state": state, "level": level, "headline": head, "why": why, "at": 5.0,
         "active": active, "ended": "", "own_channel": own, "labels": shown,
-        "say": None if key else air_words.say(reason, bool(shown), new is not None),
+        "say": None if key else air_words.say(reason, bool(shown), new is not None, signals),
         "example": None, "examples": [
             {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
-            for k, n, h in air_words.EXAMPLES], "model": None, **more}, 5.0)
+            for k, n, h in air_words.EXAMPLES], "model": None, "note": "",
+        **more}, 5.0)
 
 
 def example(state, words="", kind="oven"):
@@ -58,7 +60,8 @@ def example(state, words="", kind="oven"):
 
 VIEWS = {
     "never": view(key="left", active=False),
-    "early": view(reason="few"),
+    "early": view(reason="few"), "nameless": view(signals=True),
+    "wide": view(WIFI, note=air_words.NO_OVEN),
     "names": view(WIFI, CALLS, OVEN),
     "many": view(WIFI, OTHER, CALLS, OVEN, Label("hopping", 1, 2, 80), Label("steady", 2, 9, 9),
                  Label("unknown", 1, 20, 22), new=(60, 75)),
@@ -201,6 +204,12 @@ def test_how_it_tells_them_apart_names_the_model_only_when_there_is_one(page):
     v = {**VIEWS["names"], "model": {"made": "2027-01-20", "examples": 24, "days": 3}}
     assert ("fixed rules and from a model of 2027-01-20, trained with 24 examples from 3 days."
             in words(section(page(v))))
+    assert "Nobody has measured" in without and "Nobody has measured" not in words(section(page(v)))
+
+
+def test_a_setting_without_ovens_is_told_below_the_names(page):
+    assert air_words.NO_OVEN in words(section(page(VIEWS["wide"])))
+    assert "R.text(at.note" in SCRIPT
 
 
 def test_the_words_promise_nothing(page):

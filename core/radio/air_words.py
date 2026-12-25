@@ -23,8 +23,8 @@ _NAMES: Dict[str, Tuple[str, str, str]] = {
                 "Short signals that jump over the whole band. Speakers, headsets and game pads "
                 "do this, some mice too."),
     "oven": ("Microwave oven", "Microwave",
-             "A broad patch, {where}, on and off all the time. An oven in use does this. Wi-Fi "
-             "there can be slower meanwhile."),
+             "A broad patch, {where}, on and off all the time. An oven in use does this, and a "
+             "video over Wi-Fi can look like it. Wi-Fi there can be slower meanwhile."),
     "steady": ("Steady signal", "Steady signal",
                "A spot that never stops, {where}. The box does not know what it is."),
     "new": ("Something new", "Something new",
@@ -33,7 +33,10 @@ _NAMES: Dict[str, Tuple[str, str, str]] = {
                 "Strong, but it fits nothing that the box knows."),
 }
 _ORDER = list(_NAMES)
-_YOURS = " Your network is on it, with this box, and maybe others."
+_ONE_SPOT = ("One of the three spots where nearly every phone, watch and lamp calls. Something "
+             "else can send there too.")
+_WITH_BOX = " Your network is on it, with this box, and maybe others."
+_YOURS = " Your network is on it, and maybe others."
 _NOT_YOURS = " Your network is not on it."
 
 # What the owner can save an example of: kind, name, hint.
@@ -60,7 +63,7 @@ def channels_text(low: int, high: int) -> str:
 def where(label: Dict[str, Any]) -> str:
     """Where one label of :func:`shown` lies, for the table of the report."""
     if label["kind"] == "beacons":
-        return "three fixed spots"
+        return "one or two fixed spots" if label.get("sure") == "maybe" else "three fixed spots"
     if label["kind"] == "hopping":
         return "the whole band"
     return channels_text(label["from"], label["to"])
@@ -68,9 +71,12 @@ def where(label: Dict[str, Any]) -> str:
 
 # --------------------------------------------------------------------------- names
 def shown(labels: Sequence[Any], own_channel: Optional[int],
-          new: Optional[Tuple[int, int]] = None) -> List[Dict[str, Any]]:
+          new: Optional[Tuple[int, int]] = None, *, ours: Sequence[int] = (),
+          linked: Optional[int] = None) -> List[Dict[str, Any]]:
     """The labels of ``air_rules`` as everybody shows them, in their fixed order. ``new``: the
-    first and last channel (2400 + n MHz) that are busier than at the start."""
+    first and last channel (2400 + n MHz) that are busier than at the start. ``ours``: all
+    channels of the own network. ``linked``: the one on which this box itself is."""
+    ours = {*ours, own_channel} - {None}
     rows = [(x.kind if x.kind in _NAMES else "unknown", x.wifi, x.sure, x.lo, x.hi)
             for x in labels]
     if new:
@@ -80,8 +86,10 @@ def shown(labels: Sequence[Any], own_channel: Optional[int],
     for kind, wifi, sure, low, high in rows:
         name, short, about = (t.format(ch=wifi, where=channels_text(2400 + low, 2400 + high))
                               for t in _NAMES[kind])
-        if kind == "wifi" and own_channel:
-            about += _YOURS if wifi == own_channel else _NOT_YOURS
+        if kind == "wifi" and ours:
+            about += _WITH_BOX if wifi == linked else _YOURS if wifi in ours else _NOT_YOURS
+        elif kind == "beacons" and sure == 1:
+            about = _ONE_SPOT
         if all(name != old["name"] for old in out):
             out.append({"kind": kind, "name": name, "short": short,
                         "sure": "" if kind in ("new", "unknown") else _SURE.get(sure, "maybe"),
@@ -98,19 +106,27 @@ def _joined(shorts: Sequence[str]) -> str:
     return ", ".join(parts)
 
 
-def headline(shown: Sequence[Dict[str, Any]], reason: str = "") -> str:
-    """The one line of the whole feature. ``reason``: the word of ``air_rules.verdict``."""
+def _maybe(label: Dict[str, Any]) -> str:
+    name = label["name"]
+    return f"Maybe {'a microwave oven' if label['kind'] == 'oven' else name}"
+
+
+def headline(shown: Sequence[Dict[str, Any]], reason: str = "", signals: bool = False) -> str:
+    """The one line of the whole feature. ``reason``: the word of ``air_rules.verdict``.
+    ``signals``: something strong was heard, with a name or without."""
     if reason == "few":
         return "Listening"
     if reason == "full":
         return "The band is full"
-    if reason not in ("", "one") or reason and not shown:
+    if reason not in ("", "one"):
         return "No names now"
     if not shown:
-        return "Nothing strong"
+        return "No names now" if signals else "Nothing strong"
     if len(shown) == 1:
-        return shown[0]["name"]
-    shorts = list(dict.fromkeys(x["short"] for x in shown))     # "Bluetooth" only once
+        return _maybe(shown[0]) if shown[0]["sure"] == "maybe" else shown[0]["name"]
+    firm = {x["short"] for x in shown if x["sure"] != "maybe"}
+    shorts = [s if s in firm else f"{s}?"                       # "Bluetooth" only once
+              for s in dict.fromkeys(x["short"] for x in shown)]
     for n in range(len(shorts), 0, -1):
         left = len(shorts) - n
         text = _joined(shorts[:n]) + (f" and {left} more" if left else "")
@@ -131,21 +147,29 @@ _SAY = {                                   # reason -> level, line, remark, abou
                  "One radio hears much more than the other. One of them may be broken."),
     "deaf": ("warn", "No names now", "Radios may be broken",
              "The radios do not even hear this box. They may be broken."),
+    "slow": ("note", "No names now", "The board is too slow",
+             "The sensor board answers too slowly for names."),
     "one": ("warn", "", "One radio is silent",
             "One of the two radios does not answer. The other one hears the whole band, so the "
             "names are less certain."),
     "": ("none", "Nothing strong", "in the last 15 s",
          "Nothing strong was heard in the last 15 seconds. Weak and distant senders do not show "
          "here."),
+    "nameless": ("none", "No names now", "Signals, but no pattern",
+                 "Strong signals were heard, but too few or too short to say what sends them."),
 }
 
 
-def say(reason: str, labels: bool, new: bool = False) -> Optional[Dict[str, str]]:
+def say(reason: str, labels: bool, new: bool = False,
+        signals: bool = False) -> Optional[Dict[str, str]]:
     """What stands there instead of names, None when the names speak for themselves (or it is
-    too early for them: reason "few"). ``labels``: are there any? ``new``: is something new?"""
+    too early for them: reason "few"). ``labels``: are there any? ``new``: is something new?
+    ``signals``: was anything strong heard at all?"""
     if reason not in _SAY or not reason and labels:
         return None
-    _level, line, remark, about = _SAY[reason]
+    _level, line, remark, about = _SAY["nameless" if not reason and signals else reason]
+    if reason == "one" and not labels:
+        line = _SAY["nameless" if signals else ""][1]
     return {"line": line, "remark": "Something new" if reason == "full" and new else remark,
             "about": about}
 
@@ -175,10 +199,14 @@ STATES: Dict[str, Tuple[str, str, str, str]] = {        # state, level, headline
     "no answer": ("unavailable", "warn", "No answer",
                   "The sensor board does not answer. Trying again."),
     "few": ("unavailable", "warn", "Few channels set",
-            "The board is set to a few channels only. Choose \"full spectrum\" on the page ESP."),
+            "The board is set to a few channels only. Choose \"random bluetooth odd/even\" "
+            "on the page ESP."),
     "silent": ("unavailable", "warn", "Radios are silent",
                "The two radios on the sensor board do not answer. Check their wires."),
 }
+
+
+NO_OVEN = "In this setting of the board a microwave oven cannot be recognised."
 
 
 def state(reason: str) -> Tuple[str, str, str, str]:

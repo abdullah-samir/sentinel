@@ -261,7 +261,13 @@ def test_instead_of_names_it_says_why_in_the_colour_of_the_level(reason, colour,
                         drawn.append((lines[0][0], remarks, colour)))
     air.said(v, {})
     assert drawn == [(v["say"]["line"] or "No names now", [v["say"]["remark"]], colour)]
-    assert reason == "" or drawn[0][0] != "Nothing strong"
+    assert reason in ("", "one") or drawn[0][0] != "Nothing strong"
+
+
+def test_a_setting_without_ovens_is_told_behind_the_names():
+    v = {**running(WIFI), "note": air_words.NO_OVEN}
+    texts = [b.name for b in air.Explain(air.AirPanel()).blocks(model(MODEL, v, USUAL), CLOCK)]
+    assert "note" in texts
 
 
 def test_one_silent_radio_is_said_beside_the_names():

@@ -30,13 +30,14 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
     return {"level": "note" if data.get("level") not in (None, "none") else "none",
             "lead": _lead(data, labels, looks, seconds, why),
             "facts": [("Looked", f"{looks} times within {seconds} seconds" if looks
-                       else f"once, for {about}"),
+                       else f"{_long_looks(data)}, {about} in all"),
                       ("Names from", _names_from(str(data.get("by") or "")) if labels else "")],
             "columns": ["What it may be", "How sure", "Where"],
             "rows": [[x.get("name"), x.get("sure"), air_words.where(x)]
                      for x in labels],
             # with one silent radio the names stand in the lead, and the doubt about them here
-            "notes": [why if looks and data.get("reason") == "one" else "", _STRONG,
+            "notes": [str(data.get("note") or ""),
+                      why if looks and data.get("reason") == "one" else "", _STRONG,
                       _KIND if labels else "", _ELSEWHERE if _has_bars(run) else ""]}
 
 
@@ -46,15 +47,21 @@ def _lead(data: dict, labels: List[dict], looks: int, seconds: int, why: str) ->
     refused = data.get("reason") not in ("", "one", None)
     names = ", ".join(str(x.get("name")) + (f" ({x['sure']})" if x.get("sure") else "")
                       for x in labels)
+    nothing = "strong signals that it cannot name" if data.get("signals") else "nothing strong"
     if not looks:                              # only the long sweeps of another step
         return why if refused else \
-            f"{why} The box heard {names or 'nothing strong'}.".strip()
+            f"{why} The box heard {names or nothing}.".strip()
     if refused:
         return f"{first}. {why}"
     if not labels:
-        return f"{first} and heard nothing strong."
+        return f"{first} and heard {nothing}."
     over = _LIES_OVER.get(str(data.get("disturber")), "")
     return f"{first}. What it heard: {names}. {over}".strip()
+
+
+def _long_looks(data: dict) -> str:
+    sums = int(number(data.get("sums"), 1))
+    return f"{sums} long looks" if sums > 1 else "one long look"
 
 
 def _names_from(by: str) -> str:

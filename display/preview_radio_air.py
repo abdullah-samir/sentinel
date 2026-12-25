@@ -71,14 +71,14 @@ def rows(*parts: Tuple[int, Optional[Callable[[int], float]]]) -> List[str]:
 # what the engine shows
 # --------------------------------------------------------------------------- #
 def running(*found: Label, reason: str = "", new: Optional[Tuple[int, int]] = None,
-            own: Optional[int] = 6) -> dict:
+            own: Optional[int] = 6, signals: bool = False) -> dict:
     """``reason``: a word of air_rules.verdict, "few" while it is too early for names."""
-    labels = air_words.shown(found, own, new)
-    return {"state": "ok", "why": "", "headline": air_words.headline(labels, reason),
+    labels = air_words.shown(found, own, new, linked=own)
+    return {"state": "ok", "why": "", "headline": air_words.headline(labels, reason, signals),
             "level": air_words.level(reason), "at": 1.0, "active": True, "ended": "",
             "own_channel": own, "labels": labels,
-            "say": air_words.say(reason, bool(labels), new is not None),
-            "example": None, "examples": [], "model": None}
+            "say": air_words.say(reason, bool(labels), new is not None, signals),
+            "example": None, "examples": [], "model": None, "note": ""}
 
 
 def still(reason: str, ended: str = "", **more) -> dict:
@@ -106,6 +106,8 @@ STATES = {
     "something-new": (running(WIFI, BEACONS, new=(53, 71)), rows((3, download), (37, evening))),
     "more-than-three": (running(WIFI, WIFI_11, BEACONS, OVEN, UNKNOWN), WITH_OVEN),
     "nothing-strong": (running(), SILENCE),
+    "signals-without-a-name": (running(signals=True), rows((2, download), (8, evening)) * 4),
+    "board-too-slow": (running(reason="slow"), rows((1, evening), (2, None)) * 10),
     "band-full": (running(reason="full"), rows((9, full), (31, evening))),
     "band-full-and-new": (running(reason="full", new=(1, 80)), rows((40, full))),
     "box-sends": (running(reason="own"), LOUD),

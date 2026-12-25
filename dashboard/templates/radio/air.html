@@ -18,8 +18,8 @@
     </div>
     <div class="air-axis" data-air="axis" aria-hidden="true"></div>
     <div class="air-key r-note">
-      <span>Newest on top, one minute</span>
-      <span>Busy: never <i data-of20="0"></i><i data-of20="1"></i><i data-of20="4"></i><i data-of20="10"></i><i data-of20="20"></i> always</span>
+      <span>Newest on top, about one minute</span>
+      <span>Heard: never <i data-of20="0"></i><i data-of20="1"></i><i data-of20="4"></i><i data-of20="10"></i><i data-of20="20"></i> always</span>
       <span><i class="air-hatch"></i> Not listened</span>
       <span>Bars: the last 5 seconds</span>
       <span><i class="air-line"></i> Thin line: the first 20 seconds</span>
@@ -34,6 +34,7 @@
       {%- if say and not say.line %}{{ row(say.remark, '', say.about, v.level == 'warn') }}{% endif -%}
     </ul>
     <p class="air-none muted" data-air="none"{{ ' hidden' if say or labels }}>{{ 'Names come about 15 seconds after the start.' if v.state in ('ok', 'off') else 'No names now.' }}</p>
+    <p class="r-note" data-air="note"{{ ' hidden' if not v.note }}>{{ v.note }}</p>
   </div>
 </div>
 <noscript><p class="r-note">The moving picture needs JavaScript.</p></noscript>
@@ -60,6 +61,6 @@
 {# The model only changes when the dashboard starts anew, so no script has to follow it. #}
 <details class="air-more">
   <summary>How it tells them apart</summary>
-  <p class="r-note">{% if v.model %}The names come from fixed rules and from a model of {{ v.model.made }}, trained with {{ v.model.examples }} examples from {{ v.model.days }} days. The rules ask how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there.{% else %}The names come from fixed rules: how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there.{% endif %} Nobody has measured yet how often they are right: take them as a hint. The picture itself is kept nowhere; only the examples that you save stay on the box, as numbers.</p>
+  <p class="r-note">{% if v.model %}The names come from fixed rules and from a model of {{ v.model.made }}, trained with {{ v.model.examples }} examples from {{ v.model.days }} days. The rules ask how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. In its exam the model was better than the rules on days that it had not seen, by the few examples that there were: take the names as a hint.{% else %}The names come from fixed rules: how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. Nobody has measured yet how often they are right: take them as a hint.{% endif %} The picture itself is kept nowhere; only the examples that you save stay on the box, as numbers.</p>
 </details>
 </div>

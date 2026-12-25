@@ -5,8 +5,10 @@ the logic holds, not how well a name fits a real room."""
 import errno
 import itertools
 import json
+import random
 import re
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -632,6 +634,57 @@ def test_a_name_of_the_first_rows_does_not_explain_something_new():
     assert kinds(watch) >= {"wifi"} and watch.new and watch.new[0] <= 32 <= 42 <= watch.new[1]
 
 
+@pytest.mark.parametrize("hole", [3, 7, 10, 12, 13, 15, 19, None])
+def test_a_hole_among_the_first_rows_does_not_hide_something_new(hole):
+    first, seen = rows_of(1, 24), []
+    watch, at = Watch(), 0.0
+    for i, row in enumerate([*first, *rows_of(2, 12, download=6)]):
+        at += 11 if i == hole else 1
+        watch.add(row, at, (6,))
+        seen.append(watch.new)
+    assert any(seen)
+
+
+def test_a_name_that_came_late_still_explains_what_is_new():
+    """A quiet room at the start: the download is the first name of all, and no riddle."""
+    watch = fed(rows_of(1, 30, quiet=True), (11,))
+    fed(rows_of(2, 16, quiet=True, download=11), (11,), watch, at=30)
+    assert watch.new is None and {x.wifi for x in watch.labels} == {11}
+
+
+def test_strong_signals_without_a_name_are_not_nothing():
+    """A film in bursts: two seconds on, eight off."""
+    nameless = 0
+    for seed in range(8):
+        on, off = rows_of(seed, 30, quiet=True, download=11), rows_of(seed, 30, quiet=True)
+        rows = [on[i] if i % 10 < 2 else off[i] for i in range(30)]
+        for end in range(14, 31, 2):
+            watch = fed(rows[:end], ())
+            assert watch.signals
+            nameless += not watch.labels and not watch.reason
+    assert nameless
+    assert not fed(rows_of(1, 20, quiet=True)).signals
+
+
+def _video(seed, channel, known):
+    """A flat table on this channel that comes as evenly from row to row as an oven."""
+    rng = random.Random(seed)
+    side = [None] + [0] * 80 + [None] * 3
+    middle = air_rules.centre(channel)
+    return [air_rules.Row(10, 80, *([v if v is None or abs(c - middle) > 9 else
+                                     3 + (rng.random() < .3) for c, v in enumerate(side)]
+                                    for _ in "ab"), .001) for _ in range(20)]
+
+
+@pytest.mark.parametrize("channel", [6, 9, 11])
+def test_a_video_where_an_access_point_was_read_is_no_oven(channel):
+    for seed in range(4):
+        rows = _video(seed, channel, ())
+        found = {x.kind for x in air_rules.verdict(rows, (channel,))[1]}
+        assert "wifi" in found and not found & {"oven", "unknown"}
+    assert "oven" in {x.kind for x in air_rules.verdict(_video(1, 9, ()), ())[1]}   # the trap
+
+
 def test_names_go_when_nobody_listened_for_a_while():
     watch = fed(rows_of(1, 20))
     assert watch.labels and watch.names_in == 0
@@ -659,6 +712,91 @@ def test_two_patches_of_one_name_are_one_line_that_keeps_its_place():
     assert watch._one_each([near, far]) == [near]
     watch._shown = {("unknown", 0): far}
     assert watch._one_each([near, far]) == [far]
+
+
+# --------------------------------------------------------------------------- what is shown when
+def _at_home(lab, **more):
+    lab.home = lab.engine.home = replace(lab.home, **more)
+
+
+def test_names_from_before_a_pause_are_not_told_as_of_now(tmp_path):
+    lab = running(tmp_path, download=11)
+    lab.watch("air", 30)
+    lab.scan = {"id": "x"}
+    lab.watch("air", 60)
+    assert lab.view("air")["labels"] and lab.view("air")["state"] == "waiting"
+    lab.scan = None
+    lab.engine.sweep = lambda *a: False            # the board talks, but no row comes
+    lab.watch("air", 5)
+    v = lab.view("air")
+    assert (v["state"], v["headline"], v["labels"]) == ("ok", "Listening", [])
+    assert lab.engine.parts["air"].pulse(0)["names_in"] == 14
+
+
+def test_one_silent_radio_and_nothing_strong(tmp_path):
+    lab = running(tmp_path, quiet=True, one_dead=True)
+    lab.watch("air", 25)
+    v = lab.view("air")
+    assert v["labels"] == [] and v["headline"] == v["say"]["line"] == "Nothing strong"
+    assert v["say"]["remark"] == "One radio is silent" and v["level"] == "warn"
+
+
+@pytest.mark.parametrize("scene, own", [({"quiet": True}, .02), ({"full": .3}, .2)])
+def test_sending_on_5_ghz_is_not_beside_the_radios(tmp_path, scene, own):
+    lab = running(tmp_path, **scene)
+    part = lab.engine.parts["air"]
+    part.sending = Still(own)
+    _at_home(lab, link=Link("wlan9", sim.ROUTER, sim.OWN_NAME, None, 5180, -50, True))
+    lab.watch("air", 40)
+    assert part.watch.reason not in ("deaf", "own")
+    assert "with this box" not in json.dumps(lab.view("air"))
+
+
+def test_waiting_for_a_scan_is_no_hour_of_the_radios(tmp_path, monkeypatch):
+    monkeypatch.setattr(part_air, "HOUR", 60.0)
+    lab = running(tmp_path)
+    lab.watch("air", 20)
+    lab.scan = {"id": "x"}
+    lab.watch("air", 70)
+    lab.scan = None
+    lab.watch("air", 30)
+    assert lab.view("air")["active"]
+    lab.watch("air", 20)
+    assert lab.view("air")["ended"] == "hour"
+
+
+def test_the_end_of_the_hour_waits_for_an_example(tmp_path, monkeypatch):
+    monkeypatch.setattr(part_air, "HOUR", 60.0)
+    lab = running(tmp_path)
+    lab.watch("air", 40)
+    assert lab.ask("air", "teach", kind="oven").ok
+    lab.watch("air", 70)
+    v = lab.view("air")
+    assert v["example"]["state"] == "saved" and v["ended"] == "hour"
+
+
+def test_a_board_that_is_too_slow_for_names_is_told(tmp_path):
+    lab = laboratory(tmp_path)
+    part = lab.engine.parts["air"]
+    lab.engine.sweep = lambda *a: False
+    lab.ask("air", "start")
+    for i, row in enumerate(rows_of(1, 22)):       # one row in 3 s
+        lab.watch("air", 3)
+        part._well = lab.steady
+        part.watch.add(row, lab.steady)
+        early = lab.view("air") if i == 5 else early if i > 5 else None
+    v = lab.view("air")
+    assert early["headline"] == "Listening" and v["headline"] == "No names now"
+    assert v["say"]["about"] == "The sensor board answers too slowly for names."
+
+
+def test_a_setting_in_which_no_oven_shows_says_so(tmp_path):
+    lab = running(tmp_path, wide=True)
+    lab.watch("air", 20)
+    assert lab.view("air")["note"] == air_words.NO_OVEN
+    play(lab)
+    lab.watch("air", 5)
+    assert lab.view("air")["note"] == ""
 
 
 # --------------------------------------------------------------------------- the box itself
@@ -697,6 +835,16 @@ def test_the_channels_that_another_ear_has_heard():
     assert air_box.channels(home, heard) == (1, 11, 13)
     assert air_box.own_channel(home) == 11                 # the Pi itself is on 5 GHz
     assert air_box.own_channel(Home()) is None and air_box.channels(Home()) == ()
+    assert air_box.linked(home) is None and air_box.beside(home, .2) is None      # 5 GHz
+    assert air_box.beside(Home(), .2) == .2
+
+
+def test_without_any_network_nothing_of_another_place_is_ours():
+    points = {sim.ROUTER: Point(sim.ROUTER, "x", 6, "joined")}
+    away = Home(points)
+    assert air_box.own_channel(away) is None and air_box.channels(away) == ()
+    on_a_cable = Home(points, router=("192.0.2.1", sim.ROUTER))
+    assert air_box.own_channel(on_a_cable) == 6 and air_box.linked(on_a_cable) is None
 
 
 # --------------------------------------------------------------------------- examples
@@ -828,6 +976,17 @@ def test_an_example_that_cannot_begin_says_why(tmp_path):
     assert not lab.ask("air", "teach", kind="oven").ok
 
 
+def test_many_examples_are_deleted_in_small_lots(tmp_path):
+    folder = files.folder(Config(root=tmp_path)) / "air"
+    folder.mkdir(parents=True)
+    for i in range(25):
+        (folder / f"other-20270115-{i:06x}.json").write_text("{}")
+    lab = laboratory(tmp_path)
+    assert lab.ask("air", "forget", kind="other").words == "20 examples deleted: Something else."
+    assert _saved_counts(lab)["other"] == 5
+    assert lab.ask("air", "forget", kind="other").words == "5 examples deleted: Something else."
+
+
 def test_two_hundred_examples_are_the_limit(tmp_path):
     folder = files.folder(Config(root=tmp_path)) / "air"
     folder.mkdir(parents=True)
@@ -896,14 +1055,29 @@ def test_a_kind_that_nobody_knows_is_unknown_and_never_printed():
     assert x["name"] == "Unknown sender" and x["sure"] == "" and "drone" not in json.dumps(x)
 
 
+def test_whose_network_a_wifi_name_belongs_to():
+    found = [_label("wifi", 6), _label("wifi", 11), _label("wifi", 1)]
+    by = {x["name"][-2:].strip(): x["about"] for x in
+          air_words.shown(found, 6, ours=(6, 11), linked=6)}
+    assert "on it, with this box" in by["6"]
+    assert "network is on it, and" in by["11"] and "with this box" not in by["11"]
+    assert "Your network is not on it." in by["1"]
+    assert "with this box" not in air_words.shown(found, 6, ours=(6,))[0]["about"]
+
+
+def test_one_spot_is_not_told_as_three():
+    [x] = air_words.shown([_label("beacons", sure=MAYBE)], 6)
+    assert x["about"].startswith("One of the three spots") and "three" not in air_words.where(x)
+
+
 def test_a_headline_always_fits():
     kinds_ = ["beacons", "hopping", "oven", "steady", "unknown"]
     for n in range(len(kinds_) + 1):
         for some in itertools.combinations(kinds_, n):
             for wifi in ((), (6,), (6, 11), (13, 10, 11, 12), (1, 4, 7, 10, 13)):
-                for new in (None, (30, 40)):
-                    shown = air_words.shown([_label(k) for k in some]
-                                            + [_label("wifi", w) for w in wifi], 6, new)
+                for new, sure in itertools.product((None, (30, 40)), (MAYBE, LIKELY)):
+                    shown = air_words.shown([_label(k, sure=sure) for k in some]
+                                            + [_label("wifi", w, sure=sure) for w in wifi], 6, new)
                     for reason in ("", "one", "few", "full", "own", "disagree", "deaf"):
                         assert 0 < len(air_words.headline(shown, reason)) <= 34
     assert all(len(headline) <= 34 for _, _, headline, _ in air_words.STATES.values())
@@ -918,10 +1092,17 @@ def test_headlines():
     assert line(wifi, other) == "Wi-Fi 6 and 11"
     assert line(wifi, other, _label("beacons"), _label("hopping")) == "Wi-Fi 6 and 11, Bluetooth"
     assert line(wifi, _label("beacons"), _label("oven")) == "Wi-Fi 6, Bluetooth, Microwave"
+    assert line(wifi, _label("beacons"), _label("oven", sure=MAYBE)) == \
+        "Wi-Fi 6, Bluetooth, Microwave?"
+    assert line(_label("oven", sure=MAYBE)) == "Maybe a microwave oven"
+    assert line(_label("wifi", 13, sure=MAYBE)) == "Maybe Wi-Fi, channel 13"
+    assert line(_label("beacons", sure=MAYBE), _label("hopping"), wifi) == "Wi-Fi 6, Bluetooth"
     assert line(wifi, _label("beacons"), _label("oven"), _label("steady")) == \
         "Wi-Fi 6, Bluetooth and 2 more"
     assert (line(), line(reason="few"), line(reason="full"), line(reason="one")) == (
-        "Nothing strong", "Listening", "The band is full", "No names now")
+        "Nothing strong", "Listening", "The band is full", "Nothing strong")
+    assert air_words.headline([], signals=True) == air_words.headline([], "one", True) \
+        == air_words.headline([], "slow") == "No names now"
     assert line(new=(30, 40)) == "Something new"
 
 
@@ -940,6 +1121,10 @@ def test_what_stands_there_instead_of_names():
     assert air_words.say("", False)["line"] == "Nothing strong"
     assert air_words.say("full", False, new=True)["remark"] == "Something new"
     assert air_words.say("one", True)["line"] == ""
+    assert air_words.say("one", False)["line"] == "Nothing strong"
+    assert air_words.say("one", False, signals=True)["line"] == "No names now"
+    assert air_words.say("", False, signals=True)["remark"] == "Signals, but no pattern"
+    assert air_words.say("", True, signals=True) is None
     assert [air_words.level(r) for r in ("", "few", "full", "own", "disagree", "deaf", "one")] \
         == ["none", "none", "note", "note", "warn", "warn", "warn"]
 

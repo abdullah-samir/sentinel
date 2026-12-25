@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -18,7 +19,7 @@ from core.hardware import build_hardware
 from core.log import get_logger
 from core.radio import air_box, air_rules, air_watch, air_words
 from core.radio import known as known_mod
-from core.radio.known import Home
+from core.radio.known import Home, Link
 from core.schema import RunResult
 from core.store import Store
 from plugins.blue import esp_sensor
@@ -187,6 +188,54 @@ def test_without_a_name_the_reason_stands_there(world, scene, reason, headline):
     assert (said["reason"], said["headline"], said["labels"]) == (reason, headline, [])
     assert said["why"] == air_words.say(reason, False)["about"] and said["level"] == "note"
     assert not w.findings()
+
+
+def test_one_long_look_is_told_as_one(world):
+    w = world(bridge=False)
+    w.store.set("rf.sweeps", sums()[:1])
+    assert w.run()["why"] == mod.ONE_LOOK and "one long look, about" in w.report()[1]
+
+
+def test_strong_signals_without_a_name_are_not_nothing(world):
+    w = world()
+    w.frames = [w.air.frame(quiet=True, download=11 if i < 3 else None) for i in range(15)]
+    said = w.run()
+    assert (said["labels"], said["headline"], said["level"]) == ([], "No names now", "none")
+    text = w.report()[1]
+    assert "and heard strong signals that it cannot name." in text and "nothing strong" not in text
+
+
+def test_two_deaf_radios_are_not_a_quiet_band(world, monkeypatch):
+    monkeypatch.setattr(air_box.Sending, "share", lambda self, mono: .03)
+    w = world()
+    w.scene = {"deaf": True}
+    assert w.run()["reason"] == "deaf" and "nothing strong" not in w.report()[1]
+
+
+def test_a_radio_that_hears_nothing_beside_one_that_does_is_told(world):
+    w = world()
+    w.frames = [w.air.frame() for _ in range(15)]
+    for frame in w.frames:
+        frame["modules"][1]["hits"] = []
+    assert w.run()["reason"] == "disagree"
+
+
+def test_on_5_ghz_the_box_is_not_blamed(world, monkeypatch):
+    monkeypatch.setattr(air_box.Sending, "share", lambda self, mono: .3)
+    link = Link("wlan9", "00:00:5E:00:53:01", "x", None, 5180, -50, True)
+    monkeypatch.setattr(known_mod, "home", lambda config: replace(helpers.home(), link=link))
+    w = world()
+    w.scene = {"full": .4}
+    assert w.run()["reason"] == "full"
+
+
+def test_a_setting_in_which_no_oven_shows_says_so(world):
+    w = world()
+    assert w.run()["note"] == ""
+    w = world()
+    w.scene = {"wide": True, "oven": True}
+    assert "Microwave oven" not in names(w.run())
+    assert air_words.NO_OVEN in w.report()[1]
 
 
 def test_a_lit_band_is_blamed_on_the_box_when_it_sends_much(world, monkeypatch):
@@ -428,9 +477,9 @@ def test_two_sums_name_only_what_stays_at_its_place(world, scene):
     assert {x["kind"] for x in said["labels"]} <= {"wifi", "beacons", "steady", "unknown"}
     assert set(names(said).values()) <= {"likely", "maybe", ""} and names(said)
     assert (said["looks"], said["passes"], said["seconds"]) == (0, 70, 3)
-    assert said["why"] == mod.ONE_LOOK and not w.findings()
+    assert said["why"] == mod.LONG_LOOKS and not w.findings()
     html, text = w.report()
-    assert "There was only one long look at the band." in html and "one long look" in text
+    assert "There were only long looks at the band." in html and "2 long looks, about 3" in text
     assert "0 times" not in text
 
 
@@ -592,7 +641,7 @@ def test_names_from_a_file_are_escaped():
 
 def test_the_words_promise_nothing(world):
     """No "free", no advice about a channel, no strength in dBm, in every text of this file."""
-    texts = [mod.NOT_LOOKED, mod.ONE_LOOK, mod.NO_LINK, mod.NO_ANSWER, mod.IN_USE, mod.STOPPED,
+    texts = [mod.NOT_LOOKED, mod.ONE_LOOK, mod.LONG_LOOKS, mod.NO_LINK, mod.NO_ANSWER, mod.IN_USE, mod.STOPPED,
              mod.CHANGED,
              *mod.UNUSABLE.values(), *(t for row in mod.DISTURBERS.values() for t in row),
              AirRecogniser.manifest.description]

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from operator import mul
 from typing import Any, List, Optional, Sequence, Set, Tuple
 
-RULES = 1                           # grows when a rule changes: a trained model fits one version
+RULES = 2                           # grows when a rule changes: a trained model fits one version
 CHANNELS = 84                       # 2400 to 2483 MHz
 ANNOUNCE = (2, 26, 80)              # Bluetooth LE devices announce themselves there
 NEAR_ANNOUNCE = frozenset(c + d for c in ANNOUNCE for d in range(-2, 3))
@@ -135,11 +135,21 @@ def radios(rows: Sequence[Row]) -> str:
         return "one"
     a, b = (sum(v or 0 for side in sides for v in side)
             for sides in ([r.a for r in rows], [r.b for r in rows]))
-    if a + b == 0 and len(rows) >= 30 and mean([r.own or 0.0 for r in rows]) >= .005:
+    # its own frames fill the 17 channels of its Wi-Fi: so many hits there must have been
+    if a + b == 0 and sum((r.own or 0.0) * r.n * 2 * 17 for r in rows) >= 30:
         return "deaf"
     looks = sum(r.n * sum(v is not None for v in r.a) for r in rows)
     stuck = max(a, b) >= .9 * looks and min(a, b) < .6 * looks      # a data line that says 1
-    return "disagree" if stuck or a + b >= 200 and min(a, b) < DEAFER * max(a, b) else ""
+    return "disagree" if stuck or a + b >= 200 and min(a, b) < DEAFER * max(a, b) \
+        or not min(a, b) and max(a, b) >= 60 else ""
+
+
+def signals(rows: Sequence[Row], usual: float = .0008) -> bool:
+    """Was anything strong heard at all, with a name or without one? ``usual`` as in
+    :func:`judge`."""
+    heard = [v for r in rows for side in (r.a, r.b) for v in side if v is not None]
+    looks = sum(r.n * sum(v is not None for side in (r.a, r.b) for v in side) for r in rows)
+    return sum(heard) > 0 and sum(heard) >= usual * looks
 
 
 def beat_shows(n: int, channels: int, mains: float = 50.0) -> bool:
@@ -432,6 +442,8 @@ def name_block(b: Block, known: Sequence[int], rows: int) -> Label:
         return say("unknown", MAYBE, *(["narrow"] if clear else []))
     beat, bell = b.beat is not None and b.beat <= .60, b.flat <= .56
     table = b.flat >= .66 and b.off <= 1.6 and b.width <= 25
+    if table and b.width >= 15 and b.wifi in known:
+        beat = False                                # the pictures of a video come evenly as well
     if (38 <= b.middle <= 70 and .10 <= b.top <= .56 and b.peak <= .62 and b.around <= .5 * b.top
             and (beat or not table)):
         if beat:
@@ -439,7 +451,7 @@ def name_block(b: Block, known: Sequence[int], rows: int) -> Label:
                        *(["bell"] if bell else []))
         if bell and b.top >= .15 and b.beat is not None and b.beat < .75:
             return say("oven", MAYBE, "bell")
-    if b.beat is not None and b.beat <= .45:
+    if beat and b.beat <= .45:
         return say("unknown", MAYBE, "beat")
     if b.wifi and (b.off <= 2.1 or b.width > 25):
         fits = [c for c in known if abs(centre(c) - b.middle) <= 2

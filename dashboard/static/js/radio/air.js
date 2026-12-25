@@ -220,6 +220,7 @@
     R.text(at.none, now.state === "ok" || now.state === "off" ?
       "Names come about 15 seconds after the start." : "No names now.");
     show(at.none, !items.length);
+    R.text(at.note, now.note || ""); show(at.note, !!now.note);
     show(at.side, !!items.length || !at.picture.hidden);
     var high = at.side.offsetHeight;
     if (high > tallest) { tallest = high; at.side.style.minHeight = high + "px"; }    /* never shorter again */
