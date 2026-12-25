@@ -228,7 +228,7 @@ class Program:
             self._addition(up)
 
     def _addition(self, up: float) -> None:
-        if up >= 0.4 + 30 * self.guards:
+        if up >= 0.4 + 30 * self.guards and not (self.rules.get("no_answer") and self.guards):
             self.guards += 1
             self.status()
         if self.on and self.board.t >= self.on_at + 10 * (self.rounds + 1):
@@ -886,6 +886,22 @@ def test_stops_when_the_board_is_not_there(lab):
     assert "Is its cable plugged in?" in work.progress["said"][-1]
 
 
+def test_stops_when_the_cable_is_in_the_other_socket(lab, tmp_path):
+    mods = lab.modules()
+    port = os.path.basename(os.path.realpath(lab.world / "port"))
+    usb = tmp_path / "usb/1-1"
+    (usb / "1-1:1.0").mkdir(parents=True)
+    (tmp_path / "tty" / port).mkdir(parents=True)
+    (tmp_path / "tty" / port / "device").symlink_to(usb / "1-1:1.0")
+    for maker, own in (("1a86\n", False), ("303a\n", True)):
+        (usb / "idVendor").write_text(maker)
+        assert mods.kit.own_usb(str(lab.world / "port"), str(tmp_path / "tty")) is own
+    assert not mods.kit.own_usb(str(lab.world / "port"))
+    lab.patch.setattr(mods.kit, "own_usb", lambda port: True)
+    work = lab.work(mods)
+    assert not work.run() and "the other one" in work.progress["said"][-1]
+
+
 def test_stops_when_the_addition_is_there_already(lab):
     lab.run()
     assert lab.good
@@ -928,7 +944,7 @@ def test_loader_may_differ_where_the_memory_kind_stands(lab_with_build):
 
 @pytest.mark.parametrize("new, sentence", [
     (NEW[:-40], "not whole"), (image("OLD-PROGRAM"), "not whole"),
-    (image("NEW-PROGRAM", ROOM), "too big")])
+    (image("NEW-PROGRAM", ROOM), "too big")], ids=["cut off", "nothing joined", "large"])
 def test_stops_when_the_new_program_is_not_right(lab, new, sentence):
     (lab.world / "new.image").write_bytes(new)
     stops(lab, sentence)
@@ -943,14 +959,21 @@ LOCKED = (*TWO_PLACES[:3], (*TWO_PLACES[3], 1))
     (memory(rows=TWO_PLACES[:1] + TWO_PLACES[2:]), "room for one program only"),
     (memory(rows=LOCKED), "encrypted"),
     (memory(second=b"something else"), "something that I do not know"),
-    (memory(switch=row(1) + row(2, 0)), "about to change its program"),
     (memory()[:TABLE_AT] + b"\xff" * 0xC00 + memory()[TABLE_AT + 0xC00:], "laid out"),
     (memory()[:0x8000 + 40] + b"\x01" + memory()[0x8000 + 41:], "laid out"),
     (memory(old=b"OLD-PROGRAM" + OLD), "laid out"),
-])
+], ids=["one place", "no switch", "encrypted", "strange second place", "no table",
+        "broken table", "no program"])
 def test_stops_at_a_chip_that_it_does_not_understand(lab, chip, sentence):
     lab.flash(chip)
     stops(lab, sentence)
+
+
+def test_stops_when_the_board_is_about_to_change_its_own_program(lab):
+    lab.flash(memory(second=image("HIS-NEXT-PROGRAM"), switch=row(1) + row(2, 0)))
+    said = lab.run()
+    assert not lab.good and "about to change its program by itself" in said[-1]
+    assert not lab.writes()
 
 
 def test_stops_when_the_board_changes_before_the_write(lab):
@@ -1143,6 +1166,20 @@ def test_killed_before_the_copy_is_noted(lab):
     assert code == 0 and lab.mode() == "old", said
 
 
+def test_killed_while_it_copies_and_started_again(lab):
+    """The board then still waits in its loader, silent, and nothing has been noted yet."""
+    work = lab.work()
+
+    def dead(*_) -> None:
+        raise Killed
+    work.starts_in = dead
+    with pytest.raises(Killed):
+        work.run()
+    assert lab.mode() == "loader"
+    said = lab.run()
+    assert lab.good, said
+
+
 def test_an_accident_with_another_board_changes_nothing(lab):
     lab.run(die_at="trial")
     chip = lab.chip()
@@ -1249,18 +1286,44 @@ def hold(lab, port: Path, name: str, until: str = "") -> subprocess.Popen:
     return p
 
 
-def test_a_dashboard_that_knows_the_wish_gives_the_port_free(lab):
+BRIDGE = """import sys, time
+from dataclasses import replace
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+from core.config import Config
+from dashboard.esp_bridge import EspBridge
+config = replace(Config(), root=Path(sys.argv[3]), esp_serial_port=sys.argv[1])
+bridge = EspBridge(config, reconnect_delay=0.1)
+bridge.start()
+print("open", flush=True)
+time.sleep(120)
+"""
+
+
+def test_the_real_bridge_of_the_dashboard_gives_the_port_and_takes_it_back(lab):
     mods = lab.modules()
-    wish = lab.root / "data/state/serial_wanted.json"
-    p = hold(lab, lab.world / "port", "dashboard.py", str(wish))
+    port, wish = lab.world / "port", lab.root / "data/state/serial_wanted.json"
+    path = lab.home / "dashboard_bridge.py"
+    path.write_text(BRIDGE)
+    p = subprocess.Popen([sys.executable, str(path), str(port), str(TREE), str(lab.root)],
+                         stdout=subprocess.PIPE, text=True)
+
+    def held(wanted: bool) -> bool:
+        end = time.monotonic() + 60
+        while bool(mods.back.holders(str(port))) != wanted and time.monotonic() < end:
+            time.sleep(0.05)
+        return bool(mods.back.holders(str(port)))
     said = []
-    lent = mods.back.Lent(lab.root, str(lab.world / "port"), said.append)
+    lent = mods.back.Lent(lab.root, str(port), said.append)
     try:
+        assert held(True)
         lent.take()
-        note = json.loads(wish.read_text())
-        assert note[str(lab.world / "port")]["pid"] == os.getpid() and not said
+        assert not held(False) and json.loads(wish.read_text())[str(port)]["pid"] == os.getpid()
+        with mods.back.Line(str(port)):
+            time.sleep(0.5)                # it does not come back while we need the port
+        assert not held(False)
         lent.give()
-        assert not wish.exists() and not said
+        assert held(True) and not wish.exists() and not said
     finally:
         p.kill()
         p.wait()

@@ -73,6 +73,7 @@ If nothing helps, pull the cable of the board and plug it in again.
 | Your board has room for one program only | the kit cannot help: it never replaces your program |
 | The files of this kit are not the tested ones | `deploy/esp-guard` was changed; bring back the version from the repository |
 | Your board was not at ease while I listened | wait some minutes, start again |
+| The cable is in the USB socket of the chip itself | the board has two sockets: use the one marked COM or UART |
 | The board does not answer | hold BOOT, press RESET, let go of both, start again |
 | The box gets too little power | put it on its charger, start again |
 | A scan is running | wait until it has ended |

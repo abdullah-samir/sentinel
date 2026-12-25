@@ -467,6 +467,16 @@ def find_projects(root: Path) -> List[Path]:
     return found
 
 
+def own_usb(port: str, tree: str = "/sys/class/tty") -> bool:
+    """Does the cable sit in the USB socket of the chip itself? The addition never speaks there."""
+    device = os.path.basename(os.path.realpath(port))
+    try:
+        maker = Path(f"{tree}/{device}/device/../idVendor").read_text(encoding="ascii")
+    except (OSError, ValueError):
+        return False
+    return maker.strip() == "303a"         # Espressif
+
+
 def tool(*names: str) -> str:
     for name in names:
         path = os.path.expanduser(name) if "/" in name else shutil.which(name)
@@ -627,8 +637,8 @@ class Work:
         """The last try ended in the middle: power, a cable, a dead process."""
         stage = self.board.get("stage")
         if stage == "write":
-            self.say("Last time it stopped while writing. Your old program is still there and "
-                     "running. I begin again from the start.")
+            self.say("Last time it stopped while writing. Your old program is still there. I begin "
+                     "again from the start.")
         elif stage in ("trial", "keep"):
             self.say("Last time it stopped in the middle of the trial. First I put your old "
                      "program back.")
@@ -690,6 +700,10 @@ class Work:
         if not os.access(self.port, os.R_OK | os.W_OK):
             raise b.Stop("You may not use the port of the board. Start this as the user that "
                          "Sentinel runs as.")
+        if own_usb(self.port):
+            raise b.Stop("The cable is in the USB socket of the chip itself, and the addition "
+                         "speaks only on the other one (often marked COM or UART). Plug it in "
+                         "there, then start this again.")
 
     def rescue_folder(self, esptool: str) -> None:
         """All that the way back needs, before anything can go wrong; and it has to answer."""
@@ -739,9 +753,11 @@ class Work:
         self.lent.take()
         with b.Line(self.port) as line:
             talk = b.Talk(line, self.stopping)
-            if not talk.heartbeat(60):
-                raise b.Stop("I do not hear your board: no heartbeat for a minute. Pull its cable, "
-                             "plug it in again, wait a minute, then start this again.")
+            if not talk.heartbeat(20):
+                line.restart()             # a kit that was killed may have left it in its loader
+                if not talk.heartbeat(60):
+                    raise b.Stop("I do not hear your board: no heartbeat for a minute. Pull its "
+                                 "cable, plug it in again, wait a minute, then start this again.")
             steps = self.intervals(self.heartbeats(talk, 32))
             self.habits.period = round(statistics.median(steps))
             beats: List[b.Said] = []
