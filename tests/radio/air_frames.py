@@ -53,7 +53,7 @@ class Air:
         energy on the ``full`` band in this share of the looks. ``quiet``: not even the evening.
         The radios: ``one_dead`` does not answer, one is ``stuck`` at "yes", both are ``deaf``.
         The board's setting: ``narrow`` (three channels) or ``wide`` (100 channels). Anything
-        else replaces a field of the frame (``passes=...`` comes last, so damage it by hand)."""
+        else replaces a field of the finished frame."""
         busy = {ch: 0.0 if quiet else .02 if ch in ANNOUNCING else .001 for ch in range(1, 101)}
         for on, middle, reach, share in ((own_wifi and not quiet, 37, 9, .03),
                                          (download, 7 + 5 * (download or 0), 9, .6),
@@ -116,7 +116,7 @@ def absurd() -> Dict[str, Any]:
     """A frame whose numbers cannot be, but whose rest is sound: a row without them."""
     good = Air(1).frame(quiet=True)
     good["modules"][0]["hits"] = [
-        {"ch": 6, "hits": 10 ** 9}, {"ch": 7, "hits": -7}, {"ch": 8, "hits": 1e30},
-        {"ch": 9, "hits": None}, {"ch": -1, "hits": 3}, {"ch": "6", "hits": 1}, {"ch": 82,
-                                                                               "hits": 2}, 7]
+        {"ch": 6, "hits": 99_999}, {"ch": 7, "hits": -7}, {"ch": 8, "hits": 1e30},
+        {"ch": 9, "hits": None}, {"ch": 10, "hits": 10 ** 9}, {"ch": -1, "hits": 3},
+        {"ch": "6", "hits": 1}, {"ch": 82, "hits": 2}, 7]
     return good

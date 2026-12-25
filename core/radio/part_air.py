@@ -38,7 +38,7 @@ BROKEN = 5                                 # answers in a row that cannot be use
 AGAIN = {"busy": 1.0, "in use": 5.0, "few": 10.0, "silent": 10.0, "no answer": 30.0}
 RESTARTS = 2                               # of the board while it runs, then it ends
 EXAMPLE = 60.0                             # seconds
-ROWS_MIN = 40                              # ... and rows in it; one a second is the most
+ROWS_MIN = 40                              # ... and rows in it: busy air brings one in 1.2 s
 SHOWN = 20.0                               # how long the end of an example stands there
 _FILE = re.compile(r"(quiet|download|music|oven|other)-\d{8}-[0-9a-f]{6}\.json")
 # why an example came to nothing, by the reason why there were no rows; else "in use"
@@ -174,7 +174,7 @@ class AirPart(Part):
 
     def _see_restarts(self, mono: float) -> None:
         """After a restart the board is asked again at once: an answer that was on its way is
-        lost, and that is no fault. After the second one the picture is suspected itself."""
+        lost, and that is no fault. After the second one the picture itself is suspected."""
         more = self.box.board.restarts - self._restarts
         if not more:
             return
@@ -312,8 +312,8 @@ class AirPart(Part):
         elif mono >= e["until"]:
             if mono - e["last"] > HOLE + EVERY:
                 self._fail_example("silent")
-            elif len(e["rows"]) < ROWS_MIN:        # the radios had to be shared
-                self._fail_example("in use")
+            elif len(e["rows"]) < ROWS_MIN:
+                self._fail_example("slow")
             else:
                 self._store_example()
 

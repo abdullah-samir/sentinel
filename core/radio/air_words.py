@@ -201,6 +201,7 @@ NOT_SAVED = {
     "radios": "Not saved: the two radios on the sensor board do not answer.",
     "few": "Not saved: the board is set to a few channels only.",
     "in use": "Not saved: something else needed the radios.",
+    "slow": "Not saved: the sensor board was too busy. Try again.",
     "changed": "Not saved: the board was set to other channels meanwhile.",
     "disk": "Not saved: the disk is full.",
     "file": "Not saved: the file could not be written.",

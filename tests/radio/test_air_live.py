@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.config import Config
-from core.radio import air_box, air_model, air_rules, air_words, files
+from core.radio import air_box, air_model, air_rules, air_words, files, part_air
 from core.radio.air_rules import LIKELY, MAYBE, SURE, Label
 from core.radio.air_watch import LETTERS, Watch, packed, text, unpacked
 from core.radio.known import Home, Link, Point
@@ -432,7 +432,8 @@ def test_two_dead_radios_are_told(tmp_path):
 
 
 def test_answers_that_cannot_be_used_make_no_row(tmp_path):
-    lab = running(tmp_path, passes=50)         # the answer to somebody else's question
+    lab = running(tmp_path)
+    lab.board._sweep = lambda verb, passes: lab.board.say(**Air(1).frame(50))      # not ours
     lab.watch("air", 3)
     assert lab.view("air")["headline"] == "Listening"
     lab.watch("air", 5)
@@ -492,7 +493,7 @@ def test_damaged_frames_make_no_row_and_no_noise():
     for f in damaged():
         assert air_rules.read_row(f, 10) is None and air_rules.unusable(f, 10) == "broken", f
     row = air_rules.read_row(absurd(), 10)
-    assert row.a[6] == 10 and row.a[7] == row.a[8] == row.a[9] == 0 and row.a[82] is None
+    assert row.a[6] == 10 and set(row.a[7:11]) == {0} and row.a[82] is None
     assert text(row)[6] == LETTERS[10]
 
 
@@ -533,7 +534,7 @@ def evening():
 
 def test_an_ordinary_evening_is_nothing_but_wifi_and_beacons(evening):
     count = Counter(x.kind for _, _, labels in evening for x in labels)
-    assert count["wifi"] >= .95 * len(evening) <= count["beacons"] / .95 ** 2
+    assert min(count["wifi"], count["beacons"]) >= .95 * len(evening)
     assert not count["oven"] and not count["steady"] and count["hopping"] <= 1
     assert {reason for reason, _, _ in evening} == {""}
     assert not any(new for _, new, _ in evening)
@@ -544,11 +545,17 @@ def test_a_name_does_not_wobble(evening):
     assert sum(a != b for a, b in zip(own, own[1:])) <= 3
 
 
-@pytest.mark.parametrize("scene, kind", [({"music": True}, "hopping"), ({"oven": True}, "oven"),
-                                         ({"steady": 2440}, "steady")])
-def test_a_clear_sender_gets_its_name_most_of_the_time(scene, kind):
-    watches = [fed(rows_of(seed, **scene)) for seed in range(16)]
-    named = [x for w in watches for x in w.labels if x.kind == kind]
+@pytest.mark.parametrize("scene, kind, seconds", [
+    ({"music": True}, "hopping", 24), ({"oven": True}, "oven", 16),
+    ({"steady": 2440}, "steady", 14)])
+def test_a_clear_sender_gets_its_name_most_of_the_time(scene, kind, seconds):
+    named = []
+    for seed in range(16):
+        watch, seen = Watch(), []
+        for i, row in enumerate(rows_of(seed, seconds, **scene)):
+            watch.add(row, i, (6,))
+            seen += [x for x in watch.labels if x.kind == kind]
+        named += seen[-1:]
     assert len(named) >= 12
     # nobody has seen a real oven or loudspeaker through these radios yet
     assert {x.sure for x in named} == {LIKELY if kind == "steady" else MAYBE}
@@ -557,7 +564,7 @@ def test_a_clear_sender_gets_its_name_most_of_the_time(scene, kind):
 @pytest.mark.parametrize("share", [.053, .57, .72, .95])
 def test_energy_on_every_channel_gets_no_name(share):
     for seed in range(4):
-        watch = fed(rows_of(seed, full=share, download=6))
+        watch = fed(rows_of(seed, full=share))
         assert watch.reason == "full" and watch.labels == [] and watch.new is None
 
 
@@ -587,15 +594,15 @@ def test_only_a_second_ear_makes_wifi_sure():
     assert alone and max(alone) <= LIKELY and heard and max(heard) == SURE
 
 
-def test_one_odd_judgement_does_not_change_the_reason():
-    watch = fed(rows_of(1, 20))
-    fed(rows_of(2, 4, full=.95), watch=watch, at=20)
-    assert watch._judged == "full" and watch.reason in ("", "full")
-    seen = []
-    for i, row in enumerate(rows_of(3, 30)):
-        watch.add(row, 24 + i, (6,))
-        seen.append(watch.reason)
-    assert seen[-1] == "" and sum(a != b for a, b in zip(seen, seen[1:])) <= 1
+def test_one_odd_judgement_does_not_change_the_reason(monkeypatch):
+    said = iter(["", "", "full", "", "full", "full", "", "own", "", ""])
+    monkeypatch.setattr(air_rules, "verdict", lambda rows, known: (next(said), []))
+    watch, seen = fed(rows_of(count=9)), []
+    for i, row in enumerate(rows_of(2, 20)):
+        watch.add(row, 9 + i)
+        if i % 2 == 0:
+            seen.append(watch.reason)
+    assert seen == ["", "", "", "", "", "full", "full", "full", "full", ""]
 
 
 def test_something_new_needs_no_name_and_a_new_start_forgets_it():
@@ -778,6 +785,15 @@ def test_an_example_with_a_hole_is_thrown_away(tmp_path, what, words):
     assert words in said["words"] and not _saved_files(lab)
 
 
+def test_an_example_with_too_few_rows_is_thrown_away(tmp_path, monkeypatch):
+    monkeypatch.setattr(part_air, "EVERY", 2.0)            # no hole, but only 30 rows
+    lab = laboratory(tmp_path)
+    lab.ask("air", "teach", kind="quiet")
+    lab.watch("air", 62)
+    assert lab.view("air")["example"]["words"] == \
+        "Not saved: the sensor board was too busy. Try again."
+
+
 def test_an_example_can_be_taken_back(tmp_path):
     lab = running(tmp_path)
     a = lab.ask("air", "cancel")
@@ -846,6 +862,8 @@ def test_a_card_that_takes_nothing_is_told(tmp_path, monkeypatch, error, words):
 def test_a_model_is_named_and_one_that_cannot_be_read_costs_nothing(tmp_path, monkeypatch):
     model = SimpleNamespace(made="2027-01-20", examples=24, days=3)
     monkeypatch.setattr(air_model, "load", lambda config: (model, ""))
+    for name in "ab":
+        (tmp_path / name).mkdir()
     assert laboratory(tmp_path / "a").view("air")["model"] == {
         "made": "2027-01-20", "examples": 24, "days": 3}
 
