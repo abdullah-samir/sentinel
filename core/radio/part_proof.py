@@ -59,7 +59,8 @@ class ProofPart(Part):
         self.book = Book(self.tie, self.mine, lambda: self.box.home().names)
         self.habits: Dict[str, deauth.Habit] = {}
         self.offset = 0.0                              # time of day minus steady seconds
-        self.began: Optional[float] = None             # steady: the first line of the board
+        self._started = 0.0                            # steady: this part ...
+        self.began: Optional[float] = None             # ... and the first line of the board
         self._silences: Deque[List[float]] = deque(maxlen=SILENCES)    # [from, to]
         self._talking = False
         # what came from the board
@@ -145,7 +146,7 @@ class ProofPart(Part):
     # ----------------------------------------------------------------------- #
     def start(self) -> None:
         now, mono = self.box.now(), self.box.mono()
-        self.offset = now - mono
+        self.offset, self._started = now - mono, mono
         data = self.box.load("proof", {})
         data = data if isinstance(data, dict) and data.get("v") == 1 else {}
         self.book.load(data.get("incidents"), self.offset, mono)
@@ -435,7 +436,8 @@ class ProofPart(Part):
                 self._connected) or any(
             p.last is not None and mono - p.last <= PAUSE
             for b, p in self._passports.items() if b not in away)
-        listened = self._beacons_at if self._beacons_at is not None else self.began or mono
+        listened = self._beacons_at if self._beacons_at is not None else \
+            self.began if self.began is not None else self._started
         for c in sorted(absent, key=lambda c: -c.first):
             copy = any(x.kind == SECOND and x.running(mono) and x.level != "note"
                        for x in self.book.cases)
@@ -574,7 +576,7 @@ class ProofPart(Part):
             others=self.book.ledger.others(mono - DAY), cleared=self.book.cleared(),
             today=today, heard_s=self._heard_s(mono + self.offset, today["last"]),
             hindrance=hindrance, why=why,
-            can_clear=any(c.finished for c in cases), a=around)
+            can_clear=any(c.over(mono) for c in cases), a=around)
 
     def _around(self, mono: float, last_attack: Optional[float] = None) -> words.Around:
         board = self.box.board
@@ -674,7 +676,7 @@ class ProofPart(Part):
     def act(self, verb: str, args: dict, by: str) -> Answer:
         mono = self.box.mono()
         if verb == "clear":
-            if not self.book.clear():
+            if not self.book.clear(mono):
                 return Answer(False, words.NOTHING_TO_CLEAR)
             self._store(mono)
             return Answer(True, words.CLEARED)
@@ -707,7 +709,8 @@ class ProofPart(Part):
         heard = max(0.0, end - begin) - sum(
             max(0.0, min(end, b) - max(begin, a)) for a, b in self._silences)
         around, book = self._around(mono), self.book
-        cases = [c for c in book.cases if c.first <= until and c.last >= since]
+        cases = [c for c in book.cases if c.first <= until
+                 and (c.last >= since or c.running(mono))]
         rows = []
         for r in book.ledger.rows(since, until):
             odd = [c for c in cases if c.apart and c.source == r.source and r.source]
@@ -770,6 +773,8 @@ def _verdicts(data: Any, offset: float) -> Dict[str, deauth.Verdict]:
             bssid, r["verdict"], **{k: protocol.whole(r.get(k), 0, 10 ** 7) or 0 for k in (
                 "frames", "compared", "fitting", "broadcast", "odd")},
             weaker=protocol.whole(r.get("weaker"), -200, 200),
+            **{k: None if (at := number(r.get(k))) is None else at - offset
+               for k in ("odd_first", "odd_last")},
             signs=[s for s in deauth.SIGNS if isinstance(signs, list) and s in signs],
             one_row=r["one_row"] if isinstance(r.get("one_row"), bool) else None,
             first=first - offset, last=last - offset)

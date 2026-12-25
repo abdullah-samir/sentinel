@@ -92,6 +92,10 @@ class Incident:
     def finished(self) -> bool:
         return self.ended is not None
 
+    def over(self, now: float) -> bool:
+        """May it be put away? An access point that stays away may be gone for good."""
+        return self.ended is not None or self.kind == AWAY and now - self.first > AGAIN
+
 
 def _numbers(v: deauth.Verdict) -> Dict[str, Any]:
     return {"compared": v.compared, "odd": v.odd, "fitting": v.fitting, "weaker": v.weaker,
@@ -336,6 +340,8 @@ class Book:
 
     def _touch(self, case: Incident, now: float, scan: bool = False) -> None:
         """One more alarm for this case: it goes on, also when it was over or cleared."""
+        if case.kind == SECOND and now - case.last > AGAIN:       # it was away meanwhile
+            case.first = now
         case.count, case.last = case.count + 1, max(case.last, now)
         case.scan = case.scan or scan
         self._on_again(case)
@@ -481,6 +487,7 @@ class Book:
             return
         case.first = case.last = since
         case.verdict, case.level, case.how = GONE, "warn", ""
+        case.told = "" if case.told == "back" else case.told      # that it is gone again is news
         self._on_again(case)
         self.dirty = True
 
@@ -570,16 +577,18 @@ class Book:
         until = min(now, v.last if v.odd_last is None else v.odd_last)
         case = next((c for c in reversed(self.cases) if c.apart and c.source == source
                      and since - c.last <= AGAIN and c.first - until <= AGAIN), None)
-        if case is not None and case.seen and until <= case.last + 1:
+        if case is not None and case.seen and (until <= case.last + 1 or by == "scan"
+                                               and since <= case.last + PAUSE):
             return                         # the board still keeps what was cleared already
         young = self.episodes.get(source)
         if young is not None and (young.checked is not None or until - young.first > PAUSE
-                                  or since > young.last + JOIN):
+                                  or since > young.last + JOIN or until < young.first - JOIN):
             young = None                   # the access point was busy before
         recent = self._recent.get(source, ())
         if case is None:
             case = self._add(DISCONNECT, source, since, apart=True, level="warn", by=by, count=0)
-            case.count = young.count if young else sum(1 for t in recent if t >= since - 1)
+            case.count = young.count if young else sum(
+                1 for t in recent if since - 1 <= t <= until + JOIN)
             self.ledger.move(source, now, case.count)
         elif young is not None and not case.running(now):
             case.count += young.count
@@ -652,9 +661,9 @@ class Book:
     def cleared(self) -> List[Incident]:
         return sorted((c for c in self.cases if c.seen), key=lambda c: -c.last)
 
-    def clear(self) -> int:
+    def clear(self, now: float) -> int:
         """Put away what is over; what still goes on stays."""
-        over = [c for c in self.cases if c.finished and not c.seen]
+        over = [c for c in self.cases if c.over(now) and not c.seen]
         for c in over:
             c.seen, self.dirty = True, True
         return len(over)

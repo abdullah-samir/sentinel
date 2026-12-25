@@ -258,7 +258,7 @@ def test_a_cleared_attack_is_remembered_for_a_day():
     for n in range(30):
         book._add("disconnect", "", 100.0 + n)
     book.turn(3600.0)
-    book.clear()
+    book.clear(3600.0)
     book.turn(3601.0)
     assert attack in book.cases and len(book.cases) == 11
     assert book.today(3601.0)["attack"] == 1

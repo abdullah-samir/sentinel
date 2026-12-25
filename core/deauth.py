@@ -165,18 +165,30 @@ def judge(rows: Iterable[Tuple[float, Optional[int], int, bytes]],
         for part in frames.values():
             part.sort(key=lambda f: f.at)
     return {sender: _judge(sender, f["sent"], _one_clock(f["beacons"]), f["others"],
-                           clocks(f["beacons"]), usual.get(sender) or Usual())
+                           clocks(f["beacons"]), usual.get(sender) or Usual(),
+                           _before(f["beacons"]))
             for sender, f in heard.items() if f["sent"]}
 
 
+def _before(beacons: List[Frame]) -> List[Frame]:
+    """The beacons of the clock that ran before the one to compare with (or after it): the
+    access point was restarted in these seconds. [] when there is one clock, or two at once."""
+    groups = [g for g in _by_clock(beacons) if len(g) >= 3]
+    return groups[1] if len(groups) > 1 and clocks(beacons) == 1 else []
+
+
 def _judge(sender: str, sent: List[Frame], beacons: List[Frame], others: List[Frame],
-           running: int, usual: Usual) -> Verdict:
+           running: int, usual: Usual, before: List[Frame]) -> Verdict:
     out = Verdict(sender, frames=len(sent), first=sent[0].at, last=sent[-1].at,
                   broadcast=sum(1 for k in sent if k.receiver == _BROADCAST),
                   receivers=dict(Counter(k.receiver for k in sent).most_common()),
                   reasons=dict(Counter(k.reason for k in sent if k.reason).most_common(4)))
     new = _without_repeats(sent)
     says = _compare(new, beacons)
+    if before:                                       # what fits the other clock's row is its own
+        between = sorted((before[0].at, before[-1].at, beacons[0].at, beacons[-1].at))[1:3]
+        says = [True if a or b else None if between[0] <= k.at <= between[1] else a
+                for k, a, b in zip(new, says, _compare(new, before))]
     fits = [k for k, fit in zip(new, says) if fit]
     odd = [k for k, fit in zip(new, says) if fit is False]
     out.fitting, out.odd, out.compared = len(fits), len(odd), len(fits) + len(odd)
@@ -185,7 +197,7 @@ def _judge(sender: str, sent: List[Frame], beacons: List[Frame], others: List[Fr
     # A few that break out beside many that fit are a group of their own.
     group = odd if len(odd) >= _MIN_FRAMES else _stuck(sent) or sent
     apart = group is not sent
-    broken = apart or _no_room(new, beacons)
+    broken = apart or not before and _no_room(new, beacons)
     out.weaker = _gap(group, fits if apart else [], beacons, usual)
     out.strength_gap = None if out.weaker is None else abs(out.weaker)
     to_all = sum(1 for k in group if k.receiver == _BROADCAST)
@@ -301,13 +313,15 @@ def _no_room(kicks: List[Frame], beacons: List[Frame]) -> bool:
     were its own, however well somebody else chose the numbers."""
     if len(beacons) < 3 or any(b.at - a.at > _MAX_GAP for a, b in zip(beacons, beacons[1:])):
         return False
-    grown = sum(max(0, _step(a.number, b.number)) for a, b in zip(beacons, beacons[1:]))
-    time = beacons[-1].at - beacons[0].at
-    if time <= 0:
-        return False
-    free = grown - round(time / _BEACON_EVERY)
+    pairs = [(b.at - a.at, _step(a.number, b.number)) for a, b in zip(beacons, beacons[1:])]
+    every = median(gap for gap, _ in pairs)          # its own: an owner may set another one
+    if every <= 0 or any(step < 0 for _, step in pairs):
+        return False                                 # its count began anew
+    # In a pause (it was busy elsewhere, its Wi-Fi was off) nobody knows how many it sent.
+    free = sum(step - (round(gap / every) if gap <= 5 * every else 1) for gap, step in pairs)
     used = {k.number for k in kicks if beacons[0].at < k.at < beacons[-1].at}
-    return len(used) >= free + _LATE + _MIN_FRAMES + grown / time * _BEACON_EVERY
+    speed = sum(step for _, step in pairs) / (beacons[-1].at - beacons[0].at)
+    return len(used) >= free + _LATE + _MIN_FRAMES + speed * every
 
 
 def _gap(group: List[Frame], own: List[Frame], beacons: List[Frame],
