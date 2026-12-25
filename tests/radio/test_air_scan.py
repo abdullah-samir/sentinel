@@ -641,8 +641,8 @@ def test_names_from_a_file_are_escaped():
 
 def test_the_words_promise_nothing(world):
     """No "free", no advice about a channel, no strength in dBm, in every text of this file."""
-    texts = [mod.NOT_LOOKED, mod.ONE_LOOK, mod.LONG_LOOKS, mod.NO_LINK, mod.NO_ANSWER, mod.IN_USE, mod.STOPPED,
-             mod.CHANGED,
+    texts = [mod.NOT_LOOKED, mod.ONE_LOOK, mod.LONG_LOOKS, mod.NO_LINK, mod.NO_ANSWER, mod.IN_USE,
+             mod.STOPPED, mod.CHANGED,
              *mod.UNUSABLE.values(), *(t for row in mod.DISTURBERS.values() for t in row),
              AirRecogniser.manifest.description]
     for scene in ({}, {"quiet": True}, {"full": .6}, {"stuck": True}):

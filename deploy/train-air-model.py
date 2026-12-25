@@ -62,7 +62,8 @@ def read_example(path: Path) -> Optional[Example]:
         return None
     known = data.get("known") if isinstance(data.get("known"), list) else []
     windows = tuple(rows[i - WINDOW:i] for i in range(WINDOW, len(rows) + 1, STEP))
-    return Example(data["kind"], data["day"], tuple(c for c in known if type(c) is int and 1 <= c <= 13), windows,
+    known = tuple(c for c in known if type(c) is int and 1 <= c <= 13)
+    return Example(data["kind"], data["day"], known, windows,
                    tuple(filter(None, map(air_model.features, windows))))
 
 
