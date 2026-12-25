@@ -321,9 +321,11 @@ def compare(heard: Sequence[Heard], hosts: Sequence[Host], *, bssids: Collection
     """The roll call.
 
     ``heard``: everybody on the own access points. ``hosts``: one entry for each DEVICE in the
-    scan's list, not for each address, and without the Pi. ``bssids``: the own access points. ``main``: addresses and names that surely belong to the
-    network the scan asked. ``aired``: access points whose beacons were heard. ``router``: its
-    MAC. ``own_radios``: the Pi's. ``shared``: MAC -> how many hosts a repeater answers for."""
+    scan's list, not for each address, and without the Pi. ``bssids``: the own access points.
+    ``main``: addresses and names that surely belong to the network the scan asked. ``aired``:
+    access points whose beacons were heard. ``router``: its MAC. ``own_radios``: the Pi's.
+    ``last_ip``: MAC -> its address in the address book. ``shared``: MAC -> how many hosts a
+    repeater answers for."""
     call, shared = Call(), dict(shared or {})
     aired = {*aired, *(s.mac for s in heard if s.itself and s.mac == s.bssid)}
     present = [s for s in heard

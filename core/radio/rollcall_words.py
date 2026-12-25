@@ -18,7 +18,7 @@ from core.radio import protocol
 from core.radio.files import number
 from core.radio.known import Device, Home, Known
 from core.radio.rollcall_match import DAY_S, Call, Heard, Host, one_cause
-from core.radio.rollcall_run import Lists, reasons
+from core.radio.rollcall_run import Lists, dicts, reasons
 from core.radio.words import signal_word
 
 LEARN_S = 600                              # so long the board has to listen first
@@ -123,9 +123,8 @@ def _row(s: Heard, device: Optional[Device], guess: str, place: str, asked: bool
 
 
 def _named(device: Optional[Device], ip: str, mac: str) -> Dict[str, str]:
-    if device is not None:
-        return {"key": device.key, "name": device.name}
-    return {"key": mac.lower() or ip, "name": ip or mac}
+    name = protocol.text(device.name, 200) if device else ""       # a device can say anything
+    return {"key": device.key if device else mac.lower() or ip, "name": name or ip or mac}
 
 
 def _names(hosts: List[Host], lists: Lists, known: Known, home: Home) -> List[Dict[str, str]]:
@@ -161,7 +160,7 @@ def facts_in(record: Any) -> Optional[Dict[str, Any]]:
     out["apart"], out["more"] = record.get("apart") is True, record.get("more") is True
     rows = record.get("missing")
     out["missing"] = [{**row, "now": False, "scan": raw.get("scan") is True}
-                      for row, raw in zip(_rows(rows, _ROW), _dicts(rows))]
+                      for row, raw in zip(_rows(rows, _ROW), dicts(rows))]
     out["unknown"] = {"n": protocol.whole(said["unknown"].get("n")) or 0,
                       "proven": said["unknown"].get("proven") is True,
                       "list": _rows(said["unknown"].get("list"), ("mac", "maker", "signal"),
@@ -174,12 +173,8 @@ def facts_in(record: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
-def _dicts(value: Any) -> List[dict]:
-    return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
-
-
 def _rows(value: Any, keys: Collection[str], most: int = ROWS_MAX) -> List[Dict[str, str]]:
-    return [{k: protocol.text(r.get(k), 200) for k in keys} for r in _dicts(value)[:most]]
+    return [{k: protocol.text(r.get(k), 200) for k in keys} for r in dicts(value)[:most]]
 
 
 # --------------------------------------------------------------------------- #
@@ -190,11 +185,14 @@ def finish(facts: Dict[str, Any], now: float, *, run: Optional[Mapping[str, Any]
            nobody_asked: bool = False) -> Dict[str, Any]:
     """The complete view, or record. ``run``: {id, at, end, workflow} of the scan it compares
     with. ``source``: whose ears, "live" or "scan". ``deaf``: why nobody listens now
-    (:func:`not_now`). ``guarded``: the radio guard reports unknown devices already.
-    ``nobody_asked``: this run looked for no hosts, so only what was heard counts."""
+    (:func:`not_now`). ``guarded``: the radio guard reports unknown devices already, so here is
+    only their number. ``nobody_asked``: this run looked for no hosts, so only what was heard
+    counts."""
     out = {**_nothing(), **facts}
     if nobody_asked:
         out = {**_nothing(), **{k: out[k] for k in ("heard", "listened", "more")}}
+    if guarded:
+        out["unknown"] = {**out["unknown"], "list": []}
     ended = number((run or {}).get("end")) or now
     headline, level = _headline(out, now - ended, source, guarded)
     return {**out, "state": "ok", "why": deaf, "headline": headline, "level": level,
@@ -222,10 +220,10 @@ def _headline(v: Mapping[str, Any], age: float, source: str, guarded: bool) -> t
             "warn" if v["unknown"]["proven"] else "note"
     if age > OLD_S:
         return f"The scan is {int(age // DAY_S)} days old", "note"
-    if v["missing_n"] + new:
-        return f"{v['missing_n'] + new} here, no\u00a0answer", "note"
-    if both < heard:                       # the others were perhaps not here when it asked,
-        return f"{both} of {heard} heard answered", "none"      # or cannot be told apart
+    if v["missing_n"]:
+        return f"{v['missing_n']} here, no\u00a0answer", "note"
+    if both < heard:                       # the notes say why the others are not to blame
+        return f"{both} of {heard} heard answered", "none"
     # Green is earned: somebody listens now, long enough, and the scan is of today.
     sure = source == "live" and v["listened"]["seconds"] >= LEARN_S and not v["more"] \
         and -60 <= age <= DAY_S
@@ -272,12 +270,16 @@ def _notes(v: Mapping[str, Any], guarded: bool) -> List[str]:
 
 
 def unknown_why(n: int, proven: bool) -> str:
-    """The sentence about unknown devices. ``proven``: all of them sent encrypted data, so they
-    are really connected."""
-    text = "No scan has ever found it. " + (
-        "If it is not yours, change the Wi-Fi password." if proven else
-        "It talks to your access point, but it is not known whether it got in.")
-    return text + (" So many at once: somebody may be making them up." if n > CROWD else "")
+    """The sentence about ``n`` unknown devices. ``proven``: all of them sent encrypted data, so
+    they are really connected."""
+    if n == 1:
+        return "No scan has ever found it. " + (
+            "If it is not yours, change the Wi-Fi password." if proven else
+            "It talks to your access point, but it is not known whether it got in.")
+    return "No scan has ever found them. " + (
+        "If they are not yours, change the Wi-Fi password." if proven else
+        "They talk to your access point, but it is not known whether they got in.") + (
+        " So many at once: somebody may be making them up." if n > CROWD else "")
 
 
 def not_now(why: str, installed: bool) -> str:
@@ -294,7 +296,7 @@ NOT_READABLE = ("unavailable", "Scan not readable",
                 "The saved scan cannot be read. A new roll call replaces it.", "note")
 SWITCHED_OFF = ("off", "Switched off", "Listening all day is switched off in the settings.",
                 "none")
-NOT_BEGUN = ("waiting", "Waiting", "The board has not begun to listen yet.", "none")
+NOT_LISTENING = ("waiting", "Waiting", "The board is not listening at the moment.", "none")
 NOT_KNOWN = ("waiting", "Your Wi-Fi is not known", "The box does not know your Wi-Fi yet.",
              "none")
 
@@ -325,12 +327,9 @@ def spell(seconds: float) -> str:
 def heard_for(listened: Mapping[str, Any]) -> str:
     """How long somebody listened on the own channel. The adapter's time is partly calculated,
     so it is "about". "not known" for a run that does not say."""
-    seconds, by = listened["seconds"], listened["by"]
-    if seconds <= 0:
+    if listened["seconds"] <= 0:
         return "not known"
-    if by != "adapter":
-        return spell(seconds)
-    return f"about {spell(seconds)}" if seconds < 60 else f"about {round(seconds / 60)} min"
+    return ("" if listened["by"] == "board" else "about ") + spell(listened["seconds"])
 
 
 __all__ = ["APART", "ASKED_TWICE", "EARS", "GUESS", "LEARN_S", "NEVER", "RUNNING", "facts_in",

@@ -55,6 +55,11 @@ def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def dicts(value: Any) -> List[dict]:
+    """The rows of a list that are what they should be; [] for anything else."""
+    return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+
 def _dbm(value: Any) -> Optional[int]:
     """"-61" -> -61. None for "" and "-1": then only an access point has spoken to it."""
     try:
@@ -107,17 +112,16 @@ def read_run(run: Mapping) -> Lists:
     out = Lists(nets=run_networks(run))
     _read_times(run, out)
     _read_hosts(run, out)
-    for a in run.get("assets") or ():
-        if isinstance(a, dict):
-            _read_radio(a, out)
+    for a in dicts(run.get("assets")):
+        _read_radio(a, out)
     return out
 
 
 def _read_times(run: Mapping, out: Lists) -> None:
     stats, started = _dict(run.get("stats")), moment(run.get("started_at"))
-    steps = [s for s in stats.get("steps") or () if isinstance(s, dict)]
     if started <= 0:
         return
+    steps = dicts(stats.get("steps"))
     recon = step_time(started, steps, RECON)
     if recon:
         out.asked = asked_times(recon, _dict(_dict(stats.get("recon")).get("stages")))
@@ -173,11 +177,11 @@ def listened(lists: Lists) -> Tuple[float, str]:
     """How many seconds the ears of the run spent on the own channel, and which ear it was:
     "board", "adapter", "both", or "" when nobody heard anything at all. The adapter's time is
     calculated, because it hops over all channels. 0 seconds: this run does not say how long."""
-    took = {ear: until - since for ear, (since, until) in lists.ears.items() if ear in lists.by}
     board, adapter = "board" in lists.by, bool(lists.by - {"board"})
-    seconds = took.pop("board", 0.0) + sum(took.values()) / CHANNELS
-    return seconds, "both" if board and adapter else "board" if board else \
-        "adapter" if adapter else ""
+    took = {ear: until - since for ear, (since, until) in lists.ears.items()}
+    alone = took.pop("board", 0.0)
+    return (alone if board else 0.0) + (sum(took.values()) / CHANNELS if adapter else 0.0), \
+        "both" if board and adapter else "board" if board else "adapter" if adapter else ""
 
 
 # --------------------------------------------------------------------------- #
@@ -219,8 +223,8 @@ def from_table(table: Tuple[List[dict], List[dict]], seconds: float, bssids: Col
 def from_rows(rows: Any) -> List[Heard]:
     """What the live part answers to ``heard``, as :class:`Heard` again."""
     out = []
-    for r in rows if isinstance(rows, list) else ():
-        if isinstance(r, dict) and mac_key(r.get("mac")):
+    for r in dicts(rows):
+        if mac_key(r.get("mac")):
             ears = r.get("ears") if isinstance(r.get("ears"), (list, tuple)) else ()
             out.append(Heard(
                 mac_key(r["mac"]), mac_key(r.get("bssid")), protocol.text(r.get("ssid")),
