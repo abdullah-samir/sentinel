@@ -5,7 +5,7 @@ from __future__ import annotations
 from core.radio import proof_words as words
 from core.radio.proof_incidents import PAUSE, Incident
 from tests.radio import simboard as sim
-from tests.radio.test_proof_live import LOST, Kept, cases, make, part
+from tests.radio.test_proof_live import FOUND, LOST, Kept, cases, events, make, part
 
 
 def router_row(lab) -> dict:
@@ -64,3 +64,20 @@ def test_last_heard_is_only_said_of_a_silent_board():
     assert not words.case(case, words.Around(now, 1.8e9))["when"].startswith("last heard")
     assert words.case(case, words.Around(now, 1.8e9, talking=False))["when"].startswith(
         "last heard")
+
+
+def test_what_was_your_wifi_does_not_become_an_access_point(tmp_path):
+    """The Pi is connected again some seconds before the board hears the router."""
+    lab = make(tmp_path)
+    Kept(lab)
+    lab.run(130)
+    lab.air.scene("router_off")
+    lab.reading = LOST
+    lab.run(60)
+    lab.reading = FOUND
+    lab.run(35)
+    lab.air.router_back(lab.board.now)
+    lab.run(30)
+    (c,) = cases(lab, "gone")
+    assert not c["on"] and c["title"] == "Your Wi-Fi was gone"
+    assert [e["title"] for e in events(lab)] == ["Your Wi-Fi is gone", "Your Wi-Fi is back"]

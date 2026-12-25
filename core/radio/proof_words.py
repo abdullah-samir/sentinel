@@ -246,7 +246,9 @@ def title(i: Incident) -> str:
         return "Many new Wi-Fi names at once"
     if i.kind == DEVICES:
         return "Many alarms about your devices"
-    if i.judged.get("rest"):               # the others are there, or the Pi is connected
+    # "rest": the others are there, or the Pi is connected. The Pi may be back a few seconds before
+    # the board hears it: what the history called "Your Wi-Fi is gone" keeps that name.
+    if i.judged.get("rest") and not (i.ended is not None and i.told):
         return "An access point is not heard" if i.ended is None else "Access point was gone"
     return "Your Wi-Fi is gone" if i.ended is None else "Your Wi-Fi was gone"
 
