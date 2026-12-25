@@ -8,12 +8,14 @@ like the other one, and only its silence beside a busy one gives it away.
 """
 from __future__ import annotations
 
-from typing import Dict, NamedTuple, Optional, Tuple
+from collections import deque
+from typing import Deque, Dict, NamedTuple, Optional, Tuple
 
 from core import esp_link
-from core.radio import band, hearing
+from core.radio import band, hearing, protocol
 
 EVERY = 10.0                               # seconds between two sweeps that are judged
+BEAT_S = 15.0                              # the board's heartbeat comes every five
 DEAF_AFTER, OTHER_HEARS = 3, 10            # sweeps in a row without a hit, while the other one
 #                                            has hits on so many channels
 PASSING = ("everywhere", "disturbed", "unclear")     # speaks about the air of that moment
@@ -53,7 +55,41 @@ class Radios:
     def __init__(self) -> None:
         self._kind = self._words = ""
         self.at: Optional[float] = None    # steady seconds: when they were asked last
+        self.usual: Optional[Tuple[float, float]] = None     # Wi-Fi frames a second: the range
         self._empty: Dict[int, int] = {}   # radio -> sweeps in a row without a hit
+        self._beats: Deque[Tuple[int, int, float]] = deque(maxlen=7)     # half a minute
+        self._judged: Optional[float] = None
+
+    def beat(self, f: dict, mono: float) -> None:
+        """A heartbeat of the board: how many Wi-Fi frames has it heard by now?"""
+        up, seen = protocol.whole(f.get("uptime_ms")), protocol.whole(f.get("frames_seen"))
+        if up is None or seen is None:
+            return
+        if self._beats and (up <= self._beats[-1][0] or seen < self._beats[-1][1]):
+            self._beats.clear()            # it has begun again
+        self._beats.append((up, seen, mono))
+
+    def frames_s(self, mono: float) -> Optional[float]:
+        """Wi-Fi frames a second in the last half minute."""
+        if len(self._beats) < 2 or mono - self._beats[-1][2] > BEAT_S:
+            return None
+        first, last = self._beats[0], self._beats[-1]
+        return 1000 * (last[1] - first[1]) / (last[0] - first[0])
+
+    def sweep(self, box, f: dict, beacons: Optional[float]) -> None:
+        """A sweep has come. ``beacons``: the share of the router's calls that the Wi-Fi ear
+        beside them heard in the last minute."""
+        mono = box.mono()
+        if box.board.resting is False or (self._judged is not None
+                                          and mono - self._judged < EVERY):
+            return
+        frames_s, usual = self.frames_s(mono), self.usual
+
+        def done(judged: Optional[Judged], _error: Optional[Exception]) -> None:
+            if judged is not None:
+                self.take(judged, mono)
+        if box.job("ears-sweep", lambda: judge(f, beacons, frames_s, usual), done):
+            self._judged = mono
 
     def take(self, judged: Judged, mono: float) -> None:
         kind, words = judged.sweep.kind, judged.sweep.words

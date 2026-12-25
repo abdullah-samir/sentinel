@@ -33,11 +33,40 @@ class Row(NamedTuple):
     sure: bool = True
 
 
+def shown(row: Row) -> int:
+    """The number heard as people see it: the edges of a line can add one or two to it."""
+    return row.heard if share(row) is None else min(row.heard, row.sent)
+
+
 def share(row: Row, known: int = KNOWN) -> Optional[float]:
     """None: too few were due, or more were heard than one access point can send."""
     if row.sent < known or row.heard > TOO_MANY * row.sent + 3:
         return None
     return min(1.0, row.heard / row.sent)
+
+
+class Round:
+    """What the board counted in ten seconds can come in several lines, all with the same
+    uptime. An access point that is missing in one of them is not silent."""
+
+    def __init__(self) -> None:
+        self._lines: Dict[int, Beacons] = {}
+
+    def add(self, said: Beacons) -> Optional[Beacons]:
+        """All of it as one line, None while something is missing."""
+        of = getattr(said, "of", 1)                           # older lines do not number it
+        if of == 1:
+            return said
+        if any(line.uptime_ms != said.uptime_ms for line in self._lines.values()):
+            self._lines = {}                                  # the rest of the last one got lost
+        self._lines[said.part] = said
+        if len(self._lines) < of:
+            return None
+        lines, self._lines = self._lines, {}
+        points = {p.bssid: p for i in sorted(lines) for p in lines[i].points}
+        # ``more`` counts the access points that are not in this one line
+        return replace(said, points=tuple(points.values()), part=0, of=1,
+                       more=max(0, said.more + len(said.points) - len(points)))
 
 
 class Ear:

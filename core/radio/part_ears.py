@@ -8,9 +8,9 @@ check. The Pi's own connection knows a strength only, and the small radios only 
 strong is there.
 
 This file keeps what was counted and decides which case it is. The counting is in
-``ears_math.py``, the check of a minute in ``ears_check.py``, what is usual here in
-``ears_usual.py``, the small radios in ``ears_radios.py``, the words in ``ears_view.py`` and
-``hearing.py``. It never raises an alarm and never touches one.
+``ears_math.py``, the check of a minute in ``ears_check.py`` and ``ears_checks.py``, what is
+usual here in ``ears_usual.py``, the small radios in ``ears_radios.py``, the words in
+``ears_view.py`` and ``hearing.py``. It never raises an alarm and never touches one.
 """
 from __future__ import annotations
 
@@ -18,14 +18,13 @@ from collections import deque
 from statistics import median
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
-from core.radio import ears_view as say
+from core.radio import ears_view as views
 from core.radio import hearing, history, protocol, record
 from core.radio.beacons import Meter
-from core.radio.ears_check import SECONDS, Check, kept_checks
-from core.radio.ears_math import KNOWN, SILENT_S, Ear, Row, share, who_is_silent
-from core.radio.ears_radios import EVERY, Radios, judge
+from core.radio.ears_checks import Checks
+from core.radio.ears_math import KNOWN, SILENT_S, Ear, Round, Row, share, shown, who_is_silent
+from core.radio.ears_radios import Radios
 from core.radio.ears_usual import SLOT_S, Usual, Weaker
-from core.radio.engine import NoAdapter
 from core.radio.files import number
 from core.radio.known import Point
 from core.radio.link import Reading
@@ -39,16 +38,14 @@ MINUTE, STEP = 60.0, 3                     # a new number is shown once a minute
 #                                            when it has moved by so many calls of 100
 FULL_S = 30.0                              # so long without a place in the board's list
 OWN_MAX = 8                                # own access points on one channel
+LINES_S = 60.0                             # a line is due every ten seconds
 OTHERS_LINES = 60                          # lines (ten minutes) for the usual number of others
 LINK_EVERY, LINK_OFTEN = 60.0, 10.0        # seconds between two looks at the Pi's connection
-LINK_FRESH = 15.0                          # a reading proves something so long
-LINK_TALKS_MS = 10_000                     # ... when the router was heard in this time before
+LINK_FRESH = 25.0                          # a reading holds until the next one, even a late one
+LINK_TALKS = 10.0                          # ... when the router was heard in this time before
 LINK_STEP = 3                              # dB; the driver's readings wander by less
 NEAR_DBM = -65                             # the link hears the router so well: not the distance
-SWEEP_PASSES, SWEEP_WITHIN = 8, 20.0       # one sweep belongs to a check, early in it
-REFUSED_S = 600.0                          # so long the page says that no adapter was free
 STORE_EVERY, HOUR = 6 * 3600.0, 3600.0
-CHECKS = 5
 
 
 @part
@@ -58,11 +55,14 @@ class EarsPart(Part):
     def __init__(self, box) -> None:
         super().__init__(box)
         self.ear, self.meter = Ear(), Meter()      # the own access points; all of them
+        self._round = Round()
         self.usual, self.radios = Usual(), Radios()
+        self.checks = Checks(box, self.key, self._router_talks, self._new_check)
         self.weaker: Optional[Weaker] = None
         self.main: Optional[Point] = None          # whose calls make the number
         self.own: List[str] = []                   # the own ones on the board's channel
         self._found: tuple = ()                    # ... and for which home and channel
+        self._line = 0.0                           # when the last line came, or none was due
         # a silence: whose is it?
         self.whose, self._quiet_from = "", None    # "" | "router" | "ear" | "unclear"
         self._others = 0                           # foreign access points in the last line
@@ -70,27 +70,16 @@ class EarsPart(Part):
         self._no_place: Optional[float] = None     # since when the list has had no room
         self._since: Tuple[Optional[float], str] = (None, "")
         # the Pi's connection
-        self.link, self.link_at, self._link_due = None, 0.0, 0.0
-        # the small radios
-        self._beats: Deque[Tuple[int, int, float]] = deque(maxlen=7)    # half a minute
-        self._rate: Optional[Tuple[float, float]] = None      # the usual frames a second
-        self._swept, self._sweep_by = -EVERY, 0.0
-        # the check, and the last ones
-        self.check: Optional[Check] = None
-        self.compare: dict = say.NO_CHECK
-        self.checks: List[dict] = []               # the newest first
-        self._checked: Optional[float] = None      # when the newest was made, if since the start
-        self._refused: Tuple[float, str] = (-REFUSED_S, "")
-        self._quick: Tuple[int, tuple] = (-1, ())
-        # the newest run with an estimate for the adapter
-        self.scan: Optional[dict] = None
-        self._scan_id: Any = None
+        self.link: Optional[Reading] = None
+        self.link_at, self._link_asked = 0.0, -LINK_EVERY
+        self.scan: Optional[dict] = None           # the newest scan's estimate for the adapter
+        self._scanning = False
         # what is shown: taken over once a minute, or when it says something else
-        self._case: Optional[say.Case] = say.START
+        self._case: Optional[views.Case] = views.START
         self._row: Optional[Row] = None
         self._shown: Dict[str, dict] = {}
         self._link_shown: Optional[Reading] = None
-        self._due = {"show": 0.0, "slot": 0.0, "store": 0.0, "rate": 0.0}
+        self._due = {"show": 0.0, "slot": 0.0, "store": 0.0, "rate": 0.0, "scan": 0.0}
         self._news = False                         # is there something to store?
 
     def start(self) -> None:
@@ -98,9 +87,8 @@ class EarsPart(Part):
         self._due.update(slot=mono + SLOT_S, store=mono + STORE_EVERY)
         try:
             if isinstance(kept, dict) and kept.get("v") == 1:
-                checks = kept_checks(kept.get("checks"), CHECKS)
+                self.checks.load(kept.get("checks"))
                 self.usual.load(kept.get("usual"))
-                self.checks = checks
         except (ValueError, TypeError, KeyError):
             pass                                   # damaged: begin empty
 
@@ -110,20 +98,22 @@ class EarsPart(Part):
     def frame(self, f: dict, at: float) -> None:
         said, kind = self.box.said, f.get("t")
         if isinstance(said, protocol.Beacons):
-            self._count(said, self.box.mono())
+            whole = self._round.add(said)
+            if whole:
+                self._count(whole, self.box.mono())
         elif kind == "heartbeat":
-            self._beat(f, self.box.mono())
+            self.radios.beat(f, self.box.mono())
         elif kind == "scan_result":
-            self._swept_band(f, self.box.mono())
+            counted = self.main and self._case is None
+            self.radios.sweep(self.box, f, share(self.ear.count(
+                self.main.bssid, self.box.mono())) if counted else None)
 
     def _count(self, said: protocol.Beacons, mono: float) -> None:
         self._find_own()
+        self._line = mono
         self.ear.feed(said, self.own, mono)
         self.usual.hear(said.points)
-        tallies = self.meter.feed(said)
-        if self.check:
-            self.check.lines.append((mono, tallies))
-            self.check.full = self.check.full or bool(said.more)
+        self.checks.feed(mono, self.meter.feed(said), bool(said.more))
         ours = self.box.home().points
         self._others = sum(p.heard > 0 and p.bssid not in ours for p in said.points)
         if self.main is None:
@@ -147,103 +137,84 @@ class EarsPart(Part):
         main = main if main in here else here[0] if here else None
         if (main and main.bssid) != (self.main and self.main.bssid):
             self._usual_others.clear()
-            self._no_place, self.weaker = None, None
+            self._no_place, self.weaker, self._due["show"] = None, None, 0.0
         self.main = main
         self.own = [p.bssid for p in sorted(here, key=lambda p: p is not main)][:OWN_MAX]
 
-    def _beat(self, f: dict, mono: float) -> None:
-        up, seen = protocol.whole(f.get("uptime_ms")), protocol.whole(f.get("frames_seen"))
-        if up is None or seen is None:
-            return
-        if self._beats and (up <= self._beats[-1][0] or seen < self._beats[-1][1]):
-            self._beats.clear()                    # the board has begun again
-        self._beats.append((up, seen, mono))
-
-    def _frames_s(self, mono: float) -> Optional[float]:
-        """Wi-Fi frames a second in the last half minute."""
-        if len(self._beats) < 2 or mono - self._beats[-1][2] > LINK_FRESH:
-            return None
-        first, last = self._beats[0], self._beats[-1]
-        return 1000 * (last[1] - first[1]) / (last[0] - first[0])
-
-    def _swept_band(self, f: dict, mono: float) -> None:
-        if self.box.board.resting is False or mono - self._swept < EVERY:
-            return
-        beacons = share(self.ear.count(self.main.bssid, mono)) \
-            if self.main and self._case is None else None
-        told = f, beacons, self._frames_s(mono), self._rate
-        if self.box.job("ears-sweep", lambda: judge(*told),
-                        lambda said, _error: said and self.radios.take(said, mono)):
-            self._swept = mono
-
     def clock_moved(self, seconds: float) -> None:
-        self._since = (None, "")                   # the time of day in a sentence is wrong now
+        self._since = (None, "")                   # the times of day that are shown are wrong
+        self._due["show"] = 0.0
 
     # ----------------------------------------------------------------------- #
     # four times a second
     # ----------------------------------------------------------------------- #
     def tick(self, now: float) -> None:
-        mono = self.box.mono()
+        mono, addition = self.box.mono(), self.box.board.addition
+        if addition is None or not (addition.on or self._wanted()):
+            self._line = mono
         self._find_own()
         self._whose_silence(mono)
         self._look_at_link(mono)
-        if self._sweep_by:
-            if mono > self._sweep_by or not self.check or self.box.sweep(
-                    SWEEP_PASSES, lambda frame, why: None, self.key):
-                self._sweep_by = 0.0               # its result comes to frame() like all others
+        self.checks.tick(mono)
         if mono >= self._due["slot"]:
             self._due["slot"] = mono + SLOT_S
             self._ten_minutes()
         if mono >= self._due["rate"] and self.box.job("ears-usual", lambda: hearing.usual_rate(
                 history.diary(self.box.config, now - 86400)), self._have_rate):
             self._due["rate"] = mono + HOUR
-        book = self.box.known()
-        newest = book.newest.get("id") if book.ready else self._scan_id
-        if newest != self._scan_id and self.box.job("ears-scan", lambda: record.newest(
-                self.box.config, self.key), self._have_scan):
-            self._scan_id = newest
+        scanning, before = self.box.scanning(), self._scanning
+        self._scanning = scanning
+        if before and not scanning:                # its file is complete in a moment
+            self._due["scan"] = mono + 5
+        if mono >= self._due["scan"] and self.box.known().ready and self.box.job(
+                "ears-scan", lambda: record.newest(self.box.config, self.key), self._have_scan):
+            self._due["scan"] = mono + HOUR
         if mono >= self._due["store"]:
             self._store(mono)
 
     def _whose_silence(self, mono: float) -> None:
         """Nothing comes from the router: is it off, or are we deaf?"""
-        silent = self.ear.silent_s(self.main.bssid) if self.main else 0.0
+        addition = self.box.board.addition
+        silent = self.ear.silent_s(self.main.bssid) if self.main and addition and addition.on \
+            and mono - self._line < LINES_S else 0.0
         if silent < SILENT_S:
             self.whose, self._quiet_from = "", None
             return
         if self._quiet_from is None:
-            self._quiet_from, self._link_due = mono, 0.0
+            self._quiet_from, self._link_asked = mono, -LINK_EVERY
         if self.link_at < self._quiet_from and mono - self._quiet_from < LINK_FRESH:
             return                                 # the link was asked and answers in a moment
-        on = self._router_talks(self.main.bssid, mono)
+        on = self._router_talks(self.main.bssid)
         if on:
             self.ear.was_on(self.main.bssid)
         usual = median(self._usual_others) if self._usual_others else 0
-        self.whose = who_is_silent(silent, self._others, usual, on)
+        whose = who_is_silent(silent, self._others, usual, on)
+        if (self.whose, whose) != ("router", "unclear"):      # the others were there without it
+            self.whose = whose                                # once: that does not become unclear
 
-    def _router_talks(self, bssid: str, mono: float) -> bool:
+    def _router_talks(self, bssid: str) -> bool:
         """Has the Pi's own connection heard this router just now, and later than the big
         antenna has? Then the router is on."""
         link, heard = self.link, self.ear.last_heard(bssid)
-        if link is None or not link.connected or link.bssid != bssid \
-                or mono - self.link_at > LINK_FRESH or (link.inactive_ms or 0) >= LINK_TALKS_MS:
+        if link is None or not link.connected or link.bssid != bssid:
             return False
-        return heard is None or self.link_at - (link.inactive_ms or 0) / 1000 > heard + 1
+        ago, quiet = self.box.mono() - self.link_at, (link.inactive_ms or 0) / 1000
+        return ago <= LINK_FRESH and quiet < LINK_TALKS and (
+            heard is None or self.link_at - quiet > heard + 1)
 
     def _look_at_link(self, mono: float) -> None:
-        if mono < self._link_due or not self.box.home().ready:
-            return
-        if self.box.look_at_link(self._have_link):
-            n = hearing.of_100(self._number())
-            often = self._quiet_from is not None or self.check or self.box.watched(self.key) \
-                or (n is not None and n < hearing.HALF)
-            self._link_due = mono + (LINK_OFTEN if often else LINK_EVERY)
+        ago, n = mono - self._link_asked, hearing.of_100(self._number())
+        often = self._quiet_from is not None or self.checks.running \
+            or self.box.watched(self.key) or (n is not None and n < hearing.HALF)
+        if ago >= (LINK_OFTEN if often else LINK_EVERY) and self.box.home().ready \
+                and self.box.look_at_link(self._have_link):
+            self._link_asked = mono
 
     def _have_link(self, reading: Reading) -> None:
         self.link, self.link_at = reading, self.box.mono()
 
     def _have_rate(self, rate: Any, _error: Optional[Exception]) -> None:
-        self._rate = rate
+        self.radios.usual = rate
 
     def _have_scan(self, newest: Any, _error: Optional[Exception]) -> None:
         """The estimate for the adapter from the newest run that has a record of its ears."""
@@ -275,53 +246,59 @@ class EarsPart(Part):
             (p for p in home.points.values() if p.channel and 1 <= p.channel <= 14
              and p.bssid not in home.own), None)
 
-    def _nowhere(self) -> Optional[say.Case]:
+    def _nowhere(self) -> Optional[views.Case]:
         """There is no access point that a check could count."""
         home = self.box.home()
         if self._target():
             return None
-        return say.FIVE_GHZ if home.link and (home.link.mhz or 0) > 3000 else say.NO_ROUTER
+        return views.FIVE_GHZ if home.link and (home.link.mhz or 0) > 3000 else views.NO_ROUTER
 
-    def _look(self, mono: float) -> Tuple[Optional[say.Case], Optional[Row]]:
+    def _wanted(self) -> bool:
+        """Is the addition switched on, or about to be?"""
+        return self.box.settings.guard or self.checks.running
+
+    def _look(self, mono: float) -> Tuple[Optional[views.Case], Optional[Row]]:
         """Why there is no number (the first reason that is true), or what was counted."""
         if not self.box.home().ready:
-            return say.START, None
-        case = self._board_case(mono) or self._nowhere()
+            return views.START, None
+        case = self._board_case() or self._nowhere()
         if case:
             return case, None
         board, main = self.box.board, self.main
         if main is None:
-            return say.channel(self._target().channel, board.channel), None
-        if not board.addition.on and not self.box.settings.guard and not self.check:
-            return say.OFF, None
+            return views.channel(self._target().channel, board.channel), None
+        if not board.addition.on and not self._wanted():
+            return views.OFF, None
+        if mono - self._line >= LINES_S:
+            return views.NO_LINES, None
         if self.ear.two_senders(main.bssid, mono):
-            return say.TWO, None
+            return views.TWO, None
         if self.whose == "router":
-            return say.gone(self._time_of(self.ear.last_heard(main.bssid))), None
+            return views.gone(self._time_of(self.ear.last_heard(main.bssid))), None
         if self.whose == "unclear":
-            return say.NOTHING, None
+            return views.NOTHING, None
         if self._no_place is not None and mono - self._no_place >= FULL_S:
-            return say.FULL, None
+            return views.FULL, None
         row = self.ear.count(main.bssid, mono, DEAF_WINDOW if self.whose else WINDOW)
         if row.sent >= KNOWN and share(row) is None:
             row = self.ear.count(main.bssid, mono)     # a second sender was there and has gone
-        return (say.FIRST, None) if share(row) is None else (None, row)
+        return (views.FIRST, None) if share(row) is None else (None, row)
 
-    def _board_case(self, mono: float) -> Optional[say.Case]:
+    def _board_case(self) -> Optional[views.Case]:
         board, base = self.box.board, self.missing(addition=True)
         if base is None:
-            return say.TRIAL if board.addition.trial and not board.addition.on else \
-                say.CONNECTED if board.channel is None else None
+            return views.TRIAL if board.addition.trial and not board.addition.on else \
+                views.CONNECTED if board.channel is None else None
         if not board.open:
-            return say.broken("unplugged", "not plugged in" if board.why in ("", NO_BOARD) else
-                              "not connected", base)
+            return views.broken("unplugged", "not plugged in" if board.why in ("", NO_BOARD)
+                                else "not connected", base)
         if not board.talking:
             since = self._time_of(board.last)
-            return say.broken("silent", f"silent since {since}" if since else "silent", base)
+            return views.broken("silent", f"silent since {since}" if since else "silent", base)
         if board.fault:
-            return say.broken("fault", "switched off", base)
-        return say.VERSION if board.other_version else \
-            say.CONNECTED if base["state"] == "waiting" else say.NEEDS
+            return views.broken("fault", "switched off", base)
+        return views.VERSION if board.other_version else \
+            views.CONNECTED if base["state"] == "waiting" else views.NEEDS
 
     def _time_of(self, at: Optional[float]) -> str:
         """The time of day of a steady second; the same words as long as it is the same one."""
@@ -344,23 +321,22 @@ class EarsPart(Part):
         mono = self.box.mono()
         self._take_over(mono)
         kind, words = self.radios.now(mono)
-        checked = self._adapter_row()
-        fresh = checked is not None and self._age(checked, now, mono) <= say.FRESH_S
-        refused = self._refused[1] if mono - self._refused[0] < REFUSED_S else ""
-        ears = [self._shown["board"], say.adapter(checked, fresh, self.scan, refused, now),
-                self._shown["link"], self._shown["radios"]]
-        counted = say.of_board(self._number(), self.weaker, self._advice()) if self._row else None
+        checked, fresh = self.checks.adapter()
+        ear = views.adapter(checked, fresh, self.scan, self.checks.refused, now)
+        ears = [self._shown["board"], ear, self._shown["link"], self._shown["radios"]]
+        less = None if self.box.carried() else self.weaker
+        counted = views.of_board(self._number(), less, self._advice()) if self._row else None
         nowhere = self._nowhere() if self.box.home().ready else None
-        front = say.front(nowhere or self._case, counted, checked, fresh, kind, words)
-        if self.check and not self.check.stop:
-            front = say.running(front)
+        front = views.front(nowhere or self._case, counted, checked, fresh, ear, kind, words)
+        if self.checks.running:
+            front = views.running(front)
         main = next((e for e in ears if e["key"] == front.main), None)
         return {"state": front.state, "why": front.why, "headline": front.headline,
                 "level": front.level, "at": main["at"] if main else now,
-                "main": front.main, "say": front.say, "watched": "board", "best":
-                    self.compare["best"],
-                "busy": say.busy(nowhere, self.box.home().ready, self.box.scanning()),
-                "ears": ears, "compare": self.compare, "checks": self.checks}
+                "main": front.main, "say": front.say, "watched": "board",
+                "best": self.checks.compare["best"],
+                "busy": views.busy(nowhere, self.box.home().ready, self.box.scanning()),
+                "ears": ears, "compare": self.checks.compare, "checks": self.checks.last}
 
     def _take_over(self, mono: float) -> None:
         """New numbers once a minute, all at the same moment, so that the open pages move no
@@ -374,34 +350,34 @@ class EarsPart(Part):
             self._shown["board"] = self._board_row(mono)
         a, b = self.link, self._link_shown
         if turn or (a is None) != (b is None) or a and (
-                a.connected != b.connected or abs((a.signal or 0) - (b.signal or 0)) >= LINK_STEP):
+                (a.connected, a.bssid) != (b.connected, b.bssid)
+                or abs((a.signal or 0) - (b.signal or 0)) >= LINK_STEP):
             self._link_shown = a
-            self._shown["link"] = say.link(a, self._epoch(self.link_at) if a else None)
-        radios = say.radios(*self.radios.now(mono), self._epoch(self.radios.at),
-                            self.box.board.resting, self._case)
+            self._shown["link"] = views.link(a, self._epoch(self.link_at) if a else None)
+        radios = views.radios(*self.radios.now(mono), self._epoch(self.radios.at),
+                              self.box.board.resting, self._case)
         if turn or {**radios, "at": 0} != {**self._shown.get("radios", {}), "at": 0}:
             self._shown["radios"] = radios
 
     def _board_row(self, mono: float) -> dict:
-        case, row, main = self._case, self._row, self.main
-        channel = self.box.board.channel
+        case, row, channel = self._case, self._row, self.box.board.channel
         if case is not None:
-            return say.row("board", state=case.row, small=case.small, words=case.why,
-                           channel=channel)
-        part_ = share(row)
-        words = [f"{hearing.words(part_)}."] + (
+            return views.row("board", state=case.row, small=case.small, words=case.words,
+                             channel=channel)
+        heard = share(row)
+        words = [f"{hearing.words(heard)}."] + (
             [] if PROVEN else ["This count is new and not proven yet."])
         for bssid in self.own[1:]:
             second = hearing.of_100(share(self.ear.count(bssid, mono, WINDOW)))
             if second is not None:
                 words.append(f"Your second access point: {second} of 100.")
                 break
-        return say.row("board", state="ok", level=hearing.level(part_),
-                       of100=hearing.of_100(part_), value="", small=say.dbm(row.signal),
-                       words=" ".join(words), heard=row.heard, wanted=row.sent,
-                       share=round(part_, 3), seconds=round(row.seconds), signal=row.signal,
-                       usual=self.usual.each.get(main.bssid), channel=channel,
-                       at=self._epoch(row.mono))
+        return views.row("board", state="ok", level=hearing.level(heard),
+                         of100=hearing.of_100(heard), value="", small=views.dbm(row.signal),
+                         words=" ".join(words), heard=shown(row), wanted=row.sent,
+                         share=round(heard, 3), seconds=round(row.seconds), signal=row.signal,
+                         usual=self.usual.each.get(self.main.bssid), channel=channel,
+                         at=self._epoch(row.mono))
 
     def _advice(self) -> str:
         """The one thing to do when the big antenna hears badly. Never a cause."""
@@ -413,25 +389,8 @@ class EarsPart(Part):
             return "Check the antenna's plug."
         return "Put the box nearer to the router."
 
-    def _adapter_row(self) -> Optional[dict]:
-        """What the adapter heard in the last check."""
-        last = self.checks[0] if self.checks else None
-        r = next((r for r in last["rows"] if r["key"] == "adapter"), None) if last else None
-        return {**r, "at": last["at"], "seconds": round(SECONDS), "channel": last["channel"]} \
-            if r and r["share"] is not None else None
-
-    def _age(self, checked: dict, now: float, mono: float) -> float:
-        """The time of day may have been set since; the steady clock knows better."""
-        return mono - self._checked if self._checked is not None else abs(now - checked["at"])
-
     def pulse(self, now: float) -> Optional[dict]:
-        check = self.check
-        if check is None or check.stop:
-            return None
-        left = check.left(self.box.mono())
-        if left != self._quick[0]:                 # its rows are worked out once a second
-            self._quick = left, say.judged(check.rows(self.box.mono()))
-        return {"left": left, "rows": list(self._quick[1])}
+        return self.checks.pulse()
 
     # ----------------------------------------------------------------------- #
     # what people and scans ask for
@@ -440,86 +399,20 @@ class EarsPart(Part):
         if verb == "compare":
             return self._compare(by)
         if verb == "stop":
-            return self._stop_check()
+            return self.checks.stop()
         if verb == "window":
             return self._window(number(args.get("since")), number(args.get("until")))
         return super().act(verb, args, by)
 
     def _compare(self, by: str) -> Answer:
-        mono, later = self.box.mono(), "The USB adapter is not free now. Try again in a moment."
-        if self.check:
-            left = self.check.left(mono)
-            return Answer(False, later) if self.check.stop else Answer(
-                True, f"Already running, {left} s left." if left else
-                "Already running, almost done.")
         self._find_own()
         ready = self.box.home().ready
-        busy = say.busy(self._nowhere() if ready else None, ready, self.box.scanning())
+        busy = views.busy(self._nowhere() if ready else None, ready, self.box.scanning())
         if busy:
             return Answer(False, busy["words"])
-        target = self._target()
-        board = self.main is not None and self._board_case(mono) is None
-        check = Check(target.bssid, target.channel, protocol.text(by, 40), board)
-        self.check = check                         # first: a job may end before adapter() does
-        self.box.need_addition(self.key, True)
-        if not self.box.adapter(self.key, lambda iface: check.listen(iface, self.box),
-                                self._checked_all, channel=target.channel):
-            self.check = None
-            self.box.need_addition(self.key, False)
-            return Answer(False, later)
-        self._sweep_by, self._quick = mono + SWEEP_WITHIN, (-1, ())
-        self._link_due = 0.0
-        self.compare = {**say.NO_CHECK, "running": True, "at": self._epoch(mono), "by": check.by}
-        return Answer(True, "Started. It takes about a minute.")
-
-    def _stop_check(self) -> Answer:
-        check = self.check
-        if check is None or check.stop:
-            return Answer(True, "No check is running.")
-        check.stop = True
-        words = say.cut_short(self.box.mono() - check.begun if check.begun is not None else None)
-        self._ended(check, cut=words)
-        return Answer(True, words)
-
-    def _checked_all(self, _result: Any, error: Optional[Exception]) -> None:
-        """The adapter has been put back, whatever became of the check."""
-        check, self.check, self._sweep_by = self.check, None, 0.0
-        self.box.need_addition(self.key, False)
-        if check is None:
-            return
-        took = check.ended - check.begun if check.ended is not None else None
-        if check.stop:                             # by a person, who has been told already, ...
-            if self.compare["running"]:            # ... or because this part has failed
-                self._ended(check, cut=say.cut_short(took))
-        elif isinstance(error, NoAdapter):
-            self._refused = self.box.mono(), str(error)
-            self._ended(check, cut=str(error))
-        elif error is not None:
-            self._ended(check, cut="The USB adapter could not listen: "
-                                   f"{protocol.text(str(error), 120)}.")
-        elif took is None or took < SECONDS:
-            self._ended(check, cut=say.cut_short(took, "a scan has begun" if self.box.scanning()
-                                                 else "somebody else needs the USB adapter"))
-        else:
-            self._keep(check)
-
-    def _ended(self, check: Check, **result: Any) -> None:
-        self.compare = {**say.NO_CHECK, "at": self._epoch(self.box.mono()), "by": check.by,
-                        **result}
-
-    def _keep(self, check: Check) -> None:
-        mono = self.box.mono()
-        rows, best = check.rows(mono), check.best()
-        words = say.verdict(rows, best, check.deaf_adapter,
-                            self._router_talks(check.bssid, mono))
-        self._ended(check, rows=rows, best=best, words=words)
-        self._refused = -REFUSED_S, ""
-        if any(r["share"] for r in rows):          # else it says nothing about the ears
-            self._checked = mono
-            self.checks = [{"at": self.compare["at"], "rows": rows, "best": best,
-                            "channel": check.channel}, *self.checks][:CHECKS]
-            self._news = True
-            self._store(mono)
+        self._link_asked = -LINK_EVERY
+        board = self.main is not None and self._board_case() is None
+        return self.checks.begin(self._target(), board, by)
 
     def _window(self, since: Optional[float], until: Optional[float]) -> Answer:
         """What the board heard in exactly this time, for a scan."""
@@ -533,7 +426,7 @@ class EarsPart(Part):
             row, worst = self.ear.count(bssid, end, seconds), self.ear.worst(bssid, end, seconds)
             low = share(worst) if worst else None
             rows.append({
-                "bssid": bssid, "channel": self.box.board.channel, "heard": row.heard,
+                "bssid": bssid, "channel": self.box.board.channel, "heard": shown(row),
                 "wanted": row.sent, "share": _short(share(row)), "seconds": round(row.seconds),
                 "signal": row.signal, "worst": None if low is None else {
                     "from": self._epoch(worst.mono - worst.seconds),
@@ -549,15 +442,17 @@ class EarsPart(Part):
         self._due["store"] = mono + STORE_EVERY
         if self._news:
             self._news = not self.box.store(self.key, {"v": 1, "usual": list(self.usual.slots),
-                                                       "checks": self.checks})
+                                                       "checks": self.checks.last})
+
+    def _new_check(self) -> None:
+        self._news = True
+        self._store(self.box.mono())
 
     def calm(self) -> None:
-        if self.check:
-            self.check.stop = True
-        self.box.need_addition(self.key, False)
+        self.checks.drop()
 
     def stop(self) -> None:
-        self.calm()
+        self.checks.drop()
         self._store(self.box.mono())
 
 

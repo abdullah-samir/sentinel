@@ -8,9 +8,10 @@ A router's beacon is a "call of your router" here, and an ear without a number s
 from __future__ import annotations
 
 import time
-from typing import NamedTuple, Optional, Sequence, Tuple
+from typing import NamedTuple, Optional
 
 from core.radio import hearing
+from core.radio.ears_checks import TWO_SENDERS
 from core.radio.ears_radios import HEADLINES, SHOWN
 from core.radio.ears_usual import Weaker
 from core.radio.link import Reading
@@ -18,7 +19,6 @@ from core.radio.words import signal_word
 
 NAMES = {"board": "Big antenna", "adapter": "USB adapter", "link": "Pi's own Wi-Fi",
          "radios": "Small radios"}
-FRESH_S = 3600.0                           # so long a check speaks about here and now
 OTHERS = " The other ears still work."
 WITHOUT = " The USB adapter counts in a check without it."
 
@@ -34,6 +34,11 @@ class Case(NamedTuple):
     level: str = "none"
     state: str = "waiting"
     row: str = "waiting"                   # the state of the ear itself
+    aside: str = ""                        # the reason where the headline does not stand above
+
+    @property
+    def words(self) -> str:
+        return self.aside or self.why
 
 
 START = Case("start", "", "Waiting", "Reading which Wi-Fi is yours.")
@@ -51,9 +56,11 @@ CONNECTED = Case("connected", "just connected", "Not checked yet", "The board wa
 TRIAL = Case("trial", "on trial", "Not checked yet", "The board is trying out a new program "
              "and is left alone meanwhile." + WITHOUT)
 OFF = Case("off", "guard is off", "Radio guard is switched off", "The big antenna counts only in "
-           "a check then.", state="off", row="off")
-TWO = Case("two", "two senders", "Two senders use one address", "More calls came than one router "
-           "can send: two senders use its address. See Wi-Fi alarms.", "warn", row="ok")
+           "a check then.", state="off", row="off", aside="Radio guard is switched off, so the "
+           "big antenna counts only in a check.")
+NO_LINES = Case("no_lines", "no counts come", "No counts from the board", "The board does not say "
+                "what it counts now." + WITHOUT)
+TWO = Case("two", "two senders", "Two senders use one address", TWO_SENDERS, "warn", row="ok")
 NOTHING = Case("nothing", "nothing to count", "Nothing to count now", "Neither your router nor "
                "another network is heard. See Jamming alarm.")
 FULL = Case("full", "channel too full", "Too many networks to count", "The board cannot count "
@@ -67,7 +74,9 @@ LOUD = ("no_router", "5ghz", "unplugged", "silent", "channel", "two", "gone", "n
 def gone(since: str) -> Case:
     """``since``: a time of day, "" when it has not been heard at all."""
     return Case("gone", "nothing to count", f"Your Wi-Fi is gone since {since}" if since else
-                "Your Wi-Fi is not heard", "So there is nothing to count. See Wi-Fi alarms.")
+                "Your Wi-Fi is not heard", "So there is nothing to count. See Wi-Fi alarms.",
+                aside=f"Your Wi-Fi is {f'gone since {since}' if since else 'not heard'}, so there "
+                "is nothing to count. See Wi-Fi alarms.")
 
 
 def channel(router: Optional[int], board: Optional[int]) -> Case:
@@ -80,7 +89,7 @@ def broken(key: str, small: str, base: dict) -> Case:
     """The board is not there, silent, or its addition had to be left off: the words that
     every radio feature has for it (``base``: :meth:`Part.missing`)."""
     return Case(key, small, base["headline"], base["why"] + OTHERS, base["level"], base["state"],
-                base["state"])
+                base["state"], base["why"])
 
 
 def busy(nowhere: Optional[Case], ready: bool, scanning: bool) -> Optional[dict]:
@@ -127,9 +136,10 @@ _SCAN = {"Hears well": ("A scan hears well here.", "A scan heard well there."),
 
 def adapter(check: Optional[dict], fresh: bool, scan: Optional[dict], refused: str,
             now: float) -> dict:
-    """``check``: its row of the last check with ``at`` and ``channel``; ``scan``: the row of
-    the newest run that has one; ``refused``: why none was free a moment ago."""
-    last = max((x for x in (check, scan) if x), key=lambda x: x["at"], default=None)
+    """``check``, ``fresh``: from ``Checks.adapter``; ``scan``: the estimate of the newest run
+    that has one; ``refused``: why no adapter was free a moment ago."""
+    last = check if check and fresh else max((x for x in (check, scan) if x),
+                                             key=lambda x: x["at"], default=None)
     if last is None:
         return row("adapter", state="unavailable" if refused else "waiting", words=refused,
                    small="none is free" if refused else "not checked yet")
@@ -141,6 +151,8 @@ def adapter(check: Optional[dict], fresh: bool, scan: Optional[dict], refused: s
                        "experiment.", "none"
     else:
         words = _SCAN[hearing.words(share)][0 if fresh else 1]
+        if not check["lonely"]:
+            words = words.replace(" Is the router on?", "")
         level = hearing.level(share) if fresh else "none"
     return row("adapter", state="ok", level=level, of100=hearing.of_100(share), value="",
                about=by == "scan", small=f"{by} {stamp(last['at'], now)}", words=words, by=by,
@@ -204,26 +216,23 @@ def of_board(share: float, less: Optional[Weaker], advice: str) -> Front:
 
 
 def front(case: Optional[Case], number: Optional[Front], checked: Optional[dict], fresh: bool,
-          kind: str, words: str) -> Front:
-    """``number``: from :func:`of_board` when there is no ``case``; ``checked``: the adapter's
-    row of the last check, ``fresh`` while it speaks about here and now; ``kind`` and
-    ``words``: of the small radios. What is first here is what a person has to know first."""
+          ear: dict, kind: str, words: str) -> Front:
+    """``number``: from :func:`of_board` when there is no ``case``; ``checked``, ``fresh``: as
+    for :func:`adapter`, which made ``ear``; ``kind`` and ``words``: of the small radios. What
+    is first here is what a person has to know first."""
     if case is not None and case.key in LOUD:
         return _of_case(case)
     if number is not None:
         if kind in HEADLINES and number.level != "warn":
             return number._replace(headline=HEADLINES[kind], level="warn", why=words)
         return number
-    if checked is not None:
-        share, why = checked["share"], "Radio guard is switched off, so the big antenna counts " \
-            "only in a check." if case is OFF else case.why
-        told, name = hearing.headline(share), hearing.words(share)
-        if fresh:
-            return Front("ok", f"A scan {told[0].lower()}{told[1:]}", hearing.level(share), why,
-                         _SCAN[name][0], "adapter")
-        if case.key not in ("start", "first"):
-            return Front("ok", f"Last check: {hearing.of_100(share)}\u00a0of\u00a0100", "none",
-                         why, _SCAN[name][1], "adapter")
+    if checked is not None and (fresh or case.key not in ("start", "first")):
+        share, shown = checked["share"], ear["by"] == "check"      # else its row tells of a
+        told = hearing.headline(share)                             # scan that was made since
+        return Front("ok", f"A scan {told[0].lower()}{told[1:]}" if fresh else
+                     f"Last check: {hearing.of_100(share)}\u00a0of\u00a0100",
+                     hearing.level(share) if fresh else "none", case.words,
+                     ear["words"] if shown else "", "adapter" if shown else None)
     return _of_case(case)
 
 
@@ -231,46 +240,3 @@ def running(before: Front) -> Front:
     """While a check of all ears runs."""
     return before._replace(state="ok", headline="Checking all ears", level="none",
                            why="Keep the box still.")
-
-
-# --------------------------------------------------------------------------- #
-# what came of a check
-# --------------------------------------------------------------------------- #
-NO_CHECK = {"running": False, "at": 0, "by": "", "rows": [], "best": "", "cut": "", "words": ""}
-_EQUAL = 0.10                              # as in ears_check: less is no difference
-
-
-def verdict(rows: Sequence[dict], best: str, deaf_adapter: bool, router_on: bool) -> str:
-    """One sentence about the rows of a check. ``deaf_adapter``: it heard nobody at all;
-    ``router_on``: the Pi's own connection proves that the router sends."""
-    shares = [r["share"] for r in rows]
-    if deaf_adapter and (router_on or any(r["heard"] for r in rows)):
-        return "The USB adapter heard nothing at all, not even neighbours. Unplug it and plug it " \
-               "in again."
-    if not any(r["heard"] for r in rows):
-        return "No ear hears your router. Is it on?"
-    if None in shares:
-        return TWO.why if any(r["heard"] > r["wanted"] for r in rows) else ""
-    if len(rows) < 2:
-        return ""
-    if best:
-        return f"The {'big antenna' if best == 'board' else 'USB adapter'} hears your router " \
-               "better here."
-    if abs(shares[0] - shares[1]) >= _EQUAL:
-        return "One ear was ahead, but not all the time. Check again."
-    if max(shares) * 100 < hearing.HALF:
-        return "Both hear the router equally badly here. Put the box nearer and check again."
-    return "Both hear the router equally well here. Check again farther from it."
-
-
-def cut_short(took: Optional[float], why: str = "") -> str:
-    """``why``: "a scan has begun"; without one somebody has stopped it."""
-    after = f"Stopped after {round(took)} s" if took else "Stopped"
-    return f"{after}: {why}." if why else f"{after}. Nothing was kept."
-
-
-def judged(rows: Sequence[dict]) -> Tuple[dict, ...]:
-    """The rows of a check that still runs, with the number that people see."""
-    return tuple({**r, "of100": n, "level": hearing.level(r["share"]) if n is not None else
-                  "none"} for r in rows
-                 for n in [hearing.of_100(r["share"]) if r["wanted"] >= 100 else None])
