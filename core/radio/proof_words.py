@@ -257,7 +257,7 @@ def _when(i: Incident, a: Around, on: bool) -> str:
         return f"since {first}"
     if on:
         return f"since {first}" if i.how == "many" else f"now, since {first}"
-    if i.ended is None:                    # the board is silent: nobody knows whether it is over
+    if i.ended is None and not a.talking:  # nobody knows whether it is over
         return f"last heard {_short(i.last, a)}"
     return f"{first}, {lasted(i.last - i.first)}"
 
@@ -442,9 +442,8 @@ def router(rows: Sequence[Any], checked: Optional[Incident], scan_at: Optional[f
     """``rows``: the ledger's rows of the last 24 hours (``proof_incidents.Sum``); ``checked``:
     the newest proof that an access point had sent them itself; ``scan_at``: when a scan
     proved that; ``most``: the address that most of them went to; ``twins``: alarms because two
-    own access points share a name; ``late``: the board had
-    kept nothing of the last alarm; ``judging``: the board keeps frames, so alarms are
-    checked."""
+    own access points share a name; ``late``: the board had kept nothing of the last alarm;
+    ``judging``: the board keeps frames, so alarms are checked."""
     main = max(rows, key=lambda r: r.alarms - r.apart)
     whose, count = a.whose(main.source), sum(r.alarms - r.apart for r in rows)
     normal = any(r.proven for r in rows) and all(r.proven for r in rows

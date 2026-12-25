@@ -153,7 +153,8 @@ def leading(found: Sequence[dict], rows: Sequence[Mapping[str, Any]]) -> Optiona
 def sent_by(rows: Sequence[Mapping[str, Any]]) -> str:
     """Who sent the disconnect messages of a scan, all in all: "own" when it is proven for
     every alarm's source; "partly" when only a part of the scan was checked; "attack";
-    "probably" when they only carry own addresses; "nobody" when no alarm names one; "" when there was none."""
+    "probably" when they only carry own addresses; "nobody" when no alarm names one; "" when there
+    was none."""
     verdicts = {r["verdict"] for r in rows}
     if not rows:
         return ""
@@ -162,8 +163,7 @@ def sent_by(rows: Sequence[Mapping[str, Any]]) -> str:
     if verdicts == {OWN}:                  # Kismet records a part of a scan, never all of it
         return "partly" if any(r.get("by") == "Kismet" or (r.get("covered") or 0)
                                < (r.get("stretches") or 0) for r in rows) else OWN
-    return "probably" if any(r["source"] for r in rows) else \
-        "nobody"
+    return "probably" if any(r["source"] for r in rows) else "nobody"
 
 
 # --------------------------------------------------------------------------- #

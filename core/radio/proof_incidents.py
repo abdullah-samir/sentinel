@@ -288,7 +288,9 @@ class Book:
         self._recent[mac].append(now)
         if strange is not None:
             return 20.0
-        return 10.0 if episode.checked is None and episode.tried < TRIES else 60.0
+        if episode.checked is None and episode.tried < TRIES:
+            return 10.0
+        return 20.0 if scan else 60.0      # a scan counts only the checks of its own time
 
     def _device(self, mac: str, now: float, scan: bool) -> None:
         """A device says goodbye when it leaves. So many times in ten minutes is no leaving, and
@@ -360,9 +362,10 @@ class Book:
         if self.tie(mac) != "own":
             self._second(mac, ssid, channel, now, scan)
             return
-        self.ledger.add("", now, TWINS)    # two of the own ones share a name: nothing new
         own = self._standing.setdefault(ssid, set())
         own.add(mac)
+        if len(own) > 1:                   # two of the own ones share a name: nothing new
+            self.ledger.add("", now, TWINS)
         said = _BY.search(evidence) if isinstance(evidence, str) else None
         others = sum(max(1, c.many) for c in self.cases if c.kind == SECOND and c.source not in own
                      and c.ssid == ssid and now - c.last <= AGAIN)

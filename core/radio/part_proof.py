@@ -648,7 +648,7 @@ class ProofPart(Part):
         mono, linked = self.box.mono(), self._own_channel() if home.link else None
         if self._judges():
             if self._deaf_since is not None and mono - self._deaf_since >= PAUSE and not any(
-                    c.kind == AWAY and c.ended is None for c in self.book.cases):
+                    c.kind == AWAY and c.ended is None and not c.seen for c in self.book.cases):
                 return {"state": "ok", **words.not_heard(board.channel)}, ""
         elif self.began is not None and mono - self.began >= history.SLOT \
                 and mono - self._named > NAMED and sum(self._heard.values()) < history.SLOT:
