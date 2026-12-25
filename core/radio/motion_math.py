@@ -23,9 +23,9 @@ LEARN_S, LEARN_MIN = 60, 50                # seconds to learn, and how many must
 # The limit keeps a distance from the highest calm second, because calm air passes that one
 # many times a day. In a good place calm is so low that a factor alone would be no distance.
 FACTOR, ABOVE = 1.5, 10
-# One second far above the usual one: something moved. Below 25 that is only noise ...
+# One second so far above the middle one: something moved. Up to 25 it is only noise.
 RESTLESS, RESTLESS_FROM = 3.0, 25
-LIMIT_MAX = 60                             # ... and above this somebody moved all the time
+LIMIT_MAX = 60                             # above it: movement all the time, or a noisy place
 YES_S, NO_S, NONE_S = 3, 10, 3             # seconds in a row until the answer changes
 MINUTE_MIN = 30                            # seconds with an answer, else the minute is a hole
 
@@ -70,7 +70,7 @@ def second(lines: Sequence[Line]) -> Tuple[Optional[float], Optional[int]]:
     """One second: the middle score and strength of its lines, None when too little was
     measured. The samples decide that, never the score: 0 is a real value of calm air."""
     good = [(score, rssi) for score, n, rssi in lines if n > 0]
-    if sum(n for _, n, _ in lines if n > 0) < ENOUGH:
+    if sum(n for _, n, _ in lines) < ENOUGH:
         return None, None
     heard = [rssi for _, rssi in good if rssi is not None]
     return median(score for score, _ in good), int(median(heard)) if heard else None
@@ -79,7 +79,8 @@ def second(lines: Sequence[Line]) -> Tuple[Optional[float], Optional[int]]:
 def learn(values: Sequence[Optional[float]], rssi: Sequence[Optional[int]] = ()
           ) -> Union[Level, str]:
     """The level from LEARN_S seconds in which nothing should have moved, or why there is
-    none: "thin" (too little was measured) or "restless" (something moved)."""
+    none: "thin" (too little was measured) or "restless" (something moved, or it is as noisy
+    here as if something did)."""
     calm = [v for v in values if v is not None]
     if len(calm) < LEARN_MIN:
         return "thin"
