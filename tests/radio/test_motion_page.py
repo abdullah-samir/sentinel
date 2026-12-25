@@ -192,8 +192,9 @@ def test_the_hour_is_drawn_and_told(section):
 
 
 @pytest.mark.parametrize("now,hour,said", [
-    ("still", [None] * 60, "No answer yet."),
-    ("paused", [None] * 60, "Nothing measured in the last hour."),
+    ("still", [None] * 60, "No minute with an answer in the last hour."),
+    # also right after the learning, when the curve above already shows measured seconds
+    ("paused", [None] * 60, "No minute with an answer in the last hour."),
     ("still", [None] * 59 + [0], "No movement noticed in the 1 minute it measured."),
     ("still", [None] * 59 + [7], "Movement in the 1 minute it measured."),
     ("still", [None] * 58 + [0, 0], "No movement noticed in the 2 minutes it measured."),
@@ -554,7 +555,7 @@ def test_the_page_shows_what_the_real_part_says(tmp_path, section):
     assert "Step away" in text(section(lab.view("motion"))[0])
     lab.run(85)
     part, _, _ = section(json.loads(json.dumps(lab.view("motion"))))
-    assert "No movement" in text(part) and "No answer yet." in text(part)
+    assert "No movement" in text(part) and "No minute with an answer" in text(part)
     assert lab.ask("motion", "off").ok
     assert STEP in text(section(lab.view("motion"))[0])
 

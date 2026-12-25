@@ -20,7 +20,7 @@
            "none": "No movement noticed in the {of} minutes it measured.",
            "none_1": "No movement noticed in the 1 minute it measured.",
            "gap": "Not measured for {gap} minutes.", "gap_1": "Not measured for 1 minute.",
-           "nothing": "No answer yet.", "paused": "Nothing measured in the last hour."},
+           "nothing": "No minute with an answer in the last hour."},
   "on": "The radar is on. A read-only dashboard says no more about it.", "off": "The radar is off."} %}
 
 {% set now = v.now if v.now is string and v.now in words.tile and v.now != "reading" else "off" %}
@@ -83,7 +83,7 @@
   <div class="mo-plot"><svg viewBox="0 -8 600 112" preserveAspectRatio="none" aria-hidden="true"><path class="mo-hole" data-mo="hour-holes" d="{{ h.holes }}"/><path class="mo-calm" data-mo="hour-calm" d="{{ h.calm }}"/><path class="mo-bars" data-mo="hour-bars" d="{{ h.bars }}"/></svg></div>
   <p class="mo-ends"><span>1 h ago</span><span>30 min ago</span><span>now</span></p>
   <p class="mo-say" data-mo="hour-words">
-    {%- if not h.of %}{{ said.paused if now == "paused" else said.nothing }}
+    {%- if not h.of %}{{ said.nothing }}
     {%- else %}{{ (said["some" if h.m else "none"] if h.of > 1 else said["some_1" if h.m else "none_1"]) | replace("{m}", h.m) | replace("{of}", h.of) }}
     {%- if h.gap %} {{ (said.gap if h.gap > 1 else said.gap_1) | replace("{gap}", h.gap) }}{% endif %}{% endif -%}
   </p>

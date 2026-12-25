@@ -240,11 +240,17 @@ def test_a_minute_that_was_not_measured_has_not_even_a_line_at_the_bottom():
 
 @pytest.mark.parametrize("hour, sentence", [
     (past(), "Moved in 8 of 52 min."), (past(moved=False), "None seen in 52 min."),
-    ([None] * 60, "No answer yet."), ([], "No answer yet."), ([30] * 60, "In 60 of 60 min.")])
+    ([None] * 60, "No minute to show."), ([], "No minute to show."),
+    ([30] * 60, "In 60 of 60 min.")])
 def test_the_hour_is_one_line_in_words(hour, sentence):
     m = model(fakes.MODEL, running("still", hour=hour), pulse("still", 5))
     note = next(b for b in blocks(m, hour=True) if b.name == "note")
     assert texts(note) == sentence and note.height == 21
+
+
+def test_a_pause_soon_after_learning_does_not_say_that_nothing_was_measured():
+    m = model(fakes.MODEL, running("paused", hour=[None] * 60), pulse("paused", 5))
+    assert "No minute to show." in words(m, hour=True) and "Not measured" not in words(m, True)
 
 
 # --------------------------------------------------------------------------- #

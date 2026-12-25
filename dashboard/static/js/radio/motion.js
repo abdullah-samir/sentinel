@@ -45,7 +45,7 @@
     if (last !== null) { line += "H600"; wash += "H600V100Z"; }
     path(f.line, line); path(f.wash, wash); path(f.holes, holes);
   }
-  function hour(list, paused) {
+  function hour(list) {
     var m = 0, of = 0, gap = 0, bars = "", calm = "", holes = "", said = words.hour;
     sixty(list, 100).forEach(function (x, i) {
       var at = 10 * i;
@@ -54,7 +54,7 @@
       if (x > 0) { m += 1; bars += "M" + (at + 1) + " 100V" + (100 - Math.max(8, Math.floor(x))) + "h8V100Z"; }
     });
     path(f["hour-bars"], bars); path(f["hour-calm"], calm); path(f["hour-holes"], holes);
-    R.text(f["hour-words"], !of ? paused ? said.paused : said.nothing :
+    R.text(f["hour-words"], !of ? said.nothing :
       fill(said[(m ? "some" : "none") + (of > 1 ? "" : "_1")], { m: m, of: of }) +
       (gap ? " " + fill(gap > 1 ? said.gap : said.gap_1, { gap: gap }) : ""));
   }
@@ -84,7 +84,7 @@
         Math.floor(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + left % 60);
       R.text(f.beside, now !== "moving" ? "" : lasts >= LONG ? words.long : words.moving);
       minute(p ? p.series : []);
-      hour(v.hour, v.now === "paused");
+      hour(v.hour);
     }
     if (held && el.contains(held) && held.closest("[hidden]")) focus(held);
   }

@@ -106,7 +106,7 @@ class MotionPanel(RadioPart):
             note = NOT_TRUE
         if self.hour:
             values = _sixty(v.get("hour"), 100)
-            note = _hour_in_words(values, now == "paused")
+            note = _hour_in_words(values)
         else:
             values = _sixty(pulse.get("series"), 1)
         busy = "A scan is running" if now == "paused" else ""
@@ -241,12 +241,12 @@ def _lasted(seconds: float) -> str:
     return "over 1 h" if s >= 3600 else f"{s} s" if s < 120 else f"{s // 60} min"
 
 
-def _hour_in_words(hour: Sequence[Optional[float]], paused: bool = False) -> str:
+def _hour_in_words(hour: Sequence[Optional[float]]) -> str:
     """One line: a second one would push it off the first screen."""
     of = sum(share is not None for share in hour)
     moved = sum(bool(share) for share in hour)
     if not of:
-        return "Not measured." if paused else "No answer yet."
+        return "No minute to show."             # none is over, or none had an answer
     if not moved:
         return f"None seen in {of} min."
     return choose((f"Moved in {moved} of {of} min.", f"In {moved} of {of} min."), w.INNER,
