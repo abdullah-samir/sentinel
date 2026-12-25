@@ -483,6 +483,24 @@ class Live:
 
 
 @dataclass(frozen=True)
+class RadioNow:
+    """What the radio features (core/radio) show now. ``parts``: for each one its view, always
+    with state, why, headline, level and at."""
+    fresh: bool = False                                 # the engine in the dashboard runs
+    why: str = ""                                       # ... and if it does not, why
+    board: Dict[str, object] = field(default_factory=dict)
+    parts: Dict[str, dict] = field(default_factory=dict)
+    quick: Dict[str, dict] = field(default_factory=dict)     # see pulse()
+
+    def part(self, key: str) -> dict:
+        return self.parts.get(key, {})
+
+    def pulse(self, key: str) -> dict:
+        """The quickly changing values of the feature whose sheet is open, {} without any."""
+        return self.quick.get(key, {})
+
+
+@dataclass(frozen=True)
 class Job:
     """What the panel is doing for its user at the moment."""
     what: str                                           # "provisioning", "mgmt", "scan", ...
@@ -545,6 +563,7 @@ class Model:
     about: About = About()
     supply: Supply = Supply()                           # what is known beyond ``system.signs``
     live: Live = Live()                                 # only new while a graph is on the screen
+    radio: RadioNow = RadioNow()
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now

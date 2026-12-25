@@ -1,0 +1,326 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The lines that the addition to the board's firmware sends, and the commands it takes.
+
+The addition only listens. It reports itself with ``guard_status`` and never gets a command
+before it has: a firmware without it would answer ``guard`` with an error.
+
+Whatever is in these lines came from the air, where anybody can say anything, so
+:func:`parse` believes nothing: a field of the wrong kind, an absurd number or a broken
+address is dropped, and a line that makes no sense at all is None. Addresses are upper case
+with colons, strengths are dBm.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, List, Optional, Tuple, Union
+
+from core.oui import mac_key
+
+DLT_RAW = 105                      # what core.deauth.judge calls a frame without a radio header
+STATIONS_MAX, POINTS_MAX, FRAMES_MAX = 64, 16, 64
+_FRAME_BYTES = 64                  # the addition sends the first 26 to 38 bytes of a frame
+
+VERSION = 1                        # of these lines; an addition with another one is not used
+
+
+# --------------------------------------------------------------------------- #
+# cleaning
+# --------------------------------------------------------------------------- #
+def text(value: Any, limit: int = 32) -> str:
+    """One line of printable text. Network names can hold anything."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:limit]
+
+
+def address(value: Any) -> str:
+    """A device's hardware address, "" for none (groups and all zeros are no device)."""
+    mac = mac_key(value) if isinstance(value, str) else ""
+    return "" if not mac or int(mac[:2], 16) & 1 or mac == "00:00:00:00:00:00" else mac
+
+
+def whole(value: Any, low: int = 0, high: int = 2 ** 53) -> Optional[int]:
+    """A whole number within these limits, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        n = int(value)
+    except (ValueError, OverflowError):
+        return None
+    return n if low <= n <= high else None
+
+
+def strength(value: Any) -> Optional[int]:
+    return whole(value, -127, -1)
+
+
+def channel(value: Any) -> Optional[int]:
+    return whole(value, 1, 14)
+
+
+# --------------------------------------------------------------------------- #
+# the lines
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Status:
+    """The addition is there, and what it is doing."""
+    on: bool = False
+    channel: Optional[int] = None
+    uptime_ms: int = 0
+    seen: int = 0                          # frames it looked at since its start
+    lost: int = 0                          # ... and those it could not take
+    track: str = ""                        # the address it follows
+    motion: bool = False
+    csi: bool = False                      # can it measure the shape of the waves?
+    free: Optional[int] = None             # bytes of memory
+    version: int = 1
+
+
+@dataclass(frozen=True)
+class Station:
+    """One device that was heard in the last minutes."""
+    mac: str
+    ap: bool = False
+    rssi: Optional[int] = None
+    channel: Optional[int] = None
+    bssid: str = ""                        # the access point it talks to
+    ssid: str = ""
+    open: Optional[bool] = None            # an access point without encryption
+    frames: Optional[int] = None           # it sent since the last roster
+    data: Optional[int] = None             # ... of them encrypted: it is really connected
+    to: Optional[int] = None               # an access point sent to it since the last roster
+    ago: Optional[int] = None              # seconds since its last frame; a row stays for
+    #                                        five minutes, so a row alone means nothing
+
+
+@dataclass(frozen=True)
+class Roster:
+    stations: Tuple[Station, ...] = ()
+    part: int = 0
+    of: int = 1
+    uptime_ms: int = 0
+    more: int = 0                          # devices for which the board had no room
+
+
+@dataclass(frozen=True)
+class Count:
+    """How many frames of each kind were heard in ``ms`` milliseconds. None: the board did
+    not say, which is not the same as none."""
+    ms: int
+    channel: Optional[int] = None
+    mgmt: Optional[int] = None
+    data: Optional[int] = None
+    ctrl: Optional[int] = None
+    bytes: Optional[int] = None
+    beacon: Optional[int] = None
+    retry: Optional[int] = None
+    deauth: Optional[int] = None
+    disassoc: Optional[int] = None
+    auth: Optional[int] = None
+    assoc: Optional[int] = None
+    rts: Optional[int] = None
+    cts: Optional[int] = None
+    nav_ms: Optional[int] = None           # time that RTS and CTS frames reserved ...
+    nav_max: Optional[int] = None          # ... and the longest single one, in microseconds
+    uptime_ms: int = 0
+
+    @property
+    def frames(self) -> int:
+        return sum(n or 0 for n in (self.mgmt, self.data, self.ctrl))
+
+
+@dataclass(frozen=True)
+class Beacon:
+    """One access point on the channel: its beacons heard, and those it must have sent."""
+    bssid: str
+    ssid: str = ""
+    rssi: Optional[int] = None
+    heard: int = 0                         # 0: it was heard before and is silent now
+    wanted: Optional[int] = None           # by its own clock, which anybody can forge: count
+    #                                        with core.radio.beacons instead
+    interval: int = 100                    # in units of 1.024 ms
+    number: Optional[int] = None           # of its latest beacon, 0 to 4095
+    clock_us: Optional[int] = None         # its own clock in that beacon ...
+    at_ms: Optional[int] = None            # ... and the board's uptime when it came
+
+
+@dataclass(frozen=True)
+class Beacons:
+    points: Tuple[Beacon, ...] = ()
+    channel: Optional[int] = None
+    uptime_ms: int = 0
+    more: int = 0                          # access points for which there was no room
+
+
+@dataclass(frozen=True)
+class Proof:
+    """Frames that the board kept: beacons and disconnect messages, without contents."""
+    id: int
+    part: int = 0
+    of: int = 1
+    why: str = ""
+    uptime_ms: int = 0
+    # (seconds since the board's start, dBm, DLT_RAW, the first bytes): what judge() takes
+    rows: Tuple[Tuple[float, Optional[int], int, bytes], ...] = ()
+
+
+@dataclass(frozen=True)
+class Track:
+    """What the followed address sent in the last ``ms`` milliseconds."""
+    mac: str
+    ms: int = 200
+    frames: int = 0
+    rssi: Optional[int] = None             # the median
+    best: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class Motion:
+    """How much the shape of one access point's waves changed, 0 to 1000. A line comes four
+    times a second, also when nothing could be measured (``samples`` 0: then the score says
+    nothing)."""
+    score: int
+    samples: int = 0                       # since the last line
+    bssid: str = ""                        # whose waves
+    rssi: Optional[int] = None
+    uptime_ms: int = 0
+
+
+Line = Union[Status, Roster, Count, Beacons, Proof, Track, Motion]
+
+
+def _n(frame: dict, key: str) -> int:
+    return whole(frame.get(key)) or 0
+
+
+def _parts(frame: dict) -> Tuple[int, int]:
+    of = whole(frame.get("of"), 1, 64) or 1
+    return min(whole(frame.get("part"), 0, 63) or 0, of - 1), of
+
+
+def _dicts(value: Any, limit: int) -> List[dict]:
+    return [v for v in value[:limit] if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _status(f: dict) -> Status:
+    return Status(on=f.get("on") is True, channel=channel(f.get("ch")), uptime_ms=_n(f, "up"),
+                  seen=_n(f, "seen"), lost=_n(f, "lost"), track=address(f.get("track")),
+                  motion=f.get("motion") is True, csi=f.get("csi") is True,
+                  free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1)
+
+
+def _station(s: dict) -> Optional[Station]:
+    mac = address(s.get("mac"))
+    if not mac:
+        return None
+    ap = s.get("ap") is True
+    return Station(mac, ap, strength(s.get("rssi")), channel(s.get("channel")),
+                   address(s.get("bssid")), text(s.get("ssid")),
+                   s["open"] if ap and isinstance(s.get("open"), bool) else None,
+                   *(whole(s.get(k), 0, 10 ** 7) for k in ("n", "d", "to")),
+                   whole(s.get("ago"), 0, 86400))
+
+
+def _roster(f: dict) -> Roster:
+    part, of = _parts(f)
+    rows = (_station(s) for s in _dicts(f.get("stations"), STATIONS_MAX))
+    return Roster(tuple(s for s in rows if s), part, of, _n(f, "uptime_ms") or _n(f, "up"),
+                  _n(f, "more"))
+
+
+def _count(f: dict) -> Optional[Count]:
+    ms = whole(f.get("ms"), 100, 600_000)
+    names = ("mgmt", "data", "ctrl", "bytes", "beacon", "retry", "deauth", "disassoc", "auth",
+             "assoc", "rts", "cts", "nav_ms", "nav_max")
+    return Count(ms, channel(f.get("ch")), **{n: whole(f.get(n)) for n in names},
+                 uptime_ms=_n(f, "up")) if ms else None
+
+
+def _beacon(a: dict) -> Optional[Beacon]:
+    bssid = address(a.get("b"))
+    if not bssid:
+        return None
+    clock = a.get("tsf")
+    if isinstance(clock, str) and clock.isascii() and clock.isdigit() and len(clock) <= 20:
+        clock = int(clock)
+    return Beacon(bssid, text(a.get("ssid")), strength(a.get("rssi")),
+                  whole(a.get("n"), 0, 100_000) or 0, whole(a.get("want"), 0, 100_000),
+                  whole(a.get("iv"), 1, 65535) or 100, whole(a.get("seq"), 0, 4095),
+                  clock if isinstance(clock, int) and not isinstance(clock, bool)
+                  and 0 <= clock < 2 ** 64 else None, whole(a.get("at")))
+
+
+def _beacons(f: dict) -> Beacons:
+    points = (_beacon(a) for a in _dicts(f.get("aps"), POINTS_MAX))
+    return Beacons(tuple(p for p in points if p), channel(f.get("ch")), _n(f, "up"),
+                   _n(f, "more"))
+
+
+def _proof(f: dict) -> Optional[Proof]:
+    number = whole(f.get("id"))
+    rows, frames = [], f.get("frames")
+    for row in frames[:FRAMES_MAX] if isinstance(frames, list) else ():
+        if not isinstance(row, list) or len(row) != 3 or not isinstance(row[2], str):
+            continue
+        at = whole(row[0])
+        try:
+            raw = bytes.fromhex(row[2][:2 * _FRAME_BYTES])
+        except ValueError:
+            continue
+        if at is not None and len(raw) >= 24:
+            rows.append((at / 1000, strength(row[1]), DLT_RAW, raw))
+    part, of = _parts(f)
+    return None if number is None else Proof(number, part, of, text(f.get("why"), 16),
+                                             _n(f, "up"), tuple(rows))
+
+
+def _track(f: dict) -> Optional[Track]:
+    mac = address(f.get("m"))
+    return Track(mac, whole(f.get("ms"), 1, 600_000) or 200, whole(f.get("n"), 0, 100_000) or 0,
+                 strength(f.get("rssi")), strength(f.get("max"))) if mac else None
+
+
+def _motion(f: dict) -> Optional[Motion]:
+    score = whole(f.get("score"), 0, 1000)
+    return None if score is None else Motion(score, whole(f.get("n"), 0, 100_000) or 0,
+                                             address(f.get("b")), strength(f.get("rssi")),
+                                             _n(f, "up"))
+
+
+KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
+         "guard_beacons": _beacons, "guard_proof": _proof, "guard_track": _track,
+         "guard_motion": _motion}
+
+
+def parse(frame: Any) -> Optional[Line]:
+    """The line of the addition in this frame, None for every other one. Never raises."""
+    reader = KINDS.get(frame.get("t")) if isinstance(frame, dict) \
+        and isinstance(frame.get("t"), str) else None
+    return reader(frame) if reader else None
+
+
+# --------------------------------------------------------------------------- #
+# the commands
+# --------------------------------------------------------------------------- #
+def command(verb: str, arg: str = "", mac: str = "") -> str:
+    """The console line for the addition: ``command("track", mac)``, ``command("motion", "on",
+    bssid)``. ``ValueError`` for anything that is not in the list, so nothing else can ever be
+    sent through here."""
+    if verb in ("on", "off", "status", "proof") and not arg and not mac:
+        return f"guard {verb}"
+    if verb == "motion" and (arg == "off" and not mac or arg == "on" and address(mac)):
+        return f"guard motion {arg} {address(mac)}".rstrip()
+    if verb == "track" and not mac and (arg == "off" or address(arg)):
+        return f"guard track {arg if arg == 'off' else address(arg)}"
+    raise ValueError(f"no such command of the addition: {verb!r} {arg!r}")
+
+
+def is_command(line: Any) -> bool:
+    """Is this one of the lines that :func:`command` makes?"""
+    words = line.split(" ") if isinstance(line, str) else []
+    if not 2 <= len(words) <= 4 or words[0] != "guard":
+        return False
+    try:
+        return command(*words[1:]) == line
+    except ValueError:
+        return False

@@ -33,12 +33,14 @@ from core import device_names, vantage
 from core.baseline import present_hosts
 from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner, wording
 from core.device_match import addresses_by_mac, device_count, same_mac
+from core.radio.places import places as device_places
 from core.schema import (SEVERITY_RANK, host_counts, id_moment, run_end, run_order, utcnow_iso,
                          workflow_title)
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
 from reporting import history, risk
 from reporting.provenance import (build_coverage, build_discovery, duration_text,
                                   method_label, reason_text)
+from reporting.radio import sections as radio_sections
 from reporting.remediation import remediation_for, split_remediation
 from reporting.topology import GUESSES, build_network_map, find_router, known_facts
 
@@ -1016,7 +1018,8 @@ def _records(run: dict, key: str, field: str) -> List[dict]:
 
 
 def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bool = True,
-                  own_names: Optional[Dict[str, str]] = None) -> dict:
+                  own_names: Optional[Dict[str, str]] = None,
+                  places: Optional[Dict[str, dict]] = None) -> dict:
     findings = _records(run, "findings", "tags")
     assets = _records(run, "assets", "open_ports")
     run = {**run, "findings": findings, "assets": assets}
@@ -1195,6 +1198,8 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         "scan_groups": scan_groups,
         "wireless": _wireless_view(assets, [g for g in scan_groups if g["wireless"]
                                             and g["module"] != _RF_MODULE], host_info),
+        "radio": radio_sections(run, {"places": places or {}, "names": own_names or {},
+                                      "hosts": hosts}),
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
                                        and g["module"] == _RF_MODULE]),
         "notes": notes,
@@ -1504,7 +1509,8 @@ def report_context(ref: str, config, runs: Optional[List[dict]] = None) -> dict:
     esc = bool(getattr(config, "correlate_risk_escalation", True))
     diff = _diff(run, history.previous_run(run, config, runs=runs), esc)
     context = build_context(run, diff=diff, risk_escalation=esc,
-                            own_names=device_names.load(config))
+                            own_names=device_names.load(config),
+                            places=device_places(config))
     context.update(_run_extras(run["run_id"], config))
     _captured(context)
     return context
@@ -1557,7 +1563,7 @@ def generate_index(config, limit: Optional[int] = None, regenerate: bool = True,
     listed = runs[:limit] if limit else runs
     reports = config.reports_dir
     reports.mkdir(parents=True, exist_ok=True)
-    own_names = device_names.load(config)
+    own_names, places = device_names.load(config), device_places(config)
 
     rows = []
     for run in listed:
@@ -1573,7 +1579,8 @@ def generate_index(config, limit: Optional[int] = None, regenerate: bool = True,
             "diff": diff, "href": f"{run_id}.html",
         })
         if regenerate:
-            ctx = build_context(run, diff=diff, risk_escalation=esc, own_names=own_names)
+            ctx = build_context(run, diff=diff, risk_escalation=esc, own_names=own_names,
+                                places=places)
             # Carry the per-run extras (pcap link, run console, resource timeline,
             # scan options) so the static <run_id>.html linked from the index is the
             # SAME full report the dashboard serves — not a stripped-down copy.

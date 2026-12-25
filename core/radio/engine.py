@@ -1,0 +1,838 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Runs the radio features: one thread in the dashboard, which owns the board's port.
+
+The reader of the serial port hands every line to :meth:`Engine.feed` and goes on at once;
+nothing here can hold it up. Four times a second the engine takes what has arrived, gives it
+to the parts, answers requests, lets the parts work, and publishes what they show: once a
+second as ``live.json``, and while somebody looks closely up to four times a second as
+``pulse.json``, both in memory (``files.live_dir``).
+
+A part never stops the others: what raises is logged, shown as "not working" and tried again
+after a minute. Slow work runs on threads of its own and comes back here when it is done, so
+the parts need no locks.
+
+The board gets only two kinds of command from here: ``status`` and the listening sweep
+``scan <n>``, through the same check and one at a time like those of a scan
+(``core.esp_link``), and the commands of the
+addition, and those only after it has reported itself on this very connection. The engine alone
+switches the addition on and off, because several parts need it. Should the board restart again
+and again when it is switched on, it stays off: what the board did before comes first.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import re
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple, Type
+
+from core import esp_link
+from core.radio import KEYS, adapter, files, history, link, protocol, settings
+from core.radio import known as known_
+from core.radio.adapter import NoAdapter
+from core.radio.parts import Answer, Part, complete, discover
+from core.radio.presence import Presence
+from core.readiness import active_run
+from core.scope import is_scannable_host, parse_scope, this_network
+from core.state import boot_id
+
+log = logging.getLogger("sentinel.radio")
+
+TICK = 0.25                                # seconds
+PUBLISH = 1.0                              # between two looks at all views
+BEAT = 5.0                                 # live.json is written at least this often ...
+TALKING = 15.0                             # the board's heartbeat comes every 5 s
+FRESH = 45.0                               # the addition has reported itself by then
+WATCHED = 15.0                             # how long "somebody looks" holds
+FACTS_EVERY = 30.0                         # the address book and the own network
+RETRY = 60.0                               # a part that has failed is left alone this long
+WAITING_MAX = 4000                         # lines; more than a minute of a busy board
+JOBS_MAX = 6
+SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
+FAULT_WITHIN = 90.0                        # a restart so soon after that is its fault ...
+FAULTS = 3                                 # ... and after three it stays off
+DROPS, DROPS_WITHIN = 20, 600.0            # as many lost frames after switching on: also harm
+PASSES_MAX = 12                            # of one sweep: a lost answer blocks the board's
+#                                            queue, and a scan waits only 15 s for it
+CARRIED = 600.0                            # after a walk with the box, until all is as before
+EVENTS_HOUR = 20                           # of one part; the rest becomes one line
+_CLOCK_STEP = 5.0                          # seconds that the time of day jumps by
+_VERB = re.compile(r"[a-z_]{1,20}")
+_REQUEST = re.compile(r"[0-9]{13}-[0-9a-f]{8}\.json")
+
+
+class Board:
+    """The sensor board, as far as its lines tell. Durations go by the steady clock."""
+
+    def __init__(self, engine: "Engine") -> None:
+        self._engine = engine
+        self._radios = esp_link.RadioWatch()
+        self.open = False                              # is its port open?
+        self.why = ""                                  # ... and if not, why
+        self.since: Optional[float] = None             # steady: when it was connected or began
+        self.last: Optional[float] = None              # steady: when its latest line came
+        self.addition: Optional[protocol.Status] = None
+        self.other_version = False                     # there is one that we do not understand
+        self.fault = ""                                # why the addition is left switched off
+        self.channel: Optional[int] = None
+        self.restarts = 0
+        self.dropped = 0                               # frames that the old firmware lost
+        self._uptime: Optional[int] = None             # the board's, by its latest line
+
+    @property
+    def talking(self) -> bool:
+        return self.open and self.last is not None \
+            and self._engine.mono() - self.last <= TALKING
+
+    @property
+    def fresh(self) -> bool:
+        """It was connected or restarted so recently that the addition may still be silent."""
+        return self.since is not None and self._engine.mono() - self.since < FRESH
+
+    @property
+    def resting(self) -> Optional[bool]:
+        """Are its two nRF24 radios at rest? None: it has not said yet."""
+        return self._radios.idle
+
+    def send(self, line: str) -> bool:
+        """One command for the addition (made by ``protocol.command``). False when it is not
+        there or the port is closed. Switching it on and off is the engine's business:
+        ``box.need_addition``."""
+        if self.addition is None or not protocol.is_command(line):
+            return False
+        return self._engine.send(line)
+
+    # --- for the engine -----------------------------------------------------
+    def port(self, open_: bool, why: str = "") -> None:
+        if open_ != self.open:
+            self._radios, self.addition, self.last = esp_link.RadioWatch(), None, None
+            self.other_version, self.since = False, self._engine.mono() if open_ else None
+            self._uptime = None
+        self.open, self.why = open_, "" if open_ else why
+
+    def frame(self, f: dict) -> None:
+        self._radios.feed(f)
+        self.last = self._engine.mono()
+        if self._restarted(f):
+            self.addition, self.since = None, self.last    # it is off again, if it is there
+            self.restarts += 1
+        if f.get("t") == "heartbeat":
+            self.channel = protocol.channel(f.get("channel")) or self.channel
+            self.dropped = protocol.whole(f.get("dropped")) or 0
+        said = self._engine.said
+        if isinstance(said, protocol.Status):
+            self.other_version = said.version != protocol.VERSION
+            self.addition = None if self.other_version else said
+            self.channel = said.channel or self.channel
+
+    def _restarted(self, f: dict) -> bool:
+        """Does this line show that the board has begun again? Every restart counts once,
+        whichever line tells of it first."""
+        boot = f.get("t") == "boot"
+        up = 0 if boot else protocol.whole(f.get("uptime_ms", f.get("up")))
+        if up is None:
+            return False
+        before, self._uptime = self._uptime, up
+        if before is None:
+            return boot
+        # its counter begins again after 49 days as well
+        return up < before < 2 ** 32 - 120_000 and (not boot or before > 0)
+
+    def view(self) -> dict:
+        a, now, mono = self.addition, self._engine.now(), self._engine.mono()
+        epoch = lambda at: None if at is None else round(now - (mono - at), 1)   # noqa: E731
+        return {"open": self.open, "talking": self.talking, "why": self.why,
+                "since": epoch(self.since), "last": epoch(self.last), "channel": self.channel,
+                "resting": self.resting, "addition": a is not None, "fault": self.fault,
+                "listening": bool(a and a.on), "csi": bool(a and a.csi)}
+
+
+class Box:
+    """What the engine lends to the parts."""
+
+    def __init__(self, engine: "Engine") -> None:
+        self._e = engine
+        self.config = engine.config
+        self.board = engine.board
+
+    # time
+    def now(self) -> float:
+        return self._e.now()
+
+    def mono(self) -> float:
+        return self._e.mono()
+
+    @property
+    def said(self) -> Optional[protocol.Line]:
+        """In ``frame``: this line, parsed, if it is one of the addition's."""
+        return self._e.said
+
+    # who and where
+    @property
+    def settings(self) -> settings.Settings:
+        return self._e.settings
+
+    def known(self) -> known_.Known:
+        return self._e.known
+
+    def home(self) -> known_.Home:
+        return self._e.home
+
+    def view_of(self, key: str) -> dict:
+        """What another part showed last ({} when there is none)."""
+        return self._e.views.get(key, {})
+
+    def diary(self) -> history.DiaryWriter:
+        return self._e.diary
+
+    @property
+    def presence(self) -> Presence:
+        """Who can be heard now, by the board's rosters."""
+        return self._e.presence
+
+    def carried(self) -> bool:
+        """Does somebody walk around with the box (Reach test, Find it), or did until ten
+        minutes ago? Then a weak router and lost devices mean nothing, and nothing that is
+        "usual" may be learned."""
+        return self._e.carried
+
+    def scanning(self) -> bool:
+        """Does a scan of Sentinel run now?"""
+        return self._e.scan is not None
+
+    def may_ask(self, ip: str) -> Tuple[bool, str]:
+        """May this address get a gentle ping now? (True, "") or (False, why). Only devices
+        in the scope, or without one in the own network, and only over the Wi-Fi."""
+        return self._e.may_ask(ip)
+
+    def watched(self, key: str) -> bool:
+        """Has somebody opened this part right now?"""
+        return self._e.watched(key)
+
+    def need_addition(self, key: str, needed: bool) -> None:
+        """Keep the addition switched on for this part, or not any longer. It is on anyway
+        while the setting "guard" is."""
+        self._e.need(key, needed)
+
+    def track(self, key: str, mac: str) -> bool:
+        """Have the board follow this address (``guard_track`` lines); "" ends it. False while
+        another part uses it. The engine asks again after a restart of the board."""
+        return self._e.track(key, mac)
+
+    def look_at_link(self, done: Callable[[link.Reading], None]) -> bool:
+        """A fresh reading of the Pi's own Wi-Fi connection: ``done(reading)`` a moment
+        later. False while the last one is still on its way."""
+        return self._e.look_at_link(done)
+
+    def try_again(self) -> None:
+        """A person wants the addition on although it has made the board restart."""
+        self._e.forgive()
+
+    # memory
+    def load(self, name: str, default: Any = None) -> Any:
+        return files.read_json(files.folder(self.config) / f"{_name(name)}.json", default)
+
+    def store(self, name: str, value: Any) -> bool:
+        """Keep a small file through a power cut. Every few minutes at most, or when
+        something happened: it goes to the SD card."""
+        try:
+            files.write_json(files.folder(self.config) / f"{_name(name)}.json", value,
+                             durable=True)
+            return True
+        except OSError as e:
+            self._e.complain(f"{name} could not be saved: {e}")
+            return False
+
+    def event(self, part: str, kind: str, level: str, title: str, detail: str = "",
+              **data: Any) -> dict:
+        return self._e.event(part, kind, level, title, detail, data)
+
+    # work
+    def job(self, name: str, work: Callable[[], Any],
+            done: Callable[[Any, Optional[Exception]], None]) -> bool:
+        """Run ``work()`` on a thread, then ``done(result, None)`` or ``done(None, error)`` on
+        the engine's. False while a job of this name still runs. A long one asks
+        :meth:`stopping` at least once a second."""
+        return self._e.job(name, work, done)
+
+    def stopping(self) -> bool:
+        """Must a job come to an end now? The engine ends, a scan has begun, or somebody else
+        needs the adapter that the job has borrowed: the Pi's own hotspot, for example."""
+        return self._e.ended.is_set() or self._e.scan is not None or self._e.wanted_back
+
+    def sweep(self, passes: int, done: Callable[[Optional[dict], str], None],
+              who: str = "") -> bool:
+        """Have the two nRF24 radios listen to the whole band ``passes`` times, then
+        ``done(frame, "")`` or ``done(None, why)``. False when they are not free now: ask again
+        at the next tick, whoever was refused comes first. Every part sees every result in
+        ``frame`` as well (``scan_result``), so look there before you ask for one."""
+        return self._e.sweep(passes, done, who)
+
+    def adapter(self, key: str, work: Callable[[str], Any],
+                done: Callable[[Any, Optional[Exception]], None]) -> bool:
+        """Borrow a free USB Wi-Fi adapter as an ear: ``work(interface)`` on a thread, with the
+        interface in monitor mode, then ``done``. Claiming it, switching it and putting it
+        back is done here. ``done(None, NoAdapter)`` when none is free. False while a scan
+        runs or this part still has one."""
+        return self._e.adapter(key, work, done)
+
+
+def _name(name: str) -> str:
+    if not re.fullmatch(r"[a-z0-9_-]{1,40}(/[a-z0-9_-]{1,60})?", name):
+        raise ValueError(f"not a name for a file: {name!r}")
+    return name
+
+
+class Engine:
+    """``bridge``: has ``send_guard(line) -> bool``, ``ask(command, done) -> bool`` and
+    ``port_state() -> (open, why)``, as ``dashboard.esp_bridge.EspBridge``."""
+
+    def __init__(self, config, bridge=None, *, clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic,
+                 parts: Optional[Sequence[Type[Part]]] = None,
+                 threads: bool = True) -> None:
+        """``threads=False``: jobs run at once, on the caller's thread (for tests)."""
+        self.config, self.bridge = config, bridge
+        self.now, self.mono, self._threads = clock, mono, threads
+        self.ended = threading.Event()
+        self.said: Optional[protocol.Line] = None      # the line that is being handed out
+        self.board = Board(self)
+        self.settings = settings.load(config)
+        self.known, self.home = known_.Known(), known_.Home()
+        self.scan: Optional[dict] = None
+        self.diary = history.DiaryWriter(config)
+        self.presence = Presence()
+        self.carried = self.wanted_back = False
+        self._carried_until = 0.0
+        self._track: Tuple[str, str] = ("", "")        # who follows which address
+        self.on_event: List[Callable[[dict], None]] = []     # told of every event
+        box = Box(self)
+        self.parts: Dict[str, Part] = {}
+        for cls in (discover() if parts is None else parts):
+            try:
+                self.parts[cls.key] = cls(box)
+            except Exception:  # noqa: BLE001 - one broken part must not cost the others
+                log.exception("the radio feature %s cannot be made", cls.key)
+        self.views: Dict[str, dict] = {}
+        self.pulses: Dict[str, dict] = {}
+        self.turn = 0                                  # grows whenever live.json changes ...
+        self.beat = 0                                  # ... and when pulse.json does
+        self._live_raw = b""
+        self._waiting: Deque[Tuple[float, dict]] = deque(maxlen=WAITING_MAX)
+        self._asked: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
+        self._finished: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
+        self._jobs: Dict[str, bool] = {}
+        self._lent: List[threading.Thread] = []        # jobs with a borrowed adapter
+        self._failing: Dict[str, float] = {}           # part -> when it is tried again
+        self._looks: Dict[str, float] = {}             # part -> until when it is watched
+        self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
+                     "switch": 0.0, "scan": 0.0, "track": 0.0}
+        self._settings_mark: Optional[int] = -1
+        self._complained: Dict[str, float] = {}
+        self._needs: set = set()                       # the parts that need the addition
+        self._switched: Optional[float] = None         # when it was last told to go on
+        self._faults = 0                               # restarts that followed at once
+        self._dropped = 0                              # frames lost when it was switched on
+        self._allowed: List[str] = []                  # networks that may get a ping
+        self._sweeping = ""                            # who has the nRF24 radios now ...
+        self._swept = ""                               # ... had them last ...
+        self._refused: Dict[str, float] = {}           # ... and was refused, when
+        self._quiet_line = 0.0                         # until then the board sends proofs
+        self._offset: Optional[float] = None           # the time of day against the steady clock
+        self._told: Dict[str, List[float]] = {}        # part -> when its last events were
+        self._folder: Optional[Path] = None
+        self._thread: Optional[threading.Thread] = None
+        self._begun = False
+
+    # ----------------------------------------------------------------------- #
+    # from other threads
+    # ----------------------------------------------------------------------- #
+    def feed(self, frame: dict) -> None:
+        """A line of the board, from the thread that reads the port. Never waits."""
+        self._waiting.append((self.now(), frame))
+
+    def start(self) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            self.ended.clear()
+            self._thread = threading.Thread(target=self._loop, name="radio", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        """End the thread, and wait a moment for a job that has borrowed the adapter: only it
+        can put it back."""
+        self.ended.set()
+        if self._thread is not None:
+            self._thread.join(timeout=4)
+            self._thread = None
+        for t in list(self._lent):
+            t.join(timeout=6)
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def ask(self, key: str, verb: str, args: Optional[dict] = None, by: str = "",
+            timeout: float = 8.0) -> Answer:
+        """Ask a part for something and wait for its answer. For the dashboard's own threads;
+        other processes use ``core.radio.client.ask``."""
+        if not self.running:
+            return Answer(False, "The radio features are not running.")
+        box: "queue.SimpleQueue[Answer]" = queue.SimpleQueue()
+        self._asked.put((key, verb, args or {}, by, self.mono() + timeout, box.put))
+        try:
+            return box.get(timeout=timeout)
+        except queue.Empty:
+            return Answer(False, "No answer in time. Try again.")
+
+    def watch(self, key: str) -> None:
+        """Somebody looks at this part; say it again every few seconds."""
+        if key in KEYS:
+            self._looks[key] = self.mono() + WATCHED
+
+    def watched(self, key: str) -> bool:
+        return self.mono() < self._looks.get(key, 0.0)
+
+    # ----------------------------------------------------------------------- #
+    # the thread
+    # ----------------------------------------------------------------------- #
+    def _loop(self) -> None:
+        while not self.ended.is_set():
+            began = time.monotonic()
+            try:
+                self.step()
+            except Exception:  # noqa: BLE001 - the thread must live as long as the dashboard
+                log.exception("the radio engine stumbled")
+            self.ended.wait(max(0.02, TICK - (time.monotonic() - began)))
+        self.close()
+
+    def step(self) -> None:
+        """One turn. Tests call it directly."""
+        now, mono = self.now(), self.mono()
+        if not self._begun:
+            self._begin(now)
+        self._see_clock(now, mono)
+        if self.bridge is not None:
+            was = self.board.open
+            self.board.port(*self.bridge.port_state())
+            if was and not self.board.open:
+                self.presence.forget()
+        restarts = self.board.restarts
+        for _ in range(len(self._waiting)):
+            at, frame = self._waiting.popleft()
+            self.said = protocol.parse(frame)
+            self.board.frame(frame)
+            if isinstance(self.said, protocol.Roster):
+                self._guard(self.presence.feed, self.said, mono)
+            self._guard(self.diary.frame, frame, at)
+            for p in self.parts.values():
+                self._run(p, "frame", frame, at)
+        self.said = None
+        for _ in range(self._finished.qsize()):        # what these begin comes at the next turn
+            name, done, result, error = self._finished.get()
+            self._jobs.pop(name, None)
+            self._guard(done, result, error)
+        if self.board.restarts > restarts:
+            self.presence.forget()
+        self._switch(mono, self.board.restarts > restarts)
+        self._follow(mono)
+        self._look_around(now, mono)
+        while not self._asked.empty():
+            key, verb, args, by, until, answer = self._asked.get()
+            if mono <= until:                          # else nobody waits for it any more
+                answer(self._answer(key, verb, args, by))
+        for p in self.parts.values():
+            self._run(p, "tick", now)
+        self._publish(now, mono)
+
+    def close(self) -> None:
+        for p in self.parts.values():
+            self._run(p, "stop")
+        self._guard(self.diary.save)
+        if self._folder:
+            files.unlink(self._folder / "live.json")
+            files.unlink(self._folder / "pulse.json")
+        self._begun = False
+
+    def _begin(self, now: float) -> None:
+        self._begun = True
+        self._begin_folder()
+        try:
+            if self._folder is None:
+                raise OSError("no folder")
+            for name in ("requests", "results"):       # left over from before
+                for entry in os.scandir(self._folder / name):
+                    files.unlink(Path(entry.path))
+        except OSError:
+            pass
+        fault = files.read_json(self._fault_path())
+        if isinstance(fault, dict) and isinstance(fault.get("why"), str):
+            self.board.fault = fault["why"]
+        for p in self.parts.values():
+            self._run(p, "start")
+
+    # --- keeping a fault where it is -----------------------------------------
+    def _run(self, p: Part, what: str, *args: Any) -> Any:
+        failing = self._failing.get(p.key)
+        if failing is not None:
+            if self.mono() < failing and what != "stop":
+                return None
+            del self._failing[p.key]
+        try:
+            return getattr(p, what)(*args)
+        except Exception:  # noqa: BLE001
+            log.exception("the radio feature %s failed in %s; it is tried again in a minute",
+                          p.key, what)
+            self._failing[p.key] = self.mono() + RETRY
+            self._guard(p.calm)
+            return None
+
+    def _guard(self, fn: Callable, *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except OSError as e:
+            self.complain(str(e))
+        except Exception:  # noqa: BLE001
+            log.exception("the radio engine: %s failed", getattr(fn, "__qualname__", fn))
+        return None
+
+    def complain(self, words: str) -> None:
+        """Into the log, but the same thing only once an hour: this runs all day."""
+        if self.mono() - self._complained.get(words, -1e9) > 3600:
+            if len(self._complained) > 100:
+                self._complained.clear()
+            self._complained[words] = self.mono()
+            log.warning("radio: %s", words)
+
+    # --- what is going on around ----------------------------------------------
+    def _see_clock(self, now: float, mono: float) -> None:
+        offset, before = now - mono, self._offset
+        self._offset = offset
+        if before is not None and abs(offset - before) > _CLOCK_STEP:
+            log.info("radio: the clock was set by %+.0f s", offset - before)
+            self.diary.clock_moved()
+            for p in self.parts.values():
+                self._run(p, "clock_moved", offset - before)
+
+    def need(self, key: str, needed: bool) -> None:
+        (self._needs.add if needed else self._needs.discard)(key)
+        if needed:
+            self._due["switch"] = 0.0
+
+    def _fault_path(self) -> Path:
+        return files.folder(self.config) / "fault.json"
+
+    def forgive(self) -> None:
+        self.board.fault, self._faults = "", 0
+        files.unlink(self._fault_path())
+        self._due["switch"] = 0.0
+
+    def _blame(self, why: str) -> None:
+        """The addition harms what the board did before: leave it off until a person wants it
+        on again, also after a restart of the dashboard."""
+        self.board.fault = f"{why}, so it stays off. The board's other functions go on as before."
+        log.error("radio: %s", self.board.fault)
+        self._guard(files.write_json, self._fault_path(), {"why": self.board.fault,
+                                                           "at": self.now()})
+
+    def _switch(self, mono: float, restarted: bool) -> None:
+        """Have the addition on when somebody needs it, and only then."""
+        board, ago = self.board, mono - (self._switched or 0.0)
+        if self._switched is not None and not board.fault:
+            if restarted and ago < FAULT_WITHIN:
+                self._faults, self._switched = self._faults + 1, None
+                if self._faults >= FAULTS:
+                    self._blame("The board restarts when the radio addition is switched on")
+            elif restarted or ago > DROPS_WITHIN:
+                self._faults, self._switched = 0, None
+            elif board.dropped - self._dropped > DROPS:
+                self._switched = None
+                self._blame("The board loses frames when the radio addition is switched on")
+        said = board.addition
+        wanted = (self.settings.guard or bool(self._needs)) and not board.fault
+        if said is None or said.on == wanted or mono < self._due["switch"]:
+            return
+        self._due["switch"] = mono + SWITCH_EVERY
+        self._due["track"] = 0.0
+        if self.send(protocol.command("on" if wanted else "off")) and wanted:
+            self._switched, self._dropped = mono, board.dropped
+
+    def _look_around(self, now: float, mono: float) -> None:
+        self._take_requests(now)
+        if mono >= self._due["scan"]:
+            self._due["scan"] = mono + 0.5
+            self.scan = self._guard(active_run, self.config)
+            self.wanted_back = any(t.is_alive() for t in self._lent) \
+                and bool(self._guard(adapter.wanted_back, self.config))
+        if mono >= self._due["slow"]:
+            self._due["slow"] = mono + 2.0
+            self._read_settings()
+            self._see_watchers()
+            self._guard(self.diary.turn, now)
+        if mono >= self._due["facts"] and self.job("facts", self._facts, self._have_facts):
+            self._due["facts"] = mono + FACTS_EVERY
+        if mono >= self._due["forget"]:
+            if self._due["forget"]:
+                self.job("forget", lambda: history.forget_before(
+                    self.config, now - self.settings.keep_days * 86400), lambda r, e: None)
+            self._due["forget"] = mono + 6 * 3600
+
+    def _read_settings(self) -> None:
+        try:
+            mark = os.stat(settings.path(self.config)).st_mtime_ns
+        except OSError:
+            mark = None
+        if mark != self._settings_mark:
+            self._settings_mark, self.settings = mark, settings.load(self.config)
+
+    def _facts(self) -> tuple:
+        book = known_.known(self.config)
+        here = known_.home(self.config, book, now=self.now())
+        known_.remember(self.config, here, self.now())
+        scope = getattr(self.config, "scope", None)
+        self._allowed = parse_scope(scope) if scope else this_network(self.config)
+        return book, here
+
+    def _have_facts(self, result: Any, error: Optional[Exception]) -> None:
+        if result:
+            self.known, self.home = result
+            self.diary.own_channels = frozenset(p.channel for p in self.home.points.values()
+                                                if p.channel)
+        elif error:
+            self.complain(f"the address book cannot be read: {type(error).__name__}: {error}")
+
+    def track(self, key: str, mac: str) -> bool:
+        owner, now = self._track
+        if owner and owner != key:
+            return False
+        if mac and not protocol.address(mac):
+            raise ValueError("not an address")
+        self._track = (key, protocol.address(mac)) if mac else ("", "")
+        if mac or now:
+            self._due["track"] = 0.0
+        return True
+
+    def _follow(self, mono: float) -> None:
+        """Keep the board on the address that a part follows, also after its restart."""
+        said, mac = self.board.addition, self._track[1]
+        if said is None or not said.on or said.track == mac or mono < self._due["track"]:
+            return
+        self._due["track"] = mono + 2.0
+        self.send(protocol.command("track", mac or "off"))
+
+    def look_at_link(self, done: Callable[[link.Reading], None]) -> bool:
+        return self.job("link", lambda: self._read_link(self.home.link),
+                        lambda r, e: done(r or link.Reading(False)))
+
+    @staticmethod
+    def _read_link(now: Optional[known_.Link]) -> link.Reading:
+        return link.read(now)
+
+    # --- requests from other processes ------------------------------------------
+    def _take_requests(self, now: float) -> None:
+        if self._folder is None:
+            return
+        try:
+            names = sorted(e.name for e in os.scandir(self._folder / "requests")
+                           if _REQUEST.fullmatch(e.name))[:20]
+        except OSError:
+            self._folder = None                        # somebody has cleared the memory
+            self._begin_folder()
+            return
+        for name in names:
+            path = self._folder / "requests" / name
+            r = files.read_json(path, limit=20_000)
+            if not files.unlink(path) or not isinstance(r, dict) \
+                    or files.number(r.get("until"), 0.0) < now:
+                continue                               # withdrawn meanwhile, or too late
+            a = self._answer(r.get("key"), r.get("verb"), r.get("args"), str(r.get("by"))[:80])
+            self._guard(files.write_json, self._folder / "results" / name,
+                        {"ok": a.ok, "words": a.words, "data": a.data})
+
+    def _begin_folder(self) -> None:
+        try:
+            self._folder = files.make_live(self.config, "requests", "results")
+        except OSError as e:
+            self.complain(f"the folder in memory cannot be used: {e}")
+
+    def _see_watchers(self) -> None:
+        """The panel and the command line say that they look by touching a file."""
+        if self._folder is None:
+            return
+        for key in self.parts:
+            try:
+                ago = self.now() - os.stat(self._folder / f"watch-{key}").st_mtime
+            except OSError:
+                continue
+            if -5.0 < ago < WATCHED:
+                self._looks[key] = max(self._looks.get(key, 0.0), self.mono() + WATCHED - ago)
+
+    def _answer(self, key: Any, verb: Any, args: Any, by: str) -> Answer:
+        p = self.parts.get(key) if isinstance(key, str) else None
+        if p is None or not isinstance(verb, str) or not _VERB.fullmatch(verb):
+            return Answer(False, "There is no such radio feature.")
+        self.watch(p.key)                              # whoever asks also wants to see it
+        try:
+            a = p.act(verb, args if isinstance(args, dict) else {}, by)
+        except Exception:  # noqa: BLE001 - one odd request must not make the part deaf
+            log.exception("the radio feature %s could not answer %r", p.key, verb)
+            a = None
+        self._due["publish"] = 0.0                     # show the change at once
+        return a if isinstance(a, Answer) else Answer(False, "That did not work.")
+
+    # --- showing ------------------------------------------------------------------
+    def _publish(self, now: float, mono: float) -> None:
+        if mono >= self._due["publish"]:
+            self._due["publish"] = mono + PUBLISH
+            for p in self.parts.values():
+                view = self._run(p, "view", now)
+                self.views[p.key] = complete(view if view is not None else {
+                    "state": "error", "why": "Something went wrong here. It is tried again "
+                                             "in a minute."}, now)
+            if self.views.get("reach", {}).get("running") or self.views.get("find", {}).get(
+                    "active"):
+                self._carried_until = mono + CARRIED
+            self.carried = mono < self._carried_until
+            if self.carried:
+                self.diary.note(now, carried=True)
+            live = self.live()
+            raw = files.dumps({k: v for k, v in live.items() if k != "at"})
+            if raw != self._live_raw or mono >= self._due["beat"]:
+                changed, self._live_raw = raw != self._live_raw, raw
+                self._due["beat"] = mono + BEAT
+                self.turn += changed
+                if self._folder:
+                    self._guard(files.write_json, self._folder / "live.json", live)
+        pulses = {}
+        for p in self.parts.values():
+            pulse = self._run(p, "pulse", now) if self.watched(p.key) else None
+            if isinstance(pulse, dict):
+                pulses[p.key] = pulse
+        if pulses != self.pulses:
+            self.pulses = pulses
+            self.beat += 1
+            if self._folder:
+                self._guard(files.write_json, self._folder / "pulse.json",
+                            {"at": now, "parts": pulses})
+
+    def live(self) -> dict:
+        """Everything that is shown, as in ``live.json``."""
+        return {"v": 1, "at": round(self.now(), 2), "pid": os.getpid(), "boot": boot_id(),
+                "board": self.board.view(), "slot": self.diary.now(), "parts": self.views,
+                "carried": self.carried,
+                "titles": {p.key: p.title for p in self.parts.values()}}
+
+    # --- what the parts may use ---------------------------------------------------
+    def send(self, line: str) -> bool:
+        if line == protocol.command("proof"):
+            self._quiet_line = self.mono() + 1.5       # no sweep beside it: 11 KB a second
+        return bool(self.bridge is not None and self._guard(self.bridge.send_guard, line))
+
+    def may_ask(self, ip: str) -> Tuple[bool, str]:
+        if not self.home.link or not self.home.link.uplink:
+            return False, "The Pi is not connected over Wi-Fi."
+        if self.scan is not None:
+            return False, "A scan is running."
+        if not is_scannable_host(str(ip or ""), self._allowed):
+            return False, "This address is outside of the network that may be checked."
+        return True, ""
+
+    def event(self, part: str, kind: str, level: str, title: str, detail: str,
+              data: dict) -> dict:
+        mono = self.mono()
+        recent = [t for t in self._told.get(part, ()) if mono - t < 3600]
+        self._told[part] = recent + [mono]
+        record = {"at": self.now(), "part": part, "kind": kind, "level": level,
+                  "title": title, "detail": detail, "data": data}
+        if len(recent) > EVENTS_HOUR:                  # every one is written to the card
+            return record
+        if len(recent) == EVENTS_HOUR:
+            kind, level, title, detail, data = "more", "note", "More of the same", \
+                "There were more events like the last ones than can be listed.", {}
+        stored = self._guard(history.add_event, self.config, self.now(), part, kind, level,
+                             title, detail, data) or record
+        for tell in self.on_event:
+            self._guard(tell, stored)
+        return stored
+
+    def job(self, name: str, work: Callable[[], Any], done: Callable) -> bool:
+        if name in self._jobs or len(self._jobs) >= JOBS_MAX:
+            return False
+        self._jobs[name] = True
+
+        def run() -> None:
+            result, error = None, None
+            try:
+                result = work()
+            except Exception as e:  # noqa: BLE001 - the part hears of it in done()
+                error = e
+            self._finished.put((name, done, result, error))
+        if self._threads:
+            t = threading.Thread(target=run, name=f"radio-{name}", daemon=True)
+            self._lent = [x for x in self._lent if x.is_alive()] + (
+                [t] if name.startswith("adapter ") else [])
+            t.start()
+        else:
+            run()
+        return True
+
+    def sweep(self, passes: int, done: Callable[[Optional[dict], str], None],
+              who: str) -> bool:
+        mono = self.mono()
+        waiting = [w for w, t in self._refused.items() if w != who and mono - t < 1.0]
+        if self._sweeping or mono < self._quiet_line or (who == self._swept and waiting):
+            self._refused[who] = mono
+            return False
+        if self.scan is not None or not self.board.talking or self.board.resting is False \
+                or not getattr(self.config, "esp_active_sweep", True):
+            return False
+        passes = max(esp_link.SWEEP_MIN, min(PASSES_MAX, int(passes)))
+        questions = [f"scan {passes}"]
+        if self.board.resting is None:                 # nobody has asked it yet; and once
+            questions = ["status", "status", *questions]     # in a while it does not catch it
+        self._refused.pop(who, None)
+        self._sweeping = who or "somebody"
+
+        def end(frame: Optional[dict], words: str) -> None:
+            self._sweeping, self._swept = "", who
+            done(frame, words)
+
+        def next_question(said: Optional[tuple] = None) -> None:
+            """On the engine's thread: judge the answer to the last one, ask the next."""
+            if said is not None:
+                ok, words, frame = said
+                if questions[0].startswith("scan"):
+                    return end(frame if ok else None, "" if ok else words)
+                questions.pop(0)
+                if ok:
+                    if self.board.resting is not True:
+                        return end(None, "the radios are in use")
+                    questions[:] = questions[-1:]
+                elif questions[0] != "status":
+                    return end(None, words)
+            if not self._ask_board(questions[0], next_question):
+                end(None, "the board is busy with another question")
+            return None
+        next_question()
+        return True
+
+    def _ask_board(self, command: str, then: Callable[[tuple], None]) -> bool:
+        """``then((ok, words, frame))`` follows at a later turn of the engine."""
+        def came(ok: bool, words: str, frame: Optional[dict]) -> None:
+            self._finished.put(("", lambda said, _error: then(said), (ok, words, frame), None))
+        return bool(self.bridge is not None and self._guard(self.bridge.ask, command, came))
+
+    def adapter(self, key: str, work: Callable[[str], Any], done: Callable) -> bool:
+        if self.scan is not None:
+            return False
+        return self.job(f"adapter {key}", lambda: self._borrow(key, work), done)
+
+    def _borrow(self, key: str, work: Callable[[str], Any]) -> Any:
+        title = self.parts[key].title if key in self.parts else "Radio"
+        return adapter.borrow(self.config, key, title, work)
+
+
+__all__ = ["Board", "Box", "Engine", "NoAdapter"]

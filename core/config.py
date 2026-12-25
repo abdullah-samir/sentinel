@@ -206,6 +206,10 @@ class Config:
                                            # blue.esp_sensor reads through it (core/esp_link.py).
                                            # Two-way env override:
                                            # SENTINEL_ESP_BRIDGE=1/true/on or =0/false/off.
+    radio_enabled: bool = True             # the radio features (core/radio): they run in the
+                                           # dashboard and only listen. Their own switches are
+                                           # in data/state/radio/settings.json. SENTINEL_RADIO=0
+                                           # switches all of it off.
 
     # --- Scan Engine v2: trigger engine (core/triggers.py) ----------------
     # All default-safe: triggers are ON but INERT while workflows/triggers.yaml
@@ -509,6 +513,7 @@ class Config:
                 cfg.esp_bridge_enabled = False
             # anything else (unset handled above) leaves the dataclass default
         _env_bool(cfg, "esp_active_sweep", "SENTINEL_ESP_ACTIVE_SWEEP")
+        _env_bool(cfg, "radio_enabled", "SENTINEL_RADIO")
         _env_int(cfg, "esp_scan_sweeps", "SENTINEL_ESP_SCAN_SWEEPS")
         _env_int(cfg, "esp_search_sweeps", "SENTINEL_ESP_SEARCH_SWEEPS")
         _env_int(cfg, "esp_lookback_seconds", "SENTINEL_ESP_LOOKBACK_SECONDS")

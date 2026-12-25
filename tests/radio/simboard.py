@@ -1,0 +1,553 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""A sensor board and the air around it, that exist only in the computer.
+
+``Air`` is the world: access points, devices, strong senders, somebody who moves. ``SimBoard``
+listens to it and says what the real board would say, line by line, with today's firmware or
+with the addition. ``SimPort`` puts the board behind a serial port for the real bridge. All
+addresses are invented, chance has a fixed seed, and time is whatever the caller says it is.
+
+The numbers follow what the real board has been seen to send (a heartbeat every 5 seconds,
+about 45 alarms a minute in the name of the own router that are none, sweeps of both radios).
+What the air does to the strengths is a rough guess, good enough to test logic, not to prove
+how well a feature works in a real room.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+import struct
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Tuple
+
+# 00:00:5E:00:53:xx is reserved for documentation and belongs to nobody. Phones make their
+# address up (the second digit of the first number says so).
+ROUTER, ROUTER_2 = "00:00:5E:00:53:01", "00:00:5E:00:53:F1"
+NEIGHBOUR, FAR_NEIGHBOUR = "00:00:5E:00:53:A1", "00:00:5E:00:53:B1"
+PI, LAMP, LAMP_HOTSPOT = "00:00:5E:00:53:10", "00:00:5E:00:53:34", "00:00:5E:00:53:35"
+CAMERA, LAPTOP, TWIN = "00:00:5E:00:53:40", "00:00:5E:00:53:50", "00:00:5E:00:53:C1"
+STRANGER, UNINVITED = "00:00:5E:00:53:99", "00:00:5E:00:53:98"
+PHONE, GUEST_PHONE = "02:00:00:00:20:01", "02:00:00:00:21:01"
+OWN_NAME, NEIGHBOUR_NAME = "Lab-WiFi", "Next door"
+OWN_SIGNAL = -53                           # the router's strength where the box usually stands
+EVERYBODY = "FF:FF:FF:FF:FF:FF"
+
+
+@dataclass
+class Radio:
+    """Something that sends: an access point, or a device on one."""
+    mac: str
+    rssi: int = -60
+    channel: int = 6
+    bssid: str = ""                        # a device: its access point
+    ssid: str = ""                         # an access point: its name
+    ap: bool = False
+    open: bool = False
+    on: bool = True
+    rate: float = 4.0                      # frames a second that can be heard, besides beacons
+    clock_from: float = 0.0                # an access point's clock began then
+    joined: bool = True                    # a device: False = it only tries, with a wrong password
+    number: int = 0                        # of its next frame
+
+
+def _raw(mac: str) -> bytes:
+    return bytes(int(p, 16) for p in mac.split(":"))
+
+
+class Air:
+    """What is going on around the box. The scenes change it."""
+
+    def __init__(self, seed: int = 7) -> None:
+        self.random = random.Random(seed)
+        self.radios: Dict[str, Radio] = {}
+        self.kicks: List[Tuple[str, str, int, float, bool]] = []   # disconnect frames now:
+        #                          (in whose name, to whom, strength, a second, forged)
+        self.energy: Dict[int, float] = {}       # MHz -> share of time with strong energy
+        self.moving = False                      # somebody walks between box and router
+        self.pings = 0                           # a second that the Pi asks its router
+        self.deaf = 0.0                          # share of frames that something destroys
+        self.nav_ms = 60                         # reserved per 5 seconds
+        self.box_shift = 0                       # dB, when the box itself is carried around
+        for r in (Radio(ROUTER, OWN_SIGNAL, ssid=OWN_NAME, ap=True, rate=40, clock_from=-9e5),
+                  Radio(NEIGHBOUR, -78, 6, ssid=NEIGHBOUR_NAME, ap=True, rate=5,
+                        clock_from=-3e6),
+                  Radio(FAR_NEIGHBOUR, -88, 11, ssid="Upstairs", ap=True, rate=1),
+                  Radio(PI, -20, bssid=ROUTER, rate=20), Radio(PHONE, -61, bssid=ROUTER),
+                  Radio(LAMP, -72, bssid=ROUTER, rate=.5),
+                  Radio(CAMERA, -67, bssid=ROUTER, rate=30),
+                  Radio(LAPTOP, -58, bssid=ROUTER, rate=12),
+                  Radio("00:00:5E:00:53:D1", -84, bssid=NEIGHBOUR, rate=2)):
+            self.radios[r.mac] = r
+
+    def heard(self, channel: int) -> List[Radio]:
+        """What a receiver on this channel can hear."""
+        return [r for r in self.radios.values() if r.on and r.channel == channel
+                and r.rssi + self.box_shift > -96]
+
+    def strength(self, r: Radio) -> int:
+        return max(-99, min(-10, round(r.rssi + self.box_shift + self.random.gauss(0, 2))))
+
+    # --- scenes -------------------------------------------------------------
+    def scene(self, name: str, *args) -> None:
+        getattr(self, name)(*args)
+
+    def quiet(self) -> None:
+        """An ordinary evening."""
+
+    def phone_leaves(self) -> None:
+        self.radios[PHONE].on = False
+
+    def stranger(self) -> None:
+        """A device nobody has seen before joins the own network."""
+        self.radios[STRANGER] = Radio(STRANGER, -66, bssid=ROUTER)
+
+    def guest_phone(self) -> None:
+        """A visitor's phone joins, with an address that it makes up."""
+        self.radios[GUEST_PHONE] = Radio(GUEST_PHONE, -57, bssid=ROUTER)
+
+    def attack(self) -> None:
+        """Somebody sends disconnect frames in the router's name, to everybody."""
+        self.kicks.append((ROUTER, EVERYBODY, -75, 20.0, True))
+
+    def router_kicks(self) -> None:
+        """The router itself throws a device out, as it does all day."""
+        self.kicks.append((ROUTER, PHONE, -53, 3.0, False))
+
+    def router_off(self) -> None:
+        for r in self.radios.values():
+            if r.mac == ROUTER or r.bssid == ROUTER:
+                r.on = False
+
+    def router_back(self, now: float = 0.0) -> None:
+        for r in self.radios.values():
+            if r.mac == ROUTER or r.bssid == ROUTER:
+                r.on = True
+        self.radios[ROUTER].clock_from = now
+
+    def twin(self, now: float = 0.0) -> None:
+        """A second access point with the own name, which is not ours."""
+        self.radios[TWIN] = Radio(TWIN, -45, ssid=OWN_NAME, ap=True, open=True, clock_from=now)
+
+    def jam(self) -> None:
+        """Strong energy over the whole band: hardly any frame survives."""
+        self.energy = {mhz: .95 for mhz in range(2400, 2484)}
+        self.deaf = .97
+
+    def reserve(self) -> None:
+        """Somebody reserves the channel all the time, so that nobody else may send."""
+        self.nav_ms, self.deaf = 4700, .6
+
+    def lamp_hotspot(self, channel: int = 6) -> None:
+        """The lamp has lost the network and opens a hotspot of its own."""
+        self.radios[LAMP].on = False
+        self.radios[LAMP_HOTSPOT] = Radio(LAMP_HOTSPOT, -70, channel, ssid="lamp fallback",
+                                          ap=True, open=True)
+
+    def lamp_back(self) -> None:
+        """... and gives the hotspot up again."""
+        self.radios[LAMP].on = True
+        self.radios.pop(LAMP_HOTSPOT, None)
+
+    def false_door(self) -> None:
+        """An open network with the address beside the lamp's, while the lamp is where it
+        always was: somebody plays a trick."""
+        self.radios[LAMP_HOTSPOT] = Radio(LAMP_HOTSPOT, -50, ssid="lamp fallback", ap=True,
+                                          open=True)
+
+    def second_point(self) -> None:
+        """The own network has a second access point, with an address of another maker."""
+        self.radios[ROUTER_2] = Radio(ROUTER_2, -64, ssid=OWN_NAME, ap=True, rate=15,
+                                      clock_from=-4e5)
+        self.radios[CAMERA].bssid = ROUTER_2
+
+    def move_channel(self, channel: int = 11) -> None:
+        """The router chooses another channel; its devices follow."""
+        for r in self.radios.values():
+            if r.mac == ROUTER or r.bssid == ROUTER:
+                r.channel = channel
+
+    def wrong_password(self) -> None:
+        """A stranger tries to join, again and again, and is not let in."""
+        self.radios[UNINVITED] = Radio(UNINVITED, -70, bssid=ROUTER, joined=False)
+
+    def crowd(self, many: int = 200) -> None:
+        """A lecture hall: many private addresses, most of them on nobody's network."""
+        for i in range(many):
+            mac = f"DA:00:00:{i >> 16 & 255:02X}:{i >> 8 & 255:02X}:{i & 255:02X}"
+            self.radios[mac] = Radio(mac, self.random.randint(-90, -55), rate=.3)
+
+    def bluetooth(self) -> None:
+        """Hops over the whole band, a little everywhere."""
+        self.energy = {mhz: .06 for mhz in range(2402, 2481)}
+
+    def download(self) -> None:
+        """A big download on the own channel."""
+        self.energy = {mhz: .7 for mhz in range(2428, 2447)}
+        self.radios[LAPTOP].rate = 600
+
+    def microwave(self) -> None:
+        self.energy = {mhz: .5 for mhz in range(2445, 2478)}
+
+    # Seen in the real record: none of these is a disturbance of the own Wi-Fi.
+    def ghost_energy(self) -> None:
+        """Both radios meet energy on all channels in most passes, while the Wi-Fi counter goes
+        on as usual. One of eight real sweeps was like this; nobody knows why."""
+        self.energy = {mhz: .64 for mhz in range(2400, 2484)}
+
+    def covered(self) -> None:
+        """Somebody puts a tin over the big antenna."""
+        self.deaf = .97
+
+    def oven(self) -> None:
+        """A microwave oven beside the box: strong, half of the band, half of the time."""
+        self.microwave()
+        self.deaf = .3
+
+    def crowd_leaves(self) -> None:
+        for r in self.radios.values():
+            r.on = r.on and not r.mac.startswith("DA:")
+
+    def movement(self) -> None:
+        self.moving = True
+
+    def still(self) -> None:
+        self.moving = False
+
+
+class SimBoard:
+    """Call :meth:`until` to let time pass and get the lines the board has sent."""
+
+    def __init__(self, air: Air, *, addition: bool = False, channel: int = 6,
+                 now: float = 0.0) -> None:
+        self.air, self.channel, self.has_addition = air, channel, addition
+        self.now = self.began = now
+        self.seen = self.alarms = 0
+        self.resting = True
+        self.silent = False                    # it hangs: no line comes any more
+        self.crashes = False                   # it restarts 20 s after the addition goes on
+        self.csi = True                        # it can measure the shape of the waves
+        self.dropped = 0                       # what the heartbeat says of it
+        self.loses = 0                         # so many parts of the next rosters get lost
+        self.room = 64                         # devices that fit into the addition's table
+        self.commands: List[str] = []          # all it was sent
+        self._out: List[Tuple[float, dict]] = []
+        self._due = {"heartbeat": now + 5, "alarm": now + 1.3, "status": now + 1.0,
+                     "count": now + 5, "beacons": now + 10, "roster": now + 30, "track": now,
+                     "motion": now, "proof": now}
+        self._reset_addition()
+
+    def _reset_addition(self) -> None:
+        self.on, self.track, self.motion = False, "", ""      # motion: whose waves
+        self.frames: Dict[str, int] = {}       # address -> frames since the last roster
+        self.last: Dict[str, float] = {}
+        self.beacons: Dict[str, List[int]] = {}    # BSSID -> [heard, sent]
+        self.kicked = 0
+        self.proof_id = 0
+        self.on_at = 0.0
+
+    # --- the board's side -----------------------------------------------------
+    @property
+    def uptime(self) -> int:
+        return round((self.now - self.began) * 1000)
+
+    def say(self, **frame) -> None:
+        if not self.silent:
+            self._out.append((self.now, frame))
+
+    def restart(self) -> None:
+        """Somebody pressed its button, or the supply dipped."""
+        self.began, self.seen, self.alarms = self.now, 0, 0
+        self._reset_addition()
+        self.say(t="boot", sensor="simulated")
+        self._due["status"] = self.now + 1
+
+    def until(self, now: float, step: float = .1) -> List[Tuple[float, dict]]:
+        """Let time pass up to ``now``, ``step`` seconds at a time: no kind of line comes more
+        often than once a step."""
+        while self.now + 1e-9 < now:
+            passed = min(step, now - self.now)
+            self.now += passed
+            self._listen(passed)
+            self._talk()
+            if self.crashes and self.on and self.now - self.on_at > 20:
+                self.restart()
+        out, self._out = self._out, []
+        return out
+
+    def _chance(self, expected: float) -> int:
+        whole = int(expected)
+        return whole + (self.air.random.random() < expected - whole)
+
+    def _listen(self, passed: float) -> None:
+        air, left = self.air, 1 - self.air.deaf
+        for r in air.heard(self.channel):
+            clear = left * max(0.0, min(1.0, (r.rssi + air.box_shift + 97) / 12))
+            n = self._chance(r.rate * passed * clear)
+            if r.ap:
+                sent = self._chance(passed / .1024)
+                got = sum(air.random.random() < clear * .985 for _ in range(sent))
+                pair = self.beacons.setdefault(r.mac, [0, 0])
+                pair[0], pair[1] = pair[0] + got, pair[1] + sent
+                r.number = (r.number + sent + n) % 4096
+                n += got
+            self.seen += n
+            if n:
+                if r.mac in self.last or len(self.last) < self.room:
+                    self.frames[r.mac] = self.frames.get(r.mac, 0) + n
+                    self.last[r.mac] = self.now
+        for _name, _to, _dbm, rate, _forged in air.kicks:
+            n = self._chance(rate * passed * left)
+            self.kicked += n
+            self.seen += n
+
+    def _every(self, what: str, seconds: float) -> bool:
+        if self.now < self._due.get(what, 0.0):
+            return False
+        self._due[what] = self.now + seconds
+        return True
+
+    def _talk(self) -> None:
+        if self._every("heartbeat", 5):
+            self.say(t="heartbeat", mode="sniffer", channel=self.channel, uptime_ms=self.uptime,
+                     frames_seen=self.seen, dropped=self.dropped, wifi_connected=False,
+                     detections_total=self.alarms)
+        router = self.air.radios.get(ROUTER)
+        if self._every("alarm", 1.33) and router and router.on and router.channel == self.channel:
+            self._alarm("deauth_flood_src", ROUTER, "",
+                        "deauth/disassoc from src=10 in 1000ms (thr 10)", "high")
+        # What today's firmware really does: every access point that shares a name with
+        # another one is called a twin, all day, also when both are the owner's.
+        for r in self.air.heard(self.channel):
+            same = [o for o in self.air.heard(self.channel) if o.ap and o.ssid == r.ssid]
+            if r.ap and len(same) > 1 and self._every(f"twin {r.mac}", 3.07):
+                self._alarm("evil_twin", r.mac, r.ssid,
+                            f"SSID advertised by {len(same)} BSSIDs (thr 2)", "high")
+        if not self.has_addition:
+            return
+        if self._every("status", 30):
+            self._status()
+        if not self.on:
+            return
+        if self._every("count", 5):
+            self._count()
+        if self._every("beacons", 10):
+            self._beacons()
+        if self._every("roster", 30):
+            self._roster()
+        if self.track and self._every("track", .2):
+            self._track()
+        if self.motion and self._every("motion", .25):
+            r = self.air.radios.get(self.motion)
+            n = round(self.air.pings / 4) if r and r in self.air.heard(self.channel) else 0
+            wild = (260 if self.air.moving else 18) if n else 0
+            self.say(t="guard_motion", b=self.motion, n=n, up=self.uptime,
+                     score=max(0, min(1000, round(abs(self.air.random.gauss(wild, wild / 3))))),
+                     **({"rssi": self.air.strength(r)} if n else {}))
+
+    def _alarm(self, kind: str, mac: str, ssid: str, evidence: str,
+               severity: str = "medium") -> None:
+        self.alarms += 1
+        self.say(t="detection", type=kind, severity=severity, mac=mac, ssid=ssid,
+                 channel=self.channel, uptime_ms=self.uptime, evidence=evidence)
+
+    # --- the addition -----------------------------------------------------------
+    def _status(self) -> None:
+        self.say(t="guard_status", v=1, on=self.on, ch=self.channel, up=self.uptime,
+                 seen=self.seen, lost=0, track=self.track, motion=bool(self.motion),
+                 csi=self.csi, free=151_000)
+
+    def _count(self) -> None:
+        beacon = sum(b[0] for b in self.beacons.values()) // 2
+        data = sum(self.frames.values()) // 6
+        cts = max(30, round(self.air.nav_ms / 31))
+        self.say(t="guard_count", up=self.uptime, ch=self.channel, ms=5000, mgmt=beacon + 12,
+                 data=data, ctrl=data // 2 + cts, bytes=data * 310, beacon=beacon,
+                 retry=data // 9, deauth=self.kicked, disassoc=0, auth=0, assoc=0, rts=2,
+                 cts=cts, nav_ms=self.air.nav_ms, nav_max=32000 if cts > 100 else 2200)
+        if self.kicked > 25:
+            self._proof("burst")
+        self.kicked = 0
+
+    def _beacons(self) -> None:
+        aps = []
+        for mac, (heard, sent) in self.beacons.items():
+            r = self.air.radios.get(mac)
+            if r and (heard or mac in self.last):
+                aps.append({"b": mac, "ssid": r.ssid, "rssi": self.air.strength(r), "n": heard,
+                            "want": sent, "iv": 100, "seq": r.number, "at": self.uptime,
+                            "tsf": str(round((self.now - r.clock_from) * 1e6))})
+        # One that was heard before keeps its row for five minutes, with n = 0.
+        self.beacons = {mac: [0, 0] for mac, at in self.last.items() if self.now - at < 300
+                        and mac in self.air.radios and self.air.radios[mac].ap}
+        self.say(t="guard_beacons", up=self.uptime, ch=self.channel, aps=aps[:12],
+                 more=max(0, len(aps) - 12))
+
+    def _roster(self) -> None:
+        rows = []
+        for mac, at in self.last.items():
+            r = self.air.radios.get(mac)
+            if r is None or self.now - at > 300:
+                continue
+            row = {"mac": mac, "ap": r.ap, "rssi": self.air.strength(r), "channel": r.channel,
+                   "n": self.frames.get(mac, 0), "ago": round(self.now - at)}
+            if r.ap:
+                row.update(ssid=r.ssid, open=r.open)
+            elif r.bssid:
+                row.update(bssid=r.bssid, d=row["n"] * 9 // 10 if r.joined else 0,
+                           to=row["n"] * 2 if r.joined else 0)
+            rows.append(row)
+        self.frames = {}
+        parts = [rows[i:i + 16] for i in range(0, len(rows), 16)] or [[]]
+        more = sum(r.on and r.mac not in self.last for r in self.air.heard(self.channel))
+        for i, part in enumerate(parts):
+            if self.loses:
+                self.loses -= 1
+                continue
+            self.say(t="wifi_roster", uptime_ms=self.uptime, part=i, of=len(parts), more=more,
+                     stations=part)
+
+    def _track(self) -> None:
+        r = self.air.radios.get(self.track)
+        n = self._chance(r.rate * .2) if r and r in self.air.heard(self.channel) else 0
+        line = {"t": "guard_track", "m": self.track, "ms": 200, "n": n}
+        if n:
+            dbm = self.air.strength(r)
+            line.update(rssi=dbm, max=min(-1, dbm + 2))
+        self.say(**line)
+
+    def _proof(self, why: str) -> None:
+        """What the board has kept: the last 32 beacons and the last 32 disconnect frames, of
+        all senders, as they came."""
+        kept, now = {0x80: [], 0xC0: []}, self.uptime
+        for r in self.air.heard(self.channel):
+            if r.ap:
+                kept[0x80] += [(now - round(i * 102.4) - 9, self.air.strength(r), _frame(
+                    0x80, r.mac, EVERYBODY, (r.number - 2 * i) % 4096, 12)) for i in range(32)]
+        for name, to, dbm, rate, forged in self.air.kicks:
+            r = self.air.radios.get(name)
+            start = self.air.random.randrange(4096) if forged or r is None else r.number - 1
+            for i in range(min(32, round(rate * 6))):
+                ago = round(i * 1000 / rate) + self.air.random.randrange(9)
+                # its own ones stand between its beacons, so their numbers fit in there
+                number = start - i if forged else start - 2 * round(ago / 102.4)
+                kept[0xC0].append((now - ago, self.air.random.randint(-2, 2) + dbm,
+                                   _frame(0xC0, name, to, number % 4096, 2)))
+        rows = sorted(row for part in kept.values()
+                      for row in sorted(part, reverse=True)[:32] if row[0] >= 0)
+        self.proof_id += 1
+        parts = [rows[i:i + 16] for i in range(0, len(rows), 16)] or [[]]
+        for i, part in enumerate(parts):
+            self.say(t="guard_proof", id=self.proof_id, part=i, of=len(parts), why=why,
+                     up=self.uptime, frames=[[at, dbm, raw.hex()] for at, dbm, raw in part])
+
+    # --- the console --------------------------------------------------------------
+    def command(self, line: str) -> None:
+        self.commands.append(line)
+        words = line.split()
+        verb = words[0] if words else ""
+        if verb == "guard" and self.has_addition:
+            self._guard(words[1:])
+        elif verb in ("status", "diag"):
+            self.say(t=f"{verb}_result", state="standby" if self.resting else "running",
+                     modules=[{"id": i, "name": f"radio {i}", "ok": True, "status": "ok"}
+                              for i in (1, 2)])
+        elif verb in ("scan", "search"):
+            self._sweep(verb, int(words[1]) if len(words) > 1 else 1)
+        else:
+            self.say(t="cmd_error", cmd=line[:20], msg="unknown command")
+
+    def _guard(self, words: List[str]) -> None:
+        what, arg, mac = (words + ["", "", ""])[:3]
+        if what in ("on", "off"):
+            self.on, self.on_at = what == "on", self.now
+            if not self.on:
+                self.track = self.motion = ""
+        elif what == "track" and self.on:
+            self.track = "" if arg == "off" else arg
+        elif what == "motion" and self.on:
+            self.motion = (mac or ROUTER) if arg == "on" else ""
+        elif what == "proof" and self.on:
+            self._proof("asked")
+            return
+        self._status()
+
+    def _sweep(self, verb: str, passes: int) -> None:
+        busy = {mhz: .004 for mhz in range(2400, 2484)}
+        for r in self.air.radios.values():
+            if r.on and r.rssi + self.air.box_shift > -62:
+                middle = 2407 + 5 * r.channel
+                for mhz in range(middle - 9, middle + 10):
+                    busy[mhz] = min(1.0, busy.get(mhz, 0) + min(.3, r.rate / 400))
+        for mhz, share in self.air.energy.items():
+            busy[mhz] = max(busy.get(mhz, 0), share)
+        modules = []
+        for i in (1, 2):
+            hits = [{"ch": mhz - 2400, "freq": mhz, "hits": n} for mhz, share in busy.items()
+                    if (n := sum(self.air.random.random() < share for _ in range(passes)))]
+            modules.append({"id": i, "name": f"radio {i}", "ok": True, "status": "ok",
+                            "active_count": len(hits), "hits": hits})
+        self.say(t=f"{verb}_result", passes=passes, channels_total=84, dwell_us=130, mode="r",
+                 mode_name="full band", modules=modules)
+
+
+def _frame(kind: int, sender: str, to: str, number: int, more: int) -> bytes:
+    return bytes((kind, 0, 0, 0)) + _raw(to) + _raw(sender) + _raw(sender) \
+        + struct.pack("<H", number << 4) + bytes(more)
+
+
+@dataclass
+class SimPort:
+    """The simulated board behind a serial port, in real time, for ``EspBridge``."""
+    board: SimBoard
+    clock: Callable[[], float] = time.time
+    speed: float = 1.0                         # the board's seconds per real second
+    is_open: bool = True
+    _buffer: bytearray = field(default_factory=bytearray)
+    _typed: bytes = b""
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __post_init__(self) -> None:
+        self._start, self._board_start = self.clock(), self.board.now
+
+    def _pull(self) -> None:
+        with self._lock:
+            now = self._board_start + (self.clock() - self._start) * self.speed
+            for _at, frame in self.board.until(min(now, self.board.now + 60)):
+                self._buffer += json.dumps(frame, separators=(",", ":")).encode() + b"\n"
+
+    @property
+    def in_waiting(self) -> int:
+        if not self.is_open:
+            raise OSError("the simulated port is closed")
+        self._pull()
+        return len(self._buffer)
+
+    def read(self, n: int = 1) -> bytes:
+        end = time.monotonic() + .5
+        while self.is_open and not self._buffer and time.monotonic() < end:
+            time.sleep(.02)
+            self._pull()
+        if not self.is_open:
+            raise OSError("the simulated port is closed")
+        with self._lock:
+            out, self._buffer = bytes(self._buffer[:n]), self._buffer[n:]
+        return out
+
+    def write(self, data: bytes) -> int:
+        if not self.is_open:
+            raise OSError("the simulated port is closed")
+        with self._lock:
+            *lines, self._typed = (self._typed + data).split(b"\n")
+            for line in lines:
+                self.board.command(line.decode("utf-8", "replace").strip())
+        return len(data)
+
+    def close(self) -> None:
+        self.is_open = False
+
+
+def strength_at(metres: float, at_one: int = -40) -> int:
+    """A rough strength for a distance in a flat, for scenes in which somebody walks."""
+    return round(at_one - 30 * math.log10(max(.3, metres)))

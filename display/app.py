@@ -40,6 +40,9 @@ RETRY_S = 2.0                               # after the screen did not take a pi
 STOP = object()
 
 
+AWAKE_S = 20.0                              # between two looks whether a sheet keeps the light on
+
+
 @dataclass
 class Hold:
     """A button that does something once it has been down for ``need`` seconds."""
@@ -181,7 +184,10 @@ class App:
             self._dirty = True
             self._guarded(lambda: self.overlay.quiet(self))
         if not self.asleep and self.prefs.sleep_s and t - self.last_press >= self.prefs.sleep_s:
-            self.asleep = self._dirty = True
+            if self.sheet is not None and self.sheet.awake(self.model()):
+                self.last_press = t - self.prefs.sleep_s + AWAKE_S      # look again then
+            else:
+                self.asleep = self._dirty = True
         if self.outcome is not None and t >= self._outcome_until:
             self.outcome, self._dirty = None, True
 

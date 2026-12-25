@@ -1,0 +1,71 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Where the devices stand ("cupboard, room 2"), written down by whoever has found them.
+
+A scan knows an address and the radio a strength, but only a person knows the place. Kept by
+the key a device has in the inventory (``core.device_names.key_of``), like its name, and apart
+from the scans: deleting one does not lose a place.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Dict
+
+from core import device_names
+from core.radio import files
+
+log = logging.getLogger("sentinel.radio")
+
+_MAX = 2000
+_lock = threading.Lock()
+
+
+def path(config) -> Path:
+    return files.folder(config) / "places.json"
+
+
+def places(config) -> Dict[str, dict]:
+    """``{device key: {"place": text, "at": epoch}}``. Never raises."""
+    data = files.read_json(path(config), {})
+    out = {}
+    for key, value in data.items() if isinstance(data, dict) else ():
+        place = device_names.clean(value.get("place")) if isinstance(value, dict) else ""
+        if place:
+            out[str(key).lower()] = {"place": place, "at": files.number(value.get("at"), 0.0)}
+    return out
+
+
+def set_place(config, key: str, place: str, now: float = 0.0) -> str:
+    """Write down where a device is; "" forgets it. Returns the text as stored.
+    ``ValueError`` for no device, ``OSError`` when it could not be saved."""
+    key, place = str(key or "").strip().lower(), device_names.clean(place)
+    if not key or len(key) > 200:
+        raise ValueError("no such device")
+    with _lock:
+        known = places(config)
+        known.pop(key, None)
+        if place:
+            if len(known) >= _MAX:
+                raise ValueError(f"{_MAX} devices have a place already")
+            known[key] = {"place": place, "at": now or time.time()}
+        files.write_json(path(config), known, durable=True)
+    return place
+
+
+def move(config, moves: Dict[str, str]) -> Dict[str, dict]:
+    """Keep every place at its device: ``moves`` maps the key a device used to have (only its
+    address was known) to the one it has now. Returns them; never raises."""
+    with _lock:
+        known = places(config)
+        now = {k: v for k, v in known.items() if k not in moves}
+        for old, new in moves.items():
+            if old in known:
+                now.setdefault(str(new).lower(), known[old])
+        if now != known:
+            try:
+                files.write_json(path(config), now, durable=True)
+            except OSError as e:
+                log.warning("the places could not be moved: %s", e)
+    return now

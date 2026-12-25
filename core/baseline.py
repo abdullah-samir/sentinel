@@ -69,7 +69,11 @@ _CVE_NOTES = {"exploit_available", "vuln_rollup"}
 # Modules that report EVENTS they overhear. Silence in the next run proves nothing.
 _EVENT_MODULES = frozenset({"blue.ids_monitor", "blue.passive_intel",
                             "blue.capture_tshark", "blue.dns_monitor",
-                            "blue.kismet_monitor", "blue.esp_sensor"})
+                            "blue.kismet_monitor", "blue.esp_sensor",
+                            # the radio features: what was on the air at that time
+                            "blue.radio_guard", "blue.roll_call", "blue.side_doors",
+                            "blue.ear_check", "blue.jam_check", "blue.reach_test",
+                            "ml.air_recogniser"})
 _PASSIVE_SOURCES = frozenset({"passive_intel", "ids_monitor", "kismet", "capture"})
 _RECON = "red.recon_nmap"
 _MATCHER = "blue.vuln_match"

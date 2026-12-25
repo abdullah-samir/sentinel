@@ -470,6 +470,26 @@
   </div>
   {% endif %}
 
+  {% if radio %}
+  <div class="sec" id="radio">
+    <h2>Radio</h2>
+    {% for s in radio %}
+    <h3 id="radio-{{ s.key }}">{{ s.title }}</h3>
+    {% if s.lead %}<div class="gap{{ ' warn' if s.level in ('warn', 'bad') }}">{{ s.lead }}</div>{% endif %}
+    {% if s.template %}{% include s.template %}{% endif %}
+    {% if s.facts %}<dl class="facts-grid">{% for k, v in s.facts %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
+    {% if s.rows %}
+    <div class="scroll"><table>
+      {% if s.columns %}<thead><tr>{% for c in s.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>{% endif %}
+      <tbody>{% for row in s.rows %}<tr>{% for v in row %}<td>{{ v or '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% if s.more %}<p class="muted">{{ s.more }} more rows in the run file.</p>{% endif %}
+    {% endif %}
+    {% for n in s.notes %}<p class="muted small">{{ n }}</p>{% endfor %}
+    {% endfor %}
+  </div>
+  {% endif %}
+
   {% if rf.present %}
   <div class="sec" id="rf">
     <h2>2.4 GHz radio sensor</h2>

@@ -25,6 +25,7 @@ from core.device_kinds import (GROUPS, ROUTERS, called, describe, judge, maker,
                                radio_owner, short_name, wording)
 from core.oui import is_private_mac
 from core.schema import SEVERITY_RANK, moment
+from core.radio.words import signal_word
 from core.vantage import is_loopback
 
 ATTENTION_FROM = "medium"         # this severity and above needs somebody to look at it
@@ -317,13 +318,6 @@ def _signal(value) -> Optional[int]:
     except (TypeError, ValueError, OverflowError):
         return None
     return n if -120 <= n < -1 else None             # airodump writes -1 for "unknown"
-
-
-def signal_word(dbm: Optional[int]) -> str:
-    if dbm is None:
-        return ""
-    return "very strong" if dbm >= -50 else "strong" if dbm >= -65 else \
-        "fair" if dbm >= -78 else "weak"
 
 
 def _radio(row: dict, now: _dt.datetime) -> dict:

@@ -43,6 +43,7 @@ from core import scope as scope_mod
 from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
+from core.radio import places
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
@@ -62,6 +63,7 @@ from dashboard.auth import (
     open_old_session, open_session, read_device_token, read_terminal_token, verify_password,
 )
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
+from dashboard import radio as radio_mod
 from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
 from dashboard.live import RUN_MARKS, attach_log_capture, detach_log_capture, run_facts, sse
@@ -165,6 +167,7 @@ def create_app(core_config: Optional[Config] = None,
     # (keyed off PID liveness), so a genuinely-running CLI/scheduler process
     # still holding the adapter is left untouched.
     iface_registry = get_interface_registry(core_config, lock=shared_lock)
+    radio_mod.put_back_strays(core_config)     # needs the reservations that go now
     _freed = iface_registry.reset_dead()
     if _freed:
         log.info("released stale interface reservations from dead runs: %s", _freed)
@@ -177,6 +180,9 @@ def create_app(core_config: Optional[Config] = None,
     # it without a restart. While active it is the single owner of the ESP serial
     # port, and blue.esp_sensor reads what it publishes (core/esp_link.py).
     esp_bridge = EspBridge(core_config)
+    # The radio features (core/radio) listen to what the bridge hears, on a thread of their
+    # own. None when they are switched off.
+    radio = radio_mod.make_engine(core_config, esp_bridge)
     limiter = RateLimiter()
     # Every check of the dashboard password goes through this one.
     guard = PasswordGuard(limiter, AccountThrottle() if direct_ports else None)
@@ -197,7 +203,7 @@ def create_app(core_config: Optional[Config] = None,
         static = Path(__file__).parent / "static"
         try:
             return str(int(max(p.stat().st_mtime for p in
-                               (*static.glob("css/*.css"), *static.glob("js/*.js")))))
+                               (*static.glob("css/**/*.css"), *static.glob("js/**/*.js")))))
         except Exception:  # noqa: BLE001
             return _version()
 
@@ -216,6 +222,8 @@ def create_app(core_config: Optional[Config] = None,
         bridge = getattr(app.state, "esp_bridge", None)
         if bridge is not None and esp_bridge_effective_enabled(core_config):
             bridge.start()                    # starts iff effective-on; no-op when off
+        if app.state.radio is not None:
+            app.state.radio.start()           # shows why when the bridge is off
         try:
             yield
         finally:
@@ -227,6 +235,8 @@ def create_app(core_config: Optional[Config] = None,
                 await asyncio.sleep(0.1)
             if sched is not None:
                 sched.stop()
+            if app.state.radio is not None:
+                app.state.radio.stop()
             if bridge is not None:
                 bridge.stop()                 # idempotent; releases the serial claim
             background_monitor.stop()         # release any dedicated monitor adapter
@@ -242,6 +252,7 @@ def create_app(core_config: Optional[Config] = None,
     app.state.iface_registry = iface_registry
     app.state.background_monitor = background_monitor
     app.state.esp_bridge = esp_bridge
+    app.state.radio = radio
 
     # Offline static assets (vendored xterm.js for the terminal, etc.).
     _static = Path(__file__).parent / "static"
@@ -841,10 +852,12 @@ def create_app(core_config: Optional[Config] = None,
         while, so an existing file is reused until the run, its extras, the names of the
         devices or the report code change."""
         pdf = manage.safe_path(core_config.reports_dir, f"{run_id}.pdf")
-        inputs = [result, device_names.path(core_config), Path(report_engine.__file__)]
+        inputs = [result, device_names.path(core_config), places.path(core_config),
+                  Path(report_engine.__file__)]
         inputs += [Path(core_config.reports_dir) / f"{run_id}{s}"
                    for s in (".launch.json", ".console.txt", ".resources.json")]
-        inputs += list((Path(report_engine.__file__).parent / "templates").glob("*"))
+        inputs += list((Path(report_engine.__file__).parent / "templates").glob("**/*"))
+        inputs += list((Path(report_engine.__file__).parent / "radio").glob("*.py"))
         with pdf_lock:
             problem = ""
             try:
@@ -1611,6 +1624,55 @@ def create_app(core_config: Optional[Config] = None,
             _relay(request, esp_control_mod.esp_stream_events(app.state.esp_bridge)),
             media_type="text/event-stream", headers=headers)
 
+    # --- the radio features (dashboard/radio.py, core/radio) ----------------
+    @app.get("/radio")
+    def radio_page(request: Request):
+        if not current_user(request):
+            return login_redirect()
+        live = radio_mod.snapshot(app.state.radio)
+        return render("radio.html", request, nav_active="radio", live=live,
+                      sections=radio_mod.sections(live))
+
+    @app.get("/api/radio")
+    def radio_api(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(radio_mod.snapshot(app.state.radio))
+
+    @app.get("/api/radio/stream")
+    async def radio_stream(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        look = request.query_params.get("look", "")[:200].split(",")
+        return StreamingResponse(_relay(request, radio_mod.stream(app.state.radio, look)),
+                                 media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/radio/{key}/{verb}")
+    async def radio_ask(request: Request, key: str, verb: str):
+        user = current_user(request)
+        if not user:
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if dash_config.readonly:
+            return JSONResponse({"ok": False, "words": "This dashboard is read-only."},
+                                status_code=403)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return JSONResponse({"ok": False, "words": "Reload the page and try again."},
+                                status_code=403)
+        try:
+            args = json.loads(form.get("args") or "{}") \
+                if len(form.get("args") or "") <= radio_mod.ARGS_MAX else None
+        except ValueError:
+            args = None
+        if not isinstance(args, dict):
+            return JSONResponse({"ok": False, "words": "That request was damaged."},
+                                status_code=400)
+        said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,
+                                       f"dashboard {user}")
+        log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
+        return JSONResponse({"ok": said.ok, "words": said.words, "data": said.data})
+
     # --- interfaces (read-only live panel + mode-assignment control) ------
     def _render_interfaces(request: Request, notice=None, notice_err=False):
         return render("interfaces.html", request, nav_active="interfaces",
@@ -1848,6 +1910,7 @@ def create_app(core_config: Optional[Config] = None,
             names = device_names.follow(device_names.load(core_config), inv["moved"])
         else:
             names = device_names.move(core_config, inv["moved"])
+            places.move(core_config, inv["moved"])
         return {"current_ips": sorted(scope_mod.local_ips()),
                 "own_macs": interfaces_mod.own_macs(), "names": names}
 

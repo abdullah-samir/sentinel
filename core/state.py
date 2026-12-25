@@ -34,6 +34,7 @@ import os
 import stat
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -316,6 +317,10 @@ class InterfaceRegistry:
             self._maybe_reload()
             reason = self._busy(iface, run_id)
             if reason:
+                held = self._res[iface]
+                if str(held.get("run_id") or "").startswith(LOAN) and not held.get("wanted"):
+                    held["wanted"] = True          # a radio feature gives it back at once
+                    self._save()
                 return (False, reason)
             self._res[iface] = {"mode": mode, "run_id": run_id, "label": label,
                                 "pid": os.getpid(), "boot": boot_id(), "ts": utcnow_iso()}
@@ -414,20 +419,43 @@ def get_interface_registry(config=None, lock=None) -> InterfaceRegistry:
 # --------------------------------------------------------------------------- #
 # the central safety check (one reused function)
 # --------------------------------------------------------------------------- #
+# The radio features of the dashboard (core/radio) borrow a free adapter for a while, under a
+# name that begins like this. They see within seconds that a scan runs, and give it back.
+LOAN = "radio-"
+LOAN_WAIT = 20.0                       # seconds; what a scan waits for that
+
+
+def _lent(reg: InterfaceRegistry, iface: str) -> bool:
+    held = reg.reservations().get(iface) or {}
+    return bool(held.get("alive")) and str(held.get("run_id") or "").startswith(LOAN)
+
+
 def interface_safety_check(iface: str, run_id: Optional[str] = None,
                            reg: Optional[InterfaceRegistry] = None,
                            route_fn: Optional[Callable[[], Optional[str]]] = None,
                            ssh_fn: Optional[Callable[[], str]] = None,
-                           config=None) -> Tuple[bool, str]:
+                           config=None, *, lent_is_free: bool = False, wait: float = 0.0,
+                           sleep: Callable[[float], None] = time.sleep) -> Tuple[bool, str]:
     """Governs MONITOR-MODE Wi-Fi operations only (never ordinary capture on the
     default interface). Refuses an interface that carries the default route or
     the active SSH connection, and refuses a busy interface. Does NOT claim —
     a caller that intends to use the interface then calls ``reg.claim`` to
-    atomically reserve it. Returns (ok, reason)."""
+    atomically reserve it. Returns (ok, reason).
+
+    A radio feature that has borrowed the adapter lets a scan go first: ``wait`` seconds
+    are given for that, and ``lent_is_free`` counts such an adapter as free (for asking
+    whether a module could run)."""
     reason = self_link_reason(iface, route_fn=route_fn, ssh_fn=ssh_fn)
     if reason:
         return (False, reason)
     reg = reg or get_interface_registry(config)
+    lent = _lent(reg, iface)
+    if lent and lent_is_free:
+        return (True, "")
+    while lent and wait > 0:
+        sleep(0.5)
+        wait -= 0.5
+        lent = _lent(reg, iface)
     busy = reg.busy_reason(iface, run_id)
     if busy:
         return (False, busy)

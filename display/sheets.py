@@ -25,6 +25,10 @@ class Sheet(Overlay):
     def __init__(self) -> None:
         self.view = View()
 
+    def awake(self, m: Model) -> bool:
+        """Must the screen stay on while this is open, although nobody presses a key?"""
+        return False
+
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         raise NotImplementedError
 

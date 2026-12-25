@@ -32,7 +32,7 @@ from core.registry import register
 from core.schema import Severity
 from core.kismetdb import parse_kismetdb
 from core.sensor import EngineRun, run_engine
-from core.state import (default_route_iface, get_interface_registry,
+from core.state import (LOAN_WAIT, default_route_iface, get_interface_registry,
                         interface_safety_check, ssh_iface)
 
 _SYS_NET = Path("/sys/class/net")
@@ -151,7 +151,7 @@ class KismetMonitor(Module):
         if not iface:
             return (False, "no free monitor-capable Wi-Fi adapter detected")
         ok, reason = interface_safety_check(iface, run_id=self._run_id(ctx),
-                                            config=cfg)
+                                            config=cfg, lent_is_free=True)
         if not ok:
             return (False, reason)
         return (True, "")
@@ -169,7 +169,8 @@ class KismetMonitor(Module):
             return
         reg = get_interface_registry(cfg)
         run_id = self._run_id(ctx)
-        ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg, config=cfg)
+        ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg, config=cfg,
+                                            wait=LOAN_WAIT)
         if not ok:
             self._skip(ctx, reason)
             return

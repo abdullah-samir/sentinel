@@ -1,0 +1,26 @@
+/* Sentinel - the Radio page. Colours, radii and motion come from sentinel.css.
+   Pieces for all features: .r-facts (label and value), .r-list (rows), .r-acts (buttons),
+   .r-big (one large value), .r-dot (the level as a dot), .r-note (small print). */
+.r-intro{margin:-6px 0 16px}
+.r-dot{flex:none;display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--muted)}
+.r-dot.lv-good{background:var(--ok)} .r-dot.lv-note{background:var(--cyan)} .r-dot.lv-warn{background:var(--warn)}
+.r-dot.lv-bad{background:var(--danger)}
+.r-board{display:flex;gap:14px;align-items:baseline;margin-bottom:14px} .r-board p{margin:3px 0 0;font-size:13px}
+.r-nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:20px}
+.r-nav a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:center;padding:11px 14px;color:var(--ink);
+  background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-sm);text-decoration:none;transition:border-color var(--dur)}
+.r-nav a:hover,.r-nav a:focus-visible{border-color:var(--cyan)} .r-nav b{font-weight:600;font-size:14px}
+.r-nav .r-head{grid-column:2;font-size:12.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r-part{margin-bottom:16px;scroll-margin-top:16px} .r-part h2{margin-top:0} .r-part h3{font:500 15px var(--font-display);margin:18px 0 8px}
+.r-why{margin:0 0 12px;padding:9px 13px;font-size:14px;border-left:3px solid var(--border-strong);background:var(--surface-3);border-radius:var(--r-sm)}
+.r-facts{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);gap:6px 18px;margin:0;font-size:14px}
+.r-facts dt{color:var(--muted)} .r-facts dd{margin:0;overflow-wrap:anywhere}
+.r-list{list-style:none;margin:0;padding:0} .r-list li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--hairline)}
+.r-list li:first-child{border-top:0} .r-list b{font-weight:600;overflow-wrap:anywhere}
+.r-acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 0}
+.r-big{font:700 34px/1.1 var(--font-display)} .r-note{font-size:12.5px;color:var(--muted);margin:10px 0 0}
+.r-part canvas{display:block;width:100%;border-radius:var(--r-sm);background:var(--bg);border:1px solid var(--border)}
+.r-said{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(560px,calc(100vw - 32px));z-index:60;padding:12px 18px;font-size:14px;
+  background:var(--surface-3);border:1px solid var(--cyan-600);border-radius:var(--r);box-shadow:var(--shadow-2)}
+.r-said.bad{border-color:var(--warn)}
+@media (max-width:560px){.r-nav{grid-template-columns:1fr 1fr} .r-facts{grid-template-columns:1fr;gap:0} .r-facts dd{margin-bottom:8px}}

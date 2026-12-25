@@ -46,12 +46,13 @@ from shutil import which
 from typing import Dict, List, Optional, Tuple
 
 from core import state as _state
+from core.airodump import essid as _essid, parse_csv as _parse_airodump_csv
 from core.device_kinds import same_device
 from core.module import Module, Manifest
 from core.oui import hosts_by_mac, is_private_mac, mac_key, maker_for
 from core.registry import register
 from core.schema import Severity
-from core.state import get_interface_registry, interface_safety_check
+from core.state import LOAN_WAIT, get_interface_registry, interface_safety_check
 
 # RTL8188EUS presents under one of these driver module names (new out-of-tree
 # `rtl8188eus`, or the legacy in-kernel `r8188eu`) and these USB ids.
@@ -297,81 +298,6 @@ def wifi_check(config) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# airodump CSV parsing (pure function — easy to unit-test)
-# --------------------------------------------------------------------------- #
-def _norm_enc(privacy: str) -> str:
-    """The encryption as shown. '' = not known: airodump leaves the column empty for a
-    network it only overheard traffic of. That is not the same as an open one."""
-    p = (privacy or "").strip().upper()
-    if p in ("OPN", "OPEN", "NONE"):
-        return "OPEN"
-    return p
-
-
-def _essid(value: str) -> str:
-    """A network name as one printable line ('' when hidden). Anyone in range chooses it."""
-    return "".join(c for c in (value or "") if c.isprintable()).strip()
-
-
-def _parse_airodump_csv(text: str) -> Tuple[List[dict], List[dict]]:
-    """Parse an airodump-ng CSV into (access_points, clients).
-
-    The file has an AP table (header starts "BSSID,") then a blank line then a
-    station table (header starts "Station MAC,"). Columns are matched by name so
-    minor airodump version differences are tolerated. Nothing is quoted in this format,
-    so a network name containing commas spreads over several columns and is put together
-    again. (WPS is not in this file; see _wps_from_capture.)"""
-    lines = [ln.rstrip("\r") for ln in (text or "").splitlines()]
-    ap_hdr = next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("BSSID,")), None)
-    st_hdr = next((i for i, ln in enumerate(lines)
-                   if ln.lstrip().startswith("Station MAC,")), None)
-
-    def section(start: int, name_column: str) -> List[dict]:
-        if start is None:
-            return []
-        header = [h.strip().lower() for h in lines[start].split(",")]
-        rows = []
-        for ln in lines[start + 1:]:
-            if not ln.strip():
-                break                  # blank line terminates the table
-            vals = ln.split(",")
-            extra = len(vals) - len(header)
-            if extra > 0 and name_column in header:
-                at = header.index(name_column)
-                vals[at:at + extra + 1] = [",".join(vals[at:at + extra + 1])]
-            vals = [v.strip() for v in vals] + [""] * (len(header) - len(vals))
-            rows.append(dict(zip(header, vals)))
-        return rows
-
-    aps = []
-    for r in section(ap_hdr, "essid"):
-        bssid = r.get("bssid", "")
-        if not bssid:
-            continue
-        aps.append({
-            "bssid": bssid,
-            "essid": _essid(r.get("essid", "")),
-            "channel": (r.get("channel", "") or "").strip(),
-            "encryption": _norm_enc(r.get("privacy", "")),
-            "cipher": r.get("cipher", ""),
-            "auth": r.get("authentication", ""),
-            "signal": _power(r.get("power")),
-        })
-
-    clients = []
-    for r in section(st_hdr, "probed essids"):
-        mac = r.get("station mac", "")
-        if not mac:
-            continue
-        clients.append({
-            "mac": mac,
-            "bssid": r.get("bssid", ""),
-            "signal": _power(r.get("power")),
-        })
-    return aps, clients
-
-
-# --------------------------------------------------------------------------- #
 # WPS: only the access points' own beacons say whether it is on
 # --------------------------------------------------------------------------- #
 _PCAP_ENDIAN = {b"\xd4\xc3\xb2\xa1": "<", b"\x4d\x3c\xb2\xa1": "<",
@@ -439,12 +365,6 @@ def _wps_from_capture(path: Path, max_bytes: int = _MAX_CAPTURE_BYTES) -> Dict[s
 # --------------------------------------------------------------------------- #
 # which networks belong to the lab
 # --------------------------------------------------------------------------- #
-def _power(value) -> str:
-    """A signal in dBm as text, "" when unknown (airodump writes -1)."""
-    text = str(value or "").strip()
-    return "" if text == "-1" else text
-
-
 def _own_macs() -> set:
     """The appliance's own interface addresses."""
     out = set()
@@ -668,9 +588,10 @@ class WifiScan(Module):
         # Central safety gate for this monitor-mode operation: refuse the
         # default-route / active-SSH interface and a busy interface (with the
         # holder's friendly name), before we touch the adapter.
+        # A radio feature gives a borrowed adapter back as soon as a scan runs.
         ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg,
                                             route_fn=_default_route_iface,
-                                            ssh_fn=_ssh_iface)
+                                            ssh_fn=_ssh_iface, wait=LOAN_WAIT)
         if not ok:
             ctx.log.warning("wifi_scan: %s", reason)
             self._skip(ctx, reason)

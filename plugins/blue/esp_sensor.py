@@ -970,6 +970,7 @@ class EspSensor(Module):
         lab = _lab_network(ctx)
         self._note_lab_network(ctx, lab)
         rows = self._emit_detections(ctx, air, lab)
+        ctx.store.set("rf.sweeps", list(air.sweeps))     # each radio by itself, for others
         occ = esp_link.occupancy(air.sweeps)
         if got.sweep["status"] == "done" and occ.sweeps and not occ.full_band:
             got.sweep = {"status": "partial", "reason": f"the sensor is set to {_mode(occ)}, "

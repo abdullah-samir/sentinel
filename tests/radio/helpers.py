@@ -1,0 +1,233 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""A laboratory for the radio features: the real engine, a simulated board, an address book
+that the test writes, and a clock that it turns. A day passes in seconds::
+
+    lab = Lab(tmp_path, FindPart, addition=True)
+    lab.run(60)
+    lab.air.scene("attack")
+    lab.run(30)
+    assert lab.view("proof")["headline"] == "..."
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Type
+
+from core import airodump
+from core.config import Config
+from core.radio import known as known_
+from core.radio.engine import Engine, NoAdapter
+from core.radio.known import Device, Home, Known, Link, Point
+from core.radio.link import Reading
+from core.radio.parts import Answer, Part
+from tests.radio import simboard as sim
+
+START = 1_800_000_000.0                    # a moment on a round ten minutes
+
+
+def devices() -> List[Device]:
+    """The own network as the last scan found it. The stranger is not in it."""
+    def one(mac: str, ip: str, name: str, kind: str, **more) -> Device:
+        return Device(mac.lower(), mac, ip, name, kind, first_seen=START - 30 * 86400,
+                      last_seen=START - 3600, in_last_run=True, here=True, **more)
+    return [one(sim.ROUTER, "192.0.2.1", "router", "router", vendor="Example"),
+            one(sim.PHONE, "192.0.2.20", "Sam's phone", "phone", named=True),
+            one(sim.LAMP, "192.0.2.30", "lamp", "smart_device", vendor="Espressif"),
+            one(sim.CAMERA, "192.0.2.40", "camera", "camera"),
+            one(sim.LAPTOP, "192.0.2.50", "laptop", "computer")]
+
+
+def home(channel: int = 6, signal: int = -53) -> Home:
+    point = Point(sim.ROUTER, sim.OWN_NAME, channel)
+    return Home({sim.ROUTER: point}, frozenset({sim.OWN_NAME}), ("192.0.2.1", sim.ROUTER),
+                frozenset({sim.PI}),
+                Link("wlan9", sim.ROUTER, sim.OWN_NAME, channel, 2407 + 5 * channel, signal, True),
+                True)
+
+
+class LabEngine(Engine):
+    """The engine without threads, whose radios are simulated."""
+
+    lab: "Lab"
+
+    def _facts(self) -> tuple:
+        return self.lab.known, self.lab.home
+
+    def _look_around(self, now: float, mono: float) -> None:
+        super()._look_around(now, mono)
+        self.scan = self.lab.scan
+
+    def _borrow(self, key: str, work: Callable):
+        """The work runs at once and hears the simulated air."""
+        if not self.lab.adapter:
+            raise NoAdapter("There is no second USB Wi-Fi adapter.")
+        real = airodump.listen, airodump.follow
+        airodump.listen, airodump.follow = self.lab.listen, self.lab.follow
+        try:
+            return work(self.lab.adapter)
+        finally:
+            airodump.listen, airodump.follow = real
+
+    def _read_link(self, now: Optional[Link]) -> Reading:
+        return self.lab.reading if self.lab.home.link else Reading(False)
+
+
+class _Bridge:
+    """What the engine needs of the dashboard's bridge."""
+
+    def __init__(self, lab: "Lab") -> None:
+        self.lab = lab
+
+    def send_guard(self, line: str) -> bool:
+        if self.lab.plugged:
+            self.lab.board.command(line)
+        return self.lab.plugged
+
+    def ask(self, command: str, done: Callable) -> bool:
+        if not self.lab.plugged or self.lab.board.silent:
+            return False
+        out = self.lab.board._out
+        before = len(out)
+        self.lab.board.command(command)
+        self.lab.questions.append((out[before][1], done))    # answered with the next lines
+        return True
+
+    def port_state(self) -> tuple:
+        return self.lab.plugged, "" if self.lab.plugged else "The sensor board is not connected."
+
+
+class Lab:
+    def __init__(self, root: Path, *parts: Type[Part], addition: bool = False, seed: int = 7,
+                 config: Optional[Config] = None) -> None:
+        """``parts``: the features to run, all of them when none is named."""
+        self.time = START
+        self.steady = 100.0                    # the clock that nobody sets
+        self.config = config or Config(root=root)
+        self.air = sim.Air(seed)
+        self.board = sim.SimBoard(self.air, addition=addition, now=START)
+        self.plugged = True                    # is the board connected?
+        self.adapter = "wlan8"                 # the free USB adapter, "" for none
+        run = {"id": "run-1", "at": START - 3600, "end": START - 3000}
+        self.known = Known(tuple(devices()), run, run, ready=True)
+        self.home = home()
+        self.reading = Reading(True, sim.ROUTER, signal=-53, inactive_ms=20)     # of the link
+        self.scan: Optional[dict] = None       # set it while "a scan runs"
+        self.questions: List[tuple] = []
+        self.engine = self._engine(parts)
+
+    def _engine(self, parts) -> LabEngine:
+        engine = LabEngine(self.config, _Bridge(self), clock=lambda: self.time,
+                           mono=lambda: self.steady, threads=False,
+                           parts=parts or None)
+        engine.lab = self
+        return engine
+
+    def run(self, seconds: float, step: float = .25) -> "Lab":
+        """Let time pass, a quarter of a second at a time (``step=30`` for whole days)."""
+        end = self.steady + seconds
+        while self.steady < end - 1e-6:
+            passed = min(step, end - self.steady)
+            self.time, self.steady = self.time + passed, self.steady + passed
+            lines = self.board.until(self.board.now + passed, passed)
+            for _at, frame in lines if self.plugged else ():
+                self.engine._waiting.append((self.time, frame))
+            asked, self.questions = self.questions, []
+            for frame, done in asked:
+                done(not self.board.silent, "" if not self.board.silent else "no answer",
+                     frame)
+            self.engine.step()
+        return self
+
+    def watch(self, key: str, seconds: float, step: float = .25) -> List[dict]:
+        """Somebody looks at this feature: the pulses that come meanwhile."""
+        out, end = [], self.steady + seconds
+        while self.steady < end - 1e-6:
+            self.engine.watch(key)
+            self.run(step, step)
+            if key in self.engine.pulses:
+                out.append(self.engine.pulses[key])
+        return out
+
+    def ask(self, key: str, verb: str, **args) -> Answer:
+        answer = self.engine._answer(key, verb, args, "test")
+        self.engine._publish(self.time, self.steady)
+        return answer
+
+    def view(self, key: str) -> dict:
+        return self.engine.views[key]
+
+    # --- the USB adapter's ears, in place of core.airodump ---------------------------
+    def listen(self, iface: str, seconds: float, channels, stopping=lambda: False,
+               each=None) -> airodump.Table:
+        """What airodump-ng would list after so many seconds on these channels."""
+        if self.scan is not None:
+            raise airodump.Stopped(([], []), 0)
+        rows: List[dict] = []
+        clients: List[dict] = []
+        for channel in channels:
+            for r in self.air.heard(channel):
+                dbm = str(self.air.strength(r) - 6)          # its antenna is smaller
+                if r.ap:
+                    clear = max(0.0, min(1.0, (r.rssi - 6 + self.air.box_shift + 95) / 12))
+                    n = round(seconds / len(channels) / .1024 * clear * (1 - self.air.deaf))
+                    if n:
+                        rows.append({"bssid": r.mac, "essid": r.ssid, "channel": str(r.channel),
+                                     "encryption": "OPEN" if r.open else "WPA2", "cipher": "",
+                                     "auth": "", "signal": dbm, "beacons": n})
+                else:
+                    clients.append({"mac": r.mac, "bssid": r.bssid or "(not associated)",
+                                    "signal": dbm, "packets": round(seconds * r.rate)})
+        if each is not None:
+            each((rows, clients))
+        return rows, clients
+
+    def follow(self, iface: str, mac: str, stopping, each) -> None:
+        """Ten frames of this device, if it can be heard."""
+        for r in self.air.heard(self.board.channel):
+            if r.mac == mac and not stopping():
+                for i in range(10):
+                    each(self.time - 1 + i / 10, self.air.strength(r) - 6)
+
+    def walk(self, *steps) -> None:
+        """Somebody carries the box: ``(seconds, dB)`` after each other. All strengths change
+        together, and far away the Pi loses its connection."""
+        for seconds, shift in steps:
+            self.air.box_shift = shift
+            signal = sim.OWN_SIGNAL + shift
+            self.home = replace(home(signal=max(-99, signal)),
+                                **({"link": None} if signal < -88 else {}))
+            self.engine.home = self.home
+            self.reading = Reading(signal >= -88, sim.ROUTER if signal >= -88 else "",
+                                   signal=signal if signal >= -88 else None, inactive_ms=20)
+            self.run(seconds)
+
+    def set_clock(self, seconds: float) -> None:
+        """Somebody sets the time of day forward (or back)."""
+        self.time += seconds
+
+    def restart_engine(self) -> None:
+        """The dashboard is started again: only what was stored is still there."""
+        parts = tuple(type(p) for p in self.engine.parts.values())
+        self.engine.close()
+        self.engine = self._engine(parts)
+
+    def forget_device(self, mac: str) -> None:
+        self.known = replace(self.known, devices=tuple(
+            d for d in self.known.devices if d.mac != mac))
+        self.engine._due["facts"] = 0
+
+
+def stats_store(radio: Optional[Dict[str, dict]] = None, **stats):
+    """A store like the one a module gets, for tests of modules."""
+    from core.schema import RunResult
+    from core.store import Store
+    run = RunResult(run_id="2027-01-15_08-00_test_000001", workflow="test",
+                    started_at="2027-01-15T08:00:00Z", target="192.0.2.0/24")
+    store = Store(run, Path("/nonexistent/run.json"))
+    for key, value in {**stats, **({"radio": radio} if radio else {})}.items():
+        store.annotate(key, value)
+    return store
+
+
+__all__ = ["Lab", "START", "known_", "sim", "stats_store"]

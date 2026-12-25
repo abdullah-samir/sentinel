@@ -366,6 +366,34 @@ Wi-Fi clients seen: {{ wireless.clients | length }}
 
 {% endfor %}
 {% endif %}
+{% if radio %}
+## Radio
+
+{% for s in radio %}
+### {{ s.title | mdsan }}
+
+{{ s.lead | mdsan }}
+
+{% for k, v in s.facts %}
+- {{ k | mdsan }}: {{ v | mdsan }}
+{% endfor %}
+
+{% if s.rows %}
+|{% for c in s.columns or s.rows[0] %} {{ (c if s.columns else '') | mdsan }} |{% endfor %}
+
+|{% for c in s.rows[0] %}---|{% endfor %}
+
+{% for row in s.rows %}
+|{% for v in row %} {{ v | mdsan or '—' }} |{% endfor %}
+
+{% endfor %}
+{% endif %}
+{% for n in s.notes %}
+{{ n | mdsan }}
+
+{% endfor %}
+{% endfor %}
+{% endif %}
 {% if rf.present %}
 ## 2.4 GHz radio sensor
 
