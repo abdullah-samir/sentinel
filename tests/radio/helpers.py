@@ -20,7 +20,7 @@ from core.radio import known as known_
 from core.radio.engine import Engine, NoAdapter
 from core.radio.known import Device, Home, Known, Link, Point
 from core.radio.link import Reading
-from core.radio.parts import Answer, Part
+from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
 
 START = 1_800_000_000.0                    # a moment on a round ten minutes
@@ -85,14 +85,17 @@ class _Pinger:
     def __init__(self, lab: "Lab") -> None:
         self.lab, self.asked = lab, {}
 
-    def begin(self, key: str, ip: str, rate: int) -> bool:
+    def turn(self, mono: float) -> None:
+        pass
+
+    def begin(self, key: str, ip: str, rate: int) -> str:
         self.end(key)
         mac = next((d.mac for d in self.lab.known.devices if d.ip == ip), "")
         self.asked[key] = (ip, mac, rate)
         if mac in self.lab.air.radios:
             self.lab.air.radios[mac].rate += rate
         self.lab.air.pings += rate if mac == sim.ROUTER else 0
-        return True
+        return ""
 
     def end(self, key: Optional[str] = None) -> None:
         for k in [key] if key else list(self.asked):
@@ -126,7 +129,7 @@ class _Bridge:
         return True
 
     def port_state(self) -> tuple:
-        return self.lab.plugged, "" if self.lab.plugged else "The sensor board is not connected."
+        return self.lab.plugged, "" if self.lab.plugged else self.lab.port_why
 
 
 class Lab:
@@ -138,7 +141,8 @@ class Lab:
         self.config = config or Config(root=root)
         self.air = sim.Air(seed)
         self.board = sim.SimBoard(self.air, addition=addition, now=START)
-        self.plugged = True                    # is the board connected?
+        self.plugged = True                    # is the board connected? ...
+        self.port_why = NO_BOARD               # ... and if not, what the bridge says
         self.adapter = "wlan8"                 # the free USB adapter, "" for none
         run = {"id": "run-1", "at": START - 3600, "end": START - 3000}
         self.known = Known(tuple(devices()), run, run, ready=True)
@@ -195,7 +199,7 @@ class Lab:
                 out.append(self.engine.pulses[key])
         return out
 
-    def ask(self, key: str, verb: str, **args) -> Answer:
+    def ask(self, key: str, verb: str, /, **args) -> Answer:
         answer = self.engine._answer(key, verb, args, "test")
         self.engine._publish(self.time, self.steady)
         return answer

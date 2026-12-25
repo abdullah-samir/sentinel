@@ -94,6 +94,7 @@ def scenes() -> List[Tuple[str, Callable[[], Frame]]]:
 
     out.append(("splash", lambda: overlays.splash(CLOCK)))
     show("overview", "overview")
+    show("radio", "radio")
     show("overview-scanning", "overview", replace(MODEL, running=scanning))
     show("overview-over-an-hour", "overview", replace(MODEL, running=long))
     show("overview-large-numbers", "overview", replace(MODEL, scan=big, address="192.168.178.234"))

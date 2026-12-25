@@ -21,7 +21,6 @@ _HOURS = re.compile(r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d")
 class Settings:
     guard: bool = True              # listen day and night
     jam: bool = True                # watch for something that stops the radio
-    motion: bool = False            # the movement radar, an experiment
     notify: bool = True             # tell of alarms through the channels that are set up
     find_ping: bool = True          # ask a quiet device to speak while Find it looks for it
     keep_days: int = 7              # how long the history is kept

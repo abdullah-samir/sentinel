@@ -50,14 +50,22 @@ def put_back_strays(config) -> None:
         log.exception("a borrowed Wi-Fi adapter could not be put back")
 
 
-def snapshot(engine: Optional[Engine]) -> dict:
-    """What all features show now, for the page and for ``/api/radio``."""
+def snapshot(engine: Optional[Engine], readonly: bool = False) -> dict:
+    """What all features show now, for the page and for ``/api/radio``. A read-only dashboard
+    is often on a wall: it tells nobody whether something moves in the room."""
     if engine is None or not engine.running:
         why = NOT_RUNNING if engine is None else "The radio features are not running."
         return {"running": False, "why": why, "at": 0.0, "board": {}, "parts": {}, "titles": {}}
     live = engine.live()
-    return {"running": True, "why": "", **{k: live[k] for k in ("at", "board", "slot", "parts",
-                                                               "titles")}}
+    parts = live["parts"]
+    if readonly and "motion" in parts:
+        v = parts["motion"]
+        on = v.get("now") not in (None, "off")
+        parts = {**parts, "motion": {"state": v["state"], "why": "", "at": v["at"],
+                                     "level": "none", "now": "on" if on else "off",
+                                     "headline": "Switched on" if on else "Switched off"}}
+    return {"running": True, "why": "", "parts": parts,
+            **{k: live[k] for k in ("at", "board", "slot", "titles")}}
 
 
 def sections(live: dict) -> List[dict]:
@@ -68,7 +76,7 @@ def sections(live: dict) -> List[dict]:
             continue
         view = live["parts"].get(key) or complete(
             {"state": "unavailable", "why": live["why"] or "It has not started yet.",
-             "level": "none"}, live["at"])
+             "headline": "Not running", "level": "none"}, live["at"])
         out.append({"key": key, "title": live["titles"].get(key, key.capitalize()), "v": view,
                     "js": (_HERE / "static" / "js" / "radio" / f"{key}.js").is_file(),
                     "css": (_HERE / "static" / "css" / "radio" / f"{key}.css").is_file()})
@@ -87,11 +95,12 @@ def _shown(view: dict) -> dict:
     return {k: v for k, v in view.items() if k != "at"}
 
 
-async def stream(engine: Optional[Engine], look: Sequence[str]) -> AsyncIterator[str]:
+async def stream(engine: Optional[Engine], look: Sequence[str],
+                 readonly: bool = False) -> AsyncIterator[str]:
     """Server-sent events: ``live`` whenever something has changed, first with everything and
     then only with the features that differ; ``pulse`` with the quick values of the features
     in ``look`` (those that are on the screen)."""
-    look = [k for k in look if k in KEYS]
+    look = [k for k in look if k in KEYS and not (readonly and k == "motion")]
     turn = beat = -1
     ticks, sent = 0, {}
     while True:
@@ -105,7 +114,7 @@ async def stream(engine: Optional[Engine], look: Sequence[str]) -> AsyncIterator
                 engine.watch(key)
         if engine.turn != turn or ticks % 40 == 0:     # ... and at least every ten, so that
             turn = engine.turn                         # the page knows it is still connected
-            now = snapshot(engine)
+            now = snapshot(engine, readonly)
             new = {k: v for k, v in now["parts"].items() if _shown(v) != sent.get(k)}
             sent.update({k: _shown(v) for k, v in new.items()})
             yield sse("live", {**now, "parts": new})
