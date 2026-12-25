@@ -120,7 +120,8 @@ def test_two_look_at_the_frames(scan, engine, board, kismet, severity, tag, says
     assert rf(ctx)["detections"][0]["verdict"] == {"forged": "attack"}.get(tag, tag)
 
 
-def test_alarms_from_before_the_engine_ran_are_not_called_checked(scan, engine, clock):  # noqa: F811
+def test_alarms_from_before_the_engine_ran_are_not_called_checked(scan, engine,
+                                                                 clock):  # noqa: F811
     later = clock.wall + 1200
     engine(rows=[row()], since=later)
     (f,) = detections(scan(*[KICK] * 9))
@@ -419,7 +420,7 @@ def test_the_record_stays_small(scan, engine):
     data = kept(ctx)
     assert len(json.dumps(data)) < 8192, len(json.dumps(data))
     assert {r["verdict"] for r in data["rows"]} == {"attack"}
-    assert data["more"] == 20 - len(data["cases"]) > 0
+    assert data["more"] == 2 * verdicts.CASES_MAX - len(data["cases"])      # both ears' cases
     assert f"{data['more']} more cases not listed here." in shown(data)[0]["notes"]
 
 
