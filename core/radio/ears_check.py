@@ -9,11 +9,13 @@ from __future__ import annotations
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from statistics import median, mode
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core import ear                       # called as ear.tap: the tests put another one there
+from core.radio import hearing, protocol
 from core.radio.beacons import Tally
 from core.radio.ears_math import TOO_MANY
+from core.radio.files import number
 
 SECONDS = 60.0
 LONGEST = 80.0                             # until the board has sent its seventh line
@@ -129,6 +131,30 @@ class Check:
 
     def _inside(self, end: float) -> List[Tuple[float, Dict[str, Tally]]]:
         return [x for x in self.lines if self.begun <= x[0] <= end]
+
+
+def kept_checks(kept: Any, most: int) -> List[dict]:
+    """The checks from the file of before the last restart. ``ValueError`` (or ``TypeError``,
+    ``KeyError``) when it is damaged."""
+    if not isinstance(kept, list) or len(kept) > most:
+        raise ValueError("not the last checks")
+    out = []
+    for check in kept:
+        rows = []
+        for r in check["rows"]:
+            whole = {k: protocol.whole(r[k]) for k in ("heard", "wanted")}
+            if r["key"] not in ("board", "adapter") or None in whole.values() or (
+                    r["share"] is not None and hearing.of_100(r["share"]) is None):
+                raise ValueError("not the row of an ear")
+            rows.append({"key": r["key"], **whole, "share": r["share"],
+                         "signal": protocol.strength(r["signal"]),
+                         "networks": protocol.whole(r["networks"])})
+        at = number(check["at"])
+        if at is None or not 1 <= len(rows) <= 2 or check["best"] not in ("", "board", "adapter"):
+            raise ValueError("not a check")
+        out.append({"at": at, "rows": rows, "best": check["best"],
+                    "channel": protocol.channel(check["channel"])})
+    return out
 
 
 def _row(key: str, heard: int, wanted: int, loud: Sequence[int], networks: int) -> dict:

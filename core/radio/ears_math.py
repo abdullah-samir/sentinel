@@ -15,6 +15,7 @@ KNOWN = 100                 # beacons that must have been due before a share mea
 TOO_MANY = 1.2              # more were heard than one sender can have sent
 LINE_MAX_MS = 15_000        # a lost line took its beacons with it: that time was not measured
 KEEP_LINES = 8640           # 24 hours of lines
+KEEP_S = 86400.0            # an access point that is not counted any more is forgotten then
 SILENT_S = 20.0             # two lines without one beacon
 CLOCK_SLACK_S = 2.0         # the router's clock and the board's differ by this much at most ...
 CLOCK_DRIFT = 200e-6        # ... plus what two bad crystals drift apart
@@ -48,6 +49,8 @@ class Ear:
         self._meter = Meter()
         self._up: Optional[int] = None
         self._rows: Dict[str, Deque[Row]] = {}
+        self._last: Dict[str, float] = {}                     # when it was last heard, mono
+        self._silent: Dict[str, float] = {}                   # seconds without a beacon since
         self._clock: Dict[str, Tuple[int, int, float]] = {}   # its clock, the board's, mono
         self._jumps: Dict[str, Deque[float]] = {}
 
@@ -66,9 +69,16 @@ class Ear:
                 t = tallies.get(bssid)
                 if t is None and said.more:                   # no place in the list
                     continue
-                self._rows.setdefault(bssid, deque(maxlen=KEEP_LINES)).append(
-                    Row(mono, ms / 1000, t.heard, t.sent, t.rssi, t.heard > 0) if t else
-                    Row(mono, ms / 1000, 0, round(ms / 102.4), None, False))
+                row = Row(mono, ms / 1000, t.heard, t.sent, t.rssi, t.heard > 0) if t else \
+                    Row(mono, ms / 1000, 0, round(ms / 102.4), None, False)
+                self._rows.setdefault(bssid, deque(maxlen=KEEP_LINES)).append(row)
+                if row.heard:
+                    self._last[bssid] = mono
+                self._silent[bssid] = 0.0 if row.heard else \
+                    self._silent.get(bssid, 0.0) + row.seconds
+        for bssid in [b for b, r in self._rows.items() if not r or mono - r[-1].mono > KEEP_S]:
+            for kept in (self._rows, self._last, self._silent, self._clock, self._jumps):
+                kept.pop(bssid, None)
         for p in said.points:
             if p.bssid in own and p.heard and p.clock_us is not None:
                 self._check_clock(p.bssid, p.clock_us, p.at_ms or up, mono)
@@ -91,13 +101,9 @@ class Ear:
         """Something proves that it was sending while nothing came: the silence counts."""
         rows = self._rows.get(bssid, ())
         for i in range(len(rows) - 1 - before_last, -1, -1):
-            if rows[i].heard:
+            if rows[i].sure:                                  # and so is all before it
                 break
             rows[i] = rows[i]._replace(sure=True)
-
-    def restarted(self, bssid: str) -> Optional[float]:
-        """When (mono) the router's clock last began anew."""
-        return self._jumps[bssid][-1] if self._jumps.get(bssid) else None
 
     def two_senders(self, bssid: str, now: float) -> bool:
         jumps, row = self._jumps.get(bssid, ()), self.count(bssid, now)
@@ -105,16 +111,16 @@ class Ear:
             row.heard > TOO_MANY * row.sent + 3
 
     def last_heard(self, bssid: str) -> Optional[float]:
-        return next((r.mono for r in reversed(self._rows.get(bssid, ())) if r.heard), None)
+        return self._last.get(bssid)
 
     def silent_s(self, bssid: str) -> float:
         """Measured seconds without one beacon until now."""
-        out = 0.0
-        for row in reversed(self._rows.get(bssid, ())):
-            if row.heard:
-                break
-            out += row.seconds
-        return out
+        return self._silent.get(bssid, 0.0)
+
+    def since(self, bssid: str) -> Optional[float]:
+        """When (mono) the first line came that is still kept."""
+        rows = self._rows.get(bssid)
+        return rows[0].mono - rows[0].seconds if rows else None
 
     def count(self, bssid: str, until: float, seconds: float = 60.0) -> Row:
         """The sum of the lines that came in the ``seconds`` before ``until``."""
