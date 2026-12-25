@@ -1,17 +1,22 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """What probably sends there: fixed rules for the one-bit sweeps of the two nRF24 radios.
 
-A look is one radio on one 1 MHz channel: "stronger than about -64 dBm at the end of 220 us", yes or no.
-``scan 10`` gives 20 looks for each channel in about half a second, and only their sum. No strength, no
-time, no content. So everything here is about shares ("in 3 of 20 looks") over 10 to 24 rows, and about
-four things that a sum still shows: where, how wide, which shape, and how evenly it comes from row to row.
+A look is one radio on one 1 MHz channel: "stronger than about -64 dBm at the end of 220 us",
+yes or no. ``scan 10`` gives 20 looks for each channel in about half a second, and only their
+sum. No strength, no time, no content. So everything here is about shares ("in 3 of 20 looks")
+over 10 to 20 rows, and about four things that a sum still shows: where, how wide, which shape,
+and how evenly it comes from row to row.
 
-The last one is the best sign of a microwave oven. Its tube follows the mains: on for a bit less than
-half of every 20 ms. Ten passes meet ten different moments of that beat, so the count is nearly the same
-in every row, much steadier than chance allows. Traffic of any kind scatters at least like chance.
+The last one is the best sign of a microwave oven. Its tube follows the mains: on for a bit less
+than half of every 20 ms. Ten passes meet ten different moments of that beat, so the count is
+nearly the same in every row, much steadier than chance allows. Traffic of any kind scatters at
+least like chance.
 
-Frequencies are channel numbers of the nRF24: n = 2400 + n MHz. Pure functions, no clock, no file, no
-numpy: the live part, the scan module and the training script all use the same ones.
+None of this has been held against a real, known sender yet: the numbers come from invented air
+and from eight saved sweeps.
+
+Frequencies are channel numbers of the nRF24: n = 2400 + n MHz. Pure functions, no clock, no
+file, no numpy: the live part, the scan module and the training script all use the same ones.
 """
 from __future__ import annotations
 
@@ -20,15 +25,16 @@ from dataclasses import dataclass, field, replace
 from operator import mul
 from typing import Any, List, Optional, Sequence, Set, Tuple
 
+RULES = 1                           # grows when a rule changes: a trained model fits one version
 CHANNELS = 84                       # 2400 to 2483 MHz
-ANNOUNCE = (2, 26, 80)              # Bluetooth LE devices announce themselves on 2402, 2426, 2480 MHz
+ANNOUNCE = (2, 26, 80)              # Bluetooth LE devices announce themselves there
 NEAR_ANNOUNCE = frozenset(c + d for c in ANNOUNCE for d in range(-2, 3))
-PASSES = 10                         # passes of one row; not 50 or 20 (a scan's own) or 1 (a person's)
-CHANNEL_MS = 0.594                  # one channel with both radios: 47.5 ms for 80 (measured 25 Dec 2026)
+PASSES = 10                         # of one row; not 50 or 20 (a scan's own) or 1 (a person's)
+CHANNEL_MS = 0.594                  # one channel, both radios: 80 take 47.5 ms (seen 25 Dec 2026)
 MIN_ROWS, MAX_ROWS = 10, 20         # judge from here on; older rows fall out
 GONE = 6                            # a patch that was not there in the last 6 rows gets no name
 DEAFER = .05                        # one radio hears less than this part of the other: not believed
-OWN_MUCH = .05                      # share of air time of this box above which a lit band is blamed on it
+OWN_MUCH = .05                      # air time of this box from which on a lit band is its own
 SURE, LIKELY, MAYBE = 3, 2, 1
 
 Counts = Sequence[Optional[int]]
@@ -50,13 +56,13 @@ def centre(wifi: int) -> int:
 
 
 def own_share(frames: int, octets: int, seconds: float) -> float:
-    """Air time of the box's own Wi-Fi from its counters (tx_packets, tx_bytes): 45 us for each frame and
-    the data at 72 Mbit/s. An estimate; it matters whether it is 0.1, 1 or 20 per cent."""
+    """Air time of the box's own Wi-Fi from its counters (tx_packets, tx_bytes): 45 us for each
+    frame and the data at 72 Mbit/s. An estimate; it matters whether it is 0.1, 1 or 20 %."""
     return min(1.0, (frames * 45e-6 + octets * 8 / 72e6) / seconds) if seconds > 0 else 0.0
 
 
 # --------------------------------------------------------------------------- a row from a frame
-_FIRST = {"r": 1, "f": 1, "i": 1}   # modes that sweep one unbroken row, and the channel it begins with
+_FIRST = {"r": 1, "f": 1, "i": 1}   # modes that sweep one unbroken row, and its first channel
 
 
 def _whole(value: Any, low: int, high: int) -> Optional[int]:
@@ -64,8 +70,9 @@ def _whole(value: Any, low: int, high: int) -> Optional[int]:
 
 
 def read_row(frame: Any, asked: Optional[int] = None, own: Optional[float] = None) -> Optional[Row]:
-    """A ``scan_result`` as a row. None when it cannot be used: damaged, somebody else's (another number of
-    passes than ``asked``), too few channels, looks too short to be valid, or no working radio."""
+    """A ``scan_result`` as a row. None when it cannot be used: damaged, somebody else's (another
+    number of passes than ``asked``), too few channels, looks too short to be valid, or no
+    working radio."""
     if not isinstance(frame, dict) or frame.get("ok") is False:
         return None
     n, total = _whole(frame.get("passes"), 1, 200), _whole(frame.get("channels_total"), 70, 126)
@@ -79,7 +86,8 @@ def read_row(frame: Any, asked: Optional[int] = None, own: Optional[float] = Non
     for m in modules[:2]:
         if not isinstance(m, dict) or m.get("ok") is False or not isinstance(m.get("hits"), list):
             continue
-        line: List[Optional[int]] = [0 if first <= c < first + total else None for c in range(CHANNELS)]
+        line: List[Optional[int]] = [0 if first <= c < first + total else None
+                                     for c in range(CHANNELS)]
         for h in m["hits"][:126]:
             c = _whole(h.get("ch"), 0, CHANNELS - 1) if isinstance(h, dict) else None
             k = _whole(h.get("hits"), 0, 10 ** 6) if c is not None else None
@@ -89,6 +97,26 @@ def read_row(frame: Any, asked: Optional[int] = None, own: Optional[float] = Non
     if not sides:
         return None
     return Row(n, total, sides[0], sides[1] if len(sides) > 1 else [None] * CHANNELS, own)
+
+
+def unusable(frame: Any, asked: int) -> str:
+    """Why :func:`read_row` refuses this frame, so that people can be told what to do: 'few' the
+    board is set to a few channels · 'silent' no radio answers · 'other' it is the answer to
+    somebody else's question · 'broken'. '' for a sound one."""
+    if read_row(frame, asked) is not None:
+        return ""
+    if not isinstance(frame, dict) or frame.get("ok") is False:
+        return "broken"
+    n, total = _whole(frame.get("passes"), 1, 200), _whole(frame.get("channels_total"), 1, 126)
+    mode, modules = frame.get("mode"), frame.get("modules")
+    if None in (n, total) or not isinstance(mode, str) or not isinstance(modules, list):
+        return "broken"
+    if n != asked:
+        return "other"
+    if total < 70 or mode.strip().lower() not in _FIRST:
+        return "few"
+    sides = [m for m in modules[:2] if isinstance(m, dict)]
+    return "silent" if sides and all(m.get("ok") is False for m in sides) else "broken"
 
 
 def shares(row: Row) -> List[Optional[int]]:
@@ -101,8 +129,8 @@ def shares(row: Row) -> List[Optional[int]]:
 
 
 def radios(rows: Sequence[Row]) -> str:
-    """'' both fine · 'one' only one answers · 'disagree' one hears far more · 'deaf' not one hit although
-    this box, centimetres away, was sending itself."""
+    """'' both fine · 'one' only one answers · 'disagree' one hears far more · 'deaf' not one hit
+    although this box, centimetres away, was sending itself."""
     if any(all(v is None for v in side) for r in rows for side in (r.a, r.b)):
         return "one"
     a, b = (sum(v or 0 for side in sides for v in side)
@@ -110,13 +138,14 @@ def radios(rows: Sequence[Row]) -> str:
     if a + b == 0 and len(rows) >= 30 and mean([r.own or 0.0 for r in rows]) >= .005:
         return "deaf"
     looks = sum(r.n * sum(v is not None for v in r.a) for r in rows)
-    stuck = max(a, b) >= .9 * looks and min(a, b) < .6 * looks          # a data line that always says 1
+    stuck = max(a, b) >= .9 * looks and min(a, b) < .6 * looks      # a data line that says 1
     return "disagree" if stuck or a + b >= 200 and min(a, b) < DEAFER * max(a, b) else ""
 
 
 def beat_shows(n: int, channels: int, mains: float = 50.0) -> bool:
-    """Do the passes of one row meet the mains at different moments? In "full spectrum" (100 channels) a
-    pass lasts 59.4 ms, almost exactly three periods: a row then sees one moment only, the beat is lost."""
+    """Do the passes of one row meet the mains at different moments? In "full spectrum" (100
+    channels) a pass lasts 59.4 ms, almost exactly three periods: a row then sees one moment
+    only, the beat is lost."""
     period = 1000 / mains
     step = (CHANNEL_MS * channels) % period
     return n * min(step, period - step) >= period
@@ -139,7 +168,7 @@ class Window:
     hits: List[int]                     # per channel, both radios, all rows
     looks: List[int]
     share: List[float]
-    scatter: List[Optional[float]]      # variance from row to row / that of pure chance (needs 12..88 %)
+    scatter: List[Optional[float]]      # variance from row to row / that of pure chance
     own: float
     cells: List[List[List[int]]] = field(repr=False)        # [row][radio][channel]
 
@@ -148,7 +177,8 @@ def add_up(rows: Sequence[Row]) -> Optional[Window]:
     """Rows of the same channels. None without any."""
     if not rows:
         return None
-    heard = [c for c in range(CHANNELS) if all(r.a[c] is not None or r.b[c] is not None for r in rows)]
+    heard = [c for c in range(CHANNELS)
+             if all(r.a[c] is not None or r.b[c] is not None for r in rows)]
     cells = [[[v or 0 for v in side] for side in (r.a, r.b)] for r in rows]
     hits, looks = [0] * CHANNELS, [0] * CHANNELS
     spread: List[List[float]] = [[] for _ in range(CHANNELS)]
@@ -163,11 +193,12 @@ def add_up(rows: Sequence[Row]) -> Optional[Window]:
             hits[c] += sum(columns[c])
             looks[c] += listened
             k = sum(same[c]); p = k / (m * n)
-            if m >= 6 and .12 < p < .88:
+            if m >= 6 and .12 < p < .88:                        # else chance alone is too coarse
                 variance = (sum(map(mul, same[c], same[c])) - k * k / m) / (m - 1)
                 spread[c].append(variance / (n * p * (1 - p)))
     return Window(rows, heard, hits, looks, [h / k if k else 0.0 for h, k in zip(hits, looks)],
-                  [mean(s) if s else None for s in spread], mean([r.own for r in rows if r.own is not None]), cells)
+                  [mean(s) if s else None for s in spread],
+                  mean([r.own for r in rows if r.own is not None]), cells)
 
 
 def smooth(w: Window) -> List[Optional[float]]:
@@ -186,15 +217,16 @@ def part(w: Window, lo: int, hi: int, shut: Set[int] = frozenset()) -> Tuple[int
 
 
 def everything(w: Window) -> bool:
-    """Energy on every channel at once: four or more channels busy at the same moment, the middle one in 3 %
-    of the looks, the quietest tenth not far behind. No normal traffic looks so, but this box itself does when
-    it sends much, and a jumping sender that is very near or very busy: so it says what it sees, not what it is."""
+    """Energy on every channel at once: four or more channels busy at the same moment, the middle
+    one in 3 % of the looks, the quietest tenth not far behind. No normal traffic looks so, but
+    this box itself does when it sends much, and a jumping sender that is very near or very
+    busy: so it says what it sees, not what it is."""
     s = [w.share[c] for c in w.heard]
     middle = quantile(s, .5)
     return sum(s) >= 4 and middle >= .03 and quantile(s, .1) >= .3 * middle
 
 
-# --------------------------------------------------------------------------- blocks: wide, at a fixed place
+# --------------------------------------------------------------------------- wide patches
 @dataclass
 class Block:
     lo: int                             # first and last channel at half height
@@ -203,9 +235,9 @@ class Block:
     peak: float                         # its busiest channel
     around: float                       # share 4 to 9 MHz beside it
     louder: float                       # the same, on its louder side
-    flat: float                         # width near the top / width near the foot: 1 a table, 0.3 a bell
+    flat: float                         # width near the top / near the foot: 1 a table, 0.3 a bell
     core: int                           # channels with at least half of the peak
-    beat: Optional[float]               # scatter of its calmest channels: 1 is chance, well below a beat
+    beat: Optional[float]               # scatter of its calmest channels: 1 is chance, 0.5 a beat
     awake: float                        # share of the rows in which it was there
     foot: Tuple[int, int]               # with its slopes
     idle: int = 0                       # rows since it was last there
@@ -221,9 +253,10 @@ class Block:
         return (self.lo + self.hi) / 2
 
 
-def _reach(s: Sequence[Optional[float]], start: int, level: float, taken: Set[int]) -> Tuple[int, int]:
-    """Outwards from ``start`` while the share stays above ``level``; holes of two channels are crossed
-    (walls swallow single frequencies)."""
+def _reach(s: Sequence[Optional[float]], start: int, level: float,
+           taken: Set[int]) -> Tuple[int, int]:
+    """Outwards from ``start`` while the share stays above ``level``; holes of two channels are
+    crossed (walls swallow single frequencies)."""
     ends = []
     for step in (-1, 1):
         c, end, miss = start + step, start, 0
@@ -234,8 +267,10 @@ def _reach(s: Sequence[Optional[float]], start: int, level: float, taken: Set[in
     return ends[0], ends[1]
 
 
-def _foot(s: Sequence[Optional[float]], lo: int, hi: int, floor: float, peak: float) -> Tuple[int, int]:
-    """The block with its slopes: outwards until it has come down, or something else begins to rise."""
+def _foot(s: Sequence[Optional[float]], lo: int, hi: int, floor: float,
+          peak: float) -> Tuple[int, int]:
+    """The block with its slopes: outwards until it has come down, or something else begins to
+    rise."""
     ends = []
     for edge, step in ((lo, -1), (hi, 1)):
         c, low = edge, s[edge]
@@ -249,7 +284,8 @@ def _foot(s: Sequence[Optional[float]], lo: int, hi: int, floor: float, peak: fl
 
 
 def _calmest(w: Window, lo: int, hi: int) -> Optional[float]:
-    """Mean scatter of its calmest neighbours (7 channels, 5 of a small block). None: cannot be judged."""
+    """Mean scatter of its calmest neighbours (7 channels, 5 of a small block). None: cannot be
+    judged."""
     span, best = 7 if hi - lo >= 8 else 5, None
     for c in range(lo, hi - span + 2):
         v = [x for x in w.scatter[c:c + span] if x is not None]
@@ -259,14 +295,16 @@ def _calmest(w: Window, lo: int, hi: int) -> Optional[float]:
 
 
 def _awake(w: Window, lo: int, hi: int) -> List[int]:
-    """The rows in which it was there: an oven on half power is off for seconds, a film comes in bursts."""
+    """The rows in which it was there: an oven on half power is off for seconds, a film comes in
+    bursts."""
     k = [sum(row[0][lo:hi + 1]) + sum(row[1][lo:hi + 1]) for row in w.cells]
     limit = .55 * quantile(k, .85)
     return [i for i, v in enumerate(k) if v >= limit]
 
 
 def find_blocks(w: Window, s: List[Optional[float]], floor: float) -> List[Block]:
-    """Up to five patches, the highest first, each measured only in the rows in which it was there."""
+    """Up to five patches, the highest first, each measured only in the rows in which it was
+    there."""
     out: List[Block] = []
     taken: Set[int] = set()
     shows = beat_shows(w.rows[-1].n, w.rows[-1].channels)
@@ -275,7 +313,8 @@ def find_blocks(w: Window, s: List[Optional[float]], floor: float) -> List[Block
         if not free:
             break
         top = max(free, key=lambda c: s[c])
-        chance = 1.7 * math.sqrt(max(s[top], .002) / (3 * w.looks[top]))    # one burst lights several looks
+        # one burst lights several looks, hence more than the spread of single ones
+        chance = 1.7 * math.sqrt(max(s[top], .002) / (3 * w.looks[top]))
         if s[top] - floor < max(.012, 4 * chance):
             break
         lo, hi = _reach(s, top, floor + .5 * (s[top] - floor), taken)
@@ -286,10 +325,13 @@ def find_blocks(w: Window, s: List[Optional[float]], floor: float) -> List[Block
             t = smooth(x)
             base = quantile([t[c] for c in x.heard], .25)
         start = max(range(lo, hi + 1), key=lambda c: t[c] or 0.0)
-        half, low, high = (_reach(t, start, base + f * (t[start] - base), taken) for f in (.5, .3, .75))
+        half, low, high = (_reach(t, start, base + f * (t[start] - base), taken)
+                           for f in (.5, .3, .75))
         left, right = ([t[c] for c in side if 0 <= c < CHANNELS and t[c] is not None]
-                       for side in (range(half[0] - 9, half[0] - 3), range(half[1] + 4, half[1] + 10)))
-        upper = sorted((t[c] for c in range(half[0], half[1] + 1) if t[c] is not None), reverse=True)
+                       for side in (range(half[0] - 9, half[0] - 3),
+                                    range(half[1] + 4, half[1] + 10)))
+        upper = sorted((t[c] for c in range(half[0], half[1] + 1) if t[c] is not None),
+                       reverse=True)
         peak = max(x.share[half[0]:half[1] + 1])
         b = Block(half[0], half[1], mean(upper[:max(1, len(upper) // 2)]), peak,
                   mean(left + right) if left + right else base, max(mean(left), mean(right)),
@@ -300,22 +342,22 @@ def find_blocks(w: Window, s: List[Optional[float]], floor: float) -> List[Block
         if b.width >= 11:
             b.wifi = min(range(1, 14), key=lambda ch: abs(b.middle - centre(ch)))
             b.off = abs(b.middle - centre(b.wifi))
-        if b.top >= 1.25 * b.around + .004:                     # a shoulder of its neighbour is no block
+        if b.top >= 1.25 * b.around + .004:             # a shoulder of its neighbour is no block
             out.append(b)
         taken.update(range(foot[0], foot[1] + 1))
     return out
 
 
-# --------------------------------------------------------------------------- stray hits: the rest of the band
+# --------------------------------------------------------------------------- the rest of the band
 @dataclass
 class Stray:
     free: int                           # channels that count
     hits: int = 0
     share: float = 0.0                  # hits per look
-    even: float = 0.0                   # sixths of the free band that got at least half of their due
+    even: float = 0.0                   # sixths of the free band with at least half of their due
     run: float = 0.0                    # neighbouring channels hit together, on average
     steady: float = 0.0                 # share of the rows with at least one hit
-    lumps: float = 0.0                  # variance / mean of the hits per row: 1 is chance, below a beat
+    lumps: float = 0.0                  # variance / mean of the hits per row: 1 is chance
 
 
 def stray_hits(w: Window, shut: Set[int]) -> Stray:
@@ -325,7 +367,8 @@ def stray_hits(w: Window, shut: Set[int]) -> Stray:
         return Stray(len(free))
     share, sixth = hits / looks, len(free) / 6
     parts = [free[int(i * sixth):int((i + 1) * sixth)] for i in range(6)]
-    even = [float(sum(w.hits[c] for c in p) >= .5 * share * sum(w.looks[c] for c in p)) for p in parts]
+    even = [float(sum(w.hits[c] for c in p) >= .5 * share * sum(w.looks[c] for c in p))
+            for p in parts]
     lit, runs, per_row = 0, 0, []
     for row in w.cells:
         got = 0
@@ -340,7 +383,8 @@ def stray_hits(w: Window, shut: Set[int]) -> Stray:
         per_row.append(got)
     m = mean(per_row)
     lumps = sum((x - m) ** 2 for x in per_row) / max(1, len(per_row) - 1) / m
-    return Stray(len(free), hits, share, mean(even), lit / runs, mean([float(x > 0) for x in per_row]), lumps)
+    return Stray(len(free), hits, share, mean(even), lit / runs,
+                 mean([float(x > 0) for x in per_row]), lumps)
 
 
 def announcing(w: Window, blocks: Sequence[Block], rest: float) -> int:
@@ -379,18 +423,20 @@ class Judgement:
 def name_block(b: Block, known: Sequence[int], rows: int) -> Label:
     def say(kind: str, sure: int, *signs: str, wifi: int = 0) -> Label:
         return Label(kind, sure, b.lo, b.hi, wifi, signs)
-    if b.peak >= .985:                                      # Wi-Fi must leave gaps: 96 % at the very most
+    if b.peak >= .985:                              # Wi-Fi must leave gaps: 96 % at the very most
         return say("steady", LIKELY, "never pauses")
     if b.core <= 4 and b.width <= 7:
         if b.peak < .2 and any(b.lo - 1 <= c <= b.hi + 1 for c in ANNOUNCE):
             return say("beacons", MAYBE, "announcing channel")
-        return say("unknown", MAYBE, *(["narrow"] if b.peak >= .03 and b.louder <= .3 * b.peak else []))
+        clear = b.peak >= .03 and b.louder <= .3 * b.peak
+        return say("unknown", MAYBE, *(["narrow"] if clear else []))
     beat, bell = b.beat is not None and b.beat <= .60, b.flat <= .56
     table = b.flat >= .66 and b.off <= 1.6 and b.width <= 25
     if (38 <= b.middle <= 70 and .10 <= b.top <= .56 and b.peak <= .62 and b.around <= .5 * b.top
             and (beat or not table)):
         if beat:
-            return say("oven", LIKELY if bell and rows >= 15 else MAYBE, "beat", *(["bell"] if bell else []))
+            return say("oven", LIKELY if bell and rows >= 15 else MAYBE, "beat",
+                       *(["bell"] if bell else []))
         if bell and b.top >= .15 and b.beat is not None and b.beat < .75:
             return say("oven", MAYBE, "bell")
     if b.beat is not None and b.beat <= .45:
@@ -401,18 +447,22 @@ def name_block(b: Block, known: Sequence[int], rows: int) -> Label:
         shape = b.flat >= .6 or b.top < .12
         if fits:
             near = min(fits, key=lambda c: abs(centre(c) - b.middle))
-            return say("wifi", SURE if shape and rows >= 15 else LIKELY, "shape", "read there", wifi=near)
+            return say("wifi", SURE if shape and rows >= 15 else LIKELY, "shape", "read there",
+                       wifi=near)
         if shape and b.off <= 1.6 and b.width <= 25:
             return say("wifi", MAYBE if known else LIKELY, "shape", wifi=b.wifi)
     inside = [c for c in known if centre(c) - 10 <= b.lo and b.hi <= centre(c) + 10]
-    if b.width >= 7 and inside:                             # walls have swallowed a part of the channel
-        return say("wifi", LIKELY, "part", "read there", wifi=min(inside, key=lambda c: abs(centre(c) - b.middle)))
+    if b.width >= 7 and inside:                     # walls have swallowed a part of the channel
+        return say("wifi", LIKELY, "part", "read there",
+                   wifi=min(inside, key=lambda c: abs(centre(c) - b.middle)))
     return say("unknown", MAYBE)
 
 
-def whispers(w: Window, blocks: Sequence[Block], known: Sequence[int], floor: float) -> List[Label]:
-    """Known access points whose beacons fill only 1 to 5 % of the time: the middle 15 channels against both
-    sides, all looks together. One beacon lights several looks, hence three times the variance of chance."""
+def whispers(w: Window, blocks: Sequence[Block], known: Sequence[int],
+             floor: float) -> List[Label]:
+    """Known access points whose beacons fill only 1 to 5 % of the time: the middle 15 channels
+    against both sides, all looks together. One beacon lights several looks, hence three times
+    the variance of chance."""
     shut = {x for b in blocks for x in range(b.foot[0], b.foot[1] + 1)} | NEAR_ANNOUNCE
     out: List[Label] = []
     left = set(known)
@@ -428,20 +478,23 @@ def whispers(w: Window, blocks: Sequence[Block], known: Sequence[int], floor: fl
             q = max(mean([a / b for a, b in sides if b >= 3 * w.looks[core[0]]]), floor, .0004)
             z = (k - q * n) / math.sqrt(3 * max(k, 1))
             rows = mean([float(any(line[x] for line in row for x in core)) for row in w.cells])
-            if z >= 2.6 and k / n >= max(.003, 1.6 * q) and rows >= .3 and (best is None or z > best[0]):
+            if (z >= 2.6 and k / n >= max(.003, 1.6 * q) and rows >= .3
+                    and (best is None or z > best[0])):
                 best = (z, ch)
         if best is None:
             break
         c = centre(best[1])
-        out.append(Label("wifi", LIKELY, max(0, c - 8), min(CHANNELS - 1, c + 8), best[1], ("weak", "read there")))
+        out.append(Label("wifi", LIKELY, max(0, c - 8), min(CHANNELS - 1, c + 8), best[1],
+                         ("weak", "read there")))
         shut |= set(range(c - 11, c + 12))
         left = {ch for ch in left if abs(ch - best[1]) > 2}
     return out
 
 
-def judge(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008) -> Optional[Judgement]:
-    """Names for a window of rows. ``known``: Wi-Fi channels on which another ear has really read an access
-    point lately. ``usual``: stray hits per look that are normal at this place."""
+def judge(rows: Sequence[Row], known: Sequence[int] = (),
+          usual: float = .0008) -> Optional[Judgement]:
+    """Names for a window of rows. ``known``: Wi-Fi channels on which another ear has really read
+    an access point lately. ``usual``: stray hits per look that are normal at this place."""
     w = add_up(rows)
     if w is None or len(w.heard) < 70:
         return None
@@ -454,7 +507,7 @@ def judge(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008) 
     labels = [name_block(b, known, len(rows)) for b in blocks]
     now = [i for i, b in enumerate(blocks) if b.idle < GONE]
     labels, blocks_now = [labels[i] for i in now], [blocks[i] for i in now]
-    # what is left beside a stronger known patch is its other half or its slope, not a sender of its own
+    # what is left beside a stronger known patch is its other half or its slope, no other sender
     labels = [x for x, b in zip(labels, blocks_now) if x.kind != "unknown" or not any(
         y.kind in ("wifi", "oven") and o.top > b.top and abs(o.middle - b.middle) <= 35
         for y, o in zip(labels, blocks_now))]
@@ -467,23 +520,28 @@ def judge(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008) 
     rest = stray_hits(w, shut)
     oven = any(x.kind == "oven" for x in labels)
     if full:
-        labels = [x for x in labels if x.kind != "unknown"] or [Label("everything", LIKELY, 0, CHANNELS - 1)]
+        labels = [x for x in labels if x.kind != "unknown"] or [
+            Label("everything", LIKELY, 0, CHANNELS - 1)]
     else:
-        # the last ten rows are enough for a near sender, a farther one needs all of them; the surer one counts
+        # the last ten rows are enough for a near sender, a farther one needs all of them; the
+        # surer one counts
         short = _hopping(add_up(rows[-10:]), shut, usual, oven) if len(rows) >= 15 else []
         labels += max(_hopping(w, shut, usual, oven), short, key=lambda x: x[0].sure if x else 0)
         count = announcing(w, blocks, rest.share)
         if count or any(x.kind == "beacons" for x in labels):
             labels = [x for x in labels if x.kind != "beacons"]
-            labels.append(Label("beacons", LIKELY if count >= 2 else MAYBE, 2, 80, signs=("2402", "2426", "2480")))
+            labels.append(Label("beacons", LIKELY if count >= 2 else MAYBE, 2, 80,
+                                signs=("2402", "2426", "2480")))
     return Judgement(labels, blocks, rest, floor, w.own)
 
 
-def verdict(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008) -> Tuple[str, List[Label]]:
-    """What may be said about these rows: (reason, labels). The reason is '' when the labels speak for
-    themselves, 'one' when they rest on one radio only; with any other there are no labels:
-    'few' too few rows or channels · 'disagree', 'deaf' the radios are not to be believed · 'own' the whole
-    band is lit and this box is sending much itself · 'full' the whole band is lit, nobody can say why."""
+def verdict(rows: Sequence[Row], known: Sequence[int] = (),
+            usual: float = .0008) -> Tuple[str, List[Label]]:
+    """What may be said about these rows: (reason, labels). The reason is '' when the labels speak
+    for themselves, 'one' when they rest on one radio only; with any other there are no labels:
+    'few' too few rows or channels · 'disagree', 'deaf' the radios are not to be believed ·
+    'own' the whole band is lit and this box is sending much itself · 'full' the whole band is
+    lit, nobody can say why."""
     if len(rows) < MIN_ROWS:
         return "few", []
     state = radios(rows)
@@ -498,25 +556,30 @@ def verdict(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008
 
 
 def _hopping(w: Window, shut: Set[int], usual: float, oven: bool) -> List[Label]:
-    """Short hits everywhere, in every row, and no more lumpy than their own length: something that jumps.
+    """Short hits everywhere, in every row, and no more lumpy than their own length: something
+    that jumps.
     Every frame of this box lights the whole band, so its own share is taken off first."""
-    rest, own, quiet = stray_hits(w, shut), w.own, [r for r in w.rows if r.own is None or r.own <= .004]
-    if own > .004 and len(quiet) >= 8:                      # better: judge the rows in which it was silent
+    rest, own = stray_hits(w, shut), w.own
+    quiet = [r for r in w.rows if r.own is None or r.own <= .004]
+    if own > .004 and len(quiet) >= 8:              # better: judge the rows in which it was silent
         rest, own = stray_hits(add_up(quiet), shut), mean([r.own or 0.0 for r in quiet])
     more, need = rest.share - 1.2 * own, max(.0025, 3 * usual)
-    if not (rest.free >= 20 and rest.hits >= 25 and more >= max(need, .4 * rest.share) and rest.run <= 6
-            and rest.even >= .8 and rest.steady >= .8 and .8 <= rest.lumps <= 2.5 * max(1.0, rest.run)):
+    if not (rest.free >= 20 and rest.hits >= 25 and more >= max(need, .4 * rest.share)
+            and rest.run <= 6 and rest.even >= .8 and rest.steady >= .8
+            and .8 <= rest.lumps <= 2.5 * max(1.0, rest.run)):
         return []
     if oven and rest.lumps < 1.2:
         return []
     firm = more >= 2 * need and rest.even > .99 and len(w.rows) >= 15
-    return [Label("hopping", LIKELY if firm else MAYBE, 2, 80, signs=("everywhere", "short", "steady"))]
+    return [Label("hopping", LIKELY if firm else MAYBE, 2, 80,
+                  signs=("everywhere", "short", "steady"))]
 
 
 # --------------------------------------------------------------------------- over time
 class Names:
-    """The names beside the picture. Shown is the median of the last three judgements (not named = 0), so a
-    name appears with the second judgement that has it and goes with the second that has not."""
+    """The names beside the picture. Shown is the median of the last three judgements (not named =
+    0), so a name appears with the second judgement that has it and goes with the second that
+    has not."""
 
     def __init__(self) -> None:
         self._last: List[List[Label]] = []
@@ -526,7 +589,8 @@ class Names:
         out = []
         newest = {(x.kind, x.wifi): x for old in self._last for x in old}
         for key, x in newest.items():
-            votes = sorted(max((y.sure for y in old if (y.kind, y.wifi) == key), default=0) for old in self._last)
+            votes = sorted(max((y.sure for y in old if (y.kind, y.wifi) == key), default=0)
+                           for old in self._last)
             sure = votes[len(votes) // 2] if len(votes) == 3 else 0
             if sure:
                 out.append(replace(x, sure=sure))
@@ -537,14 +601,15 @@ class Names:
 
 
 def more_than(now: Window, before: Window) -> List[Tuple[int, int]]:
-    """Where the band is clearly busier than in the rows ``before`` (the first 20 after the start), as
-    channel ranges, the widest first. Works where no name is possible."""
+    """Where the band is clearly busier than in the rows ``before`` (the first 20 after the
+    start), as channel ranges, the widest first. Works where no name is possible."""
     a, b = smooth(now), smooth(before)
     up = []
     for c in range(CHANNELS):
         if a[c] is None or b[c] is None:
             continue
-        chance = math.sqrt(3 * max(b[c], .01) * (1 / (5 * now.looks[c]) + 1 / (5 * before.looks[c])))
+        chance = math.sqrt(3 * max(b[c], .01)
+                           * (1 / (5 * now.looks[c]) + 1 / (5 * before.looks[c])))
         if a[c] - b[c] > max(.04, 4 * chance):
             up.append(c)
     out: List[Tuple[int, int]] = []
