@@ -24,6 +24,7 @@ FEW_FRAMES = 3             # fewer are a failed login, not a connection
 MANY = 3                   # so many of our devices on one access point: then it is ours, too
 APART = 20                 # dB; a device and its own hotspot are equally strong (real: 0 to 4)
 PEOPLE = ("phone", "computer", "unknown", "")      # where they go is nobody's business
+THERE = {"joined", "answers", "answered"}  # signs that the device is in the own network
 LEVELS = ("bad", "warn", "note")           # of a door, the worst first
 NETWORK = ("router", "access_point", "switch", "appliance")      # a network is their job
 # A name that many devices have does not tell which one it is.
@@ -162,9 +163,9 @@ def presence(device, heard: Sequence[Heard], home,
         return bool(asked[mac]), "answers" if asked[mac] else "silent"
     if (answered or {}).get(mac) is False:
         return False, "missing"
-    if mine and not any(h.joined for h in mine):
-        return False, "searching"
-    return None, "answered" if (answered or {}).get(mac) else ""
+    if (answered or {}).get(mac):              # connected devices look around, too
+        return None, "answered"
+    return (False, "searching") if mine and not any(h.joined for h in mine) else (None, "")
 
 
 def tied(spots: Iterable[Spot], home) -> Set[str]:
@@ -236,6 +237,7 @@ def hotspots(spots: Sequence[Spot], heard: Sequence[Heard], book: Index, home,
             doors.append(_door(spot, *fits[0], heard, channels, users, now))
         else:
             doors.append(Door("hotspot", None, spot, signs=(fits[0][1],), users=users,
+                              where="beside" if all(f[2] for f in fits) else "unknown",
                               one_of=tuple(f[0] for f in fits)))
     doors.sort(key=lambda x: (LEVELS.index(x.level), x.spot.bssid))
     return doors, others

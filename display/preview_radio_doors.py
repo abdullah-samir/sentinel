@@ -71,7 +71,8 @@ def add(show, over) -> None:
              scanning: bool = False, **more) -> dict:
         board = {"state": live, "channel": 6 if live == "on" else None,
                  "words": words.between(live, 6)}
-        said = words.picture(list(doors), checked, known, live=board, burst=burst, now=now, **more)
+        said = words.picture(list(doors), checked, known, live=board, burst=burst, now=now,
+                             earlier=earlier, question=point, **more)
         return {**said, "at": now, "doors": list(doors), "earlier": list(earlier),
                 "checked": checked, "live": board, "burst": burst, "unknown_point": point,
                 "known": known, "scanning": scanning}
@@ -133,6 +134,8 @@ def add(show, over) -> None:
     sheet("one-of-two", view([two, laptop]))
     sheet("long-names", view([door(LONG, 0x46, now=True), door(HOSTILE, 0x48, ssid=FOREIGN)]))
     sheet("last-scan-failed", view([lamp], checked={**good, "problem": busy}))
+    sheet("last-scan-deaf", view([lamp], checked={**good, "networks": 0, "own_heard": False}))
+    sheet("question", view(point={"bssid": "00:00:5E:00:53:E0", "count": 5}))
     sheet("many", view(many, burst=words.burst("many", 11, now)))
     sheet("many-end", view(many, burst=words.burst("many", 11, now)), 330)
     sheet("router-away", view(many[:5], burst=words.burst("router", 5, now)))

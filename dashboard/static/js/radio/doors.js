@@ -29,13 +29,13 @@
   function how(v) {
     var c = v.checked, words = "", s;
     if (!c) return "";
-    if (!(v.doors || []).length && !v.burst && c.networks) {
-      words = v.known === 1 ? "No hotspot of your one known device, and it was not heard on another Wi-Fi. " :
-        "No hotspot of any of your " + v.known + " known devices, and none of them on another Wi-Fi. ";
+    if (!(v.doors || []).length && !v.burst && c.networks && v.known) {
+      words = v.known === 1 ? "No hotspot of your one known device was heard. " :
+        "No hotspot of your " + v.known + " known devices was heard. ";
     }
     s = Math.round(c.seconds || 0);
     words += "Listened" + (s ? " for" : "") + (s >= 60 ? " " + Math.floor(s / 60) + " min" : "") + (s % 60 ? " " + s % 60 + " s" : "");
-    if (c.channels === "all") words += " on all 2.4 GHz channels";
+    if (c.channels === "all") words += " over all 2.4 GHz channels";
     else if (c.channels && c.channels.length) words += " on channel " + c.channels.join(" and ") + " only";
     return words + ", " + R.ago(c.at) + ".";
   }
@@ -59,7 +59,9 @@
     put(li, "title", d.title);
     put(li, "when", d.now ? "heard now" : "heard " + R.ago(d.last));
     line(li, "which", d.one_of && d.one_of.length ? d.why : "");
-    line(li, "guests", d.guests);
+    line(li, "guests", old ? "" : d.guests);
+    put(li, "more", d.back ? "What was heard" : "What it means, and what to do");
+    show(li, "do", !d.back);
     line(li, "after", after(d, old));
     put(li, "means", d.means);
     put(li, "todo", d.todo);
@@ -106,14 +108,14 @@
     put(el, "headline", v.headline);
     line(el, "how", how(v));
     line(el, "problem", problem(v));
-    line(el, "busy", v.scanning ? "A scan is running. The result is new when it ends." : "");
+    line(el, "busy", v.scanning ? "A scan is running. What it hears appears here when it ends." : "");
     show(el, "scan", nobody);
     show(el, "listen", there && !nobody);
     if (button) {
       R.text(button, "Listen " + (v.checked ? "again" : "now") + " (3 min)");
       button.disabled = !!v.scanning;
     }
-    var box = place(el, "burst"), look = "door-burst is-" + v.level;
+    var box = place(el, "burst"), look = "door-burst is-" + (burst.level || "");
     if (box.className !== look) box.className = look;
     show(el, "burst", v.burst);
     put(el, "burst-title", burst.title);
@@ -124,6 +126,8 @@
     if (point) {
       put(el, "question", point.count + " of your devices use" + (point.count === 1 ? "s" : "") +
         " an access point that is not known as yours. Is it yours?");
+      line(el, "point-name", (point.ssid ? "Its name: “" + point.ssid + "”" : "Its name is hidden") +
+        (point.channel ? ", channel " + point.channel : "") + ".");
       put(el, "point", point.bssid);
     }
     show(el, "earlier", (v.earlier || []).length);

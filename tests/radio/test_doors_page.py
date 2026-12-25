@@ -56,7 +56,8 @@ def view(doors=(), earlier=(), known=29, live="none", channel=None, scanning=Fal
             "own_heard": True, "problem": problem, **checked} if listened else None
     lives = {"state": live, "channel": channel, "words": words.between(live, channel)}
     said = words.picture(list(doors), seen, known, ready=ready, listened=listened,
-                         problem=problem, live=lives, burst=burst, now=NOW)
+                         problem=problem, live=lives, burst=burst, now=NOW,
+                         earlier=earlier, question=point)
     return {**said, "at": NOW - 2 * HOUR, "scanning": scanning, "known": known,
             "doors": list(doors), "earlier": list(earlier), "checked": seen, "live": lives,
             "burst": burst, "unknown_point": point}
@@ -77,7 +78,7 @@ AWAY = door(CAMERA, Spot("00:00:5E:00:53:B1", "Corner Cafe", 11, None, -80), ("o
             "left", "elsewhere", last=NOW - 30 * DAY)
 HOSTILE = door(device(0x50, EVIL + " شبكة"), Spot("00:00:5E:00:53:51", EVIL[:32], 1, True, -40),
                signs=("next", "missing"))
-QUESTION = {"bssid": "00:00:5E:00:53:F1", "count": 5}
+QUESTION = {"bssid": "00:00:5E:00:53:F1", "count": 5, "ssid": "Upstairs", "channel": 11}
 
 STATES = {
     "reading": view(known=0, ready=False, listened=False),
@@ -232,8 +233,11 @@ def test_every_state_is_told_without_javascript(page, name):
     assert v["live"]["words"] in spoken
     for d in v["doors"] + v["earlier"]:
         row = next(n for n in nodes(said) if n[1].get("id") == "door-" + d["id"])
-        for key in ("title", "means", "todo", "why", "guests", "bssid"):
+        for key in ("title", "means", "why", "bssid"):
             assert " ".join(d[key].split()) in text(row)
+        # Whoever is back needs no advice, and nobody uses a hotspot of last week.
+        assert (" ".join(d["todo"].split()) in text(row)) is not bool(d["back"])
+        assert named(row, "guests") == ([d["guests"]] if d["guests"] and d in v["doors"] else [])
     if v["burst"]:
         assert all(v["burst"][k] in spoken for k in ("title", "means", "todo"))
     assert ("A scan is running" in spoken) is v["scanning"]
@@ -450,7 +454,8 @@ async function visit(job) {
     document: { hidden: false, getElementById: byId, createElement: t => new Element(t),
                 querySelector: s => html.querySelector(s), addEventListener() {},
                 querySelectorAll: s => html.querySelectorAll(s) },
-    setTimeout() {}, clearTimeout() {}, setInterval: (f, ms) => timers.push([f, ms]),
+    setTimeout() {}, clearTimeout() {}, AbortController,
+    setInterval: (f, ms) => timers.push([f, ms]),
     EventSource: class {
       constructor() { this.heard = {}; stream = this; }
       addEventListener(type, f) { this.heard[type] = f; }
@@ -619,6 +624,17 @@ def test_the_owner_answers_whose_access_point_it_is(page):
     # answered: it does not come up again while the box still thinks about it
     assert [named(section(s["page"]), "question") for s in visit[1:]] == [[], []]
     assert named(section(refused[1]["page"]), "question") == [words.question(5)]
+
+
+def test_the_question_names_the_access_point_and_a_read_only_page_says_why_it_is_silent(page):
+    said = section(page(STATES["question"]))
+    assert named(said, "point-name") == ["Its name: “Upstairs”, channel 11."]
+    assert "read-only" not in text(said)
+    assert "cannot be answered here" in text(section(page(STATES["question"], readonly=True)))
+
+
+def test_nobody_is_said_to_have_no_hotspot_when_nobody_is_known(page):
+    assert "No hotspot" not in text(section(page(view(known=0))))
 
 
 @needs_node

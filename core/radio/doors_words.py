@@ -14,12 +14,13 @@ from typing import Any, List, Mapping, Optional, Sequence
 
 from core.device_kinds import called
 from core.radio import files
-from core.radio.doors_rules import LEVELS, PEOPLE, Door
+from core.radio.doors_rules import FORMER, LEVELS, PEOPLE, Door
 from core.radio.doors_runs import key_of
 from core.radio.protocol import text
 
 HEADLINE = 34                              # letters that a headline may have
 GOOD_FOR = 26 * 3600.0                     # so long a look stands: a nightly scan, some slack
+ROUND = 26                                 # seconds: 2 on each of the 13 channels
 OFTEN = 3                                  # heard in so many scans: it is no accident
 SHARERS = PEOPLE[:2]                       # phones and computers: their owner opens it
 
@@ -31,12 +32,16 @@ OPEN = {True: "Without a password, anybody nearby can get at the device, past yo
 UNPLUG = ("Unplug it and watch the Wi-Fi list on your phone. Its hotspot goes away? Plug it in "
           "again, nearer to the router. It stays? Then it is not from this device: leave it "
           "alone.")
+UNPLUG_EACH = ("Unplug them one after the other and watch the Wi-Fi list on your phone. The "
+               "hotspot goes away? Then it was from the last one: plug that in again, nearer to "
+               "the router. It stays? Then it is from none of them: leave it alone.")
+# A phone shows no hidden name, so there it would always seem to be away.
+UNPLUG_HIDDEN = ("Its name is hidden, so a phone does not show it. Unplug {} and listen again. "
+                 "Is the hotspot still heard? Then it is not from {}: leave it alone.")
 SWITCH_OFF = ("Not needed? Switch the hotspot off in the device's settings. To rule out an "
               "imitation, unplug the device: its hotspot must go away from the Wi-Fi list on "
               "your phone.")
-CHOOSE_AGAIN = ("Choose your Wi-Fi again in its app or settings, and let it forget the other "
-                "one. Is the other Wi-Fi yours too? Then add it in the dashboard, under "
-                "Settings.")
+CHOOSE_AGAIN = "Choose your Wi-Fi again in its app or settings, and let it forget the other one."
 _MADE = "Its radio address is made from the one of this device."
 SIGNS = {                                  # the signs of core.radio.doors_rules
     "next": _MADE, "marked": _MADE, "before": _MADE,
@@ -116,10 +121,11 @@ def _title(door: Door, one_of: Sequence[str]) -> str:
     if door.kind == "elsewhere":
         return f"{name_of(door.device)} was heard on another Wi-Fi"
     tail = ", without a password" if door.spot.open else ""
-    if one_of:
-        return f"One of {len(one_of)} devices opened its own hotspot{tail}"
+    who = f"One of {len(one_of)} devices" if one_of else name_of(door.device)
     verb = "offers" if door.where == "beside" else "opened" if door.sure else "probably opened"
-    return f"{name_of(door.device)} {verb} its own hotspot{tail}"
+    if door.imitated and door.where == "beside":
+        verb = "maybe offers"
+    return f"{who} {verb} its own hotspot{tail}"
 
 
 def _means(door: Door, last: float) -> str:
@@ -152,6 +158,11 @@ def _todo(door: Door, seen: int) -> str:
         return CHOOSE_AGAIN
     if getattr(door.device, "kind", "") in SHARERS:
         return "Not wanted? Switch the hotspot off on the device."
+    if not door.spot.ssid:
+        return UNPLUG_HIDDEN.format(*("them one after the other", "them") if door.one_of else
+                                    ("the device", "this device"))
+    if door.one_of:
+        return UNPLUG_EACH
     if door.where == "beside":
         return SWITCH_OFF
     often = " It happens often: the Wi-Fi may be too weak in its place." if seen >= OFTEN else ""
@@ -194,9 +205,13 @@ def headline(doors: Sequence[Mapping]) -> str:
         "Open hotspot" if d["open"] else "Hotspot"
     if d["one_of"]:
         return f"{head}: one of {len(d['one_of'])} devices"
-    head += ": " if d["kind"] == "elsewhere" or d["sure"] or d["where"] == "beside" \
-        else ", maybe "
+    head += ": " if certain(d) else ", maybe "
     return head + cut(d["device"]["name"], HEADLINE - len(head))
+
+
+def certain(d: Mapping) -> bool:
+    """May the name of the device stand there without a "probably"?"""
+    return d["kind"] == "elsewhere" or d["sure"] or d["where"] == "beside" and not d["imitated"]
 
 
 def _worst(doors: Sequence[Mapping]) -> str:
@@ -222,9 +237,11 @@ def _on_one_channel(checked: Mapping) -> Optional[int]:
 
 def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready: bool = True,
             listened: bool = True, problem: str = "", live: Optional[Mapping] = None,
-            burst: Optional[Mapping] = None, now: float) -> dict:
-    """{state, why, headline, level}: the one thing to know. ``checked`` and ``live`` as in the
-    view; ``problem``: why no scan could listen, when none ever did (``listened`` False)."""
+            burst: Optional[Mapping] = None, earlier: Sequence[Mapping] = (),
+            question: Optional[Mapping] = None, now: float) -> dict:
+    """{state, why, headline, level}: the one thing to know. ``checked``, ``live``, ``earlier``
+    and ``question`` (``unknown_point``) as in the view; ``problem``: why no scan could listen,
+    when none ever did (``listened`` False)."""
     def say(head: str, level: str = "none", why: str = "", state: str = "ok") -> dict:
         return {"state": state, "why": why, "headline": head, "level": level}
 
@@ -234,14 +251,18 @@ def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready:
         return say("No known devices yet", state="waiting",
                    why="No scan has found your devices yet. Scan your network first: then the "
                        "box can tell which hotspots are yours.")
-    if burst:
+    deaf = _deaf(checked) if checked else ""
+    # Many at once are one story, but no story makes a door smaller that is surely open.
+    if burst and (burst["kind"] == "many" or _worst(doors) != "bad"):
         n, kind = burst["count"], burst["kind"]
         many = f"{n} hotspot{'' if n == 1 else 's'}"
         return say(f"{many}, your router was away", "note") if kind == "router" else \
-            say(f"{many} at once: imitation?", "warn") if kind == "copies" else \
-            say(f"{many} of your devices", _worst(doors))
+            say(f"{many} at once: imitation?", "warn", deaf) if kind == "copies" else \
+            say(f"{many} of your devices", _worst(doors), deaf)
     if doors:
-        return say(headline(doors), _worst(doors))
+        return say(headline(doors), _worst(doors), deaf)
+    if question:
+        return say("Is this access point yours?", "note", deaf)
     board = live.get("channel") if live and live.get("state") == "on" else None
     if not listened or not checked:
         if board:
@@ -249,22 +270,38 @@ def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready:
         if problem:
             return say("Not checked", why=_could_not(problem), state="unavailable")
         return say("Not listened yet", why="No scan has listened to Wi-Fi yet.", state="waiting")
-    return _nothing(checked, board, now, say)
+    if deaf:
+        return say("Not at home? Own Wi-Fi not heard", why=deaf) if checked["networks"] else \
+            say("Heard no Wi-Fi at all", "warn", deaf)
+    return _nothing(checked, board, now, earlier, say)
 
 
-def _nothing(checked: Mapping, board: Optional[int], now: float, say) -> dict:
+def _deaf(checked: Mapping) -> str:
+    """Why the newest scan proves nothing about the hotspots here, "" when it does."""
+    if not checked["networks"]:
+        return "The last scan heard no Wi-Fi. Unplug the USB adapter and plug it in again."
+    return "" if checked["own_heard"] else \
+        "Your own Wi-Fi was not heard. Is the router on, and the box at home?"
+
+
+def _nothing(checked: Mapping, board: Optional[int], now: float, earlier: Sequence[Mapping],
+             say) -> dict:
     """No door: how much that means depends on how well the newest scan listened."""
     problem, one = checked["problem"], _on_one_channel(checked)
-    if not checked["networks"]:
-        return say("Heard no Wi-Fi at all", "warn",
-                   "No Wi-Fi at all, not even yours. Unplug the USB adapter and plug it in again.")
-    if not checked["own_heard"]:
-        return say("Not at home? Own Wi-Fi not heard",
-                   why="Your own Wi-Fi was not heard either.")
     if problem:
         return say("Not checked", why=_could_not(problem))
+    silent = [d for d in earlier if d["kind"] == "hotspot" and d["level"] != "note"
+              and not d["back"] and now - d["last"] <= FORMER]
+    if silent:                                   # nobody has seen its device back since
+        name = silent[0]["device"]["name"] if silent[0]["device"] else \
+            f"one of {len(silent[0]['one_of'])}"
+        head = "Not heard again: "
+        return say(head + cut(name, HEADLINE - len(head)),
+                   why="That does not prove that its hotspot is closed.")
     # A clock that is wrong by days must not make an old look a new one: abs().
-    if checked["channels"] == "all" and abs(now - checked["at"]) <= GOOD_FOR:
+    seconds = checked["seconds"]
+    if checked["channels"] == "all" and (seconds is None or seconds >= ROUND) \
+            and abs(now - checked["at"]) <= GOOD_FOR:
         return say("None heard, all channels", "good")
     if board or one:
         return say(f"Channel {board or one}: none")
@@ -276,20 +313,19 @@ def none_words(checked: Optional[Mapping], known: int, now: Optional[float] = No
     ``now`` it also says how long ago. "" when no scan has listened."""
     if not checked:
         return ""
-    none = "" if not checked["networks"] else \
-        "No hotspot of your one known device, and it was not heard on another Wi-Fi. " \
-        if known == 1 else f"No hotspot of any of your {known} known devices, and none of " \
-                           "them on another Wi-Fi. "
+    none = "" if not checked["networks"] or not known else \
+        f"No hotspot of your {'one' if known == 1 else known} known " \
+        f"device{'' if known == 1 else 's'} was heard. "
     ago = f", {_ago(checked['at'], now)}" if now is not None else ""
     return f"{none}Listened{listening(checked)}{ago}."
 
 
 def listening(checked: Mapping) -> str:
-    """" for 2 min 30 s on all 2.4 GHz channels": as much of it as is known."""
+    """" for 2 min 30 s over all 2.4 GHz channels": as much of it as is known."""
     seconds, channels = files.number(checked.get("seconds")), checked.get("channels")
     said = f" for {_long(seconds)}" if seconds else ""
     if channels == "all":
-        return f"{said} on all 2.4 GHz channels"
+        return f"{said} over all 2.4 GHz channels"
     if isinstance(channels, list) and channels:
         names = [str(c) for c in channels]
         return f"{said} on channel {names[0]} only" if len(names) == 1 else \
@@ -314,6 +350,7 @@ def _ago(at: float, now: float) -> str:
 # --------------------------------------------------------------------------- around the doors
 def burst(kind: str, count: int, at: float) -> dict:
     """Many hotspots at once are one story: ``router`` (it was away), ``copies``, ``many``."""
+    level = "note" if kind == "router" else "warn"
     one = count == 1
     title, means, todo = {
         "router": (f"{count} device{'' if one else 's'} opened "
@@ -325,8 +362,8 @@ def burst(kind: str, count: int, at: float) -> dict:
         "many": (f"{count} of your devices opened their own hotspots",
                  "They probably cannot reach your Wi-Fi.",
                  "Was the name or the password of your Wi-Fi changed?")}[kind]
-    return {"kind": kind, "count": count, "at": at, "title": title, "means": means,
-            "todo": todo}
+    return {"kind": kind, "count": count, "at": at, "level": level, "title": title,
+            "means": means, "todo": todo}
 
 
 def question(count: int) -> str:

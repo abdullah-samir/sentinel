@@ -22,7 +22,8 @@ from core.module import Manifest, Module
 from core.oui import mac_key
 from core.radio import doors_words, files, protocol, record
 from core.radio.doors_rules import LEVELS
-from core.radio.doors_runs import Judged, Looks, Story, checked_of, look_of, stories
+from core.radio.doors_runs import Looks, Story, checked_of, look_of, question_of, stories
+from core.radio.doors_watch import FLOOD
 from core.radio.known import home, known
 from core.registry import register
 from core.schema import Severity, host_assets, is_up, moment, utcnow_iso
@@ -73,20 +74,27 @@ class SideDoors(Module):
                                             "headline": "Not checked", "why": why})
             return
         told, judged = stories([look, *Looks(ctx.config).read()], book, net)
-        # Stories leave out scans that heard no network at all, so in one of those the doors
-        # without a miss are older ones.
-        heard = _in_order([(s, _entry(s)) for s in told if judged.networks and not s.misses])
+        heard = _in_order([(s, _entry(s)) for s in told if s.last == look.when])
+        silent = [_entry(s) for s in sorted(told, key=lambda s: -s.last) if s.last != look.when]
+        many = _many(heard, until)
         said.update(doors=[e for _, e in heard[:DOORS_MAX]], checked=checked_of(judged),
                     others=judged.others, own_heard=judged.own_heard,
-                    unknown_point=_unknown_point(judged))
+                    unknown_point=question_of(judged))
         record.put(ctx.store, "doors", {**said, **doors_words.picture(
-            said["doors"], said["checked"], said["known"], now=until)})
-        self._report(ctx, run, heard[:DOORS_MAX])
+            said["doors"], said["checked"], said["known"], burst=many, earlier=silent,
+            question=said["unknown_point"], now=until)})
+        self._report(ctx, run, heard[:DOORS_MAX], many)
         ctx.log.info("side_doors: %d networks heard, %d of them from a device of yours",
                      judged.networks, sum(e["kind"] == "hotspot" for _, e in heard))
 
-    def _report(self, ctx, run: dict, heard: List[Tuple[Story, dict]]) -> None:
+    def _report(self, ctx, run: dict, heard: List[Tuple[Story, dict]],
+                many: Optional[dict]) -> None:
         """The findings, and in the run's list of networks whose hotspot each one is."""
+        if many:
+            ctx.store.add_finding(
+                module=self.manifest.name, type="own_device_hotspot", severity=Severity.MEDIUM,
+                target="(wifi)", title=many["title"], detail=f"{many['means']} {many['todo']}",
+                evidence=f"hotspots={many['count']}", tags=record.tags(ctx.store, "doors"))
         rows = {mac_key(a.get("mac")) or mac_key(a.get("ip")): a for a in run["assets"]
                 if a.get("kind") == "wifi_ap"}
         hosts = {mac_key(a.get("mac")): str(a.get("ip")) for a in host_assets(run)
@@ -96,6 +104,8 @@ class SideDoors(Module):
         for story, e in heard:
             if e["kind"] != "hotspot":
                 continue                         # on somebody else's Wi-Fi: only in the report
+            if many and _doubtful(e):
+                continue                         # told above, all in one
             row, device = rows.get(e["bssid"], {}), e["device"]
             if device and not e["imitated"]:
                 ctx.store.add_asset(ip=row.get("ip") or e["bssid"], kind="wifi_ap", extra={
@@ -161,15 +171,22 @@ def _entry(s: Story) -> dict:
                              back=s.back, minutes=s.minutes, pushed=s.pushed)
 
 
+def _doubtful(e: Mapping) -> bool:
+    return e["kind"] == "hotspot" and e["level"] in _SEVERITY and not e["sure"]
+
+
+def _many(heard: List[Tuple[Story, dict]], at: float) -> Optional[dict]:
+    """Anybody can forge thirty hotspots with the addresses of our devices. More than a few that
+    are not surely ours are one finding, or they would spoil the grade of every device."""
+    doors = [e for _, e in heard if _doubtful(e)]
+    if len(doors) <= FLOOD:
+        return None
+    copies = 2 * sum(e["imitated"] or e["where"] == "beside" for e in doors) > len(doors)
+    return doors_words.burst("copies" if copies else "many", len(doors), at)
+
+
 def _in_order(heard: List[Tuple[Story, dict]]) -> List[Tuple[Story, dict]]:
     return sorted(heard, key=lambda h: (LEVELS.index(h[1]["level"]), h[1]["id"]))
-
-
-def _unknown_point(judged: Judged) -> Optional[dict]:
-    """The access point that most of our devices use although nobody called it ours."""
-    ask = judged.ask or {}
-    bssid = max(ask, key=lambda b: (ask[b], b), default="")
-    return {"bssid": bssid, "count": ask[bssid]} if bssid else None
 
 
 def _tags(store, story: Story, e: Mapping, hosts: Mapping[str, str]) -> List[str]:

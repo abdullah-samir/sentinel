@@ -21,8 +21,8 @@ from core.radio import doors_words as words
 from core.radio import files, protocol, settings
 from core.radio.doors_rules import APART, LEVELS, Door, Heard, Index, Spot, hotspots, index, \
     octets
-from core.radio.doors_runs import Judged, Looks, Story, checked_of, could_not, judge, key_of, \
-    stories
+from core.radio.doors_runs import Judged, Looks, Story, checked_of, could_not, in_network, \
+    judge, key_of, question_of, stories
 from core.radio.doors_watch import FLOOD_TIME, HEARD_NOW, Event, Watch
 from core.radio.parts import Answer, Part, part
 
@@ -34,6 +34,9 @@ PART_LATE, ROSTER_LONG = 1.0, 5.0          # a roster is whole so long after its
 #                                            or so long after its first
 JOINED = 60.0                              # a device that sent data so lately is connected
 BOTH = 300.0                               # connected and a hotspot, twice within this time
+CLOSED = 45.0                              # a hotspot missed by two rosters in a row: a line
+#                                            of a single one can be lost
+AWAY_MAX = 1800.0                          # longer than any restart of a router
 BOARD_HEARS = 90.0                         # the board listens: a roster comes every 30 s
 SHOWN = 86400.0                            # a hotspot that only the board has heard
 CROWD_SHOWN = 3600.0                       # many at once, as one line
@@ -71,10 +74,7 @@ def read_scans(looks: Looks, known, home, looked: Optional[float]) -> Scans:
     for look in reversed(all_):
         if look.listened and looked is not None and look.end > looked:
             judged = judge(look, known, home, book)
-            connected = dict.fromkeys(look.hosts or (), look.at)
-            connected.update((h.mac, look.when) for h in look.heard
-                             if h.joined and home.tie(h.joined))
-            news.append(News(look.when, judged.doors, connected, judged.own_heard))
+            news.append(News(look.when, judged.doors, in_network(look, home), judged.own_heard))
     return Scans(tuple(told), newest, could_not(all_), tuple(news),
                  max((k.end for k in all_), default=0.0),
                  {d.mac: d for d in known.devices if d.mac and d.here is not False}, book)
@@ -133,6 +133,8 @@ class DoorsPart(Part):
         #                                       connected and its hotspot was heard, and when
         self._live: Dict[str, Live] = {}
         self._back: Dict[str, float] = {}              # door -> when its device was back
+        self._met: Dict[str, float] = {}               # device -> when the board last heard it
+        #                                       connected
         self._roster_at: Optional[float] = None
         self._linked = False                           # had the Pi a Wi-Fi connection?
         self._burst: Optional[Burst] = None
@@ -151,6 +153,8 @@ class DoorsPart(Part):
         kept = kept if isinstance(kept, dict) and kept.get("v") == 1 else {}
         self._watch = Watch(kept.get("cases"), now - mono, mono)
         self._looked = files.number(kept.get("looked"))
+        back = kept.get("back") if isinstance(kept.get("back"), dict) else {}
+        self._back = {k: at for k, at in back.items() if files.number(at) is not None}
         self._since, self._saved, self._saved_at = now, self._state(), mono
         self._due["minute"] = mono + 60
 
@@ -195,6 +199,7 @@ class DoorsPart(Part):
         self._live = {k: replace(v, first=v.first + seconds, last=v.last + seconds)
                       for k, v in self._live.items()}
         self._back = {k: at + seconds for k, at in self._back.items()}
+        self._met = {m: at + seconds for m, at in self._met.items()}
         if self._burst:
             self._burst.at += seconds
         self._watch.clock_moved(seconds)
@@ -233,17 +238,21 @@ class DoorsPart(Part):
             return
         self._scans, self._failed = scans, False
         self._refresh(scans.devices)
-        self._question = self._ask(scans.newest)
+        self._question = question_of(scans.newest, {*self.box.settings.mine,
+                                                    *self.box.settings.not_mine})
         events: List[Event] = []
+        self._router(mono, False)
         for n in scans.news:
-            self._router(mono, n.own_heard)
+            away = self._watch.away_since
+            if n.own_heard and away is not None and n.at + mono - now >= away:
+                self._watch.deaf()             # it is on the air, only not on the board's channel
             self._came_back(n.connected, {key_of(d) for d in n.doors})
             # What the board heard of a hotspot since the device answered the scan is newer.
             cases, steady = self._watch.cases, mono - now
             back = {m for m, at in n.connected.items()
                     if m not in cases or cases[m].last < at + steady}
             events += self._watch.look(min(mono, n.at + steady), n.doors, back, "scan")
-        self._looked = max(self._looked or 0.0, scans.end) or now
+        self._looked = min(max(self._looked or 0.0, scans.end), now) or now
         self._tell(events, mono)
         self._save(mono)
 
@@ -259,13 +268,6 @@ class DoorsPart(Part):
         self._live = live
         keys = live.keys() | {key_of(s.door) for s in self._scans.stories}
         self._back = {k: at for k, at in self._back.items() if k in keys}
-
-    def _ask(self, newest: Optional[Judged]) -> Optional[dict]:
-        """The access point that most of our devices use although nobody called it ours."""
-        said = {*self.box.settings.mine, *self.box.settings.not_mine}
-        ask = [(n, b) for b, n in ((newest.ask or {}) if newest else {}).items()
-               if b not in said]
-        return {"bssid": max(ask)[1], "count": max(ask)[0]} if ask else None
 
     # --- the board ---------------------------------------------------------------
     def _look(self, now: float, mono: float) -> None:
@@ -289,7 +291,10 @@ class DoorsPart(Part):
             key, at = key_of(door), round(now, 1)
             old = self._live.get(key)
             self._live[key] = Live(door, old.first if old else at, at, mono)
-            self._back.pop(key, None)
+        self._met.update((m, at) for m, at in connected.items() if m in self._scans.devices)
+        open_ = {v.door.device.mac for v in self._live.values()
+                 if v.door.device and mono - v.mono < CLOSED}
+        connected = {mac: at for mac, at in connected.items() if mac not in open_}
         self._came_back(connected, {key_of(d) for d in doors})
         self._tell(self._watch.look(mono, doors, connected, "board"), mono)
         self._save(mono)
@@ -330,8 +335,12 @@ class DoorsPart(Part):
 
     def _as_before(self, door: Door) -> Door:
         """Two strengths that were too different stay so until they are clearly alike, or the
-        judgement would change with every roster."""
+        judgement would change with every roster. And a device that was found to have both at
+        the same time still has both while it says nothing."""
         old = self._live.get(key_of(door))
+        if old and old.door.where == "beside" != door.where:
+            return replace(door, where="beside", sure=False, imitated=old.door.imitated,
+                           signs=old.door.signs)
         if old is None or "strength" not in old.door.signs or "strength" in door.signs \
                 or "joined" not in door.signs or door.spot.rssi is None:
             return door
@@ -365,6 +374,9 @@ class DoorsPart(Part):
             self._watch.router(mono, False)
         else:
             self._watch.deaf()
+        # Silent for so long, it has rather moved to a channel that nobody listens on.
+        if self._watch.away_since is not None and mono - self._watch.away_since > AWAY_MAX:
+            self._watch.deaf()
 
     def _minute(self, mono: float) -> None:
         if self._scans is None:
@@ -397,6 +409,8 @@ class DoorsPart(Part):
                 door = mine[0].entry()
                 title = door["title"]
                 detail = f"Heard on channel {door['channel']}. " if door["channel"] else ""
+                if self.box.scanning():
+                    detail += "A scan is running and may have pushed the device off. "
             else:
                 continue
             self.box.event(self.key, kind, level, title,
@@ -419,13 +433,17 @@ class DoorsPart(Part):
                 mono - b.mono > CROWD_SHOWN:
             self._burst = None
             return None
-        b.count = max(b.count, self._watch.crowd("router" if b.kind == "router" else "many",
-                                                 b.mono - FLOOD_TIME))      # stragglers
+        left = self._watch.crowd("router" if b.kind == "router" else "many", b.mono - FLOOD_TIME)
+        if not left:                           # all of them are back
+            self._burst = None
+            return None
+        b.count = max(b.count, left)           # stragglers
         return words.burst(b.kind, b.count, b.at)
 
     # --- keeping ---------------------------------------------------------------------
     def _state(self) -> tuple:
-        return (self._looked, *((c.mac, c.told, c.worst) for c in self._watch.cases.values()))
+        return (self._looked, *sorted(self._back.items()),
+                *((c.mac, c.told, c.worst) for c in self._watch.cases.values()))
 
     def _save(self, mono: float) -> None:
         """What must not be told twice goes to the card at once; "last heard" may be old."""
@@ -436,7 +454,7 @@ class DoorsPart(Part):
 
     def _store(self) -> bool:
         now, mono = self.box.now(), self.box.mono()
-        if not self.box.store("doors", {"v": 1, "looked": self._looked,
+        if not self.box.store("doors", {"v": 1, "looked": self._looked, "back": self._back,
                                         "cases": self._watch.stored(now - mono)}):
             return False
         self._saved, self._saved_at = self._state(), mono
@@ -470,11 +488,13 @@ class DoorsPart(Part):
         live = {"state": state, "channel": channel, "words": words.between(state, channel)}
         current, earlier = self._merged(mono) if scans else ([], [])
         doors = [s.entry() for s in current[:DOORS_MAX]]
+        earlier = [s.entry() for s in earlier[:EARLIER_MAX]]
         checked = checked_of(scans.newest, scans.problem) if scans else None
         known = len(scans.devices) if scans else 0
         burst = self._burst_now(mono)
         said = words.picture(doors, checked, known, ready=scans is not None,
                              listened=checked is not None, live=live, burst=burst, now=now,
+                             earlier=earlier, question=self._question,
                              problem=scans.problem if scans else "")
         if scans is None and self._failed:
             said = self.short("error", "The saved scans could not be read. It is tried again in "
@@ -482,7 +502,7 @@ class DoorsPart(Part):
         at = max([v.last for v in self._live.values()] + ([checked["at"]] if checked else []),
                  default=self._since)
         return {**said, "at": at, "scanning": scanning, "known": known, "doors": doors,
-                "earlier": [s.entry() for s in earlier[:EARLIER_MAX]], "checked": checked,
+                "earlier": earlier, "checked": checked,
                 "live": live, "burst": burst, "unknown_point": self._question}
 
     def _merged(self, mono: float) -> Tuple[List[Shown], List[Shown]]:
@@ -495,12 +515,18 @@ class DoorsPart(Part):
             back = min((at for at in (scan and scan.back, self._back.get(key))
                         if at and at >= last), default=None)
             more = {"first": min(x.first for x in (scan, live) if x), "back": back,
-                    "now": bool(live and back is None and mono - live.mono <= HEARD_NOW)}
+                    "now": bool(live and back is None and mono - live.mono <= BOARD_HEARS)}
             if scan:
                 more.update(seen=scan.seen, looks=scan.looks, minutes=scan.minutes,
                             pushed=scan.pushed)
-            shown = Shown(key, _door(scan, live), last, more)
+            device = (live or scan).door.device
+            met = max((at for at in (scan and scan.back, self._back.get(key),
+                                     device and self._met.get(device.mac)) if at), default=0.0)
+            shown = Shown(key, _door(scan, live, met), last, more)
             (current if back is None and (live or scan.current) else earlier).append(shown)
+        # One look could not tell which device it is, another one could: one hotspot, one door.
+        named = {s.door.spot.bssid for s in current if s.door.device}
+        current = [s for s in current if s.door.device or s.door.spot.bssid not in named]
         current.sort(key=lambda s: (LEVELS.index(s.door.level), -s.last, s.key))
         earlier.sort(key=lambda s: (-s.last, s.key))
         return current, earlier
@@ -516,10 +542,13 @@ def _alive(s: protocol.Station) -> bool:
     return s.frames > 0 if s.frames is not None else (s.ago or 0) < 40
 
 
-def _door(scan: Optional[Story], live: Optional[Live]) -> Door:
-    """The worse of two judgements counts, with the strength and the guests heard last."""
+def _door(scan: Optional[Story], live: Optional[Live], met: float) -> Door:
+    """The worse of two judgements counts, with the strength and the guests heard last. ``met``:
+    when the device was last in the own network. After that the scan's "gone" is an old story."""
     if not scan or not live:
         return (live or scan).door
+    if live.last > scan.last and met > scan.last + JOINED:     # a scan notes only the minute
+        return live.door
     door = min(scan.door, live.door, key=lambda d: (LEVELS.index(d.level), not d.spot.open))
     if live.last < scan.last:
         return door

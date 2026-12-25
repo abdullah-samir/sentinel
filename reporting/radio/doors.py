@@ -20,18 +20,23 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
     checked, doors, names = data.get("checked"), data.get("doors") or [], extra["names"]
     if not checked:
         return {"lead": f"Not checked in this scan. {data.get('why', '')}"}
-    notes = _what_to_do(doors, names)
-    if data.get("unknown_point"):
-        notes.append(words.question(data["unknown_point"]["count"]))
+    notes, facts, point = _what_to_do(doors, names), [], data.get("unknown_point")
+    others = data.get("others") or 0
+    if point:
+        notes.append(f"{words.question(point['count'])} Answer it in the dashboard, page Radio.")
+        facts.append(("Is this yours?", ", ".join(filter(None, (
+            f"“{point['ssid']}”" if point.get("ssid") else "",
+            f"channel {point['channel']}" if point.get("channel") else "", point["bssid"])))))
+    told = len({d["bssid"] for d in doors if d["kind"] == "elsewhere"}) + bool(point)
     return {"lead": _lead(data, checked, doors),
             "facts": [("Listened", words.listening(checked).strip().removeprefix("for ")),
                       ("Compared with", _compared(data)),
-                      ("Networks heard", _networks(checked, data.get("others") or 0))],
+                      ("Networks heard", _networks(checked, others)), *facts],
             "columns": ["Device", "What was heard", "Password", "Signal", "Heard", "In scans",
-                        "Why yours"],
+                        "How we know"],
             "rows": [_row(d, names) for d in doors],
             "notes": [*notes, LIMITS, "Nobody tried a password.",
-                      f"Hotspots of others are not listed: {data.get('others') or 0}."]}
+                      f"Other networks nearby, not listed: {max(0, others - told)}."]}
 
 
 def _lead(data: Mapping, checked: Mapping, doors: List[dict]) -> str:
@@ -40,7 +45,8 @@ def _lead(data: Mapping, checked: Mapping, doors: List[dict]) -> str:
     if len(first) == 1:
         return f"{first[0]['title']}. {first[0]['means']}"
     if first:
-        return f"{words.headline(first)}, the worst first."
+        return f"{words.headline(first)}, the worst first. {first[0]['title']}. " \
+               f"{first[0]['means']}"
     if data.get("state") != "ok":                # no address book to compare with
         return data.get("why", "")
     if not checked["networks"]:
@@ -57,7 +63,7 @@ def _compared(data: Mapping) -> str:
 
 
 def _networks(checked: Mapping, others: int) -> str:
-    return f"{checked['networks']}, {others} of them not yours" if others \
+    return f"{checked['networks']}, {others} of them not known as yours" if others \
         else str(checked["networks"])
 
 
@@ -74,9 +80,8 @@ def _row(door: Mapping, names: Mapping[str, str]) -> list:
         what += f", channel {door['channel']}"
     if door["guests"]:
         what += f". {door['guests']}"
-    rssi, certain = door["rssi"], door["sure"] or door["where"] == "beside"
-    who = _name(door, names)
-    if door["kind"] == "hotspot" and door["device"] and not certain:
+    rssi, who = door["rssi"], _name(door, names)
+    if door["device"] and not words.certain(door):
         who = f"Probably {who}"
     heard = _when(door["last"]) + (
         f", first on {_when(door['first'], '%b %Y')}" if door["seen"] > 1 else "")

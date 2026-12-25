@@ -14,7 +14,7 @@ from core.radio.doors_rules import LEVELS
 ROUTER_GONE = 60.0         # the own access point is silent for so long: it is away
 SETTLE = 600.0             # so long after it is back, open hotspots are still its fault
 FLOOD, FLOOD_TIME = 3, 600.0       # more new ones than that within ten minutes: one event
-HEARD_NOW = 600.0          # "now" = in the last ten minutes
+HEARD_NOW = 600.0          # what was heard so lately can still become news
 KEEP = 30 * 86400.0        # a hotspot that nobody has heard for so long is forgotten
 CASES_MAX = 1000           # that are read back; no address book here is near that
 
@@ -63,7 +63,7 @@ class Watch:
                 c.first, c.last = min(c.first - offset, began), min(c.last - offset, began)
                 self.cases[c.mac] = c
         self.away_since: Optional[float] = None        # the own access point; None: it is there
-        self.back_since = -math.inf
+        self.away_from = self.back_since = -math.inf   # the last time that it was away
         self.met = False                               # was it heard since the start?
         self.told_away = False
         self.many_at = -math.inf                       # when "many at once" was told
@@ -91,7 +91,8 @@ class Watch:
             self.told_away = self.told_away and self.unsettled(at)
             self.away_since = at
         elif heard and self.away_since is not None:
-            self.back_since = at if self.away(at) else self.back_since
+            if self.away(at):
+                self.away_from, self.back_since = self.away_since, at
             self.away_since = None
 
     def deaf(self) -> None:
@@ -102,8 +103,10 @@ class Watch:
         return self.away_since is not None and at - self.away_since >= ROUTER_GONE
 
     def unsettled(self, at: float) -> bool:
-        """Is it silent, or has it only just come back?"""
-        return self.away_since is not None or at - self.back_since < SETTLE
+        """Was it silent then, or had it only just come back? A scan tells of what it heard
+        long after it has listened, so ``at`` may be before all that."""
+        return self.away_since is not None and at >= self.away_since \
+            or self.away_from <= at < self.back_since + SETTLE
 
     # --- the doors ---------------------------------------------------------------
     def look(self, at: float, doors: Iterable, connected: Collection[str], ear: str
@@ -151,14 +154,15 @@ class Watch:
             said, self.told_away = self.told_away, True
             return [] if said else [("doors_router_away", "note", tuple(c.mac for c in new))]
         crowd = {c.mac: c for c in self.cases.values()
-                 if c.level != "note" and at - c.first <= FLOOD_TIME}
+                 if c.level != "note" and abs(at - c.first) <= FLOOD_TIME}
         crowd.update((c.mac, c) for c in new)
-        many = len(crowd) > FLOOD or at - self.many_at < FLOOD_TIME
+        known = 0 <= at - self.many_at < FLOOD_TIME        # stragglers belong to it
+        many = known or len(crowd) > FLOOD
         for c in new:
             c.told, c.worst = "many" if many else "one", c.level
         if not many:
             return [("door_open", c.level, (c.mac,)) for c in new]
-        known, self.many_at = at - self.many_at < FLOOD_TIME, at     # stragglers belong to it
+        self.many_at = at
         return [] if known else [("doors_many", "warn", tuple(crowd))]
 
     def crowd(self, told: str, since: float) -> int:

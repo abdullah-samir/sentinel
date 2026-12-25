@@ -20,13 +20,13 @@
 {%- endmacro %}
 {% macro how() -%}
   {% set c = v.checked %}{% set where = c.channels %}
-  {%- if not v.doors and not v.burst and c.networks %}
-    {{- 'No hotspot of your one known device, and it was not heard on another Wi-Fi. ' if v.known == 1
-        else 'No hotspot of any of your ' ~ v.known ~ ' known devices, and none of them on another Wi-Fi. ' }}
+  {%- if not v.doors and not v.burst and c.networks and v.known %}
+    {{- 'No hotspot of your one known device was heard. ' if v.known == 1
+        else 'No hotspot of your ' ~ v.known ~ ' known devices was heard. ' }}
   {%- endif %}
   {%- set s = (c.seconds or 0) | round | int %}
   {{- 'Listened' }}{{ ' for' if s }}{{ ' %d min' % (s // 60) if s >= 60 }}{{ ' %d s' % (s % 60) if s % 60 }}
-  {%- if where == 'all' %} on all 2.4 GHz channels{% elif where %} on channel {{ where | join(' and ') }} only{% endif -%}
+  {%- if where == 'all' %} over all 2.4 GHz channels{% elif where %} on channel {{ where | join(' and ') }} only{% endif -%}
   , {{ ago(c.at) }}.
 {%- endmacro %}
 {% macro door(d, first=false, old=false) %}
@@ -34,16 +34,16 @@
 <li class="door is-{{ ('back' if d.back else 'old') if old else d.level }}" id="door-{{ d.id }}">
   <div class="door-head"><b data-f="title">{{ d.title }}</b><span data-f="when">{{ 'heard now' if d.now else 'heard ' ~ ago(d.last) }}</span></div>
   {{ line('which', d.why if d.one_of) }}
-  {{ line('guests', d.guests, 'door-guests') }}
+  {{ line('guests', '' if old else d.guests, 'door-guests') }}
   {{ line('after', '' if not old else 'Seen back in your network ' ~ ago(d.back) ~ '.' if d.back
           else 'Not heard there since then.' if d.kind == 'elsewhere'
           else 'Not heard since then. That does not prove that it is closed.', 'door-after') }}
   <div class="door-more">
   <details{{ ' open' if first }}>
-    <summary>What it means, and what to do</summary>
+    <summary data-f="more">{{ 'What was heard' if d.back else 'What it means, and what to do' }}</summary>
     <div class="door-two">
       <div><b>What it means</b><p data-f="means">{{ d.means }}</p></div>
-      <div><b>What to do</b><p data-f="todo">{{ d.todo }}</p></div>
+      <div data-f="do"{{ ' hidden' if d.back }}><b>What to do</b><p data-f="todo">{{ d.todo }}</p></div>
     </div>
     <dl class="r-facts">
       <dt data-f="whose">{{ 'The other Wi-Fi' if d.kind == 'elsewhere' else 'Name of the hotspot' }}</dt>
@@ -76,7 +76,7 @@
     {{ line('how', how() if v.checked, 'door-how') }}
     {{ line('problem', 'The last scan could not listen: ' ~ (v.checked.problem.split('. ')[0].rstrip('.') | truncate(120, true, '…', 0)) ~ '.'
             if v.checked and v.checked.problem and not v.why, 'door-problem') }}
-    {{ line('busy', 'A scan is running. The result is new when it ends.' if v.scanning, 'door-how') }}
+    {{ line('busy', 'A scan is running. What it hears appears here when it ends.' if v.scanning, 'door-how') }}
   </div>
   {% if not readonly %}
   <div class="door-do">
@@ -91,7 +91,7 @@
 </div>
 
 {% set burst = v.burst or {} %}
-<div class="door-burst is-{{ v.level }}" data-f="burst"{{ ' hidden' if not v.burst }}>
+<div class="door-burst is-{{ burst.level }}" data-f="burst"{{ ' hidden' if not v.burst }}>
   <b data-f="burst-title">{{ burst.title }}</b>
   {{ line('burst-means', burst.means) }}
   {{ line('burst-todo', burst.todo) }}
@@ -104,6 +104,8 @@
 {% set point = v.unknown_point or {} %}
 <div class="door-ask" data-f="ask"{{ ' hidden' if not v.unknown_point }}>
   <p data-f="question">{{ point.count }} of your devices use{{ 's' if point.count == 1 }} an access point that is not known as yours. Is it yours?</p>
+  {{ line('point-name', ('Its name: “' ~ point.ssid ~ '”' if point.ssid else 'Its name is hidden')
+          ~ (', channel ' ~ point.channel if point.channel else '') ~ '.' if point, 'door-how') }}
   <p class="door-how">Its radio address: <span class="mono" data-f="point">{{ point.bssid }}</span></p>
   {% if not readonly %}
   <div class="r-acts" data-f="answers" hidden>
@@ -111,6 +113,8 @@
     <button type="button" class="btn sm" data-answer="no">No</button>
   </div>
   <noscript><p class="door-how">To answer here, this page needs JavaScript.</p></noscript>
+  {% else %}
+  <p class="door-how">This page is read-only: it cannot be answered here.</p>
   {% endif %}
 </div>
 

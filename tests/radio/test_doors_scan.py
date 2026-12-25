@@ -302,9 +302,10 @@ def test_many_on_an_unknown_access_point_is_a_question_and_no_accusation(scan):
     s.devices += [Device(m, m, "", f"thing {m[-2:]}", "smart_device", here=True) for m in macs]
     _on_second(s, *macs)
     assert s.doors == [] and s.found == []
-    assert s.record["unknown_point"] == {"bssid": SECOND, "count": 5}
-    assert "5 of your devices use an access point that is not known as yours. Is it yours?" \
-        in s.block()["notes"]
+    assert s.record["unknown_point"] == {"bssid": SECOND, "count": 5, "ssid": "Upstairs",
+                                         "channel": 6}
+    assert "5 of your devices use an access point that is not known as yours. Is it yours? " \
+        "Answer it in the dashboard, page Radio." in s.block()["notes"]
 
 
 def test_one_on_another_wifi_is_told_in_the_report_and_is_no_finding(scan):
@@ -351,23 +352,24 @@ def test_how_long_and_where_it_listened(scan, ears, channel, seconds, said):
     s.config.wifi_scan_channel = channel
     s.router().run()
     assert (s.record["checked"]["seconds"], s.record["checked"]["channels"]) == said
-    assert s.record["level"] == ("good" if said[1] == "all" else "none")
+    assert s.record["level"] == (
+        "good" if said[1] == "all" and said[0] >= 26 else "none")
 
 
 def test_nothing_heard_and_a_deaf_ear(scan):
     quiet = scan().router().run()
     assert quiet.record["headline"] == "None heard, all channels"
     assert quiet.block()["lead"] == (
-        "No hotspot of any of your 5 known devices, and none of them on another Wi-Fi. "
-        "Listened for 2 min on all 2.4 GHz channels.")
+        "No hotspot of your 5 known devices was heard. "
+        "Listened for 2 min over all 2.4 GHz channels.")
     deaf = scan().run()
     assert deaf.record["headline"] == "Heard no Wi-Fi at all" and deaf.record["level"] == "warn"
     assert "so it says nothing about side doors" in deaf.block()["lead"]
     away = scan()
     away.point(sim.NEIGHBOUR, sim.NEIGHBOUR_NAME)
     away.run()
-    assert away.block()["lead"].endswith("Your own Wi-Fi was not heard either.")
-    assert away.block()["notes"][-1] == "Hotspots of others are not listed: 1."
+    assert away.block()["lead"].endswith("Is the router on, and the box at home?")
+    assert away.block()["notes"][-1] == "Other networks nearby, not listed: 1."
 
 
 def test_before_any_scan_found_a_device(scan):
@@ -390,7 +392,7 @@ def _keep(s, name, day):
 
 def test_it_tells_in_how_many_scans_it_was_heard(scan):
     _keep(scan().lamp("WPA2"), "one", 10)
-    _keep(scan().router(), "two", 11)
+    _keep(scan().router().run(), "two", 11)
     (scan().config.results_dir / "broken.json").write_text('{"run_id": "x", "assets": [')
     s = scan().lamp("WPA2").run()
     assert (s.doors[0]["seen"], s.doors[0]["looks"]) == (2, 3)
@@ -418,7 +420,7 @@ def test_it_reads_the_real_address_book_and_the_own_network(scan, tmp_path):
            extra={"wifi": {"role": "client", "ap": sim.ROUTER, "signal": "-60"}})
     s.host("192.0.2.40", sim.CAMERA, hostname="camera",
            extra={"wifi": {"role": "client", "ap": sim.ROUTER, "signal": "-60"}})
-    _keep(s.router(), "one", 14)
+    _keep(s.router().run(), "one", 14)
     from core.radio import known as known_
     side_doors.known, side_doors.home = known_.known, known_.home     # put back by the fixture
     now = Scan.__new__(Scan)
@@ -464,9 +466,9 @@ def test_the_block_of_one_door(scan):
     assert block["title"] == "Side doors" and block["level"] == "bad"
     assert block["lead"].startswith("lamp opened its own hotspot, without a password. Smart ")
     assert dict(block["facts"]) == {
-        "Listened": "2 min on all 2.4 GHz channels",
+        "Listened": "2 min over all 2.4 GHz channels",
         "Compared with": "5 known devices; 1 more has no known radio address",
-        "Networks heard": "3, 1 of them not yours"}
+        "Networks heard": "3, 1 of them not known as yours"}
     device, what, password, signal, when, scans, why = block["rows"][0]
     assert (device, what, password, signal, scans) == (
         "lamp", "own hotspot “lamp fallback”, channel 1. 1 device was using it.", "none",
@@ -487,7 +489,8 @@ def test_the_block_of_several_doors(scan):
     _on_second(s, sim.LAPTOP)
     s.run()
     block = s.block()
-    assert block["lead"] == "1 open hotspot, 2 in all, the worst first."
+    assert block["lead"].startswith("1 open hotspot, 2 in all, the worst first. lamp opened ")
+    assert "Without a password, anybody nearby can get at the device" in block["lead"]
     assert [r[0] for r in block["rows"]][:2] == ["lamp", "Probably camera"]
     assert block["rows"][1][1] == "own hotspot with a hidden name, channel 1"
 
@@ -511,7 +514,7 @@ def test_the_whole_report_shows_the_block_and_an_old_run_has_none(scan):
     run = scan().lamp().run().saved()
     context = report_engine.build_context(run)
     html, text = report_engine.render_html(context), report_engine.render_markdown(context)
-    assert 'id="radio-doors"' in html and "Hotspots of others are not listed: 0." in html
+    assert 'id="radio-doors"' in html and "Other networks nearby, not listed: 0." in html
     assert "### Side doors" in text and "| lamp |" in text
     del run["stats"]["radio"]
     assert sections(run) == [] and record.of(run) == {}

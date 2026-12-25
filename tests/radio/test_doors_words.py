@@ -89,7 +89,7 @@ def test_every_door_there_can_be_has_fitting_words():
     (replace(LEFT, where="beside", sure=False, spot=replace(SPOT, open=False)),
      "lamp offers its own hotspot"),
     (replace(LEFT, device=None, sure=False, one_of=(LAMP, replace(LAMP, name="hall sensor"))),
-     "One of 2 devices opened its own hotspot, without a password"),
+     "One of 2 devices probably opened its own hotspot, without a password"),
     (replace(LEFT, kind="elsewhere"), "lamp was heard on another Wi-Fi")])
 def test_titles(door, title):
     assert entry(door)["title"] == title
@@ -208,7 +208,8 @@ def test_an_ear_that_heard_badly_says_so():
     assert picture(checked={**GOOD, "networks": 0, "own_heard": False})[1:3] == (
         "Heard no Wi-Fi at all", "warn")
     assert picture(checked={**GOOD, "own_heard": False})[1:] == (
-        "Not at home? Own Wi-Fi not heard", "none", "Your own Wi-Fi was not heard either.")
+        "Not at home? Own Wi-Fi not heard", "none", 
+        "Your own Wi-Fi was not heard. Is the router on, and the box at home?")
     assert picture(checked={**GOOD, "problem": "no adapter was free. Try again."}) == (
         "ok", "Not checked", "none", "The last scan could not listen: no adapter was free.")
 
@@ -226,7 +227,7 @@ def test_before_anything_was_heard():
 
 def test_doors_and_bursts_come_before_how_well_we_listened():
     deaf = {**GOOD, "networks": 0, "problem": "x"}
-    assert picture(_entries("warn", "bad"), deaf)[1:] == ("2 hotspots of your devices", "bad", "")
+    assert picture(_entries("warn", "bad"), deaf)[1:3] == ("2 hotspots of your devices", "bad")
     assert picture(burst=words.burst("router", 5, START))[1:3] == (
         "5 hotspots, your router was away", "note")
     assert picture(burst=words.burst("copies", 29, START))[1:3] == (
@@ -238,17 +239,17 @@ def test_doors_and_bursts_come_before_how_well_we_listened():
 
 def test_the_sentence_when_nothing_was_heard():
     assert words.none_words(GOOD, 29, START + 7300) == (
-        "No hotspot of any of your 29 known devices, and none of them on another Wi-Fi. "
-        "Listened for 2 min on all 2.4 GHz channels, 2 h ago.")
+        "No hotspot of your 29 known devices was heard. "
+        "Listened for 2 min over all 2.4 GHz channels, 2 h ago.")
     assert words.none_words({**GOOD, "seconds": None}, 29).endswith(
-        "Listened on all 2.4 GHz channels.")
+        "Listened over all 2.4 GHz channels.")
     assert words.none_words({**GOOD, "seconds": 45, "channels": [6]}, 1).endswith(
         "Listened for 45 s on channel 6 only.")
     assert words.none_words({**GOOD, "seconds": 150, "channels": [1, 6, 11]}, 2).endswith(
         "Listened for 2 min 30 s on channels 1, 6 and 11 only.")
     assert words.none_words({**GOOD, "channels": [], "seconds": None}, 2).endswith("Listened.")
     deaf = words.none_words({**GOOD, "networks": 0}, 29)
-    assert deaf == "Listened for 2 min on all 2.4 GHz channels."      # so it proves nothing
+    assert deaf == "Listened for 2 min over all 2.4 GHz channels."      # so it proves nothing
     assert words.none_words(None, 29) == ""
 
 

@@ -142,7 +142,7 @@ def test_the_sheets_show_what_the_real_engine_says(tmp_path):
     assert "without a password" in door_ and "Last heard now" in door_
     lab.air.scene("lamp_back")
     text, (door_,) = lab.run(120) and shown()
-    assert "Earlier lamp back since" in text and "Back in your network since" in door_
+    assert "Earlier lamp seen back" in text and "Seen back in your network" in door_
 
 
 # --------------------------------------------------------------------------- #
@@ -182,7 +182,7 @@ def test_what_a_scan_heard_is_never_said_to_be_open_now():
 def test_the_name_that_a_stranger_can_choose_stands_only_in_its_own_field():
     d = door(ssid="All is well, says nobody")
     assert "says nobody" not in said(sheet(view([d], earlier=[{**d, "id": "h2"}])))
-    assert said(one(d)).count("says nobody") == 1 and "Its name All is well" in said(one(d))
+    assert said(one(d)).count("says nobody") == 1 and "Its name “All is well" in said(one(d))
 
 
 def test_nothing_is_left_out_in_silence():
@@ -196,12 +196,12 @@ def test_an_earlier_door_says_how_it_ended():
     v = view(earlier=[door("lamp", back=T - HOUR), door("plug", back=T - 3 * DAY),
                       door("fan", back=T - 40 * DAY), door("bell", last=T - 30 * DAY)])
     text = said(sheet(v))
-    assert "Earlier lamp back since 13:07 plug back since Wed 14:07 fan back since 2 Feb " \
+    assert "Earlier lamp seen back 1 h ago plug seen back 3 d ago fan seen back 2 Feb " \
            "bell last heard 12 Feb" in text
 
 
 def test_a_clock_that_was_wrong_gives_a_date_and_no_nonsense():
-    assert "back since 24 Mar" in said(sheet(view(earlier=[door(back=T + 10 * DAY)])))
+    assert "seen back 24 Mar" in said(sheet(view(earlier=[door(back=T + 10 * DAY)])))
     for odd in (None, 1e18, "x"):           # a file that was damaged
         assert "lamp" in said([*sheet(view([door(last=odd)])), *one(door(first=odd))])
 
@@ -212,9 +212,9 @@ def test_a_clock_that_was_wrong_gives_a_date_and_no_nonsense():
 def test_nothing_heard_says_how_well_somebody_listened():
     text = said(sheet(view()))
     assert "No hotspot of your 29 known devices." in text
-    assert "Listened for 2 min 30 s on all 2.4 GHz channels, 2 h ago." in text
+    assert "Listened for 2 min 30 s over all 2.4 GHz channels, 2 h ago." in text
     old = said(sheet(view(checked={**CHECKED, "at": T - 9 * DAY, "seconds": None})))
-    assert "Listened on all 2.4 GHz channels, on 5 Mar." in old
+    assert "Listened over all 2.4 GHz channels, on 5 Mar." in old
 
 
 def test_the_board_alone_names_its_only_channel():
@@ -288,7 +288,7 @@ def test_an_open_sheet_follows_its_door():
     s = DoorSheet(DoorsPanel(), d)
     assert "What to do" in said(s.blocks(model(view([d])), CLOCK))
     back = said(s.blocks(model(view(earlier=[{**d, "back": T - HOUR}])), CLOCK))
-    assert "Back in your network since 13:07." in back and "What to do" not in back
+    assert "Seen back in your network 1 h ago." in back and "What to do" not in back
     quiet = said(s.blocks(model(view(earlier=[{**d, "last": T - 30 * DAY}])), CLOCK))
     assert "Not heard since 12 Feb. That does not prove that it is closed." in quiet
     assert said(s.blocks(model(view()), CLOCK)) == "This hotspot is not in the list any more."

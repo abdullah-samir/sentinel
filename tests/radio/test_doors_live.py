@@ -232,7 +232,7 @@ def test_a_device_that_comes_back_within_one_roster_has_closed_its_hotspot(tmp_p
     rosters(lab, 300, ROUTER_ROW, HOTSPOT_ROW)
     rosters(lab, 30, ROUTER_ROW, HOTSPOT_ROW, LAMP_ROW)
     assert lab.view("doors")["doors"][0]["where"] == "unknown"
-    rosters(lab, 30, ROUTER_ROW, LAMP_ROW)
+    rosters(lab, 60, ROUTER_ROW, LAMP_ROW)                     # one missing line is no proof
     assert events(lab) == [("door_open", "warn"), ("door_closed", "good")]
     assert lab.view("doors")["doors"] == [] and lab.view("doors")["earlier"][0]["back"]
 
@@ -640,7 +640,8 @@ def test_whose_is_this_access_point(tmp_path):
     run = result(START - HOUR, OWN, access_point(sim.NEIGHBOUR, sim.NEIGHBOUR_NAME),
                  *(client(d.mac, sim.NEIGHBOUR) for d in many))
     lab = lab_with(tmp_path, run, more=many).run(20)
-    assert lab.view("doors")["unknown_point"] == {"bssid": sim.NEIGHBOUR, "count": 5}
+    assert lab.view("doors")["unknown_point"] == {
+        "bssid": sim.NEIGHBOUR, "count": 5, "ssid": sim.NEIGHBOUR_NAME, "channel": 6}
     assert lab.view("doors")["doors"] == []                    # a question, no accusation
     assert not lab.ask("doors", "mine", bssid=sim.TWIN, yes=True).ok
     assert not lab.ask("doors", "mine", bssid=sim.NEIGHBOUR, yes="yes").ok

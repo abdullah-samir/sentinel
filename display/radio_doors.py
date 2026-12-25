@@ -69,22 +69,24 @@ class DoorsPanel(RadioPart):
             return instead
         doors, checked = v["doors"], v["checked"] or {}
         out = [_burst(v)] if v["burst"] else []
-        if doors and checked.get("problem"):
+        if doors and v["why"]:                      # the last scan was deaf, or not at home
+            out.append(parts.text("why", v["why"], sign="warning", colour=WARN, edge=True))
+        elif doors and checked.get("problem"):
             out.append(_card("problem", "The last scan could not listen:",
                              [(f"{first_clause(checked['problem']) or 'no reason given'}.", DIM)],
                              "warning", WARN))
         out += self._rows(doors, DOORS, clock)
-        if not out:
-            out.append(_nothing(v, clock))
+        question = [parts.text("point", doors_words.question(v["unknown_point"]["count"])
+                               + " Answer it in the dashboard, page Radio.", sign="wifi")] \
+            if v["unknown_point"] else []
+        if not out:                             # then the question is the headline
+            out, question = [*question, _nothing(v, clock)], []
         if not m.readonly:
             out += _next(v, bool(v["scanning"] or m.running))
         if v["earlier"]:
             first, *others = self._rows(v["earlier"], EARLIER, clock, old=True)
             out += [below(first.name, "Earlier", first), *others]
-        if v["unknown_point"]:
-            out.append(parts.text("point", doors_words.question(v["unknown_point"]["count"])
-                                  + " Answer it in the dashboard, page Radio.", sign="wifi"))
-        return [*out, parts.text("between", _tied(v["live"]["words"]), sign="broadcast")]
+        return [*out, *question, parts.text("between", _tied(v["live"]["words"]), sign="broadcast")]
 
     def _rows(self, doors: Sequence[dict], limit: int, clock: Clock,
               old: bool = False) -> List[Block]:
@@ -106,11 +108,11 @@ def _name(d: dict) -> str:
 def _row(d: dict, clock: Clock, old: bool, on_ok) -> Block:
     """What it is, and when it was heard; under Earlier only how it ended."""
     if old:
-        words = f"back since {_since(d['back'], clock)}" if d["back"] else \
+        words = f"seen back {_ago(d['back'], clock)}" if d["back"] else \
             f"last heard {_ago(d['last'], clock)}"
         return striped(f"door {d['id']}", _name(d), words, OK if d["back"] else MUTED, lines=2,
                        on_ok=on_ok)
-    maybe = d["device"] and d["kind"] == "hotspot" and not d["sure"] and d["where"] != "beside"
+    maybe = d["device"] and not doors_words.certain(d)
     what = "On another Wi-Fi" if d["kind"] == "elsewhere" else \
         {True: "Open hotspot", False: "Protected hotspot"}.get(d["open"], "Hotspot")
     when = "heard now" if d["now"] else f"heard {_ago(d['last'], clock)}"
@@ -122,8 +124,7 @@ def _burst(v: dict) -> Block:
     """Many at once are one story, and it stands above the rows."""
     b = v["burst"]
     return parts.text("burst", " ".join(filter(None, (f"{b['title']}.", b["means"], b["todo"]))),
-                      sign="bolt", colour=COLOURS.get(v["level"], MUTED),
-                      edge=v["level"] in LOUD)
+                      sign="bolt", colour=COLOURS[b["level"]], edge=b["level"] in LOUD)
 
 
 def _nothing(v: dict, clock: Clock) -> Block:
@@ -137,17 +138,18 @@ def _nothing(v: dict, clock: Clock) -> Block:
     if not checked:                         # only the board has listened so far
         return _card("why", "None heard", [(none, DIM), (
             f"Only on channel {v['live']['channel']}. {why}", MUTED)])
-    when = _ago(checked["at"], clock)
-    when = when if when.endswith(("ago", "now")) else f"on{NBSP}{when}"
+    when = _seen(checked["at"], clock)
     how = (_tied(f"Listened{doors_words.listening(checked)}, {when}."), MUTED)
     if not checked["networks"]:
         return _card("why", "Heard nothing", [(why, DIM), (f"Listened {when}.", MUTED)],
                      "warning", WARN)
     if not checked["own_heard"]:
-        return _card("why", "Not at home?", [(why, DIM), how])
+        return _card("why", "Not at home?", [(why, DIM), (f"Listened {when}.", MUTED)])
     if checked["problem"]:
         return _card("why", "Not checked", [(why, DIM), (f"None heard {when}.", MUTED)],
                      "clock", DIM)
+    if why:                                 # earlier there was one, and nobody saw it close
+        return _card("why", "Not heard again", [(why, DIM), how])
     return _card("why", "None heard", [(none, DIM), how])
 
 
@@ -243,14 +245,15 @@ def _find_it(d: dict, m: Model) -> List[Block]:
 
 def _ended(d: dict, clock: Clock) -> Block:
     if d["back"]:
-        return parts.text("ended", f"Back in your network since {_since(d['back'], clock)}.",
+        return parts.text("ended", f"Seen back in your network {_seen(d['back'], clock)}.",
                           sign="check", colour=OK)
     return parts.text("ended", f"Not heard since {_since(d['last'], clock)}. That does not prove "
                       "that it is closed.", sign="clock", colour=MUTED)
 
 
 def _heard(d: dict, clock: Clock) -> List[Tuple[str, str]]:
-    return [("The other Wi-Fi" if d["kind"] == "elsewhere" else "Its name", d["ssid"] or "hidden"),
+    return [("The other Wi-Fi" if d["kind"] == "elsewhere" else "Its name",
+             f"“{d['ssid']}”" if d["ssid"] else "hidden"),
             ("Channel", str(d["channel"] or "not known")),
             ("Signal", signal_word(d["rssi"]) or "not known"),
             ("Last heard", "now" if d["now"] else _ago(d["last"], clock)),
@@ -276,6 +279,12 @@ def _time(at: Optional[float], clock: Clock) -> Optional[datetime]:
 def _ago(at: Optional[float], clock: Clock) -> str:
     """"2 h ago" or "5 Mar", never broken over two lines."""
     return ago(_time(at, clock), clock.now).replace(" ", NBSP)
+
+
+def _seen(at: Optional[float], clock: Clock) -> str:
+    """The same behind a verb: "2 h ago", "on 5 Mar"."""
+    when = _ago(at, clock)
+    return when if when.endswith(("ago", "now")) else f"on{NBSP}{when}"
 
 
 def _since(at: Optional[float], clock: Clock) -> str:
