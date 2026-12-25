@@ -238,19 +238,21 @@ found by then is kept.
 ## Front panel
 
 <!-- PANEL -->
-![Twelve screens of the front panel: System, Network while its restart is being confirmed, the scans, setting one up, a running scan, Hotspot, Overview, Results, Devices, Changes, Wi-Fi and the idle screen](docs/images/panel.webp)
+![Twelve screens of the front panel: System, the live graphs, Network while its restart is being confirmed, the scans, setting one up, a running scan, Hotspot, Overview, Results, Devices, Changes and the idle screen](docs/images/panel.webp)
 
 A 1.8 inch screen and five buttons on the case do most of what the dashboard does. The pages, in
 their order:
 
-- **System**, where it starts: voltage drops and throttling, internet, temperature, load, memory,
-  disk and services; also restart and shut down
+- **System**, where it starts: voltage drops and throttling, internet, small graphs of processor,
+  temperature and memory, load, disk and services; also restart and shut down
 - **Network:** signal, addresses and interfaces, what is missing when the internet is gone, and when
   it was gone before. *Restart* brings the connection back without a restart of the Pi.
 - **Scan:** the five goals and every other workflow. Choose depth, network or device, ports, speed and
   listening time, see which steps will run, and hold OK to start. A running scan shows its step,
   what it found so far and its log, and can be stopped.
 - **Hotspot, Provisioning:** the two hotspot switches, with a code that brings a phone onto the network
+- **Live:** graphs that move every second: processor, temperature, memory, network and disk. OK
+  shows one large, from the last two minutes to the last 24 hours.
 - **Overview, Results, Devices, Changes:** grade, problems with what to do about them, each device
   with its ports, and what is different from the scan before
 - **Wi-Fi, History, Planned:** networks and alarms, the last 15 scans, the schedule. Each can start
@@ -381,7 +383,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display
 ```
 
-There are about 9,700. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 10,000. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified

@@ -26,9 +26,9 @@ nothing just now.
 The pages, in this order:
 
 * **System**, where the panel starts: *All pages*, the power supply and the internet (both are
-  described below), health, stuck buttons, addresses, and the rows *Services* (above the health
-  while one is down), *Screen* (when it goes dark, and whether the end of a scan lights it up), *Set
-  up buttons*, *About* and *Restart or off*.
+  described below), three small graphs that lead to the page Live, health, stuck buttons, addresses,
+  and the rows *Services* (above the graphs while one is down), *Screen* (when it goes dark, and
+  whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or off*.
 * **Network**: the internet with *Restart* and *Dropouts* (see below), the Wi-Fi's signal, the
   addresses and every interface.
 * **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
@@ -52,6 +52,8 @@ The pages, in this order:
   "cut short" or "failed", and the page says why.
 * **Hotspot** and **Provisioning**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.
+* **Live**: graphs that move every second: how busy the processor is, its temperature, the memory in
+  use, what is received and sent, and what goes to and from the disk (see below).
 * **Overview**: the last scan's grade, or how far the running one is; the Pi's address; one mark
   for each switch. The title is the name you gave the Pi in the dashboard's list of devices,
   or "Overview" without one.
@@ -91,6 +93,18 @@ Meanwhile System and the idle screen say "Reconnecting". That takes four minutes
 only when the Wi-Fi driver hangs. At the end the screen lights up and says what has helped, or what
 to do. *Dropouts* counts the times without internet: the number today, the last three, and with OK
 the last twenty with what was missing.
+
+**The graphs.** On the page Live each graph shows the last two minutes. OK opens one large, with the
+highest, average and lowest value, and for the processor with each core. There OK changes the length
+of time: 2 minutes, 10 minutes, 1 hour, 6 hours, 24 hours. The line is the average of each column,
+and a faint area behind it goes up to the highest value, so that a short peak is not lost in a long
+time. The dashed line is 80 °C, from where on the Pi slows down. The scale of the three rates changes
+with what there is to show; its upper end is written above the large graph. The three small graphs on
+System show about the last three minutes.
+The panel measures every two seconds, also while the screen is dark, and every second while a graph
+is on it. It keeps this in its memory only, so the graphs begin anew when the panel is started.
+"Received" and "Sent" count the interface that leads to the internet; while there is none, the first
+one that has an address, for example that of the Pi's own hotspot.
 
 **The power supply.** The Pi's firmware tells of four things, whether they are so now and whether
 they have been since the start: low voltage, a throttled processor, a limit on its speed, and too
@@ -255,6 +269,7 @@ file `preview_<name>.py` and look at it.
 | `parts.py` | ready-made rows and cards, for pages and sheets |
 | `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
 | `idle.py` | the idle screen |
+| `graphs.py` | the graphs: their cards, and one of them large |
 | `net_sheets.py` | the internet: its row and its words, Restart network, the list of dropouts |
 | `supply.py` | the power supply: its row, its sheet and its words |
 | `scan_setup.py` | putting a scan together |

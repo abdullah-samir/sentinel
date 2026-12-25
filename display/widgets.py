@@ -206,13 +206,18 @@ def _heat(d, s) -> None:                    # a thermometer
     _dot(d, s, 6, 9.1, 2.7)
 
 
+def _graph(d, s) -> None:                   # two axes and a line that goes up and down
+    _path(d, s, [(1, .8), (1, 11), (11.4, 11)], 1.3)
+    _path(d, s, [(3, 7.8), (5.2, 4.6), (7.4, 6.6), (10.8, 1.8)], 1.4)
+
+
 ICONS = {"pad": _pad, "phone": _phone, "wifi": _wifi, "broadcast": _broadcast,
          "warning": _warning, "bolt": _bolt, "lock": _lock, "check": _check, "cross": _cross,
          "radar": _radar, "shield": _shield, "code": _code, "stop": _stop, "eye": _eye,
          "list": _list, "device": _device, "change": _change, "clock": _clock,
          "calendar": _calendar, "globe": _globe, "data": _data, "gear": _gear, "play": _play,
          "again": _again, "power": _power, "target": _target, "depth": _depth,
-         "heat": _heat}
+         "heat": _heat, "graph": _graph}
 
 
 @lru_cache(maxsize=256)
@@ -411,6 +416,59 @@ def bar(c: Canvas, box: Box, share: float, colour: Colour, back: Colour = LINE) 
     c.rect(box, fill=back)
     filled = round((x1 - x0) * min(1.0, max(0.0, share)))
     c.rect((x0, y0, x0 + filled, y1), fill=colour)
+
+
+def graph(c: Canvas, box: Box, shares: Sequence[Optional[float]], colour: Colour, *,
+          peaks: Sequence[Optional[float]] = (), mark: Optional[float] = None,
+          round_below: int = 0) -> None:
+    """A line with the area below it filled, over what is there already. ``shares``: how high it
+    is, 0 to 1, in each pixel column of ``box``; None = not known, and nothing is drawn there.
+    ``peaks``: how far it went at most in the time of each column, as a faint area behind.
+    ``mark``: a dashed line at this height. ``round_below``: the radius of the lower corners,
+    for a graph that fills its card to the edge."""
+    x0, y0, x1, y1 = box
+    wide, high, s = x1 - x0, y1 - y0, 4
+    size = (wide * s, high * s)
+
+    def level(share: float) -> float:       # the line stays inside, also at 0 and at 1
+        return (high - 1 - (high - 2) * min(1.0, max(0.0, share))) * s
+
+    def runs(values) -> list:
+        """The points of each stretch without a hole. A value holds for its whole column."""
+        out, run = [], []
+        for i, share in enumerate([*values[:wide], None]):
+            if share is not None:
+                run.append((i, level(share)))
+            elif run:
+                out.append([(run[0][0] * s, run[0][1]), *(((i + .5) * s, y) for i, y in run),
+                            ((run[-1][0] + 1) * s, run[-1][1])])
+                run = []
+        return out
+
+    def area(values) -> object:
+        mask = gfx.Image.new("L", size)
+        for points in runs(values):
+            gfx.ImageDraw.Draw(mask).polygon(
+                [(points[0][0], high * s), *points, (points[-1][0], high * s)], fill=255)
+        return mask
+
+    def line(values) -> object:
+        mask = gfx.Image.new("L", size)
+        for points in runs(values):
+            gfx.ImageDraw.Draw(mask).line(points, fill=255, width=round(1.5 * s), joint="curve")
+        return mask
+    under, inside = c.img.crop(box), gfx.Image.new("L", size)
+    gfx.ImageDraw.Draw(inside).rounded_rectangle(
+        [0, -high * s, wide * s - 1, high * s - 1], round_below * s, fill=255)
+    for mask, strength in ((area(peaks), .2), (area(shares), .24), (line(shares), 1.0)):
+        mask = gfx.ImageChops.multiply(mask, inside).resize((wide, high),
+                                                            gfx.Image.Resampling.BOX)
+        under.paste(colour, (0, 0), mask.point(lambda v, k=strength: round(v * k)))
+    if mark is not None and any(share is not None for share in shares):
+        y, pen = round(level(mark) / s), gfx.ImageDraw.Draw(under)
+        for x in range(0, wide, 6):
+            pen.line([(x, y), (min(x + 2, wide - 1), y)], fill=mix(CARD, WARN, .7))
+    c.paste(under, x0, y0)
 
 
 def switch(c: Canvas, x: int, y: int, position: float, back: Colour, *,

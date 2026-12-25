@@ -134,3 +134,11 @@ def size(count: Optional[int]) -> str:
     if count >= 10_000_000_000:
         return f"{count / 1e9:.0f} GB"
     return f"{count / 1e9:.1f} GB" if count >= 1_000_000_000 else f"{count / 1e6:.0f} MB"
+
+
+def rate(count: float) -> str:
+    """Bytes per second as "0 kB/s", "840 kB/s", "1.2 MB/s" or "12 MB/s"."""
+    for unit, size_of_it in (("kB/s", 1e3), ("MB/s", 1e6), ("GB/s", 1e9)):
+        n = count / size_of_it
+        if n < 999.5 or unit == "GB/s":
+            return f"{n:.0f} {unit}" if unit == "kB/s" or n >= 9.95 else f"{n:.1f} {unit}"

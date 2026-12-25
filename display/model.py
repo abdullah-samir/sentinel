@@ -457,6 +457,31 @@ class System:
                 if bits & (bit | bit << 16)}
 
 
+# How far back a graph goes, by the seconds that one of its columns stands for.
+COLUMNS = 120
+HOLE_S = 6                                              # between two looks there is never more, not
+                                                        # even on a busy Pi: such holes are closed
+SPANS = {1: "2 min", 5: "10 min", 30: "1 h", 180: "6 h", 720: "24 h"}
+
+
+@dataclass(frozen=True)
+class Slot:
+    """What was measured during one column of a graph."""
+    number: int                                         # its time, in columns since the Pi's start
+    values: Dict[str, Tuple[float, float, float]]       # lowest, average, highest of each measure;
+                                                        # one that is not known is not in it
+
+
+@dataclass(frozen=True)
+class Live:
+    """What the graphs show. The measures are named in display/graphs.py. Shares go from 0 to 1,
+    rates are in bytes per second."""
+    now: Dict[str, float] = field(default_factory=dict)
+    spans: Dict[int, Tuple[Slot, ...]] = field(default_factory=dict)    # as SPANS, newest last
+    cores: Tuple[float, ...] = ()                       # how busy each one is
+    memory: Optional[Tuple[int, int]] = None            # bytes in use, bytes in all
+
+
 @dataclass(frozen=True)
 class Job:
     """What the panel is doing for its user at the moment."""
@@ -519,6 +544,7 @@ class Model:
     tools: Tuple[Tool, ...] = ()
     about: About = About()
     supply: Supply = Supply()                           # what is known beyond ``system.signs``
+    live: Live = Live()                                 # only new while a graph is on the screen
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now

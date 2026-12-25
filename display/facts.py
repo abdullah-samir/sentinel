@@ -373,6 +373,8 @@ class Source:
     late: bool = False                          # may take seconds: the first picture does not
                                                 # wait for it, and Model.late names it till then
     direct: bool = False                        # its values are fields of the model
+    # what it already has: shown as soon as one of its pages opens, and then it is read again
+    at_once: Optional[Callable[["Facts"], dict]] = None
 
 
 SOURCES = (
@@ -459,11 +461,26 @@ class Facts:
             self._wake.wait(self.idle_time())
 
     # --- what is read when --------------------------------------------------
+    @property
+    def page(self) -> str:
+        """The page that is open, "" while the idle screen is up."""
+        return self._page
+
     def look_at(self, page: str, asleep: bool = False) -> None:
         """Say which page is open, so that what it shows is read more often."""
         if (page, asleep) != (self._page, self._asleep):
             self._page, self._asleep = page, asleep
+            for source in self._sources:
+                if source.at_once and page in source.pages:
+                    self._show(source.name, source.at_once(self))
+                    self.soon(source.name)
             self._wake.set()
+
+    def _show(self, name: str, values: dict) -> None:
+        with self._lock:
+            if self._state[name].due:           # it was read before
+                self._state[name].values = values
+                self._model = self._build()
 
     def _period(self, source: Source) -> float:
         if source.name == "status" and self._hurry:
@@ -480,7 +497,7 @@ class Facts:
         return state.due + self._period(source)
 
     def soon(self, name: str) -> None:
-        """For a source that has noticed that what another one has read is out of date."""
+        """Read this one next: what it has read is out of date."""
         self._soon.add(name)
 
     def idle_time(self) -> float:

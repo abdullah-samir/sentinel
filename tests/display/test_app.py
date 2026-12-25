@@ -55,7 +55,7 @@ def test_left_and_right_go_round_the_pages(rig):
     names, seen = [p.name for p in rig.app.pages], []
     # the order the owner asked for; the pages for reading follow
     assert names[:5] == ["system", "network", "scan", "hotspot", "provisioning"]
-    assert names[5] == "overview" and names[-1] == "data"
+    assert names[5:7] == ["live", "overview"] and names[-1] == "data"
     for _ in range(len(names) + 1):
         seen.append(rig.app.page.name)
         rig.tap("right")

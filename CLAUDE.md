@@ -21,7 +21,7 @@ Portable, battery-powered **network-security assessment appliance** on a Raspber
 
 ## ✅ IMPLEMENTED SINCE PHASE 0 (Scan Engine v2 to v5)
 The skeleton below is built, plus a full assess → correlate → report pipeline
-(about 9,700 tests). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V5.md` for
+(about 10,000 tests). Quick map (see `README.md` and `deploy/SCAN-ENGINE-V5.md` for
 the authoritative, detailed list):
 - **v1/core:** two-phase `red.recon_nmap`, `blue.capture_tshark`, `red.wifi_scan`,
   `blue.esp_sensor`; HTML/PDF reporting; FastAPI dashboard.

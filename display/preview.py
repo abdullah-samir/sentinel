@@ -20,6 +20,7 @@ from display.keys import KEYS
 from display.model import (ABSENT, IN_USE, UP, Hotspot, Job, Join, Model, Outcome, Running, Scan,
                            System)
 from display.pages import Clock, Frame, Page, View, compose, discover
+from display.preview_live import LIVE
 from display.preview_pi import NETWORK
 from display.preview_scan import PRESETS
 from display.words import plain
@@ -41,7 +42,7 @@ UNITS = {unit: {"installed": True, "active": True} for unit in actions.UNITS.val
 KEY_PINS = dict(zip(KEYS, (5, 6, 13, 19, 21)))
 MODEL = Model("192.0.2.17", "wlan0", True, SETUP, MGMT, UNITS, SCAN, None, SYSTEM, ready=True,
               target="192.0.2.0/24", keys=KEY_PINS, presets=PRESETS, networks=("192.0.2.0/24",),
-              network=NETWORK)
+              network=NETWORK, live=LIVE)
 NOTE = ("The switch is saved, but nothing on this Pi acts on it: sentinel-provisioning.service "
         "is not installed, so no hotspot will appear. deploy/README.md says how to install it.")
 

@@ -1,27 +1,19 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """System, the page the panel starts with: the way to all others, how the power supply, the internet
-and the Pi are doing, the services, the panel's own settings, what runs here, restart and shutdown,
-and where the Pi can be reached."""
+and the Pi are doing, with three small graphs, the services, the panel's own settings, what runs
+here, restart and shutdown, and where the Pi can be reached."""
 from __future__ import annotations
 
 from typing import List
 
-from display import net_sheets, parts, supply
-from display.gfx import CYAN, DANGER, INK, MUTED, OK, WARN
+from display import graphs, net_sheets, parts, supply
+from display.gfx import CYAN, INK, MUTED, OK, WARN
 from display.keys import stuck_words
 from display.model import Model, System
 from display.pages import Block, Clock, Page, page
 from display.pi_sheets import (SLEEP_WORDS, Power, ScreenSheet, ServicesSheet, about_sheet,
                                trouble)
 from display.words import duration, size
-
-
-def _heat(value: float) -> tuple:
-    return DANGER if value >= 80 else WARN if value >= 70 else INK     # it slows down at 80
-
-
-def _fill(share: float) -> tuple:
-    return DANGER if share >= .95 else WARN if share >= .85 else INK
 
 
 @page
@@ -40,8 +32,11 @@ class SystemPage(Page):
         if down:                                # else below what can be seen at first
             out.append(self._services(m))
         # the page has no ``source``: whatever cannot be read, the way to the others is here
-        out.append(parts.warning("unread", "How the Pi is doing cannot be read.")
-                   if "health" in m.failed else parts.pairs("health", self._health(s)))
+        if "health" in m.failed:
+            out += [parts.warning("unread", "How the Pi is doing cannot be read."),
+                    graphs.small(m)]
+        else:
+            out += [graphs.small(m), parts.pairs("health", self._health(s))]
         if not down:
             out.append(self._services(m))
         out.append(parts.row("screen", "Screen", icon="eye", value=SLEEP_WORDS.get(
@@ -69,14 +64,10 @@ class SystemPage(Page):
     def _health(s: System) -> list:
         """(label, value, colour, share for a gauge or None)"""
         rows = []
-        if s.temperature is not None:
-            rows.append(("Temperature", f"{s.temperature:.0f} °C", _heat(s.temperature)))
         if s.load is not None:
             rows.append(("Load", f"{s.load:.1f} of {s.cpus}", WARN if s.load > s.cpus else INK))
-        if s.memory is not None:
-            rows.append(("Memory", f"{s.memory:.0%}", _fill(s.memory), s.memory))
         if s.disk is not None:
-            rows.append(("Disk", f"{size(s.disk_free)} free", _fill(s.disk), s.disk))
+            rows.append(("Disk", f"{size(s.disk_free)} free", graphs.fill_colour(s.disk), s.disk))
         rows.append(("Uptime", duration(s.uptime)))
         good = s.dashboard == "active"
         rows.append(("Dashboard", {"active": "running", "": "unknown"}.get(
