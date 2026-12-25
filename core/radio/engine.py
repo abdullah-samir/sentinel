@@ -54,6 +54,7 @@ RETRY = 60.0                               # a part that has failed is left alon
 WAITING_MAX = 4000                         # lines; more than a minute of a busy board
 JOBS_MAX = 6
 SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
+KEEP_ON = 300.0                            # without a command for 15 minutes it goes off
 ANSWER_IN = 3.0                            # its status follows every command of the addition
 OWN_MAX = 4                                # own access points that the addition remembers
 FAULT_WITHIN = 90.0                        # a restart so soon after that is its fault ...
@@ -352,7 +353,7 @@ class Engine:
         self._failing: Dict[str, float] = {}           # part -> when it is tried again
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
         self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
-                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0}
+                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0}
         self._settings_mark: Optional[int] = -1
         self._complained: Dict[str, float] = {}
         self._needs: set = set()                       # the parts that need the addition
@@ -457,10 +458,9 @@ class Engine:
             name, done, result, error = self._finished.get()
             self._jobs.pop(name, None)
             self._guard(done, result, error)
-        if self.board.restarts > restarts:
-            self.presence.forget()
         self._switch(mono, self.board.restarts > restarts)
         self._follow(mono)
+        self.pinger.turn(mono)
         self._send_next()
         self._look_around(now, mono)
         while not self._asked.empty():
@@ -589,11 +589,20 @@ class Engine:
         if said.on == wanted:
             if wanted:
                 self._name_own()
+                if mono >= self._due["keep"]:
+                    self._due["keep"] = mono + KEEP_ON
+                    self.send(protocol.command("status"))
+            return
+        if wanted and said.why in ("memory", "crashed") and self._switched is not None:
+            self._switched = None                      # it has just refused, and says why
+            self._blame("The board has too little memory for the radio addition"
+                        if said.why == "memory" else "The radio addition stopped with an error")
             return
         if mono < self._due["switch"]:
             return
         self._due["switch"] = mono + SWITCH_EVERY
         self._due["track"], self._own_sent = 0.0, ()
+        self._due["keep"] = mono + KEEP_ON
         self.send(protocol.command("on" if wanted else "off"))
         if wanted:
             self._switched, self._dropped = mono, board.dropped
@@ -811,8 +820,9 @@ class Engine:
             self.pinger.end(key)
             return True, ""
         ok, why = self.may_ask(ip)
-        if ok and not self.pinger.begin(key, ip, rate):
-            ok, why = False, "The program for pings cannot be started."
+        if ok:
+            why = self.pinger.begin(key, ip, rate)
+            ok = not why
         if not ok:
             self.pinger.end(key)
         return ok, why
@@ -886,7 +896,7 @@ class Engine:
             self._sweeping, self._swept = "", who
             done(frame, words)
 
-        def next_question(said: Optional[tuple] = None) -> None:
+        def next_question(said: Optional[tuple] = None) -> Optional[bool]:
             """On the engine's thread: judge the answer to the last one, ask the next."""
             if said is not None:
                 ok, words, frame = said
@@ -900,10 +910,12 @@ class Engine:
                 elif questions[0] != "status":
                     return end(None, words)
             if not self._ask_board(questions[0], next_question):
+                if said is None:                       # refused at once: done() is not called
+                    self._sweeping = ""
+                    return False
                 end(None, "the board is busy with another question")
-            return None
-        next_question()
-        return True
+            return True
+        return bool(next_question())
 
     def _ask_board(self, command: str, then: Callable[[tuple], None]) -> bool:
         """``then((ok, words, frame))`` follows at a later turn of the engine."""

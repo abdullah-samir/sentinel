@@ -10,7 +10,7 @@ import pytest
 from core.config import Config
 from core.radio import client, files, history, known, protocol, settings
 from core.radio.engine import Engine, NoAdapter
-from core.radio.parts import PARTS, Answer, Part, complete, discover
+from core.radio.parts import NO_BOARD, PARTS, Answer, Part, complete, discover
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, Lab, home
 
@@ -170,6 +170,19 @@ def test_a_restart_counts_once_whichever_line_tells_it(tmp_path):
     assert lab.engine.board.restarts == 3 and lab.engine.board.addition.on
 
 
+def test_an_addition_that_says_why_it_cannot_run_is_not_asked_again(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    lab.board._guard = lambda words: lab.board.say(t="guard_status", v=1, on=False, why="memory",
+                                                   up=lab.board.uptime)
+    lab.run(120)
+    assert lab.board.commands == ["guard on"] and "memory" in lab.view("guard")["why"]
+
+
+def test_it_is_told_to_stay_on(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(1000, step=1)
+    assert 3 <= lab.board.commands.count("guard status") <= 4
+
+
 def test_an_addition_of_another_version_is_not_used(tmp_path):
     lab = Lab(tmp_path, Listener).run(50)
     lab.board.say(t="guard_status", v=2, on=False)
@@ -192,7 +205,7 @@ def test_the_board_can_be_unplugged_and_come_back(tmp_path):
     lab.plugged = False
     lab.run(2)
     assert lab.view("guard") == {**lab.view("guard"), "state": "unavailable",
-                                 "why": "The sensor board is not connected."}
+                                 "why": NO_BOARD}
     lab.plugged = True
     lab.run(32)
     assert lab.view("guard")["state"] == "ok"
@@ -324,11 +337,11 @@ def test_files_of_a_part_survive_and_their_names_cannot_leave_the_folder(tmp_pat
 
 def test_settings_are_noticed_and_nonsense_is_refused(tmp_path):
     lab = Lab(tmp_path, Listener).run(1)
-    assert lab.engine.settings.guard and not lab.engine.settings.motion
-    settings.save(lab.config, motion=True, quiet_hours="22:00-07:00")
+    assert lab.engine.settings.guard and not lab.engine.settings.quiet_hours
+    settings.save(lab.config, quiet_hours="22:00-07:00")
     lab.run(3)
-    assert lab.engine.settings.motion
-    for wrong in ({"motion": "yes"}, {"keep_days": 0}, {"quiet_hours": "always"}, {"x": 1}):
+    assert lab.engine.settings.quiet_hours
+    for wrong in ({"guard": "yes"}, {"keep_days": 0}, {"quiet_hours": "always"}, {"x": 1}):
         with pytest.raises(ValueError):
             settings.save(lab.config, **wrong)
     settings.path(lab.config).write_text("{damaged")

@@ -32,7 +32,7 @@ log = logging.getLogger("sentinel.report.radio")
 _HERE = Path(__file__).parent
 _TEMPLATES = _HERE.parent / "templates" / "radio"
 ROWS_MAX = 100
-TITLES = {"guard": "Radio guard", "rollcall": "Roll call", "proof": "Alarms, with proof",
+TITLES = {"guard": "Radio guard", "rollcall": "Roll call", "proof": "Wi-Fi alarms",
           "find": "Places", "ears": "How well the box could hear", "doors": "Side doors",
           "air": "What was on the air", "jam": "Jamming", "reach": "Reach test",
           "motion": "Movement"}

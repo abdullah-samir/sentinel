@@ -89,7 +89,8 @@ class RadioPart:
     def ask(self, app, verb: str, done: Optional[Callable] = None, *, silent: bool = False,
             **args) -> bool:
         """Ask the engine; ``done(app, answer)`` follows on the panel's thread. A refusal is
-        shown unless ``silent``. False when the panel is busy or read-only."""
+        shown unless ``silent``. False when the panel is busy or read-only; ``silent`` says
+        nothing then either."""
         def ended(a: object) -> None:
             a = a if isinstance(a, Answer) else Answer(False, "That did not work.")
             if not a.ok and not silent:
@@ -97,13 +98,15 @@ class RadioPart:
             if done is not None:
                 done(app, a)
         if app.readonly:
-            app.tell(overlays.Message(self.title, ("This panel is set to read-only.",)))
+            if not silent:
+                app.tell(overlays.Message(self.title, ("This panel is set to read-only.",)))
             return False
         if app.do(f"radio {verb}", lambda: client.ask(app.config, self.key, verb, args,
                                                       "panel"), ended):
             return True
-        app.tell(overlays.Message(self.title, ("One moment. The panel is still busy with the "
-                                               "last request.",)))
+        if not silent:
+            app.tell(overlays.Message(self.title, ("One moment. The panel is still busy with the "
+                                                   "last request.",)))
         return False
 
     def trouble(self, v: dict) -> List[Block]:

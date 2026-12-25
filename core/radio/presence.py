@@ -4,9 +4,9 @@ one fact. The engine feeds it with the board's rosters; the parts read it as ``b
 
 Three traps are settled here. A row stays in the board's roster for five minutes, so a row alone
 is no sign of life: ``frames`` or ``to`` must have grown. A stranger with a wrong password talks
-to the own access point too, so a device only counts as *connected* once encrypted data was
-heard from it, or the access point has spoken to it. And a device of which only the access
-point's side was heard is there, but its strength is not known.
+to the own access point too, and is answered, so a device only counts as *connected* once
+encrypted data was heard from it. And a device of which only the access point's side is heard
+later is still there, but its strength is not known.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Dict, List, Optional
 
 from core.radio import protocol
 
-WINDOW = 300.0                             # seconds: "now" is the last five minutes
+WINDOW = 900.0                             # seconds: "now" is the last quarter of an hour
 _KEEP, _MOST = 3600.0, 600                 # an hour, and as many addresses
 
 
@@ -56,7 +56,7 @@ class Presence:
             old.channel = s.channel or old.channel
             old.open = s.open if s.open is not None else old.open
             old.tells = old.tells or s.data is not None or s.to is not None
-            old.connected = old.connected or bool(s.data or s.to)
+            old.connected = old.connected or bool(s.data)
             if alive:
                 old.last, old.rosters = mono - min(s.ago or 0, 60), old.rosters + 1
                 old.rssi = s.rssi if s.rssi is not None else old.rssi
@@ -97,6 +97,6 @@ class Presence:
                    and not (s.ap and home.is_own(s.mac)) for s in self.seen.values())
 
     def forget(self) -> None:
-        """The board was restarted or unplugged."""
+        """The board was unplugged. (After a restart it goes on: everybody is still there.)"""
         self.seen.clear()
         self.at, self.more = None, 0
