@@ -118,8 +118,8 @@ def settle(labels: Sequence[Label], rows: Sequence[Row],
     if mine is None or mine.kind not in {LABELS[k] for k in model.passed}:
         return out
 
-    def there(x: Label) -> bool:
-        return x.lo <= mine.hi and mine.lo <= x.hi
+    def there(x: Label) -> bool:               # it covers half of the same patch or more
+        return 2 * (min(x.hi, mine.hi) - max(x.lo, mine.lo) + 1) >= mine.hi - mine.lo + 1
     if any(x.kind == mine.kind for x in out):
         return [replace(x, sure=LIKELY) if x.kind == mine.kind and there(x) else x for x in out]
     if mine.kind == "oven":
