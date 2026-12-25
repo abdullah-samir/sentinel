@@ -454,7 +454,7 @@ def test_a_reason_that_is_over_is_not_repeated(config, monkeypatch):
 def test_a_lost_connection_is_said_once(config, monkeypatch):
     lost = pr.walking([pr.spot(1, why="offline")], offline=True, link=True)
     assert [n for n in Hand(config, monkeypatch, lost).names if n in ("why", "offline", "note")] \
-        == ["why", "note"]
+        == ["offline", "note"]
     fine = pr.walking(pr.INSIDE[:1], offline=True)
     assert "offline" in Hand(config, monkeypatch, fine).names
 

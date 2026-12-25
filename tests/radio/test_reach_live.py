@@ -238,6 +238,7 @@ def test_a_scan_costs_only_the_spot_that_is_being_measured(tmp_path):
     lab.scan = None
     lab.run(2)
     assert running(lab)["blocked"] == "" and not lab.over
+    assert "is running" not in str(running(lab))       # nor does the spot say so any more
     assert spot(lab)["word"] == "Strong" and len(running(lab)["spots"]) == 3
 
 
@@ -277,7 +278,7 @@ def test_an_adapter_that_somebody_else_needs_is_busy_and_not_gone(tmp_path):
     part = lab.engine.parts["reach"]
     part._listener.ended = True                        # as when the set-up hotspot asks for it
     lab.run(1)
-    assert running(lab)["spots"][1]["about"] == "the adapter is busy"
+    assert running(lab)["spots"][1]["about"] == "the adapter was busy"
     assert running(lab)["blocked"] == reach_words.WHY["busy"][1]
     lab.run(6)
     assert running(lab)["blocked"] == ""
@@ -343,7 +344,7 @@ def test_a_lost_connection_that_is_the_ear(tmp_path):
     assert spot(lab, 8)["word"] == "Nothing heard"
     lab.run(30)
     shown = spot(lab, 8)                               # it is not back yet: says nothing here
-    assert (shown["state"], shown["about"]) == ("failed", "the box is offline")
+    assert (shown["state"], shown["about"]) == ("failed", "the box was offline")
     assert running(lab)["offline"] and lab.view("reach")["why"] == reach_words.OFFLINE
     lab.reading = Reading(True, sim.ROUTER, signal=-60, inactive_ms=5)
     lab.run(3)
@@ -361,7 +362,7 @@ def test_a_phones_hotspot_that_the_box_joins_on_its_way_is_not_our_network(tmp_p
     lab.home = replace(lab.home, link=replace(lab.home.link, bssid=PHONE_SPOT, ssid="Sam's phone"))
     lab.engine.home, lab.reading = lab.home, Reading(True, PHONE_SPOT, signal=-20, inactive_ms=5)
     lab.run(30)
-    assert spot(lab, 8)["about"] == "the box is offline"
+    assert spot(lab, 8)["about"] == "the box was offline"
 
 
 def test_a_connection_at_5_ghz_does_not_pass_for_a_strength_at_2_4(tmp_path):
@@ -971,7 +972,7 @@ def test_one_look_in_a_pause_does_not_make_a_heard_spot_silent(tmp_path):
 def test_outside_a_lost_connection_is_not_silence(tmp_path):
     lab = by_link(tmp_path, -84, outside=True)
     lab.reading = Reading(False)
-    assert spot(lab, 8)["about"] == "the box is offline"
+    assert spot(lab, 8)["about"] == "the box was offline"
 
 
 def test_after_a_restart_the_network_has_been_heard_before(tmp_path):

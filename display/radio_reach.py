@@ -15,7 +15,6 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 from core.radio.reach_math import SPOT_S
-from core.radio.reach_words import WHY
 from core.radio.words import signal_word
 from display import parts
 from display import widgets as w
@@ -409,12 +408,10 @@ def _list(spots: List[dict]) -> Block:
 
 def _remarks(v: dict, run: dict, blocked: str, why: str) -> List[Block]:
     """What has to be said beside the word, below the rows. ``why``: of the spot on the card."""
-    offline, scan = bool(run.get("offline")), v["state"] == "waiting"
-    over = [WHY["scan"][1], WHY["busy"][1], *(() if offline else (WHY["offline"][1],))]
-    said, out = blocked or ("" if why in over else why), []     # it may be over by now
+    scan, said, out = v["state"] == "waiting", blocked or why, []
     if said:
         out.append(parts.text("why", said, sign="clock") if scan else parts.warning("why", said))
-    if offline and not scan and said != WHY["offline"][1]:
+    if run.get("offline") and not scan:
         out.append(parts.text("offline", str(v["why"]), sign="globe"))
     if run.get("note"):
         out.append(parts.text("note", str(run["note"])))

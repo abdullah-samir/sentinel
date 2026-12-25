@@ -85,6 +85,7 @@ def walk(test, count, listens=False, top=None, **more):
                                "spots": spots, **more}, **(top or {})})
 
 
+CUT_SHORT = kept(9, False, spot(1, "", -50), spot(2, why="scan"))
 GONE, IN_SCAN = words.WHY["gone"][1], words.WHY["scan"][1]
 STATES = {
     "never": view(),
@@ -98,7 +99,8 @@ STATES = {
     "outside silent": walk(OUTSIDE, 3),
     "failed": walk(kept(9, False, spot(1, "", -50), spot(2, why="gone")), 2, blocked=GONE),
     "blocked": walk(INSIDE, 2, blocked=words.WHY["busy"][1]),
-    "waiting": walk(INSIDE, 2, blocked=IN_SCAN, top={"state": "waiting", "why": IN_SCAN}),
+    "waiting": walk(CUT_SHORT, 2, blocked=IN_SCAN, top={"state": "waiting", "why": IN_SCAN}),
+    "after the scan": walk(CUT_SHORT, 2),
     "offline": walk(INSIDE, 2, offline=True, top={"why": words.OFFLINE}),
     "by the link": walk(INSIDE, 2, note=words.BY_LINK),
     "error": complete({"state": "error", "why": "Something went wrong here."}, NOW),
@@ -228,6 +230,7 @@ def seen(tree):
     ("outside silent", ["Not by this antenna.", "Big antenna: nothing"], []),
     ("failed", ["Not measured", GONE], ["Name of spot", "Nothing heard"]),
     ("blocked", [words.WHY["busy"][1]], []), ("waiting", [IN_SCAN], []),
+    ("after the scan", ["Not measured", "A scan has started."], ["is running."]),
     ("offline", [words.OFFLINE], []), ("by the link", [words.BY_LINK], []),
     ("error", ["Something went wrong here."], ["No test yet", "Inside:", "Measure here"]),
 ])

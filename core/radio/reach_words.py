@@ -29,11 +29,14 @@ BY_LINK = "This test listens with the box's own connection, which is less exact.
 _BARS = {"very strong": 4, "strong": 3, "fair": 2, "weak": 1, "": 0}
 _ABOUT = ("not by this box", "devices may drop out", "usually enough",
           "nothing to do here", "nothing to do here")
-# why a spot was not measured: (21 letters for its card, what to do, later in the result)
+# why a spot was not measured: (21 letters for its card, what to do, later in the result). A
+# scan, a busy adapter and a lost connection pass by themselves: a spot must not go on saying
+# "a scan is running". The view says it, as long as it is so ("blocked" and "why").
+PASSING = ("scan", "busy", "offline")
 WHY: Dict[str, Tuple[str, str, str]] = {
     "scan": ("a scan has started", "A scan is running. Your spots are kept: go on when it is "
              "over.", "a scan had started"),
-    "busy": ("the adapter is busy", "Something else needs the USB Wi-Fi adapter now. Measure "
+    "busy": ("the adapter was busy", "Something else needs the USB Wi-Fi adapter now. Measure "
              "here again in a minute.", "the USB Wi-Fi adapter was needed elsewhere"),
     "gone": ("the adapter is gone", "The USB Wi-Fi adapter does not answer. Is it plugged in?",
              "the USB Wi-Fi adapter did not answer"),
@@ -45,9 +48,7 @@ WHY: Dict[str, Tuple[str, str, str]] = {
                 "Begin beside the router.", "your Wi-Fi had not been heard yet"),
     "high": ("connected at 5 GHz", "The box is connected at 5 GHz, and this test hears only "
              "2.4 GHz. It needs the USB Wi-Fi adapter.", "the box was connected at 5 GHz"),
-    "offline": ("the box is offline", "The box has lost its connection, and nothing else can "
-                "listen now. Back in reach it connects by itself, that can take 6 min.",
-                "the box had lost its connection"),
+    "offline": ("the box was offline", OFFLINE, "the box had lost its connection"),
 }
 
 
@@ -69,6 +70,7 @@ def shown(spot: dict, outside: bool, finished: bool) -> dict:
         signal_word(small if small is not None else spot["big"]).capitalize() or "Nothing heard"
     if how == "failed":
         about, why = WHY.get(spot["why"], WHY["gone"])[:2]
+        why = "" if spot["why"] in PASSING else why
     else:
         about, why = _ABOUT[lit], ""
         if outside:

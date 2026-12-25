@@ -49,6 +49,12 @@ def test_three_kinds_of_answer_are_never_mixed(heard, finished, state, word, ton
     assert bool(shown["why"]) == (state == "failed")
 
 
+def test_a_spot_does_not_go_on_saying_that_a_scan_is_running():
+    for why in W.PASSING:                      # the view says it, as long as it is so
+        shown = W.shown(spots(why)[0], False, False)
+        assert shown["why"] == "" and shown["about"] == W.WHY[why][0]
+
+
 def test_outside_nothing_is_good_or_bad():
     for heard in (-40, -70, -85, None):
         assert W.shown(spots(heard)[0], True, True)["tone"] == "plain"
