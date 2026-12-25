@@ -1,0 +1,176 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Pictures of the sheet "Live picture" in every state, of what OK opens on it, and of its row on
+the page Radio. The words are the engine's own (core/radio/air_words.py). The air is invented:
+an ordinary day is about as busy as in the sweeps of real scans, the oven and the music are only
+what one would expect."""
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import replace
+from typing import Callable, List, Optional, Sequence, Tuple
+
+from core.radio import air_words
+from core.radio.air_rules import LIKELY, MAYBE, SURE, Label
+from core.radio.air_watch import LETTERS, NOT_HEARD
+from core.radio.client import NOT_RUNNING
+from core.radio.parts import NO_BOARD, SILENT
+from display.model import Model, RadioNow
+from display.radio_air import AirPanel, Explain
+from display.radio_parts import RadioSheet
+
+BOARD = {"open": True, "talking": True, "why": "", "channel": 6, "addition": False, "fault": ""}
+WIFI, WIFI_11 = Label("wifi", SURE, 28, 46, 6), Label("wifi", LIKELY, 53, 71, 11)
+BEACONS, MUSIC = Label("beacons", LIKELY, 2, 80), Label("hopping", MAYBE, 2, 80)
+OVEN, STEADY = Label("oven", MAYBE, 40, 75), Label("steady", LIKELY, 51, 53)
+UNKNOWN = Label("unknown", MAYBE, 10, 16)
+
+
+# --------------------------------------------------------------------------- #
+# invented air: how often each MHz above 2400 is busy
+# --------------------------------------------------------------------------- #
+def evening(mhz: int) -> float:
+    if 28 <= mhz <= 46:
+        return .04
+    return .03 if min(abs(mhz - spot) for spot in (2, 26, 80)) <= 2 else .001
+
+
+def oven(mhz: int) -> float:
+    return evening(mhz) + .48 * math.exp(-((mhz - 57) / 13) ** 4)
+
+
+def music(mhz: int) -> float:
+    return evening(mhz) + .04
+
+
+def download(mhz: int) -> float:
+    return .7 if 53 <= mhz <= 71 else evening(mhz)
+
+
+def steady(mhz: int) -> float:
+    return .97 if 51 <= mhz <= 53 else evening(mhz)
+
+
+def full(mhz: int) -> float:
+    return .65
+
+
+def nothing(mhz: int) -> float:
+    return 0.0
+
+
+def rows(*parts: Tuple[int, Optional[Callable[[int], float]]]) -> List[str]:
+    """``(seconds, air)`` one after the other, the newest first; None: nobody listened."""
+    rng = random.Random(7)
+    return ["".join(LETTERS[sum(rng.random() < air(mhz) for _ in range(20))]
+                    if 1 <= mhz <= 80 else NOT_HEARD for mhz in range(84)) if air else ""
+            for seconds, air in parts for _ in range(seconds)]
+
+
+# --------------------------------------------------------------------------- #
+# what the engine shows
+# --------------------------------------------------------------------------- #
+def running(*found: Label, reason: str = "", new: Optional[Tuple[int, int]] = None,
+            own: Optional[int] = 6, signals: bool = False) -> dict:
+    """``reason``: a word of air_rules.verdict, "few" while it is too early for names."""
+    labels = air_words.shown(found, own, new, linked=own)
+    return {"state": "ok", "why": "", "headline": air_words.headline(labels, reason, signals),
+            "level": air_words.level(reason), "at": 1.0, "active": True, "ended": "",
+            "own_channel": own, "labels": labels,
+            "say": air_words.say(reason, bool(labels), new is not None, signals),
+            "example": None, "examples": [], "model": None, "note": ""}
+
+
+def still(reason: str, ended: str = "", **more) -> dict:
+    """It does not run now. ``reason``: a key of air_words.STATES, or a feature's title."""
+    state, level, headline, why = air_words.state(reason)
+    return {**running(WIFI), "state": state, "level": level, "headline": headline, "why": why,
+            "active": state != "off", "ended": ended, **more}
+
+
+def model(base: Model, v: dict, heard: Sequence[str] = (), names_in: int = 0) -> Model:
+    pulse = {"rows": list(heard), "start": "", "names_in": names_in, "example_left": None}
+    return replace(base, radio=RadioNow(True, "", BOARD, {"air": v}, {"air": pulse}))
+
+
+USUAL, WITH_OVEN = rows((40, evening)), rows((8, oven), (32, evening))
+LOUD, SILENCE = rows((40, download)), rows((40, nothing))
+STATES = {
+    "starting": (running(reason="few"), [], 14),
+    "first-rows": (running(reason="few"), USUAL[:5], 9),
+    "ordinary-day": (running(WIFI, BEACONS), USUAL),
+    "microwave": (running(WIFI, BEACONS, OVEN), WITH_OVEN),
+    "music": (running(WIFI, BEACONS, MUSIC), rows((10, music), (30, evening))),
+    "download": (running(WIFI, WIFI_11, BEACONS), rows((6, download), (34, evening))),
+    "steady": (running(WIFI, STEADY), rows((40, steady))),
+    "something-new": (running(WIFI, BEACONS, new=(53, 71)), rows((3, download), (37, evening))),
+    "more-than-three": (running(WIFI, WIFI_11, BEACONS, OVEN, UNKNOWN), WITH_OVEN),
+    "nothing-strong": (running(), SILENCE),
+    "signals-without-a-name": (running(signals=True), rows((2, download), (8, evening)) * 4),
+    "board-too-slow": (running(reason="slow"), rows((1, evening), (2, None)) * 10),
+    "band-full": (running(reason="full"), rows((9, full), (31, evening))),
+    "band-full-and-new": (running(reason="full", new=(1, 80)), rows((40, full))),
+    "box-sends": (running(reason="own"), LOUD),
+    "radios-disagree": (running(reason="disagree"), USUAL),
+    "radios-deaf": (running(reason="deaf"), SILENCE),
+    "one-radio-silent": (running(WIFI, BEACONS, reason="one"), USUAL),
+    "one-radio-no-names": (running(reason="one"), SILENCE),
+    "one-radio-many-names": (running(WIFI, WIFI_11, BEACONS, OVEN, reason="one"), WITH_OVEN),
+    "after-a-pause": (running(reason="few"),
+                      rows((4, oven), (6, None), (5, oven), (20, evening)), 10),
+    "network-on-3": (running(replace(WIFI, wifi=3), own=3), USUAL),
+    "network-on-12": (running(BEACONS, own=12), USUAL),
+    "no-network": (running(replace(WIFI, sure=LIKELY), BEACONS, own=None), USUAL),
+    "scan": (still("scan"), WITH_OVEN),
+    "scan-at-the-start": (still("scan"), []),
+    "other-feature": (still("Movement radar"), WITH_OVEN),
+    "radios-in-use": (still("in use"), WITH_OVEN),
+    "board-restarted": (still("restarted"), WITH_OVEN),
+    "no-answer": (still("no answer"), WITH_OVEN),
+    "board-silent": (still("no answer", why=SILENT, headline="The board is silent"), WITH_OVEN),
+    "no-board": (still("no answer", why=NO_BOARD, headline="No sensor board"), []),
+    "few-channels": (still("few"), []),
+    "radios-silent": (still("silent"), []),
+    "switched-off": (still("sweeps off"), []),
+    "not-started": (still("left"), []),
+    "nobody-looked": (still("left", "left"), WITH_OVEN),
+    "an-hour-is-over": (still("hour", "hour"), WITH_OVEN),
+    "somebody-stopped-it": (still("stopped", "stopped"), WITH_OVEN),
+    "lost-frames": (still("lost", "guard"), WITH_OVEN),
+    "board-restarted-twice": (still("restarts", "guard"), []),
+    "no-dashboard": ({"state": "unavailable", "why": NOT_RUNNING, "headline": "Not running",
+                      "level": "none", "at": 0.0}, []),
+}
+
+
+def add(show, over) -> None:
+    from display.preview import MODEL
+
+    def sheet(asked: float = -math.inf) -> RadioSheet:
+        part = AirPanel()
+        part.asked = asked
+        return RadioSheet(part)
+
+    def explained(offset: int = 0) -> Explain:
+        out = Explain(AirPanel())
+        out.view.offset = offset
+        return out
+
+    def rest() -> RadioSheet:
+        out = sheet()
+        out.view.offset = 999
+        return out
+
+    shown = {name: model(MODEL, *state) for name, state in STATES.items()}
+    for name, m in shown.items():
+        over(f"radio-air-{name}", sheet, m)
+    over("radio-air-just-opened", lambda: sheet(0.0), shown["not-started"])
+    for name in ("not-started", "lost-frames"):
+        over(f"radio-air-read-only-{name}", sheet, replace(shown[name], readonly=True))
+    over("radio-air-microwave-end", rest, shown["microwave"])
+    for i, offset in enumerate((0, 90, 180, 999), 1):
+        over(f"radio-air-explain-{i}", lambda at=offset: explained(at), shown["microwave"])
+    for name in ("music", "starting", "band-full", "one-radio-silent", "scan"):
+        over(f"radio-air-explain-{name}", explained, shown[name])
+    for name in ("not-started", "microwave", "radios-deaf"):
+        show(f"radio-air-row-{name}", "radio", shown[name])
