@@ -9,7 +9,7 @@
   var R = window.Radio;
   if (!R) return;
   var at = {}, now = {};                 /* the places of the section; the view that is shown */
-  var button = null, pressed = false;    /* pressed: until the box itself says that it looks */
+  var button = null, hint = null, pressed = false;    /* pressed: until the box itself says that it looks */
   var byHand = false;                    /* somebody has opened or closed the list of signs */
 
   function show(el, yes) { if (el.hidden === yes) el.hidden = !yes; }
@@ -41,6 +41,7 @@
     if (!button) return;
     show(at.acts, now.can_look === true);
     R.text(button, busy ? "Looking" : "Look now");
+    R.text(hint, !busy && now.looked || "Takes about 15 seconds. It only listens.");
     /* not "disabled": the keyboard would lose its place */
     if (button.getAttribute("aria-disabled") !== String(busy)) button.setAttribute("aria-disabled", String(busy));
   }
@@ -63,7 +64,9 @@
       button.type = "button";
       button.addEventListener("click", press);
       at.acts.appendChild(button);
-      at.acts.appendChild(R.make("span", "", "Takes about 15 seconds. It only listens."));
+      hint = at.acts.appendChild(R.make("span"));
+      hint.setAttribute("role", "status");          /* the answer is read out */
+      drawButton();
     },
     view: function (v) {
       if (!v.state) return;              /* nothing is known yet: what the server wrote stays */

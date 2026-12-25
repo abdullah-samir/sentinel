@@ -29,7 +29,7 @@ OTHERS_MAX = 64                # networks that are remembered, in memory only
 PASSES = 36                    # of the small radios make one look at the band
 HOUR, HALF, WEEK = 360, 180, 168       # looks in a row of the usual, the fewest, rows that are kept
 FIRST = 30                     # looks after which the row in progress counts already
-LOOKS, PAIR = 12, 300.0        # an hour on suspicion; after that two in five minutes
+LOOKS, PAUSE = 12, 450.0       # an hour on suspicion; after that three (a proof) in this time
 
 
 @dataclass(frozen=True)
@@ -170,7 +170,8 @@ def energy(sweeps: Sequence, channel: int) -> Optional[Energy]:
 
 def may_look(times: Sequence[float], now: float) -> bool:
     """May the band be looked at once more on suspicion? ``times``: when it was, steady seconds."""
-    return sum(now - t < 3600 for t in times) < LOOKS or sum(now - t < PAIR for t in times) < 2
+    return sum(now - t < 3600 for t in times) < LOOKS \
+        or sum(now - t < PAUSE for t in times) < NEED
 
 
 def reserved(ms: int, nav_ms: Optional[int], rts: Optional[int], cts: Optional[int],
@@ -195,17 +196,18 @@ def works(inactive_ms: Sequence[Optional[int]]) -> Optional[bool]:
 # --------------------------------------------------------------------------- #
 def hearing(l: Look, u: Usual) -> Optional[str]:
     """"fine" | "worse" | "router" (only the own router is gone) | "lost" (so are the networks
-    that are not stronger, or nearly all frames) | None (cannot be said)."""
+    that are not stronger, and nearly all frames) | None (cannot be said). A disturbance hits the
+    weaker networks first: while they, or as many frames as usual, still come, there is none."""
+    gone = None if l.frames is None or (u.frames or 0) < FEW_FRAMES else \
+        l.frames < LOST * u.frames
     if l.own is not None and (u.own or 0) >= OWN_LEAST:
         own = l.own / u.own
         if own >= LOST:
             return "fine" if own >= WORSE else "worse"
-        return "lost" if l.weaker is None or l.weaker < WORSE else "router"
+        return "router" if (l.weaker or 0) >= LOST or gone is False else "lost"
     if l.weaker is not None:                           # no own router (near) on this channel
         return "lost" if l.weaker < LOST else "fine"
-    if l.frames is None or (u.frames or 0) < FEW_FRAMES:
-        return None
-    return "lost" if l.frames < LOST * u.frames else "fine"
+    return None if gone is None else "lost" if gone else "fine"
 
 
 def filled(e: Energy, u: Usual) -> bool:
@@ -213,10 +215,15 @@ def filled(e: Energy, u: Usual) -> bool:
     return (e.share - u.energy) / (1 - u.energy) >= FILLED
 
 
+def blind(u: Usual) -> bool:
+    """Is so much strong energy usual here that more of it would not stand out?"""
+    return (u.energy or 0) > BLIND
+
+
 def strong(e: Optional[Energy], u: Usual) -> bool:
     """Strong energy that was not there before: in the whole channel, or all the time in some
     slices of it."""
-    if e is None or u.energy is None or u.energy > BLIND:
+    if e is None or u.energy is None or blind(u):
         return False
     return filled(e, u) or e.steady >= u.steady + 2
 
@@ -250,6 +257,7 @@ class Watch:
     def __init__(self) -> None:
         self.last: Deque[str] = deque(maxlen=OF)
         self.now = "clear"                             # the verdict that holds
+        self._strong = 0                               # measured looks in a row that said so
         self.since: Optional[float] = None
 
     @property
@@ -257,11 +265,19 @@ class Watch:
         """Something was wrong in the last minute: look closely, and learn nothing."""
         return any(v != "clear" for v in self.last)
 
-    def turn(self, at: float, verdict: str) -> str:
-        """"" | "begins" | "changes" (a cause was found) | "ends"."""
+    def turn(self, at: float, verdict: str, measured: bool = True) -> str:
+        """"" | "begins" | "changes" (a cause was found) | "ends". One odd sweep can be chance, so
+        strong signals count from the third look in a row on; between them may be looks
+        without a sweep (not ``measured``), as long as it stays silent."""
+        if verdict == "strong":
+            self._strong += 1
+            if self._strong < NEED:
+                verdict = "unclear"
+        elif verdict != "unclear" or measured:
+            self._strong = 0
         self.last.append(verdict)
         bad = [v for v in self.last if v != "clear"]
-        proven = next((k for k in ("strong", "reserved") if bad.count(k) >= 2), "")
+        proven = "strong" if "strong" in bad else "reserved" if bad.count("reserved") >= 2 else ""
         if self.now != "clear":
             if not bad and len(self.last) == OF:
                 self.now, self.since = "clear", None

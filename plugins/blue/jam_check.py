@@ -73,19 +73,25 @@ class JamCheck(Module):
         the silence counts: a reserved channel or a silence without a cause stays in the
         record. Medium and not high, because an oven looks the same as a disturbance on
         purpose, and because nobody has ever tried this on a real one."""
-        say, at = words.FINDING, words.clock(spell["from"], now)
-        end = "an unknown time" if spell["cut"] else words.clock(spell["to"], now)
+        say = words.FINDING
         heard = " ".join(f"{s['text']} {s['usual']}".strip() for s in spell["signs"])
         ctx.store.add_finding(
             module=self.manifest.name, type="radio_jam", severity=Severity.MEDIUM,
             target=f"Wi-Fi channel {channel}" if channel else "Wi-Fi 2.4 GHz",
             title=_title(spell, count, now),
-            detail=say["detail"].format(at=at, to=end, signs=heard).replace("  ", " ") + " "
-            + (_during(hit) if spell["in_run"] else say["before"]),
+            detail=say["detail"].format(when=_when(spell, now), signs=heard).replace("  ", " ")
+            + " " + (_during(hit) if spell["in_run"] else say["before"]),
             evidence=f"verdict=strong from={_iso(spell['from'])} to="
                      f"{'unknown' if spell['cut'] else _iso(spell['to'])} spells={count}. "
                      + " ".join(s["text"] for s in spell["signs"]),
             tags=record.tags(ctx.store, KEY, *([f"channel:{channel}"] if channel else [])))
+
+
+def _when(spell: dict, now: float) -> str:
+    at, to = words.clock(spell["from"], now), words.clock(spell["to"], now)
+    how = "when_cut" if spell["cut"] else "when_short" if at == to else \
+        "when_again" if spell["again"] else "when"
+    return words.FINDING[how].format(at=at, to=to)
 
 
 def _title(spell: dict, count: int, now: float) -> str:
@@ -96,7 +102,8 @@ def _title(spell: dict, count: int, now: float) -> str:
         return say["title_lasts"].format(at=words.clock(spell["from"], now))
     if spell["cut"]:
         return say["title_cut"].format(day=words.clock(spell["from"], now, "at"))
-    return say["title"].format(took=words.took(spell["to"] - spell["from"]))
+    return say["title"].format(took=words.took(spell["to"] - spell["from"],
+                                                spell["again"]))
 
 
 def _during(hit: Sequence[str]) -> str:

@@ -22,7 +22,7 @@
 <div class="jam-now{{ {'bad': ' banner err', 'warn': ' banner warn'}.get(v.level, '') }}" data-jam="now">
   <p class="jam-head"><span class="r-dot lv-{{ v.level }}" data-jam="dot" aria-hidden="true"></span><span><b role="status" data-jam="headline">{{ v.headline }}</b> <span data-jam="why">{{ v.why }}</span></span></p>
   <div class="jam-bar" data-jam="bar" aria-hidden="true"{{ ' hidden' if not learning }}><i style="width:{{ [100 * (v.learned_h or 0) // (v.need_h or 1), 100]|min if learning else 0 }}%"></i></div>
-  <ol class="jam-todo" data-jam="todo"{{ ' hidden' if not todo }}>{% for t in todo %}<li>{{ t }}</li>{% endfor %}</ol>
+  <ul class="jam-todo" data-jam="todo"{{ ' hidden' if not todo }}>{% for t in todo %}<li>{{ t }}</li>{% endfor %}</ul>
   <p class="jam-air" data-jam="air"{{ ' hidden' if not name_it }}><a href="#radio-air">What is it? The live picture of the air may name it.</a></p>
 </div>
 {% if readonly %}

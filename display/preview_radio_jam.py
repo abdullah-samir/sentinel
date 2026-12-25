@@ -19,8 +19,10 @@ from display.radio_parts import RadioSheet
 NOW = datetime(2026, 3, 14, 14, 7).timestamp()          # as the clock of the pictures shows it
 FILL = {"ch": 6, "own": 11, "h": W.quiet_for(5 * 3600), "look": W.look(NOW - 180, NOW),
         "at": W.clock(NOW - 300, NOW), "day": W.clock(NOW - 300, NOW, "today"),
-        "took": W.took(250), "cause": W.CAUSE["strong"], "n": 4, "need": 6}
-FIGURES = {"heard": (62, 30), "router": (97, 94), "strong": (9, 14), "narrow": (4, 1),
+        "took": W.took(250), "cause": W.CAUSE["strong"], "n": 4, "need": 6,
+        "quiet": W.clock(NOW - 60, NOW), "seen": W.clock(NOW - 60, NOW),
+        "what": W.STATES["strong"][2]}
+FIGURES = {"heard": (62, 14), "router": (97, 65), "strong": (9, 66), "narrow": (4, 3),
            "reserved": (3, 0)}
 BASIC = ("heard", "strong")                             # what today's board can measure
 FULL = ("heard", "router", "strong", "reserved")        # ... and with the addition
@@ -51,11 +53,11 @@ def view(state: str, **more) -> dict:
     return {"state": now, "level": level, "headline": headline.format(**FILL),
             "why": why.format(**FILL), "at": NOW, "verdict": None, "checking": False,
             "can_look": False, "learned_h": 4, "need_h": 6, "signs": [], "todo": [],
-            "not_measured": "", "last_alarm": None, **more}
+            "not_measured": "", "looked": "", "last_alarm": None, **more}
 
 
 def wrong(verdict: str, keys=FULL, **changed) -> dict:
-    return view(verdict, verdict=verdict, todo=list(W.TODO[verdict]), **LOOK, **LAST,
+    return view(verdict, verdict=verdict, todo=list(W.TODO[verdict]), **LOOK,
                 **signs(keys, **changed))
 
 
@@ -65,28 +67,38 @@ LITTLE = ("little", 3, True)
 VIEWS: Dict[str, dict] = {
     "nothing": view("nothing", **FINE, **signs(), **ADDITION),
     "only_box": view("only_box", **FINE, **signs(FULL)),
+    "lost_link": view("lost_link", **FINE, **signs(), **ADDITION),
     "partly": view("partly", **FINE, **signs(FULL, router=("half", 46, True)), **LAST),
     "over": view("over", **FINE, **signs(), **ADDITION, last_alarm={"text": W.LAST.format(
         **FILL)}),
     "over_cut": view("over_cut", **FINE, **signs(), **ADDITION, last_alarm={
         "text": W.LAST_CUT.format(**FILL)}),
     "deaf": view("deaf", **LOOK, **signs(heard=("none", 0, True)), **ADDITION),
+    "faint": view("faint", **LOOK, **signs(FULL, router=("badly", 22, True))),
     "channel": view("channel", **LOOK, **NEW, **LAST),
     "strong": wrong("strong", BASIC, heard=LITTLE, strong=("many", 97, True)) | ADDITION,
     "reserved": wrong("reserved", heard=("little", 9, True), router=("badly", 21, True),
                       reserved=("much", 98, True)),
     "router_off": wrong("router_off", router=("none", 0, True)),
     "unclear": wrong("unclear", BASIC, heard=("none", 1, True)),
+    "not_here": wrong("not_here", router=("none", 0, True)),
+    "strong_gone": wrong("strong_gone", BASIC, heard=LITTLE) | {"looked": W.LOOKED.format(
+        at=W.clock(NOW - 60, NOW), found="Strong signals 9% of the time on channel 6. "
+        "Over 66% is unusual.")},
+    "again": wrong("again", BASIC) | {"looked": W.LOOKED.format(
+        at=W.clock(NOW - 60, NOW), found=W.NO_ANSWER)},
     "learning": view("learning", **LOOK, **NEW, **ADDITION),
     "new_place": view("new_place", **LOOK, **NEW, **LAST),
     "start": view("start"),
     "scan": view("scan", **LAST),
+    "after_scan": view("after_scan", **LAST),
     "scan_alarm": view("scan_alarm", verdict="strong", todo=list(W.TODO["strong"])),
     "carried": view("carried", **LOOK, **NEW, **LAST),
     "used": view("used", **signs(("heard",)), **ADDITION, **LAST),
     "broken": view("broken", **LOOK, **signs(("heard",)), **ADDITION),
     "few": view("few", **LOOK, **signs(("heard", "router", "reserved"))),
     "no_sweeps": view("no_sweeps", **signs(("heard",)), **LAST),
+    "blind": view("blind", **LOOK, **signs(strong=("usual", 95))),
     "off": view("off"),
 }
 VIEWS |= {

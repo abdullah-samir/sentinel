@@ -31,6 +31,8 @@ SHOW = 60.0                                # the numbers on the screen are renew
 CHECK = 15.0                               # "Look now" ends after this at the latest
 OVER_DAY = 86400.0                         # so long the headline tells of the last alarm
 GOOD = (rules.OF - 1) * rules.STEP         # when a disturbance is called over, it was this long
+ELSEWHERE = 1800.0                         # no own access point for so long: this is another place
+TOLD = 300.0                               # so long the answer to "Look now" stays
 MEASURED = ("", "carried", "channel")      # here "Look now" works; the last two are not judged
 
 
@@ -58,7 +60,11 @@ class JamPart(Part):
         self._looks: Deque[float] = deque(maxlen=48)       # at the band, on suspicion
         self._checking: Optional[float] = None     # somebody asked; it ends at this time
         self._due = self._link_due = self._signs_due = self._next_calm = self._saved = 0.0
-        self._quiet = 0.0                      # steady: since when nothing was noticed
+        self._quiet: Optional[float] = None    # epoch: since when nothing was noticed, though
+        #                                        an alarm was possible all the time
+        self._told: Optional[Tuple[float, str]] = None     # steady; what "Look now" has found
+        self._used = False                     # the small radios are; in a scan: were before it
+        self._listening = 0.0                  # steady: since when the board is heard
         self._linked: Optional[float] = None   # steady: when the box was connected last
         self.at: Optional[float] = None        # epoch of the last look
         self.signs: List[dict] = []
@@ -79,16 +85,16 @@ class JamPart(Part):
     def tick(self, now: float) -> None:
         mono = self.box.mono()
         if self.box.home().link:
-            self._linked = mono
+            self._linked, self.ear.met = mono, True
         if self.box.scanning():
             self._scan_until = mono + AFTER_SCAN
         self.scan = mono < self._scan_until
+        if not self.scan:
+            self._used = self.box.board.resting is False
         before, self.held = self.held, self._why_not(mono)
         if self.held and self.held != before:
             self._begin_anew(mono)
         elif not self.held:
-            if before:
-                self._quiet = mono
             self._settle(mono)
             if self._close and mono >= self._link_due:
                 self._link_due = mono + 1.0
@@ -100,8 +106,9 @@ class JamPart(Part):
             self._measure(mono)
             if not self.held:
                 self._judge(mono)
+                self._quiet = (self._quiet or now) if self._plain(now) in W.QUIET else None
             if answered:
-                self._end_check()
+                self._end_check(mono, self.band.failures == 0)
             self._show(mono)
         if not self.scan and self.spells.tell_ends():
             self._save(mono)
@@ -128,10 +135,11 @@ class JamPart(Part):
         self.watch = rules.Watch()
         self.ear.begin_anew()
         self._heard.clear()
-        self._close, self._signs_due = False, 0.0
+        self._close, self._signs_due, self._quiet = False, 0.0, None
         if self.held not in MEASURED:
-            self.signs, self._checking = [], None
+            self.signs, self._checking, self._told = [], None, None
             self.band.forget()
+            self.ear.met, self._listening = False, mono
         if self._checking is None:
             self.band.drop()
         if self.spells.open:
@@ -141,13 +149,16 @@ class JamPart(Part):
     def _settle(self, mono: float) -> None:
         """Where are we? In a disturbance the connection is lost, and another access point
         could pass for the own one, so that question waits until nothing is odd. And of two
-        own ones on this channel the first is kept, until the box is connected to the other."""
+        own ones on this channel the first is kept, until the box is connected to the other.
+        But when none was ever met, the box was switched on somewhere else."""
         channel, home = self.box.board.channel, self.box.home()
-        point, mine = home.main(channel), home.points.get(self.ear.own)
+        away = not self.ear.met and mono - self._listening >= ELSEWHERE
+        point, mine = None if away else home.main(channel), home.points.get(self.ear.own)
         if channel == self.channel and (
-                self.watch.suspicious or self.spells.open
-                or (point.bssid if point else "") == self.ear.own
-                or mine and mine.channel == channel and not (point and point.linked)):
+                (point.bssid if point else "") == self.ear.own
+                or not away and (
+                    self.watch.suspicious or self.spells.open
+                    or mine and mine.channel == channel and not (point and point.linked))):
             return
         self._keep_row(rules.HALF)
         self._begin_anew(mono)
@@ -156,29 +167,37 @@ class JamPart(Part):
         self.channel = channel
         self.place = self.book["places"].get(self._here) or jam_book.place()
         self._count_hours()
-        self._next_calm, self._quiet = 0.0, mono
+        self._next_calm = 0.0
 
     @property
     def _here(self) -> str:
         return f"{self.ear.own or '-'}/{self.channel}"
 
     def _look_at_band(self, mono: float) -> None:
-        if self.scan:                          # it needs the radios
+        if self.scan or self._used:            # somebody else needs the radios
             self.band.drop()
-            self._checking = None
+            self._checking = self._told = None
             return
-        if not self.held and not self._close and mono >= self._next_calm \
-                and self.band.energy is None:
+        # In an alarm as well, or nobody would notice that the strong signals are gone.
+        if not self.held and (not self._close or self.watch.now in PROVEN) \
+                and mono >= self._next_calm and self.band.energy is None:
             self.band.want(mono)
         if self.band.turn(mono, self.box.board.channel) and self.band.failures:
             # One bad answer can be chance. After the second, do not insist.
             self._next_calm = mono + (CALM_FIRST if self.band.failures == 1 else CALM_EVERY)
         if self._checking is not None and mono >= self._checking:
             self.band.drop()
-            self._end_check()
+            self._end_check(mono, False)
 
-    def _end_check(self) -> None:
+    def _end_check(self, mono: float, good: bool) -> None:
+        """Whoever has asked gets an answer, whatever came of it."""
         self._checking, self._signs_due = None, 0.0
+        found = W.STATES["few"][3] if self.band.fault == "few" else W.NO_ANSWER
+        if good:
+            found = next(f"{s['text']} {s['usual']}" for s in self._signs(mono)
+                         if s["key"] == "strong").strip()
+        now = self.box.now()
+        self._told = mono, W.LOOKED.format(at=W.clock(now, now), found=found)
 
     # ----------------------------------------------------------------------- #
     # one look
@@ -196,7 +215,7 @@ class JamPart(Part):
     def _judge(self, mono: float) -> None:
         look, u, close = self.look, self.usual, self._close
         heard = rules.hearing(look, u)
-        what = self.watch.turn(mono, rules.judge(look, u))
+        what = self.watch.turn(mono, rules.judge(look, u), look.energy is not None)
         hardly = (look.frames or 0) < rules.FEW_FRAMES
         # By the frames alone, a house that everybody has left looks lost as well.
         self._heard.append((
@@ -208,9 +227,12 @@ class JamPart(Part):
                 round(look.energy.share, 3), look.energy.steady]][-jam_book.CALM:]
             self._next_calm = mono + (CALM_EVERY if len(calm) == jam_book.CALM else CALM_FIRST)
             self._renew = True
+        elif look.energy and self.watch.now in PROVEN:
+            self._next_calm = mono + CALM_EVERY
         if self.learned >= NEED_H:
             self._note(what, mono)
-            if self._close and not self.scan and not self.band.wanted \
+            # Only when all is silent can strong signals change the verdict.
+            if heard == "lost" and not self.scan and not self.band.wanted \
                     and self.watch.now not in PROVEN and rules.may_look(self._looks, mono):
                 self._looks.append(mono)
                 self.band.want(mono)
@@ -221,7 +243,8 @@ class JamPart(Part):
         """Write down what has begun, changed or ended."""
         if what == "ends":                     # with the first of the good looks
             self.spells.end(ago=GOOD)
-            self._quiet = mono - GOOD
+            self._quiet = self.box.now() - GOOD
+            self._next_calm = mono             # the last look was made in the disturbance
         elif what:
             signs = [{k: s[k] for k in ("key", "text", "usual")}
                      for s in self._signs(mono) if s["bad"]]
@@ -249,7 +272,7 @@ class JamPart(Part):
             before = self.learned
             self._keep_row(rules.HOUR)
             if before < NEED_H <= self.learned:
-                self.watch, self._quiet = rules.Watch(), mono
+                self.watch = rules.Watch()
             self._save(mono)
 
     def _keep_row(self, least: int) -> None:
@@ -291,7 +314,10 @@ class JamPart(Part):
         missing = self.missing() if self.box.settings.jam else None
         judged = not missing and not self.held and self.learned >= NEED_H
         spell = self.spells.open if judged else None
-        verdict = spell["verdict"] if spell else "clear" if judged and not self.scan else None
+        name = self._name(now)
+        verdict = spell["verdict"] if spell else \
+            "clear" if judged and name in (*W.QUIET, "partly") else None
+        told = self._told if self._told and self.box.mono() - self._told[0] < TOLD else None
         point = home.main(channel) or next((p for p in home.points.values() if p.channel), None)
         own = home.link and home.link.channel or point and point.channel
         signs = self.signs if self.held in MEASURED else []
@@ -302,57 +328,93 @@ class JamPart(Part):
             "learned_h": int(self.learned), "need_h": NEED_H, "signs": signs,
             "summary": W.summary([s["word"] for s in signs]),
             "not_measured": self._not_measured() if not missing and not self.held else "",
-            "todo": list(W.TODO.get(verdict, ())), "last_alarm": self._last_alarm(now),
-            **(missing or self._head(now, own))}
+            "todo": self._todo(name, verdict) if spell else [],
+            "looked": told[1] if told else "", "quiet_since": self._quiet,
+            "hindered": missing["why"] if missing else self._hindered(now, own),
+            "last_alarm": None if spell else self._last_alarm(now),
+            **(missing or self._head(name, now, own))}
 
-    def _head(self, now: float, own: Optional[int]) -> dict:
+    def _todo(self, name: str, verdict: str) -> List[str]:
+        if verdict == "unclear" and name != "again":
+            seen = self.band.seen
+            if not seen or seen[0] < (self.watch.since or 0) or rules.blind(self.usual):
+                return list(W.UNMEASURED)
+        return list(W.TODO[name if name in W.TODO else verdict])
+
+    def _hindered(self, now: float, own: Optional[int]) -> str:
+        """For the report: why "nothing noticed" would say too much, also during a scan."""
+        name = self._plain(now)
+        if name in (*W.QUIET, "learning", "new_place") or self.spells.open:
+            return ""
+        why = self._head(name, now, own)["why"]
+        return why if name == "partly" else W.NO_ALARM.format(why=why)
+
+    def _head(self, name: str, now: float, own: Optional[int]) -> dict:
         """State, level, headline and the sentence below it."""
-        mono = self.box.mono()
-        name = self._name(now, mono)
         state, level, headline, why = W.STATES[name]
         if name == "nothing" and 2 * sum(near for _, near in self._heard) > len(self._heard):
             level = "good"                     # and the own router is heard as well as ever
         s = self.spells.open or self.spells.last()
+        quiet = self._quiet or now
         words = {"ch": self.box.board.channel, "own": own, "n": int(self.learned),
-                 "need": NEED_H, "h": W.quiet_for(mono - self._quiet),
+                 "need": NEED_H, "h": W.quiet_for(now - quiet), "quiet": W.clock(quiet, now),
+                 "seen": W.clock(self.band.looked_at or now, now),
                  "look": W.look(self.band.looked_at, now)}
         if s:
             words.update(at=W.clock(s["from"], now), day=W.clock(s["from"], now, "today"),
                          cause=W.CAUSE.get(s["verdict"], ""),
-                         took=W.took((s["to"] or now) - s["from"]))
+                         took=W.took((s["to"] or now) - s["from"], s["again"]),
+                         what=W.STATES[s["verdict"]][2])
         return {"state": state, "level": level, "headline": headline.format(**words),
                 "why": why.format(**words), "at": self.at or now}
 
-    def _name(self, now: float, mono: float) -> str:
-        """Which of ``W.STATES`` it is: the first that fits."""
-        if self.held in ("off", "start", "silent"):
-            return "off" if self.held == "off" else "start"
-        if self.scan:
-            return "scan_alarm" if self.spells.proven else "scan"
+    def _name(self, now: float) -> str:
+        """Which of ``W.STATES`` is shown."""
+        if self.scan and self.held not in ("off", "start", "silent"):
+            return "scan_alarm" if self.spells.open else \
+                "scan" if self.box.scanning() else "after_scan"
+        return self._plain(now)
+
+    def _plain(self, now: float) -> str:
+        """... if no scan ran: the first that fits."""
         if self.held:
-            return self.held
+            return "start" if self.held == "silent" else self.held
         if self.spells.open:
-            return self.spells.open["verdict"]
+            return self._lasting(self.spells.open["verdict"])
         if self.learned < NEED_H:
             others = (p for k, p in self.book["places"].items() if k != self._here)
             return "new_place" if any(p["rows"] for p in others) else "learning"
         if not self.box.config.esp_active_sweep:
             return "no_sweeps"
-        if self.box.board.resting is False:
+        if self._used:
             return "used"
         if self.band.fault:
             return self.band.fault
+        if rules.blind(self.usual):
+            return "blind"
         heard = [h for h, _ in self._heard]
         if heard.count("deaf") >= rules.NEED and self.look.link:
             return "deaf"
+        if heard.count("router") >= rules.NEED and self.look.link:
+            return "faint"
         if heard.count("worse") >= rules.NEED:
             return "partly"
         s = self.spells.last()
         if s and s is self.spells.rows[-1] and now - s["to"] < OVER_DAY:
             return "over_cut" if s["cut"] else "over"      # nothing was noticed since
-        if not self.box.home().link and self._linked is not None and mono - self._linked < 3600:
-            return "only_box"
+        if not self.box.home().link and self._linked is not None \
+                and self.box.mono() - self._linked < 3600:
+            return "only_box" if self._heard and self._heard[-1][1] else "lost_link"
         return "nothing"
+
+    def _lasting(self, verdict: str) -> str:
+        """A disturbance is over only after a good minute. Until then: what changed in it?"""
+        if [*self.watch.last][-2:] == ["clear", "clear"]:
+            return "again"
+        seen = self.band.seen
+        if verdict == "strong" and seen and not rules.strong(seen[1], self.usual):
+            return "strong_gone"
+        return "not_here" if verdict == "router_off" and not self.ear.met else verdict
 
     def _not_measured(self) -> str:
         """Which signs are missing, and why, in one sentence."""
@@ -371,7 +433,7 @@ class JamPart(Part):
         if s is None:
             return None
         text = (W.LAST_CUT if s["cut"] else W.LAST).format(
-            at=W.clock(s["from"], now, "Today"), took=W.took(s["to"] - s["from"]),
+            at=W.clock(s["from"], now, "Today"), took=W.took(s["to"] - s["from"], s["again"]),
             cause=W.CAUSE[s["verdict"]])
         return {"from": s["from"], "to": s["to"], "verdict": s["verdict"], "text": text}
 
@@ -385,8 +447,10 @@ class JamPart(Part):
             return W.ANSWERS["off"]
         if missing:
             return missing["why"]
-        if self.scan or self.box.scanning():
+        if self.box.scanning():
             return W.ANSWERS["scan"]
+        if self.scan:
+            return W.STATES["after_scan"][3]
         if self.held == "start":
             return W.STATES["start"][3]
         if not self.box.config.esp_active_sweep:
@@ -401,13 +465,16 @@ class JamPart(Part):
         why = self._refusal()
         if why:
             return Answer(False, why)
-        self._checking = self.box.mono() + CHECK
+        self._checking, self._told = self.box.mono() + CHECK, None
         self.band.want(self.box.mono())
         return Answer(True, W.ANSWERS["ok"])
 
     def clock_moved(self, seconds: float) -> None:
         if self.band.looked_at is not None:
             self.band.looked_at += seconds
+        if self._quiet is not None:
+            self._quiet += seconds
+        self._told = None                      # it has a time of day in it
         if self.spells.clock_moved(seconds):
             self._save(self.box.mono())
 

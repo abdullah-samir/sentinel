@@ -24,7 +24,6 @@ from display.report_sheets import below
 NEWS_S = 2.0                                # the longest until the engine shows what was asked
 HEAD_LINES, WHY_LINES = 4, 7                # of the first card; the rest ends in "…"
 ROOM = w.INNER - 15                         # beside the sign of the first card
-OPEN = ("strong", "reserved", "router_off", "unclear")      # verdicts of something that lasts
 
 
 @radio_part
@@ -39,6 +38,8 @@ class JamPanel(RadioPart):
         if v.get("can_look") and not m.readonly:
             out.append(looking() if busy else
                        parts.row("look", "Look now", icon="eye", ok="look", on_ok=self._look))
+        if v.get("looked") and not busy:
+            out.append(parts.text("looked", str(v["looked"])))
         if v.get("todo"):
             out.append(below("todo", "What to do",
                              parts.text("todo", " ".join(map(str, v["todo"][:2])))))
@@ -48,7 +49,7 @@ class JamPanel(RadioPart):
                               on_ok=lambda app: app.open(RadioSheet(Numbers())))]
         if v.get("not_measured"):
             out.append(card("not measured", "Not measured", str(v["not_measured"])))
-        if v.get("last_alarm") and v.get("verdict") not in OPEN:
+        if v.get("last_alarm"):
             out.append(card("last", "Last alarm", str(v["last_alarm"]["text"])))
         if signs and v.get("state") in ("ok", "learning"):
             out.append(parts.text("limits", jam_words.LIMITS))

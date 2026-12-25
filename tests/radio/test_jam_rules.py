@@ -24,7 +24,9 @@ def sweep(passes=12, share=(.0, .0), covered=range(2401, 2481), ok=(True, True),
 
 # --- is Wi-Fi heard? ---------------------------------------------------------------------
 @pytest.mark.parametrize("known, expected", [
-    ({"own": .26, "weaker": .69}, "lost"), ({"own": .26, "weaker": .71}, "router"),
+    ({"own": .26, "weaker": .29}, "lost"), ({"own": .26, "weaker": .31}, "router"),
+    ({"own": .26, "weaker": .1, "frames": 15.1}, "router"),       # the devices go on
+    ({"own": .26, "weaker": .1, "frames": 14.9}, "lost"),
     ({"own": .26}, "lost"), ({"own": .28}, "worse"), ({"own": .62}, "worse"),
     ({"own": .64}, "fine"), ({"weaker": .29}, "lost"), ({"weaker": .31}, "fine"),
     ({"frames": 14.9}, "lost"), ({"frames": 15.1}, "fine"), ({}, None),
@@ -87,21 +89,29 @@ def test_three_bad_looks_of_six_begin_it_and_six_good_ones_end_it():
     w = Watch()
     assert turns(w, "unclear", "clear", "clear", "strong", "clear", "clear") == [""] * 6
     assert w.now == "clear" and w.suspicious
-    assert turns(w, "strong", "strong", at=60) == ["", "begins"]
+    assert turns(w, "strong", "strong", "strong", at=60) == ["", "begins", "changes"]
     assert w.now == "strong" and w.since == 50
     assert turns(w, *["clear"] * 6, at=80) == [""] * 5 + ["ends"]
     assert w.now == "clear" and not w.suspicious
 
 
-def test_a_cause_needs_two_looks_and_stays_until_the_end():
+def test_strong_signals_need_three_looks_in_a_row_and_stay_until_the_end():
     w = Watch()
-    assert turns(w, "unclear", "strong", "router_off") == ["", "", "begins"]
-    assert w.now in ("router_off", "unclear")
-    assert turns(w, "strong") == ["changes"] and w.now == "strong"
+    assert turns(w, "strong", "strong", "router_off") == ["", "", "begins"]
+    assert w.now == "unclear"
+    assert turns(w, "strong", "strong", "unclear", "strong") == [""] * 4     # one was calm
+    assert w.turn(200, "unclear", measured=False) == ""     # nobody looked at the band
+    assert turns(w, "strong", "strong") == ["", "changes"] and w.now == "strong"
     assert turns(w, "reserved", "reserved", "unclear") == [""] * 3 and w.now == "strong"
 
 
-def test_twelve_looks_an_hour_and_then_two_in_five_minutes():
+def test_a_reserved_channel_needs_two_looks():
+    w = Watch()
+    assert turns(w, "unclear", "unclear", "reserved", "reserved") == ["", "", "begins", "changes"]
+    assert w.now == "reserved"
+
+
+def test_twelve_looks_an_hour_and_then_enough_for_a_proof_now_and_then():
     times = []
     for now in range(0, 7200, 10):
         if rules.may_look(times, now):
@@ -109,7 +119,8 @@ def test_twelve_looks_an_hour_and_then_two_in_five_minutes():
     first, second = ([t for t in times if a <= t < a + 3600] for a in (0, 3600))
     assert first[:12] == list(range(0, 120, 10))
     assert len(first) <= 36 and len(second) <= 36
-    assert all(b - a >= 290 for a, b in zip(first[12:], first[14:]))
+    assert all(b - a >= 440 for a, b in zip(first[12:], first[15:]))
+    assert first[14] - first[12] <= 20
 
 
 # --- the small radios --------------------------------------------------------------------
@@ -206,6 +217,8 @@ def test_the_words_for_what_is_heard(own, frames, words):
     signs = by_key(look(own=own, frames=frames), USUAL, None, 6, True)
     assert (signs["router"]["word"], signs["heard"]["word"]) == words
     assert signs["router"]["bad"] is (words[0] != "usual")
+    assert signs["router"]["usual"] == "Under 63% is unusual."
+    assert signs["heard"]["usual"] == "Under 15 is unusual."
 
 
 def test_strong_signals_count_only_when_wifi_is_gone():
@@ -214,7 +227,7 @@ def test_strong_signals_count_only_when_wifi_is_gone():
     both = by_key(look(**LOST), USUAL, FULL, 6, True)["strong"]
     assert both["bad"] and both["about"] != W.ALONE and "channel 6" in both["about"]
     narrow = by_key(look(**LOST), USUAL, Energy(.2, 4), 6, True)["strong"]
-    assert narrow["value"] == "4 MHz" and narrow["usual"] == "Usually up to 1 MHz."
+    assert narrow["value"] == "4 MHz" and narrow["usual"] == "3 MHz or more is unusual."
 
 
 def test_numbers_have_no_decimals_and_an_end():

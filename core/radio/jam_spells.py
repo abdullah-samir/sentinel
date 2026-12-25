@@ -35,11 +35,6 @@ class Spells:
             if s["told"] and not s["over"]:
                 self._due.append((mono + MERGE, s))
 
-    @property
-    def proven(self) -> Optional[dict]:
-        """The disturbance that lasts now, if its cause was measured."""
-        return self.open if self.open and self.open["verdict"] in PROVEN else None
-
     def last(self) -> Optional[dict]:
         """The newest with a measured cause that is over."""
         return next((s for s in reversed(self.rows) if s["to"] is not None
@@ -49,12 +44,12 @@ class Spells:
         """Something is wrong, and was already ``ago`` seconds before."""
         now, s = self.box.now(), self.rows[-1] if self.rows else None
         if s and self._goes_on(s, verdict, now):
-            s.update(to=None, cut=False, over=False)
+            s.update(to=None, cut=False, over=False, again=s["again"] or not s["cut"])
             self._old_to = [o for o in self._old_to if o is not s]
             self._due = [d for d in self._due if d[1] is not s]
         else:
             s = {"from": round(now - ago, 1), "to": None, "verdict": verdict, "cut": False,
-                 "told": False, "over": False, "scan": scan, "signs": signs}
+                 "told": False, "over": False, "scan": scan, "again": False, "signs": signs}
             self.rows.append(s)
         self.open = s
 
@@ -105,7 +100,7 @@ class Spells:
         for s in ripe:
             s["over"] = True
             title = W.JAM_OVER_CUT if s["cut"] else W.JAM_OVER.format(
-                took=W.took(s["to"] - s["from"]))
+                took=W.took(s["to"] - s["from"], s["again"]))
             self.box.event("jam", "jam_over", "note", title,
                            **{"from": s["from"], "to": s["to"], "cut": s["cut"]})
         return bool(ripe)

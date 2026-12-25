@@ -16,6 +16,7 @@ from core.radio.link import Reading
 
 YOUNG = 15.0                               # seconds
 LINK = 8.0                                 # ... for a reading of the connection, one a second
+ROUND = 15_000                             # ms; a round of beacons comes every ten seconds
 UNLINKED = 99999                           # ms: no frame at all, the connection is lost
 
 
@@ -28,6 +29,9 @@ class Ear:
         self._count: Tuple[float, Optional[tuple]] = (-YOUNG, None)
         self._tally: Tuple[float, Dict[str, beacons.Tally], bool] = (-YOUNG, {}, False)
         self._meter = beacons.Meter()
+        self._up = 0                       # the board's time of the last whole round of beacons
+        self.met = False                   # an own access point was heard, or connected, since
+        #                                    the start: before that we may be anywhere
         self._intervals: Deque[int] = deque(maxlen=30)     # of the own router's beacons
         self._own_dbm: Optional[int] = None
         self._link: Deque[Tuple[float, Optional[int]]] = deque(maxlen=5)
@@ -54,7 +58,13 @@ class Ear:
             self._count = mono, rules.reserved(said.ms, said.nav_ms, said.rts, said.cts,
                                                said.ctrl)
         elif isinstance(said, protocol.Beacons):
-            self._tally = mono, self._meter.feed(self._honest(said)), said.more > 0
+            points = self.box.home().points
+            self.met = self.met or any(p.heard and p.bssid in points for p in said.points)
+            tally = self._meter.feed(self._honest(said))
+            if tally:                      # {} until all lines of a round are there
+                late, self._up = said.uptime_ms - self._up > ROUND, said.uptime_ms
+                if not late:               # else a round got lost, and its beacons with it
+                    self._tally = mono, tally, said.more + len(said.points) > len(tally)
 
     def _honest(self, said: protocol.Beacons) -> protocol.Beacons:
         """With the own router's interval that was seen most often: one forged beacon with a

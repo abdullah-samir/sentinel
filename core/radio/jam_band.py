@@ -13,7 +13,8 @@ from typing import List, Optional, Tuple
 from core.radio import band, jam_rules as rules
 
 SWEEP = 12                                 # passes of one question, the most the engine lets
-QUESTIONS = 3                              # that are answered; more are not asked for one look
+QUESTIONS = 3                              # are asked for one look at most, answered or not
+GIVE_UP = 60.0                             # seconds: nobody lets us ask, so the look has failed
 KEPT = 12                                  # sweeps
 WAIT, WAIT_MOST = 3.0, 6.0                 # seconds for somebody else's sweeps, before we ask
 
@@ -68,7 +69,8 @@ class BandEye:
             return False
         near = rules.newest(self._sweeps, mono)
         # The last answer and its sweep may come by two ways, one a moment after the other.
-        if near or self._answers >= QUESTIONS and mono - self._answered >= 1.0:
+        if near or self._answers >= QUESTIONS and mono - self._answered >= 1.0 \
+                or mono - self._began >= GIVE_UP:
             self._judge(near, mono, channel)
             self.drop()
             return True
@@ -79,11 +81,11 @@ class BandEye:
                 self._asking = False
         return False
 
-    def _come(self, frame: Optional[dict], _why: str) -> None:
+    def _come(self, _frame: Optional[dict], _why: str) -> None:
+        """Also "no answer" is one, or a silent board would be asked for ever."""
         self._asking = False
-        if frame is not None:
-            self._answers += 1
-            self._answered = self.box.mono()
+        self._answers += 1
+        self._answered = self.box.mono()
 
     def _judge(self, near: list, mono: float, channel: int) -> None:
         energy = rules.energy(near, channel) if near else None

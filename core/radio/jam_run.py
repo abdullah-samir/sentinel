@@ -85,9 +85,13 @@ def _listened(rows: Sequence[dict], since: float, until: float) -> int:
 
 
 def _since(config, began: float) -> float:
-    """The end of the newest scan that has such a record, else a day before this one."""
+    """How far the newest record speaks, else a day before this scan. That is a while before the
+    end of its scan: what happened in between nobody has told yet."""
     last = record.newest(config, "jam")
-    return min(began, max(last[1], began - BACK)) if last else began - DAY
+    if not last:
+        return began - DAY
+    told = min(last[1], files.number(last[2].get("until"), last[1]))
+    return min(began, max(told, began - BACK))
 
 
 def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict:
@@ -102,12 +106,15 @@ def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict
     return {
         "state": view["state"], "why": view["why"], "headline": view["headline"],
         "level": view["level"], "since": since, "until": now,
-        **{k: view.get(k) for k in ("verdict", "channel", "learned_h", "need_h")},
+        **{k: view.get(k) for k in ("verdict", "channel", "learned_h", "need_h",
+                                 "quiet_since")},
+        "hindered": view.get("hindered") or "",
         "signs": view.get("signs") or [], "not_measured": view.get("not_measured") or "",
         "began": began,
         "listened_s": [_listened(diary, began, now), _listened(diary, since, now)],
         "disturbed_s": round(sum(lasted[v] for v in STILL)),
-        "silent_s": round(lasted["unclear"]),
-        "spells": [{**{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts", "signs")},
+        "silent_s": round(lasted["unclear"]), "off_s": round(lasted["router_off"]),
+        "spells": [{**{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts", "again",
+                                          "signs")},
                     "in_run": s["to"] > began} for s in found[-SPELLS:]],
         "steps": [_named(m) for m in steps_hit(step_times(steps, began, now), inside)]}

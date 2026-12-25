@@ -80,11 +80,11 @@ def test_every_state_is_drawn_inside_its_boxes_from_top_to_bottom(name):
 @pytest.mark.parametrize("name", ORDINARY)
 def test_nothing_of_the_view_is_cut_or_left_out(name):
     v = VIEWS[name]
-    wanted = [v["headline"], v["why"], *v.get("todo", ())[:2], v.get("not_measured", "")]
+    wanted = [v["headline"], v["why"], *v.get("todo", ())[:2], v.get("not_measured", ""),
+              v.get("looked", "")]
     for s in v.get("signs", ()):
         wanted += [s["name"], s["word"] or s["value"]]
-    if v.get("last_alarm") and v.get("verdict") not in ("strong", "reserved", "router_off",
-                                                        "unclear"):
+    if v.get("last_alarm"):
         wanted.append(v["last_alarm"]["text"])
     text = said(JamPanel, name)
     assert [t for t in wanted if squeezed(t) not in text] == []
@@ -100,6 +100,9 @@ def test_from_top_to_bottom():
     assert names(VIEWS["strong"]) == ["head", "look", "todo", "signs", "numbers", "not measured",
                                       "limits"]
     assert names({**VIEWS["nothing"], "signs": []}) == ["head", "look", "not measured"]
+    assert names(VIEWS["strong_gone"]) == ["head", "look", "looked", "todo", "signs", "numbers",
+                                           "limits"]
+    assert "looked" not in names({**VIEWS["strong_gone"], "checking": True})
     assert names(VIEWS["scan"]) == ["head", "last"]
     assert names(VIEWS["scan_alarm"]) == ["head", "todo"]
     assert names(VIEWS["used"]) == ["head", "signs", "numbers", "not measured", "last"]

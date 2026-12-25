@@ -28,10 +28,12 @@ from tests.radio.helpers import START, Lab, sim, stats_store
 
 NOW = START + 68 * 60                      # the scan began at START, 08:00, and the step runs now
 MIN, H = 60.0, 3600.0
+QUIET = START - 30 * MIN                   # since then an alarm was possible, and there was none
+NOTHING = words.REPORT["nothing"].format(at="07:30")
 HEARD = {"key": "heard", "text": "3 messages a second on channel 6, of all networks.",
-         "usual": "Usually 30 or more."}
+         "usual": "Under 9 is unusual."}
 STRONG = {"key": "strong", "text": "Strong signals 97% of the time on channel 6.",
-          "usual": "Usually up to 8%."}
+          "usual": "Over 63% is unusual."}
 STEPS = [{"module": "red.recon_nmap", "status": "ran", "seconds": 1200.0, "chain_seconds": 600.0},
          {"module": "red.wifi_scan", "status": "skipped", "seconds": 0.0, "chain_seconds": 0.0},
          {"module": "blue.esp_sensor", "status": "ran", "seconds": 1500.0, "chain_seconds": 0.0},
@@ -72,7 +74,8 @@ class Box:
         """The engine shows this now. By default the alarm rests during the scan, as it does."""
         view = {"state": "waiting", "why": words.STATES["scan"][3], "level": "none",
                 "headline": "Paused by a scan", "verdict": None, "channel": 6, "learned_h": 6,
-                "need_h": 6, "signs": [], "not_measured": words.NO_ADDITION, **view}
+                "need_h": 6, "signs": [], "not_measured": words.NO_ADDITION,
+                "quiet_since": QUIET, "hindered": "", **view}
         files.make_live(self.config)
         files.write_json(files.live_dir(self.config) / "live.json", {
             "at": at, "pid": os.getpid(), "slot": None,
@@ -174,7 +177,7 @@ def test_nothing_happened(box, caplog):
     assert run["findings"] == []
     assert "jam_check: 0 disturbances, listened 68 of 68 min" in caplog.text
     part, _html, _text = shown(run)
-    assert part["lead"] == words.REPORT["nothing"] and part["level"] == "none"
+    assert part["lead"] == NOTHING and part["level"] == "none"
     assert part["rows"] == [] and words.NO_ADDITION in part["notes"]
     assert {k: plain(v) for k, v in part["facts"]} == {
         "Listened": "1 h 8 min of this scan, 11 h 8 min in all since Thu 08:00",
@@ -189,7 +192,7 @@ def test_a_disturbance_before_the_scan(box):
     assert plain(found["title"]) == "The Wi-Fi was disturbed for 4 min"
     assert found["detail"].startswith("From 06:30 to 06:34 the box heard almost no Wi-Fi. "
                                       "3 messages a second on channel 6, of all networks. "
-                                      "Usually 30 or more. Strong signals 97%")
+                                      "Under 9 is unusual. Strong signals 97%")
     assert found["detail"].endswith(words.FINDING["before"])
     assert found["evidence"] == (
         "verdict=strong from=2027-01-15T06:30:00Z to=2027-01-15T06:34:00Z spells=1. "
@@ -229,7 +232,7 @@ def test_a_disturbance_that_ended_as_the_scan_began_names_no_step(box):
 
 def test_a_disturbance_whose_signs_were_lost_still_reads_well(box):
     (found,) = box.live().diary().spells(spell(-90, -86, signs=[{"key": "x"}])).run()["findings"]
-    assert "almost no Wi-Fi. Many things do that" in found["detail"]
+    assert "almost no Wi-Fi. Some ordinary devices" in found["detail"]
 
 
 def test_a_disturbance_of_a_blink_is_not_called_nothing(box):
@@ -254,7 +257,8 @@ def test_an_end_that_nobody_heard_is_called_unknown(box):
                                     spell(-150, -145, "reserved", cut=True)).run()
     (found,) = run["findings"]
     assert found["title"] == "The Wi-Fi was disturbed at 04:40"
-    assert found["detail"].startswith("From 04:40 to an unknown time the box heard")
+    assert found["detail"].startswith(
+        "The end is not known, but from 04:40 on the box heard")
     assert "to=unknown" in found["evidence"]
     part, _html, _text = shown(run)
     assert [plain(r[1]) for r in part["rows"]] == ["5 min or more", "not known"]
@@ -281,7 +285,7 @@ def test_silence_without_a_cause_is_no_finding(box):
 
 
 @pytest.mark.parametrize("verdict, level", [("reserved", "warn"), ("router_off", "none"),
-                                            ("unclear", "none")])
+                                            ("unclear", "warn")])
 def test_what_is_not_strong_stands_in_the_table_only(box, verdict, level):
     run = box.live().diary().spells(spell(-90, -80, verdict)).run()
     assert run["findings"] == []
@@ -307,12 +311,40 @@ def test_nobody_listened(box):
     assert "Channel" not in dict(part["facts"])
 
 
-def test_small_receivers_that_did_not_work_are_named(box):
-    """Silence was still noticed, but nothing could have been called a disturbance."""
-    why = words.STATES["broken"][3]
-    run = box.live(state="unavailable", why=why, headline="No alarm possible now").diary().run()
-    part, _html, _text = shown(run)
-    assert part["lead"] == words.REPORT["nothing"] and part["notes"][-1] == why
+def test_small_radios_that_did_not_work_are_named(box):
+    """In a scan the alarm is always "paused", so the reason has a place of its own."""
+    why = words.NO_ALARM.format(why=words.STATES["broken"][3])
+    part, _html, _text = shown(box.live(hindered=why, quiet_since=None).diary().run())
+    assert part["lead"] == why and part["level"] == "none"
+
+
+def test_nothing_is_said_only_of_the_time_in_which_it_watched(box):
+    lead = shown(box.live(quiet_since=START + 50 * MIN).diary().run())[0]["lead"]
+    assert lead == words.REPORT["part"].format(at="08:50")
+    lead = shown(box.live(quiet_since=START - 90 * H).diary().run())[0]["lead"]
+    assert lead == words.REPORT["nothing"].format(at="Thu 08:00")      # what this record covers
+
+
+def test_silent_hours_before_the_scan_are_told(box):
+    part, _html, _text = shown(box.live().diary().spells(spell(-150, -30, "unclear")).run())
+    assert part["level"] == "warn"
+    assert plain(part["lead"]).startswith("Before this scan almost no Wi-Fi was heard for 2 h.")
+
+
+def test_a_router_that_was_off_while_the_scan_ran_is_told(box):
+    part, _html, _text = shown(box.live().diary().spells(spell(5, 45, "router_off")).run())
+    assert part["level"] == "warn"
+    assert plain(part["lead"]).startswith("The router was not heard for 40 min while this scan")
+
+
+def test_quiet_minutes_in_a_disturbance_are_not_called_disturbed(box):
+    run = box.live().diary().spells(spell(-120, -13, again=True)).run()
+    (found,) = run["findings"]
+    assert plain(found["title"]) == "The Wi-Fi was disturbed for 1 h 47 min, on and off"
+    assert found["detail"].startswith("From 06:00 to 07:47, with pauses, the box heard")
+    assert plain(shown(run)[0]["rows"][0][1]) == "1 h 47 min, on and off"
+    (found,) = box.spells(spell(-120, -119.9)).run()["findings"]
+    assert found["detail"].startswith("At 06:00 the box heard")
 
 
 def test_an_earlier_disturbance_does_not_say_that_the_scan_was_undisturbed(box):
@@ -326,7 +358,7 @@ def test_an_earlier_disturbance_does_not_say_that_the_scan_was_undisturbed(box):
 def test_a_short_scan_that_was_listened_to_is_not_called_unheard(box, monkeypatch):
     monkeypatch.setattr(jam_check, "_now", lambda: START + 40)
     part, _html, _text = shown(box.live(at=START + 40).diary().run())
-    assert part["lead"] == words.REPORT["nothing"]
+    assert part["lead"] == NOTHING
 
 
 def test_a_clock_that_was_set_back_during_the_scan_costs_nothing(box, monkeypatch):
@@ -416,6 +448,15 @@ def test_a_disturbance_is_told_by_one_scan_only(box):
     assert box.spells(spell(-100, -96)).run()["findings"]  # between them: nobody told it yet
 
 
+def test_a_disturbance_after_the_step_of_the_last_scan_is_told(box):
+    """That step spoke until 06:05, and its scan went on until 06:12."""
+    box.live().diary()
+    _saved(box.config, "2027-01-15_06-00_full_1", START - 2 * H, START - 1.8 * H,
+           radio={"jam": {"state": "ok", "until": START - 2 * H + 5 * MIN}})
+    assert box.spells(spell(-113, -109)).run()["findings"]
+    assert box.spells(spell(-119, -117)).run()["findings"] == []
+
+
 def test_a_busy_band_beside_no_disturbance_is_explained(box):
     busy = {"module": "blue.esp_sensor", "type": "rf_wideband_activity", "severity": "medium"}
 
@@ -427,7 +468,7 @@ def test_a_busy_band_beside_no_disturbance_is_explained(box):
         return next(s for s in sections(run) if s["key"] == "jam")["lead"]
     quiet = box.live().diary().run()
     assert words.REPORT["energy"] not in shown_lead(copy.deepcopy(quiet))
-    assert lead(quiet) == f"{words.REPORT['nothing']} {words.REPORT['energy']}"
+    assert lead(quiet) == f"{NOTHING} {words.REPORT['energy']}"
     assert lead(box.spells(spell(-90, -86)).run()).endswith(words.REPORT["energy"])
     assert words.REPORT["energy"] not in lead(box.spells(spell(20, 23, "unclear")).run())
 
@@ -475,7 +516,7 @@ def test_a_damaged_file_of_the_alarm_costs_only_itself(box):
     path = jam_book.path(box.config)
     path.write_text(path.read_text()[:120])
     run = box.run()
-    assert run["findings"] == [] and shown(run)[0]["lead"] == words.REPORT["nothing"]
+    assert run["findings"] == [] and shown(run)[0]["lead"] == NOTHING
 
 
 def test_an_error_costs_the_scan_nothing(box, monkeypatch, caplog):

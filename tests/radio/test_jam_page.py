@@ -25,9 +25,10 @@ EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
 READONLY = "Read-only mode. It looks by itself every 15 minutes."
 AIR = "What is it? The live picture of the air may name it."
 FILL = {"ch": 6, "own": 11, "h": "5 h", "look": "Last look at 14:02.", "day": "today 13:20",
-        "at": "14:02", "took": "4 min", "cause": "Strong signals", "n": 3, "need": 6}
-SILENT = {"start", "scan", "scan_alarm", "carried", "channel", "off"}       # nothing is judged
-NO_LOOK = {"start", "scan", "scan_alarm", "off", "used", "no_sweeps"}
+        "at": "14:02", "took": "4 min", "cause": "Strong signals", "n": 3, "need": 6,
+        "quiet": "13:24", "seen": "14:07", "what": "Nothing heard, reason unclear"}
+SILENT = {"start", "scan", "after_scan", "scan_alarm", "carried", "channel", "off"}       # nothing is judged
+NO_LOOK = {"start", "scan", "after_scan", "scan_alarm", "off", "used", "no_sweeps"}
 VERDICTS = ("strong", "reserved", "router_off", "unclear")
 
 
@@ -223,7 +224,7 @@ def test_what_a_sign_is_stands_there_once(section):
     part, _, _ = section(VIEWS["energy"])
     heard, strong = place(part, "signs")[2]
     assert text(heard) == ("Wi-Fi heard usual 62 messages a second on channel 6, of all networks. "
-                           "Usually 30 or more.")
+                           "Under 30 is unusual.")
     assert text(strong).endswith(W.ALONE) and "jam-odd" not in strong[2][1][1]["class"]
 
 
@@ -405,10 +406,12 @@ def test_look_now_asks_once_and_keeps_its_place(section):
       button.click(); button.click(); await settle(); button.click(); seen.push(now());
       send(D.checking); later(3000); button.click(); seen.push(now());
       send(D.calm); seen.push(now());
+      send({ ...D.calm, looked: "Looked at 14:07." }); seen.push([acts.children[1].textContent]);
       send(D.scan); seen.push(acts.hidden);
       console.log(JSON.stringify([seen, asked]));""", tree=section(VIEWS["nothing"])[1],
                      checking=VIEWS["checking"], calm=VIEWS["nothing"], scan=VIEWS["scan"])
-    (first, *states, hidden), asked = out
+    (first, *states, looked, hidden), asked = out
+    assert looked == ["Looked at 14:07."]           # the answer stands where the hint was
     assert first == [False, "Look nowTakes about 15 seconds. It only listens."] and hidden
     free, busy = ["Look now", "false", False, True], ["Looking", "true", False, True]
     assert states == [free, busy, busy, free]
@@ -447,7 +450,7 @@ def test_before_the_engine_runs_the_words_of_the_server_stay(section):
       const el = load(D.tree);
       console.log(JSON.stringify([place(el, "headline").textContent, place(el, "acts").hidden]));
       """, tree=tree)
-    assert out == ["Not available", True] and said.startswith("Not available")
+    assert out == ["Not running", True] and said.startswith("Not running")
 
 
 @needs_node

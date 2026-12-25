@@ -3,13 +3,15 @@
 
     {"v": 1, "at": epoch of this writing,
      "places": {"<own router's BSSID, or ->/<channel>": {"at", "rows": [...], "calm": [...]}},
-     "spells": [{"from", "to", "verdict", "cut", "told", "over", "scan", "signs": [...]}]}
+     "spells": [{"from", "to", "verdict", "cut", "told", "over", "scan", "again",
+                 "signs": [...]}]}
 
 A *row* is one hour of calm listening: how many looks (``n``), the lowest usual ``frames`` a
 second and share of the ``own`` router's beacons, and in ``peak`` the highest energy, reserved
 time and length of one reservation (nothing reads that yet: it is for setting the limits by a
 real week). A *spell* is one disturbance; ``to`` None means that it lasts, ``cut`` that its end
-is not known, ``told`` and ``over`` that the history has its beginning and its end.
+is not known, ``told`` and ``over`` that the history has its beginning and its end, ``again``
+that there were quiet minutes in it.
 
 The part writes the file, a scan reads it. Both take it through :func:`clean`, so a damaged
 row costs only itself and a damaged file is an empty one. No address of a stranger is in it.
@@ -107,4 +109,4 @@ def _spell(raw: Any) -> Optional[dict]:
                          for s in _list(raw.get("signs"))[:len(W.SIGNS)]
                          if isinstance(s, dict) and s.get("key") in W.SIGNS]
     return {"from": begin, "to": end, "verdict": raw["verdict"], "signs": signs,
-            **{k: raw.get(k) is True for k in ("cut", "told", "over", "scan")}}
+            **{k: raw.get(k) is True for k in ("cut", "told", "over", "scan", "again")}}

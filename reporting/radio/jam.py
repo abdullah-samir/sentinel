@@ -4,8 +4,9 @@ the last one, and how long did the box listen? ``blue.jam_check`` wrote the reco
 ``core/radio/jam_run.py``; the sentences are those of ``core/radio/jam_words.py``, so the report
 says the same as the panel and the page.
 
-"Nothing noticed" is never good news here (the level is "none"): beside it stands how long the
-box listened. A run file can be damaged or made by hand, so every value is checked.
+"Nothing noticed" is never good news here (the level is "none"): it is said only of the time in
+which an alarm was possible, and beside it stands how long the box listened. A run file can be
+damaged or made by hand, so every value is checked.
 """
 from __future__ import annotations
 
@@ -38,20 +39,38 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
 
 def _lead(data: dict, until: Optional[float], spells: List[dict],
           run: dict) -> Tuple[str, str]:
-    """(level, what to say first). Whoever did not listen, or did not know yet what is usual
-    here, cannot say that nothing happened while the scan ran: so these two come before that."""
-    disturbed, silent = _seconds(data.get("disturbed_s")), _seconds(data.get("silent_s"))
+    """(level, what to say first). Whoever did not listen, did not know yet what is usual here,
+    or could not have raised an alarm cannot say that nothing happened while the scan ran: so
+    these come before that."""
+    disturbed, silent, off = (_seconds(data.get(k)) for k in ("disturbed_s", "silent_s", "off_s"))
+    quiet = _time(data.get("quiet_since"))
     if disturbed > 0:
-        return "bad", SAY["during"].format(took=words.took(disturbed))
-    if silent >= SHORT:
+        again = any(s["again"] and s["in_run"] and s["verdict"] in words.CAUSE for s in spells)
+        return "bad", SAY["during"].format(took=words.took(disturbed, again))
+    least = SHORT if quiet else 1          # what still lasts is told however short it is
+    if silent >= least:
         return "warn", SAY["silent"].format(took=words.took(silent))
+    if off >= least:
+        return "warn", SAY["off"].format(took=words.took(off))
     earlier = sum(s["verdict"] in words.CAUSE for s in spells)       # none of them fell into it
     level, (learned, need) = "warn" if earlier else "none", _hours(data)
     if _nobody(data, until):
         return level, f"{SAY['nobody']} {_trouble(data)}".strip()
     if learned < need:
         return level, SAY["learning"].format(n=learned, need=need)
-    said = SAY["before"].format(n=words.times(earlier)) if earlier else SAY["nothing"]
+    if _text(data.get("hindered")):
+        return level, _text(data["hindered"])
+    before = sum(s["to"] - s["from"] for s in spells if s["verdict"] == "unclear")
+    if earlier:
+        said = SAY["before"].format(n=words.times(earlier))
+    elif before >= SHORT:
+        level, said = "warn", SAY["silent_before"].format(took=words.took(before))
+    elif quiet and until:
+        began = _time(data.get("began")) or until
+        said = SAY["part" if quiet > began + SHORT else "nothing"].format(
+            at=words.clock(max(quiet, _time(data.get("since")) or quiet), until))
+    else:
+        return level, f"{SAY['nobody']} {_trouble(data)}".strip()
     if _busy_band(run) and not any(s["in_run"] for s in spells):
         said += " " + SAY["energy"]        # else two parts of one report contradict each other
     return level, said
@@ -99,10 +118,10 @@ def _length(spell: dict) -> str:
     box did not hear its end."""
     seconds = spell["to"] - spell["from"]
     if spell["lasts"]:
-        return f"{words.took(seconds)} so far"
+        return f"{words.took(seconds, spell['again'])} so far"
     if spell["cut"]:
         return "not known" if seconds < 60 else f"{words.took(seconds)} or more"
-    return words.took(seconds)
+    return words.took(seconds, spell["again"])
 
 
 # --------------------------------------------------------------------------- #
@@ -118,7 +137,7 @@ def _spells(data: dict, until: Optional[float]) -> List[dict]:
         began, end = _time(s.get("from")), _time(s.get("to"))
         if began and end and began <= end:
             out.append({"from": began, "to": end, "verdict": s["verdict"],
-                        **{k: s.get(k) is True for k in ("cut", "lasts", "in_run")}})
+                        **{k: s.get(k) is True for k in ("cut", "lasts", "in_run", "again")}})
     return sorted(out, key=lambda s: -s["from"])
 
 

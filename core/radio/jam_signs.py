@@ -3,8 +3,9 @@
 
 A sign is what was measured, beside what is usual here: ``{"key", "name", "word", "value",
 "text", "usual", "about", "bad"}``. What was not measured is left out, never shown as zero.
-``word`` and ``usual`` are "" while there is nothing to compare with. ``bad`` is what speaks
-for a disturbance; strong signals alone do not, as long as Wi-Fi is heard.
+``usual`` names the limit, so that word and number never contradict each other; it and ``word``
+are "" while there is nothing to compare with. ``bad`` is what speaks for a disturbance; strong
+signals alone do not, as long as Wi-Fi is heard.
 """
 from __future__ import annotations
 
@@ -38,18 +39,20 @@ def make(look: rules.Look, usual: rules.Usual, seen: Optional[rules.Energy], cha
 
     if look.frames is not None:
         word = _word(look.frames, usual.frames, rules.FEW_FRAMES, _HEARD) if compared else ""
-        add("heard", _number(look.frames), _number(usual.frames), word,
+        add("heard", _number(look.frames), _number(rules.LOST * (usual.frames or 0)), word,
             word in ("little", "none"))
     if look.own is not None:
         word = _word(look.own, usual.own, rules.OWN_LEAST, _ROUTER) if compared else ""
-        add("router", _percent(look.own), _percent(usual.own), word, word not in ("", "usual"))
+        add("router", _percent(look.own), _percent(rules.WORSE * (usual.own or 0)), word,
+            word not in ("", "usual"))
     if seen is not None:
         many = compared and rules.strong(seen, usual)
         word = "" if not compared or usual.energy is None else "many" if many else "usual"
         if many and not rules.filled(seen, usual):
-            add("strong", str(seen.steady), str(usual.steady), word, heard == "lost", "narrow")
+            add("strong", str(seen.steady), str(usual.steady + 2), word, heard == "lost", "narrow")
         else:
-            add("strong", _percent(seen.share), _percent(usual.energy), word,
+            free = 1 - (usual.energy or 0)
+            add("strong", _percent(seen.share), _percent(1 - free * (1 - rules.FILLED)), word,
                 many and heard == "lost")
     if look.reserved is not None:
         much = compared and rules.much(look.reserved)
