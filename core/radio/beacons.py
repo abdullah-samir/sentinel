@@ -9,8 +9,8 @@ upper limit for everything else.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Dict, Optional
+from dataclasses import dataclass, replace
+from typing import Dict, List, Optional
 
 from core.radio import protocol
 
@@ -37,11 +37,22 @@ class Meter:
     def __init__(self) -> None:
         self._up: Optional[int] = None
         self._known: Dict[str, int] = {}   # BSSID -> its interval, of those heard before
+        self._round: List[protocol.Beacons] = []       # the lines of a round so far
 
     def feed(self, said: protocol.Beacons) -> Dict[str, Tally]:
-        """``{BSSID: Tally}`` for the time since the line before; {} for the first one. An
-        access point that is not in the list any more was not heard, unless the list was
-        full."""
+        """``{BSSID: Tally}`` for the time since the round before; {} for the first one, and
+        until all lines of a round are there. An access point that is not in the list any more
+        was not heard, unless the list was full."""
+        if said.of > 1:
+            if self._round and self._round[0].uptime_ms != said.uptime_ms:
+                self._round = []           # a line of the last round got lost
+            self._round.append(said)
+            if len({b.part for b in self._round}) < said.of:
+                return {}
+            points = {p.bssid: p for b in self._round for p in b.points}
+            self._round = []
+            said = replace(said, points=tuple(points.values()), part=0, of=1,
+                           more=max(0, said.more + len(said.points) - len(points)))
         ms = said.uptime_ms - self._up if self._up is not None else 0
         self._up = said.uptime_ms
         listed = {p.bssid: p for p in said.points}

@@ -38,7 +38,7 @@ from core.radio.adapter import NoAdapter
 from core.radio.parts import NO_BOARD, Answer, Part, complete, discover
 from core.radio.presence import Presence
 from core.readiness import active_run
-from core.scope import is_scannable_host, parse_scope, this_network
+from core.scope import HostFilter, parse_scope, this_network
 from core.state import boot_id
 
 log = logging.getLogger("sentinel.radio")
@@ -54,6 +54,7 @@ RETRY = 60.0                               # a part that has failed is left alon
 WAITING_MAX = 4000                         # lines; more than a minute of a busy board
 JOBS_MAX = 6
 SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
+KEEP_ON = 300.0                            # without a command for 15 minutes it goes off
 ANSWER_IN = 3.0                            # its status follows every command of the addition
 OWN_MAX = 4                                # own access points that the addition remembers
 FAULT_WITHIN = 90.0                        # a restart so soon after that is its fault ...
@@ -83,7 +84,8 @@ class Board:
         self.fault = ""                                # why the addition is left switched off
         self.channel: Optional[int] = None
         self.restarts = 0
-        self.dropped = 0                               # frames that the old firmware lost
+        self.dropped: Optional[int] = None             # frames that the old firmware lost; None:
+        #                                                it has not said since it was connected
         self._uptime: Optional[int] = None             # the board's, by its latest line
         self.waves = False                             # did it measure waves when it restarted?
 
@@ -352,14 +354,15 @@ class Engine:
         self._failing: Dict[str, float] = {}           # part -> when it is tried again
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
         self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
-                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0}
+                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0}
         self._settings_mark: Optional[int] = -1
         self._complained: Dict[str, float] = {}
         self._needs: set = set()                       # the parts that need the addition
         self._switched: Optional[float] = None         # when it was last told to go on
         self._faults = 0                               # restarts that followed at once
-        self._dropped = 0                              # frames lost when it was switched on
+        self._dropped: Optional[int] = None            # frames lost when it was switched on
         self._allowed: List[str] = []                  # networks that may get a ping
+        self._may: Tuple[Optional[list], Optional[HostFilter]] = (None, None)      # for them
         self._sweeping = ""                            # who has the nRF24 radios now ...
         self._swept = ""                               # ... had them last ...
         self._refused: Dict[str, float] = {}           # ... and was refused, when
@@ -457,10 +460,9 @@ class Engine:
             name, done, result, error = self._finished.get()
             self._jobs.pop(name, None)
             self._guard(done, result, error)
-        if self.board.restarts > restarts:
-            self.presence.forget()
         self._switch(mono, self.board.restarts > restarts)
         self._follow(mono)
+        self.pinger.turn(mono)
         self._send_next()
         self._look_around(now, mono)
         while not self._asked.empty():
@@ -473,9 +475,10 @@ class Engine:
 
     def close(self) -> None:
         self.pinger.end()
-        for p in self.parts.values():
-            self._run(p, "stop")
-        self._guard(self.diary.save)
+        if self._begun:                                # else there is nothing to write yet, and
+            for p in self.parts.values():              # what was written before must stay
+                self._run(p, "stop")
+            self._guard(self.diary.save)
         if self._folder:
             files.unlink(self._folder / "live.json")
             files.unlink(self._folder / "pulse.json")
@@ -572,6 +575,8 @@ class Engine:
             restarted, board.waves, self._switched = False, False, None
             for p in self.parts.values():
                 self._run(p, "blamed", "The board restarted while it measured waves.")
+        if self._dropped is None:                      # what it had lost before is not our fault
+            self._dropped = board.dropped
         if self._switched is not None and not board.fault:
             if restarted and ago < FAULT_WITHIN:
                 self._faults, self._switched = self._faults + 1, None
@@ -579,7 +584,7 @@ class Engine:
                     self._blame("The board restarts when the radio addition is switched on")
             elif restarted or ago > DROPS_WITHIN:
                 self._faults, self._switched = 0, None
-            elif board.dropped - self._dropped > DROPS:
+            elif board.dropped is not None and board.dropped - self._dropped > DROPS:
                 self._switched = None
                 self._blame("The board loses frames when the radio addition is switched on")
         said = board.addition
@@ -589,11 +594,20 @@ class Engine:
         if said.on == wanted:
             if wanted:
                 self._name_own()
+                if mono >= self._due["keep"]:
+                    self._due["keep"] = mono + KEEP_ON
+                    self.send(protocol.command("status"))
+            return
+        if wanted and said.why in ("memory", "crashed") and self._switched is not None:
+            self._switched = None                      # it has just refused, and says why
+            self._blame("The board has too little memory for the radio addition"
+                        if said.why == "memory" else "The radio addition stopped with an error")
             return
         if mono < self._due["switch"]:
             return
         self._due["switch"] = mono + SWITCH_EVERY
         self._due["track"], self._own_sent = 0.0, ()
+        self._due["keep"] = mono + KEEP_ON
         self.send(protocol.command("on" if wanted else "off"))
         if wanted:
             self._switched, self._dropped = mono, board.dropped
@@ -647,7 +661,10 @@ class Engine:
         here = known_.home(self.config, book, now=self.now())
         known_.remember(self.config, here, self.now())
         scope = getattr(self.config, "scope", None)
-        self._allowed = parse_scope(scope) if scope else this_network(self.config)
+        allowed = parse_scope(scope) if scope else this_network(self.config)
+        may = HostFilter(allowed)
+        may("192.0.2.1")                               # reads the Pi's own addresses, which takes
+        self._allowed, self._may = allowed, (allowed, may)             # programs: here, not later
         return book, here
 
     def _have_facts(self, result: Any, error: Optional[Exception]) -> None:
@@ -729,6 +746,8 @@ class Engine:
         if p is None or not isinstance(verb, str) or not _VERB.fullmatch(verb):
             return Answer(False, "There is no such radio feature.")
         self.watch(p.key)                              # whoever asks also wants to see it
+        if self.mono() < self._failing.get(p.key, 0.0):
+            return Answer(False, "Something went wrong here. Try again in a minute.")
         try:
             a = p.act(verb, args if isinstance(args, dict) else {}, by)
         except Exception:  # noqa: BLE001 - one odd request must not make the part deaf
@@ -811,8 +830,9 @@ class Engine:
             self.pinger.end(key)
             return True, ""
         ok, why = self.may_ask(ip)
-        if ok and not self.pinger.begin(key, ip, rate):
-            ok, why = False, "The program for pings cannot be started."
+        if ok:
+            why = self.pinger.begin(key, ip, rate)
+            ok = not why
         if not ok:
             self.pinger.end(key)
         return ok, why
@@ -822,7 +842,9 @@ class Engine:
             return False, "The Pi is not connected over Wi-Fi."
         if self.scan is not None:
             return False, "A scan is running."
-        if not is_scannable_host(str(ip or ""), self._allowed):
+        if self._may[0] is not self._allowed:
+            self._may = (self._allowed, HostFilter(self._allowed))
+        if not self._may[1](str(ip or "")):
             return False, "This address is outside of the network that may be checked."
         return True, ""
 
@@ -886,7 +908,7 @@ class Engine:
             self._sweeping, self._swept = "", who
             done(frame, words)
 
-        def next_question(said: Optional[tuple] = None) -> None:
+        def next_question(said: Optional[tuple] = None) -> Optional[bool]:
             """On the engine's thread: judge the answer to the last one, ask the next."""
             if said is not None:
                 ok, words, frame = said
@@ -900,10 +922,12 @@ class Engine:
                 elif questions[0] != "status":
                     return end(None, words)
             if not self._ask_board(questions[0], next_question):
+                if said is None:                       # refused at once: done() is not called
+                    self._sweeping = ""
+                    return False
                 end(None, "the board is busy with another question")
-            return None
-        next_question()
-        return True
+            return True
+        return bool(next_question())
 
     def _ask_board(self, command: str, then: Callable[[tuple], None]) -> bool:
         """``then((ok, words, frame))`` follows at a later turn of the engine."""

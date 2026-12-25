@@ -198,4 +198,7 @@ def number(value: Any, default: Optional[float] = None) -> Optional[float]:
     """``value`` as a finite number, else ``default`` (True and False are no numbers)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
-    return value if math.isfinite(value) else default
+    try:
+        return value if math.isfinite(value) else default
+    except OverflowError:                              # a whole number of hundreds of digits
+        return default

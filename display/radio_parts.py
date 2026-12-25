@@ -89,7 +89,8 @@ class RadioPart:
     def ask(self, app, verb: str, done: Optional[Callable] = None, *, silent: bool = False,
             **args) -> bool:
         """Ask the engine; ``done(app, answer)`` follows on the panel's thread. A refusal is
-        shown unless ``silent``. False when the panel is busy or read-only."""
+        shown unless ``silent``. False when the panel is busy or read-only; ``silent`` says
+        nothing then either."""
         def ended(a: object) -> None:
             a = a if isinstance(a, Answer) else Answer(False, "That did not work.")
             if not a.ok and not silent:
@@ -97,13 +98,15 @@ class RadioPart:
             if done is not None:
                 done(app, a)
         if app.readonly:
-            app.tell(overlays.Message(self.title, ("This panel is set to read-only.",)))
+            if not silent:
+                app.tell(overlays.Message(self.title, ("This panel is set to read-only.",)))
             return False
         if app.do(f"radio {verb}", lambda: client.ask(app.config, self.key, verb, args,
                                                       "panel"), ended):
             return True
-        app.tell(overlays.Message(self.title, ("One moment. The panel is still busy with the "
-                                               "last request.",)))
+        if not silent:
+            app.tell(overlays.Message(self.title, ("One moment. The panel is still busy with the "
+                                                   "last request.",)))
         return False
 
     def trouble(self, v: dict) -> List[Block]:
@@ -123,9 +126,22 @@ class RadioSheet(Sheet):
         super().__init__()
         self.part, self.title = part, part.title
         self.shows = f"radio-{part.key}"
+        self._whole: dict = {}
+
+    def _seen(self, m: Model) -> dict:
+        """What the feature shows. Right after a message or another sheet lay over this one
+        only the headlines are there: as long as they say the same, the last whole view is
+        still right, and nothing jumps."""
+        v = m.radio.part(self.part.key)
+        if "at" in v:
+            self._whole = v
+        elif v and self._whole and all(v.get(f) == self._whole.get(f)
+                                       for f in ("state", "why", "headline", "level")):
+            return self._whole
+        return v
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
-        v = m.radio.part(self.part.key)
+        v = self._seen(m)
         if not v:
             return [parts.waiting()]
         try:
@@ -135,11 +151,11 @@ class RadioSheet(Sheet):
             return [parts.warning("broken", "This cannot be shown right now.")]
 
     def draw(self, m: Model, clock: Clock, held: float):
-        self.moving = min(4.0, self.part.moving(m.radio.part(self.part.key), m))
+        self.moving = min(4.0, self.part.moving(self._seen(m), m))
         return super().draw(m, clock, held)
 
     def awake(self, m: Model) -> bool:
-        return self.part.awake(m.radio.part(self.part.key))
+        return self.part.awake(self._seen(m))
 
     def press(self, app, key: str, at: float) -> None:
         if not app.fresh(at) and key == "ok":

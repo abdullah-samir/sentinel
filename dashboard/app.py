@@ -1629,7 +1629,7 @@ def create_app(core_config: Optional[Config] = None,
     def radio_page(request: Request):
         if not current_user(request):
             return login_redirect()
-        live = radio_mod.snapshot(app.state.radio)
+        live = radio_mod.snapshot(app.state.radio, dash_config.readonly)
         return render("radio.html", request, nav_active="radio", live=live,
                       sections=radio_mod.sections(live))
 
@@ -1637,14 +1637,15 @@ def create_app(core_config: Optional[Config] = None,
     def radio_api(request: Request):
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse(radio_mod.snapshot(app.state.radio))
+        return JSONResponse(radio_mod.snapshot(app.state.radio, dash_config.readonly))
 
     @app.get("/api/radio/stream")
     async def radio_stream(request: Request):
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         look = request.query_params.get("look", "")[:200].split(",")
-        return StreamingResponse(_relay(request, radio_mod.stream(app.state.radio, look)),
+        return StreamingResponse(_relay(
+            request, radio_mod.stream(app.state.radio, look, dash_config.readonly)),
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
