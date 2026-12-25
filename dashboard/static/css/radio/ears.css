@@ -23,8 +23,8 @@
 .ear-more table{margin-top:6px;max-width:640px} .ear-more td:first-child{white-space:nowrap}
 @media (max-width:760px){
   .ear-head b{display:block;margin:0 0 2px}
-  .ear-acts .btn.primary{width:100%;justify-content:center} .ear-acts .ear-bar{flex:1 0 100%;max-width:none}
-  .ear-list li{grid-template-columns:minmax(0,1fr) auto;gap:5px 12px}
+  .ear-acts .btn.primary{width:100%;justify-content:center} .ear-acts .ear-bar{flex:1 0 100%;max-width:none} .ear-acts [data-e=note]{flex:1}
+  .ear-list li{grid-template-columns:minmax(112px,1fr) minmax(0,auto);gap:5px 12px}
   .ear-who small{display:none} .ear-list .ear-bar{grid-column:1/-1;grid-row:2}
   .ear-much,.ear-list [hidden]+.ear-much{grid-column:2;grid-row:1;text-align:right}
   .ear-say{grid-column:1/-1;font-size:13px;color:var(--ink-dim)}

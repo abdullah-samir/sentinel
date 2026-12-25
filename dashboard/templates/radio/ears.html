@@ -68,7 +68,7 @@
     {%- elif v.busy %}{{ v.busy.words }}{% else %}Takes about a minute and only listens.{% endif %}</span>
   {% if not readonly %}
   <button class="btn" type="button" data-e="stop" hidden>Stop</button>
-  <noscript><span>The button needs JavaScript. The front panel can start a check.</span></noscript>
+  {% if not last.running %}<noscript><span>The button needs JavaScript. The front panel can start a check.</span></noscript>{% endif %}
   {% endif %}
 </div>
 <div class="ear-result" data-e="result" role="status">

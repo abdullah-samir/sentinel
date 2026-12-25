@@ -61,7 +61,8 @@ def _adapter(n=None, **more) -> dict:
 LINK = _ear("link", "Pi's own Wi-Fi", state="ok", level="good", value="strong", signal=-64,
             small="−64 dBm", words="Shows only the strength, it cannot count.")
 RADIOS = _ear("radios", "Small radios", state="ok", level="good", value="answer",
-              at=NOW - 12 * MIN, small="strong signals only", words="They notice strong signals and cannot count.")
+              at=NOW - 12 * MIN, small="strong signals only",
+              words="They notice strong signals and cannot count.")
 SCAN = _adapter(80, about=True, level="none", heard=125, wanted=156, seconds=16, by="scan",
                 at=NOW - 3 * HOUR, networks=None, words="An estimate: only 16 s on your channel.")
 NO_CHECK = {"running": False, "at": 0, "by": "", "rows": [], "best": "", "cut": "", "words": ""}
@@ -174,7 +175,8 @@ def _words(html: str) -> str:
               "Takes about a minute and only listens.", "about 8 of 10",
               "An estimate: only 16 s on your channel. scan 3 h ago · 125 of 156 calls · −61 dBm",
               "Hears well. 2,842 of 2,930 calls in 5 min · −53 dBm, usually −53 dBm",
-              "Strong signal", "Both answer They notice strong signals and cannot count. asked 12 min ago", "97 of 100, 14 networks 81 of 100, 9 networks",
+              "Strong signal", "Both answer They notice strong signals and cannot count. "
+                               "asked 12 min ago", "97 of 100, 14 networks 81 of 100, 9 networks",
               "2 h ago – 62 of 100, 9 networks", "3 days ago 100 of 100, 14 networks 99 of 100"]),
     ("badly", ["Check the antenna's plug.", "31 of 100", "“No alarm” means little here."]),
     ("result", ["Checked: big antenna 97 of 100, USB adapter 81 of 100. The big antenna hears "
@@ -192,9 +194,10 @@ def _words(html: str) -> str:
 ])
 def test_the_present_state_is_there_without_javascript(web, name, said):
     words = _words(_section(_page(web, STATES[name])))
-    for one in [*said, "The button needs JavaScript. The front panel can start a check.",
-                "Your router calls “I am here” about ten times a second"]:
+    for one in [*said, "Your router calls “I am here” about ten times a second"]:
         assert one in words
+    assert ("The button needs JavaScript. The front panel can start a check." in words) == (
+        name != "running")
     if STATES[name]["why"]:
         assert words.count(STATES[name]["why"]) == 1, "the page says it already, above"
 
@@ -213,7 +216,8 @@ def test_always_four_rows_in_the_same_order(web):
         for ears in (view.get("ears"), (view.get("ears") or [])[2:]):
             html = _section(_page(web, {**view, "ears": ears} if ears else view))
             names = re.findall(r'<div class="ear-who"><b>([^<]*)', html)
-            assert names == ["Big antenna", "USB adapter", "Pi&#39;s own Wi-Fi", "Small radios"], name
+            assert names == ["Big antenna", "USB adapter", "Pi&#39;s own Wi-Fi",
+                             "Small radios"], name
 
 
 def test_what_is_not_known_is_never_a_nought(web):
@@ -353,7 +357,8 @@ def test_the_script_says_the_same_as_the_page_in_every_state(web):
         html = _section(pages[name])
         assert _alike(words) == _alike(_words(html)), name
         served = re.findall(r'data-level="([^"]*)">\s*<div class="ear-who">.*?valuenow="(\d+)" '
-                            r'aria-valuetext="([^"]*)"( hidden)?><i style="width:(\d+%)', html, re.S)
+                            r'aria-valuetext="([^"]*)"( hidden)?><i style="width:(\d+%)',
+                            html, re.S)
         if STATES[name].get("ears") and name != "hostile":
             assert [[bool(h), n, t, w, level] for level, n, t, h, w in served] == bars, name
 
@@ -361,7 +366,8 @@ def test_the_script_says_the_same_as_the_page_in_every_state(web):
 @needs_node
 def test_every_share_is_written_as_the_engine_writes_it(web):
     """The template and the script have no opinion of their own about a number."""
-    shares = [n / 1000 for n in (*range(0, 1031, 5), 4, 6, 994, 996, 999, 1021)] + [-.1, None, .0004]
+    shares = [n / 1000 for n in (*range(0, 1031, 5), 4, 6, 994, 996, 999, 1021)] + [
+        -.1, None, .0004]
     env = Environment(loader=FileSystemLoader(DASHBOARD / "templates"), autoescape=True)
     page = env.get_template("radio/ears.html").make_module(
         {"v": {}, "live": {"at": NOW}, "readonly": False})
@@ -429,7 +435,8 @@ def test_a_refusal_gives_the_button_back(web):
       live(input.running); at("stop").click(); out.stop = at("stop").disabled; await pass(1); out.sent = sent.map(s => s[0]);""",
                   busy=STATES["cut"], running=STATES["running"])
     takes = "Takes about a minute and only listens."
-    assert out["refused"] == [takes, False, "The USB adapter is not free now. Try again in a moment."]
+    assert out["refused"] == [takes, False,
+                              "The USB adapter is not free now. Try again in a moment."]
     assert out["taken"] == ["Starting.", True], "until the engine shows that it runs"
     assert out["nothing"] == [takes, False]
     assert out["busy"] == [SCANNING["words"], True] and out["stop"]
