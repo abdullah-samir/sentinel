@@ -1,0 +1,342 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Live picture of the air on the panel: how busy the 2.4 GHz band is right now, as a picture that
+runs from top to bottom, and below it what that probably is.
+
+Opening the sheet is the wish to see it, so it asks the engine (core/radio/part_air.py) to begin;
+looking keeps it going, and nobody has to end it. The picture is the highlighted block, not the
+names below it: a name that comes must never scroll the picture away.
+
+Rows and names come from the engine, a row as text with one letter for each MHz. What nobody
+listened to is hatched, what was listened to without hearing anything strong is dark. The two
+must never look alike.
+"""
+from __future__ import annotations
+
+import math
+import time
+from functools import lru_cache
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from core.radio import client
+from core.radio.air_rules import CHANNELS, centre
+from core.radio.parts import Answer
+from display import parts, radio_parts
+from display import widgets as w
+from display.gfx import (CARD, CYAN, DIM, INK, LINE, MUTED, WHITE, Canvas, Colour, Image,
+                         ImageChops, mix, text_width)
+from display.model import Model
+from display.overlays import Message
+from display.pages import Block, Clock, Layout, Look
+from display.pi_sheets import card
+from display.radio_parts import RadioPart, radio_part
+from display.sheets import Sheet
+
+WIDE = 120                                  # pixels for the 84 MHz: a card from edge to edge
+BARS = 20                                   # how high the bars above the picture can get
+FALL = 14                                   # rows of the picture, 2 pixels each
+NOW = 5                                     # rows that the bars are the mean of
+LETTERS = "0123456789ABCDEFGHIJK"           # in so many of 20 looks; "-" = not listened to
+HATCH = mix(CARD, LINE, .8)
+MOST = 3                                    # names that fit below the picture without scrolling
+BEGIN_S = 3.0                               # so long a start may take before we say it did not work
+
+BRIGHT = "Bright = more often"
+READONLY = ("This panel is set to read-only. Start the picture on the dashboard, then it shows "
+            "here too.")
+ENDED = {"hour": "an hour is over", "stopped": "it was stopped", "guard": ""}
+HOW_TO_READ = (
+    "Left to right: Wi-Fi channels 1 to 13. Top: now. Each row is one second.",
+    "Brighter means more often, not stronger. Hatched: not listened.",
+    "Only strong, near senders show, and only on 2.4 GHz. A dark spot may still be in use.",
+    "It tells the kind of sender, never which device.")
+_BETTER = {"sure": 0, "likely": 1, "maybe": 2}
+
+
+# --------------------------------------------------------------------------- #
+# what the engine says, whatever state it is in
+# --------------------------------------------------------------------------- #
+def _dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _labels(v: dict) -> List[dict]:
+    found = v.get("labels")
+    return [label for label in found if isinstance(label, dict)] if isinstance(found, list) else []
+
+
+def _own_channel(v: dict) -> Optional[int]:
+    channel = v.get("own_channel")
+    return channel if type(channel) is int and 1 <= channel <= 13 else None
+
+
+def _sure(label: dict) -> str:
+    """How sure: one of three words, or none (what is new or unknown has none)."""
+    word = label.get("sure")
+    return word if isinstance(word, str) and word in _BETTER else ""
+
+
+def _rows(pulse: dict) -> List[str]:
+    """The rows that the picture has room for, the newest first, "" for a second in which nobody
+    listened. [] when there is nothing to see in them."""
+    found = pulse.get("rows")
+    rows = [row if isinstance(row, str) and len(row) == CHANNELS else ""
+            for row in found[:FALL]] if isinstance(found, list) else []
+    return rows if any(rows) else []
+
+
+def _reason(v: dict) -> List[Block]:
+    if not v.get("why"):
+        return []
+    show = parts.warning if v.get("level") in ("warn", "bad") else parts.text
+    return [show("why", str(v["why"]))]
+
+
+# --------------------------------------------------------------------------- #
+# the picture
+# --------------------------------------------------------------------------- #
+def shade(share: float) -> Colour:
+    """By the square root: on an ordinary day a channel is busy in 2 to 6 of 100 looks, and in
+    proportion that would be black."""
+    if share <= 0:
+        return CARD
+    root = math.sqrt(min(1.0, share))
+    return mix(CARD, CYAN, .25 + .75 * root / .8) if root < .8 else \
+        mix(CYAN, WHITE, (root - .8) / .2 * .7)
+
+
+def _grey(colour: Colour) -> Colour:
+    middle = round(sum(colour) / 3)
+    return mix((middle, middle, middle), CARD, .35)
+
+
+_DARK = bytes(CARD)
+_SHADES = {letter: shade(i / 20) for i, letter in enumerate(LETTERS)}
+_BRIGHT = {letter: bytes(colour) for letter, colour in _SHADES.items()}
+_FAINT = {letter: _DARK if letter == "0" else bytes(_grey(colour))
+          for letter, colour in _SHADES.items()}
+
+
+@lru_cache(maxsize=1)
+def _hatch():
+    """Thin diagonal lines over the whole picture, as a mask."""
+    return Image.frombytes("L", (WIDE, 2 * FALL), bytes(
+        0 if (x + y) % 3 else 255 for y in range(2 * FALL) for x in range(WIDE)))
+
+
+def _fall(rows: Sequence[str], still: bool):
+    """The rows as one picture: a thousand small rectangles would take the Pi far longer."""
+    colours, size = _FAINT if still else _BRIGHT, (CHANNELS, FALL)
+    letters = "".join(row or "-" * CHANNELS for row in rows).ljust(CHANNELS * FALL, "-")
+    seen = Image.frombytes("RGB", size, b"".join(colours.get(c, _DARK) for c in letters))
+    deaf = Image.frombytes("L", size, bytes(0 if c in colours else 255 for c in letters))
+    seen = seen.resize((WIDE, FALL), Image.Resampling.BOX)
+    seen = seen.resize((WIDE, 2 * FALL), Image.Resampling.NEAREST)
+    deaf = deaf.resize((WIDE, 2 * FALL), Image.Resampling.NEAREST)
+    seen.paste(HATCH, (0, 0), ImageChops.multiply(deaf, _hatch()))
+    return seen
+
+
+def _heights(rows: Sequence[str]) -> List[int]:
+    """How high the bar of each MHz is: the mean of the newest rows."""
+    near = [row for row in rows[:NOW] if row]
+    if not near:
+        return []
+    return [round(math.sqrt(sum(max(0, LETTERS.find(row[i])) for row in near) / len(near) / 20)
+                  * (BARS - 1)) for i in range(CHANNELS)]
+
+
+def _at(mhz: float) -> int:
+    """Where this MHz above 2400 is, in pixels from the left edge of the picture."""
+    return round(mhz * WIDE / CHANNELS)
+
+
+def marks(own: Optional[int]) -> List[int]:
+    """The Wi-Fi channels whose numbers stand below the picture: 1, 6, 11 and the own one, which
+    takes the place of a neighbour, because two numbers side by side would touch."""
+    if own is None:
+        return [1, 6, 11]
+    return sorted({own, *(n for n in (1, 6, 11) if abs(n - own) != 1)})
+
+
+def picture(rows: Sequence[str], own: Optional[int], *, over: str = "", on_ok=None) -> Block:
+    """Bars for now, below them a row of 2 pixels for each second, the newest on top. ``over``: a
+    word on the picture of a time that has passed; it is grey then and has no bars, because
+    nothing is known about now."""
+    word = over or ("" if rows else "Listening")
+
+    def paint(c: Canvas, box, look: Look) -> None:
+        x0, y0, x1, y1 = box
+        w.card(c, box, focused=look.focused)
+        left, floor, middle = x0 + 1, y0 + 1 + BARS, (x0 + x1) // 2
+        for i, high in enumerate(() if over else _heights(rows)):
+            c.rect((left + _at(i), floor - high, left + _at(i + 1), floor), fill=CYAN)
+        c.line([(left, floor), (x1 - 2, floor)], LINE)
+        if rows:
+            c.paste(_fall(rows, bool(over)), left, floor + 1)
+        if word:
+            half = text_width(word, "strong", 11) // 2 + 6
+            c.rect((middle - half, floor + 4, middle + half, floor + 21), fill=CARD, radius=4)
+            c.text(x0 + 3, floor + 16, word, width=x1 - x0 - 6, face="strong", align="center",
+                   colour=DIM if over else INK)
+            if not over:
+                w.dots(c, middle - 9, floor + 23, look.t, w.CARD_ON if look.focused else CARD)
+        for channel in marks(own):
+            face, colour = ("strong", CYAN) if channel == own else ("text", MUTED)
+            wide = text_width(str(channel), face, 10)
+            c.text(left + _at(centre(channel) + .5) - wide // 2, y1 - 14, str(channel), size=10,
+                   width=wide, face=face, colour=colour)
+        c.text(x0 + 2, y1 - 3, "strong signals only", width=x1 - x0 - 4, size=10, colour=MUTED,
+               align="center")
+    return Block("picture", BARS + 2 * FALL + 27, paint, on_ok=on_ok, ok="explain" if on_ok else "")
+
+
+# --------------------------------------------------------------------------- #
+# the card below it
+# --------------------------------------------------------------------------- #
+def names(labels: Sequence[dict]) -> List[Tuple[str, str]]:
+    """``(name, how sure)`` in the engine's order. What has the same short name (Bluetooth in use
+    and in the background) is one line here, with the better word."""
+    out: Dict[str, str] = {}
+    for label in labels:
+        name, sure = str(label.get("short") or "Unknown"), _sure(label)
+        if name not in out or _BETTER.get(sure, 3) < _BETTER.get(out[name], 3):
+            out[name] = sure
+    return list(out.items())
+
+
+def voice(lines: Sequence[Tuple[str, str]], remarks: Sequence[str], colour: Colour = INK) -> Block:
+    """Names, each with how sure at the right, and remarks in small print."""
+    count = len(lines) + len(remarks)
+
+    def paint(c: Canvas, box, look: Look) -> None:
+        w.card(c, box)
+        x, base = box[0] + w.PAD, box[1] + 14
+        for name, sure in lines:
+            used = c.text(x, base, sure, width=w.INNER, size=10, colour=DIM, align="right")
+            c.text(x, base, name, width=w.INNER - (used + 5 if used else 0), face="strong",
+                   colour=colour)
+            base += 14
+        c.lines(x, base - 1, remarks, width=w.INNER, step=14, size=10, colour=DIM)
+    return Block("voice", 6 + 14 * count, paint, rows=[18 + 14 * i for i in range(count - 1)])
+
+
+def said(v: dict, pulse: dict) -> Block:
+    """What the engine has to say about the picture: names, or why there are none."""
+    say, found = _dict(v.get("say")), names(_labels(v))
+    line, remark = str(say.get("line") or ""), str(say.get("remark") or "")
+    colour = INK if v.get("level") in ("none", "good") else radio_parts.colour(v.get("level"))
+    if line:
+        return voice([(line, "")], [remark] if remark else [], colour)
+    if len(found) > MOST:
+        more = f"and {len(found) - MOST + 1} more"
+        return voice(found[:MOST - 1], [more, remark] if remark else [more])
+    if found:
+        return voice(found, [remark or BRIGHT])
+    left = pulse.get("names_in")
+    if type(left) is int and left > 0:
+        return voice([(f"Names in {left} s", "")], [remark or BRIGHT])
+    if remark:
+        return voice([("No names now", "")], [remark], colour)
+    return voice([("Names will follow", "")], [BRIGHT])
+
+
+class Explain(Sheet):
+    """What stands behind the names, and how to read the picture, which goes on meanwhile."""
+
+    title = "What it may be"
+
+    def __init__(self, part: "AirPanel") -> None:
+        super().__init__()
+        self.part, self.shows = part, f"radio-{part.key}"
+
+    def awake(self, m: Model) -> bool:
+        return self.part.awake(m.radio.part(self.part.key))
+
+    def blocks(self, m: Model, clock: Clock) -> List[Block]:
+        v = m.radio.part(self.part.key)
+        labels, say = _labels(v), _dict(v.get("say"))
+        out = _reason(v)
+        if say.get("about"):
+            out.append(card("say", str(say.get("line") or say.get("remark") or ""),
+                            str(say["about"])))
+        for i, label in enumerate(labels):
+            out.append(card(f"name{i}", str(label.get("short") or "Unknown"),
+                            str(label.get("about") or ""), value=_sure(label)))
+        if not out:
+            out.append(parts.text("none", "Names come about 15 seconds after the start."))
+        return [*out, parts.heading("how", "How to read it"),
+                *(parts.text(f"how{i}", text) for i, text in enumerate(HOW_TO_READ))]
+
+
+# --------------------------------------------------------------------------- #
+# the sheet
+# --------------------------------------------------------------------------- #
+@radio_part
+class AirPanel(RadioPart):
+    key, icon, order = "air", "graph", 70
+    title = "Live picture"
+
+    def __init__(self) -> None:
+        self.asked, self.steady = -math.inf, time.monotonic     # the last start, by this clock
+
+    def open(self, app) -> None:
+        """Begins by itself, except on a panel that changes nothing, and after the engine has
+        stopped it because it did harm: that has to be read first."""
+        super().open(app)
+        v = app.model().radio.part(self.key)
+        if not app.readonly and not (v.get("state") == "off" and v.get("level") == "warn"):
+            self.start(app, quiet=True)
+
+    def start(self, app, *, quiet: bool = False) -> None:
+        """Ask the engine to begin. "Listening" shows at once. It only listens, so it does not
+        have to wait for another job of the panel. ``quiet``: a refusal opens no message,
+        because the sheet says itself what is in the way."""
+        self.asked, self.steady = app.clock(), app.clock
+
+        def answered(a: Optional[Answer]) -> None:
+            if a is not None and a.ok:
+                return
+            self.asked = -math.inf
+            if not quiet:
+                app.tell(Message(self.title, ((a and a.words) or "That did not work.",)))
+        app.do("radio start", lambda: client.ask(app.config, self.key, "start", {}, "panel"),
+               answered, look=True)
+
+    def blocks(self, v: dict, m: Model, clock: Clock) -> List[Block]:
+        pulse, own = m.radio.pulse(self.key), _own_channel(v)
+        rows = _rows(pulse)
+        if self._beginning(v, clock.t):
+            rows, v, pulse = [], {**v, "state": "ok", "labels": [], "say": None}, {}
+        if v["state"] == "ok":
+            return [picture(rows, own, on_ok=lambda app: app.open(Explain(self))), said(v, pulse)]
+        below = self._start_row(v, m.readonly) if v["state"] == "off" else _reason(v)
+        if not rows:
+            return below
+        out = Layout([picture(rows, own, over="Paused" if v["state"] == "waiting" else "Stopped"),
+                      *below])
+        # where there is no room for both, the reason counts more than an old picture
+        return list(out.blocks) if out.height <= out.window else below
+
+    def _start_row(self, v: dict, readonly: bool) -> List[Block]:
+        """It does not run: the row that starts it, below the reason, or with it in short."""
+        ended, reason = str(v.get("ended") or ""), _reason(v)
+        if readonly:
+            return [*(reason if v.get("level") == "warn" else []),
+                    parts.text("readonly", READONLY)]
+        short = ENDED.get(ended, "")
+        row = parts.row("start", "Start again" if ended in ENDED else "Show the picture",
+                        icon="play", sub=short, lines=2, on_ok=self.start, ok="start")
+        return [row] if short else [*reason, row]
+
+    def _beginning(self, v: dict, t: float) -> bool:
+        """It was asked to start a moment ago, and what the engine shows is from before that."""
+        return v.get("state") == "off" and t - self.asked < BEGIN_S
+
+    def moving(self, v: dict, m: Model) -> float:
+        """Only the dots beside "Listening" move. A second longer than they are shown, or the
+        last picture with them would stay."""
+        listening = v.get("state") == "ok" and not _rows(m.radio.pulse(self.key))
+        return 4.0 if not v or listening or self._beginning(v, self.steady() - 1) else 0.0
+
+    def awake(self, v: dict) -> bool:
+        return bool(v.get("active"))
