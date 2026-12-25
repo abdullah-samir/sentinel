@@ -212,6 +212,17 @@ def test_asking_who_may_get_a_ping_starts_no_programs(tmp_path, monkeypatch):
     assert len(made) - before <= 1
 
 
+def test_a_round_in_several_lines_with_others_between_is_no_restart(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(20)
+    board, up = lab.engine.board, lab.board.uptime
+    before = board.restarts
+    for late, t in ((0, "wifi_roster"), (3000, "heartbeat"), (0, "wifi_roster"), (4000, "guard_motion"),
+                    (0, "wifi_roster")):
+        board._restarted({"t": t, "up": up + late})
+    assert board._uptime == up + 4000 and board.restarts == before
+    assert board._restarted({"t": "heartbeat", "uptime_ms": 900})          # this one is real
+
+
 def test_it_is_told_to_stay_on(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(1000, step=1)
     assert 3 <= lab.board.commands.count("guard status") <= 4
