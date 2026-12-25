@@ -14,14 +14,13 @@ from typing import Any, List, Mapping, Optional, Sequence
 
 from core.device_kinds import called
 from core.radio import files
-from core.radio.doors_rules import PEOPLE, Door
+from core.radio.doors_rules import LEVELS, PEOPLE, Door
 from core.radio.doors_runs import key_of
 from core.radio.protocol import text
 
 HEADLINE = 34                              # letters that a headline may have
 GOOD_FOR = 26 * 3600.0                     # so long a look stands: a nightly scan, some slack
 OFTEN = 3                                  # heard in so many scans: it is no accident
-LEVELS = ("bad", "warn", "note")           # the worst first
 SHARERS = PEOPLE[:2]                       # phones and computers: their owner opens it
 
 SMART = "Smart devices do this by themselves when they cannot reach the Wi-Fi."
@@ -203,11 +202,16 @@ def _worst(doors: Sequence[Mapping]) -> str:
     return min((d["level"] for d in doors), key=LEVELS.index, default="warn")
 
 
-def _could_not(problem: str) -> str:
-    """Why the last scan did not listen: the step's own reason, up to its first full stop."""
+def _could_not(problem: str, scan: str = "The last scan") -> str:
+    """Why a scan did not listen: the step's own reason, up to its first full stop."""
     reason = cut(problem.split(". ")[0], 120).rstrip(".")
-    return f"The last scan could not listen: {reason}." if reason else \
-        "The last scan could not listen."
+    return f"{scan} could not listen: {reason}." if reason else f"{scan} could not listen."
+
+
+def not_checked(problem: str) -> str:
+    """The same for a scan that speaks about itself. ``problem`` "": none of its steps listens."""
+    return _could_not(problem, "This scan") if problem else \
+        "No step of this scan could listen to Wi-Fi."
 
 
 def _on_one_channel(checked: Mapping) -> Optional[int]:
