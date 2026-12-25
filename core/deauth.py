@@ -45,6 +45,7 @@ _REPEAT = 0.25               # seconds in which a radio repeats an unanswered fr
 _UNMARKED = 0.01             # ... and one that does not mark its repeats
 _STUCK = 6                   # unmarked frames with one and the same number: no radio counts so
 _OTHER_STRENGTH = 10         # dB
+_STOPPED, _STOPPED_BY = .4, 4   # seconds without a beacon, and usual distances of the heard ones
 _SAME_TIME = 2.0             # seconds; strengths further apart are not compared
 _MOVING = 6                  # dB between two halves of its beacons: the box is being carried
 _SAME_CLOCK = 0.05           # seconds
@@ -98,11 +99,12 @@ class Verdict:
     def odd_one(self) -> bool:
         """Worth a look: forged, or something does not fit beside a row that is known. A sender
         whose row is not known (a phone, a router with two counters) proves nothing by being
-        different."""
+        different. Nor does another strength alone, when they stand in the row: many send their
+        beacons with more power."""
         if self.verdict == FORGED or CLOCKS in self.signs:
             return True
-        return self.one_row is True and (self.odd >= _MIN_FRAMES or (
-            self.verdict == UNCLEAR and bool({NUMBERS, STRENGTH} & set(self.signs))))
+        return self.one_row is True and (self.odd >= _MIN_FRAMES or self.verdict == UNCLEAR and (
+            NUMBERS in self.signs or STRENGTH in self.signs and self.fitting < _MIN_FRAMES))
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -250,7 +252,9 @@ def _speed(marks: List[Tuple[float, int]]) -> float:
 def _compare(kicks: List[Frame], beacons: List[Frame]) -> List[Optional[bool]]:
     """For each disconnect frame: True, it has its place in the sender's row of numbers;
     False, it breaks out of it; None, nobody can say. A frame that fits shows where the row was
-    at its time, so it carries the comparison on where no beacon was heard."""
+    at its time, so it carries the comparison on where no beacon was heard. But when its beacons
+    have stopped, its Wi-Fi may be starting anew, and its count with it: then a break says
+    nothing."""
     marks = [(b.at, b.number) for b in beacons]
     taken = {b.number: b.at for b in beacons}
     counted = all(a.number != b.number for a, b in zip(beacons, beacons[1:]))
@@ -258,6 +262,8 @@ def _compare(kicks: List[Frame], beacons: List[Frame]) -> List[Optional[bool]]:
     pace = max(_STEP_PER_S, 2 * _speed(marks))
     says: Dict[int, Optional[bool]] = {}
     heard = [b.at for b in beacons]
+    apart = [b - a for a, b in zip(heard, heard[1:])]
+    end = heard[-1] + max(_STOPPED, _STOPPED_BY * median(apart)) if apart else 9e9
 
     def from_beacon(i: int) -> float:
         j = bisect(heard, kicks[i].at)
@@ -287,7 +293,7 @@ def _compare(kicks: List[Frame], beacons: List[Frame]) -> List[Optional[bool]]:
         says[i] = True if beyond <= slack else None if beyond <= slack + _NOBODY_KNOWS else False
         if says[i] and not (before and after):
             insort(marks, (k.at, k.number))
-    return [says[i] for i in range(len(kicks))]
+    return [None if says[i] is False and k.at > end else says[i] for i, k in enumerate(kicks)]
 
 
 def _no_room(kicks: List[Frame], beacons: List[Frame]) -> bool:

@@ -60,7 +60,7 @@
     <ul class="r-list" data-own>{% if own %}{{ row(own) }}{% endif %}</ul>
   </div>
   <p class="r-note" data-others{{ ' hidden' if not (others.devices or others.networks) }}>Other alarms are only counted, for 24 hours at most.
-    <span data-devices{{ ' hidden' if not others.devices }}>From own devices that left: <b>{{ number(others.devices or 0) }}</b>.</span>
+    <span data-devices{{ ' hidden' if not others.devices }}>In the name of your devices: <b>{{ number(others.devices or 0) }}</b>, not checked. Devices send such messages when they leave.</span>
     <span data-networks{{ ' hidden' if not others.networks }}>About other networks: <b>{{ number(others.networks or 0) }}</b>.</span></p>
 
   {% if readonly %}
@@ -68,7 +68,7 @@
   {% else %}
   <div class="r-acts">
     <a class="btn sm" href="/scan?goal=wireless" data-scan{{ ' hidden' if not v.can_scan or v.scanning }}>Check with a scan</a>
-    <span class="r-note" data-scanning{{ ' hidden' if not (v.can_scan and v.scanning) }}>A scan is running. If it listens to Wi-Fi, it checks this too.</span>
+    <span class="r-note" data-scanning{{ ' hidden' if not (v.can_scan and v.scanning) }}>A scan is running. If it listens to Wi-Fi, it checks the alarms of its time.</span>
     <button class="btn sm" type="button" data-clear hidden>Clear the list</button>
   </div>
   {% endif %}

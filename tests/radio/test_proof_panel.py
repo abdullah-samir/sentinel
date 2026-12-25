@@ -130,7 +130,7 @@ def test_a_quiet_day_is_one_sentence_its_limits_and_one_row():
     names = named(panel(), model(view))
     assert names[:3] == ["headline", "limits", "router"]
     text = said(panel(), model(view))
-    assert "slow or careful" in text and "Devices leaving 25" in text
+    assert "slow or careful" in text and "Your devices 25" in text
 
 
 def test_what_needs_a_look_comes_first_and_is_highlighted():
@@ -230,7 +230,7 @@ def test_only_ten_cases_are_listed_and_the_rest_is_counted():
 def test_nothing_is_said_about_other_alarms_when_there_were_none():
     view = {**VIEWS["quiet"], "others": {"devices": 0, "networks": 3}, "cleared": []}
     text = said(panel(), model(view))
-    assert "Devices leaving" not in text and "Other networks 3" in text
+    assert "Your devices" not in text and "Other networks 3" in text
     view["others"] = {"devices": 0, "networks": 0}
     assert "Other alarms" not in said(panel(), model(view))
 
@@ -310,7 +310,7 @@ def test_the_first_moment_has_the_headline_until_the_rest_is_read():
     """On the page "Radio" the panel reads only these four fields of each feature."""
     short = {k: VIEWS["attack_now"][k] for k in ("state", "why", "headline", "level")}
     sheet = panel()
-    assert "Attack on your" in said(sheet, model(short))
+    assert "Probably an attack" in said(sheet, model(short))
     assert named(sheet, model(short)) == ["headline", "waiting"] and sheet.moving == 4.0
 
 

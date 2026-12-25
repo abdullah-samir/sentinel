@@ -9,8 +9,8 @@ from typing import Optional
 
 from core import deauth
 from core.radio import proof_words as words
-from core.radio.proof_incidents import (ATTACK, AWAY, DISCONNECT, GONE, NAMES, SECOND, Incident,
-                                        Sum)
+from core.radio.proof_incidents import (ATTACK, AWAY, DEVICES, DISCONNECT, GONE, NAMES, SECOND,
+                                        Incident, Sum)
 from display.model import Job, RadioNow, Running
 from display.overlays import Message
 from display.pages import Layout
@@ -61,12 +61,13 @@ def add(show, over) -> None:
 
     checked = incident(0, DISCONNECT, 20, 11, judged=OWN_JUDGED, checked=(
         STEADY - 16, STEADY - 12, 32))
-    normal = {"checked": checked, "most": POINT, "twins": 55_825, "normal": True,
-              "judging": True}
+    normal = {"checked": checked, "most": POINT, "twins": 55_825, "judging": True}
 
     def router(checked: Optional[Incident] = None, scan_at: Optional[float] = None,
                most: str = "", twins: int = 0, a: words.Around = here, **more) -> dict:
-        rows = [Sum(ROUTER, 6105, first=STEADY - 24 * HOUR, last=STEADY - 9)]
+        covered = 144 if checked else more.pop("covered", 0)
+        rows = [Sum(ROUTER, 6105, stretches=144, covered=covered, missed=144 - covered,
+                    first=STEADY - 24 * HOUR, last=STEADY - 9)]
         return words.router(rows, checked, scan_at, most, twins, False, a, **more)
 
     def view(*incidents: Incident, own: Optional[dict] = None, a: words.Around = here,
@@ -144,18 +145,22 @@ def add(show, over) -> None:
     case("nameless", unclear(source="", scan=True, asked_too_late=True))
     case("second", second())
     case("second-open", second(open=True, verdict=ATTACK, level="bad"))
-    case("second-beside", second(level="note"))
+    case("second-beside", second(level="note", judged={"beside": True}))
     case("copied", second(source=ROUTER, how="same_address", verdict=ATTACK, level="bad",
                           channel=6, signs=[deauth.CLOCKS, deauth.STRENGTH]))
     case("used-by-many", second(source="", how="many", many=7, level="note"))
     case("gone", gone(on=True))
     case("gone-disturbed", gone(on=True, judged={"jam": "strong"}))
+    case("one-gone", gone(on=True, level="note", judged={"jam": "clear", "rest": True}))
+    case("your-devices", incident(35, DEVICES, 500, on=True, many=1))
+    case("counted-only", unclear(source=""))
     case("back", gone(ago=4.4 * HOUR, lasts=40, level="note", how="restarted"))
     case("names", incident(33, NAMES, 380, on=True, source="", count=38))
     long = replace(here, ssid=lambda mac: "شبكة المختبر الطويلة جدا",
                    device=lambda mac: "a-very-long-host-name-from-the-address-book.lan")
     case("long-names", now, long)
     for name, own in (("normal", router(**normal)), ("unproven", router()),
+                      ("partly", router(covered=6)),
                       ("long-name", router(**normal, a=long))):
         _each(f"router-{name}", own, model(view(own=own)))
     over("radio-proof-case-vanished", lambda: CaseSheet(over_now["incidents"][0]), model(quiet))

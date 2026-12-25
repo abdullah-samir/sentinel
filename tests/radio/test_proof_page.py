@@ -198,7 +198,7 @@ def test_a_scan_is_offered_only_where_it_helps_and_not_while_one_runs(section):
     assert "/scan?goal=wireless" in section(VIEWS["unclear"])[2]
     assert link not in text(section(VIEWS["quiet"])[0])
     said = text(section(SHOWN["scan runs"])[0])
-    assert link not in said and "A scan is running. If it listens to Wi-Fi, it checks this too." \
+    assert link not in said and "it checks the alarms of its time." \
         in said
 
 
@@ -237,7 +237,7 @@ def test_the_page_says_what_was_never_tried(section):
 
 def test_before_the_engine_runs_the_page_says_so(section):
     part, _, _ = section(None)
-    assert "Not available" in text(part) and "Needs a look" not in text(part)
+    assert "Not running" in text(part) and "Needs a look" not in text(part)
 
 
 # --------------------------------------------------------------------------- #
@@ -476,7 +476,7 @@ def test_before_the_engine_runs_the_words_of_the_server_stay(section):
     out = in_browser("""
       const el = load(D.tree); say([at(el, "headline").textContent, at(el, "clear").hidden]);""",
                      section(None)[1])
-    assert out == ["Not available", True]
+    assert out == ["Not running", True]
 
 
 @needs_node

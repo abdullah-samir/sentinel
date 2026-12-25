@@ -65,14 +65,17 @@ def _lead(data: Mapping[str, Any], cases: List[dict], rows: List[dict], until: f
     if sent == verdicts.OWN:
         return (f"The board raised {alarms} during this scan. The recorded messages show that "
                 f"your own {who} sent them. That is normal.")
+    if sent == "partly":
+        return (f"The board raised {alarms} during this scan. The messages that were checked "
+                f"came from your own {who}. Not all were checked.")
     if sent == "probably":
         them = "They send such messages themselves" if several else \
             "It sends such messages itself"
         return (f"The board raised {alarms} in the name of your own {who}. {them}, so this is "
                 "probably normal, but it is not proven.")
     if sent:
-        return (f"The board raised {alarms} without the name of a sender. Too little was heard "
-                "to say who or what it was.")
+        return (f"The board raised {alarms} without the name of a sender. It only counts such "
+                "messages, so nobody can say who sent them.")
     return _quiet(data)
 
 
@@ -98,6 +101,8 @@ def _second(case: dict) -> str:
 
 
 def _gone(case: dict, until: float) -> str:
+    if case["level"] == "note" and case.get("on") is True:      # only this one, not the Wi-Fi
+        return case["words"]
     if case.get("on") is not True:                 # its words say how it came back, if it did
         long = f", for {_long(case['last'] - case['first'])}" if "is back" in case["words"] else ""
         return f"{case['words']} That was {_at(case['first'], until)}{long}."
@@ -106,7 +111,7 @@ def _gone(case: dict, until: float) -> str:
     return f"{who[:1].upper()}{who[1:]} was not heard any more from " \
         f"{stamp(case['first'], until)} on. " + (
         "Something disturbed the Wi-Fi, so the box cannot say whether it was switched off."
-        if disturbed else "It was probably switched off.")
+        if disturbed else "It was probably switched off, or it used another channel.")
 
 
 def _quiet(data: Mapping[str, Any]) -> str:
@@ -119,7 +124,12 @@ def _quiet(data: Mapping[str, Any]) -> str:
                 f"board listened only on channel {channel}.")
     said = "The only alarms about your Wi-Fi came because two access points of yours share one " \
         "name. That is normal." if data.get("twins") else \
-        "No alarm about your Wi-Fi was raised while this scan ran."
+        "No alarm in the name of your router was raised while this scan ran."
+    others = data.get("others") if isinstance(data.get("others"), dict) else {}
+    devices = protocol.whole(others.get("devices")) or 0
+    if devices:
+        said += f" {devices:,} came in the name of your own devices. " \
+            f"{'It was' if devices == 1 else 'They were'} not checked."
     return f"{said} The board listened for {_long(heard)}" \
         f"{f', on channel {channel} only' if channel else ''}."
 
@@ -144,7 +154,7 @@ def _facts(data: Mapping[str, Any], rows: List[dict]) -> List[tuple]:
             ("Alarms", f"{sum(r['alarms'] for r in rows):,}"),
             ("Two of yours share a name", _count(twins, "alarm") if twins else ""),
             ("Checked", _checked(data, rows) if rows else ""),
-            ("Own devices leaving", others.get("devices") or ""),
+            ("In the name of your devices", others.get("devices") or ""),
             ("Other networks", others.get("networks") or "")]
 
 

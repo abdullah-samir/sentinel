@@ -371,7 +371,7 @@ def test_a_forger_that_kismet_recorded_becomes_a_case(scan, engine, clock, told)
     (c,) = data["cases"]
     assert (c["kind"], c["verdict"], c["level"], c["source"]) == (
         "disconnect", "attack", "bad", OWN_AP)
-    assert (data["headline"], data["level"]) == ("Attack on your Wi-Fi", "bad")
+    assert (data["headline"], data["level"]) == ("Probably an attack on your Wi-Fi", "bad")
     if not told:
         assert (c["first"], c["last"]) == (int(at + 2), int(at + 12)) and c["count"] == 30
         assert [s["short"] for s in c["signs"]] == ["Numbers: 22 of 32", "17 dB louder",
@@ -607,10 +607,10 @@ UNSURE = row("unclear", checks=0, stretches=2, covered=0, alarms=1240, by="")
     (record_of(rows=[ALARMS, UNSURE]), r"The board raised 2,480 alarms in the name of your own "
      r"access points\. They send .+ not proven\."),
     (record_of(rows=[row("unclear", source="", alarms=1)]), r"The board raised 1 alarm without the "
-     r"name of a sender\. Too little was heard to say who or what it was\."),
+     r"name of a sender\. It only counts such messages, so nobody can say who sent them\."),
     (record_of("names"), r"Many new Wi-Fi names at once, probably invented\."),
     (record_of("names", rows=[ALARMS]), r"The board raised 1,240 alarms .+ That is normal\."),
-    (record_of(), r"No alarm about your Wi-Fi was raised while this scan ran\. The board listened "
+    (record_of(), r"No alarm in the name of your router was raised while this scan ran\. The board listened "
      r"for 14 minutes, on channel 6 only\."),
     (record_of(channel=None, heard_s=7500), r".+ listened for 2 hours 5 minutes\."),
     (record_of(own_channel=11), r"Nothing can be said about attacks: your Wi-Fi is on channel 11, "
@@ -632,9 +632,10 @@ def test_facts_and_table():
                                     others={"devices": 28, "networks": 0}))
     assert s["level"] == "bad" and "gap warn" in html
     assert dict(s["facts"]) == {"Listened": "14 minutes, on channel 6", "Alarms": "1,240",
-                                "Checked": "41 times, by the board", "Own devices leaving": "28"}
+                                "Checked": "41 times, by the board",
+                                "In the name of your devices": "28"}
     attack, second = (next(r for r in s["rows"] if r[1].startswith(t)) for t in (
-        "Attack", "Second"))
+        "Probably an attack", "Second"))
     assert attack[2] == sim.OWN_NAME and attack[4].startswith("no: numbers: 22 of 32; ")
     assert sim.TWIN in second[1] and "unknown address" in second[4]
     assert "In 3 of 7 ten-minute stretches with alarms the board checked none." in s["notes"]

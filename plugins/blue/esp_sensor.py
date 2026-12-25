@@ -136,9 +136,10 @@ _BOARD_NAMELESS = ("It names no sender. Nearly all alarms of this scan that name
 # The record for the report: who sent the messages (verdicts.sent_by) -> (headline, level)
 _SENT_BY = {"": ("No alarm that needs a look", "good"),
             OWN: ("Your router sent them: normal", "good"),
-            ATTACK: ("Attack on your Wi-Fi", "bad"),
+            "partly": ("Your router, not all checked", "note"),
+            ATTACK: ("Probably an attack on your Wi-Fi", "bad"),
             "probably": ("Probably your router, not proven", "note"),
-            "nobody": ("Too little heard to say who it was", "note")}
+            "nobody": ("Not known who sent them", "note")}
 _KEPT_OF_CASE = ("kind", "verdict", "level", "on", "first", "last", "count", "source", "name",
                  "title", "words")
 _KEPT_OF_KISMET = ("verdict", "frames", "compared", "fitting", "odd", "broadcast", "weaker",

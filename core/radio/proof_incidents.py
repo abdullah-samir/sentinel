@@ -19,6 +19,7 @@ the network's own name. Pure, no I/O. All times are the steady seconds of the bo
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Deque, Dict, List, Mapping, Optional, Set, Tuple
@@ -38,11 +39,13 @@ DAY = 86400.0
 KEEP, KEEP_CLEARED = 50, 10
 MANY = 4                   # unknown access points with one own name: a big network
 BESIDE = 8                 # cases of access points beside an own one, for one name
-FIRM = 6 * 3600.0          # alarms may go on so long after a check and still count as checked
 TRIES = 3                  # proofs that decided nothing, before the board is asked less often
-FEW = 6                    # alarms of an address that need no check of their own
+FEW = 6                    # so few alarms in ten minutes need no check of their own
+BUSY = 30                  # alarms of one own device in ten minutes: no device leaves so often
 SLOT, SLOTS, SOURCES = 600.0, 144, 40      # the ledger: ten minutes, a day, addresses a slot
+CHECKS = 3000              # of one address: two a minute for a day
 
+# Groups of alarms that are only counted; too many about own devices are a case of that kind.
 OURS, DEVICES, NETWORKS, TWINS = "ours", "devices", "networks", "twins"
 _BY = re.compile(r"\bby (\d{1,6}) BSSIDs")
 _RANK = {"bad": 0, "warn": 1, "note": 2, "good": 3}
@@ -52,7 +55,7 @@ _RANK = {"bad": 0, "warn": 1, "note": 2, "good": 3}
 class Incident:
     """One case, or (with id 0, never listed) the alarms in the name of an own access point."""
     id: int
-    kind: str                              # disconnect | second | gone | names
+    kind: str                              # disconnect | second | gone | names | devices
     source: str                            # the address in whose name; "" = none, or several
     first: float
     last: float
@@ -75,9 +78,10 @@ class Incident:
     told: str = ""                         # the level of the event that is out
     scan: bool = False                     # a scan ran at that time
     lost: bool = False                     # the board fell silent and did not hear its end
-    many: int = 0                          # access points in it (how = many)
+    many: int = 0                          # access points in it (how = many), or own devices
     tried: int = 0                         # proofs that decided nothing
     held: float = 0.0                      # it went on when the board fell silent, until then
+    proved: float = -1e9                   # when the last frames came that did not fit
 
     def running(self, now: float) -> bool:
         if self.kind == AWAY:
@@ -102,22 +106,29 @@ class Sum:
     """The disconnect alarms in the name of one own access point."""
     source: str
     alarms: int = 0
-    checks: int = 0                        # how often kept frames were judged
+    checks: int = 0                        # how often kept frames were judged in this time
     own: int = 0                           # ... and showed that it had sent them itself
     apart: int = 0                         # of the alarms: those that belong to a case
     stretches: int = 0                     # ten-minute slots with alarms ...
-    covered: int = 0                       # ... and of them those with a check
+    covered: int = 0                       # ... and of them those with such an own check
     first: float = 0.0
     last: float = 0.0
+    missed: int = 0                        # stretches without, and with more than a few alarms
+
+    @property
+    def proven(self) -> bool:
+        """It sent them itself: seen wherever there were many, and in most of the others."""
+        return self.covered > 0 and not self.missed and 2 * self.covered >= self.stretches
 
 
 class Ledger:
     """Alarms of the last 24 hours, per ten minutes. In memory only."""
 
     def __init__(self) -> None:
-        # slot -> (own address -> [alarms, checks, own checks, first, last, in a case])
+        # slot -> (own address -> [alarms, in a case, first, last])
         self._slots: Dict[int, Dict[str, list]] = {}
         self._others: Dict[int, Counter] = {}
+        self._checks: Dict[str, Deque[Tuple[float, bool]]] = {}     # own address -> when, own?
 
     def _slot(self, at: float) -> Dict[str, list]:
         n = int(at // SLOT)
@@ -132,7 +143,7 @@ class Ledger:
         slot = self._slot(at)
         if source not in slot and len(slot) >= SOURCES:
             source = ""
-        return slot.setdefault(source, [0, 0, 0, at, at, 0])
+        return slot.setdefault(source, [0, 0, at, at])
 
     def add(self, source: str, at: float, group: str = OURS, in_case: bool = False) -> None:
         if group != OURS:
@@ -142,22 +153,23 @@ class Ledger:
                 others[group] += 1
             return
         row = self._row(at, source)
-        row[0], row[5] = row[0] + 1, row[5] + in_case
-        row[3], row[4] = min(row[3], at), max(row[4], at)
+        row[0], row[1] = row[0] + 1, row[1] + in_case
+        row[2], row[3] = min(row[2], at), max(row[3], at)
 
     def move(self, source: str, at: float, count: int) -> None:
         """So many alarms that were already counted turned out to belong to a case."""
         row = self._row(at, source)
-        row[5] = min(row[0], row[5] + count)
+        row[1] = min(row[0], row[1] + count)
 
     def take_back(self, source: str, at: float, count: int) -> None:
         """So many alarms were told twice."""
         row = self._row(at, source)
-        row[0], row[5] = max(0, row[0] - count), max(0, row[5] - count)
+        row[0], row[1] = max(0, row[0] - count), max(0, row[1] - count)
 
     def check(self, source: str, at: float, own: bool) -> None:
-        row = self._row(at, source)
-        row[1], row[2] = row[1] + 1, row[2] + own
+        if source not in self._checks and len(self._checks) >= SOURCES:
+            del self._checks[next(iter(self._checks))]
+        self._checks.setdefault(source, deque(maxlen=CHECKS)).append((at, own))
 
     def others(self, since: float, until: float = float("inf")) -> Counter:
         """How many alarms per group (devices, networks, twins)."""
@@ -168,19 +180,28 @@ class Ledger:
         return out
 
     def rows(self, since: float, until: float = float("inf")) -> List[Sum]:
-        """One row per own address that had alarms. The slots are not cut: what happened in a
-        stretch that touches this time is counted whole."""
+        """One row per own address that had alarms. The alarms of a stretch that touches this
+        time are counted whole; a check counts only when it was made in this time."""
         out: Dict[str, Sum] = {}
+        checks = {source: [c for c in done if since <= c[0] <= until]
+                  for source, done in self._checks.items()}
+        owns = {source: sorted(at for at, own in done if own) for source, done in checks.items()}
         for n, slot in self._slots.items():
             if (n + 1) * SLOT <= since or n * SLOT > until:
                 continue
-            for source, (alarms, checks, own, first, last, apart) in slot.items():
+            for source, (alarms, apart, first, last) in slot.items():
                 if last < since or first > until or not alarms:
                     continue
-                s = out.setdefault(source, Sum(source, first=first))
-                s.alarms, s.checks, s.own = s.alarms + alarms, s.checks + checks, s.own + own
-                s.apart, s.stretches = s.apart + apart, s.stretches + 1
-                s.covered += bool(checks)
+                own = owns.get(source, [])
+                s = out.setdefault(source, Sum(source, 0, len(checks.get(source, ())), len(own),
+                                               first=first))
+                s.alarms, s.apart, s.stretches = s.alarms + alarms, s.apart + apart, \
+                    s.stretches + 1
+                look = bisect_left(own, first - PAUSE)
+                if look < len(own) and own[look] <= last + PAUSE:
+                    s.covered += 1
+                elif alarms - apart >= FEW:
+                    s.missed += 1
                 s.first, s.last = min(s.first, first), max(s.last, last)
         return sorted(out.values(), key=lambda s: -s.alarms)
 
@@ -211,6 +232,7 @@ class Book:
         self._standing: Dict[str, Set[str]] = {}       # own name -> own addresses with it
         self._more: Dict[str, float] = {}              # own name -> one more since when
         self._crowd: Dict[str, Set[str]] = {}          # own name -> unknown addresses
+        self._leaving: Dict[str, Deque[float]] = {}    # own device -> its last alarms
         self._loaded: Set[int] = set()                 # cases from before the last start
 
     # --- alarms -------------------------------------------------------------
@@ -237,7 +259,10 @@ class Book:
                 self.cases.remove(c)
                 break
         if not self.tie(mac):
-            self.ledger.add("", now, DEVICES if self.mine(mac) else NETWORKS)
+            ours = self.mine(mac)
+            self.ledger.add("", now, DEVICES if ours else NETWORKS)
+            if ours:
+                self._device(mac, now, scan)
             return None
         episode, strange = self.episodes.get(mac), self._strange_one(mac, now)
         if episode is not None and now - episode.last > AGAIN:
@@ -261,15 +286,30 @@ class Book:
             return 20.0
         return 10.0 if episode.checked is None and episode.tried < TRIES else 60.0
 
+    def _device(self, mac: str, now: float, scan: bool) -> None:
+        """A device says goodbye when it leaves. So many times in ten minutes is no leaving, and
+        its address can be forged like the router's."""
+        self._leaving.setdefault(mac, deque(maxlen=BUSY)).append(now)
+        busy = {m for m, at in self._leaving.items() if len(at) == BUSY
+                and at[0] >= now - SLOT and now - at[-1] <= SLOT}
+        if mac not in busy:
+            return
+        case = self._latest(lambda c: c.kind == DEVICES, now)
+        if case is None:
+            case = self._add(DEVICES, mac, self._leaving[mac][0], count=BUSY - 1)
+        case.many = max(case.many, len(busy))
+        self._touch(case, now, scan)
+
     def _put_away(self, mac: str) -> None:
         episode = self.episodes.pop(mac)
         self._recent.pop(mac, None)
         self._over.append((episode.last, episode.verdict))
 
     def _strange_one(self, mac: str, now: float) -> Optional[Incident]:
-        """The case of frames that did not fit this access point, while it goes on."""
-        return next((c for c in self.cases if c.apart and c.source == mac and c.running(now)),
-                    None)
+        """The case of frames that did not fit this access point, while it goes on. The router's
+        own alarms name the same address, so without new proof they do not prolong it."""
+        return next((c for c in self.cases if c.apart and c.source == mac and c.running(now)
+                     and now - c.proved <= PAUSE), None)
 
     def _nameless(self, now: float, scan: bool) -> float:
         at, mac = self._kick
@@ -350,7 +390,7 @@ class Book:
                 self._touch(crowd, now, scan)
                 return
             case = self._add(SECOND, mac, now, count=0, ssid=ssid, level="note" if tie
-                             else "warn", judged={"beside": bool(tie)})
+                             else "warn", judged={"beside": bool(tie), "used": tie == "through"})
         case.channel = channel or case.channel
         self._touch(case, now, scan)
 
@@ -384,7 +424,7 @@ class Book:
                     if now - c.last <= PAUSE:
                         self._on_again(c)
             tie = self.tie(c.source)
-            c.judged.update(beside=bool(tie), own_open=own_open(c.ssid))
+            c.judged.update(beside=bool(tie), used=tie == "through", own_open=own_open(c.ssid))
             verdict, level = second_point(tie=tie, open_=c.open, own_open=c.judged["own_open"],
                                           two_senders=(), known=1,
                                           hours=(c.last - c.first) / 3600)
@@ -557,7 +597,7 @@ class Book:
             case.first, case.last = min(case.first, since), until
         if now - case.last <= PAUSE:
             self._on_again(case)
-        case.seen = False
+        case.seen, case.proved = False, max(case.proved, until)
         forged = v.verdict == deauth.FORGED
         if (forged, len(v.signs), v.odd) > (case.verdict == ATTACK, len(case.signs),
                                             case.judged.get("odd") or 0) or not case.judged:
@@ -585,9 +625,8 @@ class Book:
         if len(waiting) > KEEP:            # the harmless ones go first, then the oldest
             waiting.sort(key=lambda c: (_RANK[c.level], -c.last))
             old += waiting[KEEP:]
-        cleared = [c for c in self.cases if c.seen]
-        if len(cleared) > KEEP_CLEARED:
-            old += sorted(cleared, key=lambda c: -c.last)[KEEP_CLEARED:]
+        old += [c for c in self.cleared()[KEEP_CLEARED:]      # "No attack seen" rests on them
+                if c.verdict != ATTACK or now - c.last > DAY]
         if old:
             self.cases = [c for c in self.cases if all(c is not o for o in old)]
             self.dirty = True
@@ -636,14 +675,6 @@ class Book:
         attacks = [c.last for c in self.cases if c.verdict == ATTACK]
         return {**{v: count[v] for v in (ATTACK, OWN, GONE, UNCLEAR)},
                 "last": max(attacks) if attacks else None}
-
-    def proven(self, rows: List[Sum], now: float) -> bool:
-        """Did kept frames show that the own access points sent all this themselves?"""
-        def firm(row: Sum) -> bool:
-            proof = self.sent_itself.get(row.source)
-            return proof is not None and row.last - proof.last <= FIRM and now - proof.last <= DAY
-        return any(firm(r) for r in rows) and all(firm(r) for r in rows
-                                                  if r.alarms - r.apart >= FEW)
 
     def goes_to(self, now: float) -> str:
         """The device that got at least half of the judged messages, "" for none."""
@@ -695,8 +726,8 @@ class Book:
 
 
 _PLAIN = ("id", "kind", "source", "count", "ssid", "verdict", "level", "asked_too_late", "apart",
-          "channel", "open", "how", "by", "seen", "told", "scan", "lost", "many")
-_ONE_OF = {"kind": (DISCONNECT, SECOND, AWAY, NAMES), "verdict": (ATTACK, GONE, UNCLEAR),
+          "channel", "open", "how", "by", "seen", "told", "scan", "lost", "many", "tried")
+_ONE_OF = {"kind": (DISCONNECT, SECOND, AWAY, NAMES, DEVICES), "verdict": (ATTACK, GONE, UNCLEAR),
            "level": ("note", "warn", "bad"), "by": ("", "board", "scan"),
            "how": ("", "back", "restarted", "other", "many", "same_address"),
            "told": ("", "warn", "bad", "back")}
@@ -726,9 +757,11 @@ def _read(row: Mapping[str, Any], offset: float) -> Optional[Incident]:
             **{k: judged[k] if isinstance(judged.get(k), bool) else None
                for k in ("one_row", "own_open")},
             "jam": protocol.text(judged.get("jam")),
-            **{k: judged.get(k) is True for k in ("beside", "copy")}} if judged else {},
+            **{k: judged.get(k) is True for k in ("beside", "used", "copy", "rest")}}
+        if judged else {},
         channel=protocol.channel(row.get("channel")), ended=None if ended is None
         else max(first, ended) - offset, many=whole(row.get("many"), 0, 10 ** 6) or 0,
+        tried=whole(row.get("tried"), 0, 10 ** 6) or 0,
         open=row["open"] if isinstance(row.get("open"), bool) else None)
     for name in ("asked_too_late", "apart", "seen", "scan", "lost"):
         setattr(out, name, row.get(name) is True)

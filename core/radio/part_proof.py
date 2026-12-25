@@ -41,6 +41,9 @@ SAVE_EVERY = 300.0
 TWIN_AFTER = 10.0                          # a big network shows itself by then
 SENDERS_EVERY = 60.0                       # a look at an address that two may be using
 LINK_EVERY = 30.0                          # a look at the Pi's connection while one is gone
+WELL = .5                                  # of the router's calls: fewer, and an attack is missed
+ROUND = 10.0                               # seconds between two reports about their calls
+NAMED = 3600.0                             # an alarm in its name shows that it is in reach
 POINTS_MAX, HABITS_MAX = 16, 16
 SILENCES = 200
 ROWS_ANSWER, CASES_ANSWER = 32, 20         # for a scan
@@ -72,6 +75,7 @@ class ProofPart(Part):
         self._beacons_on: Optional[int] = None         # ... and the channel it spoke of
         self._linked = ""                              # the one the Pi used last
         self._link_asked = False
+        self._connected: Optional[bool] = None         # ... and now, when somebody looked
         self._silent: List[Tuple[Passport, dict]] = []     # lines that wait for the link
         self._look_again: Dict[str, float] = {}        # address -> two senders? asked when
         # what is worked out only now and then
@@ -79,7 +83,9 @@ class ProofPart(Part):
         self._ties_of: Optional[tuple] = None
         self._marked: set = set()                      # just answered with "It is mine"
         self._heard: Dict[float, float] = {}           # ten minutes -> seconds heard well
-        self._written: Dict[float, float] = {}         # ... of them already in the diary
+        self._counted = (0.0, 0.0)                     # of the diary's row: which, how much
+        self._named = -1e9                             # the last alarm in an own name
+        self._deaf_since: Optional[float] = None       # lines without any own access point
         self._scan_run = ""                            # the run whose record was read last
         self._scan_used = ""                           # ... and gave its cases to the list
         self._due = {"turn": 0.0, "numbers": 0.0, "link": 0.0}
@@ -176,9 +182,11 @@ class ProofPart(Part):
         self._meter.forget()
         self._parts.clear()
         self._silent.clear()
-        self._wanted = None
+        self._wanted = self._deaf_since = None
 
     def _alarm(self, f: dict, mono: float) -> None:
+        if self.tie(protocol.address(f.get("mac"))) == "own":
+            self._named = mono
         wait = self.book.alarm(f, mono, self.box.scanning())
         if wait is not None:
             self._want(mono, wait)
@@ -315,6 +323,13 @@ class ProofPart(Part):
         if self.box.carried():                         # then a silence means nothing
             for passport in self._passports.values():
                 passport.silent = 0
+        own = [t for b, t in tallies.items() if self.tie(b) == "own"]
+        if any(t.heard and t.share >= WELL for t in own):
+            self._hear(ROUND)
+        if said.more or any(t.heard for t in own):
+            self._deaf_since = None
+        elif self._deaf_since is None:
+            self._deaf_since = mono
         for p in said.points:
             tally = tallies.get(p.bssid)
             if tally is None or self.tie(p.bssid) != "own":
@@ -344,7 +359,7 @@ class ProofPart(Part):
             self._link_asked = self.box.look_at_link(self._have_link)
 
     def _have_link(self, reading: Reading) -> None:
-        self._link_asked = False
+        self._link_asked, self._connected = False, reading.connected
         for passport, line in self._silent:
             self._line(passport, line, reading.connected and reading.bssid == passport.bssid)
         self._silent.clear()
@@ -369,6 +384,7 @@ class ProofPart(Part):
                         c.last = mono
         elif happened == "gone":
             self.book.gone(bssid, self.ssid(bssid), passport.gone_since or mono, mono)
+            self._watch_the_absent(mono)
 
     def _look(self, bssid: str, mono: float) -> None:
         """Two may be using this address: look at the frames."""
@@ -387,7 +403,7 @@ class ProofPart(Part):
         home = self.box.home()
         if home.ready and home.link:
             self._linked = home.link.bssid
-        self._count_hours()
+        self._count_hours(mono)
         if self._silent:
             self._ask_link()
         if not self._talking:
@@ -410,33 +426,54 @@ class ProofPart(Part):
 
     def _watch_the_absent(self, mono: float) -> None:
         """An own access point is gone: which words are true now, and can anybody still hear
-        that it comes back?"""
+        that it comes back? The board hears one channel only. So the Wi-Fi is gone when no
+        other own access point is heard and the Pi has lost its connection too; else this one
+        may have moved. When all are gone, the last to go tells it."""
+        absent = [c for c in self.book.cases if c.kind == AWAY and c.ended is None]
+        away = {c.source for c in absent}
+        rest = (self.box.home().link is not None if self._connected is None else
+                self._connected) or any(
+            p.last is not None and mono - p.last <= PAUSE
+            for b, p in self._passports.items() if b not in away)
         listened = self._beacons_at if self._beacons_at is not None else self.began or mono
-        for c in self.book.cases:
-            if c.kind != AWAY or c.ended is not None:
-                continue
+        for c in sorted(absent, key=lambda c: -c.first):
             copy = any(x.kind == SECOND and x.running(mono) and x.level != "note"
                        for x in self.book.cases)
             jam = str(self.box.view_of("jam").get("verdict") or "")
-            c.judged = {"jam": jam, "copy": copy or bool(c.judged.get("copy"))}
+            c.judged = {"jam": jam, "copy": copy or bool(c.judged.get("copy")), "rest": rest}
+            c.level, rest = "note" if rest else "warn", True
             if self.tie(c.source) != "own" or mono - listened > AGAIN:
                 self.book.lose(c, listened)
             elif mono >= self._due["link"]:            # the Pi may find it before the board
                 self._due["link"] = mono + LINK_EVERY
                 self._ask_link()
+        if not absent:
+            self._connected = None                     # an old look says nothing
 
-    def _count_hours(self) -> None:
-        """How long the own network could be heard, per ten minutes of the diary."""
+    def _hear(self, seconds: float) -> None:
+        """So long the own network was heard well enough to notice an attack."""
+        now = self.box.now()
+        slot = now - now % history.SLOT
+        self._heard[slot] = self._heard.get(slot, 0.0) + seconds
+        while len(self._heard) > 150:
+            del self._heard[min(self._heard)]
+
+    def _count_hours(self, mono: float) -> None:
+        """Without the addition nobody counts the router's calls. Then the time counts in which
+        there was Wi-Fi on its channel and alarms still named it."""
         row = self.box.diary().now()
         if row:
-            self._heard[row["at"]] = self._written.get(row["at"], 0.0) + row["own_s"]
-            while len(self._heard) > 150:
-                del self._heard[min(self._heard)]
+            at, before = self._counted
+            self._counted = row["at"], row["own_s"]
+            if not self._judges() and mono - self._named <= NAMED:
+                self._hear(max(0.0, row["own_s"] - (before if at == row["at"] else 0.0)))
 
     def _have_diary(self, rows: Optional[List[dict]], error: Optional[Exception]) -> None:
+        """The hours before this start: those in which most of the router's calls were heard."""
         for r in rows or ():
-            self._written[r["at"]] = r["own_s"]
-            self._heard[r["at"]] = self._heard.get(r["at"], 0.0) + r["own_s"]
+            heard, sent = r["own_beacons"]
+            if heard and heard >= WELL * sent:
+                self._heard[r["at"]] = self._heard.get(r["at"], 0.0) + r["own_s"]
 
     def _read_scan(self, mono: float) -> None:
         """A scan with Kismet has recorded such frames as well."""
@@ -467,7 +504,7 @@ class ProofPart(Part):
             if c.by == "scan" or c.kind == NAMES:      # a scan reports its own ones
                 continue
             if c.kind == AWAY:
-                due = "warn" if c.ended is None and not c.told else \
+                due = "warn" if c.ended is None and c.level == "warn" and not c.told else \
                     "back" if c.ended is not None and c.told == "warn" and not c.lost else ""
             elif c.level == "bad" and c.told != "bad" and mono - c.last <= AGAIN:
                 due = "bad"
@@ -518,7 +555,8 @@ class ProofPart(Part):
                frozenset(self.book.sent_itself),
                tuple(self.book.by_scan.items()), len(self.book.cleared()),
                tuple((c.id, c.verdict, c.level, c.how, c.source, c.running(mono), c.ended is None,
-                      c.lost, c.scan, c.open, c.channel, c.by, *c.signs, *c.judged.values())
+                      c.lost, c.scan, c.open, c.channel, c.by, c.many, c.tried > 0, *c.signs,
+                      *c.judged.values())
                      for c in cases))
         if self._shown is None or key != self._shown_for or mono >= self._due["numbers"]:
             self._due["numbers"] = mono + MINUTE
@@ -567,7 +605,7 @@ class ProofPart(Part):
             rows, max(proofs, key=lambda p: p.last, default=None), max(scans, default=None),
             book.goes_to(mono), book.ledger.others(mono - DAY)[TWINS],
             any(book.rowless[r.source] >= TRIES for r in rows), around,
-            normal=book.proven(rows, mono), late=any(e.asked_too_late for e in now),
+            late=any(e.asked_too_late for e in now),
             judging=self._judges())
 
     # --- what is in the way -------------------------------------------------------
@@ -599,12 +637,22 @@ class ProofPart(Part):
                         **words.wrong_channel(self._own_channel() or 0, board.channel)}, ""
             if len(points) == 1 and home.link and (home.link.mhz or 0) > 3000:
                 return {"state": "waiting", "why": words.ONLY_5_GHZ, "level": "note",
-                        "headline": "Your Wi-Fi is on 5 GHz only"}, ""
+                        "headline": "The box uses 5 GHz, the board 2.4"}, ""
         main = home.main(board.channel)
         passport = self._passports.get(main.bssid) if main else None
         share = passport.usual_share() if passport else None
-        if share is not None and share < .5:
+        if share is not None and share < WELL:
             return {"state": "ok", **words.heard_little(share)}, ""
+        mono, linked = self.box.mono(), self._own_channel() if home.link else None
+        if self._judges():
+            if self._deaf_since is not None and mono - self._deaf_since >= PAUSE and not any(
+                    c.kind == AWAY and c.ended is None for c in self.book.cases):
+                return {"state": "ok", **words.not_heard(board.channel)}, ""
+        elif self.began is not None and mono - self.began >= history.SLOT \
+                and mono - self._named > NAMED and sum(self._heard.values()) < history.SLOT:
+            return {"state": "ok", **words.nobody_knows(self._half_there())}, ""
+        if board.channel and linked and linked <= 14 and linked != board.channel:
+            return {"state": "ok", "level": "note", "why": words.other_channel(linked)}, ""
         return {}, self._half_there()
 
     def _half_there(self) -> str:

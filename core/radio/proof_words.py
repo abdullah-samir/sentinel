@@ -18,8 +18,8 @@ from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Seq
 
 from core import deauth
 from core.radio import protocol
-from core.radio.proof_incidents import (ATTACK, AWAY, DISCONNECT, NAMES, OWN, SECOND, UNCLEAR,
-                                        Incident)
+from core.radio.proof_incidents import (ATTACK, AWAY, DEVICES, DISCONNECT, FEW, NAMES, OWN,
+                                        SECOND, UNCLEAR, Incident)
 
 YOUR_ROUTER, YOUR_POINT = "your router", "your access point"
 DISTURBED = ("strong", "reserved", "unclear")      # of the jamming alarm: hardly any Wi-Fi
@@ -39,7 +39,8 @@ NO_ROW = ("Your router numbers its messages in a way that proves nothing. Its al
 # What is in the way, or only half there.
 NOT_READY = "Reading which Wi-Fi is yours."
 WHICH = "The box does not know yet. Connect it to your Wi-Fi once, then it knows."
-ONLY_5_GHZ = "The board hears only 2.4 GHz."
+ONLY_5_GHZ = ("The board hears only 2.4 GHz. Whether your router uses that too, and on which "
+              "channel, is not known.")
 NEEDS_ADDITION = ("Needs the radio addition on the board. Then alarms are checked day and "
                   "night, without a scan.")
 JUST_CONNECTED = "The board was just connected."
@@ -145,22 +146,33 @@ def signs(judged: Mapping[str, Any], names: Sequence[str], whose: str = YOUR_ROU
     else:
         fitting = compared - odd
         rest = f", {odd} do not" if odd else ""
-        fits = False if deauth.NUMBERS in names else True if odd < 5 else None
-        out.append(_sign("numbers", fits, f"Numbers: {fitting} of {compared}",
-                         f"{row}{fitting} of {compared} continue {whose}'s count{rest}."))
+        if odd >= 5 and deauth.NUMBERS not in names:
+            out.append(_sign("numbers", None, "Numbers: not known",
+                             f"How {whose} numbers its messages is not known yet."))
+        else:
+            out.append(_sign("numbers", odd < 5 and deauth.NUMBERS not in names,
+                             f"Numbers: {fitting} of {compared}",
+                             f"{row}{fitting} of {compared} continue {whose}'s count{rest}."))
     if weaker is None:
         out.append(_sign("strength", None, "Strength unknown",
                          "Their strength could not be compared."))
     elif deauth.STRENGTH in names:
-        gap = f"{abs(weaker)} dB {'quieter' if weaker > 0 else 'louder'}"
+        gap = _louder(weaker)
         out.append(_sign("strength", False, gap, f"They arrived {gap} than {whose}."))
-    elif abs(weaker) < 10:
+    elif 5 <= abs(weaker) < 10:
+        gap = _louder(weaker)
+        out.append(_sign("strength", True, gap, f"They arrived only {gap} than {whose}."))
+    elif abs(weaker) < 5:
         out.append(_sign("strength", True, "Same strength",
                          f"They arrived about as strong as {whose}."))
     else:
         out.append(_sign("strength", True, "Usual strength",
                          f"They arrived as strong as such messages of {whose} usually do."))
     return out + _two_senders(names, whose)
+
+
+def _louder(weaker: int) -> str:
+    return f"{abs(weaker)} dB {'quieter' if weaker > 0 else 'louder'}"
 
 
 def _two_senders(names: Sequence[str], whose: str) -> List[Dict[str, Any]]:
@@ -185,7 +197,7 @@ def reasons(judged: Mapping[str, Any], names: Sequence[str]) -> str:
         out.append(f"{odd} of {judged.get('compared') or odd} do not continue its count"
                    if odd >= 5 else "their numbers do not continue its count")
     if deauth.STRENGTH in names and weaker is not None:
-        out.append(f"they arrived {abs(weaker)} dB {'quieter' if weaker > 0 else 'louder'}")
+        out.append(f"they arrived {_louder(weaker)}")
     if deauth.EVERYBODY in names:
         out.append("they were sent to all devices at once")
     if deauth.CLOCKS in names:
@@ -207,7 +219,7 @@ def case(i: Incident, a: Around) -> dict:
     on = i.running(a.now) and a.talking
     whose = a.whose(i.source) if i.source else YOUR_ROUTER
     title, sheet, words, do = {DISCONNECT: _disconnect, SECOND: _second, AWAY: _gone,
-                               NAMES: _names}[i.kind](i, a, on, whose)
+                               NAMES: _names, DEVICES: _devices}[i.kind](i, a, on, whose)
     runs = on and i.kind == DISCONNECT and i.verdict == ATTACK
     asks, rows = _asks(i, a, whose)
     # A scan makes the own router send such messages; it copies no router and forges nothing.
@@ -226,12 +238,16 @@ def case(i: Incident, a: Around) -> dict:
 def title(i: Incident) -> str:
     """Its name in a list; it never changes with the time."""
     if i.kind == DISCONNECT:
-        return "Attack on your Wi-Fi" if i.verdict == ATTACK else "Unclear alarm"
+        return "Probably an attack on your Wi-Fi" if i.verdict == ATTACK else "Unclear alarm"
     if i.kind == SECOND:
         return "Your Wi-Fi name is used by many" if i.how == "many" else \
             "Second Wi-Fi with your name"
     if i.kind == NAMES:
         return "Many new Wi-Fi names at once"
+    if i.kind == DEVICES:
+        return "Many alarms about your devices"
+    if i.judged.get("rest"):               # the others are there, or the Pi is connected
+        return "An access point is not heard" if i.ended is None else "Access point was gone"
     return "Your Wi-Fi is gone" if i.ended is None else "Your Wi-Fi was gone"
 
 
@@ -265,8 +281,23 @@ def _disconnect(i: Incident, a: Around, on: bool, whose: str) -> Tuple[str, str,
             f"{some} messages in the name of {whose} do not fit it. That can be an attack, but "
             "it is not proven."), (
             "If devices lost the Wi-Fi then, check with a scan when it happens again.")
-    return title(i), "Unclear", "Too little was heard to say who it was.", \
+    return title(i), "Unclear", ("Too little was heard to say who it was." if _looked(i) else
+                                 "The board only counted these messages, so nobody can say who "
+                                 "sent them."), \
         "Nothing now. If it comes again, check with a scan."
+
+
+def _looked(i: Incident) -> bool:
+    """Did anybody look at the messages themselves, or try to?"""
+    return bool(i.judged) or i.asked_too_late or i.tried > 0
+
+
+def _devices(i: Incident, a: Around, on: bool, whose: str) -> Tuple[str, str, str, str]:
+    whom = f"{i.many} of your devices" if i.many > 1 else "one of your devices"
+    return title(i), "Your devices", (
+        f"Many disconnect messages came in the name of {whom}. Devices send some when they leave, "
+        "but seldom so many. Who sent these was not checked."), \
+        "Look whether your devices are still connected."
 
 
 def _second(i: Incident, a: Around, on: bool, whose: str) -> Tuple[str, str, str, str]:
@@ -309,8 +340,13 @@ def _gone(i: Incident, a: Around, on: bool, whose: str) -> Tuple[str, str, str, 
         return title(i), sheet, (
             f"{big} is not heard. Something disturbs the Wi-Fi here, so the box cannot say "
             "whether it is switched off."), "See \"Jamming alarm\" on the page Radio."
-    return title(i), sheet, f"{big} is not heard any more. It is probably switched off.", \
-        "Look whether it has power."
+    if i.judged.get("rest"):
+        where = f" on channel {a.channel}" if a.channel else ""
+        return title(i), "Not heard", (f"{big} is not heard any more{where}. It is switched off, "
+                                       "or it uses another channel now."), \
+            "Look whether it has power, if you miss it."
+    return title(i), sheet, (f"{big} is not heard any more. It is probably switched off, or it "
+                             "uses another channel now."), "Look whether it has power."
 
 
 def _names(i: Incident, a: Around, on: bool, whose: str) -> Tuple[str, str, str, str]:
@@ -320,18 +356,20 @@ def _names(i: Incident, a: Around, on: bool, whose: str) -> Tuple[str, str, str,
 
 def _asks(i: Incident, a: Around, whose: str) -> Tuple[str, List[Dict[str, Any]]]:
     if i.kind == DISCONNECT:
-        return FITS, signs(i.judged, i.signs, whose)
+        rows = signs(i.judged, i.signs, whose) if _looked(i) else []
+        return FITS if rows else "", rows
     if i.kind == AWAY and i.ended is None:
         jam = i.judged.get("jam") or ""
         return HEARS, [
             _sign("own", None, f"{_big(whose)}: silent", f"{_big(whose)} is not heard."),
-            _sign("others", None, "Others: heard", "Others on this channel are still heard."),
+            _sign("others", None, "Others: were heard",
+                  "Others on this channel were still heard when it fell silent."),
             _sign("jam", None, "Disturbance: yes", "Something disturbs the Wi-Fi here.")
             if jam in DISTURBED else
             _sign("jam", None, "Disturbance: no",
-                  "Nothing seems to disturb the Wi-Fi here.") if jam else
+                  "Nothing seems to disturb the Wi-Fi here.") if jam == "clear" else
             _sign("jam", None, "Disturbance: ?",
-                  "Whether something disturbs the Wi-Fi was not checked.")]
+                  "Whether something disturbs the Wi-Fi cannot be told.")]
     if i.kind != SECOND or i.how == "many":
         return "", []
     if i.how == "same_address":
@@ -343,8 +381,14 @@ def _asks(i: Incident, a: Around, whose: str) -> Tuple[str, List[Dict[str, Any]]
             out.append(_sign("strength", False, "Two strengths",
                              "Its calls arrive with two different strengths."))
         return IS_IT, out
-    out = [_sign("address", False, "Unknown address", "Its address is not one of yours.")] \
-        if i.source else []
+    out = []
+    if i.source:
+        out.append(
+            _sign("address", None, "Used by yours", "Your devices use it.")
+            if i.judged.get("used") else
+            _sign("address", None, "Address beside yours", "Its address is next to one of yours.")
+            if i.judged.get("beside") else
+            _sign("address", False, "Unknown address", "Its address is not one of yours."))
     if i.open is not None:
         out.append(_sign("open", False if i.verdict == ATTACK else None, "No password",
                          "It wants no password, your Wi-Fi does." if i.verdict == ATTACK
@@ -360,8 +404,10 @@ def _facts(i: Incident, a: Around, on: bool) -> List[List[str]]:
         ["Began", first], ["Lasted", lasted(i.last - i.first)]]
     if i.kind == DISCONNECT and i.verdict == ATTACK:
         out.append(["Sender", "unknown"])
+    if i.kind == DEVICES and i.many <= 1 and a.device(i.source):
+        out.append(["Device", a.device(i.source)])
     name = protocol.text(i.ssid or (a.ssid(i.source) if i.source else ""))
-    if name and i.kind != NAMES:
+    if name and i.kind not in (NAMES, DEVICES):
         out.append(["Network", name])
     if i.kind == SECOND and i.channel and i.how != "many":
         own = a.own_channel
@@ -391,16 +437,19 @@ def _proof(checked: Optional[Tuple[float, float, int]], by: str, late: bool, a: 
 # the one row for everything the own access points sent themselves
 # --------------------------------------------------------------------------- #
 def router(rows: Sequence[Any], checked: Optional[Incident], scan_at: Optional[float],
-           most: str, twins: int, proves_nothing: bool, a: Around, *, normal: bool = False,
-           late: bool = False, judging: bool = False) -> dict:
+           most: str, twins: int, proves_nothing: bool, a: Around, *, late: bool = False,
+           judging: bool = False) -> dict:
     """``rows``: the ledger's rows of the last 24 hours (``proof_incidents.Sum``); ``checked``:
     the newest proof that an access point had sent them itself; ``scan_at``: when a scan
     proved that; ``most``: the address that most of them went to; ``twins``: alarms because two
-    own access points share a name; ``normal``: all of it is proven; ``late``: the board had
+    own access points share a name; ``late``: the board had
     kept nothing of the last alarm; ``judging``: the board keeps frames, so alarms are
     checked."""
     main = max(rows, key=lambda r: r.alarms - r.apart)
-    whose, count = a.whose(main.source), sum(r.alarms - r.apart for r in rows) + twins
+    whose, count = a.whose(main.source), sum(r.alarms - r.apart for r in rows)
+    normal = any(r.proven for r in rows) and all(r.proven for r in rows
+                                                 if r.alarms - r.apart >= FEW)
+    seen, stretches = sum(r.covered for r in rows), sum(r.stretches for r in rows)
     first, last = min(r.first for r in rows), max(r.last for r in rows)
     if normal:
         name, when = _big(whose), "normal"
@@ -408,19 +457,23 @@ def router(rows: Sequence[Any], checked: Optional[Incident], scan_at: Optional[f
     else:
         name = f"Probably {whose}"
         when = "not proven" if scan_at is None else f"a scan checked it at {_short(scan_at, a)}"
-        words = f"Probably {whose} sent these itself, which is normal. " + (
+        words = f"Checked in {seen} of {stretches} ten-minute stretches: there {whose} sent " \
+            "them itself. The rest is not proven." if 0 < seen < stretches else \
+            f"Probably {whose} sent these itself, which is normal. " + (
             "Not all of them could be checked, so it is not proven." if judging else
             "The board only counts, and an attacker would use the same address, so it is not "
             "proven.")
     day = a.now - a.since >= 86400
     facts = [["Alarms, 24 h" if day else f"Alarms since {_short(a.since, a)}", number(count)]]
+    if twins:
+        facts.append(["Same name twice", number(twins)])
     if checked is None and scan_at is not None:
         facts.append(["Proof", f"scan, {_short(scan_at, a)}"])
     else:
         facts += _proof(checked.checked if checked else None, "board", late, a)
     notes, name_of = [], a.device(most) if most else ""
     if name_of:
-        notes.append(f"Most went to \"{name_of}\". This device has trouble staying connected: is "
+        notes.append(f"Most went to \"{name_of}\". Perhaps it has trouble staying connected: is "
                      "its signal weak, or its password old?")
     notes.append(WHY_ROUTERS)
     if twins:
@@ -449,8 +502,8 @@ def headline(cases: Sequence[Mapping[str, Any]], router_: Optional[Mapping[str, 
     now = a.now + a.offset
     attack = first(DISCONNECT, "bad")
     if attack:
-        return ("Attack on your Wi-Fi now" if attack["on"] else
-                f"Attack on your Wi-Fi, {stamp(attack['first'], now)}"), "bad"
+        return (attack["title"] if attack["on"] else
+                f"Probably an attack, {stamp(attack['first'], now)}"), "bad"
     second, gone = first(SECOND, "bad", "warn"), first(AWAY, "warn")
     if second:
         return second["title"], second["level"]
@@ -465,7 +518,7 @@ def headline(cases: Sequence[Mapping[str, Any]], router_: Optional[Mapping[str, 
         c = cases[0]
         same = sum(x["kind"] == DISCONNECT for x in cases)
         return (_unclear(same) if c["kind"] == DISCONNECT else
-                f"{c['title']}, {stamp(c['first'], now)}" if c["kind"] == AWAY else
+                f"{c['title']}, {stamp(c['first'], now)}" if c["kind"] == AWAY and not c["on"] else
                 c["title"]), "note"
     if router_ and router_["verdict"] != OWN:
         return "Probably your router, not proven", "note"
@@ -473,7 +526,8 @@ def headline(cases: Sequence[Mapping[str, Any]], router_: Optional[Mapping[str, 
         return f"Listening since {_short(max(a.since, a.calm), a)}", "none"
     hours = int(heard_s // 3600)
     return "No attack seen in " + ("1 hour" if hours == 1 else f"{min(hours, 24)} hours" if hours
-                                   else f"{int(heard_s // 600) * 10} minutes"), "good"
+                                   else f"{int(heard_s // 600) * 10} minutes"), \
+        state.get("level") or "good"
 
 
 def _unclear(n: int) -> str:
@@ -485,6 +539,22 @@ def heard_little(share: float) -> Dict[str, str]:
     return {"headline": "Cannot say: heard too little", "level": "note",
             "why": f"Only {round(share * 100)} of 100 calls of your router were heard. An attack "
                    "could be missed. Put the box nearer to the router."}
+
+
+def not_heard(channel: Optional[int]) -> Dict[str, str]:
+    where = f" on channel {channel}" if channel else ""
+    return {"headline": "Cannot say: heard too little", "level": "note",
+            "why": f"Your router is not heard{where}. An attack could be missed."}
+
+
+def nobody_knows(why: str) -> Dict[str, str]:
+    return {"headline": "Cannot say: heard too little", "level": "note",
+            "why": f"Not known whether your router is heard. {why}".strip()}
+
+
+def other_channel(own: int) -> str:
+    return f"Your router is on channel {own} and is not heard. Only your other access point is " \
+        "watched."
 
 
 def wrong_channel(own: int, board: Optional[int]) -> Dict[str, str]:

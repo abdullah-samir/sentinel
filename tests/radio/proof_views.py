@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core import deauth
 from core.radio import proof_words as words
 from core.radio.parts import NO_BOARD, SILENT, complete
-from core.radio.proof_incidents import AWAY, DISCONNECT, NAMES, SECOND, Incident, Sum
+from core.radio.proof_incidents import AWAY, DEVICES, DISCONNECT, NAMES, SECOND, Incident, Sum
 from tests.radio import simboard as sim
 
 NOW = 1_800_014_700                        # epoch of "now" in all views
@@ -68,11 +68,12 @@ def _gone(id_: int, ago: float, long: float = 0.0, over: bool = False, **more: A
 
 def _router(a: words.Around, *, normal: bool = True, scan: Optional[float] = None,
             alarms: int = 7300, twins: int = 55700, most: str = sim.LAMP, **more: Any) -> dict:
-    rows = [Sum(sim.ROUTER, alarms, 900, 900, 0, 144, 144, _NOW - 24 * H, _NOW - 4)]
+    rows = [Sum(sim.ROUTER, alarms, 900 * normal, 900 * normal, 0, 144, 144 * normal,
+                _NOW - 24 * H, _NOW - 4, missed=144 * (not normal))]
     proof = Incident(0, DISCONNECT, sim.ROUTER, _NOW - 41, _NOW - 40, verdict="own", judged=_OUR,
                      checked=(_NOW - 41, _NOW - 40, 32)) if normal else None
     return words.router(rows, proof, scan, most if normal else "", twins, False, a,
-                        normal=normal, judging=normal, **more)
+                        judging=normal, **more)
 
 
 def _view(*cases: Incident, a: words.Around = _AROUND, router: Any = _router, heard: float = 23.4,
@@ -123,6 +124,10 @@ def _all() -> Dict[str, dict]:
                                 how="same_address", channel=6, count=0, open=None,
                                 signs=[deauth.CLOCKS, deauth.TOO_MANY])),
         "gone": _view(_gone(18, 5 * MIN)),
+        "one_gone": _view(_gone(18, 5 * MIN, level="note",
+                                judged={"jam": "clear", "rest": True})),
+        "devices": _view(_case(20, DEVICES, 6 * MIN, 0, over=False, source=sim.LAMP, count=600,
+                               many=1), others={"devices": 600, "networks": 12}),
         "gone_over": _view(_gone(13, 4 * H, 18 * MIN, over=True, how="restarted")),
         "names": _view(_case(19, NAMES, 6 * MIN, 0, over=False, count=38)),
         "odd": _view(_odd(14, 3 * H, 2 * MIN)),

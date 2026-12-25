@@ -109,7 +109,7 @@ class Case(RadioPart):
         out = [_sentence(case)]
         if case.get("do"):
             out.append(below("do", "What to do", parts.text("do", case["do"])))
-        if case["verdict"] == "unclear" and case["kind"] != "names":
+        if case["verdict"] == "unclear" and case["kind"] not in ("names", "devices"):
             out += _scan(m, bool(v.get("scanning")))
         if case.get("signs"):
             out.append(below("signs", case["asks"], _signs(case)))
@@ -195,7 +195,7 @@ def _is_the_headline(router: Optional[dict], v: dict) -> bool:
 
 def _others(others: dict) -> List[Block]:
     rows = [(label, few(int(others.get(key) or 0))) for key, label in (
-        ("devices", "Devices leaving"), ("networks", "Other networks")) if others.get(key)]
+        ("devices", "Your devices"), ("networks", "Other networks")) if others.get(key)]
     return [below("others", "Other alarms, 24 h", parts.pairs("others", rows))] if rows else []
 
 
@@ -209,8 +209,8 @@ def _put_away(n: int) -> List[Block]:
 def _scan(m: Model, scanning: bool) -> List[Block]:
     """A scan records the messages themselves. While one runs, no other can be started."""
     if scanning or m.running is not None:
-        return [parts.text("scan", "A scan is running. If it listens to Wi-Fi, it checks this "
-                           "too.", sign="radar", colour=colour("note"))]
+        return [parts.text("scan", "A scan is running. If it listens to Wi-Fi, it checks the "
+                           "alarms of its time.", sign="radar", colour=colour("note"))]
     return [] if m.readonly else [parts.row(
         "scan", "Check with a scan", icon="radar", lines=2,
         on_ok=lambda app: scan_setup.open_setup(app, SCAN))]

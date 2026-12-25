@@ -205,12 +205,13 @@ def test_an_attack_beside_a_busy_router_is_found_and_told_once(tmp_path):
     (c,), v = cases(lab), lab.view("proof")
     assert (c["kind"], c["verdict"], c["level"]) == ("disconnect", "attack", "bad")
     assert c["on"] and c["runs"] and c["when"] == "" and c["source"] == sim.ROUTER
-    assert v["headline"] == "Attack on your Wi-Fi now" and v["level"] == "bad"
+    assert v["headline"] == "Probably an attack on your Wi-Fi" and v["level"] == "bad"
     assert "in the name of your router" in c["words"] and v["today"]["attack"] == 1
     assert {s["key"] for s in c["signs"] if s["fits"] is False} == {
         "numbers", "strength", "everybody"}
     (e,) = events(lab)
-    assert (e["kind"], e["level"], e["title"]) == ("attack", "bad", "Attack on your Wi-Fi")
+    assert (e["kind"], e["level"], e["title"]) == (
+        "attack", "bad", "Probably an attack on your Wi-Fi")
     assert e["data"]["id"] == c["id"] and e["data"]["source"] == sim.ROUTER
     assert e["data"]["last"] is None and len(e["data"]["signs"]) == 3
     lab.run(120)
@@ -219,7 +220,7 @@ def test_an_attack_beside_a_busy_router_is_found_and_told_once(tmp_path):
     # It was found within a minute, and ends with the last forged frames.
     assert 30 <= over["last"] - over["first"] <= 91
     assert over["last"] == pytest.approx(struck + 90, abs=21)
-    assert v["headline"].startswith("Attack on your Wi-Fi, ") and v["can_clear"]
+    assert v["headline"].startswith("Probably an attack, ") and v["can_clear"]
     assert v["today"]["last"] == over["last"] and v["router"]["verdict"] == "own"
     assert len(events(lab)) == 1
 
@@ -331,7 +332,7 @@ def test_the_board_falls_silent_in_an_attack(tmp_path):
     lab.run(80)
     v = lab.view("proof")
     (c,) = v["incidents"]
-    assert v["state"] == "unavailable" and v["headline"].startswith("Attack on your Wi-Fi, ")
+    assert v["state"] == "unavailable" and v["headline"].startswith("Probably an attack, ")
     assert not c["on"] and c["when"].startswith("last heard ") and not v["can_clear"]
     lab.board.silent = False
     kept.strike(70)
@@ -369,8 +370,8 @@ def test_nothing_but_the_question_for_the_frames_is_ever_sent(tmp_path):
     kept.strike(400)
     lab.air.scene("twin")
     lab.run(400)
-    assert {c for c in lab.board.commands if not c.startswith("guard own ")} == {
-        "guard on", "guard proof"}
+    assert {c for c in lab.board.commands if not c.startswith("guard own ")} <= {
+        "guard on", "guard proof", "guard status"}
 
 
 def test_a_frame_only_collects_and_nothing_is_judged_in_it(tmp_path, monkeypatch):
@@ -536,7 +537,7 @@ def test_alarms_that_name_nobody(tmp_path):
     lab.run(15)
     (c,) = cases(lab)
     assert (c["level"], c["source"], c["title"]) == ("note", "", "Unclear alarm")
-    assert c["words"] == "Too little was heard to say who it was."
+    assert c["words"].startswith("The board only counted these messages")
     assert lab.view("proof")["headline"] == "1 unclear alarm"
 
 
@@ -746,7 +747,7 @@ def test_what_is_in_the_way_is_said(tmp_path):
     lab.engine.presence.forget()
     lab.engine._due["facts"] = 0
     lab.run(3)
-    assert lab.view("proof")["headline"] == "Your Wi-Fi is on 5 GHz only"
+    assert lab.view("proof")["headline"] == "The box uses 5 GHz, the board 2.4"
     lab.home, lab.plugged = home, False
     lab.engine._due["facts"] = 0
     lab.run(3)
@@ -792,7 +793,7 @@ def test_clear_puts_away_what_is_over(tmp_path):
     assert answer.ok and answer.words == "Cleared. What still goes on stays."
     v = lab.view("proof")
     assert [c["kind"] for c in v["incidents"]] == ["second"]
-    assert [c["title"] for c in v["cleared"]] == ["Attack on your Wi-Fi"]
+    assert [c["title"] for c in v["cleared"]] == ["Probably an attack on your Wi-Fi"]
     assert v["today"]["last"] and v["today"]["attack"] == 1
     lab.run(70)                                        # the board may still keep its frames
     assert [c["kind"] for c in cases(lab)] == ["second"]
@@ -993,7 +994,8 @@ def test_a_day_of_real_shape(tmp_path):
             v = {k: x for k, x in p.view(lab.time).items() if k != "at"}
             views, last = views + (v != last), v
     assert count > 55_000 and events(lab) == [] and last is not None
-    assert last["router"]["count"] > 55_000 and last["others"]["devices"] == 24
+    assert 5000 < last["router"]["count"] < 40_000 and last["others"]["devices"] == 24
+    assert ["Same name twice", "55k"] in last["router"]["facts"]
     assert all(c["level"] == "note" for c in last["incidents"]) and len(last["incidents"]) <= 20
     assert views < 1600 and len(files.dumps(last)) < 12_000
 

@@ -89,7 +89,7 @@ def test_what_comes_first_in_the_headline():
     second, gone = VIEWS["second"]["incidents"][0], VIEWS["gone"]["incidents"][0]
     odd, unclear = VIEWS["odd"]["incidents"][0], VIEWS["unclear"]["incidents"][0]
     say = lambda *cases, state={}: words.headline(cases, None, 9e4, state, a)[0]  # noqa: E731
-    assert say(attack, second, gone, state=silent).startswith("Attack on your Wi-Fi, ")
+    assert say(attack, second, gone, state=silent).startswith("Probably an attack, ")
     assert say(second, gone, state=silent) == "Second Wi-Fi with your name"
     assert say(gone, odd, state=silent).startswith("Your Wi-Fi is gone since ")
     assert say(odd, unclear, state=silent) == "The board is silent"
