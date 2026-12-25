@@ -40,7 +40,7 @@ def _view(**more) -> dict:
     return {"state": "ok", "why": "", "headline": "Choose a device and walk", "level": "none",
             "at": NOW, "active": False, "target": None, "by": "", "since": None,
             "source": "board", "note": "The sensor board listens with its big antenna.",
-            "ended": None, "candidates": DEVICES, "count": 4, "places": [], "used": [], **more}
+            "ended": None, "candidates": DEVICES, "places": [], "used": [], **more}
 
 
 def _search(key: str = CAMERA, name: str = "camera", ip: str = "192.0.2.40", *, id: int = 1,
@@ -67,7 +67,7 @@ def _pulse(word: str, step, say: str = "", hint: str = "", mood: str = "", **mor
 
 
 WARM = _pulse("Warm", 3, "Getting warmer", "Warmest 40 s ago", "good")
-NO_DEVICE = {"candidates": [], "count": 0, "note": "", "state": "waiting",
+NO_DEVICE = {"candidates": [], "note": "", "state": "waiting",
              "headline": "Scan the network first",
              "why": "No scan has found a device yet. Scan the network first."}
 
@@ -132,15 +132,16 @@ def test_the_end_says_why(site):  # noqa: F811
     words = _words(_page(site, _ended()))
     assert "camera Stopped after 10 minutes. Look again Here it is" in words
     assert "Look again" not in _words(_page(site, _ended(again=False)))
-    assert "Stopped" not in _words(_page(site, _ended("Stopped in the dashboard.", "dashboard")))
+    assert "camera Stopped in the dashboard." in _words(_page(site, _ended(
+        "Stopped in the dashboard.", "dashboard"))), "somebody else may have done that"
 
 
 def test_places_stand_there_with_their_age(site):  # noqa: F811
     words = _words(_page(site, _view(places=[_place(LAMP, "lamp", "Hallway, on the ceiling")])))
-    assert "1 of 4 devices has one. lamp Hallway, on the ceiling written down 2 days ago" in words
+    assert "1 device has a place. lamp Hallway, on the ceiling written down 2 days ago" in words
     many = [_place(f"00:00:5e:00:53:{n}", f"device {n}", "Kitchen", n / 24) for n in range(10, 30)]
-    part = _part(_page(site, _view(places=many, count=23)))
-    assert "20 of 23 devices have one." in _read(part) and "Show the other 12" in _read(part)
+    part = _part(_page(site, _view(places=many)))
+    assert "20 devices have a place." in _read(part) and "Show the other 12" in _read(part)
     lists = [t for t in _Tree("").all("ul", part) if "fi-list" in t[1]["class"]]
     assert [len(_Tree("").all("li", u)) for u in lists] == [8, 12]
     assert "None yet." in _words(_page(site, _view()))
@@ -150,9 +151,9 @@ def test_devices_stand_in_their_group_with_what_tells_them_apart(site):  # noqa:
     part = _part(_page(site, _view()))
     groups = {g[1]["label"]: [_Tree.text(o) for o in _Tree("").all("option", g)]
               for g in _Tree("").all("optgroup", part)}
-    assert groups == {"Your devices": ["camera, 192.0.2.40, heard now", "lamp, 192.0.2.34",
+    assert groups == {"Your devices": ["camera, 192.0.2.40, heard lately", "lamp, 192.0.2.34",
                                        "192.0.2.77, Smart-home device"],
-                      "Probably on a cable": ["NAS, 192.0.2.12"]}
+                      "Not heard on Wi-Fi so far": ["NAS, 192.0.2.12"]}
 
 
 def test_a_hostile_name_stays_a_name(site):  # noqa: F811
@@ -268,7 +269,7 @@ async function open(tree, how) {
   let now = 0, timers = [], ids = 0;
   const url = new URL("http://sentinel.test" + (how.url || "/radio")), T0 = input.now * 1000;
   class Clock extends Date { constructor(...a) { a.length ? super(...a) : super(T0 + now); } static now() { return T0 + now; } }
-  const w = { document: doc, URLSearchParams, URL, console: { error(...what) { throw new Error(what.map(e => e.stack || e).join(" ")); } }, Date: Clock, innerHeight: 900, asked: [], answers: [], awake: 0, sources: [],
+  const w = { document: doc, AbortController, URLSearchParams, URL, console: { error(...what) { throw new Error(what.map(e => e.stack || e).join(" ")); } }, Date: Clock, innerHeight: 900, asked: [], answers: [], awake: 0, sources: [],
     location: { search: url.search, hash: url.hash, href: "" }, navigator: how.nolock ? {} : { wakeLock: { request: () => { w.awake++; return Promise.resolve({ release() { w.awake--; } }); } } },
     matchMedia: () => ({ matches: !how.phone }),
     EventSource: class { constructor(to) { this.heard = {}; w.sources.push(to); w.source = this; } addEventListener(n, act) { this.heard[n] = act; } close() {} },
@@ -376,8 +377,8 @@ def test_no_word_of_warmth_without_news(site):  # noqa: F811
 MOMENTS = [
     (_pulse("Listening", None, "", "Walk slowly. Stand still now and then.", ago=None,
             series=[None] * 60), "Listening", "Walk slowly. Stand still now and then."),
-    (_pulse("Not heard yet", None, "", "It may sleep, be too far away, or use a cable or 5 GHz "
-            "Wi-Fi. Walk on.", ago=None, series=[None] * 60), "Not heard yet", "It may sleep"),
+    (_pulse("Not heard yet", None, "", "It may sleep, be far away, or use a cable, 5 GHz or "
+            "another channel.", ago=None, series=[None] * 60), "Not heard yet", "It may sleep"),
     (_pulse("Cold", 1, "Getting colder", "Warmest 20 s ago"), "Cold",
      "Getting colder. Warmest 20 s ago."),
     (_pulse("Warm", 3, "About the same", ""), "Warm", "About the same."),
@@ -389,8 +390,8 @@ MOMENTS = [
      "Quiet", "Not heard for 12 s. Stand still and wait."),
     (_pulse("Heard", None, "Strength unknown", "Go to another spot.", "trouble"), "Heard",
      "Strength unknown. Go to another spot."),
-    (_pulse("Unclear", None, "Two senders", "Both use its address.", "trouble"), "Unclear",
-     "Two senders. Both use its address.")]
+    (_pulse("Unclear", None, "Two strengths", "Perhaps two devices.", "trouble"), "Unclear",
+     "Two strengths. Perhaps two devices.")]
 
 
 @needs_node
@@ -434,13 +435,21 @@ def test_stop_answers_at_once_and_is_not_explained_to_who_pressed_it(site):  # n
       await p.view(input.search); out.anew = p.text();""",
                   _page(site, _search()), warm=WARM, search=_search(),
                   here=_ended("Stopped in the dashboard.", "dashboard"),
-                  panel=_ended("Stopped on the front panel.", "panel"))
+                  panel={**_view(), "ended": {
+                      **_ended("Stopped on the front panel.", "panel")["ended"], "id": 2}})
     words, asked, focus, device = out["at_once"]
     assert "Which thing is that?" in words and _six(words.split("Which")[1]) == []
     assert asked == [["find/stop", {}]] and focus == "start" and device == CAMERA
     assert "One moment" not in out["late"], "an older view arrives after the answer"
     assert "Stopped" not in out["here"] and "camera Stopped on the front panel." in out["panel"]
     assert "One moment" in out["anew"], "after a restart the engine counts from 1 again"
+
+
+@needs_node
+def test_stopped_in_another_browser_is_told(site):  # noqa: F811
+    out = _browse("""const p = await open(page); await p.view(input.ended); out.text = p.text();""",
+                  _page(site, _search()), ended=_ended("Stopped in the dashboard.", "dashboard"))
+    assert "camera Stopped in the dashboard." in out["text"]
 
 
 @needs_node
@@ -524,7 +533,7 @@ def test_a_place_is_changed_and_forgotten(site):  # noqa: F811
     assert out["forgot"] == [[["find/place", {"key": LAMP, "text": ""}]],
                              "The place is forgotten.", LAMP]
     assert out["next"] == "device", "its row is gone, but the keyboard is not lost"
-    assert "lamp Hallway" not in out["after"] and "1 of 4 devices has one." in out["after"]
+    assert "lamp Hallway" not in out["after"] and "1 device has a place." in out["after"]
     assert out["know"][0] == "" and "camera" in out["know"][1]
 
 
@@ -573,7 +582,7 @@ def test_the_link_waits_for_the_list(site):  # noqa: F811
       const p = await open(page, { url: "/radio?find=" + input.lamp }); await p.view(input.now); await p.pass(10);
       out.now = [p.f("device").value, p.on()];
       await p.choose(input.camera); await p.leave(); await p.view(input.later); out.later = p.f("device").value;""",
-                  _page(site, _view(candidates=[], count=0, state="waiting", headline="Waiting")),
+                  _page(site, _view(candidates=[], state="waiting", headline="Waiting")),
                   lamp=LAMP, camera=CAMERA, now=_view(), later=_view(note="Other."))
     assert out == {"now": [LAMP, "start"], "later": CAMERA}, "it chooses once"
 

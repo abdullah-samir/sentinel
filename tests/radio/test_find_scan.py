@@ -122,7 +122,7 @@ def test_a_device_with_two_addresses_is_one_device(config):
     # ... also when it is one that somebody should look for
     stand(config, lamp="", camera="Hallway")
     block = report(config, scan(*twice, host(40, CAMERA), findings=[problem(35)]))[0]
-    assert block["notes"][0].endswith("the 1 device that needs a look and has no place yet: lamp")
+    assert block["notes"][0].endswith("This device needs a look and has no place yet: lamp")
 
 
 def test_the_box_itself_is_no_device_of_the_scan(config):
@@ -150,8 +150,9 @@ def test_the_note_names_the_devices_that_need_a_look_and_have_no_place(config):
         host(34, LAMP, 23), host(40, CAMERA, 23, hostname="Camera"), host(50, LAPTOP, 23),
         host(60, "00:00:5E:00:53:60", 80),
         findings=[problem(34, "high"), problem(40), problem(50, "critical"), problem(60, "low")]))
-    note = ("\u201cFind it\u201d (front panel, or dashboard, page Radio) can lead to the 2 devices "
-            f"that need a look and have no place yet: Camera, {NET}50")
+    note = ("\u201cFind it\u201d (front panel, or dashboard, page Radio) can lead to devices on "
+            "2.4 GHz Wi-Fi, not to one on a cable. These 2 devices need a look and have no place "
+            f"yet: Camera, {NET}50")
     assert block["notes"] == [note]
     assert note in html.unescape(page) and note in text
 
@@ -175,7 +176,7 @@ def test_the_note_names_five_and_counts_the_others(config, many, end):
               for n in range(1, many + 1)]
     note = report(config, scan(host(34, LAMP), *others, findings=[
         problem(100 + n) for n in range(1, many + 1)]))[0]["notes"][0]
-    assert f"to the {many} devices" in note
+    assert f"These {many} devices need" in note
     assert note.endswith("device 1, device 2, device 3, device 4, " + end)
 
 

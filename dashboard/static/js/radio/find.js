@@ -35,7 +35,8 @@
   /* --- everything that does not change by the second ------------------------------- */
   function paint() {
     var t = target(), some = (v.candidates || []).length > 0, off = R.readonly || !!starting || busy;
-    var ended = !t && v.ended && v.ended.by !== "dashboard" ? v.ended : null;
+    /* Whoever has stopped it here knows; in another browser it says who did. */
+    var ended = !t && !busy && v.ended && v.ended.id !== over ? v.ended : null;
     var waits = v.state === "unavailable";       /* nothing can listen at the moment */
     devices(); places();
 
@@ -148,7 +149,7 @@
 
   /* --- the list of devices ------------------------------------------------------------- */
   function label(d) {
-    return [d.name, d.ip, d.name ? "" : d.what, d.heard ? "heard now" : ""].filter(Boolean).join(", ");
+    return [d.name, d.ip, d.name ? "" : d.what, d.heard ? "heard lately" : ""].filter(Boolean).join(", ");
   }
   function devices() {
     var list = v.candidates || [];
@@ -165,7 +166,7 @@
       devicesShown = now;
       R.clear(f.device);
       f.device.appendChild(R.make("option", "", "Choose a device")).value = "";
-      [["Your devices", false], ["Probably on a cable", true]].forEach(function (g) {
+      [["Your devices", false], ["Not heard on Wi-Fi so far", true]].forEach(function (g) {
         var group = R.make("optgroup"); group.label = g[0];
         list.forEach(function (d) {
           if (!!d.cable === g[1]) group.appendChild(R.make("option", "", label(d))).value = d.key;
@@ -200,12 +201,12 @@
     return found;
   }
   function places() {
-    var list = v.places || [], now = JSON.stringify([v.count, list]);
+    var list = v.places || [], now = JSON.stringify(list);
     if (now === placesShown) return;
     placesShown = now;
     var on = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.change : "";
     R.text(f.count, !list.length ? "None yet. A place stands beside the device in the report and in the list of devices." :
-      list.length + " of " + v.count + " devices " + (list.length === 1 ? "has" : "have") + " one.");
+      list.length === 1 ? "1 device has a place." : list.length + " devices have a place.");
     R.clear(f.list); R.clear(f.rest);
     list.forEach(function (p, i) { (i < ROWS ? f.list : f.rest).appendChild(row(p)); });
     show(f.more, list.length > ROWS); R.text(f.others, "Show the other " + Math.max(0, list.length - ROWS));
@@ -281,7 +282,7 @@
     view: function (view) {
       v = view || {};
       if (v.active) starting = "";
-      else { over = 0; quick = null; }           /* the engine counts from 1 again after a restart */
+      else { if (!v.ended || v.ended.id !== over) over = 0; quick = null; }   /* the engine counts from 1 again after a restart */
       paint();
     },
     pulse: function (p) {

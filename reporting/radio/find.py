@@ -72,10 +72,11 @@ def _to_find(devices: List[List[dict]]) -> str:
              if any(_needs_a_look(card) for card in cards) and _can_be_followed(cards[0])]
     if not names:
         return ""
-    who = "1 device that needs a look and has" if len(names) == 1 \
-        else f"{len(names)} devices that need a look and have"
+    who = "This device needs a look and has" if len(names) == 1 \
+        else f"These {len(names)} devices need a look and have"
     more = f" and {len(names) - NAMES_MAX} more" if len(names) > NAMES_MAX else ""
-    return ("\u201cFind it\u201d (front panel, or dashboard, page Radio) can lead to the "
+    return ("\u201cFind it\u201d (front panel, or dashboard, page Radio) can lead to "
+            "devices on 2.4 GHz Wi-Fi, not to one on a cable. "
             f"{who} no place yet: {', '.join(names[:NAMES_MAX])}{more}")
 
 

@@ -50,7 +50,7 @@ def view(**more) -> dict:
     return {"state": "ok", "level": "none", "headline": "Choose a device and walk", "why": "",
             "at": 1.0, "active": False, "target": None, "by": "", "since": None,
             "source": "board", "note": LISTENS["board"], "ended": None, "candidates": DEVICES,
-            "count": len(DEVICES), "places": [], "used": [], **more}
+            "places": [], "used": [], **more}
 
 
 def searching(d: dict = CAMERA, **more) -> dict:
@@ -90,8 +90,12 @@ def walk(kind: str) -> List[Optional[int]]:
 # Every line of the engine's words, see core/radio/part_find.py.
 WORDS = {
     "listening": pulse("Listening", hint="Walk slowly. Stand still now and then."),
-    "not-yet": pulse("Not heard yet", hint="It may sleep, be too far away, or use a cable or "
-                                           "5 GHz Wi-Fi. Walk on."),
+    "not-yet": pulse("Not heard yet", hint="It may sleep, be far away, or use a cable, "
+                                           "5 GHz or another channel."),
+    "cannot-ask": pulse("Not heard yet", hint="The box cannot ask it now, it only listens. "
+                                              "Walk on, or try later."),
+    "quiet-cannot-ask": pulse("Quiet", None, "Not heard for 40 s", "The box cannot ask it.",
+                              "trouble", "stops"),
     "warmer": pulse("Warm", 3, "Getting warmer", mood="good", series="up"),
     "colder": pulse("Cold", 1, "Getting colder", "Warmest 20 s ago", series="past"),
     "same": pulse("Hot", 4, "About the same", series="peak"),
@@ -110,7 +114,7 @@ WORDS = {
                              "stops"),
     "no-strength": pulse("Heard", None, "Strength unknown", "Go to another spot.", "trouble",
                          "stops"),
-    "two-senders": pulse("Unclear", None, "Two senders", "Both use its address.", "trouble",
+    "two-senders": pulse("Unclear", None, "Two strengths", "Perhaps two devices.", "trouble",
                          "two"),
 }
 
@@ -119,10 +123,10 @@ ENDS = {
     "nobody": ended("Stopped: nobody was looking."),
     "scan": ended("Stopped: a scan needs the USB Wi-Fi adapter. Look again when it is over.",
                   again=False),
-    "own-wifi": ended("Stopped: the Pi needs the USB Wi-Fi adapter for its own connection."),
+    "wanted": ended("Stopped: something else needs the USB Wi-Fi adapter."),
     "board": ended("Stopped: the sensor board is silent."),
-    "adapter": ended("Stopped: the USB Wi-Fi adapter has stopped listening. Is it still plugged "
-                     "in?"),
+    "adapter": ended("Stopped: the USB Wi-Fi adapter does not listen. Is it plugged in? The "
+                     "dashboard's log says why."),
     "never-opened": ended("Not started. There is no second USB Wi-Fi adapter."),
     "fault": ended("Stopped by a fault. The dashboard's log says why."),
     "dashboard": ended("Stopped in the dashboard."),
@@ -139,7 +143,8 @@ REFUSED = {
     "gone": "Not started: this device is not in the list.",
     "phone": "Not started: Find it does not follow phones, and the scans take this device for "
              "one.",
-    "door": "Not started: its own hotspot is not heard surely enough. See Side doors.",
+    "door": "Not started: nobody knows for sure that this device has opened a hotspot. See Side "
+            "doors.",
     "no-address": "Not saved: this device has no hardware address yet. Scan the network first.",
     "disk": "Not saved: the disk is full or takes no changes.",
 }
@@ -153,12 +158,12 @@ LISTS = {
     "running": searching(LAMP),
     "router-only": view(state="not_installed", headline="Only the router for now",
                         why=ONLY_ROUTER, source="link", note=LISTENS["link"],
-                        candidates=[ROUTER], count=1),
+                        candidates=[ROUTER]),
     "reading": view(state="waiting", headline="Waiting", why="The list of devices is being read.",
-                    source="", note="", candidates=[], count=0),
+                    source="", note="", candidates=[]),
     "no-device": view(state="waiting", headline="Scan the network first", source="", note="",
                       why="No scan has found a device yet. Scan the network first.",
-                      candidates=[], count=0),
+                      candidates=[]),
     "scan": view(state="unavailable", headline="Waits for the scan to end", source="", note="",
                  why="A scan is using the USB Wi-Fi adapter. Look again when it is over."),
     "busy": view(state="unavailable", headline="Waits for the USB adapter", source="", note="",
@@ -166,7 +171,7 @@ LISTS = {
     "no-ear": view(state="unavailable", level="warn", headline="Nothing can listen now",
                    source="", note="", why="The sensor board says nothing, and no USB Wi-Fi "
                    "adapter is free. Check the cable of the board."),
-    "hostile": view(candidates=EVIL, count=len(EVIL)),
+    "hostile": view(candidates=EVIL),
 }
 # As the engine and its client show it when the feature itself cannot say anything.
 FAULT = {"state": "error", "level": "warn", "headline": "Not working", "at": 1.0,

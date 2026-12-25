@@ -17,6 +17,7 @@ happens on the engine's thread, in ``tick``.
 """
 from __future__ import annotations
 
+import logging
 from collections import deque
 from dataclasses import dataclass, field
 from functools import partial
@@ -31,13 +32,18 @@ from core.radio.find_math import NEAR, WORD_S, Meter, Reading
 from core.radio.parts import Answer, Part, part
 from core.state import LOAN, get_interface_registry
 
+log = logging.getLogger("sentinel.radio")
+
 SEARCH_S, GRACE_S = 600.0, 45.0            # it ends by itself; ``watched`` adds 15 s to the second
 FIRST_LINE_S, NEXT_LINE_S = 12.0, 45.0     # so long the board may say nothing about the device:
 #                                            after a restart it reports itself within 30 s
 LOAN_S = 15.0                              # until the last loan of the adapter is back
-ROUND_S = 20.0                             # without a sign, then the next own channel
+ROUND_S, AGAIN_S = 20.0, 60.0              # without a sign, then the next own channel; the second
+#                                            where it was heard: it may only be asleep
 LINK_S = 2.0                               # the driver has no newer value before
-ASK_S, SLOW_S, HOPE_S = 0.5, 5.0, 60.0     # a look at the pings; one every 5 s after a minute
+ASK_S, SLOW_S, HOPE_S = 0.5, 5.0, 18.0     # a look at the pings; without a sign for 18 s only one
+#                                            every 5 s: after 20 s without an answer the box
+#                                            would send no more at all for five minutes
 ENDED_S = 600.0                            # so long the end of a search is told
 FREE_EVERY, FREE_S = 30.0, 60.0            # looking for a free adapter, and what that is worth
 
@@ -104,6 +110,7 @@ class _Search:
     lent: bool = False                     # the adapter was asked for
     tuned: float = 0.0                     # when the adapter began on this channel
     led: Set[int] = field(default_factory=set)     # channels to which its frames led us
+    proven: bool = False                   # heard on the channel of its access point
     receiver: str = ""                     # to whom it spoke last (adapter only)
     read: float = 0.0                      # when the link was asked last
     offline: bool = False                  # the link is lost ...
@@ -139,7 +146,8 @@ class FindPart(Part):
                 and said.mac == s.mac:
             s.line = self.box.mono()
             if said.frames:
-                s.heard.append(said.rssi)
+                # Of an access point the best: that is a beacon. Its data is sent weaker.
+                s.heard.append(said.best if s.talks and said.best is not None else said.rssi)
 
     def tick(self, now: float) -> None:
         mono, s = self.box.mono(), self._search
@@ -196,7 +204,7 @@ class FindPart(Part):
         source, state, level, headline, why = self._idle()
         rows = devices.rows
         if source == "link":                           # it can follow nobody but the router
-            rows = [r for r in rows if self._by_link(devices.radios[r["key"]])]
+            rows = [r for r in rows if r["key"] in devices.linked]
         target = None
         if s is not None:
             source, state, level, why = s.ear, "ok", "note", ""
@@ -207,8 +215,7 @@ class FindPart(Part):
                 "active": s is not None, "target": target, "by": s.by if s else "",
                 "since": s.since if s else None, "source": source,
                 "note": s.note if s else words.EARS[source], "ended": self._ended,
-                "candidates": rows, "count": devices.count, "places": devices.places,
-                "used": devices.used}
+                "candidates": rows, "places": devices.places, "used": devices.used}
 
     def pulse(self, now: float) -> Optional[dict]:
         s, mono = self._search, self.box.mono()
@@ -218,7 +225,8 @@ class FindPart(Part):
             s.meter, s.reading, mono, silent=None if s.sign is None else mono - s.sign,
             waited=mono - s.opened, link=s.ear == "link",
             offline=s.offline or self.box.home().link is None,
-            restarted=s.restarted is not None and (s.line or 0.0) <= s.restarted)
+            restarted=s.restarted is not None and (s.line or 0.0) <= s.restarted,
+            asks=s.talks or not s.note)
         return {"id": s.id, "word": word, "step": step, "say": say, "hint": hint, "mood": mood,
                 "rssi": None if step is None else s.reading.rssi,
                 "ago": None if s.sign is None else round(mono - s.sign, 1),
@@ -233,7 +241,7 @@ class FindPart(Part):
             return "", "waiting", "none", "Scan the network first", \
                 "No scan has found a device yet. Scan the network first." if not known.devices \
                 else "No scan has found a device that can be looked for. Phones are left out."
-        ready = "ok", "none", words.with_place(len(self._list.places), self._list.count), ""
+        ready = "ok", "none", words.with_place(len(self._list.places)), ""
         if self._board_hears(None):
             return "board", *ready
         if self._adapter_hears():
@@ -241,7 +249,7 @@ class FindPart(Part):
         headline, why = self._deaf()
         if headline != words.NOTHING:                  # a matter of minutes
             return "", "unavailable", "none", headline, why
-        if any(map(self._by_link, self._list.radios.values())):
+        if self._list.linked:
             return "link", "not_installed", "none", "Only the router for now", words.ROUTER_ONLY
         return "", "unavailable", "warn", headline, why
 
@@ -254,10 +262,6 @@ class FindPart(Part):
 
     def _adapter_hears(self) -> bool:
         return not self.box.scanning() and (self._free is None or self._free[0])
-
-    def _by_link(self, mac: str) -> bool:
-        link = self.box.home().link
-        return link is not None and link.bssid == mac
 
     def _begin_on(self, channel: Optional[int]) -> Optional[int]:
         link = self.box.home().link
@@ -273,13 +277,14 @@ class FindPart(Part):
             return "Waits for the USB adapter", words.busy(who)
         board = self.box.board
         return words.NOTHING, words.BOARD_SILENT if not board.talking else \
+            words.BOARD_STARTS if board.fresh and not board.addition else \
             words.BOARD_FAULT if board.fault or board.addition or board.other_version else \
             words.NO_ADDITION
 
     def _look_for_adapter(self, mono: float) -> None:
         """Only while nobody searches, somebody looks, and it matters."""
-        if self._free and self._free[1] and mono - self._free_at > FREE_S:
-            self._free = None                          # whoever had it may be long done
+        if self._free and mono - self._free_at > FREE_S:
+            self._free = None                          # plugged in, or given back, by now?
         if mono >= self._free_due and self.box.watched(self.key) and not self.box.scanning() \
                 and not self._board_hears(None) \
                 and self.box.job("find adapter", lambda: _free_adapter(self.box.config),
@@ -308,7 +313,7 @@ class FindPart(Part):
         if not radio:
             return no(words.NO_DOOR)
         s = self._search
-        if s and s.mac == radio:
+        if s and (s.key, s.door) == (d.key, door):
             return Answer(True, "", {"id": s.id})      # both look at the same search
         if s and s.key != d.key:
             return no(words.other(s.by))
@@ -317,7 +322,7 @@ class FindPart(Part):
         ears = [e for e, can in (
             ("board", self._board_hears(channel) and self.box.track(self.key, radio)),
             ("adapter", self._adapter_hears() and self._begin_on(channel)),
-            ("link", self._by_link(radio))) if can]
+            ("link", not door and self._list.linked_radio(d))) if can]
         if not ears:
             return no(self._why_not(channel))
         if s:
@@ -342,11 +347,13 @@ class FindPart(Part):
             else why[:1].lower() + why[1:]
 
     def _open(self, s: _Search, mono: float) -> None:
-        s.ear, s.opened = s.ears.pop(0), mono
+        s.ear, s.opened, s.line, s.restarted = s.ears.pop(0), mono, None, None
         s.meter, s.reading = Meter(NEAR[s.ear]), Reading()
         if s.ear == "board":
             self.box.need_addition(self.key, True)
             self.box.track(self.key, s.mac)
+        elif s.ear == "link" and self.box.home().link:
+            s.mac = self.box.home().link.bssid         # it measures this radio of the router only
 
     def _close(self, s: _Search) -> None:
         if s.ear == "board":
@@ -387,13 +394,27 @@ class FindPart(Part):
             self._lost(s, words.SILENT)
         elif mono - s.opened > FIRST_LINE_S if s.line is None else mono - s.line > NEXT_LINE_S:
             self._lost(s, words.SAYS_NOTHING)
+        elif s.sign is None and not s.door and s.ears[:1] == ["adapter"] \
+                and mono - s.opened > ROUND_S and not self.box.scanning() \
+                and (channel := self._next_channel(board.channel)):
+            # Perhaps it is on another own channel. The board cannot go there; it goes on when
+            # the adapter cannot either.
+            s.channel = channel
+            s.ears.insert(1, "board")
+            self._lost(s, "")
+
+    def _next_channel(self, now: Optional[int]) -> Optional[int]:
+        """The own channel after this one, None when there is no other."""
+        others = [c for c in self._list.own_channels() if c != now]
+        return next((c for c in others if c > (now or 0)), others[0] if others else None)
 
     def _keep_adapter(self, s: _Search, mono: float) -> None:
         if s.lent:
-            if not s.door and mono - max(s.tuned, s.sign or 0.0) > ROUND_S:
-                others = [c for c in self._list.own_channels() if c != s.channel]
-                if others:
-                    self._tune(s, next((c for c in others if c > s.channel), others[0]), mono)
+            if not s.door and mono - max(s.tuned, s.sign or 0.0) > (
+                    AGAIN_S if s.proven else ROUND_S):
+                channel = self._next_channel(s.channel)
+                if channel:
+                    self._tune(s, channel, mono)
         elif self.box.scanning():
             self._lost(s, words.SCAN, again=False)
         elif self.box.adapter(self.key, self._listen(s), partial(self._returned, s),
@@ -417,7 +438,9 @@ class FindPart(Part):
         def work(iface: str) -> None:
             nonlocal tuned
             while True:
-                ear.tap(iface, each, lambda: over() or s.channel != tuned, senders=[s.mac])
+                # Of an access point only the beacons: a download would look like a step away.
+                ear.tap(iface, each, lambda: over() or s.channel != tuned, senders=[s.mac],
+                        beacons=s.talks)
                 if over() or s.channel == tuned:
                     return
                 wanted = s.channel
@@ -433,11 +456,12 @@ class FindPart(Part):
         if isinstance(error, adapter.NoAdapter):
             self._lost(s, f"Not started. {error}")
         elif error is not None:
+            log.warning("radio: Find it cannot listen with the adapter: %s", error)
             self._lost(s, words.DEAF)
         elif self.box.scanning():
             self._lost(s, words.SCAN, again=False)
         else:
-            self._lost(s, words.OWN_WIFI)
+            self._lost(s, words.WANTED)
 
     def _keep_link(self, s: _Search, mono: float) -> None:
         if mono - s.read >= LINK_S and self.box.look_at_link(partial(self._link_said, s)):
@@ -462,9 +486,12 @@ class FindPart(Part):
         heard = [s.heard.popleft() for _ in range(len(s.heard))]
         if heard and s.ear == "adapter" and not s.talks:
             # Slow frames are also understood beside their channel, only much weaker. Follow
-            # that once: a noted channel can be out of date.
+            # that once: a noted channel can be out of date. One that was right always counts.
             point = self.box.home().points.get(s.receiver)
-            if point and point.channel and point.channel not in (s.channel, *s.led):
+            if point and point.channel == s.channel:
+                s.proven = True
+                s.led.discard(s.channel)
+            elif point and point.channel and point.channel not in s.led:
                 s.led.add(point.channel)
                 self._tune(s, point.channel, mono)
                 return
@@ -476,12 +503,14 @@ class FindPart(Part):
     def _tune(self, s: _Search, channel: int, mono: float) -> None:
         s.channel, s.tuned = channel, mono             # first: the thread drops the old ones
         s.heard.clear()
-        s.meter, s.reading = Meter(NEAR[s.ear]), Reading()
+        if not s.proven:                               # else the walk so far stays true
+            s.meter, s.reading = Meter(NEAR[s.ear]), Reading()
 
     def _ask(self, s: _Search, mono: float) -> None:
         """Have the device answer small pings, so that there is something to hear."""
         if s.talks:
-            s.note = words.OTHER_POINT if s.elsewhere else ""
+            s.note = words.OTHER_POINT if s.elsewhere else \
+                words.EARS["link"] if s.ear == "link" else ""
             return
         if mono - s.asked < ASK_S:
             return
@@ -520,7 +549,9 @@ class FindPart(Part):
         key, text = args.get("key"), args.get("text")
         if not isinstance(key, str) or not isinstance(text, str):
             return no(words.ODD)
-        key, text = key.strip().lower(), device_names.clean(text)
+        wanted, key, text = text, key.strip().lower(), device_names.clean(text)
+        if wanted and not text:                        # only "" forgets the place
+            return no(words.EMPTY)
         if text or key not in places.places(self.box.config):
             if not mac_key(key):
                 return no(words.NO_ADDRESS)            # an IP is another device's tomorrow

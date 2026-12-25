@@ -16,7 +16,7 @@ WORDS = ("Very cold", "Cold", "Cool", "Warm", "Hot", "Very hot")
 
 BAR_S = 2.0                     # the word follows the mean of what was heard in this time
 NEW_S, OLD_S = 2.0, 3.0         # the direction: the newest seconds against those before them
-NEED = 3                        # values needed in both: with one a second it would be chance
+NEED = 5                        # values needed in both: with two a second it would be chance
 RISE_DB = 5.0                   # so much more is "warmer"; it stays until half of it is gone
 STEP_DB, HOLD_DB = 8.0, 3.0     # width of a step; it is left only so far beyond its edge
 WORD_S, WAY_S = 5.0, 3.0        # so old may the newest value be for a word, for a direction
@@ -96,10 +96,9 @@ class Meter:
         return (self._mean(now - NEW_S, now)[1] >= NEED
                 and self._mean(now - NEW_S - OLD_S, now - NEW_S)[1] >= NEED)
 
-    def strongest(self, now: float) -> Optional[Tuple[int, float]]:
-        """(step, seconds ago) of the strongest spot of this search."""
-        return None if self._best is None else (step_of(self._best[1], self.near),
-                                                now - self._best[0])
+    def strongest(self, now: float) -> Optional[Tuple[float, float]]:
+        """(dBm, seconds ago) of the strongest spot of this search."""
+        return None if self._best is None else (self._best[1], now - self._best[0])
 
     def series(self, now: float, seconds: int = 60) -> List[Optional[int]]:
         """One value a second, the newest last; None = nothing heard in that second."""
@@ -119,9 +118,11 @@ class Meter:
         return max(means) - min(means) < 6
 
     def seldom(self, now: float) -> bool:
-        """It speaks only now and then: two silences of more than 5 s in the last 90 s."""
+        """It speaks only now and then: two silences of more than 5 s in the last 90 s, and less
+        than one value a second. A talkative device behind two thick walls is no sleeper."""
         ats = [at for at, _ in self._after(now - 90)]
-        return sum(new - old > WORD_S for new, old in zip(ats, ats[1:])) >= 2
+        return sum(new - old > WORD_S for new, old in zip(ats, ats[1:])) >= 2 \
+            and len(ats) < now - ats[-1]
 
     def two_senders(self, now: float, jump: float = 15.0) -> bool:
         """Do strong and weak frames take turns, six times in 5 s? In invented walks one sender

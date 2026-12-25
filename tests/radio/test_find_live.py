@@ -22,7 +22,7 @@ from tests.radio.helpers import Lab
 
 LAMP, CAMERA, PHONE, ROUTER = (m.lower() for m in (sim.LAMP, sim.CAMERA, sim.PHONE, sim.ROUTER))
 VIEW = {"state", "why", "headline", "level", "at", "active", "target", "by", "since", "source",
-        "note", "ended", "candidates", "count", "places", "used"}
+        "note", "ended", "candidates", "places", "used"}
 PULSE = {"id", "word", "step", "say", "hint", "mood", "rssi", "ago", "series", "still"}
 
 
@@ -38,7 +38,7 @@ class Pings(helpers._Pinger):
             super().begin(key, ip, rate)
             self._since = self.lab.steady
             self.to.append((ip, rate))
-        return True
+        return ""
 
     def end(self, key=None):
         for _ip, _mac, rate in self.asked.values():
@@ -217,7 +217,7 @@ def test_the_list_holds_own_devices_by_name_and_no_phones(make):
     view = lab.view("find")
     assert set(view) == VIEW and view["state"] == "ok" and view["source"] == "board"
     assert [r["name"] for r in view["candidates"]] == ["camera", "lamp", "laptop", "router"]
-    assert view["count"] == 4 and view["headline"] == "Choose a device and walk"
+    assert view["headline"] == "Choose a device and walk"
     assert view["candidates"][1] == {
         "key": LAMP, "name": "lamp", "what": "Espressif smart-home device", "ip": "192.0.2.30",
         "place": "", "heard": None, "rssi": None, "cable": False}
@@ -248,7 +248,7 @@ def test_what_was_heard_comes_from_the_rosters_and_grows_old(make):
     rows = {r["key"]: r for r in lab.view("find")["candidates"]}
     assert rows[CAMERA]["heard"] is True and -76 < rows[CAMERA]["rssi"] < -58
     lab.air.radios[sim.CAMERA].on = False
-    lab.run(400, step=1)
+    lab.run(1000, step=1)
     assert [(r["heard"], r["rssi"]) for r in lab.view("find")["candidates"]
             if r["key"] == CAMERA] == [(False, None)]
     lab.board.silent = True
@@ -273,7 +273,7 @@ def test_a_crowd_does_not_push_the_own_devices_out(make):
     lab.engine.known = lab.known
     lab.run(65, step=1)
     view = lab.view("find")
-    assert len(view["candidates"]) == view["count"] == 64
+    assert len(view["candidates"]) == 64
     assert {"camera", "lamp", "laptop", "router"} <= {r["name"] for r in view["candidates"]}
     assert "DA:00:00" not in json.dumps(view).upper()
 
@@ -303,7 +303,7 @@ def test_the_box_itself_a_device_elsewhere_and_a_phone_are_refused_with_the_reas
     assert ask(lab, "start", key=CAMERA).words == f"Not started: {find_words.NOT_LISTED}"
     assert "phones" in ask(lab, "start", key=PHONE).words
     change(lab, LAMP, mac="02:00:00:00:00:01")
-    assert "phones" in ask(lab, "start", key=LAMP).words
+    assert "made-up address" in ask(lab, "start", key=LAMP).words
     lab.run(1)
     assert [r["name"] for r in lab.view("find")["candidates"]] == ["laptop", "router"]
 
@@ -386,10 +386,10 @@ def test_a_fresh_roster_knows_the_access_point_better_than_an_old_scan(make):
 
 def test_with_neither_only_the_router_by_the_pis_own_link(make):
     lab = make(adapter=False)
-    lab.run(1)
+    lab.run(50, step=1)                            # the board has had time to report itself
     view = lab.view("find")
     assert (view["state"], view["source"], view["level"]) == ("not_installed", "link", "none")
-    assert [r["name"] for r in view["candidates"]] == ["router"] and view["count"] == 4
+    assert [r["name"] for r in view["candidates"]] == ["router"]
     assert ask(lab, "start", key=LAMP).words == \
         "Not started: nothing can listen now. The radio addition is not on the sensor board, " \
         "and no USB Wi-Fi adapter is free."
@@ -536,7 +536,7 @@ def test_the_listener_works_from_another_thread(make, monkeypatch):
     ask(lab, "start", key=LAMP)
     lab.run(1)
 
-    def tap(iface, each, stopping, *, senders):
+    def tap(iface, each, stopping, *, senders, beacons):
         while not stopping():
             each(frame(-45))
             time.sleep(.001)
@@ -557,7 +557,7 @@ def test_what_ends_the_adapters_ear_is_said(make):
             (lambda lab: setattr(lab, "adapter", ""),
              "Not started. There is no second USB Wi-Fi adapter.", True),
             (lambda lab: setattr(lab, "tap", _pulled_out), find_words.DEAF, True),
-            (lambda lab: None, find_words.OWN_WIFI, True),
+            (lambda lab: None, find_words.WANTED, True),
             (lambda lab: setattr(lab, "scan", {"id": "run-2"}), find_words.SCAN, False)):
         lab = make()
         ask(lab, "start", key=LAMP)
@@ -724,7 +724,7 @@ def test_two_senders_with_one_address(make):
     lab = make()
     ask(lab, "start", key=LAMP)
     last = listen(lab, 10, lambda t: -40 if t * 4 % 2 else -78)[-1]
-    assert (last["word"], last["step"], last["say"]) == ("Unclear", None, "Two senders")
+    assert (last["word"], last["step"], last["say"]) == ("Unclear", None, "Two strengths")
 
 
 def test_nothing_changes_is_told_after_a_minute(make):
@@ -783,7 +783,7 @@ def test_the_pace_of_the_pings(make):
     lab = make()
     ask(lab, "start", key=LAMP)
     listen(lab, 60)
-    assert lab.engine.pinger.to == [("192.0.2.30", 1)]
+    assert set(lab.engine.pinger.to) == {("192.0.2.30", 1)}
     listen(lab, 5, -60)                            # it answers: four a second, for a direction
     assert lab.engine.pinger.to[-1] == ("192.0.2.30", 4)
     listen(lab, 8)
@@ -796,7 +796,7 @@ def test_a_device_that_never_answers_is_asked_seldom(make):
     lab.watch("find", 598, step=.5)
     assert lab.view("find")["active"]
     lab.engine.pinger.end()
-    assert 150 <= lab.engine.pinger.sent <= 170
+    assert 120 <= lab.engine.pinger.sent <= 140
 
 
 def test_nobody_is_asked_when_it_is_switched_off_or_nobody_looks(make):
@@ -961,7 +961,7 @@ def test_after_a_restart_of_the_dashboard_nobody_is_followed(make):
 # what is shown when nobody searches
 # --------------------------------------------------------------------------- #
 def test_what_it_says_when_nobody_searches(make):
-    lab = make()
+    lab = make().run(50, step=1)
     seen = lab.view("find")
     assert (seen["state"], seen["source"], seen["note"]) == (
         "ok", "adapter", find_words.EARS["adapter"])
@@ -1004,7 +1004,7 @@ def test_a_place_is_written_down_and_shown_at_once(make):
     assert not view["active"] and view["ended"] is None and nothing_left(lab)
     assert view["places"] == [{"key": LAMP, "name": "lamp", "place": "Kitchen, in a cupboard",
                                "at": lab.time - 3}]
-    assert view["headline"] == "1 of 4 devices has a place" and view["used"] == [
+    assert view["headline"] == "1 device has a place" and view["used"] == [
         "Kitchen, in a cupboard"]
     assert [r["place"] for r in view["candidates"] if r["key"] == LAMP] == [
         "Kitchen, in a cupboard"]
@@ -1012,7 +1012,7 @@ def test_a_place_is_written_down_and_shown_at_once(make):
     assert part.view(lab.time) == part.view(lab.time)
     ask(lab, "place", key=PHONE, text="Attic")     # not looked for, but it may have a place
     view = lab.view("find")
-    assert view["headline"] == "2 of 5 devices have a place"
+    assert view["headline"] == "2 devices have a place"
     assert [p["name"] for p in view["places"]] == ["Sam's phone", "lamp"]
     lab.restart_engine()
     lab.run(2)

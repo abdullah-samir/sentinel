@@ -9,14 +9,14 @@ because it is asked for every second, day and night.
 from __future__ import annotations
 
 import ipaddress
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from core import device_kinds, device_names
 from core.device_kinds import ROUTERS, same_device
-from core.radio import find_words as words, known, places, protocol
+from core.radio import find_words as words, known, places, presence, protocol
 
 MOST = 64
-ROSTER_S, HEARD_S = 60.0, 300.0            # rosters come every 30 s; "heard" is five minutes
+ROSTER_S = 60.0                            # they come every 30 s
 
 
 def names(d: known.Device) -> Tuple[str, str]:
@@ -40,14 +40,9 @@ class FindList:
         self._made_of: tuple = ()
         self.rows: List[dict] = []                     # the candidates, by name, then address
         self.radios: Dict[str, str] = {}               # device key -> the address to listen to
+        self.linked: Set[str] = set()                  # devices whose radio the Pi is connected to
         self.places: List[dict] = []                   # by place, then name
         self.used: List[str] = []                      # different places, the newest first
-
-    @property
-    def count(self) -> int:
-        """How many devices there are, for "3 of 23 have a place": those that can be looked
-        for, and the others that have one."""
-        return len(self.rows) + sum(p["key"] not in self.radios for p in self.places)
 
     def place_of(self, key: str) -> str:
         return next((p["place"] for p in self.places if p["key"] == key), "")
@@ -65,7 +60,7 @@ class FindList:
             return
         stand = places.places(self._box.config)
         on_air = any(d.air for d in book.devices)
-        rows, radios, placed = [], {}, []
+        rows, radios, linked, placed = [], {}, set(), []
         for d in book.devices:                         # the ones seen last come first
             name, what = names(d)
             place = stand.get(d.key)
@@ -74,8 +69,13 @@ class FindList:
             if len(rows) >= MOST or self.refusal(d):
                 continue
             mac = radios[d.key] = self.radio(d)
+            if self.linked_radio(d):
+                linked.add(d.key)
             seen = heard.seen.get(mac)
-            now = seen is not None and mono - seen.last <= HEARD_S if listening else None
+            now = seen is not None and mono - seen.last <= presence.WINDOW \
+                if listening else None
+            if now is False and self.channel(d) not in (None, self._box.board.channel):
+                now = None                             # the board cannot hear it there
             rows.append({"key": d.key, "name": name, "what": what, "ip": d.ip,
                          "place": place["place"] if place else "", "heard": now,
                          "rssi": seen.rssi if now else None,
@@ -85,28 +85,42 @@ class FindList:
                                                 _number(r["ip"]), r["key"]))
         self.places = sorted(placed, key=lambda p: (p["place"].casefold(), p["name"].casefold(),
                                                     p["key"]))[:MOST]
-        self.radios, self.used, self._made_of = radios, places.used(stand), made_of
+        self.radios, self.linked = radios, linked
+        self.used, self._made_of = places.used(stand), made_of
 
     # --- one device -----------------------------------------------------------
     def refusal(self, d: known.Device) -> str:
         """Why nobody may look for this device, "" when one may."""
         if d.mac in self._box.home().own or d.kind == "appliance":
             return words.NOT_LISTED
-        if d.kind == "phone" or known.private(d.mac):
+        if d.kind == "phone":
             return words.PHONE
+        if known.private(d.mac):
+            return words.MADE_UP
         return "" if d.here is not False and self.radio(d) else words.NOT_LISTED
 
     def radio(self, d: known.Device) -> str:
-        """The address it sends with, "" when that is not known. A router's radios have other
-        addresses than its cable."""
+        """The address it sends with, "" when that is not known. Of a router that of a radio on
+        2.4 GHz, if there is one: no ear hears 5 GHz."""
         if d.kind not in ROUTERS:
             return d.mac
+        own = self._points(d)
+        return min(own, key=lambda p: (p.channel is None, not p.linked)).bssid if own else ""
+
+    def linked_radio(self, d: known.Device) -> bool:
+        """Is the Pi connected to a radio of this router, whichever?"""
+        link = self._box.home().link
+        return bool(link and d.kind in ROUTERS
+                    and any(p.bssid == link.bssid for p in self._points(d)))
+
+    def _points(self, d: known.Device) -> List[known.Point]:
+        """The radios of this router. They have other addresses than its cable."""
         points = self._box.home().points
         own = [p for p in points.values() if same_device(p.bssid, d.mac, router=True)
                or same_device(d.mac, p.bssid, router=True)]
         if not own and d.mac and d.mac == self._box.home().router[1] and len(points) == 1:
             own = list(points.values())
-        return min(own, key=lambda p: (not p.linked, p.channel is None)).bssid if own else ""
+        return own
 
     def channel(self, d: known.Device) -> Optional[int]:
         """That of its access point. Never what a scan noted beside the device: there stands

@@ -70,8 +70,7 @@ class FindPanel(RadioPart):
         rows, remarks = self._devices(v, m.readonly), []
         if v.get("note"):
             remarks.append(parts.text("note", str(v["note"])))
-        remarks.append(parts.text("phones", "Phones are not in this list: Find it does not "
-                                            "follow people."))
+        remarks.append(parts.text("phones", "What looks like a phone is not in this list."))
         if m.readonly:
             return [parts.text("read-only", "This panel is set to read-only: it starts no "
                                             "search."), *self.trouble(v), *rows, *remarks]
@@ -87,7 +86,7 @@ class FindPanel(RadioPart):
         others = [d for d in _rows(v.get("candidates")) if d.get("key") != target.get("key")]
         out += [self._row(d, readonly) for d in others if not d.get("cable")]
         cable = [self._row(d, readonly) for d in others if d.get("cable")]
-        return out + ([parts.heading("cable", "Probably on a cable"), *cable] if cable else [])
+        return out + ([parts.heading("cable", "Not heard on Wi-Fi so far"), *cable] if cable else [])
 
     def _searching(self, target: dict, readonly: bool) -> Block:
         """It has the name of the device's own row, so that the highlight stays on the device
