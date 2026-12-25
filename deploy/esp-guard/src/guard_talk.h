@@ -929,7 +929,10 @@ class Talk {
     switch (what) {
       case Say::MOTION: motion_ms = then; break;
       case Say::BEACONS: beacon_series.close(); break;
-      case Say::PROOF: proof_series.part++; if (!proof_series.open()) proofs.release(); break;
+      case Say::PROOF:
+        proof_series.part++;
+        if (!proof_series.open()) { proofs.release(); answer = false; }
+        break;
       case Say::ROSTER: roster_series.part++; break;
       default: break;
     }

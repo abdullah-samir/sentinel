@@ -476,16 +476,20 @@ class Radio {
     pkey[at] = key(m);
     return at;
   }
+  // An access point settles at once when a place is free. Nobody may be asked to be heard ten
+  // times among the newcomers first: access points speak in turn, so nine of them would push
+  // each other out of eight places for ever. Instead one that was heard less than ten times
+  // loses its place after 5 silent seconds, the others after a minute.
   int grow_ap(int i, uint32_t now) {
     if (i < POINTS) return i;
     const bool me = mine(ap[i].v.head + 10);
-    if (ap[i].v.n < 10 && !me) return i;
     int to = -1;
-    uint32_t worst = me ? 0 : 60000;
+    uint32_t worst = 0;
     for (int k = 0; k < POINTS; k++) {
       if (!pkey[k]) { to = k; break; }
-      const uint32_t a = now - ap[k].v.last_ms;
-      if (a >= worst && !mine(ap[k].v.head + 10)) { worst = a; to = k; }
+      const Point& p = ap[k].v;
+      const uint32_t a = now - p.last_ms, limit = me ? 0 : p.n < 10 ? 5000 : 60000;
+      if (a >= limit && a - limit >= worst && !mine(p.head + 10)) { worst = a - limit; to = k; }
     }
     if (to < 0) return i;
     if (pkey[to] && now - ap[to].v.last_ms < FORGET_MS) c.evicted++;
@@ -557,13 +561,17 @@ class Radio {
         if (has > most || (has == most && a > far)) { most = has; far = a; at = i; }
       }
     }
-    if (kick[at].v.len) drop_kick(at);
+    const uint32_t gone = kick[at].v.len ? kick_from[at] : 0; // no key is 0
+    if (gone) pair_has[kick_pair[at]]--;
     if (pair < 0) for (pair = 0; pair_has[pair];) pair++;     // 31 frames: one of 32 is free
     pair_has[pair]++;
     kick_pair[at] = static_cast<uint8_t>(pair);
     kick_from[at] = from;
     kick_to[at] = to;
-    for (int k = 0; k < KEPT; k++) if (beacon_from[k] == from) beacon_named[k]++;
+    for (int k = 0; k < KEPT && gone != from; k++) {
+      if (beacon_from[k] == from) beacon_named[k]++;
+      else if (gone && beacon_from[k] == gone) beacon_named[k]--;
+    }
     put(kick[at], kicks, r.ms, r.rssi, b, r.len < KICK_HEAD ? r.len : KICK_HEAD);
     uint32_t& before = lately[kicks % (BURST - 1)];
     if (kicks >= BURST - 1 && r.ms - before <= BURST_MS) bursts = bursts + 1;

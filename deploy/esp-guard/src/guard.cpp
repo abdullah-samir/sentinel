@@ -82,6 +82,8 @@ namespace {
 constexpr uint32_t STACK = 3584;
 constexpr uint32_t OLD_WAITS_MS = 100;        // so long an old write waits for our lock, then
                                               // it goes on without it: the old bytes always win
+constexpr uint32_t END_WAITS_MS = 2000;       // only the end of the driver waits longer: our line
+                                              // may still be inside it, 42 ms at most
 constexpr uint32_t SETTLED_MS = 300;          // a new driver is set up in this time
 constexpr uint32_t FREE_TO_START = 65536, PIECE_TO_START = 26624;
 constexpr uint32_t FREE_LOW = 24576, FREE_AGAIN = 32768;      // while on
@@ -111,14 +113,26 @@ void wake() { if (task) xTaskNotifyGive(task); }
 SemaphoreHandle_t lock;
 volatile bool line_end = true;                // the last byte of the old program ended a line
 volatile bool driver_known;                   // false: a new driver may have come
+volatile uint32_t alone;                      // old writers that go on without the lock now
+portMUX_TYPE alone_lock = portMUX_INITIALIZER_UNLOCKED;
 
-bool take() {
-  return lock && !xPortInIsrContext() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING &&
-         xSemaphoreTakeRecursive(lock, OLD_WAITS_MS) == pdTRUE;
+// For the joints: take() before the old program's write, done() after it. Who does not get the
+// lock in time writes all the same, but is counted: until he is done no line of ours begins,
+// else it could wait behind his first bytes in the driver and come out inside his line.
+void count_alone(int more) {
+  portENTER_CRITICAL_SAFE(&alone_lock);
+  alone = alone + static_cast<uint32_t>(more);
+  portEXIT_CRITICAL_SAFE(&alone_lock);
 }
-void give(bool taken) { if (taken) xSemaphoreGiveRecursive(lock); }
-void wrote(const void* from, int n) {
+bool take(uint32_t ms = OLD_WAITS_MS) {
+  if (lock && !xPortInIsrContext() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING &&
+      xSemaphoreTakeRecursive(lock, ms) == pdTRUE) return true;
+  count_alone(1);
+  return false;
+}
+void done(bool taken, const void* from = nullptr, int n = 0) {
   if (n > 0) line_end = static_cast<const char*>(from)[n - 1] == '\n';
+  if (taken) xSemaphoreGiveRecursive(lock); else count_alone(-1);
 }
 
 struct Port {                                 // what say() needs, for our own lines
@@ -129,7 +143,7 @@ struct Port {                                 // what say() needs, for our own l
   }
   bool take(uint32_t ms) { return xSemaphoreTakeRecursive(lock, ms) == pdTRUE; }
   void give() { xSemaphoreGiveRecursive(lock); }
-  bool may() { return line_end && ready(); }
+  bool may() { return line_end && !alone && ready(); }
   int write(const char* s, int n) {
     return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));
   }
@@ -167,8 +181,7 @@ ssize_t file_write(int uart, const void* from, size_t n) {
   if (uart != UART_NUM_0) return files_write(uart, from, n);
   const bool taken = take();
   const ssize_t r = files_write(uart, from, n);
-  wrote(from, static_cast<int>(r));
-  give(taken);
+  done(taken, from, static_cast<int>(r));
   return r;
 }
 
@@ -438,7 +451,7 @@ void end_waves() {
 
 // ---------------------------------------------------------------- what the Pi asks for
 const char* refused;                          // why the last wish was not granted
-uint32_t seen_before, lost_before;            // from the times it was on before
+uint32_t seen_before, lost_before;            // what the tables had counted when they were cleared
 uint32_t last_command, track_began, off_ms, check_ms, memory_ms, ask_ms, channel_ms;
 uint32_t status_ms, status_wait, late, idle_at, idle_was;
 uint16_t empty_proofs;
@@ -472,8 +485,7 @@ void switch_on(uint32_t now) {
     channel_ms = now - CHECK_MS;
     idle_at = static_cast<uint32_t>(esp_timer_get_time());
     idle_was = ulTaskGetIdleRunTimeCounterForCore(0);
-    on = true;
-    changed();
+    at_once([] { on = true; });
     stand();
   } else {
     end_narrow(ASKED);
@@ -484,8 +496,7 @@ void switch_on(uint32_t now) {
 void switch_off(uint32_t now) {
   if (!on) return;
   end_waves();
-  on = false;
-  changed();
+  at_once([] { on = false; });
   quietly([] { room->radio.follow.on = 0; });
   room->talk.end();
   if (standing && !away) {
@@ -649,8 +660,8 @@ int build_status() {
   s.up = uptime();
   s.csi = !their_waves && waves_possible && !fuse.strikes;
   s.wide = wide() && withheld;
-  s.seen = seen_before;
-  s.lost = lost_before;
+  s.seen = seen_before + (room ? room->radio.c.seen - room->radio.c.shed : 0);
+  s.lost = lost_before + (room ? room->radio.c.shed : 0);
   s.late = late;
   s.free = heap_caps_get_free_size(INSIDE_8BIT);
   s.stack = uxTaskGetStackHighWaterMark(nullptr);
@@ -661,8 +672,6 @@ int build_status() {
     const Radio& radio = room->radio;
     s.motion = radio.wave_on && waves_set;
     s.ch = hearing ? channel : 0;
-    s.seen += radio.c.seen - radio.c.shed;
-    s.lost += radio.c.shed;
     s.track = radio.follow.on ? radio.follow.mac : nullptr;
     const uint32_t cycles = longest_seen == longest_turn ? longest : 0;
     const uint32_t each = esp_rom_get_cpu_ticks_per_us();
@@ -773,32 +782,29 @@ int __wrap_uart_write_bytes(uart_port_t uart, const void* from, size_t n) {
   if (uart != UART_NUM_0) return __real_uart_write_bytes(uart, from, n);
   const bool taken = take();
   const int r = __real_uart_write_bytes(uart, from, n);
-  wrote(from, r);
-  give(taken);
+  done(taken, from, r);
   return r;
 }
 int __wrap_uart_write_bytes_with_break(uart_port_t uart, const void* from, size_t n, int brk) {
   if (uart != UART_NUM_0) return __real_uart_write_bytes_with_break(uart, from, n, brk);
   const bool taken = take();
   const int r = __real_uart_write_bytes_with_break(uart, from, n, brk);
-  wrote(from, r);
-  give(taken);
+  done(taken, from, r);
   return r;
 }
 int __wrap_uart_tx_chars(uart_port_t uart, const char* from, uint32_t n) {
   if (uart != UART_NUM_0) return __real_uart_tx_chars(uart, from, n);
   const bool taken = take();
   const int r = __real_uart_tx_chars(uart, from, n);
-  wrote(from, r);
-  give(taken);
+  done(taken, from, r);
   return r;
 }
 esp_err_t __wrap_uart_driver_delete(uart_port_t uart) {
   if (uart != UART_NUM_0) return __real_uart_driver_delete(uart);
-  const bool taken = take();                  // else a line of ours would write into freed memory
+  const bool taken = take(END_WAITS_MS);      // else a line of ours writes into freed memory
   const esp_err_t r = __real_uart_driver_delete(uart);
   driver_known = false;
-  give(taken);
+  done(taken);
   return r;
 }
 esp_err_t __wrap_esp_vfs_register_fs(const char* path, const esp_vfs_fs_ops_t* ops, int flags,
@@ -822,21 +828,22 @@ int __wrap_uart_read_bytes(uart_port_t uart, void* to, uint32_t n, TickType_t wa
 esp_err_t __wrap_esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t cb) {
   const wifi_promiscuous_cb_t before = old_cb;
   old_cb = cb;
-  changed();
-  esp_err_t r;
-  uint32_t seen;
-  bool ours;
   begin_telling();
+  esp_err_t r;
+  bool ours, still;
   do {
-    seen = turn;
+    const uint32_t then = turn;
     ours = on && !away;
     if (ours && !standing) ask_for_the_old(); // Wi-Fi was started anew: so was its filter
     r = __real_esp_wifi_set_promiscuous_rx_cb(ours ? on_frame : cb);
-  } while (seen != turn);
+    portENTER_CRITICAL(&words);
+    still = then == turn;                     // else we were switched on or off meanwhile
+    if (still && r == ESP_OK) standing = ours;
+    portEXIT_CRITICAL(&words);
+  } while (!still);
   end_telling();
-  if (r != ESP_OK) { old_cb = before; return r; }
-  standing = ours;
-  if (ours) { look_soon = true; wake(); }     // our filter comes from our own task
+  if (r != ESP_OK) old_cb = before;
+  else if (ours) { look_soon = true; wake(); }                // our filter: from our own task
   return r;
 }
 esp_err_t __wrap_esp_wifi_set_promiscuous_filter(const wifi_promiscuous_filter_t* f) {
