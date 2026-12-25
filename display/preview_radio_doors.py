@@ -84,14 +84,14 @@ def add(show, over) -> None:
             s = RadioSheet(RADIO["doors"])
             s.view.offset = offset
             return s
-        over(f"doors-{name}", opened, model(v, **more))
+        over(f"radio-doors-{name}", opened, model(v, **more))
 
     def one(name: str, d: dict, offset: int = 0, old: bool = False, **more) -> None:
         def opened() -> DoorSheet:
             s = DoorSheet(RADIO["doors"], d)
             s.view.offset = offset
             return s
-        over(f"door-{name}", opened, model(
+        over(f"radio-door-{name}", opened, model(
             view(() if old else (d,), (d,) if old else ()), **more))
 
     # its card on the page Radio
@@ -100,7 +100,7 @@ def add(show, over) -> None:
             ("not-sure", (view([two]), view([camera]), view(many, burst=copies))),
             ("quiet", (view(), view(checked={**good, "at": now - 9 * DAY}),
                        view(checked=None, listened=False)))):
-        over(f"doors-rows-{name}", lambda views=views: Text("Radio", lambda m, clock: [
+        over(f"radio-doors-rows-{name}", lambda views=views: Text("Radio", lambda m, clock: [
             replace(RADIO["doors"].row(v, m), name=f"card{i}") for i, v in enumerate(views)]),
             MODEL)
 
@@ -163,7 +163,7 @@ def add(show, over) -> None:
     one("hostile", door(HOSTILE, 0x48, ssid=FOREIGN))
     one("hostile-heard", door(HOSTILE, 0x48, ssid=FOREIGN), 330)
     one("read-only", lamp, readonly=True)
-    over("door-vanished", lambda: DoorSheet(RADIO["doors"], lamp), model(view()))
+    over("radio-door-vanished", lambda: DoorSheet(RADIO["doors"], lamp), model(view()))
 
 
 def replace_in(d: dict, **changes) -> dict:
