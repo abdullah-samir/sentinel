@@ -147,6 +147,7 @@ def test_without_the_qr_library_everything_else_still_works(monkeypatch, path):
     for name in ("segno", "segno.helpers"):
         monkeypatch.setitem(sys.modules, name, None)
     monkeypatch.setattr("display.pages.PAGES", {})      # page files enter themselves there
+    monkeypatch.setattr("display.radio_parts.RADIO", {})                 # and radio files here
     spec = importlib.util.spec_from_file_location("display._again", path)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "display._again", module)

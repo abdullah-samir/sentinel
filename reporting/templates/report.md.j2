@@ -387,6 +387,11 @@ Wi-Fi clients seen: {{ wireless.clients | length }}
 |{% for v in row %} {{ v | mdsan or '—' }} |{% endfor %}
 
 {% endfor %}
+
+{% if s.more %}
+{{ s.more }} more rows are not shown here.
+
+{% endif %}
 {% endif %}
 {% for n in s.notes %}
 {{ n | mdsan }}
