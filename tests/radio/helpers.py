@@ -199,7 +199,7 @@ class Lab:
                 out.append(self.engine.pulses[key])
         return out
 
-    def ask(self, key: str, verb: str, **args) -> Answer:
+    def ask(self, key: str, verb: str, /, **args) -> Answer:
         answer = self.engine._answer(key, verb, args, "test")
         self.engine._publish(self.time, self.steady)
         return answer

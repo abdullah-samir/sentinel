@@ -95,6 +95,7 @@ class Station:
     to: Optional[int] = None               # an access point sent to it since the last roster
     ago: Optional[int] = None              # seconds since its last frame; a row stays for
     #                                        five minutes, so a row alone means nothing
+    probes: Optional[int] = None           # how many of its frames only looked for a Wi-Fi
 
 
 @dataclass(frozen=True)
@@ -226,7 +227,7 @@ def _station(s: dict) -> Optional[Station]:
                    address(s.get("bssid")), text(s.get("ssid")),
                    s["open"] if ap and isinstance(s.get("open"), bool) else None,
                    *(whole(s.get(k), 0, 10 ** 7) for k in ("n", "d", "to")),
-                   whole(s.get("ago"), 0, 86400))
+                   whole(s.get("ago"), 0, 86400), whole(s.get("p"), 0, 10 ** 7))
 
 
 def _roster(f: dict) -> Roster:

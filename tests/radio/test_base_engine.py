@@ -178,6 +178,40 @@ def test_an_addition_that_says_why_it_cannot_run_is_not_asked_again(tmp_path):
     assert lab.board.commands == ["guard on"] and "memory" in lab.view("guard")["why"]
 
 
+def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    lab.board.dropped = 400                                # a long life, before we came
+    lab.run(60)
+    assert lab.engine.board.dropped == 400 and not lab.engine.board.fault
+    assert lab.engine.board.addition.on
+
+
+def test_a_part_that_never_began_is_not_told_to_stop(tmp_path):
+    lab = Lab(tmp_path, Listener)
+    lab.engine.close()
+    assert not lab.engine.parts["guard"].stopped
+
+
+def test_a_part_that_rests_after_a_fault_says_so(tmp_path):
+    lab = Lab(tmp_path, Listener).run(1)
+    lab.engine.parts["guard"].tick = lambda now: 1 / 0
+    lab.run(1)
+    assert lab.ask("guard", "echo", key="an argument may be called key").words.startswith(
+        "Something went wrong here.")
+
+
+def test_asking_who_may_get_a_ping_starts_no_programs(tmp_path, monkeypatch):
+    from core.radio import engine as engine_mod
+    made = []
+    real = engine_mod.HostFilter
+    monkeypatch.setattr(engine_mod, "HostFilter", lambda allowed: made.append(1) or real(allowed))
+    lab = Lab(tmp_path, Listener).run(1)
+    before = len(made)
+    for _ in range(50):
+        lab.engine.may_ask("192.0.2.1")
+    assert len(made) - before <= 1
+
+
 def test_it_is_told_to_stay_on(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(1000, step=1)
     assert 3 <= lab.board.commands.count("guard status") <= 4

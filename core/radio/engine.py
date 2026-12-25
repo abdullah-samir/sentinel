@@ -38,7 +38,7 @@ from core.radio.adapter import NoAdapter
 from core.radio.parts import NO_BOARD, Answer, Part, complete, discover
 from core.radio.presence import Presence
 from core.readiness import active_run
-from core.scope import is_scannable_host, parse_scope, this_network
+from core.scope import HostFilter, parse_scope, this_network
 from core.state import boot_id
 
 log = logging.getLogger("sentinel.radio")
@@ -84,7 +84,8 @@ class Board:
         self.fault = ""                                # why the addition is left switched off
         self.channel: Optional[int] = None
         self.restarts = 0
-        self.dropped = 0                               # frames that the old firmware lost
+        self.dropped: Optional[int] = None             # frames that the old firmware lost; None:
+        #                                                it has not said since it was connected
         self._uptime: Optional[int] = None             # the board's, by its latest line
         self.waves = False                             # did it measure waves when it restarted?
 
@@ -359,8 +360,9 @@ class Engine:
         self._needs: set = set()                       # the parts that need the addition
         self._switched: Optional[float] = None         # when it was last told to go on
         self._faults = 0                               # restarts that followed at once
-        self._dropped = 0                              # frames lost when it was switched on
+        self._dropped: Optional[int] = None            # frames lost when it was switched on
         self._allowed: List[str] = []                  # networks that may get a ping
+        self._may: Tuple[Optional[list], Optional[HostFilter]] = (None, None)      # for them
         self._sweeping = ""                            # who has the nRF24 radios now ...
         self._swept = ""                               # ... had them last ...
         self._refused: Dict[str, float] = {}           # ... and was refused, when
@@ -473,9 +475,10 @@ class Engine:
 
     def close(self) -> None:
         self.pinger.end()
-        for p in self.parts.values():
-            self._run(p, "stop")
-        self._guard(self.diary.save)
+        if self._begun:                                # else there is nothing to write yet, and
+            for p in self.parts.values():              # what was written before must stay
+                self._run(p, "stop")
+            self._guard(self.diary.save)
         if self._folder:
             files.unlink(self._folder / "live.json")
             files.unlink(self._folder / "pulse.json")
@@ -572,6 +575,8 @@ class Engine:
             restarted, board.waves, self._switched = False, False, None
             for p in self.parts.values():
                 self._run(p, "blamed", "The board restarted while it measured waves.")
+        if self._dropped is None:                      # what it had lost before is not our fault
+            self._dropped = board.dropped
         if self._switched is not None and not board.fault:
             if restarted and ago < FAULT_WITHIN:
                 self._faults, self._switched = self._faults + 1, None
@@ -579,7 +584,7 @@ class Engine:
                     self._blame("The board restarts when the radio addition is switched on")
             elif restarted or ago > DROPS_WITHIN:
                 self._faults, self._switched = 0, None
-            elif board.dropped - self._dropped > DROPS:
+            elif board.dropped is not None and board.dropped - self._dropped > DROPS:
                 self._switched = None
                 self._blame("The board loses frames when the radio addition is switched on")
         said = board.addition
@@ -656,7 +661,10 @@ class Engine:
         here = known_.home(self.config, book, now=self.now())
         known_.remember(self.config, here, self.now())
         scope = getattr(self.config, "scope", None)
-        self._allowed = parse_scope(scope) if scope else this_network(self.config)
+        allowed = parse_scope(scope) if scope else this_network(self.config)
+        may = HostFilter(allowed)
+        may("192.0.2.1")                               # reads the Pi's own addresses, which takes
+        self._allowed, self._may = allowed, (allowed, may)             # programs: here, not later
         return book, here
 
     def _have_facts(self, result: Any, error: Optional[Exception]) -> None:
@@ -738,6 +746,8 @@ class Engine:
         if p is None or not isinstance(verb, str) or not _VERB.fullmatch(verb):
             return Answer(False, "There is no such radio feature.")
         self.watch(p.key)                              # whoever asks also wants to see it
+        if self.mono() < self._failing.get(p.key, 0.0):
+            return Answer(False, "Something went wrong here. Try again in a minute.")
         try:
             a = p.act(verb, args if isinstance(args, dict) else {}, by)
         except Exception:  # noqa: BLE001 - one odd request must not make the part deaf
@@ -832,7 +842,9 @@ class Engine:
             return False, "The Pi is not connected over Wi-Fi."
         if self.scan is not None:
             return False, "A scan is running."
-        if not is_scannable_host(str(ip or ""), self._allowed):
+        if self._may[0] is not self._allowed:
+            self._may = (self._allowed, HostFilter(self._allowed))
+        if not self._may[1](str(ip or "")):
             return False, "This address is outside of the network that may be checked."
         return True, ""
 

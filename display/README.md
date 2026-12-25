@@ -275,6 +275,17 @@ file `preview_<name>.py` and look at it.
 | `scan_setup.py` | putting a scan together |
 | `pi_sheets.py` | links, data, tools, services, the screen, about, restart or off |
 | `report_sheets.py` | a finding, a device, a whole scan |
+| `radio_parts.py` | what the sheets of all radio features have in common |
+| `radio_guard.py` | Radio guard: its state and the last 24 hours, who is heard now, new devices, gaps, on and off |
+| `radio_rollcall.py` | Roll call: who of the known devices is here, and who is missing |
+| `radio_proof.py` | Wi-Fi alarms: each with what was seen, so that it can be checked |
+| `radio_find.py` | Find it: the list of devices, the meter for walking, the places |
+| `radio_ears.py` | Ear check: how many of the router's calls each ear hears, what "No alarm" is worth here, and the check of a minute |
+| `radio_doors.py` | Side doors: the hotspots of your own devices, each with what it means and what to do |
+| `radio_air.py` | Live picture: how busy the 2.4 GHz band is, second by second, what that probably is, and how to read it |
+| `radio_jam.py` | the sheet of the jamming alarm, and its numbers |
+| `radio_reach.py` | Reach test: the walk from room to room, and the weak spots it found |
+| `radio_motion.py` | Movement radar: on, off, and whether something moves |
 | `overlays.py` | the question, messages, join code, set-up |
 | `facts.py`, `facts_*.py`, `model.py` | where the data comes from, and what a page gets |
 | `dropouts.py`, `facts_supply.py` | what the two records hold: dropouts, the power supply |

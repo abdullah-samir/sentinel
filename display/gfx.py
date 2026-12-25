@@ -182,9 +182,17 @@ def _stamp(text: str, face: str, size: int) -> tuple:
     return mask, 0, y0, math.ceil(max(width, x1)) - x0
 
 
+@lru_cache(maxsize=4096)
 def text_width(text: str, face: str, size: int) -> int:
-    """The width in pixels, never less than the ink needs."""
-    return _stamp(text, face, size)[3]
+    """The width in pixels, never less than the ink needs: the last value of :func:`_stamp`,
+    without drawing anything."""
+    width, x0, x1 = 0.0, 0, 0
+    for piece, f in _runs(text, face, size):
+        a, _, c, _ = f.getbbox(piece, anchor="ls")
+        at = round(width)
+        x0, x1 = min(x0, at + a), max(x1, at + c)
+        width += f.getlength(piece)
+    return math.ceil(max(width, math.ceil(x1))) - math.floor(x0)
 
 
 @lru_cache(maxsize=1024)
@@ -222,7 +230,7 @@ def wrap(text: str, width: int, face: str, size: int) -> Tuple[str, ...]:
             continue
         if line:
             lines.append(line)
-        while text_width(word, face, size) > width:
+        while word and text_width(word, face, size) > width:
             cut = len(word)
             while cut > 1 and text_width(word[:cut], face, size) > width:
                 cut -= 1

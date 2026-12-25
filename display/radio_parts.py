@@ -126,9 +126,22 @@ class RadioSheet(Sheet):
         super().__init__()
         self.part, self.title = part, part.title
         self.shows = f"radio-{part.key}"
+        self._whole: dict = {}
+
+    def _seen(self, m: Model) -> dict:
+        """What the feature shows. Right after a message or another sheet lay over this one
+        only the headlines are there: as long as they say the same, the last whole view is
+        still right, and nothing jumps."""
+        v = m.radio.part(self.part.key)
+        if "at" in v:
+            self._whole = v
+        elif v and self._whole and all(v.get(f) == self._whole.get(f)
+                                       for f in ("state", "why", "headline", "level")):
+            return self._whole
+        return v
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
-        v = m.radio.part(self.part.key)
+        v = self._seen(m)
         if not v:
             return [parts.waiting()]
         try:
@@ -138,11 +151,11 @@ class RadioSheet(Sheet):
             return [parts.warning("broken", "This cannot be shown right now.")]
 
     def draw(self, m: Model, clock: Clock, held: float):
-        self.moving = min(4.0, self.part.moving(m.radio.part(self.part.key), m))
+        self.moving = min(4.0, self.part.moving(self._seen(m), m))
         return super().draw(m, clock, held)
 
     def awake(self, m: Model) -> bool:
-        return self.part.awake(m.radio.part(self.part.key))
+        return self.part.awake(self._seen(m))
 
     def press(self, app, key: str, at: float) -> None:
         if not app.fresh(at) and key == "ok":

@@ -608,3 +608,17 @@ def test_the_laboratory_can_be_carried_around(tmp_path):
         lab.run(.5)
     assert [r.signal for r in got[::2]] == [-53, -73, None]
     assert len(got[1]) == 1 and got[5] == []
+
+
+def test_a_number_of_hundreds_of_digits_is_no_number():
+    from core.radio import files
+    assert files.number(10 ** 400, 7) == 7 and files.number(-3) == -3
+
+
+def test_the_width_of_a_text_is_the_width_of_its_picture():
+    from display import gfx
+    for face in ("text", "strong"):
+        for size in (10, 12, 15):
+            for words in ("", "fj1f", "Kitchen lamp", "Ünï 网络 مقهى", "12:04 · 100 %", "W" * 40):
+                assert gfx.text_width(words, face, size) == gfx._stamp(words, face, size)[3]
+    assert gfx.wrap("a word", -5, "text", 10) is not None       # comes back at all

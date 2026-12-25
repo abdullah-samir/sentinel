@@ -76,7 +76,7 @@ def sections(live: dict) -> List[dict]:
             continue
         view = live["parts"].get(key) or complete(
             {"state": "unavailable", "why": live["why"] or "It has not started yet.",
-             "level": "none"}, live["at"])
+             "headline": "Not running", "level": "none"}, live["at"])
         out.append({"key": key, "title": live["titles"].get(key, key.capitalize()), "v": view,
                     "js": (_HERE / "static" / "js" / "radio" / f"{key}.js").is_file(),
                     "css": (_HERE / "static" / "css" / "radio" / f"{key}.css").is_file()})
