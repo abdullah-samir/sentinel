@@ -1,0 +1,121 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Reach test: walk with the box and measure at each spot (core/radio/part_reach.py).
+
+   All elements are here from the start, also the hidden ones; js/radio/reach.js only fills and
+   shows them (data-rt = its name for them, data-do = what a button does). The buttons are grey
+   until that script runs, so without it the page shows the state and promises nothing.
+   The sentences about a test and its spots come ready-made from core/radio/reach_words.py. #}
+{% from "_icons.html" import icon %}
+{% set run, last, start = v.running, v.last, v.start or {} %}
+{% set known = v.start is defined %}                      {# else the engine shows nothing of ours #}
+{% set spot = run.spots[-1] if run and run.spots else none %}
+{% set listens = spot and spot.state == "listening" %}
+{% set rows = (run.spots if run else last.spots if last else []) | rejectattr("state", "equalto", "listening") | list %}
+{% set empty = {"n": "", "label": "", "tone": "plain", "word": "", "strength": "", "big": "", "signal": none} %}
+
+{# "3 days ago", only for readers without JavaScript: the others see the time on their clock #}
+{% macro ago(at) %}{% set m = ([live.at - at, 0] | max / 60) | int %}<noscript>{{ m ~ " min" if m < 120 else (m // 60) ~ " h" if m < 2880 else (m // 1440) ~ " days" }} ago</noscript>{% endmacro %}
+
+{% macro big(s) %}{{ ("Only the big antenna: " if s.state == "heard" and s.signal is none else "Big antenna: ") ~ s.big if s.big }}{% endmacro %}
+
+{% macro row(s) %}
+<li class="t-{{ s.tone }}">
+  <span class="n">{{ s.n }}</span>
+  {% if readonly %}<b class="nm"><bdi>{{ s.label or "Spot " ~ s.n }}</bdi></b>
+  {% else %}<button type="button" class="nm" data-do="edit" aria-label="{{ s.label or 'Spot ' ~ s.n }}: change the name of spot {{ s.n }}" disabled><bdi>{{ s.label or "Spot " ~ s.n }}</bdi></button>{% endif %}
+  <span class="bar" aria-hidden="true"><i style="width:{{ 0 if s.signal is none else [4, [100, (s.signal + 95) * 2] | min] | max }}%"></i></span>
+  <span class="w">{{ s.word }}</span>
+  <span class="db">{{ s.strength }}</span>
+  <span class="big"{{ " hidden" if not s.big }}>{{ big(s) }}</span>
+</li>
+{% endmacro %}
+
+{% macro older(t) %}
+<li><b class="at">{{ ago(t.at) if t.at }}</b><span class="what">{{ "Outside" if t.outside else "Inside" }}. {{ t.headline }}</span>
+  {% if not readonly %}<button type="button" class="btn sm" data-do="show" disabled>Show</button><button type="button" class="btn danger sm" data-do="delete" disabled>Delete</button>{% endif %}
+</li>
+{% endmacro %}
+
+<p class="r-why rt-lost" data-rt="lost" role="status" hidden>No connection to the box. Go on with its keys: page Radio, Reach test. This page comes back by itself.</p>
+<div class="rt-grid{{ ' one' if not run and not rows }}" data-rt="grid">
+  <div>
+    {# --- no test runs: the newest result, and the start of the next test --- #}
+    <div data-rt="rest"{{ " hidden" if run or not known }}>
+      <p class="rt-head" data-rt="headline" tabindex="-1">{{ last.headline if last else v.headline }}</p>
+      <p class="rt-text" data-rt="advice">{{ last.advice if last else "Carry the box from spot to spot and measure at each one. Turn round once, slowly, while it listens." }}</p>
+      {% if readonly %}
+      <p class="r-note">Read-only mode: a test is started with the keys on the box.</p>
+      {% else %}
+      <button type="button" class="btn sm rt-back" data-do="newest" data-rt="newest" disabled hidden>Back to the newest</button>
+      <h3 data-rt="again"{{ " hidden" if not last }}>New test</h3>
+      <div class="r-acts rt-acts rt-start">
+        <button type="button" class="btn{{ ' primary' if not last }}" data-do="inside" disabled>{{ icon("wifi") }} Inside: where is it weak?</button>
+        <button type="button" class="btn{{ ' primary' if not last }}" data-do="outside" disabled>{{ icon("radio") }} Outside: can it be heard?</button>
+      </div>
+      <p class="r-note rt-reason" data-rt="refused"{{ " hidden" if start.ok or not start.why or start.why == v.why }}>{{ start.why }}</p>
+      <p class="r-note">The box measures, not your phone: take it with you. Unplug it only if its battery is connected.</p>
+      {% endif %}
+    </div>
+
+    {# --- a test runs --- #}
+    <div data-rt="walk"{{ " hidden" if not run }}>
+      <div class="rt-now t-{{ 'live' if listens else spot.tone if spot else 'plain' }}" data-rt="card">
+        <div class="top"><span><span data-rt="which">{{ "Spot " ~ spot.n if spot else "Outside" if run and run.outside else "Inside" }}</span>
+          <bdi data-rt="label">{{ spot.label if spot }}</bdi></span><span class="mono" data-rt="aside">{% if listens %}<noscript>Listening</noscript>{% elif spot %}{{ spot.strength }}{% endif %}</span></div>
+        <div class="rt-word"><b data-rt="word">{{ "Turn round slowly" if listens else spot.word if spot else "Ready" }}</b><span class="rt-bars" data-rt="bars" aria-hidden="true"{{ " hidden" if not spot or spot.state in ("listening", "failed") }}>{% for i in range(4) %}<i{{ ' class="on"' | safe if spot and i < spot.bars }}></i>{% endfor %}</span></div>
+        <div class="rt-prog" data-rt="progress" aria-hidden="true"{{ " hidden" if not listens }}><i></i></div>
+        <p data-rt="about">{% if listens or (spot and spot.state == "heard" and spot.signal is none) %}{% elif spot %}{{ spot.why or spot.about[:1] | upper ~ spot.about[1:] ~ "." }}{% else %}{{ "Begin at your door." if run and run.outside else "Begin at the router." }}{% endif %}</p>
+        <p data-rt="big"{{ " hidden" if not spot or not spot.big }}>{{ big(spot) if spot }}</p>
+      </div>
+      {% if not readonly %}
+      <div class="r-acts rt-acts">
+        <button type="button" class="btn primary" data-do="spot" data-rt="measure" disabled>{{ icon("wifi") }} <span data-rt="measureword">{{ "Listening" if listens else "Measure here" }}</span></button>
+        <button type="button" class="btn" data-do="finish" data-rt="finish" disabled{{ " hidden" if not spot }}>Finish</button>
+        <button type="button" class="btn" data-do="undo" data-rt="undo" disabled{{ " hidden" if not spot }}>Remove spot {{ spot.n if spot }}</button>
+        <button type="button" class="btn" data-do="cancel" data-rt="cancel" disabled{{ " hidden" if spot }}>Cancel</button>
+      </div>
+      {% endif %}
+      <p class="r-note rt-reason" data-rt="blocked"{{ " hidden" if not run or not run.blocked or run.blocked == v.why or (spot and run.blocked == spot.why) }}>{{ run.blocked if run }}</p>
+      <p class="r-note">{{ "Read-only mode: a test is started with the keys on the box." if readonly else "The box measures, not your phone. Turn round once, slowly, while it listens." }}</p>
+      <p class="r-note" data-rt="note"{{ " hidden" if not run or not run.note }}>{{ run.note if run }}</p>
+      {% if not readonly %}
+      <form class="rt-name" data-rt="name"{{ " hidden" if not spot or spot.state == "failed" }}>
+        <label for="rt-label" data-rt="nameof">Name of spot {{ spot.n if spot }}</label>
+        <div class="in"><input id="rt-label" data-rt="input" maxlength="24" autocomplete="off" placeholder="for example Kitchen" value="{{ spot.label if spot }}" disabled><button type="submit" class="btn" disabled>Save</button></div>
+        <div class="chips" data-rt="chips">{% for name in (run.names if run else []) %}<button type="button" class="chip-btn" data-do="chip" disabled>{{ name }}</button>{% endfor %}<button type="button" class="chip-btn rt-more" data-do="more" aria-expanded="false" disabled>More names</button></div>
+      </form>
+      {% endif %}
+    </div>
+    <noscript><p class="r-note">{{ "The buttons need JavaScript. The keys on the box do the same. " if not readonly }}Load this page again to see what is new.</p></noscript>
+  </div>
+
+  <div>
+    {# --- the spots, in the order of the walk --- #}
+    <div data-rt="result"{{ " hidden" if not rows }}>
+      <ol class="rt-list" data-rt="list">{% for s in rows %}{{ row(s) }}{% endfor %}</ol>
+      {% set t = run or last or {} %}
+      <p class="r-note"><span data-rt="when">{{ "Outside" if t.outside else "Inside" }}{% if t.at or t.began %}, {{ ago(t.at or t.began) }}{% endif %}</span><span data-rt="network"{{ " hidden" if not t.network }}>, your network <bdi>{{ t.network }}</bdi></span>.{{ " Press a name to change it." if not readonly }}</p>
+      <div data-rt="notes">{% for line in (last.notes if last and not run else []) %}<p class="r-note rt-print">{{ line }}</p>{% endfor %}</div>
+      {% if not readonly %}<div class="r-acts" data-rt="drop"{{ " hidden" if run }}><button type="button" class="btn danger sm" data-do="delete" disabled>Delete this test</button></div>{% endif %}
+    </div>
+    <details class="rt-more-of" data-rt="older"{{ " hidden" if not v.tests }}>
+      <summary data-rt="oldercount">Earlier tests ({{ (v.tests or []) | length }})</summary>
+      <ul class="r-list rt-old" data-rt="tests">{% for t in v.tests or [] %}{{ older(t) }}{% endfor %}</ul>
+    </details>
+    <details class="rt-more-of">
+      <summary>About this test</summary>
+      <ul class="rt-about">
+        <li>It listens for your own access points at 2.4 GHz. 5 GHz reaches less far.</li>
+        <li>Very strong: from -50 dBm. Strong: from -65. Fair: from -78. Weak: below that.</li>
+        <li>It listens with the small antenna of the USB Wi-Fi adapter. Outside, the big antenna listens too, if the board has the radio addition.</li>
+        <li>A phone or a camera can hear more or less than this box.</li>
+        <li>This page needs a connection to the box, its keys do not.</li>
+        <li>The last 20 tests are kept. After 30 min without a key a test ends by itself.</li>
+      </ul>
+    </details>
+  </div>
+</div>
+<p class="rt-ear" data-rt="ear" role="status"></p>
+<template data-rt="row">{{ row(empty) }}</template>
+<template data-rt="oldrow">{{ older({"at": 0, "headline": "", "outside": false}) }}</template>
+{% if not readonly %}<template data-rt="edit"><form class="rt-edit"><input maxlength="24" autocomplete="off" placeholder="for example Kitchen"><button type="submit" class="btn sm">Save</button><button type="button" class="btn sm" data-do="close">Cancel</button></form></template>{% endif %}
