@@ -1,0 +1,15 @@
+/* Sentinel - Jamming alarm on the Radio page. Colours and pieces come from sentinel.css and radio.css. */
+#radio-jam{overflow-wrap:anywhere}
+#radio-jam [hidden],#radio-jam>[data-why]{display:none}      /* `why` stands beside the headline here */
+.jam-now.banner{margin:0;overflow-wrap:anywhere}
+.jam-head{display:flex;gap:10px;align-items:baseline;margin:0;font-size:14px;color:var(--ink-dim)}
+.jam-head b{margin-right:8px;font-size:16px;font-weight:600;color:var(--ink)}
+.jam-bar{height:6px;max-width:420px;margin:12px 0 0 20px;border-radius:3px;background:var(--surface-4);overflow:hidden} .jam-bar i{display:block;height:100%;background:var(--cyan)}
+.jam-todo{margin:10px 0 2px;padding-left:20px;font-size:14px} .jam-todo li{margin:5px 0} .jam-air{margin:8px 0 2px 20px;font-size:14px}
+#radio-jam .btn{min-width:104px;justify-content:center} #radio-jam .btn[aria-disabled=true]{opacity:.5;cursor:default}
+#radio-jam .r-acts span{font-size:13px;color:var(--muted)}
+.jam-fold{margin-top:12px;font-size:14px} .jam-fold>summary{cursor:pointer;color:var(--ink-dim);padding:4px 0}
+.jam-signs b{min-width:130px} .jam-signs .pill{min-width:62px;justify-content:center} .jam-signs li>span:last-child{flex:1 1 300px;font-size:13px;color:var(--ink-dim)}
+.jam-odd{color:var(--warn);border-color:var(--warn)}
+.jam-last{margin:12px 0 0;font-size:14px;color:var(--ink-dim)}
+@media (max-width:560px){.jam-head b{display:block;margin:0 0 2px;font-size:15px} .jam-signs b{flex:1}}
