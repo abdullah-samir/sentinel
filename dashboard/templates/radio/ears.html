@@ -1,0 +1,108 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Ear check: how many calls of the own router each ear of the box heard, and a check of a
+   minute that counts with all of them at once. The sentences come ready from the engine
+   (core/radio/part_ears.py); its `why` is drawn above by radio.html and not repeated here.
+   js/radio/ears.js writes the same into every place marked data-e and draws exactly the same:
+   a change here needs the same change there (tests/radio/test_ears_page.py compares them). #}
+{% set EARS = [('board', 'Big antenna', 'the sensor board, one channel only'),
+               ('adapter', 'USB adapter', 'counts in scans and checks only'),
+               ('link', "Pi's own Wi-Fi", "the Pi's own connection"),
+               ('radios', 'Small radios', 'two nRF24 on the sensor board')] %}
+{% set there = v.ears or [] %}
+{% set checks = v.checks or [] %}
+{% set last = v.compare or {} %}
+{% set recent = not last.running and last.at is number and live.at - last.at < 600 %}
+
+{%- macro up(words) %}{% set w = words|string %}{{ w[:1]|upper }}{{ w[1:] }}{% endmacro %}
+{%- macro dbm(n) %}{{ (n|round|int|string).replace('-', '−') }}&nbsp;dBm{% endmacro %}
+{%- macro networks(n) %}{{ n }}&nbsp;network{{ 's' if n != 1 }}{% endmacro %}
+{%- macro since(at) %}
+  {%- set s = (live.at - at + 0.5)|int if at is number else 0 %}
+  {%- if at is not number %}–{% elif s < 120 %}just now{% elif s < 7200 %}{{ (s / 60 + 0.5)|int }} min ago
+  {%- elif s < 172800 %}{{ (s / 3600 + 0.5)|int }} h ago{% else %}{{ (s / 86400 + 0.5)|int }} days ago{% endif %}
+{%- endmacro %}
+{#- hearing.of_100: never 100 when a call was lost, never 0 when one was heard #}
+{%- macro of100(share) %}
+  {%- if share is number and 0 <= share <= 1.02 %}
+    {%- set n = (100 * ([share, 1]|min))|round|int %}
+    {{- 99 if n == 100 and share < 1 else 1 if n == 0 and share > 0 else n }} of 100
+  {%- else %}not counted{% endif %}
+{%- endmacro %}
+{%- macro much(e) %}
+  {%- if e.of100 is number %}
+    {%- if e.about %}about {{ [1 if e.of100 else 0, (e.of100 / 10)|round|int]|max }} of 10{% else %}{{ e.of100 }} of 100{% endif %}
+  {%- elif not e.value or e.value == '–' %}{{ up(e.small or 'No number') }}
+  {%- elif e.key == 'link' %}{{ up(e.value) }} signal
+  {%- elif e.key == 'radios' and e.value == 'answer' %}Both answer
+  {%- else %}{{ up(e.value) }}{% endif %}
+{%- endmacro %}
+{#- a word without a sentence: the engine's short note takes its place. What the reason above
+    says already is not said again #}
+{%- macro say(e) %}
+  {%- if e.words %}{{ e.words if e.words not in (v.why or '') }}
+  {%- elif e.small and e.value and e.value != '–' %}{{ up(e.small) }}.{% endif %}
+{%- endmacro %}
+{%- macro detail(e) %}
+  {%- set dot = joiner(' · ') %}
+  {%- if e.at and e.by in ('check', 'scan') %}{{ dot() }}{{ e.by }} {{ since(e.at) }}{% endif %}
+  {%- if e.at and e.key == 'radios' and e.value and e.value != '–' %}{{ dot() }}asked {{ since(e.at) }}{% endif %}
+  {%- if e.of100 is number and e.wanted and e.heard is number %}{{ dot() }}{{ '{:,}'.format(e.heard) }} of {{ '{:,}'.format(e.wanted) }} calls
+    {%- if e.key == 'board' and e.seconds %} in {{ e.seconds|int ~ ' s' if e.seconds < 120 else (e.seconds / 60)|int ~ ' min' }}{% endif %}{% endif %}
+  {%- if e.signal is number %}{{ dot() }}{{ dbm(e.signal) }}{% if e.usual is number %}, usually {{ dbm(e.usual) }}{% endif %}{% endif %}
+  {%- if e.networks is number %}{{ dot() }}{{ networks(e.networks) }} heard on this channel{% endif %}
+{%- endmacro %}
+{%- macro cell(rows, key) %}
+  {%- set r = rows|selectattr('key', 'equalto', key)|first %}
+  {%- if r %}{{ of100(r.share) }}{% if r.networks is number %}, {{ networks(r.networks) }}{% endif %}{% else %}–{% endif %}
+{%- endmacro %}
+
+<p class="ear-head" data-e="head" data-level="{{ v.level }}"><b data-e="headline">{{ v.headline }}</b> <span data-e="say">{{ v.say }}</span></p>
+
+<div class="r-acts ear-acts" data-e="acts" role="group" aria-label="A check of all ears" tabindex="-1"{{ ' hidden' if not there }}>
+  <div class="ear-bar" data-e="bar" data-level="run" aria-hidden="true" hidden><i></i></div>
+  {% if not readonly %}
+  <button class="btn primary" type="button" data-e="compare" disabled{{ ' hidden' if last.running }}>Check all ears</button>
+  {% endif %}
+  <span data-e="note">{% if last.running %}A check is running. It takes about a minute.
+    {%- elif readonly %}Read-only here. The front panel can start a check.
+    {%- elif v.busy %}{{ v.busy.words }}{% else %}Takes about a minute and only listens.{% endif %}</span>
+  {% if not readonly %}
+  <button class="btn" type="button" data-e="stop" hidden>Stop</button>
+  <noscript><span>The button needs JavaScript. The front panel can start a check.</span></noscript>
+  {% endif %}
+</div>
+<div class="ear-result" data-e="result" role="status">
+  {%- if recent %}{% if last.cut %}{{ last.cut }}{% elif last.rows %}Checked:{% for key, name in (('board', 'big antenna'), ('adapter', 'USB adapter')) %}
+    {%- for r in last.rows|selectattr('key', 'equalto', key) %}{{ ',' if key == 'adapter' and last.rows|length > 1 }} {{ name }} {{ of100(r.share) }}{% endfor %}{% endfor %}. {{ last.words }}{% endif %}{% endif -%}
+</div>
+
+<div data-e="ears"{{ ' hidden' if not there }}>
+  <h3>Heard, of 100 calls of your router</h3>
+  <ul class="ear-list">
+    {% for key, name, about in EARS %}
+    {% set e = there|selectattr('key', 'equalto', key)|first or {} %}
+    {% set n = e.of100 if e.of100 is number else none %}
+    <li data-ear="{{ key }}" data-level="{{ e.level or 'none' }}">
+      <div class="ear-who"><b>{{ name }}</b><small>{{ about }}</small></div>
+      <div class="ear-bar" role="meter" aria-label="{{ name }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ n or 0 }}" aria-valuetext="{{ much(e) }}"{{ ' hidden' if n is none }}><i style="width:{{ n or 0 }}%"></i></div>
+      <span class="ear-much">{{ much(e) }}</span>
+      <div class="ear-say"><span>{{ say(e) }}</span><small>{{ detail(e) }}</small></div>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+
+<details class="ear-more" data-e="checks"{{ ' hidden' if not checks }}><summary>Earlier checks</summary>
+  <table>
+    <thead><tr><th>When</th><th>Big antenna</th><th>USB adapter</th></tr></thead>
+    <tbody>
+    {% for c in checks %}
+      <tr><td>{{ since(c.at) }}</td><td>{{ cell(c.rows, 'board') }}</td><td>{{ cell(c.rows, 'adapter') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</details>
+<details class="ear-more"><summary>How this is counted</summary>
+  <p>Your router calls “I am here” about ten times a second, in a fixed beat (beacons). So we know how many calls there were, and we count how many each ear heard. They are slow and easy to hear. Fast data and distant devices are lost earlier, so the numbers are the best case.</p>
+  <p>A strength (dBm) can be compared only with an earlier one of the same ear.</p>
+</details>
