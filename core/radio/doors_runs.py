@@ -11,23 +11,25 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from core.baseline import RunRecord
 from core.oui import mac_key
 from core.radio import files, protocol
-from core.radio.doors_rules import Door, Heard, Index, Spot, elsewhere, hotspots, index, \
-    spot_of_asset
+from core.radio.doors_rules import Door, Heard, Index, Spot, dbm, elsewhere, hotspots, \
+    index, spot_of_asset
+from core.radio.known import private
 from core.schema import NO_TIME, host_assets, is_up, moment
 
 EARS = ("red.wifi_scan", "blue.kismet_monitor")
 RUNS_MAX = 300                             # the newest files that are read
 LOOKS = 60                                 # so many scans that listened make the story
 STILL = 3                                  # missed by so many scans in a row: an earlier door
+HEARD_MAX = 2000                           # stations of one scan
 _ASKED = re.compile(r"(?:stopped_answering|went_quiet)=([0-9a-fA-F.:,\s]+)")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Look:
     """What one scan heard. ``listened``: True, False (an ear should have, and could not:
     ``problem`` says why), None (it was not its job)."""
@@ -38,12 +40,12 @@ class Look:
     problem: str = ""
     spots: Tuple[Spot, ...] = ()
     heard: Tuple[Heard, ...] = ()
-    hosts: Mapping[str, bool] = None       # MAC -> it answered this scan
-    searched: object = None                # (ip) -> did the scan look for a device there?
-    asked: Mapping[str, bool] = None       # asked once more by the roll call
+    hosts: Optional[Mapping[str, bool]] = None     # MAC -> it answered this scan
+    searched: Optional[Callable[[str], bool]] = None       # (ip): did it look for one there?
+    asked: Optional[Mapping[str, bool]] = None     # asked once more by the roll call
     pushed: frozenset = frozenset()        # addresses that fell silent during the port scan
-    seconds: Optional[int] = None
-    channels: object = None                # "all" or a list
+    seconds: Optional[float] = None        # how long it listened; None: not written down
+    channels: Union[str, List[int]] = "all"        # or on which ones
     minutes: int = 0                       # from the start of the scan to its listening
 
     @property
@@ -52,42 +54,52 @@ class Look:
         return self.at + 60 * self.minutes
 
 
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def look_of(run: dict) -> Optional[Look]:
     """One result (or one that still runs, with ``finished_at`` set to now)."""
     at, end = moment(run.get("started_at")), moment(run.get("finished_at"))
     if at == NO_TIME:
         return None
-    stats = run.get("stats") if isinstance(run.get("stats"), dict) else {}
+    stats = _dict(run.get("stats"))
     rows = [a for a in run.get("assets") or () if isinstance(a, dict)]
     spots = tuple(spot_of_asset(a, at) for a in rows if a.get("kind") == "wifi_ap")
     steps = [s for s in stats.get("steps") or () if isinstance(s, dict)]
     ears = [s for s in steps if s.get("module") in EARS]
-    if any(s.beacon for s in spots) or any(s.get("status") == "ran" for s in ears):
-        listened, problem = True, ""
-    elif ears:
-        listened = False
-        problem = next((str(s["reason"]) for s in ears if s.get("reason")), "")
-    else:
-        listened, problem = None, ""
-    if not listened:
-        return Look(_id(run), at, _end(end), listened, problem, (), (), _hosts(run))
-    record = RunRecord(run)
+    about = {"id": str(run.get("run_id") or ""), "at": at, "end": end if end != NO_TIME else 0.0,
+             "hosts": _hosts(run)}
+    if not any(s.beacon for s in spots) and not any(s.get("status") == "ran" for s in ears):
+        reason = next((str(s["reason"]) for s in ears if s.get("reason")), "no reason was noted")
+        return Look(**about, listened=False if ears else None, problem=reason if ears else "")
     own = _dict(_dict(stats.get("radio")).get("doors"))
     said = _dict(own.get("checked"))
     first = next((i for i, s in enumerate(steps) if s.get("module") in EARS), 0)
-    return Look(_id(run), at, _end(end), True, "", spots, _heard(rows), _hosts(run),
-                record.searched, _asked(own), _pushed(run),
-                files.number(said.get("seconds")), _channels(said.get("channels"), rows, spots),
-                round(sum(files.number(s.get("seconds"), 0.0) for s in steps[:first]) / 60))
+    return Look(
+        **about, listened=True, spots=spots, heard=_heard(rows),
+        searched=_searched(RunRecord(run)), asked=_asked(own), pushed=_pushed(run),
+        seconds=files.number(said.get("seconds")),
+        channels=_channels(said.get("channels"), rows, spots),
+        minutes=round(sum(files.number(s.get("seconds"), 0.0) for s in steps[:first]) / 60))
 
 
-def _channels(said: object, rows: Sequence[dict], spots: Sequence[Spot]) -> object:
+def _searched(record: RunRecord) -> Callable[[str], bool]:
+    """``record.searched`` alone. The record holds the whole result, some megabytes, and the
+    looks stay in memory for as long as the dashboard runs."""
+    small = object.__new__(RunRecord)
+    vars(small).update({name: getattr(record, name) for name in (
+        "left_out", "_unproven", "_bounds", "unanswered", "looked_for_hosts", "_unsearched")})
+    return small.searched
+
+
+def _channels(said: object, rows: Sequence[dict], spots: Sequence[Spot]) -> Union[str, List[int]]:
     """On which channels did it listen? "all", or a list of numbers. Scans from before this
     feature did not write it down: Kismet always goes through all of them, and an ear that
     stays on one hears no access point five channels away."""
     if said == "all":
-        return said
-    if isinstance(said, list) and said:
+        return "all"
+    if isinstance(said, list) and any(map(protocol.channel, said)):
         return [c for c in said if protocol.channel(c)]
     named = sorted({s.channel for s in spots if protocol.channel(s.channel)})
     if any(_dict(a.get("extra")).get("observed_by") == "kismet" for a in rows) \
@@ -96,29 +108,20 @@ def _channels(said: object, rows: Sequence[dict], spots: Sequence[Spot]) -> obje
     return named
 
 
-def _dict(value) -> dict:
-    return value if isinstance(value, dict) else {}
-
-
-def _id(run: dict) -> str:
-    return str(run.get("run_id") or "")
-
-
-def _end(end: float) -> float:
-    return end if end != NO_TIME else 0.0
-
-
 def _heard(rows: Sequence[dict]) -> Tuple[Heard, ...]:
+    """The stations. A made-up address that is connected to nothing is left out: phones make
+    up another one while they look for a Wi-Fi, so it tells nothing about any device, and in a
+    crowd there are hundreds of them."""
     out = []
     for a in rows:
         extra, wifi = _dict(a.get("extra")), _dict(_dict(a.get("extra")).get("wifi"))
         if a.get("kind") == "wifi_client":
             out.append(Heard(mac_key(a.get("mac") or a.get("ip")), mac_key(extra.get("bssid")),
-                             extra.get("packets"), spot_of_asset(a).rssi))
+                             files.number(extra.get("packets")), dbm(a.get("signal"))))
         elif (a.get("kind") or "host") == "host" and wifi and wifi.get("role") != "access point":
             out.append(Heard(mac_key(a.get("mac")), mac_key(wifi.get("ap")), None,
-                             spot_of_asset({"signal": wifi.get("signal")}).rssi))
-    return tuple(h for h in out if h.mac)
+                             dbm(wifi.get("signal"))))
+    return tuple([h for h in out if h.mac and (h.joined or not private(h.mac))][:HEARD_MAX])
 
 
 def _hosts(run: dict) -> Dict[str, bool]:
@@ -140,13 +143,18 @@ def _pushed(run: dict) -> frozenset:
                      for ip in m.split(","))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Judged:
     look: Look
     doors: Tuple[Door, ...] = ()
     others: int = 0                        # access points of other people
     own_heard: bool = False                # was one of our own among them?
-    ask: Mapping[str, int] = None          # {access point: how many of ours use it}
+    ask: Optional[Mapping[str, int]] = None        # {access point: how many of ours use it}
+
+    @property
+    def networks(self) -> int:
+        """How many access points it heard. None at all: the ear was deaf."""
+        return sum(s.beacon for s in self.look.spots)
 
 
 def judge(look: Look, known, home, book: Optional[Index] = None) -> Judged:
@@ -194,7 +202,7 @@ def _load(path: str) -> Optional[Look]:
         return None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Story:
     """One hotspot of one device through the scans."""
     door: Door                             # as the newest scan that heard it judged it
@@ -219,8 +227,13 @@ def checked_of(judged: Optional[Judged], problem: str = "") -> Optional[dict]:
         return None
     look = judged.look
     return {"at": look.when, "seconds": look.seconds, "channels": look.channels,
-            "networks": sum(s.beacon for s in look.spots), "own_heard": judged.own_heard,
-            "problem": problem}
+            "networks": judged.networks, "own_heard": judged.own_heard, "problem": problem}
+
+
+def could_not(looks: Sequence[Look]) -> str:
+    """Why the newest scan that should have listened could not; "" when it did, or when there
+    is none."""
+    return next((k.problem for k in looks if k.listened is not None), "")
 
 
 def key_of(door: Door) -> str:
@@ -230,9 +243,11 @@ def key_of(door: Door) -> str:
 
 
 def stories(looks: Sequence[Look], known, home) -> Tuple[List[Story], Optional[Judged]]:
-    """(every door of the last scans that listened, the newest of these scans)."""
+    """(every door of the last scans that listened, the newest of these scans). ``looks``: the
+    newest first. One that heard no network at all was deaf: it has missed nothing."""
     book = index(known.devices)
-    judged = [judge(k, known, home, book) for k in [k for k in looks if k.listened][:LOOKS]]
+    listened = [judge(k, known, home, book) for k in [k for k in looks if k.listened][:LOOKS]]
+    judged = [j for j in listened if j.networks]
     seen: Dict[str, List[Tuple[int, Judged, Door]]] = {}
     for i, j in enumerate(judged):
         for d in j.doors:
@@ -246,4 +261,4 @@ def stories(looks: Sequence[Look], known, home) -> Tuple[List[Story], Optional[J
                          j.look.when if d.where == "back" else
                          min(back) if back and d.where != "beside" else None,
                          j.look.minutes, ip in j.look.pushed))
-    return out, judged[0] if judged else None
+    return out, listened[0] if listened else None

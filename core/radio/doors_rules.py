@@ -15,11 +15,15 @@ import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from core.oui import mac_key
+from core.radio import files, protocol
+
 FORMER = 30 * 86400.0      # not found by a scan for so long: it may be somebody else's by now
 FEW_FRAMES = 3             # fewer are a failed login, not a connection
 MANY = 3                   # so many of our devices on one access point: then it is ours, too
 APART = 20                 # dB; a device and its own hotspot are equally strong (real: 0 to 4)
 PEOPLE = ("phone", "computer", "unknown", "")      # where they go is nobody's business
+LEVELS = ("bad", "warn", "note")           # of a door, the worst first
 NETWORK = ("router", "access_point", "switch", "appliance")      # a network is their job
 # A name that many devices have does not tell which one it is.
 _PLAIN = frozenset("""esp esp32 esp8266 espressif esphome wled tasmota shelly sonoff tuya
@@ -28,7 +32,7 @@ _PLAIN = frozenset("""esp esp32 esp8266 espressif esphome wled tasmota shelly so
     house room fallback hotspot setup config direct wifi wlan network guest smart""".split())
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Spot:
     """An access point as it was heard. ``channel``: the one its beacon names (never Kismet's,
     which is only where it caught a frame), 0 = not known. ``open``: None = not known."""
@@ -41,7 +45,7 @@ class Spot:
     at: float = 0.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Heard:
     """A station. ``joined``: the access point it exchanged data with, "" when it was only
     heard looking for one. ``frames``: None = the ear does not say."""
@@ -51,7 +55,7 @@ class Heard:
     rssi: Optional[int] = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Door:
     kind: str                              # hotspot | elsewhere
     device: Optional[object]               # None when the address fits several: ``one_of``
@@ -128,11 +132,10 @@ def name_fits(ssid, device) -> bool:
     said = _letters(ssid)
     if not said:
         return False
-    for name in (getattr(device, "name", ""), *(getattr(device, "names", None) or ())):
-        first = str(name or "").split(".")[0]
-        words = {w for w in re.split(r"[\W_]+", first.casefold()) if w}
-        if len(_letters(first)) >= 4 and not words <= _PLAIN and _letters(first) in said:
-            return True
+    first = str(getattr(device, "name", "") or "").split(".")[0]
+    words = {w for w in re.split(r"[\W_]+", first.casefold()) if w}
+    if len(_letters(first)) >= 4 and not words <= _PLAIN and _letters(first) in said:
+        return True
     tail = _letters(getattr(device, "mac", ""))[-6:]
     return len(tail) == 6 and (tail in said or said.endswith(tail[-4:]))
 
@@ -221,7 +224,7 @@ def hotspots(spots: Sequence[Spot], heard: Sequence[Heard], book: Index, home,
         else:
             doors.append(Door("hotspot", None, spot, signs=(fits[0][1],), users=users,
                               one_of=tuple(f[0] for f in fits)))
-    doors.sort(key=lambda x: (("bad", "warn", "note").index(x.level), x.spot.bssid))
+    doors.sort(key=lambda x: (LEVELS.index(x.level), x.spot.bssid))
     return doors, others
 
 
@@ -261,7 +264,8 @@ def elsewhere(spots: Iterable[Spot], heard: Sequence[Heard], devices: Iterable, 
               answered: Iterable[str] = ()) -> Tuple[List[Door], Dict[str, int]]:
     """(our things that use somebody else's access point, {access point: how many of ours are
     on it} for one that is more likely ours, only nobody has told us). Phones and computers
-    only when their owner gave them a name."""
+    only when their owner gave them a name. What answered in our network is not elsewhere, by
+    whatever way it came."""
     known = {s.bssid: s for s in spots if s.beacon and s.ssid}
     book = {d.mac: d for d in devices if d.mac and getattr(d, "here", None) is not False}
     there, users = set(answered), {}
@@ -273,12 +277,14 @@ def elsewhere(spots: Iterable[Spot], heard: Sequence[Heard], devices: Iterable, 
     ours: Dict[str, int] = {}
     for point, macs in users.items():
         spot = known.get(point)
-        # Whoever answers in our network came through this access point: it leads there.
-        if len(macs) >= MANY or macs & there or spot and spot.ssid in home.names:
+        # Whoever answers in our network came through this access point: it leads there. Only
+        # its owner can say that it is not ours all the same.
+        if point not in home.not_mine and (
+                len(macs) >= MANY or macs & there or spot and spot.ssid in home.names):
             ours[point] = len(macs)
         elif spot and not any(address_rule(point, mac) for mac in book):
             doors += [Door("elsewhere", book[m], spot, where="left", signs=("other",))
-                      for m in sorted(macs) if book[m].kind not in NETWORK and (
+                      for m in sorted(macs - there) if book[m].kind not in NETWORK and (
                           getattr(book[m], "named", False) or book[m].kind not in PEOPLE)]
     return doors, ours
 
@@ -291,24 +297,23 @@ def spot_of_asset(asset: Mapping, at: float = 0.0) -> Spot:
     that old versions of Kismet's reader took for access points."""
     extra = asset.get("extra") if isinstance(asset.get("extra"), Mapping) else {}
     said = str(asset.get("encryption") or "").upper()
-    ssid = str(asset.get("ssid") or asset.get("hostname") or "")
+    ssid = protocol.text(asset.get("ssid") or asset.get("hostname"))
     text = str(asset.get("channel") or "")
-    counted = extra.get("beacons")
+    counted = files.number(extra.get("beacons"), 0) > 0
     beacon = bool(ssid or "WPA2" in said or "WPA3" in said or counted)
     # airodump-ng says OPEN after ONE unprotected frame, also of a protected network: there
     # the counted beacons decide, and without a count it is not known.
     loose = said == "OPEN" and (not beacon or not counted
                                 and extra.get("observed_by") == "airodump-ng")
-    signal = str(asset.get("signal") or "").split(".")[0]
-    rssi = int(signal) if re.fullmatch(r"-\d{1,3}", signal) else 0
-    return Spot(str(asset.get("mac") or asset.get("ip") or "").upper(), ssid,
-                int(text) if re.fullmatch(r"\d{1,3}", text)
-                and extra.get("observed_by") != "kismet" else 0,
-                None if not said or loose else said == "OPEN",
-                rssi if -120 <= rssi < -1 else None, beacon, at)
+    channel = int(text) if re.fullmatch(r"[0-9]{1,3}", text) else 0
+    return Spot(mac_key(asset.get("mac")) or mac_key(asset.get("ip")), ssid,
+                channel if extra.get("observed_by") != "kismet" else 0,
+                None if not said or loose else said == "OPEN", dbm(asset.get("signal")),
+                beacon, at)
 
 
-def enough(seconds: float, channels: int = 14) -> str:
-    """What a look is worth: "good" from 2 seconds on every channel, about 15 beacons of a device
-    that is looking for its network at the same time; "short" below."""
-    return "good" if channels and seconds / channels >= 2 else "short"
+def dbm(said) -> Optional[int]:
+    """The strength in a record of a scan: "-80", and "-1" when it was not measured."""
+    text = str(said or "").split(".")[0]
+    value = int(text) if re.fullmatch(r"-[0-9]{1,3}", text) else 0
+    return value if -120 <= value < -1 else None

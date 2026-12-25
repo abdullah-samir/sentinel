@@ -3,14 +3,20 @@
 in seconds of the steady clock (the time of day jumps after a start)."""
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
-from typing import Collection, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Collection, Dict, Iterable, List, Optional, Tuple
+
+from core.oui import mac_key
+from core.radio import files
+from core.radio.doors_rules import LEVELS
 
 ROUTER_GONE = 60.0         # the own access point is silent for so long: it is away
 SETTLE = 600.0             # so long after it is back, open hotspots are still its fault
 FLOOD, FLOOD_TIME = 3, 600.0       # more new ones than that within ten minutes: one event
 HEARD_NOW = 600.0          # "now" = in the last ten minutes
 KEEP = 30 * 86400.0        # a hotspot that nobody has heard for so long is forgotten
+CASES_MAX = 1000           # that are read back; no address book here is near that
 
 Event = Tuple[str, str, Tuple[str, ...]]   # kind, level, the devices' addresses
 
@@ -32,46 +38,93 @@ class Case:
     worst: str = ""                        # the level that was told
 
 
+def _case(kept: Any) -> Optional[Case]:
+    """A stored case, None when it makes no sense: the file may be from another version."""
+    kept = kept if isinstance(kept, dict) else {}
+    mac = mac_key(kept.get("mac"))
+    first, last = files.number(kept.get("first")), files.number(kept.get("last"))
+    if not mac or first is None or last is None:
+        return None
+    words = {k: str(kept.get(k) or "") for k in ("ear", "where", "told", "worst")}
+    return Case(mac, first, last, **words, imitated=kept.get("imitated") is True,
+                open=kept["open"] if isinstance(kept.get("open"), bool) else None,
+                level=kept["level"] if kept.get("level") in ("bad", "warn") else "note",
+                hits=int(files.number(kept.get("hits"), 0)))
+
+
 class Watch:
-    def __init__(self, stored: Iterable[dict] = ()) -> None:
-        self.cases: Dict[str, Case] = {c["mac"]: Case(**c) for c in stored}
+    def __init__(self, stored: Any = (), offset: float = 0.0, began: float = math.inf) -> None:
+        """``stored``: what :meth:`stored` returned. ``offset``: the time of day minus the
+        steady clock; ``began``: the steady clock now."""
+        self.began = began
+        self.cases: Dict[str, Case] = {}
+        for c in map(_case, stored[-CASES_MAX:] if isinstance(stored, list) else ()):
+            if c:
+                c.first, c.last = min(c.first - offset, began), min(c.last - offset, began)
+                self.cases[c.mac] = c
         self.away_since: Optional[float] = None        # the own access point; None: it is there
-        self.back_since = -SETTLE
+        self.back_since = -math.inf
         self.met = False                               # was it heard since the start?
         self.told_away = False
-        self.many_at = -FLOOD_TIME                     # when "many at once" was told
+        self.many_at = -math.inf                       # when "many at once" was told
 
-    def stored(self) -> List[dict]:
-        return [asdict(c) for c in self.cases.values()]
+    def stored(self, offset: float = 0.0) -> List[dict]:
+        """The cases, with the time of day."""
+        return [{**asdict(c), "first": round(c.first + offset, 1),
+                 "last": round(c.last + offset, 1)} for c in self.cases.values()]
 
+    def clock_moved(self, seconds: float) -> None:
+        """The time of day was set, so what was stored before the start is older than it seemed."""
+        for c in self.cases.values():
+            c.first -= seconds if c.first <= self.began else 0
+            c.last -= seconds if c.last <= self.began else 0
+
+    # --- the own access point --------------------------------------------------
     def router(self, at: float, heard: bool) -> None:
         """Is the own access point on the air (its beacons, else the Pi's own connection)?"""
         if heard:
             self.met = True
         if not heard and not self.met:
             return                             # on a cable, or not at home: nothing is "away"
-        if not heard:
-            self.away_since = at if self.away_since is None else self.away_since
-        elif self.away_since is not None:
+        if not heard and self.away_since is None:
+            # Silent again before all has settled: still the same story.
+            self.told_away = self.told_away and self.unsettled(at)
+            self.away_since = at
+        elif heard and self.away_since is not None:
             self.back_since = at if self.away(at) else self.back_since
-            self.away_since, self.told_away = None, False
+            self.away_since = None
+
+    def deaf(self) -> None:
+        """No ear is left that could hear the own access point: its silence means nothing."""
+        self.met, self.away_since = False, None
 
     def away(self, at: float) -> bool:
         return self.away_since is not None and at - self.away_since >= ROUTER_GONE
 
+    def unsettled(self, at: float) -> bool:
+        """Is it silent, or has it only just come back?"""
+        return self.away_since is not None or at - self.back_since < SETTLE
+
+    # --- the doors ---------------------------------------------------------------
     def look(self, at: float, doors: Iterable, connected: Collection[str], ear: str
              ) -> List[Event]:
         """One look is over: a scan, or a roster of the board. Its doors, and the devices that
         were heard connected to the own network in it."""
-        heard = {d.device.mac: d for d in doors if d.kind == "hotspot" and d.device}
+        heard: Dict[str, Any] = {}
+        for d in doors:                        # two hotspots of one device: the worse counts
+            if d.kind == "hotspot" and d.device:
+                old = heard.get(d.device.mac)
+                if old is None or LEVELS.index(d.level) < LEVELS.index(old.level):
+                    heard[d.device.mac] = d
         for mac, d in heard.items():
             c = self.cases.setdefault(mac, Case(mac, at, at))
-            c.hits, c.last, c.ear, c.where = c.hits + 1, at, ear, d.where
+            c.hits, c.last, c.ear, c.where = c.hits + 1, max(c.last, at), ear, d.where
             c.imitated, c.level = d.imitated, d.level
             c.open = c.open if d.spot.open is None else d.spot.open
         events: List[Event] = []
         for c in list(self.cases.values()):
-            back = c.mac in connected and c.mac not in heard and c.where != "beside"
+            back = c.where == "back" or c.mac in connected and c.mac not in heard \
+                and c.where != "beside"
             if back and c.told in ("one", "many"):
                 events.append(("door_closed", "good", (c.mac,)))
             if back or at - c.last > KEEP:
@@ -80,7 +133,7 @@ class Watch:
 
     def news(self, at: float) -> List[Event]:
         """What has to be told now. Also called without a look, once a minute."""
-        if self.away_since is None and at - self.back_since >= SETTLE:
+        if not self.unsettled(at):
             for c in self.cases.values():          # still open: from now on it counts as usual
                 c.told = "" if c.told == "router" else c.told
         # A protected hotspot beside the own network (a printer's) is no news. And the board
@@ -90,21 +143,24 @@ class Watch:
                and (not c.told or c.told == "one" and c.level == "bad" != c.worst)]
         if not new:
             return []
-        if self.away_since is not None or at - self.back_since < SETTLE:
-            if not self.away(at) and self.away_since is not None:
+        if self.unsettled(at):
+            if self.away_since is not None and not self.away(at):
                 return []                          # silent for less than a minute: wait
             for c in new:
                 c.told = "router"
             said, self.told_away = self.told_away, True
             return [] if said else [("doors_router_away", "note", tuple(c.mac for c in new))]
-        fresh = {c.mac for c in self.cases.values() if at - c.first <= FLOOD_TIME}
-        many = len(fresh | {c.mac for c in new}) > FLOOD or at - self.many_at < FLOOD_TIME
+        crowd = {c.mac: c for c in self.cases.values()
+                 if c.level != "note" and at - c.first <= FLOOD_TIME}
+        crowd.update((c.mac, c) for c in new)
+        many = len(crowd) > FLOOD or at - self.many_at < FLOOD_TIME
         for c in new:
             c.told, c.worst = "many" if many else "one", c.level
         if not many:
             return [("door_open", c.level, (c.mac,)) for c in new]
         known, self.many_at = at - self.many_at < FLOOD_TIME, at     # stragglers belong to it
-        return [] if known else [("doors_many", "warn", tuple(c.mac for c in new))]
+        return [] if known else [("doors_many", "warn", tuple(crowd))]
 
-    def heard_now(self, mac: str, at: float) -> bool:
-        return mac in self.cases and at - self.cases[mac].last <= HEARD_NOW
+    def crowd(self, told: str, since: float) -> int:
+        """How many were told together (``many`` or ``router``) and heard after ``since``."""
+        return sum(c.told == told and c.last >= since for c in self.cases.values())
