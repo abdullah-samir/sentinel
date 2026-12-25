@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from itertools import islice
 from pathlib import Path
 from statistics import median
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Tuple
@@ -271,7 +272,7 @@ class Newcomers:
 
     def _make_room(self, keep: Callable[[str], bool]) -> None:
         """The oldest go first. Fifty at a time, so that a flood does not cost this for each."""
-        gone = [m for m in self.met if not keep(m)][:50] or list(self.met)[:50]
+        gone = list(islice((m for m in self.met if not keep(m)), 50)) or list(self.met)[:50]
         for mac in gone:
             del self.met[mac]
 
