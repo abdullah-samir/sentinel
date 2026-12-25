@@ -41,6 +41,7 @@
 .rt-list .nm{justify-self:start;padding:2px 0;font:600 14px/1.4 var(--font-sans);color:var(--ink);text-align:left;overflow-wrap:anywhere}
 .rt-list button.nm{background:none;border:0;cursor:pointer;text-decoration:underline dotted var(--muted);text-underline-offset:4px}
 .rt-list button.nm:hover,.rt-list button.nm:focus-visible{text-decoration-color:var(--cyan);color:var(--cyan-2)}
+.rt-list button.nm:disabled{opacity:1;filter:none;cursor:default;text-decoration:none}      /* no script: a word to read */
 .rt-list button.nm:focus-visible{outline:none;box-shadow:0 0 0 3px var(--glow-soft);border-radius:3px}
 .rt-list .big{grid-column:3/-1;font-size:12.5px;color:var(--ink-dim)}
 .rt-edit{grid-column:2/-1}

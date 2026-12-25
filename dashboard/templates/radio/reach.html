@@ -86,7 +86,7 @@
       </form>
       {% endif %}
     </div>
-    <noscript><p class="r-note">{{ "The buttons need JavaScript. The keys on the box do the same. " if not readonly }}Load this page again to see what is new.</p></noscript>
+    <noscript><style>.rt-tip{display:none}</style><p class="r-note">{{ "The buttons need JavaScript. The keys on the box do the same. " if not readonly }}Load this page again to see what is new.</p></noscript>
   </div>
 
   <div>
@@ -94,7 +94,7 @@
     <div data-rt="result"{{ " hidden" if not rows }}>
       <ol class="rt-list" data-rt="list">{% for s in rows %}{{ row(s) }}{% endfor %}</ol>
       {% set t = run or last or {} %}
-      <p class="r-note"><span data-rt="when">{{ "Outside" if t.outside else "Inside" }}{% if t.at or t.began %}, {{ ago(t.at or t.began) }}{% endif %}</span><span data-rt="network"{{ " hidden" if not t.network }}>, your network <bdi>{{ t.network }}</bdi></span>.{{ " Press a name to change it." if not readonly }}</p>
+      <p class="r-note"><span data-rt="when">{{ "Outside" if t.outside else "Inside" }}{% if t.at or t.began %}, {{ ago(t.at or t.began) }}{% endif %}</span><span data-rt="network"{{ " hidden" if not t.network }}>, your network <bdi>{{ t.network }}</bdi></span>.{% if not readonly %}<span class="rt-tip"> Press a name to change it.</span>{% endif %}</p>
       <div data-rt="notes">{% for line in (last.notes if last and not run else []) %}<p class="r-note rt-print">{{ line }}</p>{% endfor %}</div>
       {% if not readonly %}<div class="r-acts" data-rt="drop"{{ " hidden" if run }}><button type="button" class="btn danger sm" data-do="delete" disabled>Delete this test</button></div>{% endif %}
     </div>
@@ -107,7 +107,7 @@
       <ul class="rt-about">
         <li>It listens for your own access points at 2.4 GHz. 5 GHz reaches less far.</li>
         <li>Very strong: from -50 dBm. Strong: from -65. Fair: from -78. Weak: below that.</li>
-        <li>It listens with the small antenna of the USB Wi-Fi adapter. Outside, the big antenna listens too, if the board has the radio addition.</li>
+        <li>It listens with the small antenna of the USB Wi-Fi adapter or, without one, with the box's own connection. Outside, the big antenna listens too, if the board has the radio addition.</li>
         <li>A phone or a camera can hear more or less than this box.</li>
         <li>This page needs a connection to the box, its keys do not.</li>
         <li>The last 20 tests are kept. After 30 min without a key a test ends by itself.</li>

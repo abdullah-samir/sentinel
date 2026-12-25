@@ -196,7 +196,8 @@ def seen(tree):
     """The words that a browser without scripts shows."""
     if isinstance(tree, str):
         return tree
-    if tree[0] in ("template", "svg") or "hidden" in tree[1]:
+    if tree[0] in ("template", "svg", "style") or "hidden" in tree[1] \
+            or tree[1].get("class") == "rt-tip":             # hidden by a rule in <noscript>
         return ""
     return " ".join(" ".join(map(seen, tree[2])).split())
 
@@ -249,6 +250,7 @@ def test_without_a_script_every_control_is_grey_and_the_page_says_why(page):
         controls = [n for n in nodes(tree, templates=False) if n[0] in ("button", "input")]
         assert controls and all("disabled" in n[1] for n in controls)
         assert "The buttons need JavaScript. The keys on the box do the same." in seen(tree)
+        assert [n[2] for n in nodes(tree) if n[0] == "style"] == [[".rt-tip{display:none}"]]
 
 
 def test_the_words_for_a_lost_connection_are_there_and_hidden(page):
@@ -262,7 +264,8 @@ def test_a_read_only_page_has_nothing_to_press(page, name):
     assert [n for n in nodes(tree) if n[0] in ("button", "input", "form")] == []
     said = seen(tree)
     assert "Read-only mode: a test is started with the keys on the box." in said
-    assert "Press a name" not in said and "The buttons need" not in said
+    assert "The buttons need" not in said
+    assert not any(n[1].get("class") == "rt-tip" for n in nodes(tree))
 
 
 def test_hostile_names_are_text(page):
