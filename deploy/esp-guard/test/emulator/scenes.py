@@ -1,0 +1,141 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The scenes in which the stand-in is compared with and without the addition.
+
+An unknown program may read and write its line in many ways, use the Wi-Fi driver in any
+order and leave little memory. Each scene takes one of these ways. What none of them shows is
+written in README.md.
+"""
+from __future__ import annotations
+
+from typing import Dict, List
+
+import tape as air
+from chip import NO_BRAKE
+from compare import Scene
+
+
+def typed(*lines: str) -> List[bytes]:
+    """These lines, each with its end, one after the other."""
+    return [line.encode() + b"\n" for line in lines]
+
+
+TRACK, MOTION = f"guard track {air.PHONE}", f"guard motion on {air.ROUTER}"
+OWN = f"guard own {air.ROUTER}"
+ON, OFF, WAIT = typed("guard on", "guard off", "wait")
+FLOOD = b"flood 6000 1500\n"
+
+# Every command that the Pi can send, and the two of the kit.
+COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard proof", "guard track off",
+                 "guard motion off", "guard off")
+KITS = typed("guard narrow", "guard keep")
+
+# As people, scripts and slow programs type: in pieces, too long, broken, empty, glued together.
+ODD = [
+    *typed("status"), b"di", b"ag\n", *typed("guard status", "scan 10"), b"gu", b"ess\n",
+    *typed("guard on", "search 10", "status", "diag", "g", "gua"), b"gu", b"ard status\n",
+    *typed("guard"), b"x" * 200, b"\n", b"guard " + b"y" * 200 + b"\n",
+    *typed("nonsense 1 2 3 4 5"), bytes(range(256)) + b"\n",
+    *typed("xguard status", " guard status", "guard status\r"),
+    b"diag\nguard status\nstatus\n", b"guard status\nguard status\nguard on\n",
+    *typed("status\r"), b"\r\n\n\r",
+    *typed("guard nonsense", "guard track nobody", "guard track FF:FF:FF:FF:FF:FF",
+           "GUARD status", "guard  status", "guardian")]
+
+HOME = tuple(air.home(40))
+CROWD = tuple(air.crowd(12000))
+ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
+       "guard_proof", "wifi_roster")
+LOUD = "beat=700 det=60"
+TALKS = ("guard_status", "guard_track")
+
+SHORT = [*typed("status", "guard status"), ON, FLOOD, b"di", b"ag\n", *typed("search 10"),
+         b"x" * 60 + b"\n", *typed(f"guard track {air.ROUTER}"), b"status\nguard status\ndiag\n",
+         *typed("scan 10"), b"gua", b"rd status\n", *typed("search 7"), WAIT, OFF, *typed("status")]
+
+
+def _wifi() -> List[bytes]:
+    """The old program does everything with its Wi-Fi that a program can do, once while the
+    addition is off, once while it is on, and the addition goes on and off in between. Frames
+    are played only between two changes: which ones the old callback must get is then certain."""
+    some = b"flood 400 1500\n"
+    changes = typed("wifi twice", "wifi second", "wifi first", "wifi off", "wifi on")
+    filters = typed("wifi filter 1", "wifi filter 4", "wifi filter 7", "wifi ctrl 0x08000000",
+                    "wifi filter 2", "wifi ctrl 0", "wifi filter 0x10", "wifi filter 0x20",
+                    "wifi filter 0x4D", "wifi filter 8", "wifi filter 5")
+    changes += filters + typed("wifi none", "wifi first", "wifi down", "wifi up",
+                               "wifi channel 11", "wifi channel 6")
+    out = [b"play 300\n", WAIT]
+    for change in changes:
+        out += [change, some, WAIT]
+    out += [ON]
+    for change in changes:
+        out += [change, some, WAIT]
+    for change in filters:                           # changed while on, looked at while off
+        out += [ON, change, some, WAIT, OFF, some, WAIT]
+    return out + [ON, b"flood 3000 3000\n", OFF, WAIT, ON, b"flood 3000 3000\n", WAIT]
+
+
+def _on_off() -> List[bytes]:
+    """The filter becomes narrow again while frames still wait in the driver's queue."""
+    return [b"flood 60000 3000\n", *[ON, OFF] * 100, WAIT, *typed("status")]
+
+
+def _long(rounds: int) -> List[bytes]:
+    out = [ON, *typed(TRACK, MOTION), b"flood %d 1500\n" % (rounds * 800)]
+    others = typed("status", "guard status", "scan 5", "guard proof", "nonsense", "diag")
+    for k in range(rounds):
+        out += [b"search 10\n", others[k % len(others)]]
+    return out + [WAIT, OFF]
+
+
+def scenes() -> Dict[str, Scene]:
+    every = [
+        Scene("everything", [*ODD, ON, b"flood 20000 2000\n", *typed("search 7"),
+                             b"search 8\nsearch 9\n", *COMMANDS, *KITS, WAIT, *typed("status")],
+              LOUD + " usb=1", CROWD),
+        Scene("all lines", [ON, *typed(OWN, TRACK, MOTION), b"play %d\n" % len(HOME),
+                            *typed("guard proof", "search 10"), WAIT,
+                            *typed("guard proof", "rest 32000")],
+              "beat=2000 det=400", HOME, ALL),
+        Scene("two tasks mix", [*SHORT, ON, *typed("search 10"), FLOOD,
+                                *typed("search 9", "guard status"), WAIT],
+              LOUD + " whole=0", CROWD, ("guard_status",)),
+        Scene("no brake", [*ODD, *SHORT], "beat=50 det=5", CROWD, speed=NO_BRAKE),
+        Scene("Wi-Fi changes", _wifi(), "beat=2000 det=500", CROWD, settle=0.05),
+        Scene("on and off 100 times", _on_off(), "beat=700 det=200", CROWD, settle=0.05),
+        Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
+                                       FLOOD, WAIT], LOUD + " nocb=1", CROWD),
+        Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),
+        Scene("line closed and opened", [ON, FLOOD, *typed("port 50", "status", "guard status",
+                                                           "port 5", "port 1", "port 200",
+                                                           "search 10"), WAIT],
+              "beat=700 det=100000", CROWD, settle=0.6),
+        Scene("console is busy", [ON, *typed("busy 4000"), b"guard status\n" * 3 + b"status\n" * 50
+                                  + b"z" * 211 + b"\n", WAIT, *typed("status")],
+              LOUD, CROWD, loses_input=True,
+              options=("-global", "esp32s3_soc.uart.rx-overflow=on")),
+    ]
+    for way, voice, what in (("b", "sss", "in blocks"), ("p", "sus", "with peek"),
+                             ("c", "sts", "by an event"), ("d", "uuu", "waits for ever"),
+                             ("q", "uuu", "by the length of the event")):
+        every.append(Scene(f"reads {what}", SHORT, f"{LOUD} read={way} voice={voice}", CROWD,
+                           TALKS))
+    for voice, what in (("ppp", "printf"), ("www", "write"), ("lll", "esp_log_write"),
+                        ("ttt", "uart_tx_chars"), ("spu", "three ways at once")):
+        every.append(Scene(f"writes with {what}", SHORT, f"{LOUD} voice={voice}", CROWD, TALKS))
+    for free in (60000, 40000, 20000, 8000):
+        every.append(Scene(f"{free} bytes free", [*SHORT, *COMMANDS], f"{LOUD} leave={free}",
+                           CROWD, stays_off="memory"))
+    every += [
+        Scene("100000 bytes free", [*SHORT, *COMMANDS], LOUD + " leave=100000", CROWD, TALKS),
+        Scene("memory in small pieces", [*SHORT, *COMMANDS], LOUD + " holes=20000", CROWD,
+              stays_off="memory"),
+        Scene("memory goes later", [ON, FLOOD, WAIT, b"flood 20000 1500\n",
+                                    *typed("search 10", "status", "guard status"), WAIT,
+                                    *typed("status")], LOUD + " late=6000 leave=14000", CROWD),
+        Scene("long", _long(60), LOUD, CROWD, tuple(k for k in ALL if k != "guard_motion")),
+    ]
+    return {s.name: s for s in every}
+
+
+QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes")

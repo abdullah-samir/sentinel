@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Proves on this Pi, without the board, that the addition changes nothing for a program that it
+does not know, and prints one table.
+
+    prove.py [--quick | --long [MINUTES]] [--faults] [STEP ...]
+
+STEP: host, joints, real, compare, room, restarts, faults, soak. Without a name all but the
+last two run. ``--quick`` compares four scenes instead of all, ``--faults`` also plants the known
+mistakes on a copy (each must be found), ``--long`` adds the endurance run. Exit 0: every step
+is as it must be; 1: something is wrong; 2: something needed is missing.
+
+The first call compiles the stand-in (some minutes). Nothing here touches the serial port, the
+owner's project or the network.
+"""
+from __future__ import annotations
+
+import argparse
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Tuple
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "emulator"))
+
+import build                                                  # noqa: E402
+import chip                                                   # noqa: E402
+import compare                                                # noqa: E402
+import faults                                                 # noqa: E402
+import restarts                                               # noqa: E402
+import room                                                   # noqa: E402
+import soak                                                   # noqa: E402
+from scenes import QUICK, scenes                              # noqa: E402
+
+Row = Tuple[str, List[str], str]                              # name, what is wrong, a remark
+Tell = Callable[[str, List[str], str], None]
+
+
+def host(tell: Tell, _: argparse.Namespace) -> None:
+    done = subprocess.run([str(HERE / "host/run.sh")], capture_output=True, text=True)
+    said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    tell("host tests", [] if done.returncode == 0 else said[-12:],
+         "; ".join(line for line in said if " checks, " in line))
+
+
+def joints(tell: Tell, _: argparse.Namespace) -> build.Joined:
+    joined = build.Plain().joined()
+    # In this build the stand-in brings the Wi-Fi functions itself (the invented radio), and the
+    # proof rightly calls that a hole. With the real library, in the step "real", it must not.
+    bad = [line.strip() for line in joined.said.splitlines() if line.strip().startswith("OPEN")
+           and not (" esp_wifi_" in line and "brings its own function of this name" in line)]
+    if joined.code not in (0, 1):
+        bad = joined.said.strip().splitlines()
+    if not joined.untouched:
+        bad.append("the project's folder is not as before")
+    in_map = (joined.plain / "firmware.map").read_text(errors="replace")
+    if "libnet80211.a(ieee80211_api.o)" in in_map.split("Cross Reference Table")[0]:
+        bad.append("the emulator's program holds the real Wi-Fi library: the invented radio "
+                   "lacks a function")
+    more, code, wrong = room.fixed(joined)
+    tell("joined from outside, every joint holds", bad + wrong,
+         f"{more} bytes of fixed memory, {code} bytes of program")
+    return joined
+
+
+def real(tell: Tell, _: argparse.Namespace) -> None:
+    joined = build.Plain(air=False).joined()
+    tell("the same with the real Wi-Fi library",
+         [] if joined.code == 0 else joined.said.strip().splitlines(),
+         "linked and looked through, not run")
+
+
+def comparison(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None:
+    plain, other = build.picture(joined.plain), build.picture(joined.folder)
+    every = scenes()
+    for name in QUICK if asked.quick else every:
+        from_ = time.monotonic()
+        try:
+            v = compare.compare(plain, other, every[name])
+            ours = v.joined.ours if v.joined else []
+            tell(f"compared: {name}", v.bad,
+                 f"{len(v.plain.out) if v.plain else 0} bytes the same, {len(ours)} lines of the "
+                 f"addition, {time.monotonic() - from_:.0f} s")
+        except chip.NoStart as fault:
+            tell(f"compared: {name}", [str(fault)], "")
+    v = faults.impatient(joined)
+    tell("compared: old writes that go on without our lock", v.bad,
+         f"{len(v.joined.ours)} lines of the addition")
+
+
+def rooms(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
+    for read, voice in (("r", "sss"), ("c", "spu"), ("d", "uuu")):
+        numbers, bad = room.heap_and_stacks(joined, read, voice)
+        tell(f"memory and stacks (reads {read}, writes {voice})", bad,
+             ", ".join(f"{k} {v}" for k, v in numbers.items()))
+
+
+def starts(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
+    tell("on trial, then kept", restarts.trial(joined.plain, joined.folder),
+         "two programs on the chip")
+    tell("restarts and crashes", restarts.memory_of_crashes(joined.folder), "")
+    wrong = faults.when_our_task_dies(joined)
+    tell("our task stops in the middle of a line", [wrong] if wrong else [],
+         "the old program goes on")
+
+
+def planted(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None:
+    for fault in faults.FAULTS:
+        found, how = faults.look_for(fault, joined)
+        tell(f"planted: {fault.name}", [] if found else ["not found"], how)
+    how = faults.when_our_task_dies(joined, wait_for_ever=True)
+    tell("planted: an old write waits for ever", [] if how else ["not found"], how)
+
+
+def endurance(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None:
+    numbers, bad = soak.run(build.picture(joined.folder), asked.long)
+    tell(f"{asked.long:g} minutes without a pause", bad,
+         ", ".join(f"{k} {v}" for k, v in numbers.items()))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Proves the addition without the board.")
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--faults", action="store_true")
+    parser.add_argument("--long", type=float, nargs="?", const=60.0, default=0.0, metavar="MINUTES")
+    parser.add_argument("steps", nargs="*", metavar="STEP")
+    asked = parser.parse_args()
+    steps: Dict[str, Callable] = {
+        "host": host, "joints": joints, "real": real, "compare": comparison, "room": rooms,
+        "restarts": starts, "faults": planted, "soak": endurance}
+    wanted = asked.steps or ["host", "joints", "real", "compare", "room", "restarts"]
+    wanted += ["faults"] * (asked.faults and "faults" not in wanted)
+    wanted += ["soak"] * (bool(asked.long) and "soak" not in wanted)
+    asked.long = asked.long or 60.0
+    if unknown := [s for s in wanted if s not in steps]:
+        parser.error(f"no such step: {', '.join(unknown)}")
+    if chip.ready() and set(wanted) - {"host", "joints", "real"}:
+        print(chip.ready())
+        return 2
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # stopped: end the emulator too
+    rows: List[Row] = []
+
+    def tell(name: str, bad: List[str], remark: str = "") -> None:
+        rows.append((name, bad, remark))
+        print(f"{'WRONG' if bad else 'ok':5}  {name:44} {remark}", flush=True)
+        for line in bad:
+            print(f"         {line[:600]}", flush=True)
+
+    joined = None
+    for name in steps:                                        # always in this order
+        if name not in wanted:
+            continue
+        if name in ("host", "real"):
+            steps[name](tell, asked)
+            continue
+        if joined is None:
+            joined = joints(tell, asked)
+        if name != "joints":
+            steps[name](tell, asked, joined)
+    wrong = sum(bool(bad) for _, bad, _ in rows)
+    print(f"\n{len(rows)} points, " + (f"{wrong} wrong." if wrong else "all as they must be."))
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

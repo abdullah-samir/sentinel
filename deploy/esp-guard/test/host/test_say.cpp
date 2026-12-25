@@ -1,0 +1,157 @@
+// Sentinel — © 2026 Abdullah Samir. All rights reserved.
+// How long can our lines hold up the old program? Not to be seen in the emulator, whose clock is
+// not real. So here the rule for sending runs against a simulated line: 115200 baud, 86.8 us a
+// byte, a chip queue of 128 bytes, one lock, an old program that writes as the real one was seen
+// to write (long answers in hundreds of pieces, detections, heartbeats), time turned by the test.
+#include "../../src/guard_talk.h"
+#include <algorithm>
+#include "check.h"
+using namespace guard;
+
+constexpr double BYTE_US = 1e7 / 115200;
+
+struct Line {                          // the chip's side
+  double free_at = 0;                  // when the last byte that was written has gone out
+  bool line_end = true;                // the last byte was an end of line
+  std::string said;
+  // A write returns when its last bytes fit into the queue of 128.
+  double write(double now, const char* s, int n) {
+    free_at = std::max(free_at, now) + n * BYTE_US;
+    said.append(s, static_cast<size_t>(n)); line_end = s[n - 1] == '\n';
+    return std::max(now, free_at - 128 * BYTE_US);
+  }
+};
+
+struct Piece { double at_us; std::string text; };   // the old program wants to write this then
+static Line line; static double now_us;             // our task's clock
+static std::vector<Piece> old_side; static size_t next_old;
+static double waited_most, waited_all; static long waited_count;
+// the old program goes on when its last write is done
+static double old_ready;
+// on the wire: the first and the last byte of our line
+static double ours_from, ours_to;
+static double lock_until;                           // so long our write holds the lock
+
+// the old program runs while we do not hold the lock
+static void old_until(double until) {
+  while (next_old < old_side.size()) {
+    const Piece& p = old_side[next_old];
+    const double wants = std::max(p.at_us, old_ready);
+    if (wants > until) return;
+    // Without us its first byte would go out when it wants, or when its own bytes before it are
+    // out. With us it has to wait until the last byte of our line has gone.
+    const double late = std::max(0.0, ours_to - std::max(wants, ours_from)),
+        from = std::max(wants, lock_until);
+    waited_most = std::max(waited_most, late); waited_all += late; waited_count++;
+    old_ready = line.write(from, p.text.data(), static_cast<int>(p.text.size()));
+    next_old++;
+  }
+}
+
+struct Port {
+  uint32_t now() { return static_cast<uint32_t>(static_cast<uint64_t>(now_us / 1000)); }
+  void rest(uint32_t ms) { now_us += ms * 1000.0; old_until(now_us); }
+  // the old program holds the lock while it writes
+  bool take(uint32_t ms) {
+    old_until(now_us);
+    if (old_ready <= now_us) return true;
+    if (old_ready - now_us > ms * 1000.0) {
+      now_us += ms * 1000.0;
+      old_until(now_us);
+      return false;
+    }
+    now_us = old_ready; return true;
+  }
+  void give() { old_until(now_us); }
+  bool may() { return driver && line.line_end; }
+  int write(const char* s, int n) {
+    ours_from = std::max(now_us, line.free_at); sent.push_back({now_us, n});
+    now_us = lock_until = line.write(now_us, s, n); ours_to = line.free_at;
+    return n;
+  }
+  bool driver = true;
+  struct Sent { double at; int n; };
+  static std::vector<Sent> sent;
+};
+std::vector<Port::Sent> Port::sent;
+
+static void old_program(double seconds, bool busy) {
+  old_side.clear(); next_old = 0; old_ready = 0;
+  for (double t = 300000;
+      t < seconds * 1e6; t += 5e6) old_side.push_back({t, std::string(160, 'h') + "\r\n"});
+  for (double t = 1e6;
+      t < seconds * 1e6; t += 60e6 / 45) old_side.push_back({t, std::string(210, 'd') + "\r\n"});
+  if (busy) for (double t = 2e6; t < seconds * 1e6; t += 3e6) {   // 5.4 KB in 300 pieces
+    for (int i = 0; i < 300; i++) old_side.push_back({t + i * 40, std::string(18, 'a')});
+    old_side.push_back({t + 300 * 40, "\r\n"});
+  }
+  std::stable_sort(old_side.begin(), old_side.end(),
+      [](const Piece& a, const Piece& b) { return a.at_us < b.at_us; });
+}
+
+static void run(const char* name, double seconds, bool busy, int bytes, double from_us = 0) {
+  line = Line{}; Port::sent.clear(); Port port; Pace pace{};
+  waited_most = waited_all = 0; waited_count = 0; ours_from = ours_to = lock_until = 0;
+  now_us = from_us; old_program(seconds, busy);
+  for (Piece& p : old_side) p.at_us += from_us;
+  std::string ours(static_cast<size_t>(bytes), 'g'); ours.back() = '\n';
+  long out = 0, dropped = 0;
+  // as much as it is let
+  while (now_us < from_us + seconds * 1e6) (say(port, pace, ours.data(), bytes, 2000) ? out
+      : dropped)++;
+  // In no single second more than the design allows, and nothing of ours inside a line of the old
+  // one.
+  double worst = 0;
+  for (size_t i = 0, k = 0, sum = 0; i < Port::sent.size(); i++) {
+    sum += static_cast<size_t>(Port::sent[i].n);
+    for (; Port::sent[i].at - Port::sent[k].at >= 1e6; k++)
+      sum -= static_cast<size_t>(Port::sent[k].n);
+    worst = std::max(worst, static_cast<double>(sum));
+  }
+  size_t inside = 0;
+  for (size_t at = line.said.find('g'); at != std::string::npos;
+      at = line.said.find('g', line.said.find('\n', at)))
+    if (at && line.said[at - 1] != '\n') inside++;
+  printf("  %-34s our lines %5ld, dropped %3ld; "
+      "an old write waits at most %5.1f ms, %6.3f ms on average; "
+      "our most in one second %4.0f bytes (%.0f %%)\n",
+         name, out, dropped, waited_most / 1000, waited_all / waited_count / 1000, worst,
+             worst / 115.2);
+  CHECK(waited_most <= (bytes + 1) * BYTE_US, "%s: %.0f us", name, waited_most);
+  CHECK(worst <= 0.30 * 11520, "%s: %.0f bytes in one second", name, worst);
+  CHECK(inside == 0, "%s", name);
+  CHECK(out > 0, "%s: nothing went out", name);
+  CHECK(next_old + 1 >= old_side.size() || old_side[next_old].at_us + 1e6 > now_us,
+      "%s: the old program was held up", name);
+}
+
+// an old line without an end, no driver: silence, then the line is dropped
+static void refusals() {
+  for (int why = 0; why < 2; why++) {
+    line = Line{};
+    Port port;
+    Pace pace{};
+    old_side.clear();
+    next_old = 0;
+    old_ready = 0;
+    now_us = 5e6;
+    if (why == 0) line.line_end = false; else port.driver = false;
+    Port::sent.clear(); const double from = now_us;
+    CHECK(!say(port, pace, "guard\n", 6, 2000)); CHECK(Port::sent.empty());
+    CHECK(now_us - from >= 1.9e6 && now_us - from < 2.3e6, "%.0f us", now_us - from);
+    line.line_end = port.driver = true;
+    CHECK(say(port, pace, "guard\n", 6, 2000)); CHECK(Port::sent.size() == 1);
+  }
+}
+
+int main() {
+  static_assert(LINE_LONGEST == 480 && BYTES_PER_S == 3000 && COMMAND_LONGEST == 47,
+      "the design's numbers");
+  run("quiet, longest lines", 120, false, LINE_LONGEST);
+  run("busy, longest lines", 120, true, LINE_LONGEST);
+  run("busy, short lines", 120, true, 95);
+  run("the clock's end (49.7 days)", 60, true, LINE_LONGEST, 4294967296.0 * 1000 - 30e6);
+  run("half of it (24.8 days)", 60, true, LINE_LONGEST, 2147483648.0 * 1000 - 30e6);
+  refusals();
+  return verdict("say");
+}
