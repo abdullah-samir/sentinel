@@ -1,6 +1,8 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
-// No Serial at all: the UART driver is installed, written, read and deleted directly, from an own task with an event queue.
+// No Serial at all: the UART driver is installed, written, read and deleted directly, from an own
+// task with an event queue.
 #include <Arduino.h>
+#include <Radio.h>
 #include <driver/uart.h>
 
 static QueueHandle_t events;
@@ -16,6 +18,7 @@ static void console(void *) {
 }
 
 void setup() {
+  startRadio();
   uart_config_t line = {};
   line.baud_rate = 115200;
   line.data_bits = UART_DATA_8_BITS;

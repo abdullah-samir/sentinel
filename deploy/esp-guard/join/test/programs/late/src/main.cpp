@@ -1,5 +1,6 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
-// The callback comes late, twice, once through an address that lies in the data; every other Wi-Fi call that we stand in is used too.
+// The callback comes late, twice, once through an address that lies in the data; every other
+// Wi-Fi call that the addition stands in for is used too.
 #include <Arduino.h>
 #include <esp_wifi.h>
 
