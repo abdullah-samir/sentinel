@@ -35,6 +35,13 @@ requested in deploy/ESP-FIRMWARE-REQUESTS.md are used as soon as they appear.
 how well it is tied to this network (see ``_SEVERITY_CAP``). The sensor's own rating stays
 in the ``esp_severity:`` tag. An access point counts as the lab's own by its address only
 (see ``_Lab``): announcing the lab's network name is exactly what an evil twin does.
+
+**Was it one at all?** The sensor only counts disconnect frames, and an access point sends them
+itself all day. Whoever kept some of the frames can tell: Kismet in the same scan, and the board
+if it has the radio addition; the feature "Wi-Fi alarms" (``core/radio/verdicts.py``) is asked
+what it found in the time of this run. The verdict decides the severity, stands in the tag
+``deauth:own|forged|unclear``, and goes with its evidence into ``stats["radio"]["proof"]`` for
+the report. Nothing is called harmless that nobody has looked at.
 """
 from __future__ import annotations
 
@@ -51,10 +58,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from core import deauth, esp_link
+from core import esp_link
 from core.device_kinds import radio_owner, same_device
 from core.esp_link import CommandReply, FrameWindow, Occupancy, Record
 from core.module import Manifest, Module
+from core.radio import (known as radio_known, proof_words, record, settings as radio_settings,
+                        verdicts)
+from core.radio.files import number
+from core.radio.proof_incidents import DISCONNECT, MANY, NAMES, PAUSE, SECOND, Incident
+from core.radio.verdicts import ATTACK, OWN, UNCLEAR
 from core.registry import register
 from core.schema import SEVERITY_RANK, Severity, coerce_severity
 from core.state import serial_claimed_by_other
@@ -104,18 +116,35 @@ _SEVERITY_CAP: Dict[str, Tuple[str, str]] = {
 _TIES = tuple(_SEVERITY_CAP)
 
 # The sensor counts disconnect frames per address. An access point sends them itself, and a
-# forger uses its address, so the number is no proof of an attack. Kismet records the frames
-# in the same scan; what they show (core.deauth) decides -> (worst severity, words).
+# forger uses its address, so the number is no proof of an attack. Two others see the frames:
+# Kismet records some of them in the same scan, and the board itself keeps the last ones if it
+# has the radio addition (core.radio.verdicts). What they show decides. This is what is said
+# when only Kismet has seen them, or nobody -> (worst severity, words).
 _DEAUTH_CAP: Dict[str, Tuple[str, str]] = {
-    deauth.OWN: ("low", "That is no attack: the frames Kismet recorded in this scan show that "
-                        "the access point sends them itself, to devices it does not accept or "
-                        "that use another access point."),
-    deauth.FORGED: ("critical", "The frames Kismet recorded in this scan look forged: somebody "
-                                "nearby is probably disconnecting devices in this name."),
-    deauth.UNCLEAR: ("medium", "The sensor only counts such frames. Access points and devices "
-                               "send them themselves whenever a connection ends, so this alone "
-                               "is no proof of an attack."),
+    OWN: ("low", "That is no attack: the frames Kismet recorded in this scan show that the "
+                 "access point sends them itself, to devices it does not accept or that use "
+                 "another access point."),
+    ATTACK: ("critical", "The frames Kismet recorded in this scan look forged: somebody nearby "
+                         "is probably disconnecting devices in this name."),
+    UNCLEAR: ("medium", "The sensor only counts such frames. Access points and devices send "
+                        "them themselves whenever a connection ends, so this alone is no proof "
+                        "of an attack."),
 }
+_BOARD_NAMELESS = ("It names no sender. Nearly all alarms of this scan that name one came from the "
+                   "lab's own access points, which had sent the frames themselves, so this one "
+                   "most likely did too.")
+# The record for the report: who sent the messages (verdicts.sent_by) -> (headline, level)
+_SENT_BY = {"": ("No alarm that needs a look", "good"),
+            OWN: ("Your router sent them: normal", "good"),
+            ATTACK: ("Attack on your Wi-Fi", "bad"),
+            "probably": ("Probably your router, not proven", "note"),
+            "nobody": ("Too little heard to say who it was", "note")}
+_KEPT_OF_CASE = ("kind", "verdict", "level", "on", "first", "last", "count", "source", "name",
+                 "title", "words")
+_KEPT_OF_KISMET = ("verdict", "frames", "compared", "fitting", "odd", "broadcast", "weaker",
+                   "signs", "one_row", "first", "last", "odd_first", "odd_last")
+_RECORD_ROWS, _RECORD_CASES = 8, 6         # a run file is read again and again: keep it small
+_NOBODY_JUDGES = "The sensor was not read through the dashboard, where its alarms are judged."
 
 _FEW_BURSTS = 5                # as many as devices leaving the network cause in a scan
 MAX_DETECTION_FINDINGS = 50    # a flood with random addresses must not bury the report
@@ -633,6 +662,7 @@ class _AccessPoint:
     linked: bool = False                   # this appliance is connected to it
     seen: bool = False                     # it is on the air, not only in the settings
     guessed: bool = False                  # only known by being next to another one
+    sure: bool = False                     # its owner or an earlier scan vouches for it
 
 
 @dataclass
@@ -647,7 +677,9 @@ class _Lab:
     points: Dict[str, _AccessPoint] = field(default_factory=dict)
     ssids: Dict[str, str] = field(default_factory=dict)    # the lab's names -> how known
     same_name: Set[str] = field(default_factory=set)       # others announcing such a name
-    foreign: Set[str] = field(default_factory=set)         # access points of other networks
+    foreign: Set[str] = field(default_factory=set)         # access points of other networks,
+    #                                                        and those of which its owner says so
+    devices: Set[str] = field(default_factory=set)         # MACs in the address book
     hosts: Dict[str, str] = field(default_factory=dict)    # MAC -> IP of a scanned host
     own: Set[str] = field(default_factory=set)             # this appliance's addresses
     gateway: str = ""                                      # the router's IP
@@ -669,23 +701,38 @@ class _Lab:
         return next(iter(found)) if len(found) == 1 else None
 
     def add(self, bssid: str, why: str, *, ssid: str = "", channel: Optional[int] = None,
-            linked: bool = False, seen: bool = True, guessed: bool = False) -> None:
+            linked: bool = False, seen: bool = True, guessed: bool = False,
+            sure: bool = False) -> None:
+        if bssid in self.foreign:              # its owner says that it is not one of theirs
+            return
         ap = self.points.setdefault(bssid, _AccessPoint(bssid, why, guessed=guessed))
         ap.ssid = ap.ssid or ssid
         if ap.channel is None and channel is not None and channel <= 14:
             ap.channel = channel
-        ap.linked, ap.seen = ap.linked or linked, ap.seen or seen
+        ap.linked, ap.seen, ap.sure = ap.linked or linked, ap.seen or seen, ap.sure or sure
         if ssid:
             self.ssids.setdefault(ssid, "The network name is that of the lab's access point.")
 
     def trusted(self, mac: str) -> bool:
         """Is this access point certainly meant to be there? The one this appliance joined with
-        the network's password, the router, and those named in the settings are. Any other
-        host that happens to be an access point may be the impostor."""
+        the network's password, the router, those named in the settings and those that the radio
+        features know as the own ones are. Any other host that happens to be an access point may
+        be the impostor."""
         if self.gateway and self.host(mac) == self.gateway:
             return True                    # also when no Wi-Fi scan saw it announce the network
         ap = self.points.get(mac)
-        return ap is not None and not ap.guessed and (ap.linked or not ap.seen)
+        return ap is not None and not ap.guessed and (ap.linked or ap.sure or not ap.seen)
+
+    def whose(self, mac: str) -> str:
+        """What to call an own access point in a sentence."""
+        ap = self.points.get(mac)
+        router = ap is not None and ap.linked or len(self.points) == 1 or bool(
+            self.gateway) and self.host(mac) == self.gateway
+        return proof_words.YOUR_ROUTER if router else proof_words.YOUR_POINT
+
+    def name_of(self, mac: str) -> str:
+        """The network name that an own access point announces, "" when this run does not know."""
+        return self.points[mac].ssid if mac in self.points else ""
 
     def host(self, mac: str) -> str:
         """The scanned host with this address, or whose radio has it; "" for none. The sensor
@@ -763,7 +810,8 @@ def _iw_unescape(name: str) -> str:
 
 def _lab_network(ctx) -> _Lab:
     links = _wifi_links()
-    lab = _Lab(linked=None if links is None else bool(links), own=_own_macs())
+    lab = _Lab(linked=None if links is None else bool(links), own=_own_macs(),
+               foreign=_not_mine(ctx.config))
     for link in links or []:
         if link["ssid"]:
             lab.ssids[link["ssid"]] = ("The network name is the one this appliance is "
@@ -792,6 +840,7 @@ def _lab_network(ctx) -> _Lab:
             lab.hosts.setdefault(mac, asset.ip)
         elif asset.kind == "wifi_ap":
             access_points.append((mac, _text(asset.ssid, 32), _wifi_channel(asset.channel)))
+    _add_known(ctx, lab, gateway)
     for mac, ssid, channel in access_points:
         host = lab.host(mac)
         if host or mac in lab.points:
@@ -815,12 +864,44 @@ def _lab_network(ctx) -> _Lab:
     return lab
 
 
+def _radio_on(cfg) -> bool:
+    """SENTINEL_RADIO=0 leaves this module as it was before there were radio features."""
+    return getattr(cfg, "radio_enabled", True) is not False
+
+
+def _not_mine(cfg) -> Set[str]:
+    """Access points of which the owner has said that they are not theirs."""
+    return set(radio_settings.load(cfg).not_mine) if _radio_on(cfg) else set()
+
+
+def _add_known(ctx, lab: _Lab, gateway: str) -> None:
+    """What the radio features know about the own network and this run does not show: access
+    points that the owner has marked, that this appliance was connected to before, or that
+    earlier scans found, and the devices of the address book. Without it an own access point
+    that this appliance is not connected to today would look like an impostor. Their channels
+    may be of yesterday, so only the names and addresses are used."""
+    if not _radio_on(ctx.config):
+        return
+    router = (gateway, next((m for m, ip in lab.hosts.items() if ip == gateway), ""))
+    try:
+        book = radio_known.known(ctx.config, router)
+        home = radio_known.home(ctx.config, book, links_=[], router=router, own=[])
+    except Exception as e:  # noqa: BLE001 — an extra, never a failure
+        ctx.log.warning("esp_sensor: the own access points could not be read: %s", e)
+        return
+    lab.devices = {d.mac for d in book.devices if d.mac and d.here is not False}
+    for p in home.points.values():
+        # Only its router's address tells one place from another: this appliance is portable.
+        if p.how == "marked" or router[1] and home.tie(p.bssid) == "own":
+            lab.add(p.bssid, p.why, ssid=p.ssid, seen=False, sure=True)
+
+
 def _relation(typ: str, mac: str, ssid: str, channel: Optional[int], lab: _Lab) -> str:
     """The strongest tie between a detection and the assessed network, a key of
     ``_SEVERITY_CAP``. "none" and "unknown" make it ambient."""
     own = "" if not mac else ("bssid" if lab.access_point(mac) else "asset" if lab.host(mac)
                               else "appliance" if mac in lab.own else "")
-    if own:
+    if own and not (typ == "evil_twin" and mac in lab.foreign):    # its owner says: not mine
         return "own_twin" if typ == "evil_twin" else own
     if (ssid and ssid in lab.ssids) or mac in lab.same_name:
         return "ssid"
@@ -865,6 +946,139 @@ def _why(match: str, typ: str, mac: str, ssid: str, lab: _Lab) -> str:
             because = "The sensor named neither an address nor a network"
         return f"{because}, so whether it concerns this network or a neighbour's is unknown."
     return words
+
+
+def _settle(board: str, kismet: str) -> Tuple[str, Tuple[str, ...]]:
+    """Two may have seen the frames: the verdict, and who of them says so. A forger found by one
+    is a forger, since the other may have looked at other seconds."""
+    for verdict in (ATTACK, OWN):
+        by = tuple(who for who, says in (("board", board), ("Kismet", kismet))
+                   if says == verdict)
+        if by:
+            return verdict, by
+    return UNCLEAR, ()
+
+
+def _together(said: Iterable[Tuple[str, int]]) -> str:
+    """One verdict from those about several senders, each with how many frames it is about."""
+    total, own = 0, 0
+    for verdict, count in said:
+        if verdict == ATTACK:
+            return ATTACK
+        total, own = total + count, own + (count if verdict == OWN else 0)
+    return OWN if own and own >= 0.9 * total else UNCLEAR
+
+
+def _board_says(row: verdicts.Said, said: verdicts.Window, first: float) -> Tuple[str, str]:
+    """(worst severity, words) when the board has seen the frames itself. ``first``: when this
+    run's first alarm in the name of this access point came."""
+    if row.verdict == ATTACK:
+        return "critical", ("Somebody nearby sent disconnect messages in the name of this access "
+                            f"point: {row.words or 'they do not fit it'}.")
+    words = ("Checked once during this scan: the access point had sent them itself."
+             if row.checks == 1 else
+             f"Checked {row.checks} times during this scan: each time the access point had sent "
+             "them itself.")
+    missed, late = row.stretches - row.covered, first < said.since - _GAP
+    if missed:
+        words += f" Not checked in {missed} of {row.stretches} ten-minute stretches."
+    if late:
+        words += f" Nothing was checked before {esp_link.iso_utc(said.since)}."
+    return "low" if missed or late else "info", words
+
+
+def _rows_about_us(groups: List[dict], lab: _Lab, said: verdicts.Window) -> List[dict]:
+    """One row for each own access point in whose name disconnect alarms came, and one with
+    the source "" for those that name nobody."""
+    rows: Dict[str, dict] = {}
+    for g in groups:
+        source = g["mac"] if g["type"] == "deauth_flood_src" else ""
+        if g["type"] not in verdicts.DISCONNECT or source and not lab.access_point(source):
+            continue
+        row = rows.get(source)
+        if row is None:
+            board = said.row(source) or verdicts.Said(source)
+            row = rows[source] = {
+                "source": source, "name": lab.name_of(source), "alarms": 0,
+                "checks": board.checks, "stretches": board.stretches, "covered": board.covered,
+                "first": round(g["first"]), "last": round(g["last"]), "verdict": g["verdict"],
+                "by": "both" if len(g["by"]) > 1 else "".join(g["by"]), "words": board.words}
+        row["alarms"] += g["count"]
+        row["first"] = min(row["first"], round(g["first"]))
+        row["last"] = max(row["last"], round(g["last"]))
+    return sorted(rows.values(), key=lambda r: (r["verdict"] != ATTACK, -r["alarms"]))
+
+
+def _short_case(c: dict) -> dict:
+    """What a report needs of a case; the advice and the explanations belong to the screens."""
+    return {**{k: c.get(k) for k in _KEPT_OF_CASE},
+            "signs": [{k: s.get(k) for k in ("key", "fits", "short")} for s in c["signs"]]}
+
+
+def _others(groups: List[dict], lab: _Lab) -> Dict[str, int]:
+    """How many alarms were about own devices, and how many about other people's networks."""
+    out = {"devices": 0, "networks": 0}
+    for g in groups:
+        ours = lab.access_point(g["mac"])
+        if g["type"] == "deauth_flood_src" and not ours:
+            own = lab.host(g["mac"]) or g["mac"] in lab.own or g["mac"] in lab.devices
+            out["devices" if own else "networks"] += g["count"]
+        elif g["type"] == "evil_twin" and not ours and g["ssid"] not in lab.ssids:
+            out["networks"] += g["count"]
+    return out
+
+
+def _forged_by_kismet(bssid: str, v: dict, rows: List[dict], recorded: Optional[dict],
+                      ended: float) -> Incident:
+    """Frames that Kismet recorded, and that the access point had not sent, as a case."""
+    recorded = recorded or {"from": ended, "to": ended}
+    first = number(v.get("odd_first")) or number(v.get("first")) or recorded["from"]
+    last = number(v.get("odd_last")) or number(v.get("last")) or recorded["to"]
+    first, last = min(first, last), min(max(first, last), ended)
+    return Incident(0, DISCONNECT, bssid, first, last, verdict=ATTACK, level="bad", apart=True,
+                    count=sum(r["alarms"] for r in rows if r["source"] == bssid),
+                    signs=list(v.get("signs") or ()),
+                    checked=(first, last, v.get("compared") or 0), judged=v, by="scan", ended=last)
+
+
+def _seen_by_this_run(groups: List[dict], lab: _Lab, ended: float) -> List[Incident]:
+    """The cases for which nobody has to look at frames: unknown access points with the name of
+    the own network, and a flood of names."""
+    def case(kind: str, same: List[dict], source: str = "", **more: Any) -> Incident:
+        first, last = min(g["first"] for g in same), max(g["last"] for g in same)
+        return Incident(0, kind, source, first, last, sum(g["count"] for g in same), **more,
+                        ended=None if ended - last <= PAUSE else last)
+
+    out = []
+    for ssid in sorted(lab.ssids):
+        same = [g for g in groups if g["type"] == "evil_twin" and g["ssid"] == ssid
+                and g.get("verdict") != OWN]
+        unknown = [g for g in same if not lab.access_point(g["mac"])]
+        if len({g["mac"] for g in unknown}) >= MANY:
+            out.append(case(SECOND, unknown, ssid=ssid, how="many", many=len(unknown)))
+        elif unknown:
+            out += [case(SECOND, [g], g["mac"], ssid=ssid, level="warn", channel=g["channel"])
+                    for g in unknown]
+        elif same:                               # only our own one was named, not the other
+            out.append(case(SECOND, same, ssid=ssid, level="warn"))
+    names = [g for g in groups if g["type"] in ("beacon_flood", "beacon_ssid_spam")]
+    return out + ([case(NAMES, names)] if names else [])
+
+
+def _recording(ctx) -> Optional[Dict[str, float]]:
+    """From when to when Kismet recorded in this run, None when it does not say."""
+    said = ctx.store.get("wifi.recorded")
+    if not isinstance(said, dict) or not _radio_on(ctx.config):
+        return None
+    begun, ended = number(said.get("from"), 0.0), number(said.get("to"), 0.0)
+    return {"from": round(begun), "to": round(ended)} if 0 < begun < ended else None
+
+
+def _how_long_kismet(ctx) -> str:
+    """Its verdict stands for the whole scan, so say how little of it that may be."""
+    rec = _recording(ctx)
+    return "" if rec is None else (f" Kismet recorded for {_span(rec['to'] - rec['from'])} of "
+                                   f"{_span(_now() - _window_start(ctx))}.")
 
 
 def _worst(severity: str, cap: str) -> str:
@@ -969,7 +1183,9 @@ class EspSensor(Module):
         stations = self._emit_stations(ctx, air)     # before asking which of them are the lab's
         lab = _lab_network(ctx)
         self._note_lab_network(ctx, lab)
-        rows = self._emit_detections(ctx, air, lab)
+        said = self._ask_engine(ctx, got, ended)
+        groups = self._judged(ctx, air, lab, said)
+        rows = self._emit_detections(ctx, groups, lab)
         ctx.store.set("rf.sweeps", list(air.sweeps))     # each radio by itself, for others
         occ = esp_link.occupancy(air.sweeps)
         if got.sweep["status"] == "done" and occ.sweeps and not occ.full_band:
@@ -995,6 +1211,8 @@ class EspSensor(Module):
         rf["notes"] = _coverage_notes(rf, got, lab, occ)
         ctx.store.annotate("rf", rf)
         self._record_source(ctx, got, len(rows), rf, occ)
+        if _radio_on(ctx.config) and (air.frames or air.status):
+            self._keep_record(ctx, rf, got, ended, lab, said, groups)
         ctx.log.info("esp_sensor: %s: %d frame(s), %d detection(s) in %d finding(s), "
                      "sweep %s", got.transport, air.frames,
                      sum(d.count for d in air.detections), len(rows), got.sweep["status"])
@@ -1147,6 +1365,46 @@ class EspSensor(Module):
         return {"status": "partial" if answered else "failed",
                 "reason": "; ".join(failed)}
 
+    # --- the record for the report -----------------------------------------
+    def _keep_record(self, ctx, rf: dict, got: _Reading, ended: float, lab: _Lab,
+                     said: verdicts.Window, groups: List[dict]) -> None:
+        """``stats["radio"]["proof"]``: what this scan knows about the alarms of its time. The
+        report shows it, and the feature "Wi-Fi alarms" takes Kismet's verdicts from it."""
+        rows, recorded = _rows_about_us(groups, lab, said), _recording(ctx)
+        kismet = {bssid: {k: v[k] for k in _KEPT_OF_KISMET if v.get(k) is not None}
+                  for mac, v in (ctx.store.get("wifi.deauth") or {}).items()
+                  if (bssid := _mac(mac)) and lab.access_point(bssid)}
+        around = proof_words.Around(ended, 0.0, whose=lab.whose, ssid=lab.name_of)
+        found = [_forged_by_kismet(bssid, v, rows, recorded, ended) for bssid, v in kismet.items()
+                 if verdicts.of_frames(v.get("verdict")) == ATTACK
+                 and not said.attack(DISCONNECT, bssid)]
+        if said.why:                             # nobody else has put the alarms together
+            found += _seen_by_this_run(groups, lab, ended)
+        cases = verdicts.cases([proof_words.case(i, around) for i in found]) + list(said.cases)
+        channels = rf["wifi_channels_heard"]
+        channel = channels[0] if len(channels) == 1 and not rf["wifi_channel_hopping"] else None
+        # Over HTTP the sensor does not say how long it was heard, but it did answer.
+        heard = rf["window_seconds" if got.transport == "http" else "heard_seconds"]
+        lead, deaf = verdicts.leading(cases, rows), not heard or (
+            lab.main_channel and channel and lab.main_channel != channel)
+        headline, level = (lead["title"], lead["level"]) if lead else _SENT_BY[
+            verdicts.sent_by(rows)]
+        if deaf and not rows and not lead:
+            headline, level = "Your Wi-Fi was not heard", "note"
+        record.put(ctx.store, "proof", {
+            "state": "ok", "headline": headline, "level": level,
+            "why": said.why or ("" if said.addition else proof_words.NEEDS_ADDITION),
+            "since": round(got.started), "until": round(ended), "heard_s": heard,
+            "channel": channel, "own_channel": lab.main_channel, "addition": said.addition,
+            "recorded": recorded, "alarms": sum(r["alarms"] for r in rows),
+            # because two of the own access points share a name, which is normal
+            "twins": sum(g["count"] for g in groups if g["type"] == "evil_twin"
+                         and g.get("verdict") == OWN),
+            "rows": rows[:_RECORD_ROWS], "others": _others(groups, lab),
+            "cases": [_short_case(c) for c in cases[:_RECORD_CASES]],
+            "more": max(0, len(cases) - _RECORD_CASES),
+            "kismet": dict(list(kismet.items())[:_RECORD_ROWS])})
+
     # --- findings ---------------------------------------------------------
     def _report_skipped(self, ctx, port: str, reason: str, error: str) -> None:
         ctx.log.info("esp_sensor: the dashboard bridge holds %s: %s", port, reason)
@@ -1176,9 +1434,20 @@ class EspSensor(Module):
             target=target, title=title, detail=detail, evidence=f"transport={transport}",
             tags=["esp", "wireless", "error"])
 
-    def _emit_detections(self, ctx, air: _Air, lab: _Lab) -> List[dict]:
-        """One finding per attacker, not per frame: repeats of the same (type, address,
-        channel) become a count with first/last times. Returns the summary rows."""
+    def _ask_engine(self, ctx, got: _Reading, ended: float) -> verdicts.Window:
+        """What the board's own frames showed in this time. The features run in the dashboard,
+        so there is somebody to ask only when its bridge is the way to the sensor."""
+        if got.transport != "bridge" or not _radio_on(ctx.config):
+            return verdicts.Window(why=_NOBODY_JUDGES)
+        said = verdicts.during(ctx.config, got.started, ended, by=ctx.store.run.run_id)
+        if said.why:
+            ctx.log.info("esp_sensor: nothing about the alarms' frames: %s", said.why)
+        return said
+
+    def _judged(self, ctx, air: _Air, lab: _Lab, said: verdicts.Window) -> List[dict]:
+        """One group per attacker, not per frame: repeats of the same (type, address, channel)
+        become a count with first/last times. With what is known about who it was, the most
+        severe first."""
         groups: Dict[tuple, dict] = {}
         for first, last, count, d in air.detections:
             mac, ssid = _mac(d.get("mac")), _text(d.get("ssid"), 32)
@@ -1201,13 +1470,16 @@ class EspSensor(Module):
             rssi = _rssi(d.get("rssi"))              # requested firmware field
             if rssi is not None:
                 g["rssi"] = max(rssi, g["rssi"] if g["rssi"] is not None else rssi)
-        self._judge_deauth(ctx, groups.values(), lab)
-        self._judge_twins(groups.values(), lab)
+        self._judge_deauth(ctx, groups.values(), lab, said)
+        self._judge_twins(groups.values(), lab, said)
         for g in groups.values():
-            g["final"] = _worst(_worst(g["severity"], _SEVERITY_CAP[g["match"]][0]),
-                                g.get("cap", "critical"))
-        ranked = sorted(groups.values(), key=lambda g: (-SEVERITY_RANK[g["final"]],
-                                                        -g["count"], g["first"]))
+            cap = "critical" if g.get("proven") else _SEVERITY_CAP[g["match"]][0]
+            g["final"] = _worst(_worst(g["severity"], cap), g.get("cap", "critical"))
+        return sorted(groups.values(), key=lambda g: (-SEVERITY_RANK[g["final"]],
+                                                      -g["count"], g["first"]))
+
+    def _emit_detections(self, ctx, ranked: List[dict], lab: _Lab) -> List[dict]:
+        """One finding for each of the most severe groups. Returns the summary rows."""
         listed = ranked[:MAX_DETECTION_FINDINGS]
         rows = [self._emit_detection(ctx, g, lab) for g in listed]
         if len(ranked) > len(listed):
@@ -1223,29 +1495,46 @@ class EspSensor(Module):
         return rows
 
     @staticmethod
-    def _judge_deauth(ctx, groups: Iterable[dict], lab: _Lab) -> None:
-        """Add to each disconnect-frame group what is known about who sent the frames."""
-        known = ctx.store.get("wifi.deauth") or {}
-        for g in groups:
-            if g["type"] == "deauth_flood_src":
-                says = (known.get(g["mac"]) or {}).get("verdict")
-            elif g["type"] == "deauth_flood_aggregate":      # names nobody: all of them count
-                total = sum(v.get("frames") or 0 for v in known.values())
-                own = sum(v.get("frames") or 0 for v in known.values()
-                          if v.get("verdict") == deauth.OWN)
-                forged = any(v.get("verdict") == deauth.FORGED for v in known.values())
-                says = deauth.OWN if own and own >= 0.9 * total and not forged else None
+    def _judge_deauth(ctx, groups: Iterable[dict], lab: _Lab, said: verdicts.Window) -> None:
+        """Add to each disconnect-frame group what is known about who sent the frames. Two
+        have seen frames: the board (`said`) and, in the same scan, Kismet. One that found a
+        forger decides; else one that found the access point itself."""
+        kismet = ctx.store.get("wifi.deauth") or {}
+        named = [g for g in groups if g["type"] == "deauth_flood_src"]
+        for g in named:
+            row = said.row(g["mac"])
+            g["verdict"], g["by"] = _settle(
+                row.verdict if row else UNCLEAR,
+                verdicts.of_frames((kismet.get(g["mac"]) or {}).get("verdict")))
+            if "board" in g["by"]:
+                g["cap"], g["words"] = _board_says(row, said, g["first"])
             else:
-                continue
-            g["deauth"] = says if says in _DEAUTH_CAP else deauth.UNCLEAR
-            g["cap"], g["words"] = _DEAUTH_CAP[g["deauth"]]
-            if g["deauth"] == deauth.UNCLEAR and g["count"] <= _FEW_BURSTS:
+                g["cap"], g["words"] = _DEAUTH_CAP[g["verdict"]]
+                g["words"] += _how_long_kismet(ctx) if g["verdict"] == OWN else ""
+            if _radio_on(ctx.config):
+                g["checked"] = (f" checks={row.checks} covered={row.covered}/{row.stretches}"
+                                if row and row.checks else "") + (
+                    f" by={','.join(g['by']).lower()}" if g["by"] else "")
+        for g in groups:
+            if g["type"] == "deauth_flood_aggregate":        # names nobody: all of them count
+                g["verdict"], g["by"] = _settle(
+                    _together((x["verdict"] if "board" in x["by"] else UNCLEAR, x["count"])
+                              for x in named),
+                    _together((verdicts.of_frames(v.get("verdict")), v.get("frames") or 0)
+                              for v in kismet.values()))
+                if g["verdict"] == ATTACK:                   # but which of them were these?
+                    g["verdict"], g["by"] = UNCLEAR, ()
+                g["cap"], g["words"] = _DEAUTH_CAP[g["verdict"]]
+                if g["by"] == ("board",):
+                    g["words"] = _BOARD_NAMELESS
+            if g.get("verdict") == UNCLEAR and g["count"] <= _FEW_BURSTS:
                 g["cap"] = "low"
                 g["words"] += " It was only heard a few times."
 
     @staticmethod
-    def _judge_twins(groups: Iterable[dict], lab: _Lab) -> None:
-        """An "evil twin" of which every access point is known and meant to be there."""
+    def _judge_twins(groups: Iterable[dict], lab: _Lab, said: verdicts.Window) -> None:
+        """An "evil twin" of which every access point is known and meant to be there, or one
+        that the board has seen through."""
         twins: Dict[str, List[dict]] = {}
         for g in groups:
             if g["type"] == "evil_twin" and g["ssid"]:
@@ -1257,15 +1546,21 @@ class EspSensor(Module):
             if len(named) > 1 and all(m and int(m[1]) <= len(named) for m in counts) and all(
                     lab.trusted(mac) for mac in named):
                 for g in group:
-                    g["cap"] = "info"
+                    g["cap"], g["verdict"] = "info", OWN
                     g["words"] = (f"All {len(named)} access points that announce this name are "
                                   f"yours ({', '.join(sorted(named))}), so this is normal.")
+            for g in group:
+                case = said.attack("second", g["mac"])
+                if case:
+                    g.update(proven=True, cap="critical", verdict=ATTACK, words=case["words"])
 
     def _emit_detection(self, ctx, g: dict, lab: _Lab) -> dict:
         typ, mac, ssid, count, match = g["type"], g["mac"], g["ssid"], g["count"], g["match"]
         why = _why(match, typ, mac, ssid, lab)
         if g.get("cap") == "info":
             why = g["words"]
+        elif g.get("proven") and match == "own_twin":
+            why = f"The sensor named {mac}. {lab.access_point(mac)} {g['words']}"
         elif g.get("words"):
             why += " " + g["words"]
         if match == "own_twin":
@@ -1291,16 +1586,18 @@ class EspSensor(Module):
                    + (f" (the address of scanned host {host})" if host else "")
                    + f". {why}{capped} Source addresses are easy to forge. ESP evidence: "
                    f"{said or '-'}.",
-            evidence=f"{count}x type={typ} mac={mac or '-'} ch={ch or '-'}{rssi}; "
+            evidence=f"{count}x type={typ} mac={mac or '-'} ch={ch or '-'}{rssi}"
+                     f"{g.get('checked', '')}; "
                      f"first={first} last={last}; esp_evidence={said or '-'}; "
                      f"esp_uptime_ms={uptime}"
                      + ("" if mac == g["mac"] else f"; own_access_point={g['mac']}"),
             tags=["wireless", "esp", "detection", typ, relation, f"lab_match:{match}",
                   f"esp_severity:{g['severity']}"]
-                 + ([f"deauth:{g['deauth']}"] if "deauth" in g else [])
+                 + ([verdicts.tag(g["verdict"])] if typ in verdicts.DISCONNECT else [])
                  + ([f"channel:{ch}"] if ch else []) + ([f"ssid:{ssid}"] if ssid else [])
                  + ([f"asset:{host}"] if host else []))
-        return {"type": typ, "severity": g["final"], "relation": relation, "source": offender,
+        return {"type": typ, "severity": g["final"], "verdict": g.get("verdict", ""),
+                "relation": relation, "source": offender,
                 "channel": g["channel"], "count": count, "first_seen": first,
                 "last_seen": last}
 
@@ -1549,6 +1846,11 @@ def _run_started(ctx) -> float:
 def _window_start(ctx) -> float:
     """From when on the bridge's record belongs to this run."""
     return _run_started(ctx) - _setting(ctx.config, "esp_lookback_seconds", 0, 0, 86400)
+
+
+def _span(seconds: float) -> str:
+    n = max(0, round(seconds))
+    return f"{n} s" if n < 120 else f"{round(n / 60)} min"
 
 
 def _busy_list(occ: Occupancy, channels: List[int]) -> str:
