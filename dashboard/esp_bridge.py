@@ -64,6 +64,12 @@ def _default_serial_factory(**kwargs):
     return serial.Serial(**kwargs)
 
 
+def _about_guard(frame: dict) -> bool:
+    """The old firmware's complaint about a command that was meant for the addition."""
+    return frame.get("t") in ("cmd_error", "nak") \
+        and str(frame.get("cmd") or "").split()[:1] == ["guard"]
+
+
 class EspBridge:
     def __init__(self, config, *, serial_factory=_default_serial_factory,
                  clock=time.monotonic, reconnect_delay: float = _RECONNECT_DELAY) -> None:
@@ -224,13 +230,17 @@ class EspBridge:
                 obj = None
             # The addition's lines and the rows of a live picture are for the radio features;
             # there are several a second.
+            # The old console reads along and calls every command of the addition unknown.
             quiet = obj is not None and (obj.get("t") in (*PASSING, "guard_status")
+                                         or _about_guard(obj)
                                          or self._link.is_quiet(obj, acks=True))
             if not quiet:
                 self._publish("line", line)
             if obj is None:
                 self._append_log(line)            # non-JSON (human logs, boot noise)
                 self._link.noise()
+                return
+            if _about_guard(obj):
                 return
             t = obj.get("t")
             with self._lock:

@@ -23,4 +23,5 @@
 .r-said{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(560px,calc(100vw - 32px));z-index:60;padding:12px 18px;font-size:14px;
   background:var(--surface-3);border:1px solid var(--cyan-600);border-radius:var(--r);box-shadow:var(--shadow-2)}
 .r-said.bad{border-color:var(--warn)}
+@media (max-width:820px){.r-part{scroll-margin-top:calc(66px + env(safe-area-inset-top))}}
 @media (max-width:560px){.r-nav{grid-template-columns:1fr 1fr} .r-facts{grid-template-columns:1fr;gap:0} .r-facts dd{margin-bottom:8px}}
