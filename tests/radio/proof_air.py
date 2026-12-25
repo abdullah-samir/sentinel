@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 import struct
+from functools import lru_cache
 from typing import Dict, Iterator, List, Sequence, Tuple
 
 from tests.radio import simboard as sim
@@ -26,6 +27,7 @@ TYPES = {"twin": ("evil_twin", "high", "SSID advertised by {n} BSSIDs (thr 2)"),
          "names": ("beacon_ssid_spam", "medium", "30 new SSIDs in 5000ms (thr 30)")}
 
 
+@lru_cache(maxsize=256)
 def _raw(mac: str) -> bytes:
     return bytes(int(p, 16) for p in mac.split(":"))
 

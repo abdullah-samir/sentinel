@@ -8,8 +8,10 @@ import struct
 
 import pytest
 
-from core.deauth import DLT_RADIOTAP, DLT_RAW, FORGED, OWN, UNCLEAR, judge
+from core.deauth import (DLT_RADIOTAP, DLT_RAW, EVERYBODY, FORGED, NUMBERS, OWN, STRENGTH, UNCLEAR,
+                         Habit, Usual, judge, same_address)
 from core.kismetdb import parse_kismetdb
+from tests.radio import proof_air
 
 AP, PHONE, LAMP, ALL = "02:00:00:00:00:06", "02:00:00:00:00:21", "02:00:00:00:00:22", "FF:" * 5 + "FF"
 BEACON, DISASSOC, DEAUTH = 8, 10, 12
@@ -121,3 +123,96 @@ def test_the_report_names_the_devices(tmp_path):
     (f,) = [f for f in store.findings() if "DEAUTHFLOOD" in f.title]
     assert f"They went to: {LAMP} (10.0.0.22) 900x." in f.detail
     assert store.get("wifi.deauth")[AP]["verdict"] == OWN
+
+
+# --------------------------------------------------------------------------- #
+# mixed with the access point's own ones, as a real attack arrives
+# --------------------------------------------------------------------------- #
+PROVEN, NOT_YET = {AP: Usual(one_row=True)}, {AP: Usual(one_row=False)}
+
+
+@pytest.mark.parametrize("count", [10, 60])
+def test_a_few_forged_ones_among_many_of_its_own(count):
+    rows = proof_air.router(mac=AP) + proof_air.forger(3, count, 4, mac=AP)
+    v = judge(rows)[AP]
+    assert v.verdict == FORGED and v.odd == count and v.fitting == 100
+    assert v.signs == [NUMBERS, STRENGTH, EVERYBODY] and v.weaker == -20
+    assert 3 <= v.odd_first <= v.odd_last <= 7            # when the forger sent, not the others
+    assert f"{count} do not continue its frame counter" in v.words()
+
+
+def test_one_sign_is_worth_a_look_but_no_proof():
+    rows = proof_air.router(mac=AP) + proof_air.forger(3, 10, 4, mac=AP, to=PHONE, signal=-53)
+    v = judge(rows, PROVEN)[AP]
+    assert v.verdict == UNCLEAR and v.odd_one and v.signs == [NUMBERS]
+
+
+@pytest.mark.parametrize("usual", [{}, PROVEN, NOT_YET], ids=["nobody looked", "proven", "not yet"])
+@pytest.mark.parametrize("two_counters", [False, True])
+@pytest.mark.parametrize("to", [ALL, PHONE])
+def test_a_restart_is_no_attack(usual, two_counters, to):
+    rows = [(at, dbm, dlt, raw.replace(bytes.fromhex("00005E005301"), bytes.fromhex(
+        AP.replace(":", "")))) for at, dbm, dlt, raw in proof_air.restart(
+            two_counters=two_counters, to=to)]
+    v = judge(rows, usual)[AP]
+    assert v.verdict != FORGED and "clocks" not in v.signs
+
+
+@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("more", [
+    {}, {"kicks": 40, "repeats": 3}, {"loss": .6, "kicks": 30}, {"two_counters": True},
+    {"to": (ALL,), "kicks": 20}, {"weaker": 8}, {"kicks": 60, "first": 4000}],
+    ids=["plain", "nobody answers", "badly heard", "two counters", "to all", "weaker", "fast"])
+def test_a_router_of_whatever_habit_is_never_an_attack(more, seed):
+    for usual in (PROVEN if "two_counters" not in more else {}, NOT_YET):
+        rows = proof_air.rings(proof_air.router(1000 * seed, 10, mac=AP, seed=seed, **{
+            "kicks": 10, **more}))
+        assert judge(rows, usual)[AP].verdict != FORGED
+
+
+def test_one_and_the_same_number_again_and_again():
+    rows = proof_air.router(mac=AP, kicks=0) + proof_air.forger(3, 30, mac=AP, number=lambda n: 0)
+    assert judge(rows, PROVEN)[AP].verdict == FORGED
+
+
+def test_two_clocks_at_once_and_one_after_the_other():
+    one = proof_air.router(0, 5, kicks=0, mac=AP)
+    other = proof_air.router(.03, 5, kicks=0, mac=AP, running=77, first=9, signal=-30)
+    assert set(same_address(one + other)[AP]) == {"clocks", NUMBERS, STRENGTH, "too_many"}
+    later = proof_air.router(20, 5, kicks=0, mac=AP, running=77, first=9)
+    assert same_address(one + later) == {} == same_address(one)
+
+
+def test_a_carried_box_shows_no_other_strength():
+    rows = [(at, -45 - round(3 * at), dlt, raw) for at, _dbm, dlt, raw in proof_air.router(mac=AP)]
+    kicked = [(at, dbm - 12 * (raw[0] >> 4 == DEAUTH), dlt, raw) for at, dbm, dlt, raw in rows]
+    assert judge(kicked, PROVEN)[AP].weaker is None
+
+
+def test_what_a_place_teaches():
+    """A router whose disconnect messages always arrive 12 dB weaker than its beacons."""
+    habit = Habit()
+    assert habit.usual().one_row is False
+    record = lambda seed: proof_air.rings(proof_air.router(                    # noqa: E731
+        mac=AP, weaker=12, seed=seed))
+    first = judge(record(0), {AP: habit.usual()})[AP]
+    assert first.verdict == UNCLEAR and first.signs == [STRENGTH]
+    for hour in range(5):
+        habit.learn(judge(record(hour), {AP: habit.usual()})[AP], hour)
+    assert habit.usual().one_row is True and habit.usual().gap == 12
+    assert judge(record(9), {AP: habit.usual()})[AP].verdict == OWN
+    mixed = proof_air.router(mac=AP, weaker=12) + proof_air.forger(3, 10, 4, mac=AP)
+    v = judge(mixed, {AP: habit.usual()})[AP]
+    assert v.verdict == FORGED
+    before = dict(habit.gaps), habit.fits
+    habit.learn(v, 6)                                     # nothing is learned from that
+    assert (habit.gaps, habit.fits) == before
+
+
+def test_a_sender_that_invents_a_clock_per_beacon_costs_no_time():
+    rnd = random.Random(1)
+    rows = [(n / 100, -50, DLT_RAW, proof_air.frame(BEACON, n, AP, clock=rnd.random() * 9e8))
+            for n in range(3000)] + [(n / 10, -50, DLT_RAW, frame(DEAUTH, n)) for n in range(99)]
+    assert judge(rows)[AP].verdict != OWN
+    same = [(5.0, -50, DLT_RAW, proof_air.frame(BEACON, n, AP)) for n in range(5)]
+    assert AP in judge(same + [(5.0, -50, DLT_RAW, frame(DEAUTH, n)) for n in range(9)])

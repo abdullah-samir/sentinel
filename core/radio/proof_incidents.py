@@ -335,7 +335,7 @@ class Book:
         mine = [c for c in self.cases if c.kind == SECOND and c.ssid == ssid
                 and c.how != "same_address"]
         case = next((c for c in mine if c.source == mac and not c.how), None)
-        crowd = next((c for c in mine if c.how == "many"), None)
+        crowd = next((c for c in mine if c.how == "many" and now - c.last <= AGAIN), None)
         if case is None and mac:           # the one more has its address now
             case = next((c for c in mine if not c.source and not c.how), None)
             if case is not None:
@@ -343,10 +343,11 @@ class Book:
         if case is None:
             tie = self.tie(mac) if mac else ""
             near = [c for c in mine if c.source and bool(self.tie(c.source)) == bool(tie)
-                    and not c.how]
-            if len(near) + 1 >= (BESIDE if tie else MANY) and crowd is None:
+                    and not c.how and now - c.last <= AGAIN]
+            many = len(near) + 1 >= (BESIDE if tie else MANY)
+            if many and crowd is None:     # so many at the same time
                 crowd = self._gather(near, ssid, now)
-            if crowd is not None:
+            if crowd is not None and (many or not tie):
                 known = self._crowd.setdefault(ssid, set())
                 if mac and len(known) < 200:
                     known.add(mac)
@@ -365,7 +366,8 @@ class Book:
         self._crowd[ssid] = {c.source for c in cases}
         crowd = self._add(SECOND, "", min((c.first for c in calm), default=now), ssid=ssid,
                           how="many", count=sum(c.count for c in calm))
-        self.cases = [c for c in self.cases if all(c is not x for x in calm)]
+        self.cases = [c for c in self.cases if all(c is not x for x in calm) and (
+            c is crowd or c.how != "many" or c.ssid != ssid)]
         return crowd
 
     def look(self, now: float, heard: Mapping[str, Any], own_open: Callable[[str], Optional[bool]]

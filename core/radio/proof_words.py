@@ -69,7 +69,8 @@ class Around:
     whose: Callable[[str], str] = lambda mac: YOUR_ROUTER      # or YOUR_POINT
     ssid: Callable[[str], str] = lambda mac: ""                # the name of an own access point
     device: Callable[[str], str] = lambda mac: ""              # the name of an own device
-    since: float = 0.0                     # when the listening began (or the last attack ended)
+    since: float = 0.0                     # when the listening began ...
+    calm: float = 0.0                      # ... and when the last attack ended, if later
 
     def epoch(self, at: float) -> int:
         return int(at + self.offset)
@@ -208,7 +209,8 @@ def case(i: Incident, a: Around) -> dict:
                                NAMES: _names}[i.kind](i, a, on, whose)
     runs = on and i.kind == DISCONNECT and i.verdict == ATTACK
     asks, rows = _asks(i, a, whose)
-    notes = [A_SCAN] if i.scan and i.kind != AWAY else []
+    # A scan makes the own router send such messages; it copies no router and forges nothing.
+    notes = [A_SCAN] if i.scan and i.kind == DISCONNECT and i.verdict != ATTACK else []
     if i.lost:
         notes.append(f"We stopped hearing at {_short(i.last, a)}.")
     return {"id": i.id, "kind": i.kind, "verdict": i.verdict, "level": i.level, "on": on,
@@ -465,7 +467,7 @@ def headline(cases: Sequence[Mapping[str, Any]], router_: Optional[Mapping[str, 
     if router_ and router_["verdict"] != OWN:
         return "Probably your router, not proven", "note"
     if heard_s < 600:
-        return f"Listening since {_short(a.since, a)}", "none"
+        return f"Listening since {_short(max(a.since, a.calm), a)}", "none"
     hours = int(heard_s // 3600)
     return "No attack seen in " + ("1 hour" if hours == 1 else f"{min(hours, 24)} hours" if hours
                                    else f"{int(heard_s // 600) * 10} minutes"), "good"
