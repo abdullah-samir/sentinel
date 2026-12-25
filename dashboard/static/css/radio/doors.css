@@ -9,8 +9,8 @@
 .door,.door-burst,.door-ask{padding:12px 16px;background:var(--surface-1);border:1px solid var(--border);
   border-left:3px solid var(--ink-dim);border-radius:var(--r-sm)}
 .door-burst,.door-ask{margin:14px 0 0}
-.is-bad{border-left-color:var(--danger)} .is-warn{border-left-color:var(--warn)} .is-back{border-left-color:var(--ok)}
-.is-old{border-left-color:var(--border-strong)}
+#radio-doors .is-bad{border-left-color:var(--danger)} #radio-doors .is-warn{border-left-color:var(--warn)} #radio-doors .is-back{border-left-color:var(--ok)}
+#radio-doors .is-old{border-left-color:var(--border-strong)}
 .door{scroll-margin-top:80px} .door:target{border-color:var(--cyan)}
 .door-head{display:flex;flex-wrap:wrap;gap:2px 14px;justify-content:space-between;align-items:baseline}
 .door-head b,.door-burst b{font-size:15.5px;font-weight:600;overflow-wrap:anywhere} .door-head span{font-size:13px;color:var(--muted)}
