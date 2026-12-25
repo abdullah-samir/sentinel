@@ -3,15 +3,15 @@
 
     {"v": 1, "at": epoch of this writing,
      "places": {"<own router's BSSID, or ->/<channel>": {"at", "rows": [...], "calm": [...]}},
-     "spells": [{"from", "to", "verdict", "cut", "told", "over", "scan", "again",
-                 "signs": [...]}]}
+     "spells": [{"from", "to", "verdict", "cut", "told", "over", "scan",
+                 "pauses": [[from, to]], "signs": [...]}]}
 
 A *row* is one hour of calm listening: how many looks (``n``), the lowest usual ``frames`` a
 second and share of the ``own`` router's beacons, and in ``peak`` the highest energy, reserved
 time and length of one reservation (nothing reads that yet: it is for setting the limits by a
 real week). A *spell* is one disturbance; ``to`` None means that it lasts, ``cut`` that its end
-is not known, ``told`` and ``over`` that the history has its beginning and its end, ``again``
-that there were quiet minutes in it.
+is not known, ``told`` and ``over`` that the history has its beginning and its end, ``pauses``
+the quiet minutes in it.
 
 The part writes the file, a scan reads it. Both take it through :func:`clean`, so a damaged
 row costs only itself and a damaged file is an empty one. No address of a stranger is in it.
@@ -26,7 +26,7 @@ from core.radio import files, jam_rules as rules, jam_words as W
 from core.radio.protocol import text, whole
 
 NAME = "jam"                               # of the file, for box.load and box.store
-PLACES, SPELLS, CALM = 6, 50, 8            # so many are kept
+PLACES, SPELLS, CALM, PAUSES = 6, 50, 8, 60       # so many are kept
 LATEST = 4e9                               # epoch; no time of ours is after the year 2096
 VERDICTS = ("strong", "reserved", "router_off", "unclear")
 _PLACE = re.compile(r"((?:[0-9A-F]{2}:){5}[0-9A-F]{2}|-)/([1-9]|1[0-4])")
@@ -67,6 +67,8 @@ def trim(book: dict, here: str = "") -> dict:
         del place["rows"][:-rules.WEEK], place["calm"][:-CALM]
     book["places"] = dict(newest)
     del book["spells"][:-SPELLS]
+    for s in book["spells"]:
+        del s["pauses"][:-PAUSES]
     return book
 
 
@@ -108,5 +110,7 @@ def _spell(raw: Any) -> Optional[dict]:
                           "usual": text(s.get("usual"), 200)}
                          for s in _list(raw.get("signs"))[:len(W.SIGNS)]
                          if isinstance(s, dict) and s.get("key") in W.SIGNS]
+    pauses = [p for p in _list(raw.get("pauses")) if isinstance(p, list) and len(p) == 2
+              and all(_within(t, LATEST) for t in p) and p[0] <= p[1]]
     return {"from": begin, "to": end, "verdict": raw["verdict"], "signs": signs,
-            **{k: raw.get(k) is True for k in ("cut", "told", "over", "scan", "again")}}
+            "pauses": pauses, **{k: raw.get(k) is True for k in ("cut", "told", "over", "scan")}}

@@ -64,7 +64,7 @@ class JamPart(Part):
         #                                        an alarm was possible all the time
         self._told: Optional[Tuple[float, str]] = None     # steady; what "Look now" has found
         self._used = False                     # the small radios are; in a scan: were before it
-        self._listening = 0.0                  # steady: since when the board is heard
+        self._listening = box.mono()           # steady: since when the board is heard
         self._linked: Optional[float] = None   # steady: when the box was connected last
         self.at: Optional[float] = None        # epoch of the last look
         self.signs: List[dict] = []
@@ -363,7 +363,7 @@ class JamPart(Part):
         if s:
             words.update(at=W.clock(s["from"], now), day=W.clock(s["from"], now, "today"),
                          cause=W.CAUSE.get(s["verdict"], ""),
-                         took=W.took((s["to"] or now) - s["from"], s["again"]),
+                         took=W.took((s["to"] or now) - s["from"], bool(s["pauses"])),
                          what=W.STATES[s["verdict"]][2])
         return {"state": state, "level": level, "headline": headline.format(**words),
                 "why": why.format(**words), "at": self.at or now}
@@ -399,6 +399,8 @@ class JamPart(Part):
             return "faint"
         if heard.count("worse") >= rules.NEED:
             return "partly"
+        if len(self.watch.last) < rules.NEED:  # a disturbance could not have shown yet
+            return "start"
         s = self.spells.last()
         if s and s is self.spells.rows[-1] and now - s["to"] < OVER_DAY:
             return "over_cut" if s["cut"] else "over"      # nothing was noticed since
@@ -433,8 +435,8 @@ class JamPart(Part):
         if s is None:
             return None
         text = (W.LAST_CUT if s["cut"] else W.LAST).format(
-            at=W.clock(s["from"], now, "Today"), took=W.took(s["to"] - s["from"], s["again"]),
-            cause=W.CAUSE[s["verdict"]])
+            at=W.clock(s["from"], now, "Today"), cause=W.CAUSE[s["verdict"]],
+            took=W.took(s["to"] - s["from"], bool(s["pauses"])))
         return {"from": s["from"], "to": s["to"], "verdict": s["verdict"], "text": text}
 
     # ----------------------------------------------------------------------- #

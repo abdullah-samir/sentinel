@@ -422,6 +422,18 @@ def test_somewhere_else_the_router_is_not_called_off(tmp_path):
     assert v["headline"] != "New place: 0 of 6\u00a0h" and v["learned_h"] == 24
 
 
+def test_a_silent_start_is_no_new_place_at_once():
+    """The dashboard starts anew in a disturbance, long after the Pi: what was learned here
+    must count, or there would be no alarm."""
+    box = Quick(learned_book())
+    box.steady, box.where = 50_000.0, replace(home(), link=None)
+    box.disturb()
+    box.own = 0.0
+    box.begin()
+    v = box.run(240).view()
+    assert v["learned_h"] == 24 and v["verdict"] == "strong" and box.kinds == ["jam"]
+
+
 def test_only_this_box_is_not_said_when_the_router_may_be_off(tmp_path):
     lab = lab_at(tmp_path, addition=False)
     lab.air.radios[sim.NEIGHBOUR].rate = 30
@@ -928,8 +940,50 @@ def test_on_and_off_all_the_time_is_one_disturbance():
     assert box.kinds == ["jam", "jam_over"]
     data = box.events[1][1]
     assert 7000 < data["to"] - data["from"] < 7300 and box.writes < 100
+    spell, = box.files["jam"]["spells"]
+    away = sum(b - a for a, b in spell["pauses"])
+    assert len(spell["pauses"]) == 29 and abs(away - 29 * 120) < 29 * 30
     assert "on and off" in box.view()["last_alarm"]["text"]
     assert "on and off" in box.view()["why"]
+
+
+def test_a_silence_after_reserved_air_is_another_one(tmp_path):
+    """Whether the air is reserved is measured all the time: when it is not, the headline must
+    not say that something keeps the Wi-Fi waiting."""
+    lab = lab_at(tmp_path)
+    lab.home = replace(lab.home, link=None)
+    lab.air.scene("reserve")
+    seconds_until(lab, "reserved")
+    lab.air.nav_ms, lab.air.deaf = 60, 0.0
+    lab.run(180, 1)
+    lab.air.deaf = .97
+    seconds_until(lab, "unclear")
+    assert lab.view("jam")["headline"] == "Nothing heard, reason unclear"
+    assert [s["verdict"] for s in stored(lab)["spells"]] == ["reserved", "unclear"]
+
+
+@pytest.mark.parametrize("step", [201, -3600])
+def test_a_clock_that_is_set_moves_the_pauses_too(step):
+    box = Quick(learned_book()).run(200)
+    for _ in range(2):
+        box.disturb()
+        box.run(120)
+        box.calm_again()
+        box.run(120)
+    box.time += step
+    box.part.clock_moved(step)
+    spell, = box.files["jam"]["spells"]
+    (begin, end), = spell["pauses"]
+    assert spell["from"] < begin < end < spell["to"] <= box.time
+
+
+def test_nothing_noticed_needs_half_a_minute_of_looks():
+    """The first moments after a start say nothing yet: a disturbance needs three looks."""
+    box = Quick(learned_book())
+    box.disturb()
+    seen = [box.run(10).view()["headline"] for _ in range(20)]
+    first = next(i for i, h in enumerate(seen) if h != "Waiting for the first numbers")
+    assert "Nothing noticed" not in seen and seen[first] == "Nothing heard, reason unclear"
 
 
 def test_a_scan_is_never_disturbed_and_silence_in_it_is_noted(tmp_path):

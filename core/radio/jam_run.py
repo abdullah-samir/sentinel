@@ -59,11 +59,17 @@ def _shared(a: float, b: float, c: float, d: float) -> float:
     return max(0.0, min(b, d) - max(a, c))
 
 
+def _disturbed(s: dict, a: float, b: float) -> float:
+    """How many seconds of the time from a to b this one disturbed, without its pauses."""
+    return max(0.0, _shared(a, b, s["from"], s["to"])
+               - sum(_shared(a, b, *p) for p in s["pauses"]))
+
+
 def steps_hit(times: Sequence[Tuple[str, float, float]], found: Sequence[dict],
               least: float = 5.0) -> List[str]:
     """The modules that ran for at least ``least`` seconds during one of these spells."""
     out = [module for module, a, b in times
-           if sum(_shared(a, b, s["from"], s["to"]) for s in found) >= least]
+           if sum(_disturbed(s, a, b) for s in found) >= least]
     return list(dict.fromkeys(out))
 
 
@@ -101,8 +107,8 @@ def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict
     found = spells(config, since, now)
     inside = [s for s in found if s["to"] > began]
     diary = [*history.diary(config, since), live.slot]
-    lasted = {v: sum(_shared(s["from"], s["to"], began, now) for s in inside
-                     if s["verdict"] == v) for v in jam_book.VERDICTS}
+    lasted = {v: sum(_disturbed(s, began, now) for s in inside if s["verdict"] == v)
+              for v in jam_book.VERDICTS}
     return {
         "state": view["state"], "why": view["why"], "headline": view["headline"],
         "level": view["level"], "since": since, "until": now,
@@ -114,7 +120,8 @@ def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict
         "listened_s": [_listened(diary, began, now), _listened(diary, since, now)],
         "disturbed_s": round(sum(lasted[v] for v in STILL)),
         "silent_s": round(lasted["unclear"]), "off_s": round(lasted["router_off"]),
-        "spells": [{**{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts", "again",
-                                          "signs")},
-                    "in_run": s["to"] > began} for s in found[-SPELLS:]],
+        "spells": [{**{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts", "signs")},
+                    "again": bool(s["pauses"]), "in_run": s["to"] > began,
+                    "pauses": [p for p in s["pauses"] if p[1] > began]}
+                   for s in found[-SPELLS:]],
         "steps": [_named(m) for m in steps_hit(step_times(steps, began, now), inside)]}

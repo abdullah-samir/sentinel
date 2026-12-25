@@ -338,13 +338,24 @@ def test_a_router_that_was_off_while_the_scan_ran_is_told(box):
 
 
 def test_quiet_minutes_in_a_disturbance_are_not_called_disturbed(box):
-    run = box.live().diary().spells(spell(-120, -13, again=True)).run()
+    pauses = [[START - 110 * MIN, START - 20 * MIN]]
+    run = box.live().diary().spells(spell(-120, -13, pauses=pauses)).run()
     (found,) = run["findings"]
     assert plain(found["title"]) == "The Wi-Fi was disturbed for 1 h 47 min, on and off"
     assert found["detail"].startswith("From 06:00 to 07:47, with pauses, the box heard")
     assert plain(shown(run)[0]["rows"][0][1]) == "1 h 47 min, on and off"
     (found,) = box.spells(spell(-120, -119.9)).run()["findings"]
     assert found["detail"].startswith("At 06:00 the box heard")
+
+
+def test_only_the_disturbed_minutes_of_a_scan_are_counted(box):
+    """It came back in the sensor's step: the search for devices, in a pause, was not hit."""
+    pauses = [[START - 20 * MIN, START + 32 * MIN]]
+    run = box.live().diary().spells(spell(-40, 36, pauses=pauses)).run()
+    record = run["stats"]["radio"]["jam"]
+    assert record["disturbed_s"] == 4 * 60 and record["steps"] == ["ESP wireless sensor"]
+    assert plain(shown(run)[0]["lead"]).startswith("The Wi-Fi was disturbed for 4 min while")
+    assert "These steps ran meanwhile: ESP wireless sensor." in run["findings"][0]["detail"]
 
 
 def test_an_earlier_disturbance_does_not_say_that_the_scan_was_undisturbed(box):

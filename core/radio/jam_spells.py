@@ -28,6 +28,7 @@ class Spells:
         mono = box.mono()
         self._ended = mono                     # steady: when the last one ended
         self._old_from, self._old_to = list(rows), list(rows)     # times from before this start
+        self._old_pauses = [p for s in rows for p in s["pauses"]]
         self._due: List[Tuple[float, dict]] = []       # (steady time, spell) for "jam_over"
         for s in rows:
             if s["to"] is None:
@@ -44,18 +45,22 @@ class Spells:
         """Something is wrong, and was already ``ago`` seconds before."""
         now, s = self.box.now(), self.rows[-1] if self.rows else None
         if s and self._goes_on(s, verdict, now):
-            s.update(to=None, cut=False, over=False, again=s["again"] or not s["cut"])
+            if not s["cut"]:                   # else nobody knows whether there was a pause
+                s["pauses"].append([s["to"], max(s["to"], round(now - ago, 1))])
+            s.update(to=None, cut=False, over=False)
             self._old_to = [o for o in self._old_to if o is not s]
             self._due = [d for d in self._due if d[1] is not s]
         else:
             s = {"from": round(now - ago, 1), "to": None, "verdict": verdict, "cut": False,
-                 "told": False, "over": False, "scan": scan, "again": False, "signs": signs}
+                 "told": False, "over": False, "scan": scan, "pauses": [], "signs": signs}
             self.rows.append(s)
         self.open = s
 
     def _goes_on(self, s: dict, verdict: str, now: float) -> bool:
-        """Is it the last one that has come back? The cause need not be measured again."""
-        if s["verdict"] != verdict and not (verdict == "unclear" and s["verdict"] in PROVEN):
+        """Is it the last one that has come back? Strong signals need not be measured again:
+        that takes a while. Reserved air is measured all the time, so a silence without it is
+        something else."""
+        if s["verdict"] != verdict and (s["verdict"], verdict) != ("strong", "unclear"):
             return False
         if any(o is s for o in self._old_to) and abs(now - s["to"]) > AWAY:
             return False                       # the box was off for longer than a pause
@@ -100,7 +105,7 @@ class Spells:
         for s in ripe:
             s["over"] = True
             title = W.JAM_OVER_CUT if s["cut"] else W.JAM_OVER.format(
-                took=W.took(s["to"] - s["from"], s["again"]))
+                took=W.took(s["to"] - s["from"], bool(s["pauses"])))
             self.box.event("jam", "jam_over", "note", title,
                            **{"from": s["from"], "to": s["to"], "cut": s["cut"]})
         return bool(ripe)
@@ -113,6 +118,9 @@ class Spells:
         for s in self.rows:
             old_from, old_to = (any(o is s for o in old) for old in
                                 (self._old_from, self._old_to))
+            for p in s["pauses"]:
+                if not any(o is p for o in self._old_pauses) or not old_to and abs(seconds) > AWAY:
+                    p[:], moved = [round(t + seconds, 1) for t in p], True
             if not old_from or not old_to and abs(seconds) > AWAY:
                 s["from"], moved = round(s["from"] + seconds, 1), True
             if not old_to and s["to"] is not None:

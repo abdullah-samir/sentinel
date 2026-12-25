@@ -45,8 +45,7 @@ def _lead(data: dict, until: Optional[float], spells: List[dict],
     disturbed, silent, off = (_seconds(data.get(k)) for k in ("disturbed_s", "silent_s", "off_s"))
     quiet = _time(data.get("quiet_since"))
     if disturbed > 0:
-        again = any(s["again"] and s["in_run"] and s["verdict"] in words.CAUSE for s in spells)
-        return "bad", SAY["during"].format(took=words.took(disturbed, again))
+        return "bad", SAY["during"].format(took=words.took(disturbed))
     least = SHORT if quiet else 1          # what still lasts is told however short it is
     if silent >= least:
         return "warn", SAY["silent"].format(took=words.took(silent))
