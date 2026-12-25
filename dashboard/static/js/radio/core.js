@@ -108,6 +108,10 @@
     source.onerror = function () {               /* signed out, or the box restarts */
       source.close(); source = null;
       text(document.getElementById("rb-about"), "The connection to the box is lost. Trying again.");
+      level(document.getElementById("rb-dot"), "warn");
+      each(document.querySelectorAll("[data-tile]"), function (tile) {      /* what they say is old now */
+        level(tile.querySelector(".r-dot"), "none"); text(tile.querySelector(".r-head"), "Not up to date");
+      });
       setTimeout(function () { if (!source && !document.hidden) connect(); }, retry);
       retry = Math.min(30000, retry * 2);
     };
