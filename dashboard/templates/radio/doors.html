@@ -20,7 +20,9 @@
 {%- endmacro %}
 {% macro how() -%}
   {% set c = v.checked %}{% set where = c.channels %}
-  {%- if not v.doors and not v.burst and c.networks and v.known %}
+  {# not when that scan, or the board after it, did hear one and its device is back since #}
+  {%- set back = v.earlier and v.earlier[0].back and v.earlier[0].last >= c.at %}
+  {%- if not v.doors and not v.burst and not back and c.networks and v.known %}
     {{- 'No hotspot of your one known device was heard. ' if v.known == 1
         else 'No hotspot of your ' ~ v.known ~ ' known devices was heard. ' }}
   {%- endif %}

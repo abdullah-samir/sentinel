@@ -308,3 +308,33 @@ def test_a_running_scan_may_have_pushed_the_device_off(tmp_path):
 
 def test_what_is_long_over_does_not_spoil_the_good_news():
     assert page_view(earlier=[BACK, GONE])["level"] == "good"
+
+
+@pytest.mark.parametrize("addition", [True, False])
+def test_none_heard_is_not_said_of_a_scan_that_heard_one(tmp_path, addition):
+    lab = lab_with(tmp_path, result(START - HOUR, OWN, OPEN), addition=addition,
+                   gone=True).run(60)
+    assert len(doors(lab)) == 1
+    if addition:                               # the board hears it, or a scan without an ear
+        rosters(lab, 60, ROUTER_ROW, LAMP_ROW)
+    else:
+        save(lab, result(lab.time - 400, ANSWERED, steps=[]))
+        lab.run(60)
+    v = lab.view("doors")
+    assert v["doors"] == [] and v["earlier"][0]["back"]
+    assert (v["headline"], v["level"]) == ("Seen back: lamp", "good")
+    text = said(sheet(v))
+    assert "Seen back lamp is back in your network. Listened" in text
+    assert "None heard" not in text and "No hotspot" not in text
+    save(lab, result(lab.time - 310, OWN, ANSWERED))          # and a scan that hears none
+    assert lab.run(60).view("doors")["headline"] == "None heard, all channels"
+
+
+def test_a_door_that_only_the_board_heard_is_not_none_either(tmp_path):
+    lab = lab_with(tmp_path).run(60)
+    rosters(lab, 120, ROUTER_ROW, HOTSPOT_ROW)
+    rosters(lab, 90, ROUTER_ROW, LAMP_ROW)
+    v = lab.view("doors")
+    assert (v["headline"], v["level"]) == ("Seen back: lamp", "none")
+    text = said(sheet(v))
+    assert "Seen back lamp is back in your network. No scan has listened" in text

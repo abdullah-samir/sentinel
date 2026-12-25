@@ -74,6 +74,7 @@ BACK = door(device(0x20, "hall sensor"), Spot("00:00:5E:00:53:21", "sensor", 1, 
             last=NOW - 12 * DAY, back=NOW - 10 * DAY, seen=12)
 GONE = door(device(0x22, "porch light"), Spot("00:00:5E:00:53:23", "porch", 1, True, -88),
             last=NOW - 40 * DAY)
+JUST_BACK = door(last=NOW - HOUR, back=NOW - 30 * MIN)  # heard after the newest scan
 AWAY = door(CAMERA, Spot("00:00:5E:00:53:B1", "Corner Cafe", 11, None, -80), ("other",), False,
             "left", "elsewhere", last=NOW - 30 * DAY)
 HOSTILE = door(device(0x50, EVIL + " شبكة"), Spot("00:00:5E:00:53:51", EVIL[:32], 1, True, -40),
@@ -90,6 +91,7 @@ STATES = {
     "never-board-on": view(listened=False, live="on", channel=6),
     "could-not": view(listened=False, problem="no USB Wi-Fi adapter was free. Plug one in."),
     "quiet": view(earlier=[BACK, GONE, AWAY]),
+    "seen-back": view(earlier=[JUST_BACK, GONE]),
     "quiet-one-device": view(known=1, seconds=None, live="version"),
     "quiet-channel-6": view(channels=[6], seconds=45, live="on", channel=6),
     "quiet-old": view(at=NOW - 7 * DAY, live="silent"),
@@ -250,7 +252,7 @@ def test_how_the_box_listened_is_told_in_the_words_of_the_report(page, name):
     how, = named(section(page(v)), "how")
     sentence, _, ago = how.rpartition(", ")
     report = words.none_words(v["checked"], v["known"])
-    if v["doors"]:                     # then only how and how long it listened
+    if v["doors"] or name == "seen-back":      # then only how and how long it listened
         assert "No hotspot" not in how
         report = report[report.index("Listened"):]
     assert sentence + "." == report

@@ -186,7 +186,7 @@ def test_the_list_of_networks_says_whose_hotspot_it_is(scan):
 def test_without_a_search_for_hosts_nobody_knows_whether_it_left(scan):
     s = scan(recon=False).lamp(channel="6").run()
     assert not s.doors[0]["sure"] and s.doors[0]["where"] == "unknown"
-    assert "Nobody has looked whether" in s.doors[0]["why"]
+    assert "nobody has looked whether" in s.doors[0]["why"]
     assert s.found[0].severity == "medium" and "door:unknown" in s.found[0].tags
     assert "probably" in s.found[0].title
 

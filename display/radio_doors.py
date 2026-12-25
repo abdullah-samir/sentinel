@@ -134,9 +134,12 @@ def _nothing(v: dict, clock: Clock) -> Block:
         return parts.text("why", why, sign="clock", colour=MUTED)
     if v["state"] != "ok":
         return _card("why", "Not checked", [(why, DIM)], "clock", DIM)
-    none = f"No hotspot of your {n} known device{'' if n == 1 else 's'}."
+    title, none = "None heard", f"No hotspot of your {n} known device{'' if n == 1 else 's'}."
+    back = doors_words.just_back(checked, v["earlier"])
+    if back:
+        title, none = "Seen back", f"{_name(back)} is back in your network."
     if not checked:                         # only the board has listened so far
-        return _card("why", "None heard", [(none, DIM), (
+        return _card("why", title, [(none, DIM), (why, MUTED) if back else (
             f"Only on channel {v['live']['channel']}. {why}", MUTED)])
     when = _seen(checked["at"], clock)
     how = (_tied(f"Listened{doors_words.listening(checked)}, {when}."), MUTED)
@@ -150,7 +153,7 @@ def _nothing(v: dict, clock: Clock) -> Block:
                      "clock", DIM)
     if why:                                 # earlier there was one, and nobody saw it close
         return _card("why", "Not heard again", [(why, DIM), how])
-    return _card("why", "None heard", [(none, DIM), how])
+    return _card("why", title, [(none, DIM), how])
 
 
 def _next(v: dict, busy: bool) -> List[Block]:

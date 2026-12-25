@@ -27,9 +27,10 @@
         "Not heard since then. That does not prove that it is closed.";
   }
   function how(v) {
-    var c = v.checked, words = "", s;
+    var c = v.checked, words = "", last = (v.earlier || [])[0], s;
     if (!c) return "";
-    if (!(v.doors || []).length && !v.burst && c.networks && v.known) {
+    /* not when that scan, or the board after it, did hear one and its device is back since */
+    if (!(v.doors || []).length && !v.burst && !(last && last.back && last.last >= c.at) && c.networks && v.known) {
       words = v.known === 1 ? "No hotspot of your one known device was heard. " :
         "No hotspot of your " + v.known + " known devices was heard. ";
     }

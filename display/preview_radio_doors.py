@@ -119,6 +119,7 @@ def add(show, over) -> None:
     sheet("quiet", view(live="on"))
     sheet("quiet-end", view(live="on"), 999)
     sheet("quiet-earlier", view(earlier=[back, gone]), 999)
+    sheet("seen-back", view(earlier=[replace_in(lamp, last=now - HOUR, back=now - 600)]))
     sheet("quiet-old", view(checked={**good, "at": now - 9 * DAY}))
     sheet("quiet-one-channel", view(checked={**good, "channels": [6], "seconds": None}))
     sheet("only-the-board", view(checked=None, listened=False, live="on"))

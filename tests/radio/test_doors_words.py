@@ -126,8 +126,8 @@ def test_one_of_two_names_both():
 def test_the_reasons_tell_who_looked_and_when():
     def why(*signs, **more):
         return entry(replace(LEFT, sure=False, signs=("next", *signs)), **more)["why"]
-    assert "Nobody has looked whether" in why() and "Nobody has looked whether" in why("channel")
-    assert "Nobody has looked" not in why("answered") + why("silent") + why("searching")
+    assert "nobody has looked whether" in why() and "nobody has looked whether" in why("channel")
+    assert "nobody has looked" not in why("answered") + why("silent") + why("searching")
     assert "Its hotspot was heard 65 min later." in why("answered", minutes=65)
     assert "The device answered that scan as well." in why("answered")
     assert why("missing", pushed=True).endswith("The scan may have pushed it off.")
@@ -238,9 +238,9 @@ def test_doors_and_bursts_come_before_how_well_we_listened():
 
 
 def test_the_sentence_when_nothing_was_heard():
-    assert words.none_words(GOOD, 29, START + 7300) == (
+    assert words.none_words(GOOD, 29) == (
         "No hotspot of your 29 known devices was heard. "
-        "Listened for 2 min over all 2.4 GHz channels, 2 h ago.")
+        "Listened for 2 min over all 2.4 GHz channels.")
     assert words.none_words({**GOOD, "seconds": None}, 29).endswith(
         "Listened over all 2.4 GHz channels.")
     assert words.none_words({**GOOD, "seconds": 45, "channels": [6]}, 1).endswith(
@@ -251,13 +251,6 @@ def test_the_sentence_when_nothing_was_heard():
     deaf = words.none_words({**GOOD, "networks": 0}, 29)
     assert deaf == "Listened for 2 min over all 2.4 GHz channels."      # so it proves nothing
     assert words.none_words(None, 29) == ""
-
-
-@pytest.mark.parametrize("ago, said", [
-    (0, "just now"), (-120, "just now"), (300, "5 min ago"), (7200, "2 h ago"),
-    (3 * 86400, "3 d ago"), (9 * 86400, "on 15 Jan"), (-9 * 86400, "on 15 Jan")])
-def test_how_long_ago(ago, said):
-    assert words.none_words(GOOD, 5, START + ago).endswith(f"channels, {said}.")
 
 
 def test_who_listens_between_two_scans():

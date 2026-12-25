@@ -176,7 +176,8 @@ def _why(door: Door, one_of: Sequence[str], minutes: int, pushed: bool) -> str:
     said = [f"The device answered when the scan began. Its hotspot was heard {minutes} min later."
             if s == "answered" and minutes else SIGNS[s] for s in door.signs if s in SIGNS]
     if not _LOOKED & set(door.signs):
-        said.append("Nobody has looked whether the device is still in your network.")
+        said.append("This time nobody has looked whether the device is still in your "
+                    "network.")
     if pushed:
         said.append("The device stopped answering while the scan checked its ports. The scan "
                     "may have pushed it off.")
@@ -265,6 +266,8 @@ def picture(doors: List[dict], checked: Optional[Mapping], known: int, *, ready:
         return say("Is this access point yours?", "note", deaf)
     board = live.get("channel") if live and live.get("state") == "on" else None
     if not listened or not checked:
+        if back := just_back(checked, earlier):
+            return say(_seen_back(back), why="No scan has listened to Wi-Fi yet.")
         if board:
             return say(f"Channel {board}: none", why="No scan has listened to Wi-Fi yet.")
         if problem:
@@ -300,24 +303,39 @@ def _nothing(checked: Mapping, board: Optional[int], now: float, earlier: Sequen
                    why="That does not prove that its hotspot is closed.")
     # A clock that is wrong by days must not make an old look a new one: abs().
     seconds = checked["seconds"]
-    if checked["channels"] == "all" and (seconds is None or seconds >= ROUND) \
-            and abs(now - checked["at"]) <= GOOD_FOR:
+    good = checked["channels"] == "all" and (seconds is None or seconds >= ROUND) \
+        and abs(now - checked["at"]) <= GOOD_FOR
+    if back := just_back(checked, earlier):
+        return say(_seen_back(back), "good" if good else "none")
+    if good:
         return say("None heard, all channels", "good")
     if board or one:
         return say(f"Channel {board or one}: none")
     return say(f"Listened {day(checked['at'], now)}")
 
 
-def none_words(checked: Optional[Mapping], known: int, now: Optional[float] = None) -> str:
-    """The sentence when nothing was heard: for how many devices, how long and where. With
-    ``now`` it also says how long ago. "" when no scan has listened."""
+def just_back(checked: Optional[Mapping], earlier: Sequence[Mapping]) -> Optional[Mapping]:
+    """The door that the newest scan, or the board after it, did hear, and whose device came
+    back since. Then "none heard" would be wrong. ``earlier``: the newest first."""
+    d = earlier[0] if earlier else None
+    return d if d and d["back"] and d["device"] and (
+        not checked or d["last"] >= checked["at"]) else None
+
+
+def _seen_back(d: Mapping) -> str:
+    head = "Seen back: "
+    return head + cut(d["device"]["name"], HEADLINE - len(head))
+
+
+def none_words(checked: Optional[Mapping], known: int) -> str:
+    """The sentence when nothing was heard: for how many devices, how long and where. "" when
+    no scan has listened."""
     if not checked:
         return ""
     none = "" if not checked["networks"] or not known else \
         f"No hotspot of your {'one' if known == 1 else known} known " \
         f"device{'' if known == 1 else 's'} was heard. "
-    ago = f", {_ago(checked['at'], now)}" if now is not None else ""
-    return f"{none}Listened{listening(checked)}{ago}."
+    return f"{none}Listened{listening(checked)}."
 
 
 def listening(checked: Mapping) -> str:
@@ -337,14 +355,6 @@ def _long(seconds: float) -> str:
     minutes, rest = divmod(round(seconds), 60)
     return " ".join(([f"{minutes} min"] if minutes else [])
                     + ([f"{rest} s"] if rest or not minutes else []))
-
-
-def _ago(at: float, now: float) -> str:
-    minutes = int((now - at) / 60)
-    if not 0 <= minutes < 7 * 1440:            # long ago, or a clock that was wrong
-        return "just now" if -10 <= minutes < 0 else f"on {day(at, now)}"
-    return "just now" if not minutes else f"{minutes} min ago" if minutes < 60 else \
-        f"{minutes // 60} h ago" if minutes < 1440 else f"{minutes // 1440} d ago"
 
 
 # --------------------------------------------------------------------------- around the doors
