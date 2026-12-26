@@ -266,14 +266,19 @@ class Noise:
         self._used = (0.0, 0.0)                                   # n and size of the last matrix
         self._over = 1.0                                          # see white()
 
-    def add(self, at: float, rest: np.ndarray, first: float, white: np.ndarray) -> None:
+    def add(self, at: float, rest: np.ndarray, first: float, white: np.ndarray,
+            strong: np.ndarray) -> None:
         """``rest``: some seconds, from :func:`between`; ``first``: the variance that is supposed
-        as long as no calm is known; ``white``: the matrix in use."""
+        as long as no calm is known; ``white``: the matrix in use; ``strong``: the strength of the
+        carriers, and with it the one direction in which a faulty gain shows. How large the noise
+        is in all others does not depend on it."""
         if self._begun is None:
             self._begun = at
         while self._young and at - self._young[0][0] >= QUICK_S:
             self._learn(self._young.popleft()[1])
-        much = float(np.mean(rest * rest)) + 1e-30
+        gain = rest @ strong
+        much = float((np.sum(rest * rest) - gain @ gain / (strong @ strong + 1e-30))
+                     / (rest.size - len(rest))) + 1e-30
         self._blocks.append((at, much))
         while self._blocks and at - self._blocks[0][0] > CALM_S:
             self._blocks.popleft()
@@ -427,6 +432,7 @@ class _Line:
         self.slow, self.noise = _Slow(), Noise()
         self.still = np.ones(CARRIERS, np.complex64)
         self.turned = self.still                                   # its phase alone, to be taken out
+        self.strong_way = np.zeros(CHANNELS)                       # the direction of its strength
         self.white = self.back = np.eye(CHANNELS, dtype=np.float32)
         self.first = 1e-30                                         # noise by the rough part ...
         self.rough: List[float] = []                               # ... of each of the last waves
@@ -538,7 +544,8 @@ class _Line:
         gains.learn(self.agc[begin:], a)
         close = t[2:] - t[:-2] < 2.0
         if np.count_nonzero(close) >= BLOCK_N // 2:
-            self.noise.add(now, between(t, self._plain(a))[close], self.first, self.white)
+            self.noise.add(now, between(t, self._plain(a))[close], self.first, self.white,
+                           self.strong_way)
 
     def _watch(self, t: np.ndarray, strange: np.ndarray) -> None:
         """Does the still picture explain anything any more?"""
@@ -611,9 +618,8 @@ class _Line:
         """Another picture, or only another matrix, and all values that are remembered with it."""
         old, self.still = self.still, still
         self.turned = still.conj() / np.maximum(np.abs(still), 1e-9)
-        told = GAIN * self.told
-        self.white, self.back = self.noise.white(
-            self.first, np.r_[told * np.abs(still), np.zeros(CARRIERS)])
+        self.strong_way = np.r_[np.abs(still), np.zeros(CARRIERS, np.float32)]
+        self.white, self.back = self.noise.white(self.first, GAIN * self.told * self.strong_way)
         power = float(np.sum(np.abs(still) ** 2))
         noise = CHANNELS * (self.noise.each or self.first)
         self.heat = noise / (noise + power)                        # share of a wave that is noise
