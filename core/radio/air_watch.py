@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from core.radio import air_model, air_rules
+from core.radio.air_closer import Closer
 from core.radio.air_rules import CHANNELS, Label, Row
 
 LETTERS = "0123456789ABCDEFGHIJK"          # one for each 5 % of the looks; 20 looks make a row
@@ -82,6 +83,7 @@ class Watch:
 
     def _forget(self) -> None:
         """What belongs to one start."""
+        self.closer = Closer()
         self._first: List[Row] = []
         self._usual: Optional[air_rules.Window] = None         # ... added up, when complete
         self._then: Set[_Key] = set()                          # names of the first rows ...
@@ -94,6 +96,7 @@ class Watch:
         self._rows: Deque[Row] = deque(maxlen=WINDOW)
         self._count = 0
         self._names = air_rules.Names()
+        self.closer.end()
         self._shown: Dict[_Key, Label] = {}
         self._moving: Dict[_Key, int] = {}                     # judgements that saw it elsewhere
         self._judged = ""                                      # the reason of the last judgement
@@ -127,13 +130,18 @@ class Watch:
             self._line = at
         self._rows.append(row)
         self._count += 1
+        oven = self.closer.add(row, known, model, at)
+        if oven:
+            self._names.vouch(oven)
         if len(self._first) < FIRST:
             self._first.append(row)
             if len(self._first) == FIRST:
                 w = self._usual = air_rules.add_up(self._first)
                 self.start = _text([s if n else None for s, n in zip(w.share, w.looks)])
-        if self._count >= air_rules.MIN_ROWS and self._count % 2 == 0:
+        if self._count >= air_rules.MIN_ROWS and (self._count % 2 == 0 or oven):
             self._judge(known, model)
+        else:
+            self.closer.suspect(list(self._rows), known, at)
 
     # --- judging --------------------------------------------------------------
     def _judge(self, known: Sequence[int], model: Optional[air_model.Model]) -> None:
@@ -143,9 +151,13 @@ class Watch:
             self._rows.extend(rows[-air_rules.GONE:])
             self._count = len(self._rows)
             return
-        reason, found = air_rules.verdict(rows, known)
+        reason, found = air_rules.verdict(rows, known, beat=self.closer.beat)
         self.signals = air_rules.signals(rows[-air_rules.MAX_ROWS:])
-        found = self._one_each(air_model.settle(found, rows, model))
+        found = air_model.settle(found, rows, model)
+        if any(r.split for r in rows[-air_rules.MAX_ROWS:]):
+            found = [x for x in self.closer.settle(found)      # no first name before the look is over
+                     if _key(x) in self._shown or not self.closer.open(x)]
+        found = self._one_each(found)
         busier = self._busier(rows) if reason in ("", "one", "full") else None
         if busier:
             found.append(Label(_NEW, air_rules.MAYBE, *busier))

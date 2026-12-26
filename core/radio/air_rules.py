@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from operator import mul
-from typing import Any, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Set, Tuple
 
 RULES = 2                           # grows when a rule changes: a trained model fits one version
 CHANNELS = 84                       # 2400 to 2483 MHz
@@ -516,10 +516,26 @@ def whispers(w: Window, blocks: Sequence[Block], known: Sequence[int],
     return out
 
 
-def judge(rows: Sequence[Row], known: Sequence[int] = (),
-          usual: float = .0008) -> Optional[Judgement]:
+def patches(rows: Sequence[Row]) -> List[Block]:
+    """What stands out in these rows now, without names. Nothing when the whole band is lit, or
+    when the beat of the mains could not show in whole sweeps either."""
+    w = add_up(rows)
+    if w is None or len(w.heard) < 70 or not beat_shows(PASSES, rows[-1].channels) \
+            or everything(w):
+        return []
+    s = smooth(w)
+    return [b for b in find_blocks(w, s, quantile([s[c] for c in w.heard], .25)) if b.idle < GONE]
+
+
+# what is known otherwise about the beat of a patch: (patch, known channels, number of rows)
+Beat = Callable[[Block, Sequence[int], int], Optional[float]]
+
+
+def judge(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008,
+          beat: Optional[Beat] = None) -> Optional[Judgement]:
     """Names for a window of rows. ``known``: Wi-Fi channels on which another ear has really read
-    an access point lately. ``usual``: stray hits per look that are normal at this place."""
+    an access point lately. ``usual``: stray hits per look that are normal at this place.
+    ``beat``: asked for every patch when it does not show in these rows because they are split."""
     w = add_up(rows)
     if w is None or len(w.heard) < 70:
         return None
@@ -529,6 +545,9 @@ def judge(rows: Sequence[Row], known: Sequence[int] = (),
     blocks = find_blocks(w, s, floor)
     if full:                                                # then only what rises clearly above it
         blocks = [b for b in blocks if b.top >= max(3 * floor, floor + .15)]
+    elif beat and any(r.split for r in rows) and beat_shows(rows[-1].n, rows[-1].channels):
+        for b in blocks:
+            b.beat = beat(b, known, len(rows)) if b.idle < GONE else None
     labels = [name_block(b, known, len(rows)) for b in blocks]
     now = [i for i, b in enumerate(blocks) if b.idle < GONE]
     labels, blocks_now = [labels[i] for i in now], [blocks[i] for i in now]
@@ -560,8 +579,8 @@ def judge(rows: Sequence[Row], known: Sequence[int] = (),
     return Judgement(labels, blocks, rest, floor, w.own)
 
 
-def verdict(rows: Sequence[Row], known: Sequence[int] = (),
-            usual: float = .0008) -> Tuple[str, List[Label]]:
+def verdict(rows: Sequence[Row], known: Sequence[int] = (), usual: float = .0008,
+            beat: Optional[Beat] = None) -> Tuple[str, List[Label]]:
     """What may be said about these rows: (reason, labels). The reason is '' when the labels speak
     for themselves, 'one' when they rest on one radio only; with any other there are no labels:
     'few' too few rows or channels · 'disagree', 'deaf' the radios are not to be believed ·
@@ -572,7 +591,7 @@ def verdict(rows: Sequence[Row], known: Sequence[int] = (),
     state = radios(rows)
     if state in ("disagree", "deaf"):
         return state, []
-    j = judge(rows[-MAX_ROWS:], known, usual)
+    j = judge(rows[-MAX_ROWS:], known, usual, beat)
     if j is None:
         return "few", []
     if any(x.kind == "everything" for x in j.labels):
@@ -620,6 +639,10 @@ class Names:
             if sure:
                 out.append(replace(x, sure=sure))
         return out
+
+    def vouch(self, x: Label) -> None:
+        """Another judgement has made sure of this name: it need not wait for a second one."""
+        self._last = [[*old, x] for old in (self._last or [[]])]
 
     def clear(self) -> None:
         self._last = []

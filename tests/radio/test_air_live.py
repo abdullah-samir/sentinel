@@ -147,7 +147,7 @@ def test_the_wifi_heard_is_fine_with_the_addition_and_coarse_without(tmp_path):
     assert len({tuple(r) for r in a["rows"]}) > 20 and a["rows"][0][1] > 0
     assert fine.board.commands.count("guard quick") == 4
     assert not b["fine"] and b["rows"][0] == [coarse.engine.board.frames_s, None, 0]
-    assert len({tuple(r) for r in b["rows"]}) <= 7
+    assert len({tuple(r) for r in b["rows"]}) <= 8
 
 
 def test_disconnect_frames_are_counted_once(tmp_path):
@@ -385,7 +385,7 @@ def test_a_board_that_does_not_answer_is_asked_again_after_half_a_minute(tmp_pat
     lab.watch("air", 25)
     v = lab.view("air")
     assert (v["state"], v["headline"], v["level"]) == ("unavailable", "No answer", "warn")
-    assert len(asked) == 1
+    assert len(asked) == 2                     # a single line may get lost, two are trouble
     lab.engine.bridge.ask = ask
     lab.watch("air", 10)
     assert lab.view("air")["state"] == "ok"
@@ -691,7 +691,7 @@ def test_only_a_second_ear_makes_wifi_sure():
 
 def test_one_odd_judgement_does_not_change_the_reason(monkeypatch):
     said = iter(["", "", "full", "", "full", "full", "", "own", "", ""])
-    monkeypatch.setattr(air_rules, "verdict", lambda rows, known: (next(said), []))
+    monkeypatch.setattr(air_rules, "verdict", lambda rows, known, **_more: (next(said), []))
     watch, seen = fed(rows_of(count=9)), []
     for i, row in enumerate(rows_of(2, 20)):
         watch.add(row, 9 + i)

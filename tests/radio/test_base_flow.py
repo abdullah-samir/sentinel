@@ -359,3 +359,57 @@ def test_frames_a_second_need_no_addition(tmp_path):
     lab.board.silent = True
     lab.run(20)
     assert board.frames_s is None
+
+
+# --------------------------------------------------------------------------- with real threads
+def test_the_real_bridge_the_real_engine_and_a_board_in_real_time(tmp_path, monkeypatch):
+    """Reader, engine and stream as in the dashboard; only the port is simulated. A few seconds."""
+    from core.radio.part_air import AirPart
+    from dashboard.esp_bridge import EspBridge
+    from tests.radio.air_frames import play
+
+    class Real(Engine):
+        scan_ = None
+
+        def _facts(self):
+            return self.known, self.home
+
+        def _running_scan(self):
+            return self.scan_
+
+    def until(ready, seconds=20.0):
+        end = time.monotonic() + seconds
+        while not ready() and time.monotonic() < end:
+            time.sleep(.02)
+        return ready()
+    board = sim.SimBoard(sim.Air(7), addition=True, now=time.time())
+    lab = type("Lab", (), {"air": board.air, "board": board})()
+    play(lab)
+    config = Config(root=tmp_path, esp_serial_port="/dev/simulated", esp_bridge_enabled=True)
+    bridge = EspBridge(config, serial_factory=lambda **how: sim.SimPort(board))
+    engine = Real(config, bridge, parts=[AirPart])
+    bridge.add_tap(engine.feed)
+    bridge.start()
+    engine.start()
+    try:
+        assert until(lambda: engine.board.addition is not None and engine.board.addition.on)
+        engine.watch("air")
+        assert engine.ask("air", "start").ok
+        assert until(lambda: ((engine.pulses.get("air") or {}).get("rate") or 0) > 2)
+        time.sleep(3)
+        air = engine.pulses["air"]
+        # the Pi may be busy with other tests: about nine a second when it is not
+        assert air["rate"] >= 3 and air["pace"] == "fast" and air["heard"]["fine"]
+        assert until(lambda: len(engine.pulses["air"]["rows"]) >= 2) and engine.quick
+        assert client.pulses(config)["air"]["flow"]["rows"]            # as the panel reads it
+        engine.scan_ = {"id": "x"}
+        assert until(lambda: engine.scan is not None)
+        time.sleep(.5)
+        asked = len(board.commands)
+        time.sleep(1.5)
+        assert len(board.commands) == asked            # a scan has the board for itself
+        assert engine.views["air"]["headline"] == "Paused by a scan"
+    finally:
+        engine.stop()
+        bridge.stop()
+    assert engine.views["air"]["active"]
