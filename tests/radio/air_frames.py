@@ -47,14 +47,15 @@ class Air:
         return bisect(_chances(round(min(1.0, share), 4), passes), self.random.random())
 
     def frame(self, passes: int = 10, *, download: Optional[int] = None, music: bool = False,
-              share: float = .6, oven: bool = False, steady: Optional[int] = None, full: Optional[float] = None,
-              quiet: bool = False, one_dead: bool = False, stuck: bool = False,
-              deaf: bool = False, narrow: bool = False, wide: bool = False,
+              share: float = .6, oven: bool = False, steady: Optional[int] = None,
+              full: Optional[float] = None, quiet: bool = False, one_dead: bool = False,
+              stuck: bool = False, deaf: bool = False, narrow: bool = False, wide: bool = False,
               own_wifi: bool = True, at: Optional[float] = None,
               **damage: Any) -> Dict[str, Any]:
-        """One sweep (begun at the second ``at``) of an ordinary evening, and with it: a big ``download`` on this Wi-Fi
-        channel in this ``share`` of the looks, ``music`` over Bluetooth, an ``oven``, a ``steady`` sender at so many MHz,
-        energy on the ``full`` band in this share of the looks. ``quiet``: not even the evening.
+        """One sweep (begun at the second ``at``) of an ordinary evening, and with it: a big
+        ``download`` on this Wi-Fi channel in this ``share`` of the looks, ``music`` over
+        Bluetooth, an ``oven``, a ``steady`` sender at so many MHz, energy on the ``full`` band
+        in this share of the looks. ``quiet``: not even the evening.
         The radios: ``one_dead`` does not answer, one is ``stuck`` at "yes", both are ``deaf``.
         The board's setting: ``narrow`` (three channels) or ``wide`` (100 channels). Anything
         else replaces a field of the finished frame."""

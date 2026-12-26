@@ -158,7 +158,8 @@ class Watch:
         self.signals = air_rules.signals(rows[-air_rules.MAX_ROWS:])
         found = air_model.settle(found, rows, model)
         if any(r.split for r in rows[-air_rules.MAX_ROWS:]):
-            found = [x for x in self.closer.settle(found)      # no first name before the look is over
+            # what is being looked at gets no first name before the look is over
+            found = [x for x in self.closer.settle(found)
                      if _key(x) in self._shown or not self.closer.open(x)]
         found = self._one_each(found)
         busier = self._busier(rows) if reason in ("", "one", "full") else None

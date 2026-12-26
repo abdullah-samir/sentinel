@@ -6,8 +6,8 @@ It has three paces. *Fast*: one pass after the other, for a picture that moves (
 makes nine a second in calm air and three when much is on the air, because the answer needs its
 time on the line (11 bytes a millisecond). The engine adds ten of them up to a row, and those are
 judged. *Close*: whole sweeps of ten passes back to back, where single ones say too little or take
-too long, and when another feature sweeps as well. *Slow*: one such sweep a second, for examples, and when the board needs its strength for
-something else: what it did before comes first.
+too long, and when another feature sweeps as well. *Slow*: one such sweep a second, for examples,
+and when the board needs its strength for something else: what it did before comes first.
 
 Only a person starts it (``start``), and it ends by itself: when nobody looks any more, after an
 hour, or when the board suffers from it. It gives way to a scan and to every feature that
@@ -42,10 +42,9 @@ log = logging.getLogger("sentinel.radio")
 EVERY = 1.0                                # seconds from one question to the next when it is slow
 FLOW, HEARD = 120, 300                     # tenths of a second that are shown: 12 s and 30 s
 RATE = 3.0                                 # seconds over which the sweeps are counted
-EACH = 0.36                                # single sweeps that take longer are no gain (0.14 to 0.35 s
-#                                            is ordinary air, 0.5 a band that is full) ...
-WHOLE, WHOLE_MOST = 10.0, 60.0             # ... so for so long whole ones are asked for; longer
-#                                            when the next try is no better
+EACH = 0.36                                # single sweeps that take longer are no gain. In ordinary
+#                                            air 0.14 to 0.35, in a full band 0.5: whole ones are
+WHOLE, WHOLE_MOST = 10.0, 60.0             # ... asked for so long, longer when that happens again
 SHARED = 5.0                               # two sweeps of others in this time: they need the radios
 SPARED = 600.0                             # the board suffers: so long the picture is slow
 LATE = 7.0                                 # from one heartbeat to the next; they come every 5 s
