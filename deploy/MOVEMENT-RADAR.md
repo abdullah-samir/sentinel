@@ -73,8 +73,9 @@ Tell the people there that it is on.
   of all devices, directions, clouds, places, phones, people. That shows that the rules hold together,
   not how often they are right in your house.
 - In the invented rooms a cloud lay on the side of a person in nearly every second that it was
-  there, and never showed more places than people. The number of places was often too small. Of five
-  invented places the examination for 0, 1, 2 and 3 people was passed in none or few: that is what it is for.
+  there, and never showed more places than people. The number of places was often too small. In
+  none of eight invented places the examination for 0, 1, 2 and 3 people was passed, for 0 and 1 in six
+  of ten. That is what it is for.
 
 Try it like this: *Look round*, then walk about with your phone in your hand. The cloud should be on
 your side in more than two of three seconds, and stay away for an hour when nobody is there.
