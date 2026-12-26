@@ -25,7 +25,7 @@ SOURCES = os.path.join(os.path.dirname(HERE), "src")
 FRAMEWORK = "framework-arduinoespressif32"
 LIBRARIES = "framework-arduinoespressif32-esp32s3-libs"
 TOOLCHAIN = "toolchain-xtensa-esp-elf"
-OWN_FLAGS = ["-O2", "-std=gnu++17", "-fno-exceptions", "-fno-rtti",
+OWN_FLAGS = ["-Os", "-std=gnu++17", "-fno-exceptions", "-fno-rtti",
              "-fstack-usage", "-fcallgraph-info=su", "-Wall", "-Wextra", "-Werror"]
 
 

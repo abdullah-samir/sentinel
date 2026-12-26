@@ -16,7 +16,7 @@ from build import Joined, picture, sizes
 from chip import NO_BRAKE, Chip, lines
 
 FIXED = (".dram0.data", ".dram0.bss", ".noinit", ".iram0.text", ".iram0.bss")
-FIXED_MOST = 5632
+FIXED_MOST = 10240
 TABLES_MOST = 20 * 1024                    # the one block of the first "guard on"
 # Under a call of the old program lie at most 64 bytes of ours: join/check.py proves that from the
 # finished program (48). What is measured here is the lowest mark of a task's stack, and in it is

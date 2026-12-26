@@ -34,6 +34,7 @@ static void obey(const std::string& text, uint32_t now) {
     talk.follow(radio, now);
   }
   if (c.verb == Verb::TRACK_OFF) radio.follow.on = 0;
+  if (c.verb == Verb::QUICK) talk.quick(radio, now);
   if (c.verb == Verb::MOTION && c.named) {
     memcpy(radio.wave_from, c.mac, 6);
     radio.wave_on = 1;
@@ -85,7 +86,9 @@ static void speak(uint32_t now) {
     s.seen = radio.c.seen - radio.c.shed;
     s.lost = radio.c.shed;
     s.free = 150000;
-    s.cb = 9;
+    s.temp = 53;
+    s.cycles = 240;
+    s.took = {0, 9 * 240, 100 * 3 * 240, 100, 0};
     s.stack = 1500;
     s.idle = 91;
     s.track = radio.follow.on ? radio.follow.mac : nullptr;
@@ -153,7 +156,7 @@ int main(int count, char** word) {
       end = ms + rest;
     }
     if (ms % 10 == 0 && radio.wave_on) talk.moving.gather(radio);
-    if (ms % 50 == 0) talk.listen(radio, now, true, 6, 7);
+    if (ms % 10 == 0) { talk.temp = 53; talk.listen(radio, now, true, 6, 7); }
     speak(now);
   }
   return 0;

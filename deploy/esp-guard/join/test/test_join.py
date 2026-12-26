@@ -32,6 +32,7 @@ spec.loader.exec_module(check)
 SCRIPT = """
 ENTRY(start)
 SECTIONS {
+  .iram0.text 0x40374000 : { *(.iram1 .iram1.*) }
   .flash.text 0x42000020 : { *(.literal .literal.* .text .text.*) }
   .flash.rodata 0x3c030020 : { *(.rodata .rodata.*) }
   .init_array 0x3c03f000 : { KEEP(*(.init_array .init_array.* .ctors .ctors.*)) }
@@ -63,8 +64,11 @@ void loop(void) { quokka_console(2); }
 """
 
 
+INSIDE = '__attribute__((noinline, section(".iram1.guard")))'       # not in the flash
+
+
 def addition(more: str = "", joint: str = "", frame: str = "", start: str = "",
-             swallows: str = "") -> str:
+             swallows: str = "", wave: str = "") -> str:
     """The addition in small. The texts are put in: before everything, into each joint, into the
     callback, into the start; `swallows` is a joint that does not hand on what it gets."""
     text = "static volatile int seen;\n" + more + "\n"
@@ -76,8 +80,8 @@ int __wrap_{name}(int a) {{ {joint} int r = {real}; seen = r; return r; }}
 """
     return text + f"""
 __attribute__((noinline)) static int file_write(int a) {{ return __real_uart_write_bytes(a); }}
-__attribute__((noinline)) static void on_frame(int a) {{ {frame} seen = seen + a; }}
-__attribute__((noinline)) static void on_wave(int a) {{ seen = seen - a; }}
+{INSIDE} static void on_frame(int a) {{ {frame} seen = seen + a; }}
+{INSIDE} static void on_wave(int a) {{ {wave} seen = seen - a; }}
 static void (*volatile hands[2])(int) = {{on_frame, on_wave}};
 static int (*volatile table)(int) = file_write;
 void __real_app_main(void);
@@ -103,6 +107,7 @@ class World:
         self.known = {
             "packages": {"tools": "1"},
             "inside": {"uart_driver_delete": ["uart_driver_install"]},
+            "used": {}, "registers": {},
             "around_the_line": ["UART0"],
             "around_the_radio": ["ppRegisterPromisRxCallback"]}
 
@@ -185,6 +190,7 @@ def test_a_program_joined_rightly_is_proven(world, capsys):
     assert "Every joint holds. This program may be written to the board." in screen
     assert "uart_tx_chars: used by 1 part of the program, always through us." in screen
     assert "5 of 17 joints are in use" in screen
+    assert "No frame waits for the flash: 2 functions on its way" in screen
     assert "quokka" not in screen and "main.o" in world.private()
     for file in ("private.txt", "before.json"):
         assert (world.root / file).stat().st_mode & 0o777 == 0o600
@@ -346,8 +352,8 @@ def test_code_that_runs_before_the_program(world, capsys):
 
 
 FILL = "volatile char room[{0}]; for (int i = 0; i < {0}; i++) room[i] = a;"
-DEEP = "__attribute__((noinline)) static void deep(int a) { " + FILL.format(340) + " }"
-AGAIN = """__attribute__((noinline)) static int again(int a) {
+DEEP = INSIDE + " static void deep(int a) { " + FILL.format(340) + " }"
+AGAIN = INSIDE + """ static int again(int a) {
   volatile int b = a; return a ? again(a - 2) + b : 0; }"""
 
 
@@ -368,6 +374,97 @@ def test_a_callback_under_another_name_is_not_guessed(world, capsys):
     world.guard = addition().replace("on_wave", "on_other")
     assert world.plain().joined().ask() == 1
     assert "not known: on_wave" in open_points(capsys)
+
+
+# --- no frame waits for the flash ---
+
+HELPER = "static int helper(int a) { seen = a * 3; return seen; }"
+FAR = "__attribute__((noinline)) " + HELPER
+NEAR = INSIDE + " " + HELPER
+
+
+def test_the_way_of_a_frame_may_have_helpers_in_the_internal_memory(world, capsys):
+    world.guard = addition(NEAR, frame="a = helper(a);", wave="a = helper(a + 1);")
+    assert world.plain().joined().ask() == 0
+    assert "the flash: 3 functions on its way, all in the internal" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    ({"more": FAR, "frame": "a = helper(a);"}, "on_frame goes to helper in the flash"),
+    ({"more": FAR, "wave": "a = helper(a);"}, "on_wave goes to helper in the flash"),
+    # one step further on
+    ({"more": FAR + INSIDE + " static int between(int a) { return helper(a) + 1; }",
+      "frame": "a = between(a);"}, "between goes to helper in the flash"),
+    # only on a way that no usual frame takes
+    ({"more": FAR, "frame": "if (a == 77) a = helper(a);"}, "on_frame goes to helper"),
+    # not code but a table, as a switch or a text needs it
+    ({"more": "static const int primes[] = {2, 3, 5, 7, 11, 13, 17, 19};",
+      "frame": "a = primes[a & 7];"}, "in the flash"),
+    # a goal that stands only in a register
+    ({"more": "static int (*volatile hidden)(int);" + INSIDE
+      + " static int between(int a) { return hidden(a) + 1; }", "frame": "a = between(a);"},
+     "between calls something that cannot be seen"),
+    ({"more": "static int (*volatile hidden)(int);", "wave": "a = hidden(a);"},
+     "on_wave calls something that cannot be seen"),
+])
+def test_one_step_of_the_way_in_the_flash_is_found(world, capsys, change, said):
+    world.guard = addition(**change)
+    assert world.plain().joined().ask() == 1
+    points = open_points(capsys)
+    assert "A frame would have to wait for the flash" in points and said in points
+
+
+def test_a_callback_in_the_flash_is_found(world, capsys):
+    world.guard = addition().replace(INSIDE + " static void on_wave",
+                                     "__attribute__((noinline)) static void on_wave")
+    assert world.plain().joined().ask() == 1
+    assert "on_wave lies in the flash" in open_points(capsys)
+
+
+def test_a_function_of_the_system_that_leads_into_the_flash(world, capsys):
+    """Itself it lies in the internal memory, but what it calls does not."""
+    world.system += INSIDE + " int ticks(int a) { return esp_wifi_set_csi(a) + 1; }\n"
+    world.project = "int ticks(int);" + world.project.replace("kept(3)", "kept(ticks(3))")
+    world.guard = addition("int ticks(int);", frame="a = ticks(a);")
+    world.known["inside"]["esp_wifi_set_csi"] = ["ticks"]
+    assert world.plain().joined().ask() == 1
+    assert "something that is not ours goes to something that is not ours in the flash" \
+        in open_points(capsys)
+    assert "ticks goes to" in world.private() and "esp_wifi_set_csi" in world.private()
+
+
+@pytest.mark.parametrize(("name", "answer"), [("brake", 0), ("breaks", 1)])
+def test_the_rare_way_into_the_flash_has_one_name(world, capsys, name, answer):
+    world.guard = addition(FAR.replace("helper", name), frame=f"if (a == 77) {name}(a);")
+    assert world.plain().joined().ask() == answer
+
+
+# --- what our part asks the system for ---
+
+def test_the_words_of_the_chip_must_lie_in_the_chip(world, capsys):
+    """The emulator's stand-in brings its own ones; no program for the board may."""
+    world.known["registers"] = {"SENS": "0x60008800"}
+    world.project = "int SENS = 5;" + world.project.replace("kept(3)", "kept(SENS)")
+    assert world.plain().joined().ask() == 1
+    assert "asks the system for: SENS" in open_points(capsys)
+
+
+@pytest.mark.parametrize("whose", ["system", "project"])
+def test_what_our_part_asks_for_is_what_was_examined(world, capsys, whose):
+    body = "int warm(int a) { return a + 5; }\n"
+    if whose == "system":
+        world.system += body
+    else:
+        world.project += body
+    world.project = "int warm(int);" + world.project.replace("kept(3)", "kept(warm(3))")
+    world.guard = addition("int warm(int);", start="seen = warm(1);")
+    world.plain()
+    world.known["used"] = {"libsystem.a": {"sha256": ["0", check.checksum(world.library)],
+                                           "names": ["warm"]}}
+    assert world.joined().ask() == (0 if whose == "system" else 1)
+    assert whose == "system" or "asks the system for: warm" in open_points(capsys)
+    world.known["used"]["libsystem.a"]["sha256"] = ["0"]
+    assert world.ask() == 2
 
 
 # --- everything that is not ours ---
@@ -397,9 +494,9 @@ def test_another_part_of_the_project_is_not_as_before(world, capsys, what):
 
 
 def test_too_much_fixed_memory(world, capsys):
-    world.guard = addition("static volatile char room[6000];", start="room[seen] = room[5999];")
+    world.guard = addition("static volatile char room[11000];", start="room[seen] = room[10999];")
     assert world.plain().joined().ask() == 1
-    assert "bytes of fixed memory, only 5632 are allowed" in open_points(capsys)
+    assert "bytes of fixed memory, only 10240 are allowed" in open_points(capsys)
 
 
 def test_the_file_for_the_board_is_another_program(world, capsys):

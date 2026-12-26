@@ -19,10 +19,11 @@ struct Life {
   double lost = 0;
   uint32_t devices = 12, points = 3;
   double rate = 60;
-  bool track = false, motion = false, storm = false, deaf = false, moves = false;
+  bool track = false, motion = false, storm = false, deaf = false, moves = false, quick = false;
 };
 struct Totals {
-  long lines[8] = {}, bytes = 0, lost = 0, mgmt = 0, data = 0, worst = 0;
+  long lines[9] = {}, bytes = 0, lost = 0, mgmt = 0, data = 0, worst = 0;
+  long moving = 0, longest = 0;                           // frames in the live lines; widest one
   std::map<std::string, long> told;
 };
 
@@ -50,6 +51,8 @@ static Totals live(const Life& l) {
     talk.follow(radio, ms_of(now));
   }
   if (l.motion) { put_mac(radio.wave_from, 1); radio.wave_on = 1; talk.waves(radio, ms_of(now)); }
+  if (l.quick) talk.quick(radio, ms_of(now));
+  double asked = now;
   Pace pace;
   int number = 0, channel = 6;
   uint32_t slot = 0;
@@ -96,7 +99,8 @@ static Totals live(const Life& l) {
     }
     if (l.motion) talk.moving.gather(radio);
     talk.listen(radio, ms, hearing, static_cast<uint8_t>(channel), 7);
-    double sleep = 50;
+    if (l.quick && now - asked >= 8000) { talk.quick(radio, ms); asked = now; }
+    double sleep = talk.rest(ms, 50);
     if (!pace.may(ms)) sleep = std::min(50u, pace.wait(ms));
     else {
       const int n = talk.next(radio, ms, static_cast<uint64_t>(now), false, out);
@@ -124,6 +128,11 @@ static Totals live(const Life& l) {
             CHECK(field("ms") >= 5000 && (field("ms") < 12000 || l.lost > .1), "%s: %ld ms", l.name,
                 field("ms"));
           }
+          if (talk.what == Say::LIVE) {
+            t.moving += field("m") + field("d");
+            t.longest = std::max(t.longest, field("ms"));
+            CHECK(n <= 100, "%s: a live line of %d bytes", l.name, n);
+          }
           size_t at = talk.what == Say::ROSTER ? text.find("{\"mac\"") : std::string::npos;
           for (; at != std::string::npos; at = text.find("{\"mac\"", at + 1))
             t.told[text.substr(at + 8, 17)] += field("n", at);
@@ -141,6 +150,9 @@ static Totals live(const Life& l) {
   }
   CHECK(radio.c.shed == 0 && radio.c.mgmt == mgmt_there && radio.c.data == data_there, "%s",
       l.name);
+  if (l.quick && !l.deaf) CHECK(t.moving <= mgmt_there + data_there &&
+      mgmt_there + data_there - t.moving < l.rate + 60, "%s: %ld of %ld", l.name, t.moving,
+      mgmt_there + data_there);
   // What was told, and what cannot have been told yet, is what was there.
   if (!l.moves) {
     CHECK(t.mgmt <= mgmt_there && mgmt_there - t.mgmt < 60 * (l.points * 10 + l.rate),
@@ -168,6 +180,71 @@ static void look_at(const Life& l) {
   if (l.track && !l.lost) CHECK(count(Say::TRACK) > seconds * .95, "%s", l.name);
   if (l.storm) CHECK(count(Say::PROOF) >= l.hours * 55 * 8 * (1 - l.lost * 3), "%s", l.name);
   else CHECK(count(Say::PROOF) == 0, "%s", l.name);
+  if (!l.quick) { CHECK(count(Say::LIVE) == 0, "%s", l.name); return; }
+  // Ten a second, and nobody else has fewer lines for it.
+  Life calm = l; calm.quick = false;
+  const Totals before = live(calm);
+  printf("    live lines: %.1f a second, the longest over %ld ms\n",
+      static_cast<double>(count(Say::LIVE)) / seconds, t.longest);
+  CHECK(static_cast<double>(count(Say::LIVE)) > seconds * (l.lost || l.storm ? 6 : 9.3), "%s",
+      l.name);
+  // A line that cannot go out blocks everybody for up to two seconds, twice in a row now and then.
+  CHECK(t.longest < 1000 + (l.lost ? 4000 : 0), "%s: %ld ms", l.name, t.longest);
+  for (Say s : {Say::TRACK, Say::MOTION, Say::COUNT, Say::BEACONS, Say::PROOF, Say::ROSTER})
+    CHECK(count(s) >= before.lines[static_cast<int>(s)] * (l.lost ? .8 : .95) - 3,
+        "%s: kind %d %ld times, without the live lines %ld", l.name, static_cast<int>(s), count(s),
+        before.lines[static_cast<int>(s)]);
+}
+
+// ---- who is told in which place ----
+static uint32_t clock_ms;
+static void hear(const Bytes& f) {
+  clock_ms++;
+  const int kind = f[0] >> 2 & 3;
+  radio.frame(kind, {at_edge(f), clock_ms, clock_ms * 1000, static_cast<uint16_t>(f.size()), -60,
+      6});
+}
+
+// `guard quick` is over after 20 seconds, goes on when it is said again, ends with `guard on`,
+// and a board that does not hear says nothing instead of 0.
+static void a_picture_that_moves() {
+  radio.clear(1); talk = Talk{}; talk.begin(radio, 1000);
+  auto lines = [](uint32_t from, uint32_t to, bool hearing) {
+    int n = 0;
+    for (uint32_t ms = from; ms < to; ms += 10) {
+      talk.listen(radio, ms, hearing, 6, 7);
+      text.assign(out, static_cast<size_t>(talk.next(radio, ms, ms, false, out)));
+      if (talk.what == Say::NOTHING) continue;
+      if (talk.what == Say::LIVE) {
+        n++;
+        CHECK(field("ms") >= 100 && field("ms") <= 130 && field("m") == 0 && field("d") == 0 && field("c") == 0
+            && field("b") == 0 && text.find("\"k\"") == std::string::npos, "%s", text.c_str());
+      }
+      talk.went(radio, ms, 7);
+    }
+    return n;
+  };
+  CHECK(lines(1000, 6000, true) == 0);
+  talk.quick(radio, 6000);
+  const int first = lines(6000, 40000, true);
+  CHECK(first >= 185 && first <= 200, "%d lines", first);
+  talk.quick(radio, 40000); lines(40000, 55000, true); talk.quick(radio, 55000);
+  const int more = lines(55000, 90000, true);
+  CHECK(more >= 185 && more <= 200, "%d lines", more);
+  talk.quick(radio, 90000);
+  CHECK(lines(90000, 95000, false) == 0);
+  CHECK(lines(95000, 100000, true) >= 45);
+  talk.begin(radio, 100000);
+  CHECK(lines(100000, 110000, true) == 0);
+
+  // the numbers: a disconnect frame counts as management frame and in "k"
+  talk.begin(radio, clock_ms = 200000);
+  talk.quick(radio, clock_ms);
+  hear(mgmt(12, 7, 1, 1, 1)); hear(data_frame(7, 1, true)); hear(control(11, 1, 7, 100, 16));
+  talk.listen(radio, 200100, true, 6, 7);
+  text.assign(out, static_cast<size_t>(talk.next(radio, 200100, 200100, false, out)));
+  CHECK(text == "{\"t\":\"guard_live\",\"up\":200100,\"ms\":100,\"m\":1,\"d\":1,\"c\":1,\"b\":114,"
+      "\"k\":1}\n", "%s", text.c_str());
 }
 
 // following somebody who is silent; asking for frames when none is kept
@@ -193,14 +270,6 @@ static void nobody_there() {
   CHECK(!talk.answering() && !radio.frozen);
 }
 
-// ---- who is told in which place ----
-static uint32_t clock_ms;
-static void hear(const Bytes& f) {
-  clock_ms++;
-  const int kind = f[0] >> 2 & 3;
-  radio.frame(kind, {at_edge(f), clock_ms, clock_ms * 1000, static_cast<uint16_t>(f.size()), -60,
-      6});
-}
 static void search(uint32_t device) { hear(mgmt(4, UINT32_MAX, device, UINT32_MAX, 1, 4)); }
 static void call(uint32_t point) { hear(beacon(point, clock_ms * 1000ull, 1)); }
 static std::string roster() {                             // all its lines, all of them went out
@@ -334,7 +403,11 @@ int main() {
   wrap.from = 4294967296.0 - 900000;
   look_at(wrap);
   wrap.name = "across 24.8 days"; wrap.from = 2147483648.0 - 900000; look_at(wrap);
+  Life quick = l; quick.name = "a picture that moves"; quick.quick = true; look_at(quick);
+  full.name = "... with tables full, storm, track, motion"; full.quick = true; look_at(full);
+  quick.name = "... every 20th line cannot go out"; quick.lost = .05; look_at(quick);
   nobody_there();
+  a_picture_that_moves();
   a_place_with_256_owners();
   settled_after_it_was_told();
   back_after_it_was_pushed_out();
