@@ -13,7 +13,6 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_crc.h"
-#include "esp_rom_sys.h"
 #include "air.h"
 #include "radio.h"
 
@@ -65,10 +64,6 @@ class Voice : public Print {
       case 'p': ::printf("%.*s", static_cast<int>(n), s); break;
       case 'w': told(::write(fileno(stdout), s, n), n); break;
       case 'l': esp_log_write(ESP_LOG_ERROR, "stand-in", "%.*s", static_cast<int>(n), s); break;
-      // past every joint: straight from the chip's ROM
-      case 'e':
-        for (size_t i = 0; i < n; i++) esp_rom_printf("%c", s[i]);
-        break;
       default: told(Serial0.write(b, n), n);
     }
   }
@@ -88,7 +83,7 @@ volatile bool detecting = true;
 
 void detections(void*) {              // a second task on the other core, capitals only
   static const char* const kinds[] = {"DEAUTH_FLOOD_SRC", "BEACON_FLOOD", "EVIL_TWIN",
-      "BEACON_SSID_SPAM"};
+                                      "BEACON_SSID_SPAM"};
   Voice& out = *detectOut;
   for (uint32_t n = 0;;) {
     vTaskDelay(pdMS_TO_TICKS(scene.detect));
@@ -228,22 +223,18 @@ void answer(char* line) {
   } else if (c == "scan") sweep("scan_result", a ? a : 10, 1);
   else if (c == "search") sweep("search_result", a ? a : 10, 2);
   else if (c == "quiet") { detecting = a == 0; say("ack", "quiet", a); }
-  // now: frames while everything talks
-  else if (c == "flood") { airFlood(a, b); say("ack", "flood", a); }
+  else if (c == "flood") { airFlood(a, b); say("ack", "flood", a); }   // frames while all talks
   else if (c == "play") { airPlay(a); say("ack", "play", a); }
   else if (c == "wait") { while (airBusy()) delay(5); delay(20); say("ack", "wait", a); }
   else if (c == "wifi" && n > 1) {
     char text[120]; radioDo(w[1], n > 2 ? strtoul(w[2], nullptr, 0) : 0, text, sizeof text);
     lock(); out.print("{\"t\":\"wifi\","); out.print(text); out.print("}"); out.end(); unlock();
-  // answers when this time is over
-  } else if (c == "rest") restUntil = millis() + a;
-  // reads nothing in this time
-  else if (c == "busy") { delay(a); say("ack", "busy", a); }
+  } else if (c == "rest") restUntil = millis() + a;       // answers when this time is over
+  else if (c == "busy") { delay(a); say("ack", "busy", a); }   // reads nothing in this time
   else if (c == "end") sums();
   else if (c == "stacks") stacks();
   else if (c == "restart") ESP.restart();
   else if (c == "crash") *reinterpret_cast<volatile int*>(4) = a;
-  else if (c == "take") { void* volatile p = malloc(a); say("ack", "take", p ? 1 : 0); }
   else if (c == "port") {             // the console's line is closed and opened again
     lock();
     Serial0.flush();
