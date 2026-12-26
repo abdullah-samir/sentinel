@@ -74,7 +74,7 @@ class MotionPanel(RadioPart):
             now = pulse["now"]
         else:
             pulse = {}
-        return self._counting(now, to, m, pulse) if now in COUNTING else \
+        return self._counting(now, v, to, m, pulse) if now in COUNTING else \
             self._judging(now, v, m, pulse)
 
     # --- the four layouts -------------------------------------------------------
@@ -90,8 +90,10 @@ class MotionPanel(RadioPart):
         return [*out, parts.text("without", WITHOUT), *([parts.text("place", place)] if place
                                                         else [])]
 
-    def _counting(self, now: str, to: str, m: Model, pulse: dict) -> List[Block]:
+    def _counting(self, now: str, v: dict, to: str, m: Model, pulse: dict) -> List[Block]:
         word, sentence = COUNTDOWN[now]
+        if v.get("anew") is True:                   # something moved: the engine says what now
+            sentence = str(v.get("why") or sentence)
         left = number(pulse.get("left"))
         return [_count(word if pulse else READING[0], left, COUNTING[now]),
                 parts.text("how", sentence.format(to=to)),

@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from core.config import Config
-from core.radio.part_motion import ENDED, MotionPart
+from core.radio.part_motion import ANEW, ENDED, MotionPart
 from core.radio.parts import Answer, complete
 from display import preview, preview_radio_motion as made_up, radio_motion, radio_parts
 from display.gfx import CYAN, LINE, Canvas
@@ -125,6 +125,16 @@ def test_the_reason_and_the_row_that_helps_are_on_the_first_screen(to):
 @pytest.mark.parametrize("state", ["away", "away-access-point", "learning"])
 def test_the_countdown_and_what_to_do_are_on_the_first_screen(state):
     assert tops(blocks(shown(state)))["how"] <= Layout.window
+
+
+def test_who_is_still_about_reads_why_the_minute_began_anew():
+    headline, why = ANEW
+    quiet, waits = running("learning"), {**running("learning"), "headline": headline, "why": why,
+                                         "anew": True}
+    m = model(fakes.MODEL, waits, pulse("learning", 40, 58))
+    assert why in words(m) and "0:58" in words(m)
+    assert tops(blocks(m))["how"] <= Layout.window
+    assert why not in words(model(fakes.MODEL, quiet, pulse("learning", 40, 58)))
 
 
 def test_what_cannot_be_switched_on_now_has_no_row_but_says_why():
