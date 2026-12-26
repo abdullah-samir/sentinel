@@ -695,9 +695,9 @@ def test_whole_way_and_back_twice(lab_with_build):
     assert all(p.stat().st_mode & 0o077 == 0 for p in lab.private.rglob("*"))
     # the port is given back, and no scan is kept away any longer
     assert not (lab.root / "data/state/serial_wanted.json").exists()
-    for _ in range(2):
+    for end in ("Your old program runs again", "The board already starts your own program"):
         code, said = lab.back()
-        assert code == 0 and said.endswith("Your old program runs again: heartbeat seen.")
+        assert code == 0 and said.endswith(f"{end}: heartbeat seen.")
         assert lab.mode() == "old"
         assert lab.chip()[SWITCH_AT:SWITCH_AT + 0x2000] == before[SWITCH_AT:SWITCH_AT + 0x2000]
 
@@ -1320,7 +1320,8 @@ def test_back_after_the_owners_own_upload(lab):
     chip[SWITCH_AT:SWITCH_AT + 0x2000] = row(1) + b"\xff" * 0x1000
     lab.flash(bytes(chip))
     code, said = lab.back()
-    assert code == 0 and lab.chip()[OLD_AT:OLD_AT + 4096] == bytes(chip[OLD_AT:OLD_AT + 4096])
+    assert code == 0 and "already starts your own program" in said and "old" not in said
+    assert lab.chip()[OLD_AT:OLD_AT + 4096] == bytes(chip[OLD_AT:OLD_AT + 4096])
 
 
 def test_back_with_everything_asks_a_person(lab):

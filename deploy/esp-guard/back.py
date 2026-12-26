@@ -561,7 +561,8 @@ def says_yes(ask: Callable[[], str]) -> bool:
 
 def go_back(folder: Folder, chip: Chip, board: dict, say: Callable[[str], None]) -> None:
     old = checked(folder, board, "old_switch")
-    if not chip.same([(board["switch_at"], old)]):
+    already = chip.same([(board["switch_at"], old)])  # the second time, or after your own upload
+    if not already:
         new = checked(folder, board, "new")
         if not chip.same([(board["place_at"], new)]):
             runs = runs_again(chip.port, 30)
@@ -570,7 +571,8 @@ def go_back(folder: Folder, chip: Chip, board: dict, say: Callable[[str], None])
         say("Switching back to your own program.")
     if not switch_back(chip, folder, board):
         raise Stop("I do not hear your board now. " + CABLE)
-    say("Your old program runs again: heartbeat seen.")
+    say("The board already starts your own program: heartbeat seen." if already
+        else "Your old program runs again: heartbeat seen.")
 
 
 def everything_back(folder: Folder, chip: Chip, board: dict, seen: Seen,

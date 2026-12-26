@@ -50,8 +50,8 @@ back, also without the Pi. If anything is not as before, the kit puts it back by
     ~/sentinel-board/back
 
 Asks nothing, takes a minute, works at any time and as often as you like. It needs no project, no
-network, no dashboard. If the power goes meanwhile, your own program starts. Do it once after the first installation, then install again: then you know
-that it works.
+network, no dashboard. If the power goes meanwhile, your own program starts. Do it once after the
+first installation, then install again: then you know that it works.
 
     ~/sentinel-board/back --everything
 
