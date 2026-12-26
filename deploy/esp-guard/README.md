@@ -36,7 +36,7 @@ command again shows it to you again.
 | 3 | makes a complete copy of its memory and checks it | is with the kit, about 5 minutes |
 | 4 | builds your project twice: as it is, then with the addition | works as always, up to 15 minutes |
 | 5 | checks that nothing of your program was changed | works as always |
-| | **the question: only `yes` goes on** | |
+| | **the question: only `yes`, typed after it appears, goes on** | |
 | 6 | writes the new program beside yours | is with the kit |
 | 7 | tries it for eight minutes and compares it with step 2 | is with the kit |
 
@@ -50,7 +50,7 @@ back, also without the Pi. If anything is not as before, the kit puts it back by
     ~/sentinel-board/back
 
 Asks nothing, takes a minute, works at any time and as often as you like. It needs no project, no
-network, no dashboard. Do it once after the first installation, then install again: then you know
+network, no dashboard. If the power goes meanwhile, your own program starts. Do it once after the first installation, then install again: then you know
 that it works.
 
     ~/sentinel-board/back --everything
@@ -80,6 +80,7 @@ If nothing helps, pull the cable of the board and plug it in again.
 | The new program did not work as it should: ... | your old one runs again. The reason stands there; more in `log.txt` and `trial.txt` |
 | Last time it stopped ... | power or the process was gone. The kit puts things in order first, then begins again |
 | Note: ... single lines may get mixed | your program also writes to the line in a way the kit cannot see. Harmless |
+| A file in ~/sentinel-board is damaged or gone | nothing was changed. To get your own program back, write your project to the board in your usual way; that removes the addition. Then start the kit again: it makes a new copy |
 | I do not hear your board now | pull its cable, plug it in again, wait a minute, start `~/sentinel-board/back` |
 
 ## Your own next version

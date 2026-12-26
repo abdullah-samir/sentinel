@@ -40,6 +40,8 @@ Only the recordings are made by a clock that counts instructions (`compare.calm`
   the finished program and the trial on the board can tell.
 - Wi-Fi reception, wave data, the native USB port, the nRF24 radios: the emulator has none of them. The invented driver
   behaves as the real one was *read* in its library, not as it was seen to run.
+- Every wrong memory access. The address sanitizer does not start on this Pi. The `host` tests use the checks for undefined
+  behaviour, bounds and object sizes instead, and frames that end where a page ends.
 - Time, watchdogs, current. The emulator's clock depends on how busy the Pi is, so nothing here is judged by time. How long an
   old write waits is computed in `host/test_say.cpp`.
 - `uart_write_bytes_with_break`: the emulator never reports the end of a break, the stand-in stops there also without us.

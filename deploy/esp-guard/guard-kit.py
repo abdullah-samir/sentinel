@@ -87,7 +87,7 @@ A second copy of this folder on your own computer helps on the day this card die
 # what lies on the chip
 # --------------------------------------------------------------------------- #
 TABLE_AT, TABLE_SIZE = 0x8000, 0xC00
-BLOCK = 0x1000
+BLOCK = b.BLOCK
 _APP, _DATA, _OTADATA = 0, 1, 0            # kinds of places in the table
 _NEW, _GOOD, _INVALID, _ABORTED, _UNSET = 0, 2, 3, 4, 0xFFFFFFFF       # states of the switch
 _MONTHS = b"Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
@@ -824,7 +824,8 @@ class Work:
             "sentinel_port": self.config.esp_serial_port, "sentinel": str(ROOT),
             "copied_at": time.strftime("%Y-%m-%d %H:%M"),
             "copy": f"{self.made}/chip.bin", "copy_sha256": total,
-            "switch_at": self.plan.switch_at, "old_switch": f"{self.made}/old-switch.bin",
+            "switch_at": self.plan.switch_at, "new_row_at": self.plan.new_row_at,
+            "old_switch": f"{self.made}/old-switch.bin",
             "old_switch_sha256": hashlib.sha256(self.plan.switch).hexdigest(),
             "place_at": self.plan.place.at, "place_size": self.plan.place.size,
             "written": self.plan.before == "ours", "starts_in": self.habits.starts_in}
@@ -1211,6 +1212,7 @@ def show(folder: b.Folder) -> int:
             shown, minute = shown + 1, time.monotonic()
         question = progress.get("question")
         if question and question["id"] != answered and ended is None:
+            b.forget_typing()
             print("\n" + question["text"], flush=True)
             yes = b.says_yes(lambda: input("> "))
             answered, minute = question["id"], time.monotonic()

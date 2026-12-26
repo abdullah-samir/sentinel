@@ -128,9 +128,12 @@ elif name == "verify-flash":
 elif name == "write-flash":
     for at, data in pairs(a):
         if bad == "half": data = data[:len(data) // 2]
+        if bad == "power cut" and at < 0x10000:        # it goes when one block of 4 KB is written
+            done = 4096 if len(data) > 4096 else 0
+            data = data[:done] + b"\xff" * (len(data) - done)
         chip[at:at + len(blocks(data))] = blocks(data)
         flash.seek(0); flash.write(chip); flash.flush()
-    if bad == "half": fail("Lost connection")
+    if bad in ("half", "power cut"): fail("Lost connection")
     if bad == "lies": chip[at] ^= 1; flash.seek(0); flash.write(chip)
 else: fail("unknown command")
 state("loader" if o["--after"] == "no-reset" else "boot")
@@ -1130,6 +1133,38 @@ def test_a_write_that_is_not_kept_by_the_chip(lab):
     assert "did not keep what was written" in said[-1] and lab.mode() == "old"
 
 
+@pytest.mark.parametrize("second_place", [False, True])
+def test_a_power_cut_while_switching_back_leaves_the_old_program(lab, second_place):
+    """The block that names the old program is never erased, so it starts without the Pi, too."""
+    if second_place:
+        chip = bytearray(memory(old=b"", switch=row(1) + row(2)))
+        chip[NEW_AT:NEW_AT + len(OLD)] = OLD
+        lab.flash(bytes(chip))
+    lab.run()
+    assert lab.good and lab.mode() == "new"
+    before = len(lab.writes())
+    lab.rules(esptool={"write-flash": "power cut"})
+    lab.back()
+    assert len(lab.writes()) > before
+    lab.boards[-1].boot()                  # the power is back
+    assert lab.mode() == "old"
+    lab.boards[-1].program = None
+    lab.rules()
+    code, said = lab.back()
+    assert code == 0 and lab.mode() == "old", said
+
+
+def test_a_switch_that_somebody_else_has_changed_is_written_whole(lab):
+    before = lab.chip()
+    lab.run()
+    chip = bytearray(lab.chip())
+    chip[SWITCH_AT:SWITCH_AT + 0x1000] = b"\xff" * 0x1000
+    lab.flash(bytes(chip))
+    code, said = lab.back()
+    assert code == 0 and lab.mode() == "old", said
+    assert lab.chip()[SWITCH_AT:SWITCH_AT + 0x2000] == before[SWITCH_AT:SWITCH_AT + 0x2000]
+
+
 def test_the_cable_is_pulled_in_the_trial(lab):
     work = lab.work()
     listening = work.listening
@@ -1257,6 +1292,24 @@ def test_back_changes_nothing_when_something_is_wrong(lab, what, sentence):
     code, said = lab.back()
     assert code == 1 and sentence in said
     assert lab.chip()[NEW_AT:] == chip[NEW_AT:] and lab.chip()[:SWITCH_AT] == chip[:SWITCH_AT]
+
+
+@pytest.mark.parametrize("what", ["old_switch", "new", "copy", "copy gone"])
+def test_back_starts_the_board_again_when_a_file_is_damaged(lab, what):
+    lab.run()
+    board = json.loads((lab.private / "board.json").read_text())
+    file = lab.private / board[what.split()[0]]
+    if what == "copy gone":
+        file.unlink()
+    else:
+        data = bytearray(file.read_bytes())
+        data[5] ^= 1
+        file.write_bytes(data)
+    chip = lab.chip()
+    everything = what.startswith("copy")
+    code, said = lab.back(*["--everything"] * everything, typed=["yes"] * everything)
+    assert code == 1 and "damaged or gone" in said and "in your usual way" in said
+    assert lab.mode() == "new" and lab.chip() == chip      # not in its loader
 
 
 def test_back_after_the_owners_own_upload(lab):
@@ -1504,13 +1557,14 @@ sys.exit(mods.kit.main(sys.argv[1:]))
 class Window:
     """The page of the web terminal: a terminal with the kit in it."""
 
-    def __init__(self, lab, die: str = "") -> None:
-        script = lab.home / f"window{die}.py"
-        script.write_text(WINDOW.format(tree=str(TREE), home=str(lab.home), die=die))
+    def __init__(self, lab, die: str = "", program: Path | None = None, args=()) -> None:
+        script = program or lab.home / f"window{die}.py"
+        if not program:
+            script.write_text(WINDOW.format(tree=str(TREE), home=str(lab.home), die=die))
         self.text = ""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.execv(sys.executable, [sys.executable, str(script)])
+            os.execv(sys.executable, [sys.executable, str(script), *args])
 
     def until(self, words: str, seconds: float = 60.0) -> str:
         end = time.monotonic() + seconds
@@ -1564,6 +1618,24 @@ def test_the_window_asks_shows_and_ends(lab):
     text = window.until("Done. Your program works as before")
     assert window.end() == 0 and lab.mode() == "new"
     assert SECRET not in text and "his-board" not in text
+
+
+def test_what_was_typed_before_the_question_is_no_answer(lab):
+    window = Window(lab)
+    window.until("Step 1 of 7")
+    window.type("\nno\n")
+    window.until("Type yes to begin.")
+    window.type("yes\n")
+    window.until("Done. Your program works as before")
+    assert window.end() == 0
+    back = Window(lab, program=lab.private / "back", args=["--everything"])
+    back.type("\n")                        # before it has asked
+    back.until("Type yes to begin.")
+    back.type("y\n")
+    back.until("whole word yes")
+    back.type("no\n")
+    back.until("Nothing was changed.")
+    assert back.end() == 1
 
 
 def test_a_closed_page_does_not_end_the_work_and_a_second_window_goes_on(lab):

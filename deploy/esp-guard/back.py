@@ -34,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Deque, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+BLOCK = 4096                               # what the memory of the chip erases in one go
 SPEEDS = (460800, 230400, 115200)          # each try is slower than the one before
 PAUSE = 0.05                               # seconds between two looks at the line
 KEEP = ("--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep")
@@ -44,6 +45,8 @@ NO_ANSWER = ("The board does not answer. Hold its button BOOT, press RESET, let 
              "and start this again.")
 NO_BOARD = "Your board is not there. Is its cable plugged in? Then start this again."
 OTHER_BOARD = "This is another board than the one the kit has worked on. Nothing was changed."
+USUAL_WAY = ("To get your own program without this, write your project to the board in your usual "
+             "way.")
 CABLE = ("Pull the cable of the board, plug it in again, wait a minute, "
          f"and start this once more: {BACK}")
 
@@ -59,6 +62,15 @@ def rest(seconds: float) -> None:
 
 class Stop(Exception):
     """Why nothing goes on, as a sentence for the owner."""
+
+
+class Untouched(Stop):
+    """The same, found while the board waits in its loader and before anything was written: the
+    board has to be started again as it was."""
+
+
+class Damaged(Untouched):
+    """A file that the way back needs is not what it was."""
 
 
 # --------------------------------------------------------------------------- #
@@ -215,7 +227,8 @@ class Chip:
         address = re.search(r"^MAC:\s*([0-9a-fA-F:]{17})\s*$", text, re.M)
         size = re.search(r"^Detected flash size:\s*(\d+)MB\s*$", text, re.M)
         if not address or not size:
-            raise Stop("I do not understand what the board says about itself. Nothing was changed.")
+            raise Untouched("I do not understand what the board says about itself. Nothing was "
+                            "changed.")
         return Seen(address[1].upper(), int(size[1]) << 20)
 
     def same(self, parts: Sequence[Tuple[int, Path]], after: str = "no-reset") -> bool:
@@ -488,7 +501,7 @@ def runs_again(port: str, seconds: float) -> bool:
 def switch_back(chip: Chip, folder: Folder, board: dict) -> bool:
     """Your own program is started again from now on. True when its heartbeat was heard."""
     try:
-        chip.write([(board["switch_at"], checked(folder, board, "old_switch"))], may_stop=False)
+        write_switch(chip, checked(folder, board, "old_switch").read_bytes(), board)
         board["stage"] = "back"
         folder.write("board.json", board)
     except (Stop, OSError) as e:           # a program on trial goes by itself at the next start
@@ -496,17 +509,45 @@ def switch_back(chip: Chip, folder: Folder, board: dict) -> bool:
     return runs_again(chip.port, board.get("starts_in", 5) + 15)
 
 
+def write_switch(chip: Chip, old: bytes, board: dict) -> None:
+    """The switch has two blocks: one names your own program, the kit has written the other one.
+    Each write erases first, and the power may go at that moment. So the block that names your
+    program comes first and is left alone when it is right, as it nearly always is: then every
+    restart in between starts your program."""
+    new_row_at = board["new_row_at"]
+    with tempfile.TemporaryDirectory() as folder:
+        for at in sorted((board["switch_at"], board["switch_at"] + BLOCK),
+                         key=lambda at: at == new_row_at):
+            begin = at - board["switch_at"]
+            block = Path(folder) / f"switch-{at:x}.bin"
+            block.write_bytes(old[begin:begin + BLOCK])
+            if at == new_row_at or not chip.same([(at, block)]):
+                chip.write([(at, block)], may_stop=False)
+
+
 def checked(folder: Folder, board: dict, what: str) -> Path:
     """A file that board.json names, if it is still what it was when it was written."""
     path = folder / str(board.get(what))
-    if not path.is_file() or checksum(path) != board.get(what + "_sha256"):
-        raise Stop(f"A file in ~/sentinel-board is damaged or gone ({board.get(what)}), so I "
-                   "change nothing.")
+    try:
+        whole = checksum(path) == board.get(what + "_sha256")
+    except OSError:                        # gone, or the card cannot read it any more
+        whole = False
+    if not whole:
+        raise Damaged(f"A file in ~/sentinel-board is damaged or gone ({board.get(what)}), so "
+                      "I change nothing.")
     return path
 
 
 def at_a_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def forget_typing() -> None:
+    """Before a question is shown: an Enter pressed while waiting for it is no answer to it."""
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (OSError, ValueError, termios.error):
+        pass                               # no terminal: there nobody can type ahead
 
 
 def says_yes(ask: Callable[[], str]) -> bool:
@@ -536,7 +577,8 @@ def everything_back(folder: Folder, chip: Chip, board: dict, seen: Seen,
                     say: Callable[[str], None]) -> None:
     copy = checked(folder, board, "copy")
     if copy.stat().st_size != seen.size:
-        raise Stop("The copy has another size than the memory of the board. Nothing was changed.")
+        raise Untouched("The copy has another size than the memory of the board. Nothing was "
+                        "changed.")
     say("Writing the whole copy. This takes some minutes: leave the cable in.")
     try:
         chip.write([(0, copy)], may_stop=False)
@@ -578,6 +620,7 @@ def bring_back(folder: Folder, everything: bool, say: Callable[[str], None]) -> 
     if not board.get("copy" if everything else "stage"):
         raise Stop("The kit has changed nothing on your board. There is nothing to bring back.")
     if everything:
+        forget_typing()
         say(f"This writes the copy of {board.get('copied_at', 'your board')} back: your program "
             "and all settings of that day.\n"
             "What the board has learned or stored since then is lost.\n"
@@ -592,14 +635,18 @@ def bring_back(folder: Folder, everything: bool, say: Callable[[str], None]) -> 
         lent.take()
         say("Looking at your board. This takes about a minute.")
         chip = Chip(folder / "esptool", port, folder)
-        seen = chip.look()
-        if seen.address != board.get("address"):
+        try:
+            seen = chip.look()
+            if seen.address != board.get("address"):
+                raise Untouched(OTHER_BOARD)
+            if everything:
+                everything_back(folder, chip, board, seen, say)
+            else:
+                go_back(folder, chip, board, say)
+        except Untouched as e:
             runs_again(port, 10)
-            raise Stop(OTHER_BOARD)
-        if everything:
-            everything_back(folder, chip, board, seen, say)
-        else:
-            go_back(folder, chip, board, say)
+            hint = f" {USUAL_WAY}" if isinstance(e, Damaged) else ""
+            raise Stop(f"{e} I have started the board again.{hint}") from None
     finally:
         lent.give()
 
