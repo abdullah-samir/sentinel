@@ -298,11 +298,11 @@ NO_CHANNEL = "Choose a Wi-Fi channel from 1 to 13."
 NEAR = {
     "scan": "The USB Wi-Fi adapter is in use: a scan is running.",
     "wanted": "Ended: somebody else needed the USB Wi-Fi adapter.",
-    "back": "The USB Wi-Fi adapter is not free yet. Try again in a moment.",
+    "back": "The USB Wi-Fi adapter is still in use. Try again in a moment.",
     "deaf": "The USB Wi-Fi adapter could not listen. Unplug it and plug it in again.",
     "long": "Ended after five minutes, to give the adapter back.",
-    "nothing": "Nothing at all was heard for ten seconds. The channel is empty, or the adapter "
-               "is deaf.",
+    "nothing": "Nothing at all was heard for ten seconds. Nobody sends on this channel, or the "
+               "adapter does not hear it.",
 }
 
 
