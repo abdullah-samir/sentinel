@@ -1,0 +1,157 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Radio guard: does it listen, since when, who is on the Wi-Fi, and when was it deaf.
+   radio.html has written the title and the reason above this. js/radio/guard.js keeps all of it
+   up to date and says the same with times of day; here a time is an age ("3 h ago"), because
+   only the reader's browser knows his time zone. Buttons and fields need the script and stay
+   hidden without it. The three <template>s are the rows the script makes new ones from. #}
+{% from "_icons.html" import icon %}
+{% set now, day = live.at, 86400 %}
+{% set devices, gaps, alarms = v.devices or [], v.gaps or [], v.alarms_day %}
+{% set off, learning = v.state == 'off', v.state == 'learning' %}
+{% set listens = v.state in ('ok', 'learning') %}
+{% set lists = v.get('devices_now') is not none %}
+{% set attacks = (alarms.attack or 0) if alarms else 0 %}
+{% set judges = 'alarms_day' in v and not off and live.board.open %}
+
+{% macro length(seconds) -%}
+{% set s = [seconds|int, 0]|max -%}
+{% if s < 120 %}{{ s }} s{% elif s < 3600 %}{{ s // 60 }} min
+{%- elif s < 2 * day %}{{ s // 3600 }} h{{ ' %d min'|format(s % 3600 // 60) if s % 3600 // 60 }}
+{%- else %}{{ s // day }} days{{ ' %d h'|format(s % day // 3600) if s % day // 3600 }}{% endif %}
+{%- endmacro %}
+
+{% macro ago(at) -%}
+{% set s = [now - at, 0]|max -%}
+{% if s < 2 %}now{% elif s < 120 %}{{ s|int }} s ago{% elif s < 7200 %}{{ (s / 60 + 0.5)|int }} min ago
+{%- elif s < 172800 %}{{ (s / 3600 + 0.5)|int }} h ago{% else %}{{ (s / day + 0.5)|int }} days ago{% endif %}
+{%- endmacro %}
+
+{# "" when it cannot be said: not while it starts, and not before the box knows what was before #}
+{% macro share() -%}
+{% if v.begun and v.since and v.level != 'none' and v.heard_day is not none -%}
+{% set heard = v.heard_day * [day, now - v.begun]|min -%}
+{% if heard >= 0.9 * day %}listened {{ (heard / day * 100 + 0.001)|int }}%
+{%- elif heard >= 3600 %}listened {{ (heard / 3600 + 0.001)|int }} of 24 hours
+{%- else %}listened less than 1 hour{% endif %}{% endif %}
+{%- endmacro %}
+
+{# the gaps of the last 24 hours, one unit a minute #}
+{% macro holes() -%}
+{% for g in gaps -%}
+{% set from, to = [g.from, now - day]|max, now if g.to is none else [g.to, now]|min -%}
+{% if to > from -%}
+{% set x = [((from - now + day) / 60 + 0.5)|int, 1439]|min -%}
+{% set w = [[((to - from) / 60 + 0.5)|int, 1]|max, 1440 - x]|min -%}
+M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{% macro card(d) %}
+<div class="rg-new" data-key="{{ d.mac }}">
+  <p><b data-name>New: {{ d.name }}</b>
+    <span class="dim"><span data-about>It {{ ('uses' if d.now else 'used') ~ ' your Wi-Fi.' if d.joined else ('talks' if d.now else 'talked') ~ ' to your router. Whether it got in is not known.' }} First heard {{ ago(d.first) if d.first }}, last heard {{ 'just now' if d.now else ago(d.last) if d.last else 'before that' }}{% if d.now and d.signal %}, signal {{ d.signal }}{% endif %}.</span>
+    <span data-near{{ ' hidden' if not d.near }}>Its address is next to that of "{{ d.near }}".</span>
+    <span class="mono" data-mac>{{ d.mac }}</span></span></p>
+  {% if not readonly %}
+  <form hidden><b>Do you know it?</b><input maxlength="40" list="rg-words" autocomplete="off" aria-label="Name for this device" placeholder="for example: hall lamp"><button class="btn primary sm" type="submit">I know it</button></form>
+  {% endif %}
+  <p>If nobody here knows it, somebody may have your Wi-Fi password. Change it at the router, then the device has to leave.</p>
+  {% if not readonly %}
+  <p class="rg-links"><a data-find href="/radio?find={{ (d.key or '')|urlencode }}#radio-find"{{ ' hidden' if not live.parts.find }}>Find it</a><a href="/scan?goal=quick">See what it is: Quick look</a></p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro device(d) %}
+{% set bars = {'very strong': 4, 'strong': 3, 'fair': 2, 'weak': 1}.get(d.signal, 0) if d.now else 0 %}
+{% set about = [('new, first heard ' ~ ago(d.first)) if d.new and d.first, 'in no scan yet' if not d.known and not d.new, d.kind, d.ip]|select|list %}
+<li data-key="{{ d.mac }}"><span class="rg-bars b{{ bars }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span><a data-name{% if d.known %} href="/assets/{{ d.key|urlencode }}"{% endif %}>{{ d.name }}</a><span class="sub" data-about>{{ (about + ([d.mac] if not d.known else [] if about else [d.maker or '']))|select|join(', ') }}</span><span class="sub when" data-when>{{ d.signal if d.now else ago(d.last) if d.last }}</span></li>
+{% endmacro %}
+
+{% macro gap(g) %}
+<li data-key="{{ g.from|int }}"><span data-from>{{ ago(g.from) if g.from }}</span><b data-length{{ ' class="open"' if g.to is none }}>{{ 'ongoing' if g.to is none else length(g.to - g.from) if g.from }}</b><span class="sub" data-why-gap>{{ g.words }}</span></li>
+{% endmacro %}
+
+<div class="rg" data-level="{{ v.level }}">
+<p class="rg-state" data-state data-sign="{{ 'check' if v.state == 'ok' else 'eye' if learning else ('more' if v.level == 'none' else 'question') if v.state == 'waiting' else 'x' if v.level == 'none' else 'alert' }}" tabindex="-1">
+  {% for sign in ('check', 'eye', 'more', 'question', 'x', 'alert') %}{{ icon(sign, 'ic s-' ~ sign) }}{% endfor %}
+
+  <span data-word>{{ v.headline if v.mode == 'basic' and v.state == 'ok' else v.word or v.headline }}</span>
+  <small data-small>{% if learning and v.learned_h is not none %}{{ v.learned_h or 0 }} of 24 hours done{% else %}{{ ['for ' ~ length(now - v.since) if v.since, {'panel': 'on the panel', 'dashboard': 'in the dashboard'}.get(v.by) if off]|select|join(', ') }}{% endif %}</small>
+</p>
+{% set say %}
+{% if listens and v.mode == 'basic' %}Works already: attack reports, and this record of when it listened.
+{%- elif listens and v.channel %}{{ 'To ' ~ v.net ~ ' on' if v.net else 'On' }} channel {{ v.channel }}, with the big antenna of the sensor board.
+{%- elif v.right_channel is sameas false and v.channel and v.own_channel %}Your Wi-Fi is on channel {{ v.own_channel }}, the board listens on channel {{ v.channel }}.
+{%- endif %}
+{% endset %}
+<p class="rg-say" data-say{{ ' hidden' if not say|trim }}>{{ say|trim }}</p>
+{% if not readonly %}
+<div class="rg-acts" data-start hidden><button class="btn primary" type="button" data-do="on">Turn on</button></div>
+{% endif %}
+
+{% set listened = share()|trim %}
+<div class="rg-day" data-day{{ ' hidden' if not listened }}>
+  <p><span>Last 24 hours</span><b data-share>{{ listened }}</b></p>
+  {% set begun = [[((v.begun - now + day) / 60 + 0.5)|int, 0]|max, 1440]|min if v.begun else 1440 %}
+  <svg viewBox="0 0 1440 16" preserveAspectRatio="none" role="img" aria-label="Last 24 hours: {{ listened }}"><rect data-heard x="{{ begun }}" width="{{ 1440 - begun }}" height="16"/><path data-holes d="{{ holes() }}"/></svg>
+  <div class="rg-axis" data-axis aria-hidden="true"><span>24 h ago</span><span>18 h ago</span><span>12 h ago</span><span>6 h ago</span><span>now</span></div>
+</div>
+
+{% set new = devices|selectattr('new')|list %}
+<div class="rg-row" data-row="crowd"{{ ' hidden' if not v.crowd }}><b>Many new at once</b><span class="v note">not all are listed</span></div>
+<div data-news{{ ' hidden' if not new }}>
+  <div data-cards>{% for d in new[:3] %}{{ card(d) }}{% endfor %}</div>
+  <details class="rg-fold" data-fold{{ ' hidden' if new|length <= 3 }}><summary><b data-fold-count>{{ new|length - 3 }} more new device{{ 's' if new|length != 4 }}</b></summary><div data-cards-more>{% for d in new[3:] %}{{ card(d) }}{% endfor %}</div></details>
+</div>
+
+<div class="rg-rows">
+  <div class="rg-row" data-row="attack"{{ ' hidden' if off or not attacks }}><a data-proof{% if live.parts.proof %} href="#radio-proof"{% endif %}><b>Alarms</b><span class="v bad" data-v>{% if attacks %}{{ attacks }} attack{{ 's' if attacks != 1 }}{% if alarms.last %}, last {{ ago(alarms.last) }}{% endif %}{% endif %}</span></a></div>
+  <div class="rg-row" data-row="nobody-new"{{ ' hidden' if not lists or learning or new or v.crowd }}><b>New devices</b><span class="v dim">none heard</span></div>
+  {% set here, quiet, hidden = devices|selectattr('now')|list, devices|rejectattr('now')|list, v.hidden_now or 0 %}
+  <details data-row="heard"{{ ' hidden' if not lists }}>
+    <summary><b>Heard now</b><span class="v" data-v>{% if v.devices_now %}at least {{ v.devices_now }} device{{ 's' if v.devices_now != 1 }}{% else %}no device heard{% endif %}</span></summary>
+    <p class="rg-foot" data-empty{{ ' hidden' if here or quiet or hidden }}>{{ 'Nothing yet. The first list comes within a minute.' if v.since and now - v.since < 120 else 'Nothing heard so far.' }}</p>
+    <ul class="rg-list" data-here>{% for d in here %}{{ device(d) }}{% endfor %}</ul>
+    <p class="rg-foot" data-hidden{{ ' hidden' if not hidden }}>{{ hidden }} {{ 'more' if here else 'devices' if hidden != 1 else 'device' }} {{ 'hide their address, as phones do. Nobody can say whose they are.' if hidden != 1 else 'hides its address, as phones do. Nobody can say whose it is.' }}</p>
+    <p class="rg-foot" data-cut{{ ' hidden' if not (v.more or (v.devices_now or 0) > here|length + hidden) }}>The list is not complete: too many devices nearby.</p>
+    <div data-quiet{{ ' hidden' if not quiet }}><h3>Quiet now</h3><p class="rg-foot">Nothing heard for 15 minutes: asleep, switched off, out of reach or on another channel.</p><ul class="rg-list" data-silent>{% for d in quiet %}{{ device(d) }}{% endfor %}</ul></div>
+  </details>
+  <div class="rg-row" data-row="alarms"{{ ' hidden' if not judges or attacks }}><a data-proof{% if live.parts.proof %} href="#radio-proof"{% endif %}><b>Alarms</b><span class="v {{ 'warn' if alarms and alarms.unclear else 'dim' }}" data-v>{{ 'not judged' if not alarms else '%d unclear'|format(alarms.unclear) if alarms.unclear else 'none heard' }}</span></a></div>
+  <div class="rg-row" data-row="no-gaps"{{ ' hidden' if gaps or not listened }}><b>Gaps</b><span class="v dim">none</span></div>
+  {% set lost = namespace(s=0) %}{% for g in gaps %}{% set lost.s = lost.s + (now if g.to is none else g.to) - g.from %}{% endfor %}
+  <details data-row="gaps"{{ ' hidden' if not gaps or not v.begun }}>
+    <summary><b>Gaps</b><span class="v" data-v>{{ 'the last ' if gaps|length >= 64 }}{{ gaps|length }}, {{ length(lost.s) }} in all</span></summary>
+    <ul class="rg-list rg-gaps" data-gaps>{% for g in gaps %}{{ gap(g) }}{% endfor %}</ul>
+    <p class="rg-foot">What was over in less than a minute is not counted.</p>
+  </details>
+  <div class="rg-row" data-row="rate"{{ ' hidden' if v.get('frames_s') is none }}><b>Hears now</b><span class="v dim" data-v>{{ v.frames_s }} Wi-Fi message{{ 's' if v.frames_s != 1 }} a second</span></div>
+</div>
+
+{% set others = v.neighbours_now %}
+<p class="rg-foot" data-foot{{ ' hidden' if not lists }}>Not heard: 5 GHz, other channels, cables and sleeping devices. Most phones hide their address: a stranger's is counted, not reported. The guard only listens and cannot stop anybody. <span data-others>{% if others %}Neighbours: {{ 'about ' if others >= 10 }}{{ others }} address{{ 'es' if others != 1 }}, only counted. One phone can use many.{% elif v.get('neighbours_now') is not none %}Neighbours: none heard.{% endif %}</span>{% if live.parts.ears %} <a href="#radio-ears">How well it hears: Ear check</a>{% endif %}</p>
+
+{% if readonly %}
+<p class="rg-foot">Read-only mode: nothing can be changed here.</p>
+{% else %}
+<div class="rg-acts" data-acts hidden>
+  <button class="btn sm" type="button" data-do="again">Try it again</button>
+  <button class="btn sm" type="button" data-ask="off">Turn off</button>
+  <button class="btn sm" type="button" data-ask="forget">Start over</button>
+</div>
+<div class="rg-ask" role="group" aria-label="Turn it off?" data-question="off" hidden>
+  <p>Turn it off? Nobody watches the Wi-Fi then. The other radio parts hear less too.</p>
+  <button class="btn danger sm" type="button" data-do="off">Turn off</button>
+  <button class="btn sm" type="button" data-no>Keep listening</button>
+</div>
+<div class="rg-ask" role="group" aria-label="Start over?" data-question="forget" hidden>
+  <p>Start over? The guard forgets which devices belong here and learns for 24 hours again. Names are kept.</p>
+  <button class="btn danger sm" type="button" data-do="forget">Start over</button>
+  <button class="btn sm" type="button" data-no>Cancel</button>
+</div>
+<datalist id="rg-words">{% for word in ('Phone', 'Tablet', 'Computer', 'TV', 'Speaker', 'Lamp', 'Plug', 'Camera', 'Printer') %}<option value="{{ word }}"></option>{% endfor %}</datalist>
+{% endif %}
+</div>
+<template id="rg-card">{{ card({}) }}</template>
+<template id="rg-device">{{ device({}) }}</template>
+<template id="rg-gap">{{ gap({'from': 0, 'to': 0}) }}</template>
