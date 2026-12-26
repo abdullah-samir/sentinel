@@ -322,6 +322,17 @@ def test_the_temperature_is_known_as_long_as_the_board_tells_it(tmp_path):
     assert board.temp is None and board.frames_s is None
 
 
+def test_a_board_around_the_limit_is_hot_since_one_moment(tmp_path):
+    lab = Lab(tmp_path, Waiting, addition=True).run(2)
+    seen = set()
+    for temp in (90, 89, 91, 88, 90, 87):
+        lab.board.temp = temp
+        seen.add(lab.run(6).engine.board.view()["hot_since"])
+    assert len(seen) == 1 and None not in seen
+    lab.board.temp = 86
+    assert lab.run(6).engine.board.view()["hot_since"] is None
+
+
 def test_a_board_whose_addition_is_off_is_asked_how_warm_it_is(tmp_path):
     from core.radio import settings
     lab = Lab(tmp_path, Waiting, addition=True)

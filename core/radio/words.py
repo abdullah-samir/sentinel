@@ -85,8 +85,11 @@ def _doors(parts: Any, now: float) -> List[Alarm]:
 
 
 def _hot(now: float, board: Any) -> List[Alarm]:
-    """``board.temp`` is only there while the board's last word about it is fresh."""
-    if not isinstance(board, dict) or heat.level(board.get("temp")) != "hot":
+    """``board.temp`` is only there while the board's last word about it is fresh, and
+    ``hot_since`` until it has really cooled down."""
+    temp = number(board.get("temp")) if isinstance(board, dict) else None
+    if temp is None or temp < heat.COOLED or \
+            temp < heat.HOT and number(board.get("hot_since")) is None:
         return []
     return [Alarm("guard", "hot", "warn", "The sensor board is hot", "",
                   number(board.get("hot_since"), now), None)]

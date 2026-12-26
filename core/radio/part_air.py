@@ -48,6 +48,7 @@ WHOLE, WHOLE_MOST = 10.0, 60.0             # ... asked for so long, longer when 
 SHARED = 5.0                               # two sweeps of others in this time: they need the radios
 SPARED = 600.0                             # the board suffers: so long the picture is slow
 LATE = 7.0                                 # from one heartbeat to the next; they come every 5 s
+MISSED = (9.6, 10.4)                       # ... but this is one whose line got damaged on its way
 FINE = 1.0                                 # so old the last of the quick lines may be
 HOUR = 3600.0
 LOST = 25.0                                # a question that is open for longer is lost
@@ -151,7 +152,8 @@ class AirPart(Part):
         busy, self._row_since_beat = self._row_since_beat, False
         self._dropped, self._up = dropped, up
         lost = busy and None not in (dropped, before) and dropped > before
-        late = busy and None not in (up, last) and up - last > 1000 * LATE
+        gap = (up - last) / 1000 if busy and None not in (up, last) else 0.0
+        late = gap > LATE and not MISSED[0] <= gap <= MISSED[1]
         self._drops, self._lates = (n + 1 if bad else 0 for n, bad in (
             (self._drops, lost), (self._lates, late)))
         if not lost and not late:
@@ -211,6 +213,8 @@ class AirPart(Part):
         self._watch_heat(mono)
         if not self.active:
             return
+        if not self.box.board.open:            # a program has borrowed the port, for example:
+            self._dropped = self._up = None    # nobody has read the heartbeats, none was late
         if self._blocked():
             self._void()
             self._well = self._named = mono

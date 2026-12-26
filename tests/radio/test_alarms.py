@@ -83,8 +83,10 @@ def test_a_hot_board_as_long_as_it_is_hot():
     assert (alarm.part, alarm.kind, alarm.level, alarm.title) == (
         "guard", "hot", "warn", "The sensor board is hot")
     assert alarm.since == NOW - 60 and alarm.until is None
-    for temp in (89, None, "90", True):
+    for temp in (86, None, "90", True):
         assert _kinds({}, {**hot, "temp": temp}) == []
+    assert _kinds({}, {**hot, "temp": 88}) == ["hot"]      # it does not come and go with a degree
+    assert _kinds({}, {"temp": 89, "hot_since": None}) == []
     assert alarms({}, NOW, {"temp": 95})[0].since == NOW
     assert _kinds({"guard": _guard()}, {"talking": False, "temp": 95}) == ["hot", "silent"]
     assert _kinds(_cases(_case()), hot) == ["attack", "hot"]

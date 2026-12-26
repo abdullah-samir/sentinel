@@ -12,6 +12,8 @@ from __future__ import annotations
 from typing import Any
 
 WARM, HOT = 75, 90                         # degrees C inside the chip
+COOLED = 87                                # below this a hot board is no longer hot: an alarm must
+#                                            not come and go with every degree
 
 
 def level(celsius: Any) -> str:

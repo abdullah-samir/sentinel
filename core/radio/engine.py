@@ -168,8 +168,10 @@ class Board:
         said = self._engine.said
         if isinstance(said, (protocol.Status, protocol.Count)) and said.temp is not None:
             self._temp, self.temp_at = said.temp, self.last
-            hot = heat.level(said.temp) == "hot"
-            self._hot = None if not hot else self._hot or round(self._engine.now(), 1)
+            if said.temp >= heat.HOT:
+                self._hot = self._hot or round(self._engine.now(), 1)
+            elif said.temp < heat.COOLED:
+                self._hot = None
         if isinstance(said, protocol.Status):
             self.other_version = said.version != protocol.VERSION
             self.addition = None if self.other_version else said

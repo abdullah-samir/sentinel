@@ -25,7 +25,6 @@ FIRST = 20                                 # rows after the start that "new" is 
 NAMED = air_rules.MIN_ROWS + 4             # rows until a name can show: three judgements
 HOLE = 2.5                                 # seconds without a row: nobody listened meanwhile
 PAUSE = 1.6                                # ... from one judgement to the next; else every 2nd row
-LINE = .75                                 # ... from one line of the picture to the next
 MOVED = 4                                  # MHz by which the place of a name must change
 
 _Key = Tuple[str, int]                     # kind and Wi-Fi channel: one name
@@ -79,7 +78,7 @@ class Watch:
     def __init__(self) -> None:
         self._picture: Deque[str] = deque(maxlen=PICTURE)      # the newest first
         self.last: Optional[float] = None                      # when the newest row was there
-        self._line = 0.0                                       # when its line was asked for
+        self._drawn = 0.0                                      # until then the picture has lines
         self._forget()
 
     def _forget(self) -> None:
@@ -120,16 +119,13 @@ class Watch:
         """``at``: when it was asked for. ``lasted``: seconds until it was there."""
         gap = 0.0 if self.last is None else at - self.last
         if gap > HOLE:
-            self._picture.extendleft([""] * min(PICTURE, round(gap) - 1))
+            missed = max(0, round(at + lasted - self._drawn) - max(1, round(lasted)))
+            self._picture.extendleft([""] * min(PICTURE, missed))
+            self._drawn += missed
             self._again()
         if self._first and _setting(row) != _setting(self._first[-1]):
             self._forget()                                     # rows that cannot be compared
-        self.last, line = at + lasted, text(row)
-        if self._picture and self._picture[0] and 0 <= at - self._line < LINE:
-            self._picture[0] = louder(self._picture[0], line)  # two rows in one second
-        else:
-            self._picture.appendleft(line)
-            self._line = at
+        self._draw(text(row), at, at + lasted)
         self._rows.append(row)
         self._count += 1
         oven = self.closer.add(row, known, model, at)
@@ -145,6 +141,18 @@ class Watch:
         if self._count >= air_rules.MIN_ROWS and (self._count % 2 == 0 or late or oven):
             self._judged_at = at
             self._judge(known, model)
+
+    def _draw(self, line: str, at: float, until: float) -> None:
+        """A line for each second, however long a row takes: ten single sweeps need up to four
+        seconds in busy air, and whole ones back to back less than one."""
+        if self.last is None:
+            self._drawn = min(at, until - 1)
+        self.last, seconds = until, round(until - self._drawn)
+        if seconds < 1 and self._picture and self._picture[0]:
+            self._picture[0] = louder(self._picture[0], line)  # two rows in one second
+            return
+        self._picture.extendleft([line] * min(PICTURE, max(1, seconds)))
+        self._drawn += max(1, seconds)
 
     # --- judging --------------------------------------------------------------
     def _judge(self, known: Sequence[int], model: Optional[air_model.Model]) -> None:

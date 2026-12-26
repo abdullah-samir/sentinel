@@ -92,7 +92,7 @@ def test_it_looks_about_seven_times_a_second_and_makes_a_row_of_every_ten(tmp_pa
     lab.watch("air", 60)
     assert set(_asked(lab)) == {"scan 1"} and 380 <= sweeps(lab) <= 460
     p = lab.engine.pulses["air"]
-    assert len(p["rows"]) == sweeps(lab) // 10 and all(len(r) == 84 for r in p["rows"])
+    assert 58 <= len(p["rows"]) <= 60 and all(len(r) == 84 for r in p["rows"])
     assert p["pace"] == "fast" and p["rate"] == pytest.approx(sweeps(lab) / 60, abs=1.5)
 
 
@@ -170,8 +170,7 @@ def test_names_come_after_the_third_judgement_and_not_before(tmp_path):
         before.append((lab.view("air")["headline"], lab.view("air")["say"]))
         lab.watch("air", 1)
         assert len(before) < 20
-    rows = [r for r in lab.engine.pulses["air"]["rows"] if r]
-    assert len(rows) == 14 and set(before) == {("Listening", None)}
+    assert lab.engine.parts["air"].watch._count == 14 and set(before) == {("Listening", None)}
     v = lab.view("air")
     assert v["state"] == "ok" and v["headline"] == "Wi-Fi 6, Bluetooth" and v["level"] == "none"
     assert [x["kind"] for x in v["labels"]] == ["wifi", "beacons"] and v["own_channel"] == 6

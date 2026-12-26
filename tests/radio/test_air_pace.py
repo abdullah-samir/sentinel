@@ -185,11 +185,14 @@ def test_the_other_names_come_from_split_rows_as_from_whole_ones(scene, kind):
     assert share(split_rows) >= share(whole_rows) - .25
 
 
-def test_two_rows_of_one_second_are_one_line_of_the_minute():
-    watch, rows = Watch(), whole_rows(20)
+@pytest.mark.parametrize("lasts", [.62, 1.02, 1.4, 3.5])
+def test_a_line_of_the_minute_is_a_second_however_long_a_row_takes(lasts):
+    watch, rows = Watch(), whole_rows(16)
     for i, row in enumerate(rows):
-        watch.add(row, i * .62, (6,), None, .6)
-    assert len(watch.picture) == 10 and "" not in watch.picture
+        watch.add(row, i * lasts, (6,), None, lasts - .02)
+    assert abs(len(watch.picture) - 16 * lasts) <= 1.5 and "" not in watch.picture
+    watch.add(rows[0], 16 * lasts + 10, (6,), None, .6)        # nobody listened for ten seconds
+    assert watch.picture.count("") in (9, 10, 11) and watch.picture[0]
 
 
 # --------------------------------------------------------------------------- sparing the board
@@ -229,6 +232,24 @@ def test_a_late_heartbeat_makes_it_slow_and_two_more_end_it(tmp_path):
         "Stopped, because the sensor board could not keep up."
 
 
+def test_one_heartbeat_that_got_damaged_on_its_way_is_not_a_late_one(tmp_path):
+    lab = running(tmp_path)
+    lab.watch("air", 12)
+    lab.board._due["heartbeat"] += 5
+    lab.watch("air", 14)
+    assert lab.engine.pulses["air"]["pace"] == "fast" and lab.view("air")["pace_note"] == ""
+
+
+def test_a_port_that_was_lent_for_a_while_is_not_the_boards_fault(tmp_path):
+    lab = running(tmp_path)
+    lab.watch("air", 12)
+    lab.plugged = False
+    lab.watch("air", 13)
+    lab.plugged = True
+    lab.watch("air", 14)
+    assert lab.engine.pulses["air"]["pace"] == "fast" and lab.view("air")["pace_note"] == ""
+
+
 def test_a_hot_board_gets_ten_minutes_and_then_a_rest(tmp_path):
     lab = Lab(tmp_path, AirPart, addition=True)
     lab.engine.parts["air"].sending = Still()
@@ -239,7 +260,8 @@ def test_a_hot_board_gets_ten_minutes_and_then_a_rest(tmp_path):
     lab.board.temp = 92
     lab.watch("air", 6)
     assert lab.engine.pulses["air"]["pace"] == "slow"
-    assert lab.view("air")["pace_note"] == "Slower: the sensor board is hot."
+    assert lab.view("air")["pace_note"] == \
+        "Slower for ten minutes: the sensor board got hot."
     lab.board.temp = 84                        # that has helped
     lab.watch("air", 610, step=.5)
     assert lab.engine.pulses["air"]["pace"] == "fast"

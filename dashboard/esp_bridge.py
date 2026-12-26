@@ -261,7 +261,9 @@ class EspBridge:
                     self._detections.append(obj)
                     self._latest_detection = obj
                 elif t in _RESULT_KINDS:
-                    self._latest_result[t] = obj
+                    # one pass of the live picture says nothing to the console's chart
+                    if not quiet or obj.get("passes") != 1:
+                        self._latest_result[t] = obj
                 elif t == "ack":
                     self._last_ack = obj
                 elif t == "nak":

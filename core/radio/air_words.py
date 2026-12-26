@@ -212,7 +212,7 @@ PACE = {                                   # why the picture is not as quick as 
     "oven": "Looking closer for some seconds: this could be a microwave oven.",
     "lost": "Slower for ten minutes: the board was losing frames.",
     "late": "Slower for ten minutes: the board could not keep up.",
-    "hot": "Slower: the sensor board is hot.",
+    "hot": "Slower for ten minutes: the sensor board got hot.",
     "full": "Slower: the whole band is busy, and long answers take their time.",
     "others": "Slower: another check needs the radios as well.",
 }
