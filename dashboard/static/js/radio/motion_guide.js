@@ -102,8 +102,8 @@
       R.text(c.said, two ? words.teach.both : one ? words.teach.once : words.teach.never);
       c.b.setAttribute("aria-label", (words.teach.people[n] || n + " people") + ", " + c.said.textContent);
     }
-    R.text(f.phones, typeof t.proposed === "number" ? words.teach.phones.replace("{n}", t.proposed) : "");
-    R.text(f.exam, exam && exam.say || words.teach.noexam);
+    R.text(f.phones, !rooms && typeof t.proposed === "number" ? words.teach.phones.replace("{n}", t.proposed) : "");
+    R.text(f.exam, (!teach() || t.what === what) && exam && exam.say || words.teach[rooms ? "noexam_rooms" : "noexam"]);
     f.exam.className = "mo-exam" + (exam && exam.say ? exam.ok === true ? " good" : " odd" : "");
     f["room-go"].disabled = busy;
     R.text(f["rooms-done"], Object.keys(names).map(function (n) { return n + ": " + (names[n] > 1 ? words.teach.both : words.teach.once); }).join(", "));

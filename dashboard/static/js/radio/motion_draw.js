@@ -118,7 +118,7 @@ window.MotionDraw = (function () {
     };
     return me;
   }
-  /* A slow phone gets fewer pictures a second, not a slow page: after each one it rests nine times
+  /* A slow phone gets fewer pictures a second, not a slow page: after each one it rests twelve times
      as long as the picture took. When they take long, `coarser` is told, once: with half as many
      points in each direction a picture costs a quarter. */
   function thrift(draw, coarser) {
@@ -129,7 +129,7 @@ window.MotionDraw = (function () {
       draw(t);
       took = performance.now() - began;
       cost += (took - cost) * (drawn < 8 ? .4 : .15);
-      next = began + 9 * Math.max(cost, .7 * took) - 10;              /* a little early, or every second turn of 30 is missed */
+      next = began + 12 * Math.max(cost, .7 * took) - 10;              /* a little early, or every second turn of 30 is missed */
       if (++drawn > 3 && cost > 9 && coarser) { coarser(); coarser = null; drawn = 0; }
     };
   }

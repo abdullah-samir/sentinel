@@ -20,8 +20,7 @@ from tests.radio.test_base_shown import _Running, site  # noqa: F401 - site is a
 
 STATIC = Path(__file__).resolve().parents[2] / "dashboard" / "static"
 EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
-LEAD = ("An experiment: shows where something moves between the box and the devices around it. "
-        "It misses people who sit still or pass by quickly.")
+LEAD = "An experiment. It misses people who sit still or pass by quickly."
 STEP = "Every device around joins by itself, nothing has to be prepared."
 HOUR = [None] * 4 + [0] * 10 + [30, 60, 100] + [None] * 8 + [0] * 30 + [5] * 5      # 48 measured
 HOUR_SAID = "Movement in 8 of the 48 minutes it measured. Not measured for 8 minutes."

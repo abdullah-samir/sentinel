@@ -11,7 +11,7 @@
 
   function show(e, yes) { if (e) e.hidden = !yes; }
   function runs() { return RUNS.indexOf(v.now) >= 0; }
-  function turning() { return !!v.round || el.dataset.guide === "round"; }
+  function turning() { return el.dataset.guide === "round" || !!v.round && ["ready", "first", "second"].indexOf(v.round.step) >= 0; }
   function name() { return turning() ? "sonar" : tab; }
   function picture() {
     var n = name();
@@ -55,7 +55,7 @@
     R.text(f.caption, words.caption[turning() ? "round" : n === "waves" && !shapes ? "lanes" : n]);
     f.stage.classList.toggle("is-old", !live || live.now === "paused");
     var wait = !live ? words.stage.reading : live.now === "paused" ? words.stage.paused : live.now === "begins" ? words.stage.begins : "";
-    show(f.chip, wait && !v.round); R.text(f.chip, wait);
+    show(f.chip, wait && !turning()); R.text(f.chip, wait);
     var said = [words.look[n] || "", f.word.textContent, v.where || ""].filter(Boolean).join(". ");
     if (f.canvas.getAttribute("aria-label") !== said) f.canvas.setAttribute("aria-label", said);
     /* unless the box says the same already */

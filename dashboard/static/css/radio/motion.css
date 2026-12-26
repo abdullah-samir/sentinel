@@ -29,7 +29,7 @@
 .mo-stage{position:relative;border-radius:var(--r-lg);overflow:hidden;background:radial-gradient(circle at 50% 46%,#0f1c2e,var(--deep) 72%)}
 .mo-stage canvas{border:0;border-radius:0;background:none;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity var(--dur-slow)}
 .mo-stage.is-old canvas{opacity:.42}
-.mo-chip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:88%;padding:8px 16px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--r-sm);font-size:14px;font-weight:600;text-align:center}
+.mo-chip{position:absolute;left:50%;top:71%;transform:translate(-50%,-50%);max-width:88%;padding:8px 16px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--r-sm);font-size:14px;font-weight:600;text-align:center}
 .mo-card{position:absolute;left:10px;bottom:10px;max-width:min(330px,calc(100% - 20px));display:grid;gap:3px;padding:12px 14px;font-size:13px;color:var(--ink-dim);background:rgba(21,29,44,.94);border:1px solid var(--border-strong);border-radius:var(--r);box-shadow:var(--shadow-2)}
 .mo-card b{font-size:15px;color:var(--ink);overflow-wrap:anywhere} .mo-card div{display:flex;gap:8px;margin-top:7px}
 .mo-key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;font-size:12.5px;color:var(--ink-dim)} .mo-key span{display:inline-flex;align-items:center;gap:7px}
@@ -83,7 +83,8 @@
 
 @media (max-width:900px){.mo-top.with-pictures{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:12px} .with-pictures>*{grid-column:1!important;grid-row:auto!important}
   .mo-tile{min-height:78px} .with-pictures>.mo-tile{margin-top:0} [data-guide=round] .mo-guide{margin-top:0}}
-@media (max-width:700px){.mo-stage{margin:0 -12px;border-radius:var(--r)} .mo-tabs{gap:5px} .mo-tabs .air-chip-b{flex:1 1 auto;padding:5px 9px} .mo-large{display:none}
+@media (max-width:700px){.mo-stage{margin:0 -12px;border-radius:var(--r)} .mo-tabs{gap:5px} .mo-tabs .air-chip-b{flex:1 1 auto;padding:5px 9px} .mo-large{display:none} [data-guide=round] .mo-tabs{display:none}
+  .mo-card{position:static;max-width:none;margin:0 8px 8px;box-shadow:none}
   #radio-motion .r-acts .btn{flex:1 1 120px;justify-content:center} #radio-motion .r-acts .mo-say{flex:1 1 100%} .mo-beside{min-height:1.5em}
   .mo-strips li{grid-template-columns:88px minmax(0,1fr);gap:8px} .mo-hours .mo-ends{padding-left:96px} .mo-hours{padding:12px 10px}
   .mo-dev{grid-template-columns:12px minmax(0,1fr) 54px 88px}}
