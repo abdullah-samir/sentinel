@@ -1215,13 +1215,22 @@ def create_app(core_config: Optional[Config] = None,
         if workflow not in wfs:
             workflow = wfs[0] if wfs else ""
         prefill = {"target": "", "options": {}}
-        rerun = request.query_params.get("rerun")
+        rerun, lj = request.query_params.get("rerun"), None
         if rerun and manage.valid_run_id(rerun):
             lj = launcher.load_launch(core_config, rerun)
             if lj:
                 if lj.get("workflow") in wfs:
                     workflow = lj["workflow"]
                 prefill = {"target": lj.get("target", ""), "options": lj.get("options", {})}
+        # "Scan this device" of another page. A blank target means the whole network, so one
+        # that cannot be used must be said, not dropped in silence.
+        asked, bad_link = request.query_params.get("target"), False
+        if asked and not lj:
+            try:
+                bad_link = not orchestrator.validate_target(asked)
+            except ValueError:
+                bad_link = True
+            prefill["target"] = "" if bad_link else asked.strip()
         # L1/L3: a goal is the primary, human-facing entry point. A ?goal= picks
         # the goal's workflow (when it exists) + its default depth; otherwise the
         # selected goal is reverse-mapped from the chosen workflow.
@@ -1257,6 +1266,11 @@ def create_app(core_config: Optional[Config] = None,
             health = readiness_mod.system_health(core_config)
         except Exception:  # noqa: BLE001
             health = {}
+        estimate = _initial_estimate(workflow, prefill.get("target", ""), {
+            **(prefill.get("options", {}) or {}), "profile": sel_profile})
+        if bad_link:
+            estimate["problem"] = {"field": "target", "text": "The address in the link is not "
+                                   "valid. Enter the target yourself."}
         return render("scan.html", request, nav_active="scan", workflows=wfs,
                       workflow=workflow, prefill=prefill, active=active_run(),
                       option_groups=launcher.workflow_option_groups(core_config, workflow),
@@ -1268,9 +1282,7 @@ def create_app(core_config: Optional[Config] = None,
                       nse_category_meta=nse_category_meta_public(),
                       profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
-                      scan_estimate=_initial_estimate(
-                          workflow, prefill.get("target", ""),
-                          {**(prefill.get("options", {}) or {}), "profile": sel_profile}),
+                      scan_estimate=estimate,
                       discovery=_discovery_view(prof_opts.get("scope")),
                       goals=goals_mod.goals_public(), selected_goal=selected_goal,
                       goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public()},
