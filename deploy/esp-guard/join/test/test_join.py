@@ -406,6 +406,14 @@ def test_the_way_of_a_frame_may_have_helpers_in_the_internal_memory(world, capsy
      "between calls something that cannot be seen"),
     ({"more": "static int (*volatile hidden)(int);", "wave": "a = hidden(a);"},
      "on_wave calls something that cannot be seen"),
+    # beside the old program's own callback, which is the only one that may be called so
+    ({"more": "static int (*volatile theirs)(int); static int (*volatile hidden)(int);",
+      "frame": "if (theirs) theirs(a); a = hidden(a);"},
+     "on_frame calls something that cannot be seen"),
+    # the table is named by a variable only
+    ({"more": "static const int primes[] = {2, 3, 5, 7, 11, 13, 17, 19};"
+      "static const int *volatile some = primes;", "frame": "a = some[a & 7];"},
+     "on_frame uses a variable that leads into the flash"),
 ])
 def test_one_step_of_the_way_in_the_flash_is_found(world, capsys, change, said):
     world.guard = addition(**change)
@@ -431,6 +439,22 @@ def test_a_function_of_the_system_that_leads_into_the_flash(world, capsys):
     assert "something that is not ours goes to something that is not ours in the flash" \
         in open_points(capsys)
     assert "ticks goes to" in world.private() and "esp_wifi_set_csi" in world.private()
+
+
+def test_the_old_callback_may_be_called_wherever_it_lies(world):
+    world.guard = addition("static int (*volatile theirs)(int);", frame="if (theirs) theirs(a);")
+    assert world.plain().joined().ask() == 0
+
+
+def test_a_project_with_its_own_memcpy_in_the_flash(world, capsys):
+    """The chip has one in itself, and only that one needs no look."""
+    world.project = ("void *memcpy(void *to, const void *from, unsigned n) { char *t = to; "
+                     "const volatile char *f = from; while (n--) *t++ = *f++; return to; }\n"
+                     + world.project)
+    world.guard = addition("void *memcpy(void *, const void *, unsigned); static int here, there;",
+                           frame="memcpy(&here, &there, a);")
+    assert world.plain().joined().ask() == 1
+    assert "on_frame goes to something that is not ours in the flash" in open_points(capsys)
 
 
 @pytest.mark.parametrize(("name", "answer"), [("brake", 0), ("breaks", 1)])

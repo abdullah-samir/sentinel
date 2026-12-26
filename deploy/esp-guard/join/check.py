@@ -161,8 +161,12 @@ class LinkMap:
 
     def owner(self, address: int) -> str:
         """The file whose piece lies at this address, "" for none."""
+        return self.piece(address)[2]
+
+    def piece(self, address: int) -> tuple[int, int, str]:
+        """(start, end, file) of what lies at this address."""
         i = bisect_right(self._starts, address) - 1
-        return self.places[i][2] if i >= 0 and address < self.places[i][1] else ""
+        return self.places[i] if i >= 0 and address < self.places[i][1] else (0, 0, "")
 
 
 # --- the code ---------------------------------------------------------------------------------
@@ -292,7 +296,9 @@ class Way:
                  rare: list[int]) -> None:
         self.program, self.link, self.ours, self.rare = program, link, ours, rare
         self.code = [(base, data) for _, base, data in program.bodies(code=True)]
-        self.own_rom = {program.names[n][0] for n in ROM_CODE if n in program.names}
+        # A project may bring its own memcpy: then that name leads elsewhere, and is followed.
+        self.own_rom = {program.names[n][0] for n in ROM_CODE if n in program.names
+                        and within(program.names[n][0], INSIDE[:1])}
         self.seen: set[int] = set()
         self.functions = set(starts)        # where each function begins that is called
         self.blind: set[int] = set()        # functions with a call whose goal is in a register
@@ -362,6 +368,12 @@ class Way:
             self._goes_to(value, start)
         elif within(value, FLASH):
             self._fault(start, "uses something in the flash", value)
+        elif self.link.owner(value) == self.ours:
+            first, end, _ = self.link.piece(value)      # a variable: does it name the flash?
+            for _, base, data in self.program.bodies(code=False):
+                for _, word in words(first, data[first - base:end - base] if first >= base else b""):
+                    if within(word, FLASH):
+                        self._fault(start, "uses a variable that leads into the flash", word)
 
 
 # --- our own object ---------------------------------------------------------------------------
@@ -405,10 +417,15 @@ def stacks(graph: str) -> tuple[dict[str, int], dict[str, int], list[str]]:
 
 def goes_blindly(graph: str) -> set[str]:
     """Our functions on the way of a frame that call something whose address stands only in a
-    register, by the compiler's drawing: it has one box for all of these goals."""
+    register, by the compiler's drawing: it has one box for all of these goals, and a line to it
+    for each call. One such call is right: on_frame hands the frame to the old program's own
+    callback."""
     ways: dict[str, set[str]] = {}
+    calls: list[str] = []
     for start, end in re.findall(r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"', graph):
         ways.setdefault(start, set()).add(end)
+        if end == "__indirect_call":
+            calls.append(start)
 
     def name(title: str) -> str:            # "...guard.cpp:_ZN12_GLOBAL__N_18on_frameE..."
         return plain(title.rpartition(":")[2])
@@ -420,7 +437,7 @@ def goes_blindly(graph: str) -> set[str]:
         if title not in seen and name(title) != RARE:
             seen.add(title)
             todo += ways.get(title, ())
-    return {name(t) for t in seen if "__indirect_call" in ways.get(t, ())}
+    return {name(t) for t in seen if calls.count(t) > (name(t) == CALLBACKS[0])}
 
 
 # --- the files --------------------------------------------------------------------------------
@@ -633,9 +650,8 @@ def prove_way(program: Program, link: LinkMap, ours: str, drawing: Path, proof: 
         return
     way = Way(program, link, ours, [at for found in starts.values() for at in found],
               called(RARE))
-    # The old program's own callback is the only goal that may stand in a register alone. In our
-    # own functions every other call by a register is one of a constant, which was followed above.
-    blind = goes_blindly(drawing.read_text("utf-8", "replace")) - {CALLBACKS[0]}
+    # In our own functions every other call by a register is one of a constant, followed above.
+    blind = goes_blindly(drawing.read_text("utf-8", "replace"))
     if any(link.owner(at) != ours for at in way.blind):
         blind.add("something that is not ours")
     faults = [*dict.fromkeys(way.faults),

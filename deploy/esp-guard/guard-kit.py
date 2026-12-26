@@ -379,6 +379,7 @@ class Watch:
         self.reports: List[dict] = []      # every guard_status
         self.quick = False                 # ten lines more a second were asked for
         self.live = 0                      # ... and so many have come
+        self.latest = 0                    # ms, of the old heartbeats meanwhile
 
     def begin(self) -> None:
         self.begun, self.heart, self.heart_at = True, None, b.now()
@@ -418,8 +419,10 @@ class Watch:
         if up < before:
             raise Red("it restarted by itself")
         late = abs(up - before - self.habits.period)
-        if self.quick and late > LATE_QUICK:
-            raise Red(TOO_BUSY)
+        if self.quick:
+            self.latest = max(self.latest, late)
+            if late > LATE_QUICK:
+                raise Red(TOO_BUSY)
         if not self.quick and late > LATE + (self.habits.late_asked if self.asking else 0):
             raise Red("its heartbeat did not come on time")
         if (number(said.frame, "dropped") or 0) > (number(old, "dropped") or 0):
@@ -1174,11 +1177,13 @@ class Work:
     def quickly(self, talk: b.Talk) -> None:
         """Twenty seconds in which the addition says ten lines more a second, as for a picture that
         moves. The old program's heartbeat must still come in time; the lines are only counted."""
-        self.watch.quick, self.watch.live = True, 0
+        self.watch.quick, self.watch.live, self.watch.latest = True, 0, 0
         self.command(talk, "guard quick", lambda s: s.get("on") is True)
         talk.hear(20)
-        self.folder.log(f"{self.watch.live} live lines in 20 seconds")
+        live = self.watch.live
         self.settle(talk)
+        self.folder.log(f"{live} live lines in 20 seconds, the old heartbeat at most "
+                        f"{self.watch.latest} ms late")
         self.watch.quick = False
 
     def fit(self, status: dict) -> None:

@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import pty
 import select
 import shutil
@@ -1093,6 +1094,8 @@ def test_small_differences_are_no_reason(lab):
     said = lab.run(new={"loses": 4, "late_at": 30, "late_ms": 45, "heap": 170000 - 12288, "late": 4,
                         "chatty": True, "late_quick": 900})
     assert lab.good, said
+    late = re.search(r"the old heartbeat at most (\d+) ms late", (lab.private / "log.txt").read_text())
+    assert late and 899 <= int(late[1]) <= 901
 
 
 def test_long_single_calls_are_no_reason(lab):
