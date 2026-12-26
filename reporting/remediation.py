@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Optional, Tuple
 
+from core.radio import doors_words
 from reporting.risk import finding_class
 
 NVD_DETAIL_BASE = "https://nvd.nist.gov/vuln/detail/"
@@ -121,6 +122,30 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "fix": "Check whether the second access point is yours (a repeater or mesh node). If "
                "not, locate it, warn users, and use WPA3 or 802.1X with certificate checks.",
         "risk": "A copy of your network name can lure clients and capture their traffic."},
+    # --- what the radio features (core/radio) report. The radio guard brings its own advice.
+    "radio_new_device": {
+        "fix": "Compare the address with the labels of your devices. If nobody knows it, change "
+               "the Wi-Fi password: then it has to leave.",
+        "risk": "It can be a new device of yours, a guest, or somebody who knows the password."},
+    "radio_attack": {
+        "fix": "Switch on \"protected management frames\" (802.11w, always on with WPA3) in the "
+               "router; use a cable or 5 GHz for what must not drop out.",
+        "risk": "Forged messages throw devices off the Wi-Fi, so cameras and sensors can miss "
+                "something."},
+    "radio_jam": {
+        "fix": "Think of what was switched on near the box at that time: a microwave oven, a "
+               "baby monitor, a video sender. Switch it off and look again. Connect what must "
+               "not drop out, such as cameras and alarm devices, by cable or 5 GHz. If it comes "
+               "back and nobody knows why, the telecom authority of your country can search for "
+               "the source.",
+        "risk": "While it lasts, cameras, sensors and locks on 2.4 GHz cannot report."},
+    "own_device_hotspot": {
+        "fix": doors_words.UNPLUG,
+        "risk": doors_words.OPEN[True] + " One with a password can still have that of the "
+                "factory."},
+    "radio_air_disturber": {
+        "fix": "Scan again when it is off. If it is always there, use 5 GHz for what matters.",
+        "risk": "Devices on the same channel answer late or not at all."},
     # --- template / script results
     "tls_weak_cipher": {
         "fix": "Disable the reported cipher; allow only AEAD suites (AES-GCM, ChaCha20) with "
@@ -222,6 +247,23 @@ _SERVICE_TYPES = {"open_service"}
 _FIX_MARK = re.compile(r"(?:^|\n)\s*Remediation:\s*", re.IGNORECASE)
 
 
+# For alarms about disconnect messages when somebody has looked at the messages themselves: the
+# tag says who sent them, and then the advice does not have to cover both cases.
+_DISCONNECT_TYPES = ("deauth_flood_src", "deauth_flood_aggregate", "wireless_alert")
+_BY_SENDER: Dict[str, Dict[str, str]] = {
+    "deauth:own": {
+        "fix": "Nothing has to be done. If it happens often, look at the device it is sent to "
+               "most: it often has an old password or stands between two access points.",
+        "risk": "Your own access point sent these messages. That is normal, and only means that "
+                "a device could not stay connected."},
+    "deauth:forged": {
+        "fix": "Enable protected management frames (802.11w, always on with WPA3) in the access "
+               "point, and use a cable or 5 GHz for what must not drop out.",
+        "risk": "Forged messages throw devices off the Wi-Fi and are often the first step of a "
+                "handshake capture or an evil-twin attack."},
+}
+
+
 def split_remediation(detail) -> Tuple[str, str]:
     """``(description, fix)``: separate the "Remediation: …" paragraph a detection
     template appends to its detail. ``fix`` is "" when there is none."""
@@ -321,6 +363,8 @@ def remediation_for(finding: dict) -> Optional[Dict[str, str]]:
         if vuln:
             return vuln
     typed = TYPE_REMEDIATION.get(ftype.replace("-", "_"))
+    if ftype in _DISCONNECT_TYPES:
+        typed = next((_BY_SENDER[t] for t in tags if t in _BY_SENDER), typed)
     own = split_remediation(finding.get("detail"))[1]
     if own:
         return {"fix": own, "risk": typed["risk"] if typed else ""}
