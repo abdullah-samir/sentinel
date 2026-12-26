@@ -166,7 +166,7 @@ class Checks:
         # after a restart nobody knows where the box has been since
         here = self._made is not None and self._box.mono() - self._made <= FRESH_S \
             and not self._box.carried() and not self._moved()
-        return {**row, "at": check["at"], "channel": check["channel"], "seconds": check["seconds"]}, here
+        return {**row, **{k: check[k] for k in ("at", "channel", "seconds")}}, here
 
     def _moved(self) -> bool:
         """Does the Pi's connection say that the box is not where it was checked? Without one at
