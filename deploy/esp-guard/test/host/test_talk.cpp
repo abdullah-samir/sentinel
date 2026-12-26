@@ -429,6 +429,60 @@ static void back_after_it_was_pushed_out() {
       "n %ld, p %ld, to %ld", told_of(8, "n"), told_of(8, "p"), told_of(8, "to"));
 }
 
+// A number is a place in the tables. When its owner goes and another one comes, nothing of the first
+// may be told of the second, and no line may use the number before it was told whose it is now.
+static void a_number_gets_another_owner() {
+  radio.clear(6); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  crowd.begin(clock_ms);
+  all.begin(&crowd, shapes, 512, clock_ms);
+  radio.crowd = &crowd;
+  talk.all = &all;
+  radio.name_own(Mac(1).b);
+  auto waves = [](uint32_t device, int many) {
+    for (int k = 0; k < many; k++) {
+      int8_t iq[128];
+      for (int i = 0; i < 128; i++) iq[i] = static_cast<int8_t>(40 + i % 9 * (k % 2));
+      clock_ms += 39;                                     // and one more in hear()
+      crowd.wave((clock_ms + 1) * 1000, -60, iq, 128, true);
+      hear(data_frame(device, 1, true));
+      all.gather();
+    }
+  };
+  auto line = [](int n) { text.assign(out, static_cast<size_t>(n)); return text; };
+  auto rows = [&] { return line(all.write_lines(out, clock_ms, 0)); };
+  auto who = [&] { return line(all.write_who(out, radio, clock_ms)); };
+  hear(beacon(1, 0, 1));
+  waves(100, 12);
+  CHECK(rows().find("\"l\":[]") != std::string::npos, "%s", text.c_str());    // not told yet
+  CHECK(who().find("[24,\"" + address(100) + "\",0,1]") != std::string::npos, "%s", text.c_str());
+  CHECK(rows().find("[24,") == std::string::npos, "the line about him was not sent yet");
+  who(); all.who_said(clock_ms);
+  CHECK(rows().find("[24,") != std::string::npos && rows().find(",12,-60]") == std::string::npos,
+      "his first two waves came before he had a number: %s", text.c_str());
+  all.lines_said(clock_ms);
+  CHECK(!all.who_due(radio, clock_ms + 1) && !all.who_due(radio, clock_ms + 300), "all is told");
+
+  radio.skey[0] = 0;                                      // as when he was silent for long enough
+  waves(101, 7);
+  CHECK(radio.skey[0] == radio.key(Mac(101).b), "the place was not given away");
+  CHECK(rows().find("[24,") == std::string::npos, "whose is it? %s", text.c_str());
+  CHECK(all.who_due(radio, clock_ms + 600), "a new owner is told soon");
+  CHECK(who().find("[24,\"" + address(101) + "\",0,1]") != std::string::npos, "%s", text.c_str());
+  all.who_said(clock_ms);
+  rows();
+  const size_t at = text.find("[24,");
+  CHECK(at != std::string::npos && text.find(",5,-60]", at) != std::string::npos,
+      "only his own five waves count: %s", text.c_str());
+  CHECK(all.who_due(radio, clock_ms + 10000), "after ten seconds all of it is said again");
+
+  radio.owns = 0;                                         // a stranger now: only a number
+  for (auto& s : radio.st) s.v.flags &= static_cast<uint8_t>(~OWN);
+  CHECK(all.who_due(radio, clock_ms + 1200) && who().find("[24,\"\",0,0]") != std::string::npos,
+      "%s", text.c_str());
+  CHECK(text.find("[0,\"" + address(1) + "\",0,0]") != std::string::npos, "%s", text.c_str());
+  radio.crowd = nullptr;
+}
+
 int main() {
   Life l{"an ordinary home"}; look_at(l);
   Life full = l;
@@ -463,6 +517,7 @@ int main() {
   waves.name = "... on the faster line"; waves.fast = waves.quick = true; look_at(waves);
   full.name = "... all of it, and the tables full"; full.waves = true; look_at(full);
   full.name = "... on the faster line"; full.fast = true; look_at(full);
+  a_number_gets_another_owner();
   nobody_there();
   a_picture_that_moves();
   a_place_with_256_owners();

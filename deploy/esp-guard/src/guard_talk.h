@@ -1210,8 +1210,7 @@ class Everybody {
   }
   // Samples that were sent in another way have another shape, so only one group counts: the receipts
   // when there are enough of them, because they are always sent alike; else the biggest one.
-  GUARD_ONCE void line_row(Text& t, int line, uint32_t now) const {
-    uint32_t mine[SHAPES];
+  GUARD_ONCE void line_row(Text& t, int line, uint32_t now) {
     int n = 0, receipts = 0, best = 0;
     uint16_t group = 0;
     for (uint32_t k = count; k != oldest() && n < SHAPES; k--) {
@@ -1226,8 +1225,6 @@ class Everybody {
       for (int j = 0; j < n; j++) many += at(mine[j] - 1).group == at(mine[k] - 1).group;
       if (many > best) { best = many; group = at(mine[k] - 1).group; }
     }
-    const uint8_t* row[SHAPES];
-    int8_t strength[SHAPES];
     int all = 0, fresh_ones = 0;
     for (int k = 0; k < n; k++) {
       const Shape& s = at(mine[k] - 1);
@@ -1254,6 +1251,9 @@ class Everybody {
   uint32_t counted[LINES], shown[LINES];      // up to which number told, in the one and the other line
   uint32_t turn[LINES], turns;                // when a shape of this line was last told
   Told saying[ROWS];                          // what the line of guard_who tells that goes out now
+  uint32_t mine[SHAPES];                      // for line_row(): our task has little stack
+  const uint8_t* row[SHAPES];
+  int8_t strength[SHAPES];
   uint8_t fresh[LINES], in[ROWS];
   int rows;
   uint8_t who_first, who_next, lines_first;

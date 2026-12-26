@@ -365,6 +365,11 @@ def judge_waves(lines: List[dict], known: bool) -> List[str]:
     if not known:
         return []
     bad = air.misnamed(lines)[:5]
+    speed = USUAL
+    for line in lines:
+        speed = line.get("baud", speed)
+        if line["t"] == "guard_shape" and speed == USUAL:
+            return bad + ["a shape was told on the usual line"]
     how = [line["how"] for line in lines if "how" in line]
     if not how or max(h[4] for h in how) < 50:
         bad.append(f"hardly any receipt was known by the frame before it: {how}")

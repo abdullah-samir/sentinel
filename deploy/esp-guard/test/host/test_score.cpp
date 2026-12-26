@@ -30,7 +30,8 @@ static int formula(const uint8_t (*shape)[CARRIERS], int n) {
 int main() {
   int apart = 0, least = 1000, most = 0;
   for (int k = 0; k < 2000; k++) {
-    const int n = SHAPES_LEAST + static_cast<int>(roll(SHAPES - SHAPES_LEAST + 1));
+    // three are enough for the lines about everybody, five for that of one access point
+    const int n = Everybody::LEAST + static_cast<int>(roll(SHAPES - Everybody::LEAST + 1));
     static uint8_t shape[SHAPES][CARRIERS];
     const double move = k % 4 * .08, noise = .01 + chance() * .1;
     for (int s = 0; s < n; s++) {
@@ -49,7 +50,10 @@ int main() {
           c < CARRIERS; c++) CHECK(fabs(std::min(255., size[c] / mean * 80) - shape[s][c]) <= 1.01,
           "carrier %d", c);
     }
-    const int got = score(shape, n), want = formula(shape, n);
+    const uint8_t* row[SHAPES];
+    for (int s = 0; s < n; s++) row[s] = shape[s];
+    const int got = score_of(row, n, Everybody::LEAST), want = formula(shape, n);
+    CHECK(score(shape, n) == (n < SHAPES_LEAST ? 0 : got));
     apart = std::max(apart, abs(got - want));
     least = std::min(least, got);
     most = std::max(most, got);

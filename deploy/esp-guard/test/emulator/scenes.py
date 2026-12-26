@@ -75,11 +75,12 @@ def _wifi() -> List[bytes]:
     out = [b"play 300\n", WAIT]
     for change in changes:
         out += [change, some, WAIT]
-    out += [ON]
-    for change in changes:
-        out += [change, some, WAIT]
+    waves = typed("guard waves on")                  # it asks for one kind of frames more
+    out += [ON, *waves]
+    for k, change in enumerate(changes):
+        out += [*waves * (k % 4 == 0), change, some, WAIT]
     for change in filters:                           # changed while on, looked at while off
-        out += [ON, change, some, WAIT, OFF, some, WAIT]
+        out += [ON, *waves, change, some, WAIT, OFF, some, WAIT]
     return out + [ON, b"flood 3000 3000\n", OFF, WAIT, ON, b"flood 3000 3000\n", WAIT]
 
 
@@ -129,15 +130,16 @@ def _speed() -> List[bytes]:
 
 
 def _waves() -> List[bytes]:
-    """The waves of everybody beside all that the old program says: with and without the movement of
-    one access point, off and on again, on the faster line and back, and while the old program does
-    without its callback for a moment."""
+    """The waves of everybody beside what the old program says: on the usual line, on the faster one
+    and back, with the movement of one access point and without, off and on again, and at the end
+    nobody asks for them any more."""
     talk = typed("search 10", "status")
-    on, off, fast, slow = typed("guard waves on", "guard waves off", "guard fast", "guard slow")
-    return [on, ON, *typed(OWN), on, b"play %d\n" % len(ASKED), *talk, fast, fast, *talk, on, fast,
-            *talk, *typed(MOTION, "guard quick"), fast, *talk, off, on, fast, *talk,
-            *typed("guard motion off"), fast, *talk, *typed("wifi none", "wifi first"), on, fast,
-            *talk, slow, *talk, WAIT, on, *typed("rest 21000", "guard status"), on, OFF, ON, OFF]
+    on, off, fast, slow, rest = typed("guard waves on", "guard waves off", "guard fast",
+                                      "guard slow", "rest 2000")
+    return [on, ON, *typed(OWN), on, b"play %d\n" % len(ASKED), *talk, rest, fast, fast, rest, *talk,
+            on, fast, rest, *typed(MOTION, "guard quick"), fast, *talk, off, on, fast, rest, *talk,
+            *typed("guard motion off"), fast, rest, slow, *talk, WAIT, on,
+            *typed("rest 21000", "guard status"), on, OFF, ON, OFF]
 
 
 def _long(rounds: int) -> List[bytes]:
@@ -173,8 +175,9 @@ def scenes() -> Dict[str, Scene]:
         Scene("ten lines a second", _quick(), LOUD, CROWD, ("guard_status", "guard_live")),
         Scene("another speed", _speed(), LOUD, CROWD, ("guard_line", "guard_live"),
               settle=0.1),
-        Scene("everybody's waves", _waves(), LOUD, ASKED, WAVES, settle=0.1),
-        Scene("everybody's waves, stamped at the end", _waves(), LOUD, ENDS, WAVES, settle=0.1),
+        Scene("everybody's waves", _waves(), "beat=2000 det=400", ASKED, WAVES, settle=0.1),
+        Scene("everybody's waves, stamped at the end", _waves(), "beat=2000 det=400", ENDS, WAVES,
+              settle=0.1),
         Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
                                        FLOOD, WAIT], LOUD + " nocb=1", CROWD),
         Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),

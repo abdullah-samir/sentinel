@@ -42,7 +42,15 @@ Changed since then, and not yet on the real board:
   ten seconds, the cable is as before. If that does not work with your board, Sentinel notices it
   within seconds and stays at the usual speed.
 
-**Still not proven:** the change of the cable's speed (the faster speed itself is proven: the copy of
+- While the Movement radar is on, the board measures the waves of every device and access point that
+  it can hear on its channel, not only those of the router. A device confirms each message with a
+  short receipt that does not name its sender; the board knows him by the message just before it and
+  by the time, and leaves out every receipt that it is not sure of. This takes about 40 KB of memory
+  while the radar is on, only when your program keeps 64 KB, and gives them back afterwards; the 1.3 KB
+  of new code are there all the time.
+
+**Still not proven:** whether the receipts really bring waves on this board and how many (`log.txt`
+says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
 the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its
 temperature is (it said 39 to 45 °C). That is why a new version goes there on trial again.
 
@@ -73,7 +81,7 @@ command again shows it to you again.
 | 5 | checks that nothing of your program was changed | works as always |
 | | **the question: only `yes`, typed after it appears, goes on** | |
 | 6 | writes the new program beside yours | is with the kit |
-| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second and for ten seconds with the faster cable | is with the kit |
+| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second, for fifteen seconds with the waves of everybody and for ten with the faster cable | is with the kit |
 
 While the board is with the kit, the panel and the dashboard do not hear it. That is normal.
 
@@ -136,8 +144,9 @@ card of the Pi dies.
   never deletes one. Older ones you may delete yourself; the newest one is needed for the way back.
 - `back`, `esptool`, `board.json` what the way back needs.
 - `log.txt`, `trial.txt` what was done, and what the board said during the trial. In `log.txt` stand
-  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean, and
-  whether the faster cable works (if not, nothing is wrong: the usual speed stays). They can name
+  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean, what
+  came of the waves of everybody, and whether the faster cable works (if not, nothing is wrong: the
+  usual speed stays). They can name
   files of your project, so do not show them to others. What the kit prints on the screen names
   nothing.
 
