@@ -18,7 +18,7 @@
   var v = {}, quick = null, lost = false;        /* the view, the quick values, "they stopped" */
   var starting = "", over = 0;                   /* the device just asked for; the search that ended here */
   var asked = null, busy = false;                /* whose place is being written down; an answer is awaited */
-  var chosen = "", linked = new URLSearchParams(location.search).get("find");
+  var chosen = "", linked = new URLSearchParams(location.search).get("find"), refused = false;
   var devicesShown = "", placesShown = "";
 
   function show(e, on) { if (e.hidden === !!on) e.hidden = !on; }
@@ -50,7 +50,8 @@
     f.start.disabled = off || waits || !chosen;
     f.know.disabled = off || !chosen;
     f.here.disabled = f.stop.disabled = off;
-    R.text(f.idleNote, v.note); show(f.idleNote, v.note);
+    var note = refused ? "This device cannot be looked for: no scan has heard it on Wi-Fi." : v.note;
+    R.text(f.idleNote, note); show(f.idleNote, note);
     if (ended) {
       R.text(f.endedName, ended.name); R.text(f.endedWhy, ended.why);
       show(f.again, ended.again);
@@ -156,7 +157,8 @@
     var now = JSON.stringify(list.map(function (d) { return [d.key, label(d), !!d.cable]; }));
     if (linked !== null && list.length) {        /* the link of another page chooses, once */
       var key = linked.toLowerCase(); linked = null;
-      if (by(key, list)) {
+      refused = !by(key, list);
+      if (!refused) {
         chosen = key;
         if (document.activeElement === document.body) setTimeout(function () { f.start.focus(); }, 0);
       }
@@ -253,7 +255,7 @@
     init: function (section) {
       el = section;
       R.each(el.querySelectorAll("[data-f]"), function (e) { f[e.dataset.f] = e; });
-      f.device.addEventListener("change", function () { chosen = f.device.value; paint(); });
+      f.device.addEventListener("change", function () { chosen = f.device.value; refused = false; paint(); });
       f.device.addEventListener("blur", function () { setTimeout(paint, 0); });
       f.pick.addEventListener("submit", function (e) { e.preventDefault(); if (!f.start.disabled) start(chosen); });
       f.know.addEventListener("click", function () { var d = by(chosen, v.candidates); if (d) ask(d.key, title(d)); });

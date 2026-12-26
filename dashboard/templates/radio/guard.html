@@ -10,6 +10,7 @@
 {% set off, learning = v.state == 'off', v.state == 'learning' %}
 {% set listens = v.state in ('ok', 'learning') %}
 {% set lists = v.get('devices_now') is not none %}
+{% set findable = ((live.parts.find or {}).candidates or [])|map(attribute='key')|select('string')|map('lower')|list %}
 {% set attacks = (alarms.attack or 0) if alarms else 0 %}
 {% set judges = 'alarms_day' in v and not off and live.board.open %}
 
@@ -57,7 +58,7 @@ M{{ x }} 0h{{ w }}v16h-{{ w }}z{% endif %}
   {% endif %}
   <p>If nobody here knows it, somebody may have your Wi-Fi password. Change it at the router, then the device has to leave.</p>
   {% if not readonly %}
-  <p class="rg-links"><a data-find href="/radio?find={{ (d.key or '')|urlencode }}#radio-find"{{ ' hidden' if not live.parts.find }}>Find it</a><a href="/scan?goal=quick">See what it is: Quick look</a></p>
+  <p class="rg-links"><a data-find href="/radio?find={{ (d.key or '')|urlencode }}#radio-find"{{ ' hidden' if (d.key or '')|lower not in findable }}>Find it</a><a href="/scan?goal=quick">See what it is: Quick look</a></p>
   {% endif %}
 </div>
 {% endmacro %}

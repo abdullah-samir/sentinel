@@ -570,11 +570,13 @@ def test_the_list_is_left_alone_while_somebody_chooses(site):  # noqa: F811
 def test_the_link_of_another_page_chooses_and_starts_nothing(site):  # noqa: F811
     out = _browse("""
       const go = async (key, v) => { const p = await open(page, { url: "/radio?find=" + encodeURIComponent(key) + "#radio-find" });
-        if (v) await p.view(v); await p.pass(10); return [p.f("device").value, p.on(), p.w.asked.length, p.can()]; };
+        if (v) await p.view(v); await p.pass(10); return [p.f("device").value, p.on(), p.w.asked.length, p.can(), p.f("idleNote").textContent]; };
       out.lamp = await go(input.lamp.toUpperCase()); out.unknown = await go("00:00:5e:00:53:99"); out.odd = await go("<b>");""",
                   _page(site, _view()), lamp=LAMP)
-    assert out["lamp"] == [LAMP, "start", 0, ["Start", "I know where it is"]]
-    assert out["unknown"] == out["odd"] == ["", "body", 0, []]
+    assert out["lamp"][:4] == [LAMP, "start", 0, ["Start", "I know where it is"]]
+    assert out["unknown"] == out["odd"] == ["", "body", 0, [], (
+        "This device cannot be looked for: no scan has heard it on Wi-Fi.")]
+    assert "cannot be looked for" not in out["lamp"][4]
 
 
 @needs_node

@@ -16,7 +16,7 @@
   <span class="r-dot lv-{{ 'good' if live.board.talking else 'warn' }}" id="rb-dot" aria-hidden="true"></span>
   <div>
     <b id="rb-title">{% if not live.running %}Not running{% elif live.board.talking %}The sensor board is listening{% elif live.board.open %}The sensor board says nothing{% else %}No sensor board{% endif %}</b>
-    <p class="muted" id="rb-about">{% if not live.running %}{{ live.why }}{% elif live.board.talking %}{% if live.board.channel %}Wi-Fi channel {{ live.board.channel }}. {% endif %}{{ 'The radio addition is installed.' if live.board.addition else 'The radio addition is not installed: some features can do less or nothing.' }}{% else %}{{ live.board.why or 'It is connected, but nothing arrives.' }}{% endif %}</p>
+    <p class="muted" id="rb-about">{% if not live.running %}{{ live.why }}{% elif live.board.talking %}{% if live.board.channel %}Wi-Fi channel {{ live.board.channel }}. {% endif %}{{ 'The radio addition is installed.' if live.board.addition else 'The radio addition is not installed: some features can do less or nothing. How to install it: deploy/esp-guard/README.md on the box.' }}{% else %}{{ live.board.why or 'It is connected, but nothing arrives.' }}{% endif %}</p>
   </div>
 </div>
 

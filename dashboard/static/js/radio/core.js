@@ -62,7 +62,8 @@
     text(document.getElementById("rb-about"), !on ? live.why : b.talking ?
       (b.channel ? "Wi-Fi channel " + b.channel + ". " : "") + (b.addition ?
         "The radio addition is installed." :
-        "The radio addition is not installed: some features can do less or nothing.") :
+        "The radio addition is not installed: some features can do less or nothing." +
+        " How to install it: deploy/esp-guard/README.md on the box.") :
       b.why || "It is connected, but nothing arrives.");
   }
   /* The first message has every feature, the later ones only those that have changed. */

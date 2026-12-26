@@ -151,8 +151,15 @@
     show(card.querySelector("form"), true);
     var find = get("find", card);
     if (!find) return;
-    show(find, all.parts && all.parts.find);
+    show(find, findable(d.key));
     link(find, "/radio?find=" + encodeURIComponent(d.key || "") + "#radio-find");
+  }
+  /* Can Find it look for this one? Only for what a scan has in the address book. */
+  function findable(key) {
+    var list = ((all.parts || {}).find || {}).candidates;
+    return !!key && Array.isArray(list) && list.some(function (c) {
+      return c && String(c.key).toLowerCase() === String(key).toLowerCase();
+    });
   }
   function mac(d) { return d.mac; }
   function drawNew(news) {

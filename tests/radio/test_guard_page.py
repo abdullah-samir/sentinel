@@ -103,6 +103,11 @@ VIEWS = {
 }
 
 
+def _known(*views: dict) -> list:
+    """As if a scan had every device of these views in the address book."""
+    return [{"key": d["key"]} for v in views for d in v.get("devices") or []]
+
+
 class _Engine(_Running):
     """An engine that shows one view of the guard, at noon."""
     beat, pulses = 0, {}
@@ -110,6 +115,8 @@ class _Engine(_Running):
     def __init__(self, v: dict, *others: str, **board) -> None:
         plain = {"state": "ok", "why": "", "headline": "-", "level": "good", "at": NOW}
         super().__init__({"guard": v, **{k: plain for k in others}})
+        if "find" in others:
+            self.parts_["find"] = {**plain, "candidates": _known(v)}
         self.board = {"open": True, "talking": True, "channel": 6, "fault": "", **board}
 
     def live(self) -> dict:
@@ -291,6 +298,13 @@ def test_links_only_to_what_is_there(site):  # noqa: F811
     assert not [h for h in links(alone) if "assets" in h and "99" in h], "in no scan yet"
 
 
+def test_a_device_that_no_scan_has_found_has_no_way_to_find_it(site):  # noqa: F811
+    site.app.state.radio = engine = _Engine(VIEWS["new"], "find")
+    engine.parts_["find"]["candidates"] = [{"key": "00:00:5e:00:53:01"}, {"key": None}]
+    text = shown(section(_Tree(site.get("/radio").text)))
+    assert "Find it" not in text and "See what it is: Quick look" in text
+
+
 def test_a_read_only_page_offers_nothing_to_press(site):  # noqa: F811
     site.app.state.dash_config.readonly = True
     tree = section(page(site, VIEWS["crowd"], "find"))
@@ -425,6 +439,8 @@ def browse(site, v: dict, steps: str, *others: str, views=(), **board) -> dict: 
     """Opens the page and runs ``steps``: ``news(view)`` brings news from the box, ``out`` comes
     back to the test."""
     tree = page(site, v, *others, **board)
+    if "find" in others:
+        site.app.state.radio.parts_["find"]["candidates"] = _known(v, *views)
     data = {"page": tree.root[2], "live": {"running": True, "why": "", **site.app.state.radio.live()},
             "views": list(views), "scripts": [(STATIC / f).read_text(encoding="utf-8")
                                               for f in ("core.js", "guard.js")]}
