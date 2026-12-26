@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 from core.radio import rollcall_words as words
-from display.model import Job, Model, Preset, RadioNow, Running
+from display.model import Model, Preset, RadioNow, Running
 from display.radio_parts import RadioSheet
 from display.radio_rollcall import DeviceSheet, RollcallPanel, UnknownSheet
 
@@ -129,14 +129,13 @@ def add(show, over) -> None:
     sheet("opening", model({k: one[k] for k in ("state", "why", "headline", "level")}))
     sheet("first-moment", model({}))
 
-    # The row "Find it" is drawn once that feature has a sheet of its own.
-    ready = {"find": {"state": "ok", "why": "", "headline": "", "level": "none"}}
+    # The row "Find this device" is there for whom Find it can look for.
+    ready = {"find": {"state": "ok", "why": "", "headline": "", "level": "none", "candidates": [
+        {"key": f"00:00:5e:00:53:{n:02x}", "name": "", "ip": ""} for n in range(64)]}}
     long = device(3, "LampBehindTheCupboardInTheSecondRoomLeft")
     for name, v, d in (("asleep", several, names[0]), ("moved", several, names[1]),
                        ("asked", one, lamp), ("long-name", result(heard([long])), long)):
         sheet(f"device-{name}", model(v, **ready), 999, of=lambda v=v, d=d: DeviceSheet(v, d))
-    sheet("device-finding", model(one, replace(base, job=Job("radio start", 0)), **ready), 999,
-          of=lambda: DeviceSheet(one, lamp))
     sheet("device-answered", model(result(heard())), of=lambda: DeviceSheet(one, lamp))
     doubtful, many = result(heard(unknown=2, proven=False)), result(heard(unknown=24))
     sheet("unknown-one", model(unknown), of=lambda: UnknownSheet(unknown))

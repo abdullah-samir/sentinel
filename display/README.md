@@ -28,9 +28,10 @@ The pages, in this order:
 * **System**, where the panel starts: *All pages*, the power supply and the internet (both are
   described below), three small graphs that lead to the page Live, health, stuck buttons, addresses,
   and the rows *Services* (above the graphs while one is down), *Screen* (when it goes dark, and
-  whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or off*.
-* **Network**: the internet with *Restart* and *Dropouts* (see below), the Wi-Fi's signal, the
-  addresses and every interface.
+  whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or off*. An alarm
+  of the radio features stands above all of it, and OK opens the feature (see below).
+* **Network**: the internet with *Restart* and *Dropouts* (see below), the *Reach test*, the Wi-Fi's
+  signal, the addresses and every interface. The dead spots of a walk with the box are no dropouts.
 * **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
   and the last scan. OK opens the sheet of a scan; its first row starts it: OK, then hold OK. The
   other rows change one thing each, and only those are there that do something for this scan:
@@ -49,23 +50,36 @@ The pages, in this order:
   until the panel restarts. *What it does* lists the steps and those that will be skipped, and why.
   While a scan runs, whoever started it, the page shows its step, what was found so far, *Steps*,
   *Log* and *Stop scan*. A scan that ended early, or in which nothing could be scanned, is marked
-  "cut short" or "failed", and the page says why.
+  "cut short" or "failed", and the page says why. Before a scan the sheet also says when the Wi-Fi is
+  weak at this place, and when a radio feature is at work that the scan stops or makes wait.
 * **Hotspot** and **Provisioning**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.
 * **Live**: graphs that move every second: how busy the processor is, its temperature, the memory in
   use, what is received and sent, and what goes to and from the disk (see below).
+* **Radio**: the ten radio features, one row each: what it is, the one thing to know, its colour. OK
+  opens the sheet. What needs a look is named at the top, and *Radio check* at the end leads to a
+  scan that only listens. An opened sheet never starts anything, except the live picture, which
+  listens while it is open. What each one means: [deploy/RADIO.md](../deploy/RADIO.md).
 * **Overview**: the last scan's grade, or how far the running one is; the Pi's address; one mark
   for each switch. The title is the name you gave the Pi in the dashboard's list of devices,
   or "Overview" without one.
 * **Results**: what the last ended scan found: its grade in words, the counts, and the problems,
   worst first. A target marks several findings that together make a way in, a bolt what is known
-  to be used in attacks. OK opens a problem: what it means, what to do, and which devices have it.
+  to be used in attacks. OK opens a problem: what it means, what to do, and which devices have it,
+  and for one about Wi-Fi the radio feature that knows more. The row *Radio* has what the radio
+  features noted during that scan.
 * **Devices**: what the last scan of a network found, devices with problems first; a grey stripe
   means not, or not fully, checked. The first row chooses all, those that need attention, or the
-  new ones. OK opens a device, and *Scan this device* leads to a scan of it.
+  new ones. OK opens a device: with its place, whether it is heard on the Wi-Fi now, its own hotspot
+  if it has opened one, *Scan this device* and *Find this device*. *New on Wi-Fi* and *No answer*
+  lead to devices that are not in the list although they were heard.
 * **Changes**: what is different from the scan before, as recorded at the end of each scan. Good
-  news is green. What was not checked again is said, because it is not known to be gone.
-* **Wi-Fi**: what the newest scan that listened to Wi-Fi heard: alarms, your networks, the others.
+  news is green. What was not checked again is said, because it is not known to be gone. A device
+  that did not answer has the reason below it when the radio knows one.
+* **Wi-Fi**: what the newest scan that listened to Wi-Fi heard: alarms, your networks, those that only
+  have your network's name, hotspots of your devices, the others. "No alarms" is green only when the
+  sensor board heard well enough to say so; "Heard too little" means that it did not. An attack or a
+  disturbance of this moment stands above that, whatever the scan has heard.
 * **History**: the last 15 scans. OK opens one, with *Findings* and *Scan again*.
 * **Planned**: the scans of the dashboard's schedule, the next one first, and *Start it now*. Plans
   are made and changed in the dashboard.
@@ -78,9 +92,19 @@ the address with the Wi-Fi's strength, the internet (globe) or how often it was 
 temperature, the supply (bolt), the free disk space, both hotspots with the number of devices in
 them (the phone is the one of Provisioning), and the next planned scan.
 What needs somebody is large and in colour: low voltage, heat, no internet, a full disk or memory, a
-service that is down. Two of them fit; the most urgent come first. The picture moves a little every
+service that is down, and the alarms of the radio features. Two of them fit; the most urgent come
+first: supply, heat, attack, disturbed Wi-Fi, internet, open hotspot, second Wi-Fi with your name,
+disk, memory, services, silent sensor. "radar on" says that the movement radar runs, never what it
+notices. The picture moves a little every
 minute, so that nothing burns in. It is drawn once a minute, and at once when something begins or
 ends. The press that wakes the panel does nothing else.
+
+**Alarms of the radio features.** Red are only three things: *Wi-Fi attack* (disconnect
+messages that carry the signs of a forgery), *Wi-Fi disturbed*, and *Open hotspot* of one of your devices. Amber are *Second Wi-Fi*
+and *Sensor silent*, ten minutes after the sensor board has gone quiet. "since 14:02" means that it
+goes on; "at 14:02" that it is over, and a quarter of an hour later it is gone from here. A dark
+screen shows an alarm but does not light up for it. Without the dashboard's service, or with
+`SENTINEL_RADIO=0`, none of this is there.
 
 **The internet.** The page Network, the row *Internet* on System, which leads there, and the idle
 screen say the same about it: that it works and how often it was lost today, or what is missing and
@@ -182,12 +206,13 @@ contains it, as every Wi-Fi code does: whoever can photograph the screen can joi
 
 The panel keeps two records in `data/state`, whatever page is open, also while the screen is dark
 and on a read-only panel: the times without internet in `panel_dropouts.json`, and what the firmware
-has told of the power supply in `panel_supply.json`. They hold when, how long or how often, and
-what it was, and no name or address of a network. Both are written in the same way, to spare the SD
-card: only when there is something new, once a minute at most, and always as a whole. What cannot be
-written is tried again. The Pi has no clock of its own, so when the time comes late from the
-internet, the times that were noted before are put right. To begin a record anew, stop the panel,
-delete the file and start the panel again.
+has told of the power supply in `panel_supply.json`. (The radio features write their files in the
+dashboard's service, not here; nothing about movement is written down anywhere.) The two records
+hold when, how long or how often, and what it was, and no name or address of a network. Both are
+written in the same way, to spare the SD card: only when there is something new, once a minute at
+most, and always as a whole. What cannot be written is tried again. The Pi has no clock of its own,
+so when the time comes late from the internet, the times that were noted before are put right. To
+begin a record anew, stop the panel, delete the file and start the panel again.
 
 * **Dropouts.** What is over within 20 seconds is none, nor is a *Restart*, nor the first two
   minutes after the start of the Pi. While one lasts, its length is noted every five minutes. All of
