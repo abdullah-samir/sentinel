@@ -43,7 +43,9 @@ from core import scope as scope_mod
 from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
-from core.radio import places
+from core import notify
+from core.radio import notices, places
+from core.radio import settings as radio_settings
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
@@ -2043,6 +2045,20 @@ def create_app(core_config: Optional[Config] = None,
         return RedirectResponse("/schedule?msg=deleted", status_code=303)
 
     # --- settings ---------------------------------------------------------
+    def radio_choices() -> dict:
+        """What the panel "Radio" of the settings shows."""
+        if not core_config.radio_enabled:
+            return {"radio_off": radio_mod.NOT_RUNNING}
+        kept, points = radio_settings.load(core_config), {}
+        if app.state.radio is not None:
+            points = {m.upper(): p.ssid for m, p in app.state.radio.home.points.items()}
+        return {"radio_off": "", "radio": kept, "radio_points": [
+                    {"mac": mac, "name": points.get(mac.upper(), ""), "mine": mine}
+                    for macs, mine in ((kept.mine, True), (kept.not_mine, False)) for mac in macs],
+                "radio_messages": {"count": notices.would_have_sent(core_config, time.time()),
+                                   "channels": notify.channels(core_config),
+                                   "enabled": core_config.alert_enabled}}
+
     @app.get("/settings")
     def settings_page(request: Request):
         if not current_user(request):
@@ -2086,7 +2102,7 @@ def create_app(core_config: Optional[Config] = None,
                       how_to_offer=prov_disc.how_to_offer("<new address>", forwarder),
                       shell_enabled=dash_config.shell_enabled,
                       terminal_password_set=dash_config.terminal_password_set,
-                      msg=request.query_params.get("msg"))
+                      msg=request.query_params.get("msg"), **radio_choices())
 
     @app.post("/settings/password")
     async def settings_password(request: Request):
@@ -2227,6 +2243,51 @@ def create_app(core_config: Optional[Config] = None,
                  current_user(request), saved["provisioning_enabled"])
         tag = "provwarn" if warnings else "provsaved"
         return RedirectResponse(f"/settings?msg={tag}#provisioning", status_code=303)
+
+    @app.post("/settings/radio")
+    async def settings_radio(request: Request):
+        user = current_user(request)
+        if not user:
+            return login_redirect()
+        if dash_config.readonly:
+            return RedirectResponse("/settings?msg=readonly#radio", status_code=303)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return HTMLResponse("CSRF validation failed.", status_code=403)
+
+        def answer(said: str) -> RedirectResponse:
+            return RedirectResponse(f"/settings?msg={said}#radio", status_code=303)
+
+        try:
+            if "forget" in form:                  # the answer to "is this one yours?" is taken back
+                kept = radio_settings.load(core_config)
+                radio_settings.save(core_config, **{
+                    k: tuple(m for m in getattr(kept, k) if m != form["forget"])
+                    for k in ("mine", "not_mine")})
+                return answer("radiosaved")
+            changes = {k: v for name in ("jam", "find_ping", "notify", "guard")
+                       for k, v in moved_switch(form, name).items()}
+            hours = [form.get(k, "").strip() for k in ("quiet_from", "quiet_to")]
+            changes["quiet_hours"] = "-".join(hours) if any(hours) else ""
+            if not form.get("keep_days", "").isascii() or not form.get("keep_days", "").isdigit():
+                return answer("radioinvalid")
+            changes["keep_days"] = int(form["keep_days"][:9])
+            guard, engine = changes.pop("guard", None), app.state.radio
+            radio_settings.save(core_config, **changes)
+            if guard is not None:
+                # The guard itself remembers who switched it off, and forgives a faulty board.
+                said = await asyncio.to_thread(radio_mod.ask, engine, "guard",
+                                               "on" if guard else "off", {}, f"dashboard {user}") \
+                    if engine is not None and engine.running else None
+                if said is None or not said.ok:
+                    radio_settings.save(core_config, guard=guard)
+        except ValueError:
+            return answer("radioinvalid")
+        except OSError as e:
+            log.warning("the radio settings could not be saved: %s", e)
+            return answer("radionotsaved")
+        log.info("radio settings saved user=%s", user)
+        return answer("radiosaved")
 
     @app.post("/settings/mgmt_ap")
     async def settings_mgmt_ap(request: Request):
