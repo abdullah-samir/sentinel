@@ -23,7 +23,7 @@ import math
 import random
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -56,6 +56,7 @@ class Repeat:
     met: int                               # rounds in which it was there ...
     rounds: int                            # ... of so many in which somebody listened
     score: float                           # how far beyond chance: natural logarithm
+    usual: float = 0.0                     # rounds in which chance alone would have been there
 
 
 def find(looks: Looks, seed: int = 1) -> List[Repeat]:
@@ -80,7 +81,7 @@ def find(looks: Looks, seed: int = 1) -> List[Repeat]:
         if len(out) >= SENDERS_MAX:
             break
         lo, hi = _where(rows, r, phase, piece, looks.heard)
-        r = Repeat(lo, hi, r.every, r.met, r.rounds, r.score)
+        r = replace(r, lo=lo, hi=hi)
         if any(_same(r, x) for x in out) or _by_chance(rows, piece, each, r.score, chance):
             continue
         out.append(r)
@@ -129,14 +130,26 @@ def _best(rows: Sequence[_Row], busy: Sequence[bool],
             got = _judge(rows, starts, every, each)
             if got and (best is None or got[0].score > best[0].score):
                 best = got
-    if best is not None:                       # something short is met so seldom that only a
-        for part in range(2, 13):              # multiple of its period stands out at first
-            every = best[0].every / part
-            if every >= shortest:
-                got = _judge(rows, starts, _refined(starts, every, length), each, SELDOM)
-                if got and got[0].score > best[0].score:
-                    return got
-    return best
+    return best and _shorter(rows, starts, best, shortest, length, each)
+
+
+def _shorter(rows: Sequence[_Row], starts: Sequence[float], best: Tuple[Repeat, float],
+             shortest: float, length: float, each: float) -> Tuple[Repeat, float]:
+    """Something short is met so seldom that at first only a multiple of its period stands out.
+    When it was also there in the rounds between, more often than by chance, the shorter
+    period is the right one."""
+    found = [best]
+    for part in range(2, 13):
+        if best[0].every / part < shortest:
+            break
+        got = _judge(rows, starts, _refined(starts, best[0].every / part, length), each, SELDOM)
+        if got is None:
+            continue
+        more = got[0].met - best[0].met
+        usual = max(.1, got[0].usual * (1 - best[0].rounds / got[0].rounds))
+        if more >= 3 and more > usual and more * math.log(more / usual) - more + usual >= 4.6:
+            found.append(got)
+    return max(found[1:] or found, key=lambda x: x[0].score)
 
 
 def _reach(every: float) -> float:
@@ -222,14 +235,16 @@ def _judge(rows: Sequence[_Row], starts: Sequence[float], every: float, each: fl
     odds = {n: 1 - (1 - part) ** k for n, k in in_round.items()}
     tried = len(PIECES) * math.log(LONGEST / SHORTEST) * length / reach * max(1, every / reach / 2)
     limit = math.log(tried / CHANCE)
-    if len(met) < ROUNDS or -_log_chance(list(odds.values()), len(met)) <= limit:
+    known = least < MET                        # a part of what was found is no new find
+    if len(met) < ROUNDS or not known and -_log_chance(list(odds.values()), len(met)) <= limit:
         return None                            # most end here, before the slow part
     rounds = _listened(rows, offset, every, reach, each)
     met &= rounds
-    score = -_log_chance([odds[n] for n in rounds if n in odds], len(met)) - limit
-    if score <= 0 or len(rounds) < ROUNDS or len(met) < max(ROUNDS, least * len(rounds)):
+    chances = [odds[n] for n in rounds if n in odds]
+    score = -_log_chance(chances, len(met)) - limit
+    if score <= 0 and not known or len(rounds) < ROUNDS or len(met) < max(ROUNDS, least * len(rounds)):
         return None
-    return Repeat(0, 0, every, len(met), len(rounds), score), point % every
+    return Repeat(0, 0, every, len(met), len(rounds), score, sum(chances)), point % every
 
 
 def _listened(rows: Sequence[_Row], offset: float, every: float, reach: float,

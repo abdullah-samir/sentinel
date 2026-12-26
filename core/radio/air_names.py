@@ -24,10 +24,12 @@ from core.radio.air_range import BLE, PLACES
 from core.radio.air_watch import HOLE, Watch
 
 GAP = 8.0                                  # seconds without its name, and it is the same still
-STILL = .4                                 # of its usual level: it is there ...
+BACK = 30                                  # ... that a name can come after its sender
+FLICKER = 4000                             # ms: a guess that stood there for less is none
+STILL, OTHER = .4, 3.0                     # of its usual level: it is there; it is something else
 SOON = 5.0                                 # seconds until a closer look has its first row
-STRONG, FAINT = .15, .01                   # ... but of a weaker one this is enough: an access
-#                                            point goes on calling when nobody loads anything
+STRONG, FAINT = .15, .01                   # of a weak Wi-Fi this is enough: an access point goes
+#                                            on calling when nobody loads anything
 _SURE = {"": 0, "maybe": 1, "likely": 2, "sure": 3}
 Name = Dict[str, Any]
 
@@ -88,7 +90,8 @@ def _again(contents: Dict[str, Any], looks: Looks) -> Tuple[List[Name], List[Lis
                 full[-1][1] = now
             else:
                 full.append([now, now])
-    return _joined(found), full
+    return [x for x in _joined(found) if x["to_ms"] - x["from_ms"] >= FLICKER
+            or x["kind"] in ("wifi", "beacons")], full
 
 
 def _rows(contents: Dict[str, Any], looks: Looks):
@@ -170,11 +173,12 @@ def _edges(looks: Looks, x: Name) -> Name:
     usual = [v for s in range(first, last + 1) if (v := level(s)) is not None]
     if not usual or not places:
         return x
+    calls = x.get("kind") in ("wifi", "beacons") and median(usual) < STRONG
     need = STILL * median(usual)
-    if x.get("kind") != "hopping" and median(usual) < STRONG:
-        need = min(need, FAINT)
+    need, most = (min(need, FAINT), 1.0) if calls else (need, OTHER * median(usual))
     begin = first
-    while begin > 0 and (level(begin - 1) or 0) >= need:
+    while begin > 0 and need <= (level(begin - 1) or 0) <= most \
+            and (calls or first - begin < BACK):
         begin -= 1
     stop = last
     while stop > first and (level(stop) or 0) < need:

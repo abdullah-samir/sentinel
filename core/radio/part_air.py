@@ -244,7 +244,7 @@ class AirPart(Part):
     def calm(self) -> None:
         self._void()
         self._fail_example("ended")
-        self._stop_tape("ended")
+        self._stop_tape("broken")
         self.near.end()
 
     def stop(self) -> None:

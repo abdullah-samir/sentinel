@@ -225,7 +225,8 @@ def test_who_used_the_air():
         6, .79, .09, 3, 120)
     assert a["own"] == [{"key": "k", "name": "camera", "share": .12, "frames": 4800}]
     told = next(x for x in s["more"] if "USB adapter" in x)
-    assert "camera 12, others 9; nobody was heard in 79." in told and "120 of 7200 frames" in told
+    assert told.startswith("Of the time on channel 6 the USB adapter counted 12 of 100 parts for camera "
+                           "and 9 for others. In 79 nobody was heard.") and "120 of 7200 frames" in told
 
 
 def test_how_much_wifi_was_heard():

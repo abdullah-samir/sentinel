@@ -71,13 +71,14 @@ class Frame:
 
 @lru_cache(maxsize=64)
 def _places(present: int, start: int) -> Dict[int, Tuple[int, int]]:
-    """Where the fields of a radiotap header stand: number -> (first byte, the one after it).
-    An adapter uses two or three patterns for all its frames."""
+    """Where the four fields that count stand in a radiotap header: number -> (first byte, the one
+    after it). An adapter uses two or three patterns for all its frames."""
     out, at = {}, start
     for bit, (size, align) in enumerate(_FIELDS):
         if present >> bit & 1:
             at += -at % align
-            out[bit] = at, at + size
+            if bit in (_FLAGS, _RATE, _SIGNAL, _MCS):
+                out[bit] = at, at + size
             at += size
     return out
 

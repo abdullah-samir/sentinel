@@ -22,6 +22,7 @@ PLACES = 84                                # 2400 to 2483 MHz
 WIFI = range(1, 14)
 HALF = 8                                   # MHz from the middle of a Wi-Fi channel to its edge
 FEWEST = 6                                 # parts that a comparison needs
+IN_500, IN_2000 = (2.9, 6.0, 18.0), (3.3, 11.0, 35.0)      # see beyond_chance
 APART = (1, 6, 11)                         # the three that do not overlap: one of them to choose
 # Bluetooth LE devices call at 2402, 2426 and 2480 MHz, each time 2 MHz wide.
 BLE = tuple(n + d for n in (2, 26, 80) for d in (-1, 0, 1))
@@ -76,13 +77,12 @@ class Calmest(NamedTuple):
 
 
 def differs(a: Sequence[Optional[float]], b: Sequence[Optional[float]],
-            least: float = .015) -> bool:
+            least: float = .02) -> bool:
     """Is ``b`` clearly busier than ``a``? Both are parts of some seconds, one after the other,
     and those of the same time stand side by side.
 
     Clear means: by ``least`` at least, half as much again, and far more than the difference
-    wobbles from part to part (Student's t; chance would do that once in about 2,000 cases,
-    because three channels are compared at once and people ask again and again)."""
+    wobbles from part to part (Student's t; chance does that once in about 500 cases)."""
     pairs = [(x, y) for x, y in zip(a, b) if x is not None and y is not None]
     if len(pairs) < FEWEST:
         return False
@@ -90,13 +90,15 @@ def differs(a: Sequence[Optional[float]], b: Sequence[Optional[float]],
     if high - low < least or high < 1.5 * low:
         return False
     return beyond_chance(high - low, stdev(y - x for x, y in pairs) / math.sqrt(len(pairs)),
-                         len(pairs) - 1)
+                         len(pairs) - 1, IN_500)
 
 
-def beyond_chance(difference: float, error: float, free: float) -> bool:
-    """Is it so much larger than its own error that chance does it once in 2,000 cases at most?
-    ``free``: degrees of freedom. The limit is that of Student's t, as a formula."""
-    return abs(difference) > error * (3.3 + 11 / free + 35 / free ** 2)
+def beyond_chance(difference: float, error: float, free: float,
+                  limit: Tuple[float, float, float]) -> bool:
+    """Is it so much larger than its own error that chance does it once in 500 (:data:`IN_500`) or
+    2,000 cases at most? ``free``: degrees of freedom. The limits are those of Student's t."""
+    a, b, c = limit
+    return abs(difference) > error * (a + b / free + c / free ** 2)
 
 
 def calmest(parts: Dict[int, Sequence[Optional[float]]]) -> Calmest:
