@@ -61,6 +61,8 @@ for small devices. It also lets nmap's heavier scripts run on them.
 - Nothing outside the declared scope is touched, neither by a scan nor by "Scan for hosts" on
   the scan page. A scope that cannot be read stops both.
 - A module that is a later step of the workflow is not started again as a follow-up.
+- A device that was only heard on the Wi-Fi, and answers when the roll call asks it once more,
+  becomes a host and is scanned like any other. An address in the air alone starts nothing.
 - `red.nse_enum` picks scripts by service, runs them on unusual ports too, and trusts only a
   verdict that nmap states. A confirmed hole gets the severity of its CVEs or of nmap's own
   rating, not a fixed one; one hole is one finding.
@@ -89,6 +91,7 @@ Each run stores, next to its findings, what it did (`stats` in the run file):
 | `recon` | ports asked for and reached, hosts that ran out of time, groups that failed |
 | `nse` | the verdict of every vulnerability script, per host and port |
 | `passive_sensors`, `rf` | how long and how well Zeek, Suricata, the capture and the ESP32 listened |
+| `radio` | what each [radio feature](RADIO.md) heard in this run, and how well |
 | `vuln_data`, `feeds` | how complete and how old the downloaded data was |
 | `changes` | what differs from the last comparable run |
 
@@ -117,7 +120,8 @@ offers the same choices for a single scan, and `core/config.py` explains each on
 ## What it cannot do
 
 - A device that is switched off, or a phone that sleeps through all rounds, is not found. If
-  it is known, the report lists it as "did not answer".
+  it is known, the report lists it as "did not answer". When its Wi-Fi was heard, the report says
+  so; a device on 5 GHz, on a cable or asleep is not heard either.
 - Hosts behind another router are asked with ping, TCP and UDP only; ARP and the listener do
   not reach them.
 - With `-Pn` a privileged nmap still leaves out the addresses of a local range that do not

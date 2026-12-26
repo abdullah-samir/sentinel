@@ -38,8 +38,13 @@ the authoritative, detailed list):
   `red.vhost_enum`, `red.cve_verify`, `blue.device_enrich`.
 - **v5:** host discovery in rounds (`core/hostdisc.py`), pace limits and a circuit breaker
   for Wi-Fi, a record of what each run covered; the front panel (`display/`), two hotspots
-  (provisioning and management). The Phase 0 stub `ml.detector_template` is gone, and
-  `plugins/ml` is empty.
+  (provisioning and management). The Phase 0 stub `ml.detector_template` is gone.
+- **radio:** ten features in `core/radio/` (one engine in the dashboard's process owns the
+  board; each feature is a file `part_<key>.py`), their modules `blue.radio_guard`,
+  `blue.roll_call`, `blue.ear_check`, `blue.side_doors`, `blue.jam_check`, `blue.reach_test` and
+  `ml.air_recogniser`, the page `/radio`, the panel's page Radio, and `reporting/radio/`. They
+  only listen. The addition to the board's program (`deploy/esp-guard/`) has not run on the real
+  board. See `deploy/RADIO.md`.
 - **Live-validated** on an authorized lab `/24` (2026-12-23, two full-spectrum runs): recon,
   triggers, detect, NSE, vuln_match, CVE verification, the Zeek/Suricata/Kismet/PD modules,
   Wi-Fi scan, capture, baseline, report. Zeek, Suricata, Kismet and the ProjectDiscovery

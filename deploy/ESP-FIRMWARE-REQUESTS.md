@@ -4,6 +4,10 @@ For the firmware's maintainer. Written without seeing the firmware: everything h
 based on the serial frames it sends today. All of it is optional. The Pi works without any
 of these additions and starts using each one as soon as it appears; no Pi change is needed.
 
+**December 2026:** number 2 and a part of 3 come with the [radio addition](esp-guard/README.md),
+without a change to your program. Numbers 1, 4 and 5 are still open. Number 5 would also help the
+live picture of the air, and number 1 would let the radio guard hear other channels.
+
 | # | Addition | What a scan gains | Priority |
 |---|----------|-------------------|----------|
 | 1 | Wi-Fi channel select / hop (`wifich`) | Attacks are seen on every channel, not only on the one the detector sits on (6 today) | high |
