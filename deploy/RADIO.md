@@ -46,7 +46,7 @@ addition**. It is off until Sentinel switches it on, and it sends nothing into t
   how many of your router's calls it hears.
 
 [`deploy/esp-guard/README.md`](esp-guard/README.md) says how to add it, how to go back, and what
-has been tried. On the real board it has run only for minutes so far, as a trial.
+has been tried. It has been on the real board since 26 December 2026.
 
 ## One by one
 
@@ -124,6 +124,18 @@ do not show that an oven follows the mains, so when something could be one, long
 about eight seconds. *Slower for ten minutes:* the board lost Wi-Fi frames, was late, or is hot. If
 that does not help, the picture ends. A scan stops it at once, and it goes on afterwards.
 
+*Show* enlarges one Wi-Fi channel, the places where Bluetooth devices call, or a range of your own. It
+is the same picture larger: the board always listens to the whole band. *Listen closer* lends the free
+USB Wi-Fi adapter to one channel, for five minutes at most: how much of the time is used, and by which
+of your devices. All others are one number, and only the first bytes of each frame are read.
+
+*Record* keeps every look for 1, 5 or 10 minutes, also when nobody has the page open. Then the box
+studies it: how busy each channel was, what was there from when to when, what changed, what comes back
+in a steady beat (every 0.3 to 30 seconds) and, with the USB adapter, who used the air. Two recordings
+can be held side by side, before and after you move something. It rather says nothing than something
+wrong. A recording is no recording of the signals: for each place it holds a yes or a no, about ten
+times a second. A scan ends it, a power cut costs only the one that runs, and 30 are kept.
+
 Only strong senders close by show. Brighter means more often, not stronger. The names tell the kind of
 sender, never which device, and a video over Wi-Fi can look like an oven.
 
@@ -149,8 +161,11 @@ measured spots count.
 ### Movement radar
 
 An experiment. A moving body changes the shape of the router's radio waves. Put the box where it is to
-stay, switch the radar on and step away for a minute while it learns. Then it says *Movement*, *No
-movement noticed* or *Cannot tell*. It ends after 2 hours, and a scan pauses it.
+stay, switch the radar on and walk through the room: within some seconds it says *Movement now*, and
+how much. Leave the room, and it says *Quiet now*. Nobody has to step away first: it begins with a limit
+that fits most places and fits it to this one meanwhile, from the quiet seconds that come by themselves.
+It says whether it knows the place already. When too little is heard it says *Cannot tell now*. It ends
+after 2 hours.
 
 It is no alarm system. It misses who sits still, and a fan or a pet counts too. Tell the people there
 that it is on.
@@ -212,6 +227,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `settings.json` | the switches, and which access points are yours | yes |
 | `places.json` | where your devices stand | yes |
 | `air/` | the examples you saved for the live picture: numbers only | yes |
+| `air/recordings/` | recordings of the live picture and what they showed | no, nor in the full one |
 | `guard.json` | devices it has met, new ones, gaps | no |
 | `proof.json` | the cases of the last days | no |
 | `doors.json` | the hotspots that were told already | no |
@@ -223,8 +239,8 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
 | `fault.json` | why the radio addition was switched off | no |
 
-The full backup holds all of them. What the box noted by itself it learns again: the usual in 6 hours,
-who belongs here in a day. A model of your own is `data/models/air.json`.
+The full backup holds all but the recordings. What the box noted by itself it learns again: the usual
+in 6 hours, who belongs here in a day. A model of your own is `data/models/air.json`.
 
 ## Privacy
 
@@ -237,13 +253,16 @@ who belongs here in a day. A model of your own is `data/models/air.json`.
 
 ## Not proven
 
-Everything that needs the radio addition has met a simulated board and, for some minutes, the real
-one. No real attack, no real disturbance and no real hotspot of a device has been heard by these
-features. The times of the steps in a scan are estimates.
+Everything that needs the radio addition has met a simulated board and, since 26 December 2026, the
+real one, but no whole day has passed yet. No real attack and no real disturbance has been heard by
+these features. The times of the steps in a scan are estimates.
 
-The quick picture ran on the real board for 26 seconds without a lost frame or a late heartbeat. An
-hour of it, how warm the board gets, and how exact its temperature is, nobody has measured. The closer
-look has only met an invented oven. The first evening with the real board is the time to look at these:
+The quick picture ran on the real board for some minutes, ten looks a second, without a lost frame or
+a late heartbeat; the chip said 45 °C. An hour of it has not been measured, nor how exact that number
+is. The closer look has only met an invented oven, and the study of recordings only invented air:
+there it found nothing false in some hundred ordinary evenings. The USB adapter has not yet counted
+the air time of real frames; by the source of its driver, big downloads count up to a sixth too much.
+Look at these on the first evenings:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
 - [ ] The guard counts its hours, and the board does not restart more often than before.
@@ -252,6 +271,8 @@ look has only met an invented oven. The first evening with the real board is the
 - [ ] A microwave oven, music by Bluetooth and a video call get a name that fits in the live picture.
 - [ ] The live picture stays quick for half an hour: no *Slower*, no restart of the board, and the
   *Sensor board* stays below 75 °C.
+- [ ] A recording names the oven that ran, and from when to when. One of a quiet evening says that
+  nothing stood out.
 - [ ] One lamp cannot reach the Wi-Fi for 5 minutes: a survey names its hotspot.
 - [ ] *Find it* leads somebody to a device who does not know where it stands.
 - [ ] The Movement radar stays quiet for an hour in empty rooms, and notices most of ten walks between
@@ -267,6 +288,9 @@ look has only met an invented oven. The first evening with the real board is the
   engine between its four turns a second. Rows that move are a *flow* (`core/radio/flow.py`), of which
   a page gets only the new ones. Single sweeps go only to the feature that asked; everybody else gets
   ten of them as one (`core/radio/singles.py`).
+- **A recording** (`core/radio/air_record.py`) is studied by a program of its own with low priority
+  (`air_study.py`), from pure functions: `air_names`, `air_changes`, `air_repeats`; words in `air_story`.
+  `tests/radio/air_evening.py` invents the air for it.
 - **Its places**, found by themselves too: `dashboard/templates/radio/<key>.html` with
   `static/js/radio/<key>.js`, `display/radio_<key>.py`, and `reporting/radio/<key>.py`.
 - **In a scan** a module writes `stats["radio"][<key>]` with `core/radio/record.py`.

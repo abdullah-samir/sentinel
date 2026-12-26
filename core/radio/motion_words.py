@@ -1,0 +1,145 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Movement radar: what it says. Plain words, and never more than was measured: a cloud is where
+the waves change, not a person, and who sits still is not noticed."""
+from __future__ import annotations
+
+from typing import Dict, Mapping, Sequence, Tuple
+
+from core.radio.motion_cloud import Cloud
+from core.radio.motion_lines import ROUTER, Line
+from core.radio.motion_map import Spot, angle_of, apart
+from core.radio.motion_people import Exam, Lesson, School
+
+STARTED = "Switched on."
+ALREADY = "It is on already."
+SCAN = "It begins when the scan has ended."
+NOT_NOW = "That device is not there now."
+FIRST_ON = "Switch the radar on first, and wait until no scan runs."
+NO_LESSON = "Choose a number of people from 0 to 9, or give the room a name."
+FORGOTTEN = "The examples are deleted."
+TURNS = "Look round"
+DISTURBED_WORD = "Disturbed"
+DISTURBED = "Strong signals fill the channel, from a microwave oven for example. Until they stop, the " \
+            "radar cannot tell."
+JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar cannot tell."
+# Why it is off: headline, why. "{to}" is "your router" or "your access point".
+ENDED = {
+    "off": ("Switched off", "It is off until you switch it on."),
+    "restarted": ("Switched off", "The sensor board restarted, so the radar is off."),
+    "overload": ("Switched off", "The sensor board could not keep up. Try it again later."),
+    "broken": ("Switched off", "Something went wrong, so the radar is off."),
+}
+# What is shown while it runs: state, headline, why, level.
+RUNNING = {
+    "begins": ("waiting", "Listening", "The first answer comes in a few seconds.", "none"),
+    "still": ("ok", "Quiet now", "", "none"),
+    "moving": ("ok", "Movement now", "", "note"),
+    "unsure": ("waiting", "Cannot tell now",
+               "Too little was heard, or it is not clear yet. It goes on by itself.", "none"),
+    "paused": ("waiting", "Paused", "The radar goes on by itself.", "none"),
+}
+PAUSED = {
+    "scan": ("Paused by a scan", "The radar goes on by itself when the scan has ended."),
+    "board": ("The board is silent", "The radar goes on by itself when the sensor board speaks "
+              "again."),
+    "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by itself "
+                "afterwards."),
+}
+# The one thing that would give more.
+HINTS = {
+    "none": "The box is not on a Wi-Fi, so it only listens. Connect it to one on channel {on}: "
+            "then it can ask the devices there and hears much more.",
+    "cable": "The box is connected by cable, so it only listens. On a Wi-Fi on channel {on} it can "
+             "ask the devices there and hears much more.",
+    "five": "The Wi-Fi of the box is on 5 GHz, which the sensor board cannot hear. On 2.4 GHz your "
+            "devices help, too.",
+    "channel": "The Wi-Fi of the box is on channel {own}, the sensor board on {on}. Set the router "
+               "to channel {on}, and your devices help, too.",
+    "scope": "Your router is outside the lab scope, so the box only listens. Add this network to the "
+             "scope, and your devices help, too.",
+    "pings": "The box cannot ask all devices by itself, so only the router is asked.",
+    "old": "The radio addition on the board measures only the router. With the newer one all "
+           "devices help.",
+    "alone": "Only the router is heard. Every other device on this Wi-Fi that is switched on helps.",
+    "moved": "The box was moved. Press \"Look round\" again: the directions are not known any more.",
+    "round": "Press \"Look round\" once and turn with the box: then the radar knows the directions.",
+}
+_SIDES = ("in front of the box", "in front, to the right", "to the right", "behind, to the right",
+          "behind the box", "behind, to the left", "to the left", "in front, to the left")
+
+
+def lesson(now: Lesson) -> str:
+    """What to do in this minute."""
+    if now.what == "rooms":
+        do = f"One person walks about in: {now.label}."
+    elif now.label == 0:
+        do = "Everybody leaves, or keeps still."
+    else:
+        do = "One person walks about." if now.label == 1 else f"{now.label} people walk about."
+    return f"{do} One minute, round {now.turn} of 2."
+
+
+def next_lesson(school: School) -> str:
+    if school.gone:
+        return "More phones are carried than people were counted, so the numbers are not used any " \
+               "more. Teach it again."
+    missing = sorted(school.rounds[0].keys() - school.rounds[1].keys())
+    if len(school.rounds[0]) < 2:
+        return "Now the same with another number." if school.what == "people" else \
+            "Now another room."
+    if missing:
+        return f"Add one more, or begin the second round, the examination, with: {missing[0]}."
+    return exam(school)
+
+
+def exam(school: School) -> str:
+    """What came of the examination."""
+    said = school.exam
+    if said is None:
+        return ""
+    if school.gone:
+        return next_lesson(school)
+    if said.ok:
+        return f"Passed: {said.words}."
+    worst = f"{said.worst} people" if school.what == "people" and said.worst != 1 else \
+        "1 person" if school.what == "people" else str(said.worst)
+    return f"Not passed: too often wrong with {worst}. So nothing is said about it here. Other " \
+           "places for the box may be better."
+
+
+def people(n: int, most: bool) -> str:
+    """``most``: more were never taught, so it can be more."""
+    return f"{n} {'person' if n == 1 else 'people'} or more moving" if most else \
+        f"About {n} {'person' if n == 1 else 'people'} moving"
+
+
+def in_room(room: str, said: Exam) -> str:
+    return f"In: {room} ({said.words})."
+
+
+def side(angle: float) -> str:
+    return _SIDES[round(angle / 45) % 8]
+
+
+def _named(x: Line) -> str:
+    """"lamp (Kitchen)"."""
+    name = "the router" if x.key == ROUTER else x.name
+    return f"{name} ({x.room})" if x.room else name
+
+
+def direction(clouds: Sequence[Cloud], fixed: Mapping[str, Tuple[Line, Spot]]) -> str:
+    """Where something moves, in one sentence. Left and right only when somebody has turned round
+    with the box; else only near whose line it is."""
+    known: Dict[str, Tuple[Line, Spot]] = {k: v for k, v in fixed.items() if v[1].known}
+    if not known:
+        hot = sorted((v[0] for v in fixed.values() if v[0].share and v[0].share > 1 / 3),
+                     key=lambda x: -(x.share or 0))[:2]
+        return f"Between the box and {' or '.join(_named(x) for x in hot)}." if hot else ""
+    said = []
+    for c in clouds:
+        angle = angle_of(c.x, c.y)
+        x, s = min(known.values(), key=lambda v: apart(angle, angle_of(v[1].x, v[1].y)))
+        near = "" if apart(angle, angle_of(s.x, s.y)) > 30 else f", towards {_named(x)}"
+        said.append("around the box" if (c.x ** 2 + c.y ** 2) ** .5 < .15 else side(angle) + near)
+    text = "; ".join(dict.fromkeys(said))
+    return text[:1].upper() + text[1:] + "."

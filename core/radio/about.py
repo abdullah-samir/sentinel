@@ -1,0 +1,182 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""What each radio feature is, for somebody who sees it for the first time: what it does, how it
+works, which hardware it uses, how to use it, and what it cannot know.
+
+One text for each feature, shown on the dashboard's pages Radio and Modules. The long version for
+people who want all of it is ``deploy/RADIO.md``; when a feature changes, both change.
+"""
+from __future__ import annotations
+
+from typing import Dict, NamedTuple, Tuple
+
+ADDITION = "the radio addition on the board"
+
+
+class About(NamedTuple):
+    what: str                              # one or two sentences
+    how: str
+    hardware: Tuple[str, ...]              # what it uses, the most important first
+    use: Tuple[str, ...]                   # one step after the other
+    limits: str                            # what it cannot do or know
+    step: str = ""                         # the module that brings it into a scan
+
+
+ABOUT: Dict[str, About] = {
+    "guard": About(
+        "Listens to your Wi-Fi all day and tells you when a device shows up that it has never "
+        "met.",
+        "The board hears which devices send on your Wi-Fi. For the first 24 hours it only "
+        "learns who belongs here. After that it compares every device with your scans and with "
+        "the days before, and reports each unknown one once.",
+        ("ESP32-S3 board with the big antenna",
+         f"{ADDITION}, to tell devices apart"),
+        ("Leave the box where it stands. It listens by itself.",
+         "Look at \"Heard now\" during the first 24 hours: who is there then is not reported "
+         "later.",
+         "When a new device is shown, press \"I know it\" if it is yours. If it is not, change "
+         "your Wi-Fi password."),
+        "It cannot stop anybody. Phones that hide their address are only counted, not named.",
+        "blue.radio_guard"),
+    "rollcall": About(
+        "Finds devices that are on your Wi-Fi but did not answer the scan.",
+        "It holds two lists beside each other: who answered the newest scan of the whole "
+        "network, and who was heard by radio. Whoever is only on the second list is named, "
+        "with a likely reason, for example that it sleeps.",
+        ("ESP32-S3 board with the big antenna",
+         f"{ADDITION}, for the time between scans",
+         "USB Wi-Fi adapter, during a scan"),
+        ("Start the scan \"Roll call\", or any scan of your whole network.",
+         "Open this section and look at \"Heard, no answer\".",
+         "Wake a silent device, for example by using its app, and scan again."),
+        "It hears no device on a cable and none on 5 GHz.",
+        "blue.roll_call"),
+    "proof": About(
+        "Tells you whether a Wi-Fi alarm is a real attack or only your own router.",
+        "An attacker can throw devices off a Wi-Fi with fake disconnect messages, but routers "
+        "send such messages too. At an alarm the box looks at the messages themselves: do "
+        "their numbers and their strength fit your router? It says \"attack\" only when at least "
+        "two signs do not fit.",
+        ("ESP32-S3 board with the big antenna",
+         f"{ADDITION}, which keeps the messages as proof"),
+        ("Do nothing. Alarms are checked by themselves, day and night.",
+         "When something stands under \"Needs a look\", open \"Why, and what to do\".",
+         "If it shows a second access point that is yours, press \"It is mine\"."),
+        "It cannot say who the attacker is or where. Slow attacks and attacks on other "
+        "channels go unnoticed.",
+        "blue.radio_guard"),
+    "find": About(
+        "Leads you to a device in your home, like \"hot and cold\".",
+        "It asks the device for small answers and measures how strong they arrive. The "
+        "stronger, the nearer: one word goes from Very cold to Very hot while you carry the "
+        "box around.",
+        (f"ESP32-S3 board with the big antenna and {ADDITION}, or",
+         "USB Wi-Fi adapter, when the board cannot follow the device, or",
+         "Pi's own Wi-Fi, for the router only"),
+        ("Choose the device and press \"Start\".",
+         "Walk slowly through the rooms with the box and follow the word.",
+         "Turn round once where it gets hotter: your body is in the way of the signal, too.",
+         "At the device press \"Here it is\" and choose the room. The place then stands on the "
+         "map and in reports."),
+        "It knows nearer and farther, never a direction or metres. It does not follow phones, "
+        "strangers or devices on 5 GHz.",
+        ""),
+    "ears": About(
+        "Checks how well the box hears, so that you know what \"nothing found\" is worth.",
+        "A router calls \"I am here\" about ten times a second. The box counts how many of these "
+        "calls each of its radios heard. From 80 of 100 on it hears well, below 50 badly.",
+        ("ESP32-S3 board with the big antenna and its two small nRF24 radios",
+         f"{ADDITION}, for the number of the big antenna",
+         "USB Wi-Fi adapter",
+         "Pi's own Wi-Fi"),
+        ("Press \"Check all ears\" and leave the box alone for about a minute.",
+         "Read the number beside each radio.",
+         "If one hears badly, move the box, keep it away from metal, and check whether the "
+         "antenna is screwed on. Then check again."),
+        "The router's calls are slow and easy to hear, so this is the best case. Fast or "
+        "distant devices are lost earlier.",
+        "blue.ear_check"),
+    "doors": About(
+        "Finds devices of yours that opened a hotspot of their own, which others could use to "
+        "get in.",
+        "Lamps, plugs and cameras often open a hotspot when they lose your Wi-Fi, some without "
+        "a password. The box compares every hotspot it hears with the addresses and names of "
+        "your devices and says how sure it is.",
+        ("USB Wi-Fi adapter, which can listen on all channels",
+         f"ESP32-S3 board with {ADDITION}, between scans on its own "
+         "channel"),
+        ("Press \"Listen now\". It takes about 3 minutes.",
+         "When a device is named, open \"What it means, and what to do\".",
+         "Usually it helps to bring the device back into your Wi-Fi and to set a password for "
+         "its hotspot."),
+        "It hears nothing on 5 GHz and never tries a password. A hotspot that is not heard any "
+        "more is not proven to be closed.",
+        "blue.side_doors"),
+    "air": About(
+        "Shows live what is sending around you on 2.4 GHz: Wi-Fi, Bluetooth, a microwave oven or "
+        "something unknown.",
+        "Two small radios listen to about 80 channels one after the other, up to ten times a second, "
+        "and say for each one whether there is a strong signal. From shape and rhythm the box tells "
+        "what is probably sending. The graph counts the Wi-Fi traffic that the big antenna hears. A "
+        "recording keeps every look, and the box then studies it: how busy each channel was, what "
+        "came and went, and what repeats.",
+        ("Two nRF24L01+ radios on the ESP32-S3 board, for the picture",
+         "The board's own Wi-Fi with the big antenna, for the traffic graph",
+         f"{ADDITION}, for ten traffic values a second",
+         "USB Wi-Fi adapter, to listen closely to one channel and see who sends"),
+        ("Press \"Show the picture\". Left to right are the channels, the newest row is on top, and "
+         "brighter means more often. Names come after about 20 seconds.",
+         "Under \"Show\" choose your Wi-Fi channel or a range to see it larger, with how busy it is.",
+         "Press \"Listen closely\" to see which of your devices use a Wi-Fi channel.",
+         "Press \"Record a minute\", or choose a longer time and press \"Record\". When the study is "
+         "done, open the recording: you can zoom, compare it with another one, and download it."),
+        "Only strong senders nearby show up. It tells the kind of sender, never which device it is. "
+        "The radios say yes or no for each channel, so there is no wave form in a recording.",
+        "ml.air_recogniser"),
+    "jam": About(
+        "Warns you when something blocks the Wi-Fi around the box.",
+        "In its first 6 hours it learns how much Wi-Fi is usual here. If the Wi-Fi falls "
+        "silent later, the two small radios look for strong signals at the same moment. Only "
+        "both together are an alarm.",
+        ("ESP32-S3 board with the big antenna, to hear the silence",
+         "Its two nRF24L01+ radios, to find the strong signal",
+         f"{ADDITION}, so that it notices more",
+         "Pi's own Wi-Fi, as a second witness"),
+        ("Leave the box in one place for 6 hours while it learns.",
+         "After that it looks by itself. Press \"Look now\" for a check at once.",
+         "At an alarm open the live picture: it may name the cause."),
+        "It notices a disturbance, not who causes it or whether it is on purpose. A microwave "
+        "oven can look the same.",
+        "blue.jam_check"),
+    "reach": About(
+        "Shows in which rooms your Wi-Fi is weak, and how far it can be heard outside.",
+        "At every spot it measures for some seconds how strong your router arrives and gives "
+        "the spot one word, from Very strong to Nothing heard.",
+        ("USB Wi-Fi adapter, or",
+         "Pi's own Wi-Fi when the adapter is not free",
+         f"ESP32-S3 board with {ADDITION}, as a second value"),
+        ("Choose \"Inside\" or \"Outside\".",
+         "Carry the box to a spot, press \"Measure here\" and turn round once.",
+         "Give the spot a name and go to the next one.",
+         "Press \"Finish\". The weak rooms and what helps are shown."),
+        "It measures strength on 2.4 GHz, not speed. A phone may hear a little better or worse "
+        "than this box.",
+        "blue.reach_test"),
+    "motion": About(
+        "Notices when something moves between the box and your router. It is an experiment.",
+        "The Pi sends 20 small pings a second to your router. The answers reach the board directly "
+        "and over walls, furniture and people. When somebody moves, this mix changes, and the board "
+        "measures how much. The quietest moments tell it what is normal at this place. It uses no "
+        "camera and no microphone.",
+        ("ESP32-S3 board with the big antenna, which measures the waves",
+         ADDITION,
+         "Pi's own Wi-Fi on 2.4 GHz, for the pings"),
+        ("Put the box down a few metres from the router, so that the room to watch lies between the "
+         "two.",
+         "Press \"Switch on\". The first answer comes within seconds.",
+         "Walk through the room: it should say \"Movement now\". Keep still or leave, and it says "
+         "\"Quiet now\" after some seconds.",
+         "It becomes more exact in the first minutes. Tell the people there that it is on."),
+        "It is no alarm system: it misses who sits still, and a fan or a pet counts too. It switches "
+        "itself off after 2 hours.",
+        ""),
+}

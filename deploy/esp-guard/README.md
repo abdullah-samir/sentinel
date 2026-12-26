@@ -10,38 +10,41 @@ changed.
 
 ## Where it stands
 
-**It ran on the real board once, on 26 December 2026, on trial, for six minutes. Then the kit put the
-old program back by itself.** What it found in these minutes:
+**It has been on the real board since the afternoon of 26 December 2026.** It took two tries that day.
 
-- Good: the project's program and the board's were the same, every joint held, no restart, no
-  crash. Of 49,252 frames one was lost. The processor was idle for 94 to 98 % of the time, 141,616
-  bytes of memory were free, and listening to more did not cost the old program its beacons (0.9 %
-  and 2.0 %, allowed are 5 %).
-- Not good: the longest time that it worked on one frame was 62 to 90 millionths of a second in every
-  report. The kit allowed 40.
+The first one went back by itself after six minutes, as it should. Nearly everything was good: every
+joint held, no restart, one of 49,252 frames was lost. But the longest time that it worked on one
+frame was 62 to 90 millionths of a second in every report, and the kit allowed 40. The reason: a usual
+frame ran through 53 to 78 pieces of code in the slow memory of the chip, and each one takes about a
+millionth of a second to fetch when it is not at hand.
 
-The reason, reckoned afterwards from the finished program: a usual frame ran through 53 to 78 pieces
-of code that lay in the slow memory of the chip, and each one takes about a millionth of a second to
-fetch when it is not at hand.
+So all code on the way of a frame lies in the fast memory now, and `join/check.py` refuses a program in
+which one step of it does not. That costs your program about 5 KB more of its free memory. The
+addition also says how long a frame takes on average and how many were slow, and the kit judges by
+that: with the numbers of the first try it would still have said no.
 
-Changed since then:
+The second try passed all eight minutes and stayed:
 
-- All code on the way of a frame lies in the fast memory now, and `join/check.py` refuses a program
-  in which one step of it does not. That costs your program about 5 KB more of its free memory.
-- The addition says how long a frame takes on average and how many were slow, and the kit judges
-  by that. With the numbers of 26 December it would still have said no.
-- New: the temperature inside the chip, and on request ten lines a second for pictures that move.
-- New: while somebody looks at such a picture the cable carries four times as much (460,800 baud
+| what the kit measured | first try | second try | allowed |
+|---|---|---|---|
+| work on one frame, on average | not said | 2 to 3 millionths of a second | below 20 |
+| the longest single time | 62 to 90 | 17 | below 500 |
+| frames that took 40 or longer | not said | 0 of 26,593 | 1 in 50 |
+| idle time of the processor | 94 to 98 % | 97 to 99 % | |
+| free memory, addition off / on | 162,644 / 141,616 bytes | 157,720 / 136,692 bytes | 65,536 at least |
+| your program's heartbeat beside ten lines a second | not tried | 1 thousandth of a second late | 1 second |
+
+Changed since then, and not yet on the real board:
+
+- While somebody looks at a picture that moves, the cable carries four times as much (460,800 baud
   instead of 115,200). Your program is not asked and not changed: its lines are the same, they only
   arrive sooner. When nobody looks any more, when the board restarts, or when the Pi is not heard for
   ten seconds, the cable is as before. If that does not work with your board, Sentinel notices it
   within seconds and stays at the usual speed.
 
-**Still not proven:** this version has not run on the real board, only in Espressif's emulator beside
-a stand-in program. How long a frame takes there, the temperature it says, the ten lines a second
-beside your own program, and the change of the cable's speed can only be seen on the board. (The
-faster speed itself is proven there: the copy of the whole memory was made with it.) That is why it
-goes there on trial again.
+**Still not proven:** the change of the cable's speed (the faster speed itself is proven: the copy of
+the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its
+temperature is (it said 39 to 45 °C). That is why a new version goes there on trial again.
 
 ## Before you start
 

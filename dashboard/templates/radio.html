@@ -31,14 +31,34 @@
 {% for s in sections %}
 <section class="panel r-part" id="radio-{{ s.key }}" data-part="{{ s.key }}" aria-labelledby="rt-{{ s.key }}">
   <h2 id="rt-{{ s.key }}">{{ s.title }}</h2>
+  {% if s.about %}{% set a = s.about %}<p class="r-what">{{ a.what }}</p>
+  <details class="r-about" id="about-{{ s.key }}">
+    <summary>How it works, hardware, how to use it</summary>
+    <dl>
+      <dt>How it works</dt><dd>{{ a.how }}</dd>
+      <dt>Hardware</dt><dd><ul>{% for h in a.hardware %}<li>{{ h[:1]|upper }}{{ h[1:] }}</li>{% endfor %}</ul></dd>
+      <dt>How to use it</dt><dd><ol>{% for step in a.use %}<li>{{ step }}</li>{% endfor %}</ol></dd>
+      <dt>Good to know</dt><dd>{{ a.limits }}</dd>
+    </dl>
+  </details>{% endif %}
   <p class="r-why" data-why {{ 'hidden' if not s.v.why }}>{{ s.v.why }}</p>
   {% with v = s.v, key = s.key %}{% include "radio/" ~ s.key ~ ".html" %}{% endwith %}
 </section>
 {% endfor %}
 
+{# A link from the page Modules leads to a description: open it. #}
+<script>
+(function () {
+  function open() {
+    var el = /^#about-[a-z]+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
+    if (el) { el.open = true; el.scrollIntoView(); }
+  }
+  open(); window.addEventListener("hashchange", open);
+})();
+</script>
 <div class="r-said" id="radio-said" role="status" aria-live="polite" hidden></div>
 <script type="application/json" id="radio-live">{{ live | tojson }}</script>
 <script src="/static/js/radio/core.js?v={{ asset_v }}" defer></script>
-{% for s in sections if s.js %}<script src="/static/js/radio/{{ s.key }}.js?v={{ asset_v }}" defer></script>
-{% endfor %}
+{% for s in sections %}{% for js in s.js %}<script src="/static/js/radio/{{ js }}?v={{ asset_v }}" defer></script>
+{% endfor %}{% endfor %}
 {% endblock %}

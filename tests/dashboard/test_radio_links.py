@@ -14,6 +14,7 @@ from core import goals as goals_mod
 from core.radio import KEYS
 from core.workflows import load_workflows
 from tests.dashboard.radio_web import EVIL, make_web
+from tests.radio.air_recorded import recording, save
 
 HERE = Path(dashboard.__file__).parent
 
@@ -56,19 +57,23 @@ def test_opening_a_link_starts_nothing(web):
     assert web.engine.asked == [] and not web.app_state.run_state.is_active()
 
 
-def _links() -> set:
-    """Every address in the page's files. What a template or script puts in is cut off."""
+def _links(rec_id: str) -> set:
+    """Every address in the page's files. What a template or script puts in is cut off, but for
+    the id of a recording: that is this one."""
+    def words(file: Path) -> str:
+        text = file.read_text(encoding="utf-8").replace("{{ file }}", "looks.csv")
+        return re.sub(r"/radio/recording/(\{\{ r\.id \}\})?", f"/radio/recording/{rec_id}", text)
     found = set()
     for file in (HERE / "templates" / "radio").glob("*.html"):
-        found |= set(re.findall(r'href="([^"]+)"', file.read_text(encoding="utf-8")))
+        found |= set(re.findall(r'href="([^"]+)"', words(file)))
     for file in (HERE / "static" / "js" / "radio").glob("*.js"):
-        found |= set(re.findall(r'"(/(?:scan|radio|schedule|assets|run)\b[^"]*)"',
-                                file.read_text(encoding="utf-8")))
+        found |= set(re.findall(r'"(/(?:scan|radio|schedule|assets|run)\b[^"]*)"', words(file)))
     return {html.unescape(re.sub(r"\{\{.*?\}\}", "", link)) for link in found}
 
 
 def test_every_link_of_the_radio_page_leads_somewhere(web):
-    links, workflows = _links(), load_workflows(web.config)
+    links = _links(save(web.config, recording(3)))
+    workflows = load_workflows(web.config)
     assert any("vuln_audit" in link for link in links)
     for link in sorted(links):
         url = urlsplit(link)

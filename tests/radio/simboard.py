@@ -23,6 +23,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, List, Optional, Tuple, Union
 
+from tests.radio.simplace import Person, Place, pacer
+
 # 00:00:5E:00:53:xx is reserved for documentation and belongs to nobody. Phones make their
 # address up (the second digit of the first number says so).
 ROUTER, ROUTER_2 = "00:00:5E:00:53:01", "00:00:5E:00:53:F1"
@@ -71,6 +73,10 @@ class Air:
         self.deaf = 0.0                          # share of frames that something destroys
         self.nav_ms = 60                         # reserved per 5 seconds
         self.box_shift = 0                       # dB, when the box itself is carried around
+        self.place = Place({ROUTER: (0.0, 4.5), ROUTER_2: (5.0, 3.0), CAMERA: (3.4, 2.0),
+                            LAMP: (3.0, -3.2), LAPTOP: (-2.2, 1.2), PHONE: (-2.0, -2.0),
+                            NEIGHBOUR: (-7.0, 3.0)}, seed=seed)
+        self.asked: Dict[str, float] = {}        # address -> pings a second of the radar
         for r in (Radio(ROUTER, OWN_SIGNAL, ssid=OWN_NAME, ap=True, rate=40, clock_from=-9e5),
                   Radio(NEIGHBOUR, -78, 6, ssid=NEIGHBOUR_NAME, ap=True, rate=5,
                         clock_from=-3e6),
@@ -212,10 +218,19 @@ class Air:
             r.on = r.on and not r.mac.startswith("DA:")
 
     def movement(self) -> None:
+        """Somebody walks to and fro between the box and its router."""
         self.moving = True
+        self.place.people = [p for p in self.place.people if p.phone]
+        pacer(self.place, ROUTER)
+
+    def walk_near(self, mac: str = CAMERA, phone: str = "") -> None:
+        """One more who walks to and fro across the line of this device, perhaps with a phone."""
+        self.moving = True
+        pacer(self.place, mac, phone)
 
     def still(self) -> None:
         self.moving = False
+        self.place.people = []
 
 
 class SimBoard:
@@ -229,8 +244,11 @@ class SimBoard:
         self.resting = True
         self.silent = False                    # it hangs: no line comes any more
         self.crashes = False                   # it restarts 20 s after the addition goes on
-        self.csi = True                        # it can measure the shape of the waves
+        self.csi = True                        # it can measure the shape of the waves ...
+        self.everybody = True                  # ... of everybody: the newer addition
         self.dropped = 0                       # what the heartbeat says of it
+        self.skipped = 0                       # frames that the addition did not look at
+        self.shapes = False                    # it sends the waves themselves also at the slow cable
         self.loses = 0                         # so many parts of the next rosters get lost
         self.ballast = 0                       # bytes by which real air makes an answer longer
         self.channels = 80                     # MHz of one pass; 100 in its setting "full spectrum"
@@ -241,11 +259,13 @@ class SimBoard:
         self._out: List[Tuple[float, dict]] = []
         self._due = {"heartbeat": now + 5, "alarm": now + 1.3, "status": now + 1.0,
                      "count": now + 5, "beacons": now + 10, "roster": now + 30, "track": now,
-                     "motion": now, "proof": now}
+                     "motion": now, "proof": now, "waves": now, "who": now}
         self._reset_addition()
 
     def _reset_addition(self) -> None:
         self.on, self.track, self.motion = False, "", ""      # motion: whose waves
+        self.waves_until = 0.0                 # so long it measures everybody's
+        self.numbers: Dict[str, int] = {}      # ... and what it calls them
         self.own: List[str] = []               # access points it was told are ours
         self.frames: Dict[str, int] = {}       # address -> frames since the last roster
         self.last: Dict[str, float] = {}
@@ -281,6 +301,7 @@ class SimBoard:
         while self.now + 1e-9 < now:
             passed = min(step, now - self.now)
             self.now += passed
+            self.air.place.go(passed)
             self._listen(passed)
             self._talk()
             if self.crashes and self.on and self.now - self.on_at > 20:
@@ -365,13 +386,52 @@ class SimBoard:
             self._roster()
         if self.track and self._every("track", .2):
             self._track()
+        if self.now < self.waves_until and self._every("waves", .25):
+            self._waves()
         if self.motion and self._every("motion", .25):
             r = self.air.radios.get(self.motion)
-            n = round(self.air.pings / 4) if r and r in self.air.heard(self.channel) else 0
+            pings = self.air.pings + sum(self.air.asked.values())      # each makes it send
+            n = round(pings / 4) if r and r in self.air.heard(self.channel) else 0
             wild = (260 if self.air.moving else 18) if n else 0
             self.say(t="guard_motion", b=self.motion, n=n, up=self.uptime,
                      score=max(0, min(1000, round(abs(self.air.random.gauss(wild, wild / 3))))),
                      **({"rssi": self.air.strength(r)} if n else {}))
+
+    def _waves(self) -> None:
+        """The newer addition: how much everybody's waves have changed, and who is who."""
+        air, place, heard = self.air, self.air.place, self.air.heard(self.channel)
+        known = len(self.numbers)
+        for r in sorted(heard, key=lambda r: not r.ap):        # access points first
+            if len(self.numbers) < 90:
+                self.numbers.setdefault(r.mac, len(self.numbers))
+        if len(self.numbers) != known or self._every("who", 10):
+            rows = []
+            for mac, n in self.numbers.items():
+                r = air.radios[mac]
+                point = r.mac if r.ap else r.bssid
+                own = point in self.own or point == ROUTER
+                rows.append([n, mac if r.ap or own else "", self.numbers.get(point, n), int(own)])
+            for i in range(0, len(rows), 16):
+                self.say(t="guard_who", l=rows[i:i + 16])
+        lines, shapes = [], []
+        for r in heard:
+            n = self.numbers.get(r.mac)
+            if n is None:
+                continue
+            clear = max(0.0, min(1.0, (r.rssi + air.box_shift + 97) / 12)) * (1 - air.deaf)
+            pings = sum(air.asked.values()) + air.pings if r.mac == ROUTER else \
+                air.asked.get(r.mac, 0)
+            got = self._chance((pings + min(8, r.rate * .3)) / 4 * clear)
+            score = place.score(r.mac, self.now, max(1.0, 1 + (-65 - r.rssi) / 25))
+            dbm = max(-99, min(-10, round(r.rssi + air.box_shift + place.shift(r.mac)
+                                          + air.random.gauss(0, 1))))
+            lines.append([n, score if got else 0, got, dbm if got else None])
+            shapes += [[60 * i, n, "r" if r.ap else "d", dbm, place.shape(r.mac, score)]
+                       for i in range(min(got, 2))]
+        for i in range(0, len(lines), 24):
+            self.say(t="guard_lines", up=self.uptime, l=lines[i:i + 24])
+        if self.now < self.quick_until or self.shapes:
+            self.say(t="guard_shape", up=self.uptime, w=shapes[:25])
 
     def _alarm(self, kind: str, mac: str, ssid: str, evidence: str,
                severity: str = "medium") -> None:
@@ -382,8 +442,9 @@ class SimBoard:
     # --- the addition -----------------------------------------------------------
     def _status(self) -> None:
         self.say(t="guard_status", v=1, on=self.on, ch=self.channel, up=self.uptime,
-                 seen=self.seen, lost=0, track=self.track, motion=bool(self.motion),
-                 csi=self.csi, free=151_000, **self._warm())
+                 seen=self.seen, lost=self.skipped, track=self.track, motion=bool(self.motion),
+                 csi=self.csi, free=151_000, **self._warm(),
+                 **({"waves": self.now < self.waves_until} if self.everybody else {}))
 
     def _speed(self, fast: bool) -> None:
         """``{"speed": ...}`` is no line: from there on the board has this speed, and it is silent
@@ -519,7 +580,7 @@ class SimBoard:
         if what in ("on", "off"):
             self.on, self.on_at = what == "on", self.now
             if not self.on:
-                self.track, self.motion, self.quick_until = "", "", 0.0
+                self.track, self.motion, self.quick_until, self.waves_until = "", "", 0.0, 0.0
         elif what == "quick" and self.on:
             if self.now >= self.quick_until:
                 self.live = [0, 0, 0, 0, 0]
@@ -539,6 +600,8 @@ class SimBoard:
             self.track = "" if arg == "off" else arg
         elif what == "motion" and self.on:
             self.motion = (mac or ROUTER) if arg == "on" else ""
+        elif what == "waves" and self.on and self.everybody:
+            self.waves_until = self.now + 20 if arg == "on" else 0.0
         elif what == "proof" and self.on:
             self._proof("asked")
             return

@@ -9,7 +9,7 @@ where an access point was read as well may the picture call it sure.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from core.radio.air_rules import own_share
 from core.radio.known import wifi_ifaces
@@ -85,3 +85,20 @@ def own_channel(home) -> Optional[int]:
     first access point that is certainly ours. None when it is not known."""
     return linked(home) or next((ch for p in _here(home) if home.tie(p.bssid) == "own"
                                  and (ch := _in_band(p.channel))), None)
+
+
+def stations(home, points: Iterable = ()) -> List[Dict[str, Any]]:
+    """The access points on each channel: the own ones by the name of their network, those of
+    others only as a number. Channels without any are left out."""
+    own: Dict[int, List[str]] = {}
+    others: Dict[int, int] = {}
+    for p in _here(home):
+        if channel := _in_band(p.channel):
+            own.setdefault(channel, []).append(p.ssid)
+    for p in points:
+        channel = _in_band(p.channel)
+        if channel and p.mac not in home.own and not home.is_own(p.mac):
+            others[channel] = others.get(channel, 0) + 1
+    return [{"channel": ch, "own": sorted(set(filter(None, own.get(ch, ())))) or
+             (["your network"] if ch in own else []), "others": others.get(ch, 0)}
+            for ch in sorted({*own, *others})]

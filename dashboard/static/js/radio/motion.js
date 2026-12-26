@@ -1,13 +1,13 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    The section "Movement radar" of the page Radio (templates/radio/motion.html).
 
-   Whether it is off, counts down or runs comes from the view; what it says about movement only
+   Whether it is off or runs comes from the view; what it says about movement only
    from the pulse, which is at most a quarter of a second old. Without a pulse the section says
    "Reading" and shows an empty curve: an old "No movement" must never stand there. The words
    and all elements are in the template; here they are only filled, shown and hidden. */
 (function () {
   "use strict";
-  var COUNTS = ["away", "learning"], RUNS = COUNTS.concat("still", "moving", "unsure", "paused");
+  var RUNS = ["begins", "still", "moving", "unsure", "paused"];
   var LONG = 600;                                /* seconds of movement, then a fan is likely */
   var R = window.Radio, el, f = {}, words, v = {}, quick = null;
 
@@ -62,7 +62,7 @@
   /* --- the section -------------------------------------------------------------------- */
   function draw() {
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
-    var now = p ? p.now : "reading", phase = p ? p.now : v.now, counts = has(COUNTS, phase);
+    var now = !p ? "reading" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
     R.each(el.querySelectorAll('[data-mo="to"]'), function (e) { R.text(e, to); });
@@ -71,18 +71,16 @@
     show(f.without, place); R.text(f.place, place);
 
     show(f.top, runs); show(f.off, runs);
-    show(f.away, phase === "away"); show(f.learning, phase === "learning");
-    R.each([f.minute, f.learn, f.beside, f.hour], function (e) { show(e, runs && !counts); });
+    R.each([f.minute, f.anew, f.beside, f.fitted, f.hour], function (e) { show(e, runs); });
     if (runs) {
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
-      var left = p && counts && typeof p.left === "number" ? p.left : null;
+      var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
       R.text(f.word, words.tile[now][0]);
-      R.text(f.small, fill(words.tile[now][1], { t: lasted(lasts) }));
-      f.tile.classList.toggle("is-moving", now === "moving");
-      show(f.count, left !== null);
-      R.text(f.count, left === null ? "" : now === "away" ? left :
-        Math.floor(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + left % 60);
-      R.text(f.beside, now !== "moving" ? "" : lasts >= LONG ? words.long : words.moving);
+      R.text(f.small, now === "still" && ago === null ? words.never :
+        fill(words.tile[now][1], { t: lasted(ago || 0) }));
+      f.tile.classList.toggle("is-moving", moves);
+      R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);
+      R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);
       minute(p ? p.series : []);
       hour(v.hour);
     }
