@@ -523,12 +523,14 @@ class Movers:
         """One line: what it shows, and sigmas of the middle look."""
         if s.slow is not None:
             line.slow_at = s.now
-        memory = Memory.of(s)
-        line.machine.look(s, memory)
         middle = three[1]
         if middle is None:
             return Moving(), None
         line.usual.add(s.now, middle)
+        # Only what is clearly more than the noise can be a machine or have a speed.
+        clear = sigmas(middle.ratio / line.usual.level(False, s.learned), middle.a, middle.b)
+        memory = Memory.of(s) if clear > SPEED_SURE else None
+        line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
         level = line.usual.level(machine, s.learned)
         z = [sigmas(x.ratio / (level + RINGS * x.sway), x.a, x.b) if x else None for x in three]
@@ -539,7 +541,7 @@ class Movers:
         sure = 1 / (1 + by_chance / 1e-5)
         share = middle.share * max(0.0, 1 - level / middle.ratio) if sure > .5 else 0.0
         move = 99 * (10 * math.log10(share + 1e-12) - DB_FROM) / (DB_TO - DB_FROM)
-        fast = memory.speed() if memory and z[1] > SPEED_SURE and not machine else None
+        fast = memory.speed() if memory and not machine else None
         line.speeds.append(fast)
         return Moving(int(min(99, max(1 if sure > .5 else 0, move))), round(sure, 3), by_chance,
                       word([v for v in line.speeds if v is not None]), machine), z[1]

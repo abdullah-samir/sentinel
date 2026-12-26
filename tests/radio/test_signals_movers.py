@@ -195,6 +195,14 @@ def test_who_moves_besides_a_machine_is_seen():
     assert said.least == 1 and said.lines["d1"].machine
 
 
+def test_noise_that_is_only_louder_is_no_machine():
+    r, movers = np.random.default_rng(15), V.Movers()
+    louder = lambda t: 1.6 * r.standard_normal((len(t), V.WIDTH))              # noqa: E731
+    for now in np.arange(8, 30, .5):
+        said = movers.judge(now, {"d1": seen(r, 720, now=now, move=louder, learned=.3)})
+        assert not said.lines["d1"].machine and said.lines["d1"].speed is None
+
+
 def test_a_blade_has_no_memory_and_a_motor_one_tone():
     r = np.random.default_rng(10)
     blade = V.Memory.of(seen(r, 640, move=walk(r, 40.0)))
