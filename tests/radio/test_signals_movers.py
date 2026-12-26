@@ -217,7 +217,7 @@ def test_noise_that_is_only_louder_is_no_machine():
 def test_a_blade_has_no_memory_and_a_motor_one_tone():
     r = np.random.default_rng(10)
     blade = V.Memory.of(seen(r, 640, move=walk(r, 40.0)))
-    assert blade.short < V.NO_MEMORY
+    assert blade.short < V.NO_MEMORY and blade.speed() is None
     assert V.Memory.of(seen(r, 640, move=walk(r, 1.0))).short > .5
     motor = lambda t: 2 * np.sin(2 * np.pi * 12.5 * t)[:, None] * np.ones(V.WIDTH)     # noqa: E731
     assert V.tone(seen(r, 640, move=motor)) == pytest.approx(12.5, abs=.1)

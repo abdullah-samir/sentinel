@@ -444,7 +444,9 @@ class Memory:
         return float(np.nanmean(first)) if np.isfinite(first).any() else 1.0
 
     def speed(self) -> Optional[float]:
-        """Metres a second, roughly."""
+        """Metres a second, roughly. None when it is no single movement, or too quick for it."""
+        if self.short < 2 * NO_MEMORY:
+            return None
         known = np.flatnonzero(np.isfinite(self.alike))
         r = self.alike[known]
         below = np.flatnonzero(r < .5)
