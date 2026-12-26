@@ -25,6 +25,7 @@ BEACONS, MUSIC = Label("beacons", LIKELY, 2, 80), Label("hopping", MAYBE, 2, 80)
 OVEN, STEADY = Label("oven", MAYBE, 40, 75), Label("steady", LIKELY, 51, 53)
 UNKNOWN = Label("unknown", MAYBE, 10, 16)
 CLOSER = "Looking closer for some seconds: this could be a microwave oven."
+SLOWER = "Slower for ten minutes: the board was losing frames."
 
 
 # --------------------------------------------------------------------------- #
@@ -90,7 +91,7 @@ def looks(*parts: Tuple[int, Optional[Callable[[int], float]]], beat: Sequence[i
 # what the engine shows
 # --------------------------------------------------------------------------- #
 def running(*found: Label, reason: str = "", new: Optional[Tuple[int, int]] = None,
-            own: Optional[int] = 6, signals: bool = False, closer: bool = False) -> dict:
+            own: Optional[int] = 6, signals: bool = False, note: str = "") -> dict:
     """``reason``: a word of air_rules.verdict, "few" while it is too early for names."""
     labels = air_words.shown(found, own, new, linked=own)
     return {"state": "ok", "why": "", "headline": air_words.headline(labels, reason, signals),
@@ -98,7 +99,7 @@ def running(*found: Label, reason: str = "", new: Optional[Tuple[int, int]] = No
             "own_channel": own, "labels": labels,
             "say": air_words.say(reason, bool(labels), new is not None, signals),
             "example": None, "examples": [], "model": None, "note": "",
-            "pace_note": CLOSER if closer else ""}
+            "pace_note": note}
 
 
 def still(reason: str, ended: str = "", **more) -> dict:
@@ -125,8 +126,9 @@ STATES = {
     "running-first-second": (running(reason="few"), USUAL[:1], 14, CALM[:9]),
     "running-microwave": (running(WIFI, BEACONS, OVEN), WITH_OVEN, 0,
                           looks((120, evening), beat=range(44, 71))),
-    "running-looks-closer": (running(WIFI, BEACONS, closer=True), WITH_OVEN, 0,
+    "running-looks-closer": (running(WIFI, BEACONS, note=CLOSER), WITH_OVEN, 0,
                              looks((120, evening), beat=range(44, 71)), "close"),
+    "slower": (running(WIFI, BEACONS, note=SLOWER), USUAL),
     "running-download": (running(WIFI, WIFI_11, BEACONS), rows((6, download), (34, evening)), 0,
                          looks((22, download), (98, evening))),
     "running-music": (running(WIFI, BEACONS, MUSIC), rows((40, music)), 0, looks((120, music))),
@@ -207,7 +209,8 @@ def add(show, over) -> None:
     over("radio-air-microwave-end", rest, shown["microwave"])
     for i, offset in enumerate((0, 90, 180, 999), 1):
         over(f"radio-air-explain-{i}", lambda at=offset: explained(at), shown["microwave"])
-    for name in ("music", "starting", "band-full", "one-radio-silent", "scan"):
+    for name in ("music", "starting", "band-full", "one-radio-silent", "scan", "running",
+                 "running-looks-closer", "slower"):
         over(f"radio-air-explain-{name}", explained, shown[name])
     for name in ("not-started", "microwave", "radios-deaf"):
         show(f"radio-air-row-{name}", "radio", shown[name])
