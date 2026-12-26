@@ -1,4 +1,5 @@
-/* Health page: the four meters follow the appliance while the page is looked at. */
+/* Health page: the meters follow the appliance while the page is looked at. That of the sensor
+   board is there only while the board tells its temperature. */
 (function () {
   "use strict";
   var box = document.getElementById("meters");
@@ -6,7 +7,9 @@
 
   function show(key, m) {
     var card = box.querySelector('[data-meter="' + key + '"]');
-    if (!card || !m) return;
+    if (!card) return;
+    card.hidden = !m;
+    if (!m) return;
     card.querySelector(".n").textContent = m.value;
     card.querySelector("p").textContent = m.note;
     var bar = card.querySelector(".bar");
@@ -22,7 +25,10 @@
         if (r.status === 401) clearInterval(timer);          // signed out meanwhile
         return r.ok ? r.json() : {};
       })
-      .then(function (all) { Object.keys(all).forEach(function (k) { show(k, all[k]); }); })
+      .then(function (all) {
+        if (all.cpu) all.board = all.board || null;          // an answer without it: not known now
+        Object.keys(all).forEach(function (k) { show(k, all[k]); });
+      })
       .catch(function () { /* the appliance is busy or away: keep the last values */ });
   }
 

@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+from core.radio import client, protocol
 from core.resources import read_resources
 from dashboard.manage import safe_path
 
@@ -75,7 +76,15 @@ class ResourceSampler:
             "temp": r.get("temp_c"),
             "mem": r.get("mem_percent"),
             "load": r.get("load1"),
+            **self._board(),
         })
+
+    def _board(self) -> dict:
+        """The temperature of the sensor board's chip. Nothing when it is not known, so that a
+        run without it looks as it always did."""
+        live = client.live(self.config)
+        temp = protocol.degrees(live.board.get("temp")) if live.fresh else None
+        return {} if temp is None else {"board": temp}
 
     # --- persistence ------------------------------------------------------
     def _write(self) -> None:

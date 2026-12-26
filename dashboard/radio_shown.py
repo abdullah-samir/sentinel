@@ -12,10 +12,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence
 
-from core.radio import NAMES, hearing, reach_words, verdicts, words
+from core.radio import NAMES, hearing, heat, reach_words, verdicts, words
 from core.radio.doors_words import day
 from core.radio.files import number
-from core.radio.protocol import address, text, whole
+from core.radio.protocol import address, degrees, text, whole
 from dashboard.radio import NOT_RUNNING
 
 DAY = 86400.0
@@ -42,6 +42,15 @@ def _parts(live: Any) -> dict:
 def view(live: Any, key: str) -> dict:
     """What a feature shows now; {} when nothing runs."""
     return _dict(_parts(live).get(key))
+
+
+def warmth(live: Any) -> Optional[dict]:
+    """How warm the chip of the sensor board is: ``{"c", "text", "level"}``, the level "ok", "warm"
+    or "hot". None when nobody knows: then no page shows anything of it."""
+    board = _dict(live.get("board")) if isinstance(live, dict) and live.get("running") is True \
+        else {}
+    c = degrees(board.get("temp"))
+    return None if c is None else {"c": c, "text": f"{c} \u00b0C", "level": heat.level(c)}
 
 
 def _link(key: str) -> str:
