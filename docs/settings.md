@@ -76,3 +76,7 @@ Off by default, and tested without a real mail server or webhook only. Put the s
 | `SENTINEL_DASH_SHELL` | 0 | 1: the web terminal. Read [`deploy/README.md`](../deploy/README.md#web-terminal-full-shell--off-by-default) first |
 | `SENTINEL_PANEL_READONLY` | 0 | 1: the front panel shows everything and changes nothing |
 | `SENTINEL_TFT_SPEED_HZ` | 4000000 | The clock of the panel's screen |
+| `SENTINEL_RADIO` | 1 | 0: the [radio features](../deploy/RADIO.md) do not run, and scans leave their steps out |
+
+The switches of the single radio features are on the Settings page, *Radio*, and in
+`data/state/radio/settings.json`.
