@@ -33,7 +33,7 @@ _SEEN = ("state", "why", "headline", "level")
 _AIR = ("rows", "names_in", "pace", "flow")
 _BOARD = ("open", "talking", "why", "channel", "addition", "fault")
 WARMTH = ("", "system")                             # the idle screen, and where an alarm of the
-                                                    # heat says it; else it redraws a page for nothing
+                                                    # heat says it; no other page is redrawn for it
 
 
 def read_radio(facts: Facts) -> dict:

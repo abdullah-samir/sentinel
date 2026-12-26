@@ -15,8 +15,8 @@ from display.model import (Dropout, Hotspot, Link, Model, Network, Planned, Repa
                            Service, Supply)
 from display.net_sheets import SHORT
 from display.pages import Clock
-from display.preview_alarms import (ATTACK, BOARD, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT, case,
-                                    door, with_radio)
+from display.preview_alarms import (ATTACK, BOARD, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT,
+                                    case, door, with_radio)
 from display.preview_pi import NETWORK
 from display.preview_scan import under_way
 from tests.display.fakes import MGMT, MODEL, NOW, SCAN, SETUP, Rig

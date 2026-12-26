@@ -16,8 +16,8 @@ from display.facts_radio import gate
 from display.gfx import text_width
 from display.model import RadioNow
 from display.pages import Clock, View, compose, discover
-from display.preview_alarms import (AT, ATTACK, DOOR, HOT, JAM, LONG, OVER, QUIET, SECOND, SILENT, door,
-                                    with_radio)
+from display.preview_alarms import (AT, ATTACK, DOOR, HOT, JAM, LONG, OVER, QUIET, SECOND, SILENT,
+                                    door, with_radio)
 from display.preview_live import BOARD as HISTORY
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_pages import check, everything_written

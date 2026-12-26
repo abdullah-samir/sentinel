@@ -474,7 +474,8 @@ def test_every_value_is_shown_whole(name, value):
         k: value for k in graphs.BY_NAME if k not in V.BOARD}))
     assert f"| {kind.words(value)}" in everything_written(PAGES["live"], m)
     if name in ("processor", "memory", "temperature", "board"):
-        assert f"| {kind.words(value).replace(' °C', '°')}" in everything_written(PAGES["system"], m)
+        short = kind.words(value).replace(" °C", "°")
+        assert f"| {short}" in everything_written(PAGES["system"], m)
     if name in ("processor", "memory", "temperature"):
         assert f"| {kind.words(value)}" in everything_written(PAGES["system"], alone)
     frame = graphs.GraphSheet(kind).draw(m, CLOCK, 0.0)

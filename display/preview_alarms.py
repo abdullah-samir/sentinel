@@ -109,8 +109,8 @@ def add(show, over) -> None:
             show(f"system-radio-{name}", "system", given)
     # the temperature of the sensor board beside that of the Pi, when there is room
     off = replace(MODEL, mgmt=replace(MODEL.mgmt, on=False, label="OFF", level="off"))
-    for name, m, degrees in (("board", MODEL, 53), ("board-cold", MODEL, -3), ("board-few", off, 78),
-                             ("board-101", off, 101)):
+    for name, m, degrees in (("board", MODEL, 53), ("board-cold", MODEL, -3),
+                             ("board-few", off, 78), ("board-101", off, 101)):
         over(f"idle-{name}", Idle, with_radio(m, board={**BOARD, "temp": degrees}))
     over("idle-board-radar", Idle, with_radio(off, {"motion": {"now": "still"}}, board=WARM))
     over("idle-board-no-room", Idle, with_radio(planned, board=WARM))

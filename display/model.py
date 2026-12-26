@@ -529,7 +529,7 @@ class RadioNow:
 
     @property
     def runs(self) -> bool:
-        """Is the live picture open, and does the board look about ten times a second for it?"""
+        """Is the live picture open, and does the board look without a pause for it?"""
         return self.pulse("air").get("pace") in RUNS
 
 
