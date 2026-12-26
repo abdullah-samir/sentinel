@@ -80,6 +80,7 @@ def _row(name: str, c: Change, r: Report) -> Block:
     issue = next((i for i in r.issues if c.kind == "problem" and i.title == c.title), None)
     colour = OK if c.good else severity_colour(c.severity) if c.severity else KINDS[c.kind][1]
     where = c.where or (device.kind or device.maker if device and c.kind == "device" else "")
-    return striped(name, c.title, "" if where in c.title else where, colour,
+    below = "" if where in c.title else where
+    return striped(name, c.title, "\n".join(filter(None, (below, c.why))), colour,
                    on_ok=(lambda app: open_device(app, device, r)) if device else
                    (lambda app: open_issue(app, issue, r)) if issue else None)

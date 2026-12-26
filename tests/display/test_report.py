@@ -417,3 +417,93 @@ def test_the_panel_gets_it_from_its_background_thread(config):
     found = source.read(Facts(config))
     m = replace(Facts(config).model(), **found)
     assert m.report is m.hosts and m.report.scan.title
+
+
+# --------------------------------------------------------------------------- #
+# the radio features
+# --------------------------------------------------------------------------- #
+def _tagged(kind, *tags, target="02:00:00:00:00:01", severity="medium"):
+    return {"module": "x", "type": kind, "severity": severity, "target": target,
+            "title": f"A thing called {kind}", "detail": "", "tags": list(tags)}
+
+
+@pytest.mark.parametrize("f, feature", [
+    (_tagged("radio_new_device", "radio", "guard", "wireless"), "guard"),
+    (_tagged("radio_missing_in_scan", "radio", "rollcall"), "rollcall"),
+    (_tagged("radio_jam", "radio", "jam", "channel:6"), "jam"),
+    (_tagged("own_device_hotspot", "radio", "doors"), "doors"),
+    (_tagged("radio_weak_spot", "radio", "reach"), "reach"),
+    (_tagged("radio_hearing", "radio", "ears", "coverage"), "ears"),
+    (_tagged("evil_twin", "wireless"), "proof"), (_tagged("deauth_flood_src"), "proof"),
+    (_tagged("deauth_flood_aggregate", "wireless"), "proof"), (_tagged("wireless_alert"), "proof"),
+    (_tagged("odd", "radio"), ""), (_tagged("odd", "guard"), ""), (telnet(CAMERA), ""),
+    ({"type": None, "tags": "x"}, "")])
+def test_a_finding_knows_the_feature_that_knows_more(f, feature):
+    assert R.about(f) == feature
+
+
+def test_the_feature_stays_when_several_devices_share_a_line(config):
+    found = [_tagged("own_device_hotspot", "radio", "doors", f"asset:{ip}", target=ip)
+             for ip in (CAMERA, PRINTER)]
+    found = [{**f, "title": "It has opened its own hotspot"} for f in found]
+    line, = build(config, a_run(findings=found)).issues
+    assert line.about == "doors" and len(line.devices) == 2 and line.address == ""
+
+
+def _noted(**radio):
+    run = a_run()
+    return {**run, "stats": {**run["stats"], "radio": radio}}
+
+
+def _rec(headline="Fine", level="none", state="ok", **more):
+    return {"state": state, "why": "", "headline": headline, "level": level, "at": 0, **more}
+
+
+def test_a_scan_keeps_what_the_radio_features_noted(config):
+    r = build(config, _noted(
+        guard=_rec("Listened 3 of 24 hours", why="It was off."),
+        rollcall=_rec("1 did not answer", missing_n=1, apart=False, missing=[
+            {"name": "hall\nlamp", "why": "Heard on Wi-Fi."}, "junk"]),
+        doors=_rec("1 open hotspot", "bad", doors=[{"title": "lamp opened its hotspot"}, None]),
+        jam=_rec("No sensor board", "warn", "unavailable")))
+    assert [(n.key, n.look, n.silent) for n in r.radio] == [
+        ("doors", True, 0), ("guard", False, 0), ("rollcall", False, 1), ("jam", False, 0)]
+    assert r.radio[0].lines == ("lamp opened its hotspot",)
+    assert r.radio[2].lines == ("hall lamp: Heard on Wi-Fi.",)
+
+
+@pytest.mark.parametrize("radio", [
+    None, [], "x", {"guard": "x"}, {"guard": {"headline": 7}}, {"guard": {}},
+    {"nonsense": {"headline": "x"}}])
+def test_a_run_of_before_or_a_damaged_record_adds_nothing(config, radio):
+    run = a_run()
+    old = build(config, run)
+    assert build(config, {**run, "stats": {**run["stats"], "radio": radio}}) == old
+    assert old.radio == ()
+
+
+def test_odd_lists_in_a_record_cost_only_themselves(config):
+    r = build(config, _noted(rollcall=_rec(missing=7, missing_n=10**400, level=[]),
+                             doors=_rec(doors={"a": 1}, why=5)))
+    assert [n.lines for n in r.radio] == [(), ()]
+
+
+@pytest.mark.parametrize("tags, why", [
+    (["host-missing"], ""), (["host-missing", "heard-on-wifi"], "heard on Wi-Fi"),
+    (["host-missing", "own-hotspot"], "opened a hotspot")])
+def test_a_device_that_is_gone_says_what_the_radio_knows(config, tags, why):
+    gone = {"module": "baseline", "type": "change_host_missing", "severity": "info",
+            "target": "192.0.2.44", "title": "Host did not respond: 192.0.2.44 (hall lamp)",
+            "detail": "", "tags": ["change", *tags]}
+    run = a_run(findings=[gone])
+    change, = [c for c in build(config, run).changes.items if c.kind == "gone"]
+    assert (change.title, change.where, change.why) == ("hall lamp", "192.0.2.44", why)
+
+
+def test_an_own_hotspot_is_called_after_its_device(config):
+    run = a_run(findings=[{**_tagged("own_device_hotspot", "radio", "doors", "wireless",
+                                     "own_network", target="02:00:00:00:40:01")}])
+    run["assets"].append({"ip": "02:00:00:00:40:01", "kind": "wifi_ap", "ssid": "lamp-1234",
+                          "extra": {"hotspot_of": "hall lamp"}})
+    line, = build(config, run).issues
+    assert line.where == "hall lamp"

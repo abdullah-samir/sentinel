@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 from datetime import timezone
 from itertools import islice
 from pathlib import Path
@@ -22,12 +23,14 @@ from core.baseline import finding_key, open_services
 from core.device_kinds import ROUTERS, judge, maker, short_name, system_name, wording
 from core.device_match import clean_mac, same_mac
 from core.findings import finding_class, finding_tags, is_about_this_network
+from core.radio import KEYS, protocol, record
+from core.radio.words import needs_look
 from core.schema import (SEVERITY_RANK, coerce_severity, host_assets, is_up, run_networks,
                          valid_run_id)
 from core.vantage import own_addresses
 from dashboard.asset_view import service_word
 from display.facts import Facts, Source, _count, _runs, _time, summary
-from display.model import Change, Changes, Device, Issue, Port, Report
+from display.model import Change, Changes, Device, Issue, Port, RadioNote, Report
 from reporting import risk
 from reporting.history import earlier_runs, parse_result
 from reporting.remediation import remediation_for, split_remediation
@@ -39,6 +42,7 @@ ISSUES = 30                     # the most that are kept of a scan; how many mor
 LOOK_BACK = 50                  # result files that are looked through for one with devices
 OLDER = 25                      # earlier scans that are looked through for what is solved
 LONG = 260                      # letters of an explanation: a screen and a half
+NOTED = 12                      # lines that are kept of what one radio feature has noted
 RECORD = 180                    # ... of what a CVE record says, which is written for experts
 
 NO_EARLIER = "There is no earlier scan of the same kind and target to compare it with."
@@ -103,8 +107,11 @@ class Who:
         self.owner = risk.wifi_owner(run)
         self._by_mac = {mac: self.main.get(ip, ip) for ip, a in self.hosts.items()
                         if (mac := clean_mac(a.get("mac"))) and mac not in shared}
-        self._radios = {str(a.get("mac") or a.get("ip") or "").lower(): str(a["ssid"])
-                        for a in _list(run.get("assets")) if isinstance(a, dict) and a.get("ssid")}
+        # The hotspot of an own device is called after the device: anybody can send its name.
+        self._radios = {str(a.get("mac") or a.get("ip") or "").lower(): called
+                        for a in _list(run.get("assets")) if isinstance(a, dict)
+                        and (called := protocol.text(_dict(a.get("extra")).get("hotspot_of"), 64)
+                             or str(a.get("ssid") or ""))}
 
     def name(self, ip: str) -> str:
         """The owner's name for the device, else its own, "" when it has none."""
@@ -206,7 +213,20 @@ def _issue(place: Tuple[str, str], what: tuple, findings: List[dict]) -> Issue:
     fix = _LINK.sub("", str(advice.get("fix") or ""))
     return Issue(title, coerce_severity(max(findings, key=_rank).get("severity")), place[1],
                  place[0], detail, f"In general: {fix}" if advice.get("general") else fix,
-                 any(risk.is_kev_finding(f) for f in findings), what[0] == "path")
+                 any(risk.is_kev_finding(f) for f in findings), what[0] == "path",
+                 about=about(worst))
+
+
+# Findings of the steps that were there before the radio features, and which one knows more.
+_WIFI_ALARMS = ("deauth_flood_src", "deauth_flood_aggregate", "evil_twin", "wireless_alert")
+
+
+def about(f: dict) -> str:
+    """The radio feature that knows more of what was found, "" for none."""
+    tags = finding_tags(f)
+    if "radio" in tags:
+        return next((key for key in KEYS if key in tags), "")
+    return "proof" if f.get("type") in _WIFI_ALARMS else ""
 
 
 def _meaning(f: dict, why: str) -> str:
@@ -256,9 +276,8 @@ def together(issues: Iterable[Issue]) -> List[Issue]:
     out = []
     for same in groups.values():
         i, places = same[0], sorted({x.address for x in same}, key=risk.ip_sort_key)
-        out.append(i if len(places) < 2 else Issue(
-            i.title, i.severity, _plural(len(places), "device"), "", i.detail, i.fix,
-            i.exploited, i.path, tuple(places)))
+        out.append(i if len(places) < 2 else replace(
+            i, where=_plural(len(places), "device"), address="", devices=tuple(places)))
     return sorted(out, key=order)
 
 
@@ -402,7 +421,10 @@ def _said(f: dict, who: Who, then: Optional[Who]) -> Optional[Change]:
         known = then.name(target) if then else ""
         brackets = _IN_BRACKETS.search(title)
         known = known or (brackets[1] if brackets else "")
-        return Change("gone", known or target, target if known else "")
+        tags = finding_tags(f)
+        why = "opened a hotspot" if "own-hotspot" in tags else \
+            "heard on Wi-Fi" if "heard-on-wifi" in tags else ""
+        return Change("gone", known or target, target if known else "", why=why)
     ports = _NAMED_PORTS.search(detail)
     if kind in ("change_new_service", "change_service_closed") and ports:
         closed = kind == "change_service_closed"
@@ -521,7 +543,28 @@ def build(run: dict, config, names: Dict[str, str], *, compare: bool = True) -> 
         tuple(lines[:ISSUES]), max(0, len(lines) - ISSUES),
         devices_of(run, who, risk.grade_run(run, enabled=escalate), issues), changes,
         sum(1 for f in _findings(run) if finding_class(f) == "wireless"
-            and not is_about_this_network(f) and not who.owner(f)))
+            and not is_about_this_network(f) and not who.owner(f)), _radio(run))
+
+
+def _radio(run: dict) -> Tuple[RadioNote, ...]:
+    """What the radio features have noted in this scan, what needs a look first."""
+    out = []
+    for key, r in record.of(run).items():
+        headline = protocol.text(r.get("headline"), 80)
+        if not headline:
+            continue
+        lines, silent = [], 0
+        if key == "rollcall":
+            missing = [d for d in _list(r.get("missing")) if isinstance(d, dict)]
+            silent = _count(r.get("missing_n")) if r.get("apart") is not True else 0
+            lines = [": ".join(filter(None, (protocol.text(d.get("name"), 40),
+                                             protocol.text(d.get("why"), 160)))) for d in missing]
+        elif key == "doors":
+            lines = [protocol.text(d.get("title"), 80) for d in _list(r.get("doors"))
+                     if isinstance(d, dict)]
+        out.append(RadioNote(key, headline, str(r.get("level")), protocol.text(r.get("why"), 400),
+                             tuple(filter(None, lines))[:NOTED], needs_look(key, r), silent))
+    return tuple(sorted(out, key=lambda n: not n.look))
 
 
 def _searched(run: dict) -> bool:

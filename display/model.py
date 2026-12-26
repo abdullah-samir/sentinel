@@ -234,6 +234,7 @@ class Change:
     severity: str = ""
     good: bool = False
     address: str = ""                           # of the device, when the last scan has it
+    why: str = ""                               # what the radio knows of a device that is gone
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,7 @@ class RadioNote:
     why: str = ""
     lines: Tuple[str, ...] = ()                 # who did not answer, whose hotspot, ...
     look: bool = False                          # somebody should look at it
+    silent: int = 0                             # heard on the Wi-Fi, but gave no answer
 
 
 @dataclass(frozen=True)

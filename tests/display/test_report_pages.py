@@ -12,7 +12,8 @@ from display import report_sheets as S
 from display import scan_setup
 from display.facts_report import ON_CLIENTS
 from display.gfx import WIDTH, Canvas
-from display.model import Change, Changes, Device, Issue, Model, Port, Report, Running, Scan
+from display.model import (Change, Changes, Device, Issue, Model, Port, RadioNote, Report,
+                           Running, Scan)
 from display.page_changes import ROWS, compared
 from display.pages import Clock, Layout, Look, View, compose, discover
 from display.preview_alarms import DOOR, LAMP, ROUTER, door, with_radio
@@ -445,3 +446,85 @@ def test_from_a_device_to_its_hotspot_and_back(rig):
     assert rig.app.overlay.part.key == "doors"
     rig.tap("left")
     assert rig.app.overlay.device is LIGHT and rig.app.overlay.view.focus == "door"
+
+
+# --------------------------------------------------------------------------- #
+# from a problem to the feature, and what a scan has noted
+# --------------------------------------------------------------------------- #
+FORGED = Issue("Forged disconnects", "high", "Lab-WiFi", ROUTER.upper(), "Words.", "Do this.",
+               about="proof")
+
+
+def test_a_problem_leads_to_the_feature_that_knows_more_and_never_to_find_it(rig):
+    rig.facts_are(radio=with_radio(MODEL).radio)
+    S.open_issue(rig.app, FORGED, USUAL)
+    names = [b.name for b in rig.app.overlay.blocks(rig.app.model(), CLOCK)]
+    assert "feature" in names and "find" not in names
+    focus(rig, "feature").tap("ok")
+    assert rig.app.overlay.part.key == "proof"
+    rig.tap("left")
+    assert rig.app.overlay.issue is FORGED
+
+
+@pytest.mark.parametrize("issue, m", [
+    (FORGED, MODEL), (replace(FORGED, about=""), with_radio(MODEL)),
+    (replace(FORGED, about="nonsense"), with_radio(MODEL))])
+def test_without_an_engine_or_a_feature_the_problem_looks_as_before(issue, m):
+    sheet = S.IssueSheet(issue, USUAL)
+    plain = S.IssueSheet(replace(issue, about=""), USUAL)
+    assert sheet.draw(m, CLOCK, 0.0).img.tobytes() == plain.draw(MODEL, CLOCK, 0.0).img.tobytes()
+
+
+NOTED = (RadioNote("doors", "1 open hotspot", "bad", "", ("lamp opened its own hotspot",), True),
+         RadioNote("jam", "The Wi-Fi was disturbed for 3 minutes", "warn", "Why.", (), True),
+         RadioNote("rollcall", "2 did not answer", "note", "", ("lamp: Heard.", "fan: Heard."),
+                   False, 2),
+         RadioNote("guard", "Listened all the time"))
+
+
+def test_results_has_one_row_for_the_radio(rig):
+    r = replace(USUAL, radio=NOTED)
+    rig.facts_are(**{k: getattr(_model(r), k) for k in ("scan", "report", "hosts")})
+    rig.go("results")
+    row = next(b for b in rig.app.page.blocks(rig.app.model(), CLOCK) if b.name == "radio")
+    assert "2 of 4 to look at" in words([row])
+    focus(rig, "radio").tap("ok")
+    blocks = rig.app.overlay.blocks(rig.app.model(), CLOCK)
+    assert [b.name for b in blocks] == ["radio doors", "radio jam", "radio rollcall",
+                                        "radio guard", "origin"]
+    walk(blocks, lambda v: _draw(blocks, MODEL, v))
+    rig.tap("left")
+    assert rig.app.page.name == "results" and rig.app.view().focus == "radio"
+
+
+@pytest.mark.parametrize("notes, sub", [
+    (NOTED[2:], "2 did not answer"), (NOTED[3:], None),
+    ((replace(NOTED[2], silent=120),), "120 no answer"), ((), "")])
+def test_what_the_row_says_below(notes, sub):
+    row = [b for b in S.results(replace(USUAL, radio=notes), CLOCK) if b.name == "radio"]
+    assert bool(row) is bool(notes)
+    assert not sub or sub in words(row)
+    assert sub is not None or row[0].height == 19
+
+
+def test_a_scan_of_before_the_radio_looks_as_it_did_and_an_earlier_one_has_its_notes():
+    assert not any(b.name.startswith("radio") for b in S.results(USUAL, CLOCK, past=True))
+    assert any(b.name == "radio" for b in S.results(replace(USUAL, radio=NOTED), CLOCK, past=True))
+
+
+@pytest.mark.parametrize("odd", [LONG, ODD])
+def test_long_and_odd_notes_stay_in_their_cards(odd):
+    note = RadioNote("doors", odd, "bad", odd, (odd,) * 12, True)
+    blocks = [S._noted(note), S._noted(replace(note, key="motion", level="[]"))]
+    walk(blocks, lambda v: _draw(blocks, MODEL, v))
+
+
+def test_a_device_that_is_gone_has_its_reason_on_a_line_of_its_own():
+    gone = Changes(NOW, (Change("gone", "hall lamp", "192.0.2.44", why="heard on Wi-Fi"),
+                         Change("gone", "192.0.2.45", why="opened a hotspot"),
+                         Change("gone", "fan", "192.0.2.46")))
+    blocks = PAGES["changes"].blocks(_model(replace(USUAL, changes=gone)), CLOCK)
+    said = words(blocks)
+    assert "heard on Wi-Fi" in said and "opened a hotspot" in said
+    first, second, third = [b.height for b in blocks if b.name.startswith("gone")]
+    assert first > second == third and "…" not in said

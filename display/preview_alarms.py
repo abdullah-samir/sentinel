@@ -11,7 +11,8 @@ from typing import Any, Dict, Optional
 from core.radio import KEYS
 from core.radio.client import Live
 from display.facts_radio import gate
-from display.model import Air, Device, Model, Port, Radio, RadioNow
+from display.model import (Air, Change, Changes, Device, Issue, Model, Port, Radio, RadioNote,
+                           RadioNow)
 from display.page_air import NetworkSheet
 
 AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
@@ -79,7 +80,9 @@ def add(show, over) -> None:
     from display.preview import MODEL, NOW, SCAN, SYSTEM
     from display.preview_idle import Idle
     from display.preview_report import report
-    from display.report_sheets import DeviceSheet
+    from display.report_sheets import DeviceSheet, IssueSheet
+    from display.report_sheets import _noted as noted_card
+    from display.sheets import Text
     low = replace(MODEL, system=replace(SYSTEM, throttled=0x50005))
 
     for name, m, changes in (
@@ -138,6 +141,33 @@ def add(show, over) -> None:
     router = Device(ROUTER, "Hall router", "192.0.2.1", ROUTER.upper(), "Zyxel", "Router")
     over("device-radio-router", lambda: DeviceSheet(router, whole), replace(
         m, network=replace(MODEL.network, gateway="192.0.2.1")))
+
+    # what a scan noted, a problem that leads to its feature, and a device that did not answer
+    noted = (
+        RadioNote("doors", "1 open hotspot", "bad", "", (
+            "kitchen lamp has opened its own hotspot, without a password",), True),
+        RadioNote("ears", "Misses some: 62 of 100", "warn", "The big antenna missed 38 of 100 calls "
+                  "of your router: a short attack can have been missed.", (), True),
+        RadioNote("rollcall", "2 did not answer", "note", "", (
+            "hall lamp: It was heard on the Wi-Fi, so it is on.",
+            "fan: It was heard on the Wi-Fi, so it is on."), False, 2),
+        RadioNote("guard", "Listened all the time"))
+    gone = (Change("gone", "hall lamp", "192.0.2.44", why="heard on Wi-Fi"),
+            Change("gone", "kitchen lamp", "192.0.2.30", why="opened a hotspot"),
+            Change("gone", "Old printer", "192.0.2.23"))
+    whole = report(SCAN, radio=noted, changes=Changes(NOW - timedelta(days=1), gone))
+    m = with_radio(replace(MODEL, report=whole, hosts=whole), page="results")
+    show("results-radio", "results", m, offset=300)
+    few = report(SCAN, radio=noted[2:], issues=(), devices=())
+    show("results-radio-silent", "results", replace(m, report=few), offset=75)
+    for part, offset in {"": 0, "-b": 110, "-c": 999}.items():
+        over(f"results-radio-sheet{part}", lambda offset=offset: _at(
+            Text("Radio", lambda m, clock: [noted_card(n) for n in noted]), offset), m)
+    show("changes-radio", "changes", m, offset=999)
+    over("issue-radio", lambda: IssueSheet(Issue(
+        "Forged disconnect messages in the name of your access point", "high", "Lab-WiFi",
+        ROUTER.upper(), "Somebody nearby sent messages that disconnect devices.",
+        "Switch on protected management frames in the router.", about="proof"), whole), m)
 
 
 def _at(sheet, offset: int):

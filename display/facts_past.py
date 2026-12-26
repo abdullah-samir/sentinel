@@ -25,6 +25,7 @@ from core.workflows import depth_for, load_workflows
 from dashboard.config import config_path
 from dashboard.schedule import describe_when
 from display import facts as base
+from display.facts_report import about
 from display.model import Air, Issue, Past, Planned, Radio
 from display.words import first_clause
 from reporting import risk
@@ -204,7 +205,8 @@ def _radios(run: dict, names: Dict[str, str]) -> Tuple[Tuple[Radio, ...], int]:
             maker(a.get("vendor")), _called(host, hosts, names), _line(extra.get("own_because")),
             _line(extra.get("wps")), problems.get(mac, ()) if own or named or hotspot else (),
             hotspot, named))
-    out.sort(key=lambda r: (not r.own, not r.named, not r.hotspot, -(r.signal or -999), r.name, r.bssid))
+    out.sort(key=lambda r: (not r.own, not r.named, not r.hotspot, -(r.signal or -999), r.name,
+                            r.bssid))
     return tuple(out), len(joined)
 
 
@@ -257,7 +259,7 @@ def _issue(findings: List[dict], title: str, where: str) -> Issue:
     return Issue(title, str(worst.get("severity") or "info").lower(), where,
                  str(worst.get("target") or "") if len(findings) == 1 else "",
                  detail or advice.get("risk", ""), advice.get("fix", ""),
-                 path=risk.is_chain_finding(worst))
+                 path=risk.is_chain_finding(worst), about=about(worst))
 
 
 def _alarms(run: dict, radios: Tuple[Radio, ...]) -> Tuple[Issue, ...]:
