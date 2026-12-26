@@ -114,7 +114,9 @@ def settle(labels: Sequence[Label], rows: Sequence[Row],
     were made from."""
     out = [replace(x, sure=min(x.sure, MAYBE)) if x.kind in LABELS.values() else x
            for x in labels]
-    mine = seen(rows, model) if model else None
+    # a model that has learned from whole sweeps knows nothing about those that were added up
+    split = any(r.split for r in rows[-air_rules.MAX_ROWS:])
+    mine = seen(rows, model) if model and not split else None
     if mine is None or mine.kind not in {LABELS[k] for k in model.passed}:
         return out
 

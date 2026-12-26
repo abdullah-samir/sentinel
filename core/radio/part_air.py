@@ -1,14 +1,21 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Live picture of the air: while somebody looks, the two small radios of the board listen to
-the whole 2.4 GHz band about once a second, and beside the picture stands what it probably is.
+the whole 2.4 GHz band, and beside the picture stands what it probably is.
+
+It has three paces. *Fast*: one pass after the other, for a picture that moves (``flow``). That
+makes nine a second in calm air and three when much is on the air, because the answer needs its
+time on the line (11 bytes a millisecond). The engine adds ten of them up to a row, and those are
+judged. *Close*: whole sweeps of ten passes back to back, where single ones say too little or take
+too long, and when another feature sweeps as well. *Slow*: one such sweep a second, for examples,
+and when the board needs its strength for something else: what it did before comes first.
 
 Only a person starts it (``start``), and it ends by itself: when nobody looks any more, after an
 hour, or when the board suffers from it. It gives way to a scan and to every feature that
 needs the radios more, and goes on afterwards by itself. The rows are nowhere but in memory, for
 a minute. What the owner saves as an example goes to ``data/state/radio/air``, as numbers.
 
-Looking is cheap: judging takes some milliseconds every second row, and happens when the
-answer of the board is handed over, not in ``frame`` or ``tick``.
+Looking is cheap: judging takes some milliseconds every second row, and never comes between an
+answer of the board and the next question.
 """
 from __future__ import annotations
 
@@ -19,18 +26,29 @@ import os
 import re
 import secrets
 import time
-from collections import Counter
+from collections import Counter, deque
 from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from statistics import mean
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
-from core.radio import air_box, air_model, air_rules, air_words, files, protocol
-from core.radio.air_watch import HOLE, NAMED, PICTURE, Watch, packed
+from core.radio import air_box, air_model, air_rules, air_words, files, heat, protocol
+from core.radio.air_watch import HOLE, NAMED, PICTURE, Watch, louder, packed, text
+from core.radio.flow import Flow
 from core.radio.parts import Answer, Part, part
 
 log = logging.getLogger("sentinel.radio")
 
-EVERY = 1.0                                # seconds from one question to the next
+EVERY = 1.0                                # seconds from one question to the next when it is slow
+FLOW, HEARD = 120, 300                     # tenths of a second that are shown: 12 s and 30 s
+RATE = 3.0                                 # seconds over which the sweeps are counted
+EACH = 0.36                                # single sweeps that take longer are no gain. In ordinary
+#                                            air 0.14 to 0.35, in a full band 0.5: whole ones are
+WHOLE, WHOLE_MOST = 10.0, 60.0             # ... asked for so long, longer when that happens again
+SHARED = 5.0                               # two sweeps of others in this time: they need the radios
+SPARED = 600.0                             # the board suffers: so long the picture is slow
+LATE = 7.0                                 # from one heartbeat to the next; they come every 5 s
+FINE = 1.0                                 # so old the last of the quick lines may be
 HOUR = 3600.0
 LOST = 25.0                                # a question that is open for longer is lost
 SILENT = 15.0                              # so long without a row, and people are told
@@ -38,6 +56,7 @@ SLOW = 45.0                                # so long without enough rows on end 
 BROKEN = 5                                 # answers in a row that cannot be used
 AGAIN = {"busy": 1.0, "in use": 5.0, "few": 10.0, "silent": 10.0, "no answer": 30.0}
 RESTARTS = 2                               # of the board while it runs, then it ends
+SUFFERED = ("lost", "late", "hot", "restarts")         # it ended because the board did
 EXAMPLE = 60.0                             # seconds
 ROWS_MIN = 40                              # ... and rows in it: busy air brings one in 1.2 s
 DELETE = 20                                # examples at once: each costs the engine some ms
@@ -61,11 +80,13 @@ class AirPart(Part):
         self.active, self.ended = False, ""    # "" | left | hour | stopped | lost | restarts
         self._started = 0.0
         # the question to the board
-        self._asking = False
+        self._asking = self._calling = False
+        self._passes = 1                       # ... that it asks for
         self._ticket = 0                       # of the open question; an older one is void
         self._asked = self._next = 0.0
         self._trouble = ""                     # why the last question gave no row: AGAIN's keys
-        self._bad = 0                          # answers in a row that could not be used
+        self._bad = 0                          # answers in a row that could not be used ...
+        self._lost = 0                         # ... and that did not come
         self._well = 0.0                       # when a row came, or none could have come
         self._named = 0.0                      # when names were possible, or no rows were
         self._ticked = 0.0
@@ -76,6 +97,22 @@ class AirPart(Part):
         self._dropped: Optional[int] = None    # the board's count at its last heartbeat ...
         self._drops = 0                        # ... which grew in so many of them, on end
         self._row_since_beat = False
+        self._up: Optional[int] = None         # its uptime at the last heartbeat
+        self._lates = 0                        # ... which came late so many times on end
+        # the pace
+        self._spared = (0.0, "")               # slow until then, and why
+        self._whole = (0.0, "")                # whole sweeps until then, and why
+        self._wait = WHOLE                     # ... and so long the next time
+        self._took: Deque[float] = deque(maxlen=5)             # the last single sweeps, seconds
+        self._ten_from: Optional[float] = None  # when the first one since the last row was asked
+        self._mine: Optional[dict] = None      # the answer to our last question
+        self._others = -SHARED                 # when somebody else's sweep came last
+        # what moves
+        self.flow = Flow(FLOW, "", louder)
+        self.heard = Flow(HEARD, None, _both)
+        self._fine: Optional[float] = None     # when the last of the quick lines came ...
+        self._behind = 0.0                     # ... and our clock less the board's, in seconds
+        self._answers: Deque[float] = deque(maxlen=60)         # when the last sweeps came
         # examples
         self._example: Dict[str, Any] = {}     # the running one
         self._said: Dict[str, Any] = {}        # what became of the last one
@@ -87,15 +124,70 @@ class AirPart(Part):
         self._saved = _count(self._folder())
 
     def frame(self, f: dict, at: float) -> None:
-        """Only the heartbeats: does the attack detection suffer?"""
-        if f.get("t") != "heartbeat":
+        if not self.active:
+            self._dropped = self._up = None    # what happens now is not the picture's fault
+        elif isinstance(self.box.said, protocol.Live):
+            self._hear(self.box.said)
+        elif f.get("t") == "heartbeat":
+            self._beat(f)
+        elif "merged" in f:
+            self._came_ten(f)
+        elif f.get("t") == "scan_result":
+            self._see_others(f)
+
+    def _see_others(self, f: dict) -> None:
+        """Another feature sweeps as well, again and again: single sweeps in between would make
+        no rows. Our own whole sweeps come by here too, before or after :meth:`_came`."""
+        if f is self._mine or self._asking and f.get("passes") == self._passes:
             return
+        before, self._others = self._others, self.box.mono()
+        if self._others - before < SHARED:
+            self._whole = (self._others + SHARED, "others")
+
+    def _beat(self, f: dict) -> None:
+        """Does the attack detection suffer? Then the picture gives way."""
         dropped, before = protocol.whole(f.get("dropped")), self._dropped
-        grew = None not in (dropped, before) and dropped > before and self._row_since_beat
-        self._drops = self._drops + 1 if grew else 0
-        self._dropped, self._row_since_beat = dropped, False
-        if self.active and self._drops >= 2:
-            self._end("lost")
+        up, last = protocol.whole(f.get("uptime_ms")), self._up
+        busy, self._row_since_beat = self._row_since_beat, False
+        self._dropped, self._up = dropped, up
+        lost = busy and None not in (dropped, before) and dropped > before
+        late = busy and None not in (up, last) and up - last > 1000 * LATE
+        self._drops, self._lates = (n + 1 if bad else 0 for n, bad in (
+            (self._drops, lost), (self._lates, late)))
+        if not lost and not late:
+            return
+        if self._pace(self.box.mono()) != "slow":
+            self._drops = self._lates = 0      # what counts is whether slow is slow enough
+            self._spare("lost" if lost else "late")
+        elif self._drops >= 2 or self._lates >= 2:
+            self._end("lost" if self._drops >= 2 else "late")
+
+    def _spare(self, why: str) -> None:
+        self._spared = (self.box.mono() + SPARED, why)
+        self._pulse = (0.0, None)
+
+    def _watch_heat(self, mono: float) -> None:
+        """A hot board gets ten minutes of a slow picture; if that does not help, it ends."""
+        until, why = self._spared
+        if heat.level(self.box.board.temp) != "hot":
+            return
+        if mono >= until:
+            if why == "hot" and mono - until < 2 * EVERY:
+                self._end("hot")
+            else:
+                self._spare("hot")
+
+    def _hear(self, said: protocol.Live) -> None:
+        """The line may have waited behind a long answer, up to 0.4 s. So its own time counts,
+        and the least that a line took on its way is what the two clocks are apart."""
+        mono, up, each = self.box.mono(), said.uptime_ms / 1000, 1000 / said.ms
+        frames, octets = round(said.frames * each), round(said.bytes * each)
+        if not self._is_fine(mono) or not 0 <= mono - up - self._behind < 1.0:
+            self._behind = mono - up
+        self._behind += .00005                 # and they do not run quite alike
+        self._fine = mono
+        self.heard.add([frames, octets, said.kicks], min(mono, up + self._behind),
+                       said.ms / 1000, [frames, octets, 0])
 
     def tick(self, now: float) -> None:
         mono = self.box.mono()
@@ -114,6 +206,9 @@ class AirPart(Part):
             self._end("hour")
         elif self.active and not self._example and not self.box.watched(self.key):
             self._end("left")
+        if not self.active:
+            return
+        self._watch_heat(mono)
         if not self.active:
             return
         if self._blocked():
@@ -170,12 +265,21 @@ class AirPart(Part):
         self._started = self._ticked = self._named = mono
         self.watch.begin(mono)
         self._void()
-        self._next, self._well, self._trouble, self._bad = mono, mono, "", 0
+        self._next, self._well, self._trouble, self._bad, self._lost = mono, mono, "", 0, 0
         self._restarts, self._restarts_now = self.box.board.restarts, 0
-        self._restarted, self._drops = False, 0
+        self._restarted, self._drops, self._lates = False, 0, 0
+        self._dropped = self._up = None
+        if self._spared[0] <= mono:
+            self._spared = (0.0, "")
+        self._whole, self._wait, self._others, self._fine = (0.0, ""), WHOLE, -SHARED, None
+        self._took.clear()
+        self.flow.begin(mono)
+        self.heard.begin(mono)
+        self.box.quick(self.key, True)
 
     def _end(self, why: str) -> None:
         self.active, self.ended = False, why
+        self.box.quick(self.key, False)
         self._void()
         self._fail_example("ended")
 
@@ -192,7 +296,7 @@ class AirPart(Part):
             return
         self._restarted = True
         self._void()
-        self._next, self._well, self._trouble, self._bad = mono, mono, "", 0
+        self._next, self._well, self._trouble, self._bad, self._lost = mono, mono, "", 0, 0
 
     # ------------------------------------------------------------------------- one row
     def _blocked(self) -> str:
@@ -216,50 +320,95 @@ class AirPart(Part):
             return "Movement radar"
         return "in use" if board.resting is False else ""
 
+    def _pace(self, mono: float) -> str:
+        if self._example or mono < self._spared[0]:
+            return "slow"
+        return "close" if self.watch.closer.looking or mono < self._whole[0] else "fast"
+
     def _ask(self, mono: float) -> None:
+        pace = self._pace(mono)
+        passes = 1 if pace == "fast" else air_rules.PASSES
+        self._ten_from = None if passes > 1 else mono if self._ten_from is None else self._ten_from
         self._ticket += 1
-        self._asking, self._asked = True, mono     # before: the answer may come inside sweep()
-        if self.box.sweep(air_rules.PASSES, partial(self._came, self._ticket), self.key):
+        self._asking, self._asked, self._passes = True, mono, passes
+        self._calling = True                       # the answer may come inside sweep()
+        if self.box.sweep(passes, partial(self._came, self._ticket), self.key):
             if self._asking:
-                self._next = mono + EVERY
+                self._next = mono + EVERY if pace == "slow" else mono
         else:
             self._asking = False                   # somebody else's turn; again at the next tick
+        self._calling = False
 
     def _void(self) -> None:
         """An answer that is still on its way does not count any more."""
-        self._asking = False
+        self._asking, self._ten_from = False, None
         self._ticket += 1
 
     def _came(self, ticket: int, frame: Optional[dict], why: str) -> None:
-        home, share = self.box.home(), self.sending.share(self.box.mono())
-        own = air_box.beside(home, share)          # asked always: it counts since the last time
+        own = self._own() if self._passes > 1 else None
         if ticket != self._ticket or not self._asking:
             return
-        self._asking = False
+        self._asking, self._mine, mono = False, frame, self.box.mono()
         if frame is None:
-            self._failed("in use" if "in use" in why else "busy" if "busy" in why
-                         else "no answer")
+            trouble = "in use" if "in use" in why else "busy" if "busy" in why else "no answer"
+            self._lost += trouble == "no answer"
+            if trouble == "no answer" and self._lost == 1 and self._passes == 1:
+                return                             # one line of thousands got lost: ask again
+            self._failed(trouble)
             return
         if self._blocked():                        # a scan has begun meanwhile
             return
-        row = air_rules.read_row(frame, air_rules.PASSES, own)
+        row = air_rules.read_row(frame, self._passes, own)
         if row is None:
-            wrong = air_rules.unusable(frame, air_rules.PASSES)
+            wrong = air_rules.unusable(frame, self._passes)
             self._bad += 1
+            self._next = max(self._next, self._asked + EVERY)
             if wrong in ("few", "silent"):
                 self._failed(wrong)
             elif self._bad >= BROKEN:
                 self._failed("no answer")
             return
-        self._trouble, self._bad, self._restarted = "", 0, False
-        self._well, self._row_since_beat = self.box.mono(), True
+        self._trouble, self._bad, self._lost, self._restarted = "", 0, 0, False
+        self._well, self._row_since_beat = mono, True
+        self._answers.append(mono)
+        self.flow.add(text(row), mono, mono - self._asked)
+        asked, passes = self._asked, self._passes
+        if passes == 1:
+            self._measure(mono - asked, mono)
+        if self._pace(mono) != "slow" and not self._calling:
+            self._ask(mono)                        # first, so that the board has no pause
+        if passes > 1:
+            self._take(row, asked, mono)
+
+    def _measure(self, seconds: float, mono: float) -> None:
+        """When the band is full an answer is long, and a whole sweep says ten times as much in
+        twice the time. One slow answer among quick ones means nothing."""
+        self._took.append(seconds)
+        if len(self._took) >= 3 and sorted(self._took)[len(self._took) // 2] > EACH:
+            self._took.clear()
+            self._whole, self._wait = (mono + self._wait, "full"), min(2 * self._wait, WHOLE_MOST)
+
+    def _came_ten(self, frame: dict) -> None:
+        """The engine has added up ten of our single sweeps: a row like any other."""
+        since, self._ten_from, own, self._wait = self._ten_from, None, self._own(), WHOLE
+        row = None if self._blocked() else air_rules.read_row(frame, air_rules.PASSES, own)
+        if row is not None:
+            self._take(row, since or self._well, self._well)
+
+    def _own(self) -> Optional[float]:
+        """What this box itself has sent since the last row. It counts from call to call, so it
+        is asked for every row, also for one that nobody needs any more."""
+        return air_box.beside(self.box.home(), self.sending.share(self.box.mono()))
+
+    def _take(self, row: air_rules.Row, asked: float, until: float) -> None:
+        """A row of ten passes: into the picture of the minute, and to be judged."""
         points = self.box.presence.points(self._well)
-        known = air_box.channels(home, points)
-        self.watch.add(row, self._asked, known, self.model)
+        known = air_box.channels(self.box.home(), points)
+        self.watch.add(row, asked, known, self.model, max(0.0, until - asked))
         if not self.watch.names_in:
             self._named = self._well
-        if self._example:
-            self._keep(row, known)
+        if self._example and not row.split:
+            self._keep(row, known, asked)
         self._pulse = (0.0, None)
 
     def _failed(self, why: str) -> None:
@@ -299,16 +448,16 @@ class AirPart(Part):
     def _left(self, mono: float) -> int:
         return max(0, math.ceil(self._example["until"] - mono))
 
-    def _keep(self, row: air_rules.Row, known: Tuple[int, ...]) -> None:
+    def _keep(self, row: air_rules.Row, known: Tuple[int, ...], asked: float) -> None:
         e = self._example
-        if self._asked < e["last"]:                # asked for before the press
+        if asked < e["last"]:                      # asked for before the press
             return
-        if e["rows"] and self._asked - e["last"] > HOLE:
+        if e["rows"] and asked - e["last"] > HOLE:
             self._fail_example("silent")
         elif e["rows"] and row.channels != e["channels"]:
             self._fail_example("changed")
         else:
-            e.update(last=self._asked, channels=row.channels, known=known)
+            e.update(last=asked, channels=row.channels, known=known)
             if len(e["rows"]) < EXAMPLE:
                 e["rows"].append(packed(row))
 
@@ -393,15 +542,24 @@ class AirPart(Part):
         if watch.last is not None:
             view["at"] = round(now - (mono - watch.last), 1)
         return {**view, "active": self.active,
-                "ended": "guard" if self.ended in ("lost", "restarts") else self.ended,
+                "ended": "guard" if self.ended in SUFFERED else self.ended,
                 "own_channel": own, "labels": labels, "say": say,
                 "note": air_words.NO_OVEN if self.active and watch.beat_lost else "",
+                "pace_note": self._pace_note(mono) if self.active and not reason else "",
                 "example": self._example_shown(),
                 "examples": [{"kind": kind, "name": name, "hint": hint,
                               "saved": self._saved[kind]}
                              for kind, name, hint in air_words.EXAMPLES],
                 "model": {"made": self.model.made, "examples": self.model.examples,
                           "days": self.model.days} if self.model else None}
+
+    def _pace_note(self, mono: float) -> str:
+        until, why = self._spared
+        if mono < until:
+            return air_words.PACE[why]
+        if self._pace(mono) != "close":
+            return ""
+        return air_words.PACE["oven" if self.watch.closer.looking else self._whole[1]]
 
     def _stale(self, mono: float) -> bool:
         """Is the newest row from before a pause?"""
@@ -415,17 +573,52 @@ class AirPart(Part):
                 "state": e["state"], "words": e["words"]}
 
     def pulse(self, now: float) -> Optional[dict]:
-        """The minute as text: 5 KB for everybody who looks. So it changes with a new row or a
-        request and not in between, when only the seconds of an example have moved on."""
+        """``flow`` and ``heard`` move on ten times a second (``core.radio.flow``). The minute is
+        5 KB of text: it changes with a new row or a request, and not in between."""
         if not self.active and self.watch.last is None:
             return None
         mono, (at, last) = self.box.mono(), self._pulse
         if last is None or mono - at > 1.5 * EVERY:
             last = {"rows": self.watch.picture, "start": self.watch.start,
-                    "names_in": NAMED if self._stale(mono) else self.watch.names_in,
+                    "names_in": self._names_in(mono),
                     "example_left": self._left(mono) if self._example else None}
             self._pulse = (mono, last)
-        return last
+        if self.active:
+            self._move_on(mono)
+        lately = sum(mono - t <= RATE for t in self._answers)
+        return {**last, "flow": self.flow.shown(),
+                "heard": {**self.heard.shown(), "fine": self._is_fine(mono)},
+                "rate": round(lately / RATE, 1) if lately else None, "pace": self._pace(mono)}
+
+    def _names_in(self, mono: float) -> int:
+        """Seconds until names can come. A row of a busy band takes longer than one."""
+        rows = NAMED if self._stale(mono) else self.watch.names_in
+        each = 10 * mean(self._took) if self._took and self._pace(mono) == "fast" else 1.0
+        return math.ceil(rows * each - .2)
+
+    def _is_fine(self, mono: float) -> bool:
+        return self._fine is not None and mono - self._fine <= FINE
+
+    def _move_on(self, mono: float) -> None:
+        """Time passes also when nothing comes."""
+        patience = 1.0 if self._passes == 1 else 2.5
+        if not self._asking or mono - self._asked > patience:
+            self.flow.skip(mono)
+        else:
+            self.flow.skip(self._asked)
+        if not self._is_fine(mono):
+            frames = self.box.board.frames_s if self.box.board.talking else None
+            self.heard.add(None if frames is None else [frames, None, 0], mono,
+                           mono - max(self._fine or 0.0, self._started))
+
+
+def _both(a: Any, b: Any) -> Any:
+    """Two values of ``heard`` for one tenth of a second."""
+    if a is None or b is None:
+        return a or b
+    octets = [v for v in (a[1], b[1]) if v is not None]
+    return [round((a[0] + b[0]) / 2), round(sum(octets) / len(octets)) if octets else None,
+            a[2] + b[2]]
 
 
 def _has(value: Any, *keys: str) -> bool:
