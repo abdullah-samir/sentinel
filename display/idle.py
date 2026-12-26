@@ -9,9 +9,10 @@ too much for the screen, the least important lines go.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Callable, List, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from display import net_sheets
+from core.radio.words import Alarm
+from display import alarms, net_sheets
 from display import widgets as w
 from display.gfx import (BLACK, CYAN, DANGER, DIM, HEIGHT, INK, MUTED, OK, WARN, WIDTH, Canvas,
                          Colour, choose, fit, grade_colour, level_colour, mix, size_for,
@@ -31,6 +32,7 @@ LEAST, MOST = 3, 14                         # ... and up and down, the less ther
 CLOSE, FAR = 4, 9                           # between the time, the middle and the small lines
 LINE_H = 12
 LOUD = 2                                    # warnings in large letters
+CELLS = 6                                   # small facts, two on a line
 GRADES = tuple("ABCDF")
 GRADE_W = 48                                # the column of the grade, with its age below it
 
@@ -46,6 +48,7 @@ class Warn(NamedTuple):
     text: str
     colour: Colour = WARN
     below: str = ""                         # in small letters
+    alarm: Optional[Alarm] = None           # of the radio features: the time goes below it
 
 
 def _shade(colour: Colour, share: float = .58) -> Colour:
@@ -70,9 +73,13 @@ def warnings(m: Model) -> List[Warn]:
         out.append(Warn("supply", WORDS[now[0]][0], DANGER if now[0] == "voltage" else WARN))
     if hot:
         out.append(Warn("heat", f"Hot: {s.temperature:.0f} °C", DANGER))
+    radio = {a.kind: Warn(a.kind, alarms.SHORT[a.kind], alarms.colour(a), alarm=a)
+             for a in m.radio.alarms}
+    out += _those(radio, "attack", "jam")       # a disturbed Wi-Fi is why the internet is gone
     said, colour = net_sheets.alert(m)
     if said:
         out.append(Warn("internet", said, colour))
+    out += _those(radio, "door", "second")
     if s.disk is not None and s.disk >= .95:
         out.append(Warn("storage", "Disk nearly full"))
     if s.memory is not None and s.memory >= .95:
@@ -81,7 +88,11 @@ def warnings(m: Model) -> List[Warn]:
     if down:
         out.append(Warn("services", down[0] if len(down) == 1 else f"{len(down)} services",
                         below="not running"))
-    return out
+    return out + _those(radio, "silent")
+
+
+def _those(radio: Dict[str, Warn], *kinds: str) -> List[Warn]:
+    return [radio[kind] for kind in kinds if kind in radio]
 
 
 def signs(m: Model) -> tuple:
@@ -187,7 +198,8 @@ def _ungraded(m: Model, clock: Clock) -> Optional[Part]:
 
 def _loud(warning: Warn, below: str) -> Part:
     room = WIDE - 20
-    icons = {"supply": "bolt", "heat": "heat", "internet": "globe"}
+    icons = {"supply": "bolt", "heat": "heat", "internet": "globe",
+             "door": "door"}
 
     def paint(c: Canvas, x: int, y: int) -> None:
         w.icon(c, icons.get(warning.what, "warning"), x, y + 2, _ink(warning.colour), BLACK,
@@ -241,6 +253,8 @@ def _cells(m: Model, now: datetime, said: Tuple[str, ...]) -> List[tuple]:
         if h.on or h.lingers:
             out.append((sign, level_colour(h.level), _hotspot(h),
                         WARN if h.level == "warn" else DIM))
+    if m.radio.brief.get("radar") and len(out) < CELLS:     # that it runs, never what it notices
+        out.append(("eye", MUTED, "radar on", DIM))
     return out
 
 
@@ -286,7 +300,8 @@ def picture(m: Model, clock: Clock) -> Frame:
     main = _running(m, clock) if m.running else _last(m, clock)
     middle = [main] if main else []
     middle += [_loud(warning, net_sheets.since(m, clock.now) if warning.what == "internet" else
-                     warning.below) for warning in loud]
+                     alarms.when(warning.alarm, clock.now) if warning.alarm else warning.below)
+               for warning in loud]
     link = next((link for link in m.network.links if link.uplink), None)
     cells = _cells(m, clock.now, said)
     lines = [_line("wifi" if link and link.kind == "Wi-Fi" else "device", m.address, face="mono",

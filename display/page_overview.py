@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from display import alarms
 from display import widgets as w
 from display.gfx import (CYAN, DIM, INK, MUTED, WARN, WIDTH, Canvas, choose, fit, grade_colour,
                          level_colour, size_for, text_width)
@@ -39,7 +40,8 @@ class Overview(Page):
 
     def blocks(self, m: Model, clock: Clock) -> list:
         last = self._stuck if m.needs_setup and m.stuck else self._switches
-        return [Block("scan", 66, lambda c, box, look: self._scan(c, box, look, m, clock)),
+        return [*alarms.rows(m, clock, ("attack", "jam", "door"), 1),
+                Block("scan", 66, lambda c, box, look: self._scan(c, box, look, m, clock)),
                 Block("address", 16, lambda c, box, look: self._address(c, box, m)),
                 Block("switches", 33, lambda c, box, look: last(c, box, m))]
 

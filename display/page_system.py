@@ -1,12 +1,13 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""System, the page the panel starts with: the way to all others, how the power supply, the internet
-and the Pi are doing, with three small graphs, the services, the panel's own settings, what runs
-here, restart and shutdown, and where the Pi can be reached."""
+"""System, the page the panel starts with: an alarm of the radio features, the way to all other
+pages, how the power supply, the internet and the Pi are doing, with three small graphs, the
+services, the panel's own settings, what runs here, restart and shutdown, and where the Pi can be
+reached."""
 from __future__ import annotations
 
 from typing import List
 
-from display import graphs, net_sheets, parts, supply
+from display import alarms, graphs, net_sheets, parts, supply
 from display.gfx import CYAN, INK, MUTED, OK, WARN
 from display.keys import stuck_words
 from display.model import Model, System
@@ -26,6 +27,7 @@ class SystemPage(Page):
         out = []
         if m.stuck:
             out.append(parts.warning("stuck", " ".join(stuck_words(m.stuck, m.keys))))
+        out += alarms.rows(m, clock)
         out += [parts.row("pages", "All pages", icon="list", on_ok=lambda app: app.open_menu()),
                 supply.row(m, clock.now), net_sheets.row(m, clock.now)]
         down = any(map(trouble, m.services))
