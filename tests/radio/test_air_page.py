@@ -818,7 +818,7 @@ def test_how_much_wifi_is_heard(page):
     before, hidden, fps, size, ticks, most, coarse, kicks, marks, gaps, inside, high, low = out[:13]
     assert before is True and hidden is False and (fps, size) == ("250", "50 KB a second")
     assert ticks == "1,000 500 0" and most == "Highest in these 30 seconds: 900 frames a second"
-    assert coarse is True and kicks is False and marks == 1 and gaps == 1 and inside
+    assert coarse is True and kicks is False and marks == 2 and gaps == 1 and inside   # and its shade
     assert 2 <= high < 20 and 90 < low < 110                       # 900 and 100 of 1,000
     assert out[13:] == ["1 s ago: 900 frames a second, 90 KB a second, 2 disconnect messages", False,
                         "2 s ago: not known", True, "–", "", "air-heard air-js old"]

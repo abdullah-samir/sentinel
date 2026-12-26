@@ -17,6 +17,7 @@
   var SPOTS = 84, ROWS = 60, LOOKS = 20;         /* 2400 to 2483 MHz; a row is one second */
   var EXAMPLE = 60, NUMBERS = 10;                /* seconds */
   var FAST = 100, SECOND = 10, SPAN = 300;       /* tenths: the upper zone, the bars, the graph */
+  var MARK = 14;                                 /* pixels: a disconnect message in the graph */
   var KEEP = 160;                                /* tenths that the small picture holds */
   var SIDE = 20;                                 /* pixels beside the picture, for the names of its zones */
   var CARD = [21, 29, 44], CYAN = [34, 211, 238], WHITE = [255, 255, 255];      /* as in sentinel.css */
@@ -312,7 +313,10 @@
     for (i = 0; i < f.rows.length; i++) {        /* from the newest at the right to the oldest */
       x = p.width - edge + (f.n - i + .5) * wide;
       if (x < -wide) break;
-      if (value(f.rows[i], 2)) { g.fillStyle = WARN; g.fillRect(Math.round(x - s), 0, 2 * s, p.height); }
+      if (value(f.rows[i], 2)) {                 /* a mark at the top; in a flood of them the line stays readable */
+        g.globalAlpha = .2; g.fillStyle = WARN; g.fillRect(Math.round(x - s), MARK * s, 2 * s, p.height);
+        g.globalAlpha = 1; g.fillRect(Math.round(x - s), 0, 2 * s, MARK * s);
+      }
       v = value(f.rows[i], 0);
       points.push(v === null ? null : [x, p.height - s - Math.min(1, v / p.top) * (p.height - 3 * s)]);
     }
