@@ -20,12 +20,11 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
 from core.radio.motion_lines import EDGE
 from core.radio.motion_map import angle_of, apart
 
-CELLS, SIDE = 41, 1.15                     # on each side of the grid, which reaches so far out
+CELLS, SIDE = 31, 1.15                     # on each side of the grid, which reaches so far out
+FAINT = .02                                # cells that belong less to a line are left out
 BEYOND = .2                                # a line's trace ends so far behind its device
 WIDE, NARROW = .20, .07                    # of the trace: in the middle, at the ends
 FADE_S = 2.0                               # an old share has faded to a tenth in this time
@@ -36,9 +35,9 @@ CLEAR, CALM = 1.5 * EDGE, .75 * EDGE       # shares: clearly restless, clearly c
 FAR_APART = 60                             # degrees between two places
 PLACES_MAX = 3
 
-_axis = np.linspace(-SIDE, SIDE, CELLS)
-_X, _Y = np.meshgrid(_axis, _axis)
-_X, _Y = _X.ravel(), _Y.ravel()
+_AXIS = [SIDE * (2 * i / (CELLS - 1) - 1) for i in range(CELLS)]
+_XY = [(x, y) for y in _AXIS for x in _AXIS]
+Trace = List[Tuple[int, float]]            # (cell, how much it belongs to the line)
 
 
 @dataclass(frozen=True)
@@ -64,21 +63,27 @@ class Cloud:
         return {k: round(getattr(self, k), 3) for k in ("x", "y", "rx", "ry", "turn", "heat")}
 
 
-def _trace(x: float, y: float) -> np.ndarray:
-    """How much each cell belongs to the line from the box to (x, y)."""
+def _trace(x: float, y: float) -> Trace:
+    """The cells of the line from the box to (x, y)."""
     length = max(.05, math.hypot(x, y))
-    ux, uy = x / length, y / length
-    along, across = (_X * ux + _Y * uy) / length, _X * uy - _Y * ux    # 0 at the box, 1 at the end
-    width = NARROW + (WIDE - NARROW) * np.sin(np.pi * np.clip(along, 0, 1))
-    ends = np.clip(1 - np.maximum(-along, along - 1) / BEYOND, 0, 1)
-    return np.exp(-.5 * (across / width) ** 2) * ends
+    ux, uy, out = x / length, y / length, []
+    for i, (cx, cy) in enumerate(_XY):
+        along = (cx * ux + cy * uy) / length               # 0 at the box, 1 at the device
+        if not -BEYOND < along < 1 + BEYOND:
+            continue
+        width = NARROW + (WIDE - NARROW) * math.sin(math.pi * min(1.0, max(0.0, along)))
+        weight = math.exp(-.5 * ((cx * uy - cy * ux) / width) ** 2) \
+            * min(1.0, 1 - max(-along, along - 1) / BEYOND)
+        if weight >= FAINT:
+            out.append((i, weight))
+    return out
 
 
 class Sky:
     """The clouds and their trail while the radar runs."""
 
     def __init__(self) -> None:
-        self._traces: Dict[Tuple[float, float], np.ndarray] = {}
+        self._traces: Dict[Tuple[float, float], Trace] = {}
         self._shares: Dict[str, float] = {}                # smoothed
         self._at: Optional[float] = None
         self._split: Deque[int] = deque(maxlen=SPLIT_OF)   # places in each of the last seconds
@@ -91,7 +96,7 @@ class Sky:
         """In at least how many places does something move?"""
         return len(self.now)
 
-    def _of(self, x: float, y: float) -> np.ndarray:
+    def _of(self, x: float, y: float) -> Trace:
         key = (round(x, 2), round(y, 2))
         if key not in self._traces:
             if len(self._traces) > 500:
@@ -125,16 +130,22 @@ class Sky:
     def _cloud(self, restless: List[Ray], calm: List[Ray]) -> Optional[Cloud]:
         if not restless:
             return None
-        field = sum(r.share * self._of(r.x, r.y) for r in restless)
-        for r in calm:
-            field = field * (1 - .8 * (1 - r.share / EDGE) * self._of(r.x, r.y))
-        if len(restless) == 1:             # one line alone: the cloud is the whole line
-            field = self._of(restless[0].x, restless[0].y)
-        field = np.where(field >= CUT * field.max(), field, 0)
-        whole = float(field.sum())
-        mx, my = float(field @ _X) / whole, float(field @ _Y) / whole
-        xx, yy = float(field @ (_X - mx) ** 2) / whole, float(field @ (_Y - my) ** 2) / whole
-        xy = float(field @ ((_X - mx) * (_Y - my))) / whole
+        cells: Dict[int, float] = {}
+        for r in restless:
+            for i, w in self._of(r.x, r.y):
+                cells[i] = cells.get(i, 0.0) + r.share * w
+        for r in calm if len(restless) > 1 else ():        # one alone: the whole line is the cloud
+            off = .8 * (1 - r.share / EDGE)
+            for i, w in self._of(r.x, r.y):
+                if i in cells:
+                    cells[i] *= 1 - off * w
+        least = CUT * max(cells.values())
+        spots = [(c, *_XY[i]) for i, c in cells.items() if c >= least]
+        whole = sum(c for c, _, _ in spots)
+        mx, my = sum(c * x for c, x, _ in spots) / whole, sum(c * y for c, _, y in spots) / whole
+        xx = sum(c * (x - mx) ** 2 for c, x, _ in spots) / whole
+        yy = sum(c * (y - my) ** 2 for c, _, y in spots) / whole
+        xy = sum(c * (x - mx) * (y - my) for c, x, y in spots) / whole
         half, more = (xx + yy) / 2, math.hypot((xx - yy) / 2, xy)
         weight = sum(r.share for r in restless)
         return Cloud(mx, my, max(.08, 1.6 * math.sqrt(half + more)),
