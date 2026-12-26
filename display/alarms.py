@@ -6,28 +6,34 @@ here are the few words that a small screen has room for, and the row that leads 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Sequence
+from types import MappingProxyType
+from typing import List, Mapping, Sequence
 
+from core.radio.files import number
 from core.radio.words import Alarm
-from display import parts, radio_parts
+from display import graphs, parts, radio_parts
 from display.gfx import DANGER, WARN, Colour
 from display.model import Model
 from display.pages import Block, Clock
 from display.words import moment
 
 SHORT = {"attack": "Wi-Fi attack", "jam": "Wi-Fi disturbed", "door": "Open hotspot",
-         "second": "Second Wi-Fi", "silent": "Sensor silent"}
+         "second": "Second Wi-Fi", "hot": "Sensor is hot", "silent": "Sensor silent"}
 ALL = tuple(SHORT)
+ICONS = {"door": "door", "hot": "heat"}
 
 
 def colour(alarm: Alarm) -> Colour:
     return DANGER if alarm.level == "bad" else WARN
 
 
-def when(alarm: Alarm, now: datetime) -> str:
-    """The line below it: since when, or when it was; of a device the name, which helps more."""
+def when(alarm: Alarm, now: datetime, board: Mapping[str, object] = MappingProxyType({})) -> str:
+    """The line below it: since when, or when it was. What helps more comes first: the name of a
+    device, or how hot the ``board`` is."""
     if alarm.kind == "door" and alarm.name:
         return alarm.name
+    if alarm.kind == "hot" and number(board.get("temp")) is not None:
+        return graphs.BY_NAME["board"].words(board["temp"])
     if alarm.kind == "second":
         return "with your name"
     at = alarm.since if alarm.until is None else alarm.until
@@ -40,7 +46,16 @@ def when(alarm: Alarm, now: datetime) -> str:
 
 def rows(m: Model, clock: Clock, kinds: Sequence[str] = ALL, most: int = 2) -> List[Block]:
     """A row for each of the most urgent alarms; OK opens the feature that knows more."""
-    return [parts.row(f"alarm-{a.kind}", SHORT[a.kind], sub=when(a, clock.now), edge=True,
-                      icon="door" if a.kind == "door" else "warning", colour=colour(a),
-                      on_ok=lambda app, key=a.part: radio_parts.open_part(app, key))
+    return [parts.row(f"alarm-{a.kind}", SHORT[a.kind], sub=when(a, clock.now, m.radio.board),
+                      edge=True, icon=ICONS.get(a.kind, "warning"), colour=colour(a),
+                      on_ok=lambda app, alarm=a: _open(app, alarm))
             for a in [a for a in m.radio.alarms if a.kind in kinds][:most]]
+
+
+def _open(app, alarm: Alarm) -> None:
+    """The heat has no feature of its own: its graph says how long it has been so, and what to
+    do."""
+    if alarm.kind == "hot":
+        app.open(graphs.GraphSheet(graphs.BY_NAME["board"]))
+    else:
+        radio_parts.open_part(app, alarm.part)

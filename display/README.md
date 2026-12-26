@@ -26,7 +26,7 @@ nothing just now.
 The pages, in this order:
 
 * **System**, where the panel starts: *All pages*, the power supply and the internet (both are
-  described below), three small graphs that lead to the page Live, health, stuck buttons, addresses,
+  described below), small graphs that lead to the page Live, health, stuck buttons, addresses,
   and the rows *Services* (above the graphs while one is down), *Screen* (when it goes dark, and
   whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or off*. An alarm
   of the radio features stands above all of it, and OK opens the feature (see below).
@@ -55,7 +55,8 @@ The pages, in this order:
 * **Hotspot** and **Provisioning**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.
 * **Live**: graphs that move every second: how busy the processor is, its temperature, the memory in
-  use, what is received and sent, and what goes to and from the disk (see below).
+  use, what is received and sent, and what goes to and from the disk. When there is a sensor board,
+  also how warm it is inside and how much Wi-Fi it hears (see below).
 * **Radio**: the ten radio features, one row each: what it is, the one thing to know, its colour. OK
   opens the sheet. What needs a look is named at the top, and *Radio check* at the end leads to a
   scan that only listens. An opened sheet never starts anything, except the live picture, which
@@ -90,18 +91,20 @@ screen goes dark and shows, as far as it is known: the time; the last scan's gra
 many devices there are and how many of them to check, or how far the running scan is; and in small
 the address with the Wi-Fi's strength, the internet (globe) or how often it was lost today, the
 temperature, the supply (bolt), the free disk space, both hotspots with the number of devices in
-them (the phone is the one of Provisioning), and the next planned scan.
+them (the phone is the one of Provisioning), and the next planned scan. When a line is free, the
+temperature of the sensor board ("ESP") stands beside the Pi's.
 What needs somebody is large and in colour: low voltage, heat, no internet, a full disk or memory, a
 service that is down, and the alarms of the radio features. Two of them fit; the most urgent come
 first: supply, heat, attack, disturbed Wi-Fi, internet, open hotspot, second Wi-Fi with your name,
-disk, memory, services, silent sensor. "radar on" says that the movement radar runs, never what it
+hot sensor board, disk, memory, services, silent sensor. "radar on" says that the movement radar runs, never what it
 notices. The picture moves a little every
 minute, so that nothing burns in. It is drawn once a minute, and at once when something begins or
 ends. The press that wakes the panel does nothing else.
 
 **Alarms of the radio features.** Red are only three things: *Wi-Fi attack* (disconnect
-messages that carry the signs of a forgery), *Wi-Fi disturbed*, and *Open hotspot* of one of your devices. Amber are *Second Wi-Fi*
-and *Sensor silent*, ten minutes after the sensor board has gone quiet. "since 14:02" means that it
+messages that carry the signs of a forgery), *Wi-Fi disturbed*, and *Open hotspot* of one of your devices. Amber are *Second Wi-Fi*,
+*Sensor is hot* (90 °C inside the chip; OK opens its graph, which says what to do) and *Sensor
+silent*, ten minutes after the sensor board has gone quiet. "since 14:02" means that it
 goes on; "at 14:02" that it is over, and a quarter of an hour later it is gone from here. A dark
 screen shows an alarm but does not light up for it. Without the dashboard's service, or with
 `SENTINEL_RADIO=0`, none of this is there.
@@ -123,8 +126,18 @@ highest, average and lowest value, and for the processor with each core. There O
 of time: 2 minutes, 10 minutes, 1 hour, 6 hours, 24 hours. The line is the average of each column,
 and a faint area behind it goes up to the highest value, so that a short peak is not lost in a long
 time. The dashed line is 80 °C, from where on the Pi slows down. The scale of the three rates changes
-with what there is to show; its upper end is written above the large graph. The three small graphs on
+with what there is to show; its upper end is written above the large graph. The small graphs on
 System show about the last three minutes.
+*Sensor board* is the temperature inside the chip of the ESP32; its dashed line is 90 °C. It needs
+the radio addition on the board. *Wi-Fi heard* counts the Wi-Fi frames a second on the board's
+channel and works without it. Both cards are only there once the board has said a number, and with
+the first one System has four small graphs, the two temperatures ("Pi" and "ESP") side by side.
+
+**The live picture** (page Radio) runs while the board looks at the band about ten times a second:
+each row of pixels is a tenth of a second, the newest on top, four seconds in all. The bright bars
+are the last second, the faint ones behind them the last minute. While the board goes slower, a row
+is a second; the line below the names then says so, and what OK opens says why. The sheet draws up
+to ten pictures a second then, and as soon as it is closed the panel is as quiet as before.
 The panel measures every two seconds, also while the screen is dark, and every second while a graph
 is on it. It keeps this in its memory only, so the graphs begin anew when the panel is started.
 "Received" and "Sent" count the interface that leads to the internet; while there is none, the first
@@ -308,7 +321,7 @@ file `preview_<name>.py` and look at it.
 | `radio_find.py` | Find it: the list of devices, the meter for walking, the places |
 | `radio_ears.py` | Ear check: how many of the router's calls each ear hears, what "No alarm" is worth here, and the check of a minute |
 | `radio_doors.py` | Side doors: the hotspots of your own devices, each with what it means and what to do |
-| `radio_air.py` | Live picture: how busy the 2.4 GHz band is, second by second, what that probably is, and how to read it |
+| `radio_air.py` | Live picture: how busy the 2.4 GHz band is, ten times a second, what that probably is, and how to read it |
 | `radio_jam.py` | the sheet of the jamming alarm, and its numbers |
 | `radio_reach.py` | Reach test: the walk from room to room, and the weak spots it found |
 | `radio_motion.py` | Movement radar: on, off, and whether something moves |

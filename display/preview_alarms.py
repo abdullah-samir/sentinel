@@ -12,14 +12,15 @@ from core.radio import KEYS
 from core.radio.client import Live
 from display.actions import question
 from display.facts_radio import gate
-from display.model import (IN_USE, Air, Change, Changes, Device, Issue, Link, Model, Port, Radio,
-                           RadioNote, RadioNow, Repair)
+from display.model import (IN_USE, Air, Change, Changes, Device, Issue, Link, Model, Planned, Port,
+                           Radio, RadioNote, RadioNow, Repair)
 from display.overlays import Dialog
 from display.page_air import NetworkSheet
 
 AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
 MINUTE, HOUR = 60.0, 3600.0
 BOARD = {"open": True, "talking": True, "why": "", "channel": 6, "addition": True, "fault": ""}
+WARM, HOT = {**BOARD, "temp": 53, "frames_s": 212.0}, {**BOARD, "temp": 92, "frames_s": 212.0}
 QUIET = {**BOARD, "talking": False, "why": "The sensor board says nothing. Unplug it and plug it "
          "in again."}
 LAMP, CAMERA, PHONE, ROUTER = (f"02:00:00:00:00:{n:02x}" for n in (0x30, 0x40, 0x12, 0x01))
@@ -81,12 +82,16 @@ def with_radio(m: Model, *changes: Dict[str, dict], **more) -> Model:
 def add(show, over) -> None:
     from display.preview import MODEL, NOW, SCAN, SYSTEM
     from display.preview_idle import Idle
+    from display.preview_live import recorded, with_board
     from display.preview_report import report
     from display.report_sheets import DeviceSheet, IssueSheet
     from display.report_sheets import _noted as noted_card
     from display.scan_setup import SetupSheet
     from display.sheets import Text
     low = replace(MODEL, system=replace(SYSTEM, throttled=0x50005))
+    planned = replace(MODEL, planned=(Planned("Quick scan", "192.0.2.0/24", "every 6 hours",
+                                              NOW + timedelta(minutes=48), "quick", key="a"),))
+    hot = replace(MODEL, live=recorded(lambda t: {**with_board(t), "board": 92 - min(8, t // 40)}))
 
     for name, m, changes in (
             ("attack", MODEL, (ATTACK,)), ("attack-over", MODEL, (OVER,)),
@@ -94,13 +99,21 @@ def add(show, over) -> None:
             ("disturbed-attack", MODEL, (ATTACK, JAM)), ("hotspot", MODEL, (DOOR,)),
             ("second-wifi", MODEL, (SECOND,)),
             ("hotspot-long-name", MODEL, ({"doors": {"doors": [door(LONG)], "level": "bad"}},)),
-            ("sensor-silent", MODEL, (SILENT,)), ("radar-on", replace(
+            ("sensor-silent", MODEL, (SILENT,)), ("sensor-hot", hot, ()), ("radar-on", replace(
                 MODEL, mgmt=replace(MODEL.mgmt, on=False, label="OFF", level="off")),
                 ({"motion": {"now": "still"}},))):
-        given = with_radio(m, *changes, board=QUIET if name == "sensor-silent" else BOARD)
+        given = with_radio(m, *changes, board={"sensor-silent": QUIET, "sensor-hot": HOT}.get(
+            name, BOARD))
         over(f"idle-radio-{name}", Idle, given)
         if name != "radar-on":
             show(f"system-radio-{name}", "system", given)
+    # the temperature of the sensor board beside that of the Pi, when there is room
+    off = replace(MODEL, mgmt=replace(MODEL.mgmt, on=False, label="OFF", level="off"))
+    for name, m, degrees in (("board", MODEL, 53), ("board-cold", MODEL, -3),
+                             ("board-few", off, 78), ("board-101", off, 101)):
+        over(f"idle-{name}", Idle, with_radio(m, board={**BOARD, "temp": degrees}))
+    over("idle-board-radar", Idle, with_radio(off, {"motion": {"now": "still"}}, board=WARM))
+    over("idle-board-no-room", Idle, with_radio(planned, board=WARM))
     for name, change in (("attack", ATTACK), ("disturbed", JAM), ("hotspot", DOOR)):
         show(f"overview-radio-{name}", "overview", with_radio(MODEL, change))
 

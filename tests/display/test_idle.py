@@ -15,8 +15,8 @@ from display.model import (Dropout, Hotspot, Link, Model, Network, Planned, Repa
                            Service, Supply)
 from display.net_sheets import SHORT
 from display.pages import Clock
-from display.preview_alarms import (ATTACK, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT, case,
-                                    door, with_radio)
+from display.preview_alarms import (ATTACK, BOARD, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT,
+                                    case, door, with_radio)
 from display.preview_pi import NETWORK
 from display.preview_scan import under_way
 from tests.display.fakes import MGMT, MODEL, NOW, SCAN, SETUP, Rig
@@ -342,3 +342,50 @@ def test_an_alarm_is_drawn_at_once_but_the_dark_screen_stays_dark(config):
     rig.facts_are(radio=with_radio(MUCH).radio)
     rig.wait(.5)
     assert "attack" not in idle.signs(rig.app.model())[0]
+
+
+# --------------------------------------------------------------------------- #
+# the temperature of the sensor board
+# --------------------------------------------------------------------------- #
+FREE = replace(MUCH, planned=())                                # a line has nothing to say
+
+
+def warm(m, degrees, *changes):
+    return with_radio(m, *changes, board={**BOARD, "temp": degrees})
+
+
+def test_the_two_temperatures_share_a_line_when_there_is_room():
+    assert "| online | fine | 50 °C | ESP 53° | " in text(warm(FREE, 53))
+    assert "ESP" not in text(warm(MUCH, 53))                    # six facts, and the next scan
+    assert "ESP" not in text(warm(FREE, None)) and "ESP" not in text(with_radio(FREE))
+    assert text(with_radio(FREE)) == text(FREE)
+
+
+def test_the_radar_goes_before_the_temperature_of_the_board():
+    """That it runs must be seen; how warm the board is, is only good to know."""
+    on = {"motion": {"now": "still"}}
+    five = replace(MUCH, mgmt=Hotspot(on=False, label="OFF", level="off"))
+    assert "| radar on |" in text(warm(five, 53, on)) and "ESP" not in text(warm(five, 53, on))
+    assert "radar on" in text(warm(FREE, 53, on)) and "ESP 53°" in text(warm(FREE, 53, on))
+
+
+@pytest.mark.parametrize("degrees, said", [(-3, "ESP -3°"), (0, "ESP 0°"), (78, "ESP 78°"),
+                                           (52.6, "ESP 53°")])
+def test_the_temperature_of_the_board_is_never_cut(degrees, said):
+    for minute in range(len(idle.SHIFTS)):
+        check(idle.picture(warm(FREE, degrees), Clock(NOW + timedelta(minutes=minute), 0)))
+    assert f"| {said} |" in text(warm(FREE, degrees))
+
+
+@pytest.mark.parametrize("junk", ["53", True, [53], float("nan"), 10**400])
+def test_a_damaged_temperature_is_left_out(junk):
+    assert "ESP" not in text(warm(FREE, junk))
+
+
+def test_a_hot_board_is_a_warning_with_its_temperature():
+    m = warm(FREE, 101)
+    assert [(w.text, w.colour) for w in idle.warnings(m)] == [("Sensor is hot", gfx.WARN)]
+    assert "| Sensor is hot | 101 °C |" in text(m) and "ESP" not in text(m)
+    assert idle.signs(m) != idle.signs(warm(FREE, 80)) == idle.signs(warm(FREE, 50))
+    pressing = warm(bits(FREE, 0, disk=.99), 95, DOOR)
+    assert [w.what for w in idle.warnings(pressing)] == ["door", "hot", "storage"]

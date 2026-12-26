@@ -1,5 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Pictures of the graphs: a Pi on which a scan has begun 70 seconds ago."""
+"""Pictures of the graphs: a Pi on which a scan has begun 70 seconds ago, and a sensor board that
+has had more to do since."""
 from __future__ import annotations
 
 import math
@@ -8,7 +9,7 @@ from dataclasses import replace
 from typing import Callable, Dict
 
 from display import graphs
-from display.model import COLUMNS, SPANS, Live, Slot, System
+from display.model import COLUMNS, SPANS, Live, Model, Slot, System
 
 MEMORY = 8 * 2**30
 
@@ -47,7 +48,16 @@ def recorded(measured: Callable[[float], Dict[str, float]] = scanning, *,
                 (int(now["memory"] * MEMORY), MEMORY) if "memory" in now else None)
 
 
+def with_board(t: float) -> Dict[str, float]:
+    """The same with a sensor board that has the radio addition."""
+    noise = random.Random(int(t * 10) + 1)
+    warmer = 5 * (1 - math.exp(-max(0, 90 - t) / 30))
+    return {**scanning(t), "board": round(48 + 1.5 * math.sin(t / 900) + warmer),
+            "frames": 140 + 60 * noise.random() + (900 * noise.random() if t < 70 else 0)}
+
+
 LIVE = recorded()
+BOARD = recorded(with_board)
 
 
 def add(show, over) -> None:
@@ -64,6 +74,22 @@ def add(show, over) -> None:
         out = graphs.GraphSheet(graphs.BY_NAME[name])
         out.step = step
         return out
+
+    def board(degrees: float, frames: float) -> Model:
+        now = {"board": degrees, "frames": frames}
+        return replace(MODEL, live=recorded(lambda t: {**scanning(t), **now}))
+
+    both = replace(MODEL, live=BOARD)
+    show("live-board", "live", both, offset=999)
+    show("system-board", "system", both)
+    for name, degrees, frames in (("cold", -3, 0), ("warm", 78, 4800), ("hot", 101, 12400)):
+        show(f"system-board-{name}", "system", board(degrees, frames))
+        show(f"live-board-{name}", "live", board(degrees, frames), offset=999)
+    over("live-board-sheet", lambda: sheet("board"), both)
+    over("live-board-sheet-hot", lambda: sheet("board"), board(101, 4800))
+    over("live-board-sheet-one-day", lambda: sheet("board", 720), both)
+    over("live-frames-sheet", lambda: sheet("frames"), both)
+    over("live-frames-sheet-many", lambda: sheet("frames", 30), board(50, 12400))
 
     burning = replace(MODEL, live=recorded(hot), system=replace(
         MODEL.system, temperature=83.0, memory=.97))

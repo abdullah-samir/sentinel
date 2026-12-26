@@ -4,15 +4,17 @@ little, in words, and nothing that makes a page be drawn again without a reason.
 from __future__ import annotations
 
 import json
+import os
+import time
 from dataclasses import replace
 
 import pytest
 
-from core.radio import KEYS, places
+from core.radio import KEYS, client, files, places
 from core.radio.client import Live
 from display import preview_alarms as made
 from display.facts import Facts
-from display.facts_radio import DEVICES, SHEETS, SOURCES, gate
+from display.facts_radio import AGAIN_S, DEVICES, SHEETS, SOURCES, gate, shown
 from display.model import RadioNow
 from display.preview_alarms import AT, BOARD, CAMERA, LAMP, door, view, views
 
@@ -138,3 +140,105 @@ def test_the_words_of_the_engine_stay_as_they_are():
     out = gate(_live({"jam": view("<b>odd</b>", "bad")}), {}, "network", AT)
     assert out.part("jam")["headline"] == "<b>odd</b>"
     assert replace(out, quick={}) == out
+
+
+# --------------------------------------------------------------------------- #
+# how often the two files are read
+# --------------------------------------------------------------------------- #
+class Desk:
+    """An engine that writes, a panel that reads, and a clock the test moves."""
+
+    def __init__(self, config, monkeypatch, page="radio-air"):
+        self.t, self.config, self.reads = 100.0, config, []
+        self.folder = files.make_live(config)
+        real = client.live
+        monkeypatch.setattr(client, "live", lambda c: self.reads.append(self.t) or real(c))
+        self.facts = Facts(config, clock=lambda: self.t, sources=SOURCES)
+        self.facts.look_at(page)
+
+    def write(self, **board):
+        files.write_json(self.folder / "live.json", {
+            "at": time.time(), "pid": os.getpid(), "parts": views(), "board": {**BOARD, **board}})
+
+    def pulse(self, pace="fast", **more):
+        files.write_json(self.folder / "pulse.json", {"mono": time.monotonic(), "parts": {"air": {
+            "rows": ["0" * 84] * 60, "names_in": 0, "pace": pace, "rate": 9.4,
+            "flow": {"n": 5, "ms": 100, "rows": ["K" * 84] * 120},
+            "heard": {"n": 5, "ms": 100, "rows": [[212, 81230, 0]] * 300, "fine": True}, **more}}})
+
+    def go_on(self, seconds):
+        """As the thread does it. Returns how often it looked."""
+        end, looks = self.t + seconds, 0
+        while self.t < end:
+            self.facts.read_due()
+            looks += 1
+            self.t += self.facts.idle_time()
+        return looks
+
+
+@pytest.fixture
+def desk(config, monkeypatch):
+    return lambda **more: Desk(config, monkeypatch, **more)
+
+
+def test_what_the_features_show_is_only_read_again_when_it_has_changed(desk):
+    d = desk()
+    d.write()
+    for _ in range(8):
+        d.t += .1
+        d.facts.refresh("radio")
+    assert len(d.reads) == 1
+    d.write(channel=11)
+    d.facts.refresh("radio")
+    assert len(d.reads) == 2 and d.facts.model().radio.board["channel"] == 11
+    d.t += AGAIN_S                              # unchanged for long: is the engine still there?
+    d.facts.refresh("radio")
+    assert len(d.reads) == 3
+
+
+def test_another_page_gets_its_own_share_of_what_was_read(desk):
+    d = desk()
+    d.write()
+    d.facts.refresh("radio")
+    assert "devices" in d.facts.model().radio.part("guard")
+    d.facts.look_at("network")
+    d.facts.refresh("radio")
+    assert "devices" not in d.facts.model().radio.part("guard") and len(d.reads) == 1
+
+
+@pytest.mark.parametrize("page, pace, looks", [
+    ("radio-air", "fast", 10), ("radio-air", "close", 10), ("radio-air", "slow", 4),
+    ("radio-find", "fast", 4), ("system", "fast", 1), ("", "fast", 1)])
+def test_only_the_picture_that_runs_is_looked_at_ten_times_a_second(desk, page, pace, looks):
+    d = desk(page=page)
+    d.write()
+    d.pulse(pace)
+    d.go_on(.3)
+    assert d.go_on(2.9) <= looks * 3
+    assert d.go_on(2.9) >= looks * 2 or looks == 1
+
+
+def test_of_the_quick_values_only_what_is_drawn_reaches_the_model(desk):
+    """Every change of the model costs a picture. While a row is a second, that is one."""
+    d = desk()
+    d.write()
+    d.pulse()
+    d.facts.refresh("radio")
+    assert set(d.facts.model().radio.pulse("air")) == {"rows", "names_in", "pace", "flow"}
+    d.pulse("slow")
+    d.facts.refresh("radio")
+    before = d.facts.model()
+    d.pulse("slow", rate=1.1, flow={"n": 6, "ms": 100, "rows": ["A" * 84]}, heard=None)
+    d.facts.refresh("radio")
+    assert d.facts.model() is before or d.facts.model() == before
+    assert "flow" not in before.radio.pulse("air")
+    assert shown({"find": {"rssi": -50}}) == {"find": {"rssi": -50}}
+
+
+@pytest.mark.parametrize("page, known", [("", True), ("system", True), ("network", False),
+                                         ("radio-guard", False)])
+def test_the_temperature_of_the_board_redraws_no_page_that_does_not_show_it(page, known):
+    now = replace(_live(), board={**BOARD, "temp": 53, "frames_s": 212.0})
+    board = gate(now, {}, page, AT).board
+    assert board.get("temp") == (53 if known else None) and "frames_s" not in board
+    assert "temp" not in gate(replace(now, fresh=False), {}, page, AT).board
