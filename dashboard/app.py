@@ -792,7 +792,7 @@ def create_app(core_config: Optional[Config] = None,
                    for name, wf in wfs.items()}
         return render("modules.html", request, modules=module_rows(), workflows=wf_view,
                       radio=[(key, NAMES[key], ABOUT[key]) for key in KEYS]
-                      if core_config.radio_enabled else [],
+                      if radio_now()["running"] else [],
                       nav_active="modules")
 
     # --- report view (served standalone in an iframe) ---------------------

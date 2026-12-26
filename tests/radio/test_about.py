@@ -7,7 +7,7 @@ import pytest
 from core import registry
 from core.radio import KEYS, NAMES, STEPS
 from core.radio.about import ABOUT
-from tests.radio.test_base_shown import site  # noqa: F401 - the fixture
+from tests.dashboard.radio_web import make_web
 
 
 def test_every_feature_is_described_completely():
@@ -40,10 +40,14 @@ def test_the_buttons_that_are_named_are_on_the_page():
 
 
 @pytest.mark.parametrize("path", ["/radio", "/modules"])
-def test_the_pages_show_them(site, path):  # noqa: F811
-    page = site.get(path).text
+def test_the_pages_show_them(tmp_path, path):
+    page = make_web(tmp_path, {}).get(path).text
     for key, a in ABOUT.items():
-        assert NAMES[key] in page and a.what.replace('"', "&#34;").replace("'", "&#39;") in page, key
-        assert f"about-{key}" in page
+        what = a.what.replace('"', "&#34;").replace("'", "&#39;")
+        assert NAMES[key] in page and what in page and f"about-{key}" in page, key
     if path == "/radio":
         assert page.count("How to use it") == page.count("Good to know") == len(KEYS)
+
+
+def test_modules_says_nothing_of_them_while_they_do_not_run(tmp_path):
+    assert "What the radio modules do" not in make_web(tmp_path, None).get("/modules").text
