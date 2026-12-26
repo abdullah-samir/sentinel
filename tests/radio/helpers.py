@@ -10,6 +10,8 @@ that the test writes, and a clock that it turns. A day passes in seconds::
 """
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Type
@@ -122,10 +124,8 @@ class _Bridge:
     def ask(self, command: str, done: Callable) -> bool:
         if not self.lab.plugged or self.lab.board.silent:
             return False
-        out = self.lab.board._out
-        before = len(out)
-        self.lab.board.command(command)
-        self.lab.questions.append((out[before][1], done))    # answered with the next lines
+        self.lab.questions.append(
+            (self.lab.steady + self.lab.board.takes(command), command, done, None))
         return True
 
     def port_state(self) -> tuple:
@@ -149,7 +149,7 @@ class Lab:
         self.home = home()
         self.reading = Reading(True, sim.ROUTER, signal=-53, inactive_ms=20)     # of the link
         self.scan: Optional[dict] = None       # set it while "a scan runs"
-        self.questions: List[tuple] = []
+        self.questions: List[tuple] = []       # (when it goes on, command, done, answer)
         self.tuned = 6                         # the channel of the borrowed adapter
         self.hold: set = set()                 # jobs that stay open ("adapter find") ...
         self.held: Dict[str, tuple] = {}       # ... until finish() runs them
@@ -174,20 +174,45 @@ class Lab:
         self.engine._finished.put((name, done, result, error))
 
     def run(self, seconds: float, step: float = .25) -> "Lab":
-        """Let time pass, a quarter of a second at a time (``step=30`` for whole days)."""
+        """Let time pass, a quarter of a second at a time (``step=30`` for whole days). As in the
+        real engine, what somebody waits for makes a quick turn in between."""
         end = self.steady + seconds
         while self.steady < end - 1e-6:
-            passed = min(step, end - self.steady)
-            self.time, self.steady = self.time + passed, self.steady + passed
-            lines = self.board.until(self.board.now + passed, passed)
-            for _at, frame in lines if self.plugged else ():
-                self.engine._waiting.append((self.time, frame))
-            asked, self.questions = self.questions, []
-            for frame, done in asked:
-                done(not self.board.silent, "" if not self.board.silent else "no answer",
-                     frame)
+            turn = min(self.steady + step, end)
+            while (at := self._news_at()) < turn - 1e-6:
+                self._pass(max(at, self.steady))
+                self.engine.glance()
+            self._pass(turn)
             self.engine.step()
         return self
+
+    def _news_at(self) -> float:
+        """When something comes that wakes the engine: the answer to a sweep, or a quick line."""
+        at = min((q[0] for q in self.questions), default=math.inf)
+        if self.plugged and not self.board.silent and self.board.on \
+                and self.board.now < self.board.quick_until:
+            at = min(at, self.steady + .1)
+        return at
+
+    def _pass(self, until: float) -> None:
+        passed = until - self.steady
+        self.time, self.steady = self.time + passed, until
+        lines = self.board.until(self.board.now + passed, passed)
+        for _at, frame in lines if self.plugged else ():
+            self.engine.feed(frame)
+        due = [q for q in self.questions if q[0] <= until + 1e-9]
+        self.questions = [q for q in self.questions if q not in due]
+        for at, command, done, frame in due:
+            if frame is None and not self.board.silent:        # the board has done it ...
+                self.board.command(command)
+                (_at, frame), = self.board.until(self.board.now)
+                if command.startswith("scan"):                 # ... and now its line travels
+                    at += .02 + len(json.dumps(frame, separators=(",", ":"))) / sim.LINE
+                    self.questions.append((at, command, done, frame))
+                    continue
+            done(frame is not None, "" if frame else "no answer", frame)       # first who asked
+            if frame is not None and self.plugged:
+                self.engine.feed(frame)
 
     def watch(self, key: str, seconds: float, step: float = .25) -> List[dict]:
         """Somebody looks at this feature: the pulses that come meanwhile."""

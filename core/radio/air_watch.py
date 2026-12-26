@@ -23,6 +23,7 @@ WINDOW = 30                                # rows that are judged ("deaf" needs 
 FIRST = 20                                 # rows after the start that "new" is measured against
 NAMED = air_rules.MIN_ROWS + 4             # rows until a name can show: three judgements
 HOLE = 2.5                                 # seconds without a row: nobody listened meanwhile
+LINE = .75                                 # ... from one line of the picture to the next
 MOVED = 4                                  # MHz by which the place of a name must change
 
 _Key = Tuple[str, int]                     # kind and Wi-Fi channel: one name
@@ -37,6 +38,11 @@ def _text(shares: Sequence[Optional[float]]) -> str:
 def text(row: Row) -> str:
     """The row for the picture, one letter for each MHz from 2400 on."""
     return _text([None if v is None else v / 100 for v in air_rules.shares(row)])
+
+
+def louder(a: str, b: str) -> str:
+    """Two rows as text in one: the larger value for each channel."""
+    return "".join(map(max, a, b)) if a and b else a or b
 
 
 def packed(row: Row) -> List[Any]:
@@ -70,7 +76,8 @@ class Watch:
 
     def __init__(self) -> None:
         self._picture: Deque[str] = deque(maxlen=PICTURE)      # the newest first
-        self.last: Optional[float] = None                      # when the newest row was asked for
+        self.last: Optional[float] = None                      # when the newest row was there
+        self._line = 0.0                                       # when its line was asked for
         self._forget()
 
     def _forget(self) -> None:
@@ -104,15 +111,20 @@ class Watch:
         self.last = None
 
     def add(self, row: Row, at: float, known: Sequence[int] = (),
-            model: Optional[air_model.Model] = None) -> None:
+            model: Optional[air_model.Model] = None, lasted: float = 0.0) -> None:
+        """``at``: when it was asked for. ``lasted``: seconds until it was there."""
         gap = 0.0 if self.last is None else at - self.last
         if gap > HOLE:
             self._picture.extendleft([""] * min(PICTURE, round(gap) - 1))
             self._again()
         if self._first and _setting(row) != _setting(self._first[-1]):
             self._forget()                                     # rows that cannot be compared
-        self.last = at
-        self._picture.appendleft(text(row))
+        self.last, line = at + lasted, text(row)
+        if self._picture and self._picture[0] and 0 <= at - self._line < LINE:
+            self._picture[0] = louder(self._picture[0], line)  # two rows in one second
+        else:
+            self._picture.appendleft(line)
+            self._line = at
         self._rows.append(row)
         self._count += 1
         if len(self._first) < FIRST:
