@@ -78,8 +78,8 @@ _ID_RE = re.compile(r"[0-9]{13}-[0-9a-f]{8}")
 
 # Frames of the radio addition (core/radio/protocol.py) that are never recorded: they come
 # often, and the roster names the devices of the neighbours too.
-PASSING = frozenset({"wifi_roster", "guard_count", "guard_beacons", "guard_proof",
-                     "guard_track", "guard_motion"})
+PASSING = frozenset({"wifi_roster", "guard_count", "guard_live", "guard_beacons",
+                     "guard_proof", "guard_track", "guard_motion"})
 
 # Frame kinds whose latest instance is kept in the snapshot.
 LATEST_KINDS = ("heartbeat", "detection", "scan_result", "search_result", "status_result",
