@@ -149,8 +149,11 @@ measured spots count.
 ### Movement radar
 
 An experiment. A moving body changes the shape of the router's radio waves. Put the box where it is to
-stay, switch the radar on and step away: it learns from the first calm minute, for which it waits up to
-ten. Then it says *Movement*, *No movement noticed* or *Cannot tell*. It ends after 2 hours.
+stay, switch the radar on and walk through the room: within some seconds it says *Movement now*, and
+how much. Leave the room, and it says *Quiet now*. Nobody has to step away first: it begins with a limit
+that fits most places and fits it to this one meanwhile, from the quiet seconds that come by themselves.
+It says whether it knows the place already. When too little is heard it says *Cannot tell now*. It ends
+after 2 hours.
 
 It is no alarm system. It misses who sits still, and a fan or a pet counts too. Tell the people there
 that it is on.

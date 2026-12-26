@@ -66,7 +66,7 @@ def _view(state: str, headline: str, why: str, level: str = "none", to: str = "y
           **more) -> dict:
     return {"state": state, "headline": headline, "why": why.format(to=to), "level": level,
             "at": 1.0, "now": "off", "can": False, "ended": False, "to": to, "hour": [],
-            "place": "", "pinging": False, **more}
+            "place": "", "pinging": False, "fitted": False, **more}
 
 
 def off(**more) -> dict:
@@ -95,7 +95,7 @@ def failed(key: str) -> dict:
 def running(now: str, **more) -> dict:
     return _view(*RUNNING[now], **{
         "now": now, "pinging": now != "paused",
-        "hour": past() if now not in ("away", "learning") else [], **more})
+        "hour": past(), "fitted": True, **more})
 
 
 def past(moved: bool = True) -> List[Optional[int]]:
@@ -110,34 +110,33 @@ def curve(kind: str) -> List[Optional[float]]:
     r, out = random.Random(4), []
     for i in range(60):
         moves = {"moving": i > 47, "restless": True, "still": 9 < i < 12}.get(kind, False)
-        hole = {"begun": i < 50, "paused": i > 35, "unsure": i > 48}.get(kind, False)
+        shifts = kind == "little" and i > 56
+        hole = {"begins": True, "begun": i < 50, "paused": i > 35, "unsure": i > 48}.get(kind, False)
         calm = .1 + .05 * math.sin(i / 2.5) + .05 * r.random()
-        out.append(None if hole else round(.5 + .5 * r.random() if moves else calm, 2))
+        out.append(None if hole else round(.5 + .5 * r.random() if moves else .5 if shifts
+                                              else calm, 2))
     return out
 
 
-def pulse(now: str, lasts: int = 0, left: Optional[int] = None, kind: str = "") -> dict:
-    counts = now in ("away", "learning")
-    return {"now": now, "lasts": lasts, "left": left,
-            "series": [] if counts else curve(kind or now)}
+def pulse(now: str, lasts: int = 0, moved: Optional[int] = None, much: bool = False,
+          kind: str = "") -> dict:
+    return {"now": now, "lasts": lasts, "much": much, "moved": moved,
+            "series": curve(kind or now)}
 
 
 # name: the view and the quick values. The tests go through all of them.
 STATES = {
     "off": (off(), {}),
     "off-access-point": (off(to="your access point"), {}),
-    "away": (running("away"), pulse("away", 3, 17)),
-    "away-access-point": (running("away", to="your access point"), pulse("away", 0, 20)),
-    "learning": (running("learning"), pulse("learning", 18, 42)),
-    "learning-begins": (running("learning"), pulse("learning", 0, 60)),
-    "learning-reading": (running("learning"), {}),
-    "just-learned": (running("still", hour=[None] * 60), pulse("still", 4, kind="begun")),
-    "still": (running("still"), pulse("still", 732)),
+    "begins": (running("begins", hour=[None] * 60, fitted=False), pulse("begins", 2)),
+    "begun": (running("still", hour=[None] * 60, fitted=False), pulse("still", 4, kind="begun")),
+    "still": (running("still"), pulse("still", 732, 737)),
     "still-reading": (running("still"), {}),
-    "moving": (running("moving"), pulse("moving", 12)),
-    "moving-long": (running("moving"), pulse("moving", 660, kind="restless")),
-    "unsure": (running("unsure"), pulse("unsure", 9)),
-    "paused": (running("paused"), pulse("paused", 24)),
+    "moving": (running("moving"), pulse("moving", 12, 0, True)),
+    "little": (running("moving"), pulse("moving", 3, 1, kind="little")),
+    "moving-long": (running("moving"), pulse("moving", 660, 0, True, "restless")),
+    "unsure": (running("unsure"), pulse("unsure", 9, 40)),
+    "paused": (running("paused"), pulse("paused", 24, 90)),
     **{f"ended-{key}": (ended(key), {}) for key in ENDED if key != "off"},
     "ended-unread-access-point": (ended("unread", to="your access point"), {}),
     **{key: (in_the_way(key), {}) for key in IN_THE_WAY},
@@ -177,7 +176,6 @@ def add(show, over) -> None:
     one("off-holding", "off", held=.55)
     one("off-asked", "off", job=Job("radio on", 0))
     one("off-read-only", "off", readonly=True)
-    one("learning-rows", "learning", down=1)
     one("still-rows", "still", down=1)
     one("still-last-row", "still", down=2)
     one("still-more", "still", down=9)
@@ -187,6 +185,6 @@ def add(show, over) -> None:
     one("hour-moving", "moving", hour=True)
     one("hour-calm", "still", hour=True, view=running("still", hour=past(moved=False)))
     one("hour-full", "still", hour=True, view=running("still", hour=[100, 60, 20] * 20))
-    one("hour-begun", "just-learned", hour=True)
-    for state in ("off", "learning", "still", "moving", "missing"):
+    one("hour-begun", "begun", hour=True)
+    for state in ("off", "begins", "still", "moving", "missing"):
         show(f"motion-list-{state}", "radio", model(MODEL, *STATES[state]))

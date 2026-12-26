@@ -167,10 +167,10 @@ ABOUT: Dict[str, About] = {
          "Pi's own Wi-Fi on 2.4 GHz, for the pings"),
         ("Put the box down so that the room to watch lies between it and the router, a few "
          "metres apart.",
-         "Press \"Switch on\" and leave the room. It learns from the first calm minute.",
-         "Then it says \"Movement now\" or \"No movement noticed\". Tell the people there that it "
-         "is on.",
-         "After moving the box press \"Learn again\"."),
+         "Press \"Switch on\" and walk through the room: after some seconds it shows movement.",
+         "Leave the room or sit still: it says \"Quiet now\". It fits itself to the place "
+         "meanwhile.",
+         "Tell the people there that it is on. After moving the box press \"Begin anew\"."),
         "It is no alarm system: it misses who sits still, and a fan or a pet counts too. It "
         "switches itself off after 2 hours.",
         ""),

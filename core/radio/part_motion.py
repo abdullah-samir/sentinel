@@ -3,22 +3,21 @@
 
 A moving body changes the shape of the router's radio waves. The addition on the board measures
 that shape on the router's answers to the box's pings and says four times a second how much it
-changed; ``motion_math`` makes "yes", "no" or "cannot tell" of it.
+changed; ``motion_math`` makes "quiet", "movement" or "cannot tell" of it.
 
-A person switches it on, steps away, and it learns in one calm minute how calm looks here. Whoever
-is still about only makes it wait: it takes the first calm minute that comes. Everything
-of one such run is in one object, in memory only, and is gone when the run ends: after two
-hours, or as soon as what was learned no longer holds. Nothing is ever written down, no event is
-raised, and it never starts by itself: a board that crashes because of it must not be made to
-crash again, and nobody should be watched by a switch that was forgotten.
+A person switches it on, and it answers within seconds, with a limit that fits most places. It fits
+itself to this one while it runs, from the quiet seconds that come by themselves: nobody has to
+step away. Everything of one such run is in one object, in memory only, and is gone when the run
+ends: after two hours, or as soon as the place is no longer the same. Nothing is ever written
+down, no event is raised, and it never starts by itself: a board that crashes because of it must
+not be made to crash again, and nobody should be watched by a switch that was forgotten.
 """
 from __future__ import annotations
 
 import logging
-import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque, List, Optional, Tuple
+from typing import Deque, List, Optional
 
 from core.device_kinds import same_device
 from core.radio import motion_math as maths, protocol
@@ -26,13 +25,12 @@ from core.radio.parts import Answer, Part, part
 
 log = logging.getLogger("sentinel.radio")
 
-AWAY_S = 20                                # to step away before it learns
-LEARN_MOST = 600                           # seconds that it waits for a calm minute
+BEGINS_S = 10                              # so long it may listen before it says "cannot tell"
 RUN_S = 2 * 3600.0                         # then it ends by itself
 RATE = 20                                  # pings a second: one answer is one sample
 NEVER_S = 30.0                             # not one good second since the start: give up
 LOST_S = 120.0                             # ... or since the last one
-MOVED_DB, MOVED_S = 10, 20                 # so far from the learned strength, for so long
+MOVED_DB, MOVED_S = 10, 20                 # so far from the usual strength, for so long
 HARM = 10                                  # frames that the board's own program lost meanwhile
 # The addition skips frames that come in one bunch, which costs nobody anything: on the real board
 # one of 900. Only when it misses this share, in two reports (a minute) on end, it cannot keep up.
@@ -43,9 +41,6 @@ TOP = 2.5                                  # the curve's upper edge, in limits: 
 PING_AGAIN = 5.0                           # the pings are asked for again so often
 
 SCAN = "A scan is running. Try it again when it has ended."
-LEARNS = "It learns how the waves look while nothing moves."
-# While it learns, after something has moved: headline, why.
-ANEW = ("Waiting for calm", "Something moved. It waits for one calm minute.")
 # Why it is off: headline, why. "{to}" is "your router" or "your access point".
 ENDED = {
     "off": ("Switched off", "It is off until you switch it on."),
@@ -57,17 +52,13 @@ ENDED = {
     "lost": ("Switched off", "Too little was heard. Put the box nearer to {to}."),
     "unread": ("No waves read", "The sensor board cannot read the answers of {to} here."),
     "unasked": ("Switched off", "Too few pings to {to} were answered. Try it again later."),
-    "thin": ("Not learned", "Too little was heard. Put the box nearer to {to}."),
-    "restless": ("Not learned", "There was no calm minute in ten. A fan or a pet is enough for "
-                 "that."),
-    "cut": ("Not learned", "A scan interrupted it. Let it learn again."),
-    "moved": ("Learn again", "The box, the router or the way between them has changed."),
+    "moved": ("Switched off", "The box, the router or the way between them has changed. Switch it "
+              "on again."),
 }
 # What is shown while it runs: state, headline, why, level.
 RUNNING = {
-    "away": ("learning", "Step away", LEARNS, "none"),
-    "learning": ("learning", "Learning", LEARNS, "none"),
-    "still": ("ok", "No movement noticed", "", "none"),
+    "begins": ("waiting", "Listening", "The first answer comes in a few seconds.", "none"),
+    "still": ("ok", "Quiet now", "", "none"),
     "moving": ("ok", "Movement now", "", "note"),
     "unsure": ("waiting", "Cannot tell now",
                "Too little was heard, or it is not clear yet. It goes on by itself.", "none"),
@@ -88,14 +79,13 @@ class _Run:
     said: protocol.Status                              # the addition's report that was judged last
     at: float                                          # of the newest line or turn
     since: float                                       # when ``now`` became so
-    now: str = "away"
+    listens: float                                     # when it began, or went on after a scan
+    now: str = "begins"
     heard: Optional[float] = None                      # the last second with enough samples
     seconds: maths.Seconds = field(default_factory=maths.Seconds)
-    anew: Optional[float] = None                       # when the calm minute began
-    calm: Deque[Tuple[Optional[float], Optional[int]]] = field(
-        default_factory=lambda: deque(maxlen=maths.LEARN_S))
-    level: Optional[maths.Level] = None                # what it has learned
-    judge: Optional[maths.Judge] = None
+    moved: Optional[float] = None                      # the last second with movement
+    fit: maths.Fit = field(default_factory=maths.Fit)
+    judge: maths.Judge = field(default_factory=maths.Judge)
     hour: maths.Hour = field(default_factory=maths.Hour)
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
     strange: int = 0                                   # seconds with another strength
@@ -121,8 +111,6 @@ class MotionPart(Part):
             return Answer(True, "Switched off. The curve is deleted.")
         if verb != "on":
             return super().act(verb, args, by)
-        if self.run and self.run.level is None:
-            return Answer(False, f"It is learning already: {self._left(self.run, True)} s left.")
         way = self._in_the_way()
         if way:
             return Answer(False, way["why"])
@@ -131,9 +119,9 @@ class MotionPart(Part):
         if not self.box.ping(self.key, home.router[0], RATE)[0]:
             return Answer(False, ENDED["unasked"][1].format(to=self._to()))
         self.run = _Run(link.bssid, link.channel, mono, board.restarts, board.dropped,
-                        board.addition, at=mono, since=mono)
+                        board.addition, at=mono, since=mono, listens=mono)
         self.box.need_addition(self.key, True)
-        return Answer(True, f"Step away now. In {AWAY_S} seconds it begins to learn.")
+        return Answer(True, "Switched on. " + RUNNING["begins"][2])
 
     # --- can it be switched on? ---------------------------------------------------
     def _in_the_way(self) -> Optional[dict]:
@@ -224,47 +212,26 @@ class MotionPart(Part):
 
     def _take(self, run: _Run, seconds: list) -> None:
         for at, value, rssi in seconds:
-            if self.run is run:                        # a bad minute of learning ends it
-                self._second(run, at, value, rssi)
+            self._second(run, at, value, rssi)
 
     def _second(self, run: _Run, at: int, value: Optional[float], rssi: Optional[int]) -> None:
         """One second has ended; ``value`` None: too little was measured in it."""
+        limit, usual, knew = run.fit.limit, run.fit.rssi, run.fit.known
+        moving = run.judge.second(value, limit)
+        # "Movement" stays for some calm seconds: the hour counts only those above the limit.
+        moves = moving and value is not None and value > limit
+        run.hour.second(None if value is None or moving is None else moves)
+        run.curve.append(None if value is None else round(min(1.0, value / limit / TOP), 2))
+        if moves:
+            run.moved = at + 1.0
         if value is not None:
-            run.heard = float(at + 1)
-        if run.level is None:
-            if at >= run.began + AWAY_S:
-                run.calm.append((value, rssi))
-                left = maths.to_go([v for v, _ in run.calm])
-                run.anew = at + 1 - (maths.LEARN_S - left)
-                if len(run.calm) == maths.LEARN_S:
-                    self._learned(run, at)
-            return
-        moving = run.judge.second(value)
-        # The answer waits for ten calm seconds: those are no movement, so the hour counts only
-        # the seconds above the limit. While there is no answer it counts nothing.
-        run.hour.second(None if value is None or moving is None else
-                        moving and value > run.level.limit)
-        run.curve.append(None if value is None else
-                         round(min(1.0, value / run.level.limit / TOP), 2))
-        if rssi is not None and run.level.rssi is not None:
-            far = abs(rssi - run.level.rssi) >= MOVED_DB
-            run.strange = run.strange + 1 if far else 0
-
-    def _learned(self, run: _Run, at: int) -> None:
-        """Was the last minute a calm one? If something moved, the next second may end one."""
-        level = maths.learn([v for v, _ in run.calm], [r for _, r in run.calm])
-        if level == "restless" and at < run.began + AWAY_S + LEARN_MOST:
-            return
-        if isinstance(level, str):
-            log.info("movement radar: not learned (%s), the last seconds were %s", level,
-                     " ".join("-" if v is None else f"{v:.0f}" for v, _ in run.calm))
-            self._end("unasked" if level == "thin" and not self.box.pinging(self.key) else level)
-            return
-        log.info("movement radar: learned after %d s, calm is %d, movement from %d on",
-                 at + 1 - run.began, level.usual, level.limit)
-        run.level, run.judge = level, maths.Judge(level.limit)
-        for value, _ in list(run.calm)[-maths.NO_S:]:
-            run.judge.second(value)                    # they were calm: it can tell at once
+            run.heard = at + 1.0
+            run.fit.second(value, rssi)
+        if run.fit.known and not knew:
+            log.info("movement radar: it knows the place after %d s, movement from %d on",
+                     at + 1 - run.began, run.fit.limit)
+        if rssi is not None and usual is not None:
+            run.strange = run.strange + 1 if abs(rssi - usual) >= MOVED_DB else 0
 
     def _over(self, run: _Run, mono: float) -> str:
         """The key of the reason why this run has to end now, "" while it may go on."""
@@ -286,12 +253,10 @@ class MotionPart(Part):
                 or run.strange >= MOVED_S or self._carried():
             return "moved"
         if self.box.scanning():
-            if run.level is None:
-                return "cut"
             run.heard = mono                           # a pause is no silence
         elif run.heard is None and mono - run.began >= NEVER_S:
             return "unread" if self.box.pinging(self.key) else "unasked"
-        elif run.level is not None and mono - run.heard >= LOST_S:
+        elif run.heard is not None and mono - run.heard >= LOST_S:
             return "lost" if self.box.pinging(self.key) else "unasked"
         return ""
 
@@ -307,12 +272,12 @@ class MotionPart(Part):
         return run.missed
 
     def _show(self, run: _Run, mono: float) -> None:
-        if run.level is None:
-            now = "learning" if mono - run.began >= AWAY_S else "away"
-        elif self.box.scanning():
-            now = "paused"
+        if self.box.scanning():
+            now, run.judge, run.listens = "paused", maths.Judge(), mono
         else:
             now = {True: "moving", False: "still", None: "unsure"}[run.judge.moving]
+            if now == "unsure" and mono - run.listens < BEGINS_S:
+                now = "begins"
         if now != run.now:
             run.now, run.since = now, mono
 
@@ -372,25 +337,15 @@ class MotionPart(Part):
         other = bssid and home.router[1] and not same_device(bssid, home.router[1], router=True)
         return "your access point" if other else "your router"
 
-    def _left(self, run: _Run, all_of_it: bool = False) -> int:
-        """Seconds until it has learned, if nothing moves; at first only those to step away."""
-        mono, learns = self.box.mono(), run.began + AWAY_S
-        if mono < learns and not all_of_it:
-            return math.ceil(learns - mono)
-        return max(0, math.ceil((run.anew or learns) + maths.LEARN_S - mono))
-
     def view(self, now: float) -> dict:
         run, to = self.run, self._to()
         own = {"now": "off", "can": False, "ended": False, "to": to, "hour": [], "place": "",
-               "pinging": bool(self.box.pinging(self.key)), "anew": False}
+               "pinging": bool(self.box.pinging(self.key)), "fitted": False}
         if run:
             state, headline, why, level = RUNNING[run.now]
-            own["now"] = run.now
-            if run.now == "learning" and run.anew and run.anew > run.began + AWAY_S + 1:
-                own["anew"], (headline, why) = True, ANEW
-            if run.level:
-                minutes = [None if m is None else round(100 * m) for m in run.hour.minutes()]
-                own["hour"] = [None] * (60 - len(minutes)) + minutes
+            minutes = [None if m is None else round(100 * m) for m in run.hour.minutes()]
+            own.update(now=run.now, fitted=run.fit.known,
+                       hour=[None] * (60 - len(minutes)) + minutes)
             return self.short(state, why.format(to=to), headline, level, **own)
         way = self._in_the_way()
         if way:
@@ -408,8 +363,10 @@ class MotionPart(Part):
         run = self.run
         if run is None:
             return None
-        lasts = min(3600, int(self.box.mono() - run.since))       # no older than the curve
-        if run.level is None:
-            return {"now": run.now, "lasts": lasts, "left": self._left(run), "series": []}
-        return {"now": run.now, "lasts": lasts, "left": None,
+        mono = self.box.mono()
+
+        def ago(at: Optional[float]) -> Optional[int]:     # no older than the curve of the hour
+            return None if at is None else min(3600, max(0, int(mono - at)))
+        return {"now": run.now, "lasts": ago(run.since), "much": run.judge.much,
+                "moved": ago(run.moved),
                 "series": [None] * (60 - len(run.curve)) + list(run.curve)}
