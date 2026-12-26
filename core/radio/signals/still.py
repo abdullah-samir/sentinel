@@ -6,31 +6,33 @@ tenth of a wavelength. So all channels of a line swing in step, each with a stre
 0.1 to 0.7 times a second. That is all that is looked for here, and only what stands clear of the
 chance that was measured on the same line, in the same minute, is handed on.
 
-1. **Directions.** A body changes the 52 carriers smoothly: its way is a few metres longer than that of
-   the wave as such, and that turns the phase evenly from carrier to carrier. Of the 104 white
-   channels only the 4 to 8 directions that such a way can reach are looked at (:func:`ways`). It is
-   the same in every room, and it leaves out nine tenths of the noise.
-2. **Bursts.** Somebody who shifts on his chair makes a second or two that are louder than a minute of
-   breath, and sits differently afterwards. Such moments get no weight, and the step from before
-   to after is taken out together with the slow drift (:func:`calm`).
-3. **Spectrum** of the last minute by three sine tapers (Riedel and Sidorenko 1995): a breath is no sharp
-   line, one differs from the next by 4 to 12 percent, and three tapers are as wide as that.
-4. **Peak.** At every rate the strongest direction in which all channels swing together, measured against
-   what the neighbouring rates have in the same direction (Roy's largest root, 1953). So it does not
-   matter how loud the line is or whether slow swaying lies below: a limit is a chance, not a
-   strength. The chance was computed for pure noise once (:data:`TAIL`), not learned at a place.
-5. **All lines** at the same rate: how improbable is it that the best one, the best two, the best three
-   ... are as good as they are (Berk and Jones 1979)? One good line suffices, many weak ones do too,
-   and many deaf ones do not hide them.
-6. **Time.** Evidence of windows half a window apart is added up along paths whose rate changes slowly (track
-   before detect, by Viterbi's rule). Chance does not come back at the same rate.
-7. **Machine or person.** A pump keeps its rate to a thousandth. Nobody's breath does. What stays one
-   single sharp line for two minutes, or keeps the same rate to a hundredth for six, is a machine and
-   is not handed on as a person.
+1. **Directions.** A body changes the 52 carriers smoothly: its way is a few metres longer than
+   that of the wave as such, and that turns the phase evenly from carrier to carrier. Of the 104
+   white channels only the 4 to 8 directions that such a way can reach are looked at
+   (:func:`ways`). It is the same in every room, and it leaves out nine tenths of the noise.
+2. **Bursts.** Somebody who shifts on his chair makes a second or two that are louder than a
+   minute of breath, and sits differently afterwards. Such moments get no weight, and the step
+   from before to after is taken out together with the slow drift (:func:`calm`).
+3. **Spectrum** of the last minute by three sine tapers (Riedel and Sidorenko 1995): a breath is
+   no sharp line, one differs from the next by 4 to 12 percent, and three tapers are as wide as
+   that.
+4. **Peak.** At every rate the strongest direction in which all channels swing together, measured
+   against what the neighbouring rates have in the same direction (Roy's largest root, 1953). So
+   it does not matter how loud the line is or whether slow swaying lies below: a limit is a
+   chance, not a strength. The chance was computed for pure noise once (:data:`TAIL`), not learned
+   at a place.
+5. **All lines** at the same rate: how improbable is it that the best one, the best two, the best
+   three ... are as good as they are (Berk and Jones 1979)? One good line suffices, many weak ones
+   do too, and many deaf ones do not hide them.
+6. **Time.** Evidence of windows half a window apart is added up along paths whose rate changes
+   slowly (track before detect, by Viterbi's rule). Chance does not come back at the same rate.
+7. **Machine or person.** A pump keeps its rate to a thousandth, breath left to itself
+   wanders. What stays one single sharp line for two minutes, twice, or keeps the same rate to a hundredth for eight,
+   is a machine and is not handed on as a person.
 
 The best single carrier, which most papers use, the ratio between carriers (SA-WiSense, arXiv
-2507.17623) and the autocorrelation (SMARS) were tried on the same recordings and found less at the
-same number of false alarms.
+2507.17623) and the autocorrelation (SMARS) were tried on the same recordings and found much less
+at the same number of false alarms; the sum of the ten best carriers came near.
 """
 from __future__ import annotations
 
@@ -53,8 +55,8 @@ DRIFT = .03                                # Hz: slower than that is drift
 STEP = 1 / 128                             # Hz between two rates
 GRID = np.arange(4, 193) * STEP            # 0.03 to 1.5 Hz: the rates and their neighbours
 FIRST, LAST = int(np.searchsorted(GRID, LOW)), int(np.searchsorted(GRID, HIGH + 1e-9))
-FAR, LEFT = 40, 8                          # so many cells beside a rate are its neighbours; so many
-#                                            slower ones are enough to count half
+FAR = 40                                   # so many cells beside a rate are its neighbours
+LEFT = 8                                   # so many slower ones are enough to count half
 
 REACH = np.arange(-10.0, 30.1, 2.0)        # metres that a way over a body is longer than the mean
 APART = 2 * math.pi * 312_500.0 / 299_792_458.0      # turn from carrier to carrier for a metre
@@ -62,20 +64,21 @@ SHARE = .98                                # of what such ways can do: so much i
 
 BURST, BURSTS = 10.0, 6                    # times the usual unrest; more than so many: no look
 SPOILT = .4                                # more of the window than that: no look
-QUICK = .4                                 # unrest beside all movement: breath .02 to .3, a walk .6 to 1
+QUICK = .4                                 # unrest beside all movement: breath .3, a walk .6
 
 BEST = 4                                   # lines that may prove a breath together
 SURE = 18.0                                # -ln of the chance: more than that no look can say
 LOOK_S, HOP_S = 4.0, 32.0                  # a line's next look; evidence is added at this distance
-STAY, WANDER = 5.0, 4                      # price of going on with a path; cells that a rate wanders
+STAY, WANDER = 5.0, 4                      # price of going on; cells that a rate wanders
 MEMORY = 9.0                               # of older evidence, no more counts
-TELL, KEEP = 13.0, 8.0                     # evidence to begin with, and to go on
+TELL, KEEP = 15.0, 9.0                     # evidence to begin with, and to go on
 OTHERS = 7                                 # cells (3.3 a minute) that a second person is away
 UNEVEN = .10                               # so far from the double rate a harmonic may wander
 SECOND_S = 60.0                            # so long both must be there
 MOST = 3                                   # people that can be told apart by their rates
-SHARP, SHARP_S = .03, 120.0                # a machine: so little beside one sharp line, so long
-STEADY, STEADY_N = .0075, 8               # or a rate that differs by less than that in so many windows
+SHARP, CLEAR = .03, .1                     # a machine: so little beside one sharp line, and so
+SHARP_S = 120.0                            # little noise that this can be seen; for so long
+STEADY, STEADY_N = .0075, 8                # or so little change of the rate in so many windows
 SWING_S = 20.0
 
 
@@ -219,8 +222,8 @@ def roots(e: np.ndarray, near: int, leave: Sequence[int] = ()) -> Tuple[np.ndarr
 # --- chance -----------------------------------------------------------------------------
 # By number of directions: the root that pure noise passes at one of ten rates, and how much more it
 # takes for each further factor of ten. From 6000 minutes of numbers out of a random generator, run
-# through this very file (tests/radio/test_signals_still.py does it again in small). A shorter window
-# and the slowest rates, which have few slower neighbours, need more.
+# through this very file (tests/radio/test_signals_still.py does it again in small). A
+# shorter window and the slowest rates, which have few slower neighbours, need more.
 TAIL = {2: (2.15, 1.15), 3: (2.59, 1.22), 4: (3.02, 1.32), 5: (3.43, 1.43), 6: (3.84, 1.54),
         7: (4.25, 1.65), 8: (4.66, 1.76)}
 SHORTER, SLOWER, SLOW = .13, 1.17, .2      # Hz
@@ -238,8 +241,9 @@ def rare(root: np.ndarray, d: int, many: int) -> np.ndarray:
 
 # --- 5. all lines -----------------------------------------------------------------------
 def together(looks: np.ndarray) -> np.ndarray:
-    """``looks``: lines x rates, each -ln of a chance. The same for all of them: the chance that of so
-    many lines the best, the best two ... are as good as that, and one of these cases was chosen."""
+    """``looks``: lines x rates, each -ln of a chance. The same for all of them: the chance that
+    of so many lines the best, the best two ... are as good as that, and one of these cases was
+    chosen."""
     many = len(looks)
     best = -np.sort(-np.minimum(looks, SURE), axis=0)[:BEST]
     price = [math.log(math.comb(many, j)) for j in range(1, len(best) + 1)]
@@ -270,10 +274,12 @@ class Paths:
 
 
 # --- 7. machine or person ---------------------------------------------------------------
-def sharp(z: np.ndarray, w: np.ndarray, n: np.ndarray, hz: float
+def sharp(z: np.ndarray, w: np.ndarray, n: np.ndarray, hz: float, white: float = 1.0
           ) -> Tuple[float, float, float]:
-    """``(what lies beside one single sharp line at about hz, as a share of the line; the share that is
-    noise; where the line is, in Hz)``. Thomson's harmonic test (1982) with five sine tapers."""
+    """``(what lies beside one single sharp line at about hz, as a share of the line; the share
+    that is noise; where the line is, in Hz)``. Thomson's harmonic test (1982) with five sine
+    tapers.
+    ``white``: the size of pure noise in ``z``."""
     at = np.arange(len(z))
     sines = np.sin(np.pi * np.outer(np.arange(1, 6), at + 1) / (len(z) + 1)) * w
     size = np.sqrt((sines ** 2 / np.maximum(n, 1)).sum(axis=1))
@@ -285,7 +291,10 @@ def sharp(z: np.ndarray, w: np.ndarray, n: np.ndarray, hz: float
     k = int(np.argmax(line))
     rest = float(np.sum(np.abs(y[k]) ** 2) - line[k])
     side = np.exp(-2j * np.pi * np.outer(hz + np.r_[-36:-19, 20:37] / 256, at) / HZ)
-    noise = 4 * float(np.median(np.mean(np.abs(side @ (sines * z).T) ** 2, axis=1)))
+    # A fan that turns its head has many lines side by side: the fifth part that is lowest, and no
+    # more than the front says.
+    beside = np.mean(np.abs(side @ (sines * z).T) ** 2, axis=1)
+    noise = 4 * min(float(np.quantile(beside, .2)) / .62, white)   # .62: chance's fifth part
     much = max(float(line[k]), 1e-9)
     return max(rest - noise, 0) / much, noise / much, float(fine[k])
 
@@ -425,7 +434,8 @@ class Still:
             self._ask(now, p, looks, lines[0], streams)
             if p.machine == 1:
                 self.machines.append((60 * p.at, _names(lines)))
-            elif p.told or p.machine is not None and (len(people) == 1 or now - p.since >= SECOND_S):
+            elif p.told or p.machine is not None and (
+                    len(people) == 1 or now - p.since >= SECOND_S):
                 p.told = True
                 found.append(Breath(rate, _sure(evidence, p.machine == -1), _names(lines),
                                     _swing(p, looks, lines), float(np.exp(-evidence))))
@@ -454,29 +464,32 @@ class Still:
             return
         p.asked = now + 2 * LOOK_S
         look, hz = looks[line], float(GRID[p.cell + FIRST])
-        beside, noise, p.at = sharp(look.y @ look.to[p.cell], look.w, look.n, hz)
+        white = float(np.sum(look.to[p.cell] ** 2))
+        beside, noise, p.at = sharp(look.y @ look.to[p.cell], look.w, look.n, hz, white)
         if now - p.noted >= WINDOW_S:
             p.noted = now
             p.rates.append(p.at)
         if len(p.rates) >= STEADY_N and float(np.std(p.rates) / np.mean(p.rates)) < STEADY:
             p.machine = 1                                          # quiet, but the same for minutes
             return
-        if beside > SHARP:
-            p.machine, p.sharp = -1, None                          # one minute shows it
-            return
         x, n = quarter(*streams[line].slow()[1:])
         known = np.flatnonzero(n)
-        long = len(known) and len(n) - known[0] >= SHARP_S * HZ
-        got = calm(x.astype(float) @ self._ears[line].ways, n) if long else None
-        if got is not None:
-            beside, noise, p.at = sharp(got[0] @ look.to[p.cell], got[1], n, hz)
+        if not len(known) or len(n) - known[0] < SHARP_S * HZ:     # one minute: only a first idea
             if beside > SHARP:
-                p.machine, p.sharp = -1, None
-            elif noise < SHARP:                                    # twice, at different times
-                p.sharp = p.sharp or now
-                p.machine = 1 if now - p.sharp >= WINDOW_S else p.machine
-        elif noise < SHARP and p.machine == 0:
-            p.machine = None if not long else 0
+                p.machine = -1
+            elif not p.told:
+                p.machine = None if noise < CLEAR else 0
+            return
+        got = calm(x.astype(float) @ self._ears[line].ways, n)
+        if got is None:
+            return
+        beside, noise, p.at = sharp(got[0] @ look.to[p.cell], got[1], n, hz, white)
+        if beside > SHARP or noise > CLEAR:
+            p.machine, p.sharp = -1 if beside > SHARP else 0, None
+        else:                                                      # twice, a minute apart
+            p.sharp = p.sharp or now
+            p.machine = 1 if now - p.sharp >= WINDOW_S else None
+            p.told = False
 
 
 _NEW = _Ear()
