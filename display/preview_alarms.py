@@ -10,9 +10,11 @@ from typing import Any, Dict, Optional
 
 from core.radio import KEYS
 from core.radio.client import Live
+from display.actions import question
 from display.facts_radio import gate
-from display.model import (Air, Change, Changes, Device, Issue, Model, Port, Radio, RadioNote,
-                           RadioNow, Repair)
+from display.model import (IN_USE, Air, Change, Changes, Device, Issue, Link, Model, Port, Radio,
+                           RadioNote, RadioNow, Repair)
+from display.overlays import Dialog
 from display.page_air import NetworkSheet
 
 AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
@@ -82,6 +84,7 @@ def add(show, over) -> None:
     from display.preview_report import report
     from display.report_sheets import DeviceSheet, IssueSheet
     from display.report_sheets import _noted as noted_card
+    from display.scan_setup import SetupSheet
     from display.sheets import Text
     low = replace(MODEL, system=replace(SYSTEM, throttled=0x50005))
 
@@ -175,6 +178,23 @@ def add(show, over) -> None:
     show("network-radio-disturbed", "network", with_radio(lost, JAM))
     show("network-radio-reach", "network", with_radio(
         MODEL, {"reach": {"headline": "6 spots, 2 weak", "level": "warn"}}), offset=60)
+
+    # Radio, Devices, Scan, Hotspot
+    show("radio-look", "radio", with_radio(MODEL, ATTACK, DOOR, JAM, SECOND))
+    show("radio-look-many", "radio", with_radio(MODEL, ATTACK, DOOR, JAM, {
+        "ears": {"level": "warn"}, "reach": {"level": "warn"}}))
+    show("radio-end", "radio", with_radio(MODEL), offset=999)
+    show("devices-radio", "devices", with_radio(replace(MODEL, report=whole, hosts=whole), {
+        "guard": {"new_now": 1}, "rollcall": {"missing_n": 2}}, page="devices"))
+    weak = replace(MODEL, network=replace(MODEL.network, links=(
+        Link("wlan0", "Wi-Fi", "192.0.2.17", up=True, uplink=True, signal=-82),)))
+    over("scan-setup-radio", lambda: SetupSheet({}, "quick_recon"), with_radio(
+        weak, {"reach": {"running": {"id": 1}}}))
+    over("scan-setup-radio-check", lambda: SetupSheet({}, "radio_check"), with_radio(MODEL))
+    used = replace(MODEL, mgmt=replace(MODEL.mgmt, on=False, label="OFF", level="off",
+                                       clients=None, adapter_note=IN_USE))
+    lent = with_radio(used, {"find": {"active": True, "source": "adapter"}})
+    over("ask-adapter-lent", lambda: Dialog(question("mgmt", lent)), lent)
 
 
 def _at(sheet, offset: int):

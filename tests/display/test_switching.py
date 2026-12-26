@@ -18,6 +18,7 @@ from display import actions, overlays
 from display.actions import WHERE, Answer, NoCode, question
 from display.gfx import NBSP, wrap
 from display.model import ABSENT, IN_USE, Model
+from display.preview_alarms import with_radio
 from tests.display.fakes import MGMT, MODEL, SETUP, Rig
 
 SECRET = "orange-Tractor-4711"
@@ -405,6 +406,18 @@ def test_an_adapter_in_use_is_a_warning_and_no_promise(which):
     q, text = says(which, **{which: replace(OFF[which], adapter_note=IN_USE)})
     assert not q.blocked and OFF[which].adapter in q.warning and "refused" in q.warning
     assert not says(which, **{which: OFF[which]})[0].warning
+
+
+@pytest.mark.parametrize("which", KEY)
+def test_an_adapter_that_a_radio_feature_has_borrowed_comes_back(which):
+    busy = with_radio(MODEL, {"find": {"active": True, "source": "adapter"}}).radio
+    used = {which: replace(OFF[which], adapter_note=IN_USE)}
+    q, _ = says(which, radio=busy, **used)
+    assert not q.blocked and q.warning == (
+        "The USB adapter is lent to Find it now. It gives it back for the hotspot, which can take "
+        "half a minute.")
+    assert not says(which, radio=busy, **{which: OFF[which]})[0].warning      # another adapter
+    assert "refused" in says(which, radio=with_radio(MODEL).radio, **used)[0].warning
 
 
 @pytest.mark.parametrize("which", KEY)

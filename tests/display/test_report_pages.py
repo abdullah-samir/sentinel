@@ -528,3 +528,25 @@ def test_a_device_that_is_gone_has_its_reason_on_a_line_of_its_own():
     assert "heard on Wi-Fi" in said and "opened a hotspot" in said
     first, second, third = [b.height for b in blocks if b.name.startswith("gone")]
     assert first > second == third and "…" not in said
+
+
+@pytest.mark.parametrize("new, silent", [(0, 0), (1, 0), (0, 1), (12, 12)])
+def test_who_is_missing_from_the_devices_has_a_row(new, silent):
+    m = _with({"guard": {"new_now": new}, "rollcall": {"missing_n": silent}})
+    blocks = PAGES["devices"].blocks(m, CLOCK)
+    names = [b.name for b in blocks]
+    assert ("unknown" in names, "silent" in names) == (bool(new), bool(silent))
+    assert names[:2] == ["which", "origin"]                 # the first key press lands as ever
+    assert not new or f"{new}" in words([blocks[2]])
+    if not new and not silent:
+        assert names == [b.name for b in PAGES["devices"].blocks(_model(USUAL), CLOCK)]
+
+
+def test_these_rows_lead_to_their_features_and_back(rig):
+    rig.facts_are(radio=_with({"guard": {"new_now": 1}, "rollcall": {"missing_n": 1}}).radio)
+    rig.go("devices")
+    for row, key in (("unknown", "guard"), ("silent", "rollcall")):
+        focus(rig, row).tap("ok")
+        assert rig.app.overlay.part.key == key
+        rig.tap("left")
+        assert rig.app.page.name == "devices" and rig.app.view().focus == row

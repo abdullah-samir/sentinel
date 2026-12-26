@@ -51,19 +51,23 @@ def brief(views: Mapping[str, dict], devices: bool = False) -> Dict[str, Any]:
     """The few values that pages beside the feature's own show:
 
     ``new``: unknown devices on the Wi-Fi; ``silent``: how many the roll call misses; ``busy``:
-    the feature that would be in the way of a scan ("find", "reach", "ears"); ``radar``: the
-    movement radar is on. Nothing else of that one leaves this function.
+    the feature that would be in the way of a scan ("find", "reach", "ears"); ``lent``: the same,
+    when it has the USB adapter; ``radar``: the movement radar is on. Nothing else of that one
+    leaves this function.
     With ``devices``, for the pages that show them: ``on_air``, how strong a device is heard now,
     by its key; ``doors``, its own hotspot, as (key, title, open, level); ``weak``, the names of
     the places where the Wi-Fi is weak."""
     guard, call, find = views["guard"], views["rollcall"], views["find"]
-    compare = views["ears"].get("compare")
+    compare, walk = views["ears"].get("compare"), views["reach"].get("running")
+    busy = "find" if find.get("active") is True else "reach" if isinstance(walk, dict) else \
+        "ears" if isinstance(compare, dict) and compare.get("running") is True else ""
+    # A search can follow a device with the board, and a walk with the Pi's own connection.
+    without = busy == "find" and find.get("source") != "adapter" or \
+        busy == "reach" and bool(walk.get("note"))
     silent = call.get("state") == "ok" and call.get("apart") is not True
     out = {"new": _count(guard.get("new_now")),
            "silent": _count(call.get("missing_n")) if silent else 0,
-           "busy": "find" if find.get("active") is True else
-                   "reach" if isinstance(views["reach"].get("running"), dict) else
-                   "ears" if isinstance(compare, dict) and compare.get("running") is True else "",
+           "busy": busy, "lent": "" if without else busy,
            "radar": views["motion"].get("now") not in (None, "", "off")}
     if devices:
         out.update(on_air=_on_air(guard), doors=_doors(views["doors"]),

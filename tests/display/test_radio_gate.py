@@ -35,7 +35,7 @@ def test_a_page_gets_the_few_values_it_can_show():
                      carried=True), {LAMP: {"place": "Garage", "at": 5}}, "system", AT)
     assert [a.kind for a in out.alarms] == ["attack"] and out.carried is True
     assert out.places == {LAMP: "Garage"}
-    assert out.brief == {"new": 2, "silent": 1, "busy": "", "radar": False}
+    assert out.brief == {"new": 2, "silent": 1, "busy": "", "lent": "", "radar": False}
     assert set(out.part("proof")) == {"state", "why", "headline", "level"}
 
 
@@ -45,6 +45,15 @@ def test_a_page_gets_the_few_values_it_can_show():
     ({"ears": {"compare": {"running": False}}, "reach": {"running": None}}, "")])
 def test_it_knows_what_is_under_way(change, busy):
     assert gate(_live(change), {}, "scan", AT).brief["busy"] == busy
+
+
+@pytest.mark.parametrize("change, lent", [
+    ({"find": {"active": True, "source": "adapter"}}, "find"),
+    ({"find": {"active": True, "source": "board"}}, ""), ({"reach": {"running": {"id": 1}}}, "reach"),
+    ({"reach": {"running": {"note": "This test listens with the box's own connection."}}}, ""),
+    ({"ears": {"compare": {"running": True}}}, "ears"), ({}, "")])
+def test_it_knows_who_has_the_adapter(change, lent):
+    assert gate(_live(change), {}, "hotspot", AT).brief["lent"] == lent
 
 
 def test_a_roll_call_that_cannot_tell_misses_nobody():
@@ -68,7 +77,7 @@ def test_only_the_pages_with_devices_get_what_is_said_of_devices(page):
         {"label": "Attic", "tone": "weak", "state": "failed", "word": "Weak"}]}
     brief = gate(_live(_on(), made.DOOR, {"reach": {"last": walk}}), {}, page, AT).brief
     if page not in DEVICES:
-        assert set(brief) == {"new", "silent", "busy", "radar"}
+        assert set(brief) == {"new", "silent", "busy", "lent", "radar"}
         return
     assert brief["on_air"] == {LAMP: "strong"} and brief["weak"] == {"garage"}
     assert brief["doors"] == ((LAMP, "kitchen lamp has opened its own hotspot", True, "bad"),)

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Sequence, Tuple
 
-from display import parts
+from display import parts, radio_parts
 from display.gfx import INK
 from display.model import Device, Model
 from display.page_results import NO_SCAN, reading
@@ -47,7 +47,7 @@ class DevicesPage(Page):
         name, _, _, none = SHOWN[self.which]
         return [parts.row("which", name, icon="list", value=few(len(shown)), value_colour=INK,
                           ok="choose", on_ok=lambda app: self._choose(app, r.devices)),
-                origin("origin", r.scan, clock),
+                origin("origin", r.scan, clock), *_beside(m),
                 *(device_rows(shown, r) or [parts.text("nothing", none)])]
 
     def _choose(self, app, devices: Sequence[Device]) -> None:
@@ -57,3 +57,15 @@ class DevicesPage(Page):
         app.open(Choice("Show", [
             (value, name, f"{few(len(chosen(devices, value)))} {about}")
             for value, (_, name, about, _) in SHOWN.items()], self.which, pick))
+
+
+def _beside(m: Model) -> List[Block]:
+    """Who is missing from the list: heard on the Wi-Fi by the radio features, but unknown, or
+    known and without an answer to the scan."""
+    return [parts.row(name, title, icon=icon, value=few(n), value_colour=INK, sub=sub,
+                      on_ok=lambda app, key=key: radio_parts.open_part(app, key))
+            for name, title, icon, n, sub, key in (
+                ("unknown", "New on Wi-Fi", "change", m.radio.brief.get("new"), "Is this yours?",
+                 "guard"),
+                ("silent", "No answer", "list", m.radio.brief.get("silent"), "heard on Wi-Fi",
+                 "rollcall")) if n]
