@@ -33,7 +33,8 @@ from core.radio.air_looks import Looks
 BUSY = .2                                  # a second counts as busy from this share of looks on
 PART = 5                                   # seconds: parts that are held against each other
 LEAST = .02                                # of the looks: a smaller difference is not told
-LIMIT = 180.0                              # seconds that a study may take
+LIMIT = 900.0                              # seconds that a study may take. Ten minutes of air need
+#                                            ten of a processor, but a busy Pi gives it little
 _REPO = Path(__file__).resolve().parents[2]
 
 

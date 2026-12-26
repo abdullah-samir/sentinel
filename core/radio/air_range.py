@@ -77,7 +77,7 @@ class Calmest(NamedTuple):
 
 
 def differs(a: Sequence[Optional[float]], b: Sequence[Optional[float]],
-            least: float = .015) -> bool:
+            least: float = .02) -> bool:
     """Is ``b`` clearly busier than ``a``? Both are parts of some seconds, one after the other,
     and those of the same time stand side by side.
 

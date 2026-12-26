@@ -200,7 +200,8 @@ def test_whatever_ends_the_picture_the_recording_is_kept(tmp_path, verb, monkeyp
         lab.engine.close()
     (there,) = air_record.recordings(lab.config)
     assert there["seconds"] in (30, 31) and there["state"] in ("ready", "studying")
-    assert load(lab.config, there["id"])["note"].startswith("Ended early: ")
+    assert load(lab.config, there["id"])["note"] == air_words.CUT_SHORT[
+        {"stop": "stopped", "engine": "ended", "raises": "broken"}[verb]]
     lab.restart_engine()                       # and is studied after the next start
     lab.run(8)
     assert [x["state"] for x in items(lab)] == ["ready"]

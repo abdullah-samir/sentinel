@@ -286,6 +286,7 @@ CUT_SHORT = {                              # why a recording ended before its ti
     "restarts": "Ended early: the sensor board has restarted twice.",
     "changed": "Ended early: the board was set to other channels.",
     "ended": "Ended early: the dashboard was stopped.",
+    "broken": "Ended early: something went wrong in the live picture.",
 }
 
 
