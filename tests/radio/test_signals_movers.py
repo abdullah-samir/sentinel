@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Who moves: chances that keep their word, crashes and breath that are no movement, machines, speed,
-and two that must never be made of one."""
+"""Who moves: chances that keep their word, crashes and breath that are no movement, machines,
+speed, and many lines that are never made many people."""
 import math
 
 import numpy as np
@@ -42,7 +42,8 @@ def rows_of(place, seconds):
 
 
 # --- chance -----------------------------------------------------------------------------
-@pytest.mark.parametrize("n,seconds,louder", [(80, 2.5, 1), (160, 1.0, 1), (640, 2.5, 1), (120, 6.0, 9)])
+@pytest.mark.parametrize("n,seconds,louder", [
+    (80, 2.5, 1), (160, 1.0, 1), (640, 2.5, 1), (120, 6.0, 9)])
 def test_noise_is_no_more_often_loud_than_chance_says(n, seconds, louder):
     """Also when all of the noise grows: it is measured at the same moment."""
     r = np.random.default_rng(n)
@@ -82,7 +83,8 @@ def test_a_way_over_a_body_lies_in_the_directions_and_noise_does_not():
             way = .01 * np.exp(1j * phase - 2j * np.pi * V.APART_HZ / V.LIGHT * more * NUMBER)
             u = way * still.conj() / np.abs(still)
             x = np.r_[u.real, u.imag]
-            for gone in (np.r_[np.zeros(52), np.abs(still)], np.r_[np.zeros(52), np.abs(still) * NUMBER]):
+            for bent in (np.abs(still), np.abs(still) * NUMBER):
+                gone = np.r_[np.zeros(52), bent]
                 x = x - gone * (x @ gone) / (gone @ gone)          # as the front does
             shares.append(np.sum((x @ turn) ** 2) / np.sum(x * x))
     assert np.median(shares) > .9 and min(shares) > .5
@@ -137,7 +139,8 @@ def test_in_an_invented_room_nothing_is_said_until_somebody_comes():
     """And then within a second. The noise is not known yet at the beginning."""
     room = sim.Room()
     place = sim.Place(sim.spread(3, seed=31, room=room),
-                      [sim.Walker(31, way=((1, 1), (5, 4), (4, 1)), begin=20.0)], room=room, seed=31)
+                      [sim.Walker(31, way=((1, 1), (5, 4), (4, 1)), begin=20.0)],
+                      room=room, seed=31)
     said = rows_of(place, 26.0)
     assert not any(m.least for t, m in said if t <= 20)
     assert next(t for t, m in said if m.least) <= 21.0
@@ -195,8 +198,8 @@ def test_a_blade_has_no_memory_and_a_motor_one_tone():
 @pytest.mark.parametrize("metres,said", [(.3, "slow"), (1.1, "walk")])
 def test_the_speed_in_words(metres, said):
     r, movers = np.random.default_rng(11), V.Movers()
-    words = [movers.judge(now, {"d1": seen(r, 720, now=now, move=walk(r, metres))}).lines["d1"].speed
-             for now in np.arange(8, 28, .5)]
+    words = [movers.judge(now, {"d1": seen(r, 720, now=now, move=walk(r, metres))})
+             .lines["d1"].speed for now in np.arange(8, 28, .5)]
     assert words[0] is None and words[5:].count(said) > .8 * len(words[5:])
 
 
@@ -206,27 +209,13 @@ def test_no_speed_without_enough_waves_or_without_movement():
         assert V.Memory.of(s) is None
 
 
-# --- at least two -----------------------------------------------------------------------
-def tell(rows, step=.5):
-    apart = V.Apart()
-    return [apart.look(i * step, dict(zip("abc", row))) for i, row in enumerate(rows)]
-
-
-def test_who_begins_while_another_one_goes_on_is_the_second_after_he_did_it_before():
-    calm, loud = [20, -5, -5], [21, 18, -5]
-    said = tell(([calm] * 10 + [loud] * 10) * 3)
-    assert not any(said[:30]) and said[38] == [["a"], ["b"]] and not said[45]
-
-
-def test_who_stops_and_goes_again_on_all_lines_is_one():
-    assert not any(tell(([[25, 14, 13]] * 10 + [[-5, -8, -9]] * 10) * 6))
-
-
-def test_who_walks_away_from_one_line_to_another_is_one():
-    """A line that fades slowly, and one that changes when the other one does."""
-    slow = [[20 - k, k, 20] for k in range(21)]
-    assert not any(tell((slow + slow[::-1]) * 4))
-    assert not any(tell(([[22, -5, 0]] * 10 + [[9, 20, 0]] * 10) * 6))
+# --- how many ---------------------------------------------------------------------------
+def test_ten_restless_lines_are_one_mover():
+    r, movers = np.random.default_rng(14), V.Movers()
+    for now in np.arange(8, 20, .5):
+        said = movers.judge(now, {f"d{i}": seen(r, now=now, move=walk(r, .5 + i / 5, 1 + i))
+                                  for i in range(10)})
+        assert said.least == 1 and len(said.groups) == 1
 
 
 def test_a_line_that_comes_and_goes_does_not_make_it_stumble():

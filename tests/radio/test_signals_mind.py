@@ -82,7 +82,8 @@ def test_one_walks_and_another_one_keeps_still_elsewhere():
     assert (said[-1]["least"], said[-1]["why"]) == (2, "move+still")
 
 
-@pytest.mark.parametrize("what", ["he left", "a curtain", "a machine", "the breath is on a line that moves"])
+@pytest.mark.parametrize("what", ["he left", "a curtain", "a machine",
+                                  "the breath is on a line that moves"])
 def test_one_person_is_never_made_two_by_what_was_or_by_what_only_hangs_there(what):
     all_ = two_lines(gone=0.0 if what == "he left" else 1e9)
     mind = M.Mind()

@@ -178,10 +178,10 @@ class Mind:
         """The lowest number of people that explains it.
 
         Who moves and who breathes are two only when nothing else explains it. A breath is measured
-        over a minute, so who moves now may be he who sat there: it must still be found in the seconds
-        since the movement began, on a line that has been calm all the time. And what moves may be a
-        curtain or a fan: it must have been as quick as somebody who walks, which only a line with
-        many waves shows. A cat that runs is as quick, and counts."""
+        over a minute, so who moves now may be he who sat there: it must still be found in the
+        seconds since the movement began, on a line that has been calm all the time. And what
+        moves may be a curtain or a fan: it must have been as quick as somebody who walks, which
+        only a line with many waves shows. A cat that runs is as quick, and counts."""
         moves, still = movement.least, len(breaths)
         if moves:
             if self._since is None or now - self._last > 3.0:

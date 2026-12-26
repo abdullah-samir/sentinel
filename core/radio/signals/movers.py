@@ -1,36 +1,38 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Who moves: on which lines, how quickly, what is only a machine, and how many at least.
+"""Who moves: on which lines, how quickly, and what is only a machine.
 
 Nothing here was learned from people who moved somewhere. Each limit is a chance: how rarely noise
 alone looks like this.
 
 **Movement.** What a body adds to a wave is smooth over the carriers, because its way is only some
-metres longer than the straight one, and it is slower than some 16 Hz. So it can lie in a few of the
-104 directions of the clean stream only, and they follow from the still picture and the speed of light
-(:func:`directions`). Everything that lies elsewhere is noise, measured *at the same moment*. The ratio of
-the two has a known distribution (F) when nothing moves: no calm minute is needed, and noise that grows does
-not look like movement (matched subspace detector, Scharf and Friedlander 1994). Slower than .7 Hz
-is left out: that is breath, and ``still.py`` looks after it. The wildest wave of each look is
-left out, too: one crash on the air is no movement.
+metres longer than the straight one, and it is slower than some 16 Hz. So it can lie in a few of
+the 104 directions of the clean stream only, and they follow from the still picture and the speed
+of light (:func:`directions`). Everything that lies elsewhere is noise, measured *at the same
+moment*. The ratio of the two has a known distribution (F) when nothing moves: no calm minute is
+needed, and noise that grows does not look like movement (matched subspace detector, Scharf and
+Friedlander 1994). Slower than .7 Hz is left out: that is breath, and ``still.py`` looks after it.
+The wildest wave of each look is left out, too: one crash on the air is no movement.
 
 **Its own noise.** Where the smooth directions are always a little louder than the others, the
-quietest fifth of the last minutes shows it, and the line is measured by that (:class:`Usual`). Noise
-is new in every wave; when somebody moves, neighbours in time go together (WiDetect, Zhang et al. 2019).
-So who walks about from the beginning, without a pause, is not taken for noise, and is found by
-this alone after ten seconds to half a minute.
+quietest fifth of the last minutes shows it, and the line is measured by that (:class:`Usual`).
+Noise is new in every wave; when somebody moves, neighbours in time go together (WiDetect, Zhang et
+al. 2019). So who walks about from the beginning, without a pause, is not taken for noise, and is
+found by this alone after ten seconds to half a minute.
 
-**A machine** does the same again and again: what the line shows now, it showed one period ago, and ten
-periods ago. No person does that, not even a sleeping one. Its lines are measured by what the machine
-usually does, so that somebody who moves besides it is still seen.
+**A machine** does the same again and again: what the line shows now, it showed one period ago, and
+ten periods ago. No person does that, not even a sleeping one. Its lines are measured by what the
+machine usually does, so that somebody who moves besides it is still seen.
 
-**Speed.** The quicker somebody walks, the sooner his waves forget what they were (:class:`Memory`; the
-idea of WiSpeed, Zhang et al. 2018). It needs 50 waves a second; with fewer nothing is said.
+**Speed.** The quicker somebody walks, the sooner his waves forget what they were (:class:`Memory`;
+the idea of WiSpeed, Zhang et al. 2018). It needs 50 waves a second; with fewer nothing is said.
 
-**At least two.** One person disturbs many lines, some more, some less, and which ones changes as he walks. So
-neither the number of restless lines nor how they change says anything. But whoever stops, stops
-on all lines at once, and what he does weaker is weaker on all lines by as much. When one line falls from loud
-to calm within a second, or rises so, and another loud line does not change at that moment, no
-single body can have done both (:class:`Apart`). Two who walk side by side, or never rest, count as one.
+**How many.** ``least`` is never more than one here, and that was measured, not guessed. One person
+disturbs many lines at once, some more, some less, and which ones changes as he walks, stops and
+uses his hands. It was tried what no single body should be able to do: one line falls from loud to
+calm, or rises, within a second while another loud one does not change, twice. In 165 invented
+places one person looked like that in up to 0.9 percent of the time, and two in 4: far too near to
+each other. So two who walk are called one. That somebody else keeps still meanwhile is found by
+``mind.py``.
 """
 from __future__ import annotations
 
@@ -112,8 +114,8 @@ class Eye:
 
 # --- chance ----------------------------------------------------------------------------
 def sigmas(ratio: float, a: float, b: float) -> float:
-    """How far a ratio of two noises with ``a`` and ``b`` free numbers lies out, as if it were normal
-    (Paulson 1942)."""
+    """How far a ratio of two noises with ``a`` and ``b`` free numbers lies out, as if it were
+    normal (Paulson 1942)."""
     root, u, v = max(ratio, 1e-9) ** (1 / 3), 2 / (9 * a), 2 / (9 * b)
     return ((1 - v) * root - (1 - u)) / math.sqrt(v * root * root + u)
 
@@ -153,8 +155,8 @@ def look(s: Seen, seconds: float) -> Optional[Look]:
 
 
 def _gather(t: np.ndarray, z: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Many waves a second, put together to 33: what moves is not quicker, and the noise gets less. Times,
-    sums, and how many."""
+    """Many waves a second, put together to 33: what moves is not quicker, and the noise gets less.
+    Times, sums, and how many."""
     slot = np.floor(t * 2 * QUICKEST).astype(np.int64)
     first = np.flatnonzero(np.r_[True, np.diff(slot) > 0])
     n = np.diff(np.r_[first, len(t)])
@@ -204,9 +206,9 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
         whole, free = float(both[i].trace()), int(n[i] - low) * WIDTH
         noise = max(rest[i], 1e-9)
         like = float(alike[i]) / max(whole / free, 1e-9) + float(less[i])
+        share = float(np.sum(both[i] * s.size)) / float(np.sum(w[i] ** 2))
         made.append(Look(whole / free / noise, free, size[i] * (CHANNELS - 2 - WIDTH), like,
-                         float(pairs[i]), float(np.sum(both[i] * s.size)) / float(np.sum(w[i] ** 2)),
-                         float(sway[i]) / free / noise))
+                         float(pairs[i]), share, float(sway[i]) / free / noise))
     return made
 
 
@@ -313,7 +315,7 @@ def repeats(z: np.ndarray, n: np.ndarray, hz: float = 8.0) -> Optional[float]:
     many = np.fft.irfft(np.abs(g) ** 2, long)[:slots]
     r = np.fft.irfft(np.sum(np.abs(f) ** 2, axis=1), long)[:slots] / np.maximum(many, 1)
     noise = min(z.shape[1] * float(np.mean(1 / n[n > 0])), r[0] - r[1])
-    size = max(r[1], (r[0] - noise) / 2)                         # what is new in every wave is not it
+    size = max(r[1], (r[0] - noise) / 2)                          # new in every wave: not it
     if size < noise / 4:                                          # too little to tell
         return None
     r = np.where(many > .25 * there.sum(), r / size, 0)
@@ -451,51 +453,6 @@ def word(speeds: Sequence[float]) -> Optional[str]:
     return "slow" if v < SLOW_MS else "quick" if v > QUICK_MS else "walk"
 
 
-# --- at least two ----------------------------------------------------------------------
-CALM_DB, LOUD_DB, GOES_ON_DB = 0.0, 12.0, 6.0      # of the movement beside the noise, in a second
-LIKE_BEFORE_DB = 4.0                       # so little has the other line changed meanwhile
-BEFORE, AFTER = slice(0, 3), slice(5, 8)   # of the last eight looks, half a second apart
-PROOFS, PROOF_S = 2, 600.0                 # so many times, within so many seconds
-
-
-class Apart:
-    """Two loud things at the same time that no single body can be."""
-
-    def __init__(self) -> None:
-        self._last: Dict[str, Deque[Optional[float]]] = {}
-        self._proofs: Deque[float] = deque(maxlen=PROOFS)
-        self._two: Optional[Tuple[List[str], List[str]]] = None
-
-    def look(self, now: float, loud: Mapping[str, Optional[float]]) -> List[List[str]]:
-        """``loud``: dB of the movement beside the noise, for each line. The lines of the two, or
-        nothing. Call it every half second."""
-        for key in [k for k in self._last if k not in loud]:
-            del self._last[key]
-        rows: Dict[str, np.ndarray] = {}
-        for key, db in loud.items():
-            last = self._last.setdefault(key, deque(maxlen=8))
-            last.append(db)
-            if len(last) == 8 and None not in last:
-                rows[key] = np.array(last, float)
-        steady = [k for k, x in rows.items() if x.min() >= GOES_ON_DB
-                  and abs(x[AFTER].mean() - x[BEFORE].mean()) <= LIKE_BEFORE_DB]
-        up = [k for k, x in rows.items() if x[BEFORE].max() <= CALM_DB and x[AFTER].min() >= LOUD_DB]
-        down = [k for k, x in rows.items()
-                if x[AFTER].max() <= CALM_DB and x[BEFORE].min() >= LOUD_DB]
-        if steady and (up or down):
-            if not self._proofs or now - self._proofs[-1] > 4.0:
-                self._proofs.append(now)
-            if up and self._two is None:
-                self._two = (steady, up)
-        if self._two and not all(
-                any(max((x for x in list(self._last.get(k, ()))[-3:] if x is not None),
-                        default=-99.0) >= GOES_ON_DB for k in group) for group in self._two):
-            self._two = None
-        if self._two and len(self._proofs) == PROOFS and now - self._proofs[0] < PROOF_S:
-            return [list(g) for g in self._two]
-        return []
-
-
 # --- all together ----------------------------------------------------------------------
 ON, OFF, OFF_S = 1e-7, 1e-3, 2.0           # chance: something moves; nothing moves any more
 SLOW_EVERY = 10.0                          # seconds between two looks for machines
@@ -517,10 +474,8 @@ class Movers:
 
     def __init__(self) -> None:
         self._lines: Dict[str, _Line] = {}
-        self._apart = Apart()
-        self._moving = False
+        self._moving, self._sure = False, 0.0
         self._calm_since: Optional[float] = None
-        self._at = -1e9
 
     def look(self, now: float, streams: Mapping[str, Stream], who: Mapping[str, Any]) -> Movement:
         for key in [k for k in self._lines if k not in streams]:
@@ -535,38 +490,34 @@ class Movers:
         return self.judge(now, seen)
 
     def judge(self, now: float, seen: Mapping[str, Seen]) -> Movement:
-        out, loud, middle = Movement(), {}, []
+        out, middle = Movement(), []
         all_ = list(seen.values())
         for (key, s), *three in zip(seen.items(), *(looks(all_, x) for x in LOOKS)):
             line = self._lines.setdefault(key, _Line())
-            got, z, db = self._one(line, s, three)
-            out.lines[key], loud[key] = got, db
+            out.lines[key], z = self._one(line, s, three)
             if z is not None:
                 middle.append(z)
         alone = min((m.chance for m in out.lines.values()), default=1.0) * max(1, len(middle))
         whole = chance(sum(middle) / math.sqrt(len(middle))) if middle else 1.0
-        self._decide(now, min(1.0, 2 * min(alone, whole)))
-        groups = self._apart.look(now, loud) if now - self._at < 2 else []
-        self._at = now
-        if not self._moving:
-            return out
-        out.least, out.sure = 1, round(1 - 1e-3, 3)
-        out.groups = groups or [[k for k, m in out.lines.items() if m.sure > .5]]
-        if groups:
-            out.least = 2
+        by_chance = min(1.0, 2 * min(alone, whole))
+        self._decide(now, by_chance)
+        if self._moving:
+            self._sure = max(self._sure * .8, 1 - by_chance)
+            out.least, out.sure = 1, self._sure
+            out.groups = [[k for k, m in out.lines.items() if m.sure > .5 and not m.machine]]
         return out
 
     @staticmethod
     def _one(line: _Line, s: Seen, three: Sequence[Optional[Look]]
-             ) -> Tuple[Moving, Optional[float], Optional[float]]:
-        """One line: what it shows, sigmas of the middle look, dB beside the noise."""
+             ) -> Tuple[Moving, Optional[float]]:
+        """One line: what it shows, and sigmas of the middle look."""
         if s.slow is not None:
             line.slow_at = s.now
         memory = Memory.of(s)
         line.machine.look(s, memory)
-        short, middle, _ = three
+        middle = three[1]
         if middle is None:
-            return Moving(), None, None
+            return Moving(), None
         line.usual.add(s.now, middle)
         machine = line.machine.runs(s.now)
         level = line.usual.level(machine, s.learned)
@@ -576,15 +527,12 @@ class Movers:
             most = max(most, line.usual.on_and_on)
         by_chance = min(1.0, (len(LOOKS) + 1) * chance(most))
         sure = 1 / (1 + by_chance / 1e-5)
-        db = None if short is None else 10 * math.log10(
-                                                    max(short.ratio / level - RINGS * short.sway
-                                                        - 1, .1))
         share = middle.share * max(0.0, 1 - level / middle.ratio) if sure > .5 else 0.0
         move = 99 * (10 * math.log10(share + 1e-12) - DB_FROM) / (DB_TO - DB_FROM)
         fast = memory.speed() if memory and z[1] > SPEED_SURE and not machine else None
         line.speeds.append(fast)
         return Moving(int(min(99, max(1 if sure > .5 else 0, move))), round(sure, 3), by_chance,
-                      word([v for v in line.speeds if v is not None]), machine), z[1], db
+                      word([v for v in line.speeds if v is not None]), machine), z[1]
 
     def _decide(self, now: float, by_chance: float) -> None:
         if by_chance < ON:
@@ -597,5 +545,5 @@ class Movers:
             self._calm_since = None
 
 
-__all__ = ["Apart", "Eye", "Look", "Machine", "Memory", "Movers", "Seen", "Usual", "chance", "directions",
+__all__ = ["Eye", "Look", "Machine", "Memory", "Movers", "Seen", "Usual", "chance", "directions",
            "look", "looks", "repeats", "sigmas", "tone", "unknown", "word"]
