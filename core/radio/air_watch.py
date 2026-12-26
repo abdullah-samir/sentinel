@@ -24,6 +24,7 @@ WINDOW = 30                                # rows that are judged ("deaf" needs 
 FIRST = 20                                 # rows after the start that "new" is measured against
 NAMED = air_rules.MIN_ROWS + 4             # rows until a name can show: three judgements
 HOLE = 2.5                                 # seconds without a row: nobody listened meanwhile
+PAUSE = 1.6                                # ... from one judgement to the next; else every 2nd row
 LINE = .75                                 # ... from one line of the picture to the next
 MOVED = 4                                  # MHz by which the place of a name must change
 
@@ -100,6 +101,7 @@ class Watch:
         self._shown: Dict[_Key, Label] = {}
         self._moving: Dict[_Key, int] = {}                     # judgements that saw it elsewhere
         self._judged = ""                                      # the reason of the last judgement
+        self._judged_at: Optional[float] = None
         self.reason = ""
         self.signals = False                                   # anything strong at all?
 
@@ -138,10 +140,11 @@ class Watch:
             if len(self._first) == FIRST:
                 w = self._usual = air_rules.add_up(self._first)
                 self.start = _text([s if n else None for s, n in zip(w.share, w.looks)])
-        if self._count >= air_rules.MIN_ROWS and (self._count % 2 == 0 or oven):
+        self.closer.suspect(list(self._rows), known, at)
+        late = self._judged_at is None or at - self._judged_at >= PAUSE
+        if self._count >= air_rules.MIN_ROWS and (self._count % 2 == 0 or late or oven):
+            self._judged_at = at
             self._judge(known, model)
-        else:
-            self.closer.suspect(list(self._rows), known, at)
 
     # --- judging --------------------------------------------------------------
     def _judge(self, known: Sequence[int], model: Optional[air_model.Model]) -> None:

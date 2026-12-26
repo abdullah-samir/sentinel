@@ -60,5 +60,5 @@ def test_it_holds_no_address():
 
 def test_it_is_short_enough_to_be_read():
     lines = PAPER.splitlines()
-    assert len(lines) <= 250
+    assert len(lines) <= 275
     assert max(len(x) for x in lines if not x.startswith("|")) <= 110

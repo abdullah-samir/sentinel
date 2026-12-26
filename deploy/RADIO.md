@@ -11,9 +11,9 @@ and the *Movement radar* send ordinary pings while somebody uses them. The *Roll
 device once more during a scan.
 
 **Contents:** [The ten](#the-ten) · [What works today](#what-works-today) ·
-[One by one](#one-by-one) · [The ears](#the-ears) · [In scans](#in-scans) ·
-[Settings and files](#settings-and-files) · [Privacy](#privacy) · [Not proven](#not-proven) ·
-[For developers](#for-developers)
+[One by one](#one-by-one) · [How warm the board is](#how-warm-the-board-is) ·
+[The ears](#the-ears) · [In scans](#in-scans) · [Settings and files](#settings-and-files) ·
+[Privacy](#privacy) · [Not proven](#not-proven) · [For developers](#for-developers)
 
 ## The ten
 
@@ -46,7 +46,7 @@ addition**. It is off until Sentinel switches it on, and it sends nothing into t
   how many of your router's calls it hears.
 
 [`deploy/esp-guard/README.md`](esp-guard/README.md) says how to add it, how to go back, and what
-has been tried. It has not run on the real board yet.
+has been tried. On the real board it has run only for minutes so far, as a trial.
 
 ## One by one
 
@@ -111,10 +111,18 @@ to be closed.
 
 ### Live picture of the air
 
-While you look, the two small radios sweep the band about once a second. Beside the picture stands
-what is probably sending: Wi-Fi on a channel, Bluetooth, a microwave oven, a steady signal or
-something unknown, each with *sure*, *likely* or *maybe*. You can save examples of a minute and train
-a model from them on a computer: [`docs/command-line.md`](../docs/command-line.md#other-commands).
+While you look, the two small radios sweep the band three to nine times a second, the oftener the
+calmer the air is, and the picture moves with them. With the radio addition the Wi-Fi that the big
+antenna hears is counted ten times a second as well; without it there is a new number every five
+seconds. Beside the picture stands what is probably sending: Wi-Fi on a channel, Bluetooth, a
+microwave oven, a steady signal or something unknown, each with *sure*, *likely* or *maybe*. The names
+come after 15 to 40 seconds. You can save examples of a minute and train a model from them on a
+computer: [`docs/command-line.md`](../docs/command-line.md#other-commands).
+
+It is slower while an example is saved and when the whole band is full. *Looking closer:* quick looks
+do not show that an oven follows the mains, so when something could be one, longer looks follow for
+about eight seconds. *Slower for ten minutes:* the board lost Wi-Fi frames, was late, or is hot. If
+that does not help, the picture ends. A scan stops it at once, and it goes on afterwards.
 
 Only strong senders close by show. Brighter means more often, not stronger. The names tell the kind of
 sender, never which device, and a video over Wi-Fi can look like an oven.
@@ -146,6 +154,13 @@ movement noticed* or *Cannot tell*. It ends after 2 hours, and a scan pauses it.
 
 It is no alarm system. It misses who sits still, and a fan or a pet counts too. Tell the people there
 that it is on.
+
+## How warm the board is
+
+With the radio addition the board tells the temperature inside its chip. The dashboard and the panel
+show it beside that of the Pi, as *Sensor board*. It is always higher than that of the air around.
+From 75 °C on it is warm, from 90 °C on hot: that is told like an alarm, and the live picture becomes
+slower. By its maker the chip has to stay below 125 °C.
 
 ## The ears
 
@@ -222,15 +237,21 @@ who belongs here in a day. A model of your own is `data/models/air.json`.
 
 ## Not proven
 
-Everything that needs the radio addition has only met a simulated board. No real attack, no real
-disturbance and no real hotspot of a device has been heard by these features. The times of the steps in
-a scan are estimates. The first evening with the real board is the time to look at these:
+Everything that needs the radio addition has met a simulated board and, for some minutes, the real
+one. No real attack, no real disturbance and no real hotspot of a device has been heard by these
+features. The times of the steps in a scan are estimates.
+
+The quick picture ran on the real board for 26 seconds without a lost frame or a late heartbeat. An
+hour of it, how warm the board gets, and how exact its temperature is, nobody has measured. The closer
+look has only met an invented oven. The first evening with the real board is the time to look at these:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
 - [ ] The guard counts its hours, and the board does not restart more often than before.
 - [ ] A week passes without a false "attack". Then messages may be switched on.
 - [ ] The router is switched off for 3 minutes: the box says that it is gone, not that it is jammed.
 - [ ] A microwave oven, music by Bluetooth and a video call get a name that fits in the live picture.
+- [ ] The live picture stays quick for half an hour: no *Slower*, no restart of the board, and the
+  *Sensor board* stays below 75 °C.
 - [ ] One lamp cannot reach the Wi-Fi for 5 minutes: a survey names its hotspot.
 - [ ] *Find it* leads somebody to a device who does not know where it stands.
 - [ ] The Movement radar stays quiet for an hour in empty rooms, and notices most of ten walks between
@@ -242,6 +263,10 @@ a scan are estimates. The first evening with the real board is the time to look 
   all of them in one thread and lends them the radios. Everybody else goes through
   `core/radio/client.py`. The sentences are in the feature's own word file and are written nowhere a
   second time.
+- **What moves quickly.** The answer to a sweep and the lines `guard_live` and `guard_track` wake the
+  engine between its four turns a second. Rows that move are a *flow* (`core/radio/flow.py`), of which
+  a page gets only the new ones. Single sweeps go only to the feature that asked; everybody else gets
+  ten of them as one (`core/radio/singles.py`).
 - **Its places**, found by themselves too: `dashboard/templates/radio/<key>.html` with
   `static/js/radio/<key>.js`, `display/radio_<key>.py`, and `reporting/radio/<key>.py`.
 - **In a scan** a module writes `stats["radio"][<key>]` with `core/radio/record.py`.

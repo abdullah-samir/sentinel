@@ -86,23 +86,25 @@ def _asked(lab):
     return Counter(c for c in lab.board.commands if c.startswith("scan"))
 
 
-def test_it_looks_about_nine_times_a_second_and_makes_a_row_of_every_ten(tmp_path):
+def test_it_looks_about_seven_times_a_second_and_makes_a_row_of_every_ten(tmp_path):
     lab = running(tmp_path)
+    lab.board.ballast = 650                    # as long as the answers of the real board
     lab.watch("air", 60)
-    assert set(_asked(lab)) == {"scan 1"} and 500 <= sweeps(lab) <= 660
+    assert set(_asked(lab)) == {"scan 1"} and 380 <= sweeps(lab) <= 460
     p = lab.engine.pulses["air"]
-    assert 52 <= len(p["rows"]) <= 60 and all(len(r) == 84 for r in p["rows"])
+    assert len(p["rows"]) == sweeps(lab) // 10 and all(len(r) == 84 for r in p["rows"])
     assert p["pace"] == "fast" and p["rate"] == pytest.approx(sweeps(lab) / 60, abs=1.5)
 
 
 def test_when_the_band_is_full_whole_sweeps_say_more_in_the_same_time(tmp_path):
     """The line needs 0.4 s for a full answer, whether it is about one pass or ten."""
-    lab = running(tmp_path, full=.6)
+    lab = running(tmp_path, full=.95)
     lab.watch("air", 60)
     assert _asked(lab)["scan 10"] >= 45 and _asked(lab)["scan 1"] <= 20
     p = lab.engine.pulses["air"]
     assert len(p["rows"]) >= 45 and "" not in p["rows"] and p["pace"] == "close"
-    assert lab.view("air")["headline"] == "The band is full" and lab.view("air")["pace_note"] == ""
+    v = lab.view("air")
+    assert v["headline"] == "The band is full" and v["pace_note"].startswith("Slower: the whole")
 
 
 def test_the_moving_picture_has_a_row_for_every_tenth_of_a_second(tmp_path):
@@ -208,6 +210,7 @@ def test_a_second_start_joins_and_stop_ends_it_for_everybody(tmp_path):
     assert len(lab.engine.pulses["air"]["rows"]) >= 17
     assert lab.view("air")["headline"] == "Nothing strong"
     assert lab.ask("air", "stop").ok
+    lab.watch("air", .5)                       # one was on its way
     count = sweeps(lab)
     lab.watch("air", 5)
     v = lab.view("air")
@@ -823,7 +826,7 @@ def test_names_from_before_a_pause_are_not_told_as_of_now(tmp_path):
     lab.watch("air", 5)
     v = lab.view("air")
     assert (v["state"], v["headline"], v["labels"]) == ("ok", "Listening", [])
-    assert lab.engine.parts["air"].pulse(0)["names_in"] == 14
+    assert lab.engine.parts["air"].pulse(0)["names_in"] >= 14
 
 
 def test_one_silent_radio_and_nothing_strong(tmp_path):

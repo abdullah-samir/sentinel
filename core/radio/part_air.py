@@ -2,10 +2,11 @@
 """Live picture of the air: while somebody looks, the two small radios of the board listen to
 the whole 2.4 GHz band, and beside the picture stands what it probably is.
 
-It has three paces. *Fast*: one pass after the other, about nine a second, for a picture that
-moves (``flow``). The engine adds ten of them up to a row of a second, and those are judged.
-*Close*: whole sweeps of ten passes back to back, where single ones say too little or take too
-long. *Slow*: one such sweep a second, for examples, and when the board needs its strength for
+It has three paces. *Fast*: one pass after the other, for a picture that moves (``flow``). That
+makes nine a second in calm air and three when much is on the air, because the answer needs its
+time on the line (11 bytes a millisecond). The engine adds ten of them up to a row, and those are
+judged. *Close*: whole sweeps of ten passes back to back, where single ones say too little or take
+too long, and when another feature sweeps as well. *Slow*: one such sweep a second, for examples, and when the board needs its strength for
 something else: what it did before comes first.
 
 Only a person starts it (``start``), and it ends by itself: when nobody looks any more, after an
@@ -28,6 +29,7 @@ import time
 from collections import Counter, deque
 from functools import partial
 from pathlib import Path
+from statistics import mean
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from core.radio import air_box, air_model, air_rules, air_words, files, heat, protocol
@@ -40,10 +42,11 @@ log = logging.getLogger("sentinel.radio")
 EVERY = 1.0                                # seconds from one question to the next when it is slow
 FLOW, HEARD = 120, 300                     # tenths of a second that are shown: 12 s and 30 s
 RATE = 3.0                                 # seconds over which the sweeps are counted
-EACH = 0.2                                 # single sweeps that need longer than this are no gain ...
-PAUSED = 1.2
+EACH = 0.36                                # single sweeps that take longer are no gain (0.14 to 0.35 s
+#                                            is ordinary air, 0.5 a band that is full) ...
 WHOLE, WHOLE_MOST = 10.0, 60.0             # ... so for so long whole ones are asked for; longer
 #                                            when the next try is no better
+SHARED = 5.0                               # two sweeps of others in this time: they need the radios
 SPARED = 600.0                             # the board suffers: so long the picture is slow
 LATE = 7.0                                 # from one heartbeat to the next; they come every 5 s
 FINE = 1.0                                 # so old the last of the quick lines may be
@@ -99,12 +102,17 @@ class AirPart(Part):
         self._lates = 0                        # ... which came late so many times on end
         # the pace
         self._spared = (0.0, "")               # slow until then, and why
-        self._whole_until, self._whole = 0.0, WHOLE
-        self._ten = (0.0, 0)                   # single sweeps since the last row: from when, how many
+        self._whole = (0.0, "")                # whole sweeps until then, and why
+        self._wait = WHOLE                     # ... and so long the next time
+        self._took: Deque[float] = deque(maxlen=5)             # the last single sweeps, seconds
+        self._ten_from: Optional[float] = None  # when the first one since the last row was asked
+        self._mine: Optional[dict] = None      # the answer to our last question
+        self._others = -SHARED                 # when somebody else's sweep came last
         # what moves
         self.flow = Flow(FLOW, "", louder)
         self.heard = Flow(HEARD, None, _both)
-        self._fine: Optional[float] = None     # when the last of the quick lines came
+        self._fine: Optional[float] = None     # when the last of the quick lines came ...
+        self._behind = 0.0                     # ... and our clock less the board's, in seconds
         self._answers: Deque[float] = deque(maxlen=60)         # when the last sweeps came
         # examples
         self._example: Dict[str, Any] = {}     # the running one
@@ -125,6 +133,17 @@ class AirPart(Part):
             self._beat(f)
         elif "merged" in f:
             self._came_ten(f)
+        elif f.get("t") == "scan_result":
+            self._see_others(f)
+
+    def _see_others(self, f: dict) -> None:
+        """Another feature sweeps as well, again and again: single sweeps in between would make
+        no rows. Our own whole sweeps come by here too, before or after :meth:`_came`."""
+        if f is self._mine or self._asking and f.get("passes") == self._passes:
+            return
+        before, self._others = self._others, self.box.mono()
+        if self._others - before < SHARED:
+            self._whole = (self._others + SHARED, "others")
 
     def _beat(self, f: dict) -> None:
         """Does the attack detection suffer? Then the picture gives way."""
@@ -160,10 +179,16 @@ class AirPart(Part):
                 self._spare("hot")
 
     def _hear(self, said: protocol.Live) -> None:
-        mono, each = self.box.mono(), 1000 / said.ms
+        """The line may have waited behind a long answer, up to 0.4 s. So its own time counts,
+        and the least that a line took on its way is what the two clocks are apart."""
+        mono, up, each = self.box.mono(), said.uptime_ms / 1000, 1000 / said.ms
         frames, octets = round(said.frames * each), round(said.bytes * each)
+        if not self._is_fine(mono) or not 0 <= mono - up - self._behind < 1.0:
+            self._behind = mono - up
+        self._behind += .00005                 # and they do not run quite alike
         self._fine = mono
-        self.heard.add([frames, octets, said.kicks], mono, said.ms / 1000, [frames, octets, 0])
+        self.heard.add([frames, octets, said.kicks], min(mono, up + self._behind),
+                       said.ms / 1000, [frames, octets, 0])
 
     def tick(self, now: float) -> None:
         mono = self.box.mono()
@@ -247,7 +272,8 @@ class AirPart(Part):
         self._dropped = self._up = None
         if self._spared[0] <= mono:
             self._spared = (0.0, "")
-        self._whole_until, self._whole, self._fine = 0.0, WHOLE, None
+        self._whole, self._wait, self._others, self._fine = (0.0, ""), WHOLE, -SHARED, None
+        self._took.clear()
         self.flow.begin(mono)
         self.heard.begin(mono)
         self.box.quick(self.key, True)
@@ -298,13 +324,12 @@ class AirPart(Part):
     def _pace(self, mono: float) -> str:
         if self._example or mono < self._spared[0]:
             return "slow"
-        return "close" if self.watch.closer.looking or mono < self._whole_until else "fast"
+        return "close" if self.watch.closer.looking or mono < self._whole[0] else "fast"
 
     def _ask(self, mono: float) -> None:
         pace = self._pace(mono)
-        passes = 1
-        if pace != "fast":
-            passes, self._ten = air_rules.PASSES, (0.0, 0)
+        passes = 1 if pace == "fast" else air_rules.PASSES
+        self._ten_from = None if passes > 1 else mono if self._ten_from is None else self._ten_from
         self._ticket += 1
         self._asking, self._asked, self._passes = True, mono, passes
         self._calling = True                       # the answer may come inside sweep()
@@ -317,19 +342,18 @@ class AirPart(Part):
 
     def _void(self) -> None:
         """An answer that is still on its way does not count any more."""
-        self._asking = False
+        self._asking, self._ten_from = False, None
         self._ticket += 1
-        self._ten = (0.0, 0)
 
     def _came(self, ticket: int, frame: Optional[dict], why: str) -> None:
         own = self._own() if self._passes > 1 else None
         if ticket != self._ticket or not self._asking:
             return
-        self._asking, mono = False, self.box.mono()
+        self._asking, self._mine, mono = False, frame, self.box.mono()
         if frame is None:
             trouble = "in use" if "in use" in why else "busy" if "busy" in why else "no answer"
             self._lost += trouble == "no answer"
-            if self._lost == 1 and self._passes == 1:
+            if trouble == "no answer" and self._lost == 1 and self._passes == 1:
                 return                             # one line of thousands got lost: ask again
             self._failed(trouble)
             return
@@ -351,26 +375,23 @@ class AirPart(Part):
         self.flow.add(text(row), mono, mono - self._asked)
         asked, passes = self._asked, self._passes
         if passes == 1:
-            self._count_ten(mono)
+            self._measure(mono - asked, mono)
         if self._pace(mono) != "slow" and not self._calling:
             self._ask(mono)                        # first, so that the board has no pause
         if passes > 1:
             self._take(row, asked, mono)
 
-    def _count_ten(self, mono: float) -> None:
-        """When the band is full an answer is long, and another feature may want the radios as
-        well: then ten single sweeps take too long to be one row. A pause in which nobody might
-        ask (the board sends a proof, 1.5 s) says nothing about that."""
-        paused = len(self._answers) > 1 and self._asked - self._answers[-2] > PAUSED
-        since, count = self._ten if self._ten[1] and not paused else (self._asked, 0)
-        self._ten = (since, count + 1)
-        if mono - since > max(0.5, EACH * (count + 1)):
-            self._whole_until, self._whole = mono + self._whole, min(2 * self._whole, WHOLE_MOST)
+    def _measure(self, seconds: float, mono: float) -> None:
+        """When the band is full an answer is long, and a whole sweep says ten times as much in
+        twice the time. One slow answer among quick ones means nothing."""
+        self._took.append(seconds)
+        if len(self._took) >= 3 and sorted(self._took)[len(self._took) // 2] > EACH:
+            self._took.clear()
+            self._whole, self._wait = (mono + self._wait, "full"), min(2 * self._wait, WHOLE_MOST)
 
     def _came_ten(self, frame: dict) -> None:
         """The engine has added up ten of our single sweeps: a row like any other."""
-        (since, _count), self._ten, own = self._ten, (0.0, 0), self._own()
-        self._whole = WHOLE
+        since, self._ten_from, own, self._wait = self._ten_from, None, self._own(), WHOLE
         row = None if self._blocked() else air_rules.read_row(frame, air_rules.PASSES, own)
         if row is not None:
             self._take(row, since or self._well, self._well)
@@ -537,7 +558,9 @@ class AirPart(Part):
         until, why = self._spared
         if mono < until:
             return air_words.PACE[why]
-        return air_words.PACE["oven"] if self.watch.closer.looking and not self._example else ""
+        if self._pace(mono) != "close":
+            return ""
+        return air_words.PACE["oven" if self.watch.closer.looking else self._whole[1]]
 
     def _stale(self, mono: float) -> bool:
         """Is the newest row from before a pause?"""
@@ -571,8 +594,7 @@ class AirPart(Part):
     def _names_in(self, mono: float) -> int:
         """Seconds until names can come. A row of a busy band takes longer than one."""
         rows = NAMED if self._stale(mono) else self.watch.names_in
-        times = [t for t in self._answers if mono - t <= RATE]
-        each = 1.0 if self._pace(mono) != "fast" or len(times) < 10 else 10 * RATE / len(times)
+        each = 10 * mean(self._took) if self._took and self._pace(mono) == "fast" else 1.0
         return math.ceil(rows * each - .2)
 
     def _is_fine(self, mono: float) -> bool:
