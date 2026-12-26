@@ -103,6 +103,8 @@ METHOD_LABELS: Dict[str, str] = {
     NEIGHBOUR: "Recent contact with the appliance",
     NAME_REPLY: "Asking for its name",
 }
+# ... and how a host may have come into a run besides: the roll call heard its radio.
+FOUND_LABELS: Dict[str, str] = {**METHOD_LABELS, "radio": "Heard on Wi-Fi, then asked"}
 
 _VALID_STATES = ("REACHABLE", "STALE", "DELAY", "PROBE")
 _HOLD_EVERY_S = 10.0                         # kernel entries age after 15-45 s

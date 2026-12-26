@@ -58,11 +58,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from core import esp_link
+from core import airodump, esp_link
 from core.device_kinds import radio_owner, same_device
 from core.esp_link import CommandReply, FrameWindow, Occupancy, Record
 from core.module import Manifest, Module
-from core.radio import (known as radio_known, proof_words, record, settings as radio_settings,
+from core.oui import hosts_by_mac
+from core.radio import (hearing, history, known as radio_known, proof_words, record, settings as radio_settings,
                         verdicts)
 from core.radio.files import number
 from core.radio.proof_incidents import DISCONNECT, MANY, NAMES, PAUSE, SECOND, Incident
@@ -1181,7 +1182,7 @@ class EspSensor(Module):
                 f"The sensor sent nothing in {window} s. This run says nothing about Wi-Fi "
                 "attacks or the 2.4 GHz band.", got.transport)
 
-        stations = self._emit_stations(ctx, air)     # before asking which of them are the lab's
+        stations, strangers = self._emit_stations(ctx, air)     # before asking which of them are the lab's
         lab = _lab_network(ctx)
         self._note_lab_network(ctx, lab)
         said = self._ask_engine(ctx, got, ended)
@@ -1203,10 +1204,12 @@ class EspSensor(Module):
             "sweep_passes": occ.passes if occ.full_band else 0,
             "sweeps_ignored": air.ignored_sweeps,
         }
-        rf.update(self._emit_occupancy(ctx, target, occ, lab))
+        rf.update(self._emit_occupancy(ctx, target, occ, lab, rf))
         rf["radios"] = self._emit_radio_health(ctx, target, occ, air)
         rf["detections"] = rows
         rf["stations"] = stations
+        if strangers:
+            rf["other_devices"] = strangers
         if air.lost_seconds(got.started):
             rf["overwritten_before"] = esp_link.iso_utc(air.missing_until)
         rf["notes"] = _coverage_notes(rf, got, lab, occ)
@@ -1567,6 +1570,12 @@ class EspSensor(Module):
         if match == "own_twin":
             mac = ""                             # that is the lab's own, not the offender's
         ch = "" if g["channel"] is None else str(g["channel"])
+        # A disconnect message carries no network name. When it is about one of the own access
+        # points, that one's name goes with the finding, so that a rule can join it with others.
+        named = ssid
+        if typ in verdicts.DISCONNECT and not ssid and match == "bssid" and _radio_on(ctx.config):
+            point = lab.points.get(g["mac"])
+            named = point.ssid if point else ""
         relation = "ambient" if match in ("none", "unknown") else "lab_correlated"
         offender = mac or ssid or (f"ch{ch}" if ch else "(esp)")
         first, last = esp_link.iso_utc(g["first"]), esp_link.iso_utc(g["last"])
@@ -1595,14 +1604,14 @@ class EspSensor(Module):
             tags=["wireless", "esp", "detection", typ, relation, f"lab_match:{match}",
                   f"esp_severity:{g['severity']}"]
                  + ([verdicts.tag(g["verdict"])] if typ in verdicts.DISCONNECT else [])
-                 + ([f"channel:{ch}"] if ch else []) + ([f"ssid:{ssid}"] if ssid else [])
+                 + ([f"channel:{ch}"] if ch else []) + ([f"ssid:{named}"] if named else [])
                  + ([f"asset:{host}"] if host else []))
         return {"type": typ, "severity": g["final"], "verdict": g.get("verdict", ""),
                 "relation": relation, "source": offender,
                 "channel": g["channel"], "count": count, "first_seen": first,
                 "last_seen": last}
 
-    def _emit_occupancy(self, ctx, target: str, occ: Occupancy, lab: _Lab) -> dict:
+    def _emit_occupancy(self, ctx, target: str, occ: Occupancy, lab: _Lab, rf: dict) -> dict:
         """Findings about the band and the occupancy part of the summary."""
         if not occ.sweeps or not occ.channels:
             return {"band": "not measured"}
@@ -1646,7 +1655,9 @@ class EspSensor(Module):
             f"passes={occ.passes} channels={len(span)} active={active} mean_busy_pct={mean:g}")
         mine = next((w for w in wifi if w["wifi_channel"] == lab.main_channel), None)
         if judged:
-            self._judge_band(ctx, target, occ, busy, wifi, mine, what)
+            doubt = self._judge_band(ctx, target, occ, busy, wifi, mine, what, rf)
+            if doubt:
+                out["band_doubt"] = doubt
         out.update(
             band=band, band_busy_pct=mean, active_channels=active, swept_channels=len(span),
             wifi_channels=wifi,
@@ -1660,9 +1671,14 @@ class EspSensor(Module):
         return out
 
     def _judge_band(self, ctx, target: str, occ: Occupancy, busy: Dict[int, float],
-                    wifi: List[dict], mine: Optional[dict], what: str) -> None:
+                    wifi: List[dict], mine: Optional[dict], what: str, rf: dict) -> str:
+        """The findings about the band. Returns why what the radios showed is not believed, ""
+        when it is, or when nobody can tell."""
         saturated = sum(1 for pct in busy.values() if pct >= 70)
         if saturated >= 0.6 * len(busy):
+            doubt = _not_believed(ctx, rf)
+            if doubt:
+                return doubt
             self._rf_finding(
                 ctx, "rf_wideband_activity", Severity.MEDIUM, target,
                 "Most of the 2.4 GHz band is busy at once",
@@ -1671,7 +1687,7 @@ class EspSensor(Module):
                 "wideband jammer or strong interference, and also a very crowded place; "
                 f"repeat the scan and compare another location. {what}",
                 f"passes={occ.passes} saturated={saturated}/{len(busy)}")
-            return                               # everything below would repeat it
+            return ""                            # everything below would repeat it
         steady = [m for m, pct in busy.items() if pct >= 90 and _narrow(m, busy)]
         if steady:
             shown = ", ".join(f"{m} MHz" for m in steady[:8])
@@ -1684,7 +1700,7 @@ class EspSensor(Module):
                 f"or a jammer on one channel. {what}",
                 f"passes={occ.passes} mhz={','.join(map(str, steady[:8]))}")
         if not mine:
-            return
+            return ""
         lab_channel = mine["wifi_channel"]
         best = min((w for w in wifi if w["wifi_channel"] in (1, 6, 11)
                     and abs(w["wifi_channel"] - lab_channel) >= 5),
@@ -1700,6 +1716,7 @@ class EspSensor(Module):
                 f"wifi_channel={lab_channel} busy_pct={mine['busy_pct']:g} "
                 f"best={best['wifi_channel']} best_pct={best['busy_pct']:g} "
                 f"passes={occ.passes}", [f"channel:{lab_channel}", "lab_correlated"])
+        return ""
 
     def _rf_finding(self, ctx, typ: str, severity, target: str, title: str, detail: str,
                     evidence: str, tags: Optional[List[str]] = None) -> None:
@@ -1747,23 +1764,34 @@ class EspSensor(Module):
                 tags=["esp", "rf", "coverage"])
         return rows
 
-    def _emit_stations(self, ctx, air: _Air) -> List[dict]:
-        """Stations from the roster frame become Wi-Fi assets, unless a real Wi-Fi scan
-        already recorded them. Returns the strongest ones for the summary."""
+    def _emit_stations(self, ctx, air: _Air) -> Tuple[List[dict], int]:
+        """Access points from the roster frame become Wi-Fi assets, unless a real Wi-Fi scan
+        already recorded them. A device that is a scanned host is noted on that host. All others
+        may be strangers who pass by: they stay a number. Returns the strongest access points
+        and hosts for the summary, and that number."""
         known = {a.ip.upper() for a in ctx.store.assets()}
+        hosts = hosts_by_mac(ctx.store.assets())
         ranked = sorted(air.stations.values(),
                         key=lambda s: (-(s["rssi"] if s["rssi"] is not None else -999), s["mac"]))
+        shown = []
         for s in ranked:
-            if s["mac"] in known:
+            owners = hosts.get(s["mac"], []) if not s["ap"] else []
+            if len(owners) == 1:
+                _on_host(ctx, owners[0], s)
+            elif not s["ap"]:
                 continue
-            ctx.store.add_asset(
-                ip=s["mac"], kind="wifi_ap" if s["ap"] else "wifi_client", mac=s["mac"],
-                alive=True, ssid=s["ssid"], channel=str(s["channel"] or ""),
-                signal="" if s["rssi"] is None else str(s["rssi"]),
-                extra={"observed_by": "esp", **({"bssid": s["bssid"]} if s["bssid"] else {})})
-        return [{"mac": s["mac"], "kind": "access point" if s["ap"] else "client",
+            elif s["mac"] not in known:
+                ctx.store.add_asset(
+                    ip=s["mac"], kind="wifi_ap", mac=s["mac"],
+                    alive=True, ssid=s["ssid"], channel=str(s["channel"] or ""),
+                    signal="" if s["rssi"] is None else str(s["rssi"]),
+                    extra={"observed_by": "esp",
+                           **({"bssid": s["bssid"]} if s["bssid"] else {})})
+            shown.append(s)
+        rows = [{"mac": s["mac"], "kind": "access point" if s["ap"] else "client",
                  "ssid": s["ssid"], "channel": s["channel"], "rssi": s["rssi"]}
-                for s in ranked[:50]]
+                for s in shown[:50]]
+        return rows, len(ranked) - len(shown)
 
     def _note_lab_network(self, ctx, lab: _Lab) -> None:
         """Tell the correlation rules which of the access points on the air are the lab's."""
@@ -1849,6 +1877,20 @@ def _window_start(ctx) -> float:
     return _run_started(ctx) - _setting(ctx.config, "esp_lookback_seconds", 0, 0, 86400)
 
 
+def _on_host(ctx, host, s: dict) -> None:
+    """Note on a host that the board heard its radio. What another ear of this run wrote there
+    stays, with the board's strength beside it."""
+    signal = "" if s["rssi"] is None else str(s["rssi"])
+    before = host.extra.get("wifi")
+    if isinstance(before, dict) and before:
+        several = airodump.ears(before, "esp", signal)
+        wifi = {**before, **({"heard": several} if several else {})}
+    else:
+        wifi = {"role": "client", "ap": s["bssid"], "ssid": s["ssid"],
+                "channel": str(s["channel"] or ""), "signal": signal, "seen_by": "esp"}
+    ctx.store.add_asset(ip=host.ip, extra={"wifi": {k: v for k, v in wifi.items() if v}})
+
+
 def _span(seconds: float) -> str:
     n = max(0, round(seconds))
     return f"{n} s" if n < 120 else f"{round(n / 60)} min"
@@ -1870,6 +1912,20 @@ def _narrow(mhz: int, busy: Dict[int, float]) -> bool:
     return bool(around) and sum(around) / len(around) < 30
 
 
+def _not_believed(ctx, rf: dict) -> str:
+    """Why strong signals on the whole band are no disturbance, "" when they may be one. The
+    same rule as in the ear check and the jamming alarm: when the Wi-Fi goes on as always, or
+    the two radios do not agree, it is something at the box itself."""
+    if not _radio_on(ctx.config):
+        return ""
+    frames, heard = rf["wifi_frames_seen"], rf["heard_seconds"]
+    # The board's counter goes on in the gaps, so only a time without gaps gives a rate.
+    rate = frames / heard if frames and heard and heard >= .9 * rf["window_seconds"] else None
+    usual = hearing.usual_rate(history.diary(ctx.config, _now() - 86400))
+    said = hearing.sweep(ctx.store.get("rf.sweeps") or [], None, rate, usual)
+    return said.words if said.believe is False and said.kind in ("everywhere", "differ") else ""
+
+
 def _coverage_notes(rf: dict, got: _Reading, lab: _Lab, occ: Occupancy) -> List[str]:
     """What this run could NOT see, in plain words."""
     air = got.air
@@ -1879,6 +1935,8 @@ def _coverage_notes(rf: dict, got: _Reading, lab: _Lab, occ: Occupancy) -> List[
         notes.append(f"The bridge's record from before {rf['overwritten_before']} was "
                      "overwritten by newer lines. The attacks reported in that time were kept, "
                      "everything else about it is unknown.")
+    if doubt := rf.pop("band_doubt", ""):
+        notes.append(doubt)
     known, heard = rf["window_seconds"] - lost, rf["heard_seconds"]
     if heard is not None and air.frames and known - heard > _GAP:
         notes.append(f"The sensor was silent for {known - heard} of {known} seconds; "

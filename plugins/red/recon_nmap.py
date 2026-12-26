@@ -71,6 +71,7 @@ from core.module import Module, Manifest
 from core.nse import (SCRIPT_CRASHED, already_reported, checks_vuln, judge, record_verdict,
                       says_nothing, script_failed, verdicts)
 from core.oui import is_small_device, maker_for
+from core.radio import link
 from core.registry import register
 from core.schema import Severity, run_networks
 
@@ -4005,6 +4006,9 @@ class ReconNmap(Module):
                 "stopped_answering": list(ctx.store.get("recon.stopped_answering") or []),
                 "restored_ports": int(getattr(self, "_stage3_restored", 0) or 0),
                 "wireless": bool(plan.get("wireless")),
+                # how well the appliance itself was connected; None over a cable
+                "wifi_dbm": link.here() if getattr(ctx.config, "radio_enabled", True) is not False
+                            else None,
                 "stopped": bool(self._was_stopped),
                 "interfaces": (camp.interfaces() if camp is not None else []),
                 "rescans": list(prev.get("rescans") or []),

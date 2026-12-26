@@ -65,7 +65,7 @@ web_audit:
 # time), ranked KEV -> EPSS -> CVSS. With triggers on (default) any recon workflow
 # already chains into vuln_match; this is the explicit end-to-end demo.
 vuln_audit:
-  description: "Finds hosts and services, checks the web ones and matches versions with known vulnerabilities. Names devices that were heard but did not answer."
+  description: "Finds hosts, services and web pages, matches known vulnerabilities, and names silent devices."
   without_radio: "Finds hosts and services, checks the web ones and matches versions with known vulnerabilities."
   profile: deep
   # Roll call comes early here: a silent device that answers late is then checked like any other.
@@ -112,7 +112,7 @@ deep_assessment:
 # intel + Suricata IDS + a bounded wired capture, all observe-only. Active
 # follow-ups on anything observed stay scope-locked (fail-closed).
 watch:
-  description: "Listens with Zeek, Suricata and a traffic capture, and tells what the radio guard heard since the last scan. Follow-up scans only reach hosts in your scope."
+  description: "Listens with Zeek, Suricata, a capture and the radio guard. Follow-up scans only reach hosts in your scope."
   without_radio: "Listens with Zeek, Suricata and a traffic capture. Follow-up scans only reach hosts in your scope."
   profile: standard
   steps: [blue.radio_guard, blue.passive_intel, blue.ids_monitor, blue.capture_tshark,
@@ -123,7 +123,7 @@ watch:
 # an adapter Wi-Fi scan, and the ESP sensor. Serialized via the interface
 # registry; a busy/absent adapter is skipped with a reason.
 wireless_survey:
-  description: "Listens to Wi-Fi and other 2.4 GHz radio with Kismet, the USB adapter and the ESP32 sensor, says how well each of them heard, and which of your own devices opened a hotspot."
+  description: "Listens to Wi-Fi and 2.4 GHz radio, says how well each ear heard, and finds hotspots of your own devices."
   without_radio: "Listens to Wi-Fi and other 2.4 GHz radio with Kismet, the USB adapter and the ESP32 sensor."
   profile: standard
   steps: [blue.radio_guard, blue.kismet_monitor, red.wifi_scan, blue.esp_sensor,
@@ -168,6 +168,6 @@ roll_call:
 # Radio check — everything the box can tell by listening alone. It needs no target, asks no
 # device, and does not use the USB adapter, so it takes about a minute.
 radio_check:
-  description: "Only listens, about a minute: what the sensor board heard since the last scan, how well it hears, and what sends on 2.4 GHz."
+  description: "Only listens, about a minute: what the sensor board heard, how well it hears, what sends on 2.4 GHz."
   steps: [blue.radio_guard, blue.esp_sensor, blue.reach_test, blue.ear_check,
           ml.air_recogniser, blue.jam_check]

@@ -121,8 +121,8 @@ def _names(asset: dict) -> List[dict]:
 
 
 def _method_label(token: str) -> str:
-    from core.hostdisc import METHOD_LABELS
-    return METHOD_LABELS.get(token, token.replace("-", " ").replace("_", " "))
+    from core.hostdisc import FOUND_LABELS
+    return FOUND_LABELS.get(token, token.replace("-", " ").replace("_", " "))
 
 
 def _found_by(asset: dict, scanned: bool) -> List[str]:

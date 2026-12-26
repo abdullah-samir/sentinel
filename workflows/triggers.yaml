@@ -87,6 +87,8 @@ rules:
   # (batch), and at most max_fanout such runs happen, so a handful of quiet devices
   # costs minutes instead of a full deep scan each. ACTIVE, so the P1 scope-lock
   # (fail-closed) is a second gate: an out-of-scope observed host is never probed.
+  # The roll call (blue.roll_call) leaves such facts too, for hosts that it has heard on the
+  # own Wi-Fi and that answered when they were asked once more.
   # Enrichment category `passive_feed`, on from `standard` up: a listening workflow that
   # names no depth has it too, unless SENTINEL_PROFILE is `quick`.
   - id: recon-discovered-host

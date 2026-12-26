@@ -26,6 +26,14 @@ def names(d: known.Device) -> Tuple[str, str]:
     return device_names.clean(d.name) if named else "", device_names.clean(what)
 
 
+def _written(config) -> int:
+    """When the places were last written down, 0 for never: the time stamp of their file."""
+    try:
+        return places.path(config).stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 def _number(ip: str) -> Tuple[int, int]:
     try:
         address = ipaddress.ip_address(ip)
@@ -55,8 +63,9 @@ class FindList:
         addition, mono = self._box.board.addition, self._box.mono()
         listening = bool(addition and addition.on) and heard.at is not None \
             and mono - heard.at <= ROSTER_S
-        made_of = (book, home, heard.at, listening)
-        if self._made_of and all(a is b for a, b in zip(made_of, self._made_of)):
+        made_of = (book, home, heard.at, listening, _written(self._box.config))
+        if self._made_of and made_of[-1] == self._made_of[-1] and all(
+                a is b for a, b in zip(made_of[:-1], self._made_of)):
             return
         stand = places.places(self._box.config)
         on_air = any(d.air for d in book.devices)

@@ -28,7 +28,7 @@ BEFORE = {
                       "blue.device_enrich", "red.detect", "red.nse_enum", "red.vhost_enum",
                       "blue.vuln_match", "red.cve_verify", "blue.kismet_monitor",
                       "red.wifi_scan", "blue.capture_tshark", "blue.esp_sensor"]}
-RADIO_WORDS = ("radio guard", "heard but did not answer", "how well", "hotspot")
+RADIO_WORDS = ("radio guard", "silent devices", "how well", "hotspot")
 
 
 def _steps(config) -> dict:
