@@ -41,6 +41,7 @@ EVERY = 1.0                                # seconds from one question to the ne
 FLOW, HEARD = 120, 300                     # tenths of a second that are shown: 12 s and 30 s
 RATE = 3.0                                 # seconds over which the sweeps are counted
 EACH = 0.2                                 # single sweeps that need longer than this are no gain ...
+PAUSED = 1.2
 WHOLE, WHOLE_MOST = 10.0, 60.0             # ... so for so long whole ones are asked for; longer
 #                                            when the next try is no better
 SPARED = 600.0                             # the board suffers: so long the picture is slow
@@ -82,7 +83,8 @@ class AirPart(Part):
         self._ticket = 0                       # of the open question; an older one is void
         self._asked = self._next = 0.0
         self._trouble = ""                     # why the last question gave no row: AGAIN's keys
-        self._bad = 0                          # answers in a row that could not be used
+        self._bad = 0                          # answers in a row that could not be used ...
+        self._lost = 0                         # ... and that did not come
         self._well = 0.0                       # when a row came, or none could have come
         self._named = 0.0                      # when names were possible, or no rows were
         self._ticked = 0.0
@@ -239,7 +241,7 @@ class AirPart(Part):
         self._started = self._ticked = self._named = mono
         self.watch.begin(mono)
         self._void()
-        self._next, self._well, self._trouble, self._bad = mono, mono, "", 0
+        self._next, self._well, self._trouble, self._bad, self._lost = mono, mono, "", 0, 0
         self._restarts, self._restarts_now = self.box.board.restarts, 0
         self._restarted, self._drops, self._lates = False, 0, 0
         self._dropped = self._up = None
@@ -269,7 +271,7 @@ class AirPart(Part):
             return
         self._restarted = True
         self._void()
-        self._next, self._well, self._trouble, self._bad = mono, mono, "", 0
+        self._next, self._well, self._trouble, self._bad, self._lost = mono, mono, "", 0, 0
 
     # ------------------------------------------------------------------------- one row
     def _blocked(self) -> str:
@@ -325,8 +327,11 @@ class AirPart(Part):
             return
         self._asking, mono = False, self.box.mono()
         if frame is None:
-            self._failed("in use" if "in use" in why else "busy" if "busy" in why
-                         else "no answer")
+            trouble = "in use" if "in use" in why else "busy" if "busy" in why else "no answer"
+            self._lost += trouble == "no answer"
+            if self._lost == 1 and self._passes == 1:
+                return                             # one line of thousands got lost: ask again
+            self._failed(trouble)
             return
         if self._blocked():                        # a scan has begun meanwhile
             return
@@ -340,7 +345,7 @@ class AirPart(Part):
             elif self._bad >= BROKEN:
                 self._failed("no answer")
             return
-        self._trouble, self._bad, self._restarted = "", 0, False
+        self._trouble, self._bad, self._lost, self._restarted = "", 0, 0, False
         self._well, self._row_since_beat = mono, True
         self._answers.append(mono)
         self.flow.add(text(row), mono, mono - self._asked)
@@ -354,8 +359,10 @@ class AirPart(Part):
 
     def _count_ten(self, mono: float) -> None:
         """When the band is full an answer is long, and another feature may want the radios as
-        well: then ten single sweeps take too long to be one row."""
-        since, count = self._ten if self._ten[1] else (self._asked, 0)
+        well: then ten single sweeps take too long to be one row. A pause in which nobody might
+        ask (the board sends a proof, 1.5 s) says nothing about that."""
+        paused = len(self._answers) > 1 and self._asked - self._answers[-2] > PAUSED
+        since, count = self._ten if self._ten[1] and not paused else (self._asked, 0)
         self._ten = (since, count + 1)
         if mono - since > max(0.5, EACH * (count + 1)):
             self._whole_until, self._whole = mono + self._whole, min(2 * self._whole, WHOLE_MOST)

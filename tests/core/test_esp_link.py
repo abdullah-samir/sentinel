@@ -689,6 +689,32 @@ def test_unanswered_command_times_out_and_unblocks_the_queue(tmp_path):
     assert d.sent == ["status", "diag"]
 
 
+def test_a_lost_answer_to_a_single_sweep_is_given_up_soon(tmp_path):
+    """The live picture asks ten times a second: one lost line must not end it for long."""
+    d, said = Device(tmp_path).up(), []
+    for command, seconds in (("scan 1", 3.2), ("scan 10", 12.6)):
+        assert d.pub.ask(command, lambda *answer: said.append(answer))
+        d.clock.t += seconds - 0.2
+        d.pub.tick()
+        assert said == [] and not d.pub.ask("scan 1", None)
+        d.clock.t += 0.2
+        d.pub.tick()
+        assert said.pop()[0] is False
+
+
+def test_the_answers_for_the_radio_features_are_not_recorded_and_not_even_written_down(
+        tmp_path, monkeypatch):
+    d, said, lines = Device(tmp_path).up(), [], []
+    real = L._line
+    monkeypatch.setattr(L, "_line", lambda record: lines.append(record) or real(record))
+    for _ in range(20):
+        assert d.pub.ask("scan 1", lambda *answer: said.append(answer))
+        d.pub.frame({"t": "scan_result", "passes": 1})
+    assert len(said) == 20 and all(ok for ok, _, _ in said) and lines == []
+    d.pub.frame({"t": "scan_result", "passes": 1})             # nobody here has asked for this
+    assert len(lines) == 1
+
+
 @pytest.mark.parametrize("passes,command,kind", [
     (50, "scan 50", "result"), (1, "scan 50", "other"), (200, "scan 50", "other"),
     (7, "scan", "result"),                                     # nothing particular was asked for
