@@ -6,7 +6,7 @@
 //
 //   lines RECORDING [MS:COMMAND ...]      e.g.  lines home.air "0:guard own 00:00:5E:00:53:01"
 //   lines read                            typed text on standard input: what the board makes of it,
-// one line for each command: number of the verb, address or "-"
+// one line for each command: number of the verb, address or numbers of lines or "-"
 //
 // Time is the recording's. The sleeping, the lock and the driver are not in it: those are the
 // emulator's part.
@@ -19,7 +19,7 @@ using namespace guard;
 static Radio radio; static Talk talk; static Pace pace;
 static bool waves_wanted; static uint32_t status_ms; static bool status_wanted = true;
 static uint32_t skew;                 // the ticks begin here, the uptime at 0
-static Crowd crowd; static Everybody all; static Shape shapes[512];
+static Crowd crowd; static Everybody all; static Shape shapes[320]; static Sample raws[96];
 static bool everybody; static uint32_t everybody_ms;
 
 static uint64_t up(uint32_t now) { return now - skew; }
@@ -49,10 +49,11 @@ static void obey(const std::string& text, uint32_t now) {
     if (everybody) return;
     everybody = waves_wanted = true;
     crowd.begin(now);
-    all.begin(&crowd, shapes, 512, now);
+    all.begin(&crowd, shapes, 320, raws, 96, now);
     radio.crowd = &crowd;
     talk.all = &all;
   }
+  if (c.verb == Verb::BEAM && everybody) all.aim(c.line, c.many, now);
   if (c.verb == Verb::WAVES_OFF) {
     everybody = false;
     radio.crowd = nullptr;
@@ -70,12 +71,14 @@ static void waves(const AirFrame& f, const uint8_t* bytes, uint32_t now, uint32_
   static int noise = 0; int8_t iq[128];
   for (int i = 0; i < 64; i++) {
     const int bend = ((i < 32 ? i : i - 64) + 32 + f.shape * 3) % 64;
-    iq[2 * i] = 0;
-    iq[2 * i + 1] = static_cast<int8_t>(40 + (bend < 32 ? bend : 64 - bend) + noise % 2);
+    const int size = 40 + (bend < 32 ? bend : 64 - bend) + noise % 2, turn = (i + f.shape) & 3;
+    iq[2 * i] = static_cast<int8_t>(turn == 0 ? size : turn == 1 ? -size : 0);
+    iq[2 * i + 1] = static_cast<int8_t>(turn == 2 ? size : turn == 3 ? -size : 0);
   }
   noise++; iq[0] = iq[1] = iq[2] = iq[3] = 77;
   if (f.flags & 4) { if (radio.crowd) crowd.tally.broken++; return; }
-  if (radio.crowd) crowd.wave(stamp, f.rssi, iq, 128, true);
+  if (radio.crowd) crowd.wave(stamp, f.rssi, iq, 128, true, static_cast<uint8_t>(20 + f.shape),
+                              static_cast<int8_t>(5 - f.shape));
   radio.waves_in(bytes, f.sig_len, f.flags & 1, f.rssi, now, iq, 128, true);
 }
 
@@ -148,6 +151,11 @@ static int read_typed() {
     if (!ear.feed(&b, 1)) continue;
     const Command got = read_command(text, ear.next(text));
     printf("%d ", static_cast<int>(got.verb));
+    if (got.many) {
+      for (int i = 0; i < got.many; i++) printf("%s%d", i ? "," : "", got.line[i]);
+      puts("");
+      continue;
+    }
     if (!got.named) { puts("-"); continue; }
     for (int i = 0; i < 6; i++) printf("%s%02X", i ? ":" : "", got.mac[i]);
     puts("");
@@ -176,7 +184,7 @@ int main(int count, char** word) {
         = static_cast<uint32_t>(strtoul(w.c_str() + 5, nullptr, 0));
     else typed.emplace(static_cast<uint32_t>(strtoul(w.c_str(), nullptr, 10)), w.substr(cut + 1));
   }
-  radio.clear(20261225); talk.begin(radio, skew);
+  radio.clear(20261225); talk.begin(radio, skew); talk.calm = true;
   size_t at = 12; uint64_t due = 0; uint32_t end = 0;
   auto frame = [&] { return reinterpret_cast<const AirFrame*>(&tape[at]); };
   if (at < tape.size()) due = frame()->gap_us;
@@ -197,7 +205,7 @@ int main(int count, char** word) {
     }
     hear(some, now);
     if (everybody && now - everybody_ms >= 20000) obey("guard waves off", now);
-    if (everybody) all.gather();
+    if (everybody) all.gather(now, up(now), talk.quick_line);
     if (ms % 10 == 0 && radio.wave_on) talk.moving.gather(radio);
     if (ms % 10 == 0) { talk.temp = 53; talk.listen(radio, now, true, 6, 7); }
     speak(now);

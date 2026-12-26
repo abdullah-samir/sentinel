@@ -102,14 +102,17 @@ constexpr uint32_t INSIDE_8BIT = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 struct Room { Radio radio; Talk talk; };      // everything big, taken at the first `guard on`
 static_assert(sizeof(Room) <= 20480, "it has to fit into the largest free piece easily");
 
-// What `guard waves on` takes: this, and behind it as many samples as fit. 512 are enough for 60
-// devices with eight samples a second each; with fewer the last second is a little shorter when
-// much is going on. The old program keeps at least 64 KB, else we do without.
+// What `guard waves on` takes: this, and behind it up to PORTIONS times so many samples, as shapes
+// for our own scores and raw for the Pi. 320 shapes are enough for 40 devices with eight samples
+// a second each; with fewer the last second is a little shorter when much is going on. 96 raw ones
+// are half a second of what the faster line can carry, and older ones are worth nothing. The old
+// program keeps at least 64 KB, else we do without.
 struct Hall { Crowd crowd; Everybody all; };
-constexpr int SHAPES_MOST = 512, SHAPES_STEP = 128;
+constexpr int PORTIONS = 4, SHAPES_EACH = 80, RAWS_EACH = 24;
+constexpr uint32_t PORTION = SHAPES_EACH * sizeof(Shape) + RAWS_EACH * sizeof(Sample);
 constexpr uint32_t FREE_TO_KEEP = 65536, WAVES_MS = 20000;    // `guard waves on` lasts so long
-static_assert(sizeof(Hall) + SHAPES_MOST * sizeof(Shape) <= 45056 && !(sizeof(Hall) % 4),
-              "the waves of everybody");
+static_assert(sizeof(Hall) + PORTIONS * PORTION <= 43008 && !(sizeof(Hall) % 4) &&
+              PORTIONS * RAWS_EACH < 256, "the waves of everybody");
 
 struct Shared {                               // what the callback needs, in one piece: so its code
   wifi_promiscuous_cb_t volatile old_cb;      // finds all of it from one address
@@ -149,6 +152,7 @@ void wake() { if (task) xTaskNotifyGive(task); }
 SemaphoreHandle_t lock;
 portMUX_TYPE line_lock = portMUX_INITIALIZER_UNLOCKED;        // for the words below
 volatile uint32_t writers;                    // old writers at work now
+volatile uint32_t written;                    // how often one of them was done
 volatile bool line_end = true;                // the last byte of the old program ended a line
 volatile bool ours;                           // a line of ours goes out
 volatile bool gave_up;                        // somebody has waited for its end in vain
@@ -170,14 +174,16 @@ void leave(const void* from = nullptr, int n = 0) {
   portENTER_CRITICAL_SAFE(&line_lock);
   if (n > 0) line_end = end;
   writers = writers - 1;
+  written = written + 1;
   portEXIT_CRITICAL_SAFE(&line_lock);
 }
 
+void take_waves();
 struct Port {                                 // what say() needs, for our own lines
   uint32_t now() { return ticks(); }
   void rest(uint32_t ms) {                    // only a few wave samples can wait
     if (room && room->radio.wave_on) room->talk.moving.gather(room->radio);
-    if (room && room->talk.all) room->talk.all->gather();
+    take_waves();
     vTaskDelay(ms);
   }
   bool take(uint32_t ms) { return xSemaphoreTake(lock, ms) == pdTRUE; }
@@ -241,6 +247,17 @@ Pace pace;
 bool fast, sure;                              // fast now; and the Pi was heard at this speed
 bool tell_speed;                              // a guard_line is due
 uint32_t fast_ms;                             // when the Pi last asked for it
+
+// The samples of the Wi-Fi task become ours: often, because only some thirty can wait.
+void take_waves() {
+  if (room && room->talk.all) room->talk.all->gather(ticks(), uptime(), fast && sure);
+}
+// Has the old program written nothing for a moment?
+bool calm(uint32_t now) {
+  static uint32_t seen, last_ms;
+  if (written != seen || writers) { seen = written; last_ms = now; }
+  return now - last_ms >= CALM_MS;
+}
 
 void change_speed(bool to_fast) {
   const uint32_t from = to_fast ? USUAL_BAUD : FAST_BAUD, to = to_fast ? FAST_BAUD : USUAL_BAUD;
@@ -401,6 +418,12 @@ GUARD_FAST void on_frame(void* buf, wifi_promiscuous_pkt_type_t type) {
     look(static_cast<const wifi_promiscuous_pkt_t*>(buf), static_cast<int>(type), ms);
 }
 
+// The two gains that the receiver had set for a frame. The chip writes them into words that the
+// system's header calls reserved; Espressif's own tools for such waves name these two bytes
+// (esp-csi, wifi_pkt_rx_ctrl_phy_t: the same for S3 and C3), and the library here hands them on
+// untouched. We only read them. Whether they make sense on the board only the board can say.
+constexpr int FFT_AT = 22, AGC_AT = 23;
+
 // The wave of a frame comes before the frame itself, in the same task, with the same time stamp.
 GUARD_FAST void on_wave(void*, wifi_csi_info_t* d) {
   if (!d || !d->hdr || !d->buf) return;
@@ -413,9 +436,11 @@ GUARD_FAST void on_wave(void*, wifi_csi_info_t* d) {
     if (d->rx_ctrl.rx_state) {                // a damaged end: nobody knows whose it was
       if (radio.crowd) radio.crowd->tally.broken++;
     } else {
+      const uint8_t* head = reinterpret_cast<const uint8_t*>(&d->rx_ctrl);
       if (radio.crowd)
         radio.crowd->wave(d->rx_ctrl.timestamp, static_cast<int8_t>(d->rx_ctrl.rssi), d->buf,
-                          d->len, d->first_word_invalid);
+                          d->len, d->first_word_invalid, head[AGC_AT],
+                          static_cast<int8_t>(head[FFT_AT]));
       radio.waves_in(d->hdr, static_cast<int>(d->rx_ctrl.sig_len),
                      static_cast<uint8_t>(d->rx_ctrl.sig_mode),
                      static_cast<int8_t>(d->rx_ctrl.rssi), xTaskGetTickCount(), d->buf,
@@ -580,14 +605,17 @@ uint32_t hall_ms;                             // when they were asked for last
 
 bool open_hall(uint32_t now) {
   const uint32_t free = heap_caps_get_free_size(INSIDE_8BIT);
-  for (int many = SHAPES_MOST; many && !hall; many -= SHAPES_STEP) {
-    const uint32_t size = sizeof(Hall) + static_cast<uint32_t>(many) * sizeof(Shape);
-    if (free < FREE_TO_KEEP + size) continue;
-    hall = static_cast<Hall*>(heap_caps_malloc(size, INSIDE_8BIT));
-    if (hall) hall->all.begin(&hall->crowd, reinterpret_cast<Shape*>(hall + 1), many, now);
+  int many = PORTIONS + 1;
+  while (!hall && --many) {
+    const uint32_t size = sizeof(Hall) + static_cast<uint32_t>(many) * PORTION;
+    if (free >= FREE_TO_KEEP + size)
+      hall = static_cast<Hall*>(heap_caps_malloc(size, INSIDE_8BIT));
   }
   if (!hall) return false;
+  Sample* raws = reinterpret_cast<Sample*>(hall + 1);
   hall->crowd.begin(now);
+  hall->all.begin(&hall->crowd, reinterpret_cast<Shape*>(raws + many * RAWS_EACH),
+                  many * SHAPES_EACH, raws, many * RAWS_EACH, now);
   room->talk.all = &hall->all;
   quietly([] { room->radio.crowd = &hall->crowd; });
   return true;
@@ -760,6 +788,7 @@ void obey(const Command& c, uint32_t now) {
       refused = nullptr;
       if (hall) { end_hall(); if (standing) set_filters(); }
       break;
+    case Verb::BEAM: if (hall) hall->all.aim(c.line, c.many, now); break;
     case Verb::QUICK: if (on) room->talk.quick(room->radio, now); break;
     case Verb::FAST: if (on) ask_for_fast(now); break;
     case Verb::SLOW: fast_ms = now - FAST_MS; break;          // look_after_the_speed() does it
@@ -860,7 +889,7 @@ void housekeeping(uint32_t now) {
   look_after_the_driver(now);
   ask_the_driver(now);
   if (radio.wave_on) room->talk.moving.gather(radio);
-  if (hall) hall->all.gather();
+  take_waves();
   feel(now);
   room->talk.temp = warmth;
   room->talk.listen(radio, now, hearing, channel, complete(filter_now(), ctrl_now()));
@@ -924,16 +953,21 @@ void status_told(uint32_t now, uint32_t as_it_was) {
 
 // Says at most one line. Returns how long our task may sleep.
 uint32_t speak(uint32_t now) {
-  // While everybody's waves come some hundred samples a second want to be taken over.
-  const uint32_t longest_sleep = !on ? 1000 : hall ? 10 : 50;
+  // While everybody's waves come some hundred samples a second want to be taken over. And they may
+  // go out soon after the old program has become silent.
+  const bool still = calm(now), waves_go = hall && fast && sure;
+  const uint32_t longest_sleep = !on ? 1000 : waves_go && !still ? CALM_MS : hall ? 10 : 50;
   if (!port.ready()) return on ? 50 : SETTLED_MS;             // no line to talk on yet
   uint32_t wait = pace.wait(now);
   Say extra = Say::NOTHING;                   // the faster line may have room for another one
-  if (on) room->talk.quick_line = fast && sure;
-  if (wait && hall && fast && sure) {
-    wait = pace.wait(now, true);
-    if (!wait) extra = room->talk.extra(room->radio, now);
-    if (extra == Say::NOTHING) wait = pace.wait(now);
+  if (on) {
+    room->talk.quick_line = fast && sure;
+    room->talk.calm = still;
+  }
+  if (wait && waves_go) {
+    const uint32_t gap = pace.wait(now, true);
+    if (gap) wait = gap;
+    else if ((extra = room->talk.extra(room->radio, now)) != Say::NOTHING) wait = 0;
   }
   if (wait) return wait < longest_sleep ? wait : longest_sleep;
 

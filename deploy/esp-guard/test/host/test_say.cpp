@@ -34,11 +34,13 @@ struct Line {                          // the chip's side
   }
 };
 
-struct Piece { double at_us; std::string text; };   // the old program wants to write this then
+// The old program wants to write this then. done_by: without us all of its answer is out by then.
+struct Piece { double at_us; std::string text; double done_by = 0; };
 static Line line; static double now_us;             // our task's clock
 static std::vector<Piece> old_side; static size_t next_old;
 static double waited_most, waited_all; static long waited_count;
 static double old_ready;                            // its last write has returned then
+static double held_most;                            // so much later was an answer out
 // From may() on, when it said yes, until give() no old write begins (guard.cpp: enter()).
 static bool claimed; static double claim_ended;
 static double wire_before, ours_to;                 // the old bytes, and then ours, have gone out
@@ -56,6 +58,7 @@ static void old_until(double until) {               // the old program runs, unl
     waited_count++;
     old_ready = line.write(std::max(wants, claim_ended), p.text.data(),
                            static_cast<int>(p.text.size()));
+    if (p.done_by > 0) held_most = std::max(held_most, line.free_at - p.done_by);
     next_old++;
   }
 }
@@ -197,6 +200,39 @@ static void changes(const char* name, double seconds, bool busy) {
   CHECK(Port::sent.size() == said && line.baud == 9600);
 }
 
+// The raw waves take nearly all of the faster line. An answer of the old program in forty lines still
+// comes in one go: at most one line of ours is before it and none is in between.
+static void raw_waves(bool answers) {
+  constexpr int BYTES = 378, LINES_OF_IT = 40;
+  constexpr double SECONDS = 60, FAST_BYTE_US = 1e7 / FAST_BAUD;
+  line = Line{}; line.baud = FAST_BAUD; Port::sent.clear(); Port port; Pace pace{};
+  pace.fast = true;
+  waited_most = waited_all = held_most = 0; waited_count = 0; claimed = false;
+  claim_ended = wire_before = ours_to = 0;
+  now_us = 0; old_side.clear(); next_old = 0; old_ready = 0;
+  const std::string text = std::string(108, 'a') + "\r\n";
+  const double all = static_cast<double>(text.size()) * LINES_OF_IT * FAST_BYTE_US;
+  for (double t = 2e5; answers && t < SECONDS * 1e6; t += 3e5 + roll(7000))
+    for (int i = 0; i < LINES_OF_IT; i++)
+      old_side.push_back({t + i * 1000, text, i + 1 < LINES_OF_IT ? 0 : t + all});
+  std::string ours(BYTES, 'g'); ours.back() = '\n';
+  size_t seen = 0; uint32_t last_ms = 0;
+  while (now_us < SECONDS * 1e6) {                            // as speak() in guard.cpp does it
+    const uint32_t ms = port.now();
+    if (next_old != seen || old_ready > now_us) { seen = next_old; last_ms = ms; }
+    const bool goes = ms - last_ms >= CALM_MS && !pace.wait(ms, true) &&
+                      say(port, pace, ours.data(), BYTES, Talk::patience(Say::RAW), true);
+    port.rest(goes ? 2 : 1);
+  }
+  const double a_second = static_cast<double>(Port::sent.size()) / SECONDS;
+  printf("  raw waves %-24s %5.1f lines a second; an old write waits at most %4.1f ms, an answer of "
+         "%.0f ms is out at most %4.1f ms later\n", answers ? "beside long answers" : "alone",
+         a_second, waited_most / 1000, all / 1000, held_most / 1000);
+  CHECK(waited_most <= (BYTES + 1) * FAST_BYTE_US, "%.0f us", waited_most);
+  CHECK(held_most <= (BYTES + 1) * FAST_BYTE_US + 1, "%.0f us", held_most);
+  CHECK(a_second > (answers ? 50 : 92) && a_second * BYTES <= FAST_BYTES_PER_S, "%.1f", a_second);
+}
+
 int main() {
   static_assert(LINE_LONGEST == 480 && BYTES_PER_S == 3000 && COMMAND_LONGEST == 47,
       "the design's numbers");
@@ -206,6 +242,8 @@ int main() {
   run("the clock's end (49.7 days)", 60, true, LINE_LONGEST, 4294967296.0 * 1000 - 30e6);
   run("half of it (24.8 days)", 60, true, LINE_LONGEST, 2147483648.0 * 1000 - 30e6);
   refusals();
+  raw_waves(false);
+  raw_waves(true);
   changes("the speed changes, quiet", 240, false);
   changes("the speed changes, busy", 240, true);
   return verdict("say");

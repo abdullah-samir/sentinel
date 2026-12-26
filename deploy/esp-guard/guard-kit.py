@@ -34,6 +34,7 @@ import termios
 import time
 import traceback
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -384,6 +385,7 @@ class Watch:
         self.live = 0                      # ... and so many have come
         self.latest = 0                    # ms, of the old heartbeats meanwhile
         self.waves: List[dict] = []        # what it says about the waves of everybody
+        self.raw: List[dict] = []          # ... and the waves themselves, on the faster line
         self.fast = False                  # the line is tried at another speed: what cannot be
         self.missed = False                # read is no fault, and a heartbeat may have been lost
 
@@ -417,6 +419,8 @@ class Watch:
             self.live += 1
         elif said.kind in ("guard_who", "guard_lines"):
             self.waves.append(said.frame)
+        elif said.kind == "guard_raw":
+            self.raw.append(said.frame)
         elif said.kind == "guard_beacons":
             self.rounds.append(said.frame)
 
@@ -1229,12 +1233,16 @@ class Work:
         """Ten seconds in which the line is four times as fast, as for a picture that moves, then
         back. The old program's heartbeat must come through before, meanwhile and afterwards. If the
         fast line does not work here, that is only noted: the board goes back by itself, and
-        Sentinel finds out by itself as well."""
+        Sentinel finds out by itself as well. The raw waves of everybody come here, too."""
         lines = beats = 0
+        self.watch.raw = []
+        if "waves" in (self.watch.guard or {}):
+            self.command(talk, "guard waves on")
         why = "the addition did not change the speed"
         self.watch.another_speed(True)
         if self.other_speed(talk, "guard fast", FAST):
             lines, beats = self.at_the_new_speed(talk)
+            talk.line.send("guard waves off")          # without it they end after 20 seconds
             why = ("nothing could be read at the new speed" if not lines else
                    "" if beats else "no heartbeat of your program came through")
             if not self.other_speed(talk, "guard slow", USUAL):
@@ -1244,16 +1252,20 @@ class Work:
             talk.hear(12)                              # by then it has gone back by itself
         self.watch.another_speed(False)
         self.settle(talk)
+        self.folder.log(f"the raw waves on it: {raw_waves(self.watch.raw)}")
         self.folder.log(f"the line four times as fast for {FAST_FOR} seconds: "
                         + (f"no, {why}. Sentinel then stays at the usual speed" if why else
                            f"works, {lines} lines, {beats} of them heartbeats of the old program"))
 
     def at_the_new_speed(self, talk: b.Talk) -> Tuple[int, int]:
         """(lines that could be read, heartbeats among them). The board speaks first: what the kit
-        said before that could arrive at the wrong speed."""
+        said before that could arrive at the wrong speed. In the second half the busiest line gets a
+        beam: more raw waves than the others."""
         heard = [s for s in talk.hear(1, lambda s: s.frame is not None) if s.frame is not None]
         lines, beats, end = 0, 0, b.now() + FAST_FOR
         while heard and b.now() < end:
+            if self.watch.raw and end - b.now() < FAST_FOR / 2:
+                talk.line.send(f"guard beam {busiest(self.watch.raw)}")
             talk.line.send("guard fast")               # each one is answered; without it the board
             heard = [s for s in talk.hear(1) if s.frame is not None]           # soon goes back
             lines += len(heard)
@@ -1286,6 +1298,34 @@ def set_speed(line: b.Line, baud: int) -> None:
     a = termios.tcgetattr(line.fd)
     a[4] = a[5] = getattr(termios, f"B{baud}")
     termios.tcsetattr(line.fd, termios.TCSANOW, a)
+
+
+def raw_rows(raw: Sequence[dict]) -> List[Tuple[float, list]]:
+    """(seconds since the board's start, row) of every raw wave, see core/radio/protocol.py."""
+    return [((number(f, "up") or 0) / 1000, row) for f in raw for row in f.get("w") or ()
+            if isinstance(row, list) and len(row) == 7]
+
+
+def busiest(raw: Sequence[dict]) -> int:
+    """The line of which most has come."""
+    many = Counter(row[1] for _, row in raw_rows(raw) if isinstance(row[1], int))
+    return many.most_common(1)[0][0] if many else 0
+
+
+def raw_waves(raw: Sequence[dict]) -> str:
+    """How many came, how many of the line with the beam, and whether the chip says its gains."""
+    rows = raw_rows(raw)
+    if not rows:
+        return "none"
+    start, end, line = rows[0][0], rows[-1][0], busiest(raw)
+    half = (start + end) / 2
+    first, second = ([row for at, row in rows if (at >= half) is later] for later in (False, True))
+    each = [f"{len(part)} ({sum(row[1] == line for row in part)} of the busiest line)"
+            for part in (first, second)]
+    gains = [sorted({row[k] for _, row in rows if isinstance(row[k], int)}) for k in (4, 5)]
+    said = " and ".join(f"{g[0]} to {g[-1]}" for g in gains if g) or "not said by the chip"
+    return (f"{each[0]} in the first {half - start:.1f} seconds, {each[1]} in the next, with a beam "
+            f"on that line; gains {said}")
 
 
 def share_heard(rounds: Sequence[dict]) -> Dict[str, Tuple[int, int, int]]:

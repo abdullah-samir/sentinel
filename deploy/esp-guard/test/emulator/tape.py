@@ -333,22 +333,27 @@ def everybody(seconds: float = 30.0, seed: int = 21, asked: float = 45, ends: bo
     return out
 
 
-def shape_told(shape: int) -> List[float]:
-    """What the board must make of the waves with this shape: the strength of each carrier, 80 is
-    the mean. As ``air.cpp`` and ``lines.cpp`` make them (without their very small unrest)."""
-    def size(carrier: int) -> int:
-        bend = (carrier + 32 + shape * 3) % 64
-        return 40 + (bend if bend < 32 else 64 - bend)
-    sizes = [size(c) for c in (*range(-26, 0), *range(1, 27))]
-    return [80 * x * len(sizes) / sum(sizes) for x in sizes]
+def wave_told(shape: int, unrest: int) -> bytes:
+    """What the board must say of a wave with this shape, byte for byte: the carriers -26 to -1 and
+    1 to 26. As ``air.cpp`` and ``lines.cpp`` make them, ``unrest`` is 0 or 1. The chip gives 64
+    carriers, 0 to 31 and then -32 to -1, and the first two of them are spoilt: so carrier 2
+    stands in the place of carrier 1, too."""
+    out = bytearray()
+    for i in (*range(38, 64), 2, *range(2, 27)):
+        bend = ((i if i < 32 else i - 64) + 32 + shape * 3) % 64
+        size = 40 + (bend if bend < 32 else 64 - bend) + unrest
+        pair = ((size, 0), (-size, 0), (0, size), (0, -size))[(i + shape) & 3]
+        out += bytes(n & 255 for n in pair)
+    return bytes(out)
 
 
-def sender_of(shape: Sequence[int]) -> str:
-    """Who has sent these waves? By their shape alone."""
-    def far(number: int) -> float:
-        return sum(abs(a - b) for a, b in zip(shape, shape_told(number)))
-    best = min(range(len(SENDERS) * MOVES), key=far)
-    return SENDERS[best // MOVES] if far(best) < 52 * 1.5 else "nobody"
+def gains(shape: int) -> List[int]:
+    """The two gains that came with it: another shape, other gains."""
+    return [20 + shape, 5 - shape]
+
+
+_SHAPE_OF = {wave_told(shape, unrest): shape
+             for shape in range(len(SENDERS) * MOVES) for unrest in (0, 1)}
 
 
 def misnamed(lines: Iterable[dict]) -> List[str]:
@@ -365,8 +370,12 @@ def misnamed(lines: Iterable[dict]) -> List[str]:
         for row in line["l"] if line["t"] == "guard_lines" else ():
             if row[0] not in who:
                 bad.append(f"the number {row[0]} is used before it was told")
-        for row in line["w"] if line["t"] == "guard_shape" else ():
-            named, by = who.get(row[1], [0, "", None, 0]), sender_of(base64.b64decode(row[4]))
+        for row in line["w"] if line["t"] == "guard_raw" else ():
+            shape = _SHAPE_OF.get(base64.b64decode(row[6]))
+            if shape is None or row[4:6] != gains(shape):
+                bad.append(f"not what the chip has given: {row}")
+                continue
+            named, by = who.get(row[1], [0, "", None, 0]), SENDERS[shape // MOVES]
             if named[1] != ("" if by == STRANGER else by):
                 bad.append(f"a wave of {by} stands at {named}")
             if (row[2] == "r") > (named[0] == named[2]) or (row[2] == "d" and named[0] == named[2]):

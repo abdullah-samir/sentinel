@@ -19,14 +19,14 @@ checksum is compared) and compiles the framework once.
 
 | step | what it shows |
 |---|---|
-| `host` | the logic alone, on this Pi, with checks for wrong memory accesses: every kind of frame at every length, floods, the proof rings against their rule, the command reader against a simple model, the longest wait of an old write (41.7 ms), also when the line changes its speed: no byte under way, silence afterwards; whose a wave is, in an invented air in which everybody waits for his turn, with receipts that get lost, frames that are not heard, repetitions, groups; weeks of listening, clocks that run over |
+| `host` | the logic alone, on this Pi, with checks for wrong memory accesses: every kind of frame at every length, floods, the proof rings against their rule, the command reader against a simple model, the longest wait of an old write (41.7 ms), also when the line changes its speed: no byte under way, silence afterwards; whose a wave is, in an invented air in which everybody waits for his turn, with receipts that get lost, frames that are not heard, repetitions, groups; weeks of listening, clocks that run over; the raw waves: byte for byte what the chip gave, with the gains and the time of their own frame, each one once, more of the lines with a beam and only while it lasts, the same share for all others, nothing while the old program speaks |
 | `joints` | the way in from outside: PlatformIO builds the stand-in, then once more with `join/join.py`; the project's folder and every old part stay as they are; `join/check.py` looks at the result |
 | `real` | the same with the real Wi-Fi library: every joint holds there too. This program is linked, not run |
 | `way` | what a usual frame runs through, noted by the emulator step by step: how many instructions, and how many pieces of the slow flash (none is allowed). The second witness beside `join/check.py`, which reads the program |
 | `compare` | the promise: 35 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off, and 100 times with the waves of everybody |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; our task stops in the middle of a line and the old program goes on |
-| `faults` | 30 mistakes planted on a copy: a test that cannot fail proves nothing |
+| `faults` | 37 mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
 
 A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must
@@ -43,7 +43,8 @@ Only the recordings are made by a clock that counts instructions (`compare.calm`
 - Wi-Fi reception, wave data, the native USB port, the nRF24 radios: the emulator has none of them. The invented driver
   behaves as the real one was *read* in its library, not as it was seen to run. That is also true for the order of waves and
   frames and for their equal time stamps. Whether the chip stamps a frame at its beginning or at its end stands nowhere: both
-  are played, and the addition finds it out by itself.
+  are played, and the addition finds it out by itself. The two gain bytes of the receiver are invented as well: that the chip
+  puts them there is what Espressif's own tools say.
 - What a wrong speed does to a line: the emulator's has none, every byte arrives. The stand-in watches the chip's divider and
   its queue instead (scene "another speed"), and `tests/radio/test_cable.py` plays both sides with rubbish on the line, bit by
   bit. The emulator also forgets which clock the line uses, so the fast speed is 230,400 there; the usual one is put back bit for bit.

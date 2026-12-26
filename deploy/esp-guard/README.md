@@ -46,11 +46,17 @@ Changed since then, and not yet on the real board:
   it can hear on its channel, not only those of the router. A device confirms each message with a
   short receipt that does not name its sender; the board knows him by the message just before it and
   by the time, and leaves out every receipt that it is not sure of. This takes about 40 KB of memory
-  while the radar is on, only when your program keeps 64 KB, and gives them back afterwards; the 1.3 KB
+  while the radar is on, only when your program keeps 64 KB, and gives them back afterwards; the 1.4 KB
   of new code are there all the time.
 
-**Still not proven:** whether the receipts really bring waves on this board and how many (`log.txt`
-says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
+- On the faster cable the board also sends these waves themselves, exactly as the chip measured them,
+  up to about 200 a second, each with its time and with the two gains that the receiver had set. The
+  Pi can ask for more samples of up to three lines (`guard beam`, for five seconds). What your program
+  says always goes first: a wave goes out only when your program has been silent for three
+  thousandths of a second. Nothing of the receiver is changed, its gains are only read.
+
+**Still not proven:** whether the receipts really bring waves on this board and how many, and whether
+the two gains make sense there (`log.txt` says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
 the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its
 temperature is (it said 39 to 45 °C). That is why a new version goes there on trial again.
 
@@ -145,7 +151,7 @@ card of the Pi dies.
 - `back`, `esptool`, `board.json` what the way back needs.
 - `log.txt`, `trial.txt` what was done, and what the board said during the trial. In `log.txt` stand
   also the numbers of every turn of the trial: how many frames, how many of them slow, the mean, what
-  came of the waves of everybody, and whether the faster cable works (if not, nothing is wrong: the
+  came of the waves of everybody and of the raw ones, and whether the faster cable works (if not, nothing is wrong: the
   usual speed stays). They can name
   files of your project, so do not show them to others. What the kit prints on the screen names
   nothing.

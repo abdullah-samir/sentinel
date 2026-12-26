@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import random
 import shutil
 import statistics
 import subprocess
@@ -289,7 +290,7 @@ def test_nor_when_half_of_all_is_not_heard(board, ends):
     for seed in range(4):
         frames = air.everybody(20, seed=seed, asked=120, ends=ends, unread=.5)
         lines, _ = _asked(board, frames, "3000:guard fast", "3500:guard fast")
-        assert sum(len(line["w"]) for line in lines if line["t"] == "guard_shape") > 500
+        assert sum(len(line["w"]) for line in lines if line["t"] == "guard_raw") > 1000
         assert air.misnamed(lines) == []
 
 
@@ -321,17 +322,83 @@ def test_the_lines_come_four_times_a_second_and_end_when_nobody_asks(waves):
     assert of(protocol.Status, said)[-1].waves is False
 
 
-def test_the_shapes_only_come_on_the_faster_line_and_never_too_many(waves):
+def test_the_raw_waves_only_come_on_the_faster_line_and_never_too_many(waves):
     _, lines, said = waves
-    shapes = of(protocol.Shapes, said)
-    at = [line.uptime_ms for line in shapes]
+    rows = of(protocol.Shapes, said)
+    at = [line.uptime_ms for line in rows]
     assert 15_000 <= at[0] < 15_200 and 19_800 < at[-1] <= 20_000
     size = sum(len(json.dumps(line, separators=(",", ":"))) + 1 for line in lines
-               if line["t"] == "guard_shape")
-    assert 40_000 < size <= 5.1 * 12_000
-    assert all(ago <= 550 for line in shapes for ago, *_ in line.rows)
-    everybody = Counter(row[1] for line in shapes for row in line.rows)
-    assert max(everybody.values()) < 5 * min(everybody[n] for n in _senders(said) if n >= 24)
+               if line["t"] == "guard_raw")
+    assert 80_000 < size <= 5.1 * 38_000
+    assert all(ago <= 510 for line in rows for ago, *_ in line.rows)
+
+
+def _on_the_air(frames):
+    """When each wave was sent, in milliseconds: by its sender's shape and the gains with it."""
+    at, out = 0, {}
+    for frame in frames:
+        at += frame.gap_us
+        if frame.shape is not None:
+            out.setdefault(tuple(air.gains(frame.shape)), []).append((at + frame.late_us) / 1000)
+    return out
+
+
+def test_every_raw_wave_is_told_once_and_with_the_time_when_it_was_on_the_air(waves):
+    """To a tenth of a millisecond, however late the board got it: only one shift for all of them,
+    because nobody can say how long the shortest way from the chip to us takes. (In the recording a
+    frame that is stamped at its end is heard before that: so the shift can be larger there.)"""
+    frames, _, said = waves
+    sent = _on_the_air(frames)
+    rows = [(line.uptime_ms - ago / 10, sent[agc, fft]) for line in of(protocol.Shapes, said)
+            for ago, _number, _how, _dbm, agc, fft, _iq in line.raw.rows]
+    near = [[t for t in times if abs(t - at) < 3] for at, times in rows]
+    shift = statistics.median(at - t[0] for (at, _), t in zip(rows, near) if len(t) == 1)
+    assert -2.5 < shift < .3
+    told = Counter()
+    for at, times in rows[len(rows) // 4:]:                          # first it learns the shift
+        around = [t for t in times if abs(at - shift - t) < .2]      # the same sender may have sent
+        assert around                                                # twice in so short a time
+        told[around[0], len(around)] += 1
+    assert len(rows) > 400 and all(n <= there for (_t, there), n in told.items())
+
+
+def test_the_shape_is_made_of_the_raw_wave_as_the_board_makes_its_own(board, tmp_path):
+    """The very code of the board beside that of the Pi, with the waves that can overflow, too."""
+    chance = random.Random(8)
+    some = [chance.randbytes(104) for _ in range(300)]
+    some += [bytes(104), b"\x80" * 104, b"\x80\x80" + bytes(102), b"\x7f" * 104, b"\x01" * 104]
+    some += [bytes(chance.choice((0, 1, 2, 255)) for _ in range(104)) for _ in range(50)]
+    source = tmp_path / "shape.cpp"
+    source.write_text(f"""#include "{ROOT}/deploy/esp-guard/src/guard_talk.h"
+        #include <stdio.h>
+        int main() {{ int8_t iq[104]; uint8_t out[52];
+          while (fread(iq, 1, 104, stdin) == 104) {{
+            guard::shape_of(iq, out); fwrite(out, 1, 52, stdout); }} }}""")
+    subprocess.run(["g++", "-std=c++17", "-O1", "-w", "-o", str(tmp_path / "shape"), str(source)],
+                   check=True)
+    said = subprocess.run([str(tmp_path / "shape")], input=b"".join(some), capture_output=True,
+                          check=True).stdout
+    assert said == b"".join(map(protocol.shape_of, some))
+
+
+def test_a_beam_brings_more_of_one_line_for_five_seconds(board):
+    """The router answers a hundred times a second; a line gets 33 without a beam."""
+    frames = air.everybody(16, asked=100, moving=(air.LAMP,))
+    lines, said = _asked(board, frames, "3000:guard fast", "3500:guard fast")
+    number = next(n for n, row in _senders(said).items() if row.mac == air.ROUTER)
+    more, _ = _asked(board, frames, "3000:guard fast", "3500:guard fast",
+                     f"6000:guard beam {number}")
+
+    def told(lines, start, end):
+        return sum(row[1] == number for line in lines if line["t"] == "guard_raw"
+                   for row in line["w"] if start <= line["up"] < end) / (end - start) * 1000
+
+    assert told(more, 6500, 11_000) > 1.4 * told(lines, 6500, 11_000)
+    assert abs(told(more, 12_000, 16_000) - told(lines, 12_000, 16_000)) < 6
+    scores = [[line["l"] for line in some if line["t"] == "guard_lines"] for some in (lines, more)]
+    assert sum(row[2] for row in sum(scores[0], []) if row[0] == number) == pytest.approx(
+        sum(row[2] for row in sum(scores[1], []) if row[0] == number), rel=.05)
+    assert air.misnamed(more) == []
 
 
 def test_ten_lines_a_second_tell_every_frame_once(evening):
@@ -420,7 +487,7 @@ def test_a_crowd_of_access_points_in_several_lines_calls_nobody_silent(board):
 # the commands
 # --------------------------------------------------------------------------- #
 VERBS = ("NONE STATUS ON OFF PROOF TRACK TRACK_OFF MOTION MOTION_OFF OWN KEEP NARROW "
-         "QUICK FAST SLOW WAVES WAVES_OFF").split()
+         "QUICK FAST SLOW WAVES WAVES_OFF BEAM").split()
 
 
 def understood(board, text):
@@ -442,6 +509,7 @@ def test_the_board_understands_every_command_of_the_pi(board):
                    protocol.command("own", mac): ("OWN", mac),
                    protocol.command("waves", "on"): ("WAVES", ""),
                    protocol.command("waves", "off"): ("WAVES_OFF", ""),
+                   protocol.command("beam", "12,3,87"): ("BEAM", "12,3,87"),
                    cable.COMMANDS[cable.FAST].decode().strip(): ("FAST", ""),
                    cable.COMMANDS[cable.USUAL].decode().strip(): ("SLOW", "")}
     assert understood(board, "\n".join(all_of_them) + "\n") == list(all_of_them.values())
@@ -452,7 +520,10 @@ def test_the_board_understands_every_command_of_the_pi(board):
 def test_what_the_pi_refuses_to_send_does_nothing_on_the_board(board):
     """But for the two commands that belong to the kit alone."""
     for line in ("guard", "guard nonsense", "guard track", "guard track FF:FF:FF:FF:FF:FF",
-                 "guard track 02:00:00:00:20", "guard motion on", "guard own off", "guard on now"):
+                 "guard track 02:00:00:00:20", "guard motion on", "guard own off", "guard on now",
+                 "guard beam", "guard beam 1,2,3,4", "guard beam 1,", "guard beam ,1",
+                 "guard beam x", "guard beam 0001", "guard beam 256", "guard beam -1",
+                 "guard beam 1 2"):
         assert not protocol.is_command(line)
         verb, mac = understood(board, line + "\n")[0]
         assert mac == "" and verb in ("NONE", "TRACK", "MOTION", "OWN"), line

@@ -50,7 +50,7 @@ CROWD = tuple(air.crowd(12000))
 SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
        "guard_proof", "wifi_roster", "guard_live", "guard_line")
-WAVES = ("guard_who", "guard_lines", "guard_shape")
+WAVES = ("guard_who", "guard_lines", "guard_raw")
 LOUD = "beat=700 det=60"
 # The chip loses what comes while its queue is full. The emulator does so only when asked to.
 LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")

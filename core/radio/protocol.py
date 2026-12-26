@@ -456,19 +456,20 @@ def _shapes(f: dict) -> Shapes:
     return Shapes(tuple(rows), _n(f, "up"))
 
 
-_SIGNED = tuple(range(128)) + tuple(range(-128, 0))
+_SQUARES = tuple((b - 256 if b > 127 else b) ** 2 for b in range(256))
 
 
 def shape_of(iq: bytes) -> bytes:
     """The strength of each carrier divided by the mean of all, 80 = 1.0: that takes out distance,
     gain and power. In whole numbers and step by step as ``shape_of`` on the board."""
-    v = [_SIGNED[b] for b in iq]
-    squares = [x * x + y * y for x, y in zip(v[::2], v[1::2])]
-    a = [math.isqrt(s << 16) if s < 32768 else 46341 for s in squares]       # in 1/256
+    v = [_SQUARES[b] for b in iq]
+    a = [math.isqrt(x + y << 16) if x + y < 32768 else 46341         # in 1/256
+         for x, y in zip(v[::2], v[1::2])]
     total = sum(a)
     if not total:
         return bytes(CARRIERS)
-    return bytes([min((n * (CARRIERS * 80) + total // 2) // total, 255) for n in a])
+    half = total // 2
+    return bytes([min((n * (CARRIERS * 80) + half) // total, 255) for n in a])
 
 
 def _raw(f: dict) -> Shapes:

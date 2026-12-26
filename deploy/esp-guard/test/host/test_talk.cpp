@@ -10,7 +10,7 @@
 using namespace guard;
 
 static Radio radio; static Talk talk; static char out[LINE_LONGEST + 1];
-static Crowd crowd; static Everybody all; static Shape shapes[512];
+static Crowd crowd; static Everybody all; static Shape shapes[320]; static Sample raws[96];
 static std::string text;                                  // the line that is being looked at
 
 struct Life {
@@ -60,9 +60,10 @@ static Totals live(const Life& l) {
   radio.crowd = l.waves ? &crowd : nullptr;
   if (l.waves) {
     crowd.begin(ms_of(now));
-    all.begin(&crowd, shapes, 512, ms_of(now));
+    all.begin(&crowd, shapes, 320, raws, 96, ms_of(now));
     talk.all = &all;
     talk.quick_line = pace.fast = l.fast;
+    talk.calm = true;
   }
   int number = 0, channel = 6;
   uint32_t slot = 0, half = 0;
@@ -110,13 +111,14 @@ static Totals live(const Life& l) {
       radio.waves_in(f.data(), static_cast<int>(f.size()) + 4, 1, -50, ms, iq, 128, true);
     }
     if (l.motion) talk.moving.gather(radio);
-    if (l.waves) all.gather();
+    if (l.waves) all.gather(ms, static_cast<uint64_t>(now), l.fast);
     talk.listen(radio, ms, hearing, static_cast<uint8_t>(channel), 7);
     if (l.quick && now - asked >= 8000) { talk.quick(radio, ms); asked = now; }
     const uint32_t most = l.waves ? 10 : 50;
     double sleep = talk.rest(ms, most);
     const Say extra = !pace.may(ms) && pace.may(ms, true) ? talk.extra(radio, ms) : Say::NOTHING;
-    if (!pace.may(ms) && extra == Say::NOTHING) sleep = std::min(most, pace.wait(ms));
+    if (!pace.may(ms) && extra == Say::NOTHING)               // as speak() in guard.cpp
+      sleep = std::min(most, pace.may(ms, true) || !l.fast ? pace.wait(ms) : pace.wait(ms, true));
     else {
       const int n = talk.next(radio, ms, static_cast<uint64_t>(now), false, out, extra);
       if (talk.what != Say::NOTHING) {
@@ -194,8 +196,8 @@ static void everybodys(const Life& l, const Totals& t) {
   };
   Life calm = l; calm.waves = false;
   const Totals before = live(calm);
-  printf("    lines %.2f a second, who %.2f, shapes %.1f; %.0f bytes a second without extra ones\n",
-      each(t, Say::LINES), each(t, Say::WHO), each(t, Say::SHAPES),
+  printf("    lines %.2f a second, who %.2f, raw lines %.1f; %.0f bytes a second without extra ones\n",
+      each(t, Say::LINES), each(t, Say::WHO), each(t, Say::RAW),
       static_cast<double>(t.usual) / seconds);
   printf("    the others, with and without: count %.3f %.3f, beacons %.3f %.3f, proof %.3f %.3f, "
       "roster %.3f %.3f, live %.2f %.2f\n", each(t, Say::COUNT), each(before, Say::COUNT),
@@ -211,8 +213,8 @@ static void everybodys(const Life& l, const Totals& t) {
     CHECK(each(t, s) >= each(before, s) * (l.fast ? .97 : .7), "%s: kind %d, %.2f of %.2f", l.name,
           static_cast<int>(s), each(t, s), each(before, s));
   if (l.fast && l.quick) CHECK(each(t, Say::LIVE) >= each(before, Say::LIVE) * .7, "%s", l.name);
-  CHECK(l.fast ? each(t, Say::SHAPES) > l.rate / 4 * .8 || each(t, Say::SHAPES) > 17
-               : !each(t, Say::SHAPES), "%s", l.name);
+  CHECK(l.fast ? each(t, Say::RAW) > l.rate / 2 * .8 || each(t, Say::RAW) > 80
+               : !each(t, Say::RAW), "%s", l.name);
 }
 
 static void look_at(const Life& l) {
@@ -221,7 +223,7 @@ static void look_at(const Life& l) {
   printf("  %-40s %4.0f bytes a second, at most %4ld in one; %ld lines lost\n", l.name,
       static_cast<double>(t.bytes) / seconds, t.worst, t.lost);
   CHECK(t.worst_usual <= 3360 + LINE_LONGEST, "%s", l.name);
-  CHECK(t.worst <= (l.fast ? 12000 : 3360) + LINE_LONGEST, "%s", l.name);
+  CHECK(t.worst <= (l.fast ? FAST_BYTES_PER_S + 1000 : 3360) + LINE_LONGEST, "%s", l.name);
   if (!l.lost
       && !l.deaf
       && !l.moves
@@ -233,7 +235,7 @@ static void look_at(const Life& l) {
   if (l.storm) CHECK(count(Say::PROOF) >= l.hours * 55 * 8 * (1 - l.lost * 3), "%s", l.name);
   else CHECK(count(Say::PROOF) == 0, "%s", l.name);
   if (l.waves) { everybodys(l, t); return; }
-  CHECK(!count(Say::WHO) && !count(Say::LINES) && !count(Say::SHAPES), "%s", l.name);
+  CHECK(!count(Say::WHO) && !count(Say::LINES) && !count(Say::RAW), "%s", l.name);
   if (!l.quick) { CHECK(count(Say::LIVE) == 0, "%s", l.name); return; }
   // Ten a second, and nobody else has fewer lines for it.
   Life calm = l; calm.quick = false;
@@ -435,7 +437,7 @@ static void back_after_it_was_pushed_out() {
 static void a_number_gets_another_owner() {
   radio.clear(6); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
   crowd.begin(clock_ms);
-  all.begin(&crowd, shapes, 512, clock_ms);
+  all.begin(&crowd, shapes, 320, raws, 96, clock_ms);
   radio.crowd = &crowd;
   talk.all = &all;
   radio.name_own(Mac(1).b);
@@ -446,7 +448,7 @@ static void a_number_gets_another_owner() {
       clock_ms += 39;                                     // and one more in hear()
       crowd.wave((clock_ms + 1) * 1000, -60, iq, 128, true);
       hear(data_frame(device, 1, true));
-      all.gather();
+      all.gather(clock_ms, clock_ms, false);
     }
   };
   auto line = [](int n) { text.assign(out, static_cast<size_t>(n)); return text; };
@@ -515,6 +517,7 @@ int main() {
   full.name = "... with tables full, storm, track, motion"; full.quick = true; look_at(full);
   quick.name = "... every 20th line cannot go out"; quick.lost = .05; look_at(quick);
   Life waves = l; waves.name = "everybody's waves"; waves.waves = true; look_at(waves);
+  waves.hours = full.hours = .3;                          // the raw waves are most of the work
   waves.name = "... on the faster line"; waves.fast = waves.quick = true; look_at(waves);
   full.name = "... all of it, and the tables full"; full.waves = true; look_at(full);
   full.name = "... on the faster line"; full.fast = true; look_at(full);

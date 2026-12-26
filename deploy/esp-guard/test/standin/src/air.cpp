@@ -129,12 +129,17 @@ void waves(const AirFrame& f, uint8_t* frame) {   // 64 pairs (imaginary, real),
     // A slow bend over the carriers that moves with `shape`, and a very small unrest.
     const int bend = (carrier + 32 + f.shape * 3) % 64;
     const int size = 40 + (bend < 32 ? bend : 64 - bend) + static_cast<int>(totals.waves % 2);
-    iq[2 * i] = 0; iq[2 * i + 1] = static_cast<int8_t>(size);
+    // Its phase makes a quarter of a turn from one carrier to the next.
+    const int turn = (i + f.shape) & 3;
+    iq[2 * i] = static_cast<int8_t>(turn == 0 ? size : turn == 1 ? -size : 0);
+    iq[2 * i + 1] = static_cast<int8_t>(turn == 2 ? size : turn == 3 ? -size : 0);
   }
   iq[0] = iq[1] = iq[2] = iq[3] = 77; // the first word is spoilt, and says so
   wifi_csi_info_t info = {};
   info.rx_ctrl = *rx; info.first_word_invalid = true; info.buf = iq; info.len = sizeof iq;
   if (f.flags & 4) info.rx_ctrl.rx_state = 65;
+  uint8_t* head = reinterpret_cast<uint8_t*>(&info.rx_ctrl);  // the two gains of the receiver
+  head[22] = static_cast<uint8_t>(5 - f.shape); head[23] = static_cast<uint8_t>(20 + f.shape);
   if (rx->sig_len >= 28) memcpy(info.mac, bytes + 10, 6);
   memcpy(info.dmac, bytes + 4, 6);
   info.hdr = bytes; info.payload = bytes + 24;

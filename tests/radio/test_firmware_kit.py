@@ -195,6 +195,7 @@ class Program:
         self.on_at = self.wide_at = began
         self.live_from, self.lives = -1e9, 0
         self.waves, self.told = 1e9, 0         # since when the waves of everybody are asked for
+        self.raws, self.beam = 0, -1           # lines with raw waves; the line that gets more
         self.next_speed = (1e9, USUAL)         # the line gets this speed then
         self.fast_until = 1e9
         self.alive, self.turns = True, -1      # the kit's turns: it switches on once before them
@@ -264,6 +265,13 @@ class Program:
                 self.say("Guru Meditation Error: Core  0 panic'ed (LoadProhibited).")
                 self.board.boot()
                 return
+        while self.on and self.board.speed == FAST and self.waves < 1e9 \
+                and self.raws < (self.board.t - self.waves) * 10:
+            self.raws += 1
+            wave = "A" * 139 + "="
+            self.say({"t": "guard_raw", "up": round(up * 1000),
+                      "w": [[12, 24, "d", -61, 40, -3, wave],
+                            [9, 24 if self.beam == 24 else self.raws % 5, "t", -55, 44, 2, wave]]})
         if up >= 0.4 + 30 * self.guards and not (self.rules.get("no_answer") and self.guards):
             self.guards += 1
             self.status()
@@ -341,6 +349,9 @@ class Program:
             self.live_from, self.lives = self.board.t, 0
         elif what == "waves" and self.on and not r.get("no_waves"):
             self.waves, self.told = self.board.t if words[1:] == ["on"] else 1e9, 0
+            self.raws = 0
+        elif what == "beam":
+            self.beam = int(words[1])
         elif what in ("fast", "slow") and not r.get("one_speed"):
             if what == "fast" and self.board.speed == FAST:
                 self.fast_until = self.board.t + 10
@@ -1207,6 +1218,22 @@ def test_the_faster_line_is_tried_and_noted(lab):
     trial = (lab.private / "trial.txt").read_text()
     assert trial.count('"baud": 460800') >= 2 and trial.count('"baud": 115200') == 2
     assert lab.boards[-1].speed == USUAL
+
+
+def test_the_raw_waves_on_the_faster_line_are_noted(lab):
+    said = lab.run()
+    assert lab.good, said
+    line = of_the_log(lab, "the raw waves on it")
+    first, of_it, second, of_it_then = map(int, re.search(
+        r"(\d+) \((\d+) of the busiest line\) in the first [\d.]+ seconds, "
+        r"(\d+) \((\d+) of the busiest line\) in the next", line).groups())
+    assert first > 50 and of_it / first < .65 and of_it_then / second > .75
+    assert "gains 40 to 44 and -3 to 2" in line
+
+
+def test_no_raw_waves_are_only_noted(lab):
+    lab.run(new={"no_waves": True})
+    assert lab.good and "the raw waves on it: none" in of_the_log(lab, "the raw waves")
 
 
 @pytest.mark.parametrize("rules, why", [

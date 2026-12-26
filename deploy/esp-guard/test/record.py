@@ -35,7 +35,7 @@ def waves(board: Path) -> bool:
         *typed("guard on", OWN, "guard waves on", f"play {len(ASKED)}", "rest 13000",
                "guard waves on", "guard fast", "guard fast", "rest 2000", "guard slow"), WAIT,
         *typed("guard waves off")], "beat=2000 det=400", ASKED,
-        ("guard_who", "guard_lines", "guard_shape")))
+        ("guard_who", "guard_lines", "guard_raw")))
     talk = compare.play(board, scene, True)
     bad = compare.judge_ours(scene, talk)
     if bad or not talk.finished:

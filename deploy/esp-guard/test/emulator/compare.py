@@ -368,16 +368,19 @@ def judge_waves(lines: List[dict], known: bool) -> List[str]:
     speed = USUAL
     for line in lines:
         speed = line.get("baud", speed)
-        if line["t"] == "guard_shape" and speed == USUAL:
-            return bad + ["a shape was told on the usual line"]
+        if line["t"] == "guard_raw" and speed == USUAL:
+            return bad + ["a raw wave was told on the usual line"]
     how = [line["how"] for line in lines if "how" in line]
     if not how or max(h[4] for h in how) < 50:
         bad.append(f"hardly any receipt was known by the frame before it: {how}")
-    if sum(len(line["w"]) for line in lines if line["t"] == "guard_shape") < 50:
-        bad.append("hardly any shape was told")
+    if sum(len(line["w"]) for line in lines if line["t"] == "guard_raw") < 50:
+        bad.append("hardly any raw wave was told")
     status = [line for line in lines if line["t"] == "guard_status"]
     if not any(s["waves"] for s in status) or status[-1]["waves"]:
         bad.append("it does not say when it measures everybody's waves")
+    free = [s["free"] for s in status if s["on"] and not s["waves"]]
+    if free and max(free) - free[-1] > 20000:                 # it takes 42 KB while it measures
+        bad.append(f"the memory for the waves did not come back: {free}")
     return bad
 
 

@@ -62,6 +62,9 @@ constexpr int EARLY = 12;                     // waves whose frame has not come 
                                               // ... hands over 8 frames at once at most
 constexpr int READY = 32;                     // samples waiting for our task
 constexpr uint32_t STEP_MS = 30;              // between two samples of a line, of each of two sorts
+constexpr int BEAMS = 3;                      // so many lines may have more samples, ...
+constexpr uint32_t BEAM_STEP_MS = 8;          // ... with this between two of them: a hundred a
+                                              // second come through also when they are not even
 constexpr int32_t ANSWER_FROM_US = -40, ANSWER_UNTIL_US = 75;     // see Crowd::answers()
 constexpr int8_t SURE = 4, MOST_VOTES = 8;    // of the votes about the time stamps
 
@@ -194,11 +197,13 @@ struct Wave {                  // one wave sample, raw
 };
 
 struct Sample {                // one wave sample of somebody whose number is known, raw
-  uint32_t ms;
+  uint32_t ms;                 // when its frame was handed to us, ...
+  uint32_t us;                 // ... and the radio's own time stamp
   uint16_t group;              // the lowest two bits: how it was recognised (enum below)
   uint8_t line, gen;           // the number, and which owner of that place it was
-  int8_t rssi;
-  uint8_t pad[3];
+  int8_t rssi, fft;            // the two gains that the receiver had set for this frame
+  uint8_t agc;
+  uint8_t more;                // it is only here because more was asked for (Crowd::aim)
   int8_t iq[2 * CARRIERS];
 };
 // BY_NAME: the frame names its sender. FROM_POINT, FROM_DEVICE: a receipt, which names only its
@@ -309,8 +314,8 @@ GUARD_FAST inline void carriers(int8_t* to, const int8_t* iq, bool first_word_in
 struct Crowd {
   struct Early {
     uint32_t us;
-    int8_t rssi;
-    uint8_t waits, pad[2];
+    int8_t rssi, fft;
+    uint8_t agc, waits;
     int8_t iq[2 * CARRIERS];
   };
   struct Before {              // the last frame that was looked at
@@ -330,7 +335,9 @@ struct Crowd {
   Before before;
   uint8_t next, pad;
   uint8_t speeds[ALL_SPEEDS];  // a copy: the constants lie in the flash
+  uint8_t beam[LINES];         // 1 to BEAMS: more samples of this line; written by our task
   uint32_t last_ms[2][LINES];  // the last sample of each line: receipts, others
+  uint32_t beam_ms[2][BEAMS + 1];                             // the same with those in between
   Early early[EARLY];
   Slot<Sample> ready[READY];
 
@@ -339,13 +346,22 @@ struct Crowd {
     memcpy(speeds, SPEEDS, sizeof(speeds));
     for (auto& sort : last_ms) for (uint32_t& ms : sort) ms = now - STEP_MS;
   }
-  GUARD_FAST void wave(uint32_t us, int8_t rssi, const int8_t* iq, int bytes, bool spoilt_first) {
+  // Our task, at any time: these lines, and no others, may have more samples.
+  void aim(const uint8_t* line, int many) {
+    memset(beam, 0, sizeof(beam));
+    for (int k = 0; k < many && k < BEAMS; k++)
+      if (line[k] < LINES) beam[line[k]] = static_cast<uint8_t>(k + 1);
+  }
+  GUARD_FAST void wave(uint32_t us, int8_t rssi, const int8_t* iq, int bytes, bool spoilt_first,
+                       uint8_t agc = 0, int8_t fft = 0) {
     if (bytes < 128) return;
     tally.waves++;
     Early& e = here(early[next]);
     next = static_cast<uint8_t>(next + 1 == EARLY ? 0 : next + 1);
     e.us = us;
     e.rssi = rssi;
+    e.agc = agc;
+    e.fft = fft;
     e.waits = 1;
     carriers(e.iq, iq, spoilt_first);
   }
@@ -384,16 +400,23 @@ struct Crowd {
   }
   GUARD_FAST void take(const Early& e, int line, uint8_t gen, uint32_t group, uint32_t ms) {
     tally.named++;
-    uint32_t& last = last_ms[(group & 3) == BY_NAME][line];
-    if (ms - last < STEP_MS) return;
-    last = ms;
+    const int sort = (group & 3) == BY_NAME, ray = beam[line];
+    uint32_t& last = last_ms[sort][line];
+    const bool more = ms - last < STEP_MS;
+    if (more && (!ray || ms - beam_ms[sort][ray] < BEAM_STEP_MS)) return;
+    if (!more) last = ms;
+    beam_ms[sort][ray] = ms;                  // [0] belongs to all the others, nobody reads it
     Slot<Sample>& s = here(ready[samples % READY]);
     s.open();
     s.v.ms = ms;
+    s.v.us = e.us;
     s.v.group = static_cast<uint16_t>(group);
     s.v.line = static_cast<uint8_t>(line);
     s.v.gen = gen;
     s.v.rssi = e.rssi;
+    s.v.agc = e.agc;
+    s.v.fft = e.fft;
+    s.v.more = more;
     memcpy(s.v.iq, e.iq, sizeof(s.v.iq));
     s.close();
     samples = samples + 1;
@@ -1047,7 +1070,7 @@ inline int left_out(Radio& r) {
 }
 
 static_assert(sizeof(Station) == 40 && sizeof(Point) == 120 && sizeof(Kept) == 44 &&
-              sizeof(Wave) == 116 && sizeof(Sample) == 116,
+              sizeof(Wave) == 116 && sizeof(Sample) == 120,
               "the tables have the size that the design counts with");
 static_assert(sizeof(Radio) <= 13312, "13 KB for everything that is heard");
 

@@ -13,6 +13,7 @@ how well a feature works in a real room.
 """
 from __future__ import annotations
 
+import base64
 import json
 import math
 import random
@@ -265,6 +266,8 @@ class SimBoard:
     def _reset_addition(self) -> None:
         self.on, self.track, self.motion = False, "", ""      # motion: whose waves
         self.waves_until = 0.0                 # so long it measures everybody's
+        self.beam: Tuple[int, ...] = ()        # numbers that get more samples ...
+        self.beam_until = 0.0                  # ... for so long
         self.numbers: Dict[str, int] = {}      # ... and what it calls them
         self.own: List[str] = []               # access points it was told are ours
         self.frames: Dict[str, int] = {}       # address -> frames since the last roster
@@ -413,7 +416,8 @@ class SimBoard:
                 rows.append([n, mac if r.ap or own else "", self.numbers.get(point, n), int(own)])
             for i in range(0, len(rows), 16):
                 self.say(t="guard_who", l=rows[i:i + 16])
-        lines, shapes = [], []
+        lines, raws = [], []
+        beam = self.beam if self.now < self.beam_until else ()
         for r in heard:
             n = self.numbers.get(r.mac)
             if n is None:
@@ -426,12 +430,19 @@ class SimBoard:
             dbm = max(-99, min(-10, round(r.rssi + air.box_shift + place.shift(r.mac)
                                           + air.random.gauss(0, 1))))
             lines.append([n, score if got else 0, got, dbm if got else None])
-            shapes += [[60 * i, n, "r" if r.ap else "d", dbm, place.shape(r.mac, score)]
-                       for i in range(min(got, 2))]
+            most = min(got, 25 if n in beam else 8)
+            raws += [(i, n, "r" if r.ap else "d", dbm, 2500 * i // most, r.mac, score)
+                     for i in range(most)]
         for i in range(0, len(lines), 24):
             self.say(t="guard_lines", up=self.uptime, l=lines[i:i + 24])
         if self.now < self.quick_until or self.shapes:
-            self.say(t="guard_shape", up=self.uptime, w=shapes[:25])
+            raws.sort(key=lambda row: row[:2])                     # everybody in turn, ...
+            first = [row for row in raws if row[1] in beam][:37]   # ... but first the beams
+            rows = [[ago, n, how, dbm, 40, 0, wave_of(place.shape(mac, score))]
+                    for _i, n, how, dbm, ago, mac, score in
+                    (first + [row for row in raws if row[1] not in beam])[:50]]
+            for i in range(0, len(rows), 2):
+                self.say(t="guard_raw", up=self.uptime, w=rows[i:i + 2])
 
     def _alarm(self, kind: str, mac: str, ssid: str, evidence: str,
                severity: str = "medium") -> None:
@@ -602,6 +613,8 @@ class SimBoard:
             self.motion = (mac or ROUTER) if arg == "on" else ""
         elif what == "waves" and self.on and self.everybody:
             self.waves_until = self.now + 20 if arg == "on" else 0.0
+        elif what == "beam" and self.now < self.waves_until:
+            self.beam, self.beam_until = tuple(map(int, arg.split(","))), self.now + 5
         elif what == "proof" and self.on:
             self._proof("asked")
             return
@@ -627,6 +640,13 @@ class SimBoard:
                             "active_count": len(hits), "hits": hits})
         self.say(t=f"{verb}_result", passes=passes, channels_total=80, dwell_us=220, mode="r",
                  mode_name="random bluetooth odd/even", modules=modules)
+
+
+def wave_of(shape: str) -> str:
+    """A raw wave with these strengths, both in base64: 52 pairs of an imaginary and a real number.
+    Its phase says nothing here."""
+    pairs = (min(127, round(.7 * strength)) for strength in base64.b64decode(shape))
+    return base64.b64encode(bytes(n for real in pairs for n in (0, real))).decode()
 
 
 def _frame(kind: int, sender: str, to: str, number: int, more: int) -> bytes:
