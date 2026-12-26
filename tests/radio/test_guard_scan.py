@@ -262,7 +262,8 @@ def test_todays_firmware_counts_hours_and_says_what_is_missing(house):
     assert "naming devices needs the radio addition" in section["lead"]
     assert facts["Attacks"] == "not judged" and "Devices heard now" not in facts
     assert "new device" not in section["lead"] and block.BASIC in section["notes"]
-    assert "0 devices" not in html and block.BASIC in html
+    assert "0 devices" not in html and html.count("The radio addition was not on the board.") == 1
+    assert block.BASIC not in html                 # the section says it once, on top
 
 
 @pytest.mark.parametrize("proof", ["error", "unavailable", "off"])

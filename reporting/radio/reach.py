@@ -12,6 +12,9 @@ from datetime import datetime
 from typing import Optional
 
 _MISSED = " Devices that did not answer may be there all the same."
+# The same in every report with a walk: together.py puts them at the end.
+LIMITS = ("Only these spots were measured.",
+          "A phone or a camera can hear more or less than this box.")
 
 
 def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
@@ -33,8 +36,7 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
             "rows": [[s["n"], s["label"], s["word"], s["strength"], *([s["big"]] if big else [])]
                      for s in walk["spots"]],
             "notes": [f"Your Wi-Fi was weak where this scan ran.{missed}" if weak_here else "",
-                      *walk["notes"], "Only these spots were measured.",
-                      "A phone or a camera can hear more or less than this box."]}
+                      *walk["notes"], *LIMITS]}
 
 
 def _asked_over_wifi(run: dict) -> bool:

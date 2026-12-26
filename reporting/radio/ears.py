@@ -13,6 +13,7 @@ from reporting import risk
 
 _COUNTED = ("Your router calls “I am here” about ten times a second (beacons). They are easy to "
             "hear, so these numbers are the best case. Fast or distant devices are lost earlier.")
+LIMITS = (_COUNTED,)                       # the same in every report: together.py
 
 
 def view(data: dict, run: dict, extra: dict) -> Optional[dict]:

@@ -366,10 +366,14 @@ Wi-Fi clients seen: {{ wireless.clients | length }}
 
 {% endfor %}
 {% endif %}
-{% if radio %}
+{% if radio_told.blocks %}
 ## Radio
 
-{% for s in radio %}
+{% for t in radio_told.top %}
+{{ t | mdsan }}
+
+{% endfor %}
+{% for s in radio_told.blocks %}
 ### {{ s.title | mdsan }}
 
 {{ s.lead | mdsan }}
@@ -398,6 +402,14 @@ Wi-Fi clients seen: {{ wireless.clients | length }}
 
 {% endfor %}
 {% endfor %}
+{% if radio_told.limits %}
+### What these checks cannot tell
+
+{% for title, text in radio_told.limits %}
+- {{ title | mdsan }}: {{ text | mdsan }}
+{% endfor %}
+
+{% endif %}
 {% endif %}
 {% if rf.present %}
 ## 2.4 GHz radio sensor

@@ -18,6 +18,7 @@ _LIES_OVER = {
 _STRONG = "Only strong, near senders show, and only on 2.4 GHz."
 _KIND = "The names tell the kind of sender, never which device."
 _ELSEWHERE = "How busy each channel was is in the part “2.4 GHz radio sensor”."
+LIMITS = (_STRONG, _KIND)                  # the same in every report: together.py
 
 
 def view(data: dict, run: dict, extra: dict) -> Optional[dict]:

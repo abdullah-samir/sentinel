@@ -16,6 +16,10 @@ True`` is asked for every run, with ``data`` {} when the scan kept no record. It
 has a template of its own, ``templates/radio/<key>.html.j2``, which gets the same as ``s``.
 
 Without a file here a record is still shown, with its headline and reason.
+
+The blocks are written each as if it stood alone; ``together.py`` puts them beside each other.
+Two optional names in a file help it: ``LIMITS``, the notes that are the same in every report, and
+``COMMON``, those that the section says once for all.
 """
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ import logging
 from pathlib import Path
 from typing import Any, List, Optional
 
-from core.radio import KEYS
+from core.radio import KEYS, NAMES
 from core.radio.record import of
 
 log = logging.getLogger("sentinel.report.radio")
@@ -32,10 +36,9 @@ log = logging.getLogger("sentinel.report.radio")
 _HERE = Path(__file__).parent
 _TEMPLATES = _HERE.parent / "templates" / "radio"
 ROWS_MAX = 100
-TITLES = {"guard": "Radio guard", "rollcall": "Roll call", "proof": "Wi-Fi alarms",
-          "find": "Places", "ears": "How well the box could hear", "doors": "Side doors",
-          "air": "What was on the air", "jam": "Jamming", "reach": "Reach test",
-          "motion": "Movement"}
+# Three blocks are called after what they hold, not after the feature.
+TITLES = {**NAMES, "ears": "How well the box could hear", "air": "What was on the air",
+          "find": "Where the devices stand"}
 
 
 def _plain(value: Any) -> str:

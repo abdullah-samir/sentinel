@@ -34,13 +34,14 @@ from core.baseline import present_hosts
 from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner, wording
 from core.device_match import addresses_by_mac, device_count, same_mac
 from core.radio.places import places as device_places
+from core.radio.record import of as radio_records
 from core.schema import (SEVERITY_RANK, host_counts, id_moment, run_end, run_order, utcnow_iso,
                          workflow_title)
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
 from reporting import history, risk
 from reporting.provenance import (build_coverage, build_discovery, duration_text,
                                   method_label, reason_text)
-from reporting.radio import sections as radio_sections
+from reporting.radio import sections as radio_sections, together as radio_together
 from reporting.remediation import remediation_for, split_remediation
 from reporting.topology import GUESSES, build_network_map, find_router, known_facts
 
@@ -1161,6 +1162,8 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         scanner_ips=scanner_ips, maconly_extra=non_host, gateway_ip=router_ip or gateway_ip,
         gateway_how=router_how or "known")
 
+    radio = radio_sections(run, {"places": places or {}, "names": own_names or {},
+                                 "hosts": hosts})
     start, finish = run.get("started_at", ""), run.get("finished_at", "")
     interrupted = _interrupted(run, stats, findings)
     return {
@@ -1198,8 +1201,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         "scan_groups": scan_groups,
         "wireless": _wireless_view(assets, [g for g in scan_groups if g["wireless"]
                                             and g["module"] != _RF_MODULE], host_info),
-        "radio": radio_sections(run, {"places": places or {}, "names": own_names or {},
-                                      "hosts": hosts}),
+        "radio": radio, "radio_told": radio_together.arrange(radio, radio_records(run)),
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
                                        and g["module"] == _RF_MODULE]),
         "notes": notes,

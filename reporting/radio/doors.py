@@ -11,8 +11,10 @@ from typing import Dict, List, Mapping, Optional
 from core.radio import doors_words as words
 from core.radio.words import signal_word
 
-LIMITS = ("Missing here: hotspots on 5 GHz, those too weak or closed at that moment, and those "
-          "of devices that no scan has ever found.")
+_MISSING = ("Missing here: hotspots on 5 GHz, those too weak or closed at that moment, and those "
+            "of devices that no scan has ever found.")
+_NO_PASSWORD = "Nobody tried a password."
+LIMITS = (_MISSING, _NO_PASSWORD)          # the same in every report: together.py
 _LOCK = {True: "none", False: "asks for one", None: "not known"}
 
 
@@ -35,7 +37,7 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
             "columns": ["Device", "What was heard", "Password", "Signal", "Heard", "In scans",
                         "How we know"],
             "rows": [_row(d, names) for d in doors],
-            "notes": [*notes, LIMITS, "Nobody tried a password.",
+            "notes": [*notes, _MISSING, _NO_PASSWORD,
                       f"Other networks nearby, not listed: {max(0, others - told)}."]}
 
 

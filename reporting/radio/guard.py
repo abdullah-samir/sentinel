@@ -20,6 +20,7 @@ COLUMNS = ["New device", "Address", "First heard", "Connected", "Found by this s
 SMALL_PRINT = f"{words.NOT_HEARD} {words.ONLY_LISTENS}"
 BASIC = ("Needs the radio addition on the board: without it the box counts hours, but cannot say "
          "who is on the Wi-Fi.")
+LIMITS = (SMALL_PRINT,)                    # the same in every report: together.py
 
 
 def view(data: dict, run: dict, extra: dict) -> dict:

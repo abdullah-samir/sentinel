@@ -16,6 +16,8 @@ from core.radio import jam_words as words
 from core.radio.files import number
 
 SAY = words.REPORT
+# The same in every report: together.py puts them at the end, or says them for all.
+LIMITS, COMMON = words.NOTES[1:3], (words.NOTES[0], words.NOTES[3])
 SPELLS_MAX = 20
 SHORT = 60                                 # seconds of silence, or of listening, that say little
 LATEST = 4e9                               # epoch seconds (the year 2096): later is no date

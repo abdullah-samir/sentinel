@@ -19,6 +19,7 @@ COLUMNS = ["When", "What", "In the name of", "Alarms", "Does it fit your router?
 NOTES = ("An attack is only named when at least two signs do not fit your router.",
          "The board hears one channel from one place. A careful attacker can copy the numbers.",
          "This check was tried only with made-up messages, never with a real attack.")
+LIMITS, COMMON = NOTES[:2], NOTES[2:]      # the same in every report: together.py
 WITH_ADDITION = ("Needs the radio addition on the board: then alarms are checked, also "
                  "between scans.")
 
