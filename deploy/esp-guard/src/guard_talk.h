@@ -243,13 +243,13 @@ struct Ear {
   uint8_t used = 0, first = 0, waiting = 0, size[QUEUE] = {};
 };
 
-// ------------------------------------------------------------------ sending
-// After a line of n bytes the next one of ours begins n/3 ms after the first one began. So the
-// old program always finds gaps at least twice as long as our lines. On the faster line, which
-// needs a quarter of the time for them, there is room for extra ones (the waves of everybody): the
-// next line begins n/12 ms later, the gaps have the same share as ever, and all other kinds together
-// get the same 3,000 bytes a second as always. An extra line that was just going out does not cost
-// them any of that: whoever had to wait for its gap may be sooner the next time.
+// ------------------------------------------------------------------ sending After a line of n
+// bytes the next one of ours begins n/3 ms after the first one began. So the old program always
+// finds gaps at least twice as long as our lines. On the faster line, which needs a quarter of the
+// time for them, there is room for extra ones (the waves of everybody): the next line begins n/12
+// ms later, the gaps have the same share as ever, and all other kinds together get the same 3,000
+// bytes a second as always. An extra line that was just going out does not cost them any of that:
+// whoever had to wait for its gap may be sooner the next time.
 struct Pace {
   uint32_t from = 0, free = 0;                // the next usual line; the next one of any kind
   bool fast = false;                          // the line has the fast speed
@@ -1208,8 +1208,9 @@ class Everybody {
     t.raw(w.own ? ",1]" : ",0]");
     return true;
   }
-  // Samples that were sent in another way have another shape, so only one group counts: the receipts
-  // when there are enough of them, because they are always sent alike; else the biggest one.
+  // Samples that were sent in another way have another shape, so only one group counts: the
+  // receipts when there are enough of them, because they are always sent alike; else the biggest
+  // one.
   GUARD_ONCE void line_row(Text& t, int line, uint32_t now) {
     int n = 0, receipts = 0, best = 0;
     uint16_t group = 0;
@@ -1248,7 +1249,7 @@ class Everybody {
   uint32_t room, taken, count;                // taken: of the Wi-Fi task's samples
   uint32_t how_ms, who_ms, lines_ms, lines_count, until;
   Told told[LINES];
-  uint32_t counted[LINES], shown[LINES];      // up to which number told, in the one and the other line
+  uint32_t counted[LINES], shown[LINES];      // told up to which number, in the one and the other
   uint32_t turn[LINES], turns;                // when a shape of this line was last told
   Told saying[ROWS];                          // what the line of guard_who tells that goes out now
   uint32_t mine[SHAPES];                      // for line_row(): our task has little stack
@@ -1265,9 +1266,10 @@ enum class Say : uint8_t { NOTHING, TRACK, MOTION, COUNT, STATUS, BEACONS, PROOF
                            LINES, SHAPES };
 
 // The order while the addition is on: track, movement, the lines of everybody, counts, status,
-// beacons, proof, roster, the live line, and last the shapes, which only the faster cable gets. The answers to commands come before all of them. The long series are many
-// lines in a row (a roster in a full lecture hall takes nine seconds), so a live line that has
-// waited for half a second may go between two of theirs: that is 5 % of what may be said.
+// beacons, proof, roster, the live line, and last the shapes, which only the faster cable gets. The
+// answers to commands come before all of them. The long series are many lines in a row (a roster in
+// a full lecture hall takes nine seconds), so a live line that has waited for half a second may go
+// between two of theirs: that is 5 % of what may be said.
 class Talk {
  public:
   static constexpr uint32_t COUNT_MS = 5000, BEACONS_MS = 10000, ROSTER_MS = 30000,
@@ -1426,10 +1428,14 @@ class Talk {
       default: break;
     }
   }
-  static bool may_be_left_out(Say s) { return s == Say::LIVE || s == Say::SHAPES; }
+  // Those of which the next one tells what this one would have said, and pictures: nobody waits
+  // long for them, and nothing is lost when they stay away.
+  static bool may_be_left_out(Say s) {
+    return s == Say::LIVE || s == Say::WHO || s == Say::LINES || s == Say::SHAPES;
+  }
   static uint32_t patience(Say s) {
-    return s == Say::TRACK || s == Say::MOTION || s == Say::LINES || may_be_left_out(s)
-               ? QUICK_PATIENCE_MS : PATIENCE_MS;
+    return s == Say::TRACK || s == Say::MOTION || may_be_left_out(s) ? QUICK_PATIENCE_MS
+                                                                     : PATIENCE_MS;
   }
 
   Rosters rosters;

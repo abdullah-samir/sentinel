@@ -352,8 +352,8 @@ def sender_of(shape: Sequence[int]) -> str:
 
 
 def misnamed(lines: Iterable[dict]) -> List[str]:
-    """What is wrong with the lines about the waves of everybody: a number that was used before it was
-    told, a wave under the number of somebody else, an address of a stranger."""
+    """What is wrong with the lines about the waves of everybody: a number that was used before it
+    was told, a wave under the number of somebody else, an address of a stranger."""
     who: Dict[int, list] = {}
     bad: List[str] = []
     for line in lines:

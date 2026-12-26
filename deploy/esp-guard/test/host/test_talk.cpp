@@ -194,7 +194,7 @@ static void everybodys(const Life& l, const Totals& t) {
   };
   Life calm = l; calm.waves = false;
   const Totals before = live(calm);
-  printf("    lines %.2f a second, who %.2f, shapes %.1f; %.0f bytes a second without the extra ones\n",
+  printf("    lines %.2f a second, who %.2f, shapes %.1f; %.0f bytes a second without extra ones\n",
       each(t, Say::LINES), each(t, Say::WHO), each(t, Say::SHAPES),
       static_cast<double>(t.usual) / seconds);
   printf("    the others, with and without: count %.3f %.3f, beacons %.3f %.3f, proof %.3f %.3f, "
@@ -225,7 +225,8 @@ static void look_at(const Life& l) {
   if (!l.lost
       && !l.deaf
       && !l.moves
-      && !(l.waves && l.storm)) CHECK(labs(count(Say::COUNT) - lround(seconds / 5)) <= seconds / 5 * .02 + 2,
+      && !(l.waves && l.storm))
+    CHECK(labs(count(Say::COUNT) - lround(seconds / 5)) <= seconds / 5 * .02 + 2,
       "%s", l.name);
   if (l.motion && !l.lost) CHECK(count(Say::MOTION) > seconds * 4 * .7, "%s", l.name);
   if (l.track && !l.lost) CHECK(count(Say::TRACK) > seconds * .95, "%s", l.name);
@@ -429,8 +430,8 @@ static void back_after_it_was_pushed_out() {
       "n %ld, p %ld, to %ld", told_of(8, "n"), told_of(8, "p"), told_of(8, "to"));
 }
 
-// A number is a place in the tables. When its owner goes and another one comes, nothing of the first
-// may be told of the second, and no line may use the number before it was told whose it is now.
+// A number is a place in the tables. When its owner goes and another one comes, nothing of the
+// first may be told of the second, and no line may use the number before it was told whose it is.
 static void a_number_gets_another_owner() {
   radio.clear(6); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
   crowd.begin(clock_ms);

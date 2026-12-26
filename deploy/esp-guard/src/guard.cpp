@@ -928,7 +928,7 @@ uint32_t speak(uint32_t now) {
   const uint32_t longest_sleep = !on ? 1000 : hall ? 10 : 50;
   if (!port.ready()) return on ? 50 : SETTLED_MS;             // no line to talk on yet
   uint32_t wait = pace.wait(now);
-  Say extra = Say::NOTHING;                   // on the faster line there may be room for another one
+  Say extra = Say::NOTHING;                   // the faster line may have room for another one
   if (on) room->talk.quick_line = fast && sure;
   if (wait && hall && fast && sure) {
     wait = pace.wait(now, true);
@@ -970,7 +970,6 @@ uint32_t speak(uint32_t now) {
   const bool out = n > 0 && say(port, pace, line, n,
                                 talks ? Talk::patience(room->talk.what) : PATIENCE_MS,
                                 talks && room->talk.is_extra());
-  // A live line may be left out: what it would have said is in the next one. Shapes, too.
   if (!out && !(talks && Talk::may_be_left_out(room->talk.what))) late++;
   switch (what) {
     case STATUS_LINE:

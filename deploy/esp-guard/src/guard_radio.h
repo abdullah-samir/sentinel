@@ -414,7 +414,7 @@ class Radio {
   volatile uint32_t bursts;                   // grows with every kept frame of a burst
   volatile uint32_t waves;
   uint32_t wave_ms;
-  int8_t stamps;                              // above 0: of the beginning of a frame, below: its end
+  int8_t stamps;                              // above 0: of a frame's beginning, below: of its end
   // --- set by our task while the callback stands aside ---
   Crowd* crowd;                               // the waves of everybody, or null
   Follow follow;
@@ -908,10 +908,11 @@ class Radio {
     i = find(stations, m);
     return i >= 0 && i < STATIONS ? POINTS + i : NOBODY;
   }
-  // Who has sent this receipt, null: nobody knows. It names only its receiver `to`. When the frame before came from him
-  // and asked for one, and this is it by the time, the receiver of that frame has sent it, whoever
-  // he is. Else a device's receipts come from its access point (the frame before may have been too
-  // fast to be read here); but not when the device has just talked to somebody else.
+  // Who has sent this receipt, null: nobody knows. It names only its receiver `to`. When the frame
+  // before came from him and asked for one, and this is it by the time, the receiver of that frame
+  // has sent it, whoever he is. Else a device's receipts come from its access point (the frame
+  // before may have been too fast to be read here); but not when the device has just talked to
+  // somebody else.
   GUARD_TINY const uint8_t* sender_of(int sub, const uint8_t* to, uint32_t us) {
     Crowd& w = here(*crowd);
     const bool his = w.before.answer == sub && same(w.before.by, to);
@@ -1046,7 +1047,8 @@ inline int left_out(Radio& r) {
 }
 
 static_assert(sizeof(Station) == 40 && sizeof(Point) == 120 && sizeof(Kept) == 44 &&
-              sizeof(Wave) == 116 && sizeof(Sample) == 116, "the tables have the size that the design counts with");
+              sizeof(Wave) == 116 && sizeof(Sample) == 116,
+              "the tables have the size that the design counts with");
 static_assert(sizeof(Radio) <= 13312, "13 KB for everything that is heard");
 
 }  // namespace
