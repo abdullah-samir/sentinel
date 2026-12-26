@@ -18,7 +18,11 @@ from chip import NO_BRAKE, Chip, lines
 FIXED = (".dram0.data", ".dram0.bss", ".noinit", ".iram0.text", ".iram0.bss")
 FIXED_MOST = 5632
 TABLES_MOST = 20 * 1024                    # the one block of the first "guard on"
-UNDER_OLD_CODE = 64                        # stack that lies under a call of the old program
+# Under a call of the old program lie at most 64 bytes of ours: join/check.py proves that from the
+# finished program (48). What is measured here is the lowest mark of a task's stack, and in it is
+# also how deep an old writer goes when it waits for the end of a line of ours. That is up to 84
+# bytes more than its write alone needs, and nothing at all while the addition is off.
+LOWEST_MARK = 128
 IN_WIFI_TASK = 350 + 64
 OWN_LEAST = 700                            # what must stay free of our own task's stack
 
@@ -90,7 +94,7 @@ def heap_and_stacks(joined: Joined, read: str, voice: str) -> Tuple[Dict[str, in
     def too_much() -> List[str]:
         return [f"the task {t} has {before[t] - after.get(t, 0)} bytes of stack less "
                 f"({after.get(t, 0)} left)" for t in before
-                if before[t] - after.get(t, 0) > (IN_WIFI_TASK if t == "wifi" else UNDER_OLD_CODE)]
+                if before[t] - after.get(t, 0) > (IN_WIFI_TASK if t == "wifi" else LOWEST_MARK)]
 
     # An interrupt also lies on the stack of the task that it interrupts. Whether one came at the
     # deepest moment is chance: what several runs say at best is what the program itself needs.
