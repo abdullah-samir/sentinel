@@ -201,6 +201,14 @@ def test_twenty_minutes_of_calm_stay_calm():
     assert not last[-1].breaks and last[-1].learned == 1
 
 
+def test_a_wave_without_its_gain_does_not_spoil_a_line_that_tells_it():
+    rows = [r._replace(agc=None) if i % 9 == 4 else r._replace(rssi=None) if i % 9 == 7 else r
+            for i, r in enumerate(place().rows(40))]
+    out, _ = run(rows)
+    assert np.median([loud(s) for now, a in out if now > 25 for s in a.values()]) < 1.3
+    assert all(s.learned > .8 for s in out[-1][1].values())
+
+
 def test_a_board_that_begins_again_and_nonsense_from_the_air():
     rows = place(count=1).rows(20)
     again = [r._replace(t=r.t - 15) for r in rows]

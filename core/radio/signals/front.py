@@ -95,12 +95,16 @@ class Gains:
         self._bit = [0.0, 0.0]             # steps of just one bit; steps nearly as large
         self.believed = True               # do the two bytes go with the strength in dBm?
         self._off, self._of = 0.0, 0       # dB by which they do not, and of how many waves
+        self._zero: Optional[float] = None                         # dB: any gain, to count from
 
     def level(self, agc: np.ndarray, fft: np.ndarray, y: np.ndarray) -> np.ndarray:
         """The waves without their gain. ``agc`` below 0: the chip did not tell it. The analog
         gain counts whole dB, the digital one quarters."""
         told = agc >= 0
-        less = np.where(told, 10 ** (-(agc + fft / 4) / 20),
+        gain = agc + fft / 4
+        if self._zero is None and told.any():
+            self._zero = float(gain[told][0])
+        less = np.where(told, 10 ** (((self._zero or 0.0) - gain) / 20),
                         1 / np.sqrt(np.mean(y.real ** 2 + y.imag ** 2, axis=1) + 1e-9))
         a = np.where(told, agc, 0)
         sure = np.where(told, self._seen[a] / (self._seen[a] + 8), 0)
@@ -672,7 +676,7 @@ class Front:
         if not rows:
             return
         y = waves([r.iq for r in rows])
-        told = [self.gains.believed and None not in (r.agc, r.fft, r.rssi) for r in rows]
+        told = [self.gains.believed and None not in (r.agc, r.fft) for r in rows]
         agc = np.array([r.agc & 255 if k else -1 for r, k in zip(rows, told)])
         fft = np.array([max(-128, min(127, r.fft)) if k else 0 for r, k in zip(rows, told)])
         t = np.array([r.t for r in rows])
@@ -686,11 +690,13 @@ class Front:
         keep[1:], step[1:] = t[1:] > t[:-1] + 1e-5, db[1:] - db[:-1]
         for a, b in zip(begins, begins[1:] + [len(rows)]):
             part = slice(a, b)
-            line = self._line(rows[a], told[a], t[part], y[part])
+            most = 2 * sum(told[part]) > b - a                    # a line is told all the time or
+            line = self._line(rows[a], most, t[part], y[part])    # never; what differs is left out
             keep[a] = True
+            keep[part] &= np.array(told[part]) == most
             if len(line.t):
                 keep[part] &= t[part] > line.t[-1] + 1e-5
-            if told[a]:
+            if most:
                 step[a] = db[a] - line.last
                 self.gains.bits(step[part])
                 bits[part] = line.one_bit(db[part], self.gains.shifts)
@@ -713,15 +719,18 @@ class Front:
     def _true(self, rows: List[Row], told: List[bool], parts: List[Tuple[_Line, slice]],
               db: np.ndarray) -> bool:
         """Do the gain bytes go with the dBm?"""
-        off = [line.beside(db[part] - [r.rssi for r in rows[part]])
-               for line, part in parts if all(told[part])]
+        off = []
+        for line, part in parts:
+            i = [k for k in range(part.start, part.stop) if told[k] and rows[k].rssi is not None]
+            if i:
+                off.append(line.beside(db[i] - [rows[k].rssi for k in i]))
         return not off or self.gains.judge(np.concatenate(off))
 
     def _line(self, row: Row, told: bool, t: np.ndarray, y: np.ndarray) -> _Line:
         """The line of this row, or a new one: also when the board's clock began again."""
         key = (row.line, row.how)
         line = self._lines.get(key)
-        if line is None or len(line.t) and t[-1] < line.t[-1] - 5:
+        if line is None or line.told != told or len(line.t) and t[-1] < line.t[-1] - 5:
             line = self._lines[key] = _Line(*key)
             line.told = told
             line.begin(float(t[0]), y)
@@ -753,5 +762,5 @@ class Front:
         return {name: some[self._shown[name]] for name, some in kinds.items()}
 
 
-__all__ = ["CHANNELS", "Front", "Gains", "SLOW_HZ", "Stream", "between", "fit", "misfit", "picture",
-           "rough"]
+__all__ = ["CHANNELS", "Front", "Gains", "SLOW_HZ", "Stream", "between", "fit", "heaps", "misfit",
+           "picture", "rough"]
