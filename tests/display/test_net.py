@@ -20,8 +20,9 @@ from display.actions import Answer
 from display.dropouts import Record
 from display.facts import Facts
 from display.gfx import WARN, Canvas
-from display.model import UP, Dropout, Hotspot, Job, Network, Repair, Running
+from display.model import UP, Dropout, Hotspot, Job, Network, RadioNow, Repair, Running
 from display.pages import Clock, Layout, Look, View, compose
+from display.preview_alarms import JAM, with_radio
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_facts import asked, sysfs  # noqa: F401 - fixtures
 from tests.display.test_pages import CLOCK as PAGE_CLOCK
@@ -864,3 +865,54 @@ def test_the_rule_allows_the_panel_this_and_nothing_else():
     assert str(N.UNIT).endswith(f"/{actions_pi.NETWORK_UNIT}")
     unit = (ROOT / "deploy" / "systemd" / actions_pi.NETWORK_UNIT).read_text(encoding="utf-8")
     assert f"ExecStart={N.SCRIPT}\n" in unit
+
+
+# --------------------------------------------------------------------------- #
+# the radio features
+# --------------------------------------------------------------------------- #
+def test_the_dead_spots_of_a_walk_are_no_dropouts(config, here):
+    def radio(facts):
+        return {"radio": RadioNow(True, carried=walking)}
+    facts = Facts(config, sources=(F.Source("radio", radio, 3, 3), N.SOURCES[1]),
+                  clock=lambda: here.t)
+    facts.cache.update(here.facts.cache)
+
+    def pass_(seconds):
+        for _ in range(seconds // 10):
+            here.t += 10
+            facts.read_due()
+    route = here.folder / "proc" / "net" / "route"
+    there, walking = route.read_text(), True
+    for _ in range(3):
+        no_route(here)
+        pass_(90)
+        route.write_text(there)
+        pass_(60)
+    assert facts.model().dropouts == ()
+    walking = False                                     # ten minutes after the walk
+    no_route(here)
+    pass_(90)
+    assert len(facts.model().dropouts) == 1
+
+
+def test_a_restart_is_not_praised_while_the_radio_is_disturbed():
+    lost = gone("internet")
+    names = list(rows(with_radio(lost, JAM)))
+    assert names.index("disturbed") == names.index("restart") - 1
+    assert "a cable can" in shown("network", with_radio(lost, JAM)).replace(" | ", " ")
+    wired = replace(lost, network=replace(lost.network, links=(
+        replace(lost.network.links[0], kind="Cable", signal=None),)))
+    for m in (with_radio(lost), with_radio(READY, JAM), lost, with_radio(wired, JAM)):
+        assert "disturbed" not in rows(m)
+
+
+def test_the_reach_test_stands_below_the_dropouts_and_leads_there_and_back(config):
+    m = with_radio(READY, {"reach": {"headline": "6 spots, 2 weak"}})
+    rig = Rig(config, m).begin().go("network")
+    assert "6 spots, 2 weak" in shown("network", m)
+    rig.app._shown().focus = "radio-reach"
+    rig.tap("ok")
+    assert rig.app.overlay.part.key == "reach"
+    rig.tap("left")
+    assert rig.app.page.name == "network" and rig.app._shown().focus == "radio-reach"
+    assert "radio-reach" not in rows(READY)

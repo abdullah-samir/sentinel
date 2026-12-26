@@ -150,7 +150,9 @@ def read_dropouts(facts: Facts) -> dict:
         facts.soon("network")
         facts.soon("links")
     repair = facts.values("repair").get("repair")
-    record.look(lacks, facts.clock(), now, expected=bool(repair and repair.step))
+    radio = facts.values("radio").get("radio")      # on a walk with the box there are dead spots
+    record.look(lacks, facts.clock(), now, expected=bool(
+        repair and repair.step or radio and radio.carried))
     return {"fault": lacks, "dropouts": record.shown()}
 
 

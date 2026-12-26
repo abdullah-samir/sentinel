@@ -12,7 +12,7 @@ from core.radio import KEYS
 from core.radio.client import Live
 from display.facts_radio import gate
 from display.model import (Air, Change, Changes, Device, Issue, Model, Port, Radio, RadioNote,
-                           RadioNow)
+                           RadioNow, Repair)
 from display.page_air import NetworkSheet
 
 AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
@@ -168,6 +168,13 @@ def add(show, over) -> None:
         "Forged disconnect messages in the name of your access point", "high", "Lab-WiFi",
         ROUTER.upper(), "Somebody nearby sent messages that disconnect devices.",
         "Switch on protected management frames in the router.", about="proof"), whole), m)
+
+    # Network: what the walk found, and a restart that cannot help
+    lost = replace(MODEL, fault="internet", repair=Repair(installed=True), mgmt=replace(
+        MODEL.mgmt, on=False, label="OFF", level="off"))
+    show("network-radio-disturbed", "network", with_radio(lost, JAM))
+    show("network-radio-reach", "network", with_radio(
+        MODEL, {"reach": {"headline": "6 spots, 2 weak", "level": "warn"}}), offset=60)
 
 
 def _at(sheet, offset: int):
