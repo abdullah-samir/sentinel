@@ -20,7 +20,7 @@ from tests.radio.helpers import sim
 from tests.radio.simworlds import people, put_all, world
 
 
-# --- the shapes of the waves -----------------------------------------------------------------------
+# --- the shapes of the waves -----------------------------------------------------------------
 def shapes(rng, moving, many=10, felt=range(10, 26), noise=.03, wild=0):
     """``felt``: the carriers on which this movement shows."""
     out = []
@@ -92,7 +92,7 @@ def test_the_picture_of_the_waves_shows_the_router_or_who_is_heard_most():
     assert letters(bytes(52)) == "" and letters(bytes(range(52)))[-1] == "z"
 
 
-# --- phones -------------------------------------------------------------------------------------------
+# --- phones ----------------------------------------------------------------------------------
 def phone(key="p1", rssis=(-60,) * 10):
     x = Line(key, key, 0.0, kind="phone")
     for r in rssis:
@@ -174,10 +174,11 @@ def test_only_a_phone_of_the_network_may_tell_its_way(tmp_path):
     assert "Phone compass" in lab.view("motion")["helping"]
 
 
-# --- the USB adapter -----------------------------------------------------------------------------------
+# --- the USB adapter -------------------------------------------------------------------------
 def heard(e, at, spread, rng, many=20):
     for i in range(many):
-        e._frame(ear.Frame(at - 1.9 + i * .09, sim.CAMERA, sim.ROUTER, round(rng.gauss(-60, spread))))
+        dbm = round(rng.gauss(-60, spread))
+        e._frame(ear.Frame(at - 1.9 + i * .09, sim.CAMERA, sim.ROUTER, dbm))
 
 
 def test_a_restless_strength_confirms_a_line_and_a_calm_one_doubts_it():
@@ -239,7 +240,7 @@ def test_who_needs_the_adapter_gets_it_back(tmp_path):
     assert not run.ear_wanted
 
 
-# --- the two small radios ------------------------------------------------------------------------------
+# --- the two small radios --------------------------------------------------------------------
 def test_an_oven_is_disturbed_and_not_movement(tmp_path):
     lab = world(tmp_path, "flat")
     lab.ask("motion", "on")
@@ -313,7 +314,7 @@ def test_while_the_jamming_alarm_rings_it_cannot_tell(tmp_path):
     assert v["now"] == "unsure" and "jamming alarm" in v["disturbed"] and v["places"] is None
 
 
-# --- everything together ------------------------------------------------------------------------------
+# --- everything together ---------------------------------------------------------------------
 def test_at_least_so_many_is_the_larger_of_places_and_phones(tmp_path):
     lab = world(tmp_path, "flat", phones=2)
     lab.ask("motion", "on")

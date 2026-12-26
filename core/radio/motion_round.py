@@ -28,6 +28,7 @@ STANDS_OUT = 4.0                           # times the ripple
 AGREE = 30.0                               # degrees between the two turns
 LATE_MAX = 60.0                            # nobody is so far behind the mark
 COMPASS_MIN = 20                           # so many of its angles in each turn
+FOLLOWS = 60.0                             # degrees that a compass in the hand is off the mark
 
 SAY = {
     "ready": "Hold the box close to your chest and face the mark. It begins in a moment.",
@@ -127,7 +128,8 @@ class LookRound:
         self.north: Optional[float] = None     # the compass angle of the front, when it is known
         self.ended: Optional[float] = None
         self._heard: Dict[str, List[Sample]] = {}
-        self._compass: List[Tuple[float, float]] = []
+        self._phones: Dict[str, List[Tuple[float, float]]] = {}
+        self._compass: List[Tuple[float, float]] = []      # of the phone that turned along
 
     @property
     def turning(self) -> bool:
@@ -147,9 +149,22 @@ class LookRound:
         if dbm is not None and self.turning:
             self._heard.setdefault(key, []).append((at, float(dbm)))
 
-    def compass(self, deg: float, at: float) -> None:
-        if self.turning:
-            self._compass.append((at, deg % 360))
+    def compass(self, deg: float, at: float, whose: str = "") -> None:
+        """A phone says how it is turned. Several may have the page open, and most of them lie on
+        a table: which one is with the box shows in the end."""
+        if self.turning and self.mark(at)[0] and (whose in self._phones or len(self._phones) < 8):
+            self._phones.setdefault(whose, []).append((at, deg % 360))
+
+    def _with_the_box(self) -> List[Tuple[float, float]]:
+        """The angles of the phone that has followed the mark, [] when none has."""
+        best: Tuple[float, List[Tuple[float, float]]] = (FOLLOWS, [])
+        for rows in self._phones.values():
+            off = [math.radians(deg - self.mark(t)[1]) for t, deg in rows]
+            middle = math.degrees(math.atan2(sum(map(math.sin, off)), sum(map(math.cos, off))))
+            wide = median(abs(_turned(math.degrees(o), middle)) for o in off)
+            if wide < best[0] and all(self._covers(rows, turn) for turn in (1, 2)):
+                best = wide, rows
+        return best[1]
 
     def go(self, at: float) -> bool:
         """Once a tick. True when the round has just ended."""
@@ -168,16 +183,21 @@ class LookRound:
         if self.turning:
             self.step, self.say, self.ended = "failed", SAY["stopped"], at
 
-    def _angles(self, turn: int) -> Tuple[float, float, bool]:
-        """When this turn began and ended, and whether the compass was there all the time."""
+    def _span(self, turn: int) -> Tuple[float, float]:
+        """When this turn began and ended."""
         a = self.began + READY_S + (turn - 1) * TURN_S
-        inside = [t for t, _ in self._compass if a <= t < a + TURN_S]
-        return a, a + TURN_S, len(inside) >= COMPASS_MIN and inside[-1] - inside[0] > .8 * TURN_S
+        return a, a + TURN_S
+
+    def _covers(self, rows: Sequence[Tuple[float, float]], turn: int) -> bool:
+        a, b = self._span(turn)
+        inside = [t for t, _ in rows if a <= t < b]
+        return len(inside) >= COMPASS_MIN and inside[-1] - inside[0] > .8 * TURN_S
 
     def _judge(self, at: float) -> None:
-        compass = self._angles(1)[2] and self._angles(2)[2]
+        self._compass = self._with_the_box()
+        compass = bool(self._compass)
         if compass:
-            self.north = self._compass[bisect_left(self._compass, (self.began + READY_S,))][1]
+            self.north = self._compass[0][1]
         turns = {k: tuple(hill(bins_of(self._placed(k, turn, compass))) for turn in (1, 2))
                  for k in self._heard}
         self.of = len(turns)
@@ -188,7 +208,7 @@ class LookRound:
 
     def _placed(self, key: str, turn: int, compass: bool) -> List[Tuple[float, float]]:
         """The strengths of one turn with the angle that the box faced at that moment."""
-        a, b, _ = self._angles(turn)
+        a, b = self._span(turn)
         out = []
         for t, dbm in self._heard.get(key, ()):
             if a <= t < b:

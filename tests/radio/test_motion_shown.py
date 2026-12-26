@@ -8,8 +8,8 @@ import pytest
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab, sim
 
-VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint", "disturbed", "map",
-        "looked", "beside", "lines", "found", "using", "waits", "helping", "where", "places",
+VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint", "disturbed",
+        "map",        "looked", "beside", "lines", "found", "using", "waits", "helping", "where", "places",
         "least", "people", "carried", "round", "teach", "exam"}
 PULSE = {"now", "lasts", "much", "moved", "series", "waves", "beam", "cloud", "clouds", "trail",
          "moves", "shape", "round", "teach"}
@@ -100,6 +100,21 @@ def test_who_joins_or_leaves_makes_all_rows_new(lab):
     after = lab.watch("motion", 12)[-1]["waves"]
     assert after["n"] - before["n"] > 240 >= len(after["rows"])
     assert {len(r) for r in after["rows"]} == {view(lab)["found"]}
+
+
+def test_a_light_of_the_last_time_hands_nothing_on_to_the_next(lab):
+    lab.ask("motion", "on")
+    lab.run(12)
+    for name in ("Light 1", "camera"):
+        key = names(lab)[name]["key"]
+        assert lab.ask("motion", "put", key=key, x=.5, y=.5).ok
+        assert lab.ask("motion", "device", key=key, on=False).ok
+    lab.ask("motion", "off")
+    lab.ask("motion", "on")
+    lab.run(12)
+    light, camera = names(lab)["Light 1"], names(lab)["camera"]
+    assert (light["known"], light["on"], camera["known"], camera["on"]) == (
+        False, True, True, False)
 
 
 def test_a_device_can_be_left_out_and_dragged(lab):

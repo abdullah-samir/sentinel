@@ -16,11 +16,12 @@ SCAN = "It begins when the scan has ended."
 NOT_NOW = "That device is not there now."
 FIRST_ON = "Switch the radar on first, and wait until no scan runs."
 NO_LESSON = "Choose a number of people from 0 to 9, or give the room a name."
+SHORT = "Too little was heard or moved in that minute, so it does not count. Try it again."
 FORGOTTEN = "The examples are deleted."
 TURNS = "Look round"
 DISTURBED_WORD = "Disturbed"
-DISTURBED = "Strong signals fill the channel, from a microwave oven for example. Until they stop, the " \
-            "radar cannot tell."
+DISTURBED = "Strong signals fill the band, from a microwave oven for example. Until they stop, " \
+            "the radar cannot tell."
 JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar cannot tell."
 # Why it is off: headline, why. "{to}" is "your router" or "your access point".
 ENDED = {
@@ -42,8 +43,8 @@ PAUSED = {
     "scan": ("Paused by a scan", "The radar goes on by itself when the scan has ended."),
     "board": ("The board is silent", "The radar goes on by itself when the sensor board speaks "
               "again."),
-    "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by itself "
-                "afterwards."),
+    "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by "
+                "itself afterwards."),
 }
 # The one thing that would give more.
 HINTS = {
@@ -55,16 +56,19 @@ HINTS = {
             "devices help, too.",
     "channel": "The Wi-Fi of the box is on channel {own}, the sensor board on {on}. Set the router "
                "to channel {on}, and your devices help, too.",
-    "scope": "Your router is outside the lab scope, so the box only listens. Add this network to the "
-             "scope, and your devices help, too.",
+    "scope": "Your router is outside the lab scope, so the box only listens. Add this network "
+             "to the scope, and your devices help, too.",
     "pings": "The box cannot ask all devices by itself, so only the router is asked.",
     "old": "The radio addition on the board measures only the router. With the newer one all "
            "devices help.",
-    "alone": "Only the router is heard. Every other device on this Wi-Fi that is switched on helps.",
-    "ears": "The sensor board hears badly here, so many devices are missed. The Ear check says what "
-            "helps.",
-    "moved": "The box was moved. Press \"Look round\" again: the directions are not known any more.",
-    "round": "Press \"Look round\" once and turn with the box: then the radar knows the directions.",
+    "alone": "Only the router is heard. Every other device on this Wi-Fi that is switched on "
+             "helps.",
+    "ears": "The sensor board hears badly here, so many devices are missed. The Ear check says "
+            "what helps.",
+    "moved": "The box was moved. Press \"Look round\" again: the directions are not known any "
+             "more.",
+    "round": "Press \"Look round\" once and turn with the box: then the radar knows the "
+             "directions.",
 }
 _SIDES = ("in front of the box", "in front, to the right", "to the right", "behind, to the right",
           "behind the box", "behind, to the left", "to the left", "in front, to the left")
@@ -83,8 +87,8 @@ def lesson(now: Lesson) -> str:
 
 def next_lesson(school: School) -> str:
     if school.gone:
-        return "More phones are carried than people were counted, so the numbers are not used any " \
-               "more. Teach it again."
+        return "More phones are carried than people were counted, so the numbers are not used " \
+               "any more. Teach it again."
     missing = sorted(school.rounds[0].keys() - school.rounds[1].keys())
     if len(school.rounds[0]) < 2:
         return "Now the same with another number." if school.what == "people" else \

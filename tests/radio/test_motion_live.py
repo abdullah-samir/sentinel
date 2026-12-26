@@ -662,7 +662,8 @@ def test_odd_lines_are_no_samples_and_do_no_harm(tmp_path, caplog):
         for bad in BAD:
             lab.engine.feed({"t": "guard_motion", "b": sim.ROUTER, "n": 5, "score": 300, **bad})
         for kind in ("guard_lines", "guard_who", "guard_shape"):
-            lab.engine.feed({"t": kind, "l": [[900, "x", None, {}], [0, 5]], "w": [[1, 2, 3, 4, 5]]})
+            lab.engine.feed({"t": kind, "l": [[900, "x", None, {}], [0, 5]],
+                             "w": [[1, 2, 3, 4, 5]]})
         lab.run(.25)
     assert now(lab) == "unsure" and "failed" not in caplog.text
 
