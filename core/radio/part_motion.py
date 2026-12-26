@@ -530,7 +530,8 @@ class MotionPart(Part):
         if not run.is_due("plan", mono, PLAN_S):
             return
         if asker.broken:                               # then the router alone, by the program ping
-            self.box.ping(self.key, lines.all[ROUTER].ip, RATE)
+            ip = lines.all[ROUTER].ip
+            self.box.ping(self.key, ip if self._may(ip) else "", RATE)
             return
         angles = {k: angle_of(s.x, s.y) for k, s in run.spots.items()}
         lost, run.lost = run.lost, self.box.board.dropped

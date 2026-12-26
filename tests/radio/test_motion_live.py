@@ -579,6 +579,11 @@ def test_where_the_kernel_lets_nobody_ping_the_program_asks_the_router(tmp_path)
     lab.run(40)
     assert lab.engine.pinger.target("motion") == "192.0.2.1"
     assert now(lab) == "still" and view(lab)["pinging"] and hint(lab) == "pings"
+    settings.save(lab.config, leave_alone=["192.0.2.1"])
+    lab.run(5)
+    assert not lab.engine.pinger.target("motion")             # also this way
+    settings.save(lab.config, leave_alone=[])
+    lab.run(5)
     lab.ask("motion", "off")
     assert not lab.engine.pinger.target("motion")
 
