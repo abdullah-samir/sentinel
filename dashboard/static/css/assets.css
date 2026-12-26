@@ -101,7 +101,7 @@
 .name-form label{font-weight:600}
 .name-form input:not([type=hidden]){flex:0 1 260px;min-width:0}
 @media (max-width:560px){.one-head{flex-wrap:wrap}.one-head>div{flex:1 1 60%}.one-head>.to-map{margin-left:66px;flex:none}
-  .name-form label{flex:1 0 100%}.name-form input:not([type=hidden]){flex:1 1 0}}
+  .name-form label,.name-form .dev-sub{flex:1 0 100%}.name-form input:not([type=hidden]){flex:1 1 0}}
 .about h2,.assets-page section>h2{margin-bottom:10px}
 
 /* Wi-Fi nearby */

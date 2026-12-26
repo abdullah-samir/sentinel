@@ -32,7 +32,7 @@ JAM = {"jam": {"state": "ok", "level": "bad", "headline": "Your Wi-Fi is disturb
 
 def _bar(page: str) -> str:
     """The bar as it stands on the page; "" when nobody sees it."""
-    found = re.search(r'<div class="banner err" id="radio-alarm"(.*?)</div>', page, re.S)
+    found = re.search(r'<div class="radio-bar banner err" id="radio-alarm"(.*?)</div>', page, re.S)
     return "" if not found or " hidden" in found.group(1).split(">")[0] else found.group(1)
 
 

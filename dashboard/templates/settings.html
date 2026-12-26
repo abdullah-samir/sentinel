@@ -99,6 +99,7 @@
 {# How a switch stood when this page was loaded. The server leaves a switch alone that still
    stands so: the front panel may have moved it since. Touching the box always counts. #}
 {% macro stood(name, on) %}<input type="hidden" name="{{ name }}_was" value="{{ 1 if on else 0 }}">{% endmacro %}
+{% if radio is defined or radio_off is defined %}
 {# The page Radio and the features' own words send people here ("Settings, Radio"). #}
 {% macro radio_switch(name, on, title, about) %}
     {{ stood(name, on) }}
@@ -138,6 +139,7 @@
   {% else %}<p class="muted" style="font-size:12px">You are asked on the page Radio when one is not known.</p>{% endif %}
   {% endif %}
 </div>
+{% endif %}
 
 <div class="panel" id="provisioning">
   <h2>Network / Provisioning {{ svc_pill(svc.provisioning, prov.provisioning_enabled) }}</h2>

@@ -3,6 +3,7 @@
 {% block title %}ESP sensor{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
 <style>.cases td{vertical-align:top} .cases .case-words{max-width:62ch;color:var(--ink-dim);white-space:normal}
+@media (max-width:820px){.stacktable.cases td>div{text-align:left}}
 .es-ico.is-plain{color:var(--muted)}</style>{% endblock %}
 {% macro raw_table() %}
       {% set judged = esp.detections|selectattr('said')|list %}

@@ -98,7 +98,7 @@
        and not on the page Radio, where the thing itself stands. #}
     {% if radio_bar is defined and nav_active|default('') not in ('terminal', 'radio') %}
     {% set alarm = radio_alarm|default(none) %}
-    <div class="banner err" id="radio-alarm" role="alert"{% if alarm %} data-since="{{ alarm.since or '' }}" data-until="{{ alarm.until or '' }}"{% else %} hidden{% endif %}>
+    <div class="radio-bar banner err" id="radio-alarm" role="alert"{% if alarm %} data-since="{{ alarm.since or '' }}" data-until="{{ alarm.until or '' }}"{% else %} hidden{% endif %}>
       <b data-title>{{ alarm.title if alarm }}</b> <span data-when></span>
       <span data-more>{{ alarm.more if alarm }}</span>
       <a href="{{ alarm.href if alarm else '/radio' }}">What to do</a>
