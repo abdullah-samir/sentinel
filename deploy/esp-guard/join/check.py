@@ -638,7 +638,8 @@ def prove_way(program: Program, link: LinkMap, ours: str, drawing: Path, proof: 
     blind = goes_blindly(drawing.read_text("utf-8", "replace")) - {CALLBACKS[0]}
     if any(link.owner(at) != ours for at in way.blind):
         blind.add("something that is not ours")
-    faults = way.faults + [f"{who} calls something that cannot be seen" for who in sorted(blind)]
+    faults = [*dict.fromkeys(way.faults),
+              *(f"{who} calls something that cannot be seen" for who in sorted(blind))]
     proof.check(not faults,
                 f"No frame waits for the flash: {len(way.functions)} functions on its way, all in "
                 "the internal memory.",
