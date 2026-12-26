@@ -59,7 +59,8 @@ def add(show, over) -> None:
     from display.preview import MODEL, NOW
 
     now = NOW.timestamp()
-    base = replace(MODEL, presets=(CALL, *MODEL.presets))
+    others = tuple(p for p in MODEL.presets if p.workflow != "roll_call")
+    base = replace(MODEL, presets=(CALL, *others))
     lamp = device(1, "Kitchen lamp", asked=True)
     all_day = {"by": "board", "seconds": 8700}
     names = (device(1, "Kitchen lamp", "rare"),
@@ -125,7 +126,7 @@ def add(show, over) -> None:
     sheet("scanning", model(one, running))
     sheet("scanning-no-result", model(without("not-installed"), running))
     sheet("read-only", model(one, replace(base, readonly=True)), 999)
-    sheet("no-roll-call-yet", model(without("never"), MODEL))
+    sheet("no-roll-call-yet", model(without("never"), replace(MODEL, presets=others)))
     sheet("opening", model({k: one[k] for k in ("state", "why", "headline", "level")}))
     sheet("first-moment", model({}))
 

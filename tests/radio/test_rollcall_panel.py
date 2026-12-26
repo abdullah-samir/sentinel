@@ -152,7 +152,7 @@ def test_a_scan_with_an_odd_date_has_no_age():
 def test_a_new_roll_call_needs_a_scan_that_exists():
     v = result(heard([LAMP]))
     none = replace(BASE, presets=())
-    large = replace(BASE, presets=fakes.MODEL.presets)
+    large = replace(BASE, presets=tuple(p for p in BASE.presets if p.workflow != "roll_call"))
     assert "new" in names(v) and "new" in names(v, large) and "new" not in names(v, none)
     sheet = radio_parts.RadioSheet(RollcallPanel())
     assert "can take hours" in written(sheet, model(v, large))
