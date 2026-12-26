@@ -148,8 +148,8 @@ def _ordinary(out: Dict[str, Any], own: Optional[int]) -> str:
 
 def _repeat(r: Dict[str, Any], own: Optional[int]) -> str:
     every = f"{r['every_s']:.2f}".rstrip("0").rstrip(".")
-    words = (f"Something came every {every} seconds {_place(r['lo'], r['hi'])}. It was met in "
-             f"{r['met']} of {r['rounds']} rounds.")
+    words = (f"Something came every {every} seconds {_place(r['lo'], r['hi'])}. It was heard "
+             f"{r['met']} of {r['rounds']} times.")
     if r["met"] < .8 * r["rounds"]:
         words += " It is so short that many looks miss it, so it may come more often."
     if own is not None:
@@ -171,10 +171,12 @@ def _users(air: Dict[str, Any]) -> str:
     def points(share: float) -> str:
         n = round(100 * share)
         return str(n) if n else "less than 1"
-    own = [f"{x['name']} {points(x['share'])}" for x in air["own"][:3]]
-    words = f"On channel {air['channel']} the USB adapter counted, of 100 parts of the time: "
-    words += ", ".join([*own, f"others {points(air['others'])}"])
-    words += f"; nobody was heard in {points(air['free'])}."
+    parts = [f"{points(x['share'])} for {x['name']}" for x in air["own"][:3]]
+    parts.append(f"{points(air['others'])} for others")
+    parts[0] = parts[0].replace(" for", " of 100 parts for", 1)
+    words = (f"Of the time on channel {air['channel']} the USB adapter counted "
+             f"{', '.join(parts[:-1])}{' and ' if parts[1:] else ''}{parts[-1]}. In "
+             f"{points(air['free'])} nobody was heard.")
     if air["untimed"]:
         words += f" The length of {air['untimed']} of {air['frames']} frames is not known."
     return words
