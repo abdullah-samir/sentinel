@@ -72,7 +72,8 @@ CALM_S = 300.0                             # the calmest tenth of so many second
 CALM = 1.3                                 # times the calmest tenth: still calm
 BLOCK_S, BLOCK_N = 4.0, 12                 # it is looked at in pieces of so many seconds, waves
 MEMORY = 6000                              # waves that the noise remembers
-SPOILT, SPOILT_OF = 3.0, 60                # times the usual roughness, that of so many waves
+SPOILT, SPOILT_OF = 3.0, 60                # times the roughness that four of five of the last
+#                                            waves stay below
 ALONE_S = 60.0                             # so long unused, and a second picture is forgotten
 GONE_S = 600.0                             # so long silent, and a line is forgotten
 
@@ -411,6 +412,7 @@ class _Line:
         self.white = self.back = np.eye(CHANNELS, dtype=np.float32)
         self.first = 1e-30                                         # noise by the rough part ...
         self.rough: List[float] = []                               # ... of each of the last waves
+        self.most = 0.0                                            # rougher than that is spoilt
         self.strong: Deque[float] = deque(maxlen=20)               # their strength in dB
         self.last = 0.0                                            # ... of the last one, as told
         self.above: Optional[float] = None                         # ... above the dBm, usually
@@ -430,7 +432,9 @@ class _Line:
 
     def _rough(self, much: np.ndarray) -> None:
         self.rough = (self.rough + much.tolist())[-SPOILT_OF:]
-        self.first = sorted(self.rough)[len(self.rough) // 2] + 1e-30
+        usual = sorted(self.rough)
+        self.first = usual[len(usual) // 2] + 1e-30
+        self.most = SPOILT * usual[4 * len(usual) // 5] + 1e-30
 
     def beside(self, above: np.ndarray) -> np.ndarray:
         """``above``: dB of the waves above their dBm. By how much is that not as usual?"""
@@ -472,7 +476,7 @@ class _Line:
              strange: np.ndarray, gains: Gains) -> None:
         """Waves of one picture, fitted to it."""
         self._rough(uneven)
-        keep = uneven < SPOILT * self.first
+        keep = uneven < self.most
         kept, less = int(np.count_nonzero(keep)), .98 ** len(keep)
         self.good, self.spoilt = less * self.good + kept, less * self.spoilt + len(keep) - kept
         if not kept:
