@@ -386,6 +386,25 @@ def test_the_sheet_shows_what_the_engine_really_says(tmp_path):
     assert "Stopped" in (said := look(2)) and "Start again it was stopped" in said
 
 
+def test_while_the_board_looks_ten_times_a_second_the_picture_runs(tmp_path):
+    """From the single sweeps of a simulated board to the rows of pixels."""
+    lab = Lab(tmp_path, AirPart)
+    play(lab, download=11)
+    assert lab.ask("air", "start").ok
+    pulse = json.loads(json.dumps(lab.watch("air", 8)[-1]))
+    now = RadioNow(True, "", {}, {"air": lab.view("air")}, {"air": pulse})
+    seen = air._rows(now)
+    assert now.runs and seen.high == 1 and len(seen.rows) == air.FALL
+    assert sum(map(bool, seen.rows)) >= 36 and set("".join(seen.rows)) <= set("0AK-")
+    picture = air._fall(seen, False)
+    busy = [sum(picture.crop((air._at(mhz), 0, air._at(mhz) + 1, air.FALL)).convert("L").tobytes())
+            for mhz in (62, 70 + 9)]
+    assert busy[0] > 2 * busy[1]                                # channel 11, and beside it
+    assert sum(air._heights(seen.minute)[53:71]) > 0
+    said = first_screen(sheet(), replace(MODEL, radio=now))
+    assert "Listening" not in said and "strong signals only" in said
+
+
 # --------------------------------------------------------------------------- #
 # damaged data
 # --------------------------------------------------------------------------- #

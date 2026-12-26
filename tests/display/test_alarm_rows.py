@@ -8,8 +8,11 @@ from datetime import datetime, timezone
 
 import pytest
 
+from core.radio import client
+from core.radio.part_guard import GuardPart
 from core.radio.words import Alarm
-from display import alarms
+from display import alarms, idle
+from display.facts_radio import gate
 from display.gfx import text_width
 from display.model import RadioNow
 from display.pages import Clock, View, compose, discover
@@ -19,6 +22,7 @@ from display.preview_live import BOARD as HISTORY
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_pages import check, everything_written
 from tests.display.test_pi import words
+from tests.radio.helpers import Lab
 
 CLOCK = Clock(NOW, 0.0)
 PAGES = {p.name: p for p in discover()}
@@ -117,3 +121,18 @@ def test_the_time_below_it():
 def test_the_alarms_that_were_over_say_when():
     row = next(b for b in PAGES["system"].blocks(with_radio(MODEL, OVER), CLOCK))
     assert row.name == "alarm-attack" and row.height == 31
+
+
+def test_a_board_that_gets_hot_reaches_the_idle_screen_and_system(tmp_path):
+    """From the line of a simulated board to the words on the panel."""
+    lab = Lab(tmp_path, GuardPart, addition=True)
+    for degrees, there in ((53, False), (91, True)):
+        lab.board.temp = degrees
+        lab.run(20)
+        now = client.live(lab.config, lab.time)
+        assert now.fresh and now.board["temp"] == degrees
+        m = replace(MODEL, radio=gate(now, {}, "", lab.time))
+        assert ("Sensor is hot" in [w.text for w in idle.warnings(m)]) is there
+        on_system = replace(MODEL, radio=gate(now, {}, "system", lab.time))
+        assert ("alarm-hot" in names("system", on_system)) is there
+        assert (f"| {degrees} °C |" in everything_written(PAGES["system"], on_system)) is there
