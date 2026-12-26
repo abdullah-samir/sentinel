@@ -37,6 +37,7 @@ CALM_S = 30.0                              # so long nothing moved: that was no 
 WALKS, WALKS_S = 3, 8.0                    # so many looks of so many seconds show a person's speed
 ASK_S = 5.0                                # a wish for more waves lasts so long
 BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
+OF_MACHINE = .012                          # so near to a multiple of its pace
 LEARN = 4                                  # so many lines that do not know their noise yet
 
 
@@ -49,6 +50,7 @@ class Moving:
     chance: float = 1.0                    # by which chance noise alone looks like this or more
     speed: Optional[str] = None            # "slow", "walk", "quick"; None: too few waves for it
     machine: bool = False                  # something turns steadily
+    period: Optional[float] = None         # ... once in so many seconds, when that is known
 
 
 @dataclass
@@ -145,10 +147,7 @@ class Mind:
             breaths: Sequence[Breath]) -> Dict[str, Any]:
         """One answer, as the radar gets it."""
         movement = self._doubted(streams, movement)
-        # A fan that turns its head swings at two and three times its own pace, too. So nobody
-        # breathes where it is seen best on the line of a machine.
-        breaths = [b for b in breaths
-                   if not (b.lines and movement.lines.get(b.lines[0], Moving()).machine)]
+        breaths = [b for b in breaths if not self._of_machine(b, movement)]
         lines = {}
         for key, s in streams.items():
             m = movement.lines.get(key, Moving())
@@ -217,6 +216,20 @@ class Mind:
         if apart:
             return moves + apart, "move+still"
         return (moves, "move") if moves >= still else (still, "still")
+
+    @staticmethod
+    def _of_machine(b: Breath, movement: Movement) -> bool:
+        """A fan that turns its head swings at two, three, four times its own pace, too, and all lines
+        see it a little. So nobody breathes where that is seen best on the line of a machine, or
+        at such a rate."""
+        if b.lines and movement.lines.get(b.lines[0], Moving()).machine:
+            return True
+        for m in movement.lines.values():
+            if m.machine and m.period:
+                times = b.rate * m.period / 60
+                if round(times) and abs(times / round(times) - 1) < OF_MACHINE:
+                    return True
+        return False
 
     def _walks(self, key: str, now: float) -> bool:
         last = self._walked.get(key, ())

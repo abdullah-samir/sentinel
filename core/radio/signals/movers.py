@@ -372,13 +372,16 @@ class Machine:
 
     def __init__(self) -> None:
         self._until = -1e9
+        self.period: Optional[float] = None
         self._short: Deque[float] = deque(maxlen=TIMES_OF)
         self._tones: Deque[float] = deque(maxlen=3)
 
     def look(self, s: Seen, memory: Optional["Memory"]) -> None:
         if s.slow is not None:                                     # not at every look
             self._tones.append(tone(s) if memory is not None else 0.0)
-            if repeats(*s.slow) is not None or len(self._tones) == 3 and min(self._tones) > 0 \
+            period = repeats(*s.slow)
+            self.period = period or (self.period if self.runs(s.now) else None)
+            if period or len(self._tones) == 3 and min(self._tones) > 0 \
                     and np.ptp(self._tones) < .15:
                 self._until = s.now + STEADY_S
         if memory is not None:
@@ -547,7 +550,8 @@ class Movers:
         fast = memory.speed() if memory and not machine else None
         line.speeds.append(fast)
         return Moving(int(min(99, max(1 if sure > .5 else 0, move))), round(sure, 3), by_chance,
-                      word([v for v in line.speeds if v is not None]), machine), z[1]
+                      word([v for v in line.speeds if v is not None]), machine,
+                      line.machine.period if machine else None), z[1]
 
     def _decide(self, now: float, by_chance: float) -> None:
         if by_chance < ON:

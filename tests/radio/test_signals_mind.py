@@ -119,6 +119,13 @@ def test_the_swing_of_a_machine_is_nobody():
         assert said["least"] == least and len(said["still"]) == least
 
 
+@pytest.mark.parametrize("rate,least", [(12.0, 0), (24.1, 0), (13.0, 1), (17.0, 1)])
+def test_a_multiple_of_a_machines_pace_is_nobody(rate, least):
+    turning = M.Movement({"d2": M.Moving(0, 0, 1.0, None, True, 10.0)})
+    said = M.Mind().put(1, lines("d1", "d2", "d3"), turning, [breath("d1", "d3", rate=rate)])
+    assert said["least"] == least
+
+
 def test_a_swing_that_goes_on_stands_out_and_noise_does_not():
     all_ = two_lines(much=1.0)
     all_["d1"].now = all_["d2"].now = 50.0
