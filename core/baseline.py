@@ -39,6 +39,7 @@ import dataclasses
 import ipaddress
 import logging
 import re
+from datetime import datetime
 from functools import cached_property, lru_cache
 from itertools import islice
 from typing import (Callable, Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional,
@@ -48,6 +49,7 @@ from core import device_match, vantage
 from core.enrichment import recorded_parts_off
 from core.findings import finding_class as _class
 from core.findings import is_about_this_network
+from core.radio.files import number
 from core.schema import (NO_TIME, SEVERITY_RANK, Severity, coerce_severity, host_assets, is_up,
                          run_bounds, run_networks, run_order, utcnow_iso)
 
@@ -80,6 +82,9 @@ _MATCHER = "blue.vuln_match"
 _VERIFIER = "red.cve_verify"
 # Follow-up tasks of these cover one port; of any other module, the whole host.
 _PER_PORT = frozenset({"red.detect", _MATCHER, _VERIFIER})
+# About a radio of an own device that is not in the network (blue.side_doors); the tag
+# own_device:<mac> names the device.
+_SIDE_DOORS = frozenset({"own_device_hotspot"})
 # What the list of Wi-Fi networks shows as long as a finding about one of them holds.
 _WEAK_WIFI = {"wifi_open": "OPEN", "wifi_wep": "WEP", "wifi_wps": "wps"}
 
@@ -530,9 +535,14 @@ class RunRecord:
     @cached_property
     def diffable(self) -> List[dict]:
         """The findings a comparison is about: those the report counts, without the line that
-        only counts further CVEs. The neighbours' networks come and go."""
+        only counts further CVEs. The neighbours' networks come and go, and so do the notes of
+        the sensor board and what the own access point does itself: a router sends messages
+        that look like an attack every day, one day more of them than the other."""
         return [f for f in self.findings if f.get("type") != "vuln_rollup"
-                and is_about_this_network(f)]
+                and is_about_this_network(f) and not (
+                    f.get("module") == "blue.esp_sensor"
+                    and (coerce_severity(f.get("severity")) == Severity.INFO
+                         or "deauth:own" in _tags(f)))]
 
     @cached_property
     def keys(self) -> Set[str]:
@@ -778,6 +788,11 @@ class RunRecord:
         """Did this run check what `f`, a finding of the run `seen_in`, is about? `ip` is
         where the device was in this run."""
         module, target = str(f.get("module", "")), str(f.get("target", ""))
+        if f.get("type") in _SIDE_DOORS:
+            # That it was not heard proves nothing. The device can: it is in the network again.
+            device = _tag_value(f, "own_device:")
+            if target.lower() == device or target.lower() not in self.others:
+                return device in self.by_mac
         if module in _EVENT_MODULES:
             return None
         if f.get("type") == "nse_vuln":
@@ -1197,7 +1212,7 @@ class Comparison:
     def _finding_standing(self, f: dict, rest: Sequence[dict] = ()) -> str:
         """`rest`: what `f` was concluded from. Only a run that could see all of that could
         have reported it."""
-        if str(f.get("module", "")) in _EVENT_MODULES:
+        if str(f.get("module", "")) in _EVENT_MODULES and f.get("type") not in _SIDE_DOORS:
             return "new"                            # it happened now
 
         def looked(run: RunRecord, there: str) -> Optional[bool]:
@@ -1353,12 +1368,14 @@ class Comparison:
                 out["not_checked_hosts"].append(ip)
                 continue
             mac = _mac(asset.get("mac"))
+            why = why_silent(cur.run, mac)
             out["missing_hosts"].append({
                 "host": ip, "mac": mac, "name": str(asset.get("hostname") or ""),
                 "vendor": str(asset.get("vendor") or ""),
                 "ports": [_port_text(*k) for k in sorted(prev.services(ip))],
                 "probed_directly": bool({ip, mac} & (silent_ids - {""})),
-                "heard_on_wifi": bool(mac) and mac in cur.others})
+                "heard_on_wifi": bool(mac) and (mac in cur.others or why == "heard"),
+                "own_hotspot": why == "hotspot"})
         return out
 
     def _still_here(self, ip: str) -> bool:
@@ -1447,7 +1464,39 @@ class Comparison:
                 _net_set(self.prev.networks) != _net_set(self.cur.networks):
             out.append("The two runs covered different networks; only addresses inside "
                        "both were compared.")
+        for run, which, so in (
+                (self.cur.run, "this run", "a missing device may only have been cut off"),
+                (self.prev.run, "the previous run",
+                 "a device that is new here may only have been cut off then")):
+            if minutes := _disturbed(run):
+                out.append(f"The radio was disturbed for {minutes} min while {which} searched "
+                           f"the network, so {so}.")
         return out
+
+
+def _disturbed(run: dict) -> int:
+    """For how many minutes the radio was disturbed while this run searched for hosts; 0 when it
+    was not, for less than a minute, or when the run searched for none."""
+    stats = _dict(run.get("stats"))
+    seconds = number(_dict(_dict(stats.get("radio")).get("jam")).get("disturbed_s"), 0)
+    searched = any(s.get("module") == _RECON for s in _rows(stats.get("steps")))
+    return max(1, round(seconds / 60)) if searched and seconds >= 60 else 0
+
+
+def _first_heard(run: dict) -> Dict[str, float]:
+    """``{MAC: epoch}``: when the radio guard first heard the devices that are new in this run."""
+    guard = _dict(_dict(_dict(run.get("stats")).get("radio")).get("guard"))
+    return {_mac(n.get("mac")): number(n["first"]) for n in _rows(guard.get("new"))
+            if number(n.get("first"), 0) > 0}
+
+
+def _on_day(at: float) -> str:
+    """"on 14 March at 03:12", in the box's own time."""
+    try:
+        then = datetime.fromtimestamp(at)
+    except (ValueError, OverflowError, OSError):
+        return "at an unknown time"
+    return f"on {then.day} {then:%B} at {then:%H:%M}"
 
 
 def why_silent(run: dict, mac: str) -> str:
@@ -1681,7 +1730,7 @@ def run_baseline(ctx) -> None:
     _save_summary(ctx, summary)
 
     out = _Writer(ctx.store)
-    _write_hosts(out, summary, present_hosts(current))
+    _write_hosts(out, summary, present_hosts(current), current)
     _write_services(out, summary)
     _write_findings(out, summary)
     _write_not_checked(out, summary, str(current.get("target") or ""))
@@ -1713,15 +1762,17 @@ def _about(asset: dict) -> str:
                      if asset.get(k))
 
 
-def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict]) -> None:
+def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict], run: dict) -> None:
+    radio, heard = _dict(run.get("stats")).get("radio"), _first_heard(run)
     ports = _by_host(s["new_services"])
     also = {main: f" It also had the address {second} during this run."
             for second, main in s["second_addresses"].items()}
     for ip in s["new_hosts"]:
-        about = _about(hosts.get(ip, {}))
+        about, first = _about(hosts.get(ip, {})), heard.get(_mac(hosts.get(ip, {}).get("mac")))
         out.add("change_new_host", ip, f"New host since last run: {ip}",
                 "This host was not present in the previous comparable run."
                 + (f" {about}." if about else "")
+                + (f" Its radio was first heard {_on_day(first)}." if first else "")
                 + (f" Open ports: {_listing(ports[ip])}." if ports.get(ip) else "")
                 + also.get(ip, ""),
                 ["new-host"])
@@ -1758,16 +1809,23 @@ def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict]) -> None:
     for h in s["missing_hosts"]:
         detail = "It was present in the previous comparable run and did not respond in this one"
         detail += (", not even to a direct probe" if h["probed_directly"] else "") + "."
-        if h["heard_on_wifi"]:
+        tags = ["host-missing"]
+        if h["own_hotspot"]:
+            detail += " It has opened its own hotspot."
+            tags.append("own-hotspot")
+        elif h["heard_on_wifi"]:
+            tags += ["heard-on-wifi"] if radio else []
             detail += (" Its Wi-Fi radio was heard during this run, so it is switched on and "
                        "in range.")
+        elif _disturbed(run):
+            detail += " The radio was disturbed for a part of that time."
         else:
             detail += " It may be switched off, asleep or gone."
         if h["ports"]:
             detail += f" Open ports last time: {_listing(h['ports'])}; not checked this time."
         out.add("change_host_missing", h["host"],
                 f"Host did not respond: {_host_label(h['host'], h['name'] or h['vendor'])}",
-                detail, ["host-missing"])
+                detail, tags)
 
 
 def _newly_open(s: dict) -> List[dict]:

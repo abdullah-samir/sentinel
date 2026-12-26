@@ -14,6 +14,7 @@ from core.radio import (KEYS, NAMES, ONLY_RADIO, STEPS, files, jam_book, jam_run
                         link, parts, reach_words, record)
 from core.radio.words import needs_look
 from core.schema import RunResult
+from dashboard import assets
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, stats_store
 
@@ -275,3 +276,71 @@ def test_a_quick_look_does_not_hide_the_disturbance_of_the_night(tmp_path):
     assert len(got["spells"]) == 1 and got["level"] == "warn"
     _saved(config, "survey", 15, jam={"until": START + 600})
     assert jam_run.during(config, START + 3000, now)["spells"] == []
+
+
+# --------------------------------------------------------------------------- #
+# the inventory: a chain on an alarm that was none, and a lamp that is back
+# --------------------------------------------------------------------------- #
+def _inventory(config, day: int, findings=(), lamp=True, spot=False) -> None:
+    config.results_dir.mkdir(parents=True, exist_ok=True)
+
+    def host(ip, mac, port):
+        return {"ip": ip, "mac": mac, "kind": "host", "alive": True, "open_ports": [port],
+                "ports": [{"port": port, "proto": "tcp", "state": "open"}],
+                "discovered_by": ["arp-sweep"]}
+    at = f"2027-01-{day:02}T08:00:00Z"
+    assets = [host("192.0.2.1", sim.ROUTER.lower(), 53)]
+    assets += [host("192.0.2.30", LAMP.lower(), 80)] if lamp else []
+    assets += [{"ip": m, "mac": m, "kind": "wifi_ap", "alive": True, "ssid": "x"}
+               for m in (sim.ROUTER, *(["02:00:00:00:00:99"] if spot else []))]
+    (config.results_dir / f"run-{day}.json").write_text(json.dumps({
+        "schema_version": 1, "run_id": f"run-{day}", "workflow": "full_audit",
+        "target": "192.0.2.0/24", "started_at": at, "finished_at": at, "assets": assets,
+        "findings": list(findings), "stats": {
+            "status": "complete", "network": {"gateway": "192.0.2.1", "lans": ["192.0.2.0/24"]},
+            "recon": {"ports": "top-100 ports", "techniques": ["SYN"], "hosts_alive": 2,
+                      "hosts_port_scanned": 2, "not_port_scanned": [], "timed_out": []},
+            "steps": [{"module": m, "status": "ran"} for m in (
+                "red.recon_nmap", "red.wifi_scan", "blue.esp_sensor", "blue.side_doors")]}}))
+
+
+def _alarm(severity: str, *tags: str) -> dict:
+    return {"module": "blue.esp_sensor", "type": "deauth_flood_src", "severity": severity,
+            "target": sim.ROUTER, "title": f"ESP: deauth — {sim.ROUTER}", "detail": "",
+            "evidence": f"3x mac={sim.ROUTER}", "tags": ["wireless", "asset:192.0.2.1", *tags]}
+
+
+CHAIN = {"module": "correlate", "type": "esp_attack_from_inventory_host",
+         "severity": "high", "target": "192.0.2.1", "title": "Wi-Fi attack traffic", "detail": "",
+         "tags": ["chain"], "evidence":
+         f"Chain: x\n- blue.esp_sensor|deauth_flood_src|{sim.ROUTER}| — forged"}
+
+
+@pytest.mark.parametrize("later, over", [
+    ([_alarm("info", "deauth:own")], True), ([_alarm("high", "deauth:own")], True),
+    ([_alarm("low")], True), ([_alarm("high", "deauth:forged")], False), ([], False)])
+def test_a_chain_is_over_when_its_alarm_turned_out_to_be_the_own_router(tmp_path, later, over):
+    config = Config(root=tmp_path)
+    _inventory(config, 1, [_alarm("high", "deauth:forged"), CHAIN])
+    _inventory(config, 2, later)
+    row = next(r for r in assets.compute(config) if r["ip"] == "192.0.2.1")
+    where = {f["title"]: where for where in ("findings", "earlier_findings") for f in row[where]}
+    assert where[CHAIN["title"]] == ("earlier_findings" if over else "findings")
+
+
+def test_a_hotspot_counts_for_its_device_until_the_device_is_back(tmp_path):
+    config = Config(root=tmp_path)
+    door = {"module": "blue.side_doors", "type": "own_device_hotspot", "severity": "high",
+            "target": "02:00:00:00:00:99", "title": "lamp opened its own hotspot", "detail": "",
+            "evidence": "", "tags": ["radio", "doors", "wireless", "asset:192.0.2.1",
+                                     f"own_device:{LAMP.lower()}", "door:away"]}
+
+    def open_ones() -> list:
+        return [f["title"] for r in assets.compute(config) for f in r["findings"]]
+    _inventory(config, 1)
+    _inventory(config, 2, [door], lamp=False, spot=True)
+    assert door["title"] in open_ones()
+    _inventory(config, 3, lamp=False)
+    assert door["title"] in open_ones()                   # not heard proves nothing
+    _inventory(config, 4)
+    assert door["title"] not in open_ones()

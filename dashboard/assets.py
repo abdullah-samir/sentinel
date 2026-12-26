@@ -187,6 +187,7 @@ def _identity(module: str, ftype: str, title: str, evidence: str, tags: tuple) -
     return (key, "" if key.split("|")[3] else title)
 
 
+_RADIO_ALARMS = ("blue.esp_sensor", "blue.kismet_monitor")
 OPEN, GONE, UNKNOWN = "open", "gone", "unknown"
 
 
@@ -234,6 +235,7 @@ class _Device:
         self.findings: Dict[tuple, dict] = {}         # open: found, and not disproved since
         self.earlier: Dict[tuple, dict] = {}          # gone, or nobody can tell
         self.standing: Dict[tuple, str] = {}          # finding -> OPEN | GONE | UNKNOWN
+        self.alarms: Dict[tuple, dict] = {}           # the newest report of each radio alarm
         self.history: List[dict] = []
 
     def add(self, s: _Seen) -> None:
@@ -264,6 +266,8 @@ class _Device:
         own = [(f, scan) for f in sorted(s.findings, key=is_derived)]    # after what it rests on
         for f, by in s.wifi_since + own:
             known = _same_finding(f)
+            if f.get("module") in _RADIO_ALARMS:
+                self.alarms.setdefault(known, f)
             if known not in self.standing:
                 since = self.scan is not None and self.scan.scan.number < by.number
                 row = {**_finding_row(f, by), "unchecked": since}
@@ -296,7 +300,8 @@ class _Device:
         """:func:`_judge` for one of its own, known from the sighting `s`. `since`: the device
         was scanned again after `scan` reported it."""
         if is_derived(f):                        # comes and goes with what it rests on
-            parts = [[self.standing.get(_same_finding(s.findings[i])) for i in group]
+            parts = [[GONE if self._was_no_attack(s.findings[i]) else
+                      self.standing.get(_same_finding(s.findings[i])) for i in group]
                      for group in rests_on(f, dict(enumerate(s.findings)))]
             if any(p and all(x == GONE for x in p) for p in parts):
                 return GONE, ""
@@ -305,6 +310,15 @@ class _Device:
             return (UNKNOWN if since else OPEN), ""
         a_note = _rank(f.get("severity")) == 0   # is news only while it is
         return _judge(f, scan, self.scans, self.seen, doubt=since and a_note)
+
+    def _was_no_attack(self, f: dict) -> bool:
+        """Is this an alarm of a radio sensor that a newer scan reports milder, or as the own
+        access point's doing? Then a chain that took it for an attack is over, although the
+        alarm itself is still there: a router sends such messages every day."""
+        now = self.alarms.get(_same_finding(f)) if f.get("module") in _RADIO_ALARMS else None
+        return now is not None and now is not f and (
+            _rank(now.get("severity")) < _rank(f.get("severity"))
+            or "deauth:own" in _list(now.get("tags")))
 
     def row(self) -> dict:
         def listed(found: Dict[tuple, dict]) -> List[dict]:
@@ -374,14 +388,21 @@ def _hosts_in(run: dict, scan: _Scan, hosts: Dict[str, dict], own: Iterable[str]
     return out
 
 
+def _own_device(f: dict) -> str:
+    """The device that a finding of blue.side_doors names, "" for any other finding."""
+    return next((str(t)[11:] for t in _list(f.get("tags"))
+                 if str(t).startswith("own_device:")), "")
+
+
 def _hand_over(found: List[tuple], scan: _Scan, owner: Callable[[dict], str],
                sightings: List[_Seen]) -> List[tuple]:
     """Give findings about our Wi-Fi, by later scans that did not list its device, to that
     device. Only a scan that heard the same radio knows which it is. Returns the rest."""
     hosts, rest = {s.ip: s for s in sightings}, []
+    macs = {s.mac: s for s in sightings if s.mac}
     for f, by in found:
         heard = str(f.get("target")).lower() in scan.record.others
-        home = hosts.get(clean_ip(owner(f))) if heard else None
+        home = macs.get(_own_device(f)) or (hosts.get(clean_ip(owner(f))) if heard else None)
         (home.wifi_since if home else rest).append((f, by))
     return rest
 
@@ -463,7 +484,7 @@ def build(config) -> dict:
             seen += sightings
             homeless = _hand_over(homeless, scan, owner, sightings) + [
                 (f, scan) for radio in record.others for f in reported.get(radio, ())
-                if "own_network" in _list(f.get("tags")) and not owner(f)]
+                if ("own_network" in _list(f.get("tags")) or _own_device(f)) and not owner(f)]
             # A run that only listened searched no network: that it does not name a device
             # does not mean the device was away.
             if scan.record.looked_for_hosts and scan.record.networks:
