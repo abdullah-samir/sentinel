@@ -21,7 +21,7 @@ import time
 from functools import lru_cache
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from core.radio import client
+from core.radio import air_words, client
 from core.radio.air_rules import CHANNELS, centre
 from core.radio.air_watch import LETTERS, NOT_HEARD
 from core.radio.parts import Answer
@@ -117,10 +117,11 @@ def _reason(v: dict) -> List[Block]:
     return [show("why", str(v["why"]))]
 
 
-def _pace(v: dict, pulse: dict) -> str:
+def _pace(v: dict) -> str:
     """In short, why the picture does not run as quickly as it could; what OK opens says more."""
-    return "" if not v.get("pace_note") else \
-        "Looking closer" if pulse.get("pace") == "close" else "Slower for a while"
+    note = v.get("pace_note")
+    return "" if not note else "Looking closer" if note == air_words.PACE["oven"] else \
+        "Slower for a while"
 
 
 # --------------------------------------------------------------------------- #
@@ -268,7 +269,7 @@ def said(v: dict, pulse: dict) -> Block:
     """What the engine has to say about the picture: names, or why there are none."""
     say, found = _dict(v.get("say")), names(_labels(v))
     line, remark = str(say.get("line") or ""), str(say.get("remark") or "")
-    usual = _pace(v, pulse) or BRIGHT
+    usual = _pace(v) or BRIGHT
     colour = INK if v.get("level") in ("none", "good") else radio_parts.colour(v.get("level"))
     if line:
         return voice([(line, "")], [remark] if remark else [], colour)
