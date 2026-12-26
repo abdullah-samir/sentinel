@@ -69,6 +69,7 @@ SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 _MODULE_LABEL = {
     "red.recon_nmap": "Network scan (nmap)",
     "red.wifi_scan": "Wireless scan",
+    "blue.jam_check": "Jamming check",
     "red.nse_enum": "NSE service enumeration",
     "red.detect": "Detection templates",
     "red.pd_scan": "ProjectDiscovery scan",
@@ -980,6 +981,8 @@ def _banners(run: dict, stats: dict, findings: List[dict], coverage: dict,
     for g in coverage["gaps"]:
         if g["key"] == "failed_sweep":
             add("Part of the port scan did not finish.", f"{g['title']}. {g['text']}")
+        elif g["key"] == "radio_disturbed" and "red.recon_nmap" in g["hit"]:
+            add(f"{g['title']}.", "Devices may be missing. See “What was not covered”.")
     if all_skipped:
         add("All modules were skipped — nothing was assessed in this run.", "")
     if stats.get("empty_reason"):

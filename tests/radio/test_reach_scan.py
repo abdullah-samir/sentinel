@@ -268,19 +268,25 @@ def test_the_block_of_a_walk_outside_judges_nothing(house):
     assert not any(word in said for word in ("good", "safe", "out of reach", "metre"))
 
 
+def gaps(run) -> dict:
+    return {g["key"]: g for g in report_engine.build_context(run)["coverage"]["gaps"]}
+
+
 def test_a_weak_place_explains_missing_devices_only_where_devices_were_asked(house):
     house.reading = Reading(True, sim.ROUTER, -81, 20)
     run = house.scan()
     assert shown(run)["lead"] == "Weak where this scan ran."
+    assert "radio_weak" not in gaps(run)               # it asked nobody
     run["stats"]["recon"] = {"wireless": True}
-    assert shown(run)["lead"] == f"Weak where this scan ran. {MISSED}"
+    assert MISSED in gaps(run)["radio_weak"]["text"]   # said once, where the holes are listed
+    assert shown(run)["lead"] == "Weak where this scan ran."
     assert shown(run)["level"] == "note" and shown(run)["rows"] == []
     run["stats"]["recon"] = {"wireless": False}        # asked over a cable
-    assert MISSED not in shown(run)["lead"]
+    assert "radio_weak" not in gaps(run)
     house.walked(walk(*STRONG))
     run = house.scan()
     run["stats"]["recon"] = {"wireless": True}
-    assert shown(run)["notes"][0] == f"Your Wi-Fi was weak where this scan ran. {MISSED}"
+    assert shown(run)["notes"][0] == "Your Wi-Fi was weak where this scan ran."
     assert shown(run)["lead"].startswith("Strong at all 3 spots.")
 
 

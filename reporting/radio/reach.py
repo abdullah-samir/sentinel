@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-_MISSED = " Devices that did not answer may be there all the same."
 # The same in every report with a walk: together.py puts them at the end.
 LIMITS = ("Only these spots were measured.",
           "A phone or a camera can hear more or less than this box.")
@@ -22,8 +21,7 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
     if not here and not walk:
         return None
     weak_here = bool(here) and here["word"] == "weak"
-    missed = _MISSED if weak_here and _asked_over_wifi(run) else ""
-    out = {"lead": f"{data['headline']}.{' ' + walk['advice'] if walk else missed}",
+    out = {"lead": f"{data['headline']}.{' ' + walk['advice'] if walk else ''}",
            "facts": [("Where this scan ran", f"{here['signal']} dBm, {here['word']} (the box's "
                                              "own connection)" if here else ""),
                      ("Walk", _when(walk) if walk else ""),
@@ -35,14 +33,8 @@ def view(data: dict, run: dict, extra: dict) -> Optional[dict]:
             "columns": ["Spot", "Name", "Wi-Fi", "Strength", *(["Big antenna"] if big else [])],
             "rows": [[s["n"], s["label"], s["word"], s["strength"], *([s["big"]] if big else [])]
                      for s in walk["spots"]],
-            "notes": [f"Your Wi-Fi was weak where this scan ran.{missed}" if weak_here else "",
+            "notes": [f"Your Wi-Fi was weak where this scan ran." if weak_here else "",
                       *walk["notes"], *LIMITS]}
-
-
-def _asked_over_wifi(run: dict) -> bool:
-    """Did this scan look for devices, and through the connection whose strength we know?"""
-    recon = (run.get("stats") or {}).get("recon")
-    return isinstance(recon, dict) and recon.get("wireless") is True
 
 
 def _when(walk: dict) -> str:
