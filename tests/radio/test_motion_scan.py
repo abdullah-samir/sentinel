@@ -12,7 +12,7 @@ import pytest
 from core import readiness, registry
 from core.config import Config
 from core.radio import motion_math as maths
-from core.radio.motion_math import Hour, Judge, Level, Seconds, learn, second
+from core.radio.motion_math import Hour, Judge, Level, Seconds, learn, second, to_go
 from core.radio.part_motion import MotionPart
 from core.workflows import load_workflows
 from reporting import radio
@@ -125,6 +125,38 @@ def test_it_does_not_learn_while_something_moves():
     assert learn([10] * 45 + [50] * 15) == "restless"          # somebody comes back
     assert learn([v for v, _ in values(lines(random.Random(1), 60, True))]) == "restless"
     assert learn([random.Random(i).randint(100, 160) for i in range(60)]) == "restless"
+
+
+# What the real board said on 26 December 2026, second by second: somebody was about for half a
+# minute, then it was calm.
+REAL = [None, 10, 16, 30, 50, 22, 31, 26, 89, 76, 73, 56, 24, 102, 97, 56, 54, 69, 70, 37, 25, 30, 34,
+        22, 44, 22, 31, 50, 26, 15, 18, 38, 10, 9, 12, 5, 3, 7, 9, 8, 10, 9, 9, 12, 9, 8, 2, 8, 9, 2,
+        10, 2, 18, 13, 8, 9, 12, 9, 6, 3, 8, 8, 4, 6, 4, 6, 7, 8, 0, 8, 10, 11, 10, 8, 5, 6, 7, 6, 7,
+        4, 10, 8, 7, 8, 4, 7, 6, 10, 9, 6, 3, 0, 0, 7, 6, 7, 6, 2, 2, 5]
+
+
+def test_it_learns_from_the_first_calm_minute_that_the_real_board_brought():
+    ends = [n for n in range(60, len(REAL) + 1) if isinstance(learn(REAL[n - 60:n]), Level)]
+    assert ends[0] == 92 and REAL[31] == 38                    # a minute after the last movement
+    level = learn(REAL[ends[0] - 60:ends[0]])
+    assert (level.limit, level.usual) == (28, 8)
+    judge = Judge(level.limit)
+    said = [judge.second(value) for value in REAL]
+    assert said.index(True) == 10 and said.index(False) == 41  # ten calm seconds after it
+    assert said[41:] == [False] * len(said[41:])
+
+
+def test_the_countdown_begins_anew_with_every_movement():
+    assert to_go([]) == 60 and to_go([5] * 20) == 40 and to_go([5] * 80) == 0
+    assert to_go([5] * 20 + [80]) == 60 and to_go([5] * 20 + [80] + [5] * 7) == 53
+    assert to_go([90] * 30 + [5] * 10) == 50                   # calm is what the calm ones say
+    assert to_go([5] * 10 + [None] * 5) == 45                  # not measured is not movement
+    for n in range(1, len(REAL) + 1):
+        window = REAL[max(0, n - 60):n]
+        if to_go(window) == 0:
+            assert isinstance(learn(window), Level)
+            break
+    assert n == 92
 
 
 # --- yes, no, cannot tell ----------------------------------------------------------------

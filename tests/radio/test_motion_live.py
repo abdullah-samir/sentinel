@@ -18,7 +18,7 @@ from tests.radio.helpers import Lab, home, sim
 OTHER = "00:00:5E:00:53:77"                # an access point that is not the router
 MEASURE, REST = f"guard motion on {sim.ROUTER}", "guard motion off"
 FITS = "Nothing else is in the way, as far as the box can tell without it."
-OWN = {"now", "can", "ended", "to", "hour", "place", "pinging"}
+OWN = {"now", "can", "ended", "to", "hour", "place", "pinging", "anew"}
 
 
 def lab_(root, addition: bool = True, dropped: int = 0) -> Lab:
@@ -327,11 +327,38 @@ def test_a_lost_connection_or_a_network_cable_stops_the_pings(learned):
     assert view(learned)["headline"] == "On a cable" and view(learned)["now"] == "off"
 
 
-def test_learning_is_refused_when_something_moved_or_too_little_was_heard(tmp_path):
-    lab = lab_(tmp_path / "restless")
+def test_who_is_still_about_only_makes_it_wait_for_a_calm_minute(lab):
     lab.air.scene("movement")
-    on(lab, 82)
-    assert is_off(lab, "restless")
+    on(lab, 150)
+    v = view(lab)
+    assert (v["now"], v["state"], v["level"], v["anew"]) == ("learning", "learning", "none", True)
+    assert (v["headline"], v["why"]) == motion.ANEW and pulse(lab)["left"] >= 58
+    assert pings(lab) and lab.ask("motion", "on").words.startswith("It is learning already: ")
+    lab.air.scene("still")
+    lab.run(30)
+    assert now(lab) == "learning" and 28 <= pulse(lab)["left"] <= 32
+    lab.run(33)
+    assert now(lab) == "still" and not view(lab)["anew"]
+    lab.air.scene("movement")
+    lab.run(5)
+    assert now(lab) == "moving"
+
+
+def test_a_calm_minute_at_once_says_nothing_of_a_new_beginning(lab):
+    on(lab, 50)
+    assert view(lab)["headline"] == "Learning" and not view(lab)["anew"]
+    assert view(lab)["why"] == motion.LEARNS
+
+
+def test_after_ten_restless_minutes_it_gives_up(lab):
+    lab.air.scene("movement")
+    on(lab, motion.AWAY_S + motion.LEARN_MOST - 5)
+    assert now(lab) == "learning"
+    lab.run(8)
+    assert is_off(lab, "restless") and "no calm minute in ten" in view(lab)["why"]
+
+
+def test_learning_is_refused_when_too_little_was_heard(tmp_path):
     lab = on(lab_(tmp_path / "thin"), 40)
     lab.air.pings = 5                                         # of 20 pings a second
     lab.run(42)

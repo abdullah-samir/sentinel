@@ -5,7 +5,8 @@ A moving body changes the shape of the router's radio waves. The addition on the
 that shape on the router's answers to the box's pings and says four times a second how much it
 changed; ``motion_math`` makes "yes", "no" or "cannot tell" of it.
 
-A person switches it on, steps away, and it learns for a minute how calm looks here. Everything
+A person switches it on, steps away, and it learns in one calm minute how calm looks here. Whoever
+is still about only makes it wait: it takes the first calm minute that comes. Everything
 of one such run is in one object, in memory only, and is gone when the run ends: after two
 hours, or as soon as what was learned no longer holds. Nothing is ever written down, no event is
 raised, and it never starts by itself: a board that crashes because of it must not be made to
@@ -13,6 +14,7 @@ crash again, and nobody should be watched by a switch that was forgotten.
 """
 from __future__ import annotations
 
+import logging
 import math
 from collections import deque
 from dataclasses import dataclass, field
@@ -22,7 +24,10 @@ from core.device_kinds import same_device
 from core.radio import motion_math as maths, protocol
 from core.radio.parts import Answer, Part, part
 
+log = logging.getLogger("sentinel.radio")
+
 AWAY_S = 20                                # to step away before it learns
+LEARN_MOST = 600                           # seconds that it waits for a calm minute
 RUN_S = 2 * 3600.0                         # then it ends by itself
 RATE = 20                                  # pings a second: one answer is one sample
 NEVER_S = 30.0                             # not one good second since the start: give up
@@ -36,6 +41,8 @@ PING_AGAIN = 5.0                           # the pings are asked for again so of
 
 SCAN = "A scan is running. Try it again when it has ended."
 LEARNS = "It learns how the waves look while nothing moves."
+# While it learns, after something has moved: headline, why.
+ANEW = ("Waiting for calm", "Something moved. It waits for one calm minute.")
 # Why it is off: headline, why. "{to}" is "your router" or "your access point".
 ENDED = {
     "off": ("Switched off", "It is off until you switch it on."),
@@ -48,8 +55,8 @@ ENDED = {
     "unread": ("No waves read", "The sensor board cannot read the answers of {to} here."),
     "unasked": ("Switched off", "Too few pings to {to} were answered. Try it again later."),
     "thin": ("Not learned", "Too little was heard. Put the box nearer to {to}."),
-    "restless": ("Not learned", "Something moved, or the waves are noisy here. A fan or a "
-                 "pet is enough."),
+    "restless": ("Not learned", "There was no calm minute in ten. A fan or a pet is enough for "
+                 "that."),
     "cut": ("Not learned", "A scan interrupted it. Let it learn again."),
     "moved": ("Learn again", "The box, the router or the way between them has changed."),
 }
@@ -80,7 +87,9 @@ class _Run:
     now: str = "away"
     heard: Optional[float] = None                      # the last second with enough samples
     seconds: maths.Seconds = field(default_factory=maths.Seconds)
-    calm: List[Tuple[Optional[float], Optional[int]]] = field(default_factory=list)
+    anew: Optional[float] = None                       # when the calm minute began
+    calm: Deque[Tuple[Optional[float], Optional[int]]] = field(
+        default_factory=lambda: deque(maxlen=maths.LEARN_S))
     level: Optional[maths.Level] = None                # what it has learned
     judge: Optional[maths.Judge] = None
     hour: maths.Hour = field(default_factory=maths.Hour)
@@ -220,8 +229,10 @@ class MotionPart(Part):
         if run.level is None:
             if at >= run.began + AWAY_S:
                 run.calm.append((value, rssi))
+                left = maths.to_go([v for v, _ in run.calm])
+                run.anew = at + 1 - (maths.LEARN_S - left)
                 if len(run.calm) == maths.LEARN_S:
-                    self._learned(run)
+                    self._learned(run, at)
             return
         moving = run.judge.second(value)
         # The answer waits for ten calm seconds: those are no movement, so the hour counts only
@@ -234,13 +245,20 @@ class MotionPart(Part):
             far = abs(rssi - run.level.rssi) >= MOVED_DB
             run.strange = run.strange + 1 if far else 0
 
-    def _learned(self, run: _Run) -> None:
+    def _learned(self, run: _Run, at: int) -> None:
+        """Was the last minute a calm one? If something moved, the next second may end one."""
         level = maths.learn([v for v, _ in run.calm], [r for _, r in run.calm])
+        if level == "restless" and at < run.began + AWAY_S + LEARN_MOST:
+            return
         if isinstance(level, str):
+            log.info("movement radar: not learned (%s), the last seconds were %s", level,
+                     " ".join("-" if v is None else f"{v:.0f}" for v, _ in run.calm))
             self._end("unasked" if level == "thin" and not self.box.pinging(self.key) else level)
             return
+        log.info("movement radar: learned after %d s, calm is %d, movement from %d on",
+                 at + 1 - run.began, level.usual, level.limit)
         run.level, run.judge = level, maths.Judge(level.limit)
-        for value, _ in run.calm[-maths.NO_S:]:
+        for value, _ in list(run.calm)[-maths.NO_S:]:
             run.judge.second(value)                    # they were calm: it can tell at once
 
     def _over(self, run: _Run, mono: float) -> str:
@@ -339,18 +357,21 @@ class MotionPart(Part):
         return "your access point" if other else "your router"
 
     def _left(self, run: _Run, all_of_it: bool = False) -> int:
-        gone = self.box.mono() - run.began
-        if gone < AWAY_S and not all_of_it:
-            return math.ceil(AWAY_S - gone)
-        return max(0, math.ceil(AWAY_S + maths.LEARN_S - gone))
+        """Seconds until it has learned, if nothing moves; at first only those to step away."""
+        mono, learns = self.box.mono(), run.began + AWAY_S
+        if mono < learns and not all_of_it:
+            return math.ceil(learns - mono)
+        return max(0, math.ceil((run.anew or learns) + maths.LEARN_S - mono))
 
     def view(self, now: float) -> dict:
         run, to = self.run, self._to()
         own = {"now": "off", "can": False, "ended": False, "to": to, "hour": [], "place": "",
-               "pinging": bool(self.box.pinging(self.key))}
+               "pinging": bool(self.box.pinging(self.key)), "anew": False}
         if run:
             state, headline, why, level = RUNNING[run.now]
             own["now"] = run.now
+            if run.now == "learning" and run.anew and run.anew > run.began + AWAY_S + 1:
+                own["anew"], (headline, why) = True, ANEW
             if run.level:
                 minutes = [None if m is None else round(100 * m) for m in run.hour.minutes()]
                 own["hour"] = [None] * (60 - len(minutes)) + minutes

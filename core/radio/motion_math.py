@@ -7,8 +7,9 @@ minute becomes a limit, and seconds above or below the limit become an answer. W
 measured is None all the way through and never turns into "no movement".
 
 Pure functions: no clock, no files, no numpy. Every time is a steady second that the caller
-hands in, so a clock that jumps cannot disturb it. The numbers were tried on recordings of
-other boards, not yet on ours.
+hands in, so a clock that jumps cannot disturb it. The numbers come from recordings of other
+boards. Ours fits them so far: in its first two minutes (26 December 2026) a second had 12 to 102
+while somebody was about, and 0 to 18, mostly 7, when it was calm.
 """
 from __future__ import annotations
 
@@ -91,6 +92,20 @@ def learn(values: Sequence[Optional[float]], rssi: Sequence[Optional[int]] = ()
         return "restless"
     heard = [r for r in rssi if r is not None]
     return Level(round(limit), round(middle), int(median(heard)) if heard else None)
+
+
+def to_go(values: Sequence[Optional[float]]) -> int:
+    """Seconds until there has been a calm minute, if nothing moves from now on. Every second that
+    is too restless for :func:`learn` begins the minute anew."""
+    seen = sorted(v for v in values if v is not None)
+    low = seen[len(seen) // 4] if seen else 0.0            # calm air, also while somebody is about
+    most = min(LIMIT_MAX / FACTOR, max(RESTLESS * low, RESTLESS_FROM))
+    calm = 0
+    for value in reversed(values):
+        if value is not None and value > most:
+            break
+        calm += 1
+    return max(0, LEARN_S - calm)
 
 
 class Judge:
