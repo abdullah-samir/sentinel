@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from core.radio.signals import rows as R
+from core.radio.signals import pipe, rows as R
 from tests.radio import simwaves as sim
 
 ROW = R.Row(12.3456, "d12", "d", -61, 23, -3, bytes(range(104)))
@@ -29,7 +29,7 @@ def test_the_pipe_may_cut_it_anywhere():
 def test_after_rubbish_the_next_frame_is_found():
     reader = R.Reader()
     assert reader.feed(b"xyz\xa5\x07\x00\x00" + R.pack(ROW)) == [ROW] and reader.lost == 7
-    assert reader.feed(R._HEAD.pack(0xA5, 2, 3) + b"{]!" + R.pack(ROW)) == [ROW]
+    assert reader.feed(pipe._HEAD.pack(0xA5, 2, 3) + b"{]!" + R.pack(ROW)) == [ROW]
 
 
 def test_bytes_and_complex_numbers():

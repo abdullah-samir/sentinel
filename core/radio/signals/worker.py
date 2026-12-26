@@ -1,0 +1,179 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The radar's side of the signal chain: starts the process that does the arithmetic, hands it the
+waves and takes its answers.
+
+Everything here is called by the thread that reads the board, so nothing here ever waits: what the
+pipe does not take at once is kept, and when too much is kept, the newest waves are left out. If
+the process dies it is started again, later and later; the radar goes on as without it. When this
+program ends, in whatever way, the pipe is closed, and with that the other one ends.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional
+
+from core.radio.signals.pipe import Row, pack, pack_say
+
+log = logging.getLogger("sentinel.radio")
+
+ROOT = Path(__file__).resolve().parents[3]
+WAIT_MAX = 128 * 1024                      # bytes that may wait for the pipe: five seconds
+AGAIN = (2.0, 10.0, 60.0, 600.0)           # seconds until it is started again, each time
+WELL_S = 120.0                             # so long alive: the next fall counts as the first
+OLD_S = 3.0                                # an answer older than that is none
+END_S = 3.0                                # so long it may take to end by itself
+NO_NUMPY = 3                               # its exit code when it cannot work here at all
+
+
+class Worker:
+    def __init__(self, start: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 mono: Callable[[], float] = time.monotonic) -> None:
+        self._start, self._mono = start, mono
+        self._proc: Optional[subprocess.Popen] = None
+        self._old: Optional[subprocess.Popen] = None       # was told to end
+        self._ends = 0.0
+        self._on = False
+        self._falls, self._since, self._next = 0, 0.0, 0.0
+        self._out, self._in = bytearray(), b""
+        self._who: Dict[str, Any] = {}
+        self._answer: Optional[Dict[str, Any]] = None
+        self._came = 0.0
+        self.lost = 0                                      # waves that were left out
+
+    # --- on and off ---------------------------------------------------------------------
+    def begin(self) -> None:
+        """From now on it runs, until :meth:`end`."""
+        if not self._on:
+            self._on, self._falls, self._next = True, 0, self._mono()
+            self.turn()
+
+    def end(self) -> None:
+        self._on, self._who = False, {}
+        self._leave()
+
+    @property
+    def state(self) -> str:
+        """"off", "on", "waits" (it fell and is started again later) or "cannot"."""
+        if not self._on:
+            return "off"
+        return "on" if self._proc is not None else "cannot" if self._next == float("inf") \
+            else "waits"
+
+    def turn(self) -> None:
+        """To be called several times a second."""
+        now = self._mono()
+        if self._old is not None and self._old.poll() is None and now > self._ends:
+            self._old.kill()
+        if self._proc is not None:
+            self._write()
+            self._read()
+            code = self._proc.poll()
+            if code is not None:
+                self._fell(code, now)
+        elif self._on and now >= self._next and (self._old is None
+                                                 or self._old.poll() is not None):
+            self._run(now)
+
+    def _run(self, now: float) -> None:
+        one = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUNBUFFERED": "1"}
+        try:
+            proc = self._start([sys.executable, "-m", "core.radio.signals"], cwd=str(ROOT),
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, env={**os.environ, **one})
+            os.set_blocking(proc.stdin.fileno(), False)
+            os.set_blocking(proc.stdout.fileno(), False)
+        except OSError as e:
+            log.warning("radar: its arithmetic cannot be started: %s", e)
+            return self._again(now)
+        self._proc, self._since = proc, now
+        self._out = bytearray(pack_say({"who": self._who}) if self._who else b"")
+        self._in = b""
+
+    def _fell(self, code: int, now: float) -> None:
+        log.warning("radar: its arithmetic ended with code %s", code)
+        if now - self._since > WELL_S:
+            self._falls = 0
+        self._leave()
+        self._again(now)
+        if code == NO_NUMPY:
+            self._next = float("inf")
+
+    def _again(self, now: float) -> None:
+        self._next = now + AGAIN[min(self._falls, len(AGAIN) - 1)]
+        self._falls += 1
+
+    def _leave(self) -> None:
+        """Without waiting for it: the closed pipe tells it to end."""
+        proc, self._proc = self._proc, None
+        self._out, self._in, self._answer = bytearray(), b"", None
+        if proc is None:
+            return
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        self._old, self._ends = proc, self._mono() + END_S
+
+    # --- waves in, answers out ------------------------------------------------------------
+    def feed(self, rows: Iterable[Row]) -> None:
+        if self._proc is None:
+            return
+        for row in rows:
+            if len(self._out) > WAIT_MAX:
+                self.lost += 1
+            else:
+                self._out += pack(row)
+        self._write()
+
+    def who(self, who: Mapping[str, Optional[Mapping[str, Any]]]) -> None:
+        """What the lines are: ``{"d12": {"kind": "fixed", "point": "router"}}``, None: it is gone.
+        Only changes need to be told; a process that is started again gets all of them."""
+        for key, what in who.items():
+            if what is None:
+                self._who.pop(key, None)
+            else:
+                self._who[key] = dict(what)
+        if self._proc is not None and who:
+            self._out += pack_say({"who": dict(who)})
+            self._write()
+
+    def answer(self) -> Optional[Dict[str, Any]]:
+        """The newest one, or None when there is none that is fresh."""
+        return self._answer if self._mono() - self._came < OLD_S else None
+
+    def _write(self) -> None:
+        try:
+            while self._out:
+                n = os.write(self._proc.stdin.fileno(), self._out[:65536])
+                del self._out[:n]
+        except (OSError, ValueError):                      # full, or gone: poll() will tell
+            pass
+
+    def _read(self) -> None:
+        try:
+            while True:
+                data = os.read(self._proc.stdout.fileno(), 65536)
+                if not data:
+                    break
+                self._in += data
+        except (OSError, ValueError):
+            pass
+        *lines, self._in = self._in.split(b"\n")
+        for line in reversed(lines):
+            try:
+                said = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(said, dict):
+                self._answer, self._came = said, self._mono()
+                return
+
+
+__all__ = ["Worker"]

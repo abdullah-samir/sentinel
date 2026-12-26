@@ -1,0 +1,103 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The answer of the signal chain: the lowest number of people that explains what was found, limits
+that rise by themselves where a line is restless in calm air, and wishes for more waves."""
+import numpy as np
+import pytest
+
+from core.radio.signals import mind as M
+from core.radio.signals.front import Stream
+
+
+def stream(key, rate=10.0, good=.9):
+    return Stream(key, "d", 0.0, np.zeros(0), np.zeros((0, 104)), rate, 0.0, 1.0, -55.0, good, (),
+                  np.ones(52, complex), np.eye(104), None)
+
+
+def lines(*keys, **more):
+    return {k: stream(k, **more) for k in keys}
+
+
+def moves(*groups, sure=.99, chance=1e-9, least=None):
+    return M.Movement({k: M.Moving(40, sure, chance) for g in groups for k in g},
+                      len(groups) if least is None else least, sure, [list(g) for g in groups])
+
+
+def breath(*keys, rate=15.0):
+    return M.Breath(rate, .97, list(keys), [0.0] * 5, 1e-6)
+
+
+CALM = M.Movement()
+
+
+def test_nothing_found_is_nobody_counted():
+    said = M.Mind().put(1.0, lines("d1", "router"), CALM, [])
+    assert (said["least"], said["why"], said["ask"]) == (0, "", [])
+    assert said["lines"]["d1"] == {"move": 0, "sure": 0, "speed": None, "machine": False,
+                                   "learned": 1.0, "good": .9, "rate": 10.0}
+
+
+def test_who_gets_up_is_not_two_people():
+    """His breath is still in the last minute when he begins to walk."""
+    mind, all_ = M.Mind(), lines("d1", "d2")
+    assert mind.put(0, all_, CALM, [breath("d1")])["least"] == 1
+    for now in np.arange(1, 9, .5):
+        assert mind.put(now, all_, moves(["d1", "d2"]), [breath("d1")])["least"] == 1
+
+
+def test_one_walks_and_another_one_keeps_still_elsewhere():
+    said = M.Mind().put(50, lines("d1", "d2"), moves(["d1"]), [breath("d2")])
+    assert (said["least"], said["why"]) == (2, "move+still")
+
+
+def test_two_breaths_are_two_and_movers_count_as_they_are_told():
+    all_ = lines("d1", "d2", "d3")
+    assert M.Mind().put(1, all_, CALM, [breath("d1"), breath("d2", rate=20)])["least"] == 2
+    said = M.Mind().put(1, all_, moves(["d1"], ["d2", "d3"]), [])
+    assert said["least"] == said["movers"]["least"] == 2
+
+
+# --- limits that set themselves ---------------------------------------------------------
+def test_chances_that_keep_their_word_are_left_as_they_are():
+    r, watch = np.random.default_rng(1), M.Watch()
+    for p in r.random(M.PIECE * 30):
+        watch.add(float(p))
+    assert watch.keeps > .85 and watch.fair(1e-9) < 1e-7
+
+
+def test_a_restless_line_needs_more_until_it_is_believed():
+    r, mind, all_ = np.random.default_rng(2), M.Mind(), lines("d1")
+    for i, p in enumerate(r.random(M.PIECE * 12)):
+        mind.put(i / 2, all_, M.Movement({"d1": M.Moving(0, 0, float(p) ** 4)}), [])
+    assert mind.watches["d1"].keeps == pytest.approx(.25, abs=.07)
+    said = mind.put(1e4, all_, moves(["d1"], chance=1e-12), [])
+    assert said["least"] == 0 and not said["movers"]["groups"] and said["lines"]["d1"]["sure"] < .5
+    assert mind.put(1e4, all_, moves(["d1"], chance=1e-60), [])["least"] == 1
+
+
+def test_somebody_who_is_there_most_of_the_hour_does_not_make_it_blind():
+    r, watch = np.random.default_rng(3), M.Watch()
+    for piece in range(60):
+        for p in r.random(M.PIECE):
+            watch.add(float(p) if piece % 3 == 0 else 1e-40)
+    assert watch.keeps > .8
+
+
+# --- more waves -------------------------------------------------------------------------
+def test_it_asks_for_more_waves_where_something_goes_on_and_not_for_ever():
+    mind, all_ = M.Mind(), lines("d1", "d2", "d3", "d4", "d5")
+    said = mind.put(10, all_, moves(["d1", "d2", "d3", "d4"]), [breath("d5")])
+    assert len([a for a in said["ask"] if a["rate"] == M.BEAM]) == M.BEAMS
+    assert {"line": "d5", "rate": M.CLOSER} in said["ask"]
+    assert mind.put(12, all_, CALM, [])["ask"] and not mind.put(16, all_, CALM, [])["ask"]
+
+
+def test_a_part_that_stumbles_does_not_take_the_others_with_it():
+    class Bad:
+        def look(self, *_):
+            raise ValueError("no")
+    chain = M.Chain()
+    chain.movers = chain.still = Bad()
+    chain.who({"d1": {"kind": "fixed"}, "d2": None})
+    chain.who("nonsense")
+    said = chain.look([], 1.0)
+    assert said["least"] == 0 and said["lines"] == {} and chain.lines == {"d1": {"kind": "fixed"}}
