@@ -48,6 +48,8 @@ class Row:
     a: Counts
     b: Counts
     own: Optional[float] = None     # share of its time in which this box was sending itself
+    split: bool = False             # added up from single sweeps (core.radio.singles): the beat of
+    #                                 the mains does not show, however evenly a tube burns
 
 
 def centre(wifi: int) -> int:
@@ -96,7 +98,8 @@ def read_row(frame: Any, asked: Optional[int] = None, own: Optional[float] = Non
         sides.append(line)
     if not sides:
         return None
-    return Row(n, total, sides[0], sides[1] if len(sides) > 1 else [None] * CHANNELS, own)
+    return Row(n, total, sides[0], sides[1] if len(sides) > 1 else [None] * CHANNELS, own,
+               "merged" in frame)
 
 
 def unusable(frame: Any, asked: int) -> str:
@@ -327,7 +330,7 @@ def find_blocks(w: Window, s: List[Optional[float]], floor: float) -> List[Block
     there."""
     out: List[Block] = []
     taken: Set[int] = set()
-    shows = beat_shows(w.rows[-1].n, w.rows[-1].channels)
+    shows = beat_shows(w.rows[-1].n, w.rows[-1].channels) and not any(r.split for r in w.rows)
     for _ in range(5):
         free = [c for c in w.heard if c not in taken]
         if not free:
