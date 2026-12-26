@@ -307,7 +307,7 @@ def test_the_own_wifi_on_another_channel_is_said(tmp_path):
     lab.air.move_channel(11)
     lab.home = home(channel=11)
     v = lab.run(90, 1).view("jam")
-    assert v["headline"] == "Your Wi-Fi is on channel 11" and v["verdict"] is None
+    assert v["headline"] == "Wrong channel: Wi-Fi 11, board 6" and v["verdict"] is None
     assert (v["channel"], v["own_channel"]) == (6, 11) and "channel 6" in v["why"]
     assert events(lab) == []
     assert lab.ask("jam", "check").ok                       # looking is possible all the same

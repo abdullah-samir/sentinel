@@ -31,7 +31,7 @@ STATES = {
     "faint": ("ok", "warn", "The board hardly hears the router",
               "But this box is connected, and other Wi-Fi is heard. Is the big antenna screwed "
               "on?"),
-    "channel": ("ok", "warn", "Your Wi-Fi is on channel {own}",
+    "channel": ("ok", "warn", "Wrong channel: Wi-Fi {own}, board {ch}",
                 "Set the router to channel {ch}: there the sensor board listens."),
     "strong": ("ok", "bad", "Strong signals disturb the Wi-Fi", "since {at}"),
     "reserved": ("ok", "warn", "Something keeps the Wi-Fi waiting", "since {at}"),
