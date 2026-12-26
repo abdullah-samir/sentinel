@@ -10,7 +10,7 @@ from tests.radio.helpers import Lab, sim
 
 VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint", "disturbed", "map",
         "looked", "beside", "lines", "found", "using", "waits", "helping", "where", "places",
-        "people", "carried", "round", "teach", "exam"}
+        "least", "people", "carried", "round", "teach", "exam"}
 PULSE = {"now", "lasts", "much", "moved", "series", "waves", "beam", "cloud", "clouds", "trail",
          "moves", "shape", "round", "teach"}
 BASE = {"state", "why", "headline", "level", "at"}

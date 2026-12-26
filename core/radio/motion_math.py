@@ -40,7 +40,9 @@ YES_S, NO_S, FIRST_S = 2, 5, 2             # seconds in a row for movement, quie
 STRONG = 1.5                               # limits: so high, and one second is enough
 MUCH, MUCH_S = 1.75, 5                     # limits: so high in the last seconds is much movement
 NONE_S, NONE_OF = 3, 10                    # so many of the last not measured: no answer
-ALONE_OF_2, ALONE = 1.25, 1.5              # limits that one line needs when others stay calm
+# All lines together: one line alone needs so many limits, for so many seconds, one more for every
+# ten lines; and one more line at the same time for every twenty.
+ALONE, ALONE_S, LONGER_EACH, MORE_EACH = 1.5, 3, 10, 20
 
 Line = Tuple[int, int, Optional[int]]      # score, samples since the last line, dBm
 
@@ -158,19 +160,23 @@ class Judge:
             x is not None and x > MUCH for x in list(self._last)[-MUCH_S:])
 
 
-def together(levels: Sequence[float]) -> Optional[float]:
-    """One second of all lines as one number, 1 = the limit; ``levels``: each line in its own
-    limits. None when nothing was measured.
+def together(lines: Sequence[Sequence[Optional[float]]]) -> Optional[float]:
+    """One second of all lines as one number, 1 = the limit; ``lines``: the last seconds of each
+    line in its own limits, the newest last. None when nothing was measured.
 
-    Each line passes its limit by chance now and then, and with twenty lines one of them does so
-    twenty times as often. So one line alone has to be clearly above it, and two together just
-    above."""
-    if not levels:
-        return None
-    first, *rest = sorted(levels, reverse=True)
-    if not rest:
-        return first
-    return max(rest[0], first / (ALONE if len(rest) > 1 else ALONE_OF_2))
+    Each line passes its limit by chance now and then, and among twenty lines somebody does so
+    twenty times as often. So several must do it in the same second, or one alone for longer and
+    clearly: the more lines there are, the more is asked for."""
+    now = sorted((x[-1] for x in lines if x and x[-1] is not None), reverse=True)
+    n = len(now)
+    if n < 2:
+        return now[0] if now else None
+    many = now[1 + n // MORE_EACH]
+    # The judge wants two seconds in a row, so this window is one shorter than what is meant.
+    seconds = 1 if n == 2 else ALONE_S - 1 + n // LONGER_EACH
+    alone = max((min(last) for x in lines if len(last := list(x)[-seconds:]) == seconds
+                 and None not in last), default=0.0)
+    return max(many, min(STRONG, alone / ALONE))
 
 
 class Hour:
