@@ -160,6 +160,14 @@ def test_the_whole_band_full_says_so_and_does_not_know_why():
     assert abs(begin - 20_000) <= 1000 and abs(end - 45_000) <= 1000
 
 
+def test_two_full_times_do_not_run_into_each_other_nor_over_the_evening():
+    sky = Sky(63, 120).evening()
+    for begin, end in ((20, 40), (60, 90)):
+        sky._add(begin, end - begin, 0, 83)
+    _, full = air_names.timeline(r := read_back(sky.recording()), Looks(r))
+    assert [(round(a / 5000) * 5, round(b / 5000) * 5) for a, b in full] == [(20, 40), (60, 90)]
+
+
 def test_a_steady_signal():
     sky = Sky(62, 60).evening()
     sky._add(0, 60, 51, 53)
@@ -253,7 +261,7 @@ def test_a_pause_is_no_event_and_no_beginning():
     sky = Sky(95, 120).evening()
     s = study(read_back(sky.recording(pauses=[(10 * i, 10 * i + 3) for i in range(1, 11)])))
     assert s["events"] == [] and s["repeats"] == []
-    assert "but not for 30 of 120 seconds" in s["more"][-1]
+    assert "but not for 30 of 120 seconds, and found nothing" in s["more"][-1]
 
 
 # --------------------------------------------------------------------------- the words
