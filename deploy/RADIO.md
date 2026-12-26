@@ -7,8 +7,8 @@ connection. The features run inside the dashboard's service, because it owns the
 front panel, the scans and the command line read what they show.
 
 **They only listen.** There are two exceptions, both gentle and only in your own network. *Find it*
-and the *Movement radar* send ordinary pings while somebody uses them. The *Roll call* asks a silent
-device once more during a scan.
+and the *Movement radar* send ordinary pings while they are used, the radar up to 200 a second. The
+*Roll call* asks a silent device once more during a scan.
 
 **Contents:** [The ten](#the-ten) · [What works today](#what-works-today) ·
 [One by one](#one-by-one) · [How warm the board is](#how-warm-the-board-is) ·
@@ -28,7 +28,7 @@ device once more during a scan.
 | Live picture of the air | What is sending on 2.4 GHz right now? | the board |
 | Jamming alarm | Is something disturbing the Wi-Fi? | the board; with the radio addition it notices more |
 | Reach test | In which room is my Wi-Fi weak? | the USB adapter or the box's own Wi-Fi |
-| Movement radar | Does something move between the box and the router? An experiment | the radio addition |
+| Movement radar | Does something move around the box, and on which side? An experiment | the radio addition; the newer one hears all devices |
 
 You find all of them on the page **Radio** of the dashboard and of the front panel. An opened page
 starts nothing, except the live picture on the panel, which listens while it is open.
@@ -160,15 +160,15 @@ measured spots count.
 
 ### Movement radar
 
-An experiment. A moving body changes the shape of the router's radio waves. Put the box where it is to
-stay, switch the radar on and walk through the room: within some seconds it says *Movement now*, and
-how much. Leave the room, and it says *Quiet now*. Nobody has to step away first: it begins with a limit
-that fits most places and fits it to this one meanwhile, from the quiet seconds that come by themselves.
-It says whether it knows the place already. When too little is heard it says *Cannot tell now*. It ends
-after 2 hours.
+An experiment. A moving body changes the shape of the radio waves that arrive from the devices around.
+The board measures that for everybody on its channel, so every device is a line from the box, and where
+lines become restless, something moves. Switch it on, on any Wi-Fi, and walk about: within seconds it
+says *Movement now*, how much, and over whose lines. It stays on until you switch it off; a scan pauses
+it.
 
-It is no alarm system. It misses who sits still, and a fan or a pet counts too. Tell the people there
-that it is on.
+It is no alarm system. A cloud is where waves change, not a person. It misses who sits still, and a fan
+or a pet counts too. Tell the people there that it is on. *Look round*, *Teach*, the pings, whom it
+leaves alone and what is proven: [`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 
@@ -224,7 +224,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 
 | File | What is in it | Small backup |
 |---|---|---|
-| `settings.json` | the switches, and which access points are yours | yes |
+| `settings.json` | the switches, which access points are yours, whom the radar never pings | yes |
 | `places.json` | where your devices stand | yes |
 | `air/` | the examples you saved for the live picture: numbers only | yes |
 | `air/recordings/` | recordings of the live picture and what they showed | no, nor in the full one |
@@ -234,6 +234,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `ears.json` | how strong each ear usually hears, the last checks | no |
 | `jam.json` | what is usual at each place, disturbances | no |
 | `reach.json` | the last 20 walks | no |
+| `motion-teach.json` | the examples of the radar's *Teach* | no |
 | `points.json` | the access points of your own network | no |
 | `notices.json` | which messages wait or were sent | no |
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
@@ -247,8 +248,8 @@ in 6 hours, who belongs here in a day. A model of your own is `data/models/air.j
 - Only devices of your own network are listed by name. Of strangers there are only numbers.
 - An unknown device on your Wi-Fi is shown with its address, so that you can compare it. No contents
   are recorded, and no password is tried.
-- What the movement radar sees is written down nowhere: in no file, no report, no history. A
-  read-only dashboard shows only whether it is on.
+- What the movement radar sees is written down nowhere, only the examples of *Teach*, as numbers
+  without a time. A read-only dashboard shows only whether it is on.
 - Whoever can sign in to the dashboard sees who is on your Wi-Fi now and where your devices stand.
 
 ## Not proven
@@ -275,8 +276,7 @@ Look at these on the first evenings:
   nothing stood out.
 - [ ] One lamp cannot reach the Wi-Fi for 5 minutes: a survey names its hotspot.
 - [ ] *Find it* leads somebody to a device who does not know where it stands.
-- [ ] The Movement radar stays quiet for an hour in empty rooms, and notices most of ten walks between
-  box and router.
+- [ ] The Movement radar stays quiet for an hour in empty rooms, and notices most of ten walks.
 
 ## For developers
 

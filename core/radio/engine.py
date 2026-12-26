@@ -158,7 +158,7 @@ class Board:
         self._radios.feed(f)
         self.last = self._engine.mono()
         if self._restarted(f):
-            self.waves = bool(self.addition and self.addition.motion)
+            self.waves = bool(self.addition and (self.addition.motion or self.addition.waves))
             self.addition, self.since = None, self.last    # it is off again, if it is there
             self.restarts += 1
         if f.get("t") == "heartbeat":

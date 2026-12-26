@@ -22,6 +22,7 @@ from core.radio import known as known_
 from core.radio.engine import Engine, NoAdapter
 from core.radio.known import Device, Home, Known, Link, Point
 from core.radio.link import Reading
+from core.radio.motion_ask import Pace
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
 
@@ -110,6 +111,46 @@ class _Pinger:
         return self.asked.get(key, ("",))[0]
 
 
+class SimAsker:
+    """The radar's round of pings on the simulated clock: the real plan, but nothing is sent."""
+
+    def __init__(self, lab: "Lab") -> None:
+        self.lab, self.broken = lab, ""
+        self.pace, self.wishes, self.looked = Pace(), [], []
+        self._until = 0.0
+
+    def plan(self, wishes, harm: str = "") -> None:
+        self.wishes, self._until = list(wishes), self.lab.steady + 3
+        if self.wishes:
+            self.pace.judge(self.lab.steady, 500, 0, 1.0, harm)
+        by_ip = {d.ip: d.mac for d in self.lab.known.devices}
+        self.lab.air.asked = {by_ip.get(ip, "") or self.lab.table.get(ip, ""): rate
+                              for _, ip, rate in self.wishes}
+
+    def look(self, ips) -> None:
+        self.looked += ips
+
+    def keep(self, may_ask) -> None:
+        pass
+
+    looking = 0
+
+    def end(self) -> None:
+        self.plan(())
+        self.pace.again()
+
+    @property
+    def busy(self) -> bool:
+        return bool(self.wishes) and not self.broken and self.lab.steady < self._until
+
+    @property
+    def beam(self) -> str:
+        return self.wishes[int(self.lab.steady * 4) % len(self.wishes)][0] if self.busy else ""
+
+    def answers(self, key: str) -> Optional[float]:
+        return 1.0 if any(k == key for k, _, _ in self.wishes) else None
+
+
 class _Bridge:
     """What the engine needs of the dashboard's bridge."""
 
@@ -150,6 +191,7 @@ class Lab:
         self.reading = Reading(True, sim.ROUTER, signal=-53, inactive_ms=20)     # of the link
         self.scan: Optional[dict] = None       # set it while "a scan runs"
         self.questions: List[tuple] = []       # (when it goes on, command, done, answer)
+        self.table: Dict[str, str] = {}        # address -> hardware address: the kernel's table
         self.tuned = 6                         # the channel of the borrowed adapter
         self.hold: set = set()                 # jobs that stay open ("adapter find") ...
         self.held: Dict[str, tuple] = {}       # ... until finish() runs them
@@ -161,6 +203,9 @@ class Lab:
                            parts=parts or None)
         engine.lab = self
         engine.pinger = _Pinger(self)
+        if "motion" in engine.parts:
+            engine.parts["motion"].make_asker = lambda _mono: SimAsker(self)
+            engine.parts["motion"].neighbours = lambda: dict(self.table)
         engine._allowed = ["192.0.2.0/24"]
         return engine
 

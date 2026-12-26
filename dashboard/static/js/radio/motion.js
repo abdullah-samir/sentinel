@@ -1,5 +1,8 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   The section "Movement radar" of the page Radio (templates/radio/motion.html).
+   The section "Movement radar" of the page Radio (templates/radio/motion.html): its words, the two
+   curves and the buttons. The pictures are in motion_show.js and what it names, the lists in
+   motion_list.js, "Look round" and "Teach" in motion_guide.js, a phone's compass in motion_phone.js.
+   Each of them works without the others.
 
    Whether it is off or runs comes from the view; what it says about movement only
    from the pulse, which is at most a quarter of a second old. Without a pulse the section says
@@ -9,7 +12,7 @@
   "use strict";
   var RUNS = ["begins", "still", "moving", "unsure", "paused"];
   var LONG = 600;                                /* seconds of movement, then a fan is likely */
-  var R = window.Radio, el, f = {}, words, v = {}, quick = null;
+  var R = window.Radio, el, f = {}, words, v = {}, quick = null, drawn = null, stood = null;
 
   function has(list, x) { return list.indexOf(x) >= 0; }
   function show(e, yes) { e.hidden = !yes; }
@@ -20,6 +23,8 @@
   function lasted(s) {
     return s >= 3600 ? "over 1 h" : s >= 120 ? Math.floor(s / 60) + " min" : Math.floor(s) + " s";
   }
+  function count(x) { return typeof x === "number" && x % 1 === 0 && x >= 0 && x < 10000 ? x : 0; }
+  function wordsOf(x) { return typeof x === "string" ? x : ""; }
   /* exactly 60 numbers from 0 to `top` or null, the newest last */
   function sixty(list, top) {
     var out = (Array.isArray(list) ? list : []).slice(-60).map(function (x) {
@@ -59,30 +64,64 @@
       (gap ? " " + fill(gap > 1 ? said.gap : said.gap_1, { gap: gap }) : ""));
   }
 
+  /* --- the facts beside the picture ----------------------------------------------------- */
+  /* People only when the box may say a number, else the least that must be there: as many as there
+     are places with movement, or phones that are carried. */
+  function many() {
+    var p = count(v.places), c = count(v.carried), n = Math.max(p, c, count(v.least)), of = v.people && typeof v.people === "object" ? v.people : {};
+    if (wordsOf(of.say)) return of.say + (wordsOf(of.right) ? ", " + of.right : "");
+    if (!n) return words.count;
+    if (!p && !c) return fill(words.least, { n: n }).replace(": ", "");
+    return fill(words.least, { n: n }) + [p && fill(p > 1 ? words.places : words.place, { n: p }),
+      c && fill(c > 1 ? words.carried : words.carried_1, { n: c })].filter(Boolean).join(", ");
+  }
+  function paused() {                            /* by a scan, or because the box is carried */
+    var said = wordsOf(v.headline).replace(/^Paused /, "");
+    return v.now === "paused" && said && said !== "Paused" ? said : words.tile.paused[1];
+  }
+  function facts(now, to) {
+    var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
+    R.text(f.where, wordsOf(v.where) || (now === "moving" ? words.somewhere : words.nowhere));
+    R.text(f.many, many());
+    R.text(f.who, found ? fill(found > 1 ? words.who : words.who_1, { using: count(v.using), found: found }) + (waits ? fill(words.who_wait, { n: waits }) : "") : fill(words.who_none, { to: to }));
+    if (f.helps.children.length !== helps.length || helps.some(function (h, i) { return f.helps.children[i].textContent !== h; })) {
+      R.clear(f.helps); helps.forEach(function (h) { f.helps.appendChild(R.make("span", "", h)); });
+    }
+    R.text(f.hint, wordsOf(v.hint)); show(f.hint, wordsOf(v.hint));
+    R.text(f.disturbed, wordsOf(v.disturbed)); show(f.disturbed, wordsOf(v.disturbed));
+  }
+
   /* --- the section -------------------------------------------------------------------- */
   function draw() {
+    /* A pulse comes ten times a second, and most of them change nothing here */
+    var is = quick ? [quick.now, quick.lasts, quick.much, quick.moved].join() : "", changed = !drawn || drawn[0] !== v;
+    if (!changed && drawn[1] === is && drawn[2] === (quick && quick.series)) return;
+    drawn = [v, is, quick && quick.series];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
-    var now = !p ? "reading" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
+    var now = !p ? "reading" : p.now === "unsure" && wordsOf(v.disturbed) ? "disturbed" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
-    R.each(el.querySelectorAll('[data-mo="to"]'), function (e) { R.text(e, to); });
-    show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);
+    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);
     var place = !runs && typeof v.place === "string" ? v.place : "";
     show(f.without, place); R.text(f.place, place);
 
+    var hint = runs ? "" : wordsOf(v.hint);
+    show(f["hint-off"], hint); R.text(f["hint-off"], hint);
+
     show(f.top, runs); show(f.off, runs);
-    R.each([f.minute, f.anew, f.beside, f.fitted, f.hour], function (e) { show(e, runs); });
+    R.each([f.minute, f.anew, f.look, f.teach, f.beside, f.fitted, f.hour, f.list], function (e) { show(e, runs); });
     if (runs) {
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
       R.text(f.word, words.tile[now][0]);
-      R.text(f.small, now === "still" && ago === null ? words.never :
-        fill(words.tile[now][1], { t: lasted(ago || 0) }));
+      R.text(f.small, now === "still" && ago === null ? words.never : now === "paused" ? paused() :
+        fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts) }));
       f.tile.classList.toggle("is-moving", moves);
       R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);
       R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);
-      minute(p ? p.series : []);
-      hour(v.hour);
+      facts(p ? p.now : v.now, to);
+      if (!p || stood !== p.series) { stood = p ? p.series : null; minute(p ? p.series : []); }
+      if (changed) hour(v.hour);
     }
     if (held && el.contains(held) && held.closest("[hidden]")) focus(held);
   }

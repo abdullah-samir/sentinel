@@ -19,6 +19,7 @@ from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
 
 ENOUGH = 8                                 # samples in one second; the pings bring about 18
+LINE_ENOUGH, BOARD_MIN = 3, 5              # ... for one line of many; the board itself wants 5
 HOLE_MAX = 60                              # seconds that are told of a longer silence
 MINUTE_MIN = 30                            # seconds with an answer, else the minute is a hole
 
@@ -39,6 +40,9 @@ YES_S, NO_S, FIRST_S = 2, 5, 2             # seconds in a row for movement, quie
 STRONG = 1.5                               # limits: so high, and one second is enough
 MUCH, MUCH_S = 1.75, 5                     # limits: so high in the last seconds is much movement
 NONE_S, NONE_OF = 3, 10                    # so many of the last not measured: no answer
+# All lines together: one line alone needs so many limits, for so many seconds, one more for every
+# ten lines; and one more line at the same time for every twenty.
+ALONE, ALONE_S, LONGER_EACH, MORE_EACH = 1.5, 3, 10, 20
 
 Line = Tuple[int, int, Optional[int]]      # score, samples since the last line, dBm
 
@@ -46,7 +50,8 @@ Line = Tuple[int, int, Optional[int]]      # score, samples since the last line,
 class Seconds:
     """Gathers the board's lines into one value for each second."""
 
-    def __init__(self) -> None:
+    def __init__(self, enough: int = ENOUGH) -> None:
+        self._enough = enough
         self._at: Optional[int] = None     # the second that is being filled
         self._lines: List[Line] = []
 
@@ -63,17 +68,20 @@ class Seconds:
         if self._at is None or now < self._at:
             self._at, self._lines = now, []
         while self._at < now and len(out) < HOLE_MAX:
-            out.append((self._at, *second(self._lines)))
+            out.append((self._at, *second(self._lines, self._enough)))
             self._at, self._lines = self._at + 1, []
         self._at = now
         return out
 
 
-def second(lines: Sequence[Line]) -> Tuple[Optional[float], Optional[int]]:
+def second(lines: Sequence[Line], enough: int = ENOUGH
+           ) -> Tuple[Optional[float], Optional[int]]:
     """One second: the middle score and strength of its lines, None when too little was
-    measured. The samples decide that, never the score: 0 is a real value of calm air."""
+    measured. The samples decide that, never the score: 0 is a real value of calm air, but only
+    from BOARD_MIN samples on, below that the board says 0 because it cannot tell."""
     good = [(score, rssi) for score, n, rssi in lines if n > 0]
-    if sum(n for _, n, _ in lines) < ENOUGH:
+    n = sum(n for _, n, _ in lines)
+    if n < enough or n < BOARD_MIN and not any(score for score, _ in good):
         return None, None
     heard = [rssi for _, rssi in good if rssi is not None]
     return median(score for score, _ in good), int(median(heard)) if heard else None
@@ -127,14 +135,17 @@ class Judge:
         self.moving: Optional[bool] = None
         self._last: Deque[Optional[float]] = deque(maxlen=NONE_OF)     # in limits
 
-    def second(self, value: Optional[float], limit: float) -> Optional[bool]:
-        """The answer after one more second."""
+    def second(self, value: Optional[float], limit: float, at_once: bool = True
+               ) -> Optional[bool]:
+        """The answer after one more second. ``at_once``: may one second far above the limit be
+        enough? Not where many lines are judged together, which one crash on the air spoils all
+        at once."""
         if value is None and not self._last:
             return None                                    # it has not begun yet
         self._last.append(None if value is None else value / limit)
         if sum(x is None for x in self._last) >= NONE_S:
             self.moving = None
-        elif self._row(YES_S, True) or value is not None and value > STRONG * limit:
+        elif self._row(YES_S, True) or at_once and value is not None and value > STRONG * limit:
             self.moving = True
         elif self._row(NO_S if self.moving else FIRST_S, False):
             self.moving = False
@@ -150,6 +161,25 @@ class Judge:
         """About as much as somebody who walks. Else about as much as a shift on a chair."""
         return bool(self.moving) and any(
             x is not None and x > MUCH for x in list(self._last)[-MUCH_S:])
+
+
+def together(lines: Sequence[Sequence[Optional[float]]]) -> Optional[float]:
+    """One second of all lines as one number, 1 = the limit; ``lines``: the last seconds of each
+    line in its own limits, the newest last. None when nothing was measured.
+
+    Each line passes its limit by chance now and then, and among twenty lines somebody does so
+    twenty times as often. So several must do it in the same second, or one alone for longer and
+    clearly: the more lines there are, the more is asked for."""
+    now = sorted((x[-1] for x in lines if x and x[-1] is not None), reverse=True)
+    n = len(now)
+    if n < 2:
+        return now[0] if now else None
+    many = now[1 + n // MORE_EACH]
+    # The judge wants two seconds in a row, so this window is one shorter than what is meant.
+    seconds = 1 if n == 2 else ALONE_S - 1 + n // LONGER_EACH
+    alone = max((min(last) for x in lines if len(last := list(x)[-seconds:]) == seconds
+                 and None not in last), default=0.0)
+    return max(many, min(STRONG, alone / ALONE))
 
 
 class Hour:

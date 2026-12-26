@@ -182,6 +182,12 @@ def test_movement_needs_two_seconds_in_a_row_or_one_far_above_the_limit():
     assert answers(Judge(), [10, 10, 31]) == [None, False, True]   # on the limit is not above it
 
 
+def test_among_many_lines_one_second_is_never_enough():
+    judge = maths.Judge()
+    assert [judge.second(v, 1.0, at_once=False) for v in (.2, .2, 9.0, .2, 9.0, 9.0)] == [
+        None, False, False, False, False, True]
+
+
 def test_the_first_quiet_needs_two_seconds_and_a_later_one_five():
     assert answers(Judge(), [10, 10]) == [None, False]
     assert answers(Judge(), [30, 30, 10, 10, 10, 10, 30] + [10] * 5) == \
@@ -282,7 +288,7 @@ def test_it_pauses_for_a_real_scan_and_goes_on_afterwards(tmp_path):
         lab.run(3)
         assert lab.view("motion")["now"] == "paused" and not lab.view("motion")["pinging"]
         assert not lab.engine.pinger.asked and not lab.board.motion
-        assert not lab.ask("motion", "on").ok
+        assert not lab.engine.parts["motion"].asker.wishes and lab.board.waves_until == 0
         lab.air.scene("movement")                              # nobody measures this
         lab.run(30)
         assert lab.view("motion")["now"] == "paused"
@@ -294,6 +300,18 @@ def test_it_pauses_for_a_real_scan_and_goes_on_afterwards(tmp_path):
     lab.air.scene("movement")
     lab.run(6)
     assert lab.view("motion")["now"] == "moving"
+
+
+def test_all_lines_together_ask_for_more_than_one_that_is_just_above():
+    calm, hot, high = [.3] * 10, [.3] * 7 + [1.4] * 3, [.3] * 7 + [1.7] * 3
+    assert maths.together([]) is None and maths.together([[None]]) is None
+    assert maths.together([[.3, 1.2]]) == 1.2                  # one line is judged as ever
+    assert maths.together([hot, calm]) < 1 < maths.together([high, calm])
+    assert maths.together([hot, calm, calm]) < 1 < maths.together([high, calm, calm])
+    assert maths.together([[.3] * 9 + [9.0], calm, calm]) < 1  # one second of one line alone
+    assert maths.together([hot, hot, calm]) > 1                # two at once are hardly chance
+    assert maths.together([hot, hot, *[calm] * 30]) < 1 < maths.together([hot] * 3 + [calm] * 30)
+    assert maths.together([[*calm[:-1], None], hot]) == 1.4    # who was not measured is not asked
 
 
 def test_no_module_no_workflow_and_no_report_file_belongs_to_it():
