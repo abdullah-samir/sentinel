@@ -147,6 +147,59 @@ def test_the_small_backup_has_what_nobody_can_download(old):
         assert name in said.split("Left out on purpose:")[1], name
 
 
+MADE = ("settings.json", "places.json", "air/oven-20260101-a1b2c3.json")          # by a person
+NOTED = ("guard.json", "proof.json", "jam.json", "reach.json", "notices.json", "events.jsonl",
+         "diary.jsonl.1", "later.json")                          # by the box; one is of tomorrow
+
+
+def _radio(old) -> None:
+    radio = old.repo / "data" / "state" / "radio"
+    for name in (*MADE, *NOTED):
+        _write(radio / name, '{"lamp": {"place": "Kitchen", "at": 1.0}}')
+    _write(old.repo / "data" / "state" / "esp_link" / "frames.jsonl", "{}")
+    _write(old.home / "sentinel-board" / "copies" / "board.bin", "PRIVATE")
+
+
+def _radio_files(top) -> set:
+    state = top / "repo-ignored" / "data" / "state"
+    assert not [p for p in top.rglob("*") if "sentinel-board" in p.name or p.name == "board.bin"]
+    return {str(p.relative_to(state)) for d in ("radio", "esp_link") for p in (state / d).rglob("*")
+            if p.is_file()}
+
+
+def test_the_small_backup_has_what_a_person_told_the_radio_features(old):
+    _radio(old)
+    _rc, said = old.backup("--small")
+    top = _unpack(old.archive(), old.tmp / "new")
+    assert _radio_files(top) == {f"radio/{name}" for name in MADE}
+    out = said.split("Left out on purpose:")[1]
+    assert "what the radio features noted by themselves" in out
+    assert "the raw lines of the sensor board" in out and "sentinel-board (a copy" in out
+
+
+def test_the_full_backup_has_everything_of_the_radio_features(old):
+    _radio(old)
+    _rc, said = old.backup("--no-tools", "--no-feeds")
+    to = old.tmp / "new"
+    to.mkdir()
+    archive, = old.archive().parent.glob("sentinel-backup-*.tar.gz")
+    subprocess.run(["tar", "-xzf", str(archive), "-C", str(to)], check=True, timeout=60)
+    assert _radio_files(next(to.iterdir())) == {
+        "esp_link/frames.jsonl", *(f"radio/{name}" for name in (*MADE, *NOTED))}
+    assert "sentinel-board (a copy" in said and "noted by themselves" not in said
+
+
+def test_the_places_of_the_devices_come_back(old, new):
+    _radio(old)
+    old.backup("--small")
+    rc, said = new.install(*BARE, "--backup", old.archive())
+    assert rc == 0, said
+    radio = new.repo / "data" / "state" / "radio"
+    assert "Kitchen" in (radio / "places.json").read_text()
+    assert stat.S_IMODE(radio.stat().st_mode) == 0o700
+    assert stat.S_IMODE((radio / "places.json").stat().st_mode) == 0o600
+
+
 def test_a_token_in_unfinished_work_stays_here(old):
     _write(old.repo / "deploy" / "notes.md", f"push with {TOKEN}\n")
     rc, said = old.backup("--small")
