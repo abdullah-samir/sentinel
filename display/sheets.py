@@ -24,6 +24,8 @@ class Sheet(Overlay):
 
     def __init__(self) -> None:
         self.view = View()
+        self._drawn = ("", 0)               # highlight and place as the last picture had them
+        self._used = False                  # has somebody moved them, or pressed OK?
 
     def awake(self, m: Model) -> bool:
         """Must the screen stay on while this is open, although nobody presses a key?"""
@@ -34,7 +36,7 @@ class Sheet(Overlay):
 
     def draw(self, m: Model, clock: Clock, held: float) -> Frame:
         layout = Layout(self.blocks(m, clock))
-        layout.settle(self.view)
+        self._settle(layout)
         c, focus = Canvas(), self.view.focus
         column = scroll_window(c, layout, self.view.offset, lambda block: Look(
             bool(block.on_ok) and block.name == focus,
@@ -47,7 +49,20 @@ class Sheet(Overlay):
         block = layout.focused(self.view)
         return Frame(c.img, [c, column], block.asks if block else None)
 
+    def _settle(self, layout: Layout) -> None:
+        """As on a page. But who has only read so far reads on from the top when a text comes in
+        above: the screen does not follow a highlight that nobody has chosen. It never jumps to
+        another row by itself."""
+        view = self.view
+        self._used = self._used or (view.focus, view.offset) != self._drawn
+        layout.settle(view)
+        if view.offset and not self._used and not layout.usable(0):
+            view.focus, view.offset = "", 0
+            layout.settle(view)
+        self._drawn = (view.focus, view.offset)
+
     def press(self, app, key: str, at: float) -> None:
+        self._used = True
         if key == "left":
             app.close()
         elif key in ("up", "down"):
