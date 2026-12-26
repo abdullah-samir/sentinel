@@ -232,7 +232,7 @@ class SimBoard:
         self.csi = True                        # it can measure the shape of the waves
         self.dropped = 0                       # what the heartbeat says of it
         self.loses = 0                         # so many parts of the next rosters get lost
-        self.ballast = 0                       # bytes by which real air makes a sweep's answer longer
+        self.ballast = 0                       # bytes by which real air makes an answer longer
         self.channels = 80                     # MHz of one pass; 100 in its setting "full spectrum"
         self.room = 64                         # devices that fit into the addition's table
         self.temp: Optional[int] = 53          # degrees C inside its chip; None: it cannot say

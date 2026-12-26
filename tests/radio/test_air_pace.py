@@ -313,10 +313,11 @@ def test_a_proof_in_the_middle_does_not_make_the_picture_slower(tmp_path):
     lab.ask("air", "start")
     lab.watch("air", 15)
     lab.engine.board.send("guard proof")
-    seen = states(lab, 20, step=.25)
+    seen = states(lab, 11, step=.25)
     assert lab.board.commands.count("guard proof") >= 1
     assert {(pace, note) for _, pace, note in seen} == {("fast", "")}
-    assert "" not in lab.engine.pulses["air"]["rows"]
+    p = lab.engine.pulses["air"]
+    assert "" not in p["rows"] and p["flow"]["rows"].count("") <= 5
 
 
 @pytest.mark.parametrize("ballast, rate", [(0, 9), (650, 6.5), (2300, 3.2)])

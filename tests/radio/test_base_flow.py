@@ -12,7 +12,7 @@ from core.config import Config
 from core.radio import band, client, files, heat, protocol
 from core.radio.engine import Engine
 from core.radio.flow import Flow, newer
-from core.radio.parts import Answer, Part
+from core.radio.parts import Part
 from core.radio.singles import Singles
 from dashboard import radio as radio_mod
 from tests.radio import simboard as sim
