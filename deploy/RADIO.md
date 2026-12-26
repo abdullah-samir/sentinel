@@ -177,7 +177,7 @@ README lists [which workflow runs which](../README.md#workflows). Two workflows 
 A step that cannot run leaves one line with the reason. The report has a section *Radio*: what needs a
 look comes first, calm parts are folded, and the limits of all checks stand at its end. *What was not
 covered* also says when the radio was disturbed, when an ear heard badly, and when the box stood at a
-weak place. Of other people's devices the report holds only the number.
+weak place. Of devices that it cannot name the report holds only the number.
 
 ## Settings and files
 
