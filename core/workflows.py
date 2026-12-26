@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 import yaml
 
 from core.enrichment import resolve_options
+from core.radio import ONLY_RADIO, STEPS
 
 log = logging.getLogger("sentinel.workflows")
 
@@ -37,7 +38,7 @@ def load_workflows(config) -> Dict[str, dict]:
         version = (st.st_mtime_ns, st.st_size, st.st_ino)
         known = _parsed.get(path)
         if known and known[0] == version:
-            return copy.deepcopy(known[1])
+            return _for_config(config, copy.deepcopy(known[1]))
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception as e:  # noqa: BLE001
         log.error("failed to parse %s: %s", path, e)
@@ -46,7 +47,26 @@ def load_workflows(config) -> Dict[str, dict]:
         log.error("workflows.yaml must be a mapping of name -> {steps: [...]}")
         return {}
     _parsed[path] = (version, copy.deepcopy(data))
-    return data
+    return _for_config(config, data)
+
+
+def _for_config(config, workflows: Dict[str, dict]) -> Dict[str, dict]:
+    """The workflows as this installation has them. With SENTINEL_RADIO=0 they are the ones
+    from before the radio features: without their steps, and without the workflows that are
+    nothing but these. Everybody loads workflows here, so launcher, panel, plan, schedule and
+    run agree. ``workflows`` is a copy that may be changed."""
+    on = getattr(config, "radio_enabled", True) is not False
+    for name, wf in list(workflows.items()):
+        if not on and name in ONLY_RADIO:
+            del workflows[name]
+        elif isinstance(wf, dict):
+            before = wf.pop("without_radio", None)
+            if not on:
+                if before:
+                    wf["description"] = before
+                if isinstance(wf.get("steps"), list):
+                    wf["steps"] = [s for s in wf["steps"] if s not in STEPS]
+    return workflows
 
 
 def steps_for(config, workflow: str) -> List[str]:

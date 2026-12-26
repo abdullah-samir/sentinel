@@ -43,18 +43,22 @@ GOALS: Dict[str, Goal] = {
     "assess": Goal(
         key="assess", title="Assess for vulnerabilities",
         description="Discover hosts and services, then match known CVEs with "
-                    "exploit/exposure context — the standard security audit.",
+                    "exploit/exposure context — the standard security audit. "
+                    "Names devices that were heard but did not answer.",
         icon="shield-search", workflow="vuln_audit", profile="standard"),
     "watch": Goal(
         key="watch", title="Watch the network",
-        description="Listens only: traffic, DNS, certificates and attack alerts. "
+        description="Listens only: traffic, DNS, certificates, attack alerts, and "
+                    "what the radio guard heard since the last scan. "
                     "Nothing is probed, unless you give a scope: then the hosts "
                     "heard in it are scanned too.",
         icon="eye", workflow="watch", profile="standard"),
     "wireless": Goal(
         key="wireless", title="Survey wireless",
         description="Observe Wi-Fi access points, clients and nearby radios "
-                    "(Kismet + adapter scan + ESP sensor), observe-only.",
+                    "(Kismet + adapter scan + ESP sensor), observe-only. Says how "
+                    "well each of them heard, and which of your own devices "
+                    "opened a hotspot.",
         icon="wifi", workflow="wireless_survey", profile="standard"),
     "quick": Goal(
         key="quick", title="Quick look",

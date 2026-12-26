@@ -12,7 +12,9 @@ from core import orchestrator, registry
 from core.config import Config
 from core.workflows import load_workflows
 
-CHAIN = ["red.recon_nmap", "red.wifi_scan", "blue.capture_tshark", "blue.esp_sensor"]
+CHAIN = ["red.recon_nmap", "blue.radio_guard", "red.wifi_scan", "blue.capture_tshark",
+         "blue.esp_sensor", "blue.reach_test", "blue.ear_check", "ml.air_recogniser",
+         "blue.jam_check", "blue.roll_call", "blue.side_doors"]
 
 
 def _write_full_audit(tmp_path):
@@ -49,7 +51,7 @@ def test_full_audit_chains_in_order_and_reports_skips(tmp_path, monkeypatch):
                                       config=Config(root=tmp_path))
 
     skipped = [f for f in store.findings() if f.type == "skipped"]
-    assert [f.module for f in skipped] == CHAIN            # all four, in chain order
+    assert [f.module for f in skipped] == CHAIN            # all, in chain order
     for f in skipped:
         assert "unavailable (test)" in f.detail            # reported with a reason
     # nothing silently dropped: every step produced a skip record
