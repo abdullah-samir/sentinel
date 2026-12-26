@@ -59,6 +59,6 @@
 <div class="r-said" id="radio-said" role="status" aria-live="polite" hidden></div>
 <script type="application/json" id="radio-live">{{ live | tojson }}</script>
 <script src="/static/js/radio/core.js?v={{ asset_v }}" defer></script>
-{% for s in sections if s.js %}<script src="/static/js/radio/{{ s.key }}.js?v={{ asset_v }}" defer></script>
-{% endfor %}
+{% for s in sections %}{% for js in s.js %}<script src="/static/js/radio/{{ js }}?v={{ asset_v }}" defer></script>
+{% endfor %}{% endfor %}
 {% endblock %}

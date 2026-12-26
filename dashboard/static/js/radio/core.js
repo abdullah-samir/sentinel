@@ -10,6 +10,8 @@
      });
      Radio.ask("find", "start", {mac: "..."}).then(function (a) { a.ok, a.words, a.data });
 
+   A large feature may have several scripts (<key>_*.js beside <key>.js); each registers itself.
+
    Names of networks and devices come from the air: they are only ever written with
    textContent (Radio.text, Radio.make), never as HTML. */
 (function () {
@@ -50,9 +52,11 @@
   var skew = 0;                                  /* the box's clock against this browser's, ms */
 
   function safely(key, what) {
-    var args = Array.prototype.slice.call(arguments, 2), p = parts[key];
-    if (!p || !p[what]) return;
-    try { p[what].apply(p, args); } catch (e) { if (window.console) console.error("radio " + key, e); }
+    var args = Array.prototype.slice.call(arguments, 2);
+    (parts[key] || []).forEach(function (p) {
+      if (!p[what]) return;
+      try { p[what].apply(p, args); } catch (e) { if (window.console) console.error("radio " + key, e); }
+    });
   }
 
   /* --- what is shown for every feature --------------------------------------- */
@@ -206,9 +210,11 @@
   window.Radio = {
     part: function (key, p) {
       if (!shown[key]) return;
-      parts[key] = p;
+      var others = parts[key] || [];
+      parts[key] = [p];                          /* the others have begun already */
       safely(key, "init", shown[key], (live.parts || {})[key] || {});
       safely(key, "view", (live.parts || {})[key] || {}, live);
+      parts[key] = others.concat(p);
       looked();
     },
     ask: ask, tell: tell, text: text, make: make, clear: clear, each: each, ago: ago, clock: clock,

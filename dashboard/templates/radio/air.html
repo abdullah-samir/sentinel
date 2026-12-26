@@ -4,14 +4,28 @@
    examples stand here as text. The picture itself, the numbers and all buttons need
    js/radio/air.js, which finds its places by `data-air`; without JavaScript css/radio/air.css
    takes away what would only be an empty frame (class "air-js"). The picture has two zones, the
-   last 10 seconds as they flow and below them the last minute; "zones" names them at its side. #}
+   last 10 seconds as they flow and below them the last minute; "zones" names them at its side.
+   Above it is chosen which part of the band it shows (js/radio/air_range.js); "part" says how busy
+   that part is. Recordings and the closer look with the USB adapter belong to js/radio/air_record.js,
+   which finds its places by `data-rec`. #}
 {% set say = v.say or {} %}{% set labels = v.labels or [] %}
+{# The last 30 seconds as a line: its scale at the left, the time below. #}
+{% macro graph(name, label, at='air') %}<div class="air-graph">
+    <div class="air-ticks" data-{{ at }}="{{ name }}ticks" aria-hidden="true"><span></span><span></span><span>0</span></div>
+    <div class="air-plot" data-{{ at }}="{{ name }}plot">
+      <canvas role="img" aria-label="{{ label }} in the last 30 seconds" data-{{ at }}="{{ name }}graph"></canvas>
+      <i class="air-cross" data-{{ at }}="{{ name }}cross" hidden></i>
+    </div>
+    <div class="air-times" aria-hidden="true"><span>30 s ago</span><span>20 s</span><span>10 s</span><span>now</span></div>
+  </div>{% endmacro %}
 {% macro row(name, sure, about, odd=false) %}<li{% if odd %} class="odd"{% endif %}><b>{{ name }}</b><span class="pill"{{ ' hidden' if not sure }}>{{ sure }}</span><p>{{ about }}</p></li>{% endmacro %}
 <div class="air" data-air="all">
 <div class="air-two">
   <div class="air-js" data-air="picture"{{ ' hidden' if v.state in ('unavailable', 'error') }}>
+    <div class="air-show" data-air="choices"></div>
     <div class="air-frame" data-air="frame">
       <canvas role="img" aria-label="{{ v.headline }}" data-air="canvas"></canvas>
+      <div class="air-pick" data-air="pick" aria-hidden="true" hidden><span></span></div>
       <div class="air-zones" data-air="zones" aria-hidden="true"><span>Last 10 seconds</span><span>Last minute</span></div>
       <div class="air-over">
         <span class="air-chip" data-air="chip" hidden></span>
@@ -19,6 +33,15 @@
       </div>
     </div>
     <div class="air-axis" data-air="axis" aria-hidden="true"></div>
+    <div class="air-heard air-js" data-air="part" hidden>
+      <h3><span data-air="parttitle"></span> <span class="muted" data-air="partends"></span></h3>
+      <p class="air-now"><b class="r-big" data-air="load"></b> <span>busy now</span></p>
+      {{ graph('part', 'How busy it is') }}
+      <p class="air-then r-note" data-air="partthen"></p>
+      <p class="air-about" data-air="beside"></p>
+      <p class="air-about" data-air="stations"></p>
+      <p class="r-note">Busy: the share of the looks that heard something strong. It shows the same looks larger. The board always listens to the whole band.</p>
+    </div>
     <p class="air-pace r-note"><b data-air="rate"></b> <span data-air="pace">{{ v.pace_note }}</span></p>
     <div class="air-key r-note">
       <span>Newest on top</span>
@@ -28,7 +51,7 @@
       <span><i class="air-peak"></i> Highest a moment ago</span>
       <span><i class="air-line"></i> Thin line: the first 20 seconds</span>
     </div>
-    {% if not readonly %}<div class="r-acts"><button class="btn{{ ' off' if not v.active }}" type="button" data-air="stop">Stop</button></div>{% endif %}
+    {% if not readonly %}<div class="r-acts"><button class="btn{{ ' off' if not v.active }}" type="button" data-air="stop">Stop</button> <button class="btn" type="button" data-rec="quick">Record a minute</button> <span class="muted" data-rec="quickleft"></span></div>{% endif %}
   </div>
   <div data-air="side"{{ ' hidden' if v.state in ('unavailable', 'error') and not (say or labels) }}>
     <h3>What it may be</h3>
@@ -45,19 +68,13 @@
 <div class="air-heard air-js" data-air="heard" hidden>
   <h3>Wi-Fi heard here</h3>
   <p class="air-now"><b class="r-big" data-air="fps"></b> <span>frames a second</span> <span class="muted" data-air="bytes"></span></p>
-  <div class="air-graph">
-    <div class="air-ticks" data-air="ticks" aria-hidden="true"><span></span><span></span><span>0</span></div>
-    <div class="air-plot" data-air="plot">
-      <canvas role="img" aria-label="Frames a second in the last 30 seconds" data-air="graph"></canvas>
-      <i class="air-cross" data-air="cross" hidden></i>
-    </div>
-    <div class="air-times" aria-hidden="true"><span>30 s ago</span><span>20 s</span><span>10 s</span><span>now</span></div>
-  </div>
+  {{ graph('', 'Frames a second') }}
   <p class="air-then r-note" data-air="then"></p>
   <p class="r-note" data-air="coarse" hidden></p>
   <p class="r-note" data-air="kicks" hidden><i class="air-kick"></i> Disconnect messages. Routers send some themselves.</p>
   <p class="r-note">Frames are the small pieces in which Wi-Fi sends everything<span data-air="where"></span>.</p>
 </div>
+{% include "radio/_air_record.html" %}
 <noscript><p class="r-note">The moving picture needs JavaScript.</p></noscript>
 <p class="r-note">Brighter means more often, not stronger. Only strong, near senders show, and only on 2.4 GHz: a dark spot may still be in use. The names tell the kind of sender, never which device.</p>
 
@@ -82,6 +99,6 @@
 {# The model only changes when the dashboard starts anew, so no script has to follow it. #}
 <details class="air-more">
   <summary>How it tells them apart</summary>
-  <p class="r-note">{% if v.model %}The names come from fixed rules and from a model of {{ v.model.made }}, trained with {{ v.model.examples }} examples from {{ v.model.days }} days. The rules ask how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. In its exam the model was better than the rules on days that it had not seen, by the few examples that there were: take the names as a hint.{% else %}The names come from fixed rules: how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. Nobody has measured yet how often they are right: take them as a hint.{% endif %} The picture itself is kept nowhere; only the examples that you save stay on the box, as numbers.</p>
+  <p class="r-note">{% if v.model %}The names come from fixed rules and from a model of {{ v.model.made }}, trained with {{ v.model.examples }} examples from {{ v.model.days }} days. The rules ask how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. In its exam the model was better than the rules on days that it had not seen, by the few examples that there were: take the names as a hint.{% else %}The names come from fixed rules: how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. Nobody has measured yet how often they are right: take them as a hint.{% endif %} The picture itself is kept nowhere unless you record it; the examples that you save stay on the box, as numbers.</p>
 </details>
 </div>

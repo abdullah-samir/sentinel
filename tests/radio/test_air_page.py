@@ -1,8 +1,9 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Live picture of the air on the page "Radio": what the section says without JavaScript, that
 its script says the same and draws what the box sent, and what its buttons ask for. The page
-comes from the real dashboard; js/radio/core.js and air.js run in node, with a browser that is
-just large enough for them, and with a clock that the tests turn. All air is invented."""
+comes from the real dashboard; js/radio/core.js and the scripts of the picture run in node, with
+a browser that is just large enough for them, and with a clock that the tests turn. All air is
+invented. The closer look and the recordings beside the picture: test_air_record_page.py."""
 from __future__ import annotations
 
 import json
@@ -23,7 +24,9 @@ from tests.radio.helpers import Lab
 from tests.radio.test_base_shown import _Running
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
-SCRIPT = (DASHBOARD / "static/js/radio/air.js").read_text(encoding="utf-8")
+NAMES = ("air_draw", "air_range", "air_record", "air")            # in the order of the page
+SCRIPTS = [(DASHBOARD / f"static/js/radio/{n}.js").read_text(encoding="utf-8") for n in NAMES]
+SCRIPT = "\n".join(SCRIPTS)
 STYLE = (DASHBOARD / "static/css/radio/air.css").read_text(encoding="utf-8")
 EVIL = "<img src=x onerror=alert(1)>\"'`{{ 7 * 7 }}</script>\u202e" + "W" * 80
 MEANING = ("Brighter means more often, not stronger. Only strong, near senders show, and only on "
@@ -48,7 +51,8 @@ def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, s
         "state": state, "level": level, "headline": head, "why": why, "at": 5.0,
         "active": active, "ended": "", "own_channel": own, "labels": shown,
         "say": None if key else air_words.say(reason, bool(shown), new is not None, signals),
-        "example": None, "examples": [
+        "recording": None, "recordings": [], "closer": None, "adapter": {"free": True, "why": ""},
+        "stations": [], "example": None, "examples": [
             {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
             for k, n, h in air_words.EXAMPLES], "model": None, "note": "", "pace_note": "",
         **more}, 5.0)
@@ -125,6 +129,13 @@ def page(web):
     return get
 
 
+def without_script(node):
+    """The names of all tags that stand there also without the script."""
+    if isinstance(node, str) or "air-js" in node[1].get("class", ""):
+        return []
+    return [node[0], *(tag for kid in node[2] for tag in without_script(kid))]
+
+
 def section(html):
     return next(n for n in _Tree(html).all("section") if n[1].get("id") == "radio-air")
 
@@ -136,6 +147,11 @@ def words(node) -> str:
     if "hidden" in node[1] or "air-js" in node[1].get("class", ""):
         return ""
     return " ".join(" ".join(map(words, node[2])).split())
+
+
+def test_the_page_loads_the_scripts_of_the_picture_in_their_order(page):
+    found = re.findall(r"/static/js/radio/(air\w*)\.js", page(VIEWS["never"]))
+    assert tuple(found) == NAMES
 
 
 # --------------------------------------------------------------------------- without JavaScript
@@ -174,9 +190,8 @@ def test_what_needs_the_script_is_not_shown_without_it(page):
     inside = [n for n in tree.all("div", section(page(VIEWS["never"])))
               if "air-js" in n[1].get("class", "")]
     assert {"canvas", "button"} <= {n[0] for box in inside for n in tree.all("", box)}
-    assert "<button" not in "".join(
-        re.split(r'<div class="air-js".*?\n  </div>\n', page(VIEWS["never"]), flags=re.S)[1:]
-        ).split("</section>")[0]
+    assert not {"canvas", "button", "input", "form"} & set(without_script(section(
+        page(VIEWS["never"]))))
 
 
 def test_hostile_words_stay_words(page):
@@ -213,10 +228,11 @@ def test_a_setting_without_ovens_is_told_below_the_names(page):
 
 
 def test_the_words_promise_nothing(page):
-    """Dark is not free, bright is not strong, and nobody learns which channel is better (C5)."""
+    """Dark is not free and bright is not strong. "Calmer" stands only beside a clear difference
+    and the time in which it was measured; what it means for the future nobody says."""
     said = " ".join(_Tree.text(section(page(v, ro))) for n, v in VIEWS.items() if n != "hostile"
                     for ro in (False, True)) + " ".join(re.findall(r'"([^"\n]*)"', SCRIPT))
-    assert not re.search(r"\b(free|empty|quiet|clean|dBm|MHz|camera|nRF24|safe)\b|"
+    assert not re.search(r"\b(free|empty|quiet|clean|dBm|camera|nRF24|safe)\b|"
                          r"(best|better) channel|!", said.replace('"use strict"', ""))
 
 
@@ -243,7 +259,7 @@ def test_the_script_counts_like_the_box():
 # --------------------------------------------------------------------------- with JavaScript
 # As much of a browser as core.js and air.js use. `written`: how often anything was changed.
 BROWSER = r"""
-let written = 0, frames = [], streams = [], asked = [], timers = [], answer = { ok: true, words: "" }, active = null, top_ = 0;
+const inks = {}; let written = 0, frames = [], streams = [], asked = [], timers = [], answer = { ok: true, words: "" }, active = null, top_ = 0;
 class Node {
   constructor(tag, attrs = {}, kids = []) {
     this.tag = tag; this.attrs = { ...attrs }; this.kids = []; this.on = {}; this.dataset = {}; this.parentNode = null;
@@ -277,6 +293,7 @@ class Node {
     active = this; this.on.click({});
   }
   focus() { active = this; }
+  scrollIntoView() { this.shown = true; }
   blur() { if (active === this) active = null; }
   getBoundingClientRect() { return { top: top_, bottom: top_ + 900, left: 0 }; }
   get clientWidth() { return this.gone() ? 0 : WIDTH; }
@@ -288,9 +305,10 @@ class Node {
   }
   getContext() {                             // remembers what was painted where, the last one wins
     const c = this; if (c.pen) return c.pen;
-    return c.pen = { boxes: [], line: [], rows: [], createPattern: () => "hatch", beginPath() { this.line = []; }, stroke() { this.drawn = this.line; }, fill() { this.filled = this.line; },
-      clearRect() { this.boxes = []; }, createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(4 * w * h) }),
-      putImageData(p, x, y) { for (let j = 0; j < p.height; j++) this.rows[y + j] = Array.from({ length: p.width }, (_, i) => { const [r, g, b, a] = p.data.slice(4 * (j * p.width + i)); return a ? `rgb(${r},${g},${b})` : null; }); },
+    return c.pen = { boxes: [], line: [], rows: [], texts: [], save() {}, restore() {}, rect() {}, clip() {}, roundRect() {}, setTransform() {},
+      measureText: t => ({ width: 6 * t.length }), fillText(t, x, y) { this.texts.push([String(t), x, y]); }, createPattern: () => "hatch", beginPath() { this.line = []; }, stroke() { this.drawn = this.line; }, fill() { this.filled = this.line; },
+      clearRect() { this.boxes = []; this.texts = []; }, createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(4 * w * h) }),
+      putImageData(p, x, y) { for (let j = 0; j < p.height; j++) this.rows[y + j] = Array.from({ length: p.width }, (_, i) => { const d = p.data, n = 4 * (j * p.width + i), key = d[n] << 16 | d[n + 1] << 8 | d[n + 2]; return d[n + 3] ? inks[key] ||= `rgb(${d[n]},${d[n + 1]},${d[n + 2]})` : null; }); },
       drawImage(from, sx, sy, sw, sh, x, y, w, h) {          // the nearest pixel, as a browser takes it
         const rows = from.pen.rows.slice();
         this.boxes.push([x, y, w, h, (px, py) => (rows[Math.floor(sy + (py + .5 - y) * sh / h)] || [])[Math.floor(sx + (px + .5 - x) * sw / w)] || null]);
@@ -320,16 +338,17 @@ const document = { hidden: false, body: new Node("body"), addEventListener() {},
   getElementById: id => page.all().find(n => n.attrs.id === id) || null,
   querySelector: css => page.querySelector(css), querySelectorAll: css => page.querySelectorAll(css) };
 const window = { innerHeight: 900, devicePixelRatio: D.sharp || 1, on: {}, addEventListener(what, fn) { this.on[what] = fn; }, console,
+  location: new URL("http://box/radio" + (D.address || "")), history: { replaceState(_a, _b, to) { window.location = new URL(to, "http://box"); } },
   requestAnimationFrame: fn => frames.push(fn), matchMedia: () => ({ matches: !!D.still }) };
 class EventSource { constructor() { this.on = {}; streams.push(this); } addEventListener(w, fn) { this.on[w] = fn; } close() {} }
-const fetch = (url, how) => { asked.push([url.replace("/api/radio/air/", ""), JSON.parse(how.body.get("args"))]);
+const fetch = (url, how) => { asked.push([url.replace("/api/radio/air/", ""), how ? JSON.parse(how.body.get("args")) : null]);
   return Promise.resolve({ status: 200, json: () => Promise.resolve(answer) }); };
 const setTimeout = (fn, ms) => timers.push([fn, ms]), clearTimeout = n => { if (timers[n - 1]) timers[n - 1][0] = () => {}; };
 let clock_ = 1.8e12; const every = [], setInterval = fn => every.push(fn), pass = ms => { clock_ += ms; every.forEach(fn => fn()); };
 class Clock extends Date { static now() { return clock_; } }
 const performance = { now: () => clock_ - 1.8e12 + 5000 };
-const world = { document, window, EventSource, fetch, setInterval, setTimeout, clearTimeout, location: {}, Date: Clock, performance };
-for (const src of [D.core, D.air]) new Function(...Object.keys(world), src)(...Object.values(world));
+const world = { document, window, EventSource, fetch, setInterval, setTimeout, clearTimeout, location: {}, URL, URLSearchParams, Date: Clock, performance };
+for (const src of [D.core, ...D.scripts]) new Function(...Object.keys(world), src)(...Object.values(world));
 const at = name => page.querySelector(`[data-air="${name}"]`), el = document.getElementById("radio-air");
 const send = v => streams.at(-1).on.live({ data: JSON.stringify({ running: true, at: 5, board: {}, parts: { air: v } }) });
 const pulse = p => streams.at(-1).on.pulse({ data: JSON.stringify({ air: p }) });
@@ -344,7 +363,7 @@ const seen = b => !!b && !b.gone() && !b.disabled && !b.className.includes(" off
 def browse(html, scenario, **data):
     """Open this page in node and play the scenario: a list of what it returns."""
     data = {"core": (DASHBOARD / "static/js/radio/core.js").read_text(encoding="utf-8"),
-            "air": SCRIPT, "page": _Tree(html).root, "views": VIEWS, **data}
+            "scripts": SCRIPTS, "page": _Tree(html).root, "views": VIEWS, **data}
     js = ("const D = JSON.parse(require('fs').readFileSync(0));\n" + BROWSER
           + "(async () => { console.log(JSON.stringify(await (async () => {" + scenario
           + "})())); })();")
@@ -364,7 +383,8 @@ def row(**spots):
 
 def minute(*rows, start="", left=None, flow=None, heard=None, fine=True, n=1000, **more):
     """A complete pulse: the seconds, and if wanted the tenths of the picture and of the Wi-Fi."""
-    out = {"rows": list(rows), "start": start, "names_in": 0, "example_left": left, **more}
+    out = {"rows": list(rows), "start": start, "names_in": 0, "example_left": left,
+           "record_left": None, **more}
     if flow is not None:
         out["flow"] = {"n": n, "ms": 100, "rows": flow}
     if heard is not None:
@@ -590,7 +610,7 @@ def test_on_a_read_only_page_nothing_is_asked_and_the_way_is_named(page):
         send({ ...D.views.never, ended: "left" }); await settle();
         const said = [at("chip").words()];
         send(D.views.saving); pulse(D.minute);
-        said.push(at("chip").words(), el.all().filter(n => n.tag === "button").length,
+        said.push(at("chip").words(), el.all().filter(n => n.tag === "button" && !at("choices").all().includes(n)).length,
           at("examples").words().includes("42 seconds left"), asked);
         return said;""", minute=minute(row(), left=42))
     assert out == ["This dashboard is read-only. Start the picture on the front panel, then it "
