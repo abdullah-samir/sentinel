@@ -80,7 +80,7 @@ _ID_RE = re.compile(r"[0-9]{13}-[0-9a-f]{8}")
 # often, and the roster names the devices of the neighbours too.
 PASSING = frozenset({"wifi_roster", "guard_count", "guard_live", "guard_beacons",
                      "guard_proof", "guard_track", "guard_motion", "guard_line",
-                     "guard_lines", "guard_who", "guard_shape"})
+                     "guard_lines", "guard_who", "guard_shape", "guard_raw"})
 
 # Frame kinds whose latest instance is kept in the snapshot.
 LATEST_KINDS = ("heartbeat", "detection", "scan_result", "search_result", "status_result",
