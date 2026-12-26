@@ -270,8 +270,9 @@ class Program:
             self.raws += 1
             wave = "A" * 139 + "="
             self.say({"t": "guard_raw", "up": round(up * 1000),
-                      "w": [[12, 24, "d", -61, 40, -3, wave],
-                            [9, 24 if self.beam == 24 else self.raws % 5, "t", -55, 44, 2, wave]]})
+                      "w": [[12, 24, "d", -61, 40, -3, 11, wave],
+                            [9, 24 if self.beam == 24 else self.raws % 5, "t", -55, 44, 2, 23,
+                             wave]]})
         if up >= 0.4 + 30 * self.guards and not (self.rules.get("no_answer") and self.guards):
             self.guards += 1
             self.status()

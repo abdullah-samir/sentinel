@@ -151,7 +151,7 @@ FAULTS = (
           (("guard_talk.h", "for (int k = 0; k < rows; k++) drop(raw[in[k]]); }",
             "if (rows) drop(raw[in[0]]); }"),)),
     Fault("the board's own scores count the samples of a beam", HOST + "raw",
-          (("guard_talk.h", "      if (got.more) continue;  ", "      //"),)),
+          (("guard_talk.h", "      if (got.rate & MORE) continue;", "      //"),)),
     Fault("a raw wave goes out between two pieces of what the old program says", HOST + "raw",
           (("guard_talk.h", "all && quick_line && calm && all->raw_due(now)",
             "all && quick_line && all->raw_due(now)"),)),

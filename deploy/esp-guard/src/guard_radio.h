@@ -203,12 +203,14 @@ struct Sample {                // one wave sample of somebody whose number is kn
   uint8_t line, gen;           // the number, and which owner of that place it was
   int8_t rssi, fft;            // the two gains that the receiver had set for this frame
   uint8_t agc;
-  uint8_t more;                // it is only here because more was asked for (Crowd::aim)
+  uint8_t rate;                // of the frame, as SPEEDS counts; with MORE it is only here because
+                               // more was asked for (Crowd::aim)
   int8_t iq[2 * CARRIERS];
 };
 // BY_NAME: the frame names its sender. FROM_POINT, FROM_DEVICE: a receipt, which names only its
 // receiver. All receipts are sent in the same way, so they are one group.
 enum : uint8_t { BY_NAME = 0, FROM_POINT = 1, FROM_DEVICE = 2 };
+enum : uint8_t { MORE = 0x80 };                // in Sample::rate
 
 struct Counts {                // they only ever grow, nav_max apart
   uint32_t seen, shed, bad;    // frames that came; of them skipped by the brake, unreadable
@@ -398,8 +400,9 @@ struct Crowd {
     if (gap < before.air && stamps > -MOST_VOTES) stamps--;
     if (gap < its_air && stamps < MOST_VOTES) stamps++;
   }
-  GUARD_FAST void take(const Early& e, int line, uint8_t gen, uint32_t group, uint32_t ms) {
+  GUARD_FAST void take(const Early& e, int line, uint8_t gen, uint32_t group, const Rx& r) {
     tally.named++;
+    const uint32_t ms = r.ms;
     const int sort = (group & 3) == BY_NAME, ray = beam[line];
     uint32_t& last = last_ms[sort][line];
     const bool more = ms - last < STEP_MS;
@@ -416,7 +419,7 @@ struct Crowd {
     s.v.rssi = e.rssi;
     s.v.agc = e.agc;
     s.v.fft = e.fft;
-    s.v.more = more;
+    s.v.rate = static_cast<uint8_t>((r.speed & ~MORE) | (more ? MORE : 0));
     memcpy(s.v.iq, e.iq, sizeof(s.v.iq));
     s.close();
     samples = samples + 1;
@@ -980,7 +983,7 @@ class Radio {
                               static_cast<uint32_t>(kind << 4 | (kind == 2 ? 0 : sub));
         const uint32_t group = (key(b + 4) ^ sort) * 2654435761u >> 16;
         w.take(*e, i, i < POINTS ? ap[i].v.gen : st[i - POINTS].v.gen,
-               receipt ? how : group & ~3u, r.ms);
+               receipt ? how : group & ~3u, r);
       }
     }
     w.before.us = r.us;

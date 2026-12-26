@@ -278,11 +278,13 @@ class Raw:
 
     The 104 bytes are 52 pairs of signed numbers, of the carriers -26 to -1 and then 1 to 26: first
     the imaginary part and then the real one, as the chip gives them. The two gains are what the
-    receiver had set for this frame, in steps of the chip's own; None: not known."""
+    receiver had set for this frame, in steps of the chip's own. The rate says how the frame was
+    sent: 0 to 15 the chip's number of an old speed, 16 to 23 the eight of 802.11n; a sender may
+    use another power for each. None: not known."""
     # (tenths of a ms before ``uptime_ms`` by the clock of the radio, number, "t"/"r"/"d", dBm,
-    #  gain of the amplifier, gain of the transform, 104 bytes)
-    rows: Tuple[Tuple[int, int, str, Optional[int], Optional[int], Optional[int], bytes],
-                ...] = ()
+    #  gain of the amplifier, gain of the transform, rate, 104 bytes)
+    rows: Tuple[Tuple[int, int, str, Optional[int], Optional[int], Optional[int], Optional[int],
+                      bytes], ...] = ()
     uptime_ms: int = 0
 
 
@@ -473,15 +475,19 @@ def shape_of(iq: bytes) -> bytes:
 
 
 def _raw(f: dict) -> Shapes:
-    rows = []
-    for ago, number, how, rssi, agc, fft, iq in _lists(f.get("w"), 7):
+    """With the rate in each row, or without it as in the first plan."""
+    rows, said = [], f.get("w")
+    for row in said[:LINES_MAX] if isinstance(said, list) else ():
+        if not isinstance(row, list) or len(row) not in (7, 8):
+            continue
+        ago, number, how, rssi, agc, fft, *rate, iq = row
         ago, number, iq = whole(ago, 0, 600_000), whole(number, 0, 255), _bytes(iq, 2 * CARRIERS)
         if ago is not None and number is not None and iq is not None:
             rows.append((ago, number, _how(how), strength(rssi), whole(agc, 0, 255),
-                         whole(fft, -128, 127), iq))
+                         whole(fft, -128, 127), whole(rate[0], 0, 23) if rate else None, iq))
     up = _n(f, "up")
     return Shapes(tuple((ago // 10, number, how, rssi, shape_of(iq))
-                        for ago, number, how, rssi, _, _, iq in rows), up, Raw(tuple(rows), up))
+                        for ago, number, how, rssi, *_, iq in rows), up, Raw(tuple(rows), up))
 
 
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,

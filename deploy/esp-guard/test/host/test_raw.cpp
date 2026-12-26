@@ -16,8 +16,8 @@ static Radio radio; static Talk talk; static Crowd crowd; static Everybody all;
 static Shape shapes[320]; static Sample raws[96]; static char out[LINE_LONGEST + 1];
 static double chance() { return std::uniform_real_distribution<>(0, 1)(dice); }
 
-struct Given { int8_t iq[2 * CARRIERS]; int agc, fft, rssi; double at_ms; uint32_t by; int told; };
-struct Row { double at_ms; int line; char how; std::string rssi, agc, fft; Bytes iq; };
+struct Given { int8_t iq[2 * CARRIERS]; int agc, fft, rssi, rate; double at_ms; uint32_t by; int told; };
+struct Row { double at_ms; int line; char how; std::string rssi, agc, fft, rate; Bytes iq; };
 static std::vector<Given> given;
 
 // A wave of 64 pairs that is like no other one: its number stands in it.
@@ -37,7 +37,7 @@ static Bytes from_base64(const std::string& s) {
   }
   return b;
 }
-// The rows of a line {"t":"guard_raw","up":N,"w":[[tenths,line,"how",dBm,agc,fft,"..."],...]}
+// The rows of a line {"t":"guard_raw","up":N,"w":[[tenths,line,"how",dBm,agc,fft,rate,"..."],...]}
 static std::vector<Row> read(const std::string& text) {
   std::vector<Row> rows;
   const std::string head = "{\"t\":\"guard_raw\",\"up\":";
@@ -49,10 +49,10 @@ static std::vector<Row> read(const std::string& text) {
     std::vector<std::string> part(1);
     for (size_t i = at + 1; i < end; i++)
       if (text[i] == ',') part.push_back(""); else part.back() += text[i];
-    CHECK(part.size() == 7, "%s", text.c_str());
-    if (part.size() != 7) break;
+    CHECK(part.size() == 8, "%s", text.c_str());
+    if (part.size() != 8) break;
     rows.push_back({up - atoi(part[0].c_str()) / 10., atoi(part[1].c_str()), part[2][1], part[3],
-                    part[4], part[5], from_base64(part[6].substr(1, part[6].size() - 2))});
+                    part[4], part[5], part[6], from_base64(part[7].substr(1, part[7].size() - 2))});
     at = end + 2;
   }
   return rows;
@@ -98,7 +98,8 @@ static Told play(const Life& l) {
     const uint32_t stamp = static_cast<uint32_t>(static_cast<int64_t>(at * 1000 + off));
     const uint32_t ms = l.from + static_cast<uint32_t>(seen);
     Given g{{}, l.mute ? 0 : static_cast<int>(roll(100)), l.mute ? 0 : static_cast<int>(roll(80)) - 40,
-            -30 - static_cast<int>(roll(60)), at, by, 0};
+            -30 - static_cast<int>(roll(60)), static_cast<int>(8 + roll(17)), at, by, 0};
+    if (g.rate == ALL_SPEEDS) g.rate = NOBODY;                // one that the driver cannot name
     int8_t iq[128]; make(static_cast<uint32_t>(given.size()), iq);
     carriers(g.iq, iq, true);
     given.push_back(g);
@@ -106,7 +107,7 @@ static Told play(const Life& l) {
                static_cast<int8_t>(g.fft));
     radio.budget_ms = ms - 1;
     radio.frame(f[0] >> 2 & 3, {at_edge(f), ms, stamp, static_cast<uint16_t>(f.size()),
-                                static_cast<int8_t>(g.rssi), 6, 9});
+                                static_cast<int8_t>(g.rssi), 6, static_cast<uint8_t>(g.rate)});
   };
   hear(beacon(1, 0, 1), 0, .5, 1);
   for (double now = 1; now < l.seconds * 1000; now += 1) {    // milliseconds of our own clock
@@ -168,7 +169,8 @@ static Told play(const Life& l) {
         CHECK(!memcmp(g.iq, r.iq.data(), 104), "%s: other bytes", l.name);
         CHECK(r.agc == (l.mute ? "null" : std::to_string(g.agc)) &&
               r.fft == (l.mute ? "null" : std::to_string(g.fft)) &&
-              r.rssi == std::to_string(g.rssi), "%s: the gains or the strength of another frame",
+              r.rate == (g.rate == NOBODY ? "null" : std::to_string(g.rate)) &&
+              r.rssi == std::to_string(g.rssi), "%s: gains, rate or strength of another frame",
               l.name);
         CHECK(++g.told == 1, "%s: a row was told twice", l.name);
         CHECK(r.how == 't' && (r.line < 24 ? g.by == 1 : owner[r.line] == g.by),

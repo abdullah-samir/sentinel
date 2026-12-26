@@ -1303,7 +1303,7 @@ def set_speed(line: b.Line, baud: int) -> None:
 def raw_rows(raw: Sequence[dict]) -> List[Tuple[float, list]]:
     """(seconds since the board's start, row) of every raw wave, see core/radio/protocol.py."""
     return [((number(f, "up") or 0) / 1000, row) for f in raw for row in f.get("w") or ()
-            if isinstance(row, list) and len(row) == 7]
+            if isinstance(row, list) and len(row) == 8]
 
 
 def busiest(raw: Sequence[dict]) -> int:

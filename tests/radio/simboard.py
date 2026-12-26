@@ -438,7 +438,7 @@ class SimBoard:
         if self.now < self.quick_until or self.shapes:
             raws.sort(key=lambda row: row[:2])                     # everybody in turn, ...
             first = [row for row in raws if row[1] in beam][:37]   # ... but first the beams
-            rows = [[ago, n, how, dbm, 40, 0, wave_of(place.shape(mac, score))]
+            rows = [[ago, n, how, dbm, 40, 0, 11, wave_of(place.shape(mac, score))]
                     for _i, n, how, dbm, ago, mac, score in
                     (first + [row for row in raws if row[1] not in beam])[:50]]
             for i in range(0, len(rows), 2):

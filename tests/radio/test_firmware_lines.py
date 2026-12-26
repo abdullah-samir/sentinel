@@ -350,7 +350,7 @@ def test_every_raw_wave_is_told_once_and_with_the_time_when_it_was_on_the_air(wa
     frames, _, said = waves
     sent = _on_the_air(frames)
     rows = [(line.uptime_ms - ago / 10, sent[agc, fft]) for line in of(protocol.Shapes, said)
-            for ago, _number, _how, _dbm, agc, fft, _iq in line.raw.rows]
+            for ago, _number, _how, _dbm, agc, fft, _rate, _iq in line.raw.rows]
     near = [[t for t in times if abs(t - at) < 3] for at, times in rows]
     shift = statistics.median(at - t[0] for (at, _), t in zip(rows, near) if len(t) == 1)
     assert -2.5 < shift < .3

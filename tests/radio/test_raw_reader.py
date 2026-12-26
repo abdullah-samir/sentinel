@@ -26,12 +26,19 @@ def of(*pairs):
 
 
 def test_nothing_that_the_chip_measured_gets_lost():
-    said = parse(line([123, 3, "d", -78, 41, -7, TEXT], [0, 0, "t", -40, 0, 0, TEXT]))
-    assert said.raw == Raw(((123, 3, "d", -78, 41, -7, IQ), (0, 0, "t", -40, 0, 0, IQ)), 65092)
+    said = parse(line([123, 3, "d", -78, 41, -7, 9, TEXT], [0, 0, "t", -40, 0, 0, 23, TEXT]))
+    assert said.raw == Raw(((123, 3, "d", -78, 41, -7, 9, IQ), (0, 0, "t", -40, 0, 0, 23, IQ)),
+                           65092)
+
+
+def test_a_row_without_the_rate_is_read_as_well():
+    assert parse(line([123, 3, "d", -78, 41, -7, TEXT])).raw.rows == (
+        (123, 3, "d", -78, 41, -7, None, IQ),)
 
 
 def test_whoever_reads_shapes_reads_them_as_before():
-    said = parse(line([123, 3, "d", -78, 41, -7, TEXT], [9, 0, "r", None, None, None, TEXT]))
+    said = parse(line([123, 3, "d", -78, 41, -7, 9, TEXT],
+                      [9, 0, "r", None, None, None, None, TEXT]))
     assert isinstance(said, Shapes) and said.uptime_ms == 65092
     assert said.rows == ((12, 3, "d", -78, shape_of(IQ)), (0, 0, "r", None, shape_of(IQ)))
     old = parse({"t": "guard_shape", "up": 1, "w": [[12, 3, "d", -78, base64.b64encode(
@@ -66,6 +73,7 @@ def test_a_shape_does_not_know_how_strong_the_waves_were():
     [1, 256, "t", -55, 1, 1, TEXT], [1, "1", "t", -55, 1, 1, TEXT],
     [float("nan"), 1, "t", -55, 1, 1, TEXT], [True, 1, "t", -55, 1, 1, TEXT],
     [1, 1, "t", -55, TEXT], [1, 1, "t", -55, 1, 1, TEXT, 0], {"w": 1}, None, "x", [],
+    [1, 1, "t", -55, 1, 1, 9, 9, TEXT],
 ])
 def test_an_odd_row_costs_only_itself(bad):
     said = parse(line(bad, [1, 1, "t", -55, 1, 1, TEXT]))
@@ -80,10 +88,10 @@ def test_a_line_without_a_good_row_is_an_empty_one(rows):
 
 
 def test_odd_values_inside_a_good_row_are_left_out():
-    said = parse(line([1, 1, 7, 0, 256, 128, TEXT], [1, 1, "x", "5", "7", 1.5e300, TEXT],
-                      [1, 1, "t", -20, -1, float("inf"), TEXT]))
-    assert [row[2:6] for row in said.raw.rows] == [
-        ("", None, None, None), ("", None, None, None), ("t", -20, None, None)]
+    said = parse(line([1, 1, 7, 0, 256, 128, 24, TEXT], [1, 1, "x", "5", "7", 1.5e300, "9", TEXT],
+                      [1, 1, "t", -20, -1, float("inf"), -1, TEXT]))
+    assert [row[2:7] for row in said.raw.rows] == [
+        ("", None, None, None, None), ("", None, None, None, None), ("t", -20, None, None, None)]
 
 
 def test_a_flood_of_rows_is_cut():

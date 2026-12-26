@@ -1088,7 +1088,7 @@ class Everybody {
       clock.learn((got.ms + ticks_to_up) * 1000, got.us);
       gains |= got.agc | got.fft;
       if (raws) keep(got, now);
-      if (got.more) continue;                 // the scores are the same with and without a beam
+      if (got.rate & MORE) continue;          // the scores are the same with and without a beam
       Shape& s = shape[count % room];
       shape_of(got.iq, s.v);
       s.ms = got.ms;
@@ -1202,6 +1202,9 @@ class Everybody {
       t.value(s.rssi);
       t.raw(',');
       if (gains) { t.value(s.agc); t.raw(','); t.value(s.fft); } else t.raw("null,null");
+      t.raw(',');
+      const int rate = s.rate & ~MORE;
+      if (rate < ALL_SPEEDS) t.value(rate); else t.raw("null");
       t.raw(",\"");
       t.base64(reinterpret_cast<const uint8_t*>(s.iq), sizeof(s.iq));
       t.raw("\"]");

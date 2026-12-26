@@ -371,7 +371,7 @@ def misnamed(lines: Iterable[dict]) -> List[str]:
             if row[0] not in who:
                 bad.append(f"the number {row[0]} is used before it was told")
         for row in line["w"] if line["t"] == "guard_raw" else ():
-            shape = _SHAPE_OF.get(base64.b64decode(row[6]))
+            shape = _SHAPE_OF.get(base64.b64decode(row[7]))
             if shape is None or row[4:6] != gains(shape):
                 bad.append(f"not what the chip has given: {row}")
                 continue
