@@ -285,6 +285,13 @@ def test_no_wave_stands_under_a_wrong_number(told):
     assert answers > 200 and bonds > 10 and abs(stamps) >= 4
 
 
+def test_the_raw_waves_come_in_full_rows_with_the_rate_of_their_frames(told):
+    rows = [row for line in of(protocol.Shapes, told[2]) for row in line.raw.rows]
+    assert len(rows) > 200 and {len(line.rows) for line in of(protocol.Shapes, told[2])} <= {1, 2}
+    receipts = {row[6] for row in rows if row[2] != "t"}
+    assert receipts == {9} and {row[6] for row in rows} >= {9, 11, 13, 19, 23}
+
+
 @pytest.mark.parametrize("ends", STAMPED.values(), ids=STAMPED)
 def test_nor_when_half_of_all_is_not_heard(board, ends):
     for seed in range(4):
