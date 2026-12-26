@@ -38,6 +38,7 @@ AGAIN = 4.0                                # between two "guard fast"; the board
 ANSWER_IN = 0.2                            # so long the commands wait for the board's answer
 BLIND = 0.25                               # nothing came at the new speed: say something there
 PROOF_IN = 1.5                             # ... and so long after the change it is given up
+FRESH = 0.05                               # what comes so soon after it may be from before it
 SETTLED = 0.3                              # back at the usual speed: a line comes within that
 SILENT = 7.0                               # the board's heartbeat comes every 5 s
 MAYBE = 12.0                               # so long after a "guard fast" the board may be fast
@@ -157,8 +158,8 @@ class Cable:
             return False
         now, before = self._mono(), self.speed
         there = rubbish(rest.decode("utf-8", "replace")) if rest and self.unsure else 0
-        if self._fresh_reads:                      # all of this came before this side changed
-            self._fresh_reads -= 1
+        if self._fresh_reads or self._turned is not None and now - self._turned < FRESH:
+            self._fresh_reads = max(0, self._fresh_reads - 1)      # it came before this side changed
             self._bytes, self._lines, self._stale = 0, 0, there
         strange = self._bytes + max(0, there - self._stale)
         bad = strange >= RUBBISH or self._lines >= LINES
@@ -206,9 +207,12 @@ class Cable:
                 or since is not None and since > (LOOK if self._looking else PROOF_IN):
             self._back()
         elif since is not None:
-            if since > BLIND and not self._blind and not self._looking and self._wanted():
+            if since > BLIND and not self._blind and not self._looking:
                 self._blind = True                 # it has said that it is fast. Is it only quiet,
-                self._write(COMMANDS[FAST])        # and what it said first got lost?
+                if self._wanted():                 # and what it said first got lost?
+                    self._write(COMMANDS[FAST])
+                else:                              # nobody needs it any more, or somebody waits
+                    self._ask(USUAL)               # for the port
         elif now >= self._next_try and (not self._wanted() or now - self._said_at >= AGAIN):
             self._go_on()
 

@@ -386,6 +386,47 @@ def test_a_board_that_does_not_hear_the_fast_speed(tmp_path):
     assert e.typed[-1] == "status" and not e.rubbish_typed()
 
 
+@pytest.mark.parametrize("closing", (True, False))
+def test_a_quiet_board_is_told_to_go_back_at_once_when_nobody_needs_the_fast_speed(tmp_path, closing):
+    """It has changed, what it said first at the new speed got lost, and then the port shall be
+    given away: that must not take longer than somebody waits for it, nor cost a command."""
+    e = Evening(tmp_path, busy=False).run(6).look()
+    told = [0]
+
+    def second_one_lost(line: bytes) -> bytes:
+        told[0] += b"guard_line" in line
+        return b"" if told[0] == 2 else line
+    e.port.spoil = second_one_lost
+    e.run(1, lambda: e.port.baudrate == FAST)
+    e.bridge._cable.closing, e.looks = closing, False
+    assert e.bridge.send_command("ch 7")
+    e.run(.7, e.usual)
+    assert told[0] >= 3 and e.usual()
+    e.run(.05)
+    assert e.typed[-1] == "ch 7" and not e.rubbish_typed()
+
+
+def test_rubbish_right_after_a_change_is_no_reason_to_change_again():
+    """The chip on the way may take the new speed a moment later than it was told to."""
+    now, speeds = [100.0], []
+    c = Cable(lambda _data: None, speeds.append, lambda: now[0])
+    c.want = True
+    c.turn(False)
+    c.heard('{"t":"guard_line","up":1,"baud":460800}')
+    c.heard('{"t":"guard_line","up":2,"baud":460800}')
+    c.want = False
+    now[0] += 5
+    c.turn(False)
+    c.heard('{"t":"guard_line","up":3,"baud":115200}')
+    for _ in range(9):                                     # looked at every 4 ms
+        c.turn(False)
+        now[0] += .004
+    assert not c.turn(False, b"\x00\xff" * 40) and speeds == [FAST, USUAL]
+    now[0] += .4
+    c.turn(False, b"\x00\xff" * 40)                        # the same, no more: it is known
+    assert speeds == [FAST, USUAL] and not c.holding
+
+
 def test_silence_at_the_fast_speed(tmp_path):
     e = Evening(tmp_path).look().run(2)
     assert e.fast()
