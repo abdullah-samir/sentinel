@@ -144,6 +144,10 @@ class Mind:
             breaths: Sequence[Breath]) -> Dict[str, Any]:
         """One answer, as the radar gets it."""
         movement = self._doubted(streams, movement)
+        # A fan that turns its head swings at two and three times its own pace, too. So nobody
+        # breathes where it is seen best on the line of a machine.
+        breaths = [b for b in breaths
+                   if not (b.lines and movement.lines.get(b.lines[0], Moving()).machine)]
         lines = {}
         for key, s in streams.items():
             m = movement.lines.get(key, Moving())

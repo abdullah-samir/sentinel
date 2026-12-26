@@ -112,6 +112,13 @@ def test_one_person_is_never_made_two_by_what_was_or_by_what_only_hangs_there(wh
     assert all(a["least"] == 1 for a in said)
 
 
+def test_the_swing_of_a_machine_is_nobody():
+    turning = M.Movement({"d2": M.Moving(0, 0, 1.0, None, True)})
+    for best_on, least in (["d2", "d1"], 0), (["d1", "d2"], 1):
+        said = M.Mind().put(1, lines("d1", "d2"), turning, [breath(*best_on)])
+        assert said["least"] == least and len(said["still"]) == least
+
+
 def test_a_swing_that_goes_on_stands_out_and_noise_does_not():
     all_ = two_lines(much=1.0)
     all_["d1"].now = all_["d2"].now = 50.0
