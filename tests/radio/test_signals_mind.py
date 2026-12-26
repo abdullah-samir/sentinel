@@ -6,6 +6,7 @@ import pytest
 
 from core.radio.signals import mind as M
 from core.radio.signals.front import Stream
+from core.radio.signals.movers import directions
 
 
 def stream(key, rate=10.0, good=.9):
@@ -44,9 +45,67 @@ def test_who_gets_up_is_not_two_people():
         assert mind.put(now, all_, moves(["d1", "d2"]), [breath("d1")])["least"] == 1
 
 
+class Slow:
+    """Two minutes of a line, eight slots a second: noise, and a breath until ``gone``."""
+
+    def __init__(self, way, hz=.25, much=1.5, gone=1e9):
+        self.way, self.hz, self.much, self.gone = way, hz, much, gone
+
+    def last(self, now, seconds):
+        t = now - seconds + (np.arange(int(8 * seconds)) + .5) / 8
+        x = np.random.default_rng(int(now * 2)).standard_normal((len(t), 104))
+        x += (self.much * np.sin(2 * np.pi * self.hz * t) * (t < self.gone))[:, None] * self.way
+        return t, x, np.ones(len(t), int)
+
+
+def two_lines(**breath_of):
+    """d1 where somebody walks, d2 where somebody sits."""
+    all_ = lines("d1", "d2")
+    way = directions(all_["d2"].still, all_["d2"]._back)[:, 1]
+    all_["d1"]._slow, all_["d2"]._slow = Slow(way, much=0), Slow(way, **breath_of)
+    return all_
+
+
+def walks(speed="walk", *more):
+    said = moves(["d1"], *more)
+    said.lines["d1"].speed = speed
+    return said
+
+
 def test_one_walks_and_another_one_keeps_still_elsewhere():
-    said = M.Mind().put(50, lines("d1", "d2"), moves(["d1"]), [breath("d2")])
-    assert (said["least"], said["why"]) == (2, "move+still")
+    mind, all_, said = M.Mind(), two_lines(), []
+    for now in np.arange(0, 20, .5):
+        for s in all_.values():
+            s.now = now
+        said.append(mind.put(now, all_, walks(), [breath("d2")]))
+    assert not any(a["least"] > 1 for a in said[:2 * int(M.APART_S)])
+    assert (said[-1]["least"], said[-1]["why"]) == (2, "move+still")
+
+
+@pytest.mark.parametrize("what", ["he left", "a curtain", "a machine", "the breath is on a line that moves"])
+def test_one_person_is_never_made_two_by_what_was_or_by_what_only_hangs_there(what):
+    all_ = two_lines(gone=0.0 if what == "he left" else 1e9)
+    mind = M.Mind()
+    for now in np.arange(0, 40, .5):
+        for s in all_.values():
+            s.now = now
+        said = walks("slow" if what == "a curtain" else "walk")
+        if what == "a machine":
+            said.lines["d2"] = M.Moving(0, 0, 1.0, None, True)
+        if what.startswith("the breath"):
+            said.lines["d2"] = M.Moving(20, .9, 1e-7)
+        assert mind.put(now, all_, said, [breath("d2")])["least"] == 1
+
+
+def test_a_swing_that_goes_on_stands_out_and_noise_does_not():
+    all_ = two_lines(much=1.0)
+    all_["d1"].now = all_["d2"].now = 50.0
+    assert M.goes_on(all_["d2"], .25, 16) > 5 and M.goes_on(all_["d2"], .4, 16) < 3
+    z = []
+    for now in range(200):
+        all_["d1"].now = float(now)
+        z.append(M.goes_on(all_["d1"], .25, 16))
+    assert np.mean(np.array(z) > 2.33) < .03 and abs(np.mean(z)) < .25
 
 
 def test_two_breaths_are_two_and_movers_count_as_they_are_told():
