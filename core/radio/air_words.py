@@ -264,3 +264,52 @@ def deleted(kind: str, number: int) -> str:
 
 def already(seconds: int) -> str:
     return f"An example is being saved already, {_count(seconds, 'second')} left."
+
+
+# --------------------------------------------------------------------------- recordings
+NO_RECORDING = "There is no such recording."
+STILL_SAVING = "It is still being saved. Try again in a moment."
+RECORDING_DELETED = "Deleted."
+SHELF_FULL = "30 recordings are the limit. Delete one first."
+NOTHING_HEARD = "Not saved: the board has said nothing about the air meanwhile."
+NOT_STUDIED = "The box could not study it. The recording itself is there."
+NOT_RECORDING = "Nothing is being recorded."
+WHILE_RECORDING = "A recording is running. Save an example after it."
+WHILE_SAVING = "An example is being saved. Record after it."
+CHANNEL_UNKNOWN = "The box does not know the channel of your Wi-Fi. Choose one."
+CUT_SHORT = {                              # why a recording ended before its time
+    "scan": "Ended early: a scan began.",
+    "stopped": "Ended early: the picture was stopped.",
+    "lost": "Ended early: the board was losing frames.",
+    "late": "Ended early: the sensor board could not keep up.",
+    "hot": "Ended early: the sensor board is hot.",
+    "restarts": "Ended early: the sensor board has restarted twice.",
+    "changed": "Ended early: the board was set to other channels.",
+    "ended": "Ended early: the dashboard was stopped.",
+}
+
+
+def recording_already(seconds: int) -> str:
+    return f"A recording is running already, {_count(seconds, 'second')} left at most."
+
+
+# --------------------------------------------------------------------------- the USB adapter
+NO_CHANNEL = "Choose a Wi-Fi channel from 1 to 13."
+NEAR = {
+    "scan": "The USB Wi-Fi adapter is in use: a scan is running.",
+    "wanted": "Ended: somebody else needed the USB Wi-Fi adapter.",
+    "back": "The USB Wi-Fi adapter is not free yet. Try again in a moment.",
+    "deaf": "The USB Wi-Fi adapter could not listen. Unplug it and plug it in again.",
+    "long": "Ended after five minutes, to give the adapter back.",
+    "nothing": "Nothing at all was heard for ten seconds. The channel is empty, or the adapter "
+               "is deaf.",
+}
+
+
+def near_recording(channel: int) -> str:
+    return f"The USB Wi-Fi adapter listens on channel {channel} for the recording."
+
+
+def near_unknown(unknown: int, frames: int) -> str:
+    return f"Of {unknown} of {_count(frames, 'frame')} the length is not known. They are left " \
+           "out."
