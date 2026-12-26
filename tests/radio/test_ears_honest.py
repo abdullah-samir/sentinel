@@ -39,6 +39,7 @@ def test_todays_board_listens_all_day_and_is_not_said_to_listen_too_short(tmp_pa
     lab = Lab(tmp_path, EarsPart).run(65)
     may, words = hearing.said(lab.view("ears"))
     assert may is None and "No ear listened long enough" not in words
+    assert hearing.shown(lab.view("ears")) is None           # every page keeps today's words
 
 
 def test_a_router_that_starts_three_times_is_not_two_senders(tmp_path):
@@ -165,7 +166,7 @@ def test_an_unplugged_board_and_a_scan_without_the_antenna_say_so(tmp_path):
 
 @pytest.mark.parametrize("share, seconds, colour", [
     (.97, 2400, "well"), (.6, 2400, "well"), (.3, 2400, "bad"), (None, 2400, "open"),
-    (None, 60, "open"), (.97, 60, "open")])
+    (None, 60, "open"), (.97, 60, "open"), (.3, 30, "open")])
 def test_only_measured_bad_hearing_is_amber(share, seconds, colour):
     row = {"key": "board", "share": share, "seconds": seconds}
     assert hearing.shown({"since": 0, "until": 2400, "ears": [row]})[0] == colour

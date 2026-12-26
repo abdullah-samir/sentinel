@@ -150,15 +150,17 @@ def said(record: Optional[dict], what: str = "Wi-Fi attack"
 
 def shown(record: Optional[dict], what: str = "Wi-Fi attack") -> Optional[Tuple[str, str]]:
     """The colour that goes with :func:`said`, for every place that shows one: "well" (green),
-    "open" (no colour), "bad" (amber: it was measured that more than half is missed), and the
-    sentence. None: nothing is known about the big antenna, the caller keeps its own words."""
+    "open" (no colour), "bad" (amber: it was measured for a minute or more that over half is
+    missed), and the sentence. None: how well the big antenna hears is not known, or it did not
+    listen; the caller keeps its own words."""
     told = said(record, what)
     ear = _watching(record) if told else None
-    if ear is None:
+    seconds = _seconds(ear.get("seconds")) if ear else 0.0
+    if not seconds:
         return None
     n = of_100(ear.get("share"))
-    return ("well" if told[0] else "bad" if told[0] is False and n is not None and n < HALF
-            else "open"), told[1]
+    bad = told[0] is False and n is not None and n < HALF and seconds >= MIN_SECONDS
+    return "well" if told[0] else "bad" if bad else "open", told[1]
 
 
 def _watching(record: dict) -> Optional[dict]:
