@@ -8,8 +8,33 @@ start until Sentinel switches it on.
 One command brings it onto the board, one command takes it away again. No file of your project is
 changed.
 
-**Not proven yet:** this has been tried with an invented board, with stand-in programs and with
-Espressif's emulator. It has never run on your real board. That is why it goes there on trial.
+## Where it stands
+
+**It ran on the real board once, on 26 December 2026, on trial, for six minutes. Then the kit put the
+old program back by itself.** What it found in these minutes:
+
+- Good: the project's program and the board's were the same, every joint held, no restart, no
+  crash. Of 49,252 frames one was lost. The processor was idle for 94 to 98 % of the time, 141,616
+  bytes of memory were free, and listening to more did not cost the old program its beacons (0.9 %
+  and 2.0 %, allowed are 5 %).
+- Not good: the longest time that it worked on one frame was 62 to 90 millionths of a second in every
+  report. The kit allowed 40.
+
+The reason, reckoned afterwards from the finished program: a usual frame ran through 53 to 78 pieces
+of code that lay in the slow memory of the chip, and each one takes about a millionth of a second to
+fetch when it is not at hand.
+
+Changed since then:
+
+- All code on the way of a frame lies in the fast memory now, and `join/check.py` refuses a program
+  in which one step of it does not. That costs your program about 5 KB more of its free memory.
+- The addition says how long a frame takes on average and how many were slow, and the kit judges
+  by that. With the numbers of 26 December it would still have said no.
+- New: the temperature inside the chip, and on request ten lines a second for pictures that move.
+
+**Still not proven:** this version has not run on the real board, only in Espressif's emulator beside
+a stand-in program. How long a frame takes there, the temperature it says, and the ten lines a second
+beside your own program can only be seen on the board. That is why it goes there on trial again.
 
 ## Before you start
 
@@ -38,7 +63,7 @@ command again shows it to you again.
 | 5 | checks that nothing of your program was changed | works as always |
 | | **the question: only `yes`, typed after it appears, goes on** | |
 | 6 | writes the new program beside yours | is with the kit |
-| 7 | tries it for eight minutes and compares it with step 2 | is with the kit |
+| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second | is with the kit |
 
 While the board is with the kit, the panel and the dashboard do not hear it. That is normal.
 
@@ -100,8 +125,9 @@ card of the Pi dies.
 - `copies/` one folder for each copy, with the whole memory of the board (8 or 16 MB each). The kit
   never deletes one. Older ones you may delete yourself; the newest one is needed for the way back.
 - `back`, `esptool`, `board.json` what the way back needs.
-- `log.txt`, `trial.txt` what was done, and what the board said during the trial. They can name files
-  of your project, so do not show them to others. What the kit prints on the screen names nothing.
+- `log.txt`, `trial.txt` what was done, and what the board said during the trial. In `log.txt` stand
+  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean. They
+  can name files of your project, so do not show them to others. What the kit prints on the screen names nothing.
 
 ## For whoever looks after it
 

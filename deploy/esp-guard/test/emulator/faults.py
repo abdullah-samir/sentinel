@@ -43,7 +43,7 @@ def _in_guard(old: str, new: str) -> Tuple[Change, ...]:
 
 WRITE = "  const int r = __real_uart_write_bytes(uart, from, n);\n"
 READ = "  const int r = __real_uart_read_bytes(uart, to, n, wait);\n"
-OLD_FIRST = "  if (theirs && !(withheld >> type & 1)) theirs(buf, type);\n"
+OLD_FIRST = "  if (theirs && !(now.withheld >> type & 1)) theirs(buf, type);\n"
 OUR_WRITE = "    return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));\n"
 BEGIN = "    ours = yes && line_end && !writers;\n"
 OLD_WAITS = "constexpr uint32_t OLD_WAITS_MS = 1000;"

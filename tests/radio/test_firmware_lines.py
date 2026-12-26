@@ -247,7 +247,8 @@ def test_the_live_lines_follow_each_other(said):
     lines = of(protocol.Live, said)
     assert len(lines) >= 100
     for a, b in zip(lines, lines[1:]):
-        assert b.uptime_ms - a.uptime_ms == b.ms >= 100
+        # The board's uptime and its ticks do not begin at the same moment.
+        assert abs(b.uptime_ms - a.uptime_ms - b.ms) <= 1 and b.ms >= 100
     assert max(line.ms for line in lines) < 1500           # also while a roster is told
 
 

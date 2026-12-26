@@ -194,6 +194,7 @@ GUARD_TINY uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] |
 GUARD_TINY uint32_t le32(const uint8_t* p) {
   return static_cast<uint32_t>(p[0] | p[1] << 8 | p[2] << 16) | static_cast<uint32_t>(p[3]) << 24;
 }
+
 // How long our part in the Wi-Fi task took, in cycles of the processor, since the last report. The
 // longest single time says little: an interrupt that falls into it counts as ours. So the mean and
 // the number of slow ones are kept, too.
@@ -561,11 +562,11 @@ class Radio {
   GUARD_FAST static void empty(Slot<Kept>& k) { k.open(); k.v.len = 0; k.close(); }
   GUARD_FAST void drop_kick(int i) {
     beside[beside[i].pair].has--;
-    rename(beside[i].from, -1);
+    recount(beside[i].from, -1);
     empty(kick[i]);
   }
   // The sender `from` has one disconnect frame more, or less.
-  GUARD_FAST void rename(uint32_t from, int more) {
+  GUARD_FAST void recount(uint32_t from, int more) {
     for (Beside& k : beside)
       if (k.beacon_from == from) k.named = static_cast<uint8_t>(k.named + more);
   }
@@ -613,7 +614,7 @@ class Radio {
     its.pair = static_cast<uint8_t>(pair);
     its.from = from;
     its.to = to;
-    rename(from, 1);
+    recount(from, 1);
     put(kick[at], kicks, r.ms, r.rssi, b, r.len < KICK_HEAD ? r.len : KICK_HEAD);
     uint32_t& before = lately[kicks % (BURST - 1)];
     if (kicks >= BURST - 1 && r.ms - before <= BURST_MS) bursts = bursts + 1;
