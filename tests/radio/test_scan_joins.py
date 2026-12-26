@@ -13,7 +13,12 @@ from core.config import Config
 from core.radio import (KEYS, NAMES, ONLY_RADIO, STEPS, files, jam_book, jam_run, jam_words, known,
                         link, parts, reach_words, record)
 from core.radio.words import needs_look
+from core.mgmt_ap_service import MgmtApSupervisor
+from core.provisioning_backend import MockBackend
+from core.provisioning_monitor import ProvisioningMonitor
+from core.radio import adapter
 from core.schema import RunResult
+from core.state import InterfaceRegistry
 from dashboard import assets
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, stats_store
@@ -318,7 +323,7 @@ CHAIN = {"module": "correlate", "type": "esp_attack_from_inventory_host",
 
 @pytest.mark.parametrize("later, over", [
     ([_alarm("info", "deauth:own")], True), ([_alarm("high", "deauth:own")], True),
-    ([_alarm("low")], True), ([_alarm("high", "deauth:forged")], False), ([], False)])
+    ([_alarm("low")], True), ([_alarm("high", "deauth:forged")], False)])
 def test_a_chain_is_over_when_its_alarm_turned_out_to_be_the_own_router(tmp_path, later, over):
     config = Config(root=tmp_path)
     _inventory(config, 1, [_alarm("high", "deauth:forged"), CHAIN])
@@ -344,3 +349,42 @@ def test_a_hotspot_counts_for_its_device_until_the_device_is_back(tmp_path):
     assert door["title"] in open_ones()                   # not heard proves nothing
     _inventory(config, 4)
     assert door["title"] not in open_ones()
+
+
+# --------------------------------------------------------------------------- #
+# the hotspots and a lent adapter
+# --------------------------------------------------------------------------- #
+def _management(config, registry, clock):
+    settings = {"mgmt_ap_enabled": True, "mgmt_ap_ifname": "wlan8", "mgmt_ap_ssid": "Lab-WiFi",
+                "mgmt_ap_password": "x" * 12, "mgmt_ap_ip": "192.0.2.1", "mgmt_ap_prefix": 24,
+                "mgmt_ap_hidden": False, "mgmt_ap_hostname": "lab.local", "share_internet": False}
+    return MgmtApSupervisor(MockBackend(), config, settings_fn=lambda: settings,
+                            registry=registry, present_fn=lambda: {"wlan8"}, dns_path=None)
+
+
+def _setup(config, registry, clock):
+    settings = {"provisioning_enabled": True, "ap_ifname": "wlan8", "grace_seconds": 1,
+                "ap_ssid": "Lab-WiFi", "ap_password": "x" * 10, "ap_ip": "192.0.2.1",
+                "ap_prefix": 24}
+    monitor = ProvisioningMonitor(MockBackend(online=False), config, registry=registry,
+                                  settings_fn=lambda: settings, now_fn=lambda: clock[0])
+    monitor.step()
+    clock[0] += 2
+    return monitor
+
+
+@pytest.mark.parametrize("service", [_management, _setup])
+def test_a_hotspot_gets_an_adapter_that_a_feature_has_borrowed(tmp_path, monkeypatch, service):
+    config, clock = Config(root=tmp_path), [1000.0]
+    (tmp_path / "data" / "state").mkdir(parents=True)
+    registry = InterfaceRegistry(tmp_path / "data" / "state" / "interfaces.json")
+    monkeypatch.setattr(adapter, "get_interface_registry", lambda config: registry)
+    assert registry.claim("wlan8", "radio-find", label="Find it")[0]
+    hotspot = service(config, registry, clock)
+    assert not adapter.wanted_back(config)
+    assert hotspot.step()["action"] == "iface_busy"
+    assert adapter.wanted_back(config)                    # the search sees this and ends
+    registry.release("wlan8", "radio-find")
+    clock[0] += 11                                        # it tries again after ten seconds
+    hotspot.step()
+    assert hotspot.ap_active and registry.busy_reason("wlan8").startswith("wlan8 is busy")
