@@ -117,6 +117,15 @@ def test_somebody_who_walks_is_seen_at_once_and_with_few_waves():
         assert said.lines["d2"].sure < .5
 
 
+def test_who_has_left_is_gone_after_five_seconds():
+    r, movers = np.random.default_rng(16), V.Movers()
+    way = walk(r, 1.0, 5.0)
+    gone = lambda t: way(t) * (t < 20)[:, None]                                # noqa: E731
+    said = {now: movers.judge(now, {"d1": seen(r, now=now, move=gone)}).least
+            for now in np.arange(8, 40, .5)}
+    assert said[20.0] == 1 and not any(m for now, m in said.items() if now > 25)
+
+
 def test_a_breath_is_no_movement():
     r = np.random.default_rng(5)
     way = r.standard_normal(V.WIDTH)

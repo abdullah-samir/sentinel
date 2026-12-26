@@ -465,6 +465,7 @@ def word(speeds: Sequence[float]) -> Optional[str]:
 
 # --- all together ----------------------------------------------------------------------
 ON, OFF, OFF_S = 1e-7, 1e-3, 2.0           # chance: something moves; nothing moves any more
+STILL_THERE = .5                           # sigmas of the middle look that the long one needs
 SLOW_EVERY = 10.0                          # seconds between two looks for machines
 DB_FROM, DB_TO = -60.0, -10.0              # of the whole wave: 0 and 99 on the picture
 
@@ -534,6 +535,8 @@ class Movers:
         machine = line.machine.runs(s.now)
         level = line.usual.level(machine, s.learned)
         z = [sigmas(x.ratio / (level + RINGS * x.sway), x.a, x.b) if x else None for x in three]
+        if z[1] < STILL_THERE:
+            z[2] = None                    # it was some seconds ago
         most = max(x for x in z if x is not None)
         if not machine:
             most = max(most, line.usual.on_and_on)
