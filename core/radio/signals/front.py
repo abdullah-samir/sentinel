@@ -56,7 +56,7 @@ SLOTS = int(SLOW_S * SLOW_HZ)
 
 NEWER_S = 40.0                             # the still picture: a moment so old counts a third
 PICTURE_OF = 128                           # moments are enough for it
-LEARN_AT = (1.0, 2.0, 4.0, 8.0, 15.0)      # seconds after the beginning, then every ...
+LEARN_AT = (1.0, 3.0, 8.0, 15.0)           # seconds after the beginning, then every ...
 LEARN_S = 30.0
 STEP = 2.0                                 # sigmas: so far from the old picture is another room
 HEAPS_N, HEAP_N, APART = 40, 6, 3.5        # two pictures: of so many waves, each heap at least so
@@ -145,23 +145,34 @@ class Gains:
 
 
 # --- 2. phase and delay -----------------------------------------------------------------
+def _back(turn: np.ndarray, slope: np.ndarray) -> np.ndarray:
+    """exp(-j (turn + slope k)) for every row and carrier: by powers, because a sine costs ten times
+    as much as a product."""
+    half = np.empty((len(slope), CARRIERS // 2 + 1), np.complex64)
+    half[:, 0], half[:, 1:] = 1, np.exp(-1j * slope)[:, None]
+    half = np.multiply.accumulate(half, axis=1)
+    out = np.concatenate([half[:, :0:-1].conj(), half[:, 1:]], axis=1)
+    out *= np.exp(-1j * turn)[:, None]
+    return out
+
+
 def fit(y: np.ndarray, still: np.ndarray) -> np.ndarray:
     """Turns every wave (rows x carriers) so that it lies as close as possible to ``still`` (one
     picture, or one for each row): least squares over one phase and one delay for each of them."""
     p = y * still.conj()
     slope = np.angle(np.sum(p[:, _ONE + 1] * p[:, _ONE].conj(), axis=1))
-    p = p * np.exp(-1j * slope[:, None] * NUMBER)
+    p = p * _back(0 * slope, slope)
     turn = np.angle(p.sum(axis=1))
-    p *= np.exp(-1j * turn[:, None])
+    p *= np.exp(-1j * turn)[:, None]
     for _ in range(2):                                            # Newton: exact after two
         w, b = np.maximum(p.real, 0), p.imag
         s0, s1, s2 = w.sum(axis=1), w @ NUMBER, w @ _K2
         b0, b1 = b.sum(axis=1), b @ NUMBER
         whole = np.maximum(s0 * s2 - s1 * s1, 1e-30)
         d_turn, d_slope = (s2 * b0 - s1 * b1) / whole, (s0 * b1 - s1 * b0) / whole
-        p *= np.exp(-1j * (d_turn[:, None] + d_slope[:, None] * NUMBER))
+        p *= _back(d_turn, d_slope)
         turn, slope = turn + d_turn, slope + d_slope
-    return (y * np.exp(-1j * (turn[:, None] + slope[:, None] * NUMBER))).astype(np.complex64)
+    return (y * _back(turn, slope)).astype(np.complex64)
 
 
 def misfit(a: np.ndarray, still: np.ndarray) -> np.ndarray:
@@ -181,8 +192,11 @@ def picture(a: np.ndarray, weight: np.ndarray, begin: Optional[np.ndarray] = Non
     for _ in range(4):
         a = fit(a, still)
         far = np.sqrt(np.sum(np.abs(a - still) ** 2, axis=1))
-        w = weight / np.maximum(far, .05 * np.median(far) + 1e-9)
-        still = ((w[:, None] * a).sum(axis=0) / w.sum()).astype(np.complex64)
+        middle = np.median(far)
+        w = weight / np.maximum(far, .05 * middle + 1e-9)
+        before, still = still, ((w[:, None] * a).sum(axis=0) / w.sum()).astype(np.complex64)
+        if np.sum(np.abs(still - before) ** 2) < .1 * middle ** 2 / len(a):
+            break                                                 # less than it is known to
     return still
 
 
@@ -497,8 +511,11 @@ class _Line:
         if now - self.looked >= min(BLOCK_S, max(BLOCK_S / 3, (now - self.begun) / 2)):
             self._listen(now, gains)                               # sooner at the beginning
         self._watch(t, strange - self.heat > AWAY)
-        if now >= self.next or self.noise.news and now > self.learned + 1:
+        if now >= self.next:
             self._learn(now)
+        elif self.noise.news and now > self.learned + 1:
+            self.learned = now
+            self._renew(self.still)
 
     def _channels(self, a: np.ndarray) -> np.ndarray:
         """The 104 numbers of each wave, white."""
@@ -536,7 +553,7 @@ class _Line:
         if np.count_nonzero(new) >= AWAY_N:
             self._broke(self.away)
             self.twin = None
-            self.away, self.begun = 0.0, float(t[-1]) - LEARN_AT[1]
+            self.away, self.begun = 0.0, float(t[-1]) - AWAY_S
             self.noise.forget()
             self._renew(picture(self.a[new], np.ones(np.count_nonzero(new))))
             self._later(float(t[-1]))
@@ -591,7 +608,8 @@ class _Line:
                          now + LEARN_S)
 
     def _renew(self, still: np.ndarray) -> None:
-        self.still = still
+        """Another picture, or only another matrix, and all values that are remembered with it."""
+        old, self.still = self.still, still
         self.turned = still.conj() / np.maximum(np.abs(still), 1e-9)
         told = GAIN * self.told
         self.white, self.back = self.noise.white(
@@ -603,12 +621,13 @@ class _Line:
         self.clear = power * float(np.mean(self.white ** 2)) * CHANNELS
         if not len(self.t):
             return
-        self.a = fit(self.a, still)
-        self.x = self._channels(self.a)
         i, _ = self.slow.filled()
-        n = self.slow.n[i, None]
-        a = fit(self.slow.a[i] / n, still)
-        self.slow.a[i], self.slow.x[i] = a * n, self._channels(a) * n
+        n, new = self.slow.n[i, None], still is not old
+        a = self.slow.a[i] / n
+        if new:
+            self.a, a = fit(self.a, still), fit(a, still)
+            self.slow.a[i] = a * n
+        self.x, self.slow.x[i] = self._channels(self.a), self._channels(a) * n
 
     # --- streams out --------------------------------------------------------------------
     def stream(self, now: float) -> Stream:
