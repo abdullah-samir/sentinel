@@ -177,9 +177,11 @@ class Cable:
         self._heard_at = now
         self._bytes = self._lines = self._stale = 0
         told = frame.get("baud") if frame is not None and frame.get("t") == "guard_line" else None
-        if told in COMMANDS and self._usable:
+        if type(told) is int and told in COMMANDS and self._usable:
             self._unanswered = 0
             if told != self.speed:
+                if told == USUAL and self._asked is None and self._wanted():
+                    self._troubles += 1            # it went back by itself: it does not hear us
                 self._change(told)
                 return
             if self._asked is not None and self._asked_for == FAST:
@@ -198,8 +200,8 @@ class Cable:
             self._back()
         elif since is not None:
             if since > BLIND and not self._blind and not self._looking and self._wanted():
-                self._blind = True                 # the board has said it is fast, but is it so
-                self._write(COMMANDS[FAST])          # quiet in the air that it says no more?
+                self._blind = True                 # it has said that it is fast. Is it only quiet,
+                self._write(COMMANDS[FAST])        # and what it said first got lost?
         elif now >= self._next_try and (not self._wanted() or now - self._said_at >= AGAIN):
             self._go_on()
 

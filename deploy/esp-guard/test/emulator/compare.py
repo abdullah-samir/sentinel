@@ -366,8 +366,11 @@ def judge_speed(said: List[int], run: Run) -> List[str]:
     forgets which clock the line uses (the driver writes 3 for 40 MHz and reads 1 for 80), so the
     driver reckons with the wrong one: fast is 230,400 there. The usual speed must be what it was,
     bit for bit."""
-    found = re.search(rb'\{"t":"x","speeds":(\[[^\n]*\]),"clock":1\}', run.out)
-    seen = json.loads(found.group(1)) if found else []
+    told = [json.loads(text) for text in
+            re.findall(rb'\{"t":"x","speeds":(\[[^\n]*\]),"clock":1\}', run.out)]
+    if len(told) != 4:
+        return [f"the speeds were told {len(told)} times, not four times"]
+    seen = told[3]
     is_fast = lambda baud: abs(baud - 2 * USUAL) < USUAL / 50            # noqa: E731
     usual = max((c[1] for c in seen if abs(c[1] - USUAL) < USUAL / 50), default=0)
     ours = [c for c in seen if not c[4]]
@@ -380,12 +383,13 @@ def judge_speed(said: List[int], run: Run) -> List[str]:
         bad.append(f"the speed changed while bytes were still under way: {left}")
     if short := [c[3] for c in ours if 0 < c[3] < SILENT_MS]:
         bad.append(f"after a change somebody spoke already after {short} ms")
-    # How long each fast time lasted that ended by itself: nobody heard, nobody asked again.
-    lasted = [b[0] - a[0] for a, b in zip(seen, seen[1:]) if is_fast(a[1]) and not b[4]]
-    for about, until in ((1500, 6000), (10000, 16000)):
-        if not any(about - 100 <= t < until for t in lasted):
-            bad.append(f"it never went back by itself after {about} ms: {lasted}")
-    if not seen or seen[-1][1] != usual or said[-1:] != [USUAL]:
+    # The two that ended by themselves: nobody was heard at the new speed, nobody asked again.
+    for before, after, about, until in ((told[0], told[1], 1500, 5000),
+                                        (told[1], told[2], 10000, 15000)):
+        there = after[len(before):]
+        if len(there) != 2 or not about - 100 <= there[1][0] - there[0][0] < until:
+            bad.append(f"it did not go back by itself after {about} ms: {there}")
+    if seen[-1][1] != usual or said[-1:] != [USUAL]:
         bad.append(f"in the end the line is not as fast as before: {seen[-1:]}, {said[-3:]}")
     return bad
 

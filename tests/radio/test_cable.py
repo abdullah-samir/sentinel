@@ -9,6 +9,7 @@ tests take a pseudo-terminal and real time.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import pty
 import random
@@ -116,8 +117,12 @@ class Evening:
 def test_only_a_speed_is_a_speed():
     assert protocol.parse({"t": "guard_line", "up": 1234, "baud": 460800}) == \
         protocol.Speed(460800, 1234)
-    for baud in (None, "460800", True, 0, -1, 1e300, 9e9):
+    told: List[object] = []
+    for baud in (None, "460800", True, 0, -1, 1e300, 9e9, [], {}, [460800]):
         assert protocol.parse({"t": "guard_line", "baud": baud}) is None
+        assert Cable(told.append, told.append, lambda: 1.0).heard(
+            '{"t":"guard_line","baud":%s}' % json.dumps(baud)) is not None
+    assert not told
     assert not any(protocol.is_command(c.decode().strip()) for c in cable.COMMANDS.values())
 
 
@@ -140,8 +145,10 @@ def test_the_line_is_fast_while_somebody_looks_and_usual_afterwards(tmp_path):
     assert e.usual() and [s for _, s in e.speeds] == [USUAL, FAST, USUAL]
 
 
-def test_nothing_of_the_old_program_is_lost_at_a_change(tmp_path):
-    e = Evening(tmp_path).look()
+@pytest.mark.parametrize("slow_reader", (0, .018))
+def test_nothing_of_the_old_program_is_lost_at_a_change(tmp_path, slow_reader):
+    """The board is silent for 25 ms, so this side has time, also when the Pi is busy."""
+    e = Evening(tmp_path, slow_reader=slow_reader).look()
     for _ in range(40):
         e.look(not e.looks).run(1.3)
     e.run(1)
@@ -301,6 +308,23 @@ def test_a_board_that_restarts_while_the_line_is_fast(tmp_path):
         assert e.read_since(from_) >= 2 and e.usual()
 
 
+@pytest.mark.parametrize("up", (True, False))
+def test_a_restart_at_every_moment_of_a_change(tmp_path, up):
+    for n in range(0, 120, 4):
+        e = Evening(tmp_path, seed=n).run(.5)
+        if not up:
+            e.look().run(1, e.fast)
+        e.look(up).run(n / 1000)
+        e.board.restart()
+        from_ = e.now
+        e.run(3)
+        assert e.read_since(e.now - 1) >= 9 and e.usual(), n
+        assert e.read_since(from_) > 15, n
+        assert e.bridge.send_command("status")
+        e.run(.5)
+        assert e.typed[-1] == "status", n
+
+
 def test_after_two_troubles_the_line_stays_as_it_is(tmp_path):
     e = Evening(tmp_path).look()
     for n in range(2):
@@ -312,6 +336,18 @@ def test_after_two_troubles_the_line_stays_as_it_is(tmp_path):
         e.run(13, e.usual)
     e.run(30)
     assert e.usual() and e.bridge._cable._troubles == 2
+
+
+def test_a_board_that_does_not_hear_the_fast_speed(tmp_path):
+    """The way there works, the way back does not: no endless up and down."""
+    e = Evening(tmp_path)
+    write = e.port.write
+    e.port.write = lambda data: len(data) if e.port.speaks == FAST else write(data)
+    e.look().run(40)
+    assert e.usual() and [s for _, s in e.speeds] == [USUAL, FAST, USUAL, FAST, USUAL]
+    assert e.bridge.send_command("status")                             # and it is as before
+    e.run(1)
+    assert e.typed[-1] == "status" and not e.rubbish_typed()
 
 
 def test_silence_at_the_fast_speed(tmp_path):

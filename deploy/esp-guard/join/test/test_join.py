@@ -316,7 +316,8 @@ def test_optimisation_in_the_options_alone_is_enough(world, capsys):
 
 @pytest.mark.parametrize("name", [
     "malloc", "printf", "vTaskDelete", "esp_wifi_80211_tx", "esp_wifi_set_channel", "_Znwj",
-    "nvs_set_blob", "esp_partition_write", "esp_restart", "uart_flush", "esp_log_write"])
+    "nvs_set_blob", "esp_partition_write", "esp_restart", "uart_flush", "uart_param_config",
+    "esp_log_write"])
 def test_our_part_must_not_ask_for_this(world, capsys, name):
     world.guard = addition(f"int {name}();", start=f"{name}(1);")
     world.plain()
@@ -327,7 +328,8 @@ def test_our_part_must_not_ask_for_this(world, capsys, name):
 
 @pytest.mark.parametrize("name", [
     "heap_caps_calloc", "esp_wifi_get_promiscuous", "esp_wifi_get_channel", "vTaskDelay", "memcpy",
-    "xTaskGenericNotify", "uart_is_driver_installed", "esp_ota_get_state_partition"])
+    "xTaskGenericNotify", "uart_is_driver_installed", "esp_ota_get_state_partition",
+    "uart_wait_tx_done", "uart_set_baudrate"])
 def test_our_part_may_ask_for_this(name):
     assert not check.NEVER.fullmatch(name)
 
