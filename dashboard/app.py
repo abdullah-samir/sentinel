@@ -44,8 +44,9 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import doors_words, link, notices, places
+from core.radio import KEYS, NAMES, doors_words, link, notices, places
 from core.radio import settings as radio_settings
+from core.radio.about import ABOUT
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
@@ -790,6 +791,8 @@ def create_app(core_config: Optional[Config] = None,
         wf_view = {name: (wf.get("steps", []) if isinstance(wf, dict) else [])
                    for name, wf in wfs.items()}
         return render("modules.html", request, modules=module_rows(), workflows=wf_view,
+                      radio=[(key, NAMES[key], ABOUT[key]) for key in KEYS]
+                      if radio_now()["running"] else [],
                       nav_active="modules")
 
     # --- report view (served standalone in an iframe) ---------------------
