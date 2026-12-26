@@ -150,6 +150,8 @@ def _repeat(r: Dict[str, Any], own: Optional[int]) -> str:
     every = f"{r['every_s']:.2f}".rstrip("0").rstrip(".")
     words = (f"Something came every {every} seconds {_place(r['lo'], r['hi'])}. It was met in "
              f"{r['met']} of {r['rounds']} rounds.")
+    if r["met"] < .8 * r["rounds"]:
+        words += " It is so short that many looks miss it, so it may come more often."
     if own is not None:
         spots = wifi_spots(own)
         inside = sum(r["lo"] <= 2400 + n <= r["hi"] for n in spots)
