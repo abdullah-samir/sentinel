@@ -176,7 +176,7 @@ def test_humanize_every_fixture():
 
 
 def test_humanize_scan_no_activity_and_missing_fields():
-    assert "no activity detected" in espc.humanize_frame({"t": "scan_result", "modules": []})
+    assert "no strong signal heard" in espc.humanize_frame({"t": "scan_result", "modules": []})
     # missing fields never crash, render "?" placeholders
     assert espc.humanize_frame({"t": "status_result"}).startswith("status:")
     assert espc.humanize_frame({"t": "ctrl_result", "cmd": "start"}).startswith("▶ started")

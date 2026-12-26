@@ -9,6 +9,8 @@ port. All ESP-derived strings are escaped by the autoescaping template.
 from __future__ import annotations
 
 from core import esp_link
+from core.radio import record
+from dashboard import radio_shown
 from plugins.blue.esp_sensor import DETECTION_TYPES
 from reporting import history
 
@@ -49,7 +51,7 @@ def _recorded_survey(run: dict) -> dict:
                         if isinstance(rows, list) else []}
 
 
-def _bridge_panel(config, bridge) -> dict:
+def _bridge_panel(config, bridge, live, home) -> dict:
     """Live panel view-model from the E2 serial bridge (used only while the bridge
     is alive). Shapes bridge data into the SAME keys the template already reads, so
     esp.html renders unchanged. Heartbeat fields win over status_result on overlap
@@ -57,7 +59,9 @@ def _bridge_panel(config, bridge) -> dict:
     hb = bridge.latest_status() or {}
     sr = bridge.latest_result("status_result") or {}
     status = {**sr, **hb}                            # heartbeat overrides on conflict
+    frames = [d for d in (bridge.recent_detections() or []) if isinstance(d, dict)]
     detections = [{
+        "said": said, "level": level,
         "type": d.get("type", ""),
         "severity": d.get("severity", "info"),
         "target": d.get("mac") or d.get("ssid")
@@ -66,7 +70,7 @@ def _bridge_panel(config, bridge) -> dict:
         "detail": d.get("detail", ""),
         "evidence": d.get("evidence", ""),
         "timestamp": d.get("timestamp", ""),
-    } for d in (bridge.recent_detections() or []) if isinstance(d, dict)]
+    } for d, (said, level) in zip(frames, radio_shown.raw(live, frames, home))]
     busy = str(sr.get("state", "")).lower() in _RUNNING_STATES
     return {
         "found": True,
@@ -76,14 +80,17 @@ def _bridge_panel(config, bridge) -> dict:
         "status": status, "survey": _live_survey(bridge),
         "detections": detections,
         "detections_count": len(detections),
+        "alarms": radio_shown.esp(live),
     }
 
 
-def esp_panel(config, bridge=None) -> dict:
+def esp_panel(config, bridge=None, live=None, home=None) -> dict:
     """Panel view-model. When the serial bridge is live, source it in real time;
-    otherwise fall back to the newest ESP run from the store (unchanged)."""
+    otherwise fall back to the newest ESP run from the store (unchanged). ``live``, ``home``:
+    what the radio features show now, and the own network; ``alarms`` is their judgement
+    (``radio_shown.esp``), None where nobody has judged."""
     if bridge is not None and bridge.is_alive():
-        return _bridge_panel(config, bridge)
+        return _bridge_panel(config, bridge, live, home)
     for run in history.load_all_runs(config):        # newest-first, skips malformed
         if not _is_esp_run(run):
             continue
@@ -113,6 +120,7 @@ def esp_panel(config, bridge=None) -> dict:
             "status": extra, "survey": _recorded_survey(run),
             "detections": detections,
             "detections_count": len(detections),
+            "alarms": radio_shown.esp(None, record.of(run)),
         }
     return {"found": False, "detections": [], "detections_count": 0,
             "status": {}, "alive": False, "busy": False}

@@ -1547,7 +1547,9 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         wfs = load_workflows(core_config)
         return render("esp.html", request, nav_active="esp",
-                      esp=esp_mod.esp_panel(core_config, app.state.esp_bridge),
+                      esp=esp_mod.esp_panel(core_config, app.state.esp_bridge, radio_now(),
+                                            getattr(app.state.radio, "home", None)),
+                      radio_on=radio_now()["running"],
                       can_run=("esp_monitor" in wfs) and not dash_config.readonly,
                       active=active_run())
 
@@ -1572,7 +1574,8 @@ def create_app(core_config: Optional[Config] = None,
         # command controls are live only when the bridge is on (never a dead end).
         return render("esp_control.html", request, nav_active="esp",
                       bridge_enabled=enabled, alive=alive, seed=seed,
-                      commands=esp_control_mod.COMMANDS, modes=esp_control_mod.MODES)
+                      commands=esp_control_mod.COMMANDS, modes=esp_control_mod.MODES,
+                      radio_on=radio_now()["running"])
 
     @app.post("/esp/bridge")
     async def esp_bridge_toggle(request: Request):
@@ -1640,8 +1643,13 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+        def judge(frame: dict) -> tuple:
+            return radio_shown.raw(radio_now(), [frame], app.state.radio.home)[0]
+
         return StreamingResponse(
-            _relay(request, esp_control_mod.esp_stream_events(app.state.esp_bridge)),
+            _relay(request, esp_control_mod.esp_stream_events(
+                app.state.esp_bridge, said=judge if app.state.radio is not None else None)),
             media_type="text/event-stream", headers=headers)
 
     # --- the radio features (dashboard/radio.py, core/radio) ----------------

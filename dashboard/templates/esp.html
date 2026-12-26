@@ -1,6 +1,39 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}ESP sensor{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
+<style>.cases td{vertical-align:top} .cases .case-words{max-width:62ch;color:var(--ink-dim);white-space:normal}
+.es-ico.is-plain{color:var(--muted)}</style>{% endblock %}
+{% macro raw_table() %}
+      {% set judged = esp.detections|selectattr('said')|list %}
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Severity</th><th>Type</th><th>In the name of</th>{% if judged %}<th>What it was</th>{% endif %}
+                   <th>Evidence</th><th>Ingested</th></tr></thead>
+        <tbody>
+        {% for d in esp.detections %}
+          <tr>
+            <td><span class="sev" style="color:{{ sev_color.get(d.severity, '#8B98AB') }}">
+                {{ d.severity }}</span></td>
+            <td class="mono">{{ d.type }}</td>
+            <td class="mono">{{ d.target }}</td>
+            {% if judged %}<td>{{ d.said or '—' }}</td>{% endif %}
+            <td class="mono">{{ d.evidence }}</td>
+            <td class="mono"><time datetime="{{ d.timestamp }}">{{ d.timestamp }}</time></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+{% endmacro %}
+{% macro case_row(c) %}
+          <tr>
+            <td data-label="When">{% if c.on and c.runs %}now{% elif c.at %}<time datetime="{{ c.at }}">{{ c.at }}</time>{% else %}—{% endif %}</td>
+            <td data-label="What"><div><span class="r-dot lv-{{ c.level }}" aria-hidden="true"></span> <b>{{ c.title }}</b><div class="case-words">{{ c.words }}</div></div></td>
+            <td data-label="In the name of"><div>{% if c.name %}<div>{{ c.name }}</div>{% endif %}<span class="mono">{{ c.source or '—' }}</span></div></td>
+            <td class="mono" data-label="Alarms">{{ c.count or '—' }}</td>
+          </tr>
+{% endmacro %}
 {% block content %}
 <h1>ESP wireless sensor</h1>
 
@@ -71,7 +104,7 @@
   <div class="panel">
     <h2>2.4 GHz channels in use</h2>
     <p class="muted">Share of {{ esp.survey.passes }} listening pass{{ '' if esp.survey.passes == 1 else 'es' }}
-      in which the sensor's radios heard energy{{ ' (' ~ esp.survey.band ~ ')' if esp.survey.band }}.
+      in which the sensor's radios heard energy{{ ' (' ~ ('little strong energy' if esp.survey.band == 'quiet' else esp.survey.band) ~ ')' if esp.survey.band }}.
       It cannot tell Wi-Fi from Bluetooth or other devices.</p>
     {% if esp.survey.only %}
     <p class="muted">The sensor is set to “{{ esp.survey.only.mode or 'an unnamed mode' }}”, which listens to
@@ -92,34 +125,43 @@
     {% else %}
     <p>No channel carried a signal strong enough to register.</p>
     {% endif %}
+    {% if radio_on %}<p class="muted"><a href="/radio#radio-air">See the air live, with what it probably is</a></p>{% endif %}
   </div>
   {% endif %}
 
+  {% set alarms = esp.alarms %}
   <div class="panel">
-    <h2>Recent detections ({{ esp.detections_count }})</h2>
+    <h2>{{ 'Wi-Fi alarms' if alarms else 'Recent detections (' ~ esp.detections_count ~ ')' }}</h2>
     {% if esp.busy %}
       <div class="banner warn">ESP serial port was busy on the last run — another
         reader may be attached. Detections below may be stale.</div>
     {% endif %}
-    {% if esp.detections %}
+    {% if alarms %}
+      {% set cases = alarms.cases + ([alarms.router] if alarms.router else []) %}
+      {% set quiet = alarms.quiet or {} %}
+      {% if cases %}
+      {% if quiet.level == 'warn' and not alarms.cases %}<div class="banner warn"><b>{{ quiet.title }}.</b> {{ quiet.text }}</div>{% endif %}
       <div class="table-wrap">
-      <table>
-        <thead><tr><th>Severity</th><th>Type</th><th>Offender</th>
-                   <th>Evidence</th><th>Ingested</th></tr></thead>
-        <tbody>
-        {% for d in esp.detections %}
-          <tr>
-            <td><span class="sev" style="color:{{ sev_color.get(d.severity, '#8B98AB') }}">
-                {{ d.severity }}</span></td>
-            <td class="mono">{{ d.type }}</td>
-            <td class="mono">{{ d.target }}</td>
-            <td class="mono">{{ d.evidence }}</td>
-            <td class="mono"><time datetime="{{ d.timestamp }}">{{ d.timestamp }}</time></td>
-          </tr>
-        {% endfor %}
-        </tbody>
+      <table class="stacktable cases">
+        <thead><tr><th>When</th><th>What</th><th>In the name of</th><th>Alarms</th></tr></thead>
+        <tbody>{% for c in cases %}{{ case_row(c) }}{% endfor %}</tbody>
       </table>
       </div>
+      {% elif alarms.headline %}
+      <p><b>{{ alarms.headline }}.</b>{% if quiet.level == 'warn' %} {{ quiet.title }}. {{ quiet.text }}{% endif %}</p>
+      {% else %}
+      <div class="empty-state">
+        <div class="es-ico{{ ' is-plain' if quiet and quiet.level != 'good' }}">{{ icon('alert' if quiet.level == 'warn' else 'radio' if quiet.level == 'none' else 'shield', 'ic-lg') }}</div>
+        <h3>{{ quiet.title or 'No attack detections' }}</h3>
+        <p>{{ quiet.text or ('The sensor is listening and has reported no attack.' if esp.alive else 'The sensor was not heard from, so this says nothing about the air.') }}</p>
+      </div>
+      {% endif %}
+      <p class="muted">{{ alarms.listened }}
+        {% if radio_on %}<a href="/radio#radio-proof">Signs and what to do</a>{% elif esp.run_id %}<a href="/run/{{ esp.run_id }}">Signs and what to do: in the report</a>{% endif %}</p>
+      {% if esp.detections %}
+      <details><summary>Raw alarms ({{ esp.detections_count }})</summary>{{ raw_table() }}</details>
+      {% endif %}
+    {% elif esp.detections %}{{ raw_table() }}
     {% else %}
       <div class="empty-state">
         <div class="es-ico">{{ icon('shield', 'ic-lg') }}</div>

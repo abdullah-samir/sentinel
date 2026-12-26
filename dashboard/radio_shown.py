@@ -9,6 +9,7 @@ did without the radio features. The sentences are the features' own.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence
 
 from core.radio import hearing, reach_words, verdicts, words
@@ -179,23 +180,35 @@ def esp(live: Any, record: Any = None, home: Any = None) -> Optional[dict]:
     ``core.radio.record.of``). None: neither knows anything, so the page stays as it was.
 
     ``{"cases", "router", "headline", "quiet": {"title", "text", "level"}, "listened"}``;
-    ``quiet`` is what to say when there is no case, level "good", "none" or "warn"; None: the
+    ``quiet`` is what to say when there is no case: level "good", "none" or "warn"; None: the
     words of before."""
     if record is not None:
         kept = _dict(_dict(record).get("proof"))
         if not isinstance(kept.get("cases"), list):
             return None
-        return {"cases": verdicts.cases(kept["cases"]), "router": None, "listened": "",
+        return {"cases": _dated(kept["cases"]), "router": None, "listened": "",
                 "headline": _line(kept.get("headline"), 100) if _rows(kept.get("rows")) else "",
                 "quiet": _quiet(_disturbed(record), _dict(record).get("ears"))}
     proof = view(live, "proof")
     if not isinstance(proof.get("incidents"), list):
         return None
     hours = _listened(live, "It listened")
-    return {"cases": verdicts.cases(proof["incidents"]), "headline": "",
-            "router": next(iter(verdicts.cases([proof.get("router")])), None),
+    return {"cases": _dated(proof["incidents"]), "headline": "",
+            "router": next(iter(_dated([proof.get("router")])), None),
             "listened": f"{hours}." if hours else "",
             "quiet": _quiet(_hardly(live), view(live, "ears"))}
+
+
+def _dated(cases: Any) -> List[dict]:
+    """The cases, each with ``at``: when it was last heard, as the pages write a time."""
+    return [{**c, "at": _iso(c["last"])} for c in verdicts.cases(cases)]
+
+
+def _iso(epoch: float) -> str:
+    try:
+        return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
+    except (ValueError, OverflowError, OSError):
+        return ""
 
 
 def _hardly(live: Any) -> Optional[dict]:

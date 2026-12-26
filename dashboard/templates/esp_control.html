@@ -28,6 +28,7 @@
         {% else %}
           Bridge on — it holds the serial port, and scans read the sensor through it.
         {% endif %}
+        {% if radio_on %}Turning it off also stops the radio guard and the other radio features.{% endif %}
       </div>
     </div>
     <button id="esp-bridge-btn" type="button"
@@ -56,7 +57,7 @@
   <div class="panel esp-run-panel">
     <div class="esp-run-head">
       <h2>Run state</h2>
-      <span id="esp-det-badge" class="esp-det-badge" style="display:none" title="attack detections this session">
+      <span id="esp-det-badge" class="esp-det-badge" style="display:none" title="alarms to look at, this session">
         ⚠ detections <b id="esp-det-count">0</b></span>
     </div>
     <div id="esp-runchip" class="esp-runchip idle">Idle</div>
@@ -179,7 +180,8 @@
     X = 2.4 GHz channels (MHz); bar height = activity (hits detected during the scan).
     The <span class="esp-leg-wifi">1 / 6 / 11</span> markers are common Wi-Fi channel
     centers — taller bars there mean Wi-Fi congestion. Bars combine both radios per
-    channel. Flat = quiet.
+    channel. Flat = no strong signal. Weaker ones are not counted.
+    {% if radio_on %}<a href="/radio#radio-air">See the air live</a>{% endif %}
   </p>
   <div id="esp-chart-wrap">
     <svg id="esp-chart" viewBox="0 0 640 220" preserveAspectRatio="none"
@@ -854,7 +856,8 @@
     setPickerFromCatalog({ commands:hr.commands||[], modes:hr.modes||{} }); }
 
   // ---- frame dispatch -----------------------------------------------------
-  function onFrame(obj){
+  // level: what the radio features say a detection was. Without it, as before: look at it.
+  function onFrame(obj, level){
     if(!obj || !obj.t) return;
     if(obj.t==="status_result" || obj.t==="config_result" || obj.t==="ctrl_result"){
       mergeFrame(obj); stopSync();
@@ -873,7 +876,9 @@
       case "ack": unlockConsole(); resolveInflight(obj); scheduleBackstop(); break;
       case "cmd_error": case "nak": unlockConsole(); resolveInflight(obj); break;
       case "help_result": applyCatalog(obj); unlockConsole(); resolveInflight(obj); break;
-      case "detection": onDetection(obj); break;
+      case "detection":
+        if(!level || level==="warn" || level==="bad") onDetection(obj);
+        break;
       case "info": resolveInflight(obj); break;
     }
   }
@@ -922,7 +927,7 @@
     es.addEventListener("line", function(ev){ try{ logFrame(JSON.parse(ev.data), null); }catch(e){} });
     es.addEventListener("frame", function(ev){ try{ var f=JSON.parse(ev.data);
       if(f.heartbeat){ onHeartbeat(f.obj); }          // heartbeat -> widget, NOT the log
-      else { onFrame(f.obj);                           // widgets update IN PLACE always
+      else { onFrame(f.obj, f.level);                           // widgets update IN PLACE always
              logFrame(f.text, f.obj); } }catch(e){} }); // log: reducer decides new/×N/skip
     es.addEventListener("tick", function(ev){ try{ setFresh(!!JSON.parse(ev.data).alive && lastHbAt>0); }catch(e){} });
   }
