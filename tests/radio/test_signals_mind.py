@@ -72,10 +72,12 @@ def walks(speed="walk", *more):
     return said
 
 
-def beside(all_, movement=walks, before=15.0, seconds=30):
+def beside(all_, movement=walks, before=15.0, seconds=30, moment=False):
     """Somebody breathes (``before``: his rate in calm, None: he was not found then), and after
     five seconds something moves on the other line."""
     mind, said = M.Mind(), []
+    if moment:                             # something moved shortly before that
+        mind.put(-10.0, all_, walks(), [])
     for now in np.arange(0, seconds, .5):
         for s in all_.values():
             s.now = now
@@ -94,7 +96,8 @@ def test_one_walks_and_another_one_keeps_still_elsewhere():
 
 @pytest.mark.parametrize("what", ["he left", "a curtain", "a machine",
                                   "the breath is on a line that moves",
-                                  "he paces, and nobody was there before", "another rate before"])
+                                  "he paces, and nobody was there before", "another rate before",
+                                  "it was found only while he rested a moment"])
 def test_one_person_is_never_made_two_by_what_was_or_by_what_only_hangs_there(what):
     def movement():
         said = walks("slow" if what == "a curtain" else "walk")
@@ -105,7 +108,7 @@ def test_one_person_is_never_made_two_by_what_was_or_by_what_only_hangs_there(wh
         return said
     before = {"he paces, and nobody was there before": None, "another rate before": 20.0}
     said = beside(two_lines(gone=5.0 if what == "he left" else 1e9), movement,
-                  before.get(what, 15.0), 45)
+                  before.get(what, 15.0), 45, what.startswith("it was found only"))
     assert all(a["least"] == 1 for a in said)
 
 

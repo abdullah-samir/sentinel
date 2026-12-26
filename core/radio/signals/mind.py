@@ -33,6 +33,7 @@ APART_S = 12.0                             # so long still while another one mov
 STILL_S = 24.0                             # his breath is looked for in so many seconds at most
 STANDS_OUT, CLEARER = 3.5, 3.0             # sigmas of it in them; times what lies beside it
 KNOWN_S, SAME_RATE = 600.0, 2.5            # he was found in calm so long ago; breaths a minute
+CALM_S = 30.0                              # so long nothing moved: that was no walker's rhythm
 WALKS, WALKS_S = 3, 8.0                    # so many looks of so many seconds show a person's speed
 ASK_S = 5.0                                # a wish for more waves lasts so long
 BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
@@ -202,7 +203,7 @@ class Mind:
                 self._since = now
             self._last = now
         else:
-            if not self._sat or now - self._sat[-1][0] >= 5:
+            if now - self._last >= CALM_S and (not self._sat or now - self._sat[-1][0] >= 5):
                 self._sat.extend((now, b) for b in breaths)
             return still, "still" if still else ""
         apart = 0
