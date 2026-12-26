@@ -7,8 +7,8 @@ connection. The features run inside the dashboard's service, because it owns the
 front panel, the scans and the command line read what they show.
 
 **They only listen.** There are two exceptions, both gentle and only in your own network. *Find it*
-and the *Movement radar* send ordinary pings while somebody uses them. The *Roll call* asks a silent
-device once more during a scan.
+and the *Movement radar* send ordinary pings while they are used, the radar up to 200 a second. The
+*Roll call* asks a silent device once more during a scan.
 
 **Contents:** [The ten](#the-ten) · [What works today](#what-works-today) ·
 [One by one](#one-by-one) · [How warm the board is](#how-warm-the-board-is) ·
@@ -28,7 +28,7 @@ device once more during a scan.
 | Live picture of the air | What is sending on 2.4 GHz right now? | the board |
 | Jamming alarm | Is something disturbing the Wi-Fi? | the board; with the radio addition it notices more |
 | Reach test | In which room is my Wi-Fi weak? | the USB adapter or the box's own Wi-Fi |
-| Movement radar | Does something move between the box and the router? An experiment | the radio addition |
+| Movement radar | Does something move around the box, and on which side? An experiment | the radio addition; the newer one hears all devices |
 
 You find all of them on the page **Radio** of the dashboard and of the front panel. An opened page
 starts nothing, except the live picture on the panel, which listens while it is open.
@@ -160,15 +160,43 @@ measured spots count.
 
 ### Movement radar
 
-An experiment. A moving body changes the shape of the router's radio waves. Put the box where it is to
-stay, switch the radar on and walk through the room: within some seconds it says *Movement now*, and
-how much. Leave the room, and it says *Quiet now*. Nobody has to step away first: it begins with a limit
-that fits most places and fits it to this one meanwhile, from the quiet seconds that come by themselves.
-It says whether it knows the place already. When too little is heard it says *Cannot tell now*. It ends
-after 2 hours.
+An experiment. A moving body changes the shape of the radio waves that arrive from the devices around.
+The board measures that for everybody on its channel, so every device is a line from the box, and where
+lines become restless, something moves. Switch it on and walk through the room: within some seconds it
+says *Movement now*, how much, and over whose lines. It says *Quiet now* some seconds after the last
+movement, and *Cannot tell now* when too little is heard.
 
-It is no alarm system. It misses who sits still, and a fan or a pet counts too. Tell the people there
-that it is on.
+**Nothing has to be prepared.** No scan, no list, no certain network. Whatever can be heard joins by
+itself and leaves after ten silent minutes: devices of your network, its access points, and senders of
+other networks, which are only lights without an address. It finds the usual restlessness of each line by itself.
+Not on a Wi-Fi, by cable, on 5 GHz or on another channel than the board it still works with what it
+hears, and one sentence says what would give more. It stays on until you switch it off. A scan, *Find
+it* and the *Reach test* only pause it; a restart of the board ends it.
+
+**What makes it better:**
+
+- *Look round.* One antenna knows no direction, but your body does: hold the box at your chest and turn
+  with the mark, 40 seconds round and 40 back. What faces you arrives strongest. A direction counts only
+  when both turns say the same; all others stand on the outer edge. When the box is moved, this is
+  forgotten. You can also drag a device to its place.
+- *Phones.* A phone that is carried becomes a dot that moves, when just one is carried and something
+  moves in just one place. With the page open it can tell its steps and compass.
+- *The other radios.* The USB adapter, while somebody looks at the radar and nobody else needs it, hears
+  the same devices and confirms or doubts a line. The two small radios tell a microwave oven from a movement.
+- *Teach.* It never guesses how many people there are. "At least" is the larger of the places with
+  movement and the phones that are carried. A number needs a lesson: a minute for each number of people,
+  then all of it once more. The second round is the examination: each number must be right in 7 of 10
+  pieces, else nothing is said. Rooms are taught the same way.
+
+**The pings.** It sends small pings to the devices of the network that the box is on, 45 a second for
+all together, and up to 200 while answers stay as quick as before and nothing is lost. At the first sign
+that somebody suffers it halves them. Devices that must be left alone stand in
+`data/state/radio/settings.json` under `leave_alone`, by address or hardware address; a smart-home hub
+is always left alone. When it hears a device of your network that no scan has found, it asks once through
+the 254 addresses around the router, two a second, to learn which one it has.
+
+It is no alarm system. The cloud is where waves change, not a person. It misses who sits still, a fan or
+a pet counts too, and near and far is only the strength. Tell the people there that it is on.
 
 ## How warm the board is
 
@@ -247,8 +275,9 @@ in 6 hours, who belongs here in a day. A model of your own is `data/models/air.j
 - Only devices of your own network are listed by name. Of strangers there are only numbers.
 - An unknown device on your Wi-Fi is shown with its address, so that you can compare it. No contents
   are recorded, and no password is tried.
-- What the movement radar sees is written down nowhere: in no file, no report, no history. A
-  read-only dashboard shows only whether it is on.
+- What the movement radar sees is written down nowhere: in no file, no report, no history. Only the
+  examples of *Teach* are kept, as numbers without a time, until the box is moved or you delete them.
+  A read-only dashboard shows only whether it is on.
 - Whoever can sign in to the dashboard sees who is on your Wi-Fi now and where your devices stand.
 
 ## Not proven
@@ -275,8 +304,10 @@ Look at these on the first evenings:
   nothing stood out.
 - [ ] One lamp cannot reach the Wi-Fi for 5 minutes: a survey names its hotspot.
 - [ ] *Find it* leads somebody to a device who does not know where it stands.
-- [ ] The Movement radar stays quiet for an hour in empty rooms, and notices most of ten walks between
-  box and router.
+- [ ] The Movement radar stays quiet for an hour in empty rooms, and notices most of ten walks. With the
+  lines of all devices, directions, clouds, phones and *Teach* it has only met invented rooms so far.
+- [ ] After *Look round* somebody walks about with his phone: the cloud is on his side in more than two of
+  three seconds.
 
 ## For developers
 
