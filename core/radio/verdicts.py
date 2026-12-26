@@ -139,6 +139,16 @@ def _case(c: Any) -> Optional[dict]:
             "count": _whole(c.get("count"))}
 
 
+def attacked(run: Any, record: Any) -> bool:
+    """Does this scan report an attack on the own Wi-Fi? Then no sentence may ask whether there
+    was one, however badly the box heard. ``record``: that of this feature."""
+    found = run.get("findings") if isinstance(run, dict) else None
+    return any(c["kind"] == "disconnect" and c["verdict"] == ATTACK
+               for c in cases(record.get("cases") if isinstance(record, dict) else None)) or any(
+        isinstance(f, dict) and f.get("severity") in ("high", "critical")
+        and "deauth:forged" in _list(f.get("tags")) for f in _list(found))
+
+
 def leading(found: Sequence[dict], rows: Sequence[Mapping[str, Any]]) -> Optional[dict]:
     """The case of a scan to tell of first: an attack, a second access point, the own one gone,
     another one that needs a look; a harmless one only when there is nothing to say about the

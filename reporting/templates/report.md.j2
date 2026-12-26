@@ -354,7 +354,7 @@ Only your own network counts for the grade.
 
 {% endif %}
 {% if wireless.clients %}
-Wi-Fi clients seen: {{ wireless.clients | length }}{{ (', ' ~ wireless.clients_other ~ ' of other people, only counted') if wireless.clients_other else '' }}
+Wi-Fi clients seen: {{ wireless.clients | length }}{{ (', ' ~ wireless.clients_other ~ ' of them only counted: whose they are is not known') if wireless.clients_other else '' }}
 
 {% for c in wireless.clients_yours[:200] %}
 - {{ c.mac | mdsan }}{{ (' ' ~ (c.vendor | mdsan)) if c.vendor else '' }}{{ (', ' ~ c.signal ~ ' dBm') if c.signal is not none else '' }}{{ (', connected to ' ~ (c.ap | mdsan)) if c.ap else '' }}

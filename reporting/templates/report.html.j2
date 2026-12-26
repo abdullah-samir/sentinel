@@ -470,7 +470,7 @@
       </table></div>
     </details>
     {% endif %}
-    {% if wireless.clients_other %}<p class="muted">{{ wireless.clients_other }} device{{ '' if wireless.clients_other == 1 else 's' }} of other people, only counted.</p>{% endif %}
+    {% if wireless.clients_other %}<p class="muted">{{ wireless.clients_other }} other device{{ ' was' if wireless.clients_other == 1 else 's were' }} heard. Whose {{ 'it is' if wireless.clients_other == 1 else 'they are' }} is not known, so {{ 'it is' if wireless.clients_other == 1 else 'they are' }} only counted.</p>{% endif %}
     {% for g in wireless.groups %}
     {{ m.group(g) }}
     {% endfor %}

@@ -150,6 +150,26 @@ def test_a_bad_evening_begins_with_what_happened(reports):
     assert any("disturbed" in b["title"] for b in context["banners"])
 
 
+def test_beside_a_proven_attack_nobody_asks_whether_there_was_one():
+    """The box heard badly and still proved the attack: the alarm wins."""
+    run = evening("bad")
+    for gone in ("jam", "doors", "rollcall"):
+        run["stats"]["radio"].pop(gone)
+    run["findings"] = run["findings"][:1]
+    for ear in run["stats"]["radio"]["ears"]["ears"]:
+        if ear["key"] == "board":
+            ear["share"] = .3
+    context = report_engine.build_context(run)
+    text = report_engine.render_markdown(context)
+    assert "whether there was a Wi-Fi attack" not in text
+    gap, = [g for g in context["coverage"]["gaps"] if g["key"] == "radio_hearing"]
+    assert gap["text"] == "There can have been more Wi-Fi alarms than this scan reports."
+    assert "Forged disconnect messages" in text
+    run["findings"], run["stats"]["radio"]["proof"]["cases"] = [], []
+    assert "whether there was a Wi-Fi attack" in report_engine.render_markdown(
+        report_engine.build_context(run))              # without an attack it is worth saying
+
+
 def test_no_calm_sentence_contradicts_a_bad_evening(reports):
     """(The radio guard may say that none was proven: it names the hours before the scan.)"""
     for said in reports["bad"][1:]:
@@ -176,8 +196,9 @@ def test_no_address_of_a_stranger(reports, day):
     for said in (report_engine.render_html(context), reports[day][2]):
         for mac in STRANGERS:
             assert mac.lower() not in said.lower()
-        assert "3 devices of other people, only counted" in said \
-            or "3 of other people, only counted" in said
+        assert "3 other devices were heard. Whose they are is not known" in said \
+            or "3 of them only counted: whose they are is not known" in said
+        assert "of other people" not in said
 
 
 def test_the_missing_devices_have_their_reasons(reports):

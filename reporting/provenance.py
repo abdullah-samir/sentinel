@@ -19,7 +19,7 @@ from typing import Callable, Dict, List, Optional
 
 from core.baseline import why_silent
 from core.device_match import same_mac
-from core.radio import hearing, jam_run, jam_words, record
+from core.radio import hearing, jam_run, jam_words, record, verdicts
 from core.radio.ears_view import dbm
 from core.radio.files import number
 from core.radio.words import signal_word
@@ -845,7 +845,10 @@ def _radio(run: dict, module_label) -> tuple:
         gaps.append({**gap, "hit": hit})
     shown = hearing.shown(ears)
     if shown and shown[0] == "bad":
-        gaps.append(_gap("radio_hearing", "The radio ears could not hear well enough", shown[1],
+        # An alarm wins: beside a proven attack nobody asks whether there was one.
+        gaps.append(_gap("radio_hearing", "The radio ears could not hear well enough",
+                         "There can have been more Wi-Fi alarms than this scan reports."
+                         if verdicts.attacked(run, records.get("proof")) else shown[1],
                          warn=True))
     board = next((e for e in _list(ears.get("ears"))
                   if isinstance(e, dict) and e.get("key") == "board"), {})

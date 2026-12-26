@@ -514,18 +514,20 @@ def test_every_access_point_is_called_what_it_is():
     assert _both(old)[0]["wireless"]["aps"][0]["own"] is True
 
 
-def test_devices_of_other_people_are_a_number():
+def test_devices_that_nobody_can_name_are_a_number_and_not_called_other_peoples():
     def client(mac, **extra):
         return {"ip": mac, "mac": mac, "kind": "wifi_client", "signal": "-60", "extra": extra}
     own = {"ip": _AP, "mac": _AP, "kind": "wifi_ap", "ssid": "Lab-WiFi",
            "extra": {"network": "own", "own_by": "address"}}
     run = _air_run([own, client(_LAMP, bssid=_AP), client(_GUEST, network="own"),
-                    client(_STRANGER, bssid=_NEXT_DOOR), client("02:00:00:00:01:04")])
+                    client(_STRANGER, bssid=_NEXT_DOOR), client("02:00:00:00:01:04"),
+                    client("02:00:00:00:01:05", known_as="192.0.2.77")])
     context, page, text = _both(run)
-    assert context["wireless"]["clients_other"] == 2 and len(context["wireless"]["clients"]) == 4
+    assert context["wireless"]["clients_other"] == 2 and len(context["wireless"]["clients"]) == 5
     for shown in (page, text):
         assert _LAMP in shown and _GUEST in shown and _STRANGER not in shown
-        assert "02:00:00:00:01:04" not in shown and "of other people, only counted" in shown
+        assert "02:00:00:00:01:04" not in shown and "of other people" not in shown
+        assert "02:00:00:00:01:05" in shown and "is not known" in shown
 
 
 def test_notes_that_the_radio_section_explains_only_point_there():

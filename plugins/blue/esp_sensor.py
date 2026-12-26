@@ -1183,8 +1183,9 @@ class EspSensor(Module):
                 "attacks or the 2.4 GHz band.", got.transport)
 
         # before asking which of the access points are the lab's
-        stations, strangers = self._emit_stations(ctx, air)
+        stations, others = self._emit_stations(ctx, air)
         lab = _lab_network(ctx)
+        strangers = sum(not (ap and lab.access_point(ap)) for ap in others)
         self._note_lab_network(ctx, lab)
         said = self._ask_engine(ctx, got, ended)
         groups = self._judged(ctx, air, lab, said)
@@ -1765,21 +1766,22 @@ class EspSensor(Module):
                 tags=["esp", "rf", "coverage"])
         return rows
 
-    def _emit_stations(self, ctx, air: _Air) -> Tuple[List[dict], int]:
+    def _emit_stations(self, ctx, air: _Air) -> Tuple[List[dict], List[str]]:
         """Access points from the roster frame become Wi-Fi assets, unless a real Wi-Fi scan
         already recorded them. A device that is a scanned host is noted on that host. All others
-        may be strangers who pass by: they stay a number. Returns the strongest access points
-        and hosts for the summary, and that number."""
+        may be strangers who pass by: they are only counted. Returns the strongest access points
+        and hosts for the summary, and for each of the others its access point ("": unknown)."""
         known = {a.ip.upper() for a in ctx.store.assets()}
         hosts = hosts_by_mac(ctx.store.assets())
         ranked = sorted(air.stations.values(),
                         key=lambda s: (-(s["rssi"] if s["rssi"] is not None else -999), s["mac"]))
-        shown = []
+        shown, others = [], []
         for s in ranked:
             owners = hosts.get(s["mac"], []) if not s["ap"] else []
             if len(owners) == 1:
                 _on_host(ctx, owners[0], s)
             elif not s["ap"]:
+                others.append(s["bssid"])
                 continue
             elif s["mac"] not in known:
                 ctx.store.add_asset(
@@ -1792,7 +1794,7 @@ class EspSensor(Module):
         rows = [{"mac": s["mac"], "kind": "access point" if s["ap"] else "client",
                  "ssid": s["ssid"], "channel": s["channel"], "rssi": s["rssi"]}
                 for s in shown[:50]]
-        return rows, len(ranked) - len(shown)
+        return rows, others
 
     def _note_lab_network(self, ctx, lab: _Lab) -> None:
         """Tell the correlation rules which of the access points on the air are the lab's."""

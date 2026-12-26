@@ -1046,6 +1046,17 @@ def test_requested_firmware_frames(tmp_path, serial):
     assert "rssi=-64" in detections(ctx)[0].evidence
 
 
+def test_a_device_at_the_labs_access_point_is_not_counted_with_the_others(tmp_path, serial):
+    ctx = make_ctx(tmp_path, esp_active_sweep=False)
+    ctx.store.add_asset("10.0.0.1", mac=ROUTER, alive=True)
+    serial([{"t": "wifi_roster", "stations": [
+        {"mac": ROUTER, "ap": True, "ssid": "LabNet", "channel": 6},
+        {"mac": "02:00:00:00:00:0C", "bssid": ROUTER, "rssi": -60},
+        {"mac": "02:00:00:00:00:0D", "bssid": "02:AA:00:00:00:99", "rssi": -70}]}])
+    EspSensor().run(ctx)
+    assert rf(ctx)["other_devices"] == 1
+
+
 def test_the_board_adds_its_strength_to_what_another_ear_noted(tmp_path, serial):
     ctx = make_ctx(tmp_path, esp_active_sweep=False)
     noted = {"role": "client", "ap": ROUTER, "signal": "-50", "seen_by": "airodump-ng"}

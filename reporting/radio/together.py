@@ -81,7 +81,7 @@ def for_managers(told: Mapping[str, Any], records: Mapping[str, dict], run: dict
             return {"text": _first(b["lead"]), "warn": True}
     ears, proof = records.get("ears", {}), records.get("proof", {})
     shown = hearing.shown(ears)
-    if shown and shown[0] == "bad":
+    if shown and shown[0] == "bad" and not verdicts.attacked(run, proof):
         return {"text": shown[1], "warn": True}
     if "rollcall" in blocks:
         from reporting.radio import rollcall      # each feature's file is loaded on its own

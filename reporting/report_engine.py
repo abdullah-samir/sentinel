@@ -736,6 +736,7 @@ def _wireless_view(assets: List[dict], groups: List[dict], hosts: Dict[str, dict
                 "source": str(extra.get("observed_by") or ""),
                 "ap": _flat(extra.get("ap") or extra.get("bssid") or _dict(extra.get("wifi")).get("ap")),
                 "host": owner(mac, a.get("kind") == "wifi_ap"),
+                "known": bool(extra.get("known_as")),       # in the address book, gave no answer
                 # Whose it is by its address or by a host of ours; a network that only has our
                 # name is not ours. An older run does not say how it knew.
                 "own": extra.get("network") == "own" and extra.get("own_by") != "name"
@@ -748,11 +749,12 @@ def _wireless_view(assets: List[dict], groups: List[dict], hosts: Dict[str, dict
     for rows in (aps, clients):
         rows.sort(key=lambda r: (not (r["host"] or r["own"]), -(r["signal"] if r["signal"] is not None else -999),
                                  r["ssid"], r["mac"]))
-    # A report is passed on as a file. So it names only the devices of this network, and of the
-    # phones of the neighbours it says how many there were.
+    # A report is passed on as a file. So it names only devices that are known to be of this
+    # network. Whose the others are nobody knows (this scan may have asked no host), so they are
+    # a number, and nothing is said about whose.
     ours = {a["mac"].lower() for a in aps if a["own"] or a["host"] and not a["hotspot_of"]
             and a["own_by"] != "name"}
-    yours = [c for c in clients if c["host"] or c["own"] or c["ap"].lower() in ours]
+    yours = [c for c in clients if c["host"] or c["own"] or c["known"] or c["ap"].lower() in ours]
     return {"present": bool(aps or clients or groups), "aps": aps, "clients": clients,
             "clients_yours": yours, "clients_other": len(clients) - len(yours),
             "groups": groups, "hidden": sum(1 for a in aps if not a["ssid"]),
@@ -767,7 +769,7 @@ _RF_LABEL = {"frames_seen": "Frames seen", "dropped": "Frames dropped", "uptime_
              "transport": "Read through", "wifi_frames_seen": "Wi-Fi frames heard",
              "sweep_passes": "Sweep passes", "sensor_restarts": "Sensor restarts",
              "sweeps_ignored": "Sweeps ignored", "busiest_channels": "Busiest channels",
-             "detections": "Attack patterns heard", "other_devices": "Devices of other people",
+             "detections": "Attack patterns heard", "other_devices": "Other devices heard",
              "stations": "Strongest Wi-Fi stations",
              "radios": "Radios", "mhz": "MHz", "busy_pct": "Busy %", "rssi": "Signal (dBm)",
              "ssid": "Network", "mac": "MAC", "ok": "Working", "id": "ID"}
