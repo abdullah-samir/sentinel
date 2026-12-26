@@ -149,6 +149,7 @@ def test_another_access_point_is_another_line():
     all_.router(5.0, "Access point", "192.0.2.1")
     all_.who(Who((Sender(0, ROUTER, 0, True), Sender(7, THEIRS, 7, True))), BOOK, HOME, {}, 5.0)
     assert all_.with_number(7) is all_.all["router"] is not before
+    assert all_.all["router"].ident == THEIRS.lower() != before.ident
     assert all_.with_number(0).kind == "fixed" and all_.order()[0] == "router"
 
 
@@ -164,6 +165,14 @@ def test_a_device_of_another_place_keeps_its_name_but_not_its_address():
     book = Known((replace(BOOK.devices[0], here=False),), ready=True)
     lamp = lines(Sender(1, LAMP, 0, True), book=book).with_number(1)
     assert lamp.name == "lamp" and lamp.ip == ""
+
+
+def test_a_second_own_access_point_that_becomes_the_router_is_not_there_twice():
+    all_ = lines(Sender(0, ROUTER, 0, True), Sender(7, THEIRS, 7, True))
+    all_.moved_on(THEIRS)
+    all_.router(5.0, "Access point", "192.0.2.1")
+    all_.who(Who((Sender(0, ROUTER, 0, True), Sender(7, THEIRS, 7, True))), BOOK, HOME, {}, 5.0)
+    assert sorted(x.ident for x in all_.all.values()) == sorted([ROUTER.lower(), THEIRS.lower()])
 
 
 # --- the flow -------------------------------------------------------------------------------------

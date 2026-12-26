@@ -145,6 +145,7 @@ class MotionPart(Part):
         if way:
             return Answer(False, way["why"])
         board, mono = self.box.board, self.box.mono()
+        self.directions = self.directions.without_strangers()
         lines = Lines("", self._maker)
         lines.off = self._off
         self.run = _Run(mono, board.restarts, board.dropped, board.addition, at=mono, since=mono,
@@ -160,7 +161,8 @@ class MotionPart(Part):
         if line is None or not isinstance(on, bool):
             return Answer(False, NOT_NOW)
         line.on = on
-        (self._off.discard if on else self._off.add)(line.ident)
+        if line.kind != "light":                       # a light is somebody else the next time
+            (self._off.discard if on else self._off.add)(line.ident)
         return Answer(True, f"{line.name} {'helps again' if on else 'is left out'}.")
 
     def _do_put(self, args: dict) -> Answer:
@@ -211,10 +213,10 @@ class MotionPart(Part):
         run, deg, steps = self.run, number(args.get("deg")), number(args.get("steps"), 0)
         if run is None or deg is None or not 0 <= steps <= 1000:
             return Answer(False, NOT_NOW)
-        if self._turning(run):
-            run.round.compass(deg, run.at)
-            return Answer(True, "")
         ip = args.get("ip")
+        if self._turning(run):
+            run.round.compass(deg, run.at, str(ip or args.get("key"))[:40])
+            return Answer(True, "")
         line = self._line(args) or next((x for x in run.lines.all.values()
                                          if ip and x.ip == ip), None)
         if line is None or line.kind != "phone":
@@ -400,8 +402,7 @@ class MotionPart(Part):
             x.gain = run.shapes.second(x.key, x.judge.moving, run.at)
         run.shapes.choose(ROUTER)
         telling = [x for x in every if x.counts and x.level is not None]
-        levels = [x.level * run.ear.says(run.link[0] if x.key == ROUTER else x.ident)
-                  for x in telling]
+        levels = [x.level * run.ear.says(x.ident) for x in telling]
         run.air.second(levels, run.at)
         # Who turns round with the box makes every line restless himself.
         if self._turning(run) or self._disturbed(run):
@@ -529,7 +530,8 @@ class MotionPart(Part):
         if not run.is_due("plan", mono, PLAN_S):
             return
         if asker.broken:                               # then the router alone, by the program ping
-            self.box.ping(self.key, lines.all[ROUTER].ip, RATE)
+            ip = lines.all[ROUTER].ip
+            self.box.ping(self.key, ip if self._may(ip) else "", RATE)
             return
         angles = {k: angle_of(s.x, s.y) for k, s in run.spots.items()}
         lost, run.lost = run.lost, self.box.board.dropped
@@ -548,8 +550,7 @@ class MotionPart(Part):
         if looks and run.is_due("ear", mono, EAR_REST_S):
             ours = sorted((x for x in run.lines.all.values() if x.kind != "light"),
                           key=lambda x: -(x.rssi or -99))
-            macs = [m for x in ours
-                    if (m := run.link[0] if x.key == ROUTER else mac_key(x.ident))]
+            macs = [m for x in ours if (m := mac_key(x.ident))]
             if macs:
                 self.box.adapter(self.key, run.ear.listen(
                     macs, lambda: self.box.stopping() or not run.ear_wanted),
@@ -733,7 +734,7 @@ class MotionPart(Part):
     def _lessons(self, run: _Run, phones: Optional[int]) -> Optional[dict]:
         teacher = self.teacher
         lesson, school = teacher.lesson, teacher.schools[teacher.last]
-        if lesson is None and not school.rounds[0]:
+        if lesson is None and not school.rounds[0] and not teacher.short:
             return None
         step = ("rest" if lesson.label == 0 else "walk") if lesson else \
             "result" if school.exam and not (school.rounds[0].keys() - school.rounds[1].keys()) \
@@ -742,7 +743,8 @@ class MotionPart(Part):
                 "n": lesson.label if lesson and lesson.what == "people" else None,
                 "room": lesson.label if lesson and lesson.what == "rooms" else None,
                 "turn": lesson.turn if lesson else None, "proposed": phones, "done": school.done(),
-                "say": words.lesson(lesson) if lesson else words.next_lesson(school)}
+                "say": words.lesson(lesson) if lesson else words.SHORT if teacher.short else
+                words.next_lesson(school)}
 
     def _exam(self) -> Optional[dict]:
         school = self.teacher.schools[self.teacher.last]

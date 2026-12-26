@@ -22,8 +22,7 @@ from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import apart
 
 FULL, PHONE = 4.0, 2.0                     # pings a second: a line, a phone
-ROUTER_ALONE = 20.0                        # every ping of another device makes the router send, too,
-ROUTER_AMONG = 5.0                         # so among others it needs only few of its own
+ROUTER_ALONE, ROUTER_AMONG = 20.0, 5.0     # every ping of another device makes it send, too
 PHONES_MAX = .25                           # share of all pings that goes to phones
 TRY_S, REST_S = 20.0, 120.0                # a line that brings nothing after so long rests so long
 WORTH_IT = 3.0                             # samples a second

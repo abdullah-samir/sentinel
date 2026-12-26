@@ -46,6 +46,12 @@ class Directions:
     def any(self) -> bool:
         return bool(self.angles or self.hand)
 
+    def without_strangers(self) -> "Directions":
+        """For the next run: nobody can find a light of the last one again."""
+        def ours(table: dict) -> dict:
+            return {k: v for k, v in table.items() if not is_stranger(k)}
+        return Directions(ours(self.angles), ours(self.hand), self.looked)
+
     def of(self, line: Line) -> Optional[Tuple[float, float]]:
         """Where this device stands, None when its direction is not known."""
         if line.ident in self.hand:
@@ -53,6 +59,11 @@ class Directions:
         if line.ident in self.angles:
             return spot(self.angles[line.ident], RADIUS.get(line.ring or 3, .92))
         return None
+
+
+def is_stranger(ident: str) -> bool:
+    """Is this ``Line.ident`` that of a light? All others are addresses."""
+    return ident[:1] == "n"
 
 
 def point(x: Any, y: Any) -> Optional[Tuple[float, float]]:

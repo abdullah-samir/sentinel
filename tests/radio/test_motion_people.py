@@ -115,7 +115,7 @@ def test_a_piece_with_a_hole_is_no_piece():
     assert pattern([Second({"a": .1, "b": .2})] * 5) is None   # nothing moves: no place either
 
 
-# --- rooms ------------------------------------------------------------------------------------------
+# --- rooms -----------------------------------------------------------------------------------
 def in_room(hot, rng, many=60):
     return [Second({f"d{i}": min(1.0, max(0.0, rng.gauss(.8 if i in hot else .1, .1)))
                     for i in range(6)}) for _ in range(many)]
@@ -137,7 +137,20 @@ def test_rooms_are_learned_by_which_lines_are_restless():
     assert school.now is None                                  # nothing moves
 
 
-# --- kept, and forgotten -----------------------------------------------------------------------------
+def test_what_strangers_send_is_no_part_of_a_room():
+    rows = [Second({"a": .9, "b": .1, "n3": .9})] * 5
+    assert set(pattern(rows)) == {"a", "b"} and pattern([Second({"n3": .9})] * 5) is None
+
+
+def test_a_minute_in_which_too_little_was_heard_does_not_count():
+    t = Teacher()
+    t.begin("people", 1, 0.0)
+    for at in range(1, 71):
+        t.second(Second({}), {}, float(at))
+    assert t.lesson is None and t.short and not t.taught
+
+
+# --- kept, and forgotten ---------------------------------------------------------------------
 STRENGTHS = {"a": -50, "b": -60, "c": -70}
 
 
@@ -174,13 +187,14 @@ def test_a_file_that_is_damaged_teaches_nothing(stored):
 @pytest.mark.parametrize("what, label, good", [
     ("people", 0, True), ("people", 9, True), ("people", 10, False), ("people", -1, False),
     ("people", True, False), ("people", 1.0, False), ("people", None, False),
-    ("rooms", " Kitchen ", True), ("rooms", "", False), ("rooms", "\x07", False), ("rooms", 5, False),
+    ("rooms", " Kitchen ", True), ("rooms", "", False), ("rooms", "\x07", False),
+    ("rooms", 5, False),
     ("weights", 1, False), ("", None, False)])
 def test_what_can_be_taught(what, label, good):
     assert (Teacher().begin(what, label, 0.0) is not None) is good
 
 
-# --- with the whole radar ----------------------------------------------------------------------------
+# --- with the whole radar --------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def lab(tmp_path_factory):
     """A flat in which 0, 1 and 2 people were taught, twice."""
@@ -236,7 +250,8 @@ def test_a_model_that_failed_shows_nothing_whatever_happens(lab):
         lab.run(1)
         assert lab.view("motion")["people"] is None
     v = lab.view("motion")
-    assert not v["exam"]["ok"] and "Not passed" in v["exam"]["say"] and "2 people" in v["exam"]["say"]
+    said = v["exam"]["say"]
+    assert not v["exam"]["ok"] and "Not passed" in said and "2 people" in said
     school.model, school.exam = good
 
 

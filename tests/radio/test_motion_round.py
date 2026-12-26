@@ -97,6 +97,22 @@ def test_with_a_phone_its_compass_says_how_the_box_really_stood():
     assert apart(look.north, 200.0 - 50.0) < 5
 
 
+def test_a_phone_on_the_table_is_not_the_compass_of_the_box():
+    look, at = LookRound(0.0), 0.0
+    while look.turning:
+        at += .5
+        look.compass(123.0, at, "table")
+        look.compass(look.mark(at)[1] + 90, at, "hand")
+        look.go(at)
+    assert look.north == pytest.approx(90.0, abs=6) and len(look._phones) == 2
+    alone, at = LookRound(0.0), 0.0
+    while alone.turning:
+        at += .5
+        alone.compass(123.0, at, "table")
+        alone.go(at)
+    assert alone.north is None
+
+
 def test_a_device_that_was_hardly_heard_has_no_hill():
     assert hill([None] * 20 + [-50.0] * 16) is None
     assert hill([-50.0] * 36).deep < .01

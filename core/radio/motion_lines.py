@@ -43,7 +43,8 @@ CARRIED_KINDS = frozenset({"phone", "computer"})
 class Line:
     """One device and its waves. Times are steady seconds."""
     key: str                               # short, for the page; never an address
-    ident: str                             # the device's key in the address book, or its address
+    ident: str                             # what finds it again in the next run: its key in the
+    #                                        address book, or its address; of a stranger nothing
     since: float
     number: Optional[int] = None           # the board's; None: only the router's old lines
     name: str = ""
@@ -190,8 +191,7 @@ class Lines:
     def router(self, at: float, name: str, ip: str, rssi: Optional[int] = None) -> Line:
         line = self.all.get(ROUTER)
         if line is None:
-            line = self.all[ROUTER] = Line(ROUTER, ROUTER, at, kind="router", point=True,
-                                           heard=at)
+            line = self._router(at)
         line.name, line.ip = name, ip
         if line.rssi is None and rssi is not None:
             line._to_ring(rssi)
@@ -201,8 +201,9 @@ class Lines:
         """The box is on another access point now. What was known of the old one counts no
         more; all others are where they were."""
         self.bssid = bssid
-        self.all.pop(ROUTER, None)
-        self._by_number = {n: k for n, k in self._by_number.items() if k != ROUTER}
+        for key in [k for k, x in self.all.items() if k == ROUTER or x.ident == bssid.lower()]:
+            del self.all[key]
+        self._by_number = {n: k for n, k in self._by_number.items() if k in self.all}
         self._rows_of.clear()
 
     def who(self, said: protocol.Who, book: Known, home: Home, names: Mapping[str, str],
@@ -232,9 +233,7 @@ class Lines:
     def _join(self, row: protocol.Sender, book: Known, home: Home, names: Mapping[str, str],
               at: float) -> str:
         if row.mac and row.mac == self.bssid:
-            self.all.setdefault(ROUTER, Line(ROUTER, ROUTER, at, kind="router", point=True,
-                                             heard=at))
-            return ROUTER
+            return (self.all.get(ROUTER) or self._router(at)).key
         if not row.mac or not self._ours(row, home):
             return self._stranger(row, names, at)
         d = None if row.ap else book.exact(row.mac)
@@ -261,16 +260,19 @@ class Lines:
         return row.own or row.point is not None and self._by_number.get(row.point) == ROUTER
 
     def _stranger(self, row: protocol.Sender, names: Mapping[str, str], at: float) -> str:
-        ident = f"n{row.number}"
-        line = self.all.get(self._by_number.get(row.number, "")) or next(
-            (x for x in self.all.values() if x.ident == ident), None)
+        line = self.all.get(self._by_number.get(row.number, ""))
         if line is None or line.kind != "light":
-            line = self._new("n", ident, at)
-            line.kind = "light"
+            line = self._new("n", "", at)
+            line.kind, line.ident = "light", line.key
         line.point = row.ap
         line.name = names.get(row.mac, "") if row.ap and row.mac else ""
         line.name = line.name or f"Light {line.key[1:]}"
         return line.key
+
+    def _router(self, at: float) -> Line:
+        line = self.all[ROUTER] = Line(ROUTER, self.bssid.lower(), at, kind="router", point=True,
+                                       heard=at)
+        return line
 
     def _new(self, letter: str, ident: str, at: float) -> Line:
         self._count[letter] += 1
