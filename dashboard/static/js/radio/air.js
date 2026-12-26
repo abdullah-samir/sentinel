@@ -281,7 +281,7 @@
   }
 
   /* --- how much Wi-Fi is heard --------------------------------------------------------- */
-  function isFlow(x) { 
+  function isFlow(x) {
     return !!x && typeof x === "object" && typeof x.n === "number" && x.n >= 0 && x.n % 1 === 0 &&
       typeof x.ms === "number" && x.ms > 0 && Array.isArray(x.rows);
   }
