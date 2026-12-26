@@ -420,8 +420,8 @@ class Chip:
     halves: float = .1                     # share of frames with half of it: it counts as gain
     half_told: bool = True                 # ... in the byte of the digital gain
     unsure: float = .6                     # dB: how surely the gain is chosen for a frame
-    fault: float = .25                     # dB: how far each step is off
-    ripple: float = .012                   # ... and how unevenly over the carriers
+    fault: float = .15                     # dB: how far each step is off
+    ripple: float = .003                   # ... and how unevenly over the carriers (below .8 %)
     delay: float = .06                     # samples of 50 ns by which a frame begins off
     shake: float = .006                    # share: what all carriers do together, new each frame
     mirror: float = .012                   # share of the carrier on the other side

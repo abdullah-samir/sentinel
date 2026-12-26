@@ -485,8 +485,8 @@ class _Line:
         self.t, self.agc = np.concatenate([self.t[old:], t]), np.concatenate([self.agc[old:], agc])
         self.a, self.x = np.concatenate([self.a[old:], a]), np.concatenate([self.x[old:], x])
         now = float(t[-1])
-        if now - self.looked >= BLOCK_S:
-            self._listen(now, gains)
+        if now - self.looked >= min(BLOCK_S, max(BLOCK_S / 3, (now - self.begun) / 2)):
+            self._listen(now, gains)                               # sooner at the beginning
         self._watch(t, strange - self.heat > AWAY)
         if now >= self.next or self.noise.news and now > self.learned + 1:
             self._learn(now)
