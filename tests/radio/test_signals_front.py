@@ -106,6 +106,17 @@ def test_a_chip_that_halves_its_numbers_without_telling():
     assert not run(place([sim.Walker()]).rows(20))[1].gains.shifts
 
 
+def test_gain_bytes_that_are_something_else_are_not_used():
+    r = np.random.default_rng(1)
+    rows = [x._replace(agc=int(r.integers(0, 60)), fft=int(r.integers(-20, 20)))
+            for x in place([sim.Walker(way=((2, 1), (5, 4)), begin=40)]).rows(44)]
+    out, front = run(rows)
+    assert not front.gains.believed
+    assert np.median([loud(s) for now, a in out if 25 < now < 40 for s in a.values()]) < 1.3
+    assert max(loud(s, 3) for s in out[-1][1].values()) > 10
+    assert run(place([sim.Walker()]).rows(20))[1].gains.believed
+
+
 # --- people -----------------------------------------------------------------------------
 def test_who_walks_stands_out_within_two_seconds():
     walker = sim.Walker(way=((2, 1), (5, 4)), begin=40)

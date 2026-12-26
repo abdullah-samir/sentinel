@@ -14,7 +14,8 @@ the devices or the board is learned while it runs, all the time.
    They give the strength back. What a step of the gain does besides (a small fault, a ripple over
    the carriers) is learned for all lines together, because it is the same chip: from three waves
    in a row of which only the middle one has another gain (:class:`Gains`). A chip that does not
-   tell its gain: every wave is made equally strong, and what changes all carriers alike is lost.
+   tell its gain, or tells one that does not go with the strength in dBm: every wave is made
+   equally strong, and what changes all carriers alike is lost.
 2. **Phase and delay** are fitted to the line's own still picture (:func:`fit`). Of 104 numbers the fit
    costs two. (Ratios between carriers do the same without a picture; on recordings of real boards
    both came out alike, and the fit keeps the common strength.)
@@ -64,6 +65,7 @@ OTHER = .2                                 # many, so many sigmas from the middl
 #                                            in one direction, which the white streams leave out
 AWAY, AWAY_S, AWAY_N = .3, 3.0, 6          # this share fits no more, for so long: begin again
 
+BELIEVED, JUDGED_OF = 1.5, 100             # dB on average, of so many waves: the gain is true
 UNSURE, UNSURE_S = 3.0, 120.0              # noise at most so many times its rough part; so long
 EVEN_N = 8                                 # ... or until so many pieces were equally loud
 CALM_S = 300.0                             # the calmest tenth of so many seconds is the noise
@@ -88,6 +90,8 @@ class Gains:
         self._fault = np.zeros((256, CARRIERS), np.complex64)      # of each analog step: logarithm
         self._seen = np.zeros(256)
         self._bit = [0.0, 0.0]             # steps of just one bit; steps nearly as large
+        self.believed = True               # do the two bytes go with the strength in dBm?
+        self._off, self._of = 0.0, 0       # dB by which they do not, and of how many waves
 
     def level(self, agc: np.ndarray, fft: np.ndarray, y: np.ndarray) -> np.ndarray:
         """The waves without their gain. ``agc`` below 0: the chip did not tell it. The analog
@@ -106,6 +110,14 @@ class Gains:
         off = np.abs(np.abs(steps) - _BITS)
         self._bit = [.999 ** len(steps) * n + m for n, m in zip(
             self._bit, (np.count_nonzero(off < .5), np.count_nonzero((off > 1) & (off < 2))))]
+
+    def judge(self, off: np.ndarray) -> bool:
+        """``off``: by how many dB each wave's strength lies beside what its line usually has
+        above its dBm, which are whole numbers. False: these two bytes are something else."""
+        self._of = min(self._of + len(off), JUDGED_OF)
+        self._off += (float(np.mean(np.abs(off))) - self._off) * min(1.0, len(off) / self._of)
+        self.believed = self._of < JUDGED_OF or self._off < BELIEVED
+        return self.believed
 
     @property
     def shifts(self) -> bool:
@@ -401,6 +413,7 @@ class _Line:
         self.rough: List[float] = []                               # ... of each of the last waves
         self.strong: Deque[float] = deque(maxlen=20)               # their strength in dB
         self.last = 0.0                                            # ... of the last one, as told
+        self.above: Optional[float] = None                         # ... above the dBm, usually
         self.begun = self.next = self.away = self.learned = self.looked = 0.0
         self.heat = self.clear = 0.0
         self.breaks: List[float] = []
@@ -418,6 +431,14 @@ class _Line:
     def _rough(self, much: np.ndarray) -> None:
         self.rough = (self.rough + much.tolist())[-SPOILT_OF:]
         self.first = sorted(self.rough)[len(self.rough) // 2] + 1e-30
+
+    def beside(self, above: np.ndarray) -> np.ndarray:
+        """``above``: dB of the waves above their dBm. By how much is that not as usual?"""
+        if self.above is None:
+            self.above = float(np.median(above))
+        off = above - self.above
+        self.above += .05 * float(np.mean(off))
+        return off
 
     def one_bit(self, db: np.ndarray, shifts: bool) -> np.ndarray:
         """By how many bits are these waves (dB) off the last ones?"""
@@ -618,7 +639,7 @@ class Front:
         if not rows:
             return
         y = waves([r.iq for r in rows])
-        told = [r.agc is not None and r.fft is not None for r in rows]
+        told = [self.gains.believed and None not in (r.agc, r.fft, r.rssi) for r in rows]
         agc = np.array([r.agc & 255 if k else -1 for r, k in zip(rows, told)])
         fft = np.array([max(-128, min(127, r.fft)) if k else 0 for r, k in zip(rows, told)])
         t = np.array([r.t for r in rows])
@@ -641,6 +662,9 @@ class Front:
                 self.gains.bits(step[part])
                 bits[part] = line.one_bit(db[part], self.gains.shifts)
             parts.append((line, part))
+        if any(told) and not self._true(rows, told, parts, db - _BITS * bits):
+            self._lines.clear()                                   # begin again without the gain
+            return
         if bits.any():
             y = y * (2.0 ** -bits)[:, None].astype(np.float32)
         still = np.repeat(np.stack([line.still for line, _ in parts]),
@@ -652,6 +676,13 @@ class Front:
             if len(t[new]):
                 line.share(t[new], y[new], fitted[new], agc[new], uneven[new], strange[new],
                            self.gains)
+
+    def _true(self, rows: List[Row], told: List[bool], parts: List[Tuple[_Line, slice]],
+              db: np.ndarray) -> bool:
+        """Do the gain bytes go with the dBm?"""
+        off = [line.beside(db[part] - [r.rssi for r in rows[part]])
+               for line, part in parts if all(told[part])]
+        return not off or self.gains.judge(np.concatenate(off))
 
     def _line(self, row: Row, t: np.ndarray, y: np.ndarray) -> _Line:
         """The line of this row, or a new one: also when the board's clock began again."""
