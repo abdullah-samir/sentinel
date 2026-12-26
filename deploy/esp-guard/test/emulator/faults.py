@@ -71,16 +71,17 @@ FAULTS = (
                           "  int r = __real_uart_read_bytes(uart, to, n, wait);\n"
                           "  if (r == 1 && ++k % 400 == 0)\n"
                           "    r = __real_uart_read_bytes(uart, to, n, wait);\n")),
-    Fault("our line keeps the lock while it rests", HOST + "say",
-          (("guard_talk.h", "      const bool ours = p.may();\n",
-            "      p.rest(300);\n      const bool ours = p.may();\n"),)),
+    Fault("our task rests while old writers wait for it", HOST + "say",
+          (("guard_talk.h", "      const int wrote = ours ? p.write(line, n) : 0;\n",
+            "      if (ours) p.rest(300);\n"
+            "      const int wrote = ours ? p.write(line, n) : 0;\n"),)),
     Fault("every 10,000th frame is not handed on", "everything",
           _in_guard(OLD_FIRST, "  static uint32_t k;\n"
                                "  if (theirs && !(withheld >> type & 1) && ++k % 10000)\n"
                                "    theirs(buf, type);\n")),
     Fault("a frame is changed before the old callback gets it", "everything",
           _in_guard(OLD_FIRST, "  if (type == WIFI_PKT_DATA)\n"
-                               "    static_cast<wifi_promiscuous_pkt_t*>(buf)->payload[22] ^= 1;\n"
+                               "    static_cast<wifi_promiscuous_pkt_t*>(buf)->payload[5] ^= 1;\n"
                                + OLD_FIRST)),
     Fault("a write gives back a wrong number", "reads waits for ever",
           _in_guard(WRITE, "  int r = __real_uart_write_bytes(uart, from, n);\n"
@@ -134,14 +135,16 @@ def look_for(fault: Fault, joined: Joined) -> Tuple[bool, str]:
         wrong = [line for line in done.stdout.splitlines() if "WRONG" in line]
         found = done.returncode != 0 and "error:" not in done.stderr
         return found, (wrong or [""])[0].strip()[:160]
-    scene = scenes()[fault.where]
+    scene, plain = scenes()[fault.where], picture(joined.plain)
     if scene.name not in _plain:
-        _plain[scene.name] = compare.play(picture(joined.plain), scene, False)
+        _plain[scene.name] = compare.play(plain, scene, False)
     flash = picture(joined.variant(copy.name, copy / "src/guard.cpp"))
     try:
-        found = compare.compare(flash, flash, scene, _plain[scene.name]).bad
+        found = compare.compare(plain, flash, scene, _plain[scene.name]).bad
     except NoStart as fault_:
         found = [str(fault_)]
+    if any(b.startswith(compare.ALREADY) for b in found):
+        return False, "the run without the addition was not as it must be"
     return bool(found), (found or [""])[0][:160]
 
 

@@ -31,6 +31,7 @@ OURS = re.compile(rb'(?:^|(?<=\n))\{"t":"(?:guard_[a-z]+|wifi_roster)"[^\n]*\n')
 INSIDE = re.compile(rb'"t":"(?:guard_|wifi_roster)')
 GUARD = re.compile(rb"^guard(?: [^\r\n]*)?$")
 OWN_WAY = b'"t":"guard_'
+ALREADY = "already without the addition"
 # Commands of the stand-in that take their time, and the end of their answers.
 SLOW = {b"wait": b'"cmd":"wait","arg":0}', b"rest": b'"cmd":"rest","arg":0}', b"scan": b"]}]}",
         b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"'}
@@ -126,6 +127,8 @@ def play(flash: Path, scene: Scene, joined: bool) -> Run:
                     and any(GUARD.match(line) for line in piece.splitlines()):
                 if not chip.turn(moment, OWN_WAY, at):
                     unanswered.append(piece)
+                    if len(unanswered) == 3:
+                        moment = 1.0       # it is mute: no use to wait long for the others too
                 chip.turn(0.05)
             else:
                 chip.turn(scene.settle)
@@ -362,6 +365,6 @@ def compare(plain: Path, joined: Path, scene: Scene, a: Optional[Run] = None,
         sure = streams(play(plain, clean, False).body)["answer"]
     if a is None:
         a = play(plain, scene, False)
-    bad = [f"already without the addition: {b}" for b in judge_old(scene, a, a, sure)]
+    bad = [f"{ALREADY}: {b}" for b in judge_old(scene, a, a, sure)]
     b = play(joined, scene, True)
     return Verdict(scene.name, bad + judge_old(scene, b, a, sure) + judge_ours(scene, b), a, b)

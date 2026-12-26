@@ -16,7 +16,6 @@ owner's project or the network.
 from __future__ import annotations
 
 import argparse
-import signal
 import subprocess
 import sys
 import time
@@ -140,7 +139,7 @@ def main() -> int:
     if chip.ready() and set(wanted) - {"host", "joints", "real"}:
         print(chip.ready())
         return 2
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # stopped: end the emulator too
+    chip.end_cleanly()
     rows: List[Row] = []
 
     def tell(name: str, bad: List[str], remark: str = "") -> None:

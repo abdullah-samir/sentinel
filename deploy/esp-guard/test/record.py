@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "emulator"))
 
+import chip                                                   # noqa: E402
 import compare                                                # noqa: E402
 from build import BENCH, picture                              # noqa: E402
 from compare import Scene                                     # noqa: E402
@@ -27,6 +28,7 @@ FIXTURES = HERE.parents[2] / "tests/fixtures/radio"
 
 
 def main() -> int:
+    chip.end_cleanly()
     board = picture(BENCH / "air/joined")
     whole = compare.calm(scenes()["all lines"])
     talk = compare.play(board, whole, True)

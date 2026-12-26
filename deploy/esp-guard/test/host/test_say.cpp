@@ -26,24 +26,24 @@ struct Piece { double at_us; std::string text; };   // the old program wants to 
 static Line line; static double now_us;             // our task's clock
 static std::vector<Piece> old_side; static size_t next_old;
 static double waited_most, waited_all; static long waited_count;
-// the old program goes on when its last write is done
-static double old_ready;
-// on the wire: the first and the last byte of our line
-static double ours_from, ours_to;
-static double lock_until;                           // so long our write holds the lock
+static double old_ready;                            // its last write has returned then
+// From may() on, when it said yes, until give() no old write begins (guard.cpp: enter()).
+static bool claimed; static double claim_ended;
+static double wire_before, ours_to;                 // the old bytes, and then ours, have gone out
 
-// the old program runs while we do not hold the lock
-static void old_until(double until) {
-  while (next_old < old_side.size()) {
+static void old_until(double until) {               // the old program runs, unless it has to wait
+  while (next_old < old_side.size() && !claimed) {
     const Piece& p = old_side[next_old];
     const double wants = std::max(p.at_us, old_ready);
     if (wants > until) return;
     // Without us its first byte would go out when it wants, or when its own bytes before it are
-    // out. With us it has to wait until the last byte of our line has gone.
-    const double late = std::max(0.0, ours_to - std::max(wants, ours_from)),
-        from = std::max(wants, lock_until);
-    waited_most = std::max(waited_most, late); waited_all += late; waited_count++;
-    old_ready = line.write(from, p.text.data(), static_cast<int>(p.text.size()));
+    // out. With us it goes out when our line has gone and we have given the line free.
+    const double late = std::max(ours_to, claim_ended) - std::max(wants, wire_before);
+    waited_most = std::max(waited_most, late);
+    waited_all += std::max(0.0, late);
+    waited_count++;
+    old_ready = line.write(std::max(wants, claim_ended), p.text.data(),
+                           static_cast<int>(p.text.size()));
     next_old++;
   }
 }
@@ -51,23 +51,21 @@ static void old_until(double until) {
 struct Port {
   uint32_t now() { return static_cast<uint32_t>(static_cast<uint64_t>(now_us / 1000)); }
   void rest(uint32_t ms) { now_us += ms * 1000.0; old_until(now_us); }
-  // the old program holds the lock while it writes
-  bool take(uint32_t ms) {
-    old_until(now_us);
-    if (old_ready <= now_us) return true;
-    if (old_ready - now_us > ms * 1000.0) {
-      now_us += ms * 1000.0;
-      old_until(now_us);
-      return false;
-    }
-    now_us = old_ready; return true;
+  bool take(uint32_t) { old_until(now_us); return true; }     // old writers do not hold the lock
+  bool may() {                                      // nobody writes, the last byte ended a line
+    claimed = driver && line.line_end && old_ready <= now_us;
+    wire_before = line.free_at;
+    return claimed;
   }
-  void give() { old_until(now_us); }
-  bool may() { return driver && line.line_end; }
   int write(const char* s, int n) {
-    ours_from = std::max(now_us, line.free_at); sent.push_back({now_us, n});
-    now_us = lock_until = line.write(now_us, s, n); ours_to = line.free_at;
+    sent.push_back({now_us, n});
+    now_us = line.write(now_us, s, n); ours_to = line.free_at;
     return n;
+  }
+  void give() {
+    if (claimed) claim_ended = now_us;
+    claimed = false;
+    old_until(now_us);
   }
   bool driver = true;
   struct Sent { double at; int n; };
@@ -77,10 +75,10 @@ std::vector<Port::Sent> Port::sent;
 
 static void old_program(double seconds, bool busy) {
   old_side.clear(); next_old = 0; old_ready = 0;
-  for (double t = 300000;
-      t < seconds * 1e6; t += 5e6) old_side.push_back({t, std::string(160, 'h') + "\r\n"});
-  for (double t = 1e6;
-      t < seconds * 1e6; t += 60e6 / 45) old_side.push_back({t, std::string(210, 'd') + "\r\n"});
+  const double end = seconds * 1e6;
+  for (double t = 3e5; t < end; t += 5e6) old_side.push_back({t, std::string(160, 'h') + "\r\n"});
+  for (double t = 1e6; t < end; t += 60e6 / 45)
+    old_side.push_back({t, std::string(210, 'd') + "\r\n"});
   if (busy) for (double t = 2e6; t < seconds * 1e6; t += 3e6) {   // 5.4 KB in 300 pieces
     for (int i = 0; i < 300; i++) old_side.push_back({t + i * 40, std::string(18, 'a')});
     old_side.push_back({t + 300 * 40, "\r\n"});
@@ -91,7 +89,8 @@ static void old_program(double seconds, bool busy) {
 
 static void run(const char* name, double seconds, bool busy, int bytes, double from_us = 0) {
   line = Line{}; Port::sent.clear(); Port port; Pace pace{};
-  waited_most = waited_all = 0; waited_count = 0; ours_from = ours_to = lock_until = 0;
+  waited_most = waited_all = 0; waited_count = 0; claimed = false;
+  claim_ended = wire_before = ours_to = 0;
   now_us = from_us; old_program(seconds, busy);
   for (Piece& p : old_side) p.at_us += from_us;
   std::string ours(static_cast<size_t>(bytes), 'g'); ours.back() = '\n';

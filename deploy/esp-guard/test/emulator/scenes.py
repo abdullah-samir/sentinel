@@ -95,8 +95,10 @@ def _long(rounds: int) -> List[bytes]:
 
 def scenes() -> Dict[str, Scene]:
     every = [
+        # It stays on until the last of the 20,000 frames: one that is lost must show.
         Scene("everything", [*ODD, ON, b"flood 20000 2000\n", *typed("search 7"),
-                             b"search 8\nsearch 9\n", *COMMANDS, *KITS, WAIT, *typed("status")],
+                             b"search 8\nsearch 9\n", *COMMANDS[:-1], *KITS, WAIT, OFF,
+                             *typed("status")],
               LOUD + " usb=1", CROWD),
         Scene("all lines", [ON, *typed(OWN, TRACK, MOTION), b"play %d\n" % len(HOME),
                             *typed("guard proof", "search 10"), WAIT,

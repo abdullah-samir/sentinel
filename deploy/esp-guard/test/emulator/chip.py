@@ -14,8 +14,10 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -38,6 +40,11 @@ MEMORY = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
 
 class NoStart(RuntimeError):
     pass
+
+
+def end_cleanly() -> None:
+    """When this program is stopped (SIGTERM), the emulator ends too and its folder goes."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
 
 def ready() -> str:
