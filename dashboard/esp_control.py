@@ -420,11 +420,13 @@ def _judged(said: Optional[Callable[[dict], tuple]], obj: dict) -> tuple:
 
 
 async def esp_stream_events(bridge, *, idle_timeout: float = 15.0,
-                            said: Optional[Callable[[dict], tuple]] = None):
+                            said: Optional[Callable[[dict], tuple]] = None,
+                            warmth: Optional[Callable[[], Optional[dict]]] = None):
     """Async SSE generator for /esp/stream. Registers a bounded listener BEFORE the
     snapshot. Contract: a JSON frame with a `t` -> sse('frame', {t, obj, text, heartbeat})
     (heartbeat frames are flagged so the client keeps them OUT of the log); a detection
-    also gets `said` and `level` when ``said(obj)`` knows what it was (words, level); anything
+    also gets `said` and `level` when ``said(obj)`` knows what it was (words, level), and a
+    heartbeat `warmth`, the board's temperature (``radio_shown.warmth``); anything
     else (non-JSON, or JSON with no `t`) -> sse('line', raw). Idle beats send a 'tick'.
     Always deregisters in finally. Kept at module scope so it is unit-tested directly
     (TestClient buffers streaming responses, so it can't drive it)."""
@@ -447,6 +449,8 @@ async def esp_stream_events(bridge, *, idle_timeout: float = 15.0,
                 words, level = _judged(said, obj)
                 if words:
                     frame.update(text=f"{frame['text']} · {words}", said=words, level=level)
+                if t == "heartbeat" and warmth is not None:
+                    frame["warmth"] = warmth()
                 yield sse("frame", frame)
             else:
                 yield sse("line", raw)

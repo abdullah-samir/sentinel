@@ -6,6 +6,7 @@
 .r-dot.lv-good{background:var(--ok)} .r-dot.lv-note{background:var(--cyan)} .r-dot.lv-warn{background:var(--warn)}
 .r-dot.lv-bad{background:var(--danger)}
 .r-board{display:flex;gap:14px;align-items:baseline;margin-bottom:14px} .r-board p{margin:3px 0 0;font-size:13px}
+.r-board .rb-temp{color:var(--ink-dim)} .rb-temp b{color:var(--ink);font-weight:600} .rb-temp.warm b,.rb-temp.warm span{color:var(--warn)} .rb-temp.hot b,.rb-temp.hot span{color:var(--danger)}
 .r-nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:20px}
 .r-nav a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:center;padding:11px 14px;color:var(--ink);
   background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-sm);text-decoration:none;transition:border-color var(--dur)}

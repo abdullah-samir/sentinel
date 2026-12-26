@@ -74,6 +74,9 @@
     <div class="card"><div class="n">{{ st.channel if st.channel not in (none,'') else '—' }}</div><div class="l">channel</div></div>
     <div class="card"><div class="n">{{ st.frames_seen if st.frames_seen not in (none,'') else '—' }}</div><div class="l">frames seen</div></div>
     <div class="card"><div class="n">{{ st.detections_total if st.detections_total not in (none,'') else '—' }}</div><div class="l">ESP detections total</div></div>
+    {% if warmth and esp.live %}
+    <div class="card" title="inside the chip"><div class="n"{% if warmth.level != 'ok' %} style="color:var(--{{ 'danger' if warmth.level == 'hot' else 'warn' }})"{% endif %}>{{ warmth.text }}</div><div class="l">Sensor board{{ ', ' ~ warmth.level if warmth.level != 'ok' }}</div></div>
+    {% endif %}
     <div class="card"><div class="n">{{ esp.detections_count }}</div><div class="l">{{ 'recent detections' if esp.live else 'findings this run' }}</div></div>
   </div>
 

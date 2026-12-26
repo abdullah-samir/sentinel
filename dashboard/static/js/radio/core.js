@@ -4,8 +4,9 @@
      Radio.part("find", {
        init:  function (el, view) {},     once; el = its <section>, view = what it shows now
        view:  function (view, all) {},    whenever something has changed, about once a second
-       pulse: function (values) {}        up to 4 times a second, while the section is on screen;
-                                          null when nothing has come for 3 seconds: clear it
+       pulse: function (values) {}        some times a second, while the section is on screen, always
+                                          with everything (see join); null when nothing has come for
+                                          3 seconds: clear it
      });
      Radio.ask("find", "start", {mac: "..."}).then(function (a) { a.ok, a.words, a.data });
 
@@ -15,6 +16,8 @@
   "use strict";
   var board = document.getElementById("radio-board");
   if (!board) return;
+  var FLOW = 400;                                /* rows of a flow that are kept */
+  var WARM = 75, HOT = 90;                       /* degrees in the board's chip: core/radio/heat.py */
   var parts = {}, live = {}, shown = {}, source = null, wanted = "", retry = 1000;
   var said = document.getElementById("radio-said"), saidTimer = null;
 
@@ -62,9 +65,19 @@
     text(document.getElementById("rb-about"), !on ? live.why : b.talking ?
       (b.channel ? "Wi-Fi channel " + b.channel + ". " : "") + (b.addition ?
         "The radio addition is installed." :
-        "The radio addition is not installed: some features can do less or nothing." +
-        " How to install it: deploy/esp-guard/README.md on the box.") :
+        "The radio addition is not installed: some features can do less or nothing, and the" +
+        " board's temperature is not known. How to install it: deploy/esp-guard/README.md on the box.") :
       b.why || "It is connected, but nothing arrives.");
+    showWarmth(on ? b.temp : null);
+  }
+  function showWarmth(c) {
+    var el = document.getElementById("rb-temp"), known = typeof c === "number";
+    if (!el) return;
+    el.hidden = !known;
+    if (!known) return;
+    text(el.querySelector("b"), c + " \u00b0C");
+    text(el.querySelector("span"), c >= HOT ? ", hot" : c >= WARM ? ", warm" : "");
+    el.className = "rb-temp" + (c >= HOT ? " hot" : c >= WARM ? " warm" : "");
   }
   /* The first message has every feature, the later ones only those that have changed. */
   function show(data) {
@@ -87,6 +100,33 @@
     });
   }
 
+  /* --- the quick values ------------------------------------------------------------- */
+  /* The box sends only what this connection does not have yet: fields that differ, null for one
+     that has gone, and of a flow the new rows. A flow has one row for each short piece of time,
+     the newest first; n is the number of the newest and ms how long one lasts. */
+  function isFlow(x) {
+    return !!x && typeof x === "object" && typeof x.n === "number" && Array.isArray(x.rows);
+  }
+  function joinFlow(old, more) {
+    var rows = more.rows.slice(0, FLOW), flow = {}, fresh;
+    if (isFlow(old) && old.ms === more.ms && more.n >= old.n) {
+      fresh = Math.min(FLOW, more.n - old.n);
+      while (rows.length < fresh) rows.push("");         /* nobody told what was there */
+      rows = rows.concat(old.rows.slice(rows.length - fresh)).slice(0, FLOW);
+      Object.keys(old).forEach(function (k) { flow[k] = old[k]; });
+    }
+    Object.keys(more).forEach(function (k) { flow[k] = more[k]; });
+    flow.rows = rows;
+    return flow;
+  }
+  function join(old, more) {
+    var all = {}, names = Object.keys(more && typeof more === "object" ? more : {});
+    if (old && !names.length) return old;
+    Object.keys(old || {}).forEach(function (k) { all[k] = old[k]; });
+    names.forEach(function (k) { all[k] = isFlow(more[k]) ? joinFlow(all[k], more[k]) : more[k]; });
+    return all;
+  }
+
   /* --- the stream: it also says which sections somebody looks at ----------------- */
   function looking() {
     var out = [];
@@ -99,12 +139,15 @@
   }
   function connect() {
     if (source) source.close();
-    wanted = looking();
+    wanted = looking(); quick = {};              /* a new connection begins with everything */
     source = new EventSource("/api/radio/stream?look=" + encodeURIComponent(wanted));
     source.addEventListener("live", function (e) { retry = 1000; show(JSON.parse(e.data)); });
     source.addEventListener("pulse", function (e) {
       var all = JSON.parse(e.data);
-      Object.keys(all).forEach(function (key) { pulsed[key] = Date.now(); safely(key, "pulse", all[key]); });
+      Object.keys(all).forEach(function (key) {
+        pulsed[key] = Date.now(); quick[key] = all[key] === null ? null : join(quick[key], all[key]);
+        safely(key, "pulse", quick[key]);
+      });
     });
     source.onerror = function () {               /* signed out, or the box restarts */
       source.close(); source = null;
@@ -117,7 +160,7 @@
       retry = Math.min(30000, retry * 2);
     };
   }
-  var pulsed = {};                               /* when each feature's last quick values came */
+  var pulsed = {}, quick = {};                   /* when each feature's quick values came last, and all of them */
   setInterval(function () {
     Object.keys(pulsed).forEach(function (key) {
       if (Date.now() - pulsed[key] > 3000) { delete pulsed[key]; safely(key, "pulse", null); }

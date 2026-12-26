@@ -2,7 +2,8 @@
 SVG sparklines for the HTML report — no JS, no external libraries, so the report
 stays self-contained and offline-viewable.
 
-One sparkline per metric (CPU %, temperature, RAM %, load). The line is drawn in
+One sparkline per metric (CPU %, temperature, RAM %, load, and the temperature of the
+sensor board when the run has samples of it). The line is drawn in
 segments coloured by the module that was running at each moment, with a shared
 module -> colour legend, so you can read "which module cost what" straight off the
 timeline. The samples are produced by dashboard.run_sampler during the run.
@@ -25,6 +26,7 @@ _METRICS = [
     ("temp", "Temp", "°C", False),
     ("mem", "RAM", "%", True),
     ("load", "Load", "", False),
+    ("board", "Sensor board", "°C", False),
 ]
 
 _W = 360.0          # viewBox width

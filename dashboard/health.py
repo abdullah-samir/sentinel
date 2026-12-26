@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Iterable, List, Optional
 
+from core.radio import heat
+
 _THROTTLE_C = 80          # from here the Pi's processor slows itself down
 _WARM_C = 70
 
@@ -29,8 +31,9 @@ def _meter(pct: Optional[float], value: str, note: str, warn: bool = False,
             "level": "bad" if bad else "warn" if warn else "ok"}
 
 
-def meters(res: dict) -> dict:
-    """``core.resources.read_resources`` as four meters: how full, and what that means."""
+def meters(res: dict, warmth: Optional[dict] = None) -> dict:
+    """``core.resources.read_resources`` as four meters: how full, and what that means. A fifth,
+    ``board``, only while the sensor board tells its temperature (``radio_shown.warmth``)."""
     res = res if isinstance(res, dict) else {}
     unknown = _meter(None, "unknown", "cannot be read")
     out = dict.fromkeys(("cpu", "temp", "mem", "disk"), unknown)
@@ -57,6 +60,12 @@ def meters(res: dict) -> dict:
         out["disk"] = _meter(used, f"{used:.0f}%", f"{_gb(free)} of "
                              f"{_gb(res['disk_total'])} free",
                              warn=used >= 85, bad=free < 1e9)
+    if warmth:
+        hot = warmth["level"] == "hot"
+        out["board"] = _meter(_pct(warmth["c"], heat.HOT + 5), warmth["text"],
+                              "too hot: give the box more air" if hot else
+                              "warm, still fine" if warmth["level"] == "warm" else "normal",
+                              warn=warmth["level"] == "warm", bad=hot)
     return out
 
 
