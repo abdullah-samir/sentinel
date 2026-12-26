@@ -46,6 +46,15 @@ def _ask(chip: Chip, line: bytes) -> dict:
     return _status(chip, at)
 
 
+def _speeds(chip: Chip) -> List[int]:
+    """Make the line fast, slow and fast again: what the board says about it. It stays fast."""
+    at = len(chip.out)
+    for line in (b"guard fast", b"guard slow", b"guard fast"):
+        chip.ask(line, b'"t":"guard_line"', PATIENCE)
+        chip.turn(0.5)
+    return [json.loads(said)["baud"] for said in lines(bytes(chip.out[at:]), "guard_line")]
+
+
 def _again(chip: Chip, how: bytes, joined: bool = True) -> dict:
     """Restart the board this way; the first status after it, {} when nobody says one.
     ``joined``: a program with the addition is expected, so wait for its status."""
@@ -83,6 +92,8 @@ def trial(plain: Path, joined: Path) -> List[str]:
                 bad.append(f"first start: {first} instead of on trial and off")
             if not _ask(chip, b"guard on").get("on"):
                 bad.append("on trial it does not go on")
+            if (said := _speeds(chip)) != [460800] * 2 + [115200] * 2 + [460800] * 2:
+                bad.append(f"on trial the speed of the line does not change as it should: {said}")
             after = _again(chip, how, joined=False)
             if after:
                 bad.append(f"after a {how.decode()} on trial the old program does not run: {after}")
@@ -122,11 +133,15 @@ def memory_of_crashes(joined: Path) -> List[str]:
                     or _ask(chip, b"guard off").get("on") is not False:
                 bad.append(f"after a {how.decode()} while it was off it does not work")
         _ask(chip, b"guard on")
+        if len(_speeds(chip)) != 6:            # so the crash comes while the line is fast
+            bad.append("after a restart the speed of the line does not change")
         if not _ask(chip, b"guard motion on " + router).get("motion"):
             bad.append("no measuring of waves before the crash")
         _again(chip, b"crash")
         if not _ask(chip, b"guard on").get("on"):
             bad.append("after one crash it refuses to go on at all")
+        if (said := _speeds(chip)) != [460800] * 2 + [115200] * 2 + [460800] * 2:
+            bad.append(f"after a crash at the fast speed it does not begin anew: {said}")
         waves = _ask(chip, b"guard motion on " + router)
         if waves.get("motion") or waves.get("why") != "crashed":
             bad.append(f"after a crash with waves they are not refused: {waves}")

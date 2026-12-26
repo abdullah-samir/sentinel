@@ -29,7 +29,7 @@ constexpr uint32_t PATIENCE_MS = 2000, QUICK_PATIENCE_MS = 150;
 // The speed of the line: 115,200 baud as always, or four times that for as long as the Pi asks.
 constexpr uint32_t USUAL_BAUD = 115200, FAST_BAUD = 460800;
 constexpr uint32_t FAST_MS = 10000;           // `guard fast` lasts so long
-constexpr uint32_t UNSURE_MS = 1500;          // ... and until it was heard at the new speed only this
+constexpr uint32_t UNSURE_MS = 1500;          // ... but this until it was heard at the new speed
 constexpr uint32_t TURN_PATIENCE_MS = 100;    // the Pi holds its commands back meanwhile
 // A change takes as long as our longest line at most (41.7 ms): what was written before must be
 // out (the chip's own queue needs 11.1 ms), then our own line, then the silence. In ticks: a wait
@@ -272,8 +272,8 @@ bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms) {
 // none is written until it is over, and who wants to write waits no longer than for a line of ours.
 // NOT_NOW: the line was busy all the time, or not out in time; nothing was changed. NOT_OURS: the
 // line has not the speed that we know of, so somebody else has set it; nothing was changed or said.
-// Port, besides what say() needs: bool has(uint32_t baud); bool still(uint32_t ms): the last byte is
-//       out, waits for it; bool speed(uint32_t baud).
+// Port, besides what say() needs: bool has(uint32_t baud); bool still(uint32_t ms): waits until the
+//       last byte is out; bool speed(uint32_t baud).
 enum class Turned : uint8_t { DONE, NOT_NOW, NOT_OURS };
 template <class Port>
 Turned turn_line(Port& p, Pace& pace, const char* line, int n, uint32_t from, uint32_t to) {
@@ -359,7 +359,7 @@ inline int write_status(char* out, const Status& s) {
   return t.end("}");
 }
 
-// The speed of the line. Said twice for each change: at the old speed before it, then at the new one.
+// The speed of the line. Said twice for each change: at the old speed, and then at the new one.
 inline int write_speed(char* out, uint32_t baud, uint64_t up) {
   Text t(out);
   t.raw("{\"t\":\"guard_line\"");

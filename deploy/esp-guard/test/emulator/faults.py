@@ -125,8 +125,8 @@ FAULTS = (
     Fault("the silence after a change of the speed is too short", HOST + "say",
           (("guard_talk.h", "SILENCE_MS = 26;", "SILENCE_MS = 12;"),)),
     Fault("the speed changes before the last byte is out", "another speed",
-          _in_guard("    return uart_wait_tx_done(UART_NUM_0, ms) == ESP_OK && "
-                    "uart_wait_tx_done(UART_NUM_0, 0) == ESP_OK;\n",
+          _in_guard("    return uart_wait_tx_done(UART_NUM_0, ms) == ESP_OK &&\n"
+                    "           uart_wait_tx_done(UART_NUM_0, 0) == ESP_OK;\n",
                     "    (void)ms; return true;\n")),
     Fault("nobody is heard at the new speed and it stays all the same", "another speed",
           _in_guard("(sure ? FAST_MS : UNSURE_MS)", "FAST_MS")),

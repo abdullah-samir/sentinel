@@ -186,7 +186,7 @@ def test_a_question_that_comes_at_once_does_not_keep_the_line_slow(tmp_path):
     slow = len(answers)
     e.run(3)
     assert len(answers) - slow > 2 * slow and all(answers)
-    asked = e.board.commands.count("scan 1")       # each one arrived once; the first answer was ours
+    asked = e.board.commands.count("scan 1")   # each one arrived once; the first answer was ours
     assert len(answers) - 1 <= asked <= len(answers)
 
 
@@ -260,7 +260,8 @@ def drop_speed(at_most: int, how: Callable[[bytes], bytes]) -> Callable[[bytes],
 
 
 HOW = {"lost": lambda line: b"", "cut": lambda line: line[:9] + b"\n",
-       "without its end": lambda line: line[:-1], "damaged": lambda line: line.replace(b"baud", b"ba\xffd")}
+       "without its end": lambda line: line[:-1],
+       "damaged": lambda line: line.replace(b"baud", b"ba\xffd")}
 
 
 @pytest.mark.parametrize("how", HOW)

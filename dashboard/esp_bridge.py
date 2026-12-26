@@ -228,6 +228,7 @@ class EspBridge:
         does not follow in time it goes back by itself, ten seconds after our last word."""
         end = time.monotonic() + _SLOW_DOWN_IN
         self._cable.closing = True
+        self._mind_cable()
         while (self._cable.speed != USUAL or self._cable.holding) and time.monotonic() < end:
             self._turn(ser)
 

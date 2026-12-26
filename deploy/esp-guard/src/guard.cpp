@@ -187,7 +187,8 @@ struct Port {                                 // what say() needs, for our own l
   // queue of its own (an old program can give it one), when an interrupt came late. A moment later
   // that has moved on, so it is asked twice.
   bool still(uint32_t ms) {
-    return uart_wait_tx_done(UART_NUM_0, ms) == ESP_OK && uart_wait_tx_done(UART_NUM_0, 0) == ESP_OK;
+    return uart_wait_tx_done(UART_NUM_0, ms) == ESP_OK &&
+           uart_wait_tx_done(UART_NUM_0, 0) == ESP_OK;
   }
   // Of the usual speed the Pi is the proof: we could not have read what it asked for. Of the fast
   // one it is what the chip got from us. (The driver's own question for it may print an error.)

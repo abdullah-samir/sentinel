@@ -184,8 +184,8 @@ static void changes(const char* name, double seconds, bool busy) {
     CHECK(now_us - began <= (TURN_PATIENCE_MS + 48) * 1000.0, "%.0f us", now_us - began);
     (turned == Turned::DONE ? done : not_now)++;
   }
-  printf("  %-34s %ld changes, %ld times not now; an old write waits at most %5.1f ms\n", name, done,
-         not_now, waited_most / 1000);
+  printf("  %-34s %ld changes, %ld times not now; an old write waits at most %5.1f ms\n",
+         name, done, not_now, waited_most / 1000);
   CHECK(done > 100, "%s", name);
   CHECK(!line.cut, "%s: %d changes cut a byte", name, line.cut);
   CHECK(!line.early, "%s: %d writes into the silence", name, line.early);
