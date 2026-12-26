@@ -54,6 +54,7 @@
 
 /* A closer look with the USB adapter: who sends, as bars. And what is recorded. */
 .air-about{margin:0 0 6px;font-size:14px;color:var(--ink-dim)} .air-about:empty{display:none} .air h4{margin:14px 0 4px;font:500 14px var(--font-display)}
+.air-rec .r-acts{margin-top:10px} [data-rec=closernow]{margin-top:16px} [data-rec=sharethen]{margin-bottom:12px}
 .air-who{list-style:none;margin:0;padding:0;max-width:620px;font-size:13.5px} .air-who li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 62px;gap:10px;align-items:center;padding:5px 0}
 .air-who i{height:10px;border-radius:0 4px 4px 0;background:var(--surface-3)} .air-who i b{display:block;height:100%;min-width:1px;border-radius:0 4px 4px 0;background:var(--cyan)} .air-who .rest b{background:var(--surface-4)}
 .air-who span:last-child{text-align:right;font-variant-numeric:tabular-nums}
@@ -86,6 +87,7 @@
 @media (max-width:480px){
   .air-frame canvas{height:323px} .air-plot canvas{height:96px}
   .air-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-18px;padding-right:18px} .air-chips::-webkit-scrollbar{display:none} .air-chip-b{flex:none}
+  .air-recs li{gap:6px 7px} .air-recs .btn.sm{padding:5px 9px}
   .air-name{flex:1 1 100%} .air-name input{flex:1;width:auto;min-width:0}
   /* "Save" is always at the same place, and "Delete" not beside it */
   .air-examples .btn{order:1} .air-examples span,.air-examples .del{order:3}

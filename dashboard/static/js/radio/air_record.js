@@ -47,8 +47,9 @@
       at.closerstart.disabled = busy || !can.free || !ch;
       R.text(at.closerleft, c && D.count(c.left) !== null ? clock(c.left) + " left" : "");
     }
-    R.text(at.closerwhy, can.why || "");         /* why it is not possible, or why the last one ended */
-    show(at.closerwhy, !c && !!can.why);
+    /* why it is not possible, or why the last one ended */
+    R.text(at.closerwhy, can.why || (can.free || R.readonly ? "" : "The box is looking whether the adapter can be used."));
+    show(at.closerwhy, !c && !!at.closerwhy.textContent);
     show(at.closernow, !!c);
     if (!c) return;
     paintWho(c);
@@ -99,15 +100,17 @@
     var run = now.recording && typeof now.recording === "object" ? now.recording : null, can = adapter(), left, all;
     if (!at.begin) return;
     show(at.begin, !run); show(at.runs, !!run);
-    at.record.disabled = busy || now.state === "unavailable" || now.state === "error";
+    R.text(at.quick, run ? "Stop recording" : "Record a minute");
+    at.record.disabled = at.quick.disabled = busy || now.state === "unavailable" || now.state === "error";
     at.adapter.disabled = !can.free;
     if (!can.free) at.adapter.checked = false;
     R.text(at.adapterwhy, can.why || ""); show(at.adapterwhy, !can.free && !!can.why);
     R.text(at.onto, channel() ? "channel " + channel() : "your channel");
-    if (!run) return;
+    if (!run) { R.text(at.quickleft, ""); return; }
     left = quick && D.count(quick.record_left); all = D.count(run.until);
     left = typeof left === "number" ? left : all === null ? null : Math.max(0, all - (D.count(run.seconds) || 0));
     R.text(at.runsfor, all === null ? "for " + clock(D.count(run.seconds) || 0) + ", until you stop it" : clock(left) + " left of " + lasted(all));
+    R.text(at.quickleft, "Recording, " + (all === null ? clock(D.count(run.seconds) || 0) : clock(left) + " left"));
     at.runsbar.style.width = Math.min(100, 100 * (all ? (all - left) / all : (D.count(run.seconds) || 0) / 600)) + "%";
     R.text(at.runswith, run.adapter ? "With the USB adapter on channel " + run.channel : "");
     at.stop.disabled = busy;
@@ -201,6 +204,9 @@
       if (!at.begin) return;
       at.closerstart.addEventListener("click", function () { ask("closer", { channel: channel() }); });
       at.closerstop.addEventListener("click", function () { ask("closer_stop", {}); });
+      at.quick.addEventListener("click", function () {
+        if (now.recording) ask("record_stop", {}); else ask("record", { minutes: 1, adapter: false, channel: null, name: "" });
+      });
       at.stop.addEventListener("click", function () { ask("record_stop", {}); });
       at.begin.addEventListener("submit", function (e) {
         var minutes = 1, near = !!at.adapter.checked;

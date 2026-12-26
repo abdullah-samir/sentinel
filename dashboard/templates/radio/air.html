@@ -51,7 +51,7 @@
       <span><i class="air-peak"></i> Highest a moment ago</span>
       <span><i class="air-line"></i> Thin line: the first 20 seconds</span>
     </div>
-    {% if not readonly %}<div class="r-acts"><button class="btn{{ ' off' if not v.active }}" type="button" data-air="stop">Stop</button></div>{% endif %}
+    {% if not readonly %}<div class="r-acts"><button class="btn{{ ' off' if not v.active }}" type="button" data-air="stop">Stop</button> <button class="btn" type="button" data-rec="quick">Record a minute</button> <span class="muted" data-rec="quickleft"></span></div>{% endif %}
   </div>
   <div data-air="side"{{ ' hidden' if v.state in ('unavailable', 'error') and not (say or labels) }}>
     <h3>What it may be</h3>

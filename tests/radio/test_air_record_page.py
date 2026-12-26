@@ -85,6 +85,18 @@ def test_record_asks_for_what_is_chosen(page):  # noqa: F811
 
 
 @needs_node
+def test_a_minute_can_be_recorded_beside_the_picture_with_one_press(page):  # noqa: F811
+    out = browse(page(air()), AT + """
+        rec("quick").click(); await settle(); const said = [asked.at(-1)];
+        send(D.v); pulse({ ...D.minute, record_left: 12 }); said.push(rec("quick").words(), rec("quickleft").words());
+        rec("quick").click(); await settle(); said.push(asked.at(-1)); send(D.views.names); said.push(rec("quick").words(), rec("quickleft").words());
+        return said;""", v=air(recording=RUNS), minute=minute(row()))
+    assert out == [["record", {"minutes": 1, "adapter": False, "channel": None, "name": ""}],
+                   "Stop recording", "Recording, 0:12 left", ["record_stop", {}],
+                   "Record a minute", ""]
+
+
+@needs_node
 def test_the_adapter_can_only_be_ticked_when_it_is_free_and_else_it_says_why(page):  # noqa: F811
     why = "There is no second USB Wi-Fi adapter."
     out = browse(page(air()), AT + """
