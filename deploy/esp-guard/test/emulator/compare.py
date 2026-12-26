@@ -351,7 +351,7 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
     if any(s.get("slow", 0) > s.get("looked", 0) for s in status):
         bad.append("more slow frames than frames")
     if b"guard waves on" in scene.text:
-        bad += judge_waves(lines, any(f.by for f in scene.frames))
+        bad += judge_waves(lines, any(f.by for f in scene.frames), scene.slow > 1)
     missing = set(scene.brings) - {line["t"] for line in lines}
     if missing:
         bad.append(f"no line of the kind {sorted(missing)}")
@@ -360,8 +360,11 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
     return bad
 
 
-def judge_waves(lines: List[dict], known: bool) -> List[str]:
-    """The lines about everybody's waves. ``known``: the recording says who really sent each one."""
+def judge_waves(lines: List[dict], known: bool, steady: bool) -> List[str]:
+    """The lines about everybody's waves. ``known``: the recording says who really sent each one.
+    ``steady``: the clock counts instructions (:func:`calm`). By the other one a very busy Pi makes
+    the board so slow that it has no time for the raw waves, which come last of all: then nothing is
+    said about their number."""
     if not known:
         return []
     bad = air.misnamed(lines)[:5]
@@ -373,7 +376,8 @@ def judge_waves(lines: List[dict], known: bool) -> List[str]:
     how = [line["how"] for line in lines if "how" in line]
     if not how or max(h[4] for h in how) < 50:
         bad.append(f"hardly any receipt was known by the frame before it: {how}")
-    if sum(len(line["w"]) for line in lines if line["t"] == "guard_raw") < 50:
+    raw = sum(len(line["w"]) for line in lines if line["t"] == "guard_raw")
+    if steady and raw < 200:
         bad.append("hardly any raw wave was told")
     status = [line for line in lines if line["t"] == "guard_status"]
     if not any(s["waves"] for s in status) or status[-1]["waves"]:

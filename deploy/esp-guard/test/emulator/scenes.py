@@ -12,7 +12,7 @@ from typing import Dict, List
 
 import tape as air
 from chip import NO_BRAKE
-from compare import Scene
+from compare import Scene, calm
 
 
 def typed(*lines: str) -> List[bytes]:
@@ -50,7 +50,7 @@ CROWD = tuple(air.crowd(12000))
 SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
        "guard_proof", "wifi_roster", "guard_live", "guard_line")
-WAVES = ("guard_who", "guard_lines", "guard_raw")
+WAVES = ("guard_who", "guard_lines")
 LOUD = "beat=700 det=60"
 # The chip loses what comes while its queue is full. The emulator does so only when asked to.
 LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")
@@ -178,8 +178,8 @@ def scenes() -> Dict[str, Scene]:
         Scene("another speed", _speed(), LOUD, CROWD, ("guard_line", "guard_live"),
               settle=0.1),
         Scene("everybody's waves", _waves(), "beat=2000 det=400", ASKED, WAVES, settle=0.1),
-        Scene("everybody's waves, stamped at the end", _waves(), "beat=2000 det=400", ENDS, WAVES,
-              settle=0.1),
+        calm(Scene("everybody's waves, stamped at the end", _waves(), "beat=2000 det=400", ENDS,
+                   (*WAVES, "guard_raw"), settle=0.1)),
         Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
                                        FLOOD, WAIT], LOUD + " nocb=1", CROWD),
         Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),
