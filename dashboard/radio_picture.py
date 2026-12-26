@@ -15,7 +15,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from core.hardware.base import import_library
+
+# Pillow comes with WeasyPrint, or from Debian as for the front panel. Without it importing this
+# raises HardwareMissing.
+Image, ImageChops, ImageDraw, ImageFont = (
+    import_library(f"PIL.{name}") for name in ("Image", "ImageChops", "ImageDraw", "ImageFont"))
 
 Colour = Tuple[int, int, int]
 

@@ -149,6 +149,11 @@ def words(node) -> str:
     return " ".join(" ".join(map(words, node[2])).split())
 
 
+def test_the_page_loads_the_scripts_of_the_picture_in_their_order(page):
+    found = re.findall(r"/static/js/radio/(air\w*)\.js", page(VIEWS["never"]))
+    assert tuple(found) == NAMES
+
+
 # --------------------------------------------------------------------------- without JavaScript
 @pytest.mark.parametrize("name", [n for n in VIEWS if n != "hostile"])
 def test_the_state_and_the_names_stand_there_without_javascript(page, name):

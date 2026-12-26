@@ -33,7 +33,7 @@
   var mine = "", begun = false;                  /* the kind that is being saved from here; the box said so */
   var width = 0, tallest = 0, named = "";        /* of the section; of the list of names; what it says */
   var marked = "", heir = null;                  /* what stands below the picture; see leave() */
-  var choice = W.read(W.remembered("show")), places = W.spots(choice, 0), show_ = null;     /* the part of the band */
+  var choice = W.read(W.remembered("show")), places = W.spots(choice, 0), chips = null;     /* the part of the band */
   var board = {};                                /* what is known of the sensor board */
 
   /* --- small helpers ---------------------------------------------------------- */
@@ -288,8 +288,8 @@
     settleChoice(true);
   }
   function settleChoice(again) {                 /* the own channel can move */
-    var own_ = own(), next = W.spots(choice, own_);
-    show_.set(choice, own_);
+    var yours = own(), next = W.spots(choice, yours);
+    chips.set(choice, yours);
     if (!again && next.join() === places.join()) return;
     places = next; filled = {}; part.rescale();
     paint();
@@ -310,15 +310,15 @@
     return filled.flow;
   }
   function tellPart() {
-    var live = now.state === "ok" && !lost, minute_ = list(quick && quick.rows).slice(0, ROWS).map(function (row) { return W.busy(row, places); });
-    var most = minute_.reduce(function (a, b) { return b !== null && (a === null || b > a) ? b : a; }, null), spot = part.pointed();
-    var now_ = live && filled.flow ? W.mean(filled.flow.rows.slice(0, SECOND)) : null;
-    R.text(at.load, D.percent(now_));
+    var live = now.state === "ok" && !lost, shares = list(quick && quick.rows).slice(0, ROWS).map(function (row) { return W.busy(row, places); });
+    var most = shares.reduce(function (a, b) { return b !== null && (a === null || b > a) ? b : a; }, null), spot = part.pointed();
+    var present = live && filled.flow ? W.mean(filled.flow.rows.slice(0, SECOND)) : null;
+    R.text(at.load, D.percent(present));
     show(at.partcross, part.cross());
     R.text(at.partthen, spot ? (spot.ago ? spot.ago + " s ago: " : "Now: ") +
       (typeof spot.row === "number" ? D.percent(spot.row) : "nobody listened") : most === null ?
       (live ? "Nobody has listened there yet." : "") :
-      "In the last minute " + D.percent(W.mean(minute_)) + ", in its busiest second " + D.percent(most) + ".");
+      "In the last minute " + D.percent(W.mean(shares)) + ", in its busiest second " + D.percent(most) + ".");
   }
   function paintPart(live) {
     var all = choice === "all", ch = W.channelOf(choice, own()), ends = W.runs(places).map(function (run) {
@@ -353,24 +353,24 @@
     }, places[0]);
   }
   function watchDrag() {
-    var c = at.canvas, begun_ = null, low = 0, high = 0;
-    function end() { begun_ = null; show(at.pick, false); }
+    var c = at.canvas, start = null, low = 0, high = 0;
+    function end() { start = null; show(at.pick, false); }
     c.addEventListener("pointerdown", function (e) {
       if (!size || e.button) return;
-      begun_ = { x: e.clientX, spot: spotAt(e) }; low = high = begun_.spot;
+      start = { x: e.clientX, spot: spotAt(e) }; low = high = start.spot;
       if (c.setPointerCapture) c.setPointerCapture(e.pointerId);
     });
     c.addEventListener("pointermove", function (e) {
-      if (!begun_ || at.pick.hidden && Math.abs(e.clientX - begun_.x) < SLIP) return;
+      if (!start || at.pick.hidden && Math.abs(e.clientX - start.x) < SLIP) return;
       var spot = spotAt(e);
-      low = Math.min(spot, begun_.spot); high = Math.max(spot, begun_.spot);
+      low = Math.min(spot, start.spot); high = Math.max(spot, start.spot);
       at.pick.style.left = size.left[low] / size.scale + 1 + "px";
       at.pick.style.width = (size.right[high] - size.left[low]) / size.scale + "px";
       R.text(at.pick.firstChild, W.FIRST + low + " to " + (W.FIRST + high) + " MHz");
       show(at.pick, true);
     });
     c.addEventListener("pointerup", function () {
-      var chosen = begun_ && !at.pick.hidden && high > low;
+      var chosen = start && !at.pick.hidden && high > low;
       end();
       if (chosen) pick(W.FIRST + low + "-" + (W.FIRST + high));
     });
@@ -618,7 +618,7 @@
       }
       at.numbers.addEventListener("toggle", paint);
       room.watch(at.picture);
-      show_ = W.chooser(at.choices, pick);
+      chips = W.chooser(at.choices, pick);
       part = D.moving({ canvas: at.partgraph, plot: at.partplot, ticks: at.partticks, cross: at.partcross }, room,
         { value: count, nice: D.niceShare, word: D.percent });
       wifi = D.moving({ canvas: at.graph, plot: at.plot, ticks: at.ticks, cross: at.cross }, room,

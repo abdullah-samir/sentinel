@@ -14,14 +14,18 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from jinja2.utils import htmlsafe_json_dumps
 
+from core.hardware.base import HardwareMissing
 from core.radio import air_record, air_study, files
 from core.radio.files import number
 from core.radio.protocol import text, whole
+
+log = logging.getLogger("sentinel.dashboard.radio")
 
 DOWNLOADS = (("picture.png", "Picture (PNG)"), ("looks.csv", "Numbers for a spreadsheet (CSV)"),
              ("recording.json", "Everything (JSON)"), ("study.html", "The study as one page"))
@@ -140,7 +144,7 @@ def study(got: Any, own: Optional[int] = None) -> Optional[Dict[str, Any]]:
             "no_repeat": f"Nothing that comes back regularly, every 0.3 to {longest:g} seconds, "
                          "stood out from chance." if longest else
                          "The box looked too seldom to find something that comes back regularly.",
-            "names": _spans(got.get("names")), "events": _events(got.get("events")),
+            "names": _spans(got), "events": _events(got.get("events")),
             "repeats": [{"words": text(x.get("words"), 300), "at": _mhz(_places(x))}
                         for x in _rows(got.get("repeats"), 20) if text(x.get("words"), 300)],
             "heard": _heard(got.get("wifi_heard")), "air": _air(got.get("air"))}
@@ -150,16 +154,24 @@ def _lines(got: Any) -> List[str]:
     return [line for x in got[:6] if (line := text(x, 400))] if isinstance(got, list) else []
 
 
+def _there(found: Any) -> List[dict]:
+    """All that the study has seen come and go: its names, and the times in which the whole band was
+    busy and nobody could tell one sender from another."""
+    full = found.get("full") if isinstance(found.get("full"), list) else []
+    return _rows(found.get("names"), 500) + [
+        {"name": "The whole band busy", "short": "All busy", "from_ms": x[0], "to_ms": x[1],
+         "lo": 2400, "hi": 2483} for x in full[:100] if isinstance(x, list) and len(x) == 2]
+
+
 def names(rec: Dict[str, Any], found: Any) -> List[Dict[str, Any]]:
     """What was there and when, for the band above the picture: as the study has found it over the
     whole recording. Without a study, the names that stood beside the live picture."""
-    got = _dict(found).get("names")
-    if not isinstance(got, list):
+    if not isinstance(_dict(found).get("names"), list):
         return rec["names"]
     end = 1000 * rec["seconds"] + 5000
     return [{"name": name, "short": text(x.get("short"), 30) or name, "sure":
              _SURE.get(x.get("sure"), ""), "from_ms": round(start), "to_ms": round(stop)}
-            for x in _rows(got, 500)
+            for x in _there(found)
             if (name := text(x.get("name"), 60))
             and (start := number(x.get("from_ms"))) is not None
             and (stop := number(x.get("to_ms"))) is not None and 0 <= start <= stop <= end]
@@ -189,10 +201,10 @@ def _mhz(places: Optional[Tuple[int, int]]) -> str:
     return "" if places is None else f"{places[0]}-{places[1]}"
 
 
-def _spans(got: Any) -> List[Dict[str, Any]]:
+def _spans(found: dict) -> List[Dict[str, Any]]:
     """What was there and when: one line for each name, with all its times."""
     lines: Dict[str, Dict[str, Any]] = {}
-    for x in _rows(got, 500):
+    for x in _there(found):
         name, start, end = text(x.get("name"), 60), number(x.get("from_ms")), number(x.get("to_ms"))
         if not name or None in (start, end):
             continue
@@ -330,8 +342,13 @@ def spreadsheet(rec: Dict[str, Any], found: Any = None) -> Iterator[str]:
 
 
 def picture(rec: Dict[str, Any], found: Any, inside: bool = False) -> bytes:
-    """``inside``: for the study as a page: light, and without the words that stand there."""
-    from dashboard import radio_picture        # Pillow is only loaded when somebody wants one
+    """``inside``: for the study as a page: light, and without the words that stand there. Empty
+    when Pillow is missing."""
+    try:
+        from dashboard import radio_picture    # Pillow is only loaded when somebody wants one
+    except HardwareMissing as e:
+        log.warning("no picture of a recording: %s", e)
+        return b""
     said = study(found) or {"sentence": "", "events": []}
     head = (rec["name"] or "Live picture of the air",
             f"{recorded(rec['id'], long=True)}, {lasted(rec['seconds'])}")

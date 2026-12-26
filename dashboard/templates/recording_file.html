@@ -35,7 +35,7 @@ section,tr,li{break-inside:avoid}
 {% for line in study.more %}<p>{{ line }}</p>
 {% endfor %}
 {% if study.heard %}<p>{{ study.heard }}</p>{% endif %}
-<img src="data:image/png;base64,{{ image }}" alt="The recording: time to the right, MHz upwards">
+{% if image %}<img src="data:image/png;base64,{{ image }}" alt="The recording: time to the right, MHz upwards">{% endif %}
 <div class="two">
 <div>
 {% if study.bars %}<section><h2>How busy each Wi-Fi channel was</h2>

@@ -1759,6 +1759,10 @@ def create_app(core_config: Optional[Config] = None,
             body = radio_recording.spreadsheet(rec, found)
         elif file == "picture.png":
             body = [radio_recording.picture(rec, found)]
+            if not body[0]:
+                return error_page(request, 503, "No picture", "The box has no library to draw "
+                                  "with: sudo apt install python3-pil. The page of the "
+                                  "recording and the other downloads work without it.")
         elif file == "recording.json":
             body = [radio_recording.everything(rec, found)]
         else:

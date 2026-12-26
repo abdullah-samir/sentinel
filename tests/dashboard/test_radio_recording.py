@@ -12,7 +12,6 @@ import json
 import re
 
 import pytest
-from PIL import Image
 
 from core.radio import air_record, air_study
 from core.radio.parts import Answer
@@ -20,6 +19,7 @@ from dashboard import radio_picture, radio_recording as rr
 from tests.dashboard.radio_web import EVIL, make_web, plain
 from tests.radio.air_recorded import folder, recording, save, study
 
+Image = pytest.importorskip("PIL.Image")
 ONE, TWO = "20261226-151000-4f3a", "20261226-143000-0b0b"
 PAGE = f"/radio/recording/{ONE}"
 CLEAN = " ".join(EVIL.replace("\u202e", " ").split())
@@ -109,6 +109,14 @@ def test_the_names_are_those_of_the_study_once_there_is_one():
                                      "sure": "maybe", "from_ms": 100, "to_ms": 4000}]
     lines = "".join(rr.spreadsheet(rec, found)).splitlines()
     assert ",Microwave oven," in lines[2] and ",Microwave oven," not in lines[-1]
+
+
+def test_times_in_which_the_whole_band_was_busy_stand_beside_the_names():
+    rec = recording(20)
+    found = study(rec, names=[], full=[[2000, 9000], [12000, 15000], EVIL, [1]])
+    assert [(x["name"], x["from_ms"], x["to_ms"]) for x in rr.names(rec, found)] == [
+        ("The whole band busy", 2000, 9000), ("The whole band busy", 12000, 15000)]
+    assert rr.study(found)["names"][0]["times"] == "0:02 to 0:09, 0:12 to 0:15"
 
 
 def test_a_sentence_is_said_once_and_the_words_of_an_event_without_its_time():
@@ -327,6 +335,23 @@ def test_the_study_is_one_file_with_its_picture(web):
                  "There is no wave form and no content in it."):
         assert said in text
     assert "<button" not in html
+
+
+def test_without_a_library_to_draw_with_only_the_picture_is_missing(web, monkeypatch):
+    import sys
+
+    import dashboard
+    from core.hardware import base
+    monkeypatch.delitem(sys.modules, "dashboard.radio_picture", raising=False)
+    monkeypatch.delattr(dashboard, "radio_picture", raising=False)
+
+    def missing(name):
+        raise base.HardwareMissing(f"{name} is not installed")
+    monkeypatch.setattr(base, "import_library", missing)
+    answer = web.get(f"{PAGE}/picture.png")
+    assert answer.status_code == 503 and "python3-pil" in answer.text
+    html = web.get(f"{PAGE}/study.html").text
+    assert "An ordinary minute" in html and "<img" not in html
 
 
 # --------------------------------------------------------------------------- the picture
