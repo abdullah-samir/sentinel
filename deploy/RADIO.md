@@ -242,9 +242,8 @@ real one, but no whole day has passed yet. No real attack and no real disturbanc
 these features. The times of the steps in a scan are estimates.
 
 The quick picture ran on the real board for some minutes, ten looks a second, without a lost frame or
-a late heartbeat; the chip said 45 °C. An hour of it, and how exact that number is, nobody has
-measured. The closer look has only met an invented oven. The first evening with the real board is the
-time to look at these:
+a late heartbeat; the chip said 45 °C. An hour of it has not been measured, nor how exact that number
+is. The closer look has only met an invented oven. Look at these on the first evenings:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
 - [ ] The guard counts its hours, and the board does not restart more often than before.
