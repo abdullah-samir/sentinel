@@ -12,7 +12,9 @@ and when the board needs its strength for something else: what it did before com
 Only a person starts it (``start``), and it ends by itself: when nobody looks any more, after an
 hour, or when the board suffers from it. It gives way to a scan and to every feature that
 needs the radios more, and goes on afterwards by itself. The rows are nowhere but in memory, for
-a minute. What the owner saves as an example goes to ``data/state/radio/air``, as numbers.
+a minute. What the owner saves as an example goes to ``data/state/radio/air``, as numbers, and a
+recording of up to ten minutes (``air_shelf``) to the folder below it; while one runs the picture
+goes on although nobody looks. The USB adapter listens closer to one channel (``air_ear``).
 
 Looking is cheap: judging takes some milliseconds every second row, and never comes between an
 answer of the board and the next question.
@@ -33,6 +35,8 @@ from statistics import mean
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from core.radio import air_box, air_model, air_rules, air_words, files, heat, protocol
+from core.radio.air_ear import Near
+from core.radio.air_shelf import Shelf
 from core.radio.air_watch import HOLE, NAMED, PICTURE, Watch, louder, packed, text
 from core.radio.flow import Flow
 from core.radio.parts import Answer, Part, part
@@ -61,6 +65,7 @@ EXAMPLE = 60.0                             # seconds
 ROWS_MIN = 40                              # ... and rows in it: busy air brings one in 1.2 s
 DELETE = 20                                # examples at once: each costs the engine some ms
 SHOWN = 20.0                               # how long the end of an example stands there
+STATIONS = 5.0                             # seconds from one count of the access points to the next
 _FILE = re.compile(r"(quiet|download|music|oven|other)-\d{8}-[0-9a-f]{6}\.json")
 # why an example came to nothing, by the reason why there were no rows; else "in use"
 _LOST = {"scan": "scan", "few": "few", "silent": "radios", "no board": "silent",
@@ -118,6 +123,10 @@ class AirPart(Part):
         self._said: Dict[str, Any] = {}        # what became of the last one
         self._saved: Counter = Counter()
         self._pulse: Tuple[float, Optional[dict]] = (0.0, None)
+        # recordings, and the USB adapter
+        self.shelf = Shelf(box)
+        self.near = Near(box, self.key)
+        self._stations: Tuple[float, List[dict]] = (-1e9, [])
 
     # ------------------------------------------------------------------------- engine
     def start(self) -> None:
@@ -150,6 +159,9 @@ class AirPart(Part):
         up, last = protocol.whole(f.get("uptime_ms")), self._up
         busy, self._row_since_beat = self._row_since_beat, False
         self._dropped, self._up = dropped, up
+        if self.shelf.tape and self.box.board.frames_s is not None \
+                and not self._is_fine(self.box.mono()):
+            self.shelf.tape.heard(self.box.mono(), self.box.board.frames_s, None, None)
         lost = busy and None not in (dropped, before) and dropped > before
         late = busy and None not in (up, last) and up - last > 1000 * LATE
         self._drops, self._lates = (n + 1 if bad else 0 for n, bad in (
@@ -186,6 +198,8 @@ class AirPart(Part):
             self._behind = mono - up
         self._behind += .00005                 # and they do not run quite alike
         self._fine = mono
+        if self.shelf.tape:
+            self.shelf.tape.heard(min(mono, up + self._behind), frames, octets, said.kicks)
         self.heard.add([frames, octets, said.kicks], min(mono, up + self._behind),
                        said.ms / 1000, [frames, octets, 0])
 
@@ -196,15 +210,18 @@ class AirPart(Part):
                 "air-model", partial(air_model.load, self.box.config), self._have_model)
         if self._said and mono >= self._said["until"]:
             self._said = {}
+        self.near.turn(mono)
+        self.shelf.turn()
         if not self.active:
             if self.watch.last is not None and mono - self.watch.last > PICTURE:
                 self.watch.wipe()              # the picture is kept nowhere
             return
         self._see_restarts(mono)
         before, self._ticked = self._ticked, mono
-        if self.active and mono - self._started >= HOUR and not self._example:
+        needed = self._example or self.shelf.tape
+        if self.active and mono - self._started >= HOUR and not needed:
             self._end("hour")
-        elif self.active and not self._example and not self.box.watched(self.key):
+        elif self.active and not needed and not self.box.watched(self.key):
             self._end("left")
         if not self.active:
             return
@@ -222,10 +239,22 @@ class AirPart(Part):
         elif mono >= self._next:
             self._ask(mono)
         self._turn_example(mono)
+        self._turn_tape(mono)
 
     def calm(self) -> None:
         self._void()
         self._fail_example("ended")
+        self._stop_tape("ended")
+        self.near.end()
+
+    def stop(self) -> None:
+        self._stop_tape("ended")
+        self.near.end()
+        self.shelf.stop()
+
+    def clock_moved(self, seconds: float) -> None:
+        if self.shelf.tape:
+            self.shelf.tape.at += seconds
 
     def _have_model(self, result: Any, error: Optional[Exception]) -> None:
         if result:
@@ -254,6 +283,22 @@ class AirPart(Part):
             if not isinstance(kind, str) or kind not in {k for k, _, _ in air_words.EXAMPLES}:
                 return Answer(False, air_words.DAMAGED)
             return self._teach(kind) if verb == "teach" else self._delete(kind)
+        if verb == "record":
+            return self._record(args, by)
+        if verb == "record_stop":
+            if not self.shelf.tape:
+                return Answer(False, air_words.NOT_RECORDING)
+            self._stop_tape()
+            return Answer(True)
+        if verb == "record_rename":
+            return self.shelf.rename(args.get("id"), args.get("name"))
+        if verb == "record_delete":
+            return self.shelf.delete(args.get("id"))
+        if verb == "closer":
+            return self.near.begin(args.get("channel"))
+        if verb == "closer_stop":
+            self.near.end()
+            return Answer(True)
         return super().act(verb, args, by)
 
     def _begin(self) -> None:
@@ -282,6 +327,7 @@ class AirPart(Part):
         self.box.quick(self.key, False)
         self._void()
         self._fail_example("ended")
+        self._stop_tape(why)
 
     def _see_restarts(self, mono: float) -> None:
         """After a restart the board is asked again at once: an answer that was on its way is
@@ -371,6 +417,9 @@ class AirPart(Part):
         self._trouble, self._bad, self._lost, self._restarted = "", 0, 0, False
         self._well, self._row_since_beat = mono, True
         self._answers.append(mono)
+        listened = row.n * row.channels * air_rules.CHANNEL_MS / 1000
+        if self.shelf.tape and not self.shelf.tape.look(frame, min(mono, self._asked + listened)):
+            self._stop_tape("changed")
         self.flow.add(text(row), mono, mono - self._asked)
         asked, passes = self._asked, self._passes
         if passes == 1:
@@ -398,7 +447,10 @@ class AirPart(Part):
     def _own(self) -> Optional[float]:
         """What this box itself has sent since the last row. It counts from call to call, so it
         is asked for every row, also for one that nobody needs any more."""
-        return air_box.beside(self.box.home(), self.sending.share(self.box.mono()))
+        own = air_box.beside(self.box.home(), self.sending.share(self.box.mono()))
+        if self.shelf.tape:
+            self.shelf.tape.sent(self.box.mono(), own)
+        return own
 
     def _take(self, row: air_rules.Row, asked: float, until: float) -> None:
         """A row of ten passes: into the picture of the minute, and to be judged."""
@@ -407,6 +459,9 @@ class AirPart(Part):
         self.watch.add(row, asked, known, self.model, max(0.0, until - asked))
         if not self.watch.names_in:
             self._named = self._well
+        if self.shelf.tape:
+            self.shelf.tape.known = known
+            self.shelf.tape.named(self._labels(), self._well)
         if self._example and not row.split:
             self._keep(row, known, asked)
         self._pulse = (0.0, None)
@@ -435,15 +490,22 @@ class AirPart(Part):
         mono = self.box.mono()
         if self._example:
             return Answer(False, air_words.already(self._left(mono)))
+        if self.shelf.tape:
+            return Answer(False, air_words.WHILE_RECORDING)
         if sum(self._saved.values()) >= air_words.EXAMPLES_MAX:
             return Answer(False, air_words.TOO_MANY)
-        reason = self._reason(mono) if self.active else self._blocked()
+        reason = self._no_rows(mono)
         if reason:
-            return Answer(False, (self.missing() or {}).get("why") or air_words.state(reason)[3])
+            return Answer(False, reason)
         self._begin()
         self._said = {}
         self._example = {"kind": kind, "until": mono + EXAMPLE, "rows": [], "last": mono}
         return Answer(True)
+
+    def _no_rows(self, mono: float) -> str:
+        """Why there would be no rows now, as a sentence, "" when all is well."""
+        reason = self._reason(mono) if self.active else self._blocked()
+        return ((self.missing() or {}).get("why") or air_words.state(reason)[3]) if reason else ""
 
     def _left(self, mono: float) -> int:
         return max(0, math.ceil(self._example["until"] - mono))
@@ -520,6 +582,43 @@ class AirPart(Part):
         return Answer(True, air_words.deleted(kind, gone)) if gone \
             else Answer(False, air_words.NOT_DELETED)
 
+    # ------------------------------------------------------------------------- recordings
+    def _record(self, args: dict, by: str) -> Answer:
+        mono, own = self.box.mono(), air_box.own_channel(self.box.home())
+        why = self.shelf.refuses(args) or (self._example and air_words.WHILE_SAVING) \
+            or self._no_rows(mono)
+        if not why and args.get("adapter"):
+            if self.near.free and not self.near.free[0]:
+                why = self.near.free[1]
+            elif not (args.get("channel") or own):
+                why = air_words.CHANNEL_UNKNOWN
+        if why:
+            return Answer(False, why)
+        self._begin()
+        tape = self.shelf.begin(args, by, own)
+        if tape.channel:
+            self.near.beside(tape.channel, mono)
+        return Answer(True, data={"id": tape.id})
+
+    def _turn_tape(self, mono: float) -> None:
+        tape = self.shelf.tape
+        if tape is None:
+            return
+        reason = self._blocked()
+        if reason == "scan":
+            self._stop_tape("scan")
+        elif mono >= tape.ends:
+            self._stop_tape()
+        elif reason or self._trouble:
+            headline = (self.missing() or {}).get("headline")
+            tape.why = headline or air_words.state(reason or self._trouble)[2]
+
+    def _stop_tape(self, why: str = "") -> None:
+        """``why``: a key of ``air_words.CUT_SHORT``; "" when it is over as it was meant to."""
+        if self.shelf.tape:
+            self.shelf.finish(air_words.CUT_SHORT.get(why, ""), self.near.done())
+            self._pulse = (0.0, None)
+
     # ------------------------------------------------------------------------- what is shown
     def view(self, now: float) -> dict:
         mono, watch, home = self.box.mono(), self.watch, self.box.home()
@@ -527,8 +626,7 @@ class AirPart(Part):
         reason = "" if view else self._reason(mono) if self.active else self.ended or "left"
         # beside a reason the last names stay, as those of before; without one they are of now
         now_known = view is not None or reason or not self._stale(mono)
-        labels = air_words.shown(watch.labels, own, watch.new, ours=air_box.channels(home),
-                                 linked=air_box.linked(home)) if self.active and now_known else []
+        labels = self._labels() if self.active and now_known else []
         if reason:
             state, level, headline, why = air_words.state(reason)
             view = self.short(state, why, headline, level)
@@ -541,7 +639,8 @@ class AirPart(Part):
                               air_words.level(word))
         if watch.last is not None:
             view["at"] = round(now - (mono - watch.last), 1)
-        return {**view, "active": self.active,
+        return {**view, **self.shelf.view(), **self.near.view(now), "active": self.active,
+                "stations": self._stations_now(home, mono),
                 "ended": "guard" if self.ended in SUFFERED else self.ended,
                 "own_channel": own, "labels": labels, "say": say,
                 "note": air_words.NO_OVEN if self.active and watch.beat_lost else "",
@@ -552,6 +651,19 @@ class AirPart(Part):
                              for kind, name, hint in air_words.EXAMPLES],
                 "model": {"made": self.model.made, "examples": self.model.examples,
                           "days": self.model.days} if self.model else None}
+
+    def _labels(self) -> List[dict]:
+        home, watch = self.box.home(), self.watch
+        return air_words.shown(watch.labels, air_box.own_channel(home), watch.new,
+                               ours=air_box.channels(home), linked=air_box.linked(home))
+
+    def _stations_now(self, home, mono: float) -> List[dict]:
+        """Which access points of the own network are on which channel, and how many others."""
+        at, last = self._stations
+        if mono - at >= STATIONS:
+            last = air_box.stations(home, self.box.presence.points(mono))
+            self._stations = mono, last
+        return last
 
     def _pace_note(self, mono: float) -> str:
         until, why = self._spared
@@ -575,9 +687,10 @@ class AirPart(Part):
     def pulse(self, now: float) -> Optional[dict]:
         """``flow`` and ``heard`` move on ten times a second (``core.radio.flow``). The minute is
         5 KB of text: it changes with a new row or a request, and not in between."""
-        if not self.active and self.watch.last is None:
-            return None
         mono, (at, last) = self.box.mono(), self._pulse
+        closer, tape = self.near.pulse(mono), self.shelf.tape
+        if not self.active and self.watch.last is None and closer is None:
+            return None
         if last is None or mono - at > 1.5 * EVERY:
             last = {"rows": self.watch.picture, "start": self.watch.start,
                     "names_in": self._names_in(mono),
@@ -586,7 +699,8 @@ class AirPart(Part):
         if self.active:
             self._move_on(mono)
         lately = sum(mono - t <= RATE for t in self._answers)
-        return {**last, "flow": self.flow.shown(),
+        return {**last, "record_left": tape.left(mono) if tape else None,
+                **({"closer": closer} if closer else {}), "flow": self.flow.shown(),
                 "heard": {**self.heard.shown(), "fine": self._is_fine(mono)},
                 "rate": round(lately / RATE, 1) if lately else None, "pace": self._pace(mono)}
 
