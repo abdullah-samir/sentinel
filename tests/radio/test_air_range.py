@@ -22,7 +22,8 @@ def test_every_choice_has_its_places():
     assert all(air_range.wifi_spots(ch)[8] == air_rules.centre(ch) for ch in range(1, 14))
 
 
-@pytest.mark.parametrize("choice", ["", "wifi-0", "wifi-14", "wifi-06", "WIFI-6", "2437-2412", "2399-2420",
+@pytest.mark.parametrize("choice", ["", "wifi-0", "wifi-14", "wifi-06", "WIFI-6", "2437-2412",
+                                    "2399-2420",
                                     "2400-2484", "2412-", "all ", "wifi-6\n", "٢٤١٢-٢٤٣٧", None, 6,
                                     ["all"], {}, "../x"])
 def test_anything_else_has_none(choice):

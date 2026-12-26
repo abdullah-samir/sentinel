@@ -26,8 +26,7 @@ from statistics import fmean, pvariance
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from core.radio import (air_changes, air_names, air_range, air_record, air_repeats, air_story,
-                        files)
+from core.radio import air_changes, air_names, air_range, air_record, air_repeats, air_story
 from core.radio.air_looks import Looks
 
 BUSY = .2                                  # a second counts as busy from this share of looks on
@@ -134,7 +133,8 @@ def compare(first: Dict[str, Any], second: Dict[str, Any]) -> Dict[str, Any]:
     for ch in air_range.WIFI:
         places = [n for n in a.wifi(ch) if n in both]
         if places:
-            wifi.append(dict(zip(("channel", "before", "after", "clear"), (ch, *row(places, LEAST)))))
+            before, after, clear = row(places, LEAST)
+            wifi.append({"channel": ch, "before": before, "after": after, "clear": clear})
     out = {"wifi": wifi, "mhz": [[2400 + n, *row((n,), 1.5 * LEAST)] for n in both]}
     return {**air_story.compared(out, first, second), **out}
 

@@ -25,7 +25,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, replace
 from statistics import median
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Set, Tuple
 
 from core.radio.air_looks import Looks
 from core.radio.air_range import PLACES
@@ -242,13 +242,14 @@ def _judge(rows: Sequence[_Row], starts: Sequence[float], every: float, each: fl
     met &= rounds
     chances = [odds[n] for n in rounds if n in odds]
     score = -_log_chance(chances, len(met)) - limit
-    if score <= 0 and not known or len(rounds) < ROUNDS or len(met) < max(ROUNDS, least * len(rounds)):
+    if score <= 0 and not known or len(rounds) < ROUNDS \
+            or len(met) < max(ROUNDS, least * len(rounds)):
         return None
     return Repeat(0, 0, every, len(met), len(rounds), score, sum(chances)), point % every
 
 
 def _listened(rows: Sequence[_Row], offset: float, every: float, reach: float,
-              each: float) -> set:
+              each: float) -> Set[float]:
     """The rounds in which somebody looked at their middle."""
     out = set()
     for (t, _, _), (u, _, _) in zip(rows, rows[1:]):

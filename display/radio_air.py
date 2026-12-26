@@ -365,7 +365,8 @@ class Explain(Sheet):
 
     def _how(self, m: Model) -> List[Block]:
         runs = _rows(m.radio).high == 1
-        texts = [*((LARGER,) if self.part.choice != "all" else ()), HOW_TO_READ[0].format(RUNNING if runs else STANDING),
+        texts = [*((LARGER,) if self.part.choice != "all" else ()),
+                 HOW_TO_READ[0].format(RUNNING if runs else STANDING),
                  *((BEFORE,) if runs else ()), *HOW_TO_READ[1:]]
         return [parts.text(f"how{i}", text) for i, text in enumerate(texts)]
 
