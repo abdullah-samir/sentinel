@@ -110,14 +110,15 @@ def _speed() -> List[bytes]:
     """The line becomes faster and slower beside everything that the old program says: asked for,
     by itself when nobody was heard at the new speed (1.5 s) or nobody asks any more (10 s), with
     ``guard off``, and when the old program sets the speed itself or opens its line anew.
-    ``speeds`` stands before and after each of the two times that must end by themselves."""
+    ``speeds`` stands before and after each of the times that must end by themselves. When the Pi
+    is busy the board may be, too, and say "not now": so everything is asked more than once."""
     talk = typed("search 10", "status")
     fast, slow = typed("guard fast", "guard slow")
     return [ON, *typed("watch", TRACK, "guard quick"), b"flood 20000 1000\n",
             fast, fast, *talk, fast, *talk, slow, *talk,
             *[fast, slow] * 5, *typed("quiet 1", "rest 300", "speeds"),
-            fast, *typed("rest 8000", "speeds"),
-            fast, fast, *typed("search 10", "rest 12000", "speeds", "quiet 0"), *talk,
+            *[fast, *typed("rest 8000", "speeds")] * 2,
+            *[fast] * 4, *typed("search 10", "rest 12000", "speeds", "quiet 0"), *talk,
             fast, fast, *talk, OFF, *talk, fast, slow, ON,
             fast, fast, *typed("baud 115200"), *talk, fast, fast, *typed("port 50", "rest 600"),
             fast, *talk, slow,
@@ -126,8 +127,8 @@ def _speed() -> List[bytes]:
 
 def _long(rounds: int) -> List[bytes]:
     out = [ON, *typed(TRACK, MOTION), b"flood %d 1500\n" % (rounds * 800)]
-    others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "nonsense",
-                   "diag", "warm")
+    others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "guard fast",
+                   "nonsense", "diag", "warm")
     for k in range(rounds):
         out += [b"search 10\n", others[k % len(others)]]
     return out + [WAIT, OFF]

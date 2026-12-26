@@ -466,9 +466,9 @@ def test_the_bridge_and_the_emulated_board(tmp_path):
             assert _until(lambda: bridge._cable.speed == cable.FAST and not bridge._cable.holding)
             speeds = [s.baud for s in said if isinstance(s, protocol.Speed)]
             assert speeds[:2] == [cable.FAST] * 2 and set(speeds) == {cable.FAST}
-            results = len([f for f in heard if f["t"] == "search_result"])
             assert bridge.send_command("search 7")
-            assert _until(lambda: len([f for f in heard if f["t"] == "search_result"]) > results)
+            assert _until(lambda: any(f.get("t") == "search_result" and f["passes"] == 7
+                                      for f in heard))
             bridge.want_fast(False)
             assert _until(lambda: bridge._cable.speed == cable.USUAL and not bridge._cable.holding)
             assert bridge.send_command(protocol.command("off"))

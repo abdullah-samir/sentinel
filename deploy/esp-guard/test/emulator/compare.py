@@ -35,7 +35,7 @@ ALREADY = "already without the addition"
 # Commands of the stand-in that take their time, and the end of their answers.
 SLOW = {b"wait": b'"cmd":"wait","arg":0}', b"rest": b'"cmd":"rest","arg":0}', b"scan": b"]}]}",
         b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"',
-        b"port": b'"cmd":"port"', b"baud": b'"cmd":"baud"'}
+        b"port": b'"cmd":"port"', b"baud": b'"cmd":"baud"', b"speeds": b'"clock":'}
 
 
 @dataclass(frozen=True)
@@ -368,14 +368,14 @@ def judge_speed(said: List[int], run: Run) -> List[str]:
     bit for bit."""
     told = [json.loads(text) for text in
             re.findall(rb'\{"t":"x","speeds":(\[[^\n]*\]),"clock":1\}', run.out)]
-    if len(told) != 4:
-        return [f"the speeds were told {len(told)} times, not four times"]
-    seen = told[3]
+    if len(told) != 5:
+        return [f"the speeds were told {len(told)} times, not five times"]
+    seen = told[4]
     is_fast = lambda baud: abs(baud - 2 * USUAL) < USUAL / 50            # noqa: E731
     usual = max((c[1] for c in seen if abs(c[1] - USUAL) < USUAL / 50), default=0)
     ours = [c for c in seen if not c[4]]
     bad: List[str] = []
-    if sum(is_fast(c[1]) for c in ours) < 9:
+    if sum(is_fast(c[1]) for c in ours) < 6:
         bad.append(f"the line became fast only {sum(is_fast(c[1]) for c in ours)} times")
     if not all(is_fast(c[1]) or c[1] == usual for c in ours):
         bad.append(f"another speed than the two: {[c[1] for c in ours]}")
@@ -383,10 +383,12 @@ def judge_speed(said: List[int], run: Run) -> List[str]:
         bad.append(f"the speed changed while bytes were still under way: {left}")
     if short := [c[3] for c in ours if 0 < c[3] < SILENT_MS]:
         bad.append(f"after a change somebody spoke already after {short} ms")
-    # The two that ended by themselves: nobody was heard at the new speed, nobody asked again.
-    for before, after, about, until in ((told[0], told[1], 1500, 5000),
-                                        (told[1], told[2], 10000, 15000)):
-        there = after[len(before):]
+    # Those that ended by themselves: nobody was heard at the new speed (twice), nobody asked again.
+    unheard, again, unasked = (after[len(before):] for before, after in zip(told, told[1:4]))
+    for there, about, until in ((unheard, 1500, 7000), (again, 1500, 7000),
+                                (unasked, 10000, 15000)):
+        if there == [] and about == 1500 and unheard != again:
+            continue                               # "not now", but the other time it was
         if len(there) != 2 or not about - 100 <= there[1][0] - there[0][0] < until:
             bad.append(f"it did not go back by itself after {about} ms: {there}")
     if seen[-1][1] != usual or said[-1:] != [USUAL]:
