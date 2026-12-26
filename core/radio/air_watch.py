@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from core.radio import air_model, air_rules
+from core.radio.air_closer import Closer
 from core.radio.air_rules import CHANNELS, Label, Row
 
 LETTERS = "0123456789ABCDEFGHIJK"          # one for each 5 % of the looks; 20 looks make a row
@@ -23,6 +24,7 @@ WINDOW = 30                                # rows that are judged ("deaf" needs 
 FIRST = 20                                 # rows after the start that "new" is measured against
 NAMED = air_rules.MIN_ROWS + 4             # rows until a name can show: three judgements
 HOLE = 2.5                                 # seconds without a row: nobody listened meanwhile
+PAUSE = 1.6                                # ... from one judgement to the next; else every 2nd row
 MOVED = 4                                  # MHz by which the place of a name must change
 
 _Key = Tuple[str, int]                     # kind and Wi-Fi channel: one name
@@ -37,6 +39,11 @@ def _text(shares: Sequence[Optional[float]]) -> str:
 def text(row: Row) -> str:
     """The row for the picture, one letter for each MHz from 2400 on."""
     return _text([None if v is None else v / 100 for v in air_rules.shares(row)])
+
+
+def louder(a: str, b: str) -> str:
+    """Two rows as text in one: the larger value for each channel."""
+    return "".join(map(max, a, b)) if a and b else a or b
 
 
 def packed(row: Row) -> List[Any]:
@@ -70,11 +77,13 @@ class Watch:
 
     def __init__(self) -> None:
         self._picture: Deque[str] = deque(maxlen=PICTURE)      # the newest first
-        self.last: Optional[float] = None                      # when the newest row was asked for
+        self.last: Optional[float] = None                      # when the newest row was there
+        self._drawn = 0.0                                      # until then the picture has lines
         self._forget()
 
     def _forget(self) -> None:
         """What belongs to one start."""
+        self.closer = Closer()
         self._first: List[Row] = []
         self._usual: Optional[air_rules.Window] = None         # ... added up, when complete
         self._then: Set[_Key] = set()                          # names of the first rows ...
@@ -87,9 +96,11 @@ class Watch:
         self._rows: Deque[Row] = deque(maxlen=WINDOW)
         self._count = 0
         self._names = air_rules.Names()
+        self.closer.end()
         self._shown: Dict[_Key, Label] = {}
         self._moving: Dict[_Key, int] = {}                     # judgements that saw it elsewhere
         self._judged = ""                                      # the reason of the last judgement
+        self._judged_at: Optional[float] = None
         self.reason = ""
         self.signals = False                                   # anything strong at all?
 
@@ -104,24 +115,44 @@ class Watch:
         self.last = None
 
     def add(self, row: Row, at: float, known: Sequence[int] = (),
-            model: Optional[air_model.Model] = None) -> None:
+            model: Optional[air_model.Model] = None, lasted: float = 0.0) -> None:
+        """``at``: when it was asked for. ``lasted``: seconds until it was there."""
         gap = 0.0 if self.last is None else at - self.last
         if gap > HOLE:
-            self._picture.extendleft([""] * min(PICTURE, round(gap) - 1))
+            missed = max(0, round(at + lasted - self._drawn) - max(1, round(lasted)))
+            self._picture.extendleft([""] * min(PICTURE, missed))
+            self._drawn += missed
             self._again()
         if self._first and _setting(row) != _setting(self._first[-1]):
             self._forget()                                     # rows that cannot be compared
-        self.last = at
-        self._picture.appendleft(text(row))
+        self._draw(text(row), at, at + lasted)
         self._rows.append(row)
         self._count += 1
+        oven = self.closer.add(row, known, model, at)
+        if oven:
+            self._names.vouch(oven)
         if len(self._first) < FIRST:
             self._first.append(row)
             if len(self._first) == FIRST:
                 w = self._usual = air_rules.add_up(self._first)
                 self.start = _text([s if n else None for s, n in zip(w.share, w.looks)])
-        if self._count >= air_rules.MIN_ROWS and self._count % 2 == 0:
+        self.closer.suspect(list(self._rows), known, at)
+        late = self._judged_at is None or at - self._judged_at >= PAUSE
+        if self._count >= air_rules.MIN_ROWS and (self._count % 2 == 0 or late or oven):
+            self._judged_at = at
             self._judge(known, model)
+
+    def _draw(self, line: str, at: float, until: float) -> None:
+        """A line for each second, however long a row takes: ten single sweeps need up to four
+        seconds in busy air, and whole ones back to back less than one."""
+        if self.last is None:
+            self._drawn = min(at, until - 1)
+        self.last, seconds = until, round(until - self._drawn)
+        if seconds < 1 and self._picture and self._picture[0]:
+            self._picture[0] = louder(self._picture[0], line)  # two rows in one second
+            return
+        self._picture.extendleft([line] * min(PICTURE, max(1, seconds)))
+        self._drawn += max(1, seconds)
 
     # --- judging --------------------------------------------------------------
     def _judge(self, known: Sequence[int], model: Optional[air_model.Model]) -> None:
@@ -131,9 +162,14 @@ class Watch:
             self._rows.extend(rows[-air_rules.GONE:])
             self._count = len(self._rows)
             return
-        reason, found = air_rules.verdict(rows, known)
+        reason, found = air_rules.verdict(rows, known, beat=self.closer.beat)
         self.signals = air_rules.signals(rows[-air_rules.MAX_ROWS:])
-        found = self._one_each(air_model.settle(found, rows, model))
+        found = air_model.settle(found, rows, model)
+        if any(r.split for r in rows[-air_rules.MAX_ROWS:]):
+            # what is being looked at gets no first name before the look is over
+            found = [x for x in self.closer.settle(found)
+                     if _key(x) in self._shown or not self.closer.open(x)]
+        found = self._one_each(found)
         busier = self._busier(rows) if reason in ("", "one", "full") else None
         if busier:
             found.append(Label(_NEW, air_rules.MAYBE, *busier))

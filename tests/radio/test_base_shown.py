@@ -68,6 +68,7 @@ def test_the_page_says_when_nothing_runs(site):
 class _Running:
     """An engine that shows what the test wants."""
     running, turn, beat, pulses = True, 1, 1, {"find": {"level": 3}, "air": {"seq": 1}}
+    quick = False
 
     def __init__(self, parts):
         self.parts_, self.asked, self.watched_ = parts, [], []

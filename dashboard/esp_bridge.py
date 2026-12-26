@@ -49,6 +49,8 @@ _ALIVE_WINDOW = 15.0       # a heartbeat within this many seconds == "alive"
 _RECONNECT_DELAY = 2.0     # seconds between reconnect attempts
 _READ_TIMEOUT = 0.5        # serial read timeout (also the stop-flag poll cadence)
 _WRITE_TIMEOUT = 1.0       # never block a getter behind a stuck write
+_LENT_EVERY = 0.25         # seconds between two looks whether a program wants the port
+_REST_OF_LINE = 0.005      # a line comes in crumbs: 58 bytes in this time, not one by one
 _BUFFER_MAX = 65536        # bytes without a newline: line noise, not a frame
 
 OFF = "The ESP bridge is switched off. Switch it on in the dashboard: page ESP."
@@ -178,14 +180,19 @@ class EspBridge:
         except Exception:  # noqa: BLE001
             pass
         self._on_connect()
+        look = 0.0
         try:
             while not self._stop.is_set():
-                self._lent_to = serial_wanted(self._port, self._config)
-                if self._lent_to:
-                    break
+                if time.monotonic() >= look:
+                    look = time.monotonic() + _LENT_EVERY
+                    self._lent_to = serial_wanted(self._port, self._config)
+                    if self._lent_to:
+                        break
                 data = self._read_available(ser)
                 if data:
                     self._feed(data)
+                    if self._buffer:
+                        time.sleep(_REST_OF_LINE)
                 self._link.tick()             # publish, and serve a scan's request
         finally:
             self._close_port()
@@ -254,7 +261,9 @@ class EspBridge:
                     self._detections.append(obj)
                     self._latest_detection = obj
                 elif t in _RESULT_KINDS:
-                    self._latest_result[t] = obj
+                    # one pass of the live picture says nothing to the console's chart
+                    if not quiet or obj.get("passes") != 1:
+                        self._latest_result[t] = obj
                 elif t == "ack":
                     self._last_ack = obj
                 elif t == "nak":

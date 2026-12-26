@@ -3,12 +3,13 @@
 """Proves on this Pi, without the board, that the addition changes nothing for a program that it
 does not know, and prints one table.
 
-    prove.py [--quick | --long [MINUTES]] [--faults] [STEP ...]
+    prove.py [--quick | --long [MINUTES]] [--faults] [--beside N] [STEP ...]
 
-STEP: host, joints, real, compare, room, restarts, faults, soak. Without a name all but the
-last two run. ``--quick`` compares four scenes instead of all, ``--faults`` also plants the known
-mistakes on a copy (each must be found), ``--long`` adds the endurance run. Exit 0: every step
-is as it must be; 1: something is wrong; 2: something needed is missing.
+STEP: host, joints, real, way, compare, room, restarts, faults, soak. Without a name all but the
+last two run. ``--quick`` compares five scenes instead of all, ``--faults`` also plants the known
+mistakes on a copy (each must be found), ``--long`` adds the endurance run, ``--beside`` says how
+many scenes run at the same time (each has a board of its own). Exit 0: every step is as it must
+be; 1: something is wrong; 2: something needed is missing.
 
 The first call compiles the stand-in (some minutes). Nothing here touches the serial port, the
 owner's project or the network.
@@ -19,6 +20,7 @@ import argparse
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
@@ -32,6 +34,7 @@ import faults                                                 # noqa: E402
 import restarts                                               # noqa: E402
 import room                                                   # noqa: E402
 import soak                                                   # noqa: E402
+import way                                                    # noqa: E402
 from scenes import QUICK, scenes                              # noqa: E402
 
 Row = Tuple[str, List[str], str]                              # name, what is wrong, a remark
@@ -49,8 +52,10 @@ def joints(tell: Tell, _: argparse.Namespace) -> build.Joined:
     joined = build.Plain().joined()
     # In this build the stand-in brings the Wi-Fi functions itself (the invented radio), and the
     # proof rightly calls that a hole. With the real library, in the step "real", it must not.
+    # The same goes for the words of the temperature sensor (SENS).
     bad = [line.strip() for line in joined.said.splitlines() if line.strip().startswith("OPEN")
-           and not (" esp_wifi_" in line and "brings its own function of this name" in line)]
+           and not (" esp_wifi_" in line and "brings its own function of this name" in line)
+           and not line.strip().endswith("part asks the system for: SENS")]
     if joined.code not in (0, 1):
         bad = joined.said.strip().splitlines()
     if not joined.untouched:
@@ -72,19 +77,32 @@ def real(tell: Tell, _: argparse.Namespace) -> None:
          "linked and looked through, not run")
 
 
+def ways(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
+    for kind, frames in way.usual().items():
+        w = way.of(joined.folder, frames)
+        tell(f"no waiting for the flash: {kind}", [f"runs in the flash: {n}" for n in w.in_flash],
+             f"{w.frames} frames, {w.instructions[0]} instructions, at most {w.instructions[1]}; "
+             f"lines of flash {w.flash_lines[0]}, at most {w.flash_lines[1]}")
+
+
 def comparison(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None:
     plain, other = build.picture(joined.plain), build.picture(joined.folder)
     every = scenes()
-    for name in QUICK if asked.quick else every:
+
+    def look(name: str) -> Row:
         from_ = time.monotonic()
         try:
             v = compare.compare(plain, other, every[name])
-            ours = v.joined.ours if v.joined else []
-            tell(f"compared: {name}", v.bad,
-                 f"{len(v.plain.out) if v.plain else 0} bytes the same, {len(ours)} lines of the "
-                 f"addition, {time.monotonic() - from_:.0f} s")
         except chip.NoStart as fault:
-            tell(f"compared: {name}", [str(fault)], "")
+            return f"compared: {name}", [str(fault)], ""
+        ours = v.joined.ours if v.joined else []
+        return (f"compared: {name}", v.bad,
+                f"{len(v.plain.out) if v.plain else 0} bytes the same, {len(ours)} lines of the "
+                f"addition, {time.monotonic() - from_:.0f} s")
+
+    with ThreadPoolExecutor(asked.beside) as side_by_side:
+        for row in side_by_side.map(look, QUICK if asked.quick else every):
+            tell(*row)
     v = faults.impatient(joined)
     tell("compared: old writes that do not wait for us", v.bad,
          f"{len(v.joined.ours)} lines of the addition")
@@ -125,12 +143,13 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--faults", action="store_true")
     parser.add_argument("--long", type=float, nargs="?", const=60.0, default=0.0, metavar="MINUTES")
+    parser.add_argument("--beside", type=int, default=2, metavar="N")
     parser.add_argument("steps", nargs="*", metavar="STEP")
     asked = parser.parse_args()
     steps: Dict[str, Callable] = {
-        "host": host, "joints": joints, "real": real, "compare": comparison, "room": rooms,
-        "restarts": starts, "faults": planted, "soak": endurance}
-    wanted = asked.steps or ["host", "joints", "real", "compare", "room", "restarts"]
+        "host": host, "joints": joints, "real": real, "way": ways, "compare": comparison,
+        "room": rooms, "restarts": starts, "faults": planted, "soak": endurance}
+    wanted = asked.steps or ["host", "joints", "real", "way", "compare", "room", "restarts"]
     wanted += ["faults"] * (asked.faults and "faults" not in wanted)
     wanted += ["soak"] * (bool(asked.long) and "soak" not in wanted)
     asked.long = asked.long or 60.0

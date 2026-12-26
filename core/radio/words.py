@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, List, Mapping, NamedTuple, Optional
 
+from core.radio import heat
 from core.radio.files import number
 from core.radio.protocol import text
 
@@ -22,7 +23,7 @@ def signal_word(dbm: Optional[int]) -> str:
 
 class Alarm(NamedTuple):
     part: str                              # the feature that knows more
-    kind: str                              # attack | jam | door | second | silent
+    kind: str                              # attack | jam | door | second | hot | silent
     level: str                             # bad | warn
     title: str                             # the feature's own words
     name: str                              # our name of the device (door), else ""
@@ -35,7 +36,7 @@ def alarms(parts: Mapping[str, Any], now: float, board: Any = None) -> List[Alar
     panel's pages and the dashboard's bar. ``parts`` and ``board`` as in ``client.Live``, of a
     moment ago: whoever has nothing fresh passes {}."""
     return [*_cases(parts, now, "disconnect"), *_jam(parts), *_doors(parts, now),
-            *_cases(parts, now, "second"), *_silent(parts, now, board)]
+            *_cases(parts, now, "second"), *_hot(now, board), *_silent(parts, now, board)]
 
 
 def needs_look(key: str, view: Any) -> bool:
@@ -81,6 +82,17 @@ def _doors(parts: Any, now: float) -> List[Alarm]:
                           text(whose.get("name")), number(d.get("first"), last),
                           None if d.get("now") is True else last)]
     return []
+
+
+def _hot(now: float, board: Any) -> List[Alarm]:
+    """``board.temp`` is only there while the board's last word about it is fresh, and
+    ``hot_since`` until it has really cooled down."""
+    temp = number(board.get("temp")) if isinstance(board, dict) else None
+    if temp is None or temp < heat.COOLED or \
+            temp < heat.HOT and number(board.get("hot_since")) is None:
+        return []
+    return [Alarm("guard", "hot", "warn", "The sensor board is hot", "",
+                  number(board.get("hot_since"), now), None)]
 
 
 def _silent(parts: Any, now: float, board: Any) -> List[Alarm]:

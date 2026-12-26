@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""What the graphs show: how busy the processor is, its temperature, the memory in use, and what
-goes over the network and to the disk.
+"""What the graphs show: how busy the processor is, its temperature, the memory in use, what
+goes over the network and to the disk, and what the sensor board says of itself.
 
 It is measured every two seconds, whatever the panel shows, and every second while a graph is on
 the screen. So a graph has its past when it is opened. For each length of time that a graph can
@@ -12,11 +12,13 @@ from __future__ import annotations
 import os
 from collections import deque
 from pathlib import Path
-from typing import Deque, Dict, Optional, Tuple
+from typing import Callable, Deque, Dict, Mapping, Optional, Tuple
 
 from core.provisioning_iface import SYS_NET
+from core.radio.files import number
 from core.resources import read_resources
 from display.facts import Facts, Source
+from display.facts_radio import heard
 from display.model import COLUMNS, HOLE_S, SPANS, Live, Slot
 
 STAT = Path("/proc/stat")
@@ -24,6 +26,8 @@ DEVICES = Path("/sys/dev/block")
 PAGES = ("system", "live")
 SOONEST_S = .5                                  # over less time than this a rate says little
 SECTOR = 512                                    # bytes; the kernel always counts in these
+BOARD = {"board": "temp", "frames": "frames_s"}     # a graph's name, and the engine's name for it
+BOARD_S = 2.0                                   # the engine's file is not read more often for it
 
 
 def _numbers(path: Path) -> Tuple[int, ...]:
@@ -69,13 +73,16 @@ class Recorder:
         self.now: Dict[str, float] = {}
         self.cores: Tuple[float, ...] = ()
         self.memory: Optional[Tuple[int, int]] = None
+        self.board: Dict[str, float] = {}       # what the sensor board said last ...
+        self.asked: Optional[float] = None      # ... and when that was read
         # a few more than are shown: a hole at the left edge is closed with them
         self.slots: Dict[int, Deque[Slot]] = {step: deque(maxlen=COLUMNS + HOLE_S)
                                               for step in SPANS}
         self._sums: Dict[int, dict] = {step: {} for step in SPANS}
         self.newest = self.shown = Live()       # shown: what the pages were given last
 
-    def look(self, t: float, interface: str) -> None:
+    def look(self, t: float, interface: str, board: Callable[[], Mapping[str, object]]) -> None:
+        """``board``: reads what the engine knows of the sensor board."""
         if self.at is not None and t - self.at < SOONEST_S:
             return
         said = read_resources(cpu_interval=0)
@@ -83,6 +90,11 @@ class Recorder:
             ("temperature", said["temp_c"]),
             ("memory", said["mem_percent"] and said["mem_percent"] / 100)) if value is not None}
         self.memory = (said["mem_used"], said["mem_total"]) if "memory" in self.now else None
+        if self.asked is None or t - self.asked >= BOARD_S:
+            self.asked, said = t, board()
+            self.board = {name: float(value) for name, field in BOARD.items()
+                          if (value := number(said.get(field))) is not None}
+        self.now.update(self.board)
         self._busy()
         self._rates(t, interface)
         self.at = t
@@ -133,13 +145,19 @@ class Recorder:
                                        for name, (low, total, times, high) in sums.items()}))
 
 
+def _board(facts: Facts) -> Mapping[str, object]:
+    now = heard(facts)
+    return now.board if now.fresh else {}
+
+
 def read_live(facts: Facts) -> dict:
     """What it returns only changes while somebody can see it: with every change the panel draws
     a picture."""
     if "live" not in facts.cache:
         facts.cache["live"] = Recorder(disk_file(facts.config.root))
     recorder = facts.cache["live"]
-    recorder.look(facts.clock(), facts.values("network").get("interface", ""))
+    recorder.look(facts.clock(), facts.values("network").get("interface", ""),
+                  lambda: _board(facts))
     if facts.page in PAGES:
         recorder.shown = recorder.newest
     return {"live": recorder.shown}

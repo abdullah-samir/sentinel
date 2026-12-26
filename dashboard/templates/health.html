@@ -6,7 +6,7 @@
 {% if updates.reload %}<noscript><meta http-equiv="refresh" content="{{ updates.reload }}"></noscript>{% endif %}
 {% endblock %}
 {% macro meter(key, label, m) %}
-  <div class="card" data-meter="{{ key }}">
+  <div class="card" data-meter="{{ key }}"{{ ' hidden' if not m }}>
     <div class="l">{{ label }}</div><div class="n">{{ m.value }}</div><p>{{ m.note }}</p>
     <div class="bar" data-level="{{ m.level }}" role="meter" aria-label="{{ label }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ m.pct }}"><i style="width:{{ m.pct }}%"></i></div>
   </div>
@@ -16,6 +16,7 @@
 <div class="meters" id="meters">
   {{ meter('cpu', 'Processor', meters.cpu) }}
   {{ meter('temp', 'Temperature', meters.temp) }}
+  {{ meter('board', 'Sensor board', meters.board or {}) }}
   {{ meter('mem', 'Memory', meters.mem) }}
   {{ meter('disk', 'Storage', meters.disk) }}
 </div>

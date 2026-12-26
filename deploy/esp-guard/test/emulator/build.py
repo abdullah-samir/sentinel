@@ -152,8 +152,7 @@ class Plain:
         words = list(self.commands["link"])
         words[0] = str(TOOLS / words[0])
         words[words.index("-o") + 1] = str(to / "firmware.elf")
-        words = [f"-Wl,-Map={to / 'firmware.map'}" if w.startswith("-Wl,-Map=") else w
-                 for w in words]
+        words[words.index("-Wl,--Map") + 1] = str(to / "firmware.map")
         words += [f"-Wl,--wrap={n}" for n in wrapped] + [str(o) for o in objects]
         run(words, to / "link.log", cwd=STANDIN)
         return to / "firmware.elf"

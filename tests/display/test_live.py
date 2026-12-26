@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
+from core.radio import files, heat
 from display import facts_live as V
 from display import graphs, preview, widgets, words
 from display.facts import Facts, Source
 from display.gfx import CARD, CYAN, DANGER, INK, WARN, Canvas
 from display.model import COLUMNS, HOLE_S, SPANS, Dropout, Live, Service, Slot, System
 from display.pages import Clock, Layout, View, compose, discover
-from display.preview_live import LIVE, recorded
+from display.preview_live import BOARD, LIVE, recorded
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_pages import check, edges, everything_written
 
@@ -164,6 +166,52 @@ def test_the_disk_is_counted_as_a_whole(tmp_path, monkeypatch, whole):
     assert V.disk_file(tmp_path / "gone") is None
     monkeypatch.setattr(V, "DEVICES", tmp_path / "nowhere")
     assert V.disk_file(tmp_path) is None
+
+
+# --------------------------------------------------------------------------- #
+# what the sensor board says of itself
+# --------------------------------------------------------------------------- #
+def says(pi, **board):
+    """The engine in the dashboard has written this about the board."""
+    folder = files.make_live(pi.config)
+    files.write_json(folder / "live.json", {"at": time.time(), "pid": os.getpid(), "parts": {},
+                                            "board": {"open": True, **board}})
+
+
+def test_the_temperature_of_the_board_and_the_wifi_heard_are_recorded_like_the_rest(pi):
+    assert not {"board", "frames"} & set(pi.look().now)         # no engine
+    says(pi, temp=53, frames_s=211.6)
+    live = pi.look(2)
+    assert (live.now["board"], live.now["frames"]) == (53, 211.6)
+    says(pi, temp=None, frames_s=0)                             # without the radio addition
+    live = pi.look(2)
+    assert "board" not in live.now and live.now["frames"] == 0
+    assert live.spans[1][-2].values["board"] == (53, 53, 53)
+    assert "board" not in live.spans[1][-1].values
+
+
+def test_the_file_of_the_engine_is_read_every_two_seconds_at_most(pi, monkeypatch):
+    says(pi, temp=53)
+    read, real = [], V._board
+    monkeypatch.setattr(V, "_board", lambda facts: read.append(pi.t) or real(facts))
+    for _ in range(20):
+        assert pi.look(1).now["board"] == 53                    # in between it is still known
+    assert len(read) == 10
+
+
+@pytest.mark.parametrize("board", [{"temp": "53", "frames_s": [1]}, {"temp": True},
+                                   {"temp": 10**400, "frames_s": None}, {}])
+def test_damaged_words_about_the_board_are_not_numbers(pi, board):
+    says(pi, **board)
+    assert not {"board", "frames"} & set(pi.look(2).now) and not pi.facts.model().failed
+
+
+def test_an_engine_that_is_gone_says_nothing_about_the_board(pi):
+    says(pi, temp=53)
+    folder = files.live_dir(pi.config)
+    files.write_json(folder / "live.json", {**files.read_json(folder / "live.json"),
+                                            "at": time.time() - 60})
+    assert "board" not in pi.look(2).now
 
 
 # --------------------------------------------------------------------------- #
@@ -415,14 +463,21 @@ def test_the_sheet_keeps_everything_in_its_box(kind, name):
 
 @pytest.mark.parametrize("name, value", [
     ("processor", .004), ("processor", 1.0), ("memory", .97), ("temperature", 105.0),
-    ("temperature", -5.0),
+    ("temperature", -5.0), ("board", -3.0), ("board", -20.0), ("board", 53.0), ("board", 101.0),
+    ("frames", 0.0), ("frames", 4800.0), ("frames", 9999.6), ("frames", 98765.0),
     *((name, value) for name in ("received", "sent", "disk")
       for value in (0, 349_000, 999_000, 9.9e6, 118e6, 480e6, 1.2e9))])
 def test_every_value_is_shown_whole(name, value):
     """Half a number is worse than none."""
     kind, m = graphs.BY_NAME[name], replace(MODEL, live=every(value))
-    for page in ("live", "system") if name in ("processor", "memory", "temperature") else ("live",):
-        assert f"| {kind.words(value)}" in everything_written(PAGES[page], m)
+    alone = replace(MODEL, live=recorded(lambda t: {
+        k: value for k in graphs.BY_NAME if k not in V.BOARD}))
+    assert f"| {kind.words(value)}" in everything_written(PAGES["live"], m)
+    if name in ("processor", "memory", "temperature", "board"):
+        short = kind.words(value).replace(" °C", "°")
+        assert f"| {short}" in everything_written(PAGES["system"], m)
+    if name in ("processor", "memory", "temperature"):
+        assert f"| {kind.words(value)}" in everything_written(PAGES["system"], alone)
     frame = graphs.GraphSheet(kind).draw(m, CLOCK, 0.0)
     said = [what for c in frame.canvases for what, _, _ in c.ink if what.startswith("text")]
     assert f"text {kind.words(value)!r}" in said and not any("…" in s for s in said)
@@ -468,9 +523,47 @@ def test_heat_and_a_full_memory_are_in_colour():
     assert graphs._now(graphs.BY_NAME["processor"], 1.0)[2] == CYAN     # work is no fault
 
 
+def test_the_board_has_its_own_scale_and_the_colours_of_the_one_rule():
+    kind = graphs.BY_NAME["board"]
+    assert (kind.mark, kind.colour(heat.HOT), kind.colour(heat.WARM)) == (heat.HOT, DANGER, WARN)
+    assert kind.colour(heat.WARM - 1) == INK and kind.scale(101) > heat.HOT
+    assert (kind.low, kind.scale(0)) != (graphs.BY_NAME["temperature"].low, 90)
+
+
+@pytest.mark.parametrize("highest, top", [(0, 100), (212, 500), (4800, 5000), (12_400, 20_000)])
+def test_the_scale_of_the_wifi_heard_begins_smaller_than_that_of_a_rate(highest, top):
+    assert graphs.BY_NAME["frames"].scale(highest) == top
+
+
+@pytest.mark.parametrize("value, said", [(0.0, "0/s"), (211.6, "212/s"), (4800, "4,800/s"),
+                                         (9999.6, "10k/s"), (12_400, "12.4k/s")])
+def test_the_wifi_heard_in_words(value, said):
+    assert graphs.BY_NAME["frames"].words(value) == said
+
+
+def test_cards_about_the_board_are_only_there_when_there_is_or_was_a_value():
+    def names(live):
+        return [b.name for b in PAGES["live"].blocks(replace(MODEL, live=live), CLOCK)]
+    assert not {"board", "frames"} & set(names(LIVE)) and names(Live()) == names(LIVE)
+    assert {"board", "frames"} <= set(names(BOARD))
+    was = replace(BOARD, now={k: v for k, v in BOARD.now.items() if k not in V.BOARD})
+    assert names(was) == names(BOARD)
+    assert "frames" in names(Live({"frames": 0.0})) and "board" not in names(Live({"frames": 0.0}))
+
+
+def test_system_has_a_fourth_graph_when_the_temperature_of_the_board_is_known():
+    text = everything_written(PAGES["system"], replace(MODEL, live=BOARD))
+    assert "CPU | " in text and "| Pi | 62° | ESP | 53° |" in text and "Temp" not in text
+    was = replace(BOARD, now={k: v for k, v in BOARD.now.items() if k != "board"})
+    text = everything_written(PAGES["system"], replace(MODEL, live=was))
+    assert "| Temp | 62 °C | Mem | 38% |" in text and "ESP" not in text
+    blocks = [graphs.small(replace(MODEL, live=live)) for live in (LIVE, BOARD)]
+    assert blocks[0].height == blocks[1].height and blocks[0].rows == blocks[1].rows
+
+
 def test_the_colour_belongs_to_the_number_that_is_written():
     """Else "80 °C" would be amber now and red a second later."""
-    for name, step in (("temperature", 1), ("memory", .01)):
+    for name, step in (("temperature", 1), ("memory", .01), ("board", 1)):
         seen = {}
         for tenth in range(600, 1050):
             said, colour, _ = graphs._now(graphs.BY_NAME[name], tenth * step / 10)
@@ -519,4 +612,5 @@ def test_the_idle_screen_does_not_care(config):
 
 
 def test_the_preview_has_everything_the_recorder_has():
-    assert set(LIVE.now) == set(graphs.BY_NAME) and set(LIVE.spans) == set(SPANS)
+    assert set(BOARD.now) == set(graphs.BY_NAME) and set(LIVE.spans) == set(SPANS)
+    assert set(BOARD.now) - set(LIVE.now) == {"board", "frames"} == set(V.BOARD)

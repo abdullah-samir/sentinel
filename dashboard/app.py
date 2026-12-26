@@ -642,7 +642,8 @@ def create_app(core_config: Optional[Config] = None,
                 return login_redirect()
             state = readiness_mod.system_health(core_config)
             return render("health.html", request, nav_active="health",
-                          meters=health_mod.meters(read_resources()),
+                          meters=health_mod.meters(read_resources(),
+                                                   radio_shown.warmth(radio_now())),
                           services=health_mod.services(
                               state["tunnel_active"], prov_disc.service_status(core_config),
                               prov_disc.unit_states(health_mod.UNITS),
@@ -932,7 +933,7 @@ def create_app(core_config: Optional[Config] = None,
     def api_health_meters(request: Request):
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse(health_mod.meters(read_resources()),
+        return JSONResponse(health_mod.meters(read_resources(), radio_shown.warmth(radio_now())),
                             headers={"Cache-Control": "no-store"})
 
     # --- updates of the tools and of the downloaded data ------------------
@@ -997,11 +998,14 @@ def create_app(core_config: Optional[Config] = None,
     @app.get("/api/resources")
     def api_resources(request: Request):
         """Live appliance resource snapshot (CPU/mem/temp/load/disk) — polled by the
-        live run page so a heavy scan's pressure on the Pi is visible as it runs."""
+        live run page so a heavy scan's pressure on the Pi is visible as it runs. With the
+        temperature of the sensor board, None while it is not known."""
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
-            return JSONResponse(read_resources())
+            warmth = radio_shown.warmth(radio_now()) or {}
+            return JSONResponse({**read_resources(), "board_temp_c": warmth.get("c"),
+                                 "board_temp_level": warmth.get("level", "")})
         except Exception:  # noqa: BLE001 — monitoring must never 500
             return JSONResponse({})
 
@@ -1573,7 +1577,7 @@ def create_app(core_config: Optional[Config] = None,
         return render("esp.html", request, nav_active="esp",
                       esp=esp_mod.esp_panel(core_config, app.state.esp_bridge, radio_now(),
                                             getattr(app.state.radio, "home", None)),
-                      radio_on=radio_now()["running"],
+                      radio_on=radio_now()["running"], warmth=radio_shown.warmth(radio_now()),
                       can_run=("esp_monitor" in wfs) and not dash_config.readonly,
                       active=active_run())
 
@@ -1593,6 +1597,7 @@ def create_app(core_config: Optional[Config] = None,
             # per-field merge (esp_control.merge_panel) to live frames.
             "panel": esp_control_mod.scanner_panel(bridge.latest_result("status_result")),
             "alive": alive,
+            "warmth": radio_shown.warmth(radio_now()),
         }
         # Always render the full page; the toggle reflects `bridge_enabled` and the
         # command controls are live only when the bridge is on (never a dead end).
@@ -1673,7 +1678,8 @@ def create_app(core_config: Optional[Config] = None,
 
         return StreamingResponse(
             _relay(request, esp_control_mod.esp_stream_events(
-                app.state.esp_bridge, said=judge if app.state.radio is not None else None)),
+                app.state.esp_bridge, said=judge if app.state.radio is not None else None,
+                warmth=lambda: radio_shown.warmth(radio_now()))),
             media_type="text/event-stream", headers=headers)
 
     # --- the radio features (dashboard/radio.py, core/radio) ----------------
@@ -1683,6 +1689,7 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         live = radio_now()
         return render("radio.html", request, nav_active="radio", live=live,
+                      warmth=radio_shown.warmth(live),
                       sections=radio_mod.sections(live))
 
     @app.get("/api/radio")

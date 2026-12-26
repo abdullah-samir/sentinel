@@ -24,6 +24,7 @@ WIFI, WIFI_11 = Label("wifi", SURE, 28, 46, 6), Label("wifi", LIKELY, 53, 71, 11
 BEACONS, MUSIC = Label("beacons", LIKELY, 2, 80), Label("hopping", MAYBE, 2, 80)
 OVEN, STEADY = Label("oven", MAYBE, 40, 75), Label("steady", LIKELY, 51, 53)
 UNKNOWN = Label("unknown", MAYBE, 10, 16)
+CLOSER, SLOWER = air_words.PACE["oven"], air_words.PACE["lost"]
 
 
 # --------------------------------------------------------------------------- #
@@ -67,18 +68,37 @@ def rows(*parts: Tuple[int, Optional[Callable[[int], float]]]) -> List[str]:
             for seconds, air in parts for _ in range(seconds)]
 
 
+def looks(*parts: Tuple[int, Optional[Callable[[int], float]]], beat: Sequence[int] = ()
+          ) -> List[str]:
+    """The same for the picture that runs: ``(tenths of a second, air)``, one look of each radio
+    in a row. ``beat``: these MHz are only busy in one half of each wave of the mains, as with an
+    oven; a look goes through the band in 47.5 ms, so in a row they are stripes."""
+    rng = random.Random(11)
+
+    def busy(tenth: int, air: Callable[[int], float], mhz: int, side: int) -> bool:
+        wave = (5.32 * tenth + mhz * .0275 + side * .4) % 1
+        return rng.random() < air(mhz) + (.9 if mhz in beat and wave < .5 else 0)
+
+    def row(tenth: int, air: Callable[[int], float]) -> str:
+        return "".join("0AK"[busy(tenth, air, mhz, 0) + busy(tenth, air, mhz, 1)]
+                       if 1 <= mhz <= 80 else NOT_HEARD for mhz in range(84))
+    airs = [air for tenths, air in parts for _ in range(tenths)]
+    return [row(i, air) if air else "" for i, air in enumerate(airs)]
+
+
 # --------------------------------------------------------------------------- #
 # what the engine shows
 # --------------------------------------------------------------------------- #
 def running(*found: Label, reason: str = "", new: Optional[Tuple[int, int]] = None,
-            own: Optional[int] = 6, signals: bool = False) -> dict:
+            own: Optional[int] = 6, signals: bool = False, note: str = "") -> dict:
     """``reason``: a word of air_rules.verdict, "few" while it is too early for names."""
     labels = air_words.shown(found, own, new, linked=own)
     return {"state": "ok", "why": "", "headline": air_words.headline(labels, reason, signals),
             "level": air_words.level(reason), "at": 1.0, "active": True, "ended": "",
             "own_channel": own, "labels": labels,
             "say": air_words.say(reason, bool(labels), new is not None, signals),
-            "example": None, "examples": [], "model": None, "note": ""}
+            "example": None, "examples": [], "model": None, "note": "",
+            "pace_note": note}
 
 
 def still(reason: str, ended: str = "", **more) -> dict:
@@ -88,14 +108,34 @@ def still(reason: str, ended: str = "", **more) -> dict:
             "active": state != "off", "ended": ended, **more}
 
 
-def model(base: Model, v: dict, heard: Sequence[str] = (), names_in: int = 0) -> Model:
-    pulse = {"rows": list(heard), "start": "", "names_in": names_in, "example_left": None}
+def model(base: Model, v: dict, heard: Sequence[str] = (), names_in: int = 0,
+          flow: Sequence[str] = (), pace: str = "") -> Model:
+    """``flow``: the tenths of a second, when the board looks that often."""
+    pulse = {"rows": list(heard), "start": "", "names_in": names_in, "example_left": None,
+             "flow": {"n": 17982345, "ms": 100, "rows": list(flow)}, "rate": 9.4 if flow else 1.0,
+             "pace": pace or ("fast" if flow else "slow")}
     return replace(base, radio=RadioNow(True, "", BOARD, {"air": v}, {"air": pulse}))
 
 
 USUAL, WITH_OVEN = rows((40, evening)), rows((8, oven), (32, evening))
 LOUD, SILENCE = rows((40, download)), rows((40, nothing))
+CALM = looks((120, evening))
 STATES = {
+    "running": (running(WIFI, BEACONS), USUAL, 0, CALM),
+    "running-first-second": (running(reason="few"), USUAL[:1], 14, CALM[:9]),
+    "running-microwave": (running(WIFI, BEACONS, OVEN), WITH_OVEN, 0,
+                          looks((120, evening), beat=range(44, 71))),
+    "running-looks-closer": (running(WIFI, BEACONS, note=CLOSER), WITH_OVEN, 0,
+                             looks((120, evening), beat=range(44, 71)), "close"),
+    "slower": (running(WIFI, BEACONS, note=SLOWER), USUAL),
+    "running-slower": (running(reason="full", note=air_words.PACE["full"]), rows((40, full)), 0,
+                       rows((120, full)), "close"),
+    "running-download": (running(WIFI, WIFI_11, BEACONS), rows((6, download), (34, evening)), 0,
+                         looks((22, download), (98, evening))),
+    "running-music": (running(WIFI, BEACONS, MUSIC), rows((40, music)), 0, looks((120, music))),
+    "running-with-gaps": (running(WIFI, BEACONS), USUAL, 0,
+                          looks((6, evening), (5, None), (14, evening), (2, None), (93, evening))),
+    "running-band-full": (running(reason="full"), rows((40, full)), 0, looks((120, full))),
     "starting": (running(reason="few"), [], 14),
     "first-rows": (running(reason="few"), USUAL[:5], 9),
     "ordinary-day": (running(WIFI, BEACONS), USUAL),
@@ -170,7 +210,8 @@ def add(show, over) -> None:
     over("radio-air-microwave-end", rest, shown["microwave"])
     for i, offset in enumerate((0, 90, 180, 999), 1):
         over(f"radio-air-explain-{i}", lambda at=offset: explained(at), shown["microwave"])
-    for name in ("music", "starting", "band-full", "one-radio-silent", "scan"):
+    for name in ("music", "starting", "band-full", "one-radio-silent", "scan", "running",
+                 "running-looks-closer", "slower"):
         over(f"radio-air-explain-{name}", explained, shown[name])
     for name in ("not-started", "microwave", "radios-deaf"):
         show(f"radio-air-row-{name}", "radio", shown[name])

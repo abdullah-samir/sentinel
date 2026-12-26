@@ -73,6 +73,7 @@
     <span>RAM <strong id="r-mem">—</strong></span>
     <span>load <strong id="r-load">—</strong></span>
     <span>disk <strong id="r-disk">—</strong></span>
+    <span id="r-board" title="Inside the chip of the sensor board" hidden>Sensor board <strong id="r-board-temp"></strong></span>
   </div>
   <ul id="steplist" aria-label="Steps of this scan"></ul>
 </div>
@@ -253,6 +254,11 @@
         var t=document.getElementById('r-temp');
         if(t) t.style.color = (d.temp_c!=null && d.temp_c>=75) ? 'var(--red,#ff6b6b)'
                             : (d.temp_c!=null && d.temp_c>=65) ? 'var(--orange,#e0a030)' : '';
+        var board=document.getElementById('r-board'), b=document.getElementById('r-board-temp');
+        board.hidden=d.board_temp_c==null;       // not known: nothing is shown
+        b.textContent=d.board_temp_c+'°C';
+        b.style.color=d.board_temp_level==='hot' ? 'var(--danger)'
+                     :d.board_temp_level==='warm' ? 'var(--warn)' : '';
         var c=document.getElementById('r-cpu');
         if(c) c.style.color = (d.cpu_percent!=null && d.cpu_percent>=90) ? 'var(--orange,#e0a030)' : '';
       }).catch(function(){});

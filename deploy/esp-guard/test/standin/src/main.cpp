@@ -226,7 +226,13 @@ void answer(char* line) {
   else if (c == "flood") { airFlood(a, b); say("ack", "flood", a); }   // frames while all talks
   else if (c == "play") { airPlay(a); say("ack", "play", a); }
   else if (c == "wait") { while (airBusy()) delay(5); delay(20); say("ack", "wait", a); }
-  else if (c == "wifi" && n > 1) {
+  else if (c == "heat") { airWarmth(a); say("ack", "heat", a); }
+  else if (c == "warm") {             // the old program reads the temperature itself
+    const float warm = temperatureRead();
+    lock();
+    out.print("{\"t\":\"warm\",\"c\":"); out.print(warm, 2); out.print("}"); out.end();
+    unlock();
+  } else if (c == "wifi" && n > 1) {
     char text[120]; radioDo(w[1], n > 2 ? strtoul(w[2], nullptr, 0) : 0, text, sizeof text);
     lock(); out.print("{\"t\":\"wifi\","); out.print(text); out.print("}"); out.end(); unlock();
   } else if (c == "rest") restUntil = millis() + a;       // answers when this time is over
@@ -354,6 +360,7 @@ void turn() {
 
 void setup() {
   readScene();
+  airWarmth(53);
   if (scene.read == 'q') {            // no Arduino on this line at all
     const uart_config_t c = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,

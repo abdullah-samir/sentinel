@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.hardware.base import ButtonBackend, ButtonEvent, DisplayBackend
 from core.hardware.st7735 import CASET, CHUNK, HEIGHT, RAMWR, RASET, WIDTH
-from display.app import App
+from display.app import NEWS_S, App
 from display.keys import KEYS, save_mapping
 from display.model import UP, Hotspot, Model, Scan, System
 from display.preview_scan import PRESETS
@@ -252,9 +252,11 @@ class Rig:
 
     # --- everything else ------------------------------------------------------
     def facts_are(self, **changes):
+        """New data has arrived, and the picture that comes of it is there."""
         self.facts.value = replace(self.facts.value, **changes)
         self.app.news()
-        self.app.step()
+        if self.app.step() < NEWS_S + .01:  # not sooner than so long after the one before
+            self.wait(NEWS_S + .01)
 
     def finish_job(self):
         """Run the worker's job to its end, as its thread would."""

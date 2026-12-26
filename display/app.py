@@ -37,7 +37,9 @@ SPLASH_S = 10.0                             # the longest the first picture wait
 OUTCOME_S = 1800.0                          # how long the Scan page tells how a scan ended
 HOLD_FPS = 20.0
 RETRY_S = 2.0                               # after the screen did not take a picture
-STOP = object()
+NEWS_S = .1                                 # new data alone brings no more than ten pictures a
+                                            # second; a key does not wait for that
+STOP, NEWS = object(), object()
 
 
 AWAKE_S = 20.0                              # between two looks whether a sheet keeps the light on
@@ -101,9 +103,11 @@ class App:
         self._ran = ""                      # the scan that was running when last looked at
         self._asked: Optional[Request] = None           # what the plan is being made for
         self._logged: set = set()
-        self._dirty = True
+        self._dirty = True                  # something else must be on the screen, at once ...
+        self._new = False                   # ... or there is new data, which can wait a moment
         self._signs: Optional[tuple] = None             # what the idle screen shows, see rests()
         self._next_frame = 0.0
+        self._shown_at = -NEWS_S            # when the last picture was begun
 
     # ----------------------------------------------------------------------- #
     # the loop
@@ -127,7 +131,8 @@ class App:
             self.handle(self.queue.get())
         t = self.clock()
         self.tick(t)
-        if t >= self._next_frame or self._dirty and not self.rests():
+        new = self._dirty or self._new and t >= self._shown_at + NEWS_S
+        if t >= self._next_frame or new and not self.rests():
             self.show(t)
         return self.idle_time(self.clock())
 
@@ -137,7 +142,12 @@ class App:
 
     def handle(self, item) -> None:
         """One thing from the queue."""
-        if item is STOP:
+        if item is NEWS:
+            self._guarded(self._news)
+            if not self.asleep:
+                self._new = True
+                return
+        elif item is STOP:
             self.stopping = True
         elif isinstance(item, ButtonEvent):
             self._button(item)
@@ -147,7 +157,7 @@ class App:
 
     def news(self) -> None:
         """For :class:`Facts`: there is new data. Called on its thread."""
-        self.queue.put(self._news)
+        self.queue.put(NEWS)
 
     def _news(self) -> None:
         m = self.facts.model()
@@ -197,6 +207,8 @@ class App:
     def idle_time(self, t: float) -> float:
         """How long the loop may sleep. Whatever is due wakes it, and so does the queue."""
         due = [self._next_frame]
+        if self._new:
+            due.append(self._shown_at + NEWS_S)
         if self._hold is not None:
             due.append(self._hold.since + self._hold.need)
         if self.overlay is not None and self.overlay.quiet_s is not None:
@@ -237,7 +249,8 @@ class App:
 
     def show(self, t: float) -> None:
         """Draw, send what changed, and plan the next picture."""
-        self._dirty = False
+        self._dirty = self._new = False
+        self._shown_at = t
         shown = self.sheet.shows if self.sheet else ""
         self.facts.look_at("" if self.asleep else shown or self.page.name, self.asleep)
         if self._slide is not None and t - self._slide[1] > SLIDE_S:

@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import display
 from core import device_names, mgmt_ap, provisioning, provisioning_iface
@@ -369,7 +369,8 @@ class Source:
     every: float                                # seconds between two looks
     asleep: float                               # ... while the idle screen is up
     pages: Tuple[str, ...] = ()                 # the pages that show it
-    open: float = 0.0                           # ... while one of those is open
+    # ... while one of those is open; a function when that depends on what is seen there
+    open: Union[float, Callable[["Facts"], float]] = 0.0
     late: bool = False                          # may take seconds: the first picture does not
                                                 # wait for it, and Model.late names it till then
     direct: bool = False                        # its values are fields of the model
@@ -487,7 +488,9 @@ class Facts:
             return 1.0
         if self._asleep:
             return source.asleep
-        return source.open if self._page in source.pages else source.every
+        if self._page not in source.pages:
+            return source.every
+        return source.open(self) if callable(source.open) else source.open
 
     def _next(self, source: Source) -> float:
         """When it is due. ``due`` holds the time of the last look."""

@@ -1,5 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Live: how busy the Pi is, as graphs that move while one looks at them."""
+"""Live: how busy the Pi is and what its sensor board says of itself, as graphs that move while
+one looks at them."""
 from __future__ import annotations
 
 from typing import List, Optional
@@ -21,4 +22,4 @@ class LivePage(Page):
         w.title_bar(c, f"{self.title}: {SPANS[1]}", place=place)
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
-        return [graphs.card(m, kind) for kind in graphs.KINDS]
+        return [graphs.card(m, kind) for kind in graphs.shown(m.live)]

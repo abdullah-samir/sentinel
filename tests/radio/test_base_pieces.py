@@ -8,7 +8,8 @@ import pytest
 
 from core import airodump, ear, esp_link, state
 from core.config import Config
-from core.radio import adapter, band, beacons, known, link, places, protocol, record, settings
+from core.radio import (adapter, band, beacons, heat, known, link, places, protocol, record,
+                        settings)
 from core.radio.presence import Presence
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, Lab, home
@@ -42,6 +43,28 @@ def test_hostile_fields_are_dropped_one_by_one():
     assert count.beacon is None and count.frames == 7      # not said is not none
 
 
+def test_ten_lines_a_second_say_what_was_heard_just_now():
+    said = protocol.parse({"t": "guard_live", "up": 65_092, "ms": 100, "m": 3, "d": 12, "c": 5,
+                           "b": 8123, "k": 1})
+    assert (said.ms, said.frames, said.bytes, said.kicks, said.uptime_ms) == (
+        100, 20, 8123, 1, 65_092)
+    assert protocol.parse({"t": "guard_live", "ms": 100, "d": -4, "b": "x"}).frames == 0
+    assert protocol.parse({"t": "guard_live", "m": 3}) is None      # over which time?
+    assert "guard_live" in esp_link.PASSING                         # never on the card
+
+
+@pytest.mark.parametrize("value, seen", [(53, 53), (-3, -3), (125, 125), (126, None), (-273, None),
+                                         (None, None), ("53", None), (True, None), (1e400, None)])
+def test_the_temperature_of_the_chip(value, seen):
+    assert protocol.parse({"t": "guard_status", "v": 1, "temp": value}).temp == seen
+    assert protocol.parse({"t": "guard_count", "ms": 5000, "temp": value}).temp == seen
+
+
+def test_what_a_temperature_means():
+    assert [heat.level(t) for t in (None, "hot", True, -5, 53, 74.9, 75, 89, 90, 125)] == [
+        "", "", "", "ok", "ok", "ok", "warm", "warm", "hot", "hot"]
+
+
 def test_a_kept_frame_is_what_the_judge_reads():
     from core import deauth
     air = sim.Air()
@@ -59,6 +82,7 @@ def test_commands():
     assert protocol.command("motion", "on", sim.ROUTER.lower()) == f"guard motion on {sim.ROUTER}"
     assert protocol.is_command(f"guard motion on {sim.ROUTER}")
     assert len(f"guard motion on {sim.ROUTER}") <= 47
+    assert protocol.is_command(protocol.command("quick"))
     for wrong in (("motion", "on"), ("motion", "off", sim.ROUTER), ("on", "x"), ("scan", "5"),
                   ("track", "")):
         with pytest.raises(ValueError):

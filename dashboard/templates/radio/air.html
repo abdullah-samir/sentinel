@@ -3,7 +3,8 @@
    the features do not run it has none of its own fields. The reason, the names and the saved
    examples stand here as text. The picture itself, the numbers and all buttons need
    js/radio/air.js, which finds its places by `data-air`; without JavaScript css/radio/air.css
-   takes away what would only be an empty frame (class "air-js"). #}
+   takes away what would only be an empty frame (class "air-js"). The picture has two zones, the
+   last 10 seconds as they flow and below them the last minute; "zones" names them at its side. #}
 {% set say = v.say or {} %}{% set labels = v.labels or [] %}
 {% macro row(name, sure, about, odd=false) %}<li{% if odd %} class="odd"{% endif %}><b>{{ name }}</b><span class="pill"{{ ' hidden' if not sure }}>{{ sure }}</span><p>{{ about }}</p></li>{% endmacro %}
 <div class="air" data-air="all">
@@ -11,17 +12,20 @@
   <div class="air-js" data-air="picture"{{ ' hidden' if v.state in ('unavailable', 'error') }}>
     <div class="air-frame" data-air="frame">
       <canvas role="img" aria-label="{{ v.headline }}" data-air="canvas"></canvas>
+      <div class="air-zones" data-air="zones" aria-hidden="true"><span>Last 10 seconds</span><span>Last minute</span></div>
       <div class="air-over">
         <span class="air-chip" data-air="chip" hidden></span>
         {% if not readonly %}<button class="btn primary" type="button" data-air="show" hidden>Show the picture</button>{% endif %}
       </div>
     </div>
     <div class="air-axis" data-air="axis" aria-hidden="true"></div>
+    <p class="air-pace r-note"><b data-air="rate"></b> <span data-air="pace">{{ v.pace_note }}</span></p>
     <div class="air-key r-note">
-      <span>Newest on top, about one minute</span>
+      <span>Newest on top</span>
       <span>Heard: never <i data-of20="0"></i><i data-of20="1"></i><i data-of20="4"></i><i data-of20="10"></i><i data-of20="20"></i> always</span>
       <span><i class="air-hatch"></i> Not listened</span>
-      <span>Bars: the last 5 seconds</span>
+      <span>Bars: the last second</span>
+      <span><i class="air-peak"></i> Highest a moment ago</span>
       <span><i class="air-line"></i> Thin line: the first 20 seconds</span>
     </div>
     {% if not readonly %}<div class="r-acts"><button class="btn{{ ' off' if not v.active }}" type="button" data-air="stop">Stop</button></div>{% endif %}
@@ -33,9 +37,26 @@
       {%- for l in labels %}{{ row(l.name, l.sure, l.about) }}{% endfor %}
       {%- if say and not say.line %}{{ row(say.remark, '', say.about, v.level == 'warn') }}{% endif -%}
     </ul>
-    <p class="air-none muted" data-air="none"{{ ' hidden' if say or labels }}>{{ 'Names come after about 15 seconds of listening.' if v.state in ('ok', 'off') else 'No names now.' }}</p>
+    <p class="air-none muted" data-air="none"{{ ' hidden' if say or labels }}>{{ 'Names come after about 20 seconds of listening.' if v.state in ('ok', 'off') else 'No names now.' }}</p>
     <p class="r-note" data-air="note"{{ ' hidden' if not v.note }}>{{ v.note }}</p>
   </div>
+</div>
+{# How much Wi-Fi the board hears, flowing to the left. Only js/radio/air.js can draw it. #}
+<div class="air-heard air-js" data-air="heard" hidden>
+  <h3>Wi-Fi heard here</h3>
+  <p class="air-now"><b class="r-big" data-air="fps"></b> <span>frames a second</span> <span class="muted" data-air="bytes"></span></p>
+  <div class="air-graph">
+    <div class="air-ticks" data-air="ticks" aria-hidden="true"><span></span><span></span><span>0</span></div>
+    <div class="air-plot" data-air="plot">
+      <canvas role="img" aria-label="Frames a second in the last 30 seconds" data-air="graph"></canvas>
+      <i class="air-cross" data-air="cross" hidden></i>
+    </div>
+    <div class="air-times" aria-hidden="true"><span>30 s ago</span><span>20 s</span><span>10 s</span><span>now</span></div>
+  </div>
+  <p class="air-then r-note" data-air="then"></p>
+  <p class="r-note" data-air="coarse" hidden></p>
+  <p class="r-note" data-air="kicks" hidden><i class="air-kick"></i> Disconnect messages. Routers send some themselves.</p>
+  <p class="r-note">Frames are the small pieces in which Wi-Fi sends everything<span data-air="where"></span>.</p>
 </div>
 <noscript><p class="r-note">The moving picture needs JavaScript.</p></noscript>
 <p class="r-note">Brighter means more often, not stronger. Only strong, near senders show, and only on 2.4 GHz: a dark spot may still be in use. The names tell the kind of sender, never which device.</p>

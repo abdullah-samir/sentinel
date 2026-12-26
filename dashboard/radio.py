@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence
 
 from core.radio import KEYS, adapter
-from core.radio.engine import Engine
+from core.radio.engine import TICK, Engine, is_flow
+from core.radio.flow import newer
 from core.radio.parts import Answer, complete, discover
 from dashboard.live import sse
 
@@ -23,6 +26,7 @@ log = logging.getLogger("sentinel.dashboard.radio")
 
 _HERE = Path(__file__).parent
 ARGS_MAX = 8000                            # bytes of a request's arguments
+QUICK = 0.1                                # seconds between two looks while a picture moves
 NOT_RUNNING = "The radio features are switched off (SENTINEL_RADIO=0)."
 
 
@@ -96,33 +100,60 @@ def _shown(view: dict) -> dict:
     return {k: v for k, v in view.items() if k != "at"}
 
 
+class _Pulses:
+    """What one connection still needs of the quick values. The first one of a part is complete,
+    later ones carry what differs: of a picture that moves only the new rows, of a value that
+    has gone null. Once a second also ``{}``: still true."""
+
+    def __init__(self) -> None:
+        self._had: Dict[str, dict] = {}
+        self._told: Dict[str, float] = {}
+
+    def news(self, pulses: Dict[str, dict], now: float) -> Dict[str, dict]:
+        self._had = {k: v for k, v in self._had.items() if k in pulses}
+        out = {}
+        for key, pulse in pulses.items():
+            had = self._had.get(key)
+            new = pulse if had is None else {
+                **{k: newer(v, had.get(k)) if is_flow(v) else v
+                   for k, v in pulse.items() if k not in had or v != had[k]},
+                **{k: None for k in had if k not in pulse}}
+            if new or now - self._told.get(key, 0.0) >= 0.9:
+                out[key], self._told[key] = new, now
+            self._had[key] = pulse
+        return out
+
+
 async def stream(engine: Optional[Engine], look: Sequence[str],
                  readonly: bool = False) -> AsyncIterator[str]:
     """Server-sent events: ``live`` whenever something has changed, first with everything and
     then only with the features that differ; ``pulse`` with the quick values of the features
-    in ``look`` (those that are on the screen)."""
+    in ``look`` (those that are on the screen), see :class:`_Pulses`."""
     look = [k for k in look if k in KEYS and not (readonly and k == "motion")]
     turn = beat = -1
-    ticks, sent = 0, {}
+    looked = told = -math.inf
+    sent: Dict[str, dict] = {}
+    pulses = _Pulses()
     while True:
         if engine is None or not engine.running:
-            sent = {}
+            sent, pulses, turn, beat = {}, _Pulses(), -1, -1
             yield sse("live", snapshot(engine))
             await asyncio.sleep(5)
             continue
-        if ticks % 20 == 0:                            # every five seconds
+        mono = time.monotonic()
+        if mono - looked >= 5:
+            looked = mono
             for key in look:
                 engine.watch(key)
-        if engine.turn != turn or ticks % 40 == 0:     # ... and at least every ten, so that
-            turn = engine.turn                         # the page knows it is still connected
+        if engine.turn != turn or mono - told >= 10:   # at least every ten seconds, so that the
+            turn, told = engine.turn, mono             # page knows it is still connected
             now = snapshot(engine, readonly)
             new = {k: v for k, v in now["parts"].items() if _shown(v) != sent.get(k)}
             sent.update({k: _shown(v) for k, v in new.items()})
             yield sse("live", {**now, "parts": new})
         if engine.beat != beat:
             beat = engine.beat
-            pulses: Dict[str, dict] = {k: v for k, v in engine.pulses.items() if k in look}
-            if pulses:
-                yield sse("pulse", pulses)
-        ticks += 1
-        await asyncio.sleep(0.25)
+            news = pulses.news({k: v for k, v in engine.pulses.items() if k in look}, mono)
+            if news:
+                yield sse("pulse", news)
+        await asyncio.sleep(QUICK if engine.quick else TICK)

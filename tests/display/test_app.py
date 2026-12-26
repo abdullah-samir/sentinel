@@ -9,7 +9,7 @@ import pytest
 
 from core.hardware.base import ButtonEvent
 from display import actions, app as app_mod, overlays
-from display.app import STOP
+from display.app import NEWS_S, STOP
 from display.keys import KEYS, load_mapping
 from display.model import Model, Outcome, Plan, Request, Running
 from display.pages import Block, Page
@@ -1143,6 +1143,32 @@ def test_an_idle_page_is_drawn_once_a_minute(rig):
 # --------------------------------------------------------------------------- #
 # the real loop
 # --------------------------------------------------------------------------- #
+def test_new_data_brings_ten_pictures_a_second_at_most_and_a_key_waits_for_none(rig):
+    rig.wait(5)
+    shown = len(rig.panel.pictures)
+    for i in range(100):                                        # fifty times a second
+        rig.facts.value = replace(rig.facts.value, name=str(i))
+        rig.app.news()
+        rig.wait(.02)
+    assert 18 <= len(rig.panel.pictures) - shown <= 20
+    rig.wait(NEWS_S)
+    rig.app.news()
+    rig.app.step()
+    shown = len(rig.panel.pictures)
+    rig.app.news()
+    assert 0 < rig.app.step() <= NEWS_S + 1e-6 and len(rig.panel.pictures) == shown
+    rig.down("right")                                           # in the middle of that time
+    assert len(rig.panel.pictures) == shown + 1
+    rig.up("right")
+
+
+def test_news_while_the_idle_screen_is_up_let_the_loop_sleep(rig):
+    rig.wait(300)
+    assert rig.app.asleep
+    rig.app.news()
+    assert rig.app.step() > 1 and not rig.app._new
+
+
 def test_the_loop_sleeps_wakes_for_a_press_and_ends(config):
     rig = Rig(config)                                   # the wall clock stands at a full minute
     real = app_mod.App(config, rig.panel, rig.buttons, rig.facts, now=lambda: NOW)

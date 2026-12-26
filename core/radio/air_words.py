@@ -187,6 +187,8 @@ STATES: Dict[str, Tuple[str, str, str, str]] = {        # state, level, headline
     "lost": ("off", "warn", "Stopped", "Stopped, because the attack detection lost frames."),
     "restarts": ("off", "warn", "Stopped",
                  "Stopped, because the sensor board has restarted twice."),
+    "late": ("off", "warn", "Stopped", "Stopped, because the sensor board could not keep up."),
+    "hot": ("off", "warn", "Stopped", "Stopped, because the sensor board is hot."),
     "sweeps off": ("unavailable", "none", "Sweeps switched off",
                    "The sweeps of the 2.4 GHz band are switched off "
                    "(SENTINEL_ESP_ACTIVE_SWEEP=0)."),
@@ -206,6 +208,14 @@ STATES: Dict[str, Tuple[str, str, str, str]] = {        # state, level, headline
 }
 
 
+PACE = {                                   # why the picture is not as quick as it can be
+    "oven": "Looking closer for some seconds: this could be a microwave oven.",
+    "lost": "Slower for ten minutes: the board was losing frames.",
+    "late": "Slower for ten minutes: the board could not keep up.",
+    "hot": "Slower for ten minutes: the sensor board got hot.",
+    "full": "Slower: the whole band is busy, and long answers take their time.",
+    "others": "Slower: another check needs the radios as well.",
+}
 NO_OVEN = "In this setting of the board a microwave oven cannot be recognised."
 
 

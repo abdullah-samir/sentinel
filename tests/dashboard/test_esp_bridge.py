@@ -145,6 +145,19 @@ def test_sweeps_count_only_while_the_radios_are_known_to_rest(tmp_path):
 
 
 # --- liveness --------------------------------------------------------------
+def test_a_single_pass_of_the_live_picture_does_not_reach_the_console(tmp_path):
+    """In one pass a channel is busy or not: as a chart that would look like a full band."""
+    b = _bridge(tmp_path)
+    sweep = '{"t":"scan_result","passes":%d,"modules":[]}'
+    b._route_line(sweep % 10)
+    b._link.is_quiet = lambda frame, acks=False: True      # the answer to a question of the engine
+    b._route_line(sweep % 1)
+    assert b.latest_result("scan_result")["passes"] == 10
+    b._link.is_quiet = lambda frame, acks=False: False     # a person typed "scan 1"
+    b._route_line(sweep % 1)
+    assert b.latest_result("scan_result")["passes"] == 1
+
+
 def test_is_alive_tracks_heartbeat_window(tmp_path):
     clk = FakeClock()
     b = _bridge(tmp_path, clock=clk)

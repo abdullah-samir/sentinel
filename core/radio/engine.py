@@ -2,10 +2,14 @@
 """Runs the radio features: one thread in the dashboard, which owns the board's port.
 
 The reader of the serial port hands every line to :meth:`Engine.feed` and goes on at once;
-nothing here can hold it up. Four times a second the engine takes what has arrived, gives it
-to the parts, answers requests, lets the parts work, and publishes what they show: once a
-second as ``live.json``, and while somebody looks closely up to four times a second as
-``pulse.json``, both in memory (``files.live_dir``).
+nothing here can hold it up. Four times a second the engine takes a *full turn*
+(:meth:`Engine.step`): it takes what has arrived, gives it to the parts, answers requests, lets
+the parts work, and publishes what they show: once a second as ``live.json``, and while
+somebody looks closely as ``pulse.json``, both in memory (``files.live_dir``).
+
+What somebody waits for (the answer to a sweep, ``guard_live``, ``guard_track``) does not wait
+for the next full turn. It wakes the engine for a *quick turn* (:meth:`Engine.glance`): only what
+has arrived is handed out, and only the quick values are published.
 
 A part never stops the others: what raises is logged, shown as "not working" and tried again
 after a minute. Slow work runs on threads of its own and comes back here when it is done, so
@@ -31,12 +35,13 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple, Type
 
 from core import esp_link
-from core.radio import KEYS, adapter, files, history, link, protocol, settings
+from core.radio import KEYS, adapter, files, heat, history, link, protocol, settings
 from core.radio.asking import Pinger
 from core.radio import known as known_
 from core.radio.adapter import NoAdapter
 from core.radio.parts import NO_BOARD, Answer, Part, complete, discover
 from core.radio.presence import Presence
+from core.radio.singles import Singles
 from core.readiness import active_run
 from core.scope import HostFilter, parse_scope, this_network
 from core.state import boot_id
@@ -44,6 +49,9 @@ from core.state import boot_id
 log = logging.getLogger("sentinel.radio")
 
 TICK = 0.25                                # seconds
+GLANCE = 0.04                              # between two quick turns on average: 25 a second ...
+AT_ONCE = 0.12                             # ... but a few may follow each other closely
+WAKING = frozenset({"guard_live", "guard_track"})      # lines that somebody waits for
 PUBLISH = 1.0                              # between two looks at all views
 BEAT = 5.0                                 # live.json is written at least this often ...
 TALKING = 15.0                             # the board's heartbeat comes every 5 s
@@ -57,6 +65,9 @@ SWITCH_EVERY = 5.0                         # between two tries to switch the add
 ROUND = 15_000                             # ms: so much older a line may be than the last one
 KEEP_ON = 300.0                            # without a command for 15 minutes it goes off
 ANSWER_IN = 3.0                            # its status follows every command of the addition
+QUICK_EVERY = 8.0                          # its quick lines end by themselves after 20 s
+TEMP_EVERY = 35.0                          # it reports itself every 30 s; else it is asked
+TEMP_HOLDS = 90.0                          # so long its last word about the temperature counts
 OWN_MAX = 4                                # own access points that the addition remembers
 FAULT_WITHIN = 90.0                        # a restart so soon after that is its fault ...
 FAULTS = 3                                 # ... and after three it stays off
@@ -65,6 +76,7 @@ PASSES_MAX = 12                            # of one sweep: a lost answer blocks 
 #                                            queue, and a scan waits only 15 s for it
 CARRIED = 600.0                            # after a walk with the box, until all is as before
 EVENTS_HOUR = 20                           # of one part; the rest becomes one line
+PASSING_BY = ("last", "temp", "frames_s")  # of the board: a new number there is no news
 _CLOCK_STEP = 5.0                          # seconds that the time of day jumps by
 _VERB = re.compile(r"[a-z_]{1,20}")
 _REQUEST = re.compile(r"[0-9]{13}-[0-9a-f]{8}\.json")
@@ -89,6 +101,10 @@ class Board:
         #                                                it has not said since it was connected
         self._uptime: Optional[int] = None             # the board's, by its latest line
         self.waves = False                             # did it measure waves when it restarted?
+        self.temp_at: Optional[float] = None           # steady: when it said how warm it is
+        self._temp: Optional[int] = None
+        self._hot: Optional[float] = None              # epoch: since when it is too hot
+        self._beats: Deque[Tuple[float, int, int]] = deque(maxlen=2)   # when, uptime, frames
 
     @property
     def talking(self) -> bool:
@@ -105,6 +121,21 @@ class Board:
         """Are its two nRF24 radios at rest? None: it has not said yet."""
         return self._radios.idle
 
+    @property
+    def temp(self) -> Optional[int]:
+        """Degrees Celsius inside its chip. Only the addition tells; None when its last word is
+        too old."""
+        at = self.temp_at
+        return None if at is None or self._engine.mono() - at > TEMP_HOLDS else self._temp
+
+    @property
+    def frames_s(self) -> Optional[int]:
+        """Wi-Fi frames a second, by its last two heartbeats. None: not known."""
+        if len(self._beats) < 2 or self._engine.mono() - self._beats[-1][0] > TALKING:
+            return None
+        (_, up, seen), (_, up_now, seen_now) = self._beats
+        return round(1000 * (seen_now - seen) / (up_now - up))
+
     def send(self, line: str) -> bool:
         """One command for the addition (made by ``protocol.command``). False when it is not
         there or the port is closed. Switching it on and off is the engine's business:
@@ -119,7 +150,8 @@ class Board:
         if open_ != self.open:
             self._radios, self.addition, self.last = esp_link.RadioWatch(), None, None
             self.other_version, self.since = False, self._engine.mono() if open_ else None
-            self._uptime = None
+            self._uptime = self.temp_at = self._hot = None
+            self._beats.clear()
         self.open, self.why = open_, "" if open_ else why
 
     def frame(self, f: dict) -> None:
@@ -132,12 +164,27 @@ class Board:
         if f.get("t") == "heartbeat":
             self.channel = protocol.channel(f.get("channel")) or self.channel
             self.dropped = protocol.whole(f.get("dropped")) or 0
+            self._beat(f)
         said = self._engine.said
+        if isinstance(said, (protocol.Status, protocol.Count)) and said.temp is not None:
+            self._temp, self.temp_at = said.temp, self.last
+            if said.temp >= heat.HOT:
+                self._hot = self._hot or round(self._engine.now(), 1)
+            elif said.temp < heat.COOLED:
+                self._hot = None
         if isinstance(said, protocol.Status):
             self.other_version = said.version != protocol.VERSION
             self.addition = None if self.other_version else said
             self.channel = said.channel or self.channel
             self._engine.answered()
+
+    def _beat(self, f: dict) -> None:
+        up, seen = protocol.whole(f.get("uptime_ms")), protocol.whole(f.get("frames_seen"))
+        if up is None or seen is None:
+            return
+        if self._beats and (up <= self._beats[-1][1] or seen < self._beats[-1][2]):
+            self._beats.clear()                        # it has begun again
+        self._beats.append((self.last, up, seen))
 
     def _restarted(self, f: dict) -> bool:
         """Does this line show that the board has begun again? Every restart counts once,
@@ -161,7 +208,9 @@ class Board:
         return {"open": self.open, "talking": self.talking, "why": self.why,
                 "since": epoch(self.since), "last": epoch(self.last), "channel": self.channel,
                 "resting": self.resting, "addition": a is not None, "fault": self.fault,
-                "listening": bool(a and a.on), "csi": bool(a and a.csi)}
+                "listening": bool(a and a.on), "csi": bool(a and a.csi), "temp": self.temp,
+                "hot_since": None if self.temp is None else self._hot,
+                "frames_s": self.frames_s}
 
 
 class Box:
@@ -246,6 +295,11 @@ class Box:
         another part uses it. The engine asks again after a restart of the board."""
         return self._e.track(key, mac)
 
+    def quick(self, key: str, wanted: bool) -> None:
+        """Have the addition count ten times a second (``guard_live`` lines) for this part, or
+        not any longer. Only while it is on, and not beside a scan."""
+        self._e.want_quick(key, wanted)
+
     def look_at_link(self, done: Callable[[link.Reading], None]) -> bool:
         """A fresh reading of the Pi's own Wi-Fi connection: ``done(reading)`` a moment
         later. False while the last one is still on its way."""
@@ -292,7 +346,9 @@ class Box:
         """Have the two nRF24 radios listen to the whole band ``passes`` times, then
         ``done(frame, "")`` or ``done(None, why)``. False when they are not free now: ask again
         at the next tick, whoever was refused comes first. Every part sees every result in
-        ``frame`` as well (``scan_result``), so look there before you ask for one."""
+        ``frame`` as well (``scan_result``), so look there before you ask for one. Single
+        passes (``passes`` 1) are only for who asked; the others get ten of them as one sweep
+        (``core.radio.singles``)."""
         return self._e.sweep(passes, done, who)
 
     def adapter(self, key: str, work: Callable[[str], Any],
@@ -349,8 +405,14 @@ class Engine:
         self.pulses: Dict[str, dict] = {}
         self.turn = 0                                  # grows whenever live.json changes ...
         self.beat = 0                                  # ... and when pulse.json does
+        self.quick = False                             # do pictures move in the pulses now?
         self._live_raw = b""
         self._waiting: Deque[Tuple[float, dict]] = deque(maxlen=WAITING_MAX)
+        self._news = threading.Event()                 # something has come that cannot wait
+        self._restarts = 0                             # of the board, as far as _switch knows
+        self._quick: set = set()                       # the parts that want quick lines
+        self._singles = Singles()
+        self._single: Optional[dict] = None            # the last answer that is one pass
         self._asked: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
         self._finished: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
         self._jobs: Dict[str, bool] = {}
@@ -358,7 +420,8 @@ class Engine:
         self._failing: Dict[str, float] = {}           # part -> when it is tried again
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
         self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
-                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0}
+                     "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0,
+                     "quick": 0.0, "temp": 0.0}
         self._settings_mark: Optional[int] = -1
         self._complained: Dict[str, float] = {}
         self._needs: set = set()                       # the parts that need the addition
@@ -381,8 +444,13 @@ class Engine:
     # from other threads
     # ----------------------------------------------------------------------- #
     def feed(self, frame: dict) -> None:
-        """A line of the board, from the thread that reads the port. Never waits."""
+        """A line of the board, from the thread that reads the port. Never waits. The answer to
+        a sweep has come by :meth:`_ask_board` a moment before."""
+        if frame is self._single:                      # its ten will come as one
+            return
         self._waiting.append((self.now(), frame))
+        if frame.get("t") in WAKING:
+            self._news.set()
 
     def start(self) -> None:
         if self._thread is None or not self._thread.is_alive():
@@ -394,6 +462,7 @@ class Engine:
         """End the thread, and wait a moment for a job that has borrowed the adapter: only it
         can put it back."""
         self.ended.set()
+        self._news.set()
         if self._thread is not None:
             self._thread.join(timeout=4)
             self._thread = None
@@ -429,43 +498,36 @@ class Engine:
     # the thread
     # ----------------------------------------------------------------------- #
     def _loop(self) -> None:
-        while not self.ended.is_set():
+        full = spent = time.monotonic()                # when the next full turn is due; and until
+        while not self.ended.is_set():                 # when the quick ones are used up
+            news = self._news.wait(max(0.0, full - time.monotonic()))
             began = time.monotonic()
+            early = spent - AT_ONCE - began
+            if news and early > 0 and began < full:
+                self.ended.wait(min(early, full - began))
+                began = time.monotonic()
+            self._news.clear()
+            whole = began >= full or not news
             try:
-                self.step()
+                (self.step if whole else self.glance)()
             except Exception:  # noqa: BLE001 - the thread must live as long as the dashboard
                 log.exception("the radio engine stumbled")
-            self.ended.wait(max(0.02, TICK - (time.monotonic() - began)))
+            if whole:
+                full = max(began + TICK, time.monotonic() + 0.02)
+            else:
+                spent = max(spent, began) + GLANCE
         self.close()
 
     def step(self) -> None:
-        """One turn. Tests call it directly."""
+        """One full turn. Tests call it directly."""
         now, mono = self.now(), self.mono()
         if not self._begun:
             self._begin(now)
-        self._see_clock(now, mono)
-        if self.bridge is not None:
-            was = self.board.open
-            self.board.port(*self.bridge.port_state())
-            if was and not self.board.open:
-                self.presence.forget()
-        restarts = self.board.restarts
-        for _ in range(len(self._waiting)):
-            at, frame = self._waiting.popleft()
-            self.said = protocol.parse(frame)
-            self.board.frame(frame)
-            if isinstance(self.said, protocol.Roster):
-                self._guard(self.presence.feed, self.said, mono)
-            self._guard(self.diary.frame, frame, at)
-            for p in self.parts.values():
-                self._run(p, "frame", frame, at)
-        self.said = None
-        for _ in range(self._finished.qsize()):        # what these begin comes at the next turn
-            name, done, result, error = self._finished.get()
-            self._jobs.pop(name, None)
-            self._guard(done, result, error)
-        self._switch(mono, self.board.restarts > restarts)
+        self._take(now, mono)
+        restarts, self._restarts = self._restarts, self.board.restarts
+        self._switch(mono, self._restarts > restarts)
         self._follow(mono)
+        self._keep_quick(mono)
         self.pinger.turn(mono)
         self._send_next()
         self._look_around(now, mono)
@@ -476,6 +538,42 @@ class Engine:
         for p in self.parts.values():
             self._run(p, "tick", now)
         self._publish(now, mono)
+
+    def glance(self) -> None:
+        """One quick turn: only what has just come, and only the quick values. All that goes by
+        time or counts turns stays with :meth:`step`."""
+        if not self._begun:
+            return
+        now, mono = self.now(), self.mono()
+        self._take(now, mono)
+        self._publish_pulses(now, mono)
+
+    def _take(self, now: float, mono: float) -> None:
+        """Hand out what has arrived: lines of the board, and what jobs have brought."""
+        self._see_clock(now, mono)
+        if self.bridge is not None:
+            was = self.board.open
+            self.board.port(*self.bridge.port_state())
+            if was and not self.board.open:
+                self.presence.forget()
+        for _ in range(len(self._waiting)):
+            self._hand_out(*self._waiting.popleft(), mono)
+        for _ in range(self._finished.qsize()):        # what these begin comes at the next turn
+            name, done, result, error = self._finished.get()
+            self._jobs.pop(name, None)
+            self._guard(done, result, error)
+
+    def _hand_out(self, at: float, frame: dict, mono: float) -> None:
+        self.said = protocol.parse(frame)
+        self.board.frame(frame)
+        if isinstance(self.said, protocol.Roster):
+            self._guard(self.presence.feed, self.said, mono)
+        elif isinstance(self.said, protocol.Proof) and self.said.part == self.said.of - 1:
+            self._quiet_line = 0.0                     # that was all of it: the line is free
+        self._guard(self.diary.frame, frame, at)
+        for p in self.parts.values():
+            self._run(p, "frame", frame, at)
+        self.said = None
 
     def close(self) -> None:
         self.pinger.end()
@@ -619,6 +717,26 @@ class Engine:
         self.send(protocol.command("on" if wanted else "off"))
         if wanted:
             self._switched, self._dropped = mono, board.dropped
+
+    def want_quick(self, key: str, wanted: bool) -> None:
+        if wanted and key not in self._quick:
+            self._due["quick"] = 0.0
+        (self._quick.add if wanted else self._quick.discard)(key)
+
+    def _keep_quick(self, mono: float) -> None:
+        """The quick lines go on while a part wants them. And while the addition is off it
+        says nothing but its status: that is how the temperature stays known."""
+        said = self.board.addition
+        if said is None or said.trial or not self.board.talking:
+            self._due["quick"] = 0.0
+        elif said.on:
+            if self._quick and self.scan is None and mono >= self._due["quick"]:
+                self._due["quick"] = mono + QUICK_EVERY
+                self.send(protocol.command("quick"))
+        elif self.board.temp_at is not None and mono >= max(
+                self._due["temp"], self.board.temp_at + TEMP_EVERY):
+            self._due["temp"] = mono + TEMP_EVERY
+            self.send(protocol.command("status"))
 
     def _name_own(self) -> None:
         """Tell the addition which access points are ours: they never lose their place in its
@@ -781,7 +899,7 @@ class Engine:
                 self.diary.note(now, carried=True)
             live = self.live()
             raw = files.dumps({**live, "at": 0, "slot": 0, "board": {
-                k: v for k, v in live["board"].items() if k != "last"}, "parts": {
+                k: v for k, v in live["board"].items() if k not in PASSING_BY}, "parts": {
                 k: {f: x for f, x in v.items() if f != "at"} for k, v in self.views.items()}})
             if raw != self._live_raw or mono >= self._due["beat"]:
                 changed, self._live_raw = raw != self._live_raw, raw
@@ -789,6 +907,9 @@ class Engine:
                 self.turn += changed
                 if self._folder:
                     self._guard(files.write_json, self._folder / "live.json", live)
+        self._publish_pulses(now, mono)
+
+    def _publish_pulses(self, now: float, mono: float) -> None:
         pulses = {}
         for p in self.parts.values():
             pulse = self._run(p, "pulse", now) if self.watched(p.key) else None
@@ -796,7 +917,8 @@ class Engine:
                 pulses[p.key] = pulse
         if pulses != self.pulses or (pulses and mono >= self._due["pulse"]):
             self._due["pulse"] = mono + PUBLISH        # also unchanged: it is still true
-            self.pulses = pulses
+            self.pulses, self.quick = pulses, any(
+                is_flow(v) for pulse in pulses.values() for v in pulse.values())
             self.beat += 1
             if self._folder:
                 self._guard(files.write_json, self._folder / "pulse.json",
@@ -914,7 +1036,11 @@ class Engine:
 
         def end(frame: Optional[dict], words: str) -> None:
             self._sweeping, self._swept = "", who
-            done(frame, words)
+            self._guard(done, frame, words)            # first: it may ask for the next at once
+            at = self.mono()
+            total = self._singles.add(frame, at) if frame and passes == 1 else None
+            if total:
+                self._hand_out(self.now(), total, at)
 
         def next_question(said: Optional[tuple] = None) -> Optional[bool]:
             """On the engine's thread: judge the answer to the last one, ask the next."""
@@ -940,7 +1066,10 @@ class Engine:
     def _ask_board(self, command: str, then: Callable[[tuple], None]) -> bool:
         """``then((ok, words, frame))`` follows at a later turn of the engine."""
         def came(ok: bool, words: str, frame: Optional[dict]) -> None:
+            if command == "scan 1":
+                self._single = frame
             self._finished.put(("", lambda said, _error: then(said), (ok, words, frame), None))
+            self._news.set()
         return bool(self.bridge is not None and self._guard(self.bridge.ask, command, came))
 
     def adapter(self, key: str, work: Callable[[str], Any], done: Callable,
@@ -959,4 +1088,11 @@ class Engine:
         return adapter.borrow(self.config, key, title, on_channel)
 
 
-__all__ = ["Board", "Box", "Engine", "NoAdapter"]
+def is_flow(value: Any) -> bool:
+    """A value in a pulse that moves on: ``{"n": number of the newest slot, "ms": length of a slot,
+    "rows": [the newest first]}``. Rows are only ever added at the front."""
+    return isinstance(value, dict) and type(value.get("n")) is int \
+        and isinstance(value.get("rows"), list)
+
+
+__all__ = ["Board", "Box", "Engine", "NoAdapter", "is_flow"]

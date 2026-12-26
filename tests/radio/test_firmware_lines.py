@@ -89,7 +89,7 @@ def of(kind, said):
 
 HOME = air.home(40)
 TYPED = (f"0:guard own {air.ROUTER}", f"1:guard track {air.PHONE}",
-         f"2:guard motion on {air.ROUTER}", "39900:guard proof")
+         f"2:guard motion on {air.ROUTER}", "5000:guard quick", "39900:guard proof")
 
 
 @pytest.fixture(scope="module")
@@ -226,6 +226,48 @@ def test_waves_that_do_not_change_score_low_and_changing_ones_high(board):
     assert statistics.median(scores(True)) >= 100
 
 
+def test_ten_lines_a_second_tell_every_frame_once(evening):
+    """Each one goes on where the last one ended, so what one of them left out is in the next."""
+    lines = of(protocol.Live, evening)
+    assert 165 <= len(lines) <= 200                        # 20 seconds, beside all other lines
+    start, end = lines[0].uptime_ms - lines[0].ms, lines[-1].uptime_ms
+    assert start == 5000 and 24_000 < end <= 25_200
+    at, there = 0, []
+    for frame in HOME:
+        at += frame.gap_us
+        if (start - 1) * 1000 < at <= end * 1000:
+            there.append(frame)
+    true = air.truth(there).counts
+    for name in ("mgmt", "data", "ctrl", "bytes"):
+        assert sum(getattr(line, name) for line in lines) == true[name] > 0, name
+    assert sum(line.kicks for line in lines) == true["deauth"] + true["disassoc"] > 0
+
+
+def test_the_live_lines_follow_each_other(said):
+    lines = of(protocol.Live, said)
+    assert len(lines) >= 100
+    for a, b in zip(lines, lines[1:]):
+        # The board's uptime and its ticks do not begin at the same moment.
+        assert abs(b.uptime_ms - a.uptime_ms - b.ms) <= 1 and b.ms >= 100
+    assert max(line.ms for line in lines) < 1500           # also while a roster is told
+
+
+def test_the_temperature_stands_in_both_lines(said):
+    assert {line.temp for line in of(protocol.Count, said)} == {53}
+    status = [s for s in of(protocol.Status, said) if s.uptime_ms > 10_000]
+    assert status and {s.temp for s in status} == {53}
+
+
+def test_the_recorded_board_says_how_long_it_took():
+    lines = [json.loads(line) for line in (RECORDED / "guard_lines.jsonl").read_bytes().splitlines()]
+    status = [line for line in lines if line["t"] == "guard_status"]
+    for line in status:
+        assert all((name in line) == line["on"] for name in ("cb", "slow", "looked"))
+        assert ("avg" in line) == bool(line.get("looked"))
+        assert line.get("slow", 0) <= line.get("looked", 0)
+    assert sum(line.get("looked", 0) for line in status) > 1000
+
+
 def test_the_pace_of_the_lines(evening):
     def steps(kind, name="uptime_ms"):
         at = sorted({getattr(line, name) for line in of(kind, evening)})
@@ -269,7 +311,8 @@ def test_a_crowd_of_access_points_in_several_lines_calls_nobody_silent(board):
 # --------------------------------------------------------------------------- #
 # the commands
 # --------------------------------------------------------------------------- #
-VERBS = "NONE STATUS ON OFF PROOF TRACK TRACK_OFF MOTION MOTION_OFF OWN KEEP NARROW".split()
+VERBS = ("NONE STATUS ON OFF PROOF TRACK TRACK_OFF MOTION MOTION_OFF OWN KEEP NARROW "
+         "QUICK").split()
 
 
 def understood(board, text):
@@ -283,6 +326,7 @@ def test_the_board_understands_every_command_of_the_pi(board):
     mac = "02:00:00:00:20:01"
     all_of_them = {protocol.command("status"): ("STATUS", ""), protocol.command("on"): ("ON", ""),
                    protocol.command("off"): ("OFF", ""), protocol.command("proof"): ("PROOF", ""),
+                   protocol.command("quick"): ("QUICK", ""),
                    protocol.command("track", mac): ("TRACK", mac),
                    protocol.command("track", "off"): ("TRACK_OFF", ""),
                    protocol.command("motion", "on", mac): ("MOTION", mac),

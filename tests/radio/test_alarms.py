@@ -77,6 +77,21 @@ def test_an_open_hotspot_is_an_alarm_for_a_day_and_only_while_it_is_in_the_list(
     assert _kinds({"doors": {"doors": [], "earlier": [_door()]}}) == []
 
 
+def test_a_hot_board_as_long_as_it_is_hot():
+    hot = {"talking": True, "temp": 90, "hot_since": NOW - 60}
+    alarm, = alarms({}, NOW, hot)
+    assert (alarm.part, alarm.kind, alarm.level, alarm.title) == (
+        "guard", "hot", "warn", "The sensor board is hot")
+    assert alarm.since == NOW - 60 and alarm.until is None
+    for temp in (86, None, "90", True):
+        assert _kinds({}, {**hot, "temp": temp}) == []
+    assert _kinds({}, {**hot, "temp": 88}) == ["hot"]      # it does not come and go with a degree
+    assert _kinds({}, {"temp": 89, "hot_since": None}) == []
+    assert alarms({}, NOW, {"temp": 95})[0].since == NOW
+    assert _kinds({"guard": _guard()}, {"talking": False, "temp": 95}) == ["hot", "silent"]
+    assert _kinds(_cases(_case()), hot) == ["attack", "hot"]
+
+
 def test_a_silent_board_after_ten_minutes():
     silent = {"talking": False}
     assert _kinds({"guard": _guard()}, silent) == ["silent"]

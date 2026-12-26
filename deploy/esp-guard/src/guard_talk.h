@@ -14,6 +14,7 @@
 #include "guard_radio.h"
 
 namespace guard {
+namespace {
 
 constexpr int LINE_LONGEST = 480;             // with its end; buffers have one place more
 constexpr int ROW_LONGEST = 194;              // two rows fit into a line
@@ -21,11 +22,14 @@ constexpr int COMMAND_LONGEST = 47;
 constexpr int BYTES_PER_S = 3000;             // of 11,520 that the line can carry
 constexpr int ROSTER_ROWS = 2, BEACON_ROWS = 2, PROOF_ROWS = 4;   // in one line
 constexpr int BEACON_POINTS = 12;             // access points in one round of guard_beacons
+constexpr uint32_t SLOW_US = 40;              // our part for one frame: more is slow
+constexpr int NO_TEMP = -1000;                // not known, in degrees
 constexpr uint32_t PATIENCE_MS = 2000, QUICK_PATIENCE_MS = 150;
 
 // ------------------------------------------------------------------ writing text
 // Its pieces are kept out of line: written into every place that uses them they would make the
-// program 14 KB bigger, and nothing here is in a hurry.
+// program 14 KB bigger, and nothing here is in a hurry. The same for each kind of long line: what
+// one of them needs of our stack must not lie below all the others, too.
 #define GUARD_ONCE __attribute__((noinline))
 class Text {
  public:
@@ -124,7 +128,7 @@ inline int middle(const int8_t* v, int n) {
 
 // ------------------------------------------------------------------ the commands
 enum class Verb : uint8_t {
-  NONE, STATUS, ON, OFF, PROOF, TRACK, TRACK_OFF, MOTION, MOTION_OFF, OWN, KEEP, NARROW
+  NONE, STATUS, ON, OFF, PROOF, TRACK, TRACK_OFF, MOTION, MOTION_OFF, OWN, KEEP, NARROW, QUICK
 };
 struct Command { Verb verb; bool named; uint8_t mac[6]; };    // named: a usable address was given
 
@@ -161,7 +165,7 @@ inline Command read_command(const char* s, int n) {
   if (words == 2) {
     c.verb = is(1, "status") ? Verb::STATUS : is(1, "on") ? Verb::ON : is(1, "off") ? Verb::OFF
            : is(1, "proof") ? Verb::PROOF : is(1, "keep") ? Verb::KEEP
-           : is(1, "narrow") ? Verb::NARROW : Verb::NONE;
+           : is(1, "narrow") ? Verb::NARROW : is(1, "quick") ? Verb::QUICK : Verb::NONE;
   } else if (is(1, "motion")) {
     if (words == 3 && is(2, "off")) c.verb = Verb::MOTION_OFF;
     else if (is(2, "on")) {
@@ -251,12 +255,22 @@ bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms) {
 }
 
 // ------------------------------------------------------------------ the short lines
+// Whole degrees C from the system's reading and the factory's correction in tenths, as the system's
+// own driver reckons them. Outside of what the sensor can measure it is no temperature.
+inline int chip_degrees(int raw, int tenths) {
+  const int warm = raw * 10 - tenths, whole = (warm + (warm < 0 ? -5 : 5)) / 10;
+  return whole < -40 || whole > 125 ? NO_TEMP : whole;
+}
+
 struct Status {
   bool on, motion, csi, wide, trial;
   uint8_t ch;                                 // 0: we do not hear at the moment
   uint64_t up;
-  uint32_t seen, lost, late, free, cb, stack;
+  uint32_t seen, lost, late, free, stack;
+  Times took;                                 // our part in the Wi-Fi task ...
+  uint32_t cycles;                            // ... and how many cycles a microsecond has
   int idle;                                   // -1: not known
+  int temp;                                   // degrees, or NO_TEMP
   const uint8_t* track;                       // or null
   const char *why, *boot;                     // or null
 };
@@ -276,12 +290,21 @@ inline int write_status(char* out, const Status& s) {
   t.put("motion", s.motion);
   t.put("csi", s.csi);
   t.put("free", s.free);
+  if (s.temp != NO_TEMP) t.put("temp", s.temp);
   if (s.trial) t.put("trial", true);
   t.put("wide", s.wide);
   if (s.why && *s.why) t.word("why", s.why);
   if (s.boot && *s.boot) t.word("boot", s.boot);
   t.put("late", s.late);
-  if (s.on) t.put("cb", s.cb);
+  if (s.on && s.cycles) {
+    t.put("cb", (s.took.longest + s.cycles - 1) / s.cycles);
+    if (s.took.looked) {
+      const uint64_t all = static_cast<uint64_t>(s.cycles) * s.took.looked;
+      t.put("avg", static_cast<uint32_t>((s.took.sum * 10ull + all / 2) / all));
+    }
+    t.put("slow", s.took.slow);
+    t.put("looked", s.took.looked);
+  }
   if (s.on && s.idle >= 0) t.put("idle", s.idle);
   t.put("stack", s.stack);
   return t.end("}");
@@ -290,7 +313,7 @@ inline int write_status(char* out, const Status& s) {
 // `kinds`: the kinds of frames that came completely all the time (see complete()). The numbers
 // of the others are not known and left out.
 inline int write_count(char* out, const Counts& now, const Counts& before, uint32_t ms, int ch,
-                       uint64_t up, uint32_t kinds = 7) {
+                       uint64_t up, uint32_t kinds = 7, int temp = NO_TEMP) {
   if (!ms) return 0;
   const bool mgmt = kinds & 1, ctrl = kinds & 2, data = kinds & 4;
   Text t(out);
@@ -317,6 +340,26 @@ inline int write_count(char* out, const Counts& now, const Counts& before, uint3
     t.put("nav_ms", us > 0x7fffffff ? 0 : (us + 500) / 1000);
     t.put("nav_max", now.nav_max);
   }
+  if (temp != NO_TEMP) t.put("temp", temp);
+  return t.end("}");
+}
+
+// What was heard in a tenth of a second, for a picture that moves. It says the kinds of frames that
+// came; a kind that the driver was not asked for is simply not among them.
+struct Heard { uint32_t mgmt, data, ctrl, bytes, kicks; };
+inline Heard heard_by(const Counts& c) {
+  return {c.mgmt, c.data, c.ctrl, c.bytes, c.deauth + c.disassoc};
+}
+inline int write_live(char* out, const Heard& now, const Heard& before, uint32_t ms, uint64_t up) {
+  Text t(out);
+  t.raw("{\"t\":\"guard_live\"");
+  t.time("up", up);
+  t.put("ms", ms);
+  t.put("m", now.mgmt - before.mgmt);
+  t.put("d", now.data - before.data);
+  t.put("c", now.ctrl - before.ctrl);
+  t.put("b", now.bytes - before.bytes);
+  if (now.kicks != before.kicks) t.put("k", now.kicks - before.kicks);
   return t.end("}");
 }
 
@@ -386,7 +429,7 @@ struct Rosters {                              // everybody who was heard in the 
       for (int i = 0; i < ROWS; i++) if (rank[i] == k) list[rows++] = static_cast<uint8_t>(i);
     return rows ? (rows + ROSTER_ROWS - 1) / ROSTER_ROWS : 1;
   }
-  int write(char* out, int part) {
+  GUARD_ONCE int write(char* out, int part) {
     Text t(out);
     t.raw("{\"t\":\"wifi_roster\"");
     t.time("uptime_ms", up);
@@ -440,7 +483,7 @@ struct Rosters {                              // everybody who was heard in the 
   }
   uint8_t rank_of_station(int i) const {
     Station s;
-    if (!r->skey[i] || !r->st[i].copy(s) || over(Radio::age(s, at))) return 0;
+    if (!r->skey[i] || !r->st[i].copy(s) || over(at - s.sign_ms)) return 0;
     if (r->point_of(s.mac) >= 0) return 0;    // it turned out to be an access point
     return s.flags & OWN ? 3 : s.flags & BONDED ? 4 : 5;
   }
@@ -521,7 +564,7 @@ struct Rosters {                              // everybody who was heard in the 
     t.put("d", static_cast<uint32_t>(static_cast<uint16_t>(s.enc - old.enc)));
     t.put("p", static_cast<uint32_t>(static_cast<uint16_t>(s.probes - old.probes)));
     t.put("to", static_cast<uint32_t>(static_cast<uint16_t>(s.to - old.to)));
-    t.put("ago", since(at, s.n ? s.last_ms : s.to_ms) / 1000);
+    t.put("ago", since(at, s.n ? s.last_ms : s.sign_ms) / 1000);
     t.raw('}');
     return true;
   }
@@ -581,7 +624,7 @@ struct Beaconing {                            // beacons heard, of those that mu
     }
     return rows ? (rows + BEACON_ROWS - 1) / BEACON_ROWS : 1;
   }
-  int write(char* out, int part) {
+  GUARD_ONCE int write(char* out, int part) {
     Text t(out);
     t.raw("{\"t\":\"guard_beacons\"");
     t.time("up", up);
@@ -677,7 +720,7 @@ struct Proofs {                               // the two rings of kept frames
     }
     return rows ? (rows + PROOF_ROWS - 1) / PROOF_ROWS : 1;
   }
-  int write(char* out, int part) {
+  GUARD_ONCE int write(char* out, int part) {
     Text t(out);
     t.raw("{\"t\":\"guard_proof\"");
     t.put("id", static_cast<uint32_t>(id));
@@ -808,7 +851,7 @@ struct Moving {                               // the samples of the last second
   }
   // The line. Samples of different receivers or kinds of frames have different shapes: only
   // the biggest group of the last second counts.
-  int write(char* out, const uint8_t* bssid, uint32_t now, uint64_t up) {
+  GUARD_ONCE int write(char* out, const uint8_t* bssid, uint32_t now, uint64_t up) {
     uint8_t in[SHAPES];
     int n = 0, best = 0;
     uint32_t winner = 0;
@@ -842,15 +885,18 @@ struct Moving {                               // the samples of the last second
 };
 
 // ------------------------------------------------------------------ what is said next
-enum class Say : uint8_t { NOTHING, TRACK, MOTION, COUNT, STATUS, BEACONS, PROOF, ROSTER };
+enum class Say : uint8_t { NOTHING, TRACK, MOTION, COUNT, STATUS, BEACONS, PROOF, ROSTER, LIVE };
 
-// The order while the addition is on: track, movement, counts, status, beacons, proof, roster.
-// The answers to commands come before all of them.
+// The order while the addition is on: track, movement, counts, status, beacons, proof, roster, and
+// last the live line. The answers to commands come before all of them. The long series are many
+// lines in a row (a roster in a full lecture hall takes nine seconds), so a live line that has
+// waited for half a second may go between two of theirs: that is 5 % of what may be said.
 class Talk {
  public:
   static constexpr uint32_t COUNT_MS = 5000, BEACONS_MS = 10000, ROSTER_MS = 30000,
       FIRST_ROSTER_MS = 5000, TRACK_MS = 200, TRACK_SILENT_MS = 1000, MOTION_MS = 250,
-      BURST_WAIT_MS = 2000, BURST_PAUSE_MS = 60000;
+      BURST_WAIT_MS = 2000, BURST_PAUSE_MS = 60000, LIVE_MS = 100, LIVE_LATE_MS = 500,
+      QUICK_MS = 20000;
 
   void begin(Radio& r, uint32_t now) {        // `guard on`: the tables are empty
     const uint16_t id = proofs.id;
@@ -863,6 +909,7 @@ class Talk {
     roster_wait = FIRST_ROSTER_MS;
     burst_ms = now - BURST_PAUSE_MS;
     kinds = 7;
+    temp = NO_TEMP;
     beacons.restart(r, now);
   }
   // Every turn: do we hear, on which channel, which kinds of frames come completely?
@@ -881,6 +928,8 @@ class Talk {
       beacons.deaf += passed;
     }
     deaf = !hearing;
+    if (live && now - quick_ms >= QUICK_MS) live = false;
+    if (live && deaf) live_from(r, now);      // while deaf nothing is said, and not 0 either
     kinds &= complete_now;
     if (hearing && channel && channel != ch) {
       if (ch) {                               // another channel: every window begins anew
@@ -899,6 +948,16 @@ class Talk {
   }
   void follow(Radio& r, uint32_t now) { track_n = r.follow.n; track_ms = now; }
   void waves(Radio& r, uint32_t now) { moving.restart(r); moving.told = motion_ms = now; }
+  void quick(Radio& r, uint32_t now) {        // `guard quick`; said again it goes on
+    if (!live) live_from(r, now);
+    live = true;
+    quick_ms = now;
+  }
+  // How long our task may sleep when there is nothing to say: until the next live line is due.
+  uint32_t rest(uint32_t now, uint32_t longest) const {
+    const uint32_t age = now - live_try;
+    return !live ? longest : age >= LIVE_MS ? 1 : LIVE_MS - age < longest ? LIVE_MS - age : longest;
+  }
   void prove(Radio& r, uint32_t now, uint64_t up) {           // `guard proof`
     proof_series.begin(proofs.plan(r, now, up));
     answer = true;
@@ -925,10 +984,14 @@ class Talk {
       case Say::MOTION: return moving.write(out, r.wave_from, now, up);
       case Say::COUNT:
         count_now = r.counts();
-        return write_count(out, count_now, count_before, heard_ms - count_heard, ch, up, kinds);
+        return write_count(out, count_now, count_before, heard_ms - count_heard, ch, up, kinds,
+                           temp);
       case Say::BEACONS: return beacons.write(out, beacon_series.part);
       case Say::PROOF: return proofs.write(out, proof_series.part);
       case Say::ROSTER: return rosters.write(out, roster_series.part);
+      case Say::LIVE:
+        live_now = heard_by(r.c);
+        return write_live(out, live_now, live_before, now - live_ms, up);
       case Say::NOTHING: case Say::STATUS: break;
     }
     return 0;
@@ -947,6 +1010,7 @@ class Talk {
       case Say::BEACONS: beacons.said(beacon_series.part); beacon_series.part++; break;
       case Say::PROOF: proofs.said(proof_series.part); proof_series.part++; answer = false; break;
       case Say::ROSTER: rosters.said(roster_series.part); roster_series.part++; break;
+      case Say::LIVE: live_before = live_now; live_ms = live_try = then; break;
       case Say::NOTHING: case Say::STATUS: break;
     }
   }
@@ -961,11 +1025,12 @@ class Talk {
         if (!proof_series.open()) { proofs.release(); answer = false; }
         break;
       case Say::ROSTER: roster_series.part++; break;
+      case Say::LIVE: live_try = then; break;                 // left out: the next one tells it
       default: break;
     }
   }
   static uint32_t patience(Say s) {
-    return s == Say::TRACK || s == Say::MOTION ? QUICK_PATIENCE_MS : PATIENCE_MS;
+    return s == Say::TRACK || s == Say::MOTION || s == Say::LIVE ? QUICK_PATIENCE_MS : PATIENCE_MS;
   }
 
   Rosters rosters;
@@ -973,6 +1038,7 @@ class Talk {
   Proofs proofs;
   Moving moving;
   Say what;
+  int temp;                                   // of the chip, set before every turn
 
  private:
   Say pick(Radio& r, uint32_t now, uint64_t up, bool status_due) {
@@ -984,6 +1050,8 @@ class Talk {
     if (r.wave_on && now - motion_ms >= MOTION_MS) return Say::MOTION;
     if (!deaf && heard_ms - count_heard >= COUNT_MS) return Say::COUNT;
     if (status_due) return Say::STATUS;
+    const uint32_t waits = live && !deaf ? now - live_try : 0;
+    if (waits >= LIVE_LATE_MS) return Say::LIVE;
     if (!deaf && !beacon_series.open() && now - beacons_ms >= BEACONS_MS) {
       beacons_ms = now;
       beacon_series.begin(beacons.plan(r, now, up));
@@ -1000,7 +1068,11 @@ class Talk {
       roster_wait = ROSTER_MS;
       roster_series.begin(rosters.plan(r, now, up));
     }
-    return roster_series.open() ? Say::ROSTER : Say::NOTHING;
+    return roster_series.open() ? Say::ROSTER : waits >= LIVE_MS ? Say::LIVE : Say::NOTHING;
+  }
+  void live_from(const Radio& r, uint32_t now) {
+    live_before = heard_by(r.c);
+    live_ms = live_try = now;
   }
   void counted(Radio& r) {                    // forget what was counted since the last line
     count_before = r.counts();
@@ -1013,8 +1085,11 @@ class Talk {
   uint32_t tick, heard_ms, count_heard;       // heard_ms: time in which we really listened
   uint32_t beacons_ms, roster_ms, roster_wait, track_ms, track_n, track_told, motion_ms;
   uint32_t burst_ms, bursts, kinds;
+  Heard live_before, live_now;
+  uint32_t quick_ms, live_ms, live_try;       // last command; last line; last try of one
   uint8_t ch;
-  bool deaf, burst, answer;
+  bool deaf, burst, answer, live;
 };
 
+}  // namespace
 }  // namespace guard

@@ -20,6 +20,15 @@
 #include "esp_partition.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "soc/sens_struct.h"
+
+// The emulator has no temperature sensor either: its words read as 0, and whoever waits for the
+// bit "ready" waits for ever. The system calls that block of the chip SENS; here the name belongs
+// to ordinary memory, in which the sensor is always ready. So the system's own code runs, both for
+// the old program and for the addition, and only the value is invented. In a program for the board
+// the name must lie at its place in the chip: join/check.py looks after that.
+sens_dev_t SENS;
+extern portMUX_TYPE rtc_spinlock;     // the system's own lock around this sensor
 
 namespace {
 
@@ -267,6 +276,13 @@ esp_err_t esp_wifi_set_csi_config(const wifi_csi_config_t* c) {
 esp_err_t esp_wifi_set_csi(bool on) { return inWifiTask([=] { wavesOn = on; return ESP_OK; }); }
 }
 
+void airWarmth(int degrees) {          // as the system reckons back: 0.4386 * value - 20.52
+  portENTER_CRITICAL(&rtc_spinlock);
+  SENS.sar_tctrl.tsens_out = (degrees * 10000 + 205200 + 4385) / 4386;
+  SENS.sar_tctrl.tsens_ready = 1;
+  portEXIT_CRITICAL(&rtc_spinlock);
+}
+
 void airBegin() {
   const esp_partition_t* place = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
       ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
@@ -288,6 +304,7 @@ AirTotals airTotals() { return totals; }
 #else
 // The program with the real Wi-Fi library: linked and looked through, never run.
 #include "air.h"
+void airWarmth(int) {}
 void airBegin() {}
 void airPlay(uint32_t) {}
 void airFlood(uint32_t, uint32_t) {}

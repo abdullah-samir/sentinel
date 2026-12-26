@@ -11,17 +11,21 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Tuple
 
-import compare
 from build import GUARD, Joined, picture
-from chip import Chip, NoStart
-from scenes import scenes
+
+sys.path.insert(0, str(GUARD / "join"))
+import check                                                  # noqa: E402
+import compare                                                # noqa: E402
+from chip import Chip, NoStart                                # noqa: E402
+from scenes import scenes                                     # noqa: E402
 
 HOST = "host:"                             # found by a host test instead of a scene
-
+FLASH = "join/check.py"                    # ... or by the proof that no frame waits for the flash
 
 Change = Tuple[str, str, str]              # file, the text there, the text instead
 
@@ -29,7 +33,7 @@ Change = Tuple[str, str, str]              # file, the text there, the text inst
 @dataclass(frozen=True)
 class Fault:
     name: str
-    where: str                             # the scene, or "host:" and the test, that must find it
+    where: str                             # the scene, "host:" and the test, or FLASH: who finds it
     changes: Tuple[Change, ...]
 
 
@@ -39,7 +43,7 @@ def _in_guard(old: str, new: str) -> Tuple[Change, ...]:
 
 WRITE = "  const int r = __real_uart_write_bytes(uart, from, n);\n"
 READ = "  const int r = __real_uart_read_bytes(uart, to, n, wait);\n"
-OLD_FIRST = "  if (theirs && !(withheld >> type & 1)) theirs(buf, type);\n"
+OLD_FIRST = "  if (theirs && !(now.withheld >> type & 1)) theirs(buf, type);\n"
 OUR_WRITE = "    return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));\n"
 BEGIN = "    ours = yes && line_end && !writers;\n"
 OLD_WAITS = "constexpr uint32_t OLD_WAITS_MS = 1000;"
@@ -104,6 +108,29 @@ FAULTS = (
           (("guard_talk.h", "  void failed(Radio&, uint32_t then) {\n",
             "  void failed(Radio& r, uint32_t then) {\n"
             "    if (what != Say::NOTHING) { went(r, then, 7); return; }\n"),)),
+    Fault("one helper on the way of a frame lies in the flash", FLASH,
+          (("guard_radio.h", "  GUARD_FAST void followed(",
+            "  __attribute__((noinline)) void followed("),)),
+    Fault("the compiler may take a small piece out of line", FLASH,
+          (("guard_radio.h", "#define GUARD_TINY __attribute__((always_inline)) inline",
+            "#define GUARD_TINY inline"),)),
+    Fault("a table on the way of a frame lies in the flash", FLASH,
+          (("guard_radio.h", "    if (iv == p.iv || iv < 20 || iv > 1000)",
+            "    static const uint16_t most[] = {1000, 900, 800, 700, 600, 500, 400, 300};\n"
+            "    if (iv == p.iv || iv < 20 || iv > most[p.jumps & 7])"),)),
+    Fault("slow frames are not counted", HOST + "times",
+          (("guard_radio.h", "      if (cycles >= slow_from) v.slow++;\n", ""),)),
+    Fault("a live line tells the frames of the last one again", HOST + "talk",
+          (("guard_talk.h", "live_before = live_now; live_ms", "live_ms"),)),
+    Fault("we take the driver of the temperature sensor for ourselves",
+          "it reads the temperature too",
+          (("guard.cpp", '#include "soc/sens_struct.h"\n',
+            '#include "soc/sens_struct.h"\n#include "driver/temperature_sensor.h"\n'),
+           ("guard.cpp", "  temperature_sensor_power_acquire();\n",
+            "  static temperature_sensor_handle_t sensor;\n"
+            "  const temperature_sensor_config_t r = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 50);\n"
+            "  if (!sensor) temperature_sensor_install(&r, &sensor);\n"
+            "  temperature_sensor_power_acquire();\n"))),
 )
 
 
@@ -135,6 +162,13 @@ def look_for(fault: Fault, joined: Joined) -> Tuple[bool, str]:
         wrong = [line for line in done.stdout.splitlines() if "WRONG" in line]
         found = done.returncode != 0 and "error:" not in done.stderr
         return found, (wrong or [""])[0].strip()[:160]
+    if fault.where == FLASH:
+        folder = joined.variant(copy.name, copy / "src/guard.cpp")
+        proof = check.Proof()
+        check.prove_way(check.Program(folder / "firmware.elf"),
+                        check.LinkMap(folder / "firmware.map"), str(folder / "guard.o"),
+                        folder / "guard.ci", proof)
+        return bool(proof.open), "".join(line.strip() for line in proof.lines)[:160]
     scene, plain = scenes()[fault.where], picture(joined.plain)
     if scene.name not in _plain:
         _plain[scene.name] = compare.play(plain, scene, False)

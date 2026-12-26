@@ -59,6 +59,11 @@ def channel(value: Any) -> Optional[int]:
     return whole(value, 1, 14)
 
 
+def degrees(value: Any) -> Optional[int]:
+    """Degrees Celsius inside the board's chip, within what its sensor can measure."""
+    return whole(value, -40, 125)
+
+
 # --------------------------------------------------------------------------- #
 # the lines
 # --------------------------------------------------------------------------- #
@@ -78,6 +83,7 @@ class Status:
     why: str = ""                          # why it is off by itself: "memory", "crashed" ...
     trial: bool = False                    # the program is new and still on trial: any restart
     #                                        brings the old one back, so leave it alone
+    temp: Optional[int] = None             # degrees C inside the board's chip
 
 
 @dataclass(frozen=True)
@@ -128,10 +134,28 @@ class Count:
     nav_ms: Optional[int] = None           # time that RTS and CTS frames reserved ...
     nav_max: Optional[int] = None          # ... and the longest single one, in microseconds
     uptime_ms: int = 0
+    temp: Optional[int] = None             # degrees C inside the board's chip
 
     @property
     def frames(self) -> int:
         return sum(n or 0 for n in (self.mgmt, self.data, self.ctrl))
+
+
+@dataclass(frozen=True)
+class Live:
+    """What was heard in the last tenth of a second. Ten of these lines come every second for a
+    while after the command ``quick``: somebody looks at a picture that moves."""
+    ms: int
+    mgmt: int = 0
+    data: int = 0
+    ctrl: int = 0
+    bytes: int = 0
+    kicks: int = 0                         # disconnect frames among them
+    uptime_ms: int = 0
+
+    @property
+    def frames(self) -> int:
+        return self.mgmt + self.data + self.ctrl
 
 
 @dataclass(frozen=True)
@@ -194,7 +218,7 @@ class Motion:
     uptime_ms: int = 0
 
 
-Line = Union[Status, Roster, Count, Beacons, Proof, Track, Motion]
+Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion]
 
 
 def _n(frame: dict, key: str) -> int:
@@ -215,7 +239,8 @@ def _status(f: dict) -> Status:
                   seen=_n(f, "seen"), lost=_n(f, "lost"), track=address(f.get("track")),
                   motion=f.get("motion") is True, csi=f.get("csi") is True,
                   free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1,
-                  why=text(f.get("why"), 16), trial=f.get("trial") is True)
+                  why=text(f.get("why"), 16), trial=f.get("trial") is True,
+                  temp=degrees(f.get("temp")))
 
 
 def _station(s: dict) -> Optional[Station]:
@@ -242,7 +267,13 @@ def _count(f: dict) -> Optional[Count]:
     names = ("mgmt", "data", "ctrl", "bytes", "beacon", "retry", "deauth", "disassoc", "auth",
              "assoc", "rts", "cts", "nav_ms", "nav_max")
     return Count(ms, channel(f.get("ch")), **{n: whole(f.get(n)) for n in names},
-                 uptime_ms=_n(f, "up")) if ms else None
+                 uptime_ms=_n(f, "up"), temp=degrees(f.get("temp"))) if ms else None
+
+
+def _live(f: dict) -> Optional[Live]:
+    ms = whole(f.get("ms"), 10, 10_000)
+    return Live(ms, *(whole(f.get(k), 0, 10 ** 8) or 0 for k in ("m", "d", "c", "b", "k")),
+                _n(f, "up")) if ms else None
 
 
 def _beacon(a: dict) -> Optional[Beacon]:
@@ -298,8 +329,8 @@ def _motion(f: dict) -> Optional[Motion]:
 
 
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
-         "guard_beacons": _beacons, "guard_proof": _proof, "guard_track": _track,
-         "guard_motion": _motion}
+         "guard_live": _live, "guard_beacons": _beacons, "guard_proof": _proof,
+         "guard_track": _track, "guard_motion": _motion}
 
 
 def parse(frame: Any) -> Optional[Line]:
@@ -316,7 +347,7 @@ def command(verb: str, arg: str = "", mac: str = "") -> str:
     """The console line for the addition: ``command("track", mac)``, ``command("motion", "on",
     bssid)``. ``ValueError`` for anything that is not in the list, so nothing else can ever be
     sent through here."""
-    if verb in ("on", "off", "status", "proof") and not arg and not mac:
+    if verb in ("on", "off", "status", "proof", "quick") and not arg and not mac:
         return f"guard {verb}"
     if verb == "motion" and (arg == "off" and not mac or arg == "on" and address(mac)):
         return f"guard motion {arg} {address(mac)}".rstrip()

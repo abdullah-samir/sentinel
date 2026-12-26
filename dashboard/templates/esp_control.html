@@ -83,6 +83,7 @@
       <span>frames <b id="esp-frames" class="mono">—</b></span>
       <span>dropped <b id="esp-dropped" class="mono">—</b></span>
       <span>detections <b id="esp-dets" class="mono">—</b></span>
+      <span id="esp-warmth" title="inside the chip" hidden>Sensor board <b id="esp-temp" class="mono"></b></span>
     </div>
     <div class="muted esp-hb-sub" id="esp-hb-sub">frames/5 s interval · greys out if no heartbeat for 15 s</div>
   </div>
@@ -510,6 +511,12 @@
     setText("esp-dropped", hb.dropped);
     setText("esp-dets", hb.detections_total);
   }
+  function showWarmth(w){                        // how warm the board's chip is; unknown: nothing
+    var box=$("esp-warmth"), b=$("esp-temp"); if(!box || !b) return;
+    box.hidden=!w; if(!w) return;
+    b.textContent=w.text+(w.level==="ok"?"":", "+w.level);
+    b.style.color=w.level==="hot"?"var(--danger)":w.level==="warm"?"var(--warn)":"";
+  }
   function onHeartbeat(hb){                      // a LIVE heartbeat frame
     if(!hb) return;
     lastHbAt=Date.now(); pulse(); setFresh(true);
@@ -904,6 +911,7 @@
         pullStatusOnce(); }
     }
     if(s.scan_result){ queueChart(s.scan_result); }
+    if("warmth" in s) showWarmth(s.warmth);          // only the page itself brings it, not the stream
     setFresh(!!s.alive && lastHbAt>0);
   }
 
@@ -926,7 +934,7 @@
     es.addEventListener("snapshot", function(ev){ try{ applySnapshot(JSON.parse(ev.data)); }catch(e){} });
     es.addEventListener("line", function(ev){ try{ logFrame(JSON.parse(ev.data), null); }catch(e){} });
     es.addEventListener("frame", function(ev){ try{ var f=JSON.parse(ev.data);
-      if(f.heartbeat){ onHeartbeat(f.obj); }          // heartbeat -> widget, NOT the log
+      if(f.heartbeat){ onHeartbeat(f.obj); showWarmth(f.warmth); }   // heartbeat -> widget, NOT the log
       else { onFrame(f.obj, f.level);                           // widgets update IN PLACE always
              logFrame(f.text, f.obj); } }catch(e){} }); // log: reducer decides new/×N/skip
     es.addEventListener("tick", function(ev){ try{ setFresh(!!JSON.parse(ev.data).alive && lastHbAt>0); }catch(e){} });

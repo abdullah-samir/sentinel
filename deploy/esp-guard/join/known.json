@@ -1,5 +1,5 @@
 {
- "about": "What check.py knows about the framework: read in its machine code on 25 Dec 2026, true only for these versions. 'inside': calls inside one object, which --wrap never reaches, looked at and harmless.",
+ "about": "What check.py knows about the framework: read in its machine code on 25 Dec 2026, true only for these versions. 'inside': calls inside one object, which --wrap never reaches, looked at and harmless. 'used': what our part calls in the system and was read, too (the first library has three makes, for three kinds of memory; these functions are the same in all). 'registers': where the chip's own words lie.",
  "packages": {
   "framework-arduinoespressif32": "4.30312.261024",
   "framework-arduinoespressif32-esp32s3-libs": "3.3.12",
@@ -33,6 +33,19 @@
    "names": ["esp_ota_mark_app_valid_cancel_rollback"]
   }
  },
+ "used": {
+  "libesp_hw_support.a": {
+   "sha256": ["88c0b76da54cc8ec0c594279ef22b230d6f9390be72985d79bf897ac5a5a315c",
+              "6adf0cdd9c14357ced91a7768fb3eb2f58bee93bf2f004610bebf0a4b96efe7e",
+              "a0ca07c6ef13c2fb28480a2aa95b9e6642a316a61671a6852ecd0c2db19c3414"],
+   "names": ["temperature_sensor_power_acquire", "temperature_sensor_power_release", "temp_sensor_get_raw_value"]
+  },
+  "libefuse.a": {
+   "sha256": ["3e66d6f372c80d88534dcca26dd6a03c89f1334560499e520a1d31c5f1d4b4f7"],
+   "names": ["esp_efuse_rtc_calib_get_tsens_val"]
+  }
+ },
+ "registers": {"SENS": "0x60008800"},
  "inside": {
   "uart_driver_delete": ["uart_driver_install"]
  },

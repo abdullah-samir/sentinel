@@ -8,15 +8,21 @@ from datetime import datetime, timezone
 
 import pytest
 
+from core.radio import client
+from core.radio.part_guard import GuardPart
 from core.radio.words import Alarm
-from display import alarms
+from display import alarms, idle
+from display.facts_radio import gate
 from display.gfx import text_width
 from display.model import RadioNow
 from display.pages import Clock, View, compose, discover
-from display.preview_alarms import (AT, ATTACK, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT, door,
-                                    with_radio)
+from display.preview_alarms import (AT, ATTACK, DOOR, HOT, JAM, LONG, OVER, QUIET, SECOND, SILENT,
+                                    door, with_radio)
+from display.preview_live import BOARD as HISTORY
 from tests.display.fakes import MODEL, NOW, Rig
-from tests.display.test_pages import check
+from tests.display.test_pages import check, everything_written
+from tests.display.test_pi import words
+from tests.radio.helpers import Lab
 
 CLOCK = Clock(NOW, 0.0)
 PAGES = {p.name: p for p in discover()}
@@ -64,6 +70,22 @@ def test_ok_opens_the_feature_and_left_leads_back(config, change, board, sheet):
     assert rig.app._shown().focus == row
 
 
+def test_a_hot_board_leads_to_its_graph_which_says_what_to_do(config):
+    """No radio feature is about the heat. How long it has been so, is what one wants to see."""
+    m = replace(with_radio(MODEL, board=HOT, page="system"), live=HISTORY)
+    assert names("overview", m)[0] == "scan"
+    rig = Rig(config, m).begin().go("system")
+    assert names("system", m)[0] == "alarm-hot" == rig.app._shown().focus
+    assert "| Sensor is hot | 92 °C |" in everything_written(PAGES["system"], m)
+    rig.tap("ok")
+    assert rig.overlay == "GraphSheet" and rig.app.sheet.title == "Sensor board"
+    assert rig.facts.looked_at[-1] == ("live", False)
+    said = words(rig.app.sheet, m)
+    assert "it is too hot: give the box more air." in said
+    rig.tap("left")
+    assert rig.app.overlay is None and rig.app.page.name == "system"
+
+
 def test_overview_opens_the_alarm_and_afterwards_the_menu_again(config):
     rig = Rig(config, with_radio(MODEL, ATTACK)).begin().go("overview")
     rig.tap("ok")
@@ -92,8 +114,25 @@ def test_the_time_below_it():
     assert alarms.when(alarm(AT - 86400 * 2), now) == "since Thu 14:07"
     assert alarms.when(alarm(0.0), now) == "" == alarms.when(alarm(1e300), now)
     assert alarms.when(alarm(AT, kind="door", name="lamp"), now) == "lamp"
+    assert alarms.when(alarm(AT - 300, kind="hot"), now, {"temp": 92}) == "92 °C"
+    assert alarms.when(alarm(AT - 300, kind="hot"), now, {"temp": None}) == "since 14:02"
 
 
 def test_the_alarms_that_were_over_say_when():
     row = next(b for b in PAGES["system"].blocks(with_radio(MODEL, OVER), CLOCK))
     assert row.name == "alarm-attack" and row.height == 31
+
+
+def test_a_board_that_gets_hot_reaches_the_idle_screen_and_system(tmp_path):
+    """From the line of a simulated board to the words on the panel."""
+    lab = Lab(tmp_path, GuardPart, addition=True)
+    for degrees, there in ((53, False), (91, True)):
+        lab.board.temp = degrees
+        lab.run(20)
+        now = client.live(lab.config, lab.time)
+        assert now.fresh and now.board["temp"] == degrees
+        m = replace(MODEL, radio=gate(now, {}, "", lab.time))
+        assert ("Sensor is hot" in [w.text for w in idle.warnings(m)]) is there
+        on_system = replace(MODEL, radio=gate(now, {}, "system", lab.time))
+        assert ("alarm-hot" in names("system", on_system)) is there
+        assert (f"| {degrees} °C |" in everything_written(PAGES["system"], on_system)) is there

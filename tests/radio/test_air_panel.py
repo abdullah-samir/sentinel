@@ -19,8 +19,9 @@ from display import radio_parts
 from display.gfx import CARD, CYAN, INK, WARN, WIDTH, Canvas, text_width
 from display.model import Job, RadioNow
 from display.pages import Clock, Layout, Look
-from display.preview_radio_air import (BEACONS, LOUD, MUSIC, OVEN, SILENCE, STATES, STEADY, USUAL,
-                                       WIFI, WIFI_11, WITH_OVEN, model, rows, running, still)
+from display.preview_radio_air import (BEACONS, CALM, LOUD, MUSIC, OVEN, SILENCE, STATES, STEADY,
+                                       USUAL, WIFI, WIFI_11, WITH_OVEN, model, rows, running,
+                                       still)
 from display.radio_parts import RadioSheet
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_pages import check, edges
@@ -112,7 +113,7 @@ def test_a_time_that_has_passed_is_grey_and_has_no_bars():
     def colours(name):
         column = sheet().draw(SHOWN[name], CLOCK, 0.0).canvases[1]
         return [{c for _, c in column.img.crop((4, top, 124, bottom)).getcolors(9999)}
-                for top, bottom in ((5, 24), (26, 54))]
+                for top, bottom in ((5, 3 + TOP - 1), (3 + TOP, 3 + TOP + air.FALL))]
 
     def coloured(found):
         return [c for c in found if max(c) - min(c) > 60]
@@ -144,19 +145,23 @@ def test_no_text_promises_or_advises():
 # --------------------------------------------------------------------------- #
 # the picture itself
 # --------------------------------------------------------------------------- #
-def pixels(rows_, over=""):
+TOP = 2 + air.BARS                                             # where the rows begin
+SECONDS = air.FALL // 2
+
+
+def pixels(rows_, over="", **more):
     c = Canvas(WIDTH, 80)
-    block = air.picture(rows_, 6, over=over)
+    block = air.picture(air.Rows(rows_, **more), 6, over=over)
     block.paint(c, (3, 0, WIDTH - 3, block.height), Look())
     assert not c.problems()
-    return c.img.crop((4, 22, 124, 50))
+    return c.img.crop((4, TOP, 124, TOP + air.FALL))
 
 
 @pytest.mark.parametrize("over", ["", "Paused"])
 def test_not_listened_to_never_looks_like_nothing_heard(over):
-    dark = pixels(["0" * 84] * 14)
-    assert dark.getcolors() == [(120 * 28, CARD)]
-    half = pixels(["0" * 42 + "-" * 42] * 7 + [""] * 7, over)
+    dark = pixels(["0" * 84] * SECONDS)
+    assert dark.getcolors() == [(120 * air.FALL, CARD)]
+    half = pixels(["0" * 42 + "-" * 42] * 7 + [""] * 20, over)
     for box, hatched in (((0, 0, 58, 2), False), ((62, 0, 120, 2), True), ((0, 24, 120, 28), True)):
         found = half.crop(box).getcolors()
         assert (len(found) == 2) is hatched, (box, found)
@@ -174,23 +179,23 @@ def test_more_often_is_brighter_and_the_rarest_can_be_seen():
 
 
 def test_the_newest_row_is_on_top_and_the_left_end_is_2400():
-    lit = pixels(["K" + "0" * 83] + ["0" * 84] * 13)
+    lit = pixels(["K" + "0" * 83] + ["0" * 84] * 19)
     assert lit.getpixel((0, 0)) == lit.getpixel((0, 1)) != CARD
     assert lit.getpixel((0, 2)) == lit.getpixel((4, 0)) == CARD
 
 
-def test_the_bars_are_the_mean_of_the_newest_rows_that_were_heard():
+def test_the_bars_are_the_mean_of_the_rows_that_were_heard():
     top = air.BARS - 1
     assert air._heights(["K" * 84] * 9) == [top] * 84
-    assert air._heights(["", "K" * 84, "", "K" * 84, "K" * 84, "0" * 84]) == [top] * 84
+    assert air._heights(["", "K" * 84, "", "K" * 84, "K" * 84]) == [top] * 84
     assert air._heights(["-" + "5" * 83])[:2] == [0, round(top / 2)]
-    assert air._heights([""] * 5 + ["K" * 84]) == []            # nothing is known about now
+    assert air._heights([""] * 5) == []                         # nothing is known about now
 
 
 @pytest.mark.parametrize("own", range(1, 14))
 def test_the_own_channel_is_marked_and_touches_no_other_number(own):
     c = Canvas(WIDTH, 80)
-    block = air.picture(USUAL, own)
+    block = air.picture(air.Rows(USUAL), own)
     block.paint(c, (3, 0, WIDTH - 3, block.height), Look())
     found = [(box[0], box[2], ast.literal_eval(what[5:])) for what, box, _ in c.ink
              if what.startswith("text '") and what[6].isdigit()]
@@ -212,9 +217,95 @@ def test_without_a_known_channel_there_is_no_mark(own):
 @pytest.mark.parametrize("n", range(11))
 def test_a_row_of_the_engine_is_as_bright_as_it_was_busy(n):
     side = [None] + [n] * 80 + [None] * 3                       # hits in ten passes
-    lit = pixels([air_watch.text(Row(10, 80, side, side))] * 14)
-    assert lit.crop((3, 0, 113, 28)).getcolors() == [(110 * 28, air.shade(n / 10))]
-    assert len(lit.crop((117, 0, 120, 28)).getcolors()) == 2    # 2482 and 2483: hatched
+    lit = pixels([air_watch.text(Row(10, 80, side, side))] * SECONDS)
+    assert lit.crop((3, 0, 113, 40)).getcolors() == [(110 * 40, air.shade(n / 10))]
+    assert len(lit.crop((117, 0, 120, 40)).getcolors()) == 2    # 2482 and 2483: hatched
+
+
+# --------------------------------------------------------------------------- #
+# the picture that runs
+# --------------------------------------------------------------------------- #
+def flow(rows_, pace="fast", heard=USUAL):
+    return RadioNow(True, "", {}, {"air": running(WIFI)}, {"air": {
+        "rows": heard, "pace": pace, "flow": {"n": 5, "ms": 100, "rows": rows_}}})
+
+
+@pytest.mark.parametrize("pace", ["fast", "close"])
+def test_while_it_runs_a_row_of_pixels_is_a_tenth_of_a_second(pace):
+    tenths = ["K" * 84] + ["0" * 84] * 5 + ["A" * 84] + ["0" * 84] * 113
+    seen = air._rows(flow(tenths, pace))
+    assert (len(seen.rows), seen.high, seen.now) == (air.FALL, 1, 10) and air.FALL >= 40
+    column = air._fall(seen, False).crop((60, 0, 61, air.FALL))
+    assert column.tobytes() == bytes([*air.shade(1), *CARD * 5, *air.shade(.5), *CARD * 33])
+
+
+@pytest.mark.parametrize("quick", [
+    {"pace": "slow"}, {"pace": None}, {"flow": None}, {"flow": {}}, {"flow": {"rows": None}},
+    {"flow": {"rows": [""] * 120}}, {"flow": {"rows": ["0" * 83, 5, None]}}, {"flow": [1]}])
+def test_else_the_picture_is_of_seconds(quick):
+    now = flow(["K" * 84] * 120)
+    now = replace(now, quick={"air": {**now.quick["air"], **quick}})
+    assert air._rows(now) == air.Rows(USUAL[:SECONDS])
+
+
+def test_a_tenth_in_which_nobody_listened_is_hatched_at_its_place():
+    seen = air._rows(flow(["0" * 84] * 3 + [""] * 2 + ["0" * 84] * 35))
+    picture = air._fall(seen, False)
+    hatched = [y for y in range(air.FALL)
+               if len(picture.crop((0, y, 120, y + 1)).getcolors()) == 2]
+    assert hatched == [3, 4]
+
+
+def test_the_faint_bars_are_the_last_minute_and_stand_behind_those_of_now():
+    """A network that sends now and then is a few points in a second: over the minute it is
+    there all the time."""
+    def bars(pace):
+        now = flow([MUCH] * 10 + ["0" * 84] * 30, pace, heard=["5" * 84] * 60)
+        c, seen = Canvas(WIDTH, 80), air._rows(now)
+        air.picture(seen, 6).paint(c, (3, 0, WIDTH - 3, 79), Look())
+        return [[c.img.getpixel((x, y)) for y in range(1, 1 + air.BARS)] for x in (20, 100)]
+    MUCH = "K" * 42 + "0" * 42
+    left, right_ = bars("fast")
+    half = round(.5 * (air.BARS - 1))
+    assert left.count(CYAN) == air.BARS - 1 and air.BEHIND not in left
+    assert right_.count(air.BEHIND) == half and CYAN not in right_
+    assert air.BEHIND not in sum(bars("slow"), [])
+
+
+def test_the_sheet_says_how_long_a_row_is():
+    runs = " ".join(walk(air.Explain(air.AirPanel()), SHOWN["running"]))
+    stands = " ".join(walk(air.Explain(air.AirPanel()), SHOWN["ordinary-day"]))
+    for said, here, away in ((runs, air.RUNNING, air.STANDING),
+                             (stands, air.STANDING, air.RUNNING)):
+        said = said.replace(" ", "")
+        assert here.replace(" ", "") in said and away.replace(" ", "") not in said
+        assert (air.BEFORE.replace(" ", "") in said) == (here is air.RUNNING)
+
+
+@pytest.mark.parametrize("why", air_words.PACE)
+@pytest.mark.parametrize("pace", ["close", "slow"])
+def test_why_it_is_not_as_quick_as_it_could_be_is_said_in_short_and_in_full(pace, why):
+    note = air_words.PACE[why]
+    m = model(MODEL, {**running(WIFI), "pace_note": note}, USUAL, flow=CALM, pace=pace)
+    said = first_screen(sheet(), m)
+    assert ("Looking closer" if why == "oven" else "Slower for a while") in said
+    assert air.BRIGHT not in said
+    whole = " ".join(walk(air.Explain(air.AirPanel()), m)).replace(" ", "")
+    assert note.replace(" ", "") in whole
+
+
+def test_the_picture_keeps_its_place_when_the_pace_changes():
+    boxes = {pace: Layout(sheet().blocks(model(MODEL, running(WIFI, BEACONS), USUAL, flow=CALM,
+                                               pace=pace), CLOCK)).spots[1][1]
+             for pace in ("fast", "close", "slow")}
+    assert len(set(boxes.values())) == 1
+
+
+@pytest.mark.parametrize("name", [n for n in SHOWN if n.startswith("running")])
+def test_the_names_are_on_the_first_screen_while_it_runs(name):
+    v = SHOWN[name].radio.part("air")
+    said = first_screen(sheet(), SHOWN[name])
+    assert v["say"] or v["labels"] == [] or all(x["short"] in said for x in v["labels"][:3])
 
 
 # --------------------------------------------------------------------------- #
@@ -297,13 +388,34 @@ def test_the_sheet_shows_what_the_engine_really_says(tmp_path):
     assert "Stopped" in (said := look(2)) and "Start again it was stopped" in said
 
 
+def test_while_the_board_looks_ten_times_a_second_the_picture_runs(tmp_path):
+    """From the single sweeps of a simulated board to the rows of pixels."""
+    lab = Lab(tmp_path, AirPart)
+    play(lab, download=11)
+    assert lab.ask("air", "start").ok
+    pulse = json.loads(json.dumps(lab.watch("air", 8)[-1]))
+    now = RadioNow(True, "", {}, {"air": lab.view("air")}, {"air": pulse})
+    seen = air._rows(now)
+    assert now.runs and seen.high == 1 and len(seen.rows) == air.FALL
+    assert sum(map(bool, seen.rows)) >= 36 and set("".join(seen.rows)) <= set("0AK-")
+    picture = air._fall(seen, False)
+    busy = [sum(picture.crop((air._at(mhz), 0, air._at(mhz) + 1, air.FALL)).convert("L").tobytes())
+            for mhz in (62, 70 + 9)]
+    assert busy[0] > 2 * busy[1]                                # channel 11, and beside it
+    assert sum(air._heights(seen.minute)[53:71]) > 0
+    said = first_screen(sheet(), replace(MODEL, radio=now))
+    assert "Listening" not in said and "strong signals only" in said
+
+
 # --------------------------------------------------------------------------- #
 # damaged data
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("pulse", [
     {}, {"rows": None}, {"rows": 5}, {"rows": "0" * 84}, {"rows": [None, 5, "", "0" * 83, ["0"]]},
     {"rows": [EVIL.ljust(84), "é" * 84, "z" * 84, "0" * 84]}, {"rows": ["K" * 84] * 9999},
-    {"rows": USUAL, "names_in": "9"}, {"rows": USUAL, "names_in": True}, {"names_in": 10**30}])
+    {"rows": USUAL, "names_in": "9"}, {"rows": USUAL, "names_in": True}, {"names_in": 10**30},
+    {"pace": "fast", "flow": {"rows": [EVIL.ljust(84)[:84], "é" * 84, "z" * 84, "K" * 84, 7] * 40}},
+    {"pace": "fast", "flow": {"rows": ["😀" * 84] * 40}, "rows": 5}, {"pace": ["fast"]}])
 def test_damaged_rows_cost_nothing_but_themselves(pulse):
     m = replace(MODEL, radio=RadioNow(True, "", {}, {"air": running()}, {"air": pulse}))
     part = air.AirPanel()

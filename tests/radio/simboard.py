@@ -19,8 +19,9 @@ import random
 import struct
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 # 00:00:5E:00:53:xx is reserved for documentation and belongs to nobody. Phones make their
 # address up (the second digit of the first number says so).
@@ -231,7 +232,10 @@ class SimBoard:
         self.csi = True                        # it can measure the shape of the waves
         self.dropped = 0                       # what the heartbeat says of it
         self.loses = 0                         # so many parts of the next rosters get lost
+        self.ballast = 0                       # bytes by which real air makes an answer longer
+        self.channels = 80                     # MHz of one pass; 100 in its setting "full spectrum"
         self.room = 64                         # devices that fit into the addition's table
+        self.temp: Optional[int] = 53          # degrees C inside its chip; None: it cannot say
         self.commands: List[str] = []          # all it was sent
         self._out: List[Tuple[float, dict]] = []
         self._due = {"heartbeat": now + 5, "alarm": now + 1.3, "status": now + 1.0,
@@ -248,6 +252,8 @@ class SimBoard:
         self.kicked = 0
         self.proof_id = 0
         self.on_at = 0.0
+        self.quick_until = 0.0                 # so long it counts ten times a second ...
+        self.live = [0, 0, 0, 0, 0]            # ... management, data, control, bytes, kicks
 
     # --- the board's side -----------------------------------------------------
     @property
@@ -287,9 +293,11 @@ class SimBoard:
         for r in air.heard(self.channel):
             clear = left * max(0.0, min(1.0, (r.rssi + air.box_shift + 97) / 12))
             n = self._chance(r.rate * passed * clear)
+            self._hear(0, 0, n, n // 2, n * 310)
             if r.ap:
                 sent = self._chance(passed / .1024)
                 got = sum(air.random.random() < clear * .985 for _ in range(sent))
+                self._hear(got, 0, 0, 0, got * 250)
                 pair = self.beacons.setdefault(r.mac, [0, 0])
                 pair[0], pair[1] = pair[0] + got, pair[1] + sent
                 r.number = (r.number + sent + n) % 4096
@@ -304,6 +312,12 @@ class SimBoard:
             n = self._chance(rate * passed * left)
             self.kicked += n
             self.seen += n
+            self._hear(n, n, bytes_=n * 26)
+
+    def _hear(self, mgmt: int, kicks: int, data: int = 0, ctrl: int = 0, bytes_: int = 0) -> None:
+        """For the quick lines: what came since the last one."""
+        for i, n in enumerate((mgmt, data, ctrl, bytes_, kicks)):
+            self.live[i] += n
 
     def _every(self, what: str, seconds: float) -> bool:
         if self.now < self._due.get(what, 0.0):
@@ -333,6 +347,10 @@ class SimBoard:
             self._status()
         if not self.on:
             return
+        due = self._due.get("live", 0.0)
+        if due - 1e-6 <= self.now < self.quick_until:      # a steady beat, whatever the steps are
+            self._due["live"] = max(due, self.now - .1) + .1
+            self._live()
         if self._every("count", 5):
             self._count()
         if self._every("beacons", 10):
@@ -359,7 +377,16 @@ class SimBoard:
     def _status(self) -> None:
         self.say(t="guard_status", v=1, on=self.on, ch=self.channel, up=self.uptime,
                  seen=self.seen, lost=0, track=self.track, motion=bool(self.motion),
-                 csi=self.csi, free=151_000)
+                 csi=self.csi, free=151_000, **self._warm())
+
+    def _warm(self) -> Dict[str, int]:
+        return {} if self.temp is None else {"temp": self.temp}
+
+    def _live(self) -> None:
+        m, d, c, b, k = self.live
+        self.live = [0, 0, 0, 0, 0]
+        self.say(t="guard_live", up=self.uptime, ms=100, m=m, d=d, c=c, b=b,
+                 **({"k": k} if k else {}))
 
     def _count(self) -> None:
         beacon = sum(b[0] for b in self.beacons.values()) // 2
@@ -368,7 +395,8 @@ class SimBoard:
         self.say(t="guard_count", up=self.uptime, ch=self.channel, ms=5000, mgmt=beacon + 12,
                  data=data, ctrl=data // 2 + cts, bytes=data * 310, beacon=beacon,
                  retry=data // 9, deauth=self.kicked, disassoc=0, auth=0, assoc=0, rts=2,
-                 cts=cts, nav_ms=self.air.nav_ms, nav_max=32000 if cts > 100 else 2200)
+                 cts=cts, nav_ms=self.air.nav_ms, nav_max=32000 if cts > 100 else 2200,
+                 **self._warm())
         if self.kicked > 25:
             self._proof("burst")
         self.kicked = 0
@@ -446,6 +474,14 @@ class SimBoard:
                      up=self.uptime, frames=[[at, dbm, raw.hex()] for at, dbm, raw in part])
 
     # --- the console --------------------------------------------------------------
+    def takes(self, line: str) -> float:
+        """How many seconds the board needs for this command: 0.594 ms for one channel."""
+        words = line.split()
+        if words[:1] not in (["scan"], ["search"]):
+            return 0.0
+        passes = int(words[1]) if len(words) > 1 and words[1].isdigit() else 1
+        return passes * self.channels * .000594
+
     def command(self, line: str) -> None:
         self.commands.append(line)
         words = line.split()
@@ -466,7 +502,11 @@ class SimBoard:
         if what in ("on", "off"):
             self.on, self.on_at = what == "on", self.now
             if not self.on:
-                self.track = self.motion = ""
+                self.track, self.motion, self.quick_until = "", "", 0.0
+        elif what == "quick" and self.on:
+            if self.now >= self.quick_until:
+                self.live = [0, 0, 0, 0, 0]
+            self.quick_until = self.now + 20
         elif what == "own":
             self.own = [*self.own, arg][-4:]
         elif what == "track" and self.on:
@@ -505,25 +545,54 @@ def _frame(kind: int, sender: str, to: str, number: int, more: int) -> bytes:
         + struct.pack("<H", number << 4) + bytes(more)
 
 
+LINE = 11_520                              # bytes a second that the serial line carries
+
+
 @dataclass
 class SimPort:
-    """The simulated board behind a serial port, in real time, for ``EspBridge``."""
+    """The simulated board behind a serial port, in real time, for ``EspBridge``. It works
+    through its commands one after the other, a sweep takes as long as on the real board (47.5
+    ms a pass), and what it says needs its time on the line."""
     board: SimBoard
     clock: Callable[[], float] = time.time
     speed: float = 1.0                         # the board's seconds per real second
     is_open: bool = True
-    _buffer: bytearray = field(default_factory=bytearray)
+    _buffer: bytearray = field(default_factory=bytearray)      # has arrived
+    _line: bytearray = field(default_factory=bytearray)        # is on its way
+    _todo: Deque[str] = field(default_factory=deque)           # commands
+    _ends: Optional[float] = None              # of the first one
     _typed: bytes = b""
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
-        self._start, self._board_start = self.clock(), self.board.now
+        self._start = self.clock()
+        self._board_start = self._moved = self.board.now
+
+    def _work(self, now: float) -> None:
+        """The commands up to ``now``. The answer to a sweep comes when it has ended."""
+        while self._todo:
+            if self._ends is None:
+                self._ends = now + self.board.takes(self._todo[0])
+            if now < self._ends:
+                return
+            self._ends = None
+            self.board.command(self._todo.popleft())
 
     def _pull(self) -> None:
         with self._lock:
             now = self._board_start + (self.clock() - self._start) * self.speed
-            for _at, frame in self.board.until(min(now, self.board.now + 60)):
-                self._buffer += json.dumps(frame, separators=(",", ":")).encode() + b"\n"
+            now = min(now, self.board.now + 60)
+            self._work(now)
+            for _at, frame in self.board.until(now):
+                self._line += json.dumps(frame, separators=(",", ":")).encode()
+                self._line += b" " * (self.board.ballast * (frame["t"] == "scan_result")) + b"\n"
+            n = int((now - self._moved) * LINE)
+            if n >= len(self._line):
+                n, self._moved = len(self._line), now
+            else:
+                self._moved += n / LINE
+            self._buffer += self._line[:n]
+            del self._line[:n]
 
     @property
     def in_waiting(self) -> int:
@@ -535,7 +604,7 @@ class SimPort:
     def read(self, n: int = 1) -> bytes:
         end = time.monotonic() + .5
         while self.is_open and not self._buffer and time.monotonic() < end:
-            time.sleep(.02)
+            time.sleep(.005)
             self._pull()
         if not self.is_open:
             raise OSError("the simulated port is closed")
@@ -548,8 +617,7 @@ class SimPort:
             raise OSError("the simulated port is closed")
         with self._lock:
             *lines, self._typed = (self._typed + data).split(b"\n")
-            for line in lines:
-                self.board.command(line.decode("utf-8", "replace").strip())
+            self._todo.extend(line.decode("utf-8", "replace").strip() for line in lines)
         return len(data)
 
     def close(self) -> None:
