@@ -7,7 +7,7 @@
   var R = window.Radio, D = window.MotionDraw, S = window.MotionScene;
   var RUNS = ["begins", "still", "moving", "unsure", "paused"];
   if (!R || !D || !S) return;                    /* then there are the words and the curves */
-  var el, f = {}, words, v = {}, live = false, tab = "sonar", at = "", scene, stage, made = {}, wake, room, picked = null, drag = null;
+  var el, f = {}, words, v = {}, live = false, tab = "sonar", at = "", seen = true, stood = "", scene, stage, made = {}, wake, room, picked = null, drag = null;
 
   function show(e, yes) { if (e) e.hidden = !yes; }
   function runs() { return RUNS.indexOf(v.now) >= 0; }
@@ -18,7 +18,12 @@
     if (!made[n] && D.pictures[n]) made[n] = D.pictures[n](stage, scene);
     return made[n] || null;
   }
-  function wanted() { return runs() && !f.stage.hidden && D.inView(f.canvas); }
+  function wanted() { return runs() && !f.stage.hidden && seen; }
+  /* Whether it is on the screen says the browser, once; asking it for every picture costs much */
+  function watch() {
+    if (window.IntersectionObserver) new window.IntersectionObserver(function (all) { seen = all[all.length - 1].isIntersecting; wake(); }).observe(f.stage);
+    else window.addEventListener("scroll", function () { seen = D.inView(f.canvas); wake(); }, { passive: true });
+  }
 
   /* --- one picture ------------------------------------------------------------------------------ */
   function fit(p) {
@@ -32,7 +37,7 @@
     var p = picture();
     if (!p || !fit(p)) return;
     scene.step(t); p.draw(t);
-  });
+  }, function () { stage.most = 1; });
 
   /* --- which one --------------------------------------------------------------------------------- */
   function choose(n) {
@@ -41,8 +46,12 @@
     below(); wake();
   }
   function below() {                             /* what stands under it */
-    var n = name(), hour = n === "hour", shapes = n === "waves" && live && live.shape;
-    show(f.stage, !hour); show(f.hours, hour); show(f.key, !hour && n !== "waves" && !turning());
+    var n = name(), hour = n === "hour", shapes = !!(n === "waves" && live && live.shape), now = [n, shapes, live && live.now, turning(), f.word.textContent].join();
+    if (now === stood) return;                   /* a pulse comes ten times a second */
+    stood = now;
+    show(f.stage, !hour);
+    if (f.hours.hidden === hour) { show(f.hours, hour); el.dispatchEvent(new CustomEvent("hours")); }
+ show(f.key, !hour && n !== "waves" && !turning());
     R.text(f.caption, words.caption[turning() ? "round" : n === "waves" && !shapes ? "lanes" : n]);
     f.stage.classList.toggle("is-old", !live || live.now === "paused");
     var wait = !live ? words.stage.reading : live.now === "paused" ? words.stage.paused : live.now === "begins" ? words.stage.begins : "";
@@ -118,7 +127,7 @@
       stage = D.stage(f.canvas); scene = S();
       room = D.widths(function () { wake(); }); room.watch(f.stage);
       wake = D.loop(draw, wanted);
-      show(f.pictures, true);
+      show(f.pictures, true); f.top.classList.add("with-pictures");
       R.each(f.tabs.querySelectorAll("[data-tab]"), function (b) { b.addEventListener("click", function () { choose(b.dataset.tab); }); });
       f.canvas.addEventListener("pointerdown", down); f.canvas.addEventListener("pointermove", move);
       f.canvas.addEventListener("pointerup", up); f.canvas.addEventListener("pointercancel", up);
@@ -127,7 +136,7 @@
       show(f.large, !!f.top.requestFullscreen); f.large.addEventListener("click", large);
       if (D.less.addEventListener) D.less.addEventListener("change", function () { wake(); });
       el.addEventListener("guide", function () { below(); wake(); });       /* motion_guide.js opened or closed one */
-      window.addEventListener("scroll", function () { wake(); }, { passive: true });
+      watch();
       choose("sonar");
     },
     view: function (view) {
@@ -135,6 +144,7 @@
       v = view; scene.view(v);
       if (!runs()) { live = false; scene.forget(); pick(null); }
       if (picked && scene.points.indexOf(picked) < 0) pick(null);
+      stood = "";
       below(); wake();
     },
     pulse: function (p) {

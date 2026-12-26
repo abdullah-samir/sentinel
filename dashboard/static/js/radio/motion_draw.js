@@ -97,9 +97,9 @@ window.MotionDraw = (function () {
 
   /* --- one canvas, sharp but never larger than an old phone can bear --------------------------------- */
   function stage(canvas) {
-    var me = { canvas: canvas, g: canvas.getContext("2d"), scale: 1, width: 0, height: 0 };
+    var me = { canvas: canvas, g: canvas.getContext("2d"), scale: 1, most: 2, width: 0, height: 0 };
     me.fit = function (width, height) {          /* in pixels of the page; true when it is another size */
-      var scale = Math.min(2, window.devicePixelRatio || 1), w = Math.round(width * scale), h = Math.round(height * scale);
+      var scale = Math.min(me.most, window.devicePixelRatio || 1), w = Math.round(width * scale), h = Math.round(height * scale);
       if (canvas.width === w && canvas.height === h && me.scale === scale) return false;
       canvas.width = w; canvas.height = h; canvas.style.height = height + "px";
       me.scale = scale; me.width = width; me.height = height;
@@ -118,15 +118,19 @@ window.MotionDraw = (function () {
     };
     return me;
   }
-  /* A slow phone gets fewer pictures a second, not a slow page: one that takes 7 ms is drawn 15
-     times a second, one that takes 14 ms ten times. */
-  function thrift(draw) {
-    var cost = 0, turn = 0;
+  /* A slow phone gets fewer pictures a second, not a slow page: after each one it rests nine times
+     as long as the picture took. When they take long, `coarser` is told, once: with half as many
+     points in each direction a picture costs a quarter. */
+  function thrift(draw, coarser) {
+    var cost = 0, took = 0, drawn = 0, next = 0;
     return function (t) {
-      var every = cost > 13 ? 3 : cost > 6.5 ? 2 : 1, began;
-      if (turn++ % every && !A.still()) return;
-      began = performance.now(); draw(t);
-      cost += (performance.now() - began - cost) * .1;
+      var began = performance.now();
+      if (began < next && !A.still()) return;
+      draw(t);
+      took = performance.now() - began;
+      cost += (took - cost) * (drawn < 8 ? .4 : .15);
+      next = began + 9 * Math.max(cost, .7 * took) - 10;              /* a little early, or every second turn of 30 is missed */
+      if (++drawn > 3 && cost > 9 && coarser) { coarser(); coarser = null; drawn = 0; }
     };
   }
 

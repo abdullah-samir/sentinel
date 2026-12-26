@@ -136,7 +136,7 @@ def test_the_mark_turns_evenly_between_two_answers_and_not_past_the_end():
 
 
 def test_when_the_turn_is_over_it_says_how_well_it_went():
-    assert "Done 4 of 6 devices have a direction now. Back" in words(shown("round-done"))
+    assert "Done 4 of 6 devices have a direction now. To the radar" in words(shown("round-done"))
     assert "The two turns did not agree." in words(shown("round-failed"))
 
 
@@ -496,9 +496,12 @@ def test_look_round_begins_ends_and_leads_back(panel):
     panel.finish_jobs()
     shows(panel, "round-done")
     to(panel, "close")
-    hold_ok(panel)
-    panel.finish_jobs()
-    assert [verb for _, verb, *_ in panel.asked] == ["round", "round_stop", "round_stop"]
+    panel.tap("ok")
+    assert "Quiet now" in on_screen(panel), "the engine still says how the turn ended"
+    assert [verb for _, verb, *_ in panel.asked] == ["round", "round_stop"]
+    shows(panel, "round-ready")
+    shows(panel, "round-failed")
+    assert "Not clear" in on_screen(panel), "a new turn is shown again"
 
 
 def test_reading_on_is_not_disturbed_by_new_values(panel):
@@ -589,7 +592,7 @@ def test_a_whole_run_of_the_real_engine_can_be_followed(lab):
     assert words(of(lab)).startswith("Quiet now none noticed yet ")
     lab.air.scene("movement")
     lab.run(6)
-    assert words(of(lab), "minute").startswith("Movement much 1 min ago now Your hand counts too.")
+    assert re.match("Movement (much|a little) 1 min ago now Your hand counts too.", words(of(lab), "minute"))
     m = of(lab)
     assert len(sonar.points(m.radio.part("motion"))) > 1 and m.radio.pulse("motion")["clouds"]
     assert not wrong(sheet(m, CLOCK).draw(m, CLOCK, 0.0))

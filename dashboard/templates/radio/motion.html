@@ -54,18 +54,18 @@
             "round": {"title": {"begin": "Look round", "ready": "Get ready", "first": "Turn to the right", "second": "Now turn back", "done": "Done", "failed": "That did not work"},
                       "ready": "Hold the box at your chest, its screen towards you.", "first": "Turn slowly with the mark, once round.", "second": "Back the same way, just as slowly.",
                       "go": "Begin", "again": "Once more"},
-            "teach": {"title": "Teach it this place", "rest": "Short break", "room": "Room", "people": ["Empty room", "1 person", "2 people", "3 people"],
+            "teach": {"title": "Teach it this place", "room": "Room", "people": ["Empty room", "1 person", "2 people", "3 people"],
                       "choose": "How many people are in the room now, you included? Press the number, then all walk about for one minute. Every number twice. For 0, press it and leave the room.",
                       "choose_rooms": "Stand in a room, write its name and walk about there for one minute. Every room twice.",
                       "walk": "Walk about as you usually do.", "never": "not yet", "once": "once", "both": "twice",
-                      "phones": "By the phones that are carried: {n}.", "right": "Right in {right} of {of} tests here.",
+                      "phones": "By the phones that are carried: {n}.",
                       "noexam": "It says a number only after it has passed a test with your second round.",
                       "sure": "Forget all examples of this place?"}},
   "phone": {"helps": "This phone helps: it tells the box which way it faces and how many steps you make.",
             "touch": "Touch the radar once, and this phone helps with its compass and your steps.",
             "denied": "This phone does not share its compass. The radar works without it.",
             "https": "Open this page by its https address, and this phone can help with its compass.",
-            "which": "Which of these is the phone in your hand?", "none": "None of them"},
+            "which": "Which of these is the phone in your hand? Then the radar draws your way.", "none": "None of them"},
   "on": "The radar is on. A read-only dashboard says no more about it.", "off": "The radar is off."} %}
 
 {% set now = v.now if v.now is string and v.now in ("begins", "still", "moving", "unsure", "paused") else "off" %}

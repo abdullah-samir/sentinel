@@ -9,10 +9,10 @@
 .mo-say{margin:0;font-size:13.5px;color:var(--ink-dim)}
 
 /* Beside the picture stands the word, and below it what is known; on a phone the word comes first. */
-.mo-top{display:grid;grid-template-columns:minmax(0,1.78fr) minmax(280px,1fr);grid-template-rows:auto auto 1fr;gap:16px 28px;align-items:start}
-.mo-pictures{grid-column:1;grid-row:1/-1;min-width:0} .mo-tile,.mo-guide,.mo-side{grid-column:2;min-width:0}
-.mo-top:not(:has(.mo-pictures:not([hidden]))){grid-template-columns:minmax(0,1fr)} .mo-top:not(:has(.mo-pictures:not([hidden])))>*{grid-column:1;grid-row:auto}
-.mo-tile{display:flex;flex-direction:column;gap:3px;min-height:86px;justify-content:center;margin-top:44px}
+.mo-top{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 28px;align-items:start} .mo-top>*{min-width:0}
+.mo-top.with-pictures{grid-template-columns:minmax(0,1.78fr) minmax(280px,1fr);grid-template-rows:auto auto 1fr}
+.with-pictures>.mo-pictures{grid-column:1;grid-row:1/-1} .with-pictures>.mo-tile,.with-pictures>.mo-guide,.with-pictures>.mo-side{grid-column:2}
+.mo-tile{display:flex;flex-direction:column;gap:3px;min-height:86px;justify-content:center} .with-pictures>.mo-tile{margin-top:44px}
 .mo-tile .r-big{font-size:clamp(34px,3.5vw,46px);line-height:1.04;letter-spacing:-.02em;transition:color var(--dur-slow)}
 .mo-tile:focus{outline:none} .mo-tile:focus-visible{box-shadow:0 0 0 3px var(--glow-soft);border-radius:var(--r-sm)}
 .mo-small{min-height:1.55em;font-size:17px;color:var(--ink-dim);font-variant-numeric:tabular-nums}
@@ -38,7 +38,7 @@
 .mo-key .k-open{background:none;border:1.6px solid var(--ink-dim)}
 .mo-caption{margin-top:8px;max-width:680px} .mo-phone{margin-top:8px} .mo-which{display:inline-flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .mo-turn{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:10px 0 0;padding:8px 12px;font-size:13.5px;border-left:3px solid var(--cyan-600);background:var(--surface-3);border-radius:var(--r-sm)} .mo-turn span{flex:1 1 220px}
-.mo-top:fullscreen{padding:26px 34px;background:var(--bg);overflow:auto;grid-template-columns:minmax(0,2.1fr) minmax(300px,1fr)}
+.mo-top.with-pictures:fullscreen{padding:26px 34px;background:var(--bg);overflow:auto;grid-template-columns:minmax(0,2.1fr) minmax(300px,1fr)}
 
 /* --- the curves: movement is green, what was not measured is grey ------------------------------ */
 .mo-cap{margin:0 0 6px;font-weight:600;font-size:12.5px;color:var(--ink-dim)}
@@ -81,8 +81,8 @@
 .mo-rooms{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .mo-rooms input{flex:1 1 130px;min-width:0} .mo-rooms .mo-say{flex:1 1 100%}
 .mo-exam{margin:0;font-size:13.5px;color:var(--ink-dim)} .mo-exam.good{color:var(--ink);font-weight:600} .mo-exam.odd{color:var(--warn)}
 
-@media (max-width:900px){.mo-top{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:12px} .mo-pictures,.mo-tile,.mo-guide,.mo-side{grid-column:1;grid-row:auto}
-  .mo-tile{min-height:78px;margin-top:0} [data-guide=round] .mo-guide{margin-top:0}}
+@media (max-width:900px){.mo-top.with-pictures{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:12px} .with-pictures>*{grid-column:1!important;grid-row:auto!important}
+  .mo-tile{min-height:78px} .with-pictures>.mo-tile{margin-top:0} [data-guide=round] .mo-guide{margin-top:0}}
 @media (max-width:700px){.mo-stage{margin:0 -12px;border-radius:var(--r)} .mo-tabs{gap:5px} .mo-tabs .air-chip-b{flex:1 1 auto;padding:5px 9px} .mo-large{display:none}
   #radio-motion .r-acts .btn{flex:1 1 120px;justify-content:center} #radio-motion .r-acts .mo-say{flex:1 1 100%} .mo-beside{min-height:1.5em}
   .mo-strips li{grid-template-columns:88px minmax(0,1fr);gap:8px} .mo-hours .mo-ends{padding-left:96px} .mo-hours{padding:12px 10px}

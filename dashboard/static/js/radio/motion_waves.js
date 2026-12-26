@@ -21,11 +21,11 @@
   }
 
   D.pictures.waves = function (stage, scene) {
-    var g = stage.g, me = {}, W = 1, H = 1, paper = null, p = null, clock = window.AirDraw.follow();
+    var g = stage.g, me = {}, W = 1, H = 1, paper = null, fade = null, p = null, clock = window.AirDraw.follow();
     var TOP = 90, high = 40, shape = null, usual = null, done = -1, kind = "", lanes = "", picked = null;
 
     me.shape = function (width, room) { return Math.round(Math.min(width * (width < 420 ? 1.1 : .86), 600, room)); };
-    me.place = function () { W = stage.width; H = stage.height; high = Math.min(56, H * .1); paper = null; };
+    me.place = function () { W = stage.width; H = stage.height; high = Math.min(56, H * .1); paper = fade = null; };
     me.pulse = function (quick, t) {             /* the shapes, which only this picture needs */
       shape = quick && D.isFlow(quick.shape) ? quick.shape : null;
       if (shape) clock.take(shape, t); else clock.forget();
@@ -34,20 +34,23 @@
 
     /* --- the hills ------------------------------------------------------------------------------- */
     function hill(row, y) {
-      var v = heights(row), wide = W - 2 * SIDE, i, x, last, other, a, b;
+      var v = heights(row), wide = W - 2 * SIDE, i, last = null, other, a, b;
       if (!v) return;
       if (!usual || usual.length !== v.length) usual = v.slice();
-      last = [SIDE, y - v[0] * high];
-      for (i = 1; i < v.length; i++) {
-        x = [SIDE + wide * i / (v.length - 1), y - v[i] * high];
+      for (i = 1; i < v.length; i++) {           /* neighbours of the same brightness are one stroke */
         other = Math.max(Math.abs(v[i] - usual[i]), Math.abs(v[i - 1] - usual[i - 1]));
-        other = Math.max(0, Math.min(1, (other - .03) * 4.6));
-        p.strokeStyle = D.TONES[D.step(.12 + .88 * other)]; p.globalAlpha = .55 + .45 * other; p.lineWidth = 1.2 + .9 * other;
-        p.beginPath(); p.moveTo(last[0], last[1]); p.lineTo(x[0], x[1]); p.stroke(); last = x;
+        other = Math.round(7 * Math.max(0, Math.min(1, (other - .03) * 4.6))) / 7;
+        if (other !== last) {
+          if (last !== null) p.stroke();
+          p.strokeStyle = D.TONES[D.step(.12 + .88 * other)]; p.globalAlpha = .55 + .45 * other; p.lineWidth = 1.2 + .9 * other;
+          p.beginPath(); p.moveTo(SIDE + wide * (i - 1) / (v.length - 1), y - v[i - 1] * high); last = other;
+        }
+        p.lineTo(SIDE + wide * i / (v.length - 1), y - v[i] * high);
       }
-      p.globalAlpha = 1; p.fillStyle = "#0b1422"; p.beginPath(); p.moveTo(SIDE, y + high);          /* it hides the newer ones behind it */
+      p.stroke();
+      p.globalAlpha = 1; p.fillStyle = "#0b1422"; p.beginPath(); p.moveTo(SIDE, y);                 /* it hides the newer ones behind it */
       for (i = 0; i < v.length; i++) p.lineTo(SIDE + wide * i / (v.length - 1), y - v[i] * high);
-      p.lineTo(W - SIDE, y + high); p.closePath(); p.fill();
+      p.lineTo(W - SIDE, y); p.closePath(); p.fill();
       for (i = 0; i < v.length; i++) { a = usual[i]; b = v[i]; usual[i] = a + (b - a) * .06; }
     }
     /* --- the lanes ----------------------------------------------------------------------------------- */
@@ -72,7 +75,7 @@
     /* The paper is moved down by the rows that are new, and these are painted above */
     function paint(flow, points) {
       var step = steps(), most = Math.ceil((H - TOP) / step) + 14, fresh = paper ? Math.min(most, flow.n - done) : most, k, c;
-      if (!paper) { paper = stage.sheet(); p = paper.g; p.lineJoin = p.lineCap = "round"; usual = null; }
+      if (!paper) { paper = stage.sheet(); p = paper.g; p.lineJoin = "bevel"; usual = null; }
       done = flow.n; TOP = kind === "shape" ? 40 + high : 40;
       if (fresh < most) {
         c = paper.canvas; p.save(); p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = "copy";
@@ -97,8 +100,12 @@
       frame(flow, points);
     };
     function frame(flow, points) {               /* words and the fading out at the lower edge */
-      var fade = g.createLinearGradient(0, H - 90, 0, H - FOOT), long = Math.round((H - TOP) / steps() * flow.ms / 1000), small = W < 420;
-      fade.addColorStop(0, "rgba(11,20,34,0)"); fade.addColorStop(1, "rgba(11,20,34,.96)"); g.fillStyle = fade; g.fillRect(0, H - 90, W, 90);
+      var long = Math.round((H - TOP) / steps() * flow.ms / 1000), small = W < 420;
+      if (!fade) {
+        fade = g.createLinearGradient(0, H - 90, 0, H - FOOT);
+        fade.addColorStop(0, "rgba(11,20,34,0)"); fade.addColorStop(1, "rgba(11,20,34,.96)");
+      }
+      g.fillStyle = fade; g.fillRect(0, H - 90, W, 90);
       g.font = "11.5px " + D.FONT; g.fillStyle = D.DIM; g.textAlign = "left"; g.fillText(long + " s ago", SIDE, H - FOOT - 6);
       if (kind === "shape") {
         g.fillText("now", SIDE, 16); g.textAlign = "right"; g.fillText(small ? "the channel, slice by slice" : "one Wi-Fi channel, slice by slice, from its left end to its right end", W - SIDE, 16);

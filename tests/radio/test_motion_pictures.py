@@ -79,6 +79,17 @@ def test_a_line_carries_its_own_last_three_seconds_from_the_box_outwards():
     assert out[0] == out[1] == .9 and out[3] == out[4] == out[5] == 0
 
 
+def test_the_curves_of_a_turn_have_holes_where_nothing_was_heard_yet():
+    out = drawn("""
+      const row = Array.from({ length: 36 }, (_, i) => i < 9 ? .5 : null);
+      const s = place("sonar", { map: { points: [point("lamp", .5, .5)] } });
+      const quick = more => ({ round: { turn: 1, angle: 90, left: 30, seen: { lamp: row }, ...more } });
+      s.pulse(quick()); s.go(); clear(); s.go(); const some = count.lineTo;
+      s.pulse(quick({ seen: {} })); s.go(); clear(); s.go(); const none = count.lineTo;
+      s.pulse(quick({ turn: 2, angle: 90 })); return [some - none, s.scene.round.done];""")
+    assert out == [8, .75]
+
+
 def test_nothing_old_stays_when_the_quick_values_stop():
     out = drawn("""
       return ["sonar", "room"].map(name => {

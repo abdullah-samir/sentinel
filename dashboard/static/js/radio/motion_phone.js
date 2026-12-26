@@ -9,7 +9,7 @@
   var R = window.Radio;
   if (!R || R.readonly) return;
   var STEP = 1.1, REST = 300, EVERY = 500, QUIET = 3000;                    /* m/s² above rest; milliseconds */
-  var el, f = {}, words, seen = 0, on = false, denied = false, asking = false, key = null, which = false;
+  var el, f = {}, words, v = {}, seen = 0, on = false, denied = false, asking = false, key = null, which = false;
   var deg = null, steps = 0, told = { deg: null, at: 0 }, calm = 9.8, high = false, stepped = 0, busy = false, wait = 0;
 
   function hand() { return window.matchMedia && window.matchMedia("(pointer: coarse)").matches; }
@@ -47,27 +47,32 @@
   }
   function send() {
     var now = Date.now(), body, made = steps;
-    if (!on || busy || which || now < wait || now - seen > 1500 || document.hidden || deg === null && !steps) return;
-    var by = told.deg === null || deg === null ? 360 : Math.abs((deg - told.deg + 540) % 360 - 180);
+    if (!on || busy || which || now < wait || now - seen > 1500 || document.hidden || deg === null) return;
+    var by = told.deg === null ? 360 : Math.abs((deg - told.deg + 540) % 360 - 180);
     if (!steps && by < 5 && now - told.at < QUIET) return;
     body = { deg: deg, steps: made }; if (key !== null) body.key = key;
     busy = true; steps = 0; told = { deg: deg, at: now };
     R.ask("motion", "heading", body, true).then(function (a) {
       busy = false;
-      if (!a.ok) { wait = Date.now() + 30000; if (!a.lost) say(""); return; }
-      if (Array.isArray(a.data.which)) choose(a.data.which); else say(words.helps);
+      if (a.ok) { say(words.helps); return; }
+      wait = Date.now() + 30000;
+      if (!a.lost && key === null && phones().length) choose(phones()); else say("");
     });
+  }
+  function phones() {
+    return (v.map && Array.isArray(v.map.points) ? v.map.points : []).filter(function (p) { return p && p.kind === "phone" && p.on !== false; })
+      .map(function (p) { return [p.key, p.name || words.phone]; });
   }
   /* The box cannot tell which phone this is, for example through a tunnel: its owner says it once */
   function choose(list) {
     which = true; say(words.which); R.clear(f["phone-which"]); f["phone-which"].hidden = false;
-    list.filter(Array.isArray).slice(0, 12).concat([[null, words.none]]).forEach(function (p) {
+    list.slice(0, 12).concat([[null, words.none]]).forEach(function (p) {
       var b = R.make("button", "btn sm", p[1]);
       b.type = "button";
       b.addEventListener("click", function () {
         f["phone-which"].hidden = true;
-        if (p[0] === null) { on = false; say(""); return; }
-        key = p[0]; which = false; say(words.helps);
+        if (p[0] === null) { on = false; say(""); return; }                   /* and it is not asked again */
+        key = p[0]; which = false; wait = 0; say(words.helps);
       });
       f["phone-which"].appendChild(b);
     });
@@ -84,6 +89,7 @@
       else begin();
       setInterval(send, EVERY);
     },
+    view: function (view) { v = view; },
     pulse: function (p) { if (el && p && p.now !== "paused") seen = Date.now(); }
   });
 })();

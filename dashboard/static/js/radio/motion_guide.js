@@ -8,11 +8,18 @@
   var R = window.Radio;
   if (!R) return;
   var el, f = {}, words, v = {}, quick = null, open = "", what = "people", most = 3, cells = {}, busy = false;
-  var closed = { round: false, teach: false };   /* here; the box may still show it for a moment */
+  var read = false, closed = { round: false, teach: false };   /* here; the box may still show it for a moment */
 
   function show(e, yes) { if (e) e.hidden = !yes; }
-  function round() { return v.round && typeof v.round === "object" ? v.round : null; }
+  function turns(r) { return ["ready", "first", "second"].indexOf(r.step) >= 0; }
+  /* How the last turn ended stands there for a while: who has read it, or begins anew, does not see it again */
+  function round() {
+    var r = v.round && typeof v.round === "object" ? v.round : null;
+    if (r && turns(r)) read = false;
+    return r && (turns(r) || !read) ? r : null;
+  }
   function teach() { return v.teach && typeof v.teach === "object" ? v.teach : null; }
+  function teaching(t) { return t.step === "walk" || t.step === "rest"; }
   function has(done, n, turn) { return (Array.isArray(done) ? done : []).some(function (d) { return Array.isArray(d) && d[0] === n && d[1] === turn; }); }
 
   function set(name) {
@@ -29,9 +36,9 @@
   }
   function close() {
     var was = open;
-    closed[was] = true;
-    if (was === "round" && round()) R.ask("motion", "round_stop", {}, true);
-    if (was === "teach" && teach()) R.ask("motion", "teach_stop", {}, true);
+    closed[was] = read = true;
+    if (was === "round" && v.round && turns(v.round)) R.ask("motion", "round_stop", {}, true);
+    if (was === "teach" && teach() && teaching(teach())) R.ask("motion", "teach_stop", {}, true);
     v = Object.assign({}, v, was === "round" ? { round: null } : { teach: null });
     set("");
     f[was === "round" ? "look" : "teach"].focus({ preventScroll: true });
@@ -74,15 +81,18 @@
   }
   function drawTeach() {
     var t = teach() || { step: "choose", what: what }, step = t.step, exam = v.exam && typeof v.exam === "object" ? v.exam : null, n, c, want;
-    var choosing = step !== "walk" && step !== "rest", rooms = (choosing ? what : t.what) === "rooms", q = quick && quick.teach || {};
-    R.text(f["guide-title"], choosing ? words.teach.title : step === "rest" ? words.teach.rest : rooms ? String(t.room || words.teach.room) : words.teach.people[t.n] || t.n + " people");
+    var choosing = !teaching(t), rooms = (choosing ? what : t.what) === "rooms", q = quick && quick.teach || {};
+    R.text(f["guide-title"], choosing ? words.teach.title : rooms ? String(t.room || words.teach.room) : words.teach.people[t.n] || t.n + " people");
     show(f["round-steps"], false); show(f["teach-box"], choosing);
-    R.text(f["guide-say"], t.say || (choosing ? words.teach[rooms ? "choose_rooms" : "choose"] : step === "walk" ? words.teach.walk : ""));
+    /* what the box says of its next step, but only about the list that is shown */
+    R.text(f["guide-say"], (!choosing || teach() && t.what === what) && t.say || (choosing ? words.teach[rooms ? "choose_rooms" : "choose"] : step === "walk" ? words.teach.walk : ""));
     clock(choosing ? null : q.left, q.of);
     show(f["guide-go"], false); R.text(f["guide-end"], choosing ? words.close : words.stop);
     show(f.numbers, !rooms); show(f.rooms, rooms); show(f["numbers-more"], !rooms && most < 6);
     R.each(f["teach-what"].querySelectorAll("[data-what]"), function (b) { b.setAttribute("aria-pressed", String(b.dataset.what === what)); });
     if (!choosing) return;
+    var done = Array.isArray(t.done) ? t.done.filter(Array.isArray) : [], names = {};
+    done.forEach(function (d) { if (typeof d[0] === "string") names[d[0]] = (names[d[0]] || 0) + 1; });
     want = typeof t.proposed === "number" && !(has(t.done, t.proposed, 1) && has(t.done, t.proposed, 2)) ? t.proposed : next(t.done);
     for (n = 0; n <= most; n++) {
       if (!cells[n]) { cells[n] = c = cell(n); f.numbers.insertBefore(c.b, f["numbers-more"]); }
@@ -93,11 +103,11 @@
       c.b.setAttribute("aria-label", (words.teach.people[n] || n + " people") + ", " + c.said.textContent);
     }
     R.text(f.phones, typeof t.proposed === "number" ? words.teach.phones.replace("{n}", t.proposed) : "");
-    R.text(f.exam, exam ? [exam.say, typeof exam.right === "number" && typeof exam.of === "number" ? words.teach.right.replace("{right}", exam.right).replace("{of}", exam.of) : ""].filter(Boolean).join(" ") : words.teach.noexam);
-    f.exam.className = "mo-exam" + (exam ? exam.ok === true ? " good" : " odd" : "");
+    R.text(f.exam, exam && exam.say || words.teach.noexam);
+    f.exam.className = "mo-exam" + (exam && exam.say ? exam.ok === true ? " good" : " odd" : "");
     f["room-go"].disabled = busy;
-    R.text(f["rooms-done"], (Array.isArray(t.rooms) ? t.rooms : []).filter(Array.isArray).map(function (x) { return x[0] + (x[1] > 1 ? " (" + x[1] + ")" : ""); }).join(", "));
-    show(f.forget, Array.isArray(t.done) && t.done.length || exam);
+    R.text(f["rooms-done"], Object.keys(names).map(function (n) { return n + ": " + (names[n] > 1 ? words.teach.both : words.teach.once); }).join(", "));
+    show(f.forget, done.length || exam);
   }
   function draw() {
     show(f.guide, open);
@@ -132,8 +142,8 @@
       if (!r) closed.round = false;
       if (!t) closed.teach = false;
       /* begun at the panel or on another phone: this page follows */
-      if (!open && r && !closed.round && ["ready", "first", "second"].indexOf(r.step) >= 0) set("round");
-      else if (!open && t && !closed.teach && ["walk", "rest"].indexOf(t.step) >= 0) set("teach");
+      if (!open && r && !closed.round && turns(r)) set("round");
+      else if (!open && t && !closed.teach && teaching(t)) set("teach");
       draw();
     },
     pulse: function (p) { if (!el) return; quick = p; if (open) draw(); }

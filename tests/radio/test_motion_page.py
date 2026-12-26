@@ -664,7 +664,18 @@ def test_look_round_leads_step_by_step_and_stop_ends_it_on_the_box(section):
     assert out[5] == ["Turn to the right", "Turn slowly with the mark, once round.", "31", ["Stop"]]
     assert out[6] == ["Now turn back", "Back the same way, just as slowly.", "12", ["Stop"]]
     assert out[7] == ["Done", done["say"], None, ["Once more", "Close"]]
-    assert out[8] == ["/api/radio/motion/round_stop", "{}"] and out[9:] == [None, "look"]
+    assert out[8] == ["/api/radio/motion/round", "{}"] and out[9:] == [None, "look"], "it had ended by itself"
+
+
+@needs_node
+def test_stop_ends_the_turn_on_the_box_and_the_next_one_begins_anew(section):
+    out = in_browser(GUIDE + """
+      live({ ...D.view, round: { step: "second", say: "" } }); at("guide-end").click(); out.push(asked.at(-1)[0]);
+      live({ ...D.view, round: { step: "failed", say: "Stopped." } }); at("look").click(); out.push(shown());
+      live({ ...D.view, round: { step: "ready", say: "" } }); live({ ...D.view, round: { step: "failed", say: "Stopped." } }); out.push(shown());
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"])
+    assert out == ["/api/radio/motion/round_stop", ["Look round", "", None, ["Begin", "Stop"]],
+                   ["That did not work", "Stopped.", None, ["Once more", "Close"]]]
 
 
 @needs_node
@@ -682,7 +693,7 @@ def test_what_was_begun_at_the_panel_opens_here_once_and_goes_with_the_radar(sec
 def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
     choose = {"step": "choose", "what": "people", "n": None, "turn": 1, "proposed": 2, "done": [[0, 1], [0, 2], [1, 1]], "say": ""}
     walk = {**choose, "step": "walk", "n": 2}
-    exam = {"ok": True, "say": "It can tell 0, 1 and 2 people here.", "right": 8, "of": 10}
+    exam = {"ok": True, "say": "Passed: right in 8 of 10 tests here.", "right": 40, "of": 48}
     out = in_browser(GUIDE + """
       const cells = () => at("numbers").querySelectorAll(".mo-num").filter(b => b.kids.length === 3)
         .map(b => [b.children[0].textContent, b.children[2].textContent, b.className.includes("is-next")]);
@@ -691,7 +702,7 @@ def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
       at("numbers").children[2].click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
       live({ ...D.view, teach: D.walk }); pulse({ now: "still", teach: { left: 41, of: 60 } }); out.push(shown());
       live({ ...D.view, teach: { ...D.choose, step: "result" }, exam: D.exam }); out.push(at("exam").textContent);
-      at("guide-end").click(); out.push(asked.at(-1));
+      live({ ...D.view, teach: D.walk }); at("guide-end").click(); out.push(asked.at(-1));
       return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], choose=choose, walk=walk, exam=exam)
     assert out[0][0] == "Teach it this place" and out[0][3] == ["Close"]
     assert out[1] == [["0", "not yet", True], ["1", "not yet", False], ["2", "not yet", False], ["3", "not yet", False]]
@@ -699,8 +710,8 @@ def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
     assert out[3] == "By the phones that are carried: 2." and "only after it has passed a test" in out[4]
     assert out[5] == ["/api/radio/motion/teach", '{"what":"people","n":2}']
     assert out[6] == ["2 people", "Walk about as you usually do.", "41", ["Stop"]]
-    assert out[7] == "It can tell 0, 1 and 2 people here. Right in 8 of 10 tests here."
-    assert out[8] == ["/api/radio/motion/teach_stop", "{}"]
+    assert out[7] == "Passed: right in 8 of 10 tests here."
+    assert out[8] == ["/api/radio/motion/teach_stop", "{}"], "Stop in the middle of a minute; Close asks nothing"
 
 
 @needs_node

@@ -55,13 +55,13 @@ PICTURE_IS = {"sonar": "The green cloud lies where the disturbed lines run. It i
 # "Look round", step by step: the word, and what to do now.
 ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "follow the mark"),
          "second": ("Turn back", "just as slowly"), "done": ("Done", ""),
-         "failed": ("Once more", "that was not clear")}
+         "failed": ("Not clear", "")}
+ENDS = ("done", "failed")
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
 ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
         "look": ("round", "Look round", "with the box, 90 s", "begin", "target"),
         "stop": ("round_stop", "Stop", "keeps what was known", "stop", "stop"),
-        "close": ("round_stop", "Back", "to the radar", "back", "check"),
         "anew": ("on", "Begin anew", "after moving it", "anew", "again"),
         "off": ("off", "Switch off", "deletes the curve", "off", "power")}
 
@@ -70,10 +70,11 @@ ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
 class MotionPanel(RadioPart):
     key, title, short, icon, order = "motion", "Movement radar", "Movement", "radar", 100
     show = "sonar"                              # which picture stands below the word
+    _read = False                               # how the last turn ended was read
     _mark = (0.0, 0, 0.0)                       # angle, turn and time of the newest mark
 
     def open(self, app) -> None:
-        self.show = "sonar"
+        self.show, self._read = "sonar", False
         app.open(MotionSheet(self))
 
     def awake(self, v: dict) -> bool:
@@ -92,7 +93,11 @@ class MotionPanel(RadioPart):
             now = pulse["now"]
         else:
             pulse = {}
-        if _step(v):
+        step = _step(v)
+        if step in ENDS and self._read:         # the engine keeps it for a while
+            return self._running(now, v, m, pulse)
+        if step:
+            self._read = False
             return self._round(v, m, pulse, clock)
         return self._running(now, v, m, pulse)
 
@@ -150,9 +155,10 @@ class MotionPanel(RadioPart):
         quick = quick if isinstance(quick, dict) else {}
         word, small = ROUND[step]
         said = str(v["round"].get("say") or "")
-        if step in ("done", "failed"):
+        if step in ENDS:
             return [_word(word, small), *([parts.text("say", said)] if said else []),
-                    *_rows(m, self._row(m, "close"), self._row(m, "look"))]
+                    parts.row("close", "To the radar", icon="radar", on_ok=self._close, ok="back"),
+                    *_rows(m, self._row(m, "look"))]
         return [_word(word, small, room=True), _turning(self._smooth(quick, clock.t), v),
                 *_rows(m, self._row(m, "stop")), *([parts.text("say", said)] if said else [])]
 
@@ -170,6 +176,9 @@ class MotionPanel(RadioPart):
     # --- the keys -----------------------------------------------------------------
     def _turn(self, app) -> None:
         self.show = PICTURES[(PICTURES.index(self.show) + 1) % len(PICTURES)]
+
+    def _close(self, app) -> None:
+        self._read = True
 
     def _row(self, m: Model, name: str, busy: str = "") -> Block:
         """``busy``: why it cannot be used now."""

@@ -46,7 +46,7 @@
         h.moveTo(mid[0] + r * R * Math.sin(a), mid[1] - r * R * Math.cos(a)); h.lineTo(mid[0] + R * Math.sin(a), mid[1] - R * Math.cos(a)); h.stroke();
       }
       h.font = "11px " + D.FONT; h.fillStyle = "rgba(174,188,208,.6)"; h.textAlign = "center";
-      RINGS.forEach(function (ring) { h.fillText(ring[1], mid[0], mid[1] + ring[0] * R - 5); });
+      if (!scene.round) RINGS.forEach(function (ring) { h.fillText(ring[1], mid[0], mid[1] + ring[0] * R - 5); });
       if (scene.looked || scene.round) front(h);
       return s;
     }
@@ -119,12 +119,12 @@
       var i, a, far;
       g.save(); g.translate(mid[0] + c.x * R, mid[1] - c.y * R); g.rotate(-c.turn);
       g.scale(c.rx * R * 1.8, c.ry * R * 1.8);
-      D.shine(g, D.MOVES, 0, 0, 1.2, .5 * c.heat);
+      D.shine(g, D.MOVES, 0, 0, 1.2, .46 * c.heat);
       for (i = 0; i < 5; i++) {                  /* its fog drifts as far as the movement has gone on */
         a = 1.256 * i + c.flown * (.45 + .11 * i) * (i % 2 ? 1 : -1); far = .36 + .1 * Math.sin(.8 * c.flown + 2 * i);
         D.shine(g, D.MOVES, far * Math.cos(a), far * Math.sin(a), .56, .2 * c.heat);
       }
-      D.shine(g, D.colour(1), 0, 0, .4, .3 * c.heat);
+      D.shine(g, D.colour(1), 0, 0, .42, .16 * c.heat);
       g.restore();
     }
     function trail() {                           /* where the cloud was in the last ten seconds */
@@ -149,7 +149,7 @@
       if (share > D.LIMIT) { g.globalAlpha = .2 * share; g.lineWidth = 7; g.strokeStyle = D.tone(share); g.stroke(); }
       g.globalAlpha = share === null ? .28 : share > D.LIMIT ? .82 : .7;
       g.lineWidth = share > D.LIMIT ? 1.6 + share : 1.2; g.strokeStyle = D.tone(share || 0); g.stroke();
-      grains.forEach(function (d) { D.shine(g, D.MOVES, d[0], d[1], (.05 + .07 * d[2]) * R, .42 * d[2] * d[3]); });
+      grains.forEach(function (d) { D.shine(g, D.MOVES, d[0], d[1], (.05 + .07 * d[2]) * R, .3 * d[2] * d[3]); });
     }
     function device(p) {
       var at = to(p), x = at[0], y = at[1], loud = p.share !== null && p.share > D.LIMIT && p.used, r = p.kind === "light" ? 1.9 : p.kind === "fixed" ? 4.6 : 6;
@@ -175,18 +175,26 @@
     }
 
     /* --- somebody turns round with the box ------------------------------------------------------ */
+    function smooth(row) {                       /* over three neighbours, twice: single wild values do not make a star */
+      for (var turn = 0, now = row.slice(0, 36); turn < 2; turn++) now = now.map(function (v, i) {
+        var sum = 0, of = 0;
+        [[35, 1], [0, 2], [1, 1]].forEach(function (n) { var w = now[(i + n[0]) % 36]; if (typeof w === "number") { sum += w * n[1]; of += n[1]; } });
+        return typeof v === "number" ? sum / of : null;
+      });
+      return now;
+    }
     function petals(p, row) {                    /* how strongly it was heard in every direction */
-      var i, v, a, on = false, router = p.kind === "router", some = [];
+      var i, v, a, on = false, router = p.kind === "router", all = smooth(row);
       g.beginPath();
       for (i = 0; i <= 36; i++) {
-        v = row[i % 36]; a = (i % 36 + .5) * Math.PI / 18;
+        v = all[i % 36]; a = (i % 36 + .5) * Math.PI / 18;
         if (typeof v !== "number") { on = false; continue; }
-        v = (.12 + .8 * Math.max(0, Math.min(1, v))) * R;
-        some.push(v); g[on ? "lineTo" : "moveTo"](mid[0] + v * Math.sin(a), mid[1] - v * Math.cos(a)); on = true;
+        v = (.16 + .74 * Math.max(0, Math.min(1, v))) * R;
+        g[on ? "lineTo" : "moveTo"](mid[0] + v * Math.sin(a), mid[1] - v * Math.cos(a)); on = true;
       }
-      if (!some.length) return;
-      g.globalAlpha = router ? 1 : .55; g.lineWidth = router ? 2.2 : 1.3; g.lineJoin = "round";
-      g.strokeStyle = D.css(p === picked ? D.BOX : D.rgbOf(p.kind)); g.stroke();
+      g.lineJoin = g.lineCap = "round"; g.strokeStyle = D.css(p === picked ? D.BOX : D.rgbOf(p.kind));
+      g.globalAlpha = router ? .18 : .07; g.lineWidth = 9; g.stroke();
+      g.globalAlpha = router ? 1 : .6; g.lineWidth = router ? 2.4 : 1.3; g.stroke();
     }
     function mark(r) {
       var a = r.angle, x = Math.sin(a), y = -Math.cos(a), i, way = r.turn === 2 ? -1 : 1, done = Math.max(0, r.done) * ALL, top = -Math.PI / 2;

@@ -12,7 +12,7 @@
   "use strict";
   var RUNS = ["begins", "still", "moving", "unsure", "paused"];
   var LONG = 600;                                /* seconds of movement, then a fan is likely */
-  var R = window.Radio, el, f = {}, words, v = {}, quick = null;
+  var R = window.Radio, el, f = {}, words, v = {}, quick = null, drawn = null, stood = null;
 
   function has(list, x) { return list.indexOf(x) >= 0; }
   function show(e, yes) { e.hidden = !yes; }
@@ -92,6 +92,10 @@
 
   /* --- the section -------------------------------------------------------------------- */
   function draw() {
+    /* A pulse comes ten times a second, and most of them change nothing here */
+    var is = quick ? [quick.now, quick.lasts, quick.much, quick.moved].join() : "", changed = !drawn || drawn[0] !== v;
+    if (!changed && drawn[1] === is && drawn[2] === (quick && quick.series)) return;
+    drawn = [v, is, quick && quick.series];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
     var now = !p ? "reading" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
     var held = document.activeElement;
@@ -115,8 +119,8 @@
       R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);
       R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);
       facts(p ? p.now : v.now, to);
-      minute(p ? p.series : []);
-      hour(v.hour);
+      if (!p || stood !== p.series) { stood = p ? p.series : null; minute(p ? p.series : []); }
+      if (changed) hour(v.hour);
     }
     if (held && el.contains(held) && held.closest("[hidden]")) focus(held);
   }

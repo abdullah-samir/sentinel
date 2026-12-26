@@ -28,7 +28,8 @@
     plot.appendChild(svg); li.appendChild(name); li.appendChild(plot);
     return me;
   }
-  function hours() {
+  function hours() {                             /* only while it is looked at */
+    if (f.hours.hidden) return;
     var known = {}, before = null;
     points().forEach(function (p) { known[p.key] = p; });
     var lines = list(v.lines).filter(function (l) { return l && Array.isArray(l.hour); }), keep = {};
@@ -107,7 +108,7 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.strips) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).list;
-      f.list.addEventListener("toggle", devices);
+      f.list.addEventListener("toggle", devices); el.addEventListener("hours", hours);
       f.hours.addEventListener("pointermove", pointed); f.hours.addEventListener("pointerdown", pointed); f.hours.addEventListener("pointerleave", left);
     },
     view: function (view) { if (!el) return; v = view; hours(); devices(); },
