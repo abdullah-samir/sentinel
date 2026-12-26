@@ -25,6 +25,7 @@ import signal
 import struct
 import subprocess
 import sys
+import termios
 import time
 import tty
 import zlib
@@ -35,6 +36,7 @@ import pytest
 
 from core import esp_link, readiness, state  # noqa: F401  (from this tree, not from a laboratory)
 from core.radio import beacons, protocol  # noqa: F401
+from tests.radio.simboard import FAST, USUAL, misread
 
 TREE = Path(__file__).resolve().parents[2]
 KIT = TREE / "deploy" / "esp-guard"
@@ -192,6 +194,8 @@ class Program:
         self.beats, self.seen, self.guards, self.rounds = 0, 0, 0, 0
         self.on_at = self.wide_at = began
         self.live_from, self.lives = -1e9, 0
+        self.next_speed = (1e9, USUAL)         # the line gets this speed then
+        self.fast_until = 1e9
         self.alive, self.turns = True, -1      # the kit's turns: it switches on once before them
 
     def say(self, frame) -> None:
@@ -216,6 +220,15 @@ class Program:
         if "mumbles_at" in r and up > r["mumbles_at"]:
             self.say("xx{half a li")
             del r["mumbles_at"]
+        if self.board.t >= self.next_speed[0]:
+            self.board.speed = self.next_speed[1]
+            self.next_speed = (1e9, USUAL)
+            self.say({"t": "guard_line", "up": round(up * 1000), "baud": self.board.speed})
+            if r.get("restarts_fast") and self.board.speed == FAST:
+                self.board.boot()
+                return
+        if self.board.speed == FAST and self.board.t >= self.fast_until:
+            self.change(USUAL)
         first = r.get("first_beat", 5.0)
         while up >= first + 5 * self.beats and not r.get("no_heartbeat"):
             self.beats += 1
@@ -269,6 +282,12 @@ class Program:
             frame["why"] = r["why"]
         self.say(frame)
 
+    def change(self, speed: int) -> None:
+        if speed == self.board.speed or self.next_speed[0] < 1e9:
+            return
+        self.say({"t": "guard_line", "up": round(self.up() * 1000), "baud": speed})
+        self.next_speed, self.fast_until = (self.board.t + .02, speed), self.board.t + 1.5
+
     def hear(self, text: str) -> None:
         r, word = self.rules, text.split()[0] if text.split() else ""
         if not self.alive or self.up() > r.get("hangs_at", 1e9) or r.get("mute"):
@@ -305,6 +324,11 @@ class Program:
             self.on = bool(r.get("stays_on"))
         elif what == "quick" and self.on:
             self.live_from, self.lives = self.board.t, 0
+        elif what in ("fast", "slow") and not r.get("one_speed"):
+            if what == "fast" and self.board.speed == FAST:
+                self.fast_until = self.board.t + 10
+            self.change(FAST if what == "fast" else USUAL)
+            return
         elif what == "keep" and not r.get("keeps_not"):
             self.trial = False
             self.board.confirm()
@@ -326,6 +350,7 @@ class Board:
         link.symlink_to(os.ttyname(self.slave))
         link.rename(world / "port")
         self.t, self.typed, self.in_reset, self.listener = 5000.0, b"", False, False
+        self.speed = USUAL                 # of its side of the line
         self.out = b""
         self.opened = 0
         self.known, self.program = 0, None
@@ -340,13 +365,13 @@ class Board:
         self.t += seconds
         self.look()
         try:
-            self.typed += os.read(self.master, 4096)
+            self.typed += misread(os.read(self.master, 4096), self.other_side(), self.speed)
         except (BlockingIOError, OSError):
             pass
         *lines, self.typed = self.typed.split(b"\n")
         for line in lines:
             if self.program:
-                self.program.hear(line.decode())
+                self.program.hear(line.decode("utf-8", "replace"))
         waiting = len(self.out)
         if self.program:
             self.program.turn()
@@ -392,6 +417,7 @@ class Board:
 
     def boot(self) -> None:
         """What the chip's loader does at every start."""
+        self.speed = USUAL
         flash = bytearray((self.world / "flash.bin").read_bytes())
         rows = []
         for i in (0, 1):
@@ -428,7 +454,15 @@ class Board:
 
     def say(self, text: str) -> None:
         if self.listener:
-            self.out += text.encode() + b"\r\n"
+            line = text.encode() + b"\r\n"
+            if self.speed == FAST and self.rules.get("new", {}).get("bad_cable"):
+                line = bytes(b ^ 0x91 for b in line)
+            self.out += misread(line, self.speed, self.other_side())
+
+    def other_side(self) -> int:
+        """The speed that the kit has given to its side."""
+        return {termios.B115200: USUAL, termios.B460800: FAST}.get(
+            termios.tcgetattr(self.slave)[5], USUAL)
 
     def close(self) -> None:
         os.close(self.master)
@@ -1132,6 +1166,35 @@ def test_the_numbers_of_every_turn_are_noted(lab):
 def test_live_lines_that_do_not_come_are_only_noted(lab):
     lab.run(new={"no_live": True})
     assert lab.good and "0 live lines in 20 seconds" in (lab.private / "log.txt").read_text()
+
+
+def of_the_log(lab, words: str) -> str:
+    return next(line for line in (lab.private / "log.txt").read_text().splitlines() if words in line)
+
+
+def test_the_faster_line_is_tried_and_noted(lab):
+    said = lab.run()
+    assert lab.good, said
+    line = of_the_log(lab, "the line four times as fast for 10 seconds")
+    lines, beats = map(int, re.search(r"works, (\d+) lines, (\d+) of them heartbeats", line).groups())
+    assert beats in (2, 3) and lines > beats
+    trial = (lab.private / "trial.txt").read_text()
+    assert trial.count('"baud": 460800') >= 2 and trial.count('"baud": 115200') == 2
+    assert lab.boards[-1].speed == USUAL
+
+
+@pytest.mark.parametrize("rules, why", [
+    ({"one_speed": True}, "the addition did not change the speed"),
+    ({"bad_cable": True}, "nothing could be read at the new speed")])
+def test_a_faster_line_that_does_not_work_is_only_noted(lab, rules, why):
+    said = lab.run(new=rules)
+    assert lab.good, said
+    assert f"no, {why}. Sentinel then stays at the usual speed" in of_the_log(lab, "four times as fast")
+    assert lab.boards[-1].speed == USUAL
+
+
+def test_a_restart_at_the_faster_speed_brings_the_old_program_back(lab):
+    comes_back(lab, "it restarted by itself", new={"restarts_fast": True})
 
 
 def test_an_addition_that_never_widens_is_not_compared(lab):

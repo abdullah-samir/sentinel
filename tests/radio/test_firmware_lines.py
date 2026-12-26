@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from core.config import Config
-from core.radio import beacons, protocol
+from core.radio import beacons, cable, protocol
 from dashboard.esp_bridge import EspBridge
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -312,7 +312,7 @@ def test_a_crowd_of_access_points_in_several_lines_calls_nobody_silent(board):
 # the commands
 # --------------------------------------------------------------------------- #
 VERBS = ("NONE STATUS ON OFF PROOF TRACK TRACK_OFF MOTION MOTION_OFF OWN KEEP NARROW "
-         "QUICK").split()
+         "QUICK FAST SLOW").split()
 
 
 def understood(board, text):
@@ -331,7 +331,9 @@ def test_the_board_understands_every_command_of_the_pi(board):
                    protocol.command("track", "off"): ("TRACK_OFF", ""),
                    protocol.command("motion", "on", mac): ("MOTION", mac),
                    protocol.command("motion", "off"): ("MOTION_OFF", ""),
-                   protocol.command("own", mac): ("OWN", mac)}
+                   protocol.command("own", mac): ("OWN", mac),
+                   cable.COMMANDS[cable.FAST].decode().strip(): ("FAST", ""),
+                   cable.COMMANDS[cable.USUAL].decode().strip(): ("SLOW", "")}
     assert understood(board, "\n".join(all_of_them) + "\n") == list(all_of_them.values())
     assert all(len(line) <= 47 and len(line.split()) <= 4 for line in all_of_them)
     assert {verb for verb, _ in all_of_them.values()} == set(VERBS) - {"NONE", "KEEP", "NARROW"}
@@ -438,12 +440,12 @@ def test_the_bridge_and_the_emulated_board(tmp_path):
     if not folder or not (Path(folder) / "air/joined/firmware.flash").exists():
         pytest.skip("the emulated board is not built: deploy/esp-guard/test/prove.sh does it")
     chip = _of_the_bench("chip")
-    said = []
+    said, heard = [], []
     with chip.on_a_port(Path(folder) / "air/joined/firmware.flash", "beat=700 det=300",
                         air.tape(HOME)) as port:
         bridge = EspBridge(Config(root=tmp_path, esp_serial_port=port),
                            serial_factory=_emulated_port)
-        bridge.add_tap(lambda frame: said.append(protocol.parse(frame)))
+        bridge.add_tap(lambda frame: (heard.append(frame), said.append(protocol.parse(frame))))
         bridge.start()
         try:
             def status():
@@ -458,6 +460,17 @@ def test_the_bridge_and_the_emulated_board(tmp_path):
             assert bridge.send_command("search 10")
             assert _until(lambda: bridge.latest_result("search_result") is not None)
             assert _until(lambda: any(isinstance(s, protocol.Count) and s.data for s in said))
+            # The faster cable, with the real program on the other side. (A pseudo-terminal has no
+            # speed: tests/radio/test_cable.py shows what a wrong one does.)
+            bridge.want_fast(True)
+            assert _until(lambda: bridge._cable.speed == cable.FAST and not bridge._cable.holding)
+            speeds = [s.baud for s in said if isinstance(s, protocol.Speed)]
+            assert speeds[:2] == [cable.FAST] * 2 and set(speeds) == {cable.FAST}
+            results = len([f for f in heard if f["t"] == "search_result"])
+            assert bridge.send_command("search 7")
+            assert _until(lambda: len([f for f in heard if f["t"] == "search_result"]) > results)
+            bridge.want_fast(False)
+            assert _until(lambda: bridge._cable.speed == cable.USUAL and not bridge._cable.holding)
             assert bridge.send_command(protocol.command("off"))
             assert _until(lambda: not status().on)
         finally:

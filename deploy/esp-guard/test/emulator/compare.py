@@ -34,7 +34,8 @@ OWN_WAY = b'"t":"guard_'
 ALREADY = "already without the addition"
 # Commands of the stand-in that take their time, and the end of their answers.
 SLOW = {b"wait": b'"cmd":"wait","arg":0}', b"rest": b'"cmd":"rest","arg":0}', b"scan": b"]}]}",
-        b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"'}
+        b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"',
+        b"port": b'"cmd":"port"', b"baud": b'"cmd":"baud"'}
 
 
 @dataclass(frozen=True)
@@ -352,6 +353,40 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
     missing = set(scene.brings) - {line["t"] for line in lines}
     if missing:
         bad.append(f"no line of the kind {sorted(missing)}")
+    if b"speeds\n" in scene.text:
+        bad += judge_speed([line["baud"] for line in lines if line["t"] == "guard_line"], run)
+    return bad
+
+
+USUAL, SILENT_MS = 115200, 22              # it is silent for 25, seen once a millisecond
+
+
+def judge_speed(said: List[int], run: Run) -> List[str]:
+    """The changes of the line's speed, as the stand-in has seen them from outside. The emulator
+    forgets which clock the line uses (the driver writes 3 for 40 MHz and reads 1 for 80), so the
+    driver reckons with the wrong one: fast is 230,400 there. The usual speed must be what it was,
+    bit for bit."""
+    found = re.search(rb'\{"t":"x","speeds":(\[[^\n]*\]),"clock":1\}', run.out)
+    seen = json.loads(found.group(1)) if found else []
+    is_fast = lambda baud: abs(baud - 2 * USUAL) < USUAL / 50            # noqa: E731
+    usual = max((c[1] for c in seen if abs(c[1] - USUAL) < USUAL / 50), default=0)
+    ours = [c for c in seen if not c[4]]
+    bad: List[str] = []
+    if sum(is_fast(c[1]) for c in ours) < 9:
+        bad.append(f"the line became fast only {sum(is_fast(c[1]) for c in ours)} times")
+    if not all(is_fast(c[1]) or c[1] == usual for c in ours):
+        bad.append(f"another speed than the two: {[c[1] for c in ours]}")
+    if left := [c[2] for c in ours if c[2]]:
+        bad.append(f"the speed changed while bytes were still under way: {left}")
+    if short := [c[3] for c in ours if 0 < c[3] < SILENT_MS]:
+        bad.append(f"after a change somebody spoke already after {short} ms")
+    # How long each fast time lasted that ended by itself: nobody heard, nobody asked again.
+    lasted = [b[0] - a[0] for a, b in zip(seen, seen[1:]) if is_fast(a[1]) and not b[4]]
+    for about, until in ((1500, 6000), (10000, 16000)):
+        if not any(about - 100 <= t < until for t in lasted):
+            bad.append(f"it never went back by itself after {about} ms: {lasted}")
+    if not seen or seen[-1][1] != usual or said[-1:] != [USUAL]:
+        bad.append(f"in the end the line is not as fast as before: {seen[-1:]}, {said[-3:]}")
     return bad
 
 

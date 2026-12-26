@@ -31,10 +31,17 @@ Changed since then:
 - The addition says how long a frame takes on average and how many were slow, and the kit judges
   by that. With the numbers of 26 December it would still have said no.
 - New: the temperature inside the chip, and on request ten lines a second for pictures that move.
+- New: while somebody looks at such a picture the cable carries four times as much (460,800 baud
+  instead of 115,200). Your program is not asked and not changed: its lines are the same, they only
+  arrive sooner. When nobody looks any more, when the board restarts, or when the Pi is not heard for
+  ten seconds, the cable is as before. If that does not work with your board, Sentinel notices it
+  within seconds and stays at the usual speed.
 
 **Still not proven:** this version has not run on the real board, only in Espressif's emulator beside
-a stand-in program. How long a frame takes there, the temperature it says, and the ten lines a second
-beside your own program can only be seen on the board. That is why it goes there on trial again.
+a stand-in program. How long a frame takes there, the temperature it says, the ten lines a second
+beside your own program, and the change of the cable's speed can only be seen on the board. (The
+faster speed itself is proven there: the copy of the whole memory was made with it.) That is why it
+goes there on trial again.
 
 ## Before you start
 
@@ -63,7 +70,7 @@ command again shows it to you again.
 | 5 | checks that nothing of your program was changed | works as always |
 | | **the question: only `yes`, typed after it appears, goes on** | |
 | 6 | writes the new program beside yours | is with the kit |
-| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second | is with the kit |
+| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second and for ten seconds with the faster cable | is with the kit |
 
 While the board is with the kit, the panel and the dashboard do not hear it. That is normal.
 
@@ -126,8 +133,10 @@ card of the Pi dies.
   never deletes one. Older ones you may delete yourself; the newest one is needed for the way back.
 - `back`, `esptool`, `board.json` what the way back needs.
 - `log.txt`, `trial.txt` what was done, and what the board said during the trial. In `log.txt` stand
-  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean. They
-  can name files of your project, so do not show them to others. What the kit prints on the screen names nothing.
+  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean, and
+  whether the faster cable works (if not, nothing is wrong: the usual speed stays). They can name
+  files of your project, so do not show them to others. What the kit prints on the screen names
+  nothing.
 
 ## For whoever looks after it
 

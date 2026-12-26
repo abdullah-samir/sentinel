@@ -54,7 +54,7 @@ NEVER = re.compile(
     r"|\w*printf\w*|puts|putchar|fputs|fwrite|write|esp_log\w*|ets_\w*"
     r"|vTaskDelete|abort|exit|esp_restart\w*|esp_deep_sleep\w*"
     r"|esp_wifi_(?!get_)\w*|esp_now_\w*|esp_netif_\w*|esp_event_\w*|lwip_\w*"
-    r"|uart_(?!is_|get_)\w*|spi_\w*|gpio_\w*"
+    r"|uart_(?!is_|get_|(?:wait_tx_done|set_baudrate)$)\w*|spi_\w*|gpio_\w*"
     r"|nvs_\w*|esp_partition_(write|erase)\w*|esp_flash_\w*"
     r"|esp_ota_(begin|write|end|abort|set_boot|mark_app_invalid)\w*")
 LTO = "the project uses link time optimisation, with it calls can pass our joints without a trace"

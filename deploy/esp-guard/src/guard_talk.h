@@ -26,6 +26,16 @@ constexpr uint32_t SLOW_US = 40;              // our part for one frame: more is
 constexpr int NO_TEMP = -1000;                // not known, in degrees
 constexpr uint32_t PATIENCE_MS = 2000, QUICK_PATIENCE_MS = 150;
 
+// The speed of the line: 115,200 baud as always, or four times that for as long as the Pi asks.
+constexpr uint32_t USUAL_BAUD = 115200, FAST_BAUD = 460800;
+constexpr uint32_t FAST_MS = 10000;           // `guard fast` lasts so long
+constexpr uint32_t UNSURE_MS = 1500;          // ... and until it was heard at the new speed only this
+constexpr uint32_t TURN_PATIENCE_MS = 100;    // the Pi holds its commands back meanwhile
+// A change takes as long as our longest line at most (41.7 ms): what was written before must be
+// out (the chip's own queue needs 11.1 ms), then our own line, then the silence. In ticks: a wait
+// of n ends after n - 1 to n ms.
+constexpr uint32_t STILL_MS = 9, OUT_MS = 6, SILENCE_MS = 26;
+
 // ------------------------------------------------------------------ writing text
 // Its pieces are kept out of line: written into every place that uses them they would make the
 // program 14 KB bigger, and nothing here is in a hurry. The same for each kind of long line: what
@@ -128,7 +138,8 @@ inline int middle(const int8_t* v, int n) {
 
 // ------------------------------------------------------------------ the commands
 enum class Verb : uint8_t {
-  NONE, STATUS, ON, OFF, PROOF, TRACK, TRACK_OFF, MOTION, MOTION_OFF, OWN, KEEP, NARROW, QUICK
+  NONE, STATUS, ON, OFF, PROOF, TRACK, TRACK_OFF, MOTION, MOTION_OFF, OWN, KEEP, NARROW, QUICK,
+  FAST, SLOW
 };
 struct Command { Verb verb; bool named; uint8_t mac[6]; };    // named: a usable address was given
 
@@ -165,7 +176,8 @@ inline Command read_command(const char* s, int n) {
   if (words == 2) {
     c.verb = is(1, "status") ? Verb::STATUS : is(1, "on") ? Verb::ON : is(1, "off") ? Verb::OFF
            : is(1, "proof") ? Verb::PROOF : is(1, "keep") ? Verb::KEEP
-           : is(1, "narrow") ? Verb::NARROW : is(1, "quick") ? Verb::QUICK : Verb::NONE;
+           : is(1, "narrow") ? Verb::NARROW : is(1, "quick") ? Verb::QUICK
+           : is(1, "fast") ? Verb::FAST : is(1, "slow") ? Verb::SLOW : Verb::NONE;
   } else if (is(1, "motion")) {
     if (words == 3 && is(2, "off")) c.verb = Verb::MOTION_OFF;
     else if (is(2, "on")) {
@@ -254,6 +266,43 @@ bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms) {
   }
 }
 
+// Another speed for the line. `line` says at the old speed which one comes; when its last byte is
+// out the speed changes, and then nobody speaks for SILENCE_MS, so that the other side can follow.
+// All of it lies between take() and give(): no byte of the old program is under way at the change,
+// none is written until it is over, and who wants to write waits no longer than for a line of ours.
+// NOT_NOW: the line was busy all the time, or not out in time; nothing was changed. NOT_OURS: the
+// line has not the speed that we know of, so somebody else has set it; nothing was changed or said.
+// Port, besides what say() needs: bool has(uint32_t baud); bool still(uint32_t ms): the last byte is
+//       out, waits for it; bool speed(uint32_t baud).
+enum class Turned : uint8_t { DONE, NOT_NOW, NOT_OURS };
+template <class Port>
+Turned turn_line(Port& p, Pace& pace, const char* line, int n, uint32_t from, uint32_t to) {
+  const uint32_t began = p.now();
+  for (;;) {
+    if (p.take(20)) {
+      const uint32_t at = p.now();
+      Turned turned = Turned::NOT_NOW;
+      bool said = false;
+      if (p.may()) {
+        if (!p.has(from)) {
+          turned = Turned::NOT_OURS;
+        } else if (p.still(STILL_MS)) {
+          said = p.write(line, n) > 0;
+          if (said && p.still(OUT_MS) && p.speed(to)) {
+            turned = Turned::DONE;
+            p.rest(SILENCE_MS);
+          }
+        }
+      }
+      p.give();
+      if (said) pace.sent(at, n);
+      if (said || turned == Turned::NOT_OURS) return turned;
+    }
+    if (p.now() - began >= TURN_PATIENCE_MS) return Turned::NOT_NOW;
+    p.rest(5);
+  }
+}
+
 // ------------------------------------------------------------------ the short lines
 // Whole degrees C from the system's reading and the factory's correction in tenths, as the system's
 // own driver reckons them. Outside of what the sensor can measure it is no temperature.
@@ -307,6 +356,15 @@ inline int write_status(char* out, const Status& s) {
   }
   if (s.on && s.idle >= 0) t.put("idle", s.idle);
   t.put("stack", s.stack);
+  return t.end("}");
+}
+
+// The speed of the line. Said twice for each change: at the old speed before it, then at the new one.
+inline int write_speed(char* out, uint32_t baud, uint64_t up) {
+  Text t(out);
+  t.raw("{\"t\":\"guard_line\"");
+  t.time("up", up);
+  t.put("baud", baud);
   return t.end("}");
 }
 

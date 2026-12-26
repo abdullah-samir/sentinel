@@ -5,20 +5,32 @@
 // to write (long answers in hundreds of pieces, detections, heartbeats), time turned by the test.
 #include "../../src/guard_talk.h"
 #include <algorithm>
+#include <cmath>
 #include "check.h"
 using namespace guard;
 
 constexpr double BYTE_US = 1e7 / 115200;
+constexpr double FOLLOWS_US = 25000;   // so long the other side may need to change its speed too
 
 struct Line {                          // the chip's side
   double free_at = 0;                  // when the last byte that was written has gone out
   bool line_end = true;                // the last byte was an end of line
   std::string said;
+  uint32_t baud = USUAL_BAUD;
+  double silent_until = 0;             // after a change of the speed
+  int cut = 0, early = 0;              // changes with bytes under way; writes into the silence
+  double byte_us() const { return 1e7 / baud; }
   // A write returns when its last bytes fit into the queue of 128.
   double write(double now, const char* s, int n) {
-    free_at = std::max(free_at, now) + n * BYTE_US;
+    if (std::max(free_at, now) < silent_until) early++;
+    free_at = std::max(free_at, now) + n * byte_us();
     said.append(s, static_cast<size_t>(n)); line_end = s[n - 1] == '\n';
-    return std::max(now, free_at - 128 * BYTE_US);
+    return std::max(now, free_at - 128 * byte_us());
+  }
+  void speed(double now, uint32_t to) {
+    if (free_at > now) cut++;
+    baud = to;
+    silent_until = now + FOLLOWS_US;
   }
 };
 
@@ -50,7 +62,8 @@ static void old_until(double until) {               // the old program runs, unl
 
 struct Port {
   uint32_t now() { return static_cast<uint32_t>(static_cast<uint64_t>(now_us / 1000)); }
-  void rest(uint32_t ms) { now_us += ms * 1000.0; old_until(now_us); }
+  // As the system does it: up to the beginning of the tick, so up to 1 ms less.
+  void rest(uint32_t ms) { now_us = (std::floor(now_us / 1000) + ms) * 1000; old_until(now_us); }
   bool take(uint32_t) { old_until(now_us); return true; }     // old writers do not hold the lock
   bool may() {                                      // nobody writes, the last byte ended a line
     claimed = driver && line.line_end && old_ready <= now_us;
@@ -67,6 +80,13 @@ struct Port {
     claimed = false;
     old_until(now_us);
   }
+  bool has(uint32_t baud) { return line.baud == baud; }
+  bool still(uint32_t ms) {
+    const double end = (std::floor(now_us / 1000) + ms) * 1000;
+    now_us = std::max(now_us, std::min(line.free_at, end));
+    return line.free_at <= now_us;
+  }
+  bool speed(uint32_t baud) { line.speed(now_us, baud); return true; }
   bool driver = true;
   struct Sent { double at; int n; };
   static std::vector<Sent> sent;
@@ -143,6 +163,40 @@ static void refusals() {
   }
 }
 
+// The speed changes again and again beside everything that both say. No byte is under way at the
+// change, none comes before the other side has followed, and nobody waits longer than for a line.
+static void changes(const char* name, double seconds, bool busy) {
+  line = Line{}; Port::sent.clear(); Port port; Pace pace{};
+  waited_most = waited_all = 0; waited_count = 0; claimed = false;
+  claim_ended = wire_before = ours_to = 0;
+  now_us = 0; old_program(seconds, busy);
+  std::string ours(LINE_LONGEST, 'g'); ours.back() = '\n';
+  char text[LINE_LONGEST + 1];
+  long done = 0, not_now = 0;
+  while (now_us < seconds * 1e6) {
+    for (uint32_t k = roll(4); k--;) say(port, pace, ours.data(), LINE_LONGEST, 2000);
+    port.rest(roll(300));
+    const uint32_t from = line.baud, to = from == USUAL_BAUD ? FAST_BAUD : USUAL_BAUD;
+    const double began = now_us;
+    const Turned turned = turn_line(port, pace, text, write_speed(text, to, port.now()), from, to);
+    CHECK(turned != Turned::NOT_OURS);
+    CHECK((line.baud == to) == (turned == Turned::DONE));
+    CHECK(now_us - began <= (TURN_PATIENCE_MS + 48) * 1000.0, "%.0f us", now_us - began);
+    (turned == Turned::DONE ? done : not_now)++;
+  }
+  printf("  %-34s %ld changes, %ld times not now; an old write waits at most %5.1f ms\n", name, done,
+         not_now, waited_most / 1000);
+  CHECK(done > 100, "%s", name);
+  CHECK(!line.cut, "%s: %d changes cut a byte", name, line.cut);
+  CHECK(!line.early, "%s: %d writes into the silence", name, line.early);
+  CHECK(waited_most <= LINE_LONGEST * BYTE_US, "%s: %.0f us", name, waited_most);
+  // Somebody else has set the speed: hands off, and not a word.
+  line.baud = 9600;
+  const size_t said = Port::sent.size();
+  CHECK(turn_line(port, pace, text, 50, USUAL_BAUD, FAST_BAUD) == Turned::NOT_OURS);
+  CHECK(Port::sent.size() == said && line.baud == 9600);
+}
+
 int main() {
   static_assert(LINE_LONGEST == 480 && BYTES_PER_S == 3000 && COMMAND_LONGEST == 47,
       "the design's numbers");
@@ -152,5 +206,7 @@ int main() {
   run("the clock's end (49.7 days)", 60, true, LINE_LONGEST, 4294967296.0 * 1000 - 30e6);
   run("half of it (24.8 days)", 60, true, LINE_LONGEST, 2147483648.0 * 1000 - 30e6);
   refusals();
+  changes("the speed changes, quiet", 240, false);
+  changes("the speed changes, busy", 240, true);
   return verdict("say");
 }

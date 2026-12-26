@@ -40,6 +40,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "soc/sens_struct.h"
+#include "soc/uart_struct.h"
 
 #define GUARD_FAST __attribute__((section(".iram1.guard")))   // see guard_radio.h
 #include "guard_talk.h"
@@ -182,6 +183,29 @@ struct Port {                                 // what say() needs, for our own l
   int write(const char* s, int n) {
     return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));
   }
+  // The three for turn_line(). The driver may say that all is out while something still waits in a
+  // queue of its own (an old program can give it one), when an interrupt came late. A moment later
+  // that has moved on, so it is asked twice.
+  bool still(uint32_t ms) {
+    return uart_wait_tx_done(UART_NUM_0, ms) == ESP_OK && uart_wait_tx_done(UART_NUM_0, 0) == ESP_OK;
+  }
+  // Of the usual speed the Pi is the proof: we could not have read what it asked for. Of the fast
+  // one it is what the chip got from us. (The driver's own question for it may print an error.)
+  bool has(uint32_t baud) { return baud == USUAL_BAUD || UART0.clkdiv.val == fast_divider; }
+  // The driver reckons the fast speed. The usual one is not reckoned anew: afterwards the chip has
+  // bit for bit what the old program had put there.
+  bool speed(uint32_t baud) {
+    if (baud == USUAL_BAUD) {
+      UART0.clkdiv.val = usual_divider;
+      UART0.clk_conf.val = usual_clock;
+      return true;
+    }
+    usual_divider = UART0.clkdiv.val;
+    usual_clock = UART0.clk_conf.val;
+    if (uart_set_baudrate(UART_NUM_0, baud) != ESP_OK) return false;
+    fast_divider = UART0.clkdiv.val;
+    return true;
+  }
   // The driver is there first and gets its speed a moment later: no line of ours in between.
   bool ready() {
     if (!uart_is_driver_installed(UART_NUM_0)) { driver_known = false; return false; }
@@ -191,6 +215,7 @@ struct Port {                                 // what say() needs, for our own l
   uint32_t since = 0;
 
  private:
+  uint32_t usual_divider = 0, usual_clock = 0, fast_divider = 0;
   void claim(bool yes) {
     portENTER_CRITICAL(&line_lock);
     ours = yes && line_end && !writers;
@@ -198,6 +223,31 @@ struct Port {                                 // what say() needs, for our own l
   }
 } port;
 Pace pace;
+
+// Only our task touches these, and only it changes the speed. After a start the line has the old
+// program's speed again, whatever we did before.
+bool fast, sure;                              // fast now; and the Pi was heard at this speed
+bool tell_speed;                              // a guard_line is due
+uint32_t fast_ms;                             // when the Pi last asked for it
+
+void change_speed(bool to_fast) {
+  const uint32_t from = to_fast ? USUAL_BAUD : FAST_BAUD, to = to_fast ? FAST_BAUD : USUAL_BAUD;
+  const Turned turned = turn_line(port, pace, line, write_speed(line, to, uptime()), from, to);
+  if (turned == Turned::NOT_NOW && !to_fast) return;          // tried again with the next turn
+  fast = to_fast && turned == Turned::DONE;
+  sure = false;
+  fast_ms = ticks();
+  tell_speed = true;                          // done or not: which speed it has now
+}
+void ask_for_fast(uint32_t now) {
+  if (fast && port.has(FAST_BAUD)) { sure = true; fast_ms = now; return; }
+  fast = false;                               // also when somebody else has set it back meanwhile
+  change_speed(true);
+}
+// Back by itself: when nobody asks for it any more, or nobody was heard at the new speed at all.
+void look_after_the_speed(uint32_t now) {
+  if (fast && (!on || now - fast_ms >= (sure ? FAST_MS : UNSURE_MS))) change_speed(false);
+}
 
 // The commands. The old console gets every byte, also of ours; we only read along.
 Ear ear;
@@ -583,7 +633,8 @@ void switch_off(uint32_t now) {
 
 void obey(const Command& c, uint32_t now) {
   last_command = now;
-  answer_status = c.verb != Verb::PROOF;
+  tell_speed = c.verb == Verb::FAST || c.verb == Verb::SLOW;
+  answer_status = c.verb != Verb::PROOF && !tell_speed;
   switch (c.verb) {
     case Verb::ON: switch_on(now); break;
     case Verb::OFF: switch_off(now); refused = nullptr; break;
@@ -623,6 +674,8 @@ void obey(const Command& c, uint32_t now) {
       if (on && room->radio.wave_on) { end_waves(); if (standing) set_filters(); }
       break;
     case Verb::QUICK: if (on) room->talk.quick(room->radio, now); break;
+    case Verb::FAST: if (on) ask_for_fast(now); break;
+    case Verb::SLOW: fast_ms = now - FAST_MS; break;          // look_after_the_speed() does it
     case Verb::KEEP:
       if (trial && __real_esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) trial = false;
       break;
@@ -774,9 +827,12 @@ uint32_t speak(uint32_t now) {
   const uint32_t wait = pace.wait(now);
   if (wait) return wait < longest_sleep ? wait : longest_sleep;
 
-  enum { NO, STATUS_LINE, EMPTY_PROOF, TALK } what = NO;
+  enum { NO, SPEED, STATUS_LINE, EMPTY_PROOF, TALK } what = NO;
   int n = 0;
-  if (answer_status) {
+  if (tell_speed) {
+    what = SPEED;
+    n = write_speed(line, fast ? FAST_BAUD : USUAL_BAUD, uptime());
+  } else if (answer_status) {
     what = STATUS_LINE;
   } else if (answer_no_proof) {
     what = EMPTY_PROOF;
@@ -807,6 +863,7 @@ uint32_t speak(uint32_t now) {
       if (out) status_told(now, as_it_was);
       else { status_ms = now; status_wait = CHECK_MS; }       // soon again
       break;
+    case SPEED: tell_speed = false; break;
     case EMPTY_PROOF:
       answer_no_proof = false;
       empty_proofs = static_cast<uint16_t>(empty_proofs + 1);
@@ -826,7 +883,7 @@ uint32_t speak(uint32_t now) {
 void run(void*) {
   begin();
   for (;;) {
-    if (!answer_status && !answer_no_proof && !(on && room->talk.answering())) {
+    if (!tell_speed && !answer_status && !answer_no_proof && !(on && room->talk.answering())) {
       char text[COMMAND_LONGEST + 1];         // one command after the other, each is answered
       portENTER_CRITICAL(&ear_lock);
       const int n = ear.next(text);
@@ -834,6 +891,7 @@ void run(void*) {
       if (n >= 0) obey(read_command(text, n), ticks());
     }
     housekeeping(ticks());
+    look_after_the_speed(ticks());
     const uint32_t sleep = speak(ticks());
     ulTaskNotifyTake(pdTRUE, sleep ? sleep : 1);
   }

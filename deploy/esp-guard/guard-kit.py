@@ -30,6 +30,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import termios
 import time
 import traceback
 import zlib
@@ -238,6 +239,8 @@ def plan(chip: bytes, half_written: Optional[int] = None) -> Plan:
 QUESTIONS = ("help", "status", "diag", "scan 1", "sentinelkit")   # the last: a word nobody knows
 LATE = 50                                  # ms that a heartbeat may be later than usual
 LATE_QUICK = 1000                          # ... while the addition says ten lines more a second
+USUAL, FAST = 115200, 460800               # the speeds of the line
+FAST_FOR = 10                              # seconds
 HEAP_LESS, HEAP_LEAST = 12288, 65536       # bytes that the old program may lose, and must keep
 # How long our part may work on one frame. The longest single time says little: whatever interrupt
 # falls into it counts as ours. So the usual frames are judged: how many are slow (40 us or more),
@@ -380,9 +383,14 @@ class Watch:
         self.quick = False                 # ten lines more a second were asked for
         self.live = 0                      # ... and so many have come
         self.latest = 0                    # ms, of the old heartbeats meanwhile
+        self.fast = False                  # the line is tried at another speed: what cannot be
+        self.missed = False                # read is no fault, and a heartbeat may have been lost
 
     def begin(self) -> None:
         self.begun, self.heart, self.heart_at = True, None, b.now()
+
+    def another_speed(self, fast: bool) -> None:
+        self.fast, self.missed, self.heart_at = fast, True, b.now()
 
     def line(self, said: b.Said) -> None:
         self.record.write(f"{said.at:.2f} {said.text}\n")
@@ -394,7 +402,7 @@ class Watch:
         if said.frame is None:
             if _CRASH.search(said.text):
                 raise Red("it crashed")
-            if self.begun and not self.habits.text:
+            if self.begun and not self.habits.text and not self.fast:
                 raise Red("the board said something that it never says")
         elif said.kind == "heartbeat":
             self._heartbeat(said)
@@ -419,6 +427,9 @@ class Watch:
         if up < before:
             raise Red("it restarted by itself")
         late = abs(up - before - self.habits.period)
+        missed, self.missed = self.missed, False
+        if self.fast or missed:
+            late = 0                           # one before it may be lost: no use to compare them
         if self.quick:
             self.latest = max(self.latest, late)
             if late > LATE_QUICK:
@@ -1173,6 +1184,7 @@ class Work:
         if wide and all(x is not None and x > 0.05 for x in lost):
             raise Red("with it your program would hear fewer frames")
         self.quickly(talk)
+        self.faster(talk)
 
     def quickly(self, talk: b.Talk) -> None:
         """Twenty seconds in which the addition says ten lines more a second, as for a picture that
@@ -1186,12 +1198,67 @@ class Work:
                         f"{self.watch.latest} ms late")
         self.watch.quick = False
 
+    def faster(self, talk: b.Talk) -> None:
+        """Ten seconds in which the line is four times as fast, as for a picture that moves, then
+        back. The old program's heartbeat must come through before, meanwhile and afterwards. If the
+        fast line does not work here, that is only noted: the board goes back by itself, and
+        Sentinel finds out by itself as well."""
+        lines = beats = 0
+        why = "the addition did not change the speed"
+        self.watch.another_speed(True)
+        if self.other_speed(talk, "guard fast", FAST):
+            lines, beats = self.at_the_new_speed(talk)
+            why = ("nothing could be read at the new speed" if not lines else
+                   "" if beats else "no heartbeat of your program came through")
+            if not self.other_speed(talk, "guard slow", USUAL):
+                why = why or "the addition did not go back when it was told to"
+                set_speed(talk.line, USUAL)
+        if why:
+            talk.hear(12)                              # by then it has gone back by itself
+        self.watch.another_speed(False)
+        self.settle(talk)
+        self.folder.log(f"the line four times as fast for {FAST_FOR} seconds: "
+                        + (f"no, {why}. Sentinel then stays at the usual speed" if why else
+                           f"works, {lines} lines, {beats} of them heartbeats of the old program"))
+
+    def at_the_new_speed(self, talk: b.Talk) -> Tuple[int, int]:
+        """(lines that could be read, heartbeats among them). The board speaks first: what the kit
+        said before that could arrive at the wrong speed."""
+        heard = [s for s in talk.hear(1, lambda s: s.frame is not None) if s.frame is not None]
+        lines, beats, end = 0, 0, b.now() + FAST_FOR
+        while heard and b.now() < end:
+            talk.line.send("guard fast")               # each one is answered; without it the board
+            heard = [s for s in talk.hear(1) if s.frame is not None]           # soon goes back
+            lines += len(heard)
+            beats += sum(s.kind == "heartbeat" for s in heard)
+        return lines, beats
+
+    def other_speed(self, talk: b.Talk, command: str, baud: int) -> bool:
+        """The board says guard_line at the old speed, changes, and keeps silent for 25 ms: so look
+        often, and follow at once."""
+        talk.line.send(command)
+        end = b.now() + 1
+        while b.now() < end:
+            if any(s.kind == "guard_line" and number(s.frame, "baud") == baud
+                   for s in talk.hear(0)):
+                set_speed(talk.line, baud)
+                return True
+            b.rest(0.004)
+        return False
+
     def fit(self, status: dict) -> None:
         """What the addition says about itself."""
         if (number(status, "late") or 0) >= 5:
             raise Red(TOO_BUSY)
         if (number(status, "stack") or 9999) <= 700:
             raise Red("the addition has too little memory for its own work")
+
+
+def set_speed(line: b.Line, baud: int) -> None:
+    """On the open line. What has come is kept, and the wires that restart the board stay."""
+    a = termios.tcgetattr(line.fd)
+    a[4] = a[5] = getattr(termios, f"B{baud}")
+    termios.tcsetattr(line.fd, termios.TCSANOW, a)
 
 
 def share_heard(rounds: Sequence[dict]) -> Dict[str, Tuple[int, int, int]]:

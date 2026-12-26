@@ -26,8 +26,8 @@ ON, OFF, WAIT = typed("guard on", "guard off", "wait")
 FLOOD = b"flood 6000 1500\n"
 
 # Every command that the Pi can send, and the two of the kit.
-COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard quick", "guard proof",
-                 "guard track off", "guard motion off", "guard off")
+COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard quick", "guard fast",
+                 "guard proof", "guard slow", "guard track off", "guard motion off", "guard off")
 KITS = typed("guard narrow", "guard keep")
 
 # As people, scripts and slow programs type: in pieces, too long, broken, empty, glued together.
@@ -47,7 +47,7 @@ CROWD = tuple(air.crowd(12000))
 # Short frames, for a chip that has no 4 KB left to take a long one in.
 SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
-       "guard_proof", "wifi_roster", "guard_live")
+       "guard_proof", "wifi_roster", "guard_live", "guard_line")
 LOUD = "beat=700 det=60"
 # The chip loses what comes while its queue is full. The emulator does so only when asked to.
 LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")
@@ -106,6 +106,22 @@ def _quick() -> List[bytes]:
             *typed("guard quick"), *talk, *talk, WAIT, *typed("guard quick"), OFF, *talk]
 
 
+def _speed() -> List[bytes]:
+    """The line becomes faster and slower beside everything that the old program says: asked for,
+    by itself when nobody was heard at the new speed (1.5 s) or nobody asks any more (10 s), with
+    ``guard off``, and when the old program sets the speed itself or opens its line anew."""
+    talk = typed("search 10", "status")
+    fast, slow = typed("guard fast", "guard slow")
+    return [ON, *typed("watch", TRACK, "guard quick"), b"flood 20000 1000\n",
+            fast, fast, *talk, fast, *talk, slow, *talk,
+            *[fast, slow] * 5, fast, *typed("rest 3000"), *talk,
+            fast, fast, *typed("search 10", "rest 12000"), *talk,
+            fast, fast, *talk, OFF, *talk, fast, slow, ON,
+            fast, fast, *typed("baud 115200"), *talk, fast, fast, *typed("port 50", "rest 600"),
+            fast, *talk, slow,
+            *typed("rest 300", "speeds"), WAIT]
+
+
 def _long(rounds: int) -> List[bytes]:
     out = [ON, *typed(TRACK, MOTION), b"flood %d 1500\n" % (rounds * 800)]
     others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "nonsense",
@@ -125,7 +141,8 @@ def scenes() -> Dict[str, Scene]:
         Scene("all lines", [ON, *typed(OWN, TRACK, MOTION, "guard quick"),
                             b"play %d\n" % len(HOME),
                             *typed("guard proof", "search 10"), WAIT,
-                            *typed("guard proof", "rest 32000")],
+                            *typed("guard fast", "guard proof", "guard fast", "guard slow",
+                                   "rest 32000")],
               "beat=2000 det=400", HOME, ALL),
         Scene("two tasks mix", [*SHORT, ON, *typed("search 10"), FLOOD,
                                 *typed("search 9", "guard status"), WAIT],
@@ -136,6 +153,8 @@ def scenes() -> Dict[str, Scene]:
         Scene("it reads the temperature too", _warm(), "beat=700 det=200", CROWD,
               ("guard_status", "guard_count")),
         Scene("ten lines a second", _quick(), LOUD, CROWD, ("guard_status", "guard_live")),
+        Scene("another speed", _speed(), LOUD, CROWD, ("guard_line", "guard_live"),
+              settle=0.1),
         Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
                                        FLOOD, WAIT], LOUD + " nocb=1", CROWD),
         Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),
@@ -175,4 +194,4 @@ def scenes() -> Dict[str, Scene]:
     return {s.name: s for s in every}
 
 
-QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "ten lines a second")
+QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "another speed")
