@@ -210,11 +210,11 @@ def _ears(share, seconds=600) -> dict:
 def test_an_ear_that_heard_badly_is_a_hole():
     run = _run(_ears(.3))
     assert "30 of 100 calls" in _gaps(run)["radio_hearing"]["text"]
-    assert ("Radio hearing", "Hears badly: 30\u00a0of\u00a0100") in \
+    assert ("Radio hearing", "Hears badly") in \
         build_context(run)["coverage"]["facts"]
     good = build_context(_run(_ears(.97)))["coverage"]
     assert not any(g["key"].startswith("radio") for g in good["gaps"])
-    assert dict(good["facts"])["Radio hearing"] == "Hears well: 97\u00a0of\u00a0100"
+    assert dict(good["facts"])["Radio hearing"] == "Hears well"
 
 
 def test_a_weak_place_is_a_hole_and_a_good_one_is_a_word():

@@ -843,7 +843,8 @@ def _radio(run: dict, module_label) -> tuple:
     board = next((e for e in _list(ears.get("ears"))
                   if isinstance(e, dict) and e.get("key") == "board"), {})
     if hearing.of_100(board.get("share")) is not None:
-        facts.append(("Radio hearing", hearing.headline(board["share"])))
+        # Without the number: that stands in the section Radio, once in words and once counted.
+        facts.append(("Radio hearing", hearing.words(board["share"])))
     return facts, gaps
 
 
