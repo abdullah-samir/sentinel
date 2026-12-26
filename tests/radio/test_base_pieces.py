@@ -204,6 +204,13 @@ def test_the_address_book_joins_the_runs(tmp_path):
     assert book.exact(sim.LAMP_HOTSPOT) is None and book.by_mac(sim.LAMP_HOTSPOT) is lamp
 
 
+def test_a_scan_of_one_address_is_no_census_whatever_it_was_allowed_to_ask(tmp_path):
+    config = Config(root=tmp_path)
+    whole = _save(config, 1, [ROUTER_HOST])
+    _save(config, 2, [ROUTER_HOST], target="192.0.2.1", stats={"scope": ["192.0.2.0/24"]})
+    assert known.known(config).census["id"] == whole
+
+
 def test_a_scan_of_one_address_is_no_census(tmp_path):
     config = Config(root=tmp_path)
     whole = _save(config, 1, [ROUTER_HOST])
