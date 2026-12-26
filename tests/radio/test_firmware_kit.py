@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import pty
 import select
 import shutil
@@ -190,7 +191,8 @@ class Program:
         self.on = self.narrow = False
         self.beats, self.seen, self.guards, self.rounds = 0, 0, 0, 0
         self.on_at = self.wide_at = began
-        self.alive, self.asked = True, 0
+        self.live_from, self.lives = -1e9, 0
+        self.alive, self.turns = True, -1      # the kit's turns: it switches on once before them
 
     def say(self, frame) -> None:
         self.board.say(frame if isinstance(frame, str) else json.dumps(frame))
@@ -220,6 +222,8 @@ class Program:
             at = round(1000 * (first + 5 * (self.beats - 1))) + self.beats % 2
             late = r.get("late_ms", 0) if at > 1000 * r.get("late_at", 1e9) else 0
             r = self.rules = {**r, "late_ms": 0} if late else r
+            if self.board.t - self.live_from < 20:
+                late = r.get("late_quick", 0)
             self.say({"t": "heartbeat", "mode": "sniffer", "channel": 6, "uptime_ms": at + late,
                       "frames_seen": 0 if r.get("nothing_heard") else 70 * int(up),
                       "dropped": 1 if up > r.get("drops_at", 1e9) else 0,
@@ -230,6 +234,11 @@ class Program:
             self._addition(up)
 
     def _addition(self, up: float) -> None:
+        while self.on and self.lives < min(self.board.t - self.live_from, 20) * 10 \
+                and not self.rules.get("no_live"):
+            self.lives += 1
+            self.say({"t": "guard_live", "up": round(up * 1000), "ms": 100, "m": 3, "d": 12, "c": 5,
+                      "b": 8123})
         if up >= 0.4 + 30 * self.guards and not (self.rules.get("no_answer") and self.guards):
             self.guards += 1
             self.status()
@@ -245,11 +254,15 @@ class Program:
     def status(self) -> None:
         r = self.rules
         self.seen += 0 if r.get("deaf") else 50
-        cb = r.get("cb", 9) if self.on and self.asked not in r.get("quick_at", []) else 9
+        bad = self.on and self.turns not in r.get("quick_at", [])
+        times = {"cb": 9, "avg": 32, "slow": 0, "looked": 300}
+        times.update(r.get("times", {}) if bad else {})
         frame = {"t": "guard_status", "v": 1, "on": self.on, "ch": 6, "up": round(self.up() * 1000),
                  "seen": self.seen if self.on else 0, "lost": 0, "track": "", "motion": False,
                  "wide": self.on and not self.narrow and not r.get("never_wide"),
-                 "late": r.get("late", 0), "cb": cb, "stack": r.get("stack", 1200)}
+                 "late": r.get("late", 0), "stack": r.get("stack", 1200), "temp": 53}
+        if self.on:
+            frame.update({k: v for k, v in times.items() if v is not None})
         if self.trial and not r.get("hides_trial"):
             frame["trial"] = True
         if r.get("why") and not self.on:
@@ -281,7 +294,7 @@ class Program:
 
     def obey(self, words) -> None:
         what, r = words[0] if words else "", self.rules
-        self.asked += what == "status"
+        self.turns += what in ("on", "narrow")
         if r.get("chatty"):                # its regular status comes at the same moment
             self.status()
         if what in ("on", "narrow"):
@@ -290,6 +303,8 @@ class Program:
             self.on, self.narrow = not r.get("why"), what == "narrow"
         elif what == "off":
             self.on = bool(r.get("stays_on"))
+        elif what == "quick" and self.on:
+            self.live_from, self.lives = self.board.t, 0
         elif what == "keep" and not r.get("keeps_not"):
             self.trial = False
             self.board.confirm()
@@ -1046,7 +1061,7 @@ def comes_back(lab, sentence: str, **rules) -> None:
     ("never says", {"mumbles_at": 30}),
     ("answers the question diag in another way", {"forgets": ["diag"]}),
     ("answers the question help in another way", {"silent_about": ["help"]}),
-    ("less memory than before", {"heap": 150000}),
+    ("less memory than before", {"heap": 170000 - 12289}),
     ("the board always went back", {"no_addition": True}),
     ("did not start it on trial", {"hides_trial": True}),
     ("could not be switched on, there is too little free memory", {"why": "memory"}),
@@ -1055,7 +1070,13 @@ def comes_back(lab, sentence: str, **rules) -> None:
     ("hear fewer frames", {"loses": 12}),
     ("the addition hears nothing", {"deaf": True}),
     ("too busy for both", {"late": 5}),
-    ("too much time", {"cb": 40}),
+    ("too busy for both", {"late_quick": 1001}),
+    ("too much time", {"times": {"cb": 500}}),
+    ("too much time", {"times": {"slow": 7}}),               # of 300: more than 1 in 50
+    ("too much time", {"times": {"avg": 200}}),
+    ("too much time", {"times": {"looked": None}}),          # it does not say
+    # As the real board was on 26 December: nearly every frame waited for the flash.
+    ("too much time", {"times": {"cb": 73, "avg": 620, "slow": 9, "looked": 10}}),
     ("too little memory for its own work", {"stack": 700}),
     ("does not keep it", {"keeps_not": True}),
 ])
@@ -1070,15 +1091,47 @@ def test_a_loader_that_knows_no_trial_is_noticed(lab):
 
 
 def test_small_differences_are_no_reason(lab):
-    said = lab.run(new={"loses": 4, "late_at": 30, "late_ms": 45, "heap": 165000, "late": 4,
-                        "chatty": True})
+    said = lab.run(new={"loses": 4, "late_at": 30, "late_ms": 45, "heap": 170000 - 12288, "late": 4,
+                        "chatty": True, "late_quick": 900})
+    assert lab.good, said
+    late = re.search(r"the old heartbeat at most (\d+) ms late", (lab.private / "log.txt").read_text())
+    assert late and 899 <= int(late[1]) <= 901
+
+
+def test_long_single_calls_are_no_reason(lab):
+    """The longest call may have been interrupted by another part of the chip: 90 us alone, or one
+    slow frame in 50, say nothing about our own work. And two bad turns are not three."""
+    said = lab.run(new={"times": {"cb": 90, "slow": 6}})
     assert lab.good, said
 
 
-def test_a_few_long_calls_are_no_reason(lab):
-    """The longest call may have been interrupted by another part of the chip."""
-    said = lab.run(new={"cb": 90, "quick_at": [2, 4]})
+def test_two_slow_turns_are_not_three(lab):
+    said = lab.run(new={"times": {"cb": 900, "avg": 700, "slow": 300}, "quick_at": [2, 4]})
     assert lab.good, said
+
+
+def test_the_old_program_keeps_enough_memory_in_any_case(lab):
+    """Little less than before, but there was not much before."""
+    comes_back(lab, "too little free memory", old={"heap": 70000}, new={"heap": 65535})
+
+
+def test_the_numbers_of_every_turn_are_noted(lab):
+    lab.run()
+    assert lab.good
+    log = (lab.private / "log.txt").read_text()
+    turns = [line for line in log.splitlines() if " turn " in line]
+    assert [t.split(" turn ")[1].split(":")[0] for t in turns] == [
+        "1, guard narrow", "2, guard on", "3, guard narrow", "4, guard on"]
+    for turn in turns:
+        frames = int(turn.split(": ")[1].split(" frames")[0])
+        assert frames >= 600 and "0 of them 40 us or longer, mean 3.2 us, longest 9 us" in turn
+        assert "chip 53 degrees" in turn
+    assert "live lines in 20 seconds" in log and "free memory of the old program: 170000" in log
+
+
+def test_live_lines_that_do_not_come_are_only_noted(lab):
+    lab.run(new={"no_live": True})
+    assert lab.good and "0 live lines in 20 seconds" in (lab.private / "log.txt").read_text()
 
 
 def test_an_addition_that_never_widens_is_not_compared(lab):

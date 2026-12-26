@@ -23,9 +23,11 @@
 #include "driver/uart.h"
 #include "esp_attr.h"
 #include "esp_cpu.h"
+#include "esp_efuse_rtc_calib.h"
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_private/sar_periph_ctrl.h"
 #include "esp_random.h"
 #include "esp_rom_sys.h"
 #include "esp_system.h"
@@ -37,7 +39,9 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "soc/sens_struct.h"
 
+#define GUARD_FAST __attribute__((section(".iram1.guard")))   // see guard_radio.h
 #include "guard_talk.h"
 
 using namespace guard;
@@ -96,11 +100,30 @@ constexpr uint32_t INSIDE_8BIT = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 struct Room { Radio radio; Talk talk; };      // everything big, taken at the first `guard on`
 static_assert(sizeof(Room) <= 20480, "it has to fit into the largest free piece easily");
 
+struct Shared {                               // what the callback needs, in one piece: so its code
+  wifi_promiscuous_cb_t volatile old_cb;      // finds all of it from one address
+  volatile uint32_t withheld;                 // kinds that only we ask for
+  volatile uint32_t narrow;
+  volatile bool on;                           // the Pi wants us to listen, and the room is there
+  volatile bool away;                         // Wi-Fi is being taken down: hands off
+  volatile bool aside, inside;                // our part of the callback stands aside / runs
+  Room* room;
+  uint32_t second_ms, in_second;              // the brake, see look()
+  volatile uint32_t flood_ms;
+  Stopwatch watch;
+} shared = {.old_cb = nullptr, .withheld = lacking(F_MGMT | F_DATA), .narrow = 0, .on = false,
+            .away = false, .aside = false, .inside = false, .room = nullptr, .second_ms = 0,
+            .in_second = 0, .flood_ms = 0, .watch = {}};
+constexpr auto &old_cb = shared.old_cb;
+constexpr auto &withheld = shared.withheld, &narrow = shared.narrow, &flood_ms = shared.flood_ms;
+constexpr auto &on = shared.on, &away = shared.away, &aside = shared.aside, &inside = shared.inside;
+constexpr auto &room = shared.room;
+constexpr auto &watch = shared.watch;
+
 StackType_t stack[STACK];
 StaticTask_t task_room;
 StaticSemaphore_t lock_room;
 TaskHandle_t task;
-Room* room;
 char line[LINE_LONGEST + 1];
 
 uint32_t ticks() { return xTaskGetTickCount(); }
@@ -211,15 +234,9 @@ enum : uint32_t { ASKED = 1, MEMORY = 2, FLOOD = 4 };         // why we are not 
 portMUX_TYPE words = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t turn;
 volatile uint32_t old_filter = F_MGMT | F_DATA, old_ctrl;     // the driver's own start values
-volatile uint32_t withheld = lacking(F_MGMT | F_DATA);        // kinds that only we ask for
-wifi_promiscuous_cb_t volatile old_cb;
-volatile bool on;                             // the Pi wants us to listen, and the room is there
 volatile bool standing;                       // our callback stands in the driver
-volatile bool away;                           // Wi-Fi is being taken down: hands off
-volatile bool aside, inside;                  // our part of the callback stands aside / runs
 volatile bool look_soon;                      // the old program has registered its callback anew
 volatile uint32_t telling;                    // so many are telling the driver something now
-volatile uint32_t narrow;
 volatile bool waves;                          // acknowledgements are wanted too
 
 // Changes some of these words in one piece: both cores and the Wi-Fi task use them. Only plain
@@ -263,69 +280,69 @@ esp_err_t set_filters(bool second = false) {
 }
 
 // ---- in the Wi-Fi task ----
-volatile uint32_t flood_ms;
-uint32_t second_ms, in_second;
-uint32_t longest, longest_seen;               // of our part, in cycles, since the last status
-volatile uint32_t longest_turn;
+// Nothing on the usual way of a frame may lie in the flash (guard_radio.h says why): GUARD_FAST on
+// every function, and no function of the system that lies there. join/check.py looks after that.
 
-void took(uint32_t cycles) {
-  if (longest_seen != longest_turn) { longest_seen = longest_turn; longest = 0; }
-  if (cycles > longest) longest = cycles;
+// The rare way out of it. The driver copies every frame it takes. If that fills core 0, our task
+// cannot help any more, so the brake is here: called from this task the driver obeys at once.
+__attribute__((noinline)) void brake(uint32_t ms) {
+  flood_ms = ms;
+  begin_telling();
+  set_narrow(FLOOD);
+  const wifi_promiscuous_filter_t f = {old_filter};
+  __real_esp_wifi_set_promiscuous_filter(&f);
+  end_telling();
 }
 
 // Our part. A function of its own, so that its stack is not below the old callback's.
-__attribute__((noinline)) void look(const wifi_promiscuous_pkt_t* p, int kind, uint32_t ms) {
-  inside = true;
+__attribute__((noinline)) GUARD_FAST void look(const wifi_promiscuous_pkt_t* p, int kind,
+                                               uint32_t ms) {
+  Shared& now = here(shared);
+  now.inside = true;
   fence();
-  if (on && !aside && !away) {
+  if (now.on && !now.aside && !now.away) {
     const uint32_t from = esp_cpu_get_cycle_count();
     const int len = static_cast<int>(p->rx_ctrl.sig_len) - 4;
     if (!p->rx_ctrl.rx_state && len >= 10)    // a broken frame: none of its bytes is true
-      room->radio.frame(kind, {p->payload, ms, p->rx_ctrl.timestamp, static_cast<uint16_t>(len),
-                               static_cast<int8_t>(p->rx_ctrl.rssi),
-                               static_cast<uint8_t>(p->rx_ctrl.channel)});
-    took(esp_cpu_get_cycle_count() - from);
-    if (ms - second_ms >= 1000) { second_ms = ms; in_second = 0; }
-    if (++in_second > FLOOD_PER_S && !narrow && withheld) {
-      // The driver copies every frame it takes. If that fills core 0, our task cannot help any
-      // more, so the brake is here: called from this task the driver obeys at once.
-      flood_ms = ms;
-      begin_telling();
-      set_narrow(FLOOD);
-      const wifi_promiscuous_filter_t f = {old_filter};
-      __real_esp_wifi_set_promiscuous_filter(&f);
-      end_telling();
-    }
+      now.room->radio.frame(kind, {p->payload, ms, p->rx_ctrl.timestamp,
+                                   static_cast<uint16_t>(len),
+                                   static_cast<int8_t>(p->rx_ctrl.rssi),
+                                   static_cast<uint8_t>(p->rx_ctrl.channel)});
+    now.watch.took(esp_cpu_get_cycle_count() - from);
+    if (ms - now.second_ms >= 1000) { now.second_ms = ms; now.in_second = 0; }
+    if (++now.in_second > FLOOD_PER_S && !now.narrow && now.withheld) brake(ms);
   }
   fence();
-  inside = false;
+  now.inside = false;
 }
 
 // Stands in the driver while we are on. The old callback comes first, with the untouched
 // buffer, and gets exactly the kinds of frames that its own filter lets through.
-void on_frame(void* buf, wifi_promiscuous_pkt_type_t type) {
+GUARD_FAST void on_frame(void* buf, wifi_promiscuous_pkt_type_t type) {
   const uint32_t ms = xTaskGetTickCount();
-  const wifi_promiscuous_cb_t theirs = old_cb;
-  if (theirs && !(withheld >> type & 1)) theirs(buf, type);
+  const Shared& now = here(shared);
+  const wifi_promiscuous_cb_t theirs = now.old_cb;
+  if (theirs && !(now.withheld >> type & 1)) theirs(buf, type);
   // MISC is a frame that the radio cannot read: behind its 48 bytes there is not one of it.
-  if (on && type < WIFI_PKT_MISC)
+  if (now.on && type < WIFI_PKT_MISC)
     look(static_cast<const wifi_promiscuous_pkt_t*>(buf), static_cast<int>(type), ms);
 }
 
-void on_wave(void*, wifi_csi_info_t* d) {
+GUARD_FAST void on_wave(void*, wifi_csi_info_t* d) {
   if (!d || !d->hdr || !d->buf || d->rx_ctrl.rx_state) return;
-  inside = true;
+  Shared& now = here(shared);
+  now.inside = true;
   fence();
-  if (on && !aside && !away) {
+  if (now.on && !now.aside && !now.away) {
     const uint32_t from = esp_cpu_get_cycle_count();
-    room->radio.waves_in(d->hdr, static_cast<int>(d->rx_ctrl.sig_len),
-                         static_cast<uint8_t>(d->rx_ctrl.sig_mode),
-                         static_cast<int8_t>(d->rx_ctrl.rssi), xTaskGetTickCount(), d->buf,
-                         d->len, d->first_word_invalid);
-    took(esp_cpu_get_cycle_count() - from);
+    now.room->radio.waves_in(d->hdr, static_cast<int>(d->rx_ctrl.sig_len),
+                             static_cast<uint8_t>(d->rx_ctrl.sig_mode),
+                             static_cast<int8_t>(d->rx_ctrl.rssi), xTaskGetTickCount(), d->buf,
+                             d->len, d->first_word_invalid);
+    now.watch.took(esp_cpu_get_cycle_count() - from);
   }
   fence();
-  inside = false;
+  now.inside = false;
 }
 
 // ---- in our task ----
@@ -468,6 +485,34 @@ void end_waves() {
   if (fuse.note == WAVES_TOO) note(LISTENING);
 }
 
+// ---------------------------------------------------------------- the warmth of the chip
+// Through the shared reading that the Wi-Fi library uses as well: it counts its users, has a lock
+// of its own and says whole degrees. The driver for this sensor is never touched: it exists only
+// once, and an old program that installs it for itself would find it taken.
+int warmth = NO_TEMP;
+
+// At most once in five seconds, and only in our task: the reading waits with every interrupt of
+// this core switched off, for as long as the sensor needs for one value. A sensor that nobody used
+// needs 0.2 ms more after it was switched on. That time is slept away here first. And not in the
+// first five seconds: then the old program starts, and Wi-Fi measures things of its own.
+void feel(uint32_t now) {
+  static bool ever;
+  static uint32_t felt_ms;
+  static float correction;                    // of the factory, in tenths of a degree
+  if (ever ? now - felt_ms < CHECK_MS : uptime() < CHECK_MS) return;
+  // Without one (an old chip) it stays 0, as the system's own driver does it.
+  if (!ever) esp_efuse_rtc_calib_get_tsens_val(&correction);
+  ever = true;
+  felt_ms = now;
+  temperature_sensor_power_acquire();
+  vTaskDelay(2);
+  // If the chip has slept in between, the sensor is off and would never be ready.
+  warmth = SENS.sar_tctrl.tsens_power_up
+               ? chip_degrees(temp_sensor_get_raw_value(nullptr), static_cast<int>(correction))
+               : NO_TEMP;
+  temperature_sensor_power_release();
+}
+
 // ---------------------------------------------------------------- what the Pi asks for
 const char* refused;                          // why the last wish was not granted
 uint32_t seen_before, lost_before;            // what the tables had counted when they were cleared
@@ -476,6 +521,14 @@ uint32_t status_ms, status_wait, late, idle_at, idle_was;
 uint16_t empty_proofs;
 bool answer_status = true, answer_no_proof, hearing;
 uint8_t channel;
+
+// What the next status says of our time and of the idle one counts from here on.
+void begin_report() {
+  watch.slow_from = SLOW_US * esp_rom_get_cpu_ticks_per_us();
+  watch.turn = watch.turn + 1;
+  idle_at = static_cast<uint32_t>(esp_timer_get_time());
+  idle_was = ulTaskGetIdleRunTimeCounterForCore(0);
+}
 
 void switch_on(uint32_t now) {
   refused = nullptr;
@@ -502,8 +555,7 @@ void switch_on(uint32_t now) {
     check_ms = now;
     ask_ms = now - SILENT_MS;
     channel_ms = now - CHECK_MS;
-    idle_at = static_cast<uint32_t>(esp_timer_get_time());
-    idle_was = ulTaskGetIdleRunTimeCounterForCore(0);
+    begin_report();
     at_once([] { on = true; });
     stand();
   } else {
@@ -570,6 +622,7 @@ void obey(const Command& c, uint32_t now) {
       refused = nullptr;
       if (on && room->radio.wave_on) { end_waves(); if (standing) set_filters(); }
       break;
+    case Verb::QUICK: if (on) room->talk.quick(room->radio, now); break;
     case Verb::KEEP:
       if (trial && __real_esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) trial = false;
       break;
@@ -655,6 +708,8 @@ void housekeeping(uint32_t now) {
   look_after_the_driver(now);
   ask_the_driver(now);
   if (radio.wave_on) room->talk.moving.gather(radio);
+  feel(now);
+  room->talk.temp = warmth;
   room->talk.listen(radio, now, hearing, channel, complete(filter_now(), ctrl_now()));
 }
 
@@ -672,8 +727,10 @@ bool status_due(uint32_t now) {
   return age >= status_wait || (age >= 1000 && looks() != looked);
 }
 
-int build_status() {
+int build_status(uint32_t now) {
+  feel(now);
   Status s = {};
+  s.temp = warmth;
   s.on = on;
   s.trial = trial;
   s.up = uptime();
@@ -692,9 +749,8 @@ int build_status() {
     s.motion = radio.wave_on && waves_set;
     s.ch = hearing ? channel : 0;
     s.track = radio.follow.on ? radio.follow.mac : nullptr;
-    const uint32_t cycles = longest_seen == longest_turn ? longest : 0;
-    const uint32_t each = esp_rom_get_cpu_ticks_per_us();
-    s.cb = each ? (cycles + each - 1) / each : 0;
+    s.took = watch.since_report();
+    s.cycles = esp_rom_get_cpu_ticks_per_us();
     const uint32_t passed = static_cast<uint32_t>(esp_timer_get_time()) - idle_at;
     const uint32_t idle = ulTaskGetIdleRunTimeCounterForCore(0) - idle_was;
     if (passed >= 100000) s.idle = idle >= passed ? 100 : static_cast<int>(idle / (passed / 100));
@@ -708,9 +764,7 @@ void status_told(uint32_t now, uint32_t as_it_was) {
   status_ms = now;
   status_wait = STATUS_MS;
   looked = as_it_was;
-  longest_turn = longest_turn + 1;
-  idle_at = static_cast<uint32_t>(esp_timer_get_time());
-  idle_was = ulTaskGetIdleRunTimeCounterForCore(0);
+  begin_report();
 }
 
 // Says at most one line. Returns how long our task may sleep.
@@ -735,9 +789,9 @@ uint32_t speak(uint32_t now) {
     what = STATUS_LINE;
   }
   const uint32_t as_it_was = looks();
-  if (what == STATUS_LINE) n = build_status();
+  if (what == STATUS_LINE) n = build_status(now);
   if (what == NO) {
-    if (on) return 50;
+    if (on) return room->talk.rest(now, longest_sleep);
     // Off: until the next status, or until the old callback goes back to its place.
     const uint32_t age = now - status_ms, rest = age < status_wait ? status_wait - age : 1;
     return standing && rest > TAIL_MS ? TAIL_MS : rest;
@@ -745,7 +799,8 @@ uint32_t speak(uint32_t now) {
 
   const bool out = n > 0 && say(port, pace, line, n,
                                 what == TALK ? Talk::patience(room->talk.what) : PATIENCE_MS);
-  if (!out) late++;
+  // A live line may be left out: what it would have said is in the next one.
+  if (!out && !(what == TALK && room->talk.what == Say::LIVE)) late++;
   switch (what) {
     case STATUS_LINE:
       answer_status = false;

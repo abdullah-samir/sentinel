@@ -26,13 +26,13 @@ ON, OFF, WAIT = typed("guard on", "guard off", "wait")
 FLOOD = b"flood 6000 1500\n"
 
 # Every command that the Pi can send, and the two of the kit.
-COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard proof", "guard track off",
-                 "guard motion off", "guard off")
+COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard quick", "guard proof",
+                 "guard track off", "guard motion off", "guard off")
 KITS = typed("guard narrow", "guard keep")
 
 # As people, scripts and slow programs type: in pieces, too long, broken, empty, glued together.
 ODD = [
-    *typed("status"), b"di", b"ag\n", *typed("guard status", "scan 10"), b"gu", b"ess\n",
+    *typed("status", "warm"), b"di", b"ag\n", *typed("guard status", "scan 10"), b"gu", b"ess\n",
     *typed("guard on", "search 10", "status", "diag", "g", "gua"), b"gu", b"ard status\n",
     *typed("guard"), b"x" * 200, b"\n", b"guard " + b"y" * 200 + b"\n",
     *typed("nonsense 1 2 3 4 5"), bytes(range(256)) + b"\n",
@@ -47,7 +47,7 @@ CROWD = tuple(air.crowd(12000))
 # Short frames, for a chip that has no 4 KB left to take a long one in.
 SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
-       "guard_proof", "wifi_roster")
+       "guard_proof", "wifi_roster", "guard_live")
 LOUD = "beat=700 det=60"
 # The chip loses what comes while its queue is full. The emulator does so only when asked to.
 LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")
@@ -85,9 +85,31 @@ def _on_off() -> List[bytes]:
     return [b"flood 60000 3000\n", *[ON, OFF] * 100, WAIT, *typed("status")]
 
 
+def _warm() -> List[bytes]:
+    """The old program reads the temperature of the chip with the system's own driver, which exists
+    only once: after the addition has done so (before it: scene "everything"), while it is off,
+    while it is on, at the same moments. What it reads must be what it reads alone, and the
+    addition must say the same degrees."""
+    later = typed("rest 5200")                       # it reads at most once in five seconds
+    out = [*later, *typed("guard status")]
+    for heat in (53, 71, 34):
+        out += [*typed(f"heat {heat}", "warm"), *later, *typed("guard status", "warm"),
+                b"warm\nguard status\nwarm\n" * 3, ON, FLOOD, *typed("warm"), *later,
+                b"guard status\nwarm\n" * 3, WAIT, OFF]
+    return out
+
+
+def _quick() -> List[bytes]:
+    """Ten lines a second beside everything that the old program says in one piece."""
+    talk = typed("search 10", "scan 10", "status", "search 7", "diag")
+    return [ON, *typed(TRACK, "guard quick"), b"flood 9000 1500\n", *talk, *talk,
+            *typed("guard quick"), *talk, *talk, WAIT, *typed("guard quick"), OFF, *talk]
+
+
 def _long(rounds: int) -> List[bytes]:
     out = [ON, *typed(TRACK, MOTION), b"flood %d 1500\n" % (rounds * 800)]
-    others = typed("status", "guard status", "scan 5", "guard proof", "nonsense", "diag")
+    others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "nonsense",
+                   "diag", "warm")
     for k in range(rounds):
         out += [b"search 10\n", others[k % len(others)]]
     return out + [WAIT, OFF]
@@ -100,7 +122,8 @@ def scenes() -> Dict[str, Scene]:
                              b"search 8\nsearch 9\n", *COMMANDS[:-1], *KITS, WAIT, OFF,
                              *typed("status")],
               LOUD + " usb=1", CROWD),
-        Scene("all lines", [ON, *typed(OWN, TRACK, MOTION), b"play %d\n" % len(HOME),
+        Scene("all lines", [ON, *typed(OWN, TRACK, MOTION, "guard quick"),
+                            b"play %d\n" % len(HOME),
                             *typed("guard proof", "search 10"), WAIT,
                             *typed("guard proof", "rest 32000")],
               "beat=2000 det=400", HOME, ALL),
@@ -110,6 +133,9 @@ def scenes() -> Dict[str, Scene]:
         Scene("no brake", [*ODD, *SHORT], "beat=50 det=5", CROWD, speed=NO_BRAKE),
         Scene("Wi-Fi changes", _wifi(), "beat=2000 det=500", CROWD, settle=0.05),
         Scene("on and off 100 times", _on_off(), "beat=700 det=200", CROWD, settle=0.05),
+        Scene("it reads the temperature too", _warm(), "beat=700 det=200", CROWD,
+              ("guard_status", "guard_count")),
+        Scene("ten lines a second", _quick(), LOUD, CROWD, ("guard_status", "guard_live")),
         Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
                                        FLOOD, WAIT], LOUD + " nocb=1", CROWD),
         Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),
@@ -149,4 +175,4 @@ def scenes() -> Dict[str, Scene]:
     return {s.name: s for s in every}
 
 
-QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes")
+QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "ten lines a second")

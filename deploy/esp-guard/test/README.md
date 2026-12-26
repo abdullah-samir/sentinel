@@ -6,7 +6,8 @@ listening). Espressif's emulator runs it as real chip code, once alone and once 
 typed, and both must say the same, byte for byte.
 
     deploy/esp-guard/test/prove.sh             everything but the last two rows of the table: an hour on a quiet Pi
-    deploy/esp-guard/test/prove.sh --quick     four scenes instead of all
+    deploy/esp-guard/test/prove.sh --quick     five scenes instead of all
+    deploy/esp-guard/test/prove.sh --beside 3  three scenes at the same time instead of two
     deploy/esp-guard/test/prove.sh --faults    also plants the known mistakes: each must be found
     deploy/esp-guard/test/prove.sh --long 60   also an hour without a pause
     deploy/esp-guard/test/prove.sh host        only one step: host joints real compare room restarts faults soak
@@ -21,10 +22,11 @@ checksum is compared) and compiles the framework once.
 | `host` | the logic alone, on this Pi, with checks for wrong memory accesses: every kind of frame at every length, floods, the proof rings against their rule, the command reader against a simple model, the longest wait of an old write (41.7 ms), weeks of listening, clocks that run over |
 | `joints` | the way in from outside: PlatformIO builds the stand-in, then once more with `join/join.py`; the project's folder and every old part stay as they are; `join/check.py` looks at the result |
 | `real` | the same with the real Wi-Fi library: every joint holds there too. This program is linked, not run |
-| `compare` | the promise: 30 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
+| `way` | what a usual frame runs through, noted by the emulator step by step: how many instructions, and how many pieces of the slow flash (none is allowed). The second witness beside `join/check.py`, which reads the program |
+| `compare` | the promise: 32 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; our task stops in the middle of a line and the old program goes on |
-| `faults` | fourteen mistakes planted on a copy: a test that cannot fail proves nothing |
+| `faults` | twenty mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
 
 A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must
@@ -40,9 +42,13 @@ Only the recordings are made by a clock that counts instructions (`compare.calm`
   the finished program and the trial on the board can tell.
 - Wi-Fi reception, wave data, the native USB port, the nRF24 radios: the emulator has none of them. The invented driver
   behaves as the real one was *read* in its library, not as it was seen to run.
+- The temperature sensor. Its words (`SENS`) lie in ordinary memory in the stand-in, so the system's own code runs, for the old
+  program and for the addition, and only the value is invented. How long one reading takes, and how warm the board gets, only the
+  board can say. A chip above 80 °C or below -10 °C, where the system changes the range of the sensor, is not played.
 - Every wrong memory access. The address sanitizer does not start on this Pi. The `host` tests use the checks for undefined
   behaviour, bounds and object sizes instead, and frames that end where a page ends.
-- Time, watchdogs, current. The emulator's clock depends on how busy the Pi is, so nothing here is judged by time. How long an
+- Time, watchdogs, current. The emulator's clock depends on how busy the Pi is, so nothing here is judged by time. `way` counts
+  instructions and pieces of flash instead; what they cost was reckoned from the first run on the real board (test/emulator/way.py). How long an
   old write waits is computed in `host/test_say.cpp`.
 - `uart_write_bytes_with_break`: the emulator never reports the end of a break, the stand-in stops there also without us.
 - Text that goes past every joint (`ets_printf`, writing into the chip's registers): a line of ours may land inside it.

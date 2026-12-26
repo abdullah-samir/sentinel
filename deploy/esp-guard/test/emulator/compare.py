@@ -342,6 +342,13 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
             bad.append("it never saw a frame: its place at the callback is not alive")
     if status[0]["on"]:
         bad.append("it was on before anybody asked for it")
+    # The temperature that the old program can read as well.
+    heats = {53, *map(int, re.findall(rb"^heat (\d+)$", scene.text, re.M))}
+    said = {line["temp"] for line in lines if "temp" in line}
+    if said - heats or (b"heat " in scene.text and said != heats):
+        bad.append(f"it says {sorted(said)} degrees, it was {sorted(heats)}")
+    if any(s.get("slow", 0) > s.get("looked", 0) for s in status):
+        bad.append("more slow frames than frames")
     missing = set(scene.brings) - {line["t"] for line in lines}
     if missing:
         bad.append(f"no line of the kind {sorted(missing)}")

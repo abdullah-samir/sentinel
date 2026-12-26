@@ -32,10 +32,16 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MEMORY_MOST = 5632          # bytes of fixed memory that the addition may take
+MEMORY_MOST = 10240         # bytes of fixed memory that the addition may take: half of it is the
+#                             code that has to lie in the internal memory
 JOINT_STACK_MOST = 64       # bytes that lie under the old program's own call
 CALLBACK_STACK_MOST = 350   # bytes on the deepest way through our part inside the Wi-Fi task
 CALLBACKS = ("on_frame", "on_wave")
+# A frame must never wait for the flash. The one way that may lead there: a flood, and the brake.
+RARE = "brake"
+ROM_CODE = ("memcpy", "memset")     # of the chip's own code; it lies in the chip itself
+INSIDE = ((0x40000000, 0x40060000), (0x40370000, 0x403E0000))   # code: the chip's own, internal
+FLASH = ((0x3C000000, 0x3E000000), (0x42000000, 0x44000000))    # seen as data, seen as code
 OTHER_JOINTS = ("file_write",)  # stands in the system's table of files, so it has no __wrap_ name
 # Without these two the addition never starts or never hears a command.
 MUST_BE_USED = ("app_main", "uart_read_bytes")
@@ -155,8 +161,12 @@ class LinkMap:
 
     def owner(self, address: int) -> str:
         """The file whose piece lies at this address, "" for none."""
+        return self.piece(address)[2]
+
+    def piece(self, address: int) -> tuple[int, int, str]:
+        """(start, end, file) of what lies at this address."""
         i = bisect_right(self._starts, address) - 1
-        return self.places[i][2] if i >= 0 and address < self.places[i][1] else ""
+        return self.places[i] if i >= 0 and address < self.places[i][1] else (0, 0, "")
 
 
 # --- the code ---------------------------------------------------------------------------------
@@ -265,6 +275,107 @@ def pointers(program: Program, wanted: dict[int, str]) -> tuple[Places, Places]:
     return sure, perhaps
 
 
+# --- the way of a frame -------------------------------------------------------------------------
+
+def within(address: int, ranges: tuple[tuple[int, int], ...]) -> bool:
+    return any(start <= address < end for start, end in ranges)
+
+
+def plain(name: str) -> str:
+    """on_frame, whatever the compiler made of it: _ZN12_GLOBAL__N_18on_frameEPv27wifi..."""
+    found = re.search(r"\d([a-z_]+)E", name)
+    return found[1] if found else name.partition("$")[0].partition(".")[0]
+
+
+class Way:
+    """Every instruction that can run when the driver calls one of our callbacks, followed from
+    its start through all jumps and calls. `faults` says what would wait for the flash, `details`
+    the same with the names of everybody else."""
+
+    def __init__(self, program: Program, link: LinkMap, ours: str, starts: list[int],
+                 rare: list[int]) -> None:
+        self.program, self.link, self.ours, self.rare = program, link, ours, rare
+        self.code = [(base, data) for _, base, data in program.bodies(code=True)]
+        # A project may bring its own memcpy: then that name leads elsewhere, and is followed.
+        self.own_rom = {program.names[n][0] for n in ROM_CODE if n in program.names
+                        and within(program.names[n][0], INSIDE[:1])}
+        self.seen: set[int] = set()
+        self.functions = set(starts)        # where each function begins that is called
+        self.blind: set[int] = set()        # functions with a call whose goal is in a register
+        self.faults: list[str] = []
+        self.details: list[str] = []
+        self.todo = [(at, at) for at in starts]
+        while self.todo:
+            self._follow(*self.todo.pop())
+
+    def _name(self, at: int) -> str:
+        """Only what is ours has a name here."""
+        if self.link.owner(at) == self.ours:
+            return plain(self.program.function_at(at))
+        return "something that is not ours"
+
+    def _fault(self, start: int, does: str, at: int) -> None:
+        self.faults.append(f"{self._name(start)} {does}")
+        self.details.append(f"{self.program.function_at(start)} {does}: {at:#x} "
+                            f"{self.program.function_at(at)}")
+
+    def _word(self, at: int, least: int) -> int:
+        """Four bytes from there on. At least so many of them must exist, for the others zeros
+        stand in: a piece of code may end with an instruction of two bytes."""
+        for base, data in self.code:
+            if base <= at and at + least <= base + len(data):
+                return int.from_bytes(data[at - base:at - base + 4], "little")
+        raise CannotLook("the way of a frame leaves the program")
+
+    def _goes_to(self, at: int, start: int) -> None:
+        """A call, or the address of a function: it will be called."""
+        if at in self.rare or at in self.own_rom:
+            return
+        if not within(at, INSIDE[1:]):
+            where = "the flash" if within(at, FLASH) else "a place that was not examined"
+            self._fault(start, f"goes to {self._name(at)} in {where}", at)
+        elif at not in self.functions:
+            self.functions.add(at)
+            self.todo.append((at, at))
+
+    def _follow(self, at: int, start: int) -> None:
+        while at not in self.seen:
+            self.seen.add(at)
+            if not within(at, INSIDE):
+                self._fault(start, "lies in the flash", at)
+                return
+            word = self._word(at, 2) & 0xFFFFFF
+            kind = word & 15
+            if kind == 5:                                   # call0, call4, call8, call12
+                self._goes_to((at & ~3) + 4 + signed(word >> 6, 18) * 4, start)
+            elif kind == 1:                                 # l32r: loads a constant
+                self._constant((at + 3 & ~3) + ((word >> 8) - 65536) * 4, start)
+            elif word & 0xFFF0CF == 0xC0 or word & 0xFFF0FF == 0xA0:    # callx..., jx
+                self.blind.add(start)
+            target = jump_target(word, at)
+            if target is not None:
+                self.todo.append((target, start))
+            if ends_here(word):
+                return
+            at += LENGTH[kind]
+
+    def _constant(self, at: int, start: int) -> None:
+        if not within(at, INSIDE):
+            self._fault(start, "loads a constant that lies in the flash", at)
+            return
+        value = self._word(at, 4)
+        if within(value, (*INSIDE, FLASH[1])):
+            self._goes_to(value, start)
+        elif within(value, FLASH):
+            self._fault(start, "uses something in the flash", value)
+        elif self.link.owner(value) == self.ours:
+            first, end, _ = self.link.piece(value)      # a variable: does it name the flash?
+            for _, base, data in self.program.bodies(code=False):
+                for _, word in words(first, data[first - base:end - base] if first >= base else b""):
+                    if within(word, FLASH):
+                        self._fault(start, "uses a variable that leads into the flash", word)
+
+
 # --- our own object ---------------------------------------------------------------------------
 
 def stacks(graph: str) -> tuple[dict[str, int], dict[str, int], list[str]]:
@@ -302,6 +413,31 @@ def stacks(graph: str) -> tuple[dict[str, int], dict[str, int], list[str]]:
         one[name] = max(one.get(name, 0), own[title])
         whole[name] = max(whole.get(name, 0), depth(title, ()))
     return one, whole, unknown
+
+
+def goes_blindly(graph: str) -> set[str]:
+    """Our functions on the way of a frame that call something whose address stands only in a
+    register, by the compiler's drawing: it has one box for all of these goals, and a line to it
+    for each call. One such call is right: on_frame hands the frame to the old program's own
+    callback."""
+    ways: dict[str, set[str]] = {}
+    calls: list[str] = []
+    for start, end in re.findall(r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"', graph):
+        ways.setdefault(start, set()).add(end)
+        if end == "__indirect_call":
+            calls.append(start)
+
+    def name(title: str) -> str:            # "...guard.cpp:_ZN12_GLOBAL__N_18on_frameE..."
+        return plain(title.rpartition(":")[2])
+
+    todo = [t for t in ways if name(t) in CALLBACKS]
+    seen: set[str] = set()
+    while todo:
+        title = todo.pop()
+        if title not in seen and name(title) != RARE:
+            seen.add(title)
+            todo += ways.get(title, ())
+    return {name(t) for t in seen if calls.count(t) > (name(t) == CALLBACKS[0])}
 
 
 # --- the files --------------------------------------------------------------------------------
@@ -402,7 +538,9 @@ def prove(build: Path, before: dict, known: dict, names: list[str], proof: Proof
     known_tools(build, link, joined, known, names)
     prove_joints(program, link, ours[0], known, names, proof)
     prove_object(Program(part), link, ours[0], names, proof)
+    prove_system(build, program, link, known, proof)
     prove_stacks(part.with_suffix(".ci"), names, proof)
+    prove_way(program, link, ours[0], part.with_suffix(".ci"), proof)
     prove_rest(build, before, program, link, ours[0], str(part.relative_to(build)), proof)
     prove_ways_around(build, link, known, ours[0], proof)
 
@@ -478,6 +616,51 @@ def prove_object(part: Program, link: LinkMap, ours: str, names: list[str], proo
     early = [n for n in part.sections if n.startswith((".init_array", ".ctors", ".preinit_array"))]
     proof.check(not early, "Nothing of ours runs before the old program starts.",
                 "Our part brings code that runs before the old program starts.")
+
+
+def prove_system(build: Path, program: Program, link: LinkMap, known: dict, proof: Proof) -> None:
+    """What our part calls in the system is what was read there, not something of the project."""
+    paths = {os.path.basename(f.partition("(")[0]): f.partition("(")[0] for f in link.files}
+    other = []
+    for library, about in known["used"].items():
+        for name in about["names"]:
+            home = link.owner(program.names[name][0]) if name in program.names else ""
+            if home and os.path.basename(home.partition("(")[0]) != library:
+                other.append(name)
+        if library in paths and checksum(real_path(build, paths[library])) not in about["sha256"]:
+            raise CannotLook(f"this was examined for another version of {library}")
+    other += [n for n, at in known["registers"].items()
+              if program.names.get(n, (int(at, 16),))[0] != int(at, 16)]
+    proof.check(not other, "What our part asks the system for is what was examined.",
+                "The project brings its own function or variable of a name that our part asks the "
+                "system for: " + ", ".join(other))
+
+
+def prove_way(program: Program, link: LinkMap, ours: str, drawing: Path, proof: Proof) -> None:
+    """No frame waits for the flash. Two witnesses again: the finished program, and for calls whose
+    goal stands only in a register the compiler's drawing."""
+    def called(name: str) -> list[int]:
+        return [at for at, who in program.functions
+                if plain(who) == name and link.owner(at) == ours]
+
+    starts = {name: called(name) for name in CALLBACKS}
+    missing = [name for name, at in starts.items() if not at]
+    if missing:
+        proof.bad("These functions of ours are not in the program: " + ", ".join(missing))
+        return
+    way = Way(program, link, ours, [at for found in starts.values() for at in found],
+              called(RARE))
+    # In our own functions every other call by a register is one of a constant, followed above.
+    blind = goes_blindly(drawing.read_text("utf-8", "replace"))
+    if any(link.owner(at) != ours for at in way.blind):
+        blind.add("something that is not ours")
+    faults = [*dict.fromkeys(way.faults),
+              *(f"{who} calls something that cannot be seen" for who in sorted(blind))]
+    proof.check(not faults,
+                f"No frame waits for the flash: {len(way.functions)} functions on its way, all in "
+                "the internal memory.",
+                "A frame would have to wait for the flash: " + "; ".join(faults[:4]) + ".",
+                *way.details)
 
 
 def prove_stacks(drawing: Path, names: list[str], proof: Proof) -> None:

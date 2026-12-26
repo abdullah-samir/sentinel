@@ -237,6 +237,13 @@ def plan(chip: bytes, half_written: Optional[int] = None) -> Plan:
 # --------------------------------------------------------------------------- #
 QUESTIONS = ("help", "status", "diag", "scan 1", "sentinelkit")   # the last: a word nobody knows
 LATE = 50                                  # ms that a heartbeat may be later than usual
+LATE_QUICK = 1000                          # ... while the addition says ten lines more a second
+HEAP_LESS, HEAP_LEAST = 12288, 65536       # bytes that the old program may lose, and must keep
+# How long our part may work on one frame. The longest single time says little: whatever interrupt
+# falls into it counts as ours. So the usual frames are judged: how many are slow (40 us or more),
+# and the mean. A longest one of half a millisecond is too much, whatever its reason.
+FRAMES_TO_JUDGE, SLOW_ONE_IN, MEAN_MOST, LONGEST_MOST = 200, 50, 20.0, 500
+TOO_BUSY = "the line of the board is too busy for both"
 _BY_ITSELF = {"heartbeat", "detection"}    # lines that come without a question
 _START = re.compile(r"ESP-ROM:|rst:0x")
 _CRASH = re.compile(r"Guru Meditation|abort\(\) was called|assert failed|Backtrace:|Stack canary"
@@ -285,6 +292,35 @@ def ask(talk: b.Talk, question: str, usual: Set[str]) -> List[b.Said]:
 def number(frame: Optional[dict], name: str) -> Optional[int]:
     value = (frame or {}).get(name)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+class Time(NamedTuple):
+    """How long the addition worked on each frame of a turn, from all its reports in it."""
+    looked: Optional[int]                  # frames; None: it does not say
+    slow: int                              # of them 40 us or longer
+    mean: float                            # us
+    longest: int                           # us
+
+    @classmethod
+    def of(cls, reports: Sequence[dict]) -> "Time":
+        told = [r for r in reports if number(r, "looked") is not None]
+        looked = sum(r["looked"] for r in told)
+        tenths = sum((number(r, "avg") or 0) * r["looked"] for r in told)
+        return cls(looked if told else None, sum(number(r, "slow") or 0 for r in told),
+                   tenths / looked / 10 if looked else 0.0,
+                   max((number(r, "cb") or 0 for r in reports), default=0))
+
+    @property
+    def too_long(self) -> bool:
+        if self.looked is None:            # who does not say it cannot be judged: no way around
+            return True
+        many = self.looked >= FRAMES_TO_JUDGE and self.slow * SLOW_ONE_IN > self.looked
+        return many or self.mean >= MEAN_MOST or self.longest >= LONGEST_MOST
+
+    def __str__(self) -> str:
+        return (f"{self.looked} frames, {self.slow} of them 40 us or longer, mean "
+                f"{self.mean:.1f} us, longest {self.longest} us"
+                + (": too long" if self.too_long else ""))
 
 
 def free_heap(answers: Dict[str, List[b.Said]]) -> Optional[int]:
@@ -340,6 +376,10 @@ class Watch:
         self.heart_at = b.now()
         self.guard: Optional[dict] = None  # the newest guard_status
         self.rounds: List[dict] = []       # guard_beacons
+        self.reports: List[dict] = []      # every guard_status
+        self.quick = False                 # ten lines more a second were asked for
+        self.live = 0                      # ... and so many have come
+        self.latest = 0                    # ms, of the old heartbeats meanwhile
 
     def begin(self) -> None:
         self.begun, self.heart, self.heart_at = True, None, b.now()
@@ -363,6 +403,9 @@ class Watch:
             if self.begun and up is not None and before is not None and up < before:
                 raise Red("it restarted by itself")
             self.guard = said.frame
+            self.reports.append(said.frame)
+        elif said.kind == "guard_live":
+            self.live += 1
         elif said.kind == "guard_beacons":
             self.rounds.append(said.frame)
 
@@ -376,12 +419,18 @@ class Watch:
         if up < before:
             raise Red("it restarted by itself")
         late = abs(up - before - self.habits.period)
-        if late > LATE + (self.habits.late_asked if self.asking else 0):
+        if self.quick:
+            self.latest = max(self.latest, late)
+            if late > LATE_QUICK:
+                raise Red(TOO_BUSY)
+        if not self.quick and late > LATE + (self.habits.late_asked if self.asking else 0):
             raise Red("its heartbeat did not come on time")
         if (number(said.frame, "dropped") or 0) > (number(old, "dropped") or 0):
             raise Red("your program lost frames")
 
     def silence(self) -> None:
+        if self.quick and b.now() - self.heart_at > (self.habits.period + LATE_QUICK) / 1000 + 0.5:
+            raise Red(TOO_BUSY)            # half a second for the way to us
         if self.begun and b.now() - self.heart_at > self.habits.period / 1000 + 10:
             raise Red("it fell silent")
 
@@ -1071,8 +1120,12 @@ class Work:
     def compare(self, talk: b.Talk) -> None:
         talk.hear(35)
         heap = free_heap(self.questions(talk))
-        if heap is not None and self.habits.heap is not None and heap < self.habits.heap - 8192:
+        self.folder.log(f"free memory of the old program: {self.habits.heap} before, {heap} now")
+        if heap is not None and self.habits.heap is not None \
+                and heap < self.habits.heap - HEAP_LESS:
             raise Red("your program has less memory than before")
+        if heap is not None and heap < HEAP_LEAST:
+            raise Red("your program would have too little free memory")
         status = self.command(talk, "guard on", lambda s: s.get("on") is True)
         if status.get("on") is not True:
             raise Red("the addition could not be switched on"
@@ -1100,12 +1153,15 @@ class Work:
         turns, slow = [], 0
         for command in ("guard narrow", "guard on") * 2:
             self.command(talk, command)
-            self.watch.rounds = []
+            self.watch.rounds, self.watch.reports = [], []
             talk.hear(70)
             turns.append(share_heard(self.watch.rounds))
             status = self.command(talk, "guard status")
             self.fit(status)
-            slow += (number(status, "cb") or 0) >= 40
+            took = Time.of(self.watch.reports)
+            slow += took.too_long
+            self.folder.log(f"turn {len(turns)}, {command}: {took}; core 0 idle "
+                            f"{number(status, 'idle')} %, chip {number(status, 'temp')} degrees")
         if slow >= 3:                      # one alone can be another part of the chip in between
             raise Red("the addition takes too much time")
         if (number(self.watch.guard, "seen") or 0) <= seen \
@@ -1116,11 +1172,24 @@ class Work:
         self.folder.log(f"share that the wider way loses: {lost}")
         if wide and all(x is not None and x > 0.05 for x in lost):
             raise Red("with it your program would hear fewer frames")
+        self.quickly(talk)
+
+    def quickly(self, talk: b.Talk) -> None:
+        """Twenty seconds in which the addition says ten lines more a second, as for a picture that
+        moves. The old program's heartbeat must still come in time; the lines are only counted."""
+        self.watch.quick, self.watch.live, self.watch.latest = True, 0, 0
+        self.command(talk, "guard quick", lambda s: s.get("on") is True)
+        talk.hear(20)
+        live = self.watch.live
+        self.settle(talk)
+        self.folder.log(f"{live} live lines in 20 seconds, the old heartbeat at most "
+                        f"{self.watch.latest} ms late")
+        self.watch.quick = False
 
     def fit(self, status: dict) -> None:
         """What the addition says about itself."""
         if (number(status, "late") or 0) >= 5:
-            raise Red("the line of the board is too busy for both")
+            raise Red(TOO_BUSY)
         if (number(status, "stack") or 9999) <= 700:
             raise Red("the addition has too little memory for its own work")
 
