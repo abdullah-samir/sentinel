@@ -46,7 +46,7 @@ addition**. It is off until Sentinel switches it on, and it sends nothing into t
   how many of your router's calls it hears.
 
 [`deploy/esp-guard/README.md`](esp-guard/README.md) says how to add it, how to go back, and what
-has been tried. On the real board it has run only for minutes so far, as a trial.
+has been tried. It has been on the real board since 26 December 2026.
 
 ## One by one
 
@@ -237,12 +237,12 @@ who belongs here in a day. A model of your own is `data/models/air.json`.
 
 ## Not proven
 
-Everything that needs the radio addition has met a simulated board and, for some minutes, the real
-one. No real attack, no real disturbance and no real hotspot of a device has been heard by these
+Everything that needs the radio addition has met a simulated board and, since 26 December 2026, the
+real one, but no day has passed yet. No real attack, no real disturbance and no real hotspot of a device has been heard by these
 features. The times of the steps in a scan are estimates.
 
-The quick picture ran on the real board for 26 seconds without a lost frame or a late heartbeat. An
-hour of it, how warm the board gets, and how exact its temperature is, nobody has measured. The closer
+The quick picture ran on the real board for some minutes, ten looks a second, without a lost frame or
+a late heartbeat; the chip said 45 °C. An hour of it, and how exact that number is, nobody has measured. The closer
 look has only met an invented oven. The first evening with the real board is the time to look at these:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
