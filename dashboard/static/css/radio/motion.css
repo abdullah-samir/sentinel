@@ -72,7 +72,7 @@
 .mo-guide h3{margin:0 0 8px;font:700 24px/1.15 var(--font-display)} .mo-guide-say{margin:10px 0 0;font-size:16px;line-height:1.45} .mo-guide-say:empty{display:none}
 .mo-guide .r-acts{margin-top:16px} .mo-clock{margin-top:14px;color:var(--ink-dim);font-size:15px} .mo-clock b{font:700 64px/1 var(--font-display);color:var(--cyan-2);font-variant-numeric:tabular-nums}
 .mo-clock>i{display:block;height:8px;margin-top:10px;border-radius:4px;overflow:hidden;background:var(--surface-4)} .mo-clock i i{display:block;height:100%;width:0;background:var(--cyan);transition:width .4s linear}
-[data-guide=round] .mo-side,[data-guide=teach] .mo-side,[data-guide=round] .mo-tile{display:none} [data-guide=round] .mo-guide{margin-top:46px}
+[data-guide=round]>[data-why],[data-guide=round] .mo-side,[data-guide=teach] .mo-side,[data-guide=round] .mo-tile{display:none} [data-guide=round] .mo-guide{margin-top:46px}
 .mo-teach{display:grid;gap:12px;margin-top:14px} .mo-teach .btn{justify-self:start}
 .mo-nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .mo-num{display:grid;justify-items:center;gap:5px;min-height:86px;padding:9px 4px;font:inherit;color:var(--ink);background:var(--surface-3);border:1px solid var(--border-strong);border-radius:var(--r);cursor:pointer}
