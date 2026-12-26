@@ -276,10 +276,10 @@
     return n === null ? "" : (n < 1000 ? "under 1 KB" : n < 1e6 ? Math.round(n / 1000) + " KB" :
       (n / 1e6).toFixed(1) + " MB") + " a second";
   }
-  function nice(most) {                          /* 100, 200, 500, 1000 ... */
+  function nice(most) {                          /* 100, 200, 300, 500, 1000 ... */
     var ten = 100;
     while (ten * 10 < most) ten *= 10;
-    return most <= ten ? ten : most <= 2 * ten ? 2 * ten : most <= 5 * ten ? 5 * ten : 10 * ten;
+    return ten * [1, 2, 3, 5, 10].find(function (n) { return most <= n * ten; });
   }
   function fitPlot() {
     var c = at.graph, scale = Math.max(1, Math.round(window.devicePixelRatio || 1));

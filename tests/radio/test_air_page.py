@@ -50,7 +50,7 @@ def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, s
         "say": None if key else air_words.say(reason, bool(shown), new is not None, signals),
         "example": None, "examples": [
             {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
-            for k, n, h in air_words.EXAMPLES], "model": None, "note": "",
+            for k, n, h in air_words.EXAMPLES], "model": None, "note": "", "pace_note": "",
         **more}, 5.0)
 
 
@@ -846,7 +846,7 @@ def test_the_scale_grows_at_once_and_shrinks_only_with_much_room(page):
           run(100); said.push(at("ticks").children[0].words());
         }
         return said;""", minute=minute(row()))
-    assert out == ["100", "200", "1,000", "10,000", "5,000", "2,000", "100", "100"]
+    assert out == ["100", "200", "1,000", "10,000", "3,000", "2,000", "100", "100"]
 
 
 @needs_node
@@ -865,23 +865,29 @@ def test_hostile_flows_draw_nothing_and_break_nothing(page):
 
 # --------------------------------------------------------------------------- with the real part
 @needs_node
-def test_the_page_understands_what_the_real_feature_sends(page, tmp_path):
-    lab = Lab(tmp_path, part_air.AirPart)
+@pytest.mark.parametrize("addition", [False, True])
+def test_the_page_understands_what_the_real_feature_sends(page, tmp_path, addition):
+    lab = Lab(tmp_path, part_air.AirPart, addition=addition)
     play(lab, download=11)
     lab.run(6)
     assert set(lab.view("air")) == set(VIEWS["never"])
     lab.ask("air", "start")
     pulses = lab.watch("air", 40)
     v = lab.view("air")
-    assert v["state"] == "ok" and v["labels"] and set(pulses[-1]) == set(minute())
+    assert v["state"] == "ok" and v["labels"]
+    assert set(pulses[-1]) == set(minute(flow=[], heard=[], rate=9.4, pace="fast"))
+    assert set(pulses[-1]["heard"]) == {"n", "ms", "rows", "fine"}
     out = browse(page(VIEWS["never"]), """
-        send(D.real); D.pulses.forEach(pulse);
+        send(D.real); D.pulses.forEach(p => { pulse(p); run(100); });
         at("numbers").open = true; at("numbers").on.toggle();
         const c = at("canvas"), g = c.getContext("2d");
         return [at("names").words(), at("chip").words(), at("table").children.map(tr => tr.words()),
-                g.at(62 * 7 + 1, 272), g.drawn.length];
+                g.at(62 * 7 + 1, 272), g.drawn.length, at("rate").words(), at("fps").words(), at("kicks").hidden,
+                Array.from({ length: 200 }, (_, y) => g.at(62 * 7 + 1, 65 + y)).filter(c => c !== "hatch" && c !== "rgb(21,29,44)").length];
         """, real=v, pulses=pulses)
-    names, chip, table, colour, line = out
+    names, chip, table, colour, line, rate, frames, coarse, fast = out
+    assert "look" in rate and 0 < int(frames.replace(",", "")) and coarse is (not addition)
+    assert fast > 10                                               # the upper zone has it as well
     assert all(x["name"] in names and x["about"] in names for x in v["labels"]) and chip == ""
     assert table[1].startswith("6, yours ") and int(table[2].split()[1]) > 40
     assert colour not in ("hatch", "rgb(21,29,44)") and line == 80

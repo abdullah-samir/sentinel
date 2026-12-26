@@ -30,7 +30,7 @@
 .air-heard{margin-top:18px;padding-top:14px;border-top:1px solid var(--hairline)}
 .air-heard.old .air-graph{filter:grayscale(1);opacity:.45}
 .air-now{display:flex;flex-wrap:wrap;gap:0 14px;align-items:baseline;margin:0 0 8px;font-size:14px}
-.air-now b{margin-right:-6px;min-width:1.7em;font-variant-numeric:tabular-nums}
+.air-now b{margin-right:-6px;min-width:1.7em}
 .air-graph{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 8px;font-size:11.5px;line-height:14px;color:var(--ink-dim)}
 .air-ticks{position:relative;text-align:right;font-variant-numeric:tabular-nums} .air-ticks span{position:absolute;right:0;transform:translateY(-50%)}
 .air-ticks span:nth-child(1){top:0} .air-ticks span:nth-child(2){top:50%} .air-ticks span:nth-child(3){top:100%}

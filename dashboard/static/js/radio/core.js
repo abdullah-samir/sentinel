@@ -145,7 +145,7 @@
     source.addEventListener("pulse", function (e) {
       var all = JSON.parse(e.data);
       Object.keys(all).forEach(function (key) {
-        pulsed[key] = Date.now(); quick[key] = join(quick[key], all[key]);
+        pulsed[key] = Date.now(); quick[key] = all[key] === null ? null : join(quick[key], all[key]);
         safely(key, "pulse", quick[key]);
       });
     });
