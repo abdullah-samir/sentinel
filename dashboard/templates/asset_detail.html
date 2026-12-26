@@ -42,7 +42,8 @@
   <div><h1>{{ dev.title }}{% if dev.new %} <span class="tag tag-new">New</span>{% endif %}</h1>
     <p>{{ dev.what or dev.kind_label }} · {% if dev.state == 'here' %}here when last checked{% else %}last seen {{ when(host.last_seen) }}{{ ' on another network' if dev.elsewhere }}{% endif %}</p></div>
   {% set on_map = {'device': dev.key} if dev.state == 'here' else {'run': host.history[0].run_id, 'device': dev.key} %}
-  <a class="btn sm to-map" href="/topology?{{ on_map|urlencode }}">{{ icon('radar') }} Show on the map</a>
+  <div class="to-map">{% if can_find %}<a class="btn sm" href="/radio?find={{ dev.key|urlencode }}#radio-find">{{ icon('search') }} Find it</a> {% endif %}
+  <a class="btn sm" href="/topology?{{ on_map|urlencode }}">{{ icon('radar') }} Show on the map</a></div>
 </header>
 <dl class="panel facts">
   <div><dt>Address</dt><dd class="mono"><span class="copyable">{{ dev.ip }}</span>
@@ -53,6 +54,7 @@
   <div><dt>Operating system</dt><dd>{{ host.os_guess or 'unknown' }}{% if host.os_match %}<div class="dev-sub">nmap's guess from how it answers ({{ host.os_match }}% match)</div>{% endif %}</dd></div>
   <div><dt>Worst finding</dt><dd>{{ risk(host.current_worst, 'Nothing found' if dev.scanned else 'Not checked') }}{% if host.worst != host.current_worst %}<div class="dev-sub">ever: {{ host.worst }}</div>{% endif %}</dd></div>
   <div><dt>Seen</dt><dd>{{ host.times_seen }} time{{ '' if host.times_seen == 1 else 's' }}<div class="dev-sub">first {{ when(host.first_seen) }}, last {{ when(host.last_seen) }}</div></dd></div>
+  {% if dev.place %}<div><dt>Place</dt><dd>{{ dev.place }}{% if written %}<div class="dev-sub">written down {{ written }}</div>{% endif %}</dd></div>{% endif %}
 </dl>
 <section class="panel about">
   <h2>About this device</h2>
@@ -64,6 +66,16 @@
     <button class="btn sm" type="submit">Save</button>
     {% if dev.given %}<span class="dev-sub">Save it empty to go back to what the scans call it.</span>{% endif %}
   </form>
+  {% if can_place %}
+  <form class="name-form" method="post" action="/assets/place">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="key" value="{{ dev.key }}">
+    <label for="own-place">Where it stands</label>
+    <input id="own-place" name="place" value="{{ dev.place }}" maxlength="40" list="rooms" autocomplete="off" placeholder="for example: cupboard, room 2">
+    <datalist id="rooms">{% for room in rooms %}<option value="{{ room }}">{% endfor %}</datalist>
+    <button class="btn sm" type="submit">Save</button>
+    {% if dev.place %}<span class="dev-sub">Save it empty to forget it.</span>{% endif %}
+  </form>
+  {% endif %}
   {% endif %}
   <p>{{ dev.about }}</p>
   {% if dev.kind == 'appliance' %}
@@ -74,6 +86,8 @@
   {% if host.found_by %}<p><b>How it was found:</b> {{ host.found_by|join(', ') }}</p>{% endif %}
   {% if dev.provides %}<p><b>Provides the Wi-Fi network:</b> {{ dev.provides|join(', ') }}</p>{% endif %}
   {% if host.on_wifi %}<p><b>Wi-Fi connection:</b> {% if host.on_wifi.ssid %}network {{ host.on_wifi.ssid }}{% else %}network unknown{% endif %}{% if host.on_wifi.channel %}, channel {{ host.on_wifi.channel }}{% endif %}{% if host.on_wifi.signal %}, signal {{ host.on_wifi.signal }} dBm{% endif %} (heard {{ when(host.on_wifi.started_at) }})</p>{% endif %}
+  {% for x in about %}<p><b>{{ x.label }}:</b> {{ x.text }}{% if x.link %} <a href="{{ x.href }}">{{ x.link }}</a>{% endif %}</p>
+  {% endfor %}
   {% if dev.radios %}<p><b>Heard on Wi-Fi as:</b> {% for r in dev.radios[:6] %}<a href="{{ r.href }}">{% if r.ssid and r.label == 'Wi-Fi access point' %}network {{ r.ssid }}{% else %}<span class="mono">{{ r.key }}</span>{% endif %}</a> ({{ when(r.last_seen) }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
   {% endif %}
   {% if dev.twin %}<p><b>Same name as:</b> <a href="{{ dev.twin.href }}">{{ dev.twin.ip }}</a>, perhaps {{ dev.twin.why }}.</p>{% endif %}
@@ -123,7 +137,7 @@
   {% if host.ssid %}<div><dt>Network</dt><dd>{{ host.ssid }}{% if host.channel %}<div class="dev-sub">channel {{ host.channel }}</div>{% endif %}</dd></div>{% endif %}
   {% if host.encryption %}<div><dt>Security</dt><dd>{{ host.encryption }}</dd></div>{% endif %}
   {% if host.signal %}<div><dt>Signal</dt><dd class="mono">{{ host.signal }} dBm</dd></div>{% endif %}
-  {% for k, v in host.status.items() %}<div><dt>{{ k|replace('_', ' ')|capitalize }}</dt><dd class="mono">{{ v }}</dd></div>{% endfor %}
+  {% for k, v in host.status.items() if k not in ('hotspot_of_key', 'packets', 'beacons', 'own_by') %}<div><dt>{{ k|replace('_', ' ')|capitalize }}</dt><dd class="mono">{{ v }}</dd></div>{% endfor %}
   <div><dt>Heard</dt><dd>{{ host.times_seen }} time{{ '' if host.times_seen == 1 else 's' }}<div class="dev-sub">last {{ when(host.last_seen) }}</div></dd></div>
 </dl>
 {% if owner %}<p class="panel">This is the Wi-Fi radio of <a href="{{ owner.href }}">{{ owner.title }}</a>{% if owner.ip %} (<span class="mono">{{ owner.ip }}</span>){% endif %}.</p>{% endif %}

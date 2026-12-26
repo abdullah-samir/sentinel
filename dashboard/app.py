@@ -44,7 +44,7 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import notices, places
+from core.radio import doors_words, notices, places
 from core.radio import settings as radio_settings
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
@@ -715,10 +715,11 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         base_rows = run_rows()                       # newest-first
         sort, direction = _sort_params(request)
-        rows = _sorted_rows(base_rows, sort, direction)
+        rows, live = _sorted_rows(base_rows, sort, direction), radio_now()
         return render("overview.html", request, rows=rows[:OVERVIEW_ROWS], show_stats=True,
                       total=len(rows), query="", pages=1, page=1, sig=_runs_signature(),
                       now=_present_state(base_rows), nav_active="overview",
+                      radio=radio_shown.tile(live), findable=radio_shown.findable(live),
                       sort=sort, direction=direction, active=active_run(),
                       started=request.query_params.get("started"), damaged=summaries.damaged,
                       msg_deleted=request.query_params.get("deleted"),
@@ -1941,11 +1942,15 @@ def create_app(core_config: Optional[Config] = None,
         owner calls a device."""
         if dash_config.readonly:
             names = device_names.follow(device_names.load(core_config), inv["moved"])
+            stands = device_names.follow(places.places(core_config), inv["moved"])
         else:
             names = device_names.move(core_config, inv["moved"])
-            places.move(core_config, inv["moved"])
+            stands = places.move(core_config, inv["moved"])
+        live, engine = radio_now(), app.state.radio
         return {"current_ips": sorted(scope_mod.local_ips()),
-                "own_macs": interfaces_mod.own_macs(), "names": names}
+                "own_macs": interfaces_mod.own_macs(), "names": names, "stands": stands,
+                "heard": radio_shown.on_air(live),
+                "own_points": tuple(engine.home.points) if live["running"] else ()}
 
     @app.get("/assets")
     def assets_page(request: Request):
@@ -1975,6 +1980,25 @@ def create_app(core_config: Optional[Config] = None,
             return error_page(request, 500, "Name not saved", str(e))
         return RedirectResponse(row["href"], status_code=303)
 
+    @app.post("/assets/place")
+    async def asset_place(request: Request):
+        """Where the owner found a device."""
+        if not current_user(request):
+            return login_redirect()
+        if dash_config.readonly:
+            return HTMLResponse("Read-only mode: editing is disabled.", status_code=403)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return HTMLResponse("CSRF validation failed.", status_code=403)
+        row = assets_mod.find(assets_mod.inventory(core_config, assets_cache), form.get("key", ""))
+        if row is None or row["kind"] != "host":
+            return error_page(request, 404, "Asset not found", "No saved scan has seen this device.")
+        try:
+            places.set_place(core_config, row["key"], form.get("place", ""))
+        except (OSError, ValueError) as e:
+            return error_page(request, 500, "Place not saved", str(e))
+        return RedirectResponse(row["href"], status_code=303)
+
     @app.get("/assets/{key:path}")               # a sensor's key is a device path
     def asset_detail(key: str, request: Request):
         if not current_user(request):
@@ -1984,9 +2008,15 @@ def create_app(core_config: Optional[Config] = None,
         if host is None:
             return error_page(request, 404, "Asset not found",
                               f"No saved scan has seen {key}.")
+        shown, live = asset_view.detail(host, inv, **known_here(inv)), radio_now()
+        dev = shown["dev"] or {}
         return render("asset_detail.html", request, nav_active="assets", host=host,
-                      service_word=asset_view.service_word,
-                      **asset_view.detail(host, inv, **known_here(inv)))
+                      service_word=asset_view.service_word, rooms=places.ROOMS,
+                      can_place=core_config.radio_enabled or bool(dev.get("place")),
+                      written=doors_words.day(dev["place_at"]) if dev.get("place_at") else "",
+                      about=radio_shown.about(live, dev, dev.get("place", "")),
+                      can_find=str(dev.get("key", "")).lower() in radio_shown.findable(live),
+                      **shown)
 
     # --- schedule ---------------------------------------------------------
     @app.get("/schedule")

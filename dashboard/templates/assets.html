@@ -13,7 +13,8 @@
     <a class="dev-link" href="{{ d.href }}">{{ d.title }}</a>
     {% if d.new %}<span class="tag tag-new">New</span>{% endif %}
     <div class="dev-sub">{{ d.what }}
-      {%- if d.twin %}{{ ' · ' if d.what }}same name as <a class="dev-over" href="{{ d.twin.href }}">{{ d.twin.ip }}</a>, perhaps {{ d.twin.why }}{% endif %}</div>
+      {%- if d.twin %}{{ ' · ' if d.what }}same name as <a class="dev-over" href="{{ d.twin.href }}">{{ d.twin.ip }}</a>, perhaps {{ d.twin.why }}{% endif %}
+      {%- if d.place %}{{ ' · ' if d.what or d.twin }}{{ d.place }}{% endif %}</div>
   </div>
   <div class="dev-addr">
     <span class="vh">Address: </span><span class="mono{{ ' was' if not d.ip_now }}">{{ d.ip }}</span>
@@ -34,7 +35,7 @@
     {% elif not d.scanned %}<span class="muted">heard only, not scanned yet</span>{% endif %}
   </div>
   <div class="dev-risk"><span class="vh">Worst finding: </span><span class="risk risk-{{ d.worst }}">{{ d.worst|capitalize if d.worst != 'info' else 'Nothing found' if d.scanned else 'Not checked' }}</span></div>
-  <div class="dev-seen">{% if d.state == 'here' %}<span class="dot-on" aria-hidden="true"></span>Here when last checked{% else %}<span class="dot-off" aria-hidden="true"></span><div>{{ when(d.last_seen) }}{% if d.elsewhere %}<div class="dev-sub">on another network</div>{% endif %}</div>{% endif %}</div>
+  <div class="dev-seen">{% if d.state == 'here' %}<span class="dot-on" aria-hidden="true"></span>Here when last checked{% else %}<span class="dot-off" aria-hidden="true"></span><div>{{ when(d.last_seen) }}{% if d.elsewhere %}<div class="dev-sub">on another network</div>{% endif %}{% if d.on_air %}<div class="dev-sub">heard on Wi-Fi now</div>{% endif %}</div>{% endif %}</div>
 </li>
 {% endmacro %}
 
@@ -59,16 +60,22 @@
 </nav>
 
 {% if view == 'wifi' %}
-<p class="lead">Radios heard on the air that are not one of your devices: mostly the neighbours. Nothing here is part of your network.
+<p class="lead">Radios heard on the air that are not one of your devices: mostly the neighbours. {% if not wifi.ours %}Nothing here is part of your network.{% endif %}
   {% if wifi.joined %}{{ wifi.joined }} more belong to devices on the <a href="/assets">Devices</a> list and {{ 'is' if wifi.joined == 1 else 'are' }} shown there.{% endif %}</p>
 {% if not wifi.count %}<div class="panel"><div class="empty-state"><div class="es-ico">{{ icon('wifi', 'ic-lg') }}</div><h3>No Wi-Fi heard yet</h3><p>A Wi-Fi scan lists the networks around you here.</p></div></div>{% endif %}
+{% if wifi.ours %}
+<section class="panel"><h2>On your Wi-Fi, never scanned ({{ wifi.ours|length }})</h2>
+  <p class="muted">Heard talking to your access point, but no scan has found {{ 'it' if wifi.ours|length == 1 else 'them' }}. If you do not know {{ 'it' if wifi.ours|length == 1 else 'one' }}, look at <a href="/radio#radio-rollcall">Roll call</a>.</p>
+  {{ radio_table(wifi.ours, 'Device') }}</section>
+{% endif %}
 {% if wifi.networks %}
 <section class="panel"><h2>Networks ({{ wifi.networks|length }})</h2>
   <ul class="nets">{% for n in wifi.networks %}
     <li class="net{{ '' if n.recent else ' is-away' }}">
       <span class="bars bars-{{ (n.signal_word or 'none')|replace(' ', '-') }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <div class="net-name"><a class="dev-link" href="{{ n.href }}">{{ n.ssid }}</a>
-        <div class="dev-sub">{% if n.signal is not none %}{{ n.signal_word }} signal{% else %}signal unknown{% endif %}{% if n.channels %} · channel {{ n.channels|join(', ') }}{% endif %}{% if n.radios|length > 1 %} · {{ n.radios|length }} access points{% endif %}</div></div>
+        <div class="dev-sub">{% if n.signal is not none %}{{ n.signal_word }} signal{% else %}signal unknown{% endif %}{% if n.channels %} · channel {{ n.channels|join(', ') }}{% endif %}{% if n.radios|length > 1 %} · {{ n.radios|length }} access points{% endif %}
+          {%- if n.hotspot %} · hotspot of {% if n.hotspot.key %}<a class="dev-over" href="/assets/{{ n.hotspot.key|urlencode }}">{{ n.hotspot.of }}</a>{% else %}{{ n.hotspot.of }}{% endif %}{% endif %}</div></div>
       <div>{% if n.security %}{% if n.security|upper in ('OPEN', 'OPN', 'NONE') %}<span class="risk risk-medium">No password</span>{% elif 'WEP' in n.security|upper %}<span class="risk risk-medium">WEP (broken)</span>{% else %}<span class="svc">{{ n.security }}</span>{% endif %}{% else %}<span class="muted">security unknown</span>{% endif %}</div>
       <div class="dev-seen">{{ when(n.last_seen) }}</div>
     </li>{% endfor %}</ul></section>
