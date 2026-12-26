@@ -91,7 +91,7 @@ def test_a_section_for_every_feature_that_has_one(tmp_path, monkeypatch):
     monkeypatch.setattr(radio_mod, "_HERE", tmp_path)
     found = radio_mod.sections(radio_mod.snapshot(_Running({"guard": _view()})))
     assert [(s["key"], s["title"], s["js"], s["css"]) for s in found] == [
-        ("guard", "Radio guard", False, False)]
+        ("guard", "Radio guard", [], False)]
     assert found[0]["v"]["headline"] == "All well"
 
 

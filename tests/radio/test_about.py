@@ -17,7 +17,7 @@ def test_every_feature_is_described_completely():
         for text in (a.what, a.how, a.limits, *a.use):
             assert text.endswith("."), (key, text)
             assert "!" not in text and "  " not in text, (key, text)
-        assert len(a.what) <= 130 and len(a.how) <= 420, key
+        assert len(a.what) <= 130 and len(a.how) <= 460, key
 
 
 def test_the_named_modules_exist_and_none_is_forgotten():
@@ -30,7 +30,8 @@ def test_the_buttons_that_are_named_are_on_the_page():
     from dashboard import radio
     here = radio._HERE
     for key, a in ABOUT.items():
-        files = [here / "templates/radio" / f"{key}.html", here / "static/js/radio" / f"{key}.js"]
+        files = [*(here / "templates/radio").glob(f"*{key}*.html"),
+                 *(here / "static/js/radio").glob(f"{key}*.js")]
         page = re.sub(r"\s+", " ", " ".join(f.read_text(encoding="utf-8") for f in files))
         for name in re.findall(r'[Pp]ress "([^"]+)"', " ".join(a.use)):
             if name == "Listen now":                      # "Listen {{ again or now }}"

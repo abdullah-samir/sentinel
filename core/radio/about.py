@@ -112,21 +112,25 @@ ABOUT: Dict[str, About] = {
         "more is not proven to be closed.",
         "blue.side_doors"),
     "air": About(
-        "Shows live what is sending around you on 2.4 GHz: Wi-Fi, Bluetooth, a microwave oven "
-        "or something unknown.",
-        "Two small radios listen to about 80 channels one after the other, up to ten times a "
-        "second, and say for each one whether there is a strong signal. This makes the moving "
-        "picture. From its shape and rhythm the box tells what is probably sending. The graph "
-        "below it counts the Wi-Fi traffic that the big antenna hears.",
+        "Shows live what is sending around you on 2.4 GHz: Wi-Fi, Bluetooth, a microwave oven or "
+        "something unknown.",
+        "Two small radios listen to about 80 channels one after the other, up to ten times a second, "
+        "and say for each one whether there is a strong signal. From shape and rhythm the box tells "
+        "what is probably sending. The graph counts the Wi-Fi traffic that the big antenna hears. A "
+        "recording keeps every look, and the box then studies it: how busy each channel was, what "
+        "came and went, and what repeats.",
         ("Two nRF24L01+ radios on the ESP32-S3 board, for the picture",
          "The board's own Wi-Fi with the big antenna, for the traffic graph",
-         f"{ADDITION}, for ten traffic values a second"),
-        ("Press \"Show the picture\".",
-         "Left to right are the channels, the newest row is on top. Brighter means more often.",
-         "Wait about 20 seconds for the names.",
-         "Switch a device on or off and watch what changes."),
-        "Only strong senders nearby show up. It tells the kind of sender, never which device "
-        "it is.",
+         f"{ADDITION}, for ten traffic values a second",
+         "USB Wi-Fi adapter, to listen closely to one channel and see who sends"),
+        ("Press \"Show the picture\". Left to right are the channels, the newest row is on top, and "
+         "brighter means more often. Names come after about 20 seconds.",
+         "Under \"Show\" choose your Wi-Fi channel or a range to see it larger, with how busy it is.",
+         "Press \"Listen closely\" to see which of your devices use a Wi-Fi channel.",
+         "Press \"Record a minute\", or choose a longer time and press \"Record\". When the study is "
+         "done, open the recording: you can zoom, compare it with another one, and download it."),
+        "Only strong senders nearby show up. It tells the kind of sender, never which device it is. "
+        "The radios say yes or no for each channel, so there is no wave form in a recording.",
         "ml.air_recogniser"),
     "jam": About(
         "Warns you when something blocks the Wi-Fi around the box.",

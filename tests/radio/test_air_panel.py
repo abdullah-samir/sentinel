@@ -419,7 +419,8 @@ def test_while_the_board_looks_ten_times_a_second_the_picture_runs(tmp_path):
 def test_damaged_rows_cost_nothing_but_themselves(pulse):
     m = replace(MODEL, radio=RadioNow(True, "", {}, {"air": running()}, {"air": pulse}))
     part = air.AirPanel()
-    assert [b.name for b in part.blocks(m.radio.part("air"), m, CLOCK)] == ["picture", "voice"]
+    assert [b.name for b in part.blocks(m.radio.part("air"), m, CLOCK)] == [
+        "picture", "voice", "show", "record"]
     check(RadioSheet(part).draw(m, CLOCK, 0.0))
 
 
@@ -572,7 +573,7 @@ def test_every_key_does_something_or_the_line_below_does_not_offer_it(desk):
     before = d.rig.panel.pictures[-1].tobytes()
     d.rig.tap("down")
     assert "Bright = more often" in d.screen and d.rig.panel.pictures[-1].tobytes() != before
-    d.rig.tap("up")
+    d.rig.tap("up", "up")                      # the rows below can be highlighted as well
     assert it.view.focus == "picture" and d.rig.panel.pictures[-1].tobytes() == before
 
 
@@ -617,4 +618,153 @@ def test_drawing_reads_nothing_and_is_as_quick_as_a_page(monkeypatch):
     monkeypatch.setattr("builtins.open", refuse)
     for heard in (LOUD, SILENCE, rows((1, None), (20, lambda mhz: .5))):
         part, m = air.AirPanel(), model(MODEL, running(WIFI, OVEN), heard)
-        assert len(part.blocks(m.radio.part("air"), m, CLOCK)) == 2
+        assert len(part.blocks(m.radio.part("air"), m, CLOCK)) == 4
+
+
+# --------------------------------------------------------------------------- #
+# a part of the band, and recordings
+# --------------------------------------------------------------------------- #
+def _with(choice, state="running-download"):
+    it = sheet()
+    it.part.choice = choice
+    return " ".join(walk(it, SHOWN[state])), it
+
+
+def _down_to(d, name):
+    for _ in range(8):
+        if d.app.overlay.view.focus == name:
+            return
+        d.rig.tap("down")
+    pytest.fail(f"DOWN never comes to {name}")
+
+
+def test_ok_on_show_goes_through_the_channels_and_begins_with_the_whole_band(desk):
+    d = desk("running-download").open()
+    d.rig.finish_jobs()
+    _down_to(d, "show")
+    values = []
+    for _ in range(6):
+        values.append(d.part.choice)
+        assert {"all": "Whole band", "own": "Yours, 6", "wifi-1": "Channel 1", "wifi-11":
+                "Channel 11", "ble": "Bluetooth"}[d.part.choice] in d.screen
+        d.rig.tap("ok")
+        it = d.app.overlay                     # picture and row are both on the screen now
+        assert (it.view.focus, it.view.offset) == ("show", 0)
+        said = " ".join(first_screen(it, d.app.model()))
+        assert "strong signals only" in said and "Show" in said
+    assert values == ["all", "own", "wifi-1", "wifi-11", "ble", "all"]
+    d.part.choice = "wifi-11"
+    d.rig.tap("left")
+    d.open()
+    assert d.part.choice == "all"              # remembered until the sheet is closed
+
+
+def test_without_a_known_channel_there_is_no_row_for_it():
+    assert air._shows(None) == ["all", "wifi-1", "wifi-6", "wifi-11", "ble"]
+    assert air._shows(3) == list(air.SHOWS) and air._shows(6).count("own") == 1
+    v, heard, *_ = STATES["ordinary-day"]
+    it = sheet()
+    it.part.choice = "own"                     # the router is gone meanwhile
+    assert "Whole band" in " ".join(walk(it, model(MODEL, {**v, "own_channel": None}, heard)))
+
+
+def test_a_channel_fills_the_picture_and_says_how_busy_it_is():
+    said, _ = _with("wifi-11")
+    assert "2454" in said and "2470" in said and "ch 11" in said and "Channel 11" in said
+    now = int(said.split("now ")[1].split(" of 100")[0])
+    assert 60 <= now <= 80                     # the download is .7
+    said, _ = _with("own")
+    assert "Yours, 6" in said and "ch 6" in said and int(
+        said.split("now ")[1].split(" of")[0]) <= 8
+    said, _ = _with("ble")
+    assert all(mhz in said for mhz in ("2402", "2426", "2480")) and "Bluetooth" in said
+
+
+@pytest.mark.parametrize("choice", air.SHOWS)
+@pytest.mark.parametrize("name", STATES)
+def test_every_part_of_the_band_can_be_drawn_in_every_state(name, choice):
+    it = sheet()
+    it.part.choice = choice
+    assert not [t for t in walk(it, SHOWN[name]) if "…" in t]
+
+
+def test_the_larger_picture_shows_the_same_looks():
+    rows = ["0" * 46 + "K" + "0" * 37] * 40
+    box = air.picture(air.Rows(rows, 1, 10), 11, choice="wifi-8")
+    canvas = Canvas(WIDTH, box.height)
+    box.paint(canvas, (3, 0, WIDTH - 3, box.height), Look())
+    lit = [x for x in range(4, 124) if canvas.img.getpixel((x, 40)) == air.shade(1.0)]
+    assert 6 <= len(lit) <= 8 and lit == list(range(lit[0], lit[-1] + 1))      # 120 / 17 pixels
+    assert lit[0] == 4 + round(7 * 120 / 17)               # 2446 is the 8th from 2439 on
+
+
+def test_the_sheet_says_that_a_part_is_only_the_same_picture_larger():
+    part = air.AirPanel()
+    assert air.LARGER not in " ".join(walk(air.Explain(part), SHOWN["running"]))
+    part.choice = "ble"
+    assert "always listens to the whole band" in " ".join(walk(air.Explain(part),
+                                                               SHOWN["running"]))
+
+
+def test_record_a_minute_and_end_it(desk):
+    d = desk("running").open()
+    d.rig.finish_jobs()
+    _down_to(d, "record")
+    d.rig.tap("ok")
+    d.rig.finish_jobs()
+    assert d.asked[-1] == ("air", "record", {"minutes": 1, "adapter": False, "channel": None,
+                                             "name": ""}, "panel")
+    d.now("recording")
+    assert "0:42 left" in " ".join(walk(d.app.overlay, d.app.model()))
+    d.rig.tap("ok")
+    d.rig.finish_jobs()
+    assert d.asked[-1][:2] == ("air", "record_stop")
+    d.now("studying")
+    assert "Kitchen: the box is studying it." in " ".join(walk(d.app.overlay, d.app.model()))
+    d.now("recorded")
+    assert "Maybe a microwave oven ran" in " ".join(walk(d.app.overlay, d.app.model()))
+
+
+def test_a_refused_recording_says_why(desk):
+    d = desk("running").open()
+    d.rig.finish_jobs()
+    d.answer = Answer(False, air_words.SHELF_FULL)
+    _down_to(d, "record")
+    d.rig.tap("ok")
+    d.rig.finish_jobs()
+    assert "limit" in d.screen
+
+
+def test_a_read_only_panel_shows_recordings_and_begins_none():
+    m = replace(SHOWN["recorded"], readonly=True)
+    said = " ".join(walk(sheet(), m))
+    assert "Record a minute" not in said and "Maybe a microwave" in said
+    said = " ".join(walk(sheet(), replace(SHOWN["recording"], readonly=True)))
+    assert "0:42 left" in said and "OK: end" not in said
+
+
+def test_the_words_of_a_recording_may_be_anything():
+    v, heard, *_ = STATES["recorded"]
+    for damage in ({"line": EVIL, "name": EVIL}, {"line": None, "at": "x"}, {"at": 1e300 * 10},
+                   {"state": 7}, {"at": -5e18}):
+        it = {**v, "recordings": [{**v["recordings"][0], **damage}]}
+        assert walk(sheet(), model(MODEL, it, heard))
+    for odd in ({"recordings": 7, "recording": "x"}, {"recording": {"seconds": "x", "until": []}}):
+        assert walk(sheet(), model(MODEL, {**v, **odd}, heard))
+
+
+def test_the_sheet_shows_a_real_recording(tmp_path, monkeypatch):
+    from core.radio import air_study
+    monkeypatch.setattr(air_study, "run", lambda c, i, s: air_study.write(c, i) or True)
+    lab = Lab(tmp_path, AirPart)
+    play(lab, download=11)
+    lab.run(6)
+    assert lab.ask("air", "record", minutes=1).ok
+    lab.watch("air", 20)
+
+    def said():
+        m = model(MODEL, lab.view("air"), lab.engine.pulses["air"]["rows"])
+        return " ".join(walk(sheet(), m))
+    assert "0:40 left" in said() or "0:41 left" in said()
+    lab.watch("air", 45)
+    assert "Wi-Fi channel 11 was busy in" in said()

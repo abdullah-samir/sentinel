@@ -292,6 +292,11 @@ fi
 others "the git-ignored files" "$STAGE/all-ignored.list" --ignored
 # -wal and -shm belong to a database in use: the copy of it has what is in them.
 SKIP="$SKIP|\.(sqlite3?|db3?|kismet)-(wal|shm|journal)\$"
+# A recording of the air is for the owner's own look at it, and big: it stays on the box.
+SKIP="$SKIP|^data/state/radio/air/recordings/"
+if [ -e "$REPO/data/state/radio/air/recordings" ]; then
+  left "the recordings of the live picture"
+fi
 grep -zEv "$SKIP" "$STAGE/all-ignored.list" > "$STAGE/ignored.list" || true
 # Of the radio features a small backup has what a person made. What the box noted by itself it
 # learns again. This names what stays, so a new file is left out until somebody adds it here.

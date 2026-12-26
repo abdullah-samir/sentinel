@@ -150,11 +150,12 @@ def test_the_small_backup_has_what_nobody_can_download(old):
 MADE = ("settings.json", "places.json", "air/oven-20260101-a1b2c3.json")          # by a person
 NOTED = ("guard.json", "proof.json", "jam.json", "reach.json", "notices.json", "events.jsonl",
          "diary.jsonl.1", "later.json")                          # by the box; one is of tomorrow
+KEPT_HERE = "air/recordings/20270115-080000-4f3a.json.gz"       # stays on the box: in no backup
 
 
 def _radio(old) -> None:
     radio = old.repo / "data" / "state" / "radio"
-    for name in (*MADE, *NOTED):
+    for name in (*MADE, *NOTED, KEPT_HERE):
         _write(radio / name, '{"lamp": {"place": "Kitchen", "at": 1.0}}')
     _write(old.repo / "data" / "state" / "esp_link" / "frames.jsonl", "{}")
     _write(old.home / "sentinel-board" / "copies" / "board.bin", "PRIVATE")
@@ -174,6 +175,7 @@ def test_the_small_backup_has_what_a_person_told_the_radio_features(old):
     assert _radio_files(top) == {f"radio/{name}" for name in MADE}
     out = said.split("Left out on purpose:")[1]
     assert "what the radio features noted by themselves" in out
+    assert "the recordings of the live picture" in out
     assert "the raw lines of the sensor board" in out and "sentinel-board (a copy" in out
 
 
