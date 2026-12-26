@@ -11,6 +11,8 @@ with colons, strengths are dBm.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple, Union
 
@@ -18,6 +20,7 @@ from core.oui import mac_key
 
 DLT_RAW = 105                      # what core.deauth.judge calls a frame without a radio header
 STATIONS_MAX, POINTS_MAX, FRAMES_MAX = 64, 16, 64
+LINES_MAX, CARRIERS = 256, 52      # devices whose waves are measured, numbers in one shape
 _FRAME_BYTES = 64                  # the addition sends the first 26 to 38 bytes of a frame
 
 VERSION = 1                        # of these lines; an addition with another one is not used
@@ -84,6 +87,8 @@ class Status:
     trial: bool = False                    # the program is new and still on trial: any restart
     #                                        brings the old one back, so leave it alone
     temp: Optional[int] = None             # degrees C inside the board's chip
+    waves: Optional[bool] = None           # does it measure the waves of all devices now? None:
+    #                                        this addition cannot
 
 
 @dataclass(frozen=True)
@@ -218,7 +223,54 @@ class Motion:
     uptime_ms: int = 0
 
 
-Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion]
+@dataclass(frozen=True)
+class Wave:
+    """One device's waves in the last second, by the number that the board gave it."""
+    number: int
+    score: int
+    samples: int = 0                       # since the last line
+    rssi: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class Waves:
+    """Four times a second: how much the waves of every device changed."""
+    rows: Tuple[Wave, ...] = ()
+    uptime_ms: int = 0
+
+
+@dataclass(frozen=True)
+class Sender:
+    """Who has which number. Of devices of other networks the board keeps the address to itself:
+    ``mac`` is "" for them."""
+    number: int
+    mac: str = ""
+    point: Optional[int] = None            # the number of its access point
+    own: bool = False                      # that access point is one of ours (``guard own``)
+
+    @property
+    def ap(self) -> bool:
+        """It is an access point itself."""
+        return self.point == self.number
+
+
+@dataclass(frozen=True)
+class Who:
+    """Everybody whose waves are measured, or a part of them: a long list comes in several
+    lines."""
+    rows: Tuple[Sender, ...] = ()
+
+
+@dataclass(frozen=True)
+class Shapes:
+    """The waves themselves: the strengths of 52 carriers, one byte each. How the board knew the
+    sender: "t" by its own address, "r" an access point's receipt, "d" a device's receipt."""
+    # (ms before ``uptime_ms``, number, "t"/"r"/"d", dBm, 52 bytes)
+    rows: Tuple[Tuple[int, int, str, Optional[int], bytes], ...] = ()
+    uptime_ms: int = 0
+
+
+Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion, Waves, Who, Shapes]
 
 
 def _n(frame: dict, key: str) -> int:
@@ -240,7 +292,8 @@ def _status(f: dict) -> Status:
                   motion=f.get("motion") is True, csi=f.get("csi") is True,
                   free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1,
                   why=text(f.get("why"), 16), trial=f.get("trial") is True,
-                  temp=degrees(f.get("temp")))
+                  temp=degrees(f.get("temp")),
+                  waves=f["waves"] if isinstance(f.get("waves"), bool) else None)
 
 
 def _station(s: dict) -> Optional[Station]:
@@ -328,9 +381,44 @@ def _motion(f: dict) -> Optional[Motion]:
                                              _n(f, "up"))
 
 
+def _lists(value: Any, length: int, limit: int = LINES_MAX) -> List[list]:
+    return [v for v in value[:limit] if isinstance(v, list) and len(v) == length] \
+        if isinstance(value, list) else []
+
+
+def _waves(f: dict) -> Waves:
+    rows = []
+    for number, score, n, rssi in _lists(f.get("l"), 4):
+        number, score = whole(number, 0, 255), whole(score, 0, 1000)
+        if number is not None and score is not None:
+            rows.append(Wave(number, score, whole(n, 0, 10_000) or 0, strength(rssi)))
+    return Waves(tuple(rows), _n(f, "up"))
+
+
+def _who(f: dict) -> Who:
+    rows = (Sender(whole(number, 0, 255), address(mac), whole(point, 0, 255), own in (1, True))
+            for number, mac, point, own in _lists(f.get("l"), 4))
+    return Who(tuple(r for r in rows if r.number is not None))
+
+
+def _shapes(f: dict) -> Shapes:
+    rows = []
+    for ago, number, how, rssi, raw in _lists(f.get("w"), 5):
+        ago, number = whole(ago, 0, 60_000), whole(number, 0, 255)
+        try:
+            shape = base64.b64decode(raw, validate=True) if isinstance(raw, str) else b""
+        except (binascii.Error, ValueError):
+            continue
+        if ago is not None and number is not None and len(shape) == CARRIERS:
+            rows.append((ago, number, how if how in ("t", "r", "d") else "", strength(rssi),
+                         shape))
+    return Shapes(tuple(rows), _n(f, "up"))
+
+
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
          "guard_live": _live, "guard_beacons": _beacons, "guard_proof": _proof,
-         "guard_track": _track, "guard_motion": _motion}
+         "guard_track": _track, "guard_motion": _motion,
+         "guard_lines": _waves, "guard_who": _who, "guard_shape": _shapes}
 
 
 def parse(frame: Any) -> Optional[Line]:
@@ -351,6 +439,8 @@ def command(verb: str, arg: str = "", mac: str = "") -> str:
         return f"guard {verb}"
     if verb == "motion" and (arg == "off" and not mac or arg == "on" and address(mac)):
         return f"guard motion {arg} {address(mac)}".rstrip()
+    if verb == "waves" and arg in ("on", "off") and not mac:
+        return f"guard waves {arg}"
     if verb == "own" and not mac and address(arg):
         return f"guard own {address(arg)}"             # an access point of the own network
     if verb == "track" and not mac and (arg == "off" or address(arg)):
