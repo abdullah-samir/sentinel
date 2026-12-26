@@ -324,8 +324,8 @@
     var all = choice === "all", ch = W.channelOf(choice, own()), ends = W.runs(places).map(function (run) {
       return W.FIRST + run[0] + " to " + (W.FIRST + run[1]);
     });
-    show(at.part, !all);
-    if (all) return;
+    show(at.part, !all && (live || air.newest() >= 0));
+    if (at.part.hidden) return;
     cls(at.part, "air-heard air-js" + (live ? "" : " old"));
     R.text(at.parttitle, W.title(choice, own())); R.text(at.partends, /^\d/.test(choice) ? "" : ends.join(", ") + " MHz");
     R.text(at.stations, ch ? stationsOf(ch) : "");

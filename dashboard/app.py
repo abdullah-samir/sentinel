@@ -217,7 +217,7 @@ def create_app(core_config: Optional[Config] = None,
                        asset_v=_asset_v(), run_marks=RUN_MARKS)
     env.filters["workflow_title"] = workflow_title
     env.filters["module_label"] = report_engine.module_label
-    env.globals["downloads"] = radio_recording.DOWNLOADS
+    env.globals.update(downloads=radio_recording.DOWNLOADS, recordings_most=air_record.MOST)
     env.filters.update(recorded=radio_recording.recorded, lasted=radio_recording.lasted)
 
     @asynccontextmanager

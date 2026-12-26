@@ -35,7 +35,7 @@
     if (!form) return;
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      ask("record_rename", { id: root.dataset.id, name: form.elements.name.value.trim() }).then(function (ok) { if (ok) location.reload(); });
+      ask("record_rename", { id: root.dataset.id, name: form.querySelector("input").value.trim() }).then(function (ok) { if (ok) location.reload(); });
     });
     remove.addEventListener("click", function () {                      /* two presses */
       function calm() { clearTimeout(armed); armed = null; text(remove, "Delete this recording"); remove.className = "btn"; }
@@ -66,37 +66,37 @@
   var total = total_(), first = rec.first, last = Math.min(SPOTS, first + rec.channels);
   function total_() { return Math.max(1000, Math.round(1000 * rec.seconds) || 0, rows[rows.length - 1][0]); }
 
-  /* One radio's part of a row onto `line`: 10 for a place that was heard in every look. One digit
-     for four places (single looks), or one for each place (how many of ten). */
-  function read(side, line) {
-    var single = side.length < rec.channels, i, k, v;
+  /* One radio's part of a row, added to these cells: 10 for a place that was heard in every look.
+     One digit for four places (single looks), or one for each place (how many of ten). */
+  var DIGIT = new Uint8Array(128);
+  "0123456789ABCDEF".split("").forEach(function (c, v) { DIGIT[c.charCodeAt(0)] = DIGIT[c.toLowerCase().charCodeAt(0)] = v; });
+  function put(side, cells, at) {
+    var single = side.length < rec.channels, i, k, v, p;
     for (i = 0; i < side.length; i++) {
-      v = parseInt(side.charAt(i), 16);
+      v = DIGIT[side.charCodeAt(i) & 127];
       if (!v) continue;
-      if (!single) { if (first + i < SPOTS) line[first + i] += v; continue; }
-      for (k = 0; k < 4; k++) if (v & 8 >> k && first + 4 * i + k < last) line[first + 4 * i + k] += 10;
+      if (!single) { if (first + i < SPOTS) cells[at + first + i] += v; continue; }
+      for (k = 0, p = first + 4 * i; k < 4; k++, p++) if (v & 8 >> k && p < last) cells[at + p] += 10;
     }
   }
   /* A row stands for the time since the one before it, `usual` ms when nobody listened then. */
-  function spread(items, usual, put) {
+  function spread(items, usual, add) {
     var before = 0, bins = Math.ceil(total / FINE);
     items.forEach(function (item) {
       var from = item[0] - before <= HOLE + usual ? before : item[0] - usual;
       var b = Math.max(0, Math.min(bins - 1, Math.floor(from / FINE))), to = Math.min(bins, Math.max(b + 1, Math.ceil(item[0] / FINE)));
-      put(item, b, to);
+      add(item, b, to);
       before = item[0];
     });
   }
   function finest() {
     var bins = Math.ceil(total / FINE), level = { size: FINE, bins: bins, sum: new Uint16Array(bins * SPOTS), n: new Uint16Array(bins),
       frames: new Float32Array(bins), known: new Uint16Array(bins), kicks: new Uint16Array(bins) };
-    var line = new Uint8Array(SPOTS), heard = list(rec.heard), gap = heard.length > 1 ? (heard[heard.length - 1][0] - heard[0][0]) / (heard.length - 1) : 100;
+    var heard = list(rec.heard), gap = heard.length > 1 ? (heard[heard.length - 1][0] - heard[0][0]) / (heard.length - 1) : 100;
     spread(rows, 1000 / Math.max(1, rec.fast || 1), function (row, b, to) {
-      line.fill(0);
-      read(row[1], line); read(row[2] === null ? row[1] : row[2], line);
       for (; b < to; b++) {
         level.n[b]++;
-        for (var p = first, at = b * SPOTS + first; p < last; p++, at++) if (line[p]) level.sum[at] += line[p];
+        put(row[1], level.sum, b * SPOTS); put(row[2] === null ? row[1] : row[2], level.sum, b * SPOTS);
       }
     });
     spread(heard, gap, function (row, b, to) {
@@ -117,6 +117,11 @@
   }
   var levels = [finest()], seconds = coarser(levels[0], 1000 / FINE);
   while (levels[levels.length - 1].bins > 256) levels.push(coarser(levels[levels.length - 1], 2));
+  var holes = [], hole = -1;                     /* [ms, ms]: nobody listened */
+  for (var h = 0; h <= levels[0].bins; h++) {
+    if (h < levels[0].bins && !levels[0].n[h]) { if (hole < 0) hole = h; }
+    else if (hole >= 0) { holes.push([hole * FINE, h * FINE]); hole = -1; }
+  }
 
   var TONES = new Uint32Array(256);
   for (var i = 0; i < 256; i++) {
@@ -141,11 +146,13 @@
   /* How busy the shown part of the band was, for each column; NaN where nobody listened */
   function loads(level) {
     if (level.of === places) return level.load;
+    level.busiest = 0;
     var there = places.filter(function (p) { return p >= first && p < last; });
     level.of = places; level.load = new Float32Array(level.bins);
     for (var b = 0; b < level.bins; b++) {
       for (var i = 0, sum = 0; i < there.length; i++) sum += level.sum[b * SPOTS + there[i]];
       level.load[b] = level.n[b] && there.length ? sum / (FULL * level.n[b] * there.length) : NaN;
+      if (level.load[b] > level.busiest) level.busiest = level.load[b];
     }
     return level.load;
   }
@@ -157,10 +164,10 @@
   var big = at.stage.querySelector("canvas"), small = at.small, room = D.widths(paint);
   var chips = W.chooser(at.choices, pick);
   var marks = list(study.events).filter(function (e) { return e && typeof e.ms === "number" && typeof e.words === "string"; }).slice(0, 60).map(mark);
-  var lanes = [], laneOf = {};
-  list(rec.names).forEach(function (x) {
-    if (!(x.name in laneOf)) { if (lanes.length === 6) return; laneOf[x.name] = lanes.length; lanes.push([]); }
-    lanes[laneOf[x.name]].push(x);
+  var lanes = [];                                /* names that do not overlap share a line; the list below has all */
+  list(rec.names).slice().sort(function (a, b) { return a.from_ms - b.from_ms; }).forEach(function (x) {
+    var lane = lanes.find(function (l) { return l[l.length - 1].to_ms < x.from_ms; });
+    if (lane) lane.push(x); else if (lanes.length < 6) lanes.push([x]);
   });
 
   function clock(ms, tenths) {
@@ -183,7 +190,10 @@
     var all = from === 0 && to === total;
     W.remember({ show: choice, from: all ? null : (from / 1000).toFixed(1), to: all ? null : (to / 1000).toFixed(1) });
   }
-  function zoom(by, ms) { return look(ms - (ms - from) * by, ms + (to - ms) * by); }
+  function zoom(by, ms) {                        /* what is at `ms` stays where it is */
+    by = Math.max(LEAST / (to - from), Math.min(total / (to - from), by));
+    return look(ms - (ms - from) * by, ms + (to - ms) * by);
+  }
   function move(ms) { return look(from + ms, to + ms); }
   function pick(what) {
     choice = W.read(what); places = W.spots(choice, own);
@@ -201,7 +211,7 @@
     var wide = room.of(at.stage), narrow = wide < 480, y, parts;
     if (wide < 120) return false;
     if (s && s.wide === wide && s.scale === D.sharp()) return true;
-    s = { wide: wide, scale: D.sharp(), narrow: narrow, left: narrow ? 38 : 50, right: narrow ? 24 : 36 };
+    s = { fresh: true, wide: wide, scale: D.sharp(), narrow: narrow, left: narrow ? 38 : 50, right: narrow ? 24 : 36 };
     s.plot = wide - s.left - s.right;
     s.marks = NAME * lanes.length; s.top = s.marks + (marks.length || lanes.length ? 28 : 18);
     s.axis = s.top + HEAT; s.busy = s.axis + 48; s.heard = s.busy + CURVE + 26;
@@ -241,6 +251,10 @@
       g.drawImage(tile(level, i), one - i * TILE, SPOTS - 1 - high, two - one, high - low + 1, px(one), y, px(two) - px(one), tall);
     }
   }
+  function hatch(g, x, y, wide, tall) {          /* nobody listened there */
+    g.fillStyle = "#0D121D"; g.fillRect(x, y, wide, tall);
+    g.fillStyle = s.hatch; g.fillRect(x, y, wide, tall);
+  }
   function box(g, x, y, wide, tall) { g.beginPath(); g.rect(x, y, wide, tall); g.clip(); }
   function draw() {
     if (!measure()) return;
@@ -249,25 +263,30 @@
     g.clearRect(0, 0, big.width, big.height);
     g.save();
     box(g, s.left * c, s.top * c, s.plot * c, HEAT * c);
-    g.fillStyle = D.LINE; g.fillRect(s.left * c, s.top * c, s.plot * c, HEAT * c);
+    if (s.parts.length > 1) { g.fillStyle = D.LINE; g.fillRect(s.left * c, s.top * c, s.plot * c, HEAT * c); }
     g.imageSmoothingEnabled = false;
     s.parts.forEach(function (p) {
-      var y = Math.round(p.top * c), tall = Math.round((p.top + p.tall) * c) - y;
-      g.fillStyle = "#0D121D"; g.fillRect(s.left * c, y, s.plot * c, tall);
-      g.fillStyle = s.hatch; g.fillRect(s.left * c, y, s.plot * c, tall);
+      var y = Math.round(p.top * c), tall = Math.round((p.top + p.tall) * c) - y, each = tall / (p.high - p.low + 1);
       heat(g, level, from, to, s.left * c, s.plot * c, p.low, p.high, y, tall);
+      if (p.high >= last) hatch(g, s.left * c, y, s.plot * c, each * (p.high - Math.max(last, p.low) + 1));
+      if (p.low < first) hatch(g, s.left * c, y + tall - each * (first - p.low), s.plot * c, each * (first - p.low));
+      holes.forEach(function (h) {
+        if (h[1] > from && h[0] < to) hatch(g, xOf(h[0]) * c, y, (xOf(h[1]) - xOf(h[0])) * c, tall);
+      });
     });
     g.restore();
     g.setTransform(c, 0, 0, c, 0, 0);
     names(g); axes(g);
-    curve(g, s.busy, "Busy: " + W.title(choice, own), loads(level), level, D.niceShare, D.percent);
-    if (s.high > s.heard) curve(g, s.heard, "Wi-Fi heard, frames a second", framesOf(level), level, D.niceCount, D.grouped);
+    curve(g, s.busy, "Busy: " + W.title(choice, own), loads(level), level, level.busiest, D.niceShare, D.percent);
+    if (s.high > s.heard) curve(g, s.heard, "Wi-Fi heard, frames a second", framesOf(level), level, level.most, D.niceCount, D.grouped);
     marks.forEach(function (m) {
       var x = xOf(m.ms), there = m.ms >= from && m.ms <= to;
       m.el.hidden = !there;
       if (there) { m.el.style.left = x + "px"; m.el.style.top = s.top - 27 + "px"; }
     });
-    overview();
+    if (s.fresh) { s.fresh = false; overview(); }
+    at.window.hidden = from === 0 && to === total;
+    at.window.style.left = s.left + from / total * s.plot + "px"; at.window.style.width = Math.max(4, (to - from) / total * s.plot) + "px";
     tellBusy();
   }
   function letters(g, size, colour, align) {
@@ -319,12 +338,18 @@
     letters(g, 11, D.DIM, "right"); g.fillText("Wi-Fi", s.wide, s.top - 9);
   }
   function framesOf(level) {
-    if (!level.fps) level.fps = level.frames.map(function (sum, b) { return level.known[b] ? sum / level.known[b] : NaN; });
+    if (!level.fps) {
+      level.most = 0;
+      level.fps = level.frames.map(function (sum, b) {
+        var v = level.known[b] ? sum / level.known[b] : NaN;
+        if (v > level.most) level.most = v;
+        return v;
+      });
+    }
     return level.fps;
   }
-  function curve(g, top, title, values, level, nice, word) {
-    var most = 0, points = [], begin = Math.floor(from / level.size), end = Math.min(level.bins, Math.ceil(to / level.size)), i;
-    for (i = 0; i < values.length; i++) if (values[i] > most) most = values[i];         /* of all of it: moving changes no scale */
+  function curve(g, top, title, values, level, most, nice, word) {      /* `most` of all of it: moving changes no scale */
+    var points = [], begin = Math.floor(from / level.size), end = Math.min(level.bins, Math.ceil(to / level.size)), i;
     most = nice(most);
     letters(g, 11.5, D.DIM, "left"); g.fillText(title, s.left, top - 10);
     letters(g, 11.5, D.DIM, "right"); g.fillText(word(most), s.left - 6, top + 5); g.fillText("0", s.left - 6, top + CURVE - 3);
@@ -341,7 +366,7 @@
     g.strokeStyle = D.rgb(D.CYAN); g.lineWidth = 1.5; g.lineJoin = "round"; g.stroke();
     g.restore();
   }
-  function overview() {
+  function overview() {                          /* it stands still; only the frame above it moves */
     var g = small.getContext("2d"), c = s.scale, a = s.left * c, wide = s.plot * c, high = small.height;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, small.width, high);
@@ -350,11 +375,6 @@
     g.fillStyle = "#0D121D"; g.fillRect(a, 0, wide, high);
     g.imageSmoothingEnabled = true;
     heat(g, levelFor(total / wide), 0, total, a, wide, 0, SPOTS - 1, 0, high);
-    if (from > 0 || to < total) {
-      var x1 = a + from / total * wide, x2 = a + to / total * wide;
-      g.fillStyle = "rgba(10,14,22,.66)"; g.fillRect(a, 0, x1 - a, high); g.fillRect(x2, 0, a + wide - x2, high);
-      g.strokeStyle = "#22D3EE"; g.lineWidth = 2 * c; g.strokeRect(x1, c, Math.max(4 * c, x2 - x1), high - 2 * c);
-    }
     g.restore();
   }
 

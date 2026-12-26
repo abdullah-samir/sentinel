@@ -18,8 +18,10 @@
     <p class="air-now"><b class="r-big" data-rec="frames"></b> <span>frames a second</span></p>
     {{ graph('frames', 'Frames a second', 'rec') }}
     <p class="air-then r-note" data-rec="framesthen"></p>
-    <h4>Who used the time, since it began</h4>
+    <h4>Who used the time, in the last ten seconds</h4>
     <ul class="air-who" data-rec="who"></ul>
+    <p class="r-note" data-rec="points"></p>
+    <p class="r-note" data-rec="closernote"></p>
   </div>
 </div>
 
@@ -29,11 +31,10 @@
   {% if not readonly %}
   <div class="air-js">
     <form data-rec="begin">
-      <fieldset class="air-long">
-        <legend>For how long</legend>
+      <div class="air-long" role="radiogroup" aria-label="For how long">
         {% for n, words in ((1, '1 minute'), (5, '5 minutes'), (10, '10 minutes'), (0, 'Until I stop it')) %}<label><input type="radio" name="minutes" value="{{ n }}"{{ ' checked' if n == 1 }}><span>{{ words }}</span></label>
         {% endfor %}
-      </fieldset>
+      </div>
       <label class="air-tick"><input type="checkbox" data-rec="adapter"> <span>With the USB Wi-Fi adapter: also who sends how long on <span data-rec="onto">your channel</span></span></label>
       <p class="r-note" data-rec="adapterwhy" hidden></p>
       <div class="r-acts">
@@ -47,7 +48,7 @@
       <div class="r-acts"><button class="btn" type="button" data-rec="stop">Stop and keep it</button> <span class="muted" data-rec="runswith"></span></div>
     </div>
   </div>
-  <p class="r-note">The box keeps every single look of the two small radios, for ten minutes at most, and studies them afterwards. They say yes or no for each channel, so there is no content in it. Recordings stay on the box: {{ v.recordings_most or 30 }} of them at most.</p>
+  <p class="r-note">The box keeps every single look of the two small radios, for ten minutes at most, and studies them afterwards. They say yes or no for each channel, so there is no content in it. Recordings stay on the box: {{ recordings_most }} of them at most.</p>
   {% endif %}
   <ul class="r-list air-recs" data-rec="list">
     {%- for r in there %}

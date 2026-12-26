@@ -51,7 +51,8 @@ def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, s
         "state": state, "level": level, "headline": head, "why": why, "at": 5.0,
         "active": active, "ended": "", "own_channel": own, "labels": shown,
         "say": None if key else air_words.say(reason, bool(shown), new is not None, signals),
-        "example": None, "examples": [
+        "recording": None, "recordings": [], "closer": None, "adapter": {"free": True, "why": ""},
+        "stations": [], "example": None, "examples": [
             {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
             for k, n, h in air_words.EXAMPLES], "model": None, "note": "", "pace_note": "",
         **more}, 5.0)
@@ -287,6 +288,7 @@ class Node {
     active = this; this.on.click({});
   }
   focus() { active = this; }
+  scrollIntoView() { this.shown = true; }
   blur() { if (active === this) active = null; }
   getBoundingClientRect() { return { top: top_, bottom: top_ + 900, left: 0 }; }
   get clientWidth() { return this.gone() ? 0 : WIDTH; }
@@ -298,8 +300,9 @@ class Node {
   }
   getContext() {                             // remembers what was painted where, the last one wins
     const c = this; if (c.pen) return c.pen;
-    return c.pen = { boxes: [], line: [], rows: [], createPattern: () => "hatch", beginPath() { this.line = []; }, stroke() { this.drawn = this.line; }, fill() { this.filled = this.line; },
-      clearRect() { this.boxes = []; }, createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(4 * w * h) }),
+    return c.pen = { boxes: [], line: [], rows: [], texts: [], save() {}, restore() {}, rect() {}, clip() {}, roundRect() {}, setTransform() {},
+      measureText: t => ({ width: 6 * t.length }), fillText(t, x, y) { this.texts.push([String(t), x, y]); }, createPattern: () => "hatch", beginPath() { this.line = []; }, stroke() { this.drawn = this.line; }, fill() { this.filled = this.line; },
+      clearRect() { this.boxes = []; this.texts = []; }, createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(4 * w * h) }),
       putImageData(p, x, y) { for (let j = 0; j < p.height; j++) this.rows[y + j] = Array.from({ length: p.width }, (_, i) => { const [r, g, b, a] = p.data.slice(4 * (j * p.width + i)); return a ? `rgb(${r},${g},${b})` : null; }); },
       drawImage(from, sx, sy, sw, sh, x, y, w, h) {          // the nearest pixel, as a browser takes it
         const rows = from.pen.rows.slice();
@@ -333,7 +336,7 @@ const window = { innerHeight: 900, devicePixelRatio: D.sharp || 1, on: {}, addEv
   location: new URL("http://box/radio" + (D.address || "")), history: { replaceState(_a, _b, to) { window.location = new URL(to, "http://box"); } },
   requestAnimationFrame: fn => frames.push(fn), matchMedia: () => ({ matches: !!D.still }) };
 class EventSource { constructor() { this.on = {}; streams.push(this); } addEventListener(w, fn) { this.on[w] = fn; } close() {} }
-const fetch = (url, how) => { asked.push([url.replace("/api/radio/air/", ""), JSON.parse(how.body.get("args"))]);
+const fetch = (url, how) => { asked.push([url.replace("/api/radio/air/", ""), how ? JSON.parse(how.body.get("args")) : null]);
   return Promise.resolve({ status: 200, json: () => Promise.resolve(answer) }); };
 const setTimeout = (fn, ms) => timers.push([fn, ms]), clearTimeout = n => { if (timers[n - 1]) timers[n - 1][0] = () => {}; };
 let clock_ = 1.8e12; const every = [], setInterval = fn => every.push(fn), pass = ms => { clock_ += ms; every.forEach(fn => fn()); };
@@ -375,7 +378,8 @@ def row(**spots):
 
 def minute(*rows, start="", left=None, flow=None, heard=None, fine=True, n=1000, **more):
     """A complete pulse: the seconds, and if wanted the tenths of the picture and of the Wi-Fi."""
-    out = {"rows": list(rows), "start": start, "names_in": 0, "example_left": left, **more}
+    out = {"rows": list(rows), "start": start, "names_in": 0, "example_left": left,
+           "record_left": None, **more}
     if flow is not None:
         out["flow"] = {"n": n, "ms": 100, "rows": flow}
     if heard is not None:
@@ -601,7 +605,7 @@ def test_on_a_read_only_page_nothing_is_asked_and_the_way_is_named(page):
         send({ ...D.views.never, ended: "left" }); await settle();
         const said = [at("chip").words()];
         send(D.views.saving); pulse(D.minute);
-        said.push(at("chip").words(), el.all().filter(n => n.tag === "button").length,
+        said.push(at("chip").words(), el.all().filter(n => n.tag === "button" && !at("choices").all().includes(n)).length,
           at("examples").words().includes("42 seconds left"), asked);
         return said;""", minute=minute(row(), left=42))
     assert out == ["This dashboard is read-only. Start the picture on the front panel, then it "

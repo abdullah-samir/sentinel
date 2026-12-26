@@ -41,7 +41,7 @@
     <div class="air-show" data-rec="choices"></div>
     <p class="rec-busy"><b data-rec="busy"></b> <span data-rec="busyof"></span></p>
     <p class="rec-under" data-rec="under" aria-live="off"></p>
-    <canvas class="rec-small" data-rec="small" aria-hidden="true"></canvas>
+    <div class="rec-over" aria-hidden="true"><canvas class="rec-small" data-rec="small"></canvas><i data-rec="window" hidden></i></div>
     <div class="rec-stage" data-rec="stage">
       <canvas tabindex="0" role="img" data-rec="big" aria-label="Every look of this recording: time to the right, MHz upwards. Arrow keys move, plus and minus zoom, 0 shows all of it. {{ study.sentence if study }}"></canvas>
       <div data-rec="marks"></div>
@@ -131,9 +131,9 @@
   {% if compared.rows %}
   <p class="rec-legend">{% for name in compared.names %}<span><i class="{{ 'this' if loop.index0 == compared.this else 'other' }}"></i> {{ 'Before' if loop.first else 'After' }}: {{ name }}{{ ' (this one)' if loop.index0 == compared.this }}</span>{% endfor %}</p>
   <table class="rec-table rec-pair">
-    <thead><tr><th>Channel</th><th class="wide">Busy <small>(the line ends at {{ compared.top }})</small></th><th>Before</th><th>After</th><th></th></tr></thead>
+    <thead><tr><th>Channel</th><th class="wide">Busy <small>(the line ends at {{ compared.top }})</small></th><th class="num">Before</th><th class="num">After</th><th></th></tr></thead>
     <tbody>{% for r in compared.rows %}
-      <tr><th scope="row">{{ r.channel }}{{ ', yours' if r.channel == rec.own }}</th><td class="wide">{{ parts.bar(r.wide[0], 'this' if compared.this == 0 else 'other') }}{{ parts.bar(r.wide[1], 'this' if compared.this == 1 else 'other') }}</td><td class="num">{{ r.words[0] }}</td><td class="num">{{ r.words[1] }}</td><td>{{ r.word }}</td></tr>{% endfor %}
+      <tr><th scope="row">{{ r.channel }}{{ ', yours' if r.channel == rec.own }}</th><td class="wide">{{ parts.bar(r.wide[0], 'this' if compared.this == 0 else 'other') }}{{ parts.bar(r.wide[1], 'this' if compared.this == 1 else 'other') }}</td><td class="num">{{ r.words[0] }}</td><td class="num">{{ r.words[1] }}</td><td class="word">{{ r.word }}</td></tr>{% endfor %}
     </tbody>
   </table>
   <p class="r-note">"Busier" and "calmer" stand only where the difference is clear. The rest can be chance.</p>

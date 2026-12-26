@@ -6,14 +6,15 @@
 .rec{overflow-wrap:anywhere} .rec h1{margin-bottom:4px} .rec-back{margin:0 0 6px;font-size:13px} .rec-facts{margin:0 0 16px;font-size:14px}
 .rec-said p{margin:6px 0 0} .rec-said .rec-line{margin:0 0 10px;font-size:22px}
 .rec-line{font:500 18px/1.35 var(--font-display);margin:12px 0 6px}
-.rec-part{scroll-margin-top:16px} .rec-part>p:first-of-type{margin-top:0}
+.rec-part{scroll-margin-top:16px} .rec-part>h2+p{margin-top:0}
 .rec-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 
 /* The picture. Its height is set by recording.js; until then it already has one. */
 .rec-busy{margin:10px 0 0;min-height:23px;font-size:14px;color:var(--ink-dim)} .rec-busy b{color:var(--ink);font-weight:600}
 .rec-under{margin:4px 0 6px;min-height:40px;font-size:13px;line-height:20px;color:var(--ink-dim);font-variant-numeric:tabular-nums}
 .rec canvas{display:block;width:100%}
-.rec-small{height:44px;border-radius:6px;cursor:crosshair;touch-action:pan-y}
+.rec-over{position:relative;overflow:hidden} .rec-small{height:44px;cursor:crosshair;touch-action:pan-y}
+.rec-over i{position:absolute;top:0;bottom:0;border:2px solid var(--cyan);border-radius:4px;box-shadow:0 0 0 2000px rgba(13,18,29,.62);pointer-events:none}
 .rec-stage{position:relative;margin-top:8px;user-select:none;-webkit-user-select:none}
 .rec-stage canvas{height:520px;touch-action:pan-y;cursor:grab;border-radius:6px} .rec-stage canvas.held{cursor:grabbing} .rec-stage canvas.along{cursor:row-resize}
 .rec-stage canvas:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -27,21 +28,22 @@
 .rec-list{list-style:none;margin:0;padding:0;font-size:14px} .rec-list li{padding:8px 0;border-top:1px solid var(--hairline)} .rec-list li:first-child{border-top:0}
 .rec-list .when{color:var(--ink-dim)} .rec-list b{font-weight:600}
 .rec-at{padding:3px 9px;border:1px solid var(--border-strong);border-radius:8px;background:none;color:var(--cyan);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap} .rec-at:hover,.rec-at:focus-visible{border-color:var(--cyan);outline:none}
-.rec-events .rec-at{min-width:52px;margin-right:6px;font-variant-numeric:tabular-nums}
+.rec-events li{display:flex;gap:12px;align-items:baseline} .rec-events .rec-at{flex:none;min-width:52px;font-variant-numeric:tabular-nums}
 .rec-files .btn{min-width:150px;margin-right:10px;justify-content:center}
 
 /* Bars: a table, so that every number can be read without them. This recording has the colour of
    the network devices, the other one that of the computers: told apart by everybody. */
 .rec-table{width:100%;border-collapse:collapse;font-size:13.5px}
-.rec-table th,.rec-table td{padding:5px 10px 5px 0;border:0;border-top:1px solid var(--hairline);text-align:left;font-weight:400;vertical-align:middle;text-transform:none;letter-spacing:0;color:var(--ink);background:none}
+.rec-table th,.rec-table td{font-size:inherit;padding:5px 10px 5px 0;border:0;border-top:1px solid var(--hairline);text-align:left;font-weight:400;vertical-align:middle;text-transform:none;letter-spacing:0;color:var(--ink);background:none}
 .rec-table thead th{border-top:0;color:var(--muted);font-size:12px} .rec-table small{color:var(--muted);font-size:12px}
-.rec-table .wide{width:46%} .rec-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums} .rec-table tbody th{white-space:nowrap}
+.rec-table .wide{width:46%;min-width:64px} .rec-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums} .rec-table tbody th,.rec-table .word{white-space:nowrap} .rec-who{table-layout:fixed} .rec-who tbody th{white-space:normal} .rec-who th:first-child{width:36%} .rec-table.rec-who .wide{width:30%} .rec-table thead .num{white-space:normal}
 .rec-table .calmest th{font-weight:600} .rec-table .calmest small{color:var(--ok);font-weight:500}
 .rec-bar{display:block;width:100%;height:10px} .rec-bar .track{fill:var(--surface-3)} .rec-bar .fill{fill:var(--kind-network)}
 .rest .rec-bar .fill{fill:var(--surface-4)} .rec-bar.other .fill,.rec-legend .other{fill:var(--kind-computers);background:var(--kind-computers)}
 .rec-pair .rec-bar{height:7px} .rec-pair .rec-bar+.rec-bar{margin-top:2px}
 .rec-legend{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:13px;color:var(--ink-dim)} .rec-legend i{display:inline-block;width:14px;height:9px;border-radius:2px;background:var(--kind-network)}
 .rec-against{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center} .rec-against label{flex:1 1 100%;font-size:14px;color:var(--ink-dim)} .rec-against select{max-width:100%;flex:0 1 340px}
+.rec-against+.rec-line{margin-top:18px}
 .rec-told{min-height:22px;margin:8px 0 0;font-size:14px;color:var(--warn)}
 
 @media (max-width:900px){.rec-two{grid-template-columns:minmax(0,1fr);gap:0}}

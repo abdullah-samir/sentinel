@@ -65,7 +65,12 @@ def recording(seconds: float = 60, *, each: float = .1, seed: int = 1, download:
                                "short": "Bluetooth", "lo": 2402, "hi": 2480})):
         if span:
             names.append({**new, "from_ms": round(1000 * span[0]), "to_ms": round(1000 * span[1])})
-    air = {"channel": 6, "seconds": [], "own": []} if adapter else None
+    air = {"channel": 6, "from_ms": 900, "to_ms": round(1000 * seconds), "why": "", "points": 3,
+           "senders": [{"key": "02:00:00:00:00:20", "name": "camera"},
+                       {"key": "02:00:00:00:00:30", "name": "lamp"}],
+           "seconds": [[s, [[0, dice.randint(40, 60), 60000, dice.randint(90000, 150000), 0],
+                            [1, 2, 200, 4000, 0], [-1, 30, 20000, 90000, 1]]]
+                       for s in range(1, int(seconds))]} if adapter else None
     return {"v": 1, "id": rec_id, "name": name, "at": AT, "seconds": seconds, "own_channel": 6,
             "mode": "r", "first": FIRST, "channels": CHANNELS, "fast": round(1 / each, 1),
             "rows": rows, "heard": heard, "names": names, "air": air, "note": "",

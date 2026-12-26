@@ -7,7 +7,7 @@
 {% macro place(at, press) %}{% if at %}{% if press %}<button class="rec-at" type="button" data-show="{{ at }}">{{ at | replace('-', ' to ') }} MHz</button>{% else %}<span class="rec-at">{{ at | replace('-', ' to ') }} MHz</span>{% endif %}{% endif %}{% endmacro %}
 
 {% macro channels(bars, rows) %}<table class="rec-table">
-  <thead><tr><th>Channel</th><th class="wide">Busy <small>(the line ends at {{ bars.top }})</small></th><th></th><th>Busiest second</th></tr></thead>
+  <thead><tr><th>Channel</th><th class="wide">Busy <small>(the line ends at {{ bars.top }})</small></th><th></th><th class="num">Busiest second</th></tr></thead>
   <tbody>{% for r in rows %}
     <tr{% if r.calmest %} class="calmest"{% endif %}><th scope="row">{{ r.channel }}{{ ', yours' if r.own }}{% if r.calmest %} <small>calmest</small>{% endif %}</th><td class="wide">{{ bar(r.wide) }}</td><td class="num">{{ r.words }}</td><td class="num">{{ r.worst }}</td></tr>{% endfor %}
   </tbody>
@@ -21,8 +21,8 @@
   <li>{{ r.words }} {{ place(r.at, press) }}</li>{% endfor %}
 </ul>{% endmacro %}
 
-{% macro users(air) %}<table class="rec-table">
-  <thead><tr><th>Who</th><th class="wide">Share of the time</th><th></th><th>Frames</th></tr></thead>
+{% macro users(air) %}<table class="rec-table rec-who">
+  <thead><tr><th>Who</th><th class="wide">Share of the time</th><th></th><th class="num">Frames</th></tr></thead>
   <tbody>{% for r in air.rows %}
     <tr{% if r.kind %} class="{{ r.kind }}"{% endif %}><th scope="row">{{ r.name }}</th><td class="wide">{{ bar(r.wide) }}</td><td class="num">{{ r.words }}</td><td class="num">{{ r.frames }}</td></tr>{% endfor %}
   </tbody>

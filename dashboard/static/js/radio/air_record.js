@@ -47,11 +47,13 @@
       at.closerstart.disabled = busy || !can.free || !ch;
       R.text(at.closerleft, c && D.count(c.left) !== null ? clock(c.left) + " left" : "");
     }
-    R.text(at.closerwhy, can.why || (R.readonly ? "" : "The adapter cannot be used now."));
-    show(at.closerwhy, !c && !can.free && !!at.closerwhy.textContent);
+    R.text(at.closerwhy, can.why || "");         /* why it is not possible, or why the last one ended */
+    show(at.closerwhy, !c && !!can.why);
     show(at.closernow, !!c);
     if (!c) return;
     paintWho(c);
+    R.text(at.points, D.count(c.points) ? c.points + " access point" + (c.points === 1 ? "" : "s") + " of others heard on this channel." : "");
+    R.text(at.closernote, c.listens === false ? "The adapter begins to listen." : c.note);
     [share, frames].forEach(function (g) { g.take(flow(), performance.now()); if (g.fit()) g.draw(performance.now(), 0); });
     tellCloser();
   }
@@ -201,10 +203,10 @@
       at.closerstop.addEventListener("click", function () { ask("closer_stop", {}); });
       at.stop.addEventListener("click", function () { ask("record_stop", {}); });
       at.begin.addEventListener("submit", function (e) {
-        var minutes = 1;
+        var minutes = 1, near = !!at.adapter.checked;
         e.preventDefault();
         R.each(at.begin.querySelectorAll("input"), function (box) { if (box.type === "radio" && box.checked) minutes = +box.value; });
-        ask("record", { minutes: minutes, adapter: at.adapter.checked, channel: at.adapter.checked ? channel() : null, name: at.name.value.trim() })
+        ask("record", { minutes: minutes, adapter: near, channel: near ? channel() : null, name: at.name.value.trim() })
           .then(function (a) { if (a.ok) at.name.value = ""; });
       });
     },

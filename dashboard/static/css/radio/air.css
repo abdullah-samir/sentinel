@@ -57,11 +57,11 @@
 .air-who{list-style:none;margin:0;padding:0;max-width:620px;font-size:13.5px} .air-who li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 62px;gap:10px;align-items:center;padding:5px 0}
 .air-who i{height:10px;border-radius:0 4px 4px 0;background:var(--surface-3)} .air-who i b{display:block;height:100%;min-width:1px;border-radius:0 4px 4px 0;background:var(--cyan)} .air-who .rest b{background:var(--surface-4)}
 .air-who span:last-child{text-align:right;font-variant-numeric:tabular-nums}
-.air-long{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;padding:0;border:0} .air-long legend{padding:0;margin-bottom:6px;font-size:13px;color:var(--ink-dim)}
+.air-long{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .air-long input{position:absolute;opacity:0;width:1px;height:1px} .air-long label{position:relative} .air-long span{display:inline-flex;align-items:center;min-height:36px;padding:5px 14px;border:1px solid var(--border-strong);border-radius:var(--r-pill);background:var(--surface-3);color:var(--ink-dim);font-size:13.5px;cursor:pointer}
 .air-long input:checked+span{border-color:var(--cyan);background:var(--glow-soft);color:var(--ink);font-weight:600} .air-long input:focus-visible+span{box-shadow:0 0 0 3px var(--glow-soft)}
 .air-tick{display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--ink-dim)} .air-tick input{flex:none;width:18px;height:18px;margin:2px 0 0}
-.air-name{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink-dim)} .air-name input{width:min(240px,100%)}
+.air-name{display:flex;white-space:nowrap;gap:8px;align-items:center;font-size:14px;color:var(--ink-dim)} .air-name input{width:min(240px,100%)}
 .air-runs{margin:0 0 8px} .air-red{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--danger)}
 .air-recs{margin-top:12px} .air-recs b{font-size:15px} .air-recs p{flex:1 1 100%;margin:0;font-size:13.5px;color:var(--ink-dim)} .air-recs .air-name{flex:1 1 100%;margin-top:6px}
 .air-get summary{list-style:none} .air-get summary::-webkit-details-marker{display:none} .air-get[open]{flex:1 1 100%;order:9} .air-get div{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 0 2px;font-size:14px}
