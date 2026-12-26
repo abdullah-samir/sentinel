@@ -21,7 +21,7 @@ from display.radio_ears import EarsPanel
 from display.radio_parts import RadioSheet
 from tests.display.fakes import Rig
 from tests.radio import simboard as sim
-from tests.radio.helpers import Lab
+from tests.radio.helpers import Lab, home
 from tests.radio.test_ears_live import long_tap
 
 RUNS = [name for name, v in made.STATES.items() if v.get("ears")]      # the feature runs
@@ -435,6 +435,21 @@ def test_with_the_addition_the_number_stands_there_without_a_key(tmp_path):
     lab.run(2)
     names, words = _sheet(lab)
     assert names[:3] == ["result", "check", "note"] and "best" in words
+
+
+def test_a_check_beside_a_board_on_the_wrong_channel_shows_its_number(tmp_path):
+    lab = _lab(tmp_path, addition=True).run(65)
+    lab.home = home(channel=11)
+    lab.air.move_channel(11)
+    lab.run(60)
+    lab.tap, lab.hold = long_tap(lab, .8), {"adapter ears"}
+    assert lab.ask("ears", "compare").ok
+    lab.finish("adapter ears")
+    lab.run(2)
+    names, words = _sheet(lab)
+    assert names[:3] == ["case", "check", "result"] and "others" not in names
+    assert "Wrong channel" in words and "USB adapter" in words
+    assert str(lab.view("ears")["ears"][1]["of100"]) in words
 
 
 def test_stopped_and_without_an_adapter(tmp_path):

@@ -91,8 +91,12 @@ class EarsPanel(RadioPart):
             if len(both) - len(said) <= SHORT_WHY and len(_lines(both)) <= LINES:
                 said, why = both, []
             top = [_number(main, _when(main, clock.now), _level(v, main), said)]
-        else:
+        else:                               # the check of one ear stands below the reason
             top, why = why[:1], why[1:]
+            keys = [r.get("key") for r in rows]
+            fresh = [_counted(e, small=str(e.get("small") or "")) for e in ears
+                     if e.get("key") in keys and _of_100(e) is not None]
+            note = [_heard("result", fresh), *note] if fresh else note
         action = [] if m.readonly else [self._action(v, m, clock, check, bool(rows))]
         return [*top, *action, *note, *why, *_radios(v, ears), *_others(ears, shown),
                 *_small_print(ears), parts.text("how", HOW)]
