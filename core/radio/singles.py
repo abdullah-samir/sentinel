@@ -14,8 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from core import esp_link
 
 MANY = 10
-WITHIN = 5.0                               # seconds; what is further apart is not one look. Ten take
-#                                            1.4 s in the air of an evening, 3.5 s when much is on
+WITHIN = 5.0                               # seconds; what is further apart is not one look. Ten
+#                                            take 1.4 s in the air of an evening, up to 3.5 s
 
 
 class Singles:

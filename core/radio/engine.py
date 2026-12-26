@@ -566,6 +566,8 @@ class Engine:
         self.board.frame(frame)
         if isinstance(self.said, protocol.Roster):
             self._guard(self.presence.feed, self.said, mono)
+        elif isinstance(self.said, protocol.Proof) and self.said.part == self.said.of - 1:
+            self._quiet_line = 0.0                     # that was all of it: the line is free
         self._guard(self.diary.frame, frame, at)
         for p in self.parts.values():
             self._run(p, "frame", frame, at)

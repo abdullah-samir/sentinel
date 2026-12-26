@@ -20,7 +20,7 @@ from core.radio.air_rules import Block, Label, Row
 EARLY, SHORT = 4, 6                        # split rows from which on a patch can be suspected, and
 #                                            how many of the newest are looked at for it
 MOST = 18                                  # whole rows for one answer
-CLEAR = .45                                # so even that one judgement is enough, else two must agree
+CLEAR = .45                                # an even beat needs one judgement, any other answer two
 PAUSE = 5                                  # so many of them without the patch, and the look rests:
 #                                            an oven at half power is off for seconds
 KEPT = 60.0                                # seconds: so long an answer holds at least, and so long
@@ -118,7 +118,7 @@ class Closer:
         if len(self._rows) >= air_rules.MIN_ROWS and len(self._rows) % 2 == 0:
             self._vote(known, model)
         yes = sum(a.oven is not None for a in self._votes)
-        clear = bool(yes) and (self._votes[-1].beat or 1.0) <= CLEAR
+        clear = any(a.oven is not None and (a.beat or 1.0) <= CLEAR for a in self._votes)
         if not clear and max(yes, len(self._votes) - yes) < 2 and len(self._rows) < MOST:
             return None
         oven = clear or yes >= 2
