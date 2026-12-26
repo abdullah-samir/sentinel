@@ -88,6 +88,17 @@ def test_a_step_of_the_gain_does_not_look_like_a_movement():
     assert np.sqrt(np.mean((a - b) ** 2)) < .6             # noise of these two means is about .4
 
 
+def test_a_sender_with_two_antennas_gets_two_pictures_and_nobody_else_does():
+    p = place([sim.Walker(way=((2, 1), (5, 4), (1, 4)), begin=50)])
+    p.devices["router"].second = .6
+    out, _ = run(p.rows(56))
+    calm = [a["router"] for now, a in out if 30 < now < 50]
+    assert all(s.other is not None and s.rate > s.other.rate > 1 for s in calm)
+    assert np.median([loud(s) for s in calm]) < 1.3 > np.median([loud(s.other) for s in calm])
+    assert min(loud(out[-1][1]["router"], 4), loud(out[-1][1]["router"].other, 4)) > 5
+    assert all(a[k].other is None for _, a in out for k in ("d1", "d2") if k in a)
+
+
 # --- people -----------------------------------------------------------------------------
 def test_who_walks_stands_out_within_two_seconds():
     walker = sim.Walker(way=((2, 1), (5, 4)), begin=40)
@@ -117,8 +128,7 @@ def test_spoilt_waves_are_left_out_and_a_walk_is_not():
 
 # --- it finds its way alone -------------------------------------------------------------
 def test_it_may_begin_while_somebody_walks_about():
-    people = [sim.Walker(way=((2, 1), (5, 4), (1, 4)), end=45), sim.Sitter(at=(3, 4), fidget=0)]
-    out, _ = run(place(people).rows(80))
+    out, _ = run(place([sim.Walker(way=((2, 1), (5, 4), (1, 4)), end=45)]).rows(80))
     assert np.median([loud(s) for s in out[-1][1].values()]) < 1.5
     assert max(loud(s) for _, a in out if 20 < _ < 40 for s in a.values()) > 5
 

@@ -7,36 +7,43 @@ What the chip measures on carrier ``k`` at the moment ``t`` is
 
 ``S`` is the still room. Phase and delay are new in every frame, because sender and board have
 clocks of their own, and the gain jumps. This file takes out, one after the other, everything that
-is not movement, and measures how large the rest is when nothing moves. No number in here was
-tuned at a place: what depends on the place, the devices or the board is learned while it runs.
+is not movement, and measures how large the rest is when nothing moves. What depends on the place,
+the devices or the board is learned while it runs, all the time.
 
-1. **Gain.** The two gain bytes give the strength back. What a step of the gain does besides (a small
-   fault, a ripple over the carriers) is learned for all lines together, because it is the same
-   chip: from three waves in a row of which only the middle one has another gain (:class:`Gains`).
-   A chip that does not tell its gain: every wave is made equally strong.
+1. **Gain.** The chip makes every frame equally strong and tells in two bytes how much it took for that.
+   They give the strength back. What a step of the gain does besides (a small fault, a ripple over
+   the carriers) is learned for all lines together, because it is the same chip: from three waves
+   in a row of which only the middle one has another gain (:class:`Gains`). A chip that does not
+   tell its gain: every wave is made equally strong, and what changes all carriers alike is lost.
 2. **Phase and delay** are fitted to the line's own still picture (:func:`fit`). Of 104 numbers the fit
-   costs two.
+   costs two. (Ratios between carriers do the same without a picture; on recordings of real boards
+   both came out alike, and the fit keeps the common strength.)
 3. **The still picture** is the geometric median of the last minutes, newer moments counting more.
    Half of them may be spoilt by people who walk about, it stays the room's. When something was
    moved, the new state has the majority after half a minute; when nothing fits any more (the box
    was carried away), it begins again at once.
+   A sender with two antennas has **two pictures**: the sign between its antennas changes by chance
+   from frame to frame. Where the waves of a line form two heaps and jump between them without
+   memory, each heap gets a picture and a stream of its own (:func:`heaps`). A person never does
+   that. (T. Kim, data set RippleSign, 2026.)
 4. **Spoilt waves** (another frame on top) are rough over the carriers. A movement never is: a way
    over a body that is 60 m longer still turns the phase by only 22 degrees from one carrier to
-   the next.
+   the next. For the same reason the rough part of any wave is noise, also while people walk
+   about: that is how large the noise is supposed to be until calm air tells it better.
 5. **Noise** from three neighbours in a row: how far the middle one lies from the straight line between
    the two others (Gasser, Sroka and Jennen-Steinmetz 1986). Slow changes, a breath also, hardly
-   count there. Only the calmest stretches of the last minutes are learned from, and as long as
-   none was really calm, no more noise is believed in than such a receiver can have. The noise is
-   not the same in all directions of the 104 numbers: with its covariance the streams are made
-   *white* (as the minimum noise fraction of Green et al. 1988 does with pictures), so that chance
-   alone gives 1 in every direction, and what is louder than chance stands out.
+   count there. Only the calmest stretches of the last minutes are learned from, and at first
+   only when they are hardly louder than their rough part. The noise is not the same in all
+   directions of the 104 numbers: with its covariance the streams are made *white* (as the minimum
+   noise fraction of Green et al. 1988 does with pictures), so that chance alone gives 1 in every
+   direction, and what is louder than chance stands out.
 """
 from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
-from typing import Deque, Dict, Iterable, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, replace
+from typing import Deque, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -47,71 +54,85 @@ QUICK_S, SLOW_S, SLOW_HZ = 8.0, 128.0, 8   # what a stream remembers
 SLOTS = int(SLOW_S * SLOW_HZ)
 
 NEWER_S = 40.0                             # the still picture: a moment so old counts a third
+PICTURE_OF = 128                           # moments are enough for it
 LEARN_AT = (1.0, 2.0, 4.0, 8.0, 15.0)      # seconds after the beginning, then every ...
 LEARN_S = 30.0
-PICTURE_OF = 128                           # moments are enough for a picture
 STEP = 2.0                                 # sigmas: so far from the old picture is another room
+HEAPS_N, HEAP_N, APART = 40, 6, 3.5        # two pictures: of so many waves, each heap at least so
+OTHER = .2                                 # many, so many sigmas from the middle between them,
+#                                            and so much of a wave another one. Less is just noise
+#                                            in one direction, which the white streams leave out
 AWAY, AWAY_S, AWAY_N = .3, 3.0, 6          # this share fits no more, for so long: begin again
+
+UNSURE, UNSURE_S = 3.0, 120.0              # noise at most so many times its rough part; so long
+EVEN_N = 8                                 # ... or until so many pieces were equally loud
 CALM_S = 300.0                             # the calmest tenth of so many seconds is the noise
-BLOCK_S, BLOCK_N, BLOCK_MAX_S = 4.0, 12, 12.0
 CALM = 1.3                                 # times the calmest tenth: still calm
+BLOCK_S, BLOCK_N = 4.0, 12                 # it is looked at in pieces of so many seconds, waves
 MEMORY = 6000                              # waves that the noise remembers
-ROUND = 1 / 12                             # variance of rounding to whole numbers
-HEAT = -95.0                               # dBm: heat of a receiver for 20 MHz, 6 dB above theory
-EACH = .015                                # of the strength: a first guess of its other noise ...
-UNSURE, UNSURE_S = 3.0, 120.0              # ... at first at most so many times that; for so long
 SPOILT, SPOILT_OF = 3.0, 60                # times the usual roughness, that of so many waves
+ALONE_S = 60.0                             # so long unused, and a second picture is forgotten
 GONE_S = 600.0                             # so long silent, and a line is forgotten
 
 _ONE = np.flatnonzero(np.diff(NUMBER) == 1)    # carriers whose right neighbour is the next one
 _MIDST = np.flatnonzero(NUMBER[2:] - NUMBER[:-2] == 2) + 1     # ... and who has two such ones
 _K2 = NUMBER * NUMBER
+_BITS = 20 * math.log10(2)                 # dB: one bit
 
 
 # --- 1. the gain ------------------------------------------------------------------------
 class Gains:
-    """What each step of the analog gain does to a wave besides making it stronger: one complex
-    number for each carrier, the same for all lines."""
+    """What the receiver does to a wave when it changes its gain. The same for all lines."""
 
     def __init__(self) -> None:
-        self._fault = np.zeros((256, CARRIERS), np.complex64)      # as a logarithm
+        self._fault = np.zeros((256, CARRIERS), np.complex64)      # of each analog step: logarithm
         self._seen = np.zeros(256)
+        self._bit = [0.0, 0.0]             # steps of just one bit; steps nearly as large
 
     def level(self, agc: np.ndarray, fft: np.ndarray, y: np.ndarray) -> np.ndarray:
-        """The waves without their gain. ``agc`` below 0: the chip did not tell it."""
+        """The waves without their gain. ``agc`` below 0: the chip did not tell it. The analog
+        gain counts whole dB, the digital one quarters."""
         told = agc >= 0
-        out = np.empty_like(y)
-        if told.any():
-            a = agc[told]
-            sure = (self._seen[a] / (self._seen[a] + 8))[:, None]
-            out[told] = y[told] * np.exp(-math.log(10) / 20 * (a + fft[told] / 4)[:, None]
-                                         - sure * self._fault[a])
-        if not told.all():
-            z = y[~told]
-            out[~told] = z / np.sqrt(np.mean(np.abs(z) ** 2, axis=1, keepdims=True) + 1e-9)
-        return out
+        less = np.where(told, 10 ** (-(agc + fft / 4) / 20),
+                        1 / np.sqrt(np.mean(y.real ** 2 + y.imag ** 2, axis=1) + 1e-9))
+        a = np.where(told, agc, 0)
+        sure = np.where(told, self._seen[a] / (self._seen[a] + 8), 0)
+        return (y * (less[:, None] * np.exp(-sure[:, None] * self._fault[a]))).astype(np.complex64)
+
+    def bits(self, steps: np.ndarray) -> None:
+        """``steps``: changes of the strength from one wave to the next, in dB. Some receivers
+        shift their numbers by one bit now and then and do not tell it. Then steps of just 6.02 dB
+        are far more frequent than those a bit smaller or larger, which only movements make."""
+        off = np.abs(np.abs(steps) - _BITS)
+        self._bit = [.999 ** len(steps) * n + m for n, m in zip(
+            self._bit, (np.count_nonzero(off < .5), np.count_nonzero((off > 1) & (off < 2))))]
+
+    @property
+    def shifts(self) -> bool:
+        return self._bit[0] > 10 + 3 * self._bit[1]
 
     def learn(self, agc: np.ndarray, a: np.ndarray) -> None:
         """``a``: waves of one line that follow each other, fitted to one picture. Where only the
-        middle one of three has another gain, what it has beside the others is the gain's."""
-        i = np.flatnonzero((agc[:-2] == agc[2:]) & (agc[1:-1] != agc[2:]) & (agc[1:-1] >= 0)
-                           & (agc[2:] >= 0))
-        for j in i:
-            beside = (a[j] + a[j + 2]) / 2
+        middle one of three has another gain, what it has beside the others is the gain's: a
+        movement changes the gain, too, but as often to one side as to the other."""
+        middle = np.flatnonzero((agc[:-2] == agc[2:]) & (agc[1:-1] != agc[2:]) & (agc[1:-1] >= 0)
+                                & (agc[2:] >= 0)) + 1
+        for j in middle:
+            beside = (a[j - 1] + a[j + 1]) / 2
             strong = np.abs(beside) > .3 * np.mean(np.abs(beside))
-            ratio = np.where(strong, a[j + 1] / np.where(strong, beside, 1), 1)
-            if not np.all(np.abs(ratio[strong] - 1) < .7):
+            ratio = np.where(strong, a[j] / np.where(strong, beside, 1), 1)
+            if np.any(np.abs(ratio - 1) > .7):
                 continue                                          # a movement, or spoilt
-            much, middle, outer = np.log(ratio), agc[j + 1], agc[j]
-            for s, sign in ((middle, 1), (outer, -1)):
-                self._seen[s] += 1
-                self._fault[s] += sign * much / 2 * max(.004, 1 / (1 + self._seen[s]))
+            much = np.log(ratio) / 2
+            for state, sign in ((agc[j], 1), (agc[j - 1], -1)):
+                self._seen[state] += 1
+                self._fault[state] += sign * much * max(.004, 1 / (1 + self._seen[state]))
 
 
 # --- 2. phase and delay -----------------------------------------------------------------
 def fit(y: np.ndarray, still: np.ndarray) -> np.ndarray:
-    """Turns every wave (rows x carriers) so that it lies as close as possible to ``still``: least
-    squares over one phase and one delay for each of them."""
+    """Turns every wave (rows x carriers) so that it lies as close as possible to ``still`` (one
+    picture, or one for each row): least squares over one phase and one delay for each of them."""
     p = y * still.conj()
     slope = np.angle(np.sum(p[:, _ONE + 1] * p[:, _ONE].conj(), axis=1))
     p = p * np.exp(-1j * slope[:, None] * NUMBER)
@@ -130,18 +151,19 @@ def fit(y: np.ndarray, still: np.ndarray) -> np.ndarray:
 
 def misfit(a: np.ndarray, still: np.ndarray) -> np.ndarray:
     """The share of each fitted wave that the still picture does not explain, 0 to 1."""
-    both = np.abs(a @ still.conj()) ** 2
-    return 1 - both / np.maximum(np.sum(np.abs(a) ** 2, axis=1) * np.sum(np.abs(still) ** 2), 1e-30)
+    both = np.abs(np.sum(a * still.conj(), axis=-1)) ** 2
+    each = np.sum(np.abs(a) ** 2, axis=-1) * np.sum(np.abs(still) ** 2, axis=-1)
+    return 1 - both / np.maximum(each, 1e-30)
 
 
 # --- 3. the still picture ---------------------------------------------------------------
 def picture(a: np.ndarray, weight: np.ndarray, begin: Optional[np.ndarray] = None) -> np.ndarray:
     """The geometric median of waves that need not be fitted to each other yet."""
     if begin is None:                                             # the wave most like all others
-        some = a[np.linspace(0, len(a) - 1, min(len(a), 24)).astype(int)]
+        some = a[np.linspace(0, len(a) - 1, min(len(a), 9)).astype(int)]
         begin = some[np.argmin([np.sum(misfit(fit(some, s), s)) for s in some])]
     still = begin
-    for _ in range(5):
+    for _ in range(4):
         a = fit(a, still)
         far = np.sqrt(np.sum(np.abs(a - still) ** 2, axis=1))
         w = weight / np.maximum(far, .05 * np.median(far) + 1e-9)
@@ -149,11 +171,43 @@ def picture(a: np.ndarray, weight: np.ndarray, begin: Optional[np.ndarray] = Non
     return still
 
 
+def heaps(a: np.ndarray, still: np.ndarray, agc: np.ndarray) -> Optional[np.ndarray]:
+    """Do these waves (in the order of time) form two heaps, and do they jump between them without
+    memory? Then which one belongs to the second heap. What goes with the gain is the receiver's
+    own and does not count."""
+    n, r = len(a), a - still
+    if n < HEAPS_N:
+        return None
+    r = np.concatenate([r.real, r.imag], axis=1)
+    for state in np.unique(agc):
+        r[agc == state] -= r[agc == state].mean(axis=0)
+    way = r[np.argmax(np.sum(r * r, axis=1))]                     # the direction of most change
+    for _ in range(8):
+        way = (r @ way) @ r
+        way = way / (np.linalg.norm(way) + 1e-30)
+    c = r @ way
+    order = np.sort(c)
+    left, k = np.cumsum(order)[HEAP_N - 1:n - HEAP_N], np.arange(HEAP_N, n - HEAP_N + 1)
+    middle = left / k - (order.sum() - left) / (n - k)            # between the two means
+    best = int(np.argmax(k * (n - k) * middle ** 2))
+    second = c > order[k[best] - 1]
+    within = np.concatenate([c[second] - c[second].mean(), c[~second] - c[~second].mean()])
+    share = np.mean(second)
+    if middle[best] ** 2 < max((2 * APART * np.std(within)) ** 2,
+                               OTHER ** 2 * np.sum(np.abs(still) ** 2)):
+        return None
+    jumps = np.mean(second[1:] != second[:-1])
+    if jumps < share * (1 - share):                                # without memory: twice that
+        return None
+    return second if share < .5 else ~second
+
+
 # --- 4. spoilt ones ---------------------------------------------------------------------
 def rough(change: np.ndarray) -> np.ndarray:
-    """How rough each wave's change is over the carriers."""
+    """How rough each wave's change is over the carriers: the variance that noise alone, new on
+    each carrier, would have on a carrier's strength and on its phase."""
     bent = change[:, _MIDST - 1] - 2 * change[:, _MIDST] + change[:, _MIDST + 1]
-    return np.mean(bent.real ** 2 + bent.imag ** 2, axis=1) / 6
+    return np.mean(bent.real ** 2 + bent.imag ** 2, axis=1) / 12
 
 
 # --- 5. the noise -----------------------------------------------------------------------
@@ -168,72 +222,79 @@ def between(t: np.ndarray, x: np.ndarray) -> np.ndarray:
 
 
 class Noise:
-    """The covariance of one line's noise, from its calmest stretches."""
+    """The covariance of one line's noise, from its calmest stretches.
+
+    A matrix makes the very waves that it was learned from look a little too smooth. So waves teach
+    it only when they have left the quick stream; how large the noise is counts at once."""
 
     def __init__(self) -> None:
         self._sum = np.zeros((CHANNELS, CHANNELS), np.float32)
-        self.n = 0.0                                              # waves that it knows
+        self.n = 0.0                                              # waves that the matrix knows
+        self.each, self._sized = 0.0, 0.0                         # variance of a channel, waves
         self._blocks: Deque[Tuple[float, float]] = deque()
-        self._wait: List[np.ndarray] = []
+        self._young: Deque[Tuple[float, np.ndarray]] = deque()
         self._begun: Optional[float] = None
-        self._since = 0.0
         self._used = (0.0, 0.0)                                   # n and size of the last matrix
+        self._over = 1.0                                          # see white()
 
-    def add(self, at: float, rest: np.ndarray, first: float) -> None:
-        """``rest``: from :func:`between`; ``first``: the variance that is supposed before any is
-        measured."""
-        if self._begun is None or at < self._since:
-            self._begun, self._since, self._wait = at, at, []
-        self._wait.append(rest)
-        many, long = sum(map(len, self._wait)), at - self._since
-        if long < BLOCK_S or many < BLOCK_N and long < BLOCK_MAX_S:
-            return
-        r = np.concatenate(self._wait)
-        self._wait, self._since = [], at
-        if len(r) < BLOCK_N // 2:
-            return
-        much = max(float(np.mean(r * r)), first / 20)
+    def add(self, at: float, rest: np.ndarray, first: float, white: np.ndarray) -> None:
+        """``rest``: some seconds, from :func:`between`; ``first``: the variance that is supposed
+        as long as no calm is known; ``white``: the matrix in use."""
+        if self._begun is None:
+            self._begun = at
+        while self._young and at - self._young[0][0] >= QUICK_S:
+            self._learn(self._young.popleft()[1])
+        much = float(np.mean(rest * rest)) + 1e-30
         self._blocks.append((at, much))
         while self._blocks and at - self._blocks[0][0] > CALM_S:
             self._blocks.popleft()
-        calm = float(np.quantile([q for _, q in self._blocks], .1))
-        if much > CALM * calm or much > UNSURE * first and at - self._begun < UNSURE_S:
+        sizes = sorted(q for _, q in self._blocks)
+        calm = sizes[len(sizes) // 10]
+        even = len(sizes) >= EVEN_N and sizes[len(sizes) // 2] < CALM * calm
+        if much > CALM * calm or much > UNSURE * first and not even \
+                and at - self._begun < UNSURE_S:
             return                                                # something moves
-        if self.n and self.each > CALM * CALM * much:
-            self._sum[:], self.n = 0, 0.0                         # that was no calm before
-        keep = min(1.0, MEMORY / (self.n + len(r)))
-        self._sum = self._sum * keep + r.T @ r
-        self.n = self.n * keep + len(r)
+        if self._sized and self.each > CALM * CALM * much:
+            self._sum[:], self.n, self._sized = 0, 0.0, 0.0       # that was no calm before
+            self._young.clear()
+        if self._used[1]:
+            self._over += .2 * (float(np.mean((rest @ white) ** 2)) - 1) * self._over
+        self._sized = min(self._sized + len(rest), MEMORY / 4)
+        self.each += (much - self.each) * len(rest) / self._sized
+        self._young.append((at, rest))
 
-    @property
-    def each(self) -> float:
-        """The variance of a channel on average."""
-        return float(np.trace(self._sum)) / CHANNELS / self.n if self.n else 0.0
+    def _learn(self, rest: np.ndarray) -> None:
+        keep = min(1.0, MEMORY / (self.n + len(rest)))
+        self._sum = self._sum * keep + rest.T @ rest
+        self.n = self.n * keep + len(rest)
 
     def forget(self) -> None:
         """Another place: what is known counts only as a first guess."""
-        if self.n > CHANNELS / 2:
-            self._sum *= CHANNELS / 2 / self.n
-            self.n = CHANNELS / 2
+        less = min(1.0, CHANNELS / 2 / max(1.0, self.n))
+        self._sum, self.n, self._sized = self._sum * less, self.n * less, self._sized * less
         self._blocks.clear()
+        self._young.clear()
 
     @property
     def news(self) -> bool:
         """Does it know so much more than when the streams were made white that they should be
         made anew?"""
         n, each = self._used
-        return self.n > 0 and (n < 3 * CHANNELS and self.n > 2 * n
-                               or not each / CALM < self.each < each * CALM)
+        return n < 3 * CHANNELS and self.n > 2 * n + CHANNELS / 4 \
+            or self._sized > 0 and not each / CALM < self.each < each * CALM
 
     def white(self, first: float) -> Tuple[np.ndarray, np.ndarray]:
         """The matrix that makes the noise 1 in every direction, and the way back. As long as few
-        waves are known, all directions count the same."""
-        each = self.each if self.n else first
+        waves are known, all directions count the same. A matrix learned from few waves fits these
+        better than those that come after it: by how much, the calm stretches after it tell."""
+        each, before = (self.each if self._sized else first), self._used[0]
+        self._over = 1 + max(0.0, self._over - 1) * min(1.0, before / max(1.0, self.n)) \
+            if before else 1.15 if self.n else 1.0
         self._used = (self.n, each)
         value, turn = np.linalg.eigh(
             (self._sum + CHANNELS * each * np.eye(CHANNELS, dtype=np.float32))
             / (self.n + CHANNELS))
-        root = np.sqrt(np.maximum(value, each * 1e-2))
+        root = np.sqrt(np.maximum(value, each * 1e-2) * self._over)
         return ((turn / root) @ turn.T).astype(np.float32), \
             ((turn * root) @ turn.T).astype(np.float32)
 
@@ -259,6 +320,9 @@ class Stream:
     still: np.ndarray                      # the still picture, 52 complex numbers
     _back: np.ndarray
     _slow: "_Slow"
+    other: Optional["Stream"] = None       # of a sender with two antennas: the waves of its second
+    #                                        picture. The same line, the same moments, but another
+    #                                        look at what moves: never mix the two
 
     def slow(self, seconds: float = SLOW_S) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(t, x, n)``: eight a second, evenly. ``n`` waves are in each, 0 marks a gap (x is 0
@@ -303,8 +367,9 @@ class _Slow:
         np.add.at(self.x, i, x[fresh])
 
     def filled(self) -> Tuple[np.ndarray, np.ndarray]:
-        """Indices of the slots with waves, and how old they are in seconds."""
-        i = np.flatnonzero(self.n)
+        """Indices of the slots with waves, the oldest first, and how old they are in seconds."""
+        i = (np.arange(1, SLOTS + 1) + (self.top or 0)) % SLOTS
+        i = i[self.n[i] > 0]
         return i, ((self.top or 0) - i) % SLOTS / SLOW_HZ
 
     def last(self, now: float, seconds: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -328,103 +393,131 @@ class _Line:
         self.a = np.zeros((0, CARRIERS), np.complex64)             # fitted, without the gain
         self.x = np.zeros((0, CHANNELS), np.float32)
         self.agc = np.zeros(0, np.int64)
-        self.rough = np.zeros(0)                                   # of the last waves
         self.slow, self.noise = _Slow(), Noise()
-        self.still: Optional[np.ndarray] = None
+        self.still = np.ones(CARRIERS, np.complex64)
+        self.turned = self.still                                   # its phase alone, to be taken out
         self.white = self.back = np.eye(CHANNELS, dtype=np.float32)
-        self.first = 1.0                                           # variance to begin with
-        self.begun = self.next = self.away = self.learned = 0.0
+        self.first = 1e-30                                         # noise by the rough part ...
+        self.rough: List[float] = []                               # ... of each of the last waves
+        self.strong: Deque[float] = deque(maxlen=20)               # their strength in dB
+        self.last = 0.0                                            # ... of the last one, as told
+        self.begun = self.next = self.away = self.learned = self.looked = 0.0
+        self.heat = self.clear = 0.0
         self.breaks: List[float] = []
         self.good = self.spoilt = 0.0                              # waves, of the last ones
+        self.twin: Optional[_Line] = None                          # the second picture ...
+        self.second = False                                        # ... is this one
 
     # --- waves in -----------------------------------------------------------------------
-    def add(self, t: np.ndarray, y: np.ndarray, agc: np.ndarray, first: np.ndarray,
-            gains: Gains) -> None:
-        """``y``: without the gain; ``first``: the variance that each may have by theory."""
-        order = np.argsort(t, kind="stable")
-        fresh = np.concatenate([[True], np.diff(t[order]) > 1e-5])
-        if len(self.t):
-            fresh &= t[order] > self.t[-1]
-        order = order[fresh]
-        t, y, agc = t[order], y[order], agc[order]
-        if not len(t):
-            return
-        self.first += (float(np.median(first)) - self.first) * (.05 if self.still is not None else 1)
-        if self.still is None:
-            self.begun, self.next = t[0], t[0] + LEARN_AT[0]
-            self.still = picture(y, np.ones(len(y)))
-            self._measure()
-        a = fit(y, self.still)
-        keep = self._clean(a)
-        self.good = .98 ** len(keep) * self.good + keep.sum()
-        self.spoilt = .98 ** len(keep) * self.spoilt + (~keep).sum()
-        if keep.any():
-            self._take(t[keep], a[keep], agc[keep], gains)
+    def begin(self, t: float, y: np.ndarray) -> None:
+        self.begun, self.next, self.looked = t, t + LEARN_AT[0], t
+        still = picture(y, np.ones(len(y)))
+        self._rough(rough(fit(y, still) - still) if len(y) > 2 else rough(y))
+        self._renew(still)
 
-    def _clean(self, a: np.ndarray) -> np.ndarray:
-        """Which waves are not spoilt?"""
-        much = rough(a - self.still)
-        self.rough = np.concatenate([self.rough, much])[-SPOILT_OF:]
-        return much < SPOILT * np.median(self.rough)
+    def _rough(self, much: np.ndarray) -> None:
+        self.rough = (self.rough + much.tolist())[-SPOILT_OF:]
+        self.first = sorted(self.rough)[len(self.rough) // 2] + 1e-30
+
+    def one_bit(self, db: np.ndarray, shifts: bool) -> np.ndarray:
+        """By how many bits are these waves (dB) off the last ones?"""
+        before = sorted(self.strong or db.tolist())
+        usual = before[len(before) // 2]
+        off = np.rint((db - usual) / _BITS)
+        off = np.where(shifts & (np.abs(db - usual - off * _BITS) < 1.0), off, 0)
+        self.strong.extend((db - off * _BITS).tolist())
+        self.last = float(db[-1])
+        return off
+
+    def share(self, t: np.ndarray, y: np.ndarray, a: np.ndarray, agc: np.ndarray,
+              uneven: np.ndarray, strange: np.ndarray, gains: Gains) -> None:
+        """Waves of this line in the order of time: ``y`` as they came, ``a`` fitted to its
+        picture. When it has two, each wave goes to the nearer one."""
+        twin = self.twin
+        if twin is not None and len(twin.t) and t[-1] - twin.t[-1] > ALONE_S:
+            twin = self.twin = None
+        if twin is None:
+            return self.take(t, a, agc, uneven, strange, gains)
+        b = fit(y, twin.still)
+        near = np.sum(np.abs(b - twin.still) ** 2, axis=1) < np.sum(np.abs(a - self.still) ** 2, 1)
+        if near.any():
+            b, still = b[near], twin.still
+            twin.take(t[near], b, agc[near], rough(b - still), misfit(b, still), gains)
+        if not near.all():
+            i = ~near
+            self.take(t[i], a[i], agc[i], uneven[i], strange[i], gains)
+
+    def take(self, t: np.ndarray, a: np.ndarray, agc: np.ndarray, uneven: np.ndarray,
+             strange: np.ndarray, gains: Gains) -> None:
+        """Waves of one picture, fitted to it."""
+        self._rough(uneven)
+        keep = uneven < SPOILT * self.first
+        kept, less = int(np.count_nonzero(keep)), .98 ** len(keep)
+        self.good, self.spoilt = less * self.good + kept, less * self.spoilt + len(keep) - kept
+        if not kept:
+            return
+        if kept < len(keep):
+            t, a, agc, strange = t[keep], a[keep], agc[keep], strange[keep]
+        x = self._channels(a)
+        self.slow.add(t, a, x)
+        old = int(np.searchsorted(self.t, t[-1] - QUICK_S, "right"))
+        self.t, self.agc = np.concatenate([self.t[old:], t]), np.concatenate([self.agc[old:], agc])
+        self.a, self.x = np.concatenate([self.a[old:], a]), np.concatenate([self.x[old:], x])
+        now = float(t[-1])
+        if now - self.looked >= BLOCK_S:
+            self._listen(now, gains)
+        self._watch(t, strange - self.heat > AWAY)
+        if now >= self.next or self.noise.news and now > self.learned + 1:
+            self._learn(now)
 
     def _channels(self, a: np.ndarray) -> np.ndarray:
         """The 104 numbers of each wave, white."""
-        strong = np.abs(self.still)
-        u = a * (self.still.conj() / np.maximum(strong, 1e-9))
-        return np.concatenate([u.real - strong, u.imag], axis=1).astype(np.float32) @ self.white
+        return self._plain(a) @ self.white
 
-    def _take(self, t: np.ndarray, a: np.ndarray, agc: np.ndarray, gains: Gains) -> None:
-        x = self._channels(a)
-        old = min(2, len(self.t))
-        near_t = np.concatenate([self.t[len(self.t) - old:], t])
-        near_a = np.concatenate([self.a[len(self.a) - old:], a])
-        near_agc = np.concatenate([self.agc[len(self.agc) - old:], agc])
-        if len(near_t) >= 3:
-            gains.learn(near_agc, near_a)
-            strong = np.abs(self.still)
-            u = near_a * (self.still.conj() / np.maximum(strong, 1e-9))
-            plain = np.concatenate([u.real, u.imag], axis=1).astype(np.float32)
-            close = near_t[2:] - near_t[:-2] < 2.0
-            if close.any():
-                self.noise.add(float(t[-1]), between(near_t, plain)[close], self.first)
-        self.slow.add(t, a, x)
-        kept = self.t > t[-1] - QUICK_S
-        self.t = np.concatenate([self.t[kept], t])
-        self.a, self.x = np.concatenate([self.a[kept], a]), np.concatenate([self.x[kept], x])
-        self.agc = np.concatenate([self.agc[kept], agc])
-        self._watch(t, a)
-        if t[-1] >= self.next or self.noise.news and t[-1] > self.learned + 1:
-            self._learn(float(t[-1]))
+    def _plain(self, a: np.ndarray) -> np.ndarray:
+        u = a * self.turned
+        return np.concatenate([u.real - np.abs(self.still), u.imag], axis=1).astype(np.float32)
 
     # --- learning -----------------------------------------------------------------------
-    def _watch(self, t: np.ndarray, a: np.ndarray) -> None:
+    def _listen(self, now: float, gains: Gains) -> None:
+        """What do the last seconds teach about the noise and the gain?"""
+        begin = max(0, int(np.searchsorted(self.t, self.looked, "right")) - 2)
+        t, a = self.t[begin:], self.a[begin:]
+        if len(t) < BLOCK_N + 2 and now - self.looked < QUICK_S - .5:
+            return                                                # a slow line: wait for more
+        self.looked = now
+        if len(t) < BLOCK_N // 2 + 2:
+            return
+        gains.learn(self.agc[begin:], a)
+        close = t[2:] - t[:-2] < 2.0
+        if np.count_nonzero(close) >= BLOCK_N // 2:
+            self.noise.add(now, between(t, self._plain(a))[close], self.first, self.white)
+
+    def _watch(self, t: np.ndarray, strange: np.ndarray) -> None:
         """Does the still picture explain anything any more?"""
-        strange = misfit(a, self.still) - self._heat() > AWAY
-        for at, s in zip(t, strange):
-            if not s:
+        for at, odd in zip(t.tolist(), strange.tolist()):
+            if not odd:
                 self.away = 0.0
             elif not self.away:
                 self.away = at
-        if self.away and t[-1] - self.away >= AWAY_S:
-            new = self.t >= self.away
-            if new.sum() >= AWAY_N:
-                self._broke(float(self.away))
-                self.away = 0.0
-                self.noise.forget()
-                self.begun = float(t[-1]) - LEARN_AT[1]
-                self._renew(picture(self.a[new], np.ones(int(new.sum()))))
-                self._later(float(t[-1]))
-
-    def _heat(self) -> float:
-        """The share of a wave that is noise."""
-        noise = CHANNELS * (self.noise.each if self.noise.n else self.first)
-        return noise / (noise + float(np.sum(np.abs(self.still) ** 2)))
+        if not self.away or t[-1] - self.away < AWAY_S:
+            return
+        new = self.t >= self.away
+        if np.count_nonzero(new) >= AWAY_N:
+            self._broke(self.away)
+            self.twin = None
+            self.away, self.begun = 0.0, float(t[-1]) - LEARN_AT[1]
+            self.noise.forget()
+            self._renew(picture(self.a[new], np.ones(np.count_nonzero(new))))
+            self._later(float(t[-1]))
 
     def _learn(self, now: float) -> None:
         """The still picture and the noise anew, and with them all values that are remembered."""
+        if self.twin is None and not self.second:
+            other = heaps(self.a, self.still, self.agc)
+            if other is not None:
+                return self._split(other, now)
         i, age = self.slow.filled()
-        order = np.argsort(-age)
-        i, age = i[order], age[order]
         step = max(1, len(i) // PICTURE_OF)                        # neighbours are put together
         many = np.arange(0, len(i), step)
         n = np.add.reduceat(self.slow.n[i], many)
@@ -434,14 +527,30 @@ class _Line:
         self._note(old, i, now - age)
         self._later(now)
 
+    def _split(self, other: np.ndarray, now: float) -> None:
+        """Two pictures from now on. What was learned of the mixture is worth nothing."""
+        twin = self.twin = _Line(self.line, self.how)
+        twin.second, both = True, (self.t, self.a, self.agc)
+        for line, mine in ((self, ~other), (twin, other)):
+            line.slow, line.noise = _Slow(), Noise()
+            line.t, line.a, line.agc = (x[mine] for x in both)
+            line.begun, line.looked, line.rough = self.begun, now, []
+            line.strong, line.last = self.strong, self.last
+            still = picture(line.a, np.ones(len(line.a)))
+            line._rough(rough(fit(line.a, still) - still))
+            line._renew(still)
+            line.slow.add(line.t, line.a, line.x)
+            line._later(now)
+
     def _note(self, old: np.ndarray, i: np.ndarray, at: np.ndarray) -> None:
         """When the picture became another one, the moment is written down: the last one that was
         nearer to the old picture."""
         way = self._channels(fit(old[None], self.still))[0]
-        if np.sum(way * way) > CHANNELS * STEP ** 2:
-            near = self.slow.x[i] @ way / self.slow.n[i] > .5 * np.sum(way * way)
-            if near.any() and not near[-1]:
-                self._broke(float(at[np.flatnonzero(near)[-1]]))
+        far = float(np.sum(way * way))
+        if far > CHANNELS * STEP ** 2:
+            near = np.flatnonzero(self.slow.x[i] @ way / self.slow.n[i] > .5 * far)
+            if len(near) and near[-1] < len(i) - 1:
+                self._broke(float(at[near[-1]]))
 
     def _broke(self, at: float) -> None:
         self.breaks = [b for b in self.breaks if at - SLOW_S < b < at - 1] + [at]
@@ -453,32 +562,43 @@ class _Line:
 
     def _renew(self, still: np.ndarray) -> None:
         self.still = still
-        self._measure()
+        self.turned = still.conj() / np.maximum(np.abs(still), 1e-9)
+        self.white, self.back = self.noise.white(self.first)
+        power = float(np.sum(np.abs(still) ** 2))
+        noise = CHANNELS * (self.noise.each or self.first)
+        self.heat = noise / (noise + power)                        # share of a wave that is noise
+        # What a change in any direction does to the white channels, on average.
+        self.clear = power * float(np.mean(self.white ** 2)) * CHANNELS
+        if not len(self.t):
+            return
         self.a = fit(self.a, still)
         self.x = self._channels(self.a)
         i, _ = self.slow.filled()
-        if len(i):
-            n = self.slow.n[i, None]
-            a = fit(self.slow.a[i] / n, still)
-            self.slow.a[i] = a * n
-            self.slow.x[i] = self._channels(a) * n
-
-    def _measure(self) -> None:
-        self.white, self.back = self.noise.white(max(self.first, 1e-12))
+        n = self.slow.n[i, None]
+        a = fit(self.slow.a[i] / n, still)
+        self.slow.a[i], self.slow.x[i] = a * n, self._channels(a) * n
 
     # --- streams out --------------------------------------------------------------------
     def stream(self, now: float) -> Stream:
-        fresh = self.t > now - QUICK_S
-        t, x = self.t[fresh], self.x[fresh]
-        last = np.count_nonzero(t > now - 3.0) / 3.0
-        n = self.noise.n
-        learned = min(1.0, n / (3 * CHANNELS)) * min(1.0, max(0.0, now - self.begun) / 15)
-        # What a change in any direction does to the white channels, on average.
-        clear = float(np.sum(np.abs(self.still) ** 2)) * float(np.mean(self.white ** 2)) * CHANNELS
-        seen = -10 * math.log10(max(1e-9, clear * max(last, .1)))
-        return Stream(self.line, self.how, now, t, x, last,
+        """Of two pictures the one with more waves, the other one beside it."""
+        one = self._stream(now)
+        if self.twin is None:
+            return one
+        two = self.twin._stream(now)
+        if two.rate > one.rate:
+            one, two = two, one
+        return replace(one, other=two)
+
+    def _stream(self, now: float) -> Stream:
+        begin = int(np.searchsorted(self.t, now - QUICK_S, "right"))
+        rate = (len(self.t) - int(np.searchsorted(self.t, now - 3.0, "right"))) / 3.0
+        # Half of it is how large the noise is, half in which directions.
+        learned = (.5 * bool(self.noise.each) + .5 * min(1.0, self.noise.n / (2 * CHANNELS))) \
+            * min(1.0, max(0.0, now - self.begun) / LEARN_AT[-1])
+        seen = -10 * math.log10(max(1e-9, self.clear * max(rate, .1)))
+        return Stream(self.line, self.how, now, self.t[begin:], self.x[begin:], rate,
                       self.spoilt / max(1.0, self.good + self.spoilt), round(learned, 3),
-                      round(seen, 1), min(1.0, max(0.0, (-seen - 20) / 40)) if last else 0.0,
+                      round(seen, 1), min(1.0, max(0.0, (-seen - 20) / 40)) if rate else 0.0,
                       tuple(self.breaks), self.still, self.back, self.slow)
 
 
@@ -488,35 +608,60 @@ class Front:
     def __init__(self) -> None:
         self.gains = Gains()
         self._lines: Dict[Tuple[str, str], _Line] = {}
-        self._newest: Dict[str, float] = {}
 
     def add(self, rows: Iterable[Row]) -> None:
-        """New waves, in any order. Nothing of what comes from the air makes it stumble."""
-        groups: Dict[Tuple[str, str], List[Row]] = {}
-        for row in rows:
-            groups.setdefault((row.line, row.how), []).append(row)
-        for key, some in groups.items():
-            y = waves([r.iq for r in some])
-            power = np.mean(np.abs(y) ** 2, axis=1)
-            t = np.array([r.t for r in some])
-            told = np.array([r.agc is not None and r.fft is not None for r in some])
-            agc = np.array([(r.agc & 255) if k else -1 for r, k in zip(some, told)])
-            fft = np.array([max(-128, min(127, r.fft)) if k else 0 for r, k in zip(some, told)],
-                           float)
-            dbm = np.array([HEAT if r.rssi is None else r.rssi for r in some], float)
-            real = power > 0
-            if not real.any():
-                continue
-            line = self._lines.get(key)
-            if line is not None and len(line.t) and t.max() < line.t[-1] - 5:
-                line = None                                       # the board's clock began again
-            if line is None:
-                line = self._lines[key] = _Line(*key)
-            y, power = y[real], power[real]
-            clean = self.gains.level(agc[real], fft[real], y)
-            first = np.mean(np.abs(clean) ** 2, axis=1) * (
-                ROUND / power + EACH ** 2 + 10 ** ((HEAT - dbm[real]) / 10) / 2)
-            line.add(t[real], clean, agc[real], first, self.gains)
+        """New waves, in any order. All lines go through the arithmetic together, because a small
+        step of numpy costs as much for one wave as for a hundred. Nothing of what comes from the
+        air makes it stumble."""
+        rows = sorted((r for r in rows if r.iq.count(0) < len(r.iq)),
+                      key=lambda r: (r.line, r.how, r.t))
+        if not rows:
+            return
+        y = waves([r.iq for r in rows])
+        told = [r.agc is not None and r.fft is not None for r in rows]
+        agc = np.array([r.agc & 255 if k else -1 for r, k in zip(rows, told)])
+        fft = np.array([max(-128, min(127, r.fft)) if k else 0 for r, k in zip(rows, told)])
+        t = np.array([r.t for r in rows])
+        y = self.gains.level(agc, fft, y)
+        # Which rows belong to which line, and which of them are new?
+        begins = [0] + [i for i in range(1, len(rows)) if rows[i][1:3] != rows[i - 1][1:3]]
+        parts: List[Tuple[_Line, slice]] = []
+        db = 10 * np.log10(np.mean(y.real ** 2 + y.imag ** 2, axis=1))
+        bits = np.zeros(len(rows))
+        keep, step = np.ones(len(rows), bool), np.zeros(len(rows))
+        keep[1:], step[1:] = t[1:] > t[:-1] + 1e-5, db[1:] - db[:-1]
+        for a, b in zip(begins, begins[1:] + [len(rows)]):
+            part = slice(a, b)
+            line = self._line(rows[a], t[part], y[part])
+            keep[a] = True
+            if len(line.t):
+                keep[part] &= t[part] > line.t[-1] + 1e-5
+            if told[a]:
+                step[a] = db[a] - line.last
+                self.gains.bits(step[part])
+                bits[part] = line.one_bit(db[part], self.gains.shifts)
+            parts.append((line, part))
+        if bits.any():
+            y = y * (2.0 ** -bits)[:, None].astype(np.float32)
+        still = np.repeat(np.stack([line.still for line, _ in parts]),
+                          [p.stop - p.start for _, p in parts], axis=0)
+        fitted = fit(y, still)
+        uneven, strange = rough(fitted - still), misfit(fitted, still)
+        for line, part in parts:
+            new = part if keep[part].all() else np.arange(part.start, part.stop)[keep[part]]
+            if len(t[new]):
+                line.share(t[new], y[new], fitted[new], agc[new], uneven[new], strange[new],
+                           self.gains)
+
+    def _line(self, row: Row, t: np.ndarray, y: np.ndarray) -> _Line:
+        """The line of this row, or a new one: also when the board's clock began again."""
+        key = (row.line, row.how)
+        line = self._lines.get(key)
+        if line is None or len(line.t) and t[-1] < line.t[-1] - 5:
+            line = self._lines[key] = _Line(*key)
+            line.begin(float(t[0]), y)
+            line.last = 20 * math.log10(float(np.sqrt(np.mean(np.abs(y[0]) ** 2))))
+        return line
 
     def forget(self, line: str) -> None:
         for key in [k for k in self._lines if k[0] == line]:
@@ -529,7 +674,8 @@ class Front:
         for key, line in list(self._lines.items()):
             if not len(line.t):
                 continue
-            if now - line.t[-1] > GONE_S:
+            newest = max(x.t[-1] for x in (line, line.twin) if x is not None and len(x.t))
+            if now - newest > GONE_S:
                 del self._lines[key]
                 continue
             stream = line.stream(now)
@@ -539,4 +685,5 @@ class Front:
         return out
 
 
-__all__ = ["CHANNELS", "Front", "Gains", "SLOW_HZ", "Stream", "between", "fit", "misfit", "picture"]
+__all__ = ["CHANNELS", "Front", "Gains", "SLOW_HZ", "Stream", "between", "fit", "misfit", "picture",
+           "rough"]

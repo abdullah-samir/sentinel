@@ -466,6 +466,8 @@ class Device:
     how: str = "d"
     lost: float = .08                      # share of waves that never come
     hush: Tuple[float, float] = (0.0, 0.0)     # it is silent from ... to ...
+    second: float = 0.0                    # strength of a second antenna 8 cm beside the first:
+    turned: float = .3                     # ... its sign is the other one in this share of frames
 
 
 @dataclass
@@ -499,6 +501,11 @@ class Place:
             if not len(t):
                 continue
             h, loud = self.wave(device, t), self._loud(t, random)
+            if device.second:              # it sends 200 ns later (measured: RippleSign, 2026)
+                beside = replace(device, at=(device.at[0], device.at[1] + .08, device.at[2]))
+                sign = np.where(random.random(len(t)) < device.turned, -1, 1)[:, None]
+                late = np.exp(-2j * np.pi * APART_HZ * 200e-9 * _K)
+                h = h + sign * device.second * late * self.wave(beside, t)
             iq, dbm, agc, fft = self.chip.measure(h, device.sent, random, loud)
             told = self.chip.told
             out += [Row(float(a), key, device.how, int(b), int(c) if told else None,
