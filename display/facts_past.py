@@ -19,6 +19,8 @@ from core import device_names
 from core.device_kinds import ROUTERS, kind_of, maker, radio_owner
 from core.device_match import addresses_by_mac, clean_mac
 from core.enrichment import SWITCHED_OFF
+from core.radio import hearing, record
+from core.radio.protocol import text
 from core.workflows import depth_for, load_workflows
 from dashboard.config import config_path
 from dashboard.schedule import describe_when
@@ -149,7 +151,8 @@ def _wifi(run: dict, past: Past, names: Dict[str, str]) -> Tuple[Optional[Air], 
     listed = bool(radios or clients or able & set(LISTS))
     return Air(past.scan.title, past.scan.at, radios, alarms, clients if listed else None,
                past.scan.at if listed else None, _shortcoming(steps, ran, said),
-               watched=bool(alarms or able & set(WATCHES))), listened
+               watched=bool(alarms or able & set(WATCHES)),
+               hearing=hearing.shown(record.of(run).get("ears"))), listened
 
 
 def _shortcoming(steps: Dict[str, dict], ran: List[str], said: Dict[str, str]) -> str:
@@ -192,13 +195,16 @@ def _radios(run: dict, names: Dict[str, str]) -> Tuple[Tuple[Radio, ...], int]:
             continue
         extra, bssid = _dict(a.get("extra")), str(a.get("mac") or a.get("ip") or "")
         mac, host = clean_mac(bssid), radio_owner(bssid, by_mac, routers)   # as in the report
-        own = extra.get("network") == "own" or bool(host)
+        hotspot = text(extra.get("hotspot_of"), 64)
+        named = extra.get("own_by") == "name" and not host and not hotspot
+        own = (extra.get("network") == "own" or bool(host)) and not named and not hotspot
         out.append(Radio(
             _line(a.get("ssid")), bssid, _line(a.get("channel")), _dbm(a.get("signal")),
             _line(a.get("encryption")), own, joined.count(mac) if mac and counted else None,
             maker(a.get("vendor")), _called(host, hosts, names), _line(extra.get("own_because")),
-            _line(extra.get("wps")), problems.get(mac, ()) if own else ()))
-    out.sort(key=lambda r: (not r.own, -(r.signal or -999), r.name, r.bssid))
+            _line(extra.get("wps")), problems.get(mac, ()) if own or named or hotspot else (),
+            hotspot, named))
+    out.sort(key=lambda r: (not r.own, not r.named, not r.hotspot, -(r.signal or -999), r.name, r.bssid))
     return tuple(out), len(joined)
 
 
@@ -235,6 +241,8 @@ def _is_alarm(f: dict) -> bool:
     engine has rated "info" it has explained: it is in the report, but alarms nobody."""
     if not risk.finding_weight(f.get("severity")):
         return False
+    if f.get("type") == "radio_new_device":     # a question: is it yours?
+        return False
     if risk.is_chain_finding(f):
         return bool(_HEARD.search(str(f.get("evidence") or "")))
     return risk.finding_class(f) == "wireless" and f.get("type") not in risk.NEARBY_WIFI_TYPES
@@ -260,7 +268,7 @@ def _alarms(run: dict, radios: Tuple[Radio, ...]) -> Tuple[Issue, ...]:
             target = _line(f.get("target"))
             title = title.replace(target, "").strip(" —-:") if target else title
             same.setdefault(title or "Wi-Fi alarm", []).append(f)
-    called = {r.bssid.lower(): r.name for r in radios if r.name}
+    called = {r.bssid.lower(): r.hotspot or r.name for r in radios if r.hotspot or r.name}
 
     def where(findings: List[dict]) -> str:
         places = {called.get(t.lower(), _CHANNEL.sub("channel ", t))

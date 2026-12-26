@@ -5,12 +5,14 @@ they are made of, which the tests use as well: it goes through the same gate as 
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any, Dict, Optional
 
 from core.radio import KEYS
 from core.radio.client import Live
 from display.facts_radio import gate
-from display.model import Model, RadioNow
+from display.model import Air, Model, Radio, RadioNow
+from display.page_air import NetworkSheet
 
 AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
 MINUTE, HOUR = 60.0, 3600.0
@@ -74,7 +76,7 @@ def with_radio(m: Model, *changes: Dict[str, dict], **more) -> Model:
 
 
 def add(show, over) -> None:
-    from display.preview import MODEL, SYSTEM
+    from display.preview import MODEL, NOW, SYSTEM
     from display.preview_idle import Idle
     low = replace(MODEL, system=replace(SYSTEM, throttled=0x50005))
 
@@ -93,3 +95,28 @@ def add(show, over) -> None:
             show(f"system-radio-{name}", "system", given)
     for name, change in (("attack", ATTACK), ("disturbed", JAM), ("hotspot", DOOR)):
         show(f"overview-radio-{name}", "overview", with_radio(MODEL, change))
+
+    # what the page Wi-Fi says of a scan without an alarm, and whose networks there are
+    at = NOW - timedelta(minutes=11)
+    near = (
+        Radio("Lab-WiFi", ROUTER, "6", -47, "WPA2", True, 12, "Zyxel", "Hall router",
+              "the appliance is connected to it"),
+        Radio("Lab-WiFi", "02:00:00:00:10:07", "11", -70, "OPEN", named=True),
+        Radio("lamp-1234 Fallback", "02:00:00:00:00:31", "1", -66, "OPEN", hotspot="kitchen lamp"),
+        Radio("Corner Cafe free", "02:00:00:00:20:01", "3", -72, "OPEN", False, 4, "TP-Link"))
+    air = replace(MODEL, air=Air("Wireless", at, near, (), 17, at))
+
+    def heard(worth: str, words: str) -> Model:
+        return replace(air, air=replace(air.air, hearing=(worth, words)))
+    show("air-radio-well", "air", with_radio(heard("well", "x")))
+    show("air-radio-open", "air", with_radio(heard(
+        "open", "We listened for only 30 seconds on channel 6. That is too short to say whether "
+        "there was a Wi-Fi attack.")))
+    show("air-radio-bad", "air", with_radio(heard(
+        "bad", "We could not hear well enough to say whether there was a Wi-Fi attack: only 41 of "
+        "100 calls of your router were heard.")))
+    show("air-radio-now", "air", with_radio(heard("well", "x"), ATTACK, JAM))
+    show("air-radio-list", "air", with_radio(air), offset=80)
+    show("air-radio-list-end", "air", with_radio(air), offset=175)
+    for name, i in (("own", 0), ("named", 1), ("hotspot", 2)):
+        over(f"air-radio-{name}", lambda i=i: NetworkSheet(near[i]), with_radio(air, DOOR))
