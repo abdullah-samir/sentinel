@@ -159,8 +159,8 @@ that it is on.
 
 With the radio addition the board tells the temperature inside its chip. The dashboard and the panel
 show it beside that of the Pi, as *Sensor board*. It is always higher than that of the air around.
-From 75 °C on it is warm, from 90 °C on hot: that is told like an alarm until it is below 87 °C, and the live picture becomes
-slower. By its maker the chip has to stay below 125 °C.
+From 75 °C on it is warm, from 90 °C on hot: that is told like an alarm until it is below 87 °C, and
+the live picture becomes slower. By its maker the chip has to stay below 125 °C.
 
 ## The ears
 
