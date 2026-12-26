@@ -21,7 +21,7 @@
   "long": "Not true? Then a fan may be running, or the box was moved: begin anew.",
   "nowhere": "No line is disturbed now.", "somewhere": "Not clear where.",
   "least": "At least {n}: ", "places": "movement in {n} places", "place": "movement in 1 place",
-  "carried": "{n} phones are being carried", "carried_1": "1 phone is being carried", "count": "Nothing to count now.",
+  "carried": "{n} phones seem to be carried", "carried_1": "1 phone seems to be carried", "count": "Nothing to count now.",
   "who": "{using} of {found} devices", "who_1": "1 device", "who_wait": ", {n} wait for their turn", "who_none": "Only the line to {to}.",
   "hour": {"some": "Movement in {m} of the {of} minutes it measured.",
            "some_1": "Movement in the 1 minute it measured.",
@@ -41,7 +41,7 @@
   "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network"},
   "ring": {"1": "near", "2": "middle", "3": "far"},
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
-             "carried": "It is being carried.", "unknown": "Its direction is not known."},
+             "carried": "It seems to be carried.", "unknown": "Its direction is not known."},
   "unturned": "The rings are true, the directions are not known yet.",
   "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
   "list": {"kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network"},
@@ -196,7 +196,7 @@
   <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
   <button type="button" class="btn" data-mo="look"{{ " hidden" if not runs }} disabled>Look round</button>
   <button type="button" class="btn" data-mo="teach"{{ " hidden" if not runs }} disabled>Teach</button>
-  <button type="button" class="btn" data-do="on" data-mo="anew"{{ " hidden" if not runs }} disabled>Begin anew</button>
+  <button type="button" class="btn" data-do="anew" data-mo="anew"{{ " hidden" if not runs }} disabled>Begin anew</button>
   <button type="button" class="btn" data-do="off" data-mo="off"{{ " hidden" if not runs }} disabled>Switch off</button>
   <span class="mo-say" data-mo="tell"{{ " hidden" if not can }}>Tell the people there that it is on. It stays on until you switch it off.</span>
   <span class="mo-say mo-beside" data-mo="beside"{{ " hidden" if not runs }}>{{ words.moving if now == "moving" }}</span>

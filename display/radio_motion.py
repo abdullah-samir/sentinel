@@ -63,7 +63,7 @@ ENDS = ("done", "failed")
 ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
         "look": ("round", "Look round", "with the box, 90 s", "begin", "target"),
         "stop": ("round_stop", "Stop", "keeps what was known", "stop", "stop"),
-        "anew": ("on", "Begin anew", "after moving it", "anew", "again"),
+        "anew": ("anew", "Begin anew", "after moving it", "anew", "again"),
         "off": ("off", "Switch off", "deletes the curve", "off", "power")}
 
 

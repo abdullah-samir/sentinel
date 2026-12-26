@@ -484,12 +484,12 @@ def test_a_hold_counts_although_the_hand_turns_calm_into_movement(panel):
     assert [verb for _, verb, *_ in panel.asked] == ["off"]
 
 
-def test_begin_anew_is_the_same_request_as_switch_on(panel):
+def test_begin_anew_asks_for_a_new_beginning(panel):
     shows(panel, "still")
     to(panel, "anew")
     hold_ok(panel)
     panel.finish_jobs()
-    assert [verb for _, verb, *_ in panel.asked] == ["on"]
+    assert [verb for _, verb, *_ in panel.asked] == ["anew"]
 
 
 def test_look_round_begins_ends_and_leads_back(panel):

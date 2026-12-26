@@ -175,7 +175,7 @@ STATES = {
     "disturbed": (running("unsure", disturbed=DISTURBED),
                   pulse("unsure", 9, 40)),
     "one-line": (running("moving", map={"points": PLACE_OF_ALL[:1]}, found=1, using=1, looked=False,
-                         where="Between the box and the router.", hint=HINTS["alone"]),
+                         where="Near the line to the router.", hint=HINTS["alone"]),
                  pulse("moving", 8, 0, True)),
     "round-ready": turns("ready", 0, 6),
     "round-first": turns("first", 140, 24),

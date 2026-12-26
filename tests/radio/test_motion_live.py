@@ -11,6 +11,7 @@ import pytest
 from core.radio import files, history, settings
 from core.radio import motion_math as maths, motion_words as words
 from core.radio import part_motion as motion
+from core.radio.motion_map import Directions
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab, sim
 
@@ -714,3 +715,98 @@ def test_a_day_in_which_nobody_uses_it_costs_nothing(tmp_path):
         one.tick(lab.time)
     assert time.process_time() - began < 10 and one.run is None
     assert not asked(lab) and not pings(lab)
+
+
+# --------------------------------------------------------------------------- #
+# whom it leaves alone, and another place
+# --------------------------------------------------------------------------- #
+UNSEEN = "192.0.2.77"
+
+
+def test_who_is_left_alone_by_his_hardware_address_is_found_by_no_way(tmp_path):
+    """No scan knows him, and he has got a new address since the last one."""
+    lab = lab_(tmp_path)
+    lab.known = replace(lab.known, devices=tuple(
+        d for d in lab.known.devices if d.mac != sim.CAMERA))
+    settings.save(lab.config, leave_alone=[sim.CAMERA, sim.LAMP])
+    lab.table = {"192.0.2.1": sim.ROUTER, UNSEEN: sim.CAMERA, "192.0.2.78": sim.LAMP,
+                 "192.0.2.79": sim.LAMP}
+    facts(lab)
+    on(lab, 30)
+    looked = part(lab).asker.looked
+    assert not {UNSEEN, "192.0.2.78", "192.0.2.79", "192.0.2.30"} & {*looked, *pings(lab)}
+    assert "192.0.2.1" in pings(lab)
+
+
+def test_no_address_is_tried_while_nobody_knows_where_he_is(tmp_path):
+    lab = lab_(tmp_path)
+    lab.known = replace(lab.known, devices=())
+    settings.save(lab.config, leave_alone=[sim.CAMERA])
+    lab.table = {"192.0.2.1": sim.ROUTER}
+    facts(lab)
+    on(lab, 30)
+    assert part(lab).asker.looked == [] and pings(lab) == ["192.0.2.1"]
+    lab.table[UNSEEN] = sim.CAMERA                            # now it is known
+    lab.run(12)
+    assert len(part(lab).asker.looked) > 200 and UNSEEN not in part(lab).asker.looked
+
+
+def turned(lab):
+    """As if somebody had looked round and taught."""
+    p = part(lab)
+    p.directions = Directions({x.ident: 90.0 for x in p.run.lines.all.values()}, looked=True)
+    p.north, p.teacher.here = 10.0, True
+    lab.run(1)
+    assert view(lab)["looked"]
+    return p
+
+
+def test_in_another_network_nothing_of_the_old_place_is_said(tmp_path):
+    lab = on(lab_(tmp_path), 60)
+    p = turned(lab)
+    lab.air.radios[OTHER] = replace(lab.air.radios[sim.ROUTER], mac=OTHER)
+    facts(lab, link=replace(lab.home.link, bssid=OTHER), router=("192.0.2.1", OTHER))
+    v = view(lab)
+    assert not v["looked"] and p.north is None and p.teacher.here is None
+    assert not any(q["known"] for q in v["map"]["points"])
+
+
+def test_another_access_point_of_the_same_network_keeps_the_directions(tmp_path):
+    lab = on(lab_(tmp_path), 60)
+    p = turned(lab)
+    lab.air.radios[OTHER] = replace(lab.air.radios[sim.ROUTER], mac=OTHER)
+    link(lab, bssid=OTHER)
+    assert view(lab)["looked"] and p.north == 10.0 and p.teacher.here is None
+
+
+@pytest.mark.parametrize("db, kept", [(0, True), (-20, False)])
+def test_a_box_that_was_moved_while_it_was_off_forgets_its_directions(tmp_path, db, kept):
+    lab = on(lab_(tmp_path), 80)
+    turned(lab)
+    assert lab.ask("motion", "off").ok
+    for radio in lab.air.radios.values():
+        radio.rssi += db
+    on(lab, 90)
+    assert part(lab).directions.any is kept
+
+
+def test_begin_anew_forgets_the_place_and_the_curve(fitted):
+    fitted.air.scene("movement")
+    fitted.run(5)
+    p, before = turned(fitted), part(fitted).run
+    fitted.air.scene("still")
+    assert fitted.ask("motion", "anew").ok and p.run is not before
+    v = view(fitted)
+    assert v["now"] == "begins" and not v["looked"] and p.teacher.here is None
+    fitted.run(10)
+    assert now(fitted) == "still" and pulse(fitted)["moved"] is None and fitted.board.motion
+    fitted.ask("motion", "off")
+    assert not fitted.ask("motion", "anew").ok                # it never starts it
+
+
+def test_an_older_addition_can_look_round_for_the_router(tmp_path):
+    lab = lab_(tmp_path, everybody=False)
+    on(lab, 20)
+    assert lab.ask("motion", "round").ok
+    lab.run(30)
+    assert view(lab)["round"]["of"] == 1

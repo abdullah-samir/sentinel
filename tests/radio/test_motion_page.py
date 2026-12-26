@@ -218,10 +218,10 @@ def test_the_server_says_where_how_many_and_who_helps(section):
         return text(next(find(section(RUNS[name])[0], mo=what)))
     assert fact("moving", "where") == "To the right, towards lamp."
     assert fact("still", "where") == "No line is disturbed now."
-    assert fact("moving", "many") == "At least 1: movement in 1 place, 1 phone is being carried"
-    assert fact("two", "many") == "At least 2: movement in 2 places, 2 phones are being carried"
+    assert fact("moving", "many") == "At least 1: movement in 1 place, 1 phone seems to be carried"
+    assert fact("two", "many") == "At least 2: movement in 2 places, 2 phones seem to be carried"
     assert fact("least", "many") == "At least 2"
-    assert fact("still", "many") == "At least 1: 1 phone is being carried"
+    assert fact("still", "many") == "At least 1: 1 phone seems to be carried"
     assert fact("alone", "many") == "Nothing to count now."
     assert fact("people", "many") == "About 2 people, right in 8 of 10 tests here"
     assert fact("moving", "who") == "3 of 9 devices, 2 wait for their turn"
@@ -522,7 +522,7 @@ def test_the_buttons_ask_only_for_on_and_off_and_wait_for_the_answer(section):
                                (section(RUNS["still"])[1], "anew"),
                                (section(RUNS["still"])[1], "off")])
     assert out == [[1, [f"/api/radio/motion/{verb}", "{}"], True, False, True, "Not now."]
-                   for verb in ("on", "on", "off")]
+                   for verb in ("on", "anew", "off")]
 
 
 @needs_node
