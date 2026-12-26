@@ -2,14 +2,20 @@
 """Where the radio features and the scans meet: the helpers that both sides use, and what one
 step of a scan leaves for another."""
 import json
+import os
+from types import SimpleNamespace
 
 import pytest
 
-from core import notify
+from core import notify, orchestrator
 from core.baseline import why_silent
 from core.config import Config
-from core.radio import KEYS, NAMES, ONLY_RADIO, STEPS, known, link, parts, reach_words, record
+from core.radio import (KEYS, NAMES, ONLY_RADIO, STEPS, files, jam_book, jam_run, jam_words, known,
+                        link, parts, reach_words, record)
+from core.radio.words import needs_look
+from core.schema import RunResult
 from tests.radio import simboard as sim
+from tests.radio.helpers import START, stats_store
 
 LAMP = sim.LAMP
 
@@ -173,3 +179,99 @@ def test_an_event_goes_out_on_every_channel_and_a_failure_keeps_the_secret(monke
     assert sent[0]["workflow"] == "radio" and sent[0]["items"] == items
     assert sent[0]["alert_count"] == 1 and sent[0]["run_id"] == ""
     assert notify.send_event(config, "x", "y", items, only=()) == {}
+
+
+# --------------------------------------------------------------------------- #
+# a run that listened, and a disturbance in every run
+# --------------------------------------------------------------------------- #
+def _ended(*modules, **radio) -> RunResult:
+    run = RunResult(run_id="r", workflow="w", target="192.0.2.0/24", started_at="t")
+    run.stats = {"steps": [{"module": m} for m in modules], "radio": radio}
+    return run
+
+
+def test_a_run_that_listened_is_not_empty_but_a_search_without_hosts_is():
+    guard = {"state": "ok", "heard_s": 600}
+    empty = orchestrator._empty_run_reason
+    assert empty(_ended("blue.radio_guard"), ["192.0.2.0/24"]).startswith("nothing assessed")
+    assert empty(_ended("blue.radio_guard", guard=guard), ["192.0.2.0/24"]) == ""
+    assert "no live" in empty(_ended("red.recon_nmap", "blue.radio_guard", guard=guard), ["x"])
+    reach = {"state": "ok", "here": {"word": "good"}}
+    assert empty(_ended("blue.reach_test", reach=reach), ["x"]).startswith("nothing assessed")
+
+
+PAUSED = {"state": "waiting", "why": jam_words.STATES["scan"][3], "level": "none",
+          "headline": "Paused by a scan", "verdict": None, "channel": 6, "learned_h": 6,
+          "need_h": 6, "quiet_since": START - 7200, "hindered": ""}
+
+
+def _jam(config, now, *spells, **view) -> None:
+    files.make_live(config)
+    files.write_json(files.live_dir(config) / "live.json", {
+        "at": now, "pid": os.getpid(), "slot": None, "parts": {"jam": {**PAUSED, **view}}})
+    files.write_json(jam_book.path(config), {"v": 1, "at": now, "places": {}, "spells": [
+        {"from": a, "to": b, "verdict": v, "cut": False, "told": True, "over": True,
+         "scan": False, "signs": []} for a, b, v in spells]}, durable=True)
+    book = files.Log(files.folder(config) / "diary.jsonl", 10**6)
+    for at in range(int(now) - 86400, int(now), 600):
+        book.add({"at": at - at % 600, "heard_s": 600, "ch": 6, "own_s": 600})
+
+
+@pytest.mark.parametrize("spells, view, state, level, headline", [
+    ((), {}, "ok", "none", "Nothing noticed"),
+    (((300, 700, "strong"),), {}, "ok", "bad", "The Wi-Fi was disturbed for"),
+    (((300, 700, "reserved"),), {}, "ok", "bad", "The Wi-Fi was disturbed for"),
+    (((300, 700, "unclear"),), {}, "ok", "warn", "Nothing heard, reason unclear"),
+    (((300, 700, "router_off"),), {}, "ok", "warn", "Your router seems to be off"),
+    (((-7000, -6000, "strong"),), {}, "ok", "warn", "Was disturbed"),
+    ((), {"learned_h": 2}, "learning", "none", "Learning: 2 of 6"),
+    ((), {"hindered": "No alarm was possible. X."}, "ok", "note", "No alarm possible now"),
+    ((), {"hindered": jam_words.STATES["partly"][3]}, "ok", "note", "Partly disturbed"),
+    ((), {"state": "off", "headline": "Switched off"}, "off", "none", "Switched off")])
+def test_the_record_of_a_disturbance_has_a_head_of_its_own(tmp_path, spells, view, state, level,
+                                                           headline):
+    config, now = Config(root=tmp_path), START + 1200
+    _jam(config, now, *((START + a, START + b, v) for a, b, v in spells), **view)
+    got = jam_run.during(config, START, now)
+    assert (got["state"], got["level"]) == (state, level)
+    assert got["headline"].startswith(headline)
+    assert needs_look("jam", got) is (level in ("warn", "bad"))
+
+
+def test_when_nobody_listened_the_record_says_nothing_new(tmp_path):
+    config = Config(root=tmp_path)
+    _jam(config, START + 1200)
+    files.Log(files.folder(config) / "diary.jsonl", 10**6).clear()
+    assert jam_run.during(config, START, START + 1200)["headline"] == "Paused by a scan"
+
+
+def _noted(tmp_path, monkeypatch, *spells, **more) -> dict:
+    config = Config(root=tmp_path, **more)
+    now = START + 1200
+    _jam(config, now, *spells)
+    store = stats_store()
+    store.run.started_at = "2027-01-15T08:00:00Z"
+    monkeypatch.setattr(orchestrator, "time", SimpleNamespace(time=lambda: now))
+    orchestrator._note_disturbance(store, config, [])
+    return record.of({"stats": store.run.stats})
+
+
+def test_every_run_notes_a_disturbance_but_only_a_disturbance(tmp_path, monkeypatch):
+    assert _noted(tmp_path / "calm", monkeypatch) == {}
+    assert _noted(tmp_path / "before", monkeypatch, (START - 900, START - 800, "strong")) == {}
+    spell = START + 60, START + 400, "strong"
+    assert _noted(tmp_path / "off", monkeypatch, spell, radio_enabled=False) == {}
+    got = _noted(tmp_path / "jam", monkeypatch, spell)["jam"]
+    assert got["noted"] is True and got["disturbed_s"] == 340 and got["level"] == "bad"
+    assert not record.heard({"stats": {"radio": {"jam": got}}})
+
+
+def test_a_quick_look_does_not_hide_the_disturbance_of_the_night(tmp_path):
+    """03:00 disturbed, 08:00 a quick look that noted its own one, 09:00 a survey."""
+    config, now = Config(root=tmp_path), START + 3600
+    _saved(config, "quick", 15, jam={"until": START + 600, "noted": True})
+    _jam(config, now, (START - 5 * 3600, START - 5 * 3600 + 300, "strong"))
+    got = jam_run.during(config, START + 3000, now)
+    assert len(got["spells"]) == 1 and got["level"] == "warn"
+    _saved(config, "survey", 15, jam={"until": START + 600})
+    assert jam_run.during(config, START + 3000, now)["spells"] == []

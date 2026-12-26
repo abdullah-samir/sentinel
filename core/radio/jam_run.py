@@ -12,9 +12,11 @@ from typing import Dict, List, Sequence, Tuple
 
 from core import registry
 from core.radio import client, files, history, jam_book, record
+from core.radio import jam_words as words
 
 DAY = 86400.0
 BACK = 7 * DAY                             # nothing older than this belongs to a scan
+SHORT = 60                                 # seconds of silence, or of listening, that say little
 SPELLS = 20                                # in the record; the newest
 STILL = ("strong", "reserved")             # something disturbed ("unclear": it was only silent)
 
@@ -91,13 +93,54 @@ def _listened(rows: Sequence[dict], since: float, until: float) -> int:
 
 
 def _since(config, began: float) -> float:
-    """How far the newest record speaks, else a day before this scan. That is a while before the
+    """How far the newest record of a step speaks (what the orchestrator noted in a quick look has
+    told nobody about the night before it), else a day before this scan. That is a while before the
     end of its scan: what happened in between nobody has told yet."""
-    last = record.newest(config, "jam")
+    last = record.newest(config, "jam", noted=False)
     if not last:
         return began - DAY
     told = min(last[1], files.number(last[2].get("until"), last[1]))
     return min(began, max(told, began - BACK))
+
+
+def _head(view: dict, inside: Sequence[dict], found: Sequence[dict], lasted: Dict[str, float],
+          listened: float, lasts: float, now: float) -> dict:
+    """State, level, headline and reason of the record. The view cannot give them: while a scan
+    runs it only says that the alarm is paused by it. The levels are those of the report
+    (``reporting/radio/jam.py``), the words those of the alarm. {} when nobody listened: then
+    the view is right."""
+    def say(name: str, level: str, why: str = "", state: str = "ok", **values) -> dict:
+        return {"state": state, "level": level, "why": why,
+                "headline": words.STATES[name][2].format(**values)}
+
+    if view["state"] != "waiting" or view["headline"] != words.STATES["scan"][2]:
+        return {}
+    disturbed = sum(lasted[v] for v in STILL)
+    if round(disturbed) > 0:
+        return {**say("strong", "bad"), "headline": words.JAM_OVER.format(
+            took=words.took(disturbed))}
+    quiet = files.number(view.get("quiet_since"))
+    least = SHORT if quiet else 1          # what still lasts is told however short it is
+    for name in ("unclear", "router_off"):
+        if round(lasted[name]) >= least:
+            return say(name, "warn")
+    earlier = [s for s in found if s not in inside]
+    disturbances = [s for s in earlier if s["verdict"] in STILL]
+    if listened < min(SHORT, lasts / 2):
+        return {}
+    level = "warn" if disturbances else "none"
+    learned, need = (int(files.number(view.get(k), 0)) for k in ("learned_h", "need_h"))
+    if learned < need:
+        return say("learning", level, words.LEARN, "learning", n=learned, need=need)
+    if view.get("hindered"):
+        why = str(view["hindered"])
+        return say("partly" if why == words.STATES["partly"][3] else "few",
+                   "warn" if disturbances else "note", why)
+    if disturbances:
+        return say("over", level, day=words.clock(disturbances[-1]["from"], now, "today"))
+    if sum(s["to"] - s["from"] for s in earlier if s["verdict"] == "unclear") >= SHORT:
+        return say("unclear", "warn", "That was before this scan.")
+    return say("nothing", "none") if quiet else {}
 
 
 def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict:
@@ -109,15 +152,17 @@ def during(config, began: float, now: float, steps: Sequence[dict] = ()) -> dict
     diary = [*history.diary(config, since), live.slot]
     lasted = {v: sum(_disturbed(s, began, now) for s in inside if s["verdict"] == v)
               for v in jam_book.VERDICTS}
+    listened = [_listened(diary, began, now), _listened(diary, since, now)]
     return {
-        "state": view["state"], "why": view["why"], "headline": view["headline"],
-        "level": view["level"], "since": since, "until": now,
+        **{k: view[k] for k in ("state", "why", "headline", "level")},
+        **_head(view, inside, found, lasted, listened[0], now - began, now),
+        "since": since, "until": now,
         **{k: view.get(k) for k in ("verdict", "channel", "learned_h", "need_h",
                                  "quiet_since")},
         "hindered": view.get("hindered") or "",
         "signs": view.get("signs") or [], "not_measured": view.get("not_measured") or "",
         "began": began,
-        "listened_s": [_listened(diary, began, now), _listened(diary, since, now)],
+        "listened_s": listened,
         "disturbed_s": round(sum(lasted[v] for v in STILL)),
         "silent_s": round(lasted["unclear"]), "off_s": round(lasted["router_off"]),
         "spells": [{**{k: s[k] for k in ("from", "to", "cut", "verdict", "lasts", "signs")},
