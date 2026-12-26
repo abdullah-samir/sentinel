@@ -64,6 +64,7 @@ from dashboard.auth import (
 )
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
 from dashboard import radio as radio_mod
+from dashboard import radio_shown
 from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
 from dashboard.live import RUN_MARKS, attach_log_capture, detach_log_capture, run_facts, sse
@@ -408,6 +409,11 @@ def create_app(core_config: Optional[Config] = None,
                 "result_id": other.get("run_id") or "",
                 "started_at": _epoch(other.get("started_at")), "elapsed": other.get("elapsed"),
                 "stop_requested": bool(other.get("stop_requested"))}
+
+    def radio_now() -> dict:
+        """What the radio features show now, for ``radio_shown``. From memory: it reads no file
+        and asks nobody, so any page may call it."""
+        return radio_mod.snapshot(app.state.radio, dash_config.readonly)
 
     def _nav_alerts() -> int:
         """High+critical count of the newest run, for the nav badge. Never raises;
@@ -1629,7 +1635,7 @@ def create_app(core_config: Optional[Config] = None,
     def radio_page(request: Request):
         if not current_user(request):
             return login_redirect()
-        live = radio_mod.snapshot(app.state.radio, dash_config.readonly)
+        live = radio_now()
         return render("radio.html", request, nav_active="radio", live=live,
                       sections=radio_mod.sections(live))
 
@@ -1637,7 +1643,7 @@ def create_app(core_config: Optional[Config] = None,
     def radio_api(request: Request):
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse(radio_mod.snapshot(app.state.radio, dash_config.readonly))
+        return JSONResponse(radio_now())
 
     @app.get("/api/radio/stream")
     async def radio_stream(request: Request):

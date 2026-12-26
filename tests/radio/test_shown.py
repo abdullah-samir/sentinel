@@ -26,6 +26,7 @@ def _record(window=None, **ear) -> dict:
     ("open", _record(seconds=600, share=None)),
     ("open", _record(seconds=600, share=.97, window=6000)),
     ("open", _record(seconds=600, share=10 ** 400)),
+    (None, _record(seconds=10 ** 400, share=.9)),
     ("well", _record(seconds=600, share=.97)),
     ("well", _record(seconds=600, share=.6)),
     ("bad", _record(seconds=600, share=.3)),

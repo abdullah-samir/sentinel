@@ -9,11 +9,11 @@ differ. Hearing only ever changes sentences that say "nothing": never an alarm.
 """
 from __future__ import annotations
 
-import math
 import time
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from core.radio import band
+from core.radio.files import number
 
 WELL, HALF, HARDLY = 80, 50, 10            # of 100 calls
 MIN_SECONDS = 60.0                         # on the channel; less does not even fix the share
@@ -272,8 +272,7 @@ def usual_rate(diary: Sequence[dict]) -> Optional[Tuple[float, float]]:
 
 # --- words for time ------------------------------------------------------------------------ #
 def _seconds(value) -> float:
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    return max(0.0, float(value)) if ok else 0.0
+    return max(0.0, float(number(value, 0.0)))
 
 
 def span(seconds) -> str:
