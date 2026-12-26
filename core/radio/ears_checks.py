@@ -116,10 +116,12 @@ class Checks:
 
     def _keep(self, check: Check) -> None:
         rows, best = check.rows(self._box.mono()), check.best()
+        router_on = self._router_talks(check.bssid)
         self._ended(check, rows=rows, best=best, words=verdict(
-            rows, best, check.deaf_adapter, self._router_talks(check.bssid)))
+            rows, best, check.deaf_adapter, router_on))
         self._refused = -REFUSED_S, ""
-        if any(r["share"] for r in rows):          # else it says nothing about the ears
+        # no call at all says something about the ears only when the router was certainly on
+        if router_on or any(r["share"] for r in rows):
             self._made, self._place = self._box.mono(), self._link()
             self.last = [{"at": self.compare["at"], "rows": rows, "best": best,
                           "channel": check.channel,
@@ -128,8 +130,9 @@ class Checks:
 
     # --- while it runs ------------------------------------------------------------
     def feed(self, mono: float, tallies: Dict[str, Tally], full: bool) -> None:
-        """A line of the board: what the big antenna has heard since the one before."""
-        if self.now:
+        """A line of the board: what the big antenna has heard since the one before. On another
+        channel than the router's it cannot hear it, and that says nothing about the ear."""
+        if self.now and self._box.board.channel == self.now.channel:
             self.now.lines.append((mono, tallies))
             self.now.full = self.now.full or full
 
@@ -155,7 +158,7 @@ class Checks:
     # --- the last ones --------------------------------------------------------------
     def adapter(self) -> Tuple[Optional[dict], bool]:
         """The adapter's row in the newest check, and whether it still speaks about here and
-        now. ``lonely`` in it: no other ear has heard the router in that minute."""
+        now."""
         check = self.last[0] if self.last else {"rows": []}
         row = next((r for r in check["rows"] if r["key"] == "adapter"), None)
         if row is None or row["share"] is None:
@@ -163,9 +166,7 @@ class Checks:
         # after a restart nobody knows where the box has been since
         here = self._made is not None and self._box.mono() - self._made <= FRESH_S \
             and not self._box.carried() and not self._moved()
-        return {**row, "at": check["at"], "channel": check["channel"], "seconds": check["seconds"],
-                "lonely": not any(r["share"] for r in check["rows"] if r is not row)}, \
-            here
+        return {**row, "at": check["at"], "channel": check["channel"], "seconds": check["seconds"]}, here
 
     def _moved(self) -> bool:
         """Does the Pi's connection say that the box is not where it was checked? Without one at
@@ -220,7 +221,8 @@ def verdict(rows: Sequence[dict], best: str, deaf_adapter: bool, router_on: bool
         return "The USB adapter heard nothing at all, not even neighbours. Unplug it and plug it " \
                "in again."
     if not heard:
-        return "No ear hears your router. Is it on?"
+        return "No ear hears your router, but it is on. Put the box nearer to it." if router_on \
+            else "No ear hears your router. Is it on?"
     if None in shares:
         return TWO_SENDERS if any(r["heard"] > r["wanted"] > 0 for r in rows) else ""
     if len(rows) < 2:
@@ -229,7 +231,7 @@ def verdict(rows: Sequence[dict], best: str, deaf_adapter: bool, router_on: bool
         return f"The {'big antenna' if best == 'board' else 'USB adapter'} hears your router " \
                "better here."
     if abs(shares[0] - shares[1]) >= AHEAD:
-        return "One ear was ahead, but not all the time. Check again."
+        return "One ear was ahead, but not clearly enough. Check again."
     if hearing.of_100(max(shares)) < hearing.HALF:
         return "Both hear the router equally badly here. Put the box nearer and check again."
     return "Both hear the router equally well here. Check again farther from it."

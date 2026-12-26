@@ -68,8 +68,7 @@ def view(share: Optional[float] = None, case: Optional[views.Case] = None, *,
     nowhere = case if case in (views.NO_ROUTER, views.FIVE_GHZ) else None
     usb = next((r for r in (check or {}).get("rows", ()) if r["key"] == "adapter"), None)
     last = (usb["share"], NOW - check["at"]) if usb else last
-    checked = last and {"share": last[0], "at": NOW - last[1], "networks": 9, "signal": -59,
-                        "lonely": share is None}
+    checked = last and {"share": last[0], "at": NOW - last[1], "networks": 9, "signal": -59}
     fresh = bool(last) and last[1] <= HOUR
     ear = views.adapter(checked, fresh, scan, refused, NOW)
     if ear["by"]:                           # the time of day where the pictures are made

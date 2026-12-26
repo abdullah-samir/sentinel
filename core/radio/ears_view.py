@@ -135,7 +135,7 @@ _CHECK = {"Hears well": ("The USB adapter hears well here.", "The USB adapter he
                           "The USB adapter missed some there."),
           "Hears badly": ("The USB adapter hears badly here. Put the box nearer.",
                           "The USB adapter heard badly there."),
-          "Hears almost nothing": ("The USB adapter hears almost nothing here. Is the router on?",
+          "Hears almost nothing": ("The USB adapter hears almost nothing here.",
                                    "The USB adapter heard almost nothing there.")}
 
 
@@ -156,8 +156,6 @@ def adapter(check: Optional[dict], fresh: bool, scan: Optional[dict], refused: s
                        "experiment.", "none"
     else:
         words = _CHECK[hearing.words(share)][0 if fresh else 1]
-        if not check["lonely"]:
-            words = words.replace(" Is the router on?", "")
         level = hearing.level(share) if fresh else "none"
     return row("adapter", state="ok", level=level, of100=hearing.of_100(share), value="",
                about=by == "scan", small=f"{by} {stamp(last['at'], now)}", words=words, by=by,

@@ -271,10 +271,11 @@ def test_a_flood_of_invented_access_points_costs_little():
 @pytest.mark.parametrize("shares, best, deaf, on, words", [
     ((.97, .81), "board", False, True, "The big antenna hears your router better"),
     ((.98, .97), "", False, True, "equally well"), ((.2, .22), "", False, True, "equally badly"),
-    ((.97, .8), "", False, True, "not all the time"), ((.8,), "", False, True, ""),
+    ((.97, .8), "", False, True, "not clearly enough"), ((.8,), "", False, True, ""),
     ((.97, 0.0), "board", True, False, "not even neighbours"),
     ((0.0,), "", True, True, "not even neighbours"), ((0.0,), "", True, False, "Is it on?"),
-    ((0.0, 0.0), "", False, False, "Is it on?"), ((None, .8), "", False, True, "")])
+    ((0.0, 0.0), "", False, False, "Is it on?"), ((0.0,), "", False, True, "but it is on"),
+    ((None, .8), "", False, True, "")])
 def test_one_sentence_says_what_came_of_a_check(shares, best, deaf, on, words):
     rows = [{"heard": round(586 * (s or 0)), "wanted": 0 if s is None else 586, "share": s}
             for s in shares]
@@ -748,6 +749,35 @@ def test_without_the_addition_the_adapter_counts_alone(tmp_path):
     lab.restart_engine()
     lab.run(60)
     assert lab.view("ears")["checks"] == v["checks"]             # it outlasts a restart
+
+
+def test_an_adapter_that_went_deaf_is_not_hidden_behind_its_last_good_check(tmp_path):
+    lab = _lab(tmp_path, addition=False).run(65)
+    _check(lab, .8)
+    v = _check(lab, 0)                                           # the Pi is on this Wi-Fi
+    assert v["headline"] == "USB adapter hears almost nothing" and v["level"] == "warn"
+    assert "Unplug it" in v["compare"]["words"] and v["ears"][1]["of100"] == 0
+    assert [r["share"] for c in v["checks"] for r in c["rows"]][0] == 0 and len(v["checks"]) == 2
+    lab.restart_engine()
+    assert lab.run(65).view("ears")["headline"] == "Last check: 0\u00a0of\u00a0100"
+
+
+def test_no_call_at_all_says_nothing_about_the_ears_when_the_router_may_be_off(tmp_path):
+    lab = _lab(tmp_path, addition=False).run(65)
+    lab.reading = Reading(False)
+    v = _check(lab, 0)
+    assert v["compare"]["words"] == "No ear hears your router. Is it on?" and not v["checks"]
+    assert v["headline"] == "Not checked yet"
+
+
+def test_the_big_antenna_has_no_number_in_a_check_on_another_channel(tmp_path):
+    lab = _lab(tmp_path).run(65)
+    lab.air.move_channel(11)                             # it keeps its row in the board's list
+    lab.home = home(channel=11)
+    lab.run(35)
+    assert lab.view("ears")["headline"] == "Wrong channel: Wi-Fi 11, board 6"
+    c = _check(lab, .8)["compare"]
+    assert [r["key"] for r in c["rows"]] == ["adapter"] and c["words"] == ""
 
 
 def test_a_check_switches_the_addition_on_only_for_its_minute(tmp_path):
