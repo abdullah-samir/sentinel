@@ -622,8 +622,14 @@ def create_app(core_config: Optional[Config] = None,
                          daemon=True).start()
         return run_id
 
+    def walk() -> str:
+        """Why a planned scan should wait: the box is carried, so the own devices are far."""
+        engine = app.state.radio
+        return "the walk with the box" if engine is not None and engine.running \
+            and engine.carried else ""
+
     scheduler = Scheduler(core_config, run_state, dash_config, shared_lock, _scheduler_launch,
-                          prepare_fn=resolve_target, tend_fn=mark_lost_runs)
+                          prepare_fn=resolve_target, tend_fn=mark_lost_runs, wait_fn=walk)
     app.state.scheduler = scheduler
 
     # --- health (no auth) -------------------------------------------------
@@ -2048,7 +2054,7 @@ def create_app(core_config: Optional[Config] = None,
         if sel not in wfs:
             sel = next((w for w in wfs if not offensive.get(w)), (wfs[0] if wfs else ""))
         return render("schedule.html", request, nav_active="schedule",
-                      schedules=scheduler.list(), now_text=local_text(time.time()),
+                      schedules=scheduler.list(), now_text=local_text(time.time()), walk=walk(),
                       save_problem=scheduler.save_problem,
                       workflows=wfs, offensive=offensive, depth=depth_for(core_config, sel),
                       workflow=sel, sel_offensive=offensive.get(sel, False),

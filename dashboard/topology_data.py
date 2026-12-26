@@ -37,10 +37,10 @@ from urllib.parse import quote
 from core import baseline, device_names, topology_roles, vantage
 from core.device_kinds import (GROUPS, KINDS, called, describe, group_of, in_sentence, judge,
                                short_name)
-from core.schema import (NO_TIME, SEVERITY_RANK, coerce_severity, host_assets, id_moment,
-                         run_end, run_order, valid_run_id, workflow_title)
 from core.radio import places, record
 from core.radio.protocol import whole
+from core.schema import (NO_TIME, SEVERITY_RANK, coerce_severity, host_assets, id_moment,
+                         run_end, run_order, valid_run_id, workflow_title)
 from dashboard.state import is_running
 from reporting import risk
 from reporting.topology import known_facts

@@ -81,7 +81,7 @@
         <td>{{ s.when }}</td>
         <td><time datetime="{{ s.next_run_iso }}">{{ s.next_run_text }}</time>
           <div class="muted" style="font-size:12px">{{ s.next_run_text }}</div>
-          {% if s.queued %}<div style="font-size:12px;color:var(--orange)">Waiting for the running scan to finish</div>{% endif %}</td>
+          {% if s.queued %}<div style="font-size:12px;color:var(--orange)">{% if walk and not active %}Waiting until {{ walk }} is over{% else %}Waiting for the running scan to finish{% endif %}</div>{% endif %}</td>
         <td>{% if s.last_run_id %}<a href="/run/{{ s.last_run_id }}">view</a>
             {% if s.last_run_at %}<div class="muted" style="font-size:12px"><time datetime="{{ s.last_run_at }}">{{ s.last_run_at }}</time></div>{% endif %}
           {% else %}<span class="muted">not yet</span>{% endif %}
