@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from core.config import Config
-from core.radio.part_motion import ANEW, ENDED, MotionPart
+from core.radio.part_motion import ENDED, MotionPart
 from core.radio.parts import Answer, complete
 from display import preview, preview_radio_motion as made_up, radio_motion, radio_parts
 from display.gfx import CYAN, LINE, Canvas
@@ -22,7 +22,7 @@ from tests.display import fakes
 from tests.radio.helpers import Lab
 
 CLOCK = preview.CLOCK
-CALM = re.compile(r"no movement|noticed for|misses who|nothing in", re.I)
+CALM = re.compile(r"quiet|noticed|moved|misses who|nothing in", re.I)
 FORBIDDEN = re.compile(
     r"\b(nobody|no one|intruders?|persons?|safe|all clear|secure|detect\w*|37|41)\b|[%!]", re.I)
 
@@ -66,7 +66,7 @@ def wrong(frame_or_block) -> list:
 
 def both(state: str) -> list:
     """With the minute, and where there is a curve also with the hour."""
-    return [False, True] if STATES[state][0].get("now") in radio_motion.JUDGING else [False]
+    return [False, True] if STATES[state][0].get("now") in radio_motion.RUNNING else [False]
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -79,7 +79,7 @@ def test_every_state_fits_on_the_screen(state):
         assert Layout(s.blocks(m, CLOCK)).height < 420
 
 
-@pytest.mark.parametrize("state", ["off", "learning", "moving", "fault"])
+@pytest.mark.parametrize("state", ["off", "begins", "moving", "fault"])
 def test_down_leads_to_the_end_and_cuts_no_line(state):
     m = shown(state)
     s = sheet(m, CLOCK)
@@ -106,8 +106,8 @@ def test_the_preview_has_every_state_and_its_other_pictures_can_be_drawn():
             assert not wrong(make().draw(m, CLOCK, held)), name
 
 
-@pytest.mark.parametrize("state", ["still", "moving", "moving-long", "unsure", "paused",
-                                   "still-reading"])
+@pytest.mark.parametrize("state", ["begins", "begun", "still", "moving", "little",
+                                   "moving-long", "unsure", "paused", "still-reading"])
 def test_word_curve_and_sentence_are_on_the_first_screen(state):
     assert tops(blocks(shown(state)))["note"] <= Layout.window
 
@@ -120,21 +120,6 @@ def test_the_reason_and_the_row_that_helps_are_on_the_first_screen(to):
         assert not wrong(s.draw(m, CLOCK, 0.0))
         assert s.view.offset == 0 and s.view.focus == "on"
         assert tops(s.blocks(m, CLOCK))["on"] <= Layout.window, view["why"]
-
-
-@pytest.mark.parametrize("state", ["away", "away-access-point", "learning"])
-def test_the_countdown_and_what_to_do_are_on_the_first_screen(state):
-    assert tops(blocks(shown(state)))["how"] <= Layout.window
-
-
-def test_who_is_still_about_reads_why_the_minute_began_anew():
-    headline, why = ANEW
-    quiet, waits = running("learning"), {**running("learning"), "headline": headline, "why": why,
-                                         "anew": True}
-    m = model(fakes.MODEL, waits, pulse("learning", 40, 58))
-    assert why in words(m) and "0:58" in words(m)
-    assert tops(blocks(m))["how"] <= Layout.window
-    assert why not in words(model(fakes.MODEL, quiet, pulse("learning", 40, 58)))
 
 
 def test_what_cannot_be_switched_on_now_has_no_row_but_says_why():
@@ -152,40 +137,44 @@ def test_without_the_addition_it_says_what_works_and_whether_the_place_would_do(
     assert "Also in the way: Your Wi-Fi is on channel 11" in words(shown("missing-and-more"))
 
 
-def test_the_countdown_shows_the_digits_larger_than_everything_else():
-    for state, digits in (("away", "17"), ("learning", "0:42"), ("learning-begins", "1:00")):
-        ink = [(box[3] - box[1], what[6:-1]) for b in blocks(shown(state))
-               for what, box, _ in painted(b).ink if what.startswith("text")]
-        assert max(ink)[1] == digits
-
-
 def test_the_access_point_is_named_where_the_box_does_not_talk_to_the_router():
-    for state in ("off", "away"):
-        assert "your router" in words(shown(state))
-        said = words(shown(f"{state}-access-point"))
-        assert "your access point" in said and "router" not in said
+    assert "your router" in words(shown("off"))
+    said = words(shown("off-access-point"))
+    assert "your access point" in said and "router" not in said
+
+
+def test_it_says_how_much_and_when_something_moved_last():
+    assert "Movement much" in words(shown("moving"))
+    assert "Movement a little" in words(shown("little"))
+    assert "Quiet now moved 12 min ago" in words(shown("still"))
+    assert "Quiet now none noticed yet" in words(shown("begun"))
+
+
+def test_it_says_how_well_it_knows_the_place():
+    assert "Fitted to this place." in words(shown("still"))
+    assert "Rough so far" in words(shown("begun")) and "Fitted" not in words(shown("begun"))
 
 
 def test_movement_is_a_bright_card_and_calm_is_not():
     def card(state):
         return painted(blocks(shown(state))[0]).img.getpixel((115, 5))
-    assert card("moving") == CYAN
-    assert CYAN not in (card("still"), card("unsure"), card("paused"), card("still-reading"))
+    assert card("moving") == card("little") == CYAN
+    assert CYAN not in (card("begins"), card("still"), card("unsure"), card("paused"), card("still-reading"))
 
 
-def test_after_ten_minutes_of_movement_it_offers_to_learn_again():
+def test_after_ten_minutes_of_movement_it_offers_to_begin_anew():
     def said(lasts):
         return words(model(fakes.MODEL, running("moving"), pulse("moving", lasts)))
     assert "Your hand counts too." in said(599) and "Not true?" not in said(599)
-    assert "Not true? Learn again." in said(600)
+    assert "Not true? Begin anew." in said(600)
 
 
 @pytest.mark.parametrize("lasts, text", [
     (0, "0 s"), (119, "119 s"), (120, "2 min"), (3599, "59 min"), (3600, "over 1 h"),
     (10 ** 9, "over 1 h")])
 def test_a_time_is_never_longer_than_the_hour_that_is_kept(lasts, text):
-    m = model(fakes.MODEL, running("still"), pulse("still", lasts))
-    assert f"noticed for {text}" in words(m)
+    m = model(fakes.MODEL, running("still"), pulse("still", 5, lasts))
+    assert f"moved {text} ago" in words(m)
 
 
 # --------------------------------------------------------------------------- #
@@ -195,14 +184,14 @@ def test_an_old_answer_never_stays_without_quick_values():
     for quick in ({}, {"now": "off"}, {"now": "?"}, {"series": [.1] * 60}, {"now": None}):
         for now in ("still", "moving"):
             said = words(model(fakes.MODEL, running(now), quick))
-            assert "Reading" in said and not CALM.search(said) and "Movement for" not in said
+            assert "Reading" in said and not CALM.search(said) and "Movement" not in said
 
 
 def test_the_quick_values_say_the_word_before_the_view_does():
     m = model(fakes.MODEL, running("still"), pulse("moving", 1))
-    assert "Movement for 1 s" in words(m)
-    m = model(fakes.MODEL, running("learning"), pulse("still", 0))
-    assert "No movement noticed for 0 s" in words(m)
+    assert "Movement a little" in words(m)
+    m = model(fakes.MODEL, running("begins"), pulse("still", 0))
+    assert "Quiet now none noticed yet" in words(m)
 
 
 def test_quick_values_that_are_left_over_cannot_bring_an_answer_back():
@@ -222,7 +211,7 @@ def test_no_word_or_number_promises_too_much(state):
 
 def test_every_sheet_that_can_be_used_says_that_it_is_an_experiment():
     for state, (view, _) in STATES.items():
-        if view.get("can") or view.get("now") in radio_motion.JUDGING:
+        if view.get("can") or view.get("now") in radio_motion.RUNNING:
             assert "experiment, not an alarm system" in words(shown(state)), state
 
 
@@ -258,7 +247,7 @@ def test_the_hour_is_one_line_in_words(hour, sentence):
     assert texts(note) == sentence and note.height == 21
 
 
-def test_a_pause_soon_after_learning_does_not_say_that_nothing_was_measured():
+def test_a_pause_soon_after_the_start_does_not_say_that_nothing_was_measured():
     m = model(fakes.MODEL, running("paused", hour=[None] * 60), pulse("paused", 5))
     assert "No minute to show." in words(m, hour=True) and "Not measured" not in words(m, True)
 
@@ -283,11 +272,11 @@ def test_odd_curves_are_cut_or_filled_and_never_fail(hour):
 
 
 @pytest.mark.parametrize("view", [
-    {}, {"now": "off"}, {"now": "still"}, {"now": "learning"}, {"now": "dancing"},
+    {}, {"now": "off"}, {"now": "still"}, {"now": "begins"}, {"now": "dancing"},
     {"state": "ok", "now": "moving", "to": None}, {"state": "not_installed", "place": None},
     {"now": "off", "can": True, "ended": True}])
 def test_half_a_view_is_shown_as_far_as_it_goes(view):
-    for quick in ({}, {"now": "learning"}, {"now": "still"}, {"now": "away", "left": 1e300}):
+    for quick in ({}, {"now": "begins"}, {"now": "still"}, {"now": "still", "moved": 1e300}):
         m = model(fakes.MODEL, complete(view, 1.0), quick)
         s = sheet(m, CLOCK)
         assert not wrong(s.draw(m, CLOCK, 0.0))
@@ -304,14 +293,15 @@ def names_and_heights(m: Model, hour: bool) -> list:
 def test_nothing_jumps_while_the_answer_changes():
     """The hand at the box turns "still" into "moving" while OK is held."""
     first = names_and_heights(shown("still"), False)
-    for state in ("moving", "moving-long", "unsure", "paused", "still-reading", "just-learned"):
+    for state in ("begins", "begun", "little", "moving", "moving-long", "unsure", "paused",
+                  "still-reading"):
         for hour in (False, True):
             assert names_and_heights(shown(state), hour) == first
 
 
 class Asked(list):
     """Stands in for the way to the engine and keeps what was asked."""
-    answer = Answer(True, "Step away now. In 20 seconds it begins to learn.")
+    answer = Answer(True, "Switched on. The first answer comes in a few seconds.")
 
     def __call__(self, config, key, verb, args, by):
         self.append((key, verb, args, by))
@@ -365,8 +355,8 @@ def test_holding_ok_switches_it_on_and_the_row_answers_at_once(panel):
     panel.finish_jobs()
     assert panel.asked == [("motion", "on", {}, "panel")]
     assert "One moment" not in on_screen(panel)
-    shows(panel, "away")
-    assert "17" in on_screen(panel) and panel.app.sheet.view.offset == 0
+    shows(panel, "begins")
+    assert "Listening" in on_screen(panel) and panel.app.sheet.view.offset == 0
 
 
 def test_a_refusal_is_shown_with_its_reason(panel):
@@ -390,36 +380,13 @@ def test_a_hold_counts_although_the_hand_turns_calm_into_movement(panel):
     assert [verb for _, verb, *_ in panel.asked] == ["off"]
 
 
-def test_a_hold_on_switch_off_counts_although_the_learning_ends_meanwhile(panel):
-    shows(panel, "learning")
-    panel.tap("down")
-    assert panel.app.sheet.view.focus == "off" and "stops learning" in on_screen(panel)
-    panel.wait(.2)
-    panel.down("ok")
-    panel.wait(.7)
-    shows(panel, "still")
-    panel.wait(1.0)
-    panel.finish_jobs()
-    assert [verb for _, verb, *_ in panel.asked] == ["off"]
-
-
-def test_learn_again_is_the_same_request_as_switch_on(panel):
+def test_begin_anew_is_the_same_request_as_switch_on(panel):
     shows(panel, "still")
     panel.tap("down")
-    assert panel.app.sheet.view.focus == "learn"
+    assert panel.app.sheet.view.focus == "anew"
     hold_ok(panel)
     panel.finish_jobs()
     assert [verb for _, verb, *_ in panel.asked] == ["on"]
-    shows(panel, "away")                                # the row was below the first screen
-    assert panel.app.sheet.view.offset == 0 and "17" in on_screen(panel)
-
-
-def test_the_word_comes_back_into_view_when_the_learning_ends(panel):
-    shows(panel, "learning")
-    panel.tap("down")
-    assert panel.app.sheet.view.offset > 0
-    shows(panel, "just-learned")
-    assert panel.app.sheet.view.offset == 0 and panel.app.sheet.view.focus == "curve"
 
 
 def test_reading_on_is_not_disturbed_by_new_values(panel):
@@ -451,7 +418,7 @@ def test_it_always_opens_with_the_minute(panel):
     assert "1 min ago" in on_screen(panel)
 
 
-def test_while_a_scan_runs_it_cannot_learn_and_says_so(panel):
+def test_while_a_scan_runs_it_cannot_begin_anew_and_says_so(panel):
     shows(panel, "paused")
     panel.tap("down")
     assert panel.app.sheet.view.focus == "off"
@@ -468,7 +435,7 @@ def test_a_read_only_panel_shows_everything_but_offers_nothing():
 
 def test_the_screen_stays_on_only_while_it_runs(panel):
     panel.app.prefs = Prefs(sleep_s=60)
-    for state in ("away", "learning", "still", "moving", "unsure", "paused", "still-reading"):
+    for state in ("begins", "still", "moving", "unsure", "paused", "still-reading"):
         shows(panel, state)
         panel.wait(300)
         assert panel.app.asleep is False, state
@@ -489,7 +456,7 @@ def test_the_screen_goes_dark_when_the_dashboard_has_stopped(panel):
 # --------------------------------------------------------------------------- #
 @pytest.fixture(scope="module")
 def lab(tmp_path_factory):
-    """A radar that has learned: it takes the longest, so the tests share it."""
+    """A radar that is on."""
     out = Lab(tmp_path_factory.mktemp("radar"), MotionPart, addition=True).run(5)
     assert out.ask("motion", "on").ok
     return out
@@ -503,14 +470,16 @@ def of(lab: Lab) -> Model:
 
 
 def test_a_whole_run_of_the_real_engine_can_be_followed(lab):
-    assert re.search(r"Step away (19|20) Keep the way", words(of(lab)))
-    lab.run(20)
-    assert re.search(r"Learning (0:5\d|1:00) Nothing should move", words(of(lab)))
-    lab.run(62)
-    assert words(of(lab)).startswith("No movement noticed for ")
+    assert words(of(lab)).startswith("Listening a few seconds ")
+    lab.run(5)
+    assert words(of(lab)).startswith("Quiet now none noticed yet ")
+    assert "Rough so far" in words(of(lab))
     lab.air.scene("movement")
-    lab.run(6)
-    assert re.match(r"Movement for \d s 1 min ago now Your hand counts too\.", words(of(lab)))
+    lab.run(3)
+    assert words(of(lab)).startswith("Movement much 1 min ago now Your hand counts too.")
+    lab.air.scene("still")
+    lab.run(60)
+    assert words(of(lab)).startswith("Quiet now moved ")
     lab.scan = {"id": "run-2"}
     lab.run(3)
     assert words(of(lab)).startswith("Paused a scan is running")
@@ -534,7 +503,7 @@ def test_the_row_on_the_page_radio_carries_the_headline():
     part = radio_parts.RADIO["motion"]
     assert part.order == 100 and part.title == "Movement radar" == MotionPart.title
     for state, headline in (("off", "Switched off"), ("moving", "Movement now"),
-                            ("still", "No movement noticed"),
+                            ("still", "Quiet now"),
                             ("missing", "Addition not installed")):
         m = shown(state)
         assert texts(part.row(m.radio.part("motion"), m)) == f"Movement {headline}"
