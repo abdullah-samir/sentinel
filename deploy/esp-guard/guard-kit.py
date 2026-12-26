@@ -241,7 +241,7 @@ LATE = 50                                  # ms that a heartbeat may be later th
 LATE_QUICK = 1000                          # ... while the addition says ten lines more a second
 USUAL, FAST = 115200, 460800               # the speeds of the line
 FAST_FOR = 10                              # seconds
-HEAP_LESS, HEAP_LEAST = 12288, 65536       # bytes that the old program may lose, and must keep
+HEAP_LESS, HEAP_LEAST = 13824, 65536       # bytes that the old program may lose, and must keep
 # How long our part may work on one frame. The longest single time says little: whatever interrupt
 # falls into it counts as ours. So the usual frames are judged: how many are slow (40 us or more),
 # and the mean. A longest one of half a millisecond is too much, whatever its reason.
@@ -383,6 +383,7 @@ class Watch:
         self.quick = False                 # ten lines more a second were asked for
         self.live = 0                      # ... and so many have come
         self.latest = 0                    # ms, of the old heartbeats meanwhile
+        self.waves: List[dict] = []        # what it says about the waves of everybody
         self.fast = False                  # the line is tried at another speed: what cannot be
         self.missed = False                # read is no fault, and a heartbeat may have been lost
 
@@ -414,6 +415,8 @@ class Watch:
             self.reports.append(said.frame)
         elif said.kind == "guard_live":
             self.live += 1
+        elif said.kind in ("guard_who", "guard_lines"):
+            self.waves.append(said.frame)
         elif said.kind == "guard_beacons":
             self.rounds.append(said.frame)
 
@@ -1184,6 +1187,7 @@ class Work:
         if wide and all(x is not None and x > 0.05 for x in lost):
             raise Red("with it your program would hear fewer frames")
         self.quickly(talk)
+        self.everybody(talk)
         self.faster(talk)
 
     def quickly(self, talk: b.Talk) -> None:
@@ -1195,6 +1199,29 @@ class Work:
         live = self.watch.live
         self.settle(talk)
         self.folder.log(f"{live} live lines in 20 seconds, the old heartbeat at most "
+                        f"{self.watch.latest} ms late")
+        self.watch.quick = False
+
+    def everybody(self, talk: b.Talk) -> None:
+        """Fifteen seconds with the waves of everybody, as for the Movement radar. Here a crash costs
+        nothing: the old program comes back. How much comes of it is only noted."""
+        self.watch.quick, self.watch.latest, self.watch.waves = True, 0, []
+        status = self.command(talk, "guard waves on", lambda s: s.get("waves") is True)
+        if status.get("waves") is not True:
+            text = f"no ({status.get('why') or 'it says nothing about them'})"
+        else:
+            talk.hear(15)
+            status = self.command(talk, "guard waves off", lambda s: s.get("waves") is False)
+            said = self.watch.waves
+            rows = [(row[0], row[2]) for f in said if f["t"] == "guard_lines"
+                    for row in f.get("l") or () if isinstance(row, list) and len(row) == 4
+                    and isinstance(row[0], int) and isinstance(row[2], int)]
+            how = [f["how"] for f in said if f["t"] == "guard_who" and "how" in f]
+            text = (f"{sum(f['t'] == 'guard_lines' for f in said)} lines, "
+                    f"{len({who for who, _ in rows})} senders, {sum(n for _, n in rows)} waves, "
+                    f"how they were told: {how[-1] if how else None}; {Time.of([status])}")
+        self.settle(talk)
+        self.folder.log(f"the waves of everybody for 15 seconds: {text}; the old heartbeat at most "
                         f"{self.watch.latest} ms late")
         self.watch.quick = False
 

@@ -19,6 +19,8 @@ using namespace guard;
 static Radio radio; static Talk talk; static Pace pace;
 static bool waves_wanted; static uint32_t status_ms; static bool status_wanted = true;
 static uint32_t skew;                 // the ticks begin here, the uptime at 0
+static Crowd crowd; static Everybody all; static Shape shapes[512];
+static bool everybody; static uint32_t everybody_ms;
 
 static uint64_t up(uint32_t now) { return now - skew; }
 
@@ -41,11 +43,30 @@ static void obey(const std::string& text, uint32_t now) {
     waves_wanted = true;
     talk.waves(radio, now);
   }
-  if (c.verb == Verb::MOTION_OFF) { radio.wave_on = 0; waves_wanted = false; }
+  if (c.verb == Verb::MOTION_OFF) { radio.wave_on = 0; waves_wanted = everybody; }
+  if (c.verb == Verb::WAVES) {
+    everybody_ms = now;
+    if (everybody) return;
+    everybody = waves_wanted = true;
+    crowd.begin(now);
+    all.begin(&crowd, shapes, 512, now);
+    radio.crowd = &crowd;
+    talk.all = &all;
+  }
+  if (c.verb == Verb::WAVES_OFF) {
+    everybody = false;
+    radio.crowd = nullptr;
+    talk.all = nullptr;
+    waves_wanted = radio.wave_on;
+  }
+  if (c.verb == Verb::FAST || c.verb == Verb::SLOW) {
+    pace.fast = talk.quick_line = c.verb == Verb::FAST;
+    status_wanted = false;
+  }
 }
 
 // as air.cpp makes them
-static void waves(const AirFrame& f, const uint8_t* bytes, uint32_t now) {
+static void waves(const AirFrame& f, const uint8_t* bytes, uint32_t now, uint32_t stamp) {
   static int noise = 0; int8_t iq[128];
   for (int i = 0; i < 64; i++) {
     const int bend = ((i < 32 ? i : i - 64) + 32 + f.shape * 3) % 64;
@@ -53,33 +74,49 @@ static void waves(const AirFrame& f, const uint8_t* bytes, uint32_t now) {
     iq[2 * i + 1] = static_cast<int8_t>(40 + (bend < 32 ? bend : 64 - bend) + noise % 2);
   }
   noise++; iq[0] = iq[1] = iq[2] = iq[3] = 77;
+  if (f.flags & 4) { if (radio.crowd) crowd.tally.broken++; return; }
+  if (radio.crowd) crowd.wave(stamp, f.rssi, iq, 128, true);
   radio.waves_in(bytes, f.sig_len, f.flags & 1, f.rssi, now, iq, 128, true);
 }
 
-static void hear(const AirFrame& f, const uint8_t* stored, uint32_t now, uint64_t us) {
+// The frames of one moment, as the driver hands them over: the waves of all that wait first.
+struct Heard1 { const AirFrame* f; const uint8_t* stored; uint32_t stamp; };
+static void hear(const std::vector<Heard1>& some, uint32_t now) {
   const uint32_t ctrl = widened_ctrl(5, 0, waves_wanted);
-  // guard.cpp sorts these out
-  if (f.rx_state || f.kind > 2 || f.sig_len < 14) return;
-  // ... and the driver these
-  if (f.kind == 1 && !(ctrl >> (16 + (stored[0] >> 4)) & 1)) return;
-  Bytes b(f.sig_len - 4u);
-  for (size_t i = 0; i < b.size(); i++) b[i] = i < f.kept ? stored[i]
-      : static_cast<uint8_t>(i * 37 + 11);
-  const uint8_t* at = at_edge(b);
-  if (f.flags & 2) waves(f, at, now);
-  radio.frame(f.kind,
-      {at, now, static_cast<uint32_t>(us), static_cast<uint16_t>(b.size()), f.rssi, f.channel
-      ? f.channel : static_cast<uint8_t>(6)});
+  for (bool wave : {true, false}) for (const Heard1& h : some) {
+    const AirFrame& f = *h.f;
+    // guard.cpp sorts these out
+    if (f.rx_state || f.kind > 2 || f.sig_len < 14) continue;
+    // ... and the driver these
+    if (f.kind == 1 && !(ctrl >> (16 + (h.stored[0] >> 4)) & 1)) continue;
+    Bytes b(f.sig_len - 4u);
+    for (size_t i = 0; i < b.size(); i++) b[i] = i < f.kept ? h.stored[i]
+        : static_cast<uint8_t>(i * 37 + 11);
+    const uint8_t* at = at_edge(b);
+    if (wave) { if (f.flags & 2) waves(f, at, now, h.stamp); continue; }
+    radio.frame(f.kind,
+        {at, now, h.stamp, static_cast<uint16_t>(b.size()), f.rssi, f.channel
+        ? f.channel : static_cast<uint8_t>(6), f.speed,
+        static_cast<uint8_t>(f.flags & 1 ? GROUPED : 0)});
+  }
 }
 
 static void speak(uint32_t now) {
   static char line[LINE_LONGEST + 1];
-  if (!pace.may(now)) return;
+  if (!pace.may(now)) {
+    const Say extra = pace.may(now, true) ? talk.extra(radio, now) : Say::NOTHING;
+    if (extra == Say::NOTHING) return;
+    const int n = talk.next(radio, now, up(now), false, line, extra);
+    fwrite(line, 1, static_cast<size_t>(n), stdout); pace.sent(now, n, true);
+    talk.went(radio, now, 7);
+    return;
+  }
   int n = 0;
   if (!talk.answering() && (status_wanted || now - status_ms >= 30000)) {
     Status s{};
     s.on = true;
     s.motion = radio.wave_on;
+    s.waves = everybody;
     s.csi = s.wide = true;
     s.ch = radio.ch;
     s.up = up(now);
@@ -100,7 +137,7 @@ static void speak(uint32_t now) {
   n = talk.next(radio, now, up(now), false, line);
   if (talk.what == Say::NOTHING) return;
   if (n <= 0 || n > LINE_LONGEST) { fprintf(stderr, "a line of %d bytes\n", n); exit(1); }
-  fwrite(line, 1, static_cast<size_t>(n), stdout); pace.sent(now, n);
+  fwrite(line, 1, static_cast<size_t>(n), stdout); pace.sent(now, n, talk.is_extra());
   talk.went(radio, now, 7);
 }
 
@@ -149,12 +186,18 @@ int main(int count, char** word) {
       obey(typed.begin()->second, now);
       typed.erase(typed.begin());
     }
+    std::vector<Heard1> some;
     while (at < tape.size() && due <= ms * 1000ull) {
-      hear(*frame(), &tape[at + sizeof(AirFrame)], now, due);
+      some.push_back({frame(), &tape[at + sizeof(AirFrame)],
+                      static_cast<uint32_t>(due) + frame()->late_us});
       at += sizeof(AirFrame) + ((frame()->kept + 3u) & ~3u);
       if (at < tape.size()) due += frame()->gap_us;
       end = ms + rest;
+      if (some.size() == 8) { hear(some, now); some.clear(); }
     }
+    hear(some, now);
+    if (everybody && now - everybody_ms >= 20000) obey("guard waves off", now);
+    if (everybody) all.gather();
     if (ms % 10 == 0 && radio.wave_on) talk.moving.gather(radio);
     if (ms % 10 == 0) { talk.temp = 53; talk.listen(radio, now, true, 6, 7); }
     speak(now);

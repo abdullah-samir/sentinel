@@ -16,8 +16,9 @@ from build import Joined, picture, sizes
 from chip import NO_BRAKE, Chip, lines
 
 FIXED = (".dram0.data", ".dram0.bss", ".noinit", ".iram0.text", ".iram0.bss")
-FIXED_MOST = 10240
+FIXED_MOST = 11776
 TABLES_MOST = 20 * 1024                    # the one block of the first "guard on"
+WAVES_MOST = 44 * 1024                     # and that of "guard waves on", given back with "off"
 # Under a call of the old program lie at most 64 bytes of ours: join/check.py proves that from the
 # finished program (48). What is measured here is the lowest mark of a task's stack, and in it is
 # also how deep an old writer goes when it waits for the end of a line of ours. That is up to 84
@@ -71,6 +72,17 @@ def _one(folder: Path, joined: bool, read: str,
         if joined:
             chip.ask(b"guard proof", b'"t":"guard_proof"')
             free["on"] = _numbers(chip).get("free", 0)
+            for command in (b"guard waves on", b"guard fast", b"guard fast"):
+                chip.ask(command, b'"t":"guard_')
+            _work(chip)
+            chip.turn(1)                   # the three lines about everybody's waves, all of them
+            chip.ask(b"guard waves on", b'"waves":true')
+            free["everybody's waves"] = _numbers(chip).get("free", 0)
+            for _ in range(100):
+                chip.ask(b"guard waves off", b'"waves":false')
+                chip.ask(b"guard waves on", b'"waves":true')
+            chip.ask(b"guard waves off", b'"waves":false')
+            free["on after 100 times waves"] = _numbers(chip).get("free", 0)
             for _ in range(100):
                 chip.ask(b"guard off", b'"on":false')
                 chip.ask(b"guard on", b'"on":true')
@@ -109,6 +121,12 @@ def heap_and_stacks(joined: Joined, read: str, voice: str) -> Tuple[Dict[str, in
         bad.append(f"{free['without'] - free['off']} bytes less memory while it is off")
     if free["off"] - free["on"] > TABLES_MOST:
         bad.append(f"{free['off'] - free['on']} bytes for the tables")
+    if free["on"] - free["everybody's waves"] > WAVES_MOST:
+        bad.append("{} bytes for everybody's waves".format(
+            free["on"] - free["everybody's waves"]))
+    if abs(free["on"] - free["on after 100 times waves"]) > 512:
+        bad.append("the memory for everybody's waves is not given back: "
+                   f"{free['on']} -> {free['on after 100 times waves']}")
     if abs(free["on"] - free["off after 100 times on"]) > 512:
         bad.append(f"memory is lost: {free['on']} -> {free['off after 100 times on']}")
     own = {t: left for t, left in after.items() if t not in before}

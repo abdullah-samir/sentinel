@@ -7,16 +7,19 @@
 
 // One frame of the recording, followed by `kept` bytes, filled up to a multiple of four.
 struct AirFrame {
-  uint32_t gap_us;    // time since the frame before (only for airPlay)
+  uint32_t gap_us;    // time since the frame before began (only for airPlay; the stamps of the
+                      // frames follow it always, as the radio's own clock)
   uint16_t sig_len;   // as the driver says it: with the four bytes of the check sum
   uint8_t kind;       // wifi_promiscuous_pkt_type_t
   int8_t rssi;
   uint8_t channel;    // 0: the channel that is set
   uint8_t rx_state;   // not 0: a broken frame
-  uint8_t flags;      // 1: sent in a group  2: carries wave data
+  uint8_t flags;      // 1: sent in a group  2: carries wave data  4: its wave comes damaged
   uint8_t shape;      // of the wave data: another number, another shape
   uint16_t kept;      // bytes that stand in the recording; the rest is a fixed pattern
-  uint16_t pad;
+  uint16_t late_us;   // its stamp is that of its beginning and so much more
+  uint8_t speed;      // as SPEEDS in guard_radio.h counts: the driver's number, 802.11n from 16 on
+  uint8_t pad[3];
 };
 
 struct AirTotals {

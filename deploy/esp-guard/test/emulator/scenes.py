@@ -26,8 +26,9 @@ ON, OFF, WAIT = typed("guard on", "guard off", "wait")
 FLOOD = b"flood 6000 1500\n"
 
 # Every command that the Pi can send, and the two of the kit.
-COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard quick", "guard fast",
-                 "guard proof", "guard slow", "guard track off", "guard motion off", "guard off")
+COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard waves on", "guard quick",
+                 "guard fast", "guard proof", "guard slow", "guard track off", "guard motion off",
+                 "guard waves off", "guard off")
 KITS = typed("guard narrow", "guard keep")
 
 # As people, scripts and slow programs type: in pieces, too long, broken, empty, glued together.
@@ -43,11 +44,13 @@ ODD = [
            "GUARD status", "guard  status", "guardian")]
 
 HOME = tuple(air.home(40))
+ASKED, ENDS = (tuple(air.everybody(24, ends=ends, moving=(air.LAMP,))) for ends in (False, True))
 CROWD = tuple(air.crowd(12000))
 # Short frames, for a chip that has no 4 KB left to take a long one in.
 SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
        "guard_proof", "wifi_roster", "guard_live", "guard_line")
+WAVES = ("guard_who", "guard_lines", "guard_shape")
 LOUD = "beat=700 det=60"
 # The chip loses what comes while its queue is full. The emulator does so only when asked to.
 LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")
@@ -125,6 +128,18 @@ def _speed() -> List[bytes]:
             *typed("rest 300", "speeds"), WAIT]
 
 
+def _waves() -> List[bytes]:
+    """The waves of everybody beside all that the old program says: with and without the movement of
+    one access point, off and on again, on the faster line and back, and while the old program does
+    without its callback for a moment."""
+    talk = typed("search 10", "status")
+    on, off, fast, slow = typed("guard waves on", "guard waves off", "guard fast", "guard slow")
+    return [on, ON, *typed(OWN), on, b"play %d\n" % len(ASKED), *talk, fast, fast, *talk, on, fast,
+            *talk, *typed(MOTION, "guard quick"), fast, *talk, off, on, fast, *talk,
+            *typed("guard motion off"), fast, *talk, *typed("wifi none", "wifi first"), on, fast,
+            *talk, slow, *talk, WAIT, on, *typed("rest 21000", "guard status"), on, OFF, ON, OFF]
+
+
 def _long(rounds: int) -> List[bytes]:
     out = [ON, *typed(TRACK, MOTION), b"flood %d 1500\n" % (rounds * 800)]
     others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "guard fast",
@@ -158,6 +173,8 @@ def scenes() -> Dict[str, Scene]:
         Scene("ten lines a second", _quick(), LOUD, CROWD, ("guard_status", "guard_live")),
         Scene("another speed", _speed(), LOUD, CROWD, ("guard_line", "guard_live"),
               settle=0.1),
+        Scene("everybody's waves", _waves(), LOUD, ASKED, WAVES, settle=0.1),
+        Scene("everybody's waves, stamped at the end", _waves(), LOUD, ENDS, WAVES, settle=0.1),
         Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
                                        FLOOD, WAIT], LOUD + " nocb=1", CROWD),
         Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),
@@ -197,4 +214,5 @@ def scenes() -> Dict[str, Scene]:
     return {s.name: s for s in every}
 
 
-QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "another speed")
+QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "another speed",
+         "everybody's waves")

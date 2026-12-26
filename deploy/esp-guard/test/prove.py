@@ -78,8 +78,10 @@ def real(tell: Tell, _: argparse.Namespace) -> None:
 
 
 def ways(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
-    for kind, frames in way.usual().items():
-        w = way.of(joined.folder, frames)
+    kinds = [(kind, frames, ()) for kind, frames in way.usual().items()]
+    kinds.append(("everybody's waves", way.with_waves(), way.WAVES))
+    for kind, frames, ask in kinds:
+        w = way.of(joined.folder, frames, ask=ask)
         tell(f"no waiting for the flash: {kind}", [f"runs in the flash: {n}" for n in w.in_flash],
              f"{w.frames} frames, {w.instructions[0]} instructions, at most {w.instructions[1]}; "
              f"lines of flash {w.flash_lines[0]}, at most {w.flash_lines[1]}")

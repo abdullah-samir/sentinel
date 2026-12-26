@@ -350,11 +350,29 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
         bad.append(f"it says {sorted(said)} degrees, it was {sorted(heats)}")
     if any(s.get("slow", 0) > s.get("looked", 0) for s in status):
         bad.append("more slow frames than frames")
+    if b"guard waves on" in scene.text:
+        bad += judge_waves(lines, any(f.by for f in scene.frames))
     missing = set(scene.brings) - {line["t"] for line in lines}
     if missing:
         bad.append(f"no line of the kind {sorted(missing)}")
     if b"speeds\n" in scene.text:
         bad += judge_speed([line["baud"] for line in lines if line["t"] == "guard_line"], run)
+    return bad
+
+
+def judge_waves(lines: List[dict], known: bool) -> List[str]:
+    """The lines about everybody's waves. ``known``: the recording says who really sent each one."""
+    if not known:
+        return []
+    bad = air.misnamed(lines)[:5]
+    how = [line["how"] for line in lines if "how" in line]
+    if not how or max(h[4] for h in how) < 50:
+        bad.append(f"hardly any receipt was known by the frame before it: {how}")
+    if sum(len(line["w"]) for line in lines if line["t"] == "guard_shape") < 50:
+        bad.append("hardly any shape was told")
+    status = [line for line in lines if line["t"] == "guard_status"]
+    if not any(s["waves"] for s in status) or status[-1]["waves"]:
+        bad.append("it does not say when it measures everybody's waves")
     return bad
 
 

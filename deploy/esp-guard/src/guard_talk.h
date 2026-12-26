@@ -20,6 +20,8 @@ constexpr int LINE_LONGEST = 480;             // with its end; buffers have one 
 constexpr int ROW_LONGEST = 194;              // two rows fit into a line
 constexpr int COMMAND_LONGEST = 47;
 constexpr int BYTES_PER_S = 3000;             // of 11,520 that the line can carry
+constexpr int FAST_BYTES_PER_S = 12000;       // of 46,080 that the faster line can carry: all of
+                                              // ours together
 constexpr int ROSTER_ROWS = 2, BEACON_ROWS = 2, PROOF_ROWS = 4;   // in one line
 constexpr int BEACON_POINTS = 12;             // access points in one round of guard_beacons
 constexpr uint32_t SLOW_US = 40;              // our part for one frame: more is slow
@@ -57,8 +59,8 @@ class Text {
   }
   GUARD_ONCE void field(const char* name) { raw(",\""); raw(name); raw("\":"); }
   GUARD_ONCE void put(const char* name, uint64_t n) { field(name); number(n); }
-  GUARD_ONCE void put(const char* name, int n) {
-    field(name);
+  GUARD_ONCE void put(const char* name, int n) { field(name); value(n); }
+  GUARD_ONCE void value(int n) {              // in a list
     if (n < 0) raw('-');
     number(static_cast<uint32_t>(n < 0 ? -n : n));
   }
@@ -72,6 +74,15 @@ class Text {
     for (int i = 0; i < n; i++) {
       raw("0123456789abcdef"[b[i] >> 4]);
       raw("0123456789abcdef"[b[i] & 15]);
+    }
+  }
+  GUARD_ONCE void base64(const uint8_t* b, int n) {
+    for (int i = 0; i < n; i += 3) {
+      const uint32_t v = static_cast<uint32_t>(b[i] << 16 | (i + 1 < n ? b[i + 1] << 8 : 0) |
+                                               (i + 2 < n ? b[i + 2] : 0));
+      for (int k = 0; k < 4; k++)
+        raw(i + k > n ? '=' : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                              [v >> (18 - 6 * k) & 63]);
     }
   }
   GUARD_ONCE void address(const uint8_t* m) {
@@ -139,7 +150,7 @@ inline int middle(const int8_t* v, int n) {
 // ------------------------------------------------------------------ the commands
 enum class Verb : uint8_t {
   NONE, STATUS, ON, OFF, PROOF, TRACK, TRACK_OFF, MOTION, MOTION_OFF, OWN, KEEP, NARROW, QUICK,
-  FAST, SLOW
+  FAST, SLOW, WAVES, WAVES_OFF
 };
 struct Command { Verb verb; bool named; uint8_t mac[6]; };    // named: a usable address was given
 
@@ -184,6 +195,8 @@ inline Command read_command(const char* s, int n) {
       c.verb = Verb::MOTION;
       c.named = words == 4 && read_address(word[3], size[3], c.mac);
     }
+  } else if (words == 3 && is(1, "waves")) {
+    c.verb = is(2, "on") ? Verb::WAVES : is(2, "off") ? Verb::WAVES_OFF : Verb::NONE;
   } else if (words == 3 && is(1, "track") && is(2, "off")) {
     c.verb = Verb::TRACK_OFF;
   } else if (words == 3 && (is(1, "track") || is(1, "own"))) {
@@ -232,17 +245,32 @@ struct Ear {
 
 // ------------------------------------------------------------------ sending
 // After a line of n bytes the next one of ours begins n/3 ms after the first one began. So the
-// old program always finds gaps at least twice as long as our lines.
+// old program always finds gaps at least twice as long as our lines. On the faster line, which
+// needs a quarter of the time for them, there is room for extra ones (the waves of everybody): the
+// next line begins n/12 ms later, the gaps have the same share as ever, and all other kinds together
+// get the same 3,000 bytes a second as always. An extra line that was just going out does not cost
+// them any of that: whoever had to wait for its gap may be sooner the next time.
 struct Pace {
-  uint32_t from = 0;
+  uint32_t from = 0, free = 0;                // the next usual line; the next one of any kind
+  bool fast = false;                          // the line has the fast speed
   static constexpr uint32_t LONGEST = 1000;                   // more is an old, not a new time
-  uint32_t wait(uint32_t now) const {
-    const uint32_t w = from - now;
-    return w <= LONGEST ? w : 0;
+  static constexpr uint32_t GAP = LINE_LONGEST * 1000 / FAST_BYTES_PER_S;
+  uint32_t wait(uint32_t now, bool extra = false) const {
+    const uint32_t usual = until(from, now), any = until(free, now);
+    return extra || any > usual ? any : usual;
   }
-  bool may(uint32_t now) const { return wait(now) == 0; }
-  void sent(uint32_t now, int bytes) {
-    from = now + (static_cast<uint32_t>(bytes) * 1000 + BYTES_PER_S - 1) / BYTES_PER_S;
+  bool may(uint32_t now, bool extra = false) const { return wait(now, extra) == 0; }
+  void sent(uint32_t now, int bytes, bool extra = false) {
+    free = now + time(bytes, fast ? FAST_BYTES_PER_S : BYTES_PER_S);
+    if (!extra) from = (fast && now - from <= GAP ? from : now) + time(bytes, BYTES_PER_S);
+  }
+
+ private:
+  static uint32_t until(uint32_t then, uint32_t now) {
+    return then - now <= LONGEST ? then - now : 0;
+  }
+  static uint32_t time(int bytes, int per_s) {
+    return static_cast<uint32_t>((bytes * 1000 + per_s - 1) / per_s);
   }
 };
 
@@ -251,15 +279,15 @@ struct Pace {
 // Port: uint32_t now(); void rest(uint32_t ms); bool take(uint32_t ms); void give();
 //       bool may(): end of line and driver there; int write(const char*, int);
 template <class Port>
-bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms) {
+bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms, bool extra = false) {
   const uint32_t began = p.now();
   for (;;) {
-    if (pace.may(p.now()) && p.take(20)) {
+    if (pace.may(p.now(), extra) && p.take(20)) {
       const uint32_t at = p.now();
       const bool ours = p.may();
       const int wrote = ours ? p.write(line, n) : 0;
       p.give();
-      if (ours) { pace.sent(at, n); return wrote == n; }
+      if (ours) { pace.sent(at, n, extra); return wrote == n; }
     }
     if (p.now() - began >= patience_ms) return false;
     p.rest(5);
@@ -312,7 +340,7 @@ inline int chip_degrees(int raw, int tenths) {
 }
 
 struct Status {
-  bool on, motion, csi, wide, trial;
+  bool on, motion, csi, wide, trial, waves;
   uint8_t ch;                                 // 0: we do not hear at the moment
   uint64_t up;
   uint32_t seen, lost, late, free, stack;
@@ -338,6 +366,7 @@ inline int write_status(char* out, const Status& s) {
   t.raw('"');
   t.put("motion", s.motion);
   t.put("csi", s.csi);
+  t.put("waves", s.waves);
   t.put("free", s.free);
   if (s.temp != NO_TEMP) t.put("temp", s.temp);
   if (s.trial) t.put("trial", true);
@@ -853,8 +882,8 @@ inline void shape_of(const int8_t* iq, uint8_t out[CARRIERS]) {
 // moving body changes neighbours together. Of the values of the samples the lowest and the
 // highest quarter are left out: single spoilt samples must not count. (motion-radio's numbers.)
 constexpr int SHAPES = 48, SHAPES_LEAST = 5, APART = 4;
-inline int score_of(const uint8_t* const* shape, int samples) {
-  if (samples < SHAPES_LEAST) return 0;
+inline int score_of(const uint8_t* const* shape, int samples, int least = SHAPES_LEAST) {
+  if (samples < least) return 0;
   if (samples > SHAPES) samples = SHAPES;
   int32_t sum[CARRIERS] = {};
   for (int s = 0; s < samples; s++) for (int i = 0; i < CARRIERS; i++) sum[i] += shape[s][i];
@@ -942,11 +971,301 @@ struct Moving {                               // the samples of the last second
   uint8_t newest = 0, any = 0;
 };
 
-// ------------------------------------------------------------------ what is said next
-enum class Say : uint8_t { NOTHING, TRACK, MOTION, COUNT, STATUS, BEACONS, PROOF, ROSTER, LIVE };
+// ------------------------------------------------------------------ the waves of everybody
+struct Shape {                                // one sample as it is kept
+  uint32_t ms;
+  uint16_t group;
+  uint8_t line, gen;
+  int8_t rssi;
+  uint8_t pad[3];
+  uint8_t v[CARRIERS];
+};
+static_assert(sizeof(Shape) == 64, "so many of them fit into the memory that is asked for");
 
-// The order while the addition is on: track, movement, counts, status, beacons, proof, roster, and
-// last the live line. The answers to commands come before all of them. The long series are many
+// The samples of the last second, or of more, and the three lines about them. A number is the place
+// in the tables, so it can get another owner. Two rules keep that apart: a number is used in a line
+// only after guard_who has told whose it is, and only samples of just that owner count for it.
+class Everybody {
+ public:
+  static constexpr uint32_t LINES_MS = 250, SILENT_MS = 1000, WHO_MS = 10000, SHAPE_MS = 100,
+      SHAPE_LATE_MS = 500;
+  static constexpr int LEAST = 3;             // samples for a score; the Pi wants as many
+  static constexpr int SHAPE_ROWS = 4, ROWS = 40;             // in one line
+
+  void begin(Crowd* c, Shape* memory, int many, uint32_t now) {
+    memset(static_cast<void*>(this), 0, sizeof(*this));
+    from = c;
+    shape = memory;
+    room = static_cast<uint32_t>(many);
+    lines_ms = now;
+    how_ms = who_ms = now - WHO_MS;
+  }
+  // Often: only some thirty samples can wait.
+  void gather() {
+    const uint32_t there = from->samples;
+    if (there - taken >= static_cast<uint32_t>(READY)) taken = there - READY + 1;
+    for (; taken != there; taken++) {
+      Sample raw;
+      if (!from->ready[taken % READY].copy(raw)) continue;
+      Shape& s = shape[count % room];
+      shape_of(raw.iq, s.v);
+      s.ms = raw.ms;
+      s.group = raw.group;
+      s.line = raw.line;
+      s.gen = raw.gen;
+      s.rssi = raw.rssi;
+      count++;
+    }
+  }
+
+  // ---- who has which number ----
+  bool who_due(const Radio& r, uint32_t now) {
+    if (more_who || now - how_ms >= WHO_MS) return true;
+    if (now - who_ms < LINES_MS) return false;
+    who_ms = now;
+    for (int i = 0; i < LINES; i++) if (due(r, i, now)) return true;
+    return false;
+  }
+  GUARD_ONCE int write_who(char* out, const Radio& r, uint32_t now) {
+    Text t(out);
+    t.raw("{\"t\":\"guard_who\"");
+    how = now - how_ms >= WHO_MS;
+    if (how) {                                // see Crowd::Tally; at the end the time stamps
+      const Crowd::Tally& c = from->tally;
+      const uint32_t all[] = {c.waves, c.broken, c.met, c.receipts, c.answers, c.bonds, c.named};
+      t.raw(",\"how\":[");
+      for (uint32_t n : all) { t.number(n); t.raw(','); }
+      t.value(r.stamps);
+      t.raw(']');
+    }
+    t.raw(",\"l\":[");
+    rows = 0;
+    more_who = false;
+    for (int k = 0; k < LINES; k++) {
+      const int i = (who_first + k) % LINES;
+      if (!due(r, i, now)) continue;
+      const int before = t.length();
+      if (rows) t.raw(',');
+      if (rows == ROWS || !who_row(t, r, i, saying[rows]) || t.longer(0, LINE_LONGEST - 3)) {
+        t.back(before);
+        more_who = true;
+        who_next = static_cast<uint8_t>(i);
+        break;
+      }
+      in[rows++] = static_cast<uint8_t>(i);
+    }
+    return t.end("]}");
+  }
+
+  // ---- how much their waves changed ----
+  bool lines_due(uint32_t now) const {
+    return now - lines_ms >= (count != lines_count ? LINES_MS : SILENT_MS);
+  }
+  GUARD_ONCE int write_lines(char* out, uint32_t now, uint64_t up) {
+    memset(fresh, 0, sizeof(fresh));
+    for (uint32_t k = count; k != oldest(); k--) {
+      const Shape& s = at(k - 1);
+      if (since(now, s.ms) > 1000) break;
+      if (counts(s) && earlier(counted[s.line], k)) fresh[s.line] = 1;
+    }
+    Text t(out);
+    t.raw("{\"t\":\"guard_lines\"");
+    t.time("up", up);
+    t.raw(",\"l\":[");
+    rows = 0;
+    until = count;
+    for (int k = 0; k < LINES && rows < ROWS; k++) {
+      const int i = (lines_first + k) % LINES;
+      if (!fresh[i]) continue;
+      const int before = t.length();
+      if (rows) t.raw(',');
+      line_row(t, i, now);
+      if (t.longer(0, LINE_LONGEST - 3)) { t.back(before); break; }
+      in[rows++] = static_cast<uint8_t>(i);
+    }
+    return t.end("]}");
+  }
+
+  // ---- the waves themselves ----
+  // Worth a line: enough for a full one, or somebody has waited for a while.
+  bool shapes_due(uint32_t now) const {
+    int waiting = 0;
+    for (uint32_t k = count; k != oldest(); k--) {
+      const Shape& s = at(k - 1);
+      if (since(now, s.ms) > SHAPE_LATE_MS) break;
+      if (!counts(s) || !earlier(shown[s.line], k)) continue;
+      if (++waiting == SHAPE_ROWS || since(now, s.ms) >= SHAPE_MS) return true;
+    }
+    return false;
+  }
+  // When not all fit, everybody gets the same share: the next one is of the line that has waited
+  // longest, its oldest that is not too old. What a lost line held is gone, like a lost picture.
+  GUARD_ONCE int write_shapes(char* out, uint32_t now, uint64_t up) {
+    Text t(out);
+    t.raw("{\"t\":\"guard_shape\"");
+    t.time("up", up);
+    t.raw(",\"w\":[");
+    for (int row = 0; row < SHAPE_ROWS; row++) {
+      uint32_t best = 0;
+      bool found = false;
+      for (uint32_t k = count; k != oldest(); k--) {
+        const Shape& s = at(k - 1);
+        if (since(now, s.ms) > SHAPE_LATE_MS) break;
+        if (!counts(s) || !earlier(shown[s.line], k)) continue;
+        if (found && earlier(turn[at(best - 1).line], turn[s.line])) continue;
+        found = true;
+        best = k;
+      }
+      if (!found) break;
+      const Shape& s = at(best - 1);
+      shown[s.line] = best;
+      turn[s.line] = ++turns;
+      t.raw(row ? ",[" : "[");
+      t.number(since(now, s.ms));
+      t.raw(',');
+      t.number(s.line);
+      t.raw(",\"");
+      t.raw("trd"[s.group & 3]);
+      t.raw("\",");
+      t.value(s.rssi);
+      t.raw(",\"");
+      t.base64(s.v, CARRIERS);
+      t.raw("\"]");
+    }
+    return t.end("]}");
+  }
+
+  // Only what went out counts as told.
+  void who_said(uint32_t now) {
+    if (how) how_ms = now;
+    for (int k = 0; k < rows; k++) {
+      told[in[k]] = saying[k];
+      told[in[k]].ms = now;
+    }
+    if (more_who) who_first = who_next;
+  }
+  void lines_said(uint32_t now) {
+    lines_ms = now;
+    lines_count = until;
+    for (int k = 0; k < rows; k++) counted[in[k]] = until;
+    if (rows) lines_first = static_cast<uint8_t>((in[rows - 1] + 1) % LINES);
+  }
+  void lines_failed(uint32_t now) { lines_ms = now; }
+
+ private:
+  struct Told { uint32_t what, ms; uint8_t gen; };            // what: 0, never told
+  struct Who { uint8_t mac[6]; uint8_t point, gen; bool own; };
+
+  // Shapes are numbered as they came; the number behind the newest one is `count`.
+  uint32_t oldest() const { return count > room ? count - room : 0; }
+  const Shape& at(uint32_t number) const { return shape[number % room]; }
+  static bool earlier(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) < 0; }
+  bool counts(const Shape& s) const {
+    return told[s.line].what && told[s.line].gen == s.gen;
+  }
+  // Who has this number now? 0: nobody, else something that changes with whatever is told of him.
+  GUARD_ONCE static uint32_t who_is(const Radio& r, int line, Who& w) {
+    w = {};
+    w.point = NOBODY;
+    if (line < POINTS) {
+      Point p;
+      if (!r.pkey[line] || !r.ap[line].copy(p)) return 0;
+      memcpy(w.mac, p.head + 10, 6);
+      w.gen = p.gen;
+      w.point = static_cast<uint8_t>(line);
+      w.own = r.mine(w.mac);
+    } else {
+      Station s;
+      const int i = line - POINTS;
+      if (!r.skey[i] || !r.st[i].copy(s) || r.point_of(s.mac) >= 0) return 0;
+      memcpy(w.mac, s.mac, 6);
+      w.gen = s.gen;
+      w.own = s.flags & OWN;
+      const int point = s.flags & BONDED ? r.point_of(s.bssid) : -1;
+      if (point >= 0 && point < POINTS) w.point = static_cast<uint8_t>(point);
+    }
+    return (r.key(w.mac) * 2654435761u ^ static_cast<uint32_t>(w.point << 1 | w.own)) | 1u << 31;
+  }
+  bool due(const Radio& r, int line, uint32_t now) {
+    Who w;
+    Told& o = told[line];
+    const uint32_t what = who_is(r, line, w);
+    if (what && what == o.what && now - o.ms < WHO_MS) { o.gen = w.gen; return false; }
+    if (!what) o.what = 0;
+    return what != 0;
+  }
+  static bool who_row(Text& t, const Radio& r, int line, Told& as) {
+    Who w;
+    as.what = who_is(r, line, w);
+    as.gen = w.gen;                           // whoever is there now, perhaps not a moment later
+    if (!as.what) return false;
+    t.raw('[');
+    t.value(line);
+    t.raw(",\"");
+    if (w.own || line < POINTS) t.address(w.mac);             // of strangers only a number
+    t.raw("\",");
+    if (w.point == NOBODY) t.raw("null"); else t.value(w.point);
+    t.raw(w.own ? ",1]" : ",0]");
+    return true;
+  }
+  // Samples that were sent in another way have another shape, so only one group counts: the receipts
+  // when there are enough of them, because they are always sent alike; else the biggest one.
+  GUARD_ONCE void line_row(Text& t, int line, uint32_t now) const {
+    uint32_t mine[SHAPES];
+    int n = 0, receipts = 0, best = 0;
+    uint16_t group = 0;
+    for (uint32_t k = count; k != oldest() && n < SHAPES; k--) {
+      const Shape& s = at(k - 1);
+      if (since(now, s.ms) > 1000) break;
+      if (s.line != line || !counts(s)) continue;
+      mine[n++] = k;
+      if ((s.group & 3) != BY_NAME) { receipts++; group = s.group; }
+    }
+    for (int k = 0; k < n && receipts < LEAST; k++) {
+      int many = 0;
+      for (int j = 0; j < n; j++) many += at(mine[j] - 1).group == at(mine[k] - 1).group;
+      if (many > best) { best = many; group = at(mine[k] - 1).group; }
+    }
+    const uint8_t* row[SHAPES];
+    int8_t strength[SHAPES];
+    int all = 0, fresh_ones = 0;
+    for (int k = 0; k < n; k++) {
+      const Shape& s = at(mine[k] - 1);
+      if (s.group != group) continue;
+      row[all++] = s.v;
+      if (earlier(counted[line], mine[k])) strength[fresh_ones++] = s.rssi;
+    }
+    t.raw('[');
+    t.value(line);
+    t.raw(',');
+    t.value(score_of(row, all, LEAST));
+    t.raw(',');
+    t.value(fresh_ones);
+    t.raw(',');
+    if (fresh_ones) t.value(middle(strength, fresh_ones)); else t.raw("null");
+    t.raw(']');
+  }
+
+  Crowd* from;
+  Shape* shape;
+  uint32_t room, taken, count;                // taken: of the Wi-Fi task's samples
+  uint32_t how_ms, who_ms, lines_ms, lines_count, until;
+  Told told[LINES];
+  uint32_t counted[LINES], shown[LINES];      // up to which number told, in the one and the other line
+  uint32_t turn[LINES], turns;                // when a shape of this line was last told
+  Told saying[ROWS];                          // what the line of guard_who tells that goes out now
+  uint8_t fresh[LINES], in[ROWS];
+  int rows;
+  uint8_t who_first, who_next, lines_first;
+  bool more_who, how;
+};
+
+// ------------------------------------------------------------------ what is said next
+enum class Say : uint8_t { NOTHING, TRACK, MOTION, COUNT, STATUS, BEACONS, PROOF, ROSTER, LIVE, WHO,
+                           LINES, SHAPES };
+
+// The order while the addition is on: track, movement, the lines of everybody, counts, status,
+// beacons, proof, roster, the live line, and last the shapes, which only the faster cable gets. The answers to commands come before all of them. The long series are many
 // lines in a row (a roster in a full lecture hall takes nine seconds), so a live line that has
 // waited for half a second may go between two of theirs: that is 5 % of what may be said.
 class Talk {
@@ -1023,10 +1342,27 @@ class Talk {
   bool answering() const { return answer && proof_series.open(); }
   void end() { proof_series.close(); proofs.release(); }
 
+  // On the faster line the lines about everybody's waves are extra ones (see Pace): what is due of
+  // them while the usual ones have to wait.
+  Say extra(const Radio& r, uint32_t now) {
+    if (!all || !quick_line) return Say::NOTHING;
+    return all->lines_due(now) ? Say::LINES : all->who_due(r, now) ? Say::WHO
+         : all->shapes_due(now) ? Say::SHAPES : Say::NOTHING;
+  }
+  bool is_extra() const {
+    return quick_line && (what == Say::LINES || what == Say::WHO || what == Say::SHAPES);
+  }
+
   // The next line that is due: its length, and `what` it is. STATUS is written by the caller.
-  int next(Radio& r, uint32_t now, uint64_t up, bool status_due, char* out) {
-    what = pick(r, now, up, status_due);
+  // `only`: there is no room for a usual one now, but for this one.
+  int next(Radio& r, uint32_t now, uint64_t up, bool status_due, char* out,
+           Say only = Say::NOTHING) {
+    what = only != Say::NOTHING ? only : pick(r, now, up, status_due);
+    if (what == Say::NOTHING && all && quick_line && all->shapes_due(now)) what = Say::SHAPES;
     switch (what) {
+      case Say::WHO: return all->write_who(out, r, now);
+      case Say::LINES: return all->write_lines(out, now, up);
+      case Say::SHAPES: return all->write_shapes(out, now, up);
       case Say::TRACK: {
         const uint32_t n = r.follow.n;
         fence();
@@ -1069,7 +1405,9 @@ class Talk {
       case Say::PROOF: proofs.said(proof_series.part); proof_series.part++; answer = false; break;
       case Say::ROSTER: rosters.said(roster_series.part); roster_series.part++; break;
       case Say::LIVE: live_before = live_now; live_ms = live_try = then; break;
-      case Say::NOTHING: case Say::STATUS: break;
+      case Say::WHO: all->who_said(then); break;
+      case Say::LINES: all->lines_said(then); break;
+      case Say::NOTHING: case Say::STATUS: case Say::SHAPES: break;
     }
   }
   // It did not. Nothing of it counts as told. Quick lines are due again at once, of a series
@@ -1084,17 +1422,22 @@ class Talk {
         break;
       case Say::ROSTER: roster_series.part++; break;
       case Say::LIVE: live_try = then; break;                 // left out: the next one tells it
+      case Say::LINES: all->lines_failed(then); break;
       default: break;
     }
   }
+  static bool may_be_left_out(Say s) { return s == Say::LIVE || s == Say::SHAPES; }
   static uint32_t patience(Say s) {
-    return s == Say::TRACK || s == Say::MOTION || s == Say::LIVE ? QUICK_PATIENCE_MS : PATIENCE_MS;
+    return s == Say::TRACK || s == Say::MOTION || s == Say::LINES || may_be_left_out(s)
+               ? QUICK_PATIENCE_MS : PATIENCE_MS;
   }
 
   Rosters rosters;
   Beaconing beacons;
   Proofs proofs;
   Moving moving;
+  Everybody* all;                             // while everybody's waves are asked for
+  bool quick_line;                            // the faster one, set before every turn
   Say what;
   int temp;                                   // of the chip, set before every turn
 
@@ -1106,6 +1449,8 @@ class Talk {
       if (age >= TRACK_SILENT_MS || (age >= TRACK_MS && r.follow.n != track_n)) return Say::TRACK;
     }
     if (r.wave_on && now - motion_ms >= MOTION_MS) return Say::MOTION;
+    if (all && all->lines_due(now)) return Say::LINES;
+    if (all && all->who_due(r, now)) return Say::WHO;
     if (!deaf && heard_ms - count_heard >= COUNT_MS) return Say::COUNT;
     if (status_due) return Say::STATUS;
     const uint32_t waits = live && !deaf ? now - live_try : 0;

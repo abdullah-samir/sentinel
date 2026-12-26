@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MEMORY_MOST = 10240         # bytes of fixed memory that the addition may take: half of it is the
+MEMORY_MOST = 11776         # bytes of fixed memory that the addition may take: half of it is the
 #                             code that has to lie in the internal memory
 JOINT_STACK_MOST = 64       # bytes that lie under the old program's own call
 CALLBACK_STACK_MOST = 350   # bytes on the deepest way through our part inside the Wi-Fi task

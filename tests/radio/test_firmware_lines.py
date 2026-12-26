@@ -226,6 +226,114 @@ def test_waves_that_do_not_change_score_low_and_changing_ones_high(board):
     assert statistics.median(scores(True)) >= 100
 
 
+# --------------------------------------------------------------------------- #
+# the waves of everybody
+# --------------------------------------------------------------------------- #
+STAMPED = {"at the beginning": False, "at the end": True}      # nobody says which one the chip does
+WHO = {air.ROUTER: True, air.NEIGHBOUR: True, air.UPSTAIRS: True, air.CAMERA: False,
+       air.LAPTOP: False, air.LAMP: False, air.PHONE: False}   # access point or not
+
+
+def _asked(board, frames, *more):
+    raw = board(frames, f"0:guard own {air.ROUTER}", "500:guard waves on", "15000:guard waves on",
+                *more, "rest=8000")
+    return [json.loads(line) for line in raw], read(raw)
+
+
+@pytest.fixture(scope="module", params=STAMPED)
+def waves(request, board):
+    return _half_a_minute(board, STAMPED[request.param])
+
+
+def _half_a_minute(board, ends):
+    """Half a minute in which every device is asked in turn, the last five seconds on the faster
+    line: (the frames, the lines, the same as the Pi reads them)."""
+    frames = air.everybody(30, ends=ends, moving=(air.LAMP,))
+    return frames, *_asked(board, frames, "15001:guard fast", "20000:guard slow")
+
+
+@pytest.fixture(scope="module", params=[*STAMPED, "by the emulated board"])
+def told(request, board):
+    """The same, and once more what the emulated board said with the real task."""
+    if request.param in STAMPED:
+        return _half_a_minute(board, STAMPED[request.param])
+    raw = (RECORDED / "guard_waves.jsonl").read_bytes().splitlines(keepends=True)
+    return None, [json.loads(line) for line in raw], read(raw)
+
+
+def _senders(said):
+    return {row.number: row for who in of(protocol.Who, said) for row in who.rows}
+
+
+def test_everybody_has_a_number_and_a_stranger_only_that(told):
+    rows = _senders(told[2]).values()
+    named = {row.mac: row for row in rows if row.mac}
+    assert set(named) == set(WHO) and all(named[mac].ap is ap for mac, ap in WHO.items())
+    router = named[air.ROUTER]
+    assert all(row.own == (row.point == router.number) for row in rows)
+    strangers = [row for row in rows if not row.mac]
+    assert [row.point for row in strangers] == [named[air.NEIGHBOUR].number]
+
+
+def test_no_wave_stands_under_a_wrong_number(told):
+    lines = told[1]
+    assert air.misnamed(lines) == []
+    how = [line["how"] for line in lines if "how" in line]
+    waves, broken, met, receipts, answers, bonds, named, stamps = how[-1]
+    assert waves >= met >= named > 0 and broken == 0 and receipts >= answers + bonds
+    assert answers > 200 and bonds > 10 and abs(stamps) >= 4
+
+
+@pytest.mark.parametrize("ends", STAMPED.values(), ids=STAMPED)
+def test_nor_when_half_of_all_is_not_heard(board, ends):
+    for seed in range(4):
+        frames = air.everybody(20, seed=seed, asked=120, ends=ends, unread=.5)
+        lines, _ = _asked(board, frames, "3000:guard fast", "3500:guard fast")
+        assert sum(len(line["w"]) for line in lines if line["t"] == "guard_shape") > 500
+        assert air.misnamed(lines) == []
+
+
+def test_only_the_line_beside_which_somebody_moves_is_restless(waves):
+    frames, _, said = waves
+    number = {row.mac: n for n, row in _senders(said).items()}
+    scores, samples = {}, Counter()
+    for line in of(protocol.Waves, said):
+        for row in line.rows:
+            samples[row.number] += row.samples
+            if line.uptime_ms > 2000 and row.samples:
+                scores.setdefault(row.number, []).append(row.score)
+    there = Counter(f.by for f in frames if f.shape is not None)
+    assert statistics.median(scores[number[air.LAMP]]) >= 25
+    for mac in (air.ROUTER, air.CAMERA, air.LAPTOP, air.PHONE, air.NEIGHBOUR):
+        assert statistics.median(scores[number[mac]]) <= 10, mac
+        assert there[mac] / 6 < samples[number[mac]] <= there[mac], mac
+    rssi = [row.rssi for line in of(protocol.Waves, said) for row in line.rows
+            if row.number == number[air.CAMERA] and row.rssi is not None]
+    assert abs(statistics.median(rssi) + 67) <= 2
+
+
+def test_the_lines_come_four_times_a_second_and_end_when_nobody_asks(waves):
+    _, _, said = waves
+    at = [line.uptime_ms for line in of(protocol.Waves, said)]
+    assert 750 <= at[0] <= 1000 and 34_000 < at[-1] <= 35_000       # asked for the last time at 15 s
+    steps = [b - a for a, b in zip(at, at[1:]) if b < 30_000]
+    assert min(steps) >= 250 and statistics.mean(steps) < 300 and max(steps) < 700
+    assert of(protocol.Status, said)[-1].waves is False
+
+
+def test_the_shapes_only_come_on_the_faster_line_and_never_too_many(waves):
+    _, lines, said = waves
+    shapes = of(protocol.Shapes, said)
+    at = [line.uptime_ms for line in shapes]
+    assert 15_000 <= at[0] < 15_200 and 19_800 < at[-1] <= 20_000
+    size = sum(len(json.dumps(line, separators=(",", ":"))) + 1 for line in lines
+               if line["t"] == "guard_shape")
+    assert 40_000 < size <= 5.1 * 12_000
+    assert all(ago <= 550 for line in shapes for ago, *_ in line.rows)
+    everybody = Counter(row[1] for line in shapes for row in line.rows)
+    assert max(everybody.values()) < 5 * min(everybody[n] for n in _senders(said) if n >= 24)
+
+
 def test_ten_lines_a_second_tell_every_frame_once(evening):
     """Each one goes on where the last one ended, so what one of them left out is in the next."""
     lines = of(protocol.Live, evening)
@@ -312,7 +420,7 @@ def test_a_crowd_of_access_points_in_several_lines_calls_nobody_silent(board):
 # the commands
 # --------------------------------------------------------------------------- #
 VERBS = ("NONE STATUS ON OFF PROOF TRACK TRACK_OFF MOTION MOTION_OFF OWN KEEP NARROW "
-         "QUICK FAST SLOW").split()
+         "QUICK FAST SLOW WAVES WAVES_OFF").split()
 
 
 def understood(board, text):
@@ -332,6 +440,8 @@ def test_the_board_understands_every_command_of_the_pi(board):
                    protocol.command("motion", "on", mac): ("MOTION", mac),
                    protocol.command("motion", "off"): ("MOTION_OFF", ""),
                    protocol.command("own", mac): ("OWN", mac),
+                   protocol.command("waves", "on"): ("WAVES", ""),
+                   protocol.command("waves", "off"): ("WAVES_OFF", ""),
                    cable.COMMANDS[cable.FAST].decode().strip(): ("FAST", ""),
                    cable.COMMANDS[cable.USUAL].decode().strip(): ("SLOW", "")}
     assert understood(board, "\n".join(all_of_them) + "\n") == list(all_of_them.values())

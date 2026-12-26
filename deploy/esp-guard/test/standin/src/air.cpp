@@ -7,7 +7,9 @@
 // It behaves as the real driver was read (notes of the studies "joints" and "radio"): one
 // queue and one task for received frames, for the callback and for the calls of others. The
 // filter decides when a frame arrives, the callback comes later: a frame that was let in by a
-// wide filter still arrives after the filter was narrowed. A call from another task waits
+// wide filter still arrives after the filter was narrowed. The wave of a frame does not go
+// through the queue: the callback for waves is called at once, so the waves of all frames that wait
+// come before the first of these frames (wdevProcessRxSucDataAll). A call from another task waits
 // until the Wi-Fi task has carried it out; so a lock held around such a call can stop the
 // board here exactly as it could there.
 //
@@ -37,7 +39,7 @@ constexpr int FRAMES_WAITING = 8;     // the air waits when so many frames are i
 
 struct Item {                         // what waits in the driver's queue
   uint8_t* frame;                     // a received frame (rx_ctrl and bytes) ...
-  uint8_t kind, waves, shape;
+  uint8_t kind;
   void (*call)(void*);                // ... or something that a task wants done
   void* arg;
   SemaphoreHandle_t done;
@@ -60,7 +62,13 @@ const AirFrame* next;
 uint32_t nextNumber;
 volatile uint32_t left, rate;
 int64_t due;
+uint32_t radioClock;                  // of the stamps: the times of the recording added up
 AirTotals totals;
+
+void took(int64_t from) {             // the longest time that one call of a callback needed
+  const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - from);
+  if (us > totals.slowest_us) totals.slowest_us = us;
+}
 
 const AirFrame* after(const AirFrame* f) {
   return reinterpret_cast<const AirFrame*>(
@@ -82,6 +90,8 @@ bool wanted(const AirFrame& f, const uint8_t* bytes) {
   }
 }
 
+void waves(const AirFrame& f, uint8_t* frame);
+
 bool receive(const AirFrame& f) {     // the chip has a frame: filter, copy, into the queue
   if (!sniffing) { totals.played++; totals.deaf++; return true; }
   const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&f + 1);
@@ -97,46 +107,48 @@ bool receive(const AirFrame& f) {     // the chip has a frame: filter, copy, int
   memset(rx, 0, sizeof *rx);
   rx->sig_len = f.sig_len; rx->rssi = f.rssi; rx->rx_state = f.rx_state;
   rx->channel = f.channel ? f.channel : channelNow; rx->aggregation = f.flags & 1;
-  rx->sig_mode = f.flags & 1; rx->rate = (f.flags & 2) ? 11 : 0;
-  rx->timestamp = static_cast<uint32_t>(esp_timer_get_time());
+  rx->sig_mode = f.speed >= 16 || (f.flags & 1); rx->rate = f.speed & 15;
+  rx->mcs = f.speed >= 16 ? f.speed - 16 : 0;
+  rx->timestamp = radioClock + f.gap_us + f.late_us;
   uint8_t* to = copy + sizeof *rx;
   const size_t have = f.kept < body ? f.kept : body;
   memcpy(to, bytes, have);
   for (size_t i = have; i < body; i++) to[i] = static_cast<uint8_t>(i * 37 + 11);
-  Item item{copy, f.kind, static_cast<uint8_t>(f.flags >> 1 & 1), f.shape, nullptr, nullptr,
-            nullptr};
+  if (wavesOn && onWaves && f.flags & 2) waves(f, copy);
+  Item item{copy, f.kind, nullptr, nullptr, nullptr};
   xQueueSend(queue, &item, 0);        // there is room: only calls stand in it besides the 8 frames
   return true;
 }
 
-void waves(const Item& item) {        // 64 pairs (imaginary, real), as the chip gives them
-  auto* rx = reinterpret_cast<wifi_pkt_rx_ctrl_t*>(item.frame);
-  uint8_t* bytes = item.frame + sizeof *rx;
+void waves(const AirFrame& f, uint8_t* frame) {   // 64 pairs (imaginary, real), as the chip does it
+  auto* rx = reinterpret_cast<wifi_pkt_rx_ctrl_t*>(frame);
+  uint8_t* bytes = frame + sizeof *rx;
   static int8_t iq[128];
   for (int i = 0; i < 64; i++) {
     const int carrier = i < 32 ? i : i - 64;
     // A slow bend over the carriers that moves with `shape`, and a very small unrest.
-    const int bend = (carrier + 32 + item.shape * 3) % 64;
+    const int bend = (carrier + 32 + f.shape * 3) % 64;
     const int size = 40 + (bend < 32 ? bend : 64 - bend) + static_cast<int>(totals.waves % 2);
     iq[2 * i] = 0; iq[2 * i + 1] = static_cast<int8_t>(size);
   }
   iq[0] = iq[1] = iq[2] = iq[3] = 77; // the first word is spoilt, and says so
   wifi_csi_info_t info = {};
   info.rx_ctrl = *rx; info.first_word_invalid = true; info.buf = iq; info.len = sizeof iq;
+  if (f.flags & 4) info.rx_ctrl.rx_state = 65;
   if (rx->sig_len >= 28) memcpy(info.mac, bytes + 10, 6);
   memcpy(info.dmac, bytes + 4, 6);
   info.hdr = bytes; info.payload = bytes + 24;
   info.payload_len = rx->sig_len >= 28 ? rx->sig_len - 28 : 0;
   totals.waves++;
+  const int64_t from = esp_timer_get_time();
   onWaves(wavesArg, &info);
+  took(from);
 }
 
 void deliver(const Item& item) {
   const int64_t from = esp_timer_get_time();
-  if (wavesOn && onWaves && item.waves) waves(item);
   if (onFrame) onFrame(item.frame, static_cast<wifi_promiscuous_pkt_type_t>(item.kind));
-  const uint32_t took = static_cast<uint32_t>(esp_timer_get_time() - from);
-  if (took > totals.slowest_us) totals.slowest_us = took;
+  took(from);
   free(item.frame);
 }
 
@@ -145,6 +157,7 @@ void wifiTask(void*) {
     bool full = false;
     while (left && !full && esp_timer_get_time() >= due) {
       if ((full = !receive(*next))) break;
+      radioClock += next->gap_us;
       next = after(next);
       if (++nextNumber == tapeFrames) {
         nextNumber = 0;
