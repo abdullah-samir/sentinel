@@ -3,6 +3,7 @@
 step of a scan leaves for another."""
 import json
 import os
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,8 @@ from core.radio import adapter
 from core.schema import RunResult
 from core.state import InterfaceRegistry
 from dashboard import assets
+from dashboard.schedule import Scheduler
+from dashboard.state import RunState
 from tests.radio import simboard as sim
 from tests.radio.helpers import START, stats_store
 
@@ -388,3 +391,71 @@ def test_a_hotspot_gets_an_adapter_that_a_feature_has_borrowed(tmp_path, monkeyp
     clock[0] += 11                                        # it tries again after ten seconds
     hotspot.step()
     assert hotspot.ap_active and registry.busy_reason("wlan8").startswith("wlan8 is busy")
+
+
+# --------------------------------------------------------------------------- #
+# planned scans and a walk with the box
+# --------------------------------------------------------------------------- #
+class Plan:
+    """A scheduler with one scan every hour, whose time and walk the test sets."""
+
+    def __init__(self, root, wait_fn=None) -> None:
+        self.now, self.walk, self.started, self.asked = START, "", [], 0
+        lock = threading.RLock()
+        more = {} if wait_fn is None else {"wait_fn": wait_fn}
+        self.sched = Scheduler(
+            Config(root=root), RunState(lock=lock), SimpleNamespace(readonly=False), lock,
+            lambda workflow, target, options: self.started.append(self.now) or "run-1",
+            clock=lambda: self.now, **({"wait_fn": self.why} if wait_fn is None else more))
+        self.entry = self.sched.create("quick_recon", "192.0.2.5", {}, "interval", every_hours=1)
+
+    def why(self) -> str:
+        self.asked += 1
+        return self.walk
+
+    def minutes(self, n: int) -> "Plan":
+        for _ in range(2 * n):
+            self.now += 30
+            self.sched.tick()
+        return self
+
+
+@pytest.fixture
+def workflows(tmp_path):
+    (tmp_path / "workflows").mkdir()
+    (tmp_path / "workflows" / "workflows.yaml").write_text("quick_recon: {steps: []}\n")
+    return tmp_path
+
+
+def test_a_planned_scan_waits_for_the_end_of_a_walk_and_says_so_once(workflows):
+    plan = Plan(workflows)
+    plan.minutes(58)
+    assert plan.asked == 0                            # nothing is in line, nobody is asked
+    plan.walk = "the walk with the box"
+    plan.minutes(12)
+    said = dict(plan.entry)
+    assert not plan.started and said["last_problem"] == "waited until the walk with the box was over"
+    plan.walk = ""
+    plan.minutes(1)
+    assert len(plan.started) == 1
+    assert plan.entry["last_problem_at"] == said["last_problem_at"]
+    assert plan.entry["last_problem"] == said["last_problem"], "it says why this run was late"
+    plan.minutes(60)
+    assert len(plan.started) == 2 and "last_problem" not in plan.entry
+
+
+def test_a_walk_that_never_ends_costs_forty_minutes(workflows):
+    plan = Plan(workflows)
+    plan.walk = "the walk with the box"
+    plan.minutes(99)
+    assert not plan.started
+    plan.minutes(2)
+    assert len(plan.started) == 1
+
+
+def test_a_question_that_fails_holds_nothing_up(workflows):
+    def broken():
+        raise RuntimeError("no engine")
+    plan = Plan(workflows, wait_fn=broken)
+    plan.minutes(61)
+    assert len(plan.started) == 1
