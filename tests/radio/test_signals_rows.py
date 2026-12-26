@@ -132,7 +132,7 @@ def test_rows_are_whole_numbers_of_the_usual_size_with_a_gain_in_steps():
     rows = place.rows(20)
     assert [r.t for r in rows] == sorted(r.t for r in rows)
     h = np.abs(R.waves([r.iq for r in rows]))
-    assert 15 < h.mean() < 25 and {r.line for r in rows} == {"router", "d1", "d2"}
+    assert 40 < h.mean() < 56 and {r.line for r in rows} == {"router", "d1", "d2"}
     assert all(-95 < r.rssi < -20 and r.agc is not None for r in rows)
     assert 1 < len({r.agc for r in rows if r.line == "d1"}) < 8
 

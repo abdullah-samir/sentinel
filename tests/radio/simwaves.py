@@ -407,15 +407,24 @@ class Curtain(Body):
 # --- the chip ---------------------------------------------------------------------------
 @dataclass
 class Chip:
-    """Faults of the receiver. ``told``: does it say its two gain bytes?"""
+    """The receiver of an ESP32-S3. ``told``: does it say its two gain bytes?
+
+    Measured in 76 recordings of real boards (notes/sig/code.md): the noise ``each`` and ``heat``, the
+    scale (every frame is made equally strong, 51.7 steps on average, or just half of it, by
+    chance), the size of the delay, the mirror. Not measured, because nobody recorded the gain
+    bytes: how the gain is chosen, ``fault``, ``ripple``."""
     told: bool = True
-    heat: float = -95.0                    # dBm in the 20 MHz: heat of the receiver
-    level: float = 20.0                    # steps of 8 bit that a carrier has on average
+    each: float = .015                     # of the strength: noise of a carrier's strength, phase
+    heat: float = -96.0                    # dBm in the 20 MHz
+    level: float = 51.7                    # steps of 8 bit that a carrier has on average
+    halves: float = .1                     # share of frames with half of it: it counts as gain
+    half_told: bool = True                 # ... in the byte of the digital gain
     unsure: float = .6                     # dB: how surely the gain is chosen for a frame
     fault: float = .25                     # dB: how far each step is off
     ripple: float = .012                   # ... and how unevenly over the carriers
-    delay: float = .15                     # samples of 50 ns by which a frame begins off
+    delay: float = .06                     # samples of 50 ns by which a frame begins off
     shake: float = .006                    # share: what all carriers do together, new each frame
+    mirror: float = .012                   # share of the carrier on the other side
     seed: int = 0
 
     def __post_init__(self) -> None:
@@ -428,6 +437,8 @@ class Chip:
                                + 1j * r.normal(0, self.ripple, (256, 4))) @ waves)
         a = r.normal(0, 1, (3, 4)) @ waves + 1j * r.normal(0, 1, (3, 4)) @ waves
         self._shake = a / np.sqrt(np.mean(np.abs(a) ** 2, axis=1, keepdims=True))
+        signs = np.where(r.random(52) < .5, -1, 1)         # of the training the image keeps those
+        self._mirror = self.mirror * signs * signs[::-1] * np.exp(1j * r.uniform(0, 6.28))
 
     def measure(self, h: np.ndarray, sent: float, random: np.random.Generator,
                 loud: Optional[np.ndarray] = None
@@ -436,23 +447,25 @@ class Chip:
         Gives the bytes, dBm, and the two gain bytes."""
         n = len(h)
         h = h * WAVE / (4 * np.pi) * 10 ** (sent / 20)           # its square: milliwatts
-        power = np.mean(np.abs(h) ** 2, axis=1)
         jitter = random.standard_normal((n, 3)).astype(np.float32) @ self._shake
+        strong = np.sqrt(np.mean(np.abs(h) ** 2, axis=1, keepdims=True))
         h = h * (1 + self.shake / math.sqrt(3) * jitter)
         heat = 10 ** (self.heat / 10) * (1 if loud is None else 10 ** (loud[:, None] / 10))
         noise = random.standard_normal((n, 52, 2), np.float32)
-        h = h + np.sqrt(heat / 2) * (noise[..., 0] + 1j * noise[..., 1])
+        h = h + np.sqrt(heat / 2 + (self.each * strong) ** 2) * (noise[..., 0] + 1j * noise[..., 1])
         dbm = 10 * np.log10(np.mean(np.abs(h) ** 2, axis=1))
         # The analog gain comes in steps of 1 dB, the digital one in quarters.
         agc = np.clip(np.rint(-25 - dbm + random.normal(0, self.unsure, n)), 0, 63).astype(int)
         after = dbm + agc + self._off[agc]
+        half = random.random(n) < self.halves
         fft = np.clip(np.rint(4 * (-25 - after + random.normal(0, .1, n))), -40, 40).astype(int)
-        whole = 20 * math.log10(self.level) + 25 + agc + self._off[agc] + fft / 4
+        whole = 20 * math.log10(self.level) + 25 + agc + self._off[agc] + fft / 4 - 6.02 * half
         turn = np.exp(1j * (random.uniform(0, 2 * np.pi, n)[:, None]
                             + 2 * np.pi / 64 * random.normal(0, self.delay, n)[:, None] * _K))
-        del power
         out = h * (10 ** (whole / 20))[:, None] * self._ripple[agc] * turn
-        return raw(out), np.rint(dbm + random.normal(0, .3, n)), agc, fft
+        out = out + self._mirror * out.conj()[:, ::-1]
+        return raw(out), np.rint(dbm + random.normal(0, .3, n)), agc, \
+            fft - (24 * half if self.half_told else 0)
 
 
 # --- the place --------------------------------------------------------------------------

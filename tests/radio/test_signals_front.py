@@ -99,6 +99,13 @@ def test_a_sender_with_two_antennas_gets_two_pictures_and_nobody_else_does():
     assert all(a[k].other is None for _, a in out for k in ("d1", "d2") if k in a)
 
 
+def test_a_chip_that_halves_its_numbers_without_telling():
+    out, front = run(place(chip=sim.Chip(halves=.3, half_told=False, seed=3)).rows(60))
+    assert front.gains.shifts
+    assert np.median([loud(s) for now, a in out if now > 30 for s in a.values()]) < 1.3
+    assert not run(place([sim.Walker()]).rows(20))[1].gains.shifts
+
+
 # --- people -----------------------------------------------------------------------------
 def test_who_walks_stands_out_within_two_seconds():
     walker = sim.Walker(way=((2, 1), (5, 4)), begin=40)
