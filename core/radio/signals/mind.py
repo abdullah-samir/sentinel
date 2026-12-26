@@ -37,6 +37,7 @@ CALM_S = 30.0                              # so long nothing moved: that was no 
 WALKS, WALKS_S = 3, 8.0                    # so many looks of so many seconds show a person's speed
 ASK_S = 5.0                                # a wish for more waves lasts so long
 BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
+LEARN = 4                                  # so many lines that do not know their noise yet
 
 
 # --- what the two hand in ---------------------------------------------------------------
@@ -238,7 +239,10 @@ class Mind:
     def _ask(self, now: float, streams: Mapping[str, Stream], movement: Movement,
              breaths: Sequence[Breath]) -> List[Dict[str, Any]]:
         """More waves from the lines that see most of what goes on: many where something moves,
-        because only they tell how quickly; some where somebody seems to breathe."""
+        because only they tell how quickly and whether it is a machine; some where somebody seems
+        to breathe, and where the noise is not known yet: in recordings of weak lines on which
+        somebody walked from the beginning, he was seen in 35 to 68 percent of the time with 10
+        waves a second and in 99 with 33. More than that adds little to the seeing itself."""
         moving = sorted((k for k, m in movement.lines.items()
                          if m.sure > .5 and k in streams and not m.machine),
                         key=lambda k: -streams[k].good * (1 + movement.lines[k].move))
@@ -251,7 +255,9 @@ class Mind:
             if key in held or len(held) < BEAMS:
                 self._wishes[key] = (BEAM, now + ASK_S)
                 held += [key] if key not in held else []
-        for key in {k for b in breaths for k in b.lines if k in streams}:
+        new = sorted((k for k, s in streams.items() if s.rate and s.learned < 1),
+                     key=lambda k: -streams[k].good)[:LEARN]
+        for key in {k for b in breaths for k in b.lines if k in streams} | set(new):
             if self._wishes.get(key, (0, 0.0))[1] <= now:
                 self._wishes[key] = (CLOSER, now + ASK_S)
         self._wishes = {k: w for k, w in self._wishes.items() if w[1] > now and k in streams}

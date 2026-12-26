@@ -172,6 +172,15 @@ def test_it_asks_for_more_waves_where_something_goes_on_and_not_for_ever():
     assert mind.put(12, all_, CALM, [])["ask"] and not mind.put(16, all_, CALM, [])["ask"]
 
 
+def test_it_asks_for_more_waves_until_it_knows_the_noise():
+    all_ = lines(*(f"d{i}" for i in range(8)))
+    for s in all_.values():
+        s.learned = .5
+    all_["d7"].good = 1.0
+    ask = M.Mind().put(1, all_, CALM, [])["ask"]
+    assert len(ask) == M.LEARN and {"line": "d7", "rate": M.CLOSER} in ask
+
+
 def test_a_part_that_stumbles_does_not_take_the_others_with_it():
     class Bad:
         def look(self, *_):
