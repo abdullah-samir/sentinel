@@ -282,14 +282,16 @@ def test_the_sheet_says_how_long_a_row_is():
         assert (air.BEFORE.replace(" ", "") in said) == (here is air.RUNNING)
 
 
-@pytest.mark.parametrize("pace, short", [("close", "Looking closer"),
-                                         ("slow", "Slower for a while")])
-def test_why_it_is_not_as_quick_as_it_could_be_is_said_in_short_and_in_full(pace, short):
-    v = {**running(WIFI), "pace_note": "One sentence of the engine."}
-    m = model(MODEL, v, USUAL, flow=CALM, pace=pace)
-    assert short in first_screen(sheet(), m) and air.BRIGHT not in first_screen(sheet(), m)
-    said = " ".join(walk(air.Explain(air.AirPanel()), m))
-    assert "One sentence of the engine." in said
+@pytest.mark.parametrize("why", air_words.PACE)
+@pytest.mark.parametrize("pace", ["close", "slow"])
+def test_why_it_is_not_as_quick_as_it_could_be_is_said_in_short_and_in_full(pace, why):
+    note = air_words.PACE[why]
+    m = model(MODEL, {**running(WIFI), "pace_note": note}, USUAL, flow=CALM, pace=pace)
+    said = first_screen(sheet(), m)
+    assert ("Looking closer" if why == "oven" else "Slower for a while") in said
+    assert air.BRIGHT not in said
+    whole = " ".join(walk(air.Explain(air.AirPanel()), m)).replace(" ", "")
+    assert note.replace(" ", "") in whole
 
 
 def test_the_picture_keeps_its_place_when_the_pace_changes():

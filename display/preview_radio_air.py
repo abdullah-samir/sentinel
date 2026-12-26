@@ -24,8 +24,7 @@ WIFI, WIFI_11 = Label("wifi", SURE, 28, 46, 6), Label("wifi", LIKELY, 53, 71, 11
 BEACONS, MUSIC = Label("beacons", LIKELY, 2, 80), Label("hopping", MAYBE, 2, 80)
 OVEN, STEADY = Label("oven", MAYBE, 40, 75), Label("steady", LIKELY, 51, 53)
 UNKNOWN = Label("unknown", MAYBE, 10, 16)
-CLOSER = "Looking closer for some seconds: this could be a microwave oven."
-SLOWER = "Slower for ten minutes: the board was losing frames."
+CLOSER, SLOWER = air_words.PACE["oven"], air_words.PACE["lost"]
 
 
 # --------------------------------------------------------------------------- #
@@ -129,6 +128,8 @@ STATES = {
     "running-looks-closer": (running(WIFI, BEACONS, note=CLOSER), WITH_OVEN, 0,
                              looks((120, evening), beat=range(44, 71)), "close"),
     "slower": (running(WIFI, BEACONS, note=SLOWER), USUAL),
+    "running-slower": (running(reason="full", note=air_words.PACE["full"]), rows((40, full)), 0,
+                       rows((120, full)), "close"),
     "running-download": (running(WIFI, WIFI_11, BEACONS), rows((6, download), (34, evening)), 0,
                          looks((22, download), (98, evening))),
     "running-music": (running(WIFI, BEACONS, MUSIC), rows((40, music)), 0, looks((120, music))),
