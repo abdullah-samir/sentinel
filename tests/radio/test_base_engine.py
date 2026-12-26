@@ -178,6 +178,16 @@ def test_an_addition_that_says_why_it_cannot_run_is_not_asked_again(tmp_path):
     assert lab.board.commands == ["guard on"] and "memory" in lab.view("guard")["why"]
 
 
+def test_after_crashes_it_says_when_another_try_makes_sense(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    lab.board._guard = lambda words: lab.board.say(t="guard_status", v=1, on=False, why="crashed",
+                                                   up=lab.board.uptime)
+    lab.run(120)
+    why = lab.view("guard")["why"]
+    assert lab.board.commands == ["guard on"]
+    assert why.endswith("wait an hour or pull the board's cable for a moment.")
+
+
 def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True)
     lab.board.dropped = 400                                # a long life, before we came

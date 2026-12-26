@@ -564,10 +564,11 @@ class Engine:
         files.unlink(self._fault_path())
         self._due["switch"] = 0.0
 
-    def _blame(self, why: str) -> None:
+    def _blame(self, why: str, then: str = "") -> None:
         """The addition harms what the board did before: leave it off until a person wants it
         on again, also after a restart of the dashboard."""
-        self.board.fault = f"{why}, so it stays off. The board's other functions go on as before."
+        self.board.fault = (f"{why}, so it stays off. The board's other functions go on as "
+                            f"before.{then}")
         log.error("radio: %s", self.board.fault)
         self._guard(files.write_json, self._fault_path(), {"why": self.board.fault,
                                                            "at": self.now()})
@@ -604,8 +605,11 @@ class Engine:
             return
         if wanted and said.why in ("memory", "crashed") and self._switched is not None:
             self._switched = None                      # it has just refused, and says why
-            self._blame("The board has too little memory for the radio addition"
-                        if said.why == "memory" else "The radio addition stopped with an error")
+            if said.why == "memory":
+                self._blame("The board has too little memory for the radio addition")
+            else:                                      # it refuses for an hour, or until a power cut
+                self._blame("The radio addition stopped with an error",
+                            " To try again, wait an hour or pull the board's cable for a moment.")
             return
         if mono < self._due["switch"]:
             return
