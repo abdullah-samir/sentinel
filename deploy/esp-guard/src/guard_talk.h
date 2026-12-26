@@ -1572,7 +1572,8 @@ class Talk {
     return s == Say::LIVE || s == Say::WHO || s == Say::LINES || s == Say::RAW;
   }
   static uint32_t patience(Say s) {
-    if (s == Say::RAW) return 0;              // not in between, when the old program begins again
+    if (s == Say::RAW) return 0;              // not in between, when the old program begins again;
+                                              // and the places of its rows must stay as they are
     return s == Say::TRACK || s == Say::MOTION || may_be_left_out(s) ? QUICK_PATIENCE_MS
                                                                      : PATIENCE_MS;
   }
