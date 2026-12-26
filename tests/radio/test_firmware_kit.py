@@ -532,6 +532,7 @@ class Lab:
                            ("partitions.bin", table(*TWO_PLACES))):
             (self.world / name).write_bytes(data)
         self.rules()
+        (self.root / ".gitignore").write_text("__pycache__/\n")     # as in the real project
         self.commit()
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("KIT_WORLD", str(self.world))
