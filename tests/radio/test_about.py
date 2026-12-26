@@ -39,9 +39,9 @@ def test_the_buttons_that_are_named_are_on_the_page():
                 assert name in page, (key, name)
 
 
-@pytest.mark.parametrize("path", ["/radio", "/modules"])
-def test_the_pages_show_them(tmp_path, path):
-    page = make_web(tmp_path, {}).get(path).text
+@pytest.mark.parametrize("path, parts", [("/radio", None), ("/modules", {})])
+def test_the_pages_show_them(tmp_path, path, parts):
+    page = make_web(tmp_path, parts).get(path).text       # Radio explains itself at any time
     for key, a in ABOUT.items():
         what = a.what.replace('"', "&#34;").replace("'", "&#39;")
         assert NAMES[key] in page and what in page and f"about-{key}" in page, key
