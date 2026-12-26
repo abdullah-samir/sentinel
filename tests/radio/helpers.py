@@ -122,7 +122,7 @@ class SimAsker:
     def plan(self, wishes, harm: str = "") -> None:
         self.wishes, self._until = list(wishes), self.lab.steady + 3
         if self.wishes:
-            self.pace.judge(self.lab.steady, 0, 0, 1.0, harm)
+            self.pace.judge(self.lab.steady, 500, 0, 1.0, harm)
         by_ip = {d.ip: d.mac for d in self.lab.known.devices}
         self.lab.air.asked = {by_ip.get(ip, "") or self.lab.table.get(ip, ""): rate
                               for _, ip, rate in self.wishes}

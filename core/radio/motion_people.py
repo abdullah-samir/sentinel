@@ -24,6 +24,7 @@ from statistics import mean
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.radio import files
+from core.radio.motion_map import is_stranger
 
 PIECE = 5                                  # seconds of one piece
 MINUTE, AWAY = 60, 10                      # seconds that count, and those before them that do not
@@ -61,9 +62,9 @@ def numbers(seconds: Sequence[Second]) -> Optional[Vector]:
 
 
 def pattern(seconds: Sequence[Second]) -> Optional[Dict[str, float]]:
-    """One piece for the question "where": which lines are restless, not how much. None while
-    nothing moves."""
-    keys = {k for s in seconds for k in s.shares}
+    """One piece for the question "where": which lines are restless, not how much. Only
+    devices of the own network: nobody can find the others again. None while nothing moves."""
+    keys = {k for s in seconds for k in s.shares if not is_stranger(k)}
     means = {k: mean(s.shares.get(k, 0.0) for s in seconds) for k in keys}
     whole = math.sqrt(sum(v * v for v in means.values()))
     if len(seconds) < PIECE - 1 or max(means.values(), default=0.0) <= 1 / 3:
@@ -240,6 +241,7 @@ class Teacher:
         self.strengths: Dict[str, int] = {}
         self.here: Optional[bool] = None   # None: not known since the examples were read
         self.last = "people"
+        self.short = False                 # too little was heard in the last lesson
         self._seconds: List[Second] = []
         if isinstance(stored, dict):
             for what, school in self.schools.items():
@@ -263,7 +265,7 @@ class Teacher:
                 what == "rooms" and label not in school.rounds[0]
                 and len(school.rounds[0]) >= ROOMS_MAX):
             return None
-        self.last = what
+        self.last, self.short = what, False
         self.lesson = Lesson(what, label, school.next_turn(label), at)
         return self.lesson
 
@@ -272,7 +274,7 @@ class Teacher:
         return max(0, math.ceil(self.lesson.began + AWAY + MINUTE - at)) if self.lesson else 0
 
     def second(self, now: Second, strengths: Mapping[str, int], at: float) -> str:
-        """Once a second. "learned" or "short" when a lesson has just ended, else ""."""
+        """Once a second. "learned" when a lesson has just ended well, else ""."""
         if self.lesson is not None:
             return self._lesson(self.lesson, now, strengths, at)
         self._seconds.append(now)
@@ -292,8 +294,9 @@ class Teacher:
         make = pattern if lesson.what == "rooms" else numbers
         pieces = [p for i in range(0, len(lesson.seconds), PIECE)
                   if (p := make(lesson.seconds[i:i + PIECE])) is not None]
-        if len(pieces) < PIECES_MIN:
-            return "short"
+        self.short = len(pieces) < PIECES_MIN
+        if self.short:
+            return ""
         self.schools[lesson.what].add(lesson.label, lesson.turn, pieces)
         self.strengths, self.here = dict(strengths), True
         return "learned"

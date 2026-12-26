@@ -19,6 +19,7 @@ does not, ``broken`` says so and the caller asks the router alone with ``asking.
 from __future__ import annotations
 
 import logging
+import math
 import select
 import socket
 import struct
@@ -26,7 +27,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Deque, Dict, Optional, Sequence, Tuple
 
 log = logging.getLogger("sentinel.radio")
 
@@ -63,21 +64,33 @@ class _Row:
     due: float
     less: float = 1.0                      # its own part of the rate: a silent one gets less
     judged: float = 0.0
-    last: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=20))    # ms, None:
-    usual: Optional[float] = None          # its quick answers, ms                      no answer
+    last: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))    # ms, None:
+    usual: Optional[float] = None          # how quick it is here, ms                   no answer
 
     @property
     def away(self) -> float:
-        return sum(ms is None for ms in self.last) / len(self.last) if self.last else 0.0
+        """The share of the last twenty that it has not answered."""
+        last = list(self.last)[-20:]
+        return sum(ms is None for ms in last) / len(last) if last else 0.0
+
+    def middle(self) -> Optional[float]:
+        good = sorted(ms for ms in self.last if ms is not None)
+        return good[len(good) // 2] if len(good) >= 5 else None
+
+    def learn(self) -> None:
+        """What is usual follows quickly when it answers quicker, and slowly when it answers
+        later: a phone that dozes needs a tenth of a second now and then, and nobody suffers."""
+        now = self.middle()
+        if now is not None:
+            old = now if self.usual is None else self.usual
+            self.usual = old + (.3 if now < old else .02) * (now - old)
 
     def slow(self) -> Optional[float]:
-        """How many times slower it answers than at its best. None: not known."""
-        good = sorted(ms for ms in self.last if ms is not None)
-        if len(good) < 5:
+        """How many times slower it answers than usual. None: not known."""
+        now = self.middle()
+        if now is None or self.usual is None:
             return None
-        middle = good[len(good) // 2]
-        self.usual = middle if self.usual is None else min(self.usual, middle)
-        return 1.0 if middle <= self.usual + SLACK_MS else middle / max(1.0, self.usual)
+        return 1.0 if now <= self.usual + SLACK_MS else now / max(1.0, self.usual)
 
 
 class Round:
@@ -184,16 +197,17 @@ class Round:
             if mono - row.judged < EACH_S or len(row.last) < 5:
                 continue
             row.judged, slow = mono, row.slow()
+            row.learn()
             if row.away > SILENT or slow is not None and slow > 2 * SLOWER:
                 row.less = max(.05, row.less / 2)
             elif row.less < 1:
                 row.less = min(1.0, row.less * 1.5)
 
     def slower(self) -> float:
-        """How many times slower the one in the middle answers than at his best."""
+        """How many times slower the one in the middle answers than usual."""
         all_ = sorted(s for s in (r.slow() for r in self.rows.values() if r.away <= SILENT)
                       if s is not None)
-        return all_[len(all_) // 2] if all_ else 1.0
+        return all_[(len(all_) - 1) // 2] if all_ else 1.0
 
 
 class Pace:
@@ -211,7 +225,8 @@ class Pace:
         numbers have been used and begin again."""
         if self._due is None:
             self._due = mono + USUAL_S
-        why = harm or ("away" if sent >= SURE and away > AWAY * sent else
+        chance = 2 * math.sqrt(AWAY * sent)        # so many more can stay away by chance
+        why = harm or ("away" if sent >= SURE and away > AWAY * sent + chance else
                        "slow" if slower > SLOWER else "")
         if why and (harm or mono >= self._due - USUAL_S + EACH_S):
             self._ceiling, self._until = max(LEAST, .8 * self.now), mono + AGAIN_S
@@ -221,9 +236,11 @@ class Pace:
         if mono < self._due:
             return False
         self._due = mono + EACH_S
+        if sent < SURE:                    # too few answers to say that nobody suffers
+            return False
         top = self._ceiling if mono < self._until else MOST
         self.now = max(self.now, min(top, self.now + MORE))
-        return sent >= SURE
+        return True
 
 
 class Asker:

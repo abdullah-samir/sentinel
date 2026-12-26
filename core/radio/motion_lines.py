@@ -43,7 +43,8 @@ CARRIED_KINDS = frozenset({"phone", "computer"})
 class Line:
     """One device and its waves. Times are steady seconds."""
     key: str                               # short, for the page; never an address
-    ident: str                             # the device's key in the address book, or its address
+    ident: str                             # what finds it again in the next run: its key in the
+    #                                        address book, or its address; of a stranger nothing
     since: float
     number: Optional[int] = None           # the board's; None: only the router's old lines
     name: str = ""
@@ -141,29 +142,34 @@ class Rows:
 
     def __init__(self) -> None:
         self._order: Tuple[str, ...] = ()
-        self._rows: Deque[Dict[str, float]] = deque(maxlen=WAVES_KEPT)
-        self._ahead = 0
-        self._n = 0
+        self._shares: Deque[Dict[str, float]] = deque(maxlen=WAVES_KEPT)
+        self._rows: Deque[List[Optional[float]]] = deque(maxlen=WAVES_KEPT)    # the same in order
+        self._n = self._ahead = 0
         self._shown: Optional[dict] = None
 
     def add(self, shares: Mapping[str, Optional[float]], at: float) -> None:
         n = int(at * 1000 / WAVE_MS + 1e-6)
-        if n <= self._n and self._rows:
+        if n <= self._n and self._shares:
             n = self._n + 1 if self._n - n < 2 else self._n        # a bit early: the next slot
-        if n == self._n and self._rows:
+        if n == self._n and self._shares:
             return
-        for _ in range(min(n - self._n - 1, WAVES_KEPT) if self._rows else 0):
-            self._rows.appendleft({})
-        self._rows.appendleft({k: round(v, 2) for k, v in shares.items() if v is not None})
+        for _ in range(min(n - self._n - 1, WAVES_KEPT) if self._shares else 0):
+            self._front({})
+        self._front({k: round(v, 2) for k, v in shares.items() if v is not None})
         self._n, self._shown = n, None
+
+    def _front(self, shares: Dict[str, float]) -> None:
+        self._shares.appendleft(shares)
+        self._rows.appendleft([shares.get(k) for k in self._order])
 
     def shown(self, order: Sequence[str]) -> dict:
         if tuple(order) != self._order:
             self._ahead += WAVES_KEPT + 1 if self._order else 0
             self._order, self._shown = tuple(order), None
+            self._rows = deque(([row.get(k) for k in order] for row in self._shares),
+                               maxlen=WAVES_KEPT)
         if self._shown is None:
-            self._shown = {"n": self._n + self._ahead, "ms": WAVE_MS,
-                           "rows": [[row.get(k) for k in order] for row in self._rows]}
+            self._shown = {"n": self._n + self._ahead, "ms": WAVE_MS, "rows": list(self._rows)}
         return self._shown
 
 
@@ -185,8 +191,7 @@ class Lines:
     def router(self, at: float, name: str, ip: str, rssi: Optional[int] = None) -> Line:
         line = self.all.get(ROUTER)
         if line is None:
-            line = self.all[ROUTER] = Line(ROUTER, ROUTER, at, kind="router", point=True,
-                                           heard=at)
+            line = self._router(at)
         line.name, line.ip = name, ip
         if line.rssi is None and rssi is not None:
             line._to_ring(rssi)
@@ -196,8 +201,9 @@ class Lines:
         """The box is on another access point now. What was known of the old one counts no
         more; all others are where they were."""
         self.bssid = bssid
-        self.all.pop(ROUTER, None)
-        self._by_number = {n: k for n, k in self._by_number.items() if k != ROUTER}
+        for key in [k for k, x in self.all.items() if k == ROUTER or x.ident == bssid.lower()]:
+            del self.all[key]
+        self._by_number = {n: k for n, k in self._by_number.items() if k in self.all}
         self._rows_of.clear()
 
     def who(self, said: protocol.Who, book: Known, home: Home, names: Mapping[str, str],
@@ -208,7 +214,9 @@ class Lines:
             before = self._rows_of.get(row.number)
             if before is not None and (before.mac, before.point, before.own) != (
                     row.mac, row.point, row.own):
-                self._by_number.pop(row.number, None)          # it is somebody else's now
+                old = self._by_number.pop(row.number, "")      # it is somebody else's now
+                if old in self.all and self.all[old].kind == "light":
+                    del self.all[old]                          # nobody can find it again
             self._rows_of[row.number] = row
             if row.mac and row.mac in home.own:
                 continue                                       # the Pi itself
@@ -221,15 +229,11 @@ class Lines:
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
-                if line.kind == "light":
-                    del self.all[key]                          # nobody can find it again
 
     def _join(self, row: protocol.Sender, book: Known, home: Home, names: Mapping[str, str],
               at: float) -> str:
         if row.mac and row.mac == self.bssid:
-            self.all.setdefault(ROUTER, Line(ROUTER, ROUTER, at, kind="router", point=True,
-                                             heard=at))
-            return ROUTER
+            return (self.all.get(ROUTER) or self._router(at)).key
         if not row.mac or not self._ours(row, home):
             return self._stranger(row, names, at)
         d = None if row.ap else book.exact(row.mac)
@@ -253,19 +257,22 @@ class Lines:
     def _ours(self, row: protocol.Sender, home: Home) -> bool:
         if row.ap:
             return row.own or home.is_own(row.mac)
-        return row.own or self._by_number.get(row.point or -1) == ROUTER
+        return row.own or row.point is not None and self._by_number.get(row.point) == ROUTER
 
     def _stranger(self, row: protocol.Sender, names: Mapping[str, str], at: float) -> str:
-        ident = f"n{row.number}"
-        line = self.all.get(self._by_number.get(row.number, "")) or next(
-            (x for x in self.all.values() if x.ident == ident), None)
+        line = self.all.get(self._by_number.get(row.number, ""))
         if line is None or line.kind != "light":
-            line = self._new("n", ident, at)
-            line.kind = "light"
+            line = self._new("n", "", at)
+            line.kind, line.ident = "light", line.key
         line.point = row.ap
         line.name = names.get(row.mac, "") if row.ap and row.mac else ""
         line.name = line.name or f"Light {line.key[1:]}"
         return line.key
+
+    def _router(self, at: float) -> Line:
+        line = self.all[ROUTER] = Line(ROUTER, self.bssid.lower(), at, kind="router", point=True,
+                                       heard=at)
+        return line
 
     def _new(self, letter: str, ident: str, at: float) -> Line:
         self._count[letter] += 1

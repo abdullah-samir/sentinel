@@ -11,10 +11,10 @@ Single samples that lie far off are left out: a collision on the air spoils one,
 """
 from __future__ import annotations
 
+import math
 from collections import deque
-from typing import Any, Deque, Dict, Optional, Tuple
-
-import numpy as np
+from statistics import median
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 from core.radio.flow import Flow
 from core.radio.protocol import CARRIERS
@@ -29,50 +29,53 @@ SLOW = .05                                 # how quickly the memory of a carrier
 FLOOR = 6e-3                               # of the score, in shares of the strength: below is noise
 LEAST, MOST = .8, 2.0                      # the factor stays between them
 PICTURE = 300                              # rows of a tenth of a second for the page
-_LETTERS = np.array(list("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
+LETTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
 class _Carriers:
     """What one line has taught about its carriers."""
 
     def __init__(self) -> None:
-        self.rows: Deque[Tuple[float, np.ndarray]] = deque(maxlen=60)
-        self.calm = np.zeros(CARRIERS)
-        self.moved = np.zeros(CARRIERS)
+        self.rows: Deque[Tuple[float, bytes]] = deque(maxlen=60)
+        self.mean = {False: [0.0] * CARRIERS, True: [0.0] * CARRIERS}      # calm, moving
         self.seconds = {False: 0, True: 0}
         self.receipt = -1e9                # when its last receipt came
 
-    def learn(self, energy: np.ndarray, moving: bool) -> None:
+    def learn(self, energy: Sequence[float], moving: bool) -> None:
         self.seconds[moving] += 1
         part = max(SLOW, 1 / self.seconds[moving])
-        mean = self.moved if moving else self.calm
-        mean += part * (energy - mean)
+        self.mean[moving] = [m + part * (e - m) for m, e in zip(self.mean[moving], energy)]
 
-    def best(self) -> Optional[np.ndarray]:
+    def best(self) -> Optional[List[int]]:
+        """The third of the carriers on which a movement stood out most."""
         if self.seconds[False] < CALM_MIN or self.seconds[True] < MOVED_MIN:
             return None
-        return np.argsort((self.moved + 1e-7) / (np.abs(self.calm) + FLOOR ** 2))[-THIRD:]
+        calm, moved = self.mean[False], self.mean[True]
+        return sorted(range(CARRIERS),
+                      key=lambda i: moved[i] / (abs(calm[i]) + FLOOR ** 2))[-THIRD:]
 
 
-def energies(shapes: np.ndarray) -> Optional[np.ndarray]:
-    """How much each carrier has changed within these shapes (one a row). Neighbours that change
-    together count; noise, which every carrier has for itself, cancels out."""
-    mean = shapes.mean(axis=1, keepdims=True)
-    good = mean[:, 0] > 0
-    x = shapes[good] / mean[good]
-    if len(x) < ENOUGH:
+def energies(shapes: Sequence[Sequence[int]]) -> Optional[List[float]]:
+    """How much each carrier has changed within these shapes. Neighbours that change together
+    count; noise, which every carrier has for itself, cancels out."""
+    rows = []
+    for shape in shapes:
+        mean = sum(shape) / CARRIERS
+        if mean > 0:
+            rows.append([v / mean for v in shape])
+    if len(rows) < ENOUGH:
         return None
-    x = x - np.median(x, axis=0)
-    far = np.sqrt((x ** 2).mean(axis=1))
-    middle = np.median(far)
-    x = x[far <= middle + WILD * np.median(np.abs(far - middle)) + 1e-9]
-    if len(x) < ENOUGH - 1:
+    usual = [median(column) for column in zip(*rows)]
+    rows = [[v - u for v, u in zip(row, usual)] for row in rows]
+    far = [math.sqrt(sum(v * v for v in row) / CARRIERS) for row in rows]
+    middle = median(far)
+    most = middle + WILD * median(abs(f - middle) for f in far) + 1e-9
+    rows = [row for row, f in zip(rows, far) if f <= most]
+    if len(rows) < ENOUGH - 1:
         return None
-    pairs = (x[:, :-APART] * x[:, APART:]).mean(axis=0)
-    out = np.empty(CARRIERS)
-    out[:-APART] = pairs
-    out[-APART:] = pairs[-APART:]
-    return out
+    pairs = [sum(row[i] * row[i + APART] for row in rows) / len(rows)
+             for i in range(CARRIERS - APART)]
+    return pairs + pairs[-APART:]
 
 
 class Shapes:
@@ -94,11 +97,10 @@ class Shapes:
             line.receipt = at
         elif at - line.receipt <= KEEP_S:
             return
-        shape = np.frombuffer(raw, dtype=np.uint8).astype(float)
-        line.rows.append((at, shape))
+        line.rows.append((at, raw))
         self._came[key] = self._came.get(key, 0) + 1
         if key == self._whose:
-            self._flow.add(letters(shape), at, .1)
+            self._flow.add(letters(raw), at, .1)
 
     def second(self, key: str, moving: Optional[bool], at: float) -> float:
         """One second of this line is over: the factor for its score from now on."""
@@ -106,7 +108,7 @@ class Shapes:
         if line is None:
             return 1.0
         rows = [s for t, s in line.rows if at - t <= KEEP_S]
-        energy = energies(np.array(rows)) if len(rows) >= ENOUGH else None
+        energy = energies(rows) if len(rows) >= ENOUGH else None
         if energy is None:
             return 1.0
         best = line.best()
@@ -114,8 +116,9 @@ class Shapes:
             line.learn(energy, moving)
         if best is None:
             return 1.0
-        whole, part = (np.sqrt(max(0.0, float(e.mean()))) for e in (energy, energy[best]))
-        return float(np.clip((part + FLOOR) / (whole + FLOOR), LEAST, MOST))
+        whole = math.sqrt(max(0.0, sum(energy) / CARRIERS))
+        part = math.sqrt(max(0.0, sum(energy[i] for i in best) / THIRD))
+        return min(MOST, max(LEAST, (part + FLOOR) / (whole + FLOOR)))
 
     def choose(self, router: str) -> None:
         """Once a second: the picture shows the router's waves, or else those that come most."""
@@ -141,12 +144,10 @@ class Shapes:
         return self._flow.shown()
 
 
-def letters(shape: np.ndarray) -> str:
+def letters(shape: Sequence[int]) -> str:
     """A shape as 52 letters, 0 to 61: as strong as each carrier is."""
-    top = float(shape.max())
-    if top <= 0:
-        return ""
-    return "".join(_LETTERS[np.round(61 * shape / top).astype(int)])
+    top = max(shape)
+    return "".join(LETTERS[round(61 * v / top)] for v in shape) if top > 0 else ""
 
 
 __all__ = ["Shapes", "energies", "letters"]

@@ -1,6 +1,9 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """The round of pings: whose turn it is, how many there are, and who gets fewer. Nothing is sent:
 the network is invented, and the clock is turned by the test."""
+import heapq
+import math
+import random
 import struct
 
 import pytest
@@ -94,7 +97,7 @@ def test_the_pace_grows_to_200_while_nobody_suffers():
 
 
 @pytest.mark.parametrize("sent, away, slower, harm, why", [
-    (500, 15, 1.0, "", "away"), (500, 0, 1.6, "", "slow"),
+    (500, 25, 1.0, "", "away"), (500, 0, 1.6, "", "slow"),
     (500, 0, 1.0, "the board loses frames", "the board loses frames")])
 def test_the_pace_is_halved_at_the_first_sign_and_stays_below_it(sent, away, slower, harm, why):
     pace = Pace()
@@ -109,6 +112,42 @@ def test_the_pace_is_halved_at_the_first_sign_and_stays_below_it(sent, away, slo
     for at in range(361, 700):
         pace.judge(float(at), 500, 0, 1.0)
     assert pace.now == ask.MOST
+
+
+@pytest.mark.parametrize("usual, spread, lost, least, most", [
+    (.006, .4, .0, 150, 200),                  # quick devices
+    (.090, .7, .0, 150, 200),                  # they doze: late and uneven, but nobody suffers
+    (.006, .4, .01, 100, 200), (.006, .4, .10, 10, 30)])
+def test_the_pace_that_a_network_bears(usual, spread, lost, least, most):
+    """Ten minutes with six devices."""
+    rng, r, pace = random.Random(1), Round(), Pace()
+    many, at, number, way, seen = wishes(6, 8.0), 0.0, 0, [], []
+    for tick in range(600):
+        r.spare(at)
+        if pace.judge(at, r.sent, r.away, r.slower()):
+            r.sent = r.away = 0
+        r.plan(many, at, pace.now)
+        seen.append(pace.now)
+        while at < tick + 1:
+            while way and way[0][0] <= at:
+                due, n, ip = heapq.heappop(way)
+                r.answered(n, ip, due)
+            who = r.turn(at)
+            if who:
+                number += 1
+                r.asked(number, who[0], at)
+                if rng.random() >= lost:
+                    heapq.heappush(way, (at + rng.lognormvariate(math.log(usual), spread),
+                                         number, who[1]))
+            at += max(.004, r.wait(at))
+    assert least <= sorted(seen[300:])[150] <= most
+
+
+def test_it_does_not_grow_when_hardly_anybody_answers():
+    pace = Pace()
+    for at in range(0, 200):
+        pace.judge(float(at), 20, 0, 1.0)
+    assert pace.now == ask.BEGIN
 
 
 def test_the_pace_never_falls_to_nothing():

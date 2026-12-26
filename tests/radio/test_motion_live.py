@@ -579,6 +579,11 @@ def test_where_the_kernel_lets_nobody_ping_the_program_asks_the_router(tmp_path)
     lab.run(40)
     assert lab.engine.pinger.target("motion") == "192.0.2.1"
     assert now(lab) == "still" and view(lab)["pinging"] and hint(lab) == "pings"
+    settings.save(lab.config, leave_alone=["192.0.2.1"])
+    lab.run(5)
+    assert not lab.engine.pinger.target("motion")             # also this way
+    settings.save(lab.config, leave_alone=[])
+    lab.run(5)
     lab.ask("motion", "off")
     assert not lab.engine.pinger.target("motion")
 
@@ -662,7 +667,8 @@ def test_odd_lines_are_no_samples_and_do_no_harm(tmp_path, caplog):
         for bad in BAD:
             lab.engine.feed({"t": "guard_motion", "b": sim.ROUTER, "n": 5, "score": 300, **bad})
         for kind in ("guard_lines", "guard_who", "guard_shape"):
-            lab.engine.feed({"t": kind, "l": [[900, "x", None, {}], [0, 5]], "w": [[1, 2, 3, 4, 5]]})
+            lab.engine.feed({"t": kind, "l": [[900, "x", None, {}], [0, 5]],
+                             "w": [[1, 2, 3, 4, 5]]})
         lab.run(.25)
     assert now(lab) == "unsure" and "failed" not in caplog.text
 

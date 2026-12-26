@@ -135,14 +135,17 @@ class Judge:
         self.moving: Optional[bool] = None
         self._last: Deque[Optional[float]] = deque(maxlen=NONE_OF)     # in limits
 
-    def second(self, value: Optional[float], limit: float) -> Optional[bool]:
-        """The answer after one more second."""
+    def second(self, value: Optional[float], limit: float, at_once: bool = True
+               ) -> Optional[bool]:
+        """The answer after one more second. ``at_once``: may one second far above the limit be
+        enough? Not where many lines are judged together, which one crash on the air spoils all
+        at once."""
         if value is None and not self._last:
             return None                                    # it has not begun yet
         self._last.append(None if value is None else value / limit)
         if sum(x is None for x in self._last) >= NONE_S:
             self.moving = None
-        elif self._row(YES_S, True) or value is not None and value > STRONG * limit:
+        elif self._row(YES_S, True) or at_once and value is not None and value > STRONG * limit:
             self.moving = True
         elif self._row(NO_S if self.moving else FIRST_S, False):
             self.moving = False

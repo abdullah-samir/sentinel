@@ -2,9 +2,10 @@
 """What else helps the movement radar: the shapes of the waves, phones that are carried, the USB
 adapter and the two small radios. Whatever is missing is left out, and nobody else waits for it."""
 import base64
+import math
 import random
+from statistics import median
 
-import numpy as np
 import pytest
 
 from core import ear
@@ -19,18 +20,16 @@ from tests.radio.helpers import sim
 from tests.radio.simworlds import people, put_all, world
 
 
-# --- the shapes of the waves -----------------------------------------------------------------------
+# --- the shapes of the waves -----------------------------------------------------------------
 def shapes(rng, moving, many=10, felt=range(10, 26), noise=.03, wild=0):
     """``felt``: the carriers on which this movement shows."""
-    base = 80 + 20 * np.sin(np.arange(52) / 6)
     out = []
     for i in range(many):
-        x = base * (1 + rng.normal(0, noise, 52))
-        if moving:
-            x[list(felt)] *= 1 + rng.normal(0, .12)
-        if i < wild:
-            x = rng.uniform(0, 250, 52)
-        out.append(np.clip(np.round(x * rng.uniform(.8, 1.2)), 0, 255).astype(np.uint8).tobytes())
+        body, gain = 1 + rng.gauss(0, .12) if moving else 1.0, rng.uniform(.8, 1.2)
+        row = [rng.uniform(0, 250) if i < wild else
+               (80 + 20 * math.sin(c / 6)) * rng.gauss(1, noise) * (body if c in felt else 1)
+               for c in range(52)]
+        out.append(bytes(max(0, min(255, round(v * gain))) for v in row))
     return out
 
 
@@ -41,7 +40,7 @@ def feed(s, rng, moving, at, **more):
 
 
 def test_the_sensitive_carriers_make_a_movement_stand_out_and_calm_stay_calm():
-    rng, s, at = np.random.default_rng(3), Shapes(), 0.0
+    rng, s, at = random.Random(3), Shapes(), 0.0
     assert feed(s, rng, True, at) == 1.0                       # nothing is known yet
     for _ in range(40):
         at += 2
@@ -51,30 +50,28 @@ def test_the_sensitive_carriers_make_a_movement_stand_out_and_calm_stay_calm():
         feed(s, rng, True, at)
     moved = [feed(s, rng, True, at + 2 * i) for i in range(1, 15)]
     calm = [feed(s, rng, False, at + 40 + 2 * i) for i in range(1, 15)]
-    assert np.median(moved) > 1.3 and np.median(calm) <= 1.05
+    assert median(moved) > 1.3 and median(calm) <= 1.05
     assert all(shape.LEAST <= g <= shape.MOST for g in moved + calm)
 
 
 def test_one_wild_sample_does_not_look_like_a_movement():
-    rng = np.random.default_rng(5)
+    rng = random.Random(5)
 
     def total(moving, wild):
-        rows = [np.frombuffer(r, np.uint8).astype(float)
-                for r in shapes(rng, moving, many=12, wild=wild)]
-        return max(0.0, energies(np.array(rows)).mean())
-    calm = np.median([total(False, 1) for _ in range(20)])
-    assert calm < .1 * np.median([total(True, 0) for _ in range(20)])
+        return max(0.0, sum(energies(shapes(rng, moving, many=12, wild=wild))))
+    calm = median([total(False, 1) for _ in range(20)])
+    assert calm < .1 * median([total(True, 0) for _ in range(20)])
 
 
 def test_too_few_shapes_change_nothing():
     s = Shapes()
     s.add("d1", "d", 1.0, bytes(52))
     assert s.second("d1", True, 1.0) == 1.0 and s.second("nobody", True, 1.0) == 1.0
-    assert energies(np.zeros((9, 52))) is None
+    assert energies([bytes(52)] * 9) is None
 
 
 def test_receipts_and_other_frames_are_never_mixed():
-    rng, s = np.random.default_rng(1), Shapes()
+    rng, s = random.Random(1), Shapes()
     for i, raw in enumerate(shapes(rng, False)):
         s.add("d1", "t", i / 10, raw)
     s.add("d1", "d", 1.0, shapes(rng, False)[0])
@@ -83,7 +80,7 @@ def test_receipts_and_other_frames_are_never_mixed():
 
 
 def test_the_picture_of_the_waves_shows_the_router_or_who_is_heard_most():
-    rng, s = np.random.default_rng(2), Shapes()
+    rng, s = random.Random(2), Shapes()
     assert s.shown(1.0) is None
     for at in (1.0, 2.0):
         for i, raw in enumerate(shapes(rng, False, many=5)):
@@ -91,11 +88,11 @@ def test_the_picture_of_the_waves_shows_the_router_or_who_is_heard_most():
         s.choose("router")
     flow = s.shown(3.0)
     assert flow["ms"] == 100 and {len(r) for r in flow["rows"]} <= {0, 52}
-    assert any(r and set(r) <= set(shape._LETTERS) for r in flow["rows"])
-    assert letters(np.zeros(52)) == "" and letters(np.arange(52.0))[-1] == "z"
+    assert any(r and set(r) <= set(shape.LETTERS) for r in flow["rows"])
+    assert letters(bytes(52)) == "" and letters(bytes(range(52)))[-1] == "z"
 
 
-# --- phones -------------------------------------------------------------------------------------------
+# --- phones ----------------------------------------------------------------------------------
 def phone(key="p1", rssis=(-60,) * 10):
     x = Line(key, key, 0.0, kind="phone")
     for r in rssis:
@@ -177,10 +174,11 @@ def test_only_a_phone_of_the_network_may_tell_its_way(tmp_path):
     assert "Phone compass" in lab.view("motion")["helping"]
 
 
-# --- the USB adapter -----------------------------------------------------------------------------------
+# --- the USB adapter -------------------------------------------------------------------------
 def heard(e, at, spread, rng, many=20):
     for i in range(many):
-        e._frame(ear.Frame(at - 1.9 + i * .09, sim.CAMERA, sim.ROUTER, round(rng.gauss(-60, spread))))
+        dbm = round(rng.gauss(-60, spread))
+        e._frame(ear.Frame(at - 1.9 + i * .09, sim.CAMERA, sim.ROUTER, dbm))
 
 
 def test_a_restless_strength_confirms_a_line_and_a_calm_one_doubts_it():
@@ -242,7 +240,7 @@ def test_who_needs_the_adapter_gets_it_back(tmp_path):
     assert not run.ear_wanted
 
 
-# --- the two small radios ------------------------------------------------------------------------------
+# --- the two small radios --------------------------------------------------------------------
 def test_an_oven_is_disturbed_and_not_movement(tmp_path):
     lab = world(tmp_path, "flat")
     lab.ask("motion", "on")
@@ -316,7 +314,7 @@ def test_while_the_jamming_alarm_rings_it_cannot_tell(tmp_path):
     assert v["now"] == "unsure" and "jamming alarm" in v["disturbed"] and v["places"] is None
 
 
-# --- everything together ------------------------------------------------------------------------------
+# --- everything together ---------------------------------------------------------------------
 def test_at_least_so_many_is_the_larger_of_places_and_phones(tmp_path):
     lab = world(tmp_path, "flat", phones=2)
     lab.ask("motion", "on")

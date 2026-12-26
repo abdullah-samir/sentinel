@@ -108,7 +108,7 @@ def test_without_known_directions_there_is_never_more_than_one_place():
     assert len(play(Sky(), ring([.9, .1, .1, .1, .9, .1, .1, .1], known=False))) == 1
 
 
-# --- where the devices stand ------------------------------------------------------------------------
+# --- where the devices stand -----------------------------------------------------------------
 def test_a_strong_device_is_near_and_does_not_jump_at_the_edge():
     assert [line("a", r).ring for r in (-40, -60, -80)] == [1, 2, 3]
     x = line("a", -54)
