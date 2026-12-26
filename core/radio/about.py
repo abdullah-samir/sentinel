@@ -159,19 +159,20 @@ ABOUT: Dict[str, About] = {
         "blue.reach_test"),
     "motion": About(
         "Notices when something moves between the box and your router. It is an experiment.",
-        "The Pi sends 20 small pings a second to your router. The answers reach the board "
-        "directly and over walls, furniture and people. When somebody moves, this mix changes, "
-        "and the board measures how much. It uses no camera and no microphone.",
+        "The Pi sends 20 small pings a second to your router. The answers reach the board directly "
+        "and over walls, furniture and people. When somebody moves, this mix changes, and the board "
+        "measures how much. The quietest moments tell it what is normal at this place. It uses no "
+        "camera and no microphone.",
         ("ESP32-S3 board with the big antenna, which measures the waves",
          ADDITION,
          "Pi's own Wi-Fi on 2.4 GHz, for the pings"),
-        ("Put the box down so that the room to watch lies between it and the router, a few "
-         "metres apart.",
-         "Press \"Switch on\" and walk through the room: after some seconds it shows movement.",
-         "Leave the room or sit still: it says \"Quiet now\". It fits itself to the place "
-         "meanwhile.",
-         "Tell the people there that it is on. After moving the box press \"Begin anew\"."),
-        "It is no alarm system: it misses who sits still, and a fan or a pet counts too. It "
-        "switches itself off after 2 hours.",
+        ("Put the box down a few metres from the router, so that the room to watch lies between the "
+         "two.",
+         "Press \"Switch on\". The first answer comes within seconds.",
+         "Walk through the room: it should say \"Movement now\". Keep still or leave, and it says "
+         "\"Quiet now\" after some seconds.",
+         "It becomes more exact in the first minutes. Tell the people there that it is on."),
+        "It is no alarm system: it misses who sits still, and a fan or a pet counts too. It switches "
+        "itself off after 2 hours.",
         ""),
 }
