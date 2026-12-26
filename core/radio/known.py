@@ -213,7 +213,8 @@ def _asked_all(run: dict, lans) -> bool:
     listened, asked a part, or was stopped says nothing about who was not found."""
     if run_end(run)[0] not in ("complete", "") or not RunRecord(run).looked_for_hosts:
         return False
-    asked = [n for n in run_networks(run) if n.version == 4]
+    # Only what it was sent to: the scope that a run declares is what it was allowed to ask.
+    asked = [n for n in run_networks({"target": run.get("target")}) if n.version == 4]
     own = []
     for lan in lans if isinstance(lans, list) else ():
         try:
