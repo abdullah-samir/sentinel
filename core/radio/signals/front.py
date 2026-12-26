@@ -601,14 +601,10 @@ class _Line:
 
     # --- streams out --------------------------------------------------------------------
     def stream(self, now: float) -> Stream:
-        """Of two pictures the one with more waves, the other one beside it."""
+        """Of two pictures the one that had more waves when they were found, always the same one,
+        and the other one beside it."""
         one = self._stream(now)
-        if self.twin is None:
-            return one
-        two = self.twin._stream(now)
-        if two.rate > one.rate:
-            one, two = two, one
-        return replace(one, other=two)
+        return one if self.twin is None else replace(one, other=self.twin._stream(now))
 
     def _stream(self, now: float) -> Stream:
         begin = int(np.searchsorted(self.t, now - QUICK_S, "right"))
@@ -629,6 +625,7 @@ class Front:
     def __init__(self) -> None:
         self.gains = Gains()
         self._lines: Dict[Tuple[str, str], _Line] = {}
+        self._shown: Dict[str, str] = {}                           # which kind of frame of a line
 
     def add(self, rows: Iterable[Row]) -> None:
         """New waves, in any order. All lines go through the arithmetic together, because a small
@@ -699,21 +696,24 @@ class Front:
             del self._lines[key]
 
     def streams(self, now: float) -> Dict[str, Stream]:
-        """Every line that was heard in the last ten minutes. Of several kinds of frames the one
-        that comes most: they are sent differently and never mixed."""
-        out: Dict[str, Stream] = {}
-        for key, line in list(self._lines.items()):
-            if not len(line.t):
-                continue
-            newest = max(x.t[-1] for x in (line, line.twin) if x is not None and len(x.t))
+        """Every line that was heard in the last ten minutes; one that is silent now has the rate 0
+        and no waves. Of several kinds of frames the one that comes most: they are sent differently
+        and never mixed, and it is not changed for a few waves more or less."""
+        kinds: Dict[str, Dict[str, Stream]] = {}
+        for (name, how), line in list(self._lines.items()):
+            newest = max((x.t[-1] for x in (line, line.twin) if x is not None and len(x.t)),
+                         default=line.begun)
             if now - newest > GONE_S:
-                del self._lines[key]
-                continue
-            stream = line.stream(now)
-            other = out.get(key[0])
-            if other is None or (stream.rate, stream.seen_db) > (other.rate * 1.2, other.seen_db):
-                out[key[0]] = stream
-        return out
+                del self._lines[name, how]
+            else:
+                kinds.setdefault(name, {})[how] = line.stream(now)
+        for name, some in kinds.items():
+            most = max(some, key=lambda how: some[how].rate)
+            old = some.get(self._shown.get(name, ""))
+            if old is None or some[most].rate > 1.5 * old.rate + 1:
+                self._shown[name] = most
+        self._shown = {name: how for name, how in self._shown.items() if name in kinds}
+        return {name: some[self._shown[name]] for name, some in kinds.items()}
 
 
 __all__ = ["CHANNELS", "Front", "Gains", "SLOW_HZ", "Stream", "between", "fit", "misfit", "picture",

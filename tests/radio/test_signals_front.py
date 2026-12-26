@@ -33,8 +33,8 @@ def loud(s, seconds=8.0):
 def alike(s):
     """How alike neighbouring waves are, in sigmas of pure noise: 0 is none."""
     x = s.x - s.x.mean(axis=0)
-    each = float(np.mean(x * x))
-    return float(np.sum(x[1:] * x[:-1]) / each / np.sqrt(x[1:].size))
+    each = float(np.mean(x * x))                           # and what taking out the mean costs
+    return float(np.sum(x[1:] * x[:-1]) / each / np.sqrt(x[1:].size)) + (104 / len(x)) ** .5
 
 
 def place(people=(), seed=3, count=3, rate=10.0, **more):
@@ -179,6 +179,26 @@ def test_a_new_device_and_one_that_falls_silent():
     t, x, n = at[90.0]["d2"].slow(80)
     hush = (t > 31) & (t < 69)
     assert not n[hush].any() and not x[hush].any() and n[t > 71].any()
+
+
+def test_two_kinds_of_frames_are_never_mixed_and_not_changed_all_the_time():
+    p = place(count=1, rate=8)
+    rows = p.rows(30) + [r._replace(how="t", t=r.t + .01) for r in
+                         sim.Place({"router": sim.Device((2.0, 4.0, 1.0), rate=9)}).rows(30)]
+    out, _ = run(sorted(rows, key=lambda r: r.t))
+    assert len({a["router"].how for now, a in out if now > 2}) == 1
+    assert np.median([loud(a["router"]) for now, a in out if now > 20]) < 1.4
+
+
+def test_twenty_minutes_of_calm_stay_calm():
+    p, front, last = place(count=1, rate=5), None, []
+    for minute in range(20):
+        out, front = run(p.rows(60, minute * 60), front=front, step=5, begin=minute * 60,
+                         seconds=minute * 60 + 60)
+        last += [a["router"] for _, a in out]
+    assert .85 < np.median([loud(s) for s in last[-100:]]) < 1.15
+    assert np.quantile([abs(alike(s)) for s in last[24:]], .95) < 3
+    assert not last[-1].breaks and last[-1].learned == 1
 
 
 def test_a_board_that_begins_again_and_nonsense_from_the_air():
