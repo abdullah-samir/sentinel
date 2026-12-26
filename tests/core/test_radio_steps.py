@@ -1,7 +1,10 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """SENTINEL_RADIO=0 gives the workflows from before the radio features, everywhere."""
+from types import SimpleNamespace
+
 import pytest
 
+from core import registry
 from core.config import Config
 from core.goals import GOALS, goals_public, resolve_plan, workflow_plan
 from core.radio import ONLY_RADIO, STEPS
@@ -88,3 +91,12 @@ def test_the_cards_of_the_goals_promise_only_what_runs():
     for goal in ("assess", "watch", "wireless"):
         plan = resolve_plan(Config(radio_enabled=False), goal)
         assert plan.description == said[goal] != GOALS[goal].description
+
+
+@pytest.mark.parametrize("name", STEPS)
+def test_with_the_radio_switched_off_every_step_says_so(tmp_path, name):
+    """The page Modules lists what could run, also when no workflow asks for it."""
+    registry.discover()
+    ctx = SimpleNamespace(config=Config(root=tmp_path, radio_enabled=False))
+    ok, why = registry.get(name)().is_available(ctx)
+    assert not ok and "SENTINEL_RADIO=0" in why

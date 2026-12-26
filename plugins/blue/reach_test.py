@@ -40,6 +40,8 @@ class ReachTest(Module):
 
     def is_available(self, ctx) -> Tuple[bool, str]:
         """Also without a walk: the place of the scan is worth the step."""
+        if getattr(getattr(ctx, "config", None), "radio_enabled", True) is False:
+            return False, "the radio features are switched off (SENTINEL_RADIO=0)"
         return (True, "") if known.wifi_ifaces() else (False, "this box has no Wi-Fi adapter")
 
     def run(self, ctx) -> None:

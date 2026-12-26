@@ -44,6 +44,8 @@ class SideDoors(Module):
         consumes=["wifi_ap", "host"], provides=["side_doors"])
 
     def is_available(self, ctx) -> Tuple[bool, str]:
+        if getattr(getattr(ctx, "config", None), "radio_enabled", True) is False:
+            return False, "the radio features are switched off (SENTINEL_RADIO=0)"
         return True, ""
 
     def run(self, ctx) -> None:

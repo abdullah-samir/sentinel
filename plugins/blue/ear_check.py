@@ -52,6 +52,8 @@ class EarCheck(Module):
 
     def is_available(self, ctx) -> Tuple[bool, str]:
         """Is there any radio? Whether this run heard something is known only afterwards."""
+        if getattr(getattr(ctx, "config", None), "radio_enabled", True) is False:
+            return False, "the radio features are switched off (SENTINEL_RADIO=0)"
         try:
             if esp_link.link_state(ctx.config).status != "absent" or known.wifi_ifaces() \
                     or getattr(ctx.config, "kismet_db", "") or ctx.store.annotation("rf"):

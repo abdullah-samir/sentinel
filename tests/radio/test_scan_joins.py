@@ -435,12 +435,12 @@ def test_a_planned_scan_waits_for_the_end_of_a_walk_and_says_so_once(workflows):
     plan.minutes(12)
     said = dict(plan.entry)
     assert not plan.started
-    assert said["last_problem"] == "waited until the walk with the box was over"
+    assert said["last_problem"] == "waits until the walk with the box is over"
     plan.walk = ""
     plan.minutes(1)
     assert len(plan.started) == 1
     assert plan.entry["last_problem_at"] == said["last_problem_at"]
-    assert plan.entry["last_problem"] == said["last_problem"], "it says why this run was late"
+    assert plan.entry["last_problem"] == "waited until the walk with the box was over"
     plan.minutes(60)
     assert len(plan.started) == 2 and "last_problem" not in plan.entry
 
@@ -452,6 +452,8 @@ def test_a_walk_that_never_ends_costs_forty_minutes(workflows):
     assert not plan.started
     plan.minutes(2)
     assert len(plan.started) == 1
+    assert plan.entry["last_problem"] == (
+        "waited 40 minutes for the walk with the box, then started all the same")
 
 
 def test_a_question_that_fails_holds_nothing_up(workflows):

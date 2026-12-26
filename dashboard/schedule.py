@@ -119,6 +119,15 @@ def _missed_text(n: int) -> str:
             "stopped or read-only, or the clock was wrong")
 
 
+def _late(req: dict) -> str:
+    """Why a run left the queue late, "" when it did not wait for anything."""
+    why = req.get("waited_for")
+    if not why:
+        return ""
+    return f"waited {WAIT_MAX_SECONDS // 60} minutes for {why}, then started all the same" \
+        if req.get("gave_up") else f"waited until {why} was over"
+
+
 class Scheduler:
     def __init__(self, config, run_state, dash_config, lock, launch_fn,
                  clock=None, logger: Optional[logging.Logger] = None,
@@ -483,7 +492,7 @@ class Scheduler:
                     return                   # unexpectedly busy: it stays first in line
                 self.queue.pop(0)
                 self._launch_settled(req["schedule_id"], run_id, problem,
-                                     late=req.get("waited_for", ""))
+                                     late=_late(req))
 
     def _waits(self, req: dict) -> bool:
         """Should this run, the first in line, wait a little? The reason is asked for without
@@ -498,6 +507,7 @@ class Scheduler:
         now = self.clock()
         since = req.setdefault("waits_since", now)
         if not 0 <= now - since < WAIT_MAX_SECONDS:
+            req["gave_up"] = True
             return False
         if "waited_for" not in req:              # once, not at each tick
             req["waited_for"] = why
@@ -510,7 +520,7 @@ class Scheduler:
     def _note_wait(self, sched_id: str, why: str) -> None:
         for s in self.schedules:
             if s.get("id") == sched_id:
-                self._problem(s, f"waited until {why} was over", self.clock())
+                self._problem(s, f"waits until {why} is over", self.clock())
 
     def _launch_settled(self, sched_id: str, run_id: Optional[str], problem: str,
                         late: str = "") -> None:
@@ -534,7 +544,9 @@ class Scheduler:
                                                    sched.get("last_run_at"))}
             sched["last_run_id"] = run_id
             sched["last_run_at"] = _iso(self.clock())
-            if not late:                         # else it says why this run began so late
+            if late:                             # why this run began so late
+                sched["last_problem"] = late[:200]
+            else:
                 sched.pop("last_problem", None)
                 sched.pop("last_problem_at", None)
         self._keep()
