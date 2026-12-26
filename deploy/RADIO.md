@@ -238,12 +238,13 @@ who belongs here in a day. A model of your own is `data/models/air.json`.
 ## Not proven
 
 Everything that needs the radio addition has met a simulated board and, since 26 December 2026, the
-real one, but no day has passed yet. No real attack, no real disturbance and no real hotspot of a device has been heard by these
-features. The times of the steps in a scan are estimates.
+real one, but no whole day has passed yet. No real attack and no real disturbance has been heard by
+these features. The times of the steps in a scan are estimates.
 
 The quick picture ran on the real board for some minutes, ten looks a second, without a lost frame or
-a late heartbeat; the chip said 45 °C. An hour of it, and how exact that number is, nobody has measured. The closer
-look has only met an invented oven. The first evening with the real board is the time to look at these:
+a late heartbeat; the chip said 45 °C. An hour of it, and how exact that number is, nobody has
+measured. The closer look has only met an invented oven. The first evening with the real board is the
+time to look at these:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
 - [ ] The guard counts its hours, and the board does not restart more often than before.
