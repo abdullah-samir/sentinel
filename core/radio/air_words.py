@@ -213,6 +213,8 @@ PACE = {                                   # why the picture is not as quick as 
     "lost": "Slower for ten minutes: the board was losing frames.",
     "late": "Slower for ten minutes: the board could not keep up.",
     "hot": "Slower: the sensor board is hot.",
+    "full": "Slower: the whole band is busy, and long answers take their time.",
+    "others": "Slower: another check needs the radios as well.",
 }
 NO_OVEN = "In this setting of the board a microwave oven cannot be recognised."
 

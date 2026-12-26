@@ -1,7 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Ten single sweeps of the two nRF24 radios, added up to one of ten passes.
 
-The live picture asks for one pass after the other, about nine a second. Everybody else counts
+The live picture asks for one pass after the other, three to nine a second. Everybody else counts
 on sweeps of ten passes about once a second, and gets them from here: the hits of the same
 radio on the same channel added up, in the shape of the board's own answer, with the mark
 ``"merged": 10``. The ten passes lie further apart than in one sweep, at times that nobody
@@ -14,7 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from core import esp_link
 
 MANY = 10
-WITHIN = 3.0                               # seconds; what is further apart is not one look
+WITHIN = 5.0                               # seconds; what is further apart is not one look. Ten take
+#                                            1.4 s in the air of an evening, 3.5 s when much is on
 
 
 class Singles:

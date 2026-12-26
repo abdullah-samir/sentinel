@@ -232,6 +232,7 @@ class SimBoard:
         self.csi = True                        # it can measure the shape of the waves
         self.dropped = 0                       # what the heartbeat says of it
         self.loses = 0                         # so many parts of the next rosters get lost
+        self.ballast = 0                       # bytes by which real air makes a sweep's answer longer
         self.channels = 80                     # MHz of one pass; 100 in its setting "full spectrum"
         self.room = 64                         # devices that fit into the addition's table
         self.temp: Optional[int] = 53          # degrees C inside its chip; None: it cannot say
@@ -583,7 +584,8 @@ class SimPort:
             now = min(now, self.board.now + 60)
             self._work(now)
             for _at, frame in self.board.until(now):
-                self._line += json.dumps(frame, separators=(",", ":")).encode() + b"\n"
+                self._line += json.dumps(frame, separators=(",", ":")).encode()
+                self._line += b" " * (self.board.ballast * (frame["t"] == "scan_result")) + b"\n"
             n = int((now - self._moved) * LINE)
             if n >= len(self._line):
                 n, self._moved = len(self._line), now

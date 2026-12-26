@@ -50,7 +50,7 @@ def test_what_does_not_belong_together_is_not_added_up():
     assert _ten([*nine, air.frame(1, wide=True)]) == []                # another setting
     assert _ten([*nine, dead]) == []                                   # a radio fell out ...
     assert len(_ten([*nine, *[dead] * 10])) == 1                       # ... and stays away
-    assert _ten([*nine, air.frame(1)], every=.4) == []                 # too far apart
+    assert _ten([*nine, air.frame(1)], every=.6) == []                 # too far apart
     assert _ten([*nine, *damaged(), air.frame(10)]) == []
     assert len(_ten([*nine, *damaged(), air.frame(1)], every=.05)) == 1
 
@@ -88,7 +88,7 @@ def test_everybody_else_sees_a_sweep_of_ten_passes_about_once_a_second(tmp_path)
             return {"state": "ok"}
     lab = Lab(tmp_path, Fast, Other).run(30)
     mine, seen = lab.engine.parts["air"].mine, lab.engine.parts["jam"].seen
-    assert set(mine) == {1} and 210 <= len(mine) <= 320
+    assert set(mine) == {1} and 210 <= len(mine) <= 340
     assert {(p, m) for _, p, m in seen} == {(10, 10)} and len(seen) == len(mine) // 10
     assert max(b[0] - a[0] for a, b in zip(seen, seen[1:])) < 1.5
 

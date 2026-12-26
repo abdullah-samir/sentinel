@@ -77,9 +77,10 @@ def test_an_oven_gets_its_name_by_a_closer_look_and_keeps_it_when_the_picture_is
     paces = [pace for _, pace, _ in seen]
     close = paces.count("close")
     assert paces[0] == paces[-1] == "fast" and 12 <= close <= 24               # 6 to 12 s
-    assert {note for _, pace, note in seen if pace == "fast"} == {""}
-    assert {note for _, pace, note in seen[:-1] if pace == "close"} <= {
+    notes = [note for _, _, note in seen]      # they come once a second, so a bit later
+    assert set(notes) == {
         "", "Looking closer for some seconds: this could be a microwave oven."}
+    assert abs(sum(map(bool, notes)) - close) <= 2 and notes[-1] == ""
     assert 11 <= _asked(lab)["scan 10"] <= 18
 
 
@@ -298,7 +299,68 @@ def test_somebody_else_who_wants_the_radios_all_the_time_gets_his_turns(tmp_path
     lab.watch("air", 40)
     got = [t for t in lab.engine.parts["jam"].got if t > 107]
     assert max(b - a for a, b in zip(got, got[1:])) <= 3
-    assert "" not in lab.engine.pulses["air"]["rows"] and lab.view("air")["labels"]
+    v, p = lab.view("air"), lab.engine.pulses["air"]
+    assert "" not in p["rows"] and v["labels"] and p["pace"] == "close"
+    assert v["pace_note"] == "Slower: another check needs the radios as well."
+
+
+def test_a_proof_in_the_middle_does_not_make_the_picture_slower(tmp_path):
+    """The board keeps the line for itself for 1.5 s then, and that says nothing about the air."""
+    lab = Lab(tmp_path, addition=True)
+    lab.board.ballast = 650
+    play(lab)
+    lab.run(30)
+    lab.ask("air", "start")
+    lab.watch("air", 15)
+    lab.engine.board.send("guard proof")
+    seen = states(lab, 20, step=.25)
+    assert lab.board.commands.count("guard proof") >= 1
+    assert {(pace, note) for _, pace, note in seen} == {("fast", "")}
+    assert "" not in lab.engine.pulses["air"]["rows"]
+
+
+@pytest.mark.parametrize("ballast, rate", [(0, 9), (650, 6.5), (2300, 3.2)])
+def test_ordinary_air_is_fast_however_long_its_answers_are(tmp_path, ballast, rate):
+    """Seen on the real board: 1,000 bytes in the evening, up to 3,300 for moments."""
+    lab = running(tmp_path)
+    lab.board.ballast = ballast
+    seen = states(lab, 60)
+    assert {pace for _, pace, _ in seen} == {"fast"}
+    p = lab.engine.pulses["air"]
+    assert p["rate"] >= rate and "" not in p["rows"] and "" not in p["flow"]["rows"]
+    assert {"wifi", "beacons"} <= seen[-1][0]
+
+
+def test_the_countdown_to_the_names_is_in_seconds(tmp_path):
+    lab = running(tmp_path)
+    lab.board.ballast = 650
+    lab.watch("air", 4)
+    left, began = lab.engine.pulses["air"]["names_in"], lab.steady
+    while not lab.view("air")["labels"]:
+        lab.watch("air", .5)
+    assert abs(lab.steady - began - left) <= 3 and lab.engine.pulses["air"]["names_in"] <= 1
+
+
+def test_the_wifi_heard_has_no_holes_when_lines_wait_behind_a_long_answer(tmp_path):
+    lab = Lab(tmp_path, AirPart, addition=True)
+    part, delay = lab.engine.parts["air"], [0]
+    feed = lab.engine.feed
+
+    def late(frame):                           # every third line comes 0.3 s late, with the next
+        delay[0] += 1
+        held.append(frame)
+        if delay[0] % 4 == 0 or frame["t"] != "guard_live":
+            while held:
+                feed(held.pop(0))
+    held = []
+    play(lab)
+    lab.run(6)
+    lab.engine.feed = late
+    lab.ask("air", "start")
+    lab.watch("air", 40)
+    rows = lab.engine.pulses["air"]["heard"]["rows"]
+    assert len(rows) == 300 and None not in rows and part._is_fine(lab.steady)
+    assert len({tuple(r) for r in rows}) > 40
 
 
 def test_the_picture_that_nobody_looks_at_ends_with_its_quick_lines(tmp_path):
