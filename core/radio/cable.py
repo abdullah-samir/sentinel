@@ -38,8 +38,8 @@ AGAIN = 4.0                                # between two "guard fast"; the board
 ANSWER_IN = 0.2                            # so long the commands wait for the board's answer
 BLIND = 0.25                               # nothing came at the new speed: say something there
 PROOF_IN = 1.5                             # ... and so long after the change it is given up
-FRESH = 0.05                               # what comes so soon after it may be from before it
 SETTLED = 0.3                              # back at the usual speed: a line comes within that
+FRESH = 0.05                               # ... and rubbish before that may still be from before
 SILENT = 7.0                               # the board's heartbeat comes every 5 s
 MAYBE = 12.0                               # so long after a "guard fast" the board may be fast
 LOOK = 1.0                                 # how long a look at the fast speed lasts
@@ -158,7 +158,8 @@ class Cable:
             return False
         now, before = self._mono(), self.speed
         there = rubbish(rest.decode("utf-8", "replace")) if rest and self.unsure else 0
-        if self._fresh_reads or self._turned is not None and now - self._turned < FRESH:
+        if self._fresh_reads or self.speed == USUAL and self._turned is not None \
+                and now - self._turned < FRESH:
             self._fresh_reads = max(0, self._fresh_reads - 1)      # it came before this side changed
             self._bytes, self._lines, self._stale = 0, 0, there
         strange = self._bytes + max(0, there - self._stale)

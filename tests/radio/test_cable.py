@@ -427,6 +427,24 @@ def test_rubbish_right_after_a_change_is_no_reason_to_change_again():
     assert speeds == [FAST, USUAL] and not c.holding
 
 
+def test_a_change_that_was_said_and_then_not_made(tmp_path):
+    """The board's line was not out in time: it stays slow, and says so at once."""
+    e = Evening(tmp_path, busy=False).run(2)
+    speed = e.board._speed
+
+    def not_made(_fast):
+        e.board._say_speed(True)
+        e.board._say_speed(False)
+        e.board._speed = speed
+    e.board._speed = not_made
+    e.look().run(.5, lambda: e.port.baudrate == FAST)
+    assert e.port.baudrate == FAST
+    e.run(.1, lambda: e.port.baudrate == USUAL)
+    assert e.port.baudrate == USUAL
+    e.run(3, e.fast)
+    assert e.fast()
+
+
 def test_silence_at_the_fast_speed(tmp_path):
     e = Evening(tmp_path).look().run(2)
     assert e.fast()
