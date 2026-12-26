@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 from core.radio import KEYS
 from core.radio.client import Live
 from display.facts_radio import gate
-from display.model import Air, Model, Radio, RadioNow
+from display.model import Air, Device, Model, Port, Radio, RadioNow
 from display.page_air import NetworkSheet
 
 AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
@@ -76,8 +76,10 @@ def with_radio(m: Model, *changes: Dict[str, dict], **more) -> Model:
 
 
 def add(show, over) -> None:
-    from display.preview import MODEL, NOW, SYSTEM
+    from display.preview import MODEL, NOW, SCAN, SYSTEM
     from display.preview_idle import Idle
+    from display.preview_report import report
+    from display.report_sheets import DeviceSheet
     low = replace(MODEL, system=replace(SYSTEM, throttled=0x50005))
 
     for name, m, changes in (
@@ -120,3 +122,24 @@ def add(show, over) -> None:
     show("air-radio-list-end", "air", with_radio(air), offset=175)
     for name, i in (("own", 0), ("named", 1), ("hotspot", 2)):
         over(f"air-radio-{name}", lambda i=i: NetworkSheet(near[i]), with_radio(air, DOOR))
+
+    # a device that the radio knows more of
+    walk = {"reach": {"last": {"outside": False, "spots": [
+        {"label": "In a cupboard", "tone": "weak", "state": "ok", "word": "Weak"}]}}}
+    lamp = Device(LAMP, "kitchen lamp", "192.0.2.30", LAMP.upper(), "Espressif",
+                  "IoT device (ESPHome)", ports=(Port(80, "tcp", "Web"),))
+    heard_now = {"guard": {"devices": [{"key": LAMP, "now": True, "signal": "strong"}]}}
+    where = {LAMP: "In a cupboard"}
+    whole = report(SCAN, devices=(lamp,))
+    m = with_radio(replace(MODEL, report=whole, hosts=whole), DOOR, walk, heard_now, places=where,
+                   page="devices")
+    for part, offset in {"": 0, "-b": 90, "-c": 999}.items():
+        over(f"device-radio{part}", lambda offset=offset: _at(DeviceSheet(lamp, whole), offset), m)
+    router = Device(ROUTER, "Hall router", "192.0.2.1", ROUTER.upper(), "Zyxel", "Router")
+    over("device-radio-router", lambda: DeviceSheet(router, whole), replace(
+        m, network=replace(MODEL.network, gateway="192.0.2.1")))
+
+
+def _at(sheet, offset: int):
+    sheet.view.offset = offset
+    return sheet
