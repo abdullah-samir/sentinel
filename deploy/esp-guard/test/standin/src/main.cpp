@@ -271,6 +271,7 @@ void answer(char* line) {
   else if (c == "play") { airPlay(a); say("ack", "play", a); }
   else if (c == "wait") { while (airBusy()) delay(5); delay(20); say("ack", "wait", a); }
   else if (c == "heat") { airWarmth(a); say("ack", "heat", a); }
+  else if (c == "cold") { airCold(); say("ack", "cold", a); }
   else if (c == "warm") {             // the old program reads the temperature itself
     const float warm = temperatureRead();
     lock();
@@ -299,6 +300,11 @@ void answer(char* line) {
   }
   else if (c == "restart") ESP.restart();
   else if (c == "crash") *reinterpret_cast<volatile int*>(4) = a;
+  else if (c == "stuck") {            // this core waits for ever and hears no interrupt
+    static portMUX_TYPE never = portMUX_INITIALIZER_UNLOCKED;
+    portENTER_CRITICAL(&never);
+    for (volatile bool yes = true; yes;) {}
+  }
   else if (c == "port") {             // the console's line is closed and opened again
     lock();
     Serial0.flush();

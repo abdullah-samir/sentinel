@@ -15,3 +15,5 @@ esp_wifi_set_csi_rx_cb
 esp_wifi_set_csi_config
 esp_wifi_set_csi
 esp_ota_mark_app_valid_cancel_rollback
+panicHandler
+xt_unhandled_exception

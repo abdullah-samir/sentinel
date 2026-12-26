@@ -31,6 +31,7 @@ struct AirTotals {
 };
 
 void airWarmth(int degrees);                        // the invented chip has this temperature now
+void airCold();                                     // its sensor never becomes ready again
 void airBegin();                                    // starts the invented Wi-Fi task
 void airPlay(uint32_t frames);                      // with the gaps of the recording
 void airFlood(uint32_t frames, uint32_t perSecond); // as fast as asked

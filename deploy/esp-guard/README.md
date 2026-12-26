@@ -55,6 +55,15 @@ Changed since then, and not yet on the real board:
   says always goes first: a wave goes out only when your program has been silent for three
   thousandths of a second. Nothing of the receiver is changed, its gains are only read.
 
+- On 26 December at 22:36, after 5 h 45 min, the board stood still for nine seconds and started
+  again by itself, without a word about it. The reason is **not proven**. Two things changed because
+  of it. The addition no longer reads the temperature through the system: that reading waits for the
+  sensor with all interrupts of its core switched off, without an end, and other people's boards of
+  this kind have hung there while Wi-Fi was on. And the board notes what it is doing in the piece of
+  its memory that a restart leaves alone. After a restart that nobody asked for it says one line
+  about it (`guard_trace`): the last steps of the addition, and where each core was when the system
+  gave up.
+
 **Still not proven:** whether the receipts really bring waves on this board and how many, and whether
 the two gains make sense there (`log.txt` says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
 the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its
