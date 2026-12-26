@@ -628,7 +628,8 @@ def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
 
     def add(key, kind, label, sev, target, *, last=False, note="", port="", **kw):
         g = groups.setdefault(key, {
-            "kind": kind, "type": key[0], "label": label, "severity": sev, "kev": False, "epss": None,
+            "kind": kind, "type": key[0], "label": label, "severity": sev, "kev": False,
+            "epss": None,
             "cvss": None, "verified": False, "exploit": False, "targets": [], "notes": [],
             "labels": [], "ports": [], "last": last, "refuted": True})
         if _sev_rank(sev) > _sev_rank(g["severity"]):
@@ -766,7 +767,8 @@ _RF_LABEL = {"frames_seen": "Frames seen", "dropped": "Frames dropped", "uptime_
              "transport": "Read through", "wifi_frames_seen": "Wi-Fi frames heard",
              "sweep_passes": "Sweep passes", "sensor_restarts": "Sensor restarts",
              "sweeps_ignored": "Sweeps ignored", "busiest_channels": "Busiest channels",
-             "detections": "Attack patterns heard", "other_devices": "Devices of other people", "stations": "Strongest Wi-Fi stations",
+             "detections": "Attack patterns heard", "other_devices": "Devices of other people",
+             "stations": "Strongest Wi-Fi stations",
              "radios": "Radios", "mhz": "MHz", "busy_pct": "Busy %", "rssi": "Signal (dBm)",
              "ssid": "Network", "mac": "MAC", "ok": "Working", "id": "ID"}
 # Column names that mean something else than the field of the same name above.
@@ -1047,7 +1049,8 @@ def _banners(run: dict, stats: dict, findings: List[dict], coverage: dict,
             add(g["title"] + ".", g["text"])
     other_kinds = any(isinstance(a, dict) and str(a.get("kind", "host") or "host") != "host"
                       for a in _list(run.get("assets")))
-    if not hosts_up and not all_skipped and not other_kinds:   # not a Wi-Fi-only survey
+    if not hosts_up and not all_skipped and not other_kinds \
+            and not coverage["only_listened"]:                 # not a Wi-Fi-only survey
         add("No hosts reported up for the scanned target.", "", warn=False)
     return out
 

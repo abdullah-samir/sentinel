@@ -72,7 +72,7 @@
   .facts-grid{display:grid;grid-template-columns:minmax(90px,150px) minmax(0,1fr);gap:4px 14px;font-size:13px;margin:10px 0}
   .facts-grid dt{color:var(--muted)} .facts-grid dd{margin:0;word-break:break-word}
   details.more{margin:10px 0;font-size:13px} summary{cursor:pointer}
-  details.more>summary{color:var(--cyan);font-weight:600}
+  details.more>summary{color:var(--cyan);font-weight:600} summary .said{color:var(--ink);font-weight:400}
   /* controls (only with JS) */
   .controls{display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
   html.js .controls{display:flex}
@@ -499,7 +499,7 @@
     {% if s.lead %}<div class="gap{{ ' warn' if s.look }}">{{ s.lead }}</div>{% endif %}
     {{ radio_body(s) }}
     {% elif s.template or s.facts or s.rows or s.notes %}
-    <details class="more"><summary id="radio-{{ s.key }}">{{ s.title }}{% if s.lead %}: {{ s.lead }}{% endif %}</summary>
+    <details class="more"><summary id="radio-{{ s.key }}">{{ s.title }}{% if s.lead %}: <span class="said">{{ s.lead }}</span>{% endif %}</summary>
     {{ radio_body(s) }}
     </details>
     {% else %}

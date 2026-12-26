@@ -348,7 +348,13 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
                  if _dict(_dict(hosts[ip]["asset"]).get("extra")).get("observed_by")]
 
     # --- headline + level -------------------------------------------------
-    if not found:
+    # Without a search for hosts, that none was found is no result.
+    only_listened = not found and not detailed and record.heard(run) and not any(
+        _dict(s).get("module") == "red.recon_nmap" for s in _list(stats.get("steps")))
+    if only_listened:
+        level = "none"
+        headline = "This scan only listened: it looked for no hosts."
+    elif not found:
         level = "none"
         headline = "No live host was found, so there was nothing to scan."
     elif discovery_only:
@@ -665,6 +671,7 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
     return {
         "present": bool(found or detailed or steps or gaps),
         "detailed": detailed, "level": level, "headline": headline,
+        "only_listened": only_listened,
         "found": found, "scanned": scanned, "with_detail": detail,
         "discovery_only": discovery_only,
         "funnel": funnel, "methods": methods, "methods_skipped": methods_skipped,

@@ -487,6 +487,10 @@ def test_a_scan_that_only_listened_is_not_called_skipped():
     nothing = {"guard": {"state": "unavailable", "heard_s": 0}, "reach": {"state": "ok"}}
     context, page, _text = _both(_air_run(findings=[_notice()], radio=heard))
     assert not any("skipped" in b["title"] for b in context["banners"])
+    assert context["banners"] == []
+    assert context["coverage"]["headline"] == "This scan only listened: it looked for no hosts."
+    searched = _air_run(findings=[_notice()], radio=heard, recon={"hosts_alive": 0})
+    assert "No live host was found" in _both(searched)[0]["coverage"]["headline"]
     assert "<h2>Per-host risk" not in page                          # nobody has a cell in it
     context, _page, _text = _both(_air_run(findings=[_notice()], radio=nothing))
     assert any("All modules were skipped" in b["title"] for b in context["banners"])

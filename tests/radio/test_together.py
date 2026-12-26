@@ -181,7 +181,7 @@ def test_places_alone_say_nothing_about_listening():
 def test_the_calm_blocks_are_folded_and_their_links_still_lead_there():
     page = both(run(True))[0]
     assert '<h3 id="radio-proof">' in page
-    assert '<summary id="radio-jam">Jamming alarm: ' in page
+    assert '<summary id="radio-jam">Jamming alarm: <span class="said">' in page
     assert page.count("What these checks cannot tell") == 1
 
 
