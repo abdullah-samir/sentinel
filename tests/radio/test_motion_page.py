@@ -12,16 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from core.radio.part_motion import ENDED, RUNNING, SCAN
+from core.radio.motion_words import ENDED, PAUSED, RUNNING
 from core.radio.parts import complete
+from dashboard.radio import scripts
 from tests.radio.helpers import Lab
 from tests.radio.test_base_shown import _Running, site  # noqa: F401 - site is a fixture
 
 STATIC = Path(__file__).resolve().parents[2] / "dashboard" / "static"
 EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
-LEAD = ("An experiment: notices when something moves between the box and your router. "
+LEAD = ("An experiment: shows where something moves between the box and the devices around it. "
         "It misses people who sit still or pass by quickly.")
-STEP = "Press the button and walk through the room:"
+STEP = "Every device around joins by itself, nothing has to be prepared."
 HOUR = [None] * 4 + [0] * 10 + [30, 60, 100] + [None] * 8 + [0] * 30 + [5] * 5      # 48 measured
 HOUR_SAID = "Movement in 8 of the 48 minutes it measured. Not measured for 8 minutes."
 WORD = {"begins": "Listening", "still": "Quiet now", "moving": "Movement now", "unsure": "Cannot tell", "paused": "Paused"}
@@ -30,13 +31,32 @@ WORD = {"begins": "Listening", "still": "Quiet now", "moving": "Movement now", "
 def view(state="off", headline="", why="", level="none", **more):
     return complete({"state": state, "headline": headline, "why": why, "level": level, "at": 5.0,
                      "now": "off", "can": False, "ended": False, "to": "your router", "hour": [],
-                     "place": "", "pinging": False, "fitted": False, **more}, 5.0)
+                     "place": "", "pinging": False, "fitted": False, "hint": "", "disturbed": "",
+                     "map": {"points": []}, "looked": False, "beside": False, "lines": [], "found": 0,
+                     "using": 0, "waits": 0, "helping": [], "where": "", "places": None, "people": None,
+                     "carried": None, "round": None, "teach": None, "exam": None, **more}, 5.0)
+
+
+def point(key, name="", kind="fixed", x=.5, y=.5, **more):
+    return {"key": key, "name": name, "kind": kind, "x": x, "y": y, "known": True, "ring": 2, "used": True,
+            "on": True, "carried": None, "near": "", **more}
+
+
+POINTS = [point("router", "Router", "router", .4, .5), point("d1", "lamp", x=.6, y=-.2),
+          point("p1", "Phone 1", "phone", -.4, .2, carried=True), point("n1", "Light 1", "light", -.9, 0, used=False)]
+LINES = [{"key": "router", "share": .1, "samples": 9, "limit": 3, "fitted": True, "hour": [None] * 50 + [0] * 10},
+         {"key": "d1", "share": .8, "samples": 9, "limit": 3, "fitted": True, "hour": [0] * 58 + [40, 100]}]
 
 
 def running(now, **more):
     state, headline, why, level = RUNNING[now]
+    if now == "paused":
+        headline, why = PAUSED["scan"]
     return view(state, headline, why.format(to="your router"), level, now=now, pinging=True,
-                **{"hour": HOUR, "fitted": now != "begins", **more})
+                **{"hour": HOUR, "fitted": now != "begins", "map": {"points": POINTS}, "lines": LINES,
+                   "found": 9, "using": 3, "waits": 2, "helping": ["Sensor board", "Pi's Wi-Fi"],
+                   "where": "To the right, towards lamp." if now == "moving" else "",
+                   "places": 1 if now == "moving" else 0, "carried": 1, **more})
 
 
 def off(reason):
@@ -52,12 +72,17 @@ def blocked(state, headline, why, **more):
 MISSING = "Needs the radio addition on the board."
 FITS = "Nothing else is in the way, as far as the box can tell without it."
 RUNS = {now: running(now) for now in RUNNING}
+RUNS["two"] = running("moving", places=2, carried=2, waits=0, where="Behind the box; to the left.")
+RUNS["people"] = running("still", people={"n": 2, "say": "About 2 people", "right": "right in 8 of 10 tests here"})
+RUNS["alone"] = running("still", map={"points": POINTS[:1]}, lines=LINES[:1], found=1, using=1, carried=0, waits=0,
+                        hint="Only the router is heard. Every other device on this Wi-Fi that is switched on helps.")
+RUNS["disturbed"] = running("unsure", disturbed="Something loud is on the air, perhaps a microwave oven.")
 AGAIN = {reason: off(reason) for reason in ENDED}
 NO_BUTTON = {
     "missing": blocked("not_installed", "Addition not installed", MISSING, place=FITS),
     "missing, cable": blocked("not_installed", "Addition not installed", MISSING,
                               place="Also in the way: The box reaches your router by cable."),
-    "scan": blocked("waiting", "Switched off", SCAN),
+    "just started": blocked("waiting", "Waiting", "The box has just started. Try it again in a minute."),
     "error": complete({"state": "error", "why": "It is tried again in a minute."}, 5.0)}
 VIEWS = {**RUNS, **AGAIN, **NO_BUTTON}
 SERIES = [None] * 20 + [.1] * 30 + [None] * 3 + [.9] * 7
@@ -139,9 +164,12 @@ def section(site):  # noqa: F811
 
 
 def buttons(part):
-    """The buttons that can be seen: {word: is it grey}"""
-    return {text(b): "disabled" in b[1] for do in ("on", "off") for b in find(part, do=do)
-            if text(b)}
+    """What can be pressed or stands there grey: the words, and whether it is grey."""
+    if isinstance(part, str) or "hidden" in part[1]:
+        return {}
+    if part[0] == "button":
+        return {text(part): "disabled" in part[1]} if text(part) else {}
+    return {k: v for c in part[2] for k, v in buttons(c).items()}
 
 
 def drawn(part, name):
@@ -156,31 +184,51 @@ def test_every_state_is_told_without_a_script(section):
     for name, v in VIEWS.items():
         part, _, page = section(v)
         words = text(part)
-        assert LEAD in words and "Not an alarm system." in words, name
+        assert (LEAD in words) == (name not in RUNS) and "Not an alarm system." in words, name
+        assert "misses people who sit still or pass by quickly." in words, name
         assert v["why"] in words and "None" not in words and "{" not in words, name
         assert (STEP in words) == (name in AGAIN), name
         assert ("Reach test work without it. " in words) == name.startswith("missing"), name
         assert v.get("place", "") in words
         assert ("need JavaScript" in words) == (name not in NO_BUTTON), name
         now = v.get("now", "off")
-        assert ("Last hour" in words) == (now in RUNS), name
+        assert ("Last hour" in words) == (name in RUNS), name
         assert ("Rough so far" in words) == (now == "begins"), name
-        assert ("Fitted to this place." in words) == (now in RUNS and now != "begins"), name
+        assert ("Fitted to this place." in words) == (name in RUNS and now != "begins"), name
         assert "Last minute" not in words, "that curve comes from the script"
 
 
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
     wanted = {**{n: {"Switch on": True} for n in AGAIN}, **{n: {} for n in NO_BUTTON},
-              **{n: {"Begin anew": True, "Switch off": True} for n in RUNS}}
+              **{n: {"Look round": True, "Teach": True, "Begin anew": True, "Switch off": True}
+                 for n in RUNS}}
     assert {name: buttons(section(v)[0]) for name, v in VIEWS.items()} == wanted
 
 
 def test_the_word_of_the_server_says_when_it_was_true(section):
-    for now in RUNS:
+    for now in RUNNING:
         [tile] = find(section(RUNS[now])[0], mo="tile")
         assert text(tile).startswith(WORD[now] + " "), now
         assert ("is-moving" in tile[1]["class"]) == (now == "moving")
         assert "when this page was loaded" in text(tile) or now in ("unsure", "paused"), now
+
+
+def test_the_server_says_where_how_many_and_who_helps(section):
+    def fact(name, what):
+        return text(next(find(section(RUNS[name])[0], mo=what)))
+    assert fact("moving", "where") == "To the right, towards lamp."
+    assert fact("still", "where") == "No line is disturbed now."
+    assert fact("moving", "many") == "At least 1: movement in 1 place, 1 phone is being carried"
+    assert fact("two", "many") == "At least 2: movement in 2 places, 2 phones are being carried"
+    assert fact("still", "many") == "At least 1: 1 phone is being carried"
+    assert fact("alone", "many") == "Nothing to count now."
+    assert fact("people", "many") == "About 2 people, right in 8 of 10 tests here"
+    assert fact("moving", "who") == "3 of 9 devices, 2 wait for their turn"
+    assert fact("two", "who") == "3 of 9 devices" and fact("alone", "who") == "1 device"
+    assert fact("moving", "helps") == "Sensor boardPi's Wi-Fi"
+    assert fact("disturbed", "disturbed").startswith("Something loud")
+    assert fact("paused", "small") == "by a scan"
+    assert fact("alone", "hint").startswith("Only the router is heard.")
 
 
 def test_the_hour_is_drawn_and_told(section):
@@ -210,8 +258,8 @@ def test_the_sentence_of_the_hour(section, now, hour, said):
 
 
 def test_another_access_point_is_called_by_its_right_name(section):
-    part, _, _ = section(running("begins", to="your access point"))
-    assert text(part).count("your access point") == 2 and "your router" not in text(part)
+    part, _, _ = section(running("begins", to="your access point", found=0))
+    assert "Only the line to your access point." in text(part) and "your router" not in text(part)
 
 
 def test_a_read_only_page_says_on_or_off_and_no_more(section):
@@ -233,6 +281,7 @@ def test_no_word_promises_or_counts_what_nobody_measured(section):
     for name, v in VIEWS.items():
         part, _, _ = section({**v, "score": 837, "limit": 841, "level_db": 843})
         words = text(part) + json.dumps(json.loads(next(find(part, mo="top"))[1]["data-words"]))
+        words = words.replace("not the shape of a person", "").replace("1 person", "")
         assert not re.search(r"\b(nobody|no one|intruder|person|safe|all clear|score|the Pi)\b|%|!",
                              words, re.I), name
         assert not re.search(r"837|841|843|\bdBm?\b", str(part)), name
@@ -248,7 +297,7 @@ ODD = [{}, {"state": "ok"}, {"now": "off", "can": "yes"}, {"now": ["still"]}, {"
 def test_an_odd_view_does_not_break_the_page(section):
     for v in ODD:
         part, _, page = section(complete(v, 5.0))
-        assert LEAD in text(part) and "<img src=x" not in page, v
+        assert LEAD[-49:] in text(part) and "<img src=x" not in page, v
     assert drawn(section(complete(ODD[8], 5.0))[0], "hour-bars").count("M") == 1
     assert drawn(section(complete(ODD[9], 5.0))[0], "hour-calm").count("M") == 60
 
@@ -269,11 +318,23 @@ BROWSER = r"""
 let written = [], streams = [], asked = [], every = [], clock = 1e12, reply = null, active = null;
 class Node {
   constructor(tag, attrs = {}, kids = [], up = null) {
-    Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {} });
+    Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: {} });
     for (const k in attrs) if (k.startsWith("data-")) this.dataset[k.slice(5)] = attrs[k];
     this.kids = kids.map(k => typeof k === "string" ? k : new Node(...k, this));
   }
   get firstChild() { return this.kids[0]; }
+  get children() { return this.kids.filter(k => typeof k !== "string"); }
+  get parentNode() { return this.up; }
+  beside(by) { const all = this.up ? this.up.kids : []; return all[all.indexOf(this) + by] || null; }
+  get previousSibling() { return this.beside(-1); }
+  get nextSibling() { return this.beside(1); }
+  removeChild(n) { written.push(this); this.kids = this.kids.filter(k => k !== n); n.up = null; }
+  insertBefore(n, before) {
+    if (n.up) n.up.removeChild(n);
+    written.push(this); n.up = this;
+    this.kids.splice(before ? this.kids.indexOf(before) : this.kids.length, 0, n);
+  }
+  appendChild(n) { this.insertBefore(n, null); }
   get textContent() {
     return this.kids.map(k => typeof k === "string" ? k : k.textContent).join("");
   }
@@ -296,9 +357,11 @@ class Node {
   querySelector(css) { return this.querySelectorAll(css)[0] || null; }
   closest(css) { return this.fits(css) ? this : this.up && this.up.closest(css); }
   contains(n) { return n === this || !!n && this.contains(n.up); }
-  addEventListener(what, fn) { this.on[what] = fn; }
+  addEventListener(what, fn) { (this.on[what] = this.on[what] || []).push(fn); }
+  send(what, e = {}) { (this.on[what] || []).forEach(fn => fn(e)); }
+  dispatchEvent(e) { this.send(e.type, e); }
   focus() { if (!this.closest("[hidden]") && !this.disabled) active = this; }
-  click() { if (!this.disabled && !this.closest("[hidden]")) { active = this; this.on.click({}); } }
+  click() { if (!this.disabled && !this.closest("[hidden]")) { active = this; this.send("click"); } }
   getBoundingClientRect() { return { top: 0, bottom: 10 }; }
   tree() {
     return [this.tag, this.attrs, this.kids.map(k => typeof k === "string" ? k : k.tree())];
@@ -318,6 +381,7 @@ function load(tree) {
   body = active = page.querySelector("body");
   document = { hidden: false, body, get activeElement() { return active; },
     addEventListener: (w, fn) => { (seen[w] = seen[w] || []).push(fn); },
+    createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag),
     getElementById: id => page.all().find(n => n.attrs.id === id) || null,
     querySelector: css => page.querySelector(css),
     querySelectorAll: css => page.querySelectorAll(css) };
@@ -331,7 +395,7 @@ function load(tree) {
   const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
     "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,
     fn => every.push(fn), () => 0, () => {}, {}, NOW);
-  run(CORE); run(MOTION);
+  ALL.forEach(run);
   return document.getElementById("radio-motion");
 }
 const live = v => streams.at(-1).on.live({ data: JSON.stringify(
@@ -349,11 +413,12 @@ const tile = el => ["word", "small"].map(n => mo(el, n).textContent)
 
 def in_browser(scenario, **data):
     """Run the page's scripts in node: what ``scenario`` returns."""
-    js = BROWSER + ("const D = JSON.parse(require('fs').readFileSync(0)), { CORE, MOTION } = D;\n"
+    js = BROWSER + ("const D = JSON.parse(require('fs').readFileSync(0)), { ALL } = D;\n"
                     "(async () => {" + scenario + "})().then(r => console.log(JSON.stringify(r)));")
-    sources = {name: (STATIC / "js" / "radio" / file).read_text(encoding="utf-8")
-               for name, file in (("CORE", "core.js"), ("MOTION", "motion.js"))}
-    r = subprocess.run(["node", "-e", js], input=json.dumps({**sources, **data}), text=True,
+    # In the order of the page. There is no canvas here, so the pictures leave the rest alone.
+    sources = [(STATIC / "js" / "radio" / file).read_text(encoding="utf-8")
+               for file in ("core.js", "air_draw.js", *scripts("motion"))]
+    r = subprocess.run(["node", "-e", js], input=json.dumps({"ALL": sources, **data}), text=True,
                        capture_output=True, timeout=60, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-2000:]
     return json.loads(r.stdout)
@@ -373,7 +438,7 @@ def test_the_script_turns_every_state_into_what_the_server_writes(section):
     for name, found in zip(VIEWS, out):
         for part in found:
             for p in (part, pages[name][0]):
-                for only in ("tile", "minute", "beside"):
+                for only in ("tile", "minute", "beside", "where", "devices", "list-title"):
                     for n in find(p, mo=only):
                         n[2].clear()
             assert text(part, True) == text(pages[name][0], True), name
@@ -402,11 +467,11 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
                    ["Quiet now", "last movement 2 min ago", False],
                    ["Quiet now", "last movement over 1 h ago", False],
                    ["Quiet now", "none noticed since it was switched on", False],
-                   ["A little movement", "about as much as a hand, or a shift on a chair", True],
-                   ["Much movement", "about as much as somebody who walks", True],
+                   ["Movement now", "a little, for 0 s", True],
+                   ["Movement now", "much, for 0 s", True],
                    ["Cannot tell", "no clear answer yet", False],
-                   ["Paused", "a scan is running", False],
-                   ["Paused", "a scan is running", False], reading, ["", ""],
+                   ["Paused", "it goes on by itself", False],
+                   ["Paused", "it goes on by itself", False], reading, ["", ""],
                    ["Quiet now", "last movement 119 s ago", False], reading]
 
 
@@ -477,7 +542,7 @@ def test_the_keyboard_stays_in_the_section(section):
       live(D.presses[0][2]); out.push(at());
       return out;""", presses=[(section(AGAIN["off"])[1], "on", RUNS["begins"]),
                                (section(RUNS["begins"])[1], "off", AGAIN["off"]),
-                               (section(RUNS["still"])[1], "off", NO_BUTTON["scan"])])
+                               (section(RUNS["still"])[1], "off", NO_BUTTON["just started"])])
     assert out == [["", "", "tile"], ["", "on", "tile"], ["", "", "on"], ["", "off", "on"],
                    ["", "", "radio-motion"], ["", "off", "radio-motion"], ""]
 
@@ -525,9 +590,144 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
                                "none noticed since it was switched on", EVIL, 1]
 
 
-def test_the_script_writes_no_html():
-    source = (STATIC / "js" / "radio" / "motion.js").read_text(encoding="utf-8")
-    assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|eval\(", source)
+def test_the_scripts_write_no_html():
+    assert len(scripts("motion")) == 10
+    for name in scripts("motion"):
+        source = (STATIC / "js" / "radio" / name).read_text(encoding="utf-8")
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|eval\(", source), name
+
+
+# --------------------------------------------------------------------------- #
+# the lists and the two guided dialogues
+# --------------------------------------------------------------------------- #
+@needs_node
+def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
+    out = in_browser("""
+      const el = load(D.page), strips = () => mo(el, "strips").children.map(li => [li.attrs["aria-label"],
+        ...li.querySelectorAll("path").map(p => p.attrs.d.split("M").length - 1)]);
+      live(D.view); const out = [strips()];
+      live({ ...D.view, lines: [D.view.lines[1]] }); out.push(strips());
+      live({ ...D.view, lines: [] }); out.push(strips(), mo(el, "strips-none").hidden);
+      return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
+    assert out[0] == [["Router: movement in 0 of 10 minutes", 50, 10, 0],
+                      ["lamp: movement in 2 of 60 minutes", 0, 60, 2]]
+    assert out[1] == out[0][1:] and out[2:] == [[], False]
+
+
+@needs_node
+def test_every_device_can_be_left_out_and_comes_back(section):
+    out = in_browser("""
+      const el = load(D.page), list = mo(el, "list"); live(D.view);
+      const rows = () => mo(el, "devices").children.map(li => li.children.map(e => e.textContent));
+      const out = [mo(el, "list-title").textContent, rows().length];
+      list.open = true; list.send("toggle"); out.push(rows());
+      const lamp = mo(el, "devices").children[1], press = lamp.querySelector("button");
+      press.click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
+      const off = structuredClone(D.view); off.map.points[1].on = false; live(off); out.push(rows()[1]);
+      press.click(); out.push(asked.at(-1));
+      return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
+    assert out[:2] == ["All devices (4)", 0], "nothing is made for a list that is folded away"
+    assert out[2] == [["Router", "access point, middle", "", "Leave out"],
+                      ["lamp", "stands still, middle", "", "Leave out"],
+                      ["Phone 1", "phone, tablet or laptop, middle, being carried", "", "Leave out"],
+                      ["Light 1", "middle, waits for its turn", "", "Leave out"]]
+    assert out[3] == ["/api/radio/motion/device", '{"key":"d1","on":false}']
+    assert out[4] == ["lamp", "stands still, middle, left out", "", "Use again"]
+    assert out[5] == ["/api/radio/motion/device", '{"key":"d1","on":true}']
+
+
+GUIDE = """
+      const el = load(D.page), at = n => mo(el, n), out = []; live(D.view);
+      const shown = () => at("guide").closest("[hidden]") ? null : [at("guide-title").textContent, at("guide-say").textContent,
+        at("clock").hidden ? null : at("left").textContent,
+        ["guide-go", "guide-end"].filter(n => !at(n).hidden).map(n => at(n).textContent)];
+"""
+
+
+@needs_node
+def test_look_round_leads_step_by_step_and_stop_ends_it_on_the_box(section):
+    steps = [{"step": s, "say": "", "sure": 0, "of": 3} for s in ("ready", "first", "second")]
+    done = {"step": "done", "say": "3 of 3 devices have a direction now.", "sure": 3, "of": 3}
+    out = in_browser(GUIDE + """
+      out.push(shown()); at("look").click(); out.push(shown(), at("round-steps").hidden);
+      at("guide-go").click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
+      for (const [round, left] of D.steps) {
+        live({ ...D.view, round }); pulse({ now: "still", round: left === null ? null : { turn: 1, angle: 3, left } });
+        out.push(shown());
+      }
+      at("guide-end").click(); out.push(asked.at(-1), shown(), active.dataset.mo);
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"],
+                     steps=[[steps[0], 7.2], [steps[1], 31], [steps[2], 12], [done, None]])
+    assert out[0] is None and out[1] == ["Look round", "", None, ["Begin", "Stop"]] and out[2] is False
+    assert out[3] == ["/api/radio/motion/round", "{}"]
+    assert out[4][0] == "Get ready" and out[4][2] == "8" and out[4][3] == ["Stop"]
+    assert out[5] == ["Turn to the right", "Turn slowly with the mark, once round.", "31", ["Stop"]]
+    assert out[6] == ["Now turn back", "Back the same way, just as slowly.", "12", ["Stop"]]
+    assert out[7] == ["Done", done["say"], None, ["Once more", "Close"]]
+    assert out[8] == ["/api/radio/motion/round_stop", "{}"] and out[9:] == [None, "look"]
+
+
+@needs_node
+def test_what_was_begun_at_the_panel_opens_here_once_and_goes_with_the_radar(section):
+    out = in_browser(GUIDE + """
+      const turning = { ...D.view, round: { step: "first", say: "" } };
+      live(turning); out.push(shown() && shown()[0]);
+      at("guide-end").click(); live(turning); out.push(shown());         // closed here: it does not come back
+      live(D.view); live(turning); out.push(shown() && shown()[0]); live(D.off); out.push(shown());
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=AGAIN["off"])
+    assert out == ["Turn to the right", None, "Turn to the right", None]
+
+
+@needs_node
+def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
+    choose = {"step": "choose", "what": "people", "n": None, "turn": 1, "proposed": 2, "done": [[0, 1], [0, 2], [1, 1]], "say": ""}
+    walk = {**choose, "step": "walk", "n": 2}
+    exam = {"ok": True, "say": "It can tell 0, 1 and 2 people here.", "right": 8, "of": 10}
+    out = in_browser(GUIDE + """
+      const cells = () => at("numbers").querySelectorAll(".mo-num").filter(b => b.kids.length === 3)
+        .map(b => [b.children[0].textContent, b.children[2].textContent, b.className.includes("is-next")]);
+      at("teach").click(); out.push(shown(), cells());
+      live({ ...D.view, teach: D.choose }); out.push(cells(), at("phones").textContent, at("exam").textContent);
+      at("numbers").children[2].click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
+      live({ ...D.view, teach: D.walk }); pulse({ now: "still", teach: { left: 41, of: 60 } }); out.push(shown());
+      live({ ...D.view, teach: { ...D.choose, step: "result" }, exam: D.exam }); out.push(at("exam").textContent);
+      at("guide-end").click(); out.push(asked.at(-1));
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], choose=choose, walk=walk, exam=exam)
+    assert out[0][0] == "Teach it this place" and out[0][3] == ["Close"]
+    assert out[1] == [["0", "not yet", True], ["1", "not yet", False], ["2", "not yet", False], ["3", "not yet", False]]
+    assert out[2] == [["0", "twice", False], ["1", "once", False], ["2", "not yet", True], ["3", "not yet", False]]
+    assert out[3] == "By the phones that are carried: 2." and "only after it has passed a test" in out[4]
+    assert out[5] == ["/api/radio/motion/teach", '{"what":"people","n":2}']
+    assert out[6] == ["2 people", "Walk about as you usually do.", "41", ["Stop"]]
+    assert out[7] == "It can tell 0, 1 and 2 people here. Right in 8 of 10 tests here."
+    assert out[8] == ["/api/radio/motion/teach_stop", "{}"]
+
+
+@needs_node
+def test_a_room_is_taught_by_its_name(section):
+    out = in_browser(GUIDE + """
+      at("teach").click(); el.querySelectorAll("[data-what]")[1].click();
+      const go = name => { at("room").value = name; at("rooms").send("submit", { preventDefault() {} }); };
+      out.push(at("numbers").hidden, at("rooms").hidden); go("  "); out.push(asked.length); go(D.evil); out.push(asked.at(-1));
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], evil="<b>Kitchen</b>")
+    assert out == [True, False, 0, ["/api/radio/motion/teach", '{"what":"rooms","room":"<b>Kitchen</b>"}']]
+
+
+def test_whose_phone_it_is_says_the_connection_and_not_the_page(site):  # noqa: F811
+    seen = []
+
+    class Radio(_Motion):
+        def ask(self, key, verb, args, by):
+            from core.radio.parts import Answer
+            seen.append((verb, args))
+            return Answer(True, "")
+    site.state.radio = Radio(RUNS["still"])
+    for verb in ("heading", "on"):
+        said = site.post(f"/api/radio/motion/{verb}", data={
+            "csrf": site.token, "args": '{"deg": 90, "steps": 2, "ip": "192.0.2.77"}'})
+        assert said.status_code == 200 and said.json()["ok"]
+    assert seen[0] == ("heading", {"deg": 90, "steps": 2, "ip": "testclient"})
+    assert seen[1][1]["ip"] == "192.0.2.77", "every other request goes through as it is"
 
 
 # --------------------------------------------------------------------------- #
@@ -538,13 +738,19 @@ def test_the_page_shows_what_the_real_part_says(tmp_path, section):
     assert buttons(section(lab.view("motion"))[0]) == {"Switch on": True}
     assert lab.ask("motion", "on").ok
     assert "Listening" in text(section(lab.view("motion"))[0])
-    lab.run(6)
+    lab.run(20)
     part, _, _ = section(json.loads(json.dumps(lab.view("motion"))))
     assert "Quiet now" in text(part) and "No minute with an answer" in text(part)
+    assert re.search(r"\d of \d devices", text(next(find(part, mo="who"))))
+    lab.air.scene("movement")
+    lab.run(6)
+    part, _, _ = section(json.loads(json.dumps(lab.view("motion"))))
+    assert "Movement now" in text(part) and "At least 1" in text(next(find(part, mo="many")))
+    assert "router" in text(next(find(part, mo="where")))
     assert lab.ask("motion", "off").ok
     assert STEP in text(section(lab.view("motion"))[0])
 
 
 def test_without_the_addition_the_page_says_what_works(tmp_path, section):
     part, _, _ = section(Lab(tmp_path).run(100).view("motion"))
-    assert MISSING in text(part) and FITS in text(part) and buttons(part) == {}
+    assert MISSING in text(part) and buttons(part) == {}

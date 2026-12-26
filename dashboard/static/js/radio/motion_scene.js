@@ -32,7 +32,8 @@ window.MotionScene = (function () {
                round: null, beam: { angle: 0, goal: 0, way: 1, same: 0, lit: -1e9, light: 0 } };
 
     me.view = function (v) {
-      var map = v && v.map && typeof v.map === "object" ? v.map : {}, known = {};
+      v = v || {};
+      var map = v.map && typeof v.map === "object" ? v.map : {}, known = {};
       me.looked = v.looked === true; me.beside = v.beside === true;
       spare = {};
       list(v.lines).forEach(function (l) { if (l && number(l.share) !== null) spare[l.key] = within(l.share, 1); });
@@ -69,7 +70,7 @@ window.MotionScene = (function () {
         if (!q.walks) q.doubt = 0;
         q.path = q.path.filter(function (a) { return t - a[2] < 10000; });
       });
-      me.trail = list(p.trail).filter(function (a) { return Array.isArray(a) && a.slice(0, 4).every(function (x) { return number(x) !== null; }); });
+      me.trail = list(p.trail).filter(function (a) { return Array.isArray(a) && a.length > 3 && a.slice(0, 4).every(function (x) { return number(x) !== null; }); });
       clouds(list(p.clouds).length ? list(p.clouds) : p.cloud ? [p.cloud] : []);
       round(p.round);
     };

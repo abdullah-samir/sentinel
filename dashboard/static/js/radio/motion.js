@@ -72,7 +72,11 @@
     if (wordsOf(of.say)) return of.say + (wordsOf(of.right) ? ", " + of.right : "");
     if (!p && !c) return words.count;
     return fill(words.least, { n: Math.max(p, c) }) + [p && fill(p > 1 ? words.places : words.place, { n: p }),
-      c && fill(c > 1 ? words.phones : words.phone, { n: c })].filter(Boolean).join(", ");
+      c && fill(c > 1 ? words.carried : words.carried_1, { n: c })].filter(Boolean).join(", ");
+  }
+  function paused() {                            /* by a scan, or because the box is carried */
+    var said = wordsOf(v.headline).replace(/^Paused /, "");
+    return v.now === "paused" && said && said !== "Paused" ? said : words.tile.paused[1];
   }
   function facts(now, to) {
     var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
@@ -92,9 +96,12 @@
     var now = !p ? "reading" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
-    show(f.lead, !runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);
+    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);
     var place = !runs && typeof v.place === "string" ? v.place : "";
     show(f.without, place); R.text(f.place, place);
+
+    var hint = runs ? "" : wordsOf(v.hint);
+    show(f["hint-off"], hint); R.text(f["hint-off"], hint);
 
     show(f.top, runs); show(f.off, runs);
     R.each([f.minute, f.anew, f.look, f.teach, f.beside, f.fitted, f.hour, f.list], function (e) { show(e, runs); });
@@ -102,7 +109,7 @@
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
       R.text(f.word, words.tile[now][0]);
-      R.text(f.small, now === "still" && ago === null ? words.never :
+      R.text(f.small, now === "still" && ago === null ? words.never : now === "paused" ? paused() :
         fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts) }));
       f.tile.classList.toggle("is-moving", moves);
       R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);

@@ -8,7 +8,7 @@ import random
 from dataclasses import replace
 from typing import List, Optional
 
-from core.radio.part_motion import ENDED, RUNNING
+from core.radio.motion_words import ENDED, HINTS, PAUSED, RUNNING
 from display.model import Job, Model, RadioNow
 from display.pages import Layout
 from display.radio_motion import MotionSheet
@@ -24,20 +24,6 @@ IN_THE_WAY = {
                "The radar needs a radio addition that can measure waves."),
     "twice": ("unavailable", "Not today", "The sensor board restarted twice while the radar was "
               "on. Try it again tomorrow."),
-    "no-wifi": ("unavailable", "No Wi-Fi", "The box is not on your Wi-Fi. Connect it first."),
-    "cable": ("unavailable", "On a cable", "The box reaches your router by cable. The radar needs "
-              "Wi-Fi between the two."),
-    "band": ("unavailable", "Wi-Fi on 5 GHz", "The sensor board hears only 2.4 GHz. Connect the "
-             "box to your Wi-Fi on 2.4 GHz."),
-    "channel": ("unavailable", "Wrong channel", "Your Wi-Fi is on channel 11, the sensor board on "
-                "6. Set the router to channel 6."),
-    "scan": ("waiting", "Switched off", "A scan is running. Try it again when it has ended."),
-    "carried": ("waiting", "Box is carried", "Find it or Reach test is running, so the box is "
-                "being carried. Put it down first."),
-    "scan-first": ("waiting", "Scan first", "The box pings only devices that a scan has found. "
-                   "Run a quick scan first."),
-    "scope": ("unavailable", "Out of scope", "Your router is outside the lab scope, so the box "
-              "may not ping it."),
     "no-board": ("unavailable", "No sensor board", "Plug the sensor board into a USB port of the "
                  "Pi. It starts by itself then."),
     "silent": ("unavailable", "The board is silent", "The sensor board says nothing. Unplug it "
@@ -50,7 +36,8 @@ IN_THE_WAY = {
                 "Needs the radio addition on the board."),
 }
 PLACE = "Nothing else is in the way, as far as the box can tell without it."
-ALSO = f"Also in the way: {IN_THE_WAY['channel'][2]}"
+ALSO = ("Also in the way: The Wi-Fi of the box is on channel 11, the sensor board on 6. Set the router "
+        "to channel 6, and your devices help, too.")
 # The base makes these when the part or the engine does not run: they have no "now".
 FAILED = {
     "error": ("error", "Not working", "Something went wrong here. It is tried again in a minute."),
@@ -66,7 +53,8 @@ def _view(state: str, headline: str, why: str, level: str = "none", to: str = "y
           **more) -> dict:
     return {"state": state, "headline": headline, "why": why.format(to=to), "level": level,
             "at": 1.0, "now": "off", "can": False, "ended": False, "to": to, "hour": [],
-            "place": "", "pinging": False, "fitted": False, **more}
+            "place": "", "pinging": False, "fitted": False, "hint": "", "where": "", "found": 0,
+            "using": 0, "map": {"points": []}, "round": None, **more}
 
 
 def off(**more) -> dict:
@@ -92,10 +80,38 @@ def failed(key: str) -> dict:
             "level": "warn" if key == "error" else "none"}
 
 
-def running(now: str, **more) -> dict:
-    return _view(*RUNNING[now], **{
+def running(now: str, why: str = "", **more) -> dict:
+    """``why``: a key of PAUSED."""
+    state, headline, reason, level = RUNNING[now]
+    headline, reason = PAUSED.get(why, (headline, reason))
+    return _view(state, headline, reason, level, **{
         "now": now, "pinging": now != "paused",
-        "hour": past(), "fitted": True, **more})
+        "hour": past(), "fitted": True, "map": {"points": PLACE_OF_ALL}, "looked": True,
+        "found": 9, "using": 6, "where": WHERE if now == "moving" else "", **more})
+
+
+def _at(key: str, name: str, kind: str, angle: float, far: float, used: bool = True) -> dict:
+    a = math.radians(angle)
+    return {"key": key, "name": name, "kind": kind, "x": round(far * math.sin(a), 3),
+            "y": round(far * math.cos(a), 3), "known": True, "ring": 2, "used": used, "on": True,
+            "carried": None, "near": ""}
+
+
+PLACE_OF_ALL = [_at("router", "Router", "router", 34, .66), _at("d1", "lamp", "fixed", 105, .62),
+                _at("d2", "plug", "fixed", 150, .85), _at("d3", "camera", "fixed", 232, .7),
+                _at("d4", "screen", "fixed", 300, .5), _at("p1", "Phone 1", "phone", 130, .5),
+                _at("n1", "Light 1", "light", 12, .95, False),
+                _at("n2", "Light 2", "light", 262, .95, False)]
+WHERE = "Behind the box, to the right, towards plug."
+
+
+def waves(kind: str) -> dict:
+    """The shares of all lines in the last six seconds, the newest first."""
+    r = random.Random(3)
+    high = {"moving": (.1, .8, .95, .1, .1, None), "little": (.1, .45, .1, .1, .1, None)}.get(
+        kind, (.1, .08, .12, .1, .06, None))
+    return {"n": 500, "ms": 250, "rows": [[None if h is None else round(h * r.uniform(.7, 1.05), 2)
+                                           for h in (*high, None, None)] for _ in range(24)]}
 
 
 def past(moved: bool = True) -> List[Optional[int]]:
@@ -120,14 +136,30 @@ def curve(kind: str) -> List[Optional[float]]:
 
 def pulse(now: str, lasts: int = 0, moved: Optional[int] = None, much: bool = False,
           kind: str = "") -> dict:
+    moves = now == "moving"
+    cloud = {"x": .34, "y": -.42, "rx": .28 if much else .16, "ry": .17 if much else .12, "turn": -.9,
+             "heat": .9 if much else .45}
     return {"now": now, "lasts": lasts, "much": much, "moved": moved,
-            "series": curve(kind or now)}
+            "series": curve(kind or now), "waves": None if now == "paused" else waves(
+                "little" if moves and not much else now), "beam": None if now == "paused" else "d3",
+            "clouds": [cloud] if moves else [], "trail": [], "moves": []}
+
+
+def turns(step: str, angle: float = 0.0, left: int = 0, say: str = "") -> tuple:
+    """Somebody looks round: the view and the quick values."""
+    around = [round(.5 + .45 * math.cos(math.radians(10 * i - 34)), 2) for i in range(36)]
+    known = around if step == "second" else [
+        x if 10 * i < angle else None for i, x in enumerate(around)]
+    turn = {"ready": 0, "first": 1, "second": 2}.get(step)
+    quick = None if turn is None else {"turn": turn, "angle": angle, "left": left,
+                                       "seen": {"router": known}}
+    return (running("still", round={"step": step, "say": say, "sure": 4, "of": 6}, looked=False),
+            {**pulse("still", 40, 200), "round": quick})
 
 
 # name: the view and the quick values. The tests go through all of them.
 STATES = {
     "off": (off(), {}),
-    "off-access-point": (off(to="your access point"), {}),
     "begins": (running("begins", hour=[None] * 60, fitted=False), pulse("begins", 2)),
     "begun": (running("still", hour=[None] * 60, fitted=False), pulse("still", 4, kind="begun")),
     "still": (running("still"), pulse("still", 732, 737)),
@@ -136,9 +168,19 @@ STATES = {
     "little": (running("moving"), pulse("moving", 3, 1, kind="little")),
     "moving-long": (running("moving"), pulse("moving", 660, 0, True, "restless")),
     "unsure": (running("unsure"), pulse("unsure", 9, 40)),
-    "paused": (running("paused"), pulse("paused", 24, 90)),
+    "paused": (running("paused", "scan"),
+               pulse("paused", 24, 90)),
+    "carried": (running("paused", "carried"),
+                pulse("paused", 24, 90)),
+    "one-line": (running("moving", map={"points": PLACE_OF_ALL[:1]}, found=1, using=1, looked=False,
+                         where="Between the box and the router.", hint=HINTS["alone"]),
+                 pulse("moving", 8, 0, True)),
+    "round-ready": turns("ready", 0, 6),
+    "round-first": turns("first", 140, 24),
+    "round-second": turns("second", 230, 26),
+    "round-done": turns("done", say="4 of 6 devices have a direction now."),
+    "round-failed": turns("failed", say="The two turns did not agree. Turn more slowly."),
     **{f"ended-{key}": (ended(key), {}) for key in ENDED if key != "off"},
-    "ended-unread-access-point": (ended("unread", to="your access point"), {}),
     **{key: (in_the_way(key), {}) for key in IN_THE_WAY},
     "missing-and-more": (in_the_way("missing", place=ALSO), {}),
     **{key: (failed(key), {}) for key in FAILED},
@@ -150,10 +192,10 @@ def model(base: Model, view: dict, quick: Optional[dict] = None, **more) -> Mode
                                         {"motion": quick} if quick else {}), **more)
 
 
-def sheet(m: Model, clock, *, down: int = 0, hour: bool = False) -> MotionSheet:
-    """The sheet as it is after DOWN was pressed so often. ``hour``: and OK on the curve."""
+def sheet(m: Model, clock, *, down: int = 0, show: str = "sonar") -> MotionSheet:
+    """The sheet as it is after DOWN was pressed so often. ``show``: which picture was chosen."""
     part = type(RADIO["motion"])()
-    part.hour = hour
+    part.show = show
     out = MotionSheet(part)
     if down:
         out.draw(m, clock, 0.0)             # or the first picture would go back to the top
@@ -165,10 +207,10 @@ def sheet(m: Model, clock, *, down: int = 0, hour: bool = False) -> MotionSheet:
 def add(show, over) -> None:
     from display.preview import CLOCK, MODEL
 
-    def one(name: str, state: str, *, held: float = 0.0, down: int = 0, hour: bool = False,
+    def one(name: str, state: str, *, held: float = 0.0, down: int = 0, show: str = "sonar",
             view: Optional[dict] = None, **more) -> None:
         m = model(MODEL, view or STATES[state][0], STATES[state][1], **more)
-        over(f"motion-{name}", lambda: sheet(m, CLOCK, down=down, hour=hour), m, held)
+        over(f"motion-{name}", lambda: sheet(m, CLOCK, down=down, show=show), m, held)
 
     for state in STATES:
         one(state, state)
@@ -181,10 +223,12 @@ def add(show, over) -> None:
     one("still-more", "still", down=9)
     one("paused-rows", "paused", down=1)
     one("moving-read-only", "moving", readonly=True, down=1)
-    one("hour", "still", hour=True)
-    one("hour-moving", "moving", hour=True)
-    one("hour-calm", "still", hour=True, view=running("still", hour=past(moved=False)))
-    one("hour-full", "still", hour=True, view=running("still", hour=[100, 60, 20] * 20))
-    one("hour-begun", "begun", hour=True)
+    one("minute", "still", show="minute")
+    one("minute-moving", "moving", show="minute")
+    one("hour", "still", show="hour")
+    one("hour-moving", "moving", show="hour")
+    one("hour-calm", "still", show="hour", view=running("still", hour=past(moved=False)))
+    one("hour-full", "still", show="hour", view=running("still", hour=[100, 60, 20] * 20))
+    one("hour-begun", "begun", show="hour")
     for state in ("off", "begins", "still", "moving", "missing"):
         show(f"motion-list-{state}", "radio", model(MODEL, *STATES[state]))

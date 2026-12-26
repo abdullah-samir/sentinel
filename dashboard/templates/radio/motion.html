@@ -14,14 +14,14 @@
   "tile": {"reading": ["Reading", ""], "begins": ["Listening", "the first answer comes in a few seconds"],
            "still": ["Quiet now", "last movement {t} ago"], "moving": ["Movement now", ""],
            "little": ["Movement now", "a little, for {l}"], "much": ["Movement now", "much, for {l}"],
-           "unsure": ["Cannot tell", "no clear answer yet"], "paused": ["Paused", "a scan is running"]},
+           "unsure": ["Cannot tell", "no clear answer yet"], "paused": ["Paused", "it goes on by itself"]},
   "never": "none noticed since it was switched on",
   "fitted": "Fitted to this place.", "rough": "Rough so far: it still fits itself to this place.",
   "moving": "Your hand counts too, if you are beside the box.",
   "long": "Not true? Then a fan may be running, or the box was moved: begin anew.",
   "nowhere": "No line is disturbed now.", "somewhere": "Not clear where.",
   "least": "At least {n}: ", "places": "movement in {n} places", "place": "movement in 1 place",
-  "phones": "{n} phones are being carried", "phone": "1 phone is being carried", "count": "Nothing to count now.",
+  "carried": "{n} phones are being carried", "carried_1": "1 phone is being carried", "count": "Nothing to count now.",
   "who": "{using} of {found} devices", "who_1": "1 device", "who_wait": ", {n} wait for their turn", "who_none": "Only the line to {to}.",
   "hour": {"some": "Movement in {m} of the {of} minutes it measured.",
            "some_1": "Movement in the 1 minute it measured.",
@@ -37,7 +37,7 @@
               "hour": "One strip for each device, one column for each minute. The higher it is, the longer something moved near this line."},
   "look": {"sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side",
            "waves": "The measured waves, flowing downwards", "hour": ""},
-  "stage": {"reading": "Reading", "paused": "Paused while a scan is running", "begins": "Listening. It fits itself to this place."},
+  "stage": {"reading": "Reading", "paused": "Paused", "begins": "Listening. It fits itself to this place."},
   "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network"},
   "ring": {"1": "near", "2": "middle", "3": "far"},
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
@@ -99,10 +99,12 @@
 </ol>
 <p class="mo-say" data-mo="without"{{ " hidden" if not place }}><a href="#radio-find">Find it</a> and <a href="#radio-reach">Reach test</a> work without it. <span data-mo="place">{{ place }}</span></p>
 
+<p class="mo-hint" data-mo="hint-off"{{ " hidden" if runs or not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string and not runs }}</p>
+
 <div class="mo-top" data-mo="top" data-words='{{ words | tojson }}'{{ " hidden" if not runs }}>
   <div class="mo-tile{{ ' is-moving' if now == 'moving' }}" data-mo="tile" tabindex="-1">
     <b class="r-big" data-mo="word" aria-live="polite">{{ words.tile[now][0] if runs }}</b>
-    <span class="mo-small" data-mo="small">{{ words.tile[now][1] if now in ("unsure", "paused") else "when this page was loaded" }}</span>
+    <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[now][1] if now == "unsure" else "when this page was loaded" }}</span>
     <span class="mo-odd" data-mo="disturbed"{{ " hidden" if not (v.disturbed is string and v.disturbed) }}>{{ v.disturbed if v.disturbed is string }}</span>
   </div>
 
@@ -161,7 +163,7 @@
       <dt>How many</dt><dd data-mo="many">
         {%- set p, c = count(v.places) | int, count(v.carried) | int %}
         {%- if v.people is mapping and v.people.say is string and v.people.say %}{{ v.people.say }}{{ ", " ~ v.people.right if v.people.right is string and v.people.right }}
-        {%- elif p or c %}{{ words.least | replace("{n}", [p, c] | max) }}{{ (words.places if p > 1 else words.place) | replace("{n}", p) if p }}{{ ", " if p and c }}{{ (words.phones if c > 1 else words.phone) | replace("{n}", c) if c }}
+        {%- elif p or c %}{{ words.least | replace("{n}", [p, c] | max) }}{{ (words.places if p > 1 else words.place) | replace("{n}", p) if p }}{{ ", " if p and c }}{{ (words.carried if c > 1 else words.carried_1) | replace("{n}", c) if c }}
         {%- else %}{{ words.count }}{% endif %}</dd>
       <dt>Who helps</dt><dd><span data-mo="who">
         {%- set found, using, waits = count(v.found) | int, count(v.using) | int, count(v.waits) | int %}
@@ -204,6 +206,6 @@
   <ul class="mo-devices" data-mo="devices"></ul>
 </details>
 
-<p class="r-note">An experiment, not an alarm system. It shows which lines are disturbed, not who is there. It misses people who sit still or pass by quickly. Pets and fans count, and so can neighbours behind a wall.</p>
+<p class="r-note"><span data-mo="misses"{{ " hidden" if not runs }}>An experiment: it misses people who sit still or pass by quickly. </span>Not an alarm system. It shows which lines are disturbed, not who is there. Pets and fans count, and so can neighbours behind a wall.</p>
 <p class="r-note">While it is on, the box sends small pings to the devices around it and listens to what they answer; during scans it pauses. The pictures are only in memory, and switching it off deletes them.</p>
 {% endif %}

@@ -43,12 +43,13 @@
       });
       R.text(s.name, nameOf(known[l.key] || { kind: "" })); path(s.holes, holes); path(s.calm, calm); path(s.bars, bars);
       s.hour = sixty(l.hour);
-      s.li.setAttribute("aria-label", s.name.textContent + ": " + words.strip.replace("{m}", m).replace("{of}", of));
+      var said = s.name.textContent + ": " + words.strip.replace("{m}", m).replace("{of}", of);
+      if (s.li.getAttribute("aria-label") !== said) s.li.setAttribute("aria-label", said);
       if (s.li.parentNode !== f.strips || s.li.previousSibling !== before) f.strips.insertBefore(s.li, before ? before.nextSibling : f.strips.firstChild);
       before = s.li;
     });
     Object.keys(strips).forEach(function (key) { if (!keep[key]) { if (strips[key].li.parentNode) strips[key].li.parentNode.removeChild(strips[key].li); delete strips[key]; } });
-    f["strips-none"].hidden = lines.length > 0;
+    if (f["strips-none"].hidden !== lines.length > 0) f["strips-none"].hidden = lines.length > 0;
   }
   /* Pointing at a minute: which one, and which lines were disturbed then */
   function pointed(e) {
@@ -83,7 +84,8 @@
       R.text(r.name, nameOf(p));
       R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], p.near ? "near " + p.near : "", !r.on ? words.device.off : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
         .filter(Boolean).join(", "));
-      r.li.className = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (r.on ? "" : " is-off");
+      var look = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (r.on ? "" : " is-off");
+      if (r.li.className !== look) r.li.className = look;
       R.text(r.button, r.on ? words.off : words.use); r.button.hidden = p.kind === "router";
       if (r.li.parentNode !== f.devices || r.li.previousSibling !== before) f.devices.insertBefore(r.li, before ? before.nextSibling : f.devices.firstChild);
       before = r.li;

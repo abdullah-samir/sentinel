@@ -130,13 +130,13 @@
     function column(c) {
       var i, part, p, r = Math.sqrt(c.rx * c.ry), high = (.2 + .5 * c.heat), a, off;
       if (c.heat < .01) return;
-      p = at(c.x, c.y, 0); g.save(); g.translate(p[0], p[1]); g.scale(1, .55); D.shine(g, D.MOVES, 0, 0, 2 * r * size * p[2], .42 * c.heat); g.restore();
+      p = at(c.x, c.y, 0); g.save(); g.translate(p[0], p[1]); g.scale(1, .55); D.shine(g, D.MOVES, 0, 0, 2 * r * size * p[2], .34 * c.heat); g.restore();
       for (i = 0; i < 11; i++) {
         part = i / 10; a = 2.4 * i + c.flown * (.7 + .07 * i); off = r * (.4 - .16 * part);
         p = at(c.x + off * Math.cos(a), c.y + off * Math.sin(a), high * part);
-        D.shine(g, D.MOVES, p[0], p[1], r * size * (1.25 - .55 * part) * p[2], .34 * c.heat * (1 - .7 * part));
+        D.shine(g, D.MOVES, p[0], p[1], r * size * (1.25 - .55 * part) * p[2], .25 * c.heat * (1 - .6 * part));
       }
-      p = at(c.x, c.y, .3 * high); D.shine(g, D.colour(1), p[0], p[1], .8 * r * size, .24 * c.heat);
+      p = at(c.x, c.y, .3 * high); D.shine(g, D.colour(1), p[0], p[1], .7 * r * size, .13 * c.heat);
     }
     function trail() {
       scene.trail.forEach(function (a) {

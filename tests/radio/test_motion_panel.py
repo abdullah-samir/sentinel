@@ -10,10 +10,11 @@ from dataclasses import replace
 import pytest
 
 from core.config import Config
-from core.radio.part_motion import ENDED, MotionPart
+from core.radio.motion_words import ENDED
+from core.radio.part_motion import MotionPart
 from core.radio.parts import Answer, complete
-from display import preview, preview_radio_motion as made_up, radio_motion, radio_parts
-from display.gfx import CYAN, LINE, Canvas
+from display import preview, preview_radio_motion as made_up, radio_motion, radio_parts, sonar
+from display.gfx import LINE, OK, Canvas
 from display.model import Model, Prefs, RadioNow
 from display.overlays import Message
 from display.pages import Block, Layout, Look
@@ -24,15 +25,17 @@ from tests.radio.helpers import Lab
 CLOCK = preview.CLOCK
 CALM = re.compile(r"quiet|noticed|moved|misses who|nothing in", re.I)
 FORBIDDEN = re.compile(
-    r"\b(nobody|no one|intruders?|persons?|safe|all clear|secure|detect\w*|37|41)\b|[%!]", re.I)
+    r"\b(nobody|no one|intruders?|safe|all clear|secure|detect\w*|37|41)\b|[%!]|"
+    r"(?<!not the shape of a )\bpersons?\b", re.I)
+PICTURES = radio_motion.PICTURES
 
 
 def shown(state: str, **more) -> Model:
     return model(fakes.MODEL, *STATES[state], **more)
 
 
-def blocks(m: Model, hour: bool = False) -> list:
-    return sheet(m, CLOCK, hour=hour).blocks(m, CLOCK)
+def blocks(m: Model, show: str = "sonar") -> list:
+    return sheet(m, CLOCK, show=show).blocks(m, CLOCK)
 
 
 def painted(block: Block) -> Canvas:
@@ -45,9 +48,9 @@ def texts(block: Block) -> str:
     return " ".join(what[6:-1] for what, *_ in painted(block).ink if what.startswith("text"))
 
 
-def words(m: Model, hour: bool = False) -> str:
+def words(m: Model, show: str = "sonar") -> str:
     """Every text of the sheet, also of what has to be scrolled to."""
-    return " ".join(texts(b) for b in blocks(m, hour))
+    return " ".join(texts(b) for b in blocks(m, show))
 
 
 def tops(all_of_them: list) -> dict:
@@ -64,19 +67,18 @@ def wrong(frame_or_block) -> list:
     return [problem for c in canvases for problem in c.problems()]
 
 
-def both(state: str) -> list:
-    """With the minute, and where there is a curve also with the hour."""
-    return [False, True] if STATES[state][0].get("now") in radio_motion.RUNNING else [False]
+def pictures(state: str) -> tuple:
+    return PICTURES if STATES[state][0].get("now") in radio_motion.RUNNING else ("sonar",)
 
 
 @pytest.mark.parametrize("state", STATES)
 def test_every_state_fits_on_the_screen(state):
-    for hour in both(state):
+    for show in pictures(state):
         m = shown(state)
-        s = sheet(m, CLOCK, hour=hour)
+        s = sheet(m, CLOCK, show=show)
         assert not wrong(s.draw(m, CLOCK, 0.0))
         assert not [x for b in s.blocks(m, CLOCK) for x in wrong(b)]
-        assert Layout(s.blocks(m, CLOCK)).height < 420
+        assert Layout(s.blocks(m, CLOCK)).height < 640
 
 
 @pytest.mark.parametrize("state", ["off", "begins", "moving", "fault"])
@@ -108,8 +110,93 @@ def test_the_preview_has_every_state_and_its_other_pictures_can_be_drawn():
 
 @pytest.mark.parametrize("state", ["begins", "begun", "still", "moving", "little",
                                    "moving-long", "unsure", "paused", "still-reading"])
-def test_word_curve_and_sentence_are_on_the_first_screen(state):
-    assert tops(blocks(shown(state)))["note"] <= Layout.window
+def test_the_word_and_the_picture_are_on_the_first_screen(state):
+    for show in PICTURES:
+        assert tops(blocks(shown(state), show))["curve"] <= Layout.window
+        assert show == "sonar" or tops(blocks(shown(state), show))["note"] <= Layout.window
+
+
+@pytest.mark.parametrize("state", ["round-ready", "round-first", "round-second"])
+def test_who_turns_round_sees_the_mark_the_word_and_the_seconds_without_a_key(state):
+    out = blocks(shown(state))
+    assert [b.name for b in out[:3]] == ["word", "turning", "stop"]
+    assert tops(out)["turning"] <= Layout.window
+    assert str(STATES[state][1]["round"]["left"]) in texts(out[1])
+
+
+def test_the_mark_turns_evenly_between_two_answers_and_not_past_the_end():
+    part = type(radio_parts.RADIO["motion"])()
+    first = {"turn": 1, "angle": 90, "left": 30}
+    assert [part._smooth(first, t)["angle"] for t in (10, 10.5, 11, 14)] == [90, 94.5, 99, 103.5]
+    assert [part._smooth({"turn": 2, "angle": 5}, t)["angle"] for t in (15, 16)] == [5, 0]
+    assert part._smooth({"turn": 1, "angle": 358}, 17)["angle"] == 358
+    assert part._smooth({"turn": 1, "angle": 358}, 18)["angle"] == 359
+    for odd in ({}, {"turn": 0, "angle": 0}, {"turn": 1}, {"angle": "x", "turn": 1}):
+        assert part._smooth(odd, 1) == odd
+
+
+def test_when_the_turn_is_over_it_says_how_well_it_went():
+    assert "Done 4 of 6 devices have a direction now. Back" in words(shown("round-done"))
+    assert "The two turns did not agree." in words(shown("round-failed"))
+
+
+# --------------------------------------------------------------------------- #
+# the small sonar
+# --------------------------------------------------------------------------- #
+def disc(view: dict, quick: dict, size: int = 72):
+    c = Canvas(size, size)
+    sonar.paint(c, 0, 0, size, view, quick)
+    return c.img
+
+
+def green(img, x: float, y: float) -> int:
+    """How much greener than blue a place of the disc is."""
+    half = img.width / 2
+    red, grn, blue = img.getpixel((round(half + x * (half - 1)), round(half - y * (half - 1))))
+    return grn - blue
+
+
+def test_the_cloud_lies_where_the_box_says_and_is_gone_with_the_movement():
+    view = {**running("moving"), "map": {"points": []}}
+    for x, y in ((.4, .4), (-.5, .1), (0, -.6)):
+        cloud = {"x": x, "y": y, "rx": .2, "ry": .1, "turn": 0, "heat": 1.0}
+        img = disc(view, {"clouds": [cloud]})
+        assert green(img, x, y) > 40 and green(img, -x, -y) < 10
+    assert green(disc(view, {"clouds": [], "cloud": None}), .4, .4) < 10
+
+
+def test_a_long_cloud_lies_along_its_angle():
+    cloud = {"x": 0, "y": 0, "rx": .5, "ry": .08, "turn": .785, "heat": 1.0}      # up to the right
+    img = disc({}, {"clouds": [cloud]})
+    assert green(img, .3, .3) > 8 and green(img, .3, -.3) < -5
+
+
+def test_a_disturbed_line_is_bright_and_a_calm_one_is_not():
+    p = {"key": "a", "x": 0, "y": .8, "used": True, "kind": "fixed"}
+    view = {"map": {"points": [p, {**p, "key": "b", "y": -.8}]}}
+    img = disc(view, {"waves": {"n": 9, "ms": 250, "rows": [[1.0, .05]] * 24}})
+
+    def light(y: float) -> int:
+        half = img.width // 2
+        return max(sum(img.getpixel((x, round(half - y * (half - 1))))) for x in range(half - 4, half + 5))
+    assert light(.4) > light(-.4) + 150
+
+
+@pytest.mark.parametrize("odd", [
+    {"clouds": [None, 5, {}, {"x": "a"}, {"x": 9, "y": 9, "rx": 1, "ry": 1, "turn": 0, "heat": 1}]},
+    {"cloud": {"x": 0, "y": 0, "rx": 1e9, "ry": -5, "turn": 1e300, "heat": 7}},
+    {"waves": {"rows": [None, 5, ["x", {}, -3, 1e300]]}}, {"waves": {"rows": "x"}}, {"waves": 7},
+    {"beam": ["x"], "moves": [None, [], ["a"], ["a", "x", 1], ["lamp", .1, .1, 5]]}])
+def test_odd_values_never_cost_the_picture(odd):
+    p = {"key": "lamp", "x": .5, "y": .5, "kind": "fixed"}
+    for points in ([p], [None, 3, {}, {"x": "q"}, {**p, "x": float("nan")}, {**p, "x": 0, "y": 0}, p], "x"):
+        disc({"map": {"points": points}}, odd)
+        c = Canvas(78, 78)
+        sonar.turning(c, 0, 0, 78, {"angle": 1e300, "turn": 1, "seen": {"lamp": "x"}, **odd},
+                      {"map": {"points": points}})
+        assert not c.problems()
+
+
 
 
 @pytest.mark.parametrize("to", ["your router", "your access point"])
@@ -134,13 +221,13 @@ def test_without_the_addition_it_says_what_works_and_whether_the_place_would_do(
     said = words(shown("missing"))
     assert "Needs the radio addition on the board." in said
     assert "Find it and Reach test work without it." in said and made_up.PLACE in said
-    assert "Also in the way: Your Wi-Fi is on channel 11" in words(shown("missing-and-more"))
+    assert "Also in the way: The Wi-Fi of the box is on channel 11" in words(shown("missing-and-more"))
 
 
-def test_the_access_point_is_named_where_the_box_does_not_talk_to_the_router():
-    assert "your router" in words(shown("off"))
-    said = words(shown("off-access-point"))
-    assert "your access point" in said and "router" not in said
+def test_it_says_where_and_how_many_help_and_what_would_give_more():
+    assert "Behind the box, to the right, towards plug." in words(shown("moving"))
+    assert "6 of 9 devices help." in words(shown("still"))
+    assert "Every other device on this Wi-Fi that is switched on helps." in words(shown("one-line"))
 
 
 def test_it_says_how_much_and_when_something_moved_last():
@@ -148,6 +235,8 @@ def test_it_says_how_much_and_when_something_moved_last():
     assert "Movement a little" in words(shown("little"))
     assert "Quiet now moved 12 min ago" in words(shown("still"))
     assert "Quiet now none noticed yet" in words(shown("begun"))
+    assert "Paused by a scan" in words(shown("paused"))
+    assert "Paused The box is carried" in words(shown("carried"))
 
 
 def test_it_says_how_well_it_knows_the_place():
@@ -158,8 +247,8 @@ def test_it_says_how_well_it_knows_the_place():
 def test_movement_is_a_bright_card_and_calm_is_not():
     def card(state):
         return painted(blocks(shown(state))[0]).img.getpixel((115, 5))
-    assert card("moving") == card("little") == CYAN
-    assert CYAN not in (card("begins"), card("still"), card("unsure"), card("paused"), card("still-reading"))
+    assert card("moving") == card("little") == OK
+    assert OK not in (card("begins"), card("still"), card("unsure"), card("paused"), card("still-reading"))
 
 
 def test_after_ten_minutes_of_movement_it_offers_to_begin_anew():
@@ -205,34 +294,34 @@ def test_no_word_or_number_promises_too_much(state):
     view, quick = STATES[state]
     m = model(fakes.MODEL, {**view, "score": 37, "limit": 41}, {**quick, "score": 37, "limit": 41}
               if quick else {})
-    for hour in both(state):
-        assert not FORBIDDEN.search(words(m, hour))
+    for show in pictures(state):
+        assert not FORBIDDEN.search(words(m, show))
 
 
 def test_every_sheet_that_can_be_used_says_that_it_is_an_experiment():
     for state, (view, _) in STATES.items():
-        if view.get("can") or view.get("now") in radio_motion.RUNNING:
+        if (view.get("can") or view.get("now") in radio_motion.RUNNING) and "round" not in state:
             assert "experiment, not an alarm system" in words(shown(state)), state
 
 
 def test_a_gap_in_the_minute_is_a_hole_and_not_a_calm_line():
-    curve = painted(blocks(shown("paused"))[1]).img
-    # 36 seconds were measured, two pixels each; the plot begins at x = 4 and has 35 rows
-    assert any(curve.getpixel((4 + 70, y)) == CYAN for y in range(3, 38))
-    assert not any(curve.getpixel((x, y))[2] > 150 for x in range(4 + 74, 122)
+    curve = painted(blocks(shown("paused"), "minute")[1]).img
+    # 36 seconds were measured, two pixels each; the plot begins at x = 4 and has 34 rows
+    assert any(curve.getpixel((4 + 70, y))[1] > 150 for y in range(3, 37))
+    assert not any(curve.getpixel((x, y))[1] > 150 for x in range(4 + 74, 122)
                    for y in range(20, 37))
 
 
 def test_a_minute_that_was_not_measured_has_not_even_a_line_at_the_bottom():
     values = [None] * 57 + [0, 1, 50]
     m = model(fakes.MODEL, running("still", hour=values), pulse("still", 5))
-    img = painted(blocks(m, hour=True)[1]).img
-    x0, bottom = 4, 38
+    img = painted(blocks(m, "hour")[1]).img
+    x0, bottom = 4, 37
     assert [img.getpixel((x0 + 2 * i, bottom)) == LINE for i in (55, 56, 57, 58, 59)] == [
         False, False, True, True, True]
 
     def height(i):
-        return sum(img.getpixel((x0 + 2 * i, y)) == CYAN for y in range(3, bottom))
+        return sum(img.getpixel((x0 + 2 * i, y)) == OK for y in range(3, bottom))
     assert [height(i) for i in (56, 57, 58)] == [0, 0, 3]       # a little movement can be seen
     assert 16 <= height(59) <= 19
 
@@ -243,13 +332,13 @@ def test_a_minute_that_was_not_measured_has_not_even_a_line_at_the_bottom():
     ([30] * 60, "In 60 of 60 min.")])
 def test_the_hour_is_one_line_in_words(hour, sentence):
     m = model(fakes.MODEL, running("still", hour=hour), pulse("still", 5))
-    note = next(b for b in blocks(m, hour=True) if b.name == "note")
+    note = next(b for b in blocks(m, "hour") if b.name == "note")
     assert texts(note) == sentence and note.height == 21
 
 
 def test_a_pause_soon_after_the_start_does_not_say_that_nothing_was_measured():
     m = model(fakes.MODEL, running("paused", hour=[None] * 60), pulse("paused", 5))
-    assert "No minute to show." in words(m, hour=True) and "Not measured" not in words(m, True)
+    assert "No minute to show." in words(m, "hour") and "Not measured" not in words(m, "hour")
 
 
 # --------------------------------------------------------------------------- #
@@ -265,8 +354,8 @@ def test_before_the_first_look_it_says_reading():
 def test_odd_curves_are_cut_or_filled_and_never_fail(hour):
     m = model(fakes.MODEL, running("still", hour=hour),
               {"now": "still", "series": hour, "lasts": "x", "left": []})
-    for of_the_hour in (False, True):
-        s = sheet(m, CLOCK, hour=of_the_hour)
+    for show in PICTURES:
+        s = sheet(m, CLOCK, show=show)
         assert not wrong(s.draw(m, CLOCK, 0.0))
         assert "broken" not in [b.name for b in s.blocks(m, CLOCK)]
 
@@ -286,17 +375,16 @@ def test_half_a_view_is_shown_as_far_as_it_goes(view):
 # --------------------------------------------------------------------------- #
 # the keys
 # --------------------------------------------------------------------------- #
-def names_and_heights(m: Model, hour: bool) -> list:
-    return [(b.name, b.height, b.about) for b in blocks(m, hour)]
+def names_and_heights(m: Model, show: str) -> list:
+    return [(b.name, b.height, b.about) for b in blocks(m, show)]
 
 
 def test_nothing_jumps_while_the_answer_changes():
     """The hand at the box turns "still" into "moving" while OK is held."""
-    first = names_and_heights(shown("still"), False)
     for state in ("begins", "begun", "little", "moving", "moving-long", "unsure", "paused",
                   "still-reading"):
-        for hour in (False, True):
-            assert names_and_heights(shown(state), hour) == first
+        for show in PICTURES:
+            assert names_and_heights(shown(state), show) == names_and_heights(shown("still"), show)
 
 
 class Asked(list):
@@ -341,6 +429,15 @@ def hold_ok(rig, seconds: float = 2.0) -> None:
     rig.up("ok")
 
 
+def to(rig, row: str) -> None:
+    """DOWN until this row is highlighted."""
+    for _ in range(12):
+        if rig.app.sheet.view.focus == row:
+            return
+        rig.tap("down")
+    pytest.fail(f"{row} is never reached")
+
+
 def test_the_page_leads_to_the_sheet_and_left_back_without_ending_anything(panel):
     assert isinstance(panel.app.sheet, radio_motion.MotionSheet)
     panel.tap("left")
@@ -369,8 +466,7 @@ def test_a_refusal_is_shown_with_its_reason(panel):
 
 def test_a_hold_counts_although_the_hand_turns_calm_into_movement(panel):
     shows(panel, "still")
-    panel.tap("down", "down")
-    assert panel.app.sheet.view.focus == "off"
+    to(panel, "off")
     panel.wait(.2)
     panel.down("ok")
     panel.wait(.7)
@@ -382,11 +478,27 @@ def test_a_hold_counts_although_the_hand_turns_calm_into_movement(panel):
 
 def test_begin_anew_is_the_same_request_as_switch_on(panel):
     shows(panel, "still")
-    panel.tap("down")
-    assert panel.app.sheet.view.focus == "anew"
+    to(panel, "anew")
     hold_ok(panel)
     panel.finish_jobs()
     assert [verb for _, verb, *_ in panel.asked] == ["on"]
+
+
+def test_look_round_begins_ends_and_leads_back(panel):
+    shows(panel, "still")
+    to(panel, "look")
+    hold_ok(panel)
+    panel.finish_jobs()
+    shows(panel, "round-first")
+    assert panel.app.sheet.view.offset == 0 and "Turn right" in on_screen(panel)
+    to(panel, "stop")
+    hold_ok(panel)
+    panel.finish_jobs()
+    shows(panel, "round-done")
+    to(panel, "close")
+    hold_ok(panel)
+    panel.finish_jobs()
+    assert [verb for _, verb, *_ in panel.asked] == ["round", "round_stop", "round_stop"]
 
 
 def test_reading_on_is_not_disturbed_by_new_values(panel):
@@ -400,29 +512,31 @@ def test_reading_on_is_not_disturbed_by_new_values(panel):
 
 
 @pytest.mark.parametrize("key", ["ok", "right"])
-def test_ok_and_right_change_between_the_minute_and_the_hour(panel, key):
+def test_ok_and_right_go_from_the_sonar_to_the_minute_and_the_hour(panel, key):
     shows(panel, "still")
+    assert "ago now" not in on_screen(panel) and "1 min" in on_screen(panel)
+    panel.tap(key)
     assert "1 min ago" in on_screen(panel) and "1 hour" in on_screen(panel)
     panel.tap(key)
     assert "1 h ago" in on_screen(panel) and "Moved in 8 of 52 min." in on_screen(panel)
     panel.tap(key)
-    assert "1 min ago" in on_screen(panel)
+    assert "ago now" not in on_screen(panel)
     assert panel.asked == []
 
 
-def test_it_always_opens_with_the_minute(panel):
+def test_it_always_opens_with_the_sonar(panel):
     shows(panel, "still")
     panel.tap("ok", "left")
     assert panel.app.sheet is None
     panel.tap("ok")
-    assert "1 min ago" in on_screen(panel)
+    assert "1 min ago" not in on_screen(panel)
 
 
-def test_while_a_scan_runs_it_cannot_begin_anew_and_says_so(panel):
+def test_while_it_is_paused_it_cannot_begin_anew_and_says_so(panel):
     shows(panel, "paused")
-    panel.tap("down")
-    assert panel.app.sheet.view.focus == "off"
-    assert "A scan is running" in on_screen(panel)
+    to(panel, "off")
+    assert "It is paused" in words(shown("paused"))
+    assert not [b for b in blocks(shown("paused")) if b.name in ("look", "anew") and b.on_ok]
 
 
 def test_a_read_only_panel_shows_everything_but_offers_nothing():
@@ -439,7 +553,7 @@ def test_the_screen_stays_on_only_while_it_runs(panel):
         shows(panel, state)
         panel.wait(300)
         assert panel.app.asleep is False, state
-    shows(panel, "ended-ended")
+    shows(panel, "ended-restarted")
     panel.wait(120)
     assert panel.app.asleep is True
 
@@ -471,30 +585,31 @@ def of(lab: Lab) -> Model:
 
 def test_a_whole_run_of_the_real_engine_can_be_followed(lab):
     assert words(of(lab)).startswith("Listening a few seconds ")
-    lab.run(5)
+    lab.run(20)
     assert words(of(lab)).startswith("Quiet now none noticed yet ")
-    assert "Rough so far" in words(of(lab))
     lab.air.scene("movement")
-    lab.run(3)
-    assert words(of(lab)).startswith("Movement much 1 min ago now Your hand counts too.")
+    lab.run(6)
+    assert words(of(lab), "minute").startswith("Movement much 1 min ago now Your hand counts too.")
+    m = of(lab)
+    assert len(sonar.points(m.radio.part("motion"))) > 1 and m.radio.pulse("motion")["clouds"]
+    assert not wrong(sheet(m, CLOCK).draw(m, CLOCK, 0.0))
     lab.air.scene("still")
     lab.run(60)
     assert words(of(lab)).startswith("Quiet now moved ")
     lab.scan = {"id": "run-2"}
     lab.run(3)
-    assert words(of(lab)).startswith("Paused a scan is running")
+    assert words(of(lab)).startswith("Paused by a scan")
     lab.scan = None
     lab.run(3)
     assert lab.ask("motion", "off").ok
-    assert words(of(lab)).startswith("An experiment: notices movement between the box and your")
+    assert words(of(lab)).startswith("An experiment: shows where something moves around the box.")
 
 
 def test_the_real_engine_without_the_addition(tmp_path):
     lab = Lab(tmp_path, MotionPart).run(60)         # it has had the time to report itself
     said = words(of(lab))
     assert said.startswith("Addition not installed Needs the radio addition on the board.")
-    assert "Find it and Reach test work without it. Nothing else is in the way, as far as " \
-        "the box can tell without it." in said
+    assert "Find it and Reach test work without it." in said
     assert not lab.ask("motion", "on").ok
     assert not [c for c in lab.board.commands if "motion" in c]
 

@@ -1,20 +1,25 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The sheet of the movement radar: does something move between the box and its router?
+"""The sheet of the movement radar: does something move around the box, and where?
 
 Whoever stands at the panel is the movement. So the answer can be read from across the room: one
-large word, on a card that is filled with cyan while something moves.
+large word, on a card that is filled with green while something moves, with a bar for how much.
+Below it stands the small sonar (display/sonar.py); OK changes it for the last minute and the last
+hour. "Look round" is done here, with the box in the hands: the sheet then shows only the mark to
+follow.
 
 The word comes from the quick values, which are at most a few seconds old. Without them the sheet
 says "Reading": an old "Quiet now" would be a lie.
 """
 from __future__ import annotations
 
+import math
+from dataclasses import replace
 from typing import List, Optional, Sequence
 
 from core.radio.files import number
-from display import parts
+from display import parts, sonar
 from display import widgets as w
-from display.gfx import (BG, CYAN, DIM, INK, LINE, MUTED, Canvas, choose, size_for, text_width,
+from display.gfx import (BG, DIM, INK, LINE, MUTED, OK, Canvas, choose, mix, size_for, text_width,
                          wrap)
 from display.model import Model
 from display.pages import Block, Clock, Look
@@ -33,19 +38,30 @@ READING = ("Reading", "", "It goes on by itself.")
 NEVER = "none noticed yet"                     # nothing has moved since it was switched on
 LONG_S, NOT_TRUE = 600, "Not true? Begin anew."
 
-INTRO = ("An experiment: notices movement between the box and {to}. Put the box down first. Tell "
-         "people it is on.")
+INTRO = ("An experiment: shows where something moves around the box. Put it down first. Tell people "
+         "it is on.")
 FITTED = {True: "Fitted to this place.", False: "Rough so far."}
 WITHOUT = "Find it and Reach test work without it."
 READONLY = "This panel is set to read-only."
 SMALL_PRINT = (
-    ("limits", "It tells that something moves, not who, where or how many. It misses people who "
-     "sit still or pass by quickly."),
+    ("limits", "It shows which lines are disturbed, not who is there. It misses people who sit "
+     "still or pass by quickly."),
     ("alarm", "An experiment, not an alarm system. A pet, a fan or a neighbour counts too."))
-CURVE_IS = "Above the dashed line: movement. A gap: not measured."
+PICTURES = ("sonar", "minute", "hour")          # OK on the picture goes to the next one
+PICTURE_IS = {"sonar": "The green cloud lies where the disturbed lines run. It is not the shape of a "
+                       "person. The rings are strength.",
+              "minute": "Above the dashed line: movement. A gap: not measured.",
+              "hour": "Above the line: movement. A gap: not measured."}
+# "Look round", step by step: the word, and what to do now.
+ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "follow the mark"),
+         "second": ("Turn back", "just as slowly"), "done": ("Done", ""),
+         "failed": ("Once more", "that was not clear")}
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
-ROWS = {"on": ("on", "Switch on", "for up to 2 hours", "on", "power"),
+ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
+        "look": ("round", "Look round", "with the box, 90 s", "begin", "target"),
+        "stop": ("round_stop", "Stop", "keeps what was known", "stop", "stop"),
+        "close": ("round_stop", "Back", "to the radar", "back", "check"),
         "anew": ("on", "Begin anew", "after moving it", "anew", "again"),
         "off": ("off", "Switch off", "deletes the curve", "off", "power")}
 
@@ -53,34 +69,42 @@ ROWS = {"on": ("on", "Switch on", "for up to 2 hours", "on", "power"),
 @radio_part
 class MotionPanel(RadioPart):
     key, title, short, icon, order = "motion", "Movement radar", "Movement", "radar", 100
-    hour = False                                # the curve shows the last hour, not the minute
+    show = "sonar"                              # which picture stands below the word
+    _mark = (0.0, 0, 0.0)                       # angle, turn and time of the newest mark
 
     def open(self, app) -> None:
-        self.hour = False
+        self.show = "sonar"
         app.open(MotionSheet(self))
 
     def awake(self, v: dict) -> bool:
         """Who has switched it on stands away from the box and looks at it."""
         return v.get("now") in RUNNING
 
+    def moving(self, v: dict, m: Model) -> float:
+        """The mark has to turn evenly, or nobody can follow it."""
+        return 4.0 if _step(v) in ("first", "second") else 0.0
+
     def blocks(self, v: dict, m: Model, clock: Clock) -> List[Block]:
         now, pulse = v.get("now"), m.radio.pulse(self.key)
-        to = str(v.get("to") or "your router")
         if now not in RUNNING:                  # "off", or none: the feature itself has failed
-            return self._off(v, to, m, new=now == "off" and not v.get("ended"))
+            return self._off(v, m, new=now == "off" and not v.get("ended"))
         if pulse.get("now") in RUNNING:
             now = pulse["now"]
         else:
             pulse = {}
+        if _step(v):
+            return self._round(v, m, pulse, clock)
         return self._running(now, v, m, pulse)
 
     # --- the layouts -------------------------------------------------------
-    def _off(self, v: dict, to: str, m: Model, new: bool) -> List[Block]:
+    def _off(self, v: dict, m: Model, new: bool) -> List[Block]:
         """``new``: nothing is wrong, so it says what the radar is. Else: why it is off."""
-        out = [parts.text("what", INTRO.format(to=to))] if new else \
+        out = [parts.text("what", INTRO)] if new else \
             [_word(str(v.get("headline", ""))), *self.trouble(v)]
         if v.get("can"):
             out += _rows(m, self._row(m, "on"))
+        if v.get("hint"):
+            out.append(parts.text("hint", str(v["hint"])))
         if v.get("state") != "not_installed":
             return out + _small_print()
         place = str(v.get("place") or "")
@@ -96,23 +120,56 @@ class MotionPanel(RadioPart):
         ago = number(pulse.get("moved"))
         small = NEVER if pulse and now == "still" and ago is None else small.format(
             t=_lasted(ago or 0))
+        if now == "paused" and pulse:           # by a scan, or the box is carried
+            small = str(v.get("headline") or "").removeprefix("Paused ") or small
         if moves and number(pulse.get("lasts"), 0) >= LONG_S:
             note = NOT_TRUE
-        if self.hour:
-            values = _sixty(v.get("hour"), 100)
-            note = _hour_in_words(values)
+        series = _sixty(pulse.get("series"), 1)
+        if self.show == "sonar":
+            picture = _sonar(v, pulse, self._turn)
+        elif self.show == "minute":
+            picture = _curve(series, False, self._turn)
         else:
-            values = _sixty(pulse.get("series"), 1)
-        busy = "A scan is running" if now == "paused" else ""
-        return [_word(word, small, room=True, bright=moves),
-                _curve(values, self.hour, self._turn), parts.text("note", note),
-                *_rows(m, self._row(m, "anew", busy=busy), self._row(m, "off")),
+            series_h = _sixty(v.get("hour"), 100)
+            picture, note = _curve(series_h, True, self._turn), _hour_in_words(series_h)
+        busy = "It is paused" if now == "paused" else ""
+        where = str(v.get("where") or "") if moves else ""
+        hint = str(v.get("hint") or "")
+        return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
+                picture, parts.text("note", note),
+                _where(where or _helping(v)),
+                *_rows(m, self._row(m, "look", busy=busy), self._row(m, "anew", busy=busy),
+                       self._row(m, "off")),
+                *([parts.text("hint", hint)] if hint else []),
                 parts.text("fitted", FITTED[v.get("fitted") is True]),
-                *_small_print(), parts.text("curve-is", CURVE_IS)]
+                *_small_print(), parts.text("picture-is", PICTURE_IS[self.show])]
+
+    def _round(self, v: dict, m: Model, pulse: dict, clock: Clock) -> List[Block]:
+        """Somebody holds the box in his hands and turns round with it."""
+        step, quick = _step(v), pulse.get("round")
+        quick = quick if isinstance(quick, dict) else {}
+        word, small = ROUND[step]
+        said = str(v["round"].get("say") or "")
+        if step in ("done", "failed"):
+            return [_word(word, small), *([parts.text("say", said)] if said else []),
+                    *_rows(m, self._row(m, "close"), self._row(m, "look"))]
+        return [_word(word, small, room=True), _turning(self._smooth(quick, clock.t), v),
+                *_rows(m, self._row(m, "stop")), *([parts.text("say", said)] if said else [])]
+
+    def _smooth(self, quick: dict, t: float) -> dict:
+        """The box says where the mark is about once a second; between two answers it goes on as
+        fast as it has to, for a second and a half at most."""
+        angle, turn = number(quick.get("angle")), quick.get("turn")
+        if angle is None or turn not in (1, 2):
+            return quick
+        if (angle, turn) != self._mark[:2]:
+            self._mark = (angle, turn, t)
+        gone = min(1.5, max(0.0, t - self._mark[2])) * 360 / sonar.TURN_S
+        return {**quick, "angle": min(359.0, max(0.0, angle + (gone if turn == 1 else -gone)))}
 
     # --- the keys -----------------------------------------------------------------
     def _turn(self, app) -> None:
-        self.hour = not self.hour
+        self.show = PICTURES[(PICTURES.index(self.show) + 1) % len(PICTURES)]
 
     def _row(self, m: Model, name: str, busy: str = "") -> Block:
         """``busy``: why it cannot be used now."""
@@ -149,9 +206,29 @@ def _small_print() -> List[Block]:
     return [parts.text(name, words) for name, words in SMALL_PRINT]
 
 
-def _word(word: str, small: str = "", *, room: bool = False, bright: bool = False) -> Block:
+def _step(v: dict) -> str:
+    """The step of "Look round", "" when nobody turns round."""
+    step = v["round"].get("step") if isinstance(v.get("round"), dict) else ""
+    return step if step in ROUND else ""
+
+
+def _helping(v: dict) -> str:
+    """Who helps, for the time in which nothing moves."""
+    found, using = number(v.get("found"), 0), number(v.get("using"), 0)
+    return f"{using:.0f} of {found:.0f} devices help." if found > 1 else "Only the router is heard."
+
+
+def _where(words: str) -> Block:
+    """Always two lines high: it changes while a row below it is being held."""
+    return replace(parts.text("where", words, limit=2), height=33, rows=())
+
+
+def _word(word: str, small: str = "", *, room: bool = False, bright: bool = False,
+          level: Optional[float] = -1.0) -> Block:
     """The one thing to know, as large as it fits; a long one takes two lines. ``room``: keep the
-    room for ``small`` also without it. ``bright``: filled with cyan."""
+    room for ``small`` also without it. ``bright``: filled with green. ``level``: how much moves, as
+    a bar with a mark at the limit (0.4); None: not measured, below 0: no bar."""
+    barred = level is None or level >= 0
     size = size_for(word, w.INNER, "title", (20, 18, 17, 16, 15, 14))
     lines: Sequence[str] = (word,)
     if text_width(word, "title", size) > w.INNER:
@@ -162,18 +239,53 @@ def _word(word: str, small: str = "", *, room: bool = False, bright: bool = Fals
     def paint(c: Canvas, box, look: Look) -> None:
         x0, y0, _, y1 = box
         if bright:
-            c.rect(box, fill=CYAN, radius=5)
+            c.rect(box, fill=OK, radius=5)
         else:
             w.card(c, box)
+        if barred:
+            _bar(c, (x0 + w.PAD, y1 - 7, x0 + w.PAD + w.INNER, y1 - 4), level, bright)
+            y1 -= 5
         c.lines(x0 + w.PAD, y0 + 20, lines, width=w.INNER, step=step, face="title", size=size,
                 colour=BG if bright else INK)
         c.text(x0 + w.PAD, y1 - 7, small, width=w.INNER, face="strong",
                colour=BG if bright else DIM)
-    return Block("word", 28 + step * (len(lines) - 1) + (15 if small or room else 0), paint)
+    return Block("word", 28 + step * (len(lines) - 1) + (15 if small or room else 0)
+                 + (5 if barred else 0), paint)
+
+
+def _bar(c: Canvas, box, level: Optional[float], bright: bool) -> None:
+    x0, y0, x1, y1 = box
+    c.rect(box, fill=mix(OK, BG, .3) if bright else LINE)
+    c.rect((x0, y0, x0 + round((x1 - x0) * min(1.0, level or 0.0)), y1), fill=BG if bright else OK)
+    at = x0 + round((x1 - x0) * .4)
+    c.rect((at, y0 - 1, at + 1, y1 + 1), fill=INK)
+
+
+SONAR, MARK = 72, 78                            # pixels across, so that they are on the first screen
+
+
+def _sonar(v: dict, pulse: dict, turn) -> Block:
+    def paint(c: Canvas, box, look: Look) -> None:
+        back = w.card(c, box, focused=look.focused)
+        sonar.paint(c, (box[0] + box[2] - SONAR) // 2, box[1] + 1, SONAR, v, pulse, back)
+    return Block("curve", SONAR + 2, paint, on_ok=turn, ok="1 min")
+
+
+def _turning(quick: dict, v: dict) -> Block:
+    left = number(quick.get("left"))
+
+    def paint(c: Canvas, box, look: Look) -> None:
+        back = w.card(c, box)
+        x, y = (box[0] + box[2] - MARK) // 2, box[1] + 1
+        sonar.turning(c, x, y, MARK, quick, v, back)
+        if left is not None:
+            c.text(x + MARK // 2 - 20, y + MARK // 2 + 7, f"{math.ceil(left)}", width=40, face="title", size=20,
+                   align="center")
+    return Block("turning", MARK + 2, paint)
 
 
 def _curve(values: Sequence[Optional[float]], hour: bool, turn) -> Block:
-    """The last minute as a curve, or the last hour as columns, on 120 x 35 pixels: two for each
+    """The last minute as a curve, or the last hour as columns, on 120 x 34 pixels: two for each
     of the 60 values. What was not measured stays a gap."""
     def paint(c: Canvas, box, look: Look) -> None:
         x0, y0, x1, y1 = box
@@ -182,12 +294,12 @@ def _curve(values: Sequence[Optional[float]], hour: bool, turn) -> Block:
         if hour:
             _columns(c, plot, values)
         else:                                   # the engine puts the limit at 0.4
-            w.graph(c, plot, [x for x in values for _ in (0, 1)], CYAN, mark=.4)
+            w.graph(c, plot, [x for x in values for _ in (0, 1)], OK, mark=.4)
             c.line([(plot[0], plot[3]), (plot[2] - 1, plot[3])], LINE)
         c.text(x0 + w.PAD, y1 - 4, "1 h ago" if hour else "1 min ago", width=60, size=10,
                colour=MUTED)
         c.text(x1 - w.PAD - 40, y1 - 4, "now", width=40, size=10, colour=MUTED, align="right")
-    return Block("curve", 52, paint, on_ok=turn, ok="1 min" if hour else "1 hour")
+    return Block("curve", 51, paint, on_ok=turn, ok="sonar" if hour else "1 hour")
 
 
 def _columns(c: Canvas, plot, values: Sequence[Optional[float]]) -> None:
@@ -198,7 +310,7 @@ def _columns(c: Canvas, plot, values: Sequence[Optional[float]]) -> None:
         if share is not None:
             c.rect((x, y1, x + 2, y1 + 1), fill=LINE)
         if share:
-            c.rect((x, y1 - max(3, round((y1 - y0) * share)), x + 2, y1), fill=CYAN)
+            c.rect((x, y1 - max(3, round((y1 - y0) * share)), x + 2, y1), fill=OK)
 
 
 # --------------------------------------------------------------------------- #

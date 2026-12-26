@@ -1808,9 +1808,13 @@ def create_app(core_config: Optional[Config] = None,
         if not isinstance(args, dict):
             return JSONResponse({"ok": False, "words": "That request was damaged."},
                                 status_code=400)
+        quick = key == "motion" and verb == "heading"      # a phone in a hand, twice a second
+        if quick:                              # whose phone it is says the connection, not the page
+            args["ip"] = "" if request.scope.get(FORWARDED) else _address(request)
         said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,
                                        f"dashboard {user}")
-        log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
+        if not quick:
+            log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
         return JSONResponse({"ok": said.ok, "words": said.words, "data": said.data})
 
     # --- interfaces (read-only live panel + mode-assignment control) ------

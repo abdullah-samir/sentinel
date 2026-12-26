@@ -8,6 +8,7 @@
   var R = window.Radio;
   if (!R) return;
   var el, f = {}, words, v = {}, quick = null, open = "", what = "people", most = 3, cells = {}, busy = false;
+  var closed = { round: false, teach: false };   /* here; the box may still show it for a moment */
 
   function show(e, yes) { if (e) e.hidden = !yes; }
   function round() { return v.round && typeof v.round === "object" ? v.round : null; }
@@ -28,6 +29,7 @@
   }
   function close() {
     var was = open;
+    closed[was] = true;
     if (was === "round" && round()) R.ask("motion", "round_stop", {}, true);
     if (was === "teach" && teach()) R.ask("motion", "teach_stop", {}, true);
     v = Object.assign({}, v, was === "round" ? { round: null } : { teach: null });
@@ -124,12 +126,14 @@
     },
     view: function (view) {
       if (!el) return;
-      var before = v, on = ["begins", "still", "moving", "unsure", "paused"].indexOf(view.now) >= 0;
       v = view;
-      if (!on) { set(""); return; }
-      /* begun at the panel or on another phone: this page follows, once */
-      if (round() && !(before.round) && !open) set("round");
-      else if (teach() && !(before.teach) && !open) set("teach");
+      if (["begins", "still", "moving", "unsure", "paused"].indexOf(v.now) < 0) { set(""); return; }
+      var r = round(), t = teach();
+      if (!r) closed.round = false;
+      if (!t) closed.teach = false;
+      /* begun at the panel or on another phone: this page follows */
+      if (!open && r && !closed.round && ["ready", "first", "second"].indexOf(r.step) >= 0) set("round");
+      else if (!open && t && !closed.teach && ["walk", "rest"].indexOf(t.step) >= 0) set("teach");
       draw();
     },
     pulse: function (p) { if (!el) return; quick = p; if (open) draw(); }

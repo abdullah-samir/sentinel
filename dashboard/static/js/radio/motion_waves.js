@@ -53,15 +53,18 @@
     /* --- the lanes ----------------------------------------------------------------------------------- */
     function used() { return scene.points.filter(function (q) { return q.used; }); }
     function lane(i, many) { var wide = (W - 2 * SIDE) / many; return [SIDE + wide * (i + .5), wide]; }
+    function slab(x, y, least, a, b, alpha) {    /* as wide as the line was disturbed: at the top now, at the foot a moment before */
+      a = Math.max(least, Math.min(x, a)); b = Math.max(least, Math.min(x, b)); p.globalAlpha = alpha;
+      p.beginPath(); p.moveTo(x - a, y); p.lineTo(x + a, y); p.lineTo(x + b, y + 4.2); p.lineTo(x - b, y + 4.2); p.closePath(); p.fill();
+    }
     function across(rows, k, y, points) {
       var row = rows[k], older = rows[k + 1];
       if (!Array.isArray(row)) return;
       points.forEach(function (q, i) {
-        var v = row[q.at], w = Array.isArray(older) ? older[q.at] : null, l = lane(i, points.length), a, b;
+        var v = row[q.at], w = Array.isArray(older) ? older[q.at] : null, l = lane(i, points.length);
         if (typeof v !== "number") return;
-        a = Math.max(1, .42 * l[1] * Math.min(1, v)); b = typeof w === "number" ? Math.max(1, .42 * l[1] * Math.min(1, w)) : a;
-        p.fillStyle = D.tone(v); p.globalAlpha = .5 + .5 * Math.min(1, 1.6 * v);
-        p.beginPath(); p.moveTo(l[0] - a, y); p.lineTo(l[0] + a, y); p.lineTo(l[0] + b, y + 4.3); p.lineTo(l[0] - b, y + 4.3); p.closePath(); p.fill();
+        v = Math.min(1, v); w = typeof w === "number" ? w : v; p.fillStyle = D.tone(.85 * v);
+        slab(l[0], y, .06 * l[1], .5 * l[1] * v, .5 * l[1] * w, .3 + .2 * v); slab(l[0], y, 1, .22 * l[1] * v, .22 * l[1] * w, .95);
       });
       p.globalAlpha = 1;
     }

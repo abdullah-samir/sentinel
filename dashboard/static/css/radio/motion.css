@@ -50,7 +50,7 @@
 .mo-ends{display:flex;white-space:nowrap;justify-content:space-between;gap:8px;margin:4px 0 0;font-size:12px;color:var(--muted)}
 .mo-ends .mo-above{white-space:normal;text-align:center} noscript .mo-say{margin-top:10px}
 .mo-hour .mo-plot{height:56px} .mo-hour .mo-say{margin-top:6px}
-#radio-motion>.mo-say{margin-top:12px} #radio-motion .r-note{max-width:900px}
+#radio-motion>.mo-say,#radio-motion>.mo-hint{margin-top:12px} #radio-motion .r-note{max-width:900px}
 
 /* --- the last hour of every line, and all devices ------------------------------------------------ */
 .mo-hours{position:relative;padding:14px 16px;border-radius:var(--r-lg);background:var(--deep)}
