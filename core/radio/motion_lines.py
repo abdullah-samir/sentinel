@@ -1,0 +1,360 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Movement radar: who is around, and how much each one's waves change.
+
+The board numbers everybody it hears on its channel and says four times a second how much the
+waves of each one changed. Here a number becomes a *line* from the box to that device. Everybody
+joins by himself as soon as he is heard, and leaves after ten silent minutes. Nothing has to be
+scanned, chosen or placed.
+
+* ``router``: the access point that the box is connected to.
+* ``fixed``: a device or access point of the own network that stands somewhere.
+* ``phone``: a phone, tablet or laptop of the own network. It is a dot that may move, no line.
+* ``light``: a sender of another network. The board keeps the address of its devices to itself, so
+  it has no name but a number that ends with the run; it is only listened to.
+
+What a device is, the address book says, or its made-up address, or its own strength over minutes:
+who keeps it stands somewhere, who does not is carried.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from core.device_kinds import called
+from core.oui import is_private_mac
+from core.radio import motion_math as maths, protocol
+from core.radio.known import Device, Home, Known
+
+ROUTER = "router"                          # the key of the line to the own access point
+LEAVE_S = 600.0                            # so long silent, and it is not shown any more
+SHOWN_S = 3.0                              # so long silent, and its line is "not measured"
+TOP = 3.0                                  # a share of 1 is three times the limit
+EDGE = 1 / TOP                             # ... so this share is the limit
+NEAR, FAR, SLACK = -55, -72, 2             # dBm: the three rings, and how firmly one stays in his
+STEADY_S = 180                             # seconds of strength that tell standing from carried
+STEADY, UNSTEADY = 6, 12                   # dB between its weak and its strong tenth in that time
+LYING, CARRIED = 5, 9                      # the same in ten seconds: it lies still, is carried
+WAVE_MS, WAVES_KEPT = 250, 240             # the flow of the shares: one minute
+CARRIED_KINDS = frozenset({"phone", "computer"})
+
+
+@dataclass
+class Line:
+    """One device and its waves. Times are steady seconds."""
+    key: str                               # short, for the page; never an address
+    ident: str                             # the device's key in the address book, or its address
+    since: float
+    number: Optional[int] = None           # the board's; None: only the router's old lines
+    name: str = ""
+    kind: str = "fixed"                    # "router", "fixed", "phone", "light"
+    ip: str = ""                           # "" when nobody knows it, or it is not ours
+    room: str = ""                         # where its owner says it stands
+    point: bool = False                    # an access point: it answers no ping of ours
+    on: bool = True                        # switched off by hand: neither asked nor counted
+    heard: float = 0.0
+    got: Deque[int] = field(default_factory=lambda: deque(maxlen=12))      # samples, 3 s
+    share: Optional[float] = None          # now
+    ring: Optional[int] = None             # 1 near, 2 middle, 3 far
+    rssi: Optional[int] = None             # the middle of the last ten seconds
+    seconds: maths.Seconds = field(default_factory=lambda: maths.Seconds(maths.LINE_ENOUGH))
+    fit: maths.Fit = field(default_factory=maths.Fit)
+    judge: maths.Judge = field(default_factory=maths.Judge)
+    hour: maths.Hour = field(default_factory=maths.Hour)
+    values: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))  # in limits
+    strengths: Deque[int] = field(default_factory=lambda: deque(maxlen=STEADY_S))
+    gain: float = 1.0                      # by its most sensitive carriers (motion_shape)
+
+    @property
+    def samples(self) -> float:
+        """A second, over the last three."""
+        return round(4 * sum(self.got) / len(self.got), 1) if self.got else 0.0
+
+    @property
+    def level(self) -> Optional[float]:
+        """Of the last whole second, in limits. None: not measured."""
+        return self.values[-1] if self.values else None
+
+    @property
+    def counts(self) -> bool:
+        """Does it say something about the place? Not when it is itself carried about, and not
+        when it was switched off."""
+        return self.on and self.kind != "phone" and self.steady() is not False
+
+    def steady(self) -> Optional[bool]:
+        """Has it kept its strength for minutes? None: not known, or between the two."""
+        if len(self.strengths) < STEADY_S // 2:
+            return None
+        s = sorted(self.strengths)
+        apart = s[9 * len(s) // 10] - s[len(s) // 10]
+        return True if apart <= STEADY else False if apart > UNSTEADY else None
+
+    def carried(self) -> Optional[bool]:
+        """Is it being carried about now? By its strength in the last ten seconds, which hardly
+        changes while it lies still. None: too little heard, or between the two."""
+        last = sorted(list(self.strengths)[-10:])
+        if len(last) < 8:
+            return None
+        apart = last[-2] - last[1]
+        return True if apart >= CARRIED else False if apart <= LYING else None
+
+    def take(self, wave: protocol.Wave, at: float) -> List[tuple]:
+        """A new line of the board. Gives the seconds that have ended."""
+        self.got.append(wave.samples)
+        if wave.samples:
+            self.heard = at
+        enough = self.samples >= maths.LINE_ENOUGH and (
+            wave.score > 0 or self.samples >= maths.BOARD_MIN)
+        score = min(1000, round(wave.score * self.gain))
+        self.share = min(1.0, score / self.fit.limit / TOP) if enough else None
+        return self.seconds.line(at, score, wave.samples, wave.rssi)
+
+    def second(self, value: Optional[float], rssi: Optional[int]) -> None:
+        limit = self.fit.limit
+        self.values.append(None if value is None else value / limit)
+        moving = self.judge.second(value, limit)
+        self.hour.second(None if value is None or moving is None else moving and value > limit)
+        self.fit.second(value, rssi)
+        if rssi is not None:
+            self.strengths.append(rssi)
+            last = sorted(list(self.strengths)[-10:])
+            self.rssi = last[len(last) // 2]
+            self._to_ring(self.rssi)
+
+    def _to_ring(self, rssi: int) -> None:
+        """A device at the edge of two rings must not jump to and fro."""
+        ring = 1 if rssi >= NEAR else 3 if rssi < FAR else 2
+        if self.ring is None:
+            self.ring = ring
+        elif ring != self.ring:
+            edge = NEAR if 1 in (ring, self.ring) else FAR
+            if abs(rssi - edge) >= SLACK or abs(ring - self.ring) == 2:
+                self.ring = ring
+
+
+class Rows:
+    """The flow of the shares: a row for every quarter of a second, the newest first. As in
+    ``core.radio.flow`` it only grows at the front, with one exception: when somebody joins or
+    leaves, the columns are others. Then all rows are new, and the number jumps so far that every
+    reader takes them all."""
+
+    def __init__(self) -> None:
+        self._order: Tuple[str, ...] = ()
+        self._rows: Deque[Dict[str, float]] = deque(maxlen=WAVES_KEPT)
+        self._ahead = 0
+        self._n = 0
+        self._shown: Optional[dict] = None
+
+    def add(self, shares: Mapping[str, Optional[float]], at: float) -> None:
+        n = int(at * 1000 / WAVE_MS + 1e-6)
+        if n <= self._n and self._rows:
+            n = self._n + 1 if self._n - n < 2 else self._n        # a bit early: the next slot
+        if n == self._n and self._rows:
+            return
+        for _ in range(min(n - self._n - 1, WAVES_KEPT) if self._rows else 0):
+            self._rows.appendleft({})
+        self._rows.appendleft({k: round(v, 2) for k, v in shares.items() if v is not None})
+        self._n, self._shown = n, None
+
+    def shown(self, order: Sequence[str]) -> dict:
+        if tuple(order) != self._order:
+            self._ahead += WAVES_KEPT + 1 if self._order else 0
+            self._order, self._shown = tuple(order), None
+        if self._shown is None:
+            self._shown = {"n": self._n + self._ahead, "ms": WAVE_MS,
+                           "rows": [[row.get(k) for k in order] for row in self._rows]}
+        return self._shown
+
+
+class Lines:
+    """Everybody who is heard now. In memory only; it begins empty with every run."""
+
+    def __init__(self, bssid: str = "", maker: Callable[[str], str] = lambda mac: "") -> None:
+        self.bssid = bssid                 # whose line is the router's
+        self.all: Dict[str, Line] = {}
+        self.rows = Rows()
+        self.many = False                  # does the board tell the lines of everybody?
+        self.off: set = set()              # idents that somebody has switched off
+        self._maker = maker                # who made a device that no scan has seen
+        self._by_number: Dict[int, str] = {}
+        self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
+        self._count = {"d": 0, "p": 0, "n": 0}                 # keys that were given out
+
+    # --- who is there -----------------------------------------------------------
+    def router(self, at: float, name: str, ip: str, rssi: Optional[int] = None) -> Line:
+        line = self.all.get(ROUTER)
+        if line is None:
+            line = self.all[ROUTER] = Line(ROUTER, ROUTER, at, kind="router", point=True,
+                                           heard=at)
+        line.name, line.ip = name, ip
+        if line.rssi is None and rssi is not None:
+            line._to_ring(rssi)
+        return line
+
+    def moved_on(self, bssid: str) -> None:
+        """The box is on another access point now. What was known of the old one counts no
+        more; all others are where they were."""
+        self.bssid = bssid
+        self.all.pop(ROUTER, None)
+        self._by_number = {n: k for n, k in self._by_number.items() if k != ROUTER}
+        self._rows_of.clear()
+
+    def who(self, said: protocol.Who, book: Known, home: Home, names: Mapping[str, str],
+            at: float) -> None:
+        """The board says who has which number. ``names``: of the networks, by the address of
+        their access point. A list may come in several parts, so who is missing is not gone."""
+        for row in said.rows:
+            before = self._rows_of.get(row.number)
+            if before is not None and (before.mac, before.point, before.own) != (
+                    row.mac, row.point, row.own):
+                self._by_number.pop(row.number, None)          # it is somebody else's now
+            self._rows_of[row.number] = row
+            if row.mac and row.mac in home.own:
+                continue                                       # the Pi itself
+            key = self._join(row, book, home, names, at)
+            for number, k in list(self._by_number.items()):
+                if k == key and number != row.number:
+                    del self._by_number[number]                # it has got a new number
+            self._by_number[row.number] = key
+            self.all[key].number = row.number
+        for key, line in list(self.all.items()):
+            if line.number is not None and self._by_number.get(line.number) != key:
+                line.number = None
+                if line.kind == "light":
+                    del self.all[key]                          # nobody can find it again
+
+    def _join(self, row: protocol.Sender, book: Known, home: Home, names: Mapping[str, str],
+              at: float) -> str:
+        if row.mac and row.mac == self.bssid:
+            self.all.setdefault(ROUTER, Line(ROUTER, ROUTER, at, kind="router", point=True,
+                                             heard=at))
+            return ROUTER
+        if not row.mac or not self._ours(row, home):
+            return self._stranger(row, names, at)
+        d = None if row.ap else book.exact(row.mac)
+        ident = d.key if d else row.mac.lower()
+        line = next((x for x in self.all.values() if x.ident == ident), None)
+        if line is None:
+            phone = not row.ap and self._carried(d, row.mac, None)
+            line = self._new("p" if phone else "d", ident, at)
+            line.kind, line.on = "phone" if phone else "fixed", ident not in self.off
+            line.name = self._name(row, d, names, phone, int(line.key[1:]))
+        elif d is not None and not (d.kind == "phone" and not d.named):
+            line.name = d.name
+        line.point = row.ap
+        if not row.ap:
+            line.kind = "phone" if self._carried(d, row.mac, line.steady()) else "fixed"
+            line.room = d.place if d else ""
+            if d is not None and d.ip and d.here is not False:
+                line.ip = d.ip
+        return line.key
+
+    def _ours(self, row: protocol.Sender, home: Home) -> bool:
+        if row.ap:
+            return row.own or home.is_own(row.mac)
+        return row.own or self._by_number.get(row.point or -1) == ROUTER
+
+    def _stranger(self, row: protocol.Sender, names: Mapping[str, str], at: float) -> str:
+        ident = f"n{row.number}"
+        line = self.all.get(self._by_number.get(row.number, "")) or next(
+            (x for x in self.all.values() if x.ident == ident), None)
+        if line is None or line.kind != "light":
+            line = self._new("n", ident, at)
+            line.kind = "light"
+        line.point = row.ap
+        line.name = names.get(row.mac, "") if row.ap and row.mac else ""
+        line.name = line.name or f"Light {line.key[1:]}"
+        return line.key
+
+    def _new(self, letter: str, ident: str, at: float) -> Line:
+        self._count[letter] += 1
+        key = f"{letter}{self._count[letter]}"
+        line = self.all[key] = Line(key, ident, at, heard=at)
+        return line
+
+    @staticmethod
+    def _carried(d: Optional[Device], mac: str, steady: Optional[bool]) -> bool:
+        """Is it something that people carry about?"""
+        kind = d.kind if d else "unknown"
+        if kind == "phone":
+            return True
+        if kind == "computer":
+            return not steady                                  # else it stands on a desk
+        if kind == "unknown":
+            return steady is False or is_private_mac(mac) and steady is not True
+        return False
+
+    def _name(self, row: protocol.Sender, d: Optional[Device], names: Mapping[str, str],
+              phone: bool, number: int) -> str:
+        if row.ap:
+            return names.get(row.mac, "") or "Access point"
+        if d is not None and (d.named or d.name != called(d.kind, d.vendor) or not phone):
+            return d.name
+        maker = "" if is_private_mac(row.mac) else self._maker(row.mac)
+        if phone and not maker:
+            return f"Phone {number}"
+        return f"{called('unknown', maker)} {number}" if maker else f"Device {number}"
+
+    def leave(self, at: float) -> List[str]:
+        gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]
+        for key in gone:
+            number = self.all.pop(key).number
+            if number is not None:
+                self._by_number.pop(number, None)
+                self._rows_of.pop(number, None)
+        return gone
+
+    def order(self) -> List[str]:
+        """The router first, then as they came."""
+        return sorted(self.all, key=lambda k: (k != ROUTER, self.all[k].since, len(k), k))
+
+    def with_number(self, number: int) -> Optional[Line]:
+        return self.all.get(self._by_number.get(number, ""))
+
+    # --- what the board says ------------------------------------------------------
+    def waves(self, said: protocol.Waves, at: float) -> List[Tuple[Line, int, Optional[float]]]:
+        """Its line about everybody. Gives the seconds that have ended: ``(line, second,
+        value)``. Not everybody is in every line: they take turns when they do not all fit."""
+        self.many, out = True, []
+        for wave in said.rows:
+            line = self.with_number(wave.number)
+            if line is not None:
+                out += self._done(line, line.take(wave, at))
+        return out
+
+    def router_only(self, said: protocol.Motion, at: float
+                    ) -> List[Tuple[Line, int, Optional[float]]]:
+        """The addition measures one access point only: that one is the picture. Where it tells
+        everybody's lines, the router's is among them."""
+        line = self.all.get(ROUTER)
+        if line is None or self.many and line.number is not None:
+            return []
+        return self._done(line, line.take(
+            protocol.Wave(0, said.score, said.samples, said.rssi), at))
+
+    def until(self, at: float) -> List[Tuple[Line, int, Optional[float]]]:
+        """The same when nothing was said: a silent board must not look like calm air."""
+        out = []
+        for line in self.all.values():
+            out += self._done(line, line.seconds.until(at))
+            if at - line.heard > SHOWN_S:
+                line.share = None
+        return out
+
+    @staticmethod
+    def _done(line: Line, seconds: list) -> list:
+        for _, value, rssi in seconds:
+            line.second(value, rssi)
+        return [(line, second, value) for second, value, _ in seconds]
+
+    def note(self, at: float) -> None:
+        """One more row for the picture."""
+        self.rows.add({k: x.share for k, x in self.all.items() if x.on}, at)
+
+    # --- what they say about the place ----------------------------------------------
+    def telling(self) -> List[Line]:
+        """The lines that were measured now and stand somewhere."""
+        return [x for x in self.all.values() if x.counts and x.share is not None]
+
+
+__all__ = ["EDGE", "Line", "Lines", "ROUTER", "TOP"]

@@ -6,6 +6,7 @@ A file that cannot be read counts as not there: then the defaults hold.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
@@ -30,10 +31,19 @@ class Settings:
     # What the owner has answered to "is this access point yours?": addresses
     mine: Tuple[str, ...] = ()
     not_mine: Tuple[str, ...] = ()
+    # Devices that the movement radar never pings: addresses, 192.0.2.7 or 02:00:00:00:00:01
+    leave_alone: Tuple[str, ...] = ()
 
 
 def path(config) -> Path:
     return files.folder(config) / "settings.json"
+
+
+def _is_ip(text: str) -> bool:
+    try:
+        return str(ipaddress.ip_address(text)) == text
+    except ValueError:
+        return False
 
 
 def _valid(name: str, value: Any) -> bool:
@@ -42,6 +52,9 @@ def _valid(name: str, value: Any) -> bool:
     if name in ("mine", "not_mine"):
         return isinstance(value, (list, tuple)) and len(value) <= 64 and all(
             isinstance(v, str) and mac_key(v) == v for v in value)
+    if name == "leave_alone":
+        return isinstance(value, (list, tuple)) and len(value) <= 64 and all(
+            isinstance(v, str) and (mac_key(v) == v != "" or _is_ip(v)) for v in value)
     if name == "quiet_hours":
         # The same beginning and end would be no time at all, not the whole day.
         return isinstance(value, str) and (not value or bool(
