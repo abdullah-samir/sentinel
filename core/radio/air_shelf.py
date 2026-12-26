@@ -68,10 +68,11 @@ class Shelf:
         """The recording is over. It goes to the disk from here on."""
         tape, self.tape = self.tape, None
         contents = tape.contents(self.box.mono(), note, air)
-        self.items.insert(0, {
+        # a new list each time: the one before may just be on its way to a page
+        self.items = [{
             "id": tape.id, "name": tape.name, "at": contents["at"],
             "seconds": round(contents["seconds"]), "state": "studying", "line": "",
-            "level": "none", "adapter": air is not None, "bytes": 0})
+            "level": "none", "adapter": air is not None, "bytes": 0}, *self.items]
         if len(tape.rows) < FEWEST:
             self._spoil(tape.id, " ".join(filter(None, (air_words.NOTHING_HEARD, note))))
         else:
@@ -134,7 +135,7 @@ class Shelf:
         if error is not None:
             log.warning("the recordings of the air cannot be listed: %s", error)
         mine = {x["id"] for x in self.items}
-        self.items += [x for x in result or () if x["id"] not in mine]
+        self.items = self.items + [x for x in result or () if x["id"] not in mine]
 
     def _saved(self, id_: str, size: Any, error: Optional[Exception]) -> None:
         self._unsaved.pop(id_, None)
@@ -146,7 +147,7 @@ class Shelf:
 
     def _studied(self, id_: str, result: Any, error: Optional[Exception]) -> None:
         if self._item(id_) is None:                    # deleted meanwhile
-            air_record.tidy(self.box.config)
+            air_record.forget_study(self.box.config, id_)
         elif error is not None:
             log.warning("a recording of the air could not be studied: %s", error)
             self._spoil(id_, air_words.NOT_STUDIED)

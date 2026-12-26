@@ -59,6 +59,21 @@ class Repeat:
     usual: float = 0.0                     # rounds in which chance alone would have been there
 
 
+def reach(looks: Looks) -> Optional[Tuple[float, float]]:
+    """The shortest and the longest period that these looks can show; None: they show none."""
+    times = [ms / 1000 for ms, *_ in looks.single]
+    if len(times) < FEWEST:
+        return None
+    each = median(b - a for a, b in zip(times, times[1:]))
+    shortest, longest = _limits(times[-1] - times[0], each)
+    return (shortest, longest) if shortest < longest else None
+
+
+def _limits(length: float, each: float) -> Tuple[float, float]:
+    """``each``: seconds from look to look. What is quicker than three of them melts together."""
+    return max(SHORTEST, 3.2 * each), min(LONGEST, length / ROUNDS)
+
+
 def find(looks: Looks, seed: int = 1) -> List[Repeat]:
     """The surest first. Works on single looks only: a whole sweep of ten passes lasts too
     long to say when something began."""
@@ -121,8 +136,7 @@ def _best(rows: Sequence[_Row], busy: Sequence[bool],
     if len(starts) < ROUNDS:
         return None
     length = rows[-1][0] - rows[0][0]
-    longest = min(LONGEST, length / ROUNDS)
-    shortest = max(SHORTEST, 3.2 * each)       # what is quicker melts together
+    shortest, longest = _limits(length, each)
     best: Optional[Tuple[Repeat, float]] = None
     for lag in _lags(starts, shortest, longest, length):
         every = _refined(starts, lag, length)

@@ -248,9 +248,13 @@ class Near:
         self._keep(self.box.mono())
 
     def done(self) -> Optional[dict]:
-        """The recording is over: what was heard beside it."""
-        if self._heard and self._beside:
-            self._hand_out(self.box.mono())
+        """The recording is over: what was heard beside it. This also runs after a mistake in the
+        part, so nothing in it may keep the adapter from going back."""
+        try:
+            if self._heard and self._beside:
+                self._hand_out(self.box.mono())
+        except Exception:  # noqa: BLE001 - only the last moments are missing then
+            log.exception("radio: the last moments beside a recording are lost")
         got, self._beside = self._beside, None
         self._keep(self.box.mono())
         return got.contents() if got else None

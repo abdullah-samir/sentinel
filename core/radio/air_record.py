@@ -287,11 +287,12 @@ def keep_study(config, id_: str, study: dict) -> None:
 
 
 def rename(config, id_: Any, name: Any) -> bool:
-    """False when there is no such recording. ``OSError`` when it cannot be written."""
+    """False when there is no such recording. ``OSError`` when it cannot be written. The engine
+    calls this, so it does not wait for the card: a power cut right now costs the new name."""
     if not valid_id(id_) or not _file(config, id_, "json.gz").is_file():
         return False
     about = {**_about(config, id_), "v": VERSION, "name": protocol.text(name, NAME_MAX)}
-    files.write_json(_file(config, id_, "about.json"), about, durable=True)
+    files.write_json(_file(config, id_, "about.json"), about)
     return True
 
 
@@ -306,8 +307,14 @@ def delete(config, id_: Any) -> bool:
     return gone
 
 
+def forget_study(config, id_: str) -> None:
+    """A study that came to its end just when its recording was deleted."""
+    files.unlink(_file(config, id_, "study.json"))
+
+
 def tidy(config) -> None:
-    """What a power cut or a deletion in the middle of a study has left behind."""
+    """What a power cut has left behind. Only at the start: it also takes away a file that is
+    being written."""
     there = set(_ids(config))
     try:
         names = os.listdir(folder(config))

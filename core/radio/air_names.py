@@ -180,6 +180,8 @@ def _edges(looks: Looks, x: Name) -> Name:
         return x
     # the window that is judged still holds rows from after its end: the median would be low
     level_then = max(usual) if x["kind"] == "full" else median(usual)
+    if not level_then:                     # mostly nothing there: nobody can say how far it goes
+        return x
     calls = x["kind"] in ("wifi", "beacons") and level_then < STRONG
     need, most = STILL * level_then, min(1.0, OTHER * level_then)
     if calls:

@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from core.radio import air_changes, air_names, air_range, air_record, air_repeats, air_story
 from core.radio.air_looks import Looks
+from core.radio.air_rules import OWN_MUCH
 
 BUSY = .2                                  # a second counts as busy from this share of looks on
 PART = 5                                   # seconds: parts that are held against each other
@@ -45,15 +46,30 @@ def study(recording: Dict[str, Any]) -> Dict[str, Any]:
     events = [{"ms": 1000 * c.second, "lo": 2400 + c.lo, "hi": 2400 + c.hi,
                "before": round(c.before, 3), "after": round(c.after, 3)}
               for c in air_changes.find(looks)]
+    reach = air_repeats.reach(looks)
     out = {"v": air_record.VERSION, "id": recording["id"], "busy": _busy(looks), "names": names,
-           "full": full, "repeats": repeats, "events": events,
+           "full": full, "band": _band(looks, full, recording["own"]),
+           "repeats": repeats, "events": events,
            "looked": {"rate": recording["fast"], "seconds": round(looks.length),
                       "silent": round(sum(b - a for a, b, _ in recording["pauses"]) / 1000),
-                      "longest_s": round(min(air_repeats.LONGEST,
-                                             looks.length / air_repeats.ROUNDS))
-                      if len(looks.single) >= air_repeats.FEWEST else None},
+                      # periods between these two would have been found; never more than is true
+                      "shortest_s": math.ceil(10 * reach[0]) / 10 if reach else None,
+                      "longest_s": math.floor(reach[1]) if reach else None},
            "wifi_heard": _heard(recording["heard"]), "air": _air(recording["air"])}
     return air_story.told(out, recording)
+
+
+def _band(looks: Looks, full: Sequence[Sequence[int]],
+          own: Sequence[Sequence[float]]) -> Optional[Dict[str, Any]]:
+    """How much was heard all over the band while nothing else could be told, and whether this
+    box itself was sending much then: that alone lights the whole band."""
+    there = [x for s, x in looks.seconds.items() if any(a <= 1000 * s < b for a, b in full)]
+    total = sum(x.looks for x in there) * len(looks.heard)
+    if not total:
+        return None
+    sent = [share for ms, share in own if any(a <= ms <= b for a, b in full)]
+    return {"share": round(sum(x.hits[n] for x in there for n in looks.heard) / total, 4),
+            "own": bool(sent) and fmean(sent) >= OWN_MUCH}
 
 
 # --------------------------------------------------------------------------- how busy

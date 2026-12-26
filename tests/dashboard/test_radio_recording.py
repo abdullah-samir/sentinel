@@ -115,7 +115,7 @@ def test_times_in_which_the_whole_band_was_busy_stand_beside_the_names():
     rec = recording(20)
     found = study(rec, names=[], full=[[2000, 9000], [12000, 15000], EVIL, [1]])
     assert [(x["name"], x["from_ms"], x["to_ms"]) for x in rr.names(rec, found)] == [
-        ("The whole band busy", 2000, 9000), ("The whole band busy", 12000, 15000)]
+        ("All over the band", 2000, 9000), ("All over the band", 12000, 15000)]
     assert rr.study(found)["names"][0]["times"] == "0:02 to 0:09, 0:12 to 0:15"
 
 
@@ -126,9 +126,9 @@ def test_a_sentence_is_said_once_and_the_words_of_an_event_without_its_time():
     found["busy"]["calmest"]["words"] = "Calm."
     shown = rr.study(found)
     assert shown["calmest"] == "" and shown["events"][0]["words"] == "Busier there."
-    assert shown["no_repeat"].startswith("The box looked too seldom")
-    found["looked"]["longest_s"] = 12
-    assert "every 0.3 to 12 seconds" in rr.study(found)["no_repeat"]
+    assert shown["no_repeat"].startswith("There are too few looks")
+    found["looked"].update(shortest_s=.4, longest_s=12)
+    assert "every 0.4 to 12 seconds" in rr.study(found)["no_repeat"]
 
 
 def test_the_real_study_of_a_recording_fits_the_page(mine):

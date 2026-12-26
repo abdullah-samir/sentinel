@@ -14,6 +14,8 @@ from core.radio import air_words
 from core.radio.air_range import Calmest, wifi_spots
 
 MORE_MAX = 5
+SHORT = 15                                 # seconds that say little about a room
+CROWDED = .2                               # of the looks: from here on the whole band is "busy"
 MUCH = 10                                  # seconds that are worth a sentence
 _WHOLE = "the whole time"
 
@@ -92,8 +94,8 @@ def _loud(out: Dict[str, Any], own: Optional[int]) -> List[str]:
     """What stands out, the most important first."""
     whole, said = 1000 * out["looked"]["seconds"], []
     full = sum(b - a for a, b in out["full"])
-    if full >= 1000 * MUCH:
-        said.append(f"The whole band was busy {_long(full, whole)}. We cannot say why.")
+    if full >= 1000 * MUCH and out["band"]:
+        said.append(_all_over(out, _long(full, whole)))
     ovens = [x for x in out["names"] if x["kind"] == "oven"]
     if ovens:
         ran = sum(x["to_ms"] - x["from_ms"] for x in ovens)
@@ -108,12 +110,27 @@ def _loud(out: Dict[str, Any], own: Optional[int]) -> List[str]:
         ran = sum(x["to_ms"] - x["from_ms"] for x in there)
         said.append(f"A signal that never pauses was there {_long(ran, whole)}, "
                     f"{_place(there[0]['lo'], there[0]['hi'])}.")
-    said += _busy_channels(out, own, ovens + there)
+    # with nearly everything busy they would say the same again, in the name of Wi-Fi
+    if 2 * full < whole or not out["band"] or out["band"]["share"] < CROWDED:
+        said += _busy_channels(out, own, ovens + there)
     there = [x for x in out["names"] if x["kind"] == "hopping"]
     if there:
         ran = sum(x["to_ms"] - x["from_ms"] for x in there)
         said.append(f"Bluetooth was in use, or something like it, {_long(ran, whole)}.")
     return said
+
+
+def _all_over(out: Dict[str, Any], long: str) -> str:
+    """The whole band at once. A bit everywhere is enough for that, so it says how much."""
+    share, full = out["band"]["share"], out["full"]
+    what = f"The whole band was busy {long}." if share >= CROWDED else \
+        f"Something was heard all over the band {long}, in {of_100(share)}."
+    jumps = sum(max(0, min(b, x["to_ms"]) - max(a, x["from_ms"])) for a, b in full
+                for x in out["names"] if x["kind"] == "hopping")
+    why = "This box itself was sending much then." if out["band"]["own"] else \
+        "It may have been Bluetooth." if 2 * jumps >= sum(b - a for a, b in full) else \
+        "We cannot say why."
+    return f"{what} {why}"
 
 
 def _busy_channels(out: Dict[str, Any], own: Optional[int],
@@ -139,7 +156,8 @@ def _ordinary(out: Dict[str, Any], own: Optional[int]) -> str:
     named = {x["name"] for x in out["names"] if x["kind"] == "wifi"}
     there = [r for r in out["busy"]["wifi"] if f"Wi-Fi, channel {r['channel']}" in named]
     if not there:
-        return "Hardly anything strong was heard."
+        return "Hardly anything strong was heard" + (
+            ", but the recording is very short." if out["looked"]["seconds"] < SHORT else ".")
     top = max(there, key=lambda r: r["busy"])
     your = "your Wi-Fi channel" if top["channel"] == own else "Wi-Fi on channel"
     return (f"Nothing stood out. The busiest was {your} {top['channel']}, in "
@@ -192,9 +210,9 @@ def _looked(out: Dict[str, Any]) -> str:
     if out["repeats"]:
         return f"{words}. Weak and far senders do not show."
     if looked["longest_s"] is None:
-        return f"{words}: too seldom to find something that comes back regularly."
-    return (f"{words} and found nothing that comes back regularly every 0.3 to "
-            f"{looked['longest_s']} seconds. Weak, far and very short senders do not show.")
+        return f"{words}: too few looks in all to find something that comes back regularly."
+    return (f"{words} and found nothing that comes back regularly every {looked['shortest_s']:g} "
+            f"to {looked['longest_s']} seconds. Weak, far and very short senders do not show.")
 
 
 # --------------------------------------------------------------------------- two recordings

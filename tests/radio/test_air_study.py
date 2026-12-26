@@ -222,7 +222,7 @@ def test_whole_sweeps_and_one_radio_count_as_what_they_are():
     looks = Looks(read_back(whole))
     assert looks.total_share(20) == 1 and looks.total_share(60) == 0 and not looks.single
     s = study(read_back(whole))
-    assert "about once a second: too seldom to find something that comes back" in s["more"][-1]
+    assert "about once a second: too few looks in all to find something" in s["more"][-1]
 
 
 def test_who_used_the_air():
@@ -262,6 +262,45 @@ def test_a_pause_is_no_event_and_no_beginning():
     s = study(read_back(sky.recording(pauses=[(10 * i, 10 * i + 3) for i in range(1, 11)])))
     assert s["events"] == [] and s["repeats"] == []
     assert "but not for 30 of 120 seconds, and found nothing" in s["more"][-1]
+
+
+def test_only_periods_that_the_looks_can_show_are_said_to_be_missing():
+    s = study(read_back(Sky(4, 60).evening().recording(hurry=.45)))        # three looks a second
+    assert .7 <= s["looked"]["shortest_s"] <= 1.3 and s["looked"]["longest_s"] == 11
+    assert f"every {s['looked']['shortest_s']:g} to 11 seconds" in s["more"][-1]
+    short = read_back({**(r := evening(5)), "seconds": 4, "rows": r["rows"][:35]})
+    assert study(short)["sentence"] == \
+        "Hardly anything strong was heard, but the recording is very short."
+
+
+def test_a_name_never_reaches_over_a_time_in_which_nobody_listened():
+    """Mostly nothing at its place, and it went back over the pause to the very beginning."""
+    for seed in (6, 7, 8, 9):
+        r = read_back(Sky(seed, 60).evening().recording(pauses=[(10, 40)]))
+        assert not any(x["from_ms"] < 15_000 and x["to_ms"] > 39_000
+                       for x in study(r)["names"])
+
+
+def test_a_full_band_is_not_said_again_as_wifi():
+    s = study(chance(1, 60, .95))
+    assert s["sentence"].startswith("The whole band was busy the whole time.")
+    assert not any(x.startswith(("Wi-Fi channel", "Your Wi-Fi")) for x in s["more"])
+
+
+def test_a_bit_everywhere_is_told_with_its_amount_and_not_called_busy():
+    r = chance(1, 60, .06)
+    s = study(r)
+    assert s["band"] == {"share": pytest.approx(.06, abs=.005), "own": False}
+    assert s["sentence"] == ("Something was heard all over the band the whole time, in 6 of 100 "
+                             "looks. We cannot say why.")
+    jumps = {"kind": "hopping", "from_ms": 0, "to_ms": 60_000, "lo": 2402, "hi": 2480}
+    assert air_story._all_over({**s, "names": [jumps]}, "x").endswith("It may have been Bluetooth.")
+
+
+def test_when_the_box_itself_lit_the_band_it_says_so():
+    r = read_back({**chance(1, 60, .3), "own": [[1000 * i, .3] for i in range(60)]})
+    assert study(r)["sentence"] == ("The whole band was busy the whole time. This box itself was "
+                                    "sending much then.")
 
 
 # --------------------------------------------------------------------------- the words

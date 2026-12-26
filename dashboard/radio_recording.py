@@ -138,12 +138,13 @@ def study(got: Any, own: Optional[int] = None) -> Optional[Dict[str, Any]]:
     calm = _dict(busy.get("calmest"))
     clear = whole(calm.get("channel")) if calm.get("clear") is True else None
     more, words = _lines(got.get("more")), text(calm.get("words"), 400)
-    longest = number(_dict(got.get("looked")).get("longest_s"))
+    shortest, longest = (number(_dict(got.get("looked")).get(k))
+                         for k in ("shortest_s", "longest_s"))
     return {"sentence": text(got.get("sentence"), 300), "more": more,
             "bars": _bars(busy.get("wifi"), own, clear), "calmest": "" if words in more else words,
-            "no_repeat": f"Nothing that comes back regularly, every 0.3 to {longest:g} seconds, "
-                         "stood out from chance." if longest else
-                         "The box looked too seldom to find something that comes back regularly.",
+            "no_repeat": f"Nothing that comes back regularly, every {shortest:g} to {longest:g} "
+                         "seconds, stood out from chance." if shortest and longest else
+                         "There are too few looks to find something that comes back regularly.",
             "names": _spans(got), "events": _events(got.get("events")),
             "repeats": [{"words": text(x.get("words"), 300), "at": _mhz(_places(x))}
                         for x in _rows(got.get("repeats"), 20) if text(x.get("words"), 300)],
@@ -155,11 +156,11 @@ def _lines(got: Any) -> List[str]:
 
 
 def _there(found: Any) -> List[dict]:
-    """All that the study has seen come and go: its names, and the times in which the whole band was
-    busy and nobody could tell one sender from another."""
+    """All that the study has seen come and go: its names, and the times in which something was
+    heard all over the band and nobody could tell one sender from another."""
     full = found.get("full") if isinstance(found.get("full"), list) else []
     return _rows(found.get("names"), 500) + [
-        {"name": "The whole band busy", "short": "All busy", "from_ms": x[0], "to_ms": x[1],
+        {"name": "All over the band", "short": "All over", "from_ms": x[0], "to_ms": x[1],
          "lo": 2400, "hi": 2483} for x in full[:100] if isinstance(x, list) and len(x) == 2]
 
 

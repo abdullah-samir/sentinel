@@ -86,7 +86,7 @@
     <h2 id="rec-h-busy">How busy each Wi-Fi channel was</h2>
     {% if study.calmest %}<p>{{ study.calmest }}</p>{% endif %}
     {{ parts.channels(study.bars, study.bars.rows) }}
-    <p class="r-note">Busy: the share of the looks that heard something strong, over the width of the channel. Neighbouring channels overlap.</p>
+    <p class="r-note">Busy: the share of the looks that heard something strong, over the width of the channel. Neighbouring channels overlap. Your own devices and this box count as well.</p>
   </section>
   {% endif %}
   <div>
@@ -148,7 +148,7 @@
     <li><a class="btn" href="/radio/recording/{{ rec.id }}/picture.png" download>Picture (PNG)</a> The whole recording with its axes and names.</li>
     {% if study %}<li><a class="btn" href="/radio/recording/{{ rec.id }}/study.html" download>The study (HTML)</a> One page with the picture in it, to read, send or print.</li>{% endif %}
     <li><a class="btn" href="/radio/recording/{{ rec.id }}/looks.csv" download>Numbers (CSV)</a> Every look as one line, for a spreadsheet.</li>
-    <li><a class="btn" href="/radio/recording/{{ rec.id }}/recording.json" download>Everything (JSON)</a> For programs of your own.</li>
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/recording.json" download>Everything (JSON)</a> For programs of your own.{% if rec.adapter %} It also holds the hardware addresses of your devices that the adapter heard.{% endif %}</li>
   </ul>
   <p class="r-note">Names are only those of your own network and devices.</p>
 </section>

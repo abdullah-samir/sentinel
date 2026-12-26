@@ -41,7 +41,7 @@ section,tr,li{break-inside:avoid}
 {% if study.bars %}<section><h2>How busy each Wi-Fi channel was</h2>
 {% if study.calmest %}<p>{{ study.calmest }}</p>{% endif %}
 {{ parts.channels(study.bars, study.bars.rows) }}
-<p class="note">Busy: the share of the looks that heard something strong, over the width of the channel. Neighbouring channels overlap.</p></section>{% endif %}
+<p class="note">Busy: the share of the looks that heard something strong, over the width of the channel. Neighbouring channels overlap. Your own devices and this box count as well.</p></section>{% endif %}
 </div>
 <div>
 {% if study.names %}<section><h2>What it may have been</h2>{{ parts.names(study) }}</section>{% endif %}

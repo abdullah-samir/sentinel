@@ -371,6 +371,22 @@ def test_the_engine_goes_on_while_a_slow_card_is_written(tmp_path):
     assert items(lab)[0]["state"] == "ready"
 
 
+def test_deleting_one_while_it_is_studied_costs_no_other_that_is_being_saved(tmp_path):
+    lab = laboratory(tmp_path)
+    folder(lab).mkdir(parents=True)
+    air_record.save(lab.config, contents())
+    lab.restart_engine()
+    lab.hold = {"air-study"}
+    lab.run(6)
+    assert lab.ask("air", "record_delete", id=ID).ok
+    (folder(lab) / f"{ID}.study.json").write_text("{}")            # it ended a moment too late
+    half = folder(lab) / ".20270115-090000-4f3a.json.gz.abc123.tmp"
+    half.write_bytes(b"half")
+    lab.finish("air-study")
+    lab.run(1)
+    assert os.listdir(folder(lab)) == [half.name]
+
+
 def test_a_power_cut_in_the_middle_of_writing_leaves_nothing_that_is_shown(tmp_path):
     lab = laboratory(tmp_path)
     folder(lab).mkdir(parents=True)

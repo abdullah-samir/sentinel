@@ -350,6 +350,23 @@ def test_when_the_adapter_goes_the_recording_goes_on_and_says_so(radio):
     assert got["air"]["why"] == air_words.NEAR["wanted"] and 19_000 < got["air"]["to_ms"] < 21_000
 
 
+def test_a_mistake_in_the_counting_gives_the_adapter_back_and_keeps_the_recording(
+        radio, monkeypatch):
+    lab = radio.lab
+    lab.ask("air", "record", minutes=1, adapter=True)
+    radio.goes(20, CAMERA)
+    heard = radio.near._heard
+
+    def broken(*_):
+        raise ZeroDivisionError
+    monkeypatch.setattr(air_ear.Beside, "add", broken)
+    radio.goes(3, CAMERA)
+    assert heard.over and radio.near._beside is None
+    assert lab.engine.parts["air"].shelf.tape is None
+    lab.run(70)                                # a part that has failed is tried again in a minute
+    assert len(only(lab)["rows"]) > 100
+
+
 def test_the_own_channel_must_be_known_or_chosen(radio):
     lab = radio.lab
     lab.home = lab.engine.home = replace(lab.home, points={}, link=None)
