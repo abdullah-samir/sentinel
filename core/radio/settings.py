@@ -43,7 +43,9 @@ def _valid(name: str, value: Any) -> bool:
         return isinstance(value, (list, tuple)) and len(value) <= 64 and all(
             isinstance(v, str) and mac_key(v) == v for v in value)
     if name == "quiet_hours":
-        return isinstance(value, str) and (not value or bool(_HOURS.fullmatch(value)))
+        # The same beginning and end would be no time at all, not the whole day.
+        return isinstance(value, str) and (not value or bool(
+            _HOURS.fullmatch(value) and value[:5] != value[6:]))
     return isinstance(value, bool)
 
 

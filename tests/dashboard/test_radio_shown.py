@@ -101,9 +101,9 @@ def test_a_second_access_point_is_amber_not_red():
 
 def test_the_tile_tells_of_silent_devices():
     line = shown.tile(_live(guard=GUARD, rollcall={"missing_n": 2}))
-    assert line["line"] == "2 are here but did not answer the last scan"
+    assert line["line"] == "2 were heard but did not answer the last scan"
     assert line["href"] == "/radio#radio-rollcall"
-    assert shown.tile(_live(guard=GUARD, rollcall={"missing_n": 1}))["line"].startswith("1 is")
+    assert shown.tile(_live(guard=GUARD, rollcall={"missing_n": 1}))["line"].startswith("1 was heard")
 
 
 # --- a device ------------------------------------------------------------------------------ #
@@ -207,13 +207,25 @@ def test_a_pulled_cable_is_told_once():
 
 def test_ears_and_jam_only_with_a_warning_and_movement_without_a_word_about_it():
     warn = {"state": "ok", "level": "warn", "headline": "Hears badly", "why": "w"}
-    rows = shown.services(_live(guard=GUARD, ears=warn, jam=JAM, motion={"now": "moving"}), False)
-    assert [r["name"] for r in rows] == ["Radio guard", "Ear check", "Jamming alarm",
-                                         "Movement radar"]
+    rows = shown.services(_live(guard=GUARD, ears=warn, motion={"now": "moving"}), False)
+    assert [r["name"] for r in rows] == ["Radio guard", "Ear check", "Movement radar"]
+    assert shown.services(_live(guard=GUARD, jam=JAM), False)[1]["name"] == "Jamming alarm"
     assert rows[-1]["label"] == "on" and "moving" not in json.dumps(rows)
     paused = shown.services(_live(guard=GUARD, motion={"now": "paused"}), False)[-1]
     assert paused["label"] == "paused"
     assert len(shown.services(_live(guard=GUARD, motion={"now": "off"}), False)) == 1
+
+
+@pytest.mark.parametrize("jam, blamed", [
+    (JAM, False), ({"state": "ok", "level": "note", "last_alarm": {"to": NOW - 100}}, False),
+    ({"state": "ok", "level": "good", "last_alarm": {"to": NOW - 700}}, True),
+    ({"state": "ok", "level": "good", "last_alarm": None}, True)])
+def test_a_disturbance_is_not_blamed_on_the_antenna(jam, blamed):
+    """While it lasts and shortly after it, "Check the antenna's plug" leads to a healthy plug."""
+    ears = {"state": "ok", "level": "warn", "headline": "Hears badly", "why": "Check the plug."}
+    live = _live(guard=GUARD, ears=ears, jam=jam)
+    assert ("Ear check" in [r["name"] for r in shown.services(live, False)]) is blamed
+    assert (shown.tile(live)["line"] == "Hears badly") is blamed
 
 
 def test_before_a_scan():

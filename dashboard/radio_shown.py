@@ -21,6 +21,7 @@ from dashboard.radio import NOT_RUNNING
 DAY = 86400.0
 _TILE = ("proof", "jam", "doors", "guard", "ears")     # whose warning the tile may show
 _HARDLY = ("strong", "reserved", "unclear")            # jam: hardly any Wi-Fi is heard
+JAM_OVER_S = 600.0                                      # so long after it the ears are not blamed
 DISTURBED_S = 60                                       # a scan was disturbed from here on
 MORE = {"jam": "Devices on Wi-Fi may be cut off."}
 
@@ -76,7 +77,7 @@ def tile(live: Any) -> Optional[dict]:
     word = _line(guard.get("word"), 40).lower() or "not known"
     out = {"n": n, "word": f"{NAMES['guard']}: {word}" if n is None else "heard on your Wi-Fi",
            "level": "", "href": _link("guard")}
-    warnings = [(k, v) for k in _TILE if words.needs_look(k, v := view(live, k))]
+    warnings = [(k, v) for k in _TILE if _warns(live, k, v := view(live, k))]
     worst = next((w for w in warnings if w[1]["level"] == "bad"), next(iter(warnings), None))
     if worst:
         # Red is for the three things that words.alarms calls bad, amber for the rest.
@@ -87,8 +88,19 @@ def tile(live: Any) -> Optional[dict]:
     here = whole(view(live, "rollcall").get("missing_n")) or 0
     if here:
         return {**out, "href": _link("rollcall"), "line":
-                f"{here} {'is' if here == 1 else 'are'} here but did not answer the last scan"}
+                f"{here} {'was' if here == 1 else 'were'} heard but did not answer the last scan"}
     return {**out, "line": _listened(live, "Listened") or _line(guard.get("headline"), 80)}
+
+
+def _warns(live: Any, key: str, v: dict) -> bool:
+    """``needs_look``, but one cause is told once: during a disturbance, and shortly after it, the
+    big antenna hears badly because of that, and nobody should go and check its plug."""
+    if not words.needs_look(key, v):
+        return False
+    jam = view(live, "jam")
+    ended = number(_dict(jam.get("last_alarm")).get("to"))
+    return key != "ears" or not (jam.get("level") == "bad" or ended is not None
+                                 and 0 <= number(live.get("at"), 0.0) - ended < JAM_OVER_S)
 
 
 def _listened(live: Any, verb: str) -> str:
@@ -262,7 +274,7 @@ def services(live: Any, switched_off: bool) -> List[dict]:
                     "warn" if guard.get("level") == "warn" else "", why)]
     for key in ("ears", "jam"):
         v = view(live, key)
-        if words.needs_look(key, v):
+        if _warns(live, key, v):
             rows.append(row(NAMES[key], _line(v.get("headline"), 80), "warn", v.get("why")))
     now = view(live, "motion").get("now")
     if now not in (None, "off"):

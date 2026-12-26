@@ -70,7 +70,7 @@ def test_an_old_page_moves_no_switch_back(web):
 
 @pytest.mark.parametrize("start, end, kept", [
     ("22:00", "07:00", "22:00-07:00"), ("", "", ""), ("22:00", "", None), ("", "07:00", None),
-    ("25:00", "07:00", None), (EVIL, "07:00", None)])
+    ("25:00", "07:00", None), ("22:00", "22:00", None), (EVIL, "07:00", None)])
 def test_quiet_hours(web, start, end, kept):
     settings.save(web.config, quiet_hours="01:00-02:00")
     said = _save(web, quiet_from=start, quiet_to=end)
