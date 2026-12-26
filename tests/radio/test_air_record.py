@@ -308,7 +308,8 @@ def test_a_new_name_and_a_deletion(tmp_path):
     assert not lab.ask("air", "record_delete", id=id_).ok
 
 
-EVIL = ["../../../etc/passwd", "..", "", None, 7, "20270115-080000-4f3a/../x", "20270115-080000-4F3A",
+EVIL = ["../../../etc/passwd", "..", "", None, 7, "20270115-080000-4f3a/../x",
+        "20270115-080000-4F3A",
         "20270115-080000-4f3a\n", "٢٠٢٧٠١١٥-080000-4f3a", ["20270115-080000-4f3a"], {}]
 
 

@@ -117,8 +117,8 @@ def _rows(contents: Dict[str, Any], looks: Looks):
             ten = []
         ten.append(row)
         if len(ten) == WHOLE:
-            sides = [None if ten[0][i] is None else [c.count("1") for c in zip(*(r[i] for r in ten))]
-                     for i in (1, 2)]
+            sides = [None if ten[0][i] is None else
+                     [place.count("1") for place in zip(*(r[i] for r in ten))] for i in (1, 2)]
             begun = (ten[0][0] - pass_ms) / 1000
             yield begun, ms / 1000 - begun, air_rules.Row(
                 WHOLE, looks.total, *(_line(looks, s) for s in sides), share, True)

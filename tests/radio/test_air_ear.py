@@ -362,7 +362,8 @@ def test_the_own_channel_must_be_known_or_chosen(radio):
 def test_the_clock_of_the_frames_may_be_set_and_run_differently(radio):
     heard = Heard(6, radio.lab.engine.known, radio.lab.engine.home)
     for i in range(100):
-        when = heard._when(ear.Frame(10 + i / 10 + .05 * (i % 4), "x", "", None, stamp=1000 + i / 10))
+        when = heard._when(ear.Frame(10 + i / 10 + .05 * (i % 4), "x", "", None,
+                                     stamp=1000 + i / 10))
         assert abs(when - (10 + i / 10)) < .06
     when = heard._when(ear.Frame(20.0, "x", "", None, stamp=5000.0))
     assert when == pytest.approx(20.0, abs=.01)
