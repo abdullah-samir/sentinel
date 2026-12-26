@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence
 
 from core.radio import KEYS, adapter
+from core.radio.about import ABOUT
 from core.radio.engine import TICK, Engine, is_flow
 from core.radio.flow import newer
 from core.radio.parts import Answer, complete, discover
@@ -83,6 +84,7 @@ def sections(live: dict) -> List[dict]:
             {"state": "unavailable", "why": live["why"] or "It has not started yet.",
              "headline": "Not running", "level": "none"}, live["at"])
         out.append({"key": key, "title": live["titles"].get(key, key.capitalize()), "v": view,
+                    "about": ABOUT.get(key),
                     "js": (_HERE / "static" / "js" / "radio" / f"{key}.js").is_file(),
                     "css": (_HERE / "static" / "css" / "radio" / f"{key}.css").is_file()})
     return out

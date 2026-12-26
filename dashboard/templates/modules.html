@@ -27,6 +27,28 @@
   </div>
 </div>
 
+{% if radio %}
+<div class="panel">
+  <h2>What the radio modules do</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Name</th><th>What it does</th><th>Hardware</th><th>In a scan</th></tr></thead>
+    <tbody>
+      {% for key, title, a in radio %}
+      <tr>
+        <td><a href="/radio#about-{{ key }}">{{ title }}</a></td>
+        <td>{{ a.what }}</td>
+        <td class="muted">{% for h in a.hardware %}{{ h[:1]|upper }}{{ h[1:] }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+        <td class="mono" style="white-space:nowrap">{{ a.step or '–' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">Press a name to read how it works and how to use it.</p>
+</div>
+{% endif %}
+
 <div class="panel">
   <h2>Workflows</h2>
   {% if workflows %}

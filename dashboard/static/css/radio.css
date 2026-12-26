@@ -14,6 +14,11 @@
 .r-nav .r-head{grid-column:2;font-size:12.5px;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .r-part{margin-bottom:16px;scroll-margin-top:16px} .r-part h2{margin-top:0} .r-part h3{font:500 15px var(--font-display);margin:18px 0 8px}
 .r-why{margin:0 0 12px;padding:9px 13px;font-size:14px;border-left:3px solid var(--border-strong);background:var(--surface-3);border-radius:var(--r-sm)}
+.r-what{margin:-4px 0 8px;font-size:14.5px;color:var(--ink-dim)}
+.r-about{margin:0 0 14px;font-size:14px;scroll-margin-top:16px} .r-about summary{cursor:pointer;color:var(--cyan);font-size:13.5px;padding:4px 0}
+.r-about dl{display:grid;grid-template-columns:minmax(110px,max-content) minmax(0,1fr);gap:10px 20px;margin:8px 0 0;padding:14px 16px;background:var(--surface-3);border-radius:var(--r-sm)}
+.r-about dt{color:var(--muted)} .r-about dd{margin:0;line-height:1.5} .r-about ul,.r-about ol{margin:0;padding-left:20px} .r-about li+li{margin-top:4px}
+@media (max-width:560px){.r-about dl{grid-template-columns:1fr;gap:2px} .r-about dd{margin-bottom:10px}}
 .r-facts{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);gap:6px 18px;margin:0;font-size:14px}
 .r-facts dt{color:var(--muted)} .r-facts dd{margin:0;overflow-wrap:anywhere}
 .r-list{list-style:none;margin:0;padding:0} .r-list li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--hairline)}

@@ -1,0 +1,49 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The descriptions of the radio features: complete, true to the modules, and on both pages."""
+import re
+
+import pytest
+
+from core import registry
+from core.radio import KEYS, NAMES, STEPS
+from core.radio.about import ABOUT
+from tests.radio.test_base_shown import site  # noqa: F401 - the fixture
+
+
+def test_every_feature_is_described_completely():
+    assert tuple(ABOUT) == KEYS
+    for key, a in ABOUT.items():
+        assert a.what and a.how and a.hardware and len(a.use) >= 3 and a.limits, key
+        for text in (a.what, a.how, a.limits, *a.use):
+            assert text.endswith("."), (key, text)
+            assert "!" not in text and "  " not in text, (key, text)
+        assert len(a.what) <= 130 and len(a.how) <= 420, key
+
+
+def test_the_named_modules_exist_and_none_is_forgotten():
+    registry.discover()
+    named = {a.step for a in ABOUT.values() if a.step}
+    assert named == set(STEPS) and named <= set(registry.all_modules())
+
+
+def test_the_buttons_that_are_named_are_on_the_page():
+    from dashboard import radio
+    here = radio._HERE
+    for key, a in ABOUT.items():
+        files = [here / "templates/radio" / f"{key}.html", here / "static/js/radio" / f"{key}.js"]
+        page = re.sub(r"\s+", " ", " ".join(f.read_text(encoding="utf-8") for f in files))
+        for name in re.findall(r'[Pp]ress "([^"]+)"', " ".join(a.use)):
+            if name == "Listen now":                      # "Listen {{ again or now }}"
+                assert "Listen {{" in page
+            else:
+                assert name in page, (key, name)
+
+
+@pytest.mark.parametrize("path", ["/radio", "/modules"])
+def test_the_pages_show_them(site, path):  # noqa: F811
+    page = site.get(path).text
+    for key, a in ABOUT.items():
+        assert NAMES[key] in page and a.what.replace('"', "&#34;").replace("'", "&#39;") in page, key
+        assert f"about-{key}" in page
+    if path == "/radio":
+        assert page.count("How to use it") == page.count("Good to know") == len(KEYS)
