@@ -1,8 +1,9 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Live picture of the air on the page "Radio": what the section says without JavaScript, that
 its script says the same and draws what the box sent, and what its buttons ask for. The page
-comes from the real dashboard; js/radio/core.js and air.js run in node, with a browser that is
-just large enough for them, and with a clock that the tests turn. All air is invented."""
+comes from the real dashboard; js/radio/core.js and the scripts of the picture run in node, with
+a browser that is just large enough for them, and with a clock that the tests turn. All air is
+invented. The closer look and the recordings beside the picture: test_air_record_page.py."""
 from __future__ import annotations
 
 import json
@@ -23,7 +24,9 @@ from tests.radio.helpers import Lab
 from tests.radio.test_base_shown import _Running
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
-SCRIPT = (DASHBOARD / "static/js/radio/air.js").read_text(encoding="utf-8")
+NAMES = ("air_draw", "air_range", "air_record", "air")            # in the order of the page
+SCRIPTS = [(DASHBOARD / f"static/js/radio/{n}.js").read_text(encoding="utf-8") for n in NAMES]
+SCRIPT = "\n".join(SCRIPTS)
 STYLE = (DASHBOARD / "static/css/radio/air.css").read_text(encoding="utf-8")
 EVIL = "<img src=x onerror=alert(1)>\"'`{{ 7 * 7 }}</script>\u202e" + "W" * 80
 MEANING = ("Brighter means more often, not stronger. Only strong, near senders show, and only on "
@@ -125,6 +128,13 @@ def page(web):
     return get
 
 
+def without_script(node):
+    """The names of all tags that stand there also without the script."""
+    if isinstance(node, str) or "air-js" in node[1].get("class", ""):
+        return []
+    return [node[0], *(tag for kid in node[2] for tag in without_script(kid))]
+
+
 def section(html):
     return next(n for n in _Tree(html).all("section") if n[1].get("id") == "radio-air")
 
@@ -174,9 +184,8 @@ def test_what_needs_the_script_is_not_shown_without_it(page):
     inside = [n for n in tree.all("div", section(page(VIEWS["never"])))
               if "air-js" in n[1].get("class", "")]
     assert {"canvas", "button"} <= {n[0] for box in inside for n in tree.all("", box)}
-    assert "<button" not in "".join(
-        re.split(r'<div class="air-js".*?\n  </div>\n', page(VIEWS["never"]), flags=re.S)[1:]
-        ).split("</section>")[0]
+    assert not {"canvas", "button", "input", "form"} & set(without_script(section(
+        page(VIEWS["never"]))))
 
 
 def test_hostile_words_stay_words(page):
@@ -213,10 +222,11 @@ def test_a_setting_without_ovens_is_told_below_the_names(page):
 
 
 def test_the_words_promise_nothing(page):
-    """Dark is not free, bright is not strong, and nobody learns which channel is better (C5)."""
+    """Dark is not free and bright is not strong. "Calmer" stands only beside a clear difference
+    and the time in which it was measured; what it means for the future nobody says."""
     said = " ".join(_Tree.text(section(page(v, ro))) for n, v in VIEWS.items() if n != "hostile"
                     for ro in (False, True)) + " ".join(re.findall(r'"([^"\n]*)"', SCRIPT))
-    assert not re.search(r"\b(free|empty|quiet|clean|dBm|MHz|camera|nRF24|safe)\b|"
+    assert not re.search(r"\b(free|empty|quiet|clean|dBm|camera|nRF24|safe)\b|"
                          r"(best|better) channel|!", said.replace('"use strict"', ""))
 
 
@@ -320,6 +330,7 @@ const document = { hidden: false, body: new Node("body"), addEventListener() {},
   getElementById: id => page.all().find(n => n.attrs.id === id) || null,
   querySelector: css => page.querySelector(css), querySelectorAll: css => page.querySelectorAll(css) };
 const window = { innerHeight: 900, devicePixelRatio: D.sharp || 1, on: {}, addEventListener(what, fn) { this.on[what] = fn; }, console,
+  location: new URL("http://box/radio" + (D.address || "")), history: { replaceState(_a, _b, to) { window.location = new URL(to, "http://box"); } },
   requestAnimationFrame: fn => frames.push(fn), matchMedia: () => ({ matches: !!D.still }) };
 class EventSource { constructor() { this.on = {}; streams.push(this); } addEventListener(w, fn) { this.on[w] = fn; } close() {} }
 const fetch = (url, how) => { asked.push([url.replace("/api/radio/air/", ""), JSON.parse(how.body.get("args"))]);
@@ -328,8 +339,8 @@ const setTimeout = (fn, ms) => timers.push([fn, ms]), clearTimeout = n => { if (
 let clock_ = 1.8e12; const every = [], setInterval = fn => every.push(fn), pass = ms => { clock_ += ms; every.forEach(fn => fn()); };
 class Clock extends Date { static now() { return clock_; } }
 const performance = { now: () => clock_ - 1.8e12 + 5000 };
-const world = { document, window, EventSource, fetch, setInterval, setTimeout, clearTimeout, location: {}, Date: Clock, performance };
-for (const src of [D.core, D.air]) new Function(...Object.keys(world), src)(...Object.values(world));
+const world = { document, window, EventSource, fetch, setInterval, setTimeout, clearTimeout, location: {}, URL, URLSearchParams, Date: Clock, performance };
+for (const src of [D.core, ...D.scripts]) new Function(...Object.keys(world), src)(...Object.values(world));
 const at = name => page.querySelector(`[data-air="${name}"]`), el = document.getElementById("radio-air");
 const send = v => streams.at(-1).on.live({ data: JSON.stringify({ running: true, at: 5, board: {}, parts: { air: v } }) });
 const pulse = p => streams.at(-1).on.pulse({ data: JSON.stringify({ air: p }) });
@@ -344,7 +355,7 @@ const seen = b => !!b && !b.gone() && !b.disabled && !b.className.includes(" off
 def browse(html, scenario, **data):
     """Open this page in node and play the scenario: a list of what it returns."""
     data = {"core": (DASHBOARD / "static/js/radio/core.js").read_text(encoding="utf-8"),
-            "air": SCRIPT, "page": _Tree(html).root, "views": VIEWS, **data}
+            "scripts": SCRIPTS, "page": _Tree(html).root, "views": VIEWS, **data}
     js = ("const D = JSON.parse(require('fs').readFileSync(0));\n" + BROWSER
           + "(async () => { console.log(JSON.stringify(await (async () => {" + scenario
           + "})())); })();")

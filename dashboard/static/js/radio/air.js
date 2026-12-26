@@ -1,7 +1,9 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    Live picture of the air on the Radio page. templates/radio/air.html has written the reason,
    the names and the saved examples already; this keeps them up to date and adds what needs a
-   script: the picture, how much Wi-Fi is heard, the numbers for each channel and the buttons.
+   script: the picture, whole or one part of the band, how busy that part is, how much Wi-Fi is
+   heard, the numbers for each channel and the buttons. What it draws with is in air_draw.js, which
+   part is shown in air_range.js, recordings and the USB adapter in air_record.js.
 
    The box keeps the last minute and the last seconds in tenths ("flow", "heard"); Radio's "pulse"
    always has them whole, so whoever opens the page sees the same picture at once and nothing is
@@ -11,17 +13,16 @@
    with Radio.text: nothing that comes from the box can become HTML. */
 (function () {
   "use strict";
-  var R = window.Radio;
-  if (!R) return;
-  var LETTERS = "0123456789ABCDEFGHIJK";         /* heard in so many of LOOKS; anything else: not listened */
-  var SPOTS = 84, ROWS = 60, LOOKS = 20;         /* 2400 to 2483 MHz; a row is one second */
+  var R = window.Radio, D = window.AirDraw, W = window.AirRange;
+  if (!R || !D || !W) return;
+  var LETTERS = W.LETTERS, SPOTS = W.SPOTS, LOOKS = W.LOOKS, ROWS = 60;             /* a row is one second */
   var EXAMPLE = 60, NUMBERS = 10;                /* seconds */
-  var FAST = 100, SECOND = 10, SPAN = 300;       /* tenths: the upper zone, the bars, the graph */
-  var MARK = 14;                                 /* pixels: a disconnect message in the graph */
-  var KEEP = 160;                                /* tenths that the small picture holds */
+  var FAST = 100, SECOND = D.SECOND, SPAN = D.SPAN;           /* tenths: the upper zone, the bars, the graphs */
+  var KEEP = D.KEEP;                             /* tenths that the small picture holds */
+  var APART = 6, SLIP = 6;                       /* pixels: between two parts of the band; no drag yet */
   var SIDE = 20;                                 /* pixels beside the picture, for the names of its zones */
-  var CARD = [21, 29, 44], CYAN = [34, 211, 238], WHITE = [255, 255, 255];      /* as in sentinel.css */
-  var LINE = "#31425f", INK = "#EAF1FB", PEAK = "#5BE6F7", WARN = "#FBBF24";
+  var CYAN = D.CYAN, LINE = D.LINE, INK = D.INK, PEAK = D.PEAK, rgb = D.rgb;
+  var isFlow = D.isFlow, count = D.count, grouped = D.grouped, still = D.still;
   var READONLY = "This dashboard is read-only. Start the picture on the front panel, then it shows here too.";
 
   var at = {}, now = {};                         /* the places of the section; the newest view */
@@ -31,7 +32,8 @@
   var rows = {}, order = "", armed = "", disarm = null;                  /* the examples */
   var mine = "", begun = false;                  /* the kind that is being saved from here; the box said so */
   var width = 0, tallest = 0, named = "";        /* of the section; of the list of names; what it says */
-  var marked = -1, heir = null;                  /* the own channel below the picture; see leave() */
+  var marked = "", heir = null;                  /* what stands below the picture; see leave() */
+  var choice = W.read(W.remembered("show")), places = W.spots(choice, 0), show_ = null;     /* the part of the band */
   var board = {};                                /* what is known of the sensor board */
 
   /* --- small helpers ---------------------------------------------------------- */
@@ -80,72 +82,20 @@
     });
     return looks ? sum / looks : null;
   }
-  function middle(channel) { return 7 + 5 * channel; }          /* the spot of a Wi-Fi channel */
+  var middle = W.middle;
   function own() {
     var c = now.own_channel;
     return typeof c === "number" && c >= 1 && c <= 13 && c === Math.floor(c) ? c : 0;
   }
 
   /* --- the colours ------------------------------------------------------------------- */
-  function mix(a, b, part) {
-    return a.map(function (v, i) { return Math.round(v + (b[i] - v) * part); });
-  }
-  /* The square root, or an ordinary day (busy in 2 to 6 of 100 looks) would be black. */
-  function shade(part) {
-    var s = Math.sqrt(part);
-    return !part ? CARD : s < .8 ? mix(CARD, CYAN, .25 + .75 * s / .8) : mix(CYAN, WHITE, (s - .8) / .2 * .7);
-  }
-  function rgb(tone) { return "rgb(" + tone.join(",") + ")"; }
-  var TONES = LETTERS.split("").map(function (_, i) { return shade(i / LOOKS); }), SHADES = TONES.map(rgb);
-  function hatching(g, scale) {
-    var tile = document.createElement("canvas"), t = tile.getContext("2d"), side = 6 * scale;
-    tile.width = tile.height = side;
-    t.strokeStyle = LINE; t.lineWidth = scale; t.beginPath();
-    [-side, 0, side].forEach(function (x) { t.moveTo(x - 1, side + 1); t.lineTo(x + side + 1, -1); });
-    t.stroke();
-    return g.createPattern(tile, "repeat");
-  }
-
-  /* --- time that flows ----------------------------------------------------------------- */
-  /* The box numbers its tenths of a second. This says which moment is shown now: so far behind the
-     newest one that the next values are there before they are needed, however unevenly they come,
-     and never more than that. It runs evenly; only after a longer hole it jumps. */
-  function follow() {
-    var n = -1, ms = 100, zero = 0, waits = [], head = null, was = 0;
-    return {
-      newest: function () { return n; },
-      forget: function () { n = -1; waits = []; head = null; },
-      /* takes the newest number; returns how many are new, Infinity when all begins anew */
-      take: function (flow, t) {
-        var fresh = flow.n - n, offset = t - flow.n * flow.ms;
-        if (!fresh && flow.ms === ms) return 0;
-        if (n < 0 || fresh < 0 || fresh > KEEP || flow.ms !== ms) { fresh = Infinity; zero = offset; waits = []; head = null; }
-        else {
-          zero = Math.min(offset, zero + (t - was) / 1000);          /* two clocks drift a little */
-          waits.push([t, (t - zero) / ms - n - 1]);
-          waits = waits.filter(function (w) { return t - w[0] < 4000; });
-        }
-        n = flow.n; ms = flow.ms;
-        return fresh;
-      },
-      /* the moment at the edge of the picture: the end of the newest tenth that is shown */
-      at: function (t) {
-        var lag = waits.reduce(function (most, w) { return Math.max(most, w[1]); }, 1.5);
-        var goal = (t - zero) / ms - Math.min(15, lag + .5), gone = (t - was) / ms;
-        if (still || n < 0) return n + 1;
-        if (head === null || Math.abs(goal - head) > 20) head = goal;
-        else { head += gone; head += (goal - head) * Math.min(1, gone * .05); }
-        was = t;
-        return head = Math.min(head, n + 1);
-      }
-    };
-  }
+  var TONES = LETTERS.split("").map(function (_, i) { return D.shade(i / LOOKS); }), SHADES = TONES.map(rgb);
 
   /* --- the picture ------------------------------------------------------------------- */
   /* Its rows are kept in small pictures, one pixel for a spot, and drawn enlarged from there. In
      `strip` every tenth stands twice, KEEP rows apart: so any 100 on end are one piece. */
   var strip = document.createElement("canvas"), minute = document.createElement("canvas");
-  var tenths = [], air = follow(), wifi = follow(), size = null, plot = null;
+  var tenths = [], air = D.follow(), size = null;
   var bar = [], peak = [], want = [], drawn = {};
   strip.width = minute.width = SPOTS; strip.height = 2 * KEEP; minute.height = ROWS;
 
@@ -165,37 +115,37 @@
       g.putImageData(line, 0, KEEP - 1 - place); g.putImageData(line, 0, 2 * KEEP - 1 - place);
     }
   }
-  /* Asking for a width makes the browser work out the whole page, too much for every second: so it
-     is told when one changes, and asked only where it cannot do that. */
-  var widths = {};
-  function widthOf(name) { return widths[name] || at[name].clientWidth; }
-  function watchWidths() {
-    if (!window.ResizeObserver) return;
-    var watcher = new window.ResizeObserver(function (all) {
-      var other = false;
-      all.forEach(function (e) {
-        var name = e.target.dataset.air, wide = Math.round(e.contentRect.width);
-        other = other || widths[name] !== wide; widths[name] = wide;
-      });
-      if (other) paintPicture();
-    });
-    watcher.observe(at.picture); watcher.observe(at.plot);
-  }
+  var room = D.widths(function () { paintPicture(); });
   function measure() {
-    var room = widthOf("picture") - 2 - SIDE, small = room < 380;        /* 2: the frame's lines */
-    if (room < SPOTS) return null;                                           /* not on the screen */
-    var scale = Math.max(1, Math.round(window.devicePixelRatio || 1)), s = { scale: scale };
-    s.wide = Math.floor(room * scale / SPOTS); s.width = SPOTS * s.wide;
+    var wide = room.of(at.picture) - 2 - SIDE, small = wide < 380;       /* 2: the frame's lines */
+    if (wide < SPOTS) return null;                                           /* not on the screen */
+    var scale = D.sharp(), s = { scale: scale, places: places };
+    s.width = SPOTS * Math.floor(wide * scale / SPOTS);
+    layOut(s);
     s.floor = (small ? 44 : 64) * scale; s.fast = s.floor + scale;           /* the bars, the upper zone */
     s.tenth = Math.round((small ? 1.5 : 2) * scale); s.end = s.fast + FAST * s.tenth;
     s.minute = s.end + 6 * scale; s.row = (small ? 2 : 3) * scale;           /* the lower zone */
     s.height = s.minute + ROWS * s.row;
     return s;
   }
+  /* Where each spot stands: the shown ones side by side over the whole width, with a little room
+     between two parts that do not touch each other (the three places of Bluetooth) */
+  function layOut(s) {
+    var parts = W.runs(places), apart = APART * s.scale, x = 0;
+    s.wide = (s.width - apart * (parts.length - 1)) / places.length;
+    s.left = []; s.right = [];
+    s.parts = parts.map(function (run) {
+      for (var n = run[0], start = x; n <= run[1]; n++) {
+        s.left[n] = Math.round(x); x += s.wide; s.right[n] = Math.round(x);
+      }
+      x += apart;
+      return { from: run[0], many: run[1] - run[0] + 1, left: Math.round(start), right: s.right[run[1]] };
+    });
+  }
   function fit() {                               /* the canvas and the names of the zones */
     var c = at.canvas, s = measure();
     if (!s) return false;
-    if (!size || c.width !== s.width || c.height !== s.height) {
+    if (!size || c.width !== s.width || c.height !== s.height || size.places !== places) {
       c.width = s.width; c.height = s.height;
       c.style.width = at.axis.style.width = s.width / s.scale + 2 + "px";
       c.style.height = s.height / s.scale + 2 + "px";
@@ -203,7 +153,7 @@
         var name = at.zones.children[i];
         name.style.top = zone[0] / s.scale + 1 + "px"; name.style.height = (zone[1] - zone[0]) / s.scale + "px";
       });
-      s.hatch = hatching(c.getContext("2d"), s.scale);
+      s.hatch = D.hatching(c.getContext("2d"), s.scale);
       size = s;
     }
     return true;
@@ -211,7 +161,13 @@
   function enlarge(g, from, y, rows, top, high) {
     g.fillStyle = size.hatch; g.fillRect(0, top, size.width, rows * high);
     g.imageSmoothingEnabled = false;
-    g.drawImage(from, 0, y, SPOTS, rows, 0, top, size.width, rows * high);
+    size.parts.forEach(function (p) { g.drawImage(from, p.from, y, p.many, rows, p.left, top, p.right - p.left, rows * high); });
+    between(g, top, rows * high);
+  }
+  function between(g, top, high) {
+    size.parts.forEach(function (p, i) {
+      if (i) { g.fillStyle = LINE; g.fillRect(size.parts[i - 1].right, top, p.left - size.parts[i - 1].right, high); }
+    });
   }
   /* What stands still: the last minute, and all of it while nothing runs */
   function draw(seconds, live) {
@@ -250,7 +206,7 @@
   }
   function bars(g, gone) {
     var s = size, high = s.floor - 4 * s.scale, gap = s.wide > 4 * s.scale ? s.scale : 0, x, up, most;
-    var near = still ? 1 : 1 - Math.exp(-gone / 120), start, joined = false, same = !!drawn.bars;
+    var near = still() ? 1 : 1 - Math.exp(-gone / 120), start, joined = false, same = !!drawn.bars;
     if (!same) drawn.bars = [];
     for (x = 0; x < SPOTS; x++) {
       if (want[x] === null) { bar[x] = peak[x] = null; same = same && drawn.bars[x] === -1; drawn.bars[x] = -1; continue; }
@@ -261,97 +217,35 @@
     }
     if (same) return;
     g.fillStyle = s.hatch; g.fillRect(0, 0, s.width, s.floor);
-    for (x = 0; x < SPOTS; x++) {
-      if (want[x] === null) continue;
+    between(g, 0, s.floor);
+    places.forEach(function (x) {
+      var left = s.left[x], wide = s.right[x] - left;
+      if (want[x] === null) return;
       up = Math.floor(drawn.bars[x] / 1000); most = drawn.bars[x] % 1000;
-      g.fillStyle = SHADES[0]; g.fillRect(x * s.wide, 0, s.wide, s.floor);
-      if (up) { g.fillStyle = rgb(CYAN); g.fillRect(x * s.wide, s.floor - up, s.wide - gap, up); }
-      if (most > 1) { g.fillStyle = PEAK; g.fillRect(x * s.wide, s.floor - most - s.scale, s.wide - gap, s.scale); }
-    }
+      g.fillStyle = SHADES[0]; g.fillRect(left, 0, wide, s.floor);
+      if (up) { g.fillStyle = rgb(CYAN); g.fillRect(left, s.floor - up, wide - gap, up); }
+      if (most > 1) { g.fillStyle = PEAK; g.fillRect(left, s.floor - most - s.scale, wide - gap, s.scale); }
+    });
     start = read(quick && quick.start);
     if (!start) return;
     g.strokeStyle = INK; g.lineWidth = 1.5 * s.scale; g.lineJoin = "round"; g.beginPath();
-    for (x = 0; x < SPOTS; x++) {
-      if (start[x] === null) { joined = false; continue; }
-      g[joined ? "lineTo" : "moveTo"]((x + .5) * s.wide,
+    places.forEach(function (x, i) {
+      if (start[x] === null) { joined = false; return; }
+      g[joined && places[i - 1] === x - 1 ? "lineTo" : "moveTo"]((s.left[x] + s.right[x]) / 2,
         s.floor - Math.round(Math.sqrt(share([start], x - 2, x + 2)) * high) - s.scale);
       joined = true;
-    }
+    });
     g.stroke();
   }
 
   /* --- how much Wi-Fi is heard --------------------------------------------------------- */
-  function isFlow(x) {
-    return !!x && typeof x === "object" && typeof x.n === "number" && x.n >= 0 && x.n % 1 === 0 &&
-      typeof x.ms === "number" && x.ms > 0 && Array.isArray(x.rows);
-  }
   function heard() { return quick && isFlow(quick.heard) ? quick.heard : null; }
-  function count(x) { return typeof x === "number" && x >= 0 && x < 1e9 ? x : null; }
   function value(row, i) { return Array.isArray(row) ? count(row[i]) : null; }
-  function grouped(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ","); }
   function weight(n) {
     return n === null ? "" : (n < 1000 ? "under 1 KB" : n < 1e6 ? Math.round(n / 1000) + " KB" :
       (n / 1e6).toFixed(1) + " MB") + " a second";
   }
-  function nice(most) {                          /* 100, 200, 300, 500, 1000 ... */
-    var ten = 100;
-    while (ten * 10 < most) ten *= 10;
-    return ten * [1, 2, 3, 5, 10].find(function (n) { return most <= n * ten; });
-  }
-  function fitPlot() {
-    var c = at.graph, scale = Math.max(1, Math.round(window.devicePixelRatio || 1));
-    var wide = (widthOf("plot") - 2) * scale, same = plot && plot.width === wide && plot.scale === scale;
-    var high = same ? plot.height : c.clientHeight * scale;
-    if (wide < SPOTS || !high) return false;
-    if (c.width !== wide || c.height !== high) { c.width = wide; c.height = high; }
-    plot = { scale: scale, width: wide, height: high, top: plot && plot.top || 0, goal: plot && plot.goal || 0 };
-    return true;
-  }
-  function newScale(rows) {                      /* up at once, down only when there is much room */
-    var most = 0;
-    for (var i = 0; i < SPAN && i < rows.length; i++) most = Math.max(most, value(rows[i], 0) || 0);
-    var goal = nice(most * 1.05);
-    if (goal < plot.goal) goal = Math.min(plot.goal, nice(most * 1.3));
-    if (goal === plot.goal) return;
-    if (!plot.top) plot.top = goal;
-    plot.goal = goal;
-    R.text(at.ticks.children[0], grouped(goal)); R.text(at.ticks.children[1], grouped(goal / 2));
-  }
-  function graph(t, gone) {
-    var f = heard(), p = plot, g = at.graph.getContext("2d"), points = [], i, x, v;
-    if (!f || !p) return;
-    var head = wifi.at(t), wide = p.width / SPAN, edge = Math.round(head * wide), s = p.scale;
-    if (f.rows !== p.rows) { p.rows = f.rows; newScale(f.rows); }
-    p.top += (p.goal - p.top) * (still || Math.abs(p.goal - p.top) < p.goal / 200 ? 1 : 1 - Math.exp(-gone / 150));
-    if (edge === p.edge && p.top === p.was && p.rows === p.done) return;
-    p.edge = edge; p.was = p.top; p.done = p.rows; p.head = head;
-    g.clearRect(0, 0, p.width, p.height);
-    g.fillStyle = LINE; g.fillRect(0, Math.round(p.height / 2), p.width, s);
-    for (i = 0; i < f.rows.length; i++) {        /* from the newest at the right to the oldest */
-      x = p.width - edge + (f.n - i + .5) * wide;
-      if (x < -wide) break;
-      if (value(f.rows[i], 2)) {                 /* a mark at the top; in a flood of them the line stays readable */
-        g.globalAlpha = .2; g.fillStyle = WARN; g.fillRect(Math.round(x - s), MARK * s, 2 * s, p.height);
-        g.globalAlpha = 1; g.fillRect(Math.round(x - s), 0, 2 * s, MARK * s);
-      }
-      v = value(f.rows[i], 0);
-      points.push(v === null ? null : [x, p.height - s - Math.min(1, v / p.top) * (p.height - 3 * s)]);
-    }
-    trace(g, points, p.height);
-    g.strokeStyle = rgb(CYAN); g.lineWidth = 2 * s; g.lineJoin = "round"; g.stroke();
-  }
-  /* The line, and below it a light area; what is not known interrupts both */
-  function trace(g, points, floor) {
-    var from = null;
-    g.fillStyle = "rgba(" + CYAN.join(",") + ",.12)"; g.beginPath();
-    points.concat(null).forEach(function (p, i) {
-      if (p) { if (from) g.lineTo(p[0], p[1]); else { from = p; g.moveTo(p[0], floor); g.lineTo(p[0], p[1]); } }
-      else if (from) { g.lineTo(points[i - 1][0], floor); from = null; }
-    });
-    g.fill();
-    g.beginPath();
-    points.forEach(function (p, i) { if (p) g[i && points[i - 1] ? "lineTo" : "moveTo"](p[0], p[1]); });
-  }
+  var wifi = null;                               /* its graph; made in init */
   function mean(rows, i) {
     var known = rows.map(function (row) { return value(row, i); }).filter(function (v) { return v !== null; });
     return known.length ? known.reduce(function (a, b) { return a + b; }) / known.length : null;
@@ -362,11 +256,10 @@
     var last = f.rows.slice(0, SECOND), fps = live ? mean(last, 0) : null;
     R.text(at.fps, fps === null ? "\u2013" : grouped(fps));
     R.text(at.bytes, live ? weight(mean(last, 1)) : "");
-    show(at.cross, pointer !== null && !!plot);
-    if (pointer !== null && plot && plot.head) {           /* what stood where somebody points */
-      away = Math.max(0, Math.min(SPAN - 1, (1 - pointer / (plot.width / plot.scale)) * SPAN));
-      row = f.rows[f.n - Math.ceil(plot.head - away) + 1]; ago = Math.round(away / SECOND);
-      at.cross.style.left = Math.round(pointer) + 1 + "px";
+    show(at.cross, wifi.cross());
+    away = wifi.pointed();
+    if (away) {                                  /* what stood where somebody points */
+      row = away.row; ago = away.ago;
       R.text(at.then, (ago ? ago + " s ago: " : "Now: ") + (value(row, 0) === null ? "not known" :
         [grouped(value(row, 0)) + " frames a second", weight(value(row, 1)),
          value(row, 2) ? many(value(row, 2), "disconnect message") : ""].filter(Boolean).join(", ")));
@@ -384,19 +277,109 @@
     R.text(at.coarse, board.addition ? "At the moment a new value comes only every 5 seconds." :
       "A new value comes only every 5 seconds. For ten a second the board needs the radio addition.");
     show(at.coarse, f.fine !== true); show(at.kicks, f.fine === true);
-    if (fitPlot()) graph(performance.now(), 0);
+    if (wifi.fit()) wifi.draw(performance.now(), 0);
     tellHeard();
   }
 
-  /* --- the movement -------------------------------------------------------------------- */
-  var EACH = 30, ticking = false, stepped = 0, told = 0, flowing = false, pointer = null;
-  var seen = { air: false, heard: false };       /* which of the two is on the screen */
-  var less = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
-  var still = less.matches;
-  function inView(el) {
-    var r = el.getBoundingClientRect();
-    return r.bottom > 0 && r.top < window.innerHeight;
+  /* --- one part of the band --------------------------------------------------------------- */
+  var part = null, filled = {};                  /* the graph of how busy it is; what it was made of */
+  function pick(what) {
+    choice = what; W.remember({ show: what });
+    settleChoice(true);
   }
+  function settleChoice(again) {                 /* the own channel can move */
+    var own_ = own(), next = W.spots(choice, own_);
+    show_.set(choice, own_);
+    if (!again && next.join() === places.join()) return;
+    places = next; filled = {}; part.rescale();
+    paint();
+  }
+  /* One value for each tenth. A page that has just opened knows only twelve seconds of them: before
+     that each second counts for its ten. */
+  function loads() {
+    var f = quick && isFlow(quick.flow) ? quick.flow : null, seconds = list(quick && quick.rows), older = [], rows = [];
+    if (!f || choice === "all") return null;
+    if (filled.rows === f.rows && filled.seconds === seconds) return filled.flow;
+    for (var i = 0; i < Math.max(SPAN + 20, f.rows.length); i++) {
+      var s = Math.floor(i / SECOND);
+      if (i < f.rows.length) { rows.push(W.busy(f.rows[i], places)); continue; }
+      if (!(s in older)) older[s] = W.busy(seconds[s], places);
+      rows.push(older[s]);
+    }
+    filled = { rows: f.rows, seconds: seconds, flow: { n: f.n, ms: f.ms, rows: rows } };
+    return filled.flow;
+  }
+  function tellPart() {
+    var live = now.state === "ok" && !lost, minute_ = list(quick && quick.rows).slice(0, ROWS).map(function (row) { return W.busy(row, places); });
+    var most = minute_.reduce(function (a, b) { return b !== null && (a === null || b > a) ? b : a; }, null), spot = part.pointed();
+    var now_ = live && filled.flow ? W.mean(filled.flow.rows.slice(0, SECOND)) : null;
+    R.text(at.load, D.percent(now_));
+    show(at.partcross, part.cross());
+    R.text(at.partthen, spot ? (spot.ago ? spot.ago + " s ago: " : "Now: ") +
+      (typeof spot.row === "number" ? D.percent(spot.row) : "nobody listened") : most === null ?
+      (live ? "Nobody has listened there yet." : "") :
+      "In the last minute " + D.percent(W.mean(minute_)) + ", in its busiest second " + D.percent(most) + ".");
+  }
+  function paintPart(live) {
+    var all = choice === "all", ch = W.channelOf(choice, own()), ends = W.runs(places).map(function (run) {
+      return W.FIRST + run[0] + " to " + (W.FIRST + run[1]);
+    });
+    show(at.part, !all);
+    if (all) return;
+    cls(at.part, "air-heard air-js" + (live ? "" : " old"));
+    R.text(at.parttitle, W.title(choice, own())); R.text(at.partends, /^\d/.test(choice) ? "" : ends.join(", ") + " MHz");
+    R.text(at.stations, ch ? stationsOf(ch) : "");
+    R.text(at.beside, ch && live ? besideOf(ch) : "");
+    part.take(loads(), performance.now());
+    if (part.fit()) part.draw(performance.now(), 0);
+    tellPart();
+  }
+  function stationsOf(ch) {                      /* own ones by name, those of others only as a number */
+    var there = list(now.stations).find(function (s) { return s && s.channel === ch; });
+    if (!there) return "";
+    var ours = list(there.own).filter(function (name) { return typeof name === "string"; }), others = count(there.others) || 0;
+    return "On it: " + [ours.join(", "), others ? many(others, "access point") + " of others" : ""].filter(Boolean).join(" and ") + ".";
+  }
+  function besideOf(ch) {
+    var b = W.beside(list(quick && quick.rows), ch);
+    return !b ? "" : !b.channel ? "It was the calmest of 1, 6 and 11 in the last minute." :
+      "Channel " + b.channel + " was calmer in the last minute: " + D.percent(b.there) + ", here " + D.percent(b.here) + ".";
+  }
+  /* Somebody drags over the picture: from spot to spot */
+  function spotAt(e) {
+    var x = (e.clientX - at.canvas.getBoundingClientRect().left - 1) * size.scale;
+    return places.reduce(function (near, n) {
+      return Math.abs(x - (size.left[n] + size.right[n]) / 2) < Math.abs(x - (size.left[near] + size.right[near]) / 2) ? n : near;
+    }, places[0]);
+  }
+  function watchDrag() {
+    var c = at.canvas, begun_ = null, low = 0, high = 0;
+    function end() { begun_ = null; show(at.pick, false); }
+    c.addEventListener("pointerdown", function (e) {
+      if (!size || e.button) return;
+      begun_ = { x: e.clientX, spot: spotAt(e) }; low = high = begun_.spot;
+      if (c.setPointerCapture) c.setPointerCapture(e.pointerId);
+    });
+    c.addEventListener("pointermove", function (e) {
+      if (!begun_ || at.pick.hidden && Math.abs(e.clientX - begun_.x) < SLIP) return;
+      var spot = spotAt(e);
+      low = Math.min(spot, begun_.spot); high = Math.max(spot, begun_.spot);
+      at.pick.style.left = size.left[low] / size.scale + 1 + "px";
+      at.pick.style.width = (size.right[high] - size.left[low]) / size.scale + "px";
+      R.text(at.pick.firstChild, W.FIRST + low + " to " + (W.FIRST + high) + " MHz");
+      show(at.pick, true);
+    });
+    c.addEventListener("pointerup", function () {
+      var chosen = begun_ && !at.pick.hidden && high > low;
+      end();
+      if (chosen) pick(W.FIRST + low + "-" + (W.FIRST + high));
+    });
+    c.addEventListener("pointercancel", end);
+  }
+
+  /* --- the movement -------------------------------------------------------------------- */
+  var stepped = 0, told = 0, flowing = false;
+  var seen = { air: false, heard: false, part: false };         /* which of them is on the screen */
   function step(t, all) {
     var gone = Math.max(0, Math.min(1000, t - stepped)), g = at.canvas.getContext("2d");
     stepped = t;
@@ -404,24 +387,16 @@
       if (flow(g, air.at(t))) wanted(drawn.top);
       if (want.length) bars(g, gone);
     }
-    if (seen.heard) graph(t, gone);
-    if (t - told >= 500 || t < told) { told = t; tellHeard(); }
+    if (seen.heard) wifi.draw(t, gone);
+    if (seen.part) part.draw(t, gone);
+    if (t - told >= 500 || t < told) { told = t; tellHeard(); if (choice !== "all") tellPart(); }
   }
-  function tick(t) {
-    ticking = false;
-    if (!flowing || !(seen.air || seen.heard) || document.hidden) return;                /* the next pulse wakes it again */
-    if (still || t - stepped >= EACH) step(still ? performance.now() : t);
-    wake();
-  }
-  function wake() {
-    if (ticking || !flowing || !(seen.air || seen.heard)) return;
-    ticking = true;
-    if (still) setTimeout(tick, 500); else window.requestAnimationFrame(tick);
-  }
+  var wake = D.loop(function (t) { step(t); }, function () { return flowing && (seen.air || seen.heard || seen.part); });
   function take(values) {                        /* the newest tenths of both flows */
-    var t = performance.now(), f = isFlow(values.flow) ? values.flow : null, h = values.heard;
+    var t = performance.now(), f = isFlow(values.flow) ? values.flow : null;
     if (f) keep(f, air.take(f, t)); else if (air.newest() >= 0) { air.forget(); tenths = []; want = []; }
-    if (isFlow(h)) wifi.take(h, t); else wifi.forget();
+    wifi.take(values.heard, t);
+    if (seen.part) part.take(loads(), t);
   }
   /* "9 looks a second": how often a new row comes, and why it is slower just now */
   function paintPace(live) {
@@ -436,19 +411,43 @@
   /* The Wi-Fi channels below it. The number stands exactly at its place; one that would touch
      the words of the own channel gives way to it. */
   function axis() {
-    var yours = own(), first = true;
-    if (marked === yours || !widthOf("picture")) return;
-    marked = yours;
+    var yours = own(), first = true, narrow = room.of(at.picture) < 400, key = choice + " " + yours + narrow;
+    if (marked === key || !room.of(at.picture) || !size) return;
+    marked = key;
     R.clear(at.axis);
+    cls(at.axis, "air-axis" + (choice === "all" ? "" : " two"));
+    if (choice !== "all") { partAxis(yours, narrow); return; }
     [1, 6, 11, 13].concat(yours).sort(function (a, b) { return a - b; }).forEach(function (ch, i, all) {
       if (!ch || all.indexOf(ch) !== i || yours && ch !== yours && ch >= yours - 1 && ch <= yours + 3) return;
       var mark = R.make("span", ch === yours ? "own" : "");
       mark.style.left = (middle(ch) + .5) / SPOTS * 100 + "%";
-      mark.appendChild(R.make("i", "", first ? (widthOf("picture") < 400 ? "Wi-Fi " : "Wi-Fi channel ") : ""));
+      mark.appendChild(R.make("i", "", first ? (narrow ? "Wi-Fi " : "Wi-Fi channel ") : ""));
       mark.appendChild(R.make("span", "", ch));
       mark.appendChild(R.make("i", "", ch === yours ? ", yours" : ""));
       at.axis.appendChild(mark);
       first = false;
+    });
+  }
+  /* Of one part: the MHz, and below them the middle of every Wi-Fi channel that lies in it */
+  function partAxis(yours, narrow) {
+    var c = size.scale, each = [1, 2, 5, 10, 20].find(function (n) { return n * size.wide / c >= (narrow ? 38 : 46); }) || 20;
+    function mark(n, words, cls_) {
+      var el = R.make("span", cls_, words);
+      el.style.left = (size.left[n] + size.right[n]) / 2 / c + 1 + "px";
+      at.axis.appendChild(el);
+    }
+    size.parts.forEach(function (p, i) {
+      if (p.many < 5) mark(p.from + 1, W.FIRST + p.from + 1 + (i ? "" : " MHz"), "");
+      else for (var n = Math.ceil(p.from / each) * each, first = true; n < p.from + p.many; n += each) {
+        if (size.left[n] < 14 * c || size.right[n] > size.width - 14 * c) continue;
+        mark(n, W.FIRST + n + (first ? " MHz" : ""), ""); first = false;
+      }
+      for (var ch = 1; ch <= 13; ch++) {
+        n = middle(ch);
+        if (p.many > 4 && n >= p.from && n < p.from + p.many) {
+          mark(n, (narrow || p.many > 30 ? "" : "channel ") + ch + (ch === yours ? ", yours" : ""), "ch" + (ch === yours ? " own" : ""));
+        }
+      }
     });
   }
   function paintPicture() {
@@ -471,6 +470,7 @@
     draw(seconds, live);
     axis();
     paintPace(live);
+    paintPart(live);
     paintHeard(live);
     wake();
     paintNumbers(seconds, live);
@@ -617,20 +617,18 @@
         at.stop.addEventListener("click", function () { begin("stop"); });
       }
       at.numbers.addEventListener("toggle", paint);
-      watchWidths();
-      ["pointermove", "pointerdown"].forEach(function (what) {
-        at.plot.addEventListener(what, function (e) {
-          pointer = Math.max(0, e.clientX - at.plot.getBoundingClientRect().left - 1); tellHeard();
-        });
-      });
-      ["pointerleave", "pointercancel"].forEach(function (what) {
-        at.plot.addEventListener(what, function () { pointer = null; tellHeard(); });
-      });
-      if (less.addEventListener) less.addEventListener("change", function () { still = less.matches; });
+      room.watch(at.picture);
+      show_ = W.chooser(at.choices, pick);
+      part = D.moving({ canvas: at.partgraph, plot: at.partplot, ticks: at.partticks, cross: at.partcross }, room,
+        { value: count, nice: D.niceShare, word: D.percent });
+      wifi = D.moving({ canvas: at.graph, plot: at.plot, ticks: at.ticks, cross: at.cross }, room,
+        { value: function (row) { return value(row, 0); }, mark: function (row) { return !!value(row, 2); }, nice: D.niceCount, word: grouped });
+      part.listen(tellPart); wifi.listen(tellHeard);
+      watchDrag(); settleChoice();
       width = at.all.clientWidth;
       window.addEventListener("resize", function () {
         if (at.all.clientWidth === width) return;            /* a phone only hid its address bar */
-        width = at.all.clientWidth; marked = -1; tallest = 0; named = ""; widths = {};
+        width = at.all.clientWidth; marked = ""; tallest = 0; named = ""; room.forget();
         at.side.style.minHeight = "";
         paint();
       });
@@ -639,6 +637,7 @@
       now = v || {}; board = all && all.board || {};
       if (asked === (now.active ? "start" : "stop")) asked = "";
       if (now.active) again = false;
+      settleChoice();
       paint();
       /* It ended because nobody looked, and here he is again. Only what was begun on this page
          and not stopped goes on by itself: scrolling past never starts anything. */
@@ -646,7 +645,8 @@
     },
     pulse: function (values) {
       var before = quick && !lost ? quick : null, away = at.picture.hidden, h;
-      seen.air = inView(at.canvas); seen.heard = !at.heard.hidden && inView(at.graph);
+      seen.air = D.inView(at.canvas); seen.heard = !at.heard.hidden && D.inView(at.graph);
+      seen.part = !at.part.hidden && D.inView(at.partgraph);
       if (values && typeof values === "object") {
         quick = values; lost = ""; h = heard();
         take(values);

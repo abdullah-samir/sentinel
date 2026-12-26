@@ -1,0 +1,29 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Pieces that the page of a recording and its study as a file share. A bar is a small drawing and
+   no coloured box, for browsers leave the colour of boxes away when they print. `press`: on the
+   page a place in the band is a button that shows it in the picture. #}
+{% macro bar(wide, cls='') %}<svg class="rec-bar{{ ' ' ~ cls if cls }}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect class="fill" width="{{ wide }}" height="10"/></svg>{% endmacro %}
+
+{% macro place(at, press) %}{% if at %}{% if press %}<button class="rec-at" type="button" data-show="{{ at }}">{{ at | replace('-', ' to ') }} MHz</button>{% else %}<span class="rec-at">{{ at | replace('-', ' to ') }} MHz</span>{% endif %}{% endif %}{% endmacro %}
+
+{% macro channels(bars, rows) %}<table class="rec-table">
+  <thead><tr><th>Channel</th><th class="wide">Busy <small>(the line ends at {{ bars.top }})</small></th><th></th><th>Busiest second</th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr{% if r.calmest %} class="calmest"{% endif %}><th scope="row">{{ r.channel }}{{ ', yours' if r.own }}{% if r.calmest %} <small>calmest</small>{% endif %}</th><td class="wide">{{ bar(r.wide) }}</td><td class="num">{{ r.words }}</td><td class="num">{{ r.worst }}</td></tr>{% endfor %}
+  </tbody>
+</table>{% endmacro %}
+
+{% macro names(study, press=false) %}<ul class="rec-list">{% for n in study.names %}
+  <li><b>{{ n.name }}</b>{% if n.sure %} <span class="pill">{{ n.sure }}</span>{% endif %} <span class="when">{{ n.times }}</span> {{ place(n.at, press) }}</li>{% endfor %}
+</ul>{% endmacro %}
+
+{% macro repeats(study, press=false) %}<ul class="rec-list">{% for r in study.repeats %}
+  <li>{{ r.words }} {{ place(r.at, press) }}</li>{% endfor %}
+</ul>{% endmacro %}
+
+{% macro users(air) %}<table class="rec-table">
+  <thead><tr><th>Who</th><th class="wide">Share of the time</th><th></th><th>Frames</th></tr></thead>
+  <tbody>{% for r in air.rows %}
+    <tr{% if r.kind %} class="{{ r.kind }}"{% endif %}><th scope="row">{{ r.name }}</th><td class="wide">{{ bar(r.wide) }}</td><td class="num">{{ r.words }}</td><td class="num">{{ r.frames }}</td></tr>{% endfor %}
+  </tbody>
+</table>{% endmacro %}

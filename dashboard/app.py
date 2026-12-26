@@ -9,6 +9,7 @@ require a valid signed session.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -44,7 +45,7 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import doors_words, link, notices, places
+from core.radio import air_record, doors_words, link, notices, places
 from core.radio import settings as radio_settings
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
@@ -66,6 +67,7 @@ from dashboard.auth import (
 )
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
 from dashboard import radio as radio_mod
+from dashboard import radio_recording
 from dashboard import radio_shown
 from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
@@ -215,6 +217,8 @@ def create_app(core_config: Optional[Config] = None,
                        asset_v=_asset_v(), run_marks=RUN_MARKS)
     env.filters["workflow_title"] = workflow_title
     env.filters["module_label"] = report_engine.module_label
+    env.globals["downloads"] = radio_recording.DOWNLOADS
+    env.filters.update(recorded=radio_recording.recorded, lasted=radio_recording.lasted)
 
     @asynccontextmanager
     async def _lifespan(app):                 # fires under uvicorn / `with TestClient`
@@ -1697,6 +1701,75 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(radio_now())
+
+    def _packed(request: Request, resp: Response) -> Response:
+        """Ten minutes of looks are 600 KB of text, and a fifth of that when packed."""
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            resp.body = gzip.compress(resp.body, 1)
+            resp.headers["Content-Encoding"] = "gzip"
+            resp.headers["Content-Length"] = str(len(resp.body))
+        resp.headers["Vary"] = "Accept-Encoding"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    def _no_recording(request: Request) -> HTMLResponse:
+        return error_page(request, 404, "No such recording",
+                          "It is not there (any more). All that there are stand on the page Radio, "
+                          "below the live picture.")
+
+    # Sync routes: reading and drawing ten minutes takes some hundred milliseconds, on a worker.
+    @app.get("/radio/recording/{rec_id}")
+    def recording_page(rec_id: str, request: Request):
+        if not current_user(request):
+            return login_redirect()
+        shown = radio_recording.page(core_config, rec_id,
+                                     request.query_params.get("against", "")[:60])
+        if shown is None:
+            return _no_recording(request)
+        return _packed(request, render("recording.html", request, nav_active="radio", **shown))
+
+    @app.get("/api/radio/recording/{rec_id}")
+    def recording_api(rec_id: str, request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        rec = air_record.load(core_config, rec_id)
+        if rec is None:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return _packed(request, JSONResponse(
+            {"recording": rec, "study": air_record.study_of(core_config, rec_id)}))
+
+    @app.get("/api/radio/recording/{rec_id}/against/{other_id}")
+    def recording_against(rec_id: str, other_id: str, request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        rec = air_record.load(core_config, rec_id)
+        found = rec and radio_recording.compared(core_config, rec, other_id)
+        return JSONResponse(found or {"error": "not found"}, status_code=200 if found else 404)
+
+    @app.get("/radio/recording/{rec_id}/{file}")
+    def recording_download(rec_id: str, file: str, request: Request):
+        """``?show``: the picture inside of the page, for browsers without JavaScript."""
+        if not current_user(request):
+            return login_redirect()
+        rec = air_record.load(core_config, rec_id) if file in radio_recording.TYPES else None
+        found = air_record.study_of(core_config, rec_id) if rec else None
+        if rec is None or file == "study.html" and found is None:
+            return _no_recording(request)
+        if file == "looks.csv":
+            body = radio_recording.spreadsheet(rec)
+        elif file == "picture.png":
+            body = [radio_recording.picture(rec, found)]
+        elif file == "recording.json":
+            body = [radio_recording.everything(rec, found)]
+        else:
+            body = [env.get_template("recording_file.html").render(
+                **radio_recording.study_page(rec, found)).encode()]
+        how = "inline" if file == "picture.png" and "show" in request.query_params \
+            else "attachment"
+        name = radio_recording.file_name(rec_id, file)
+        return StreamingResponse(body, media_type=radio_recording.TYPES[file], headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'{how}; filename="{name}"'})
 
     @app.get("/api/radio/stream")
     async def radio_stream(request: Request):

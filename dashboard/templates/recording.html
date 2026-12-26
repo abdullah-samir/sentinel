@@ -1,0 +1,172 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   One recording of the live picture of the air (dashboard/radio_recording.py). All words, the
+   numbers, the comparison and the downloads stand here without JavaScript, and the picture as an
+   image. js/radio/recording.js draws the one that can be zoomed, from the looks in "rec-data". #}
+{% extends "base.html" %}
+{% import "radio/_recording_parts.html" as parts %}
+{% block title %}{{ rec.title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/css/radio/air.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/css/radio/recording.css?v={{ asset_v }}">
+{% endblock %}
+{% block content %}
+<div class="rec" id="recording" data-id="{{ rec.id }}" data-state="{{ state }}" data-csrf="{{ csrf_token }}">
+<p class="rec-back"><a href="/radio#radio-air">Live picture of the air</a></p>
+<h1>{{ rec.title }}</h1>
+<p class="muted rec-facts">{{ rec.when }} · {{ rec.long }}{% if rec.own %} · your Wi-Fi on channel {{ rec.own }}{% endif %}{% if rec.fast %} · {{ rec.fast }} looks a second{% endif %}{% if rec.adapter %} · with the USB adapter on channel {{ rec.adapter }}{% endif %}</p>
+
+<div class="panel rec-said">
+{% if study %}
+  <p class="rec-line">{{ study.sentence }}</p>
+  {% for line in study.more %}<p>{{ line }}</p>
+  {% endfor %}
+  {% if study.heard %}<p>{{ study.heard }}</p>{% endif %}
+{% elif state == 'failed' %}
+  <p class="rec-line">The study did not work out.</p>
+  <p>{{ failed or 'The picture and the numbers are there.' }}</p>
+{% else %}
+  <p class="rec-line" role="status">The box is studying this recording.</p>
+  <p>That takes up to a minute. The picture and the numbers are there already.</p>
+{% endif %}
+  {% if rec.note %}<p class="muted">{{ rec.note }}</p>{% endif %}
+  {% for p in rec.pauses[:3] %}<p class="muted">Nobody listened from {{ p.from }} to {{ p.to }}{{ ': ' ~ p.why if p.why }}.</p>
+  {% endfor %}
+</div>
+
+<section class="panel rec-part" aria-labelledby="rec-h-picture">
+  <h2 id="rec-h-picture">The picture</h2>
+  {% if rec.looks %}
+  <div class="air-js" id="rec-picture">
+    <div class="air-show" data-rec="choices"></div>
+    <p class="rec-busy"><b data-rec="busy"></b> <span data-rec="busyof"></span></p>
+    <p class="rec-under" data-rec="under" aria-live="off"></p>
+    <canvas class="rec-small" data-rec="small" aria-hidden="true"></canvas>
+    <div class="rec-stage" data-rec="stage">
+      <canvas tabindex="0" role="img" data-rec="big" aria-label="Every look of this recording: time to the right, MHz upwards. Arrow keys move, plus and minus zoom, 0 shows all of it. {{ study.sentence if study }}"></canvas>
+      <div data-rec="marks"></div>
+      <i class="rec-cross-x" data-rec="crossx" hidden></i><i class="rec-cross-y" data-rec="crossy" hidden></i>
+      <div class="rec-pick" data-rec="pick" hidden></div>
+    </div>
+    <div class="r-acts rec-keys">
+      <button class="btn" type="button" data-do="in" aria-label="Zoom in">+</button>
+      <button class="btn" type="button" data-do="out" aria-label="Zoom out">&minus;</button>
+      <button class="btn" type="button" data-do="left" aria-label="Earlier">&larr;</button>
+      <button class="btn" type="button" data-do="right" aria-label="Later">&rarr;</button>
+      <button class="btn" type="button" data-do="all">Whole recording</button>
+    </div>
+    <div class="air-key r-note">
+      <span>Heard: never <i data-share="0"></i><i data-share=".05"></i><i data-share=".2"></i><i data-share=".5"></i><i data-share="1"></i> always</span>
+      <span><i class="air-hatch"></i> Nobody listened</span>
+      {% if study and study.events %}<span>&#9662; Something changed</span>{% endif %}
+      <span>A frame without a filling: maybe</span>
+    </div>
+    <p class="r-note">Drag to move, zoom with the wheel or two fingers. Drag over the small picture to choose a part, and along the MHz at the left for a range of the band.</p>
+  </div>
+  <noscript><img class="rec-image" src="/radio/recording/{{ rec.id }}/picture.png?show" alt="Time to the right, MHz upwards. {{ study.sentence if study }}" width="1600" height="940"></noscript>
+  {% else %}
+  <p>There are no looks in it.</p>
+  {% endif %}
+  <p class="r-note">The two small radios only say yes or no for each MHz: there is no wave form and no content in it. Only strong, near senders show, and only on 2.4 GHz: a dark spot may still be in use.</p>
+</section>
+
+{% if study and study.events %}
+<section class="panel rec-part" aria-labelledby="rec-h-events">
+  <h2 id="rec-h-events">When something changed</h2>
+  <ul class="rec-list rec-events">{% for e in study.events %}
+    <li><button class="rec-at" type="button" data-ms="{{ e.ms }}" data-show="{{ e.at }}">{{ e.clock }}</button> {{ e.words }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if study %}
+<div class="rec-two">
+  {% if study.bars %}
+  <section class="panel rec-part" aria-labelledby="rec-h-busy">
+    <h2 id="rec-h-busy">How busy each Wi-Fi channel was</h2>
+    {% if study.calmest %}<p>{{ study.calmest }}</p>{% endif %}
+    {{ parts.channels(study.bars, study.bars.rows) }}
+    <p class="r-note">Busy: the share of the looks that heard something strong, over the width of the channel. Neighbouring channels overlap.</p>
+  </section>
+  {% endif %}
+  <div>
+    {% if study.names %}
+    <section class="panel rec-part" aria-labelledby="rec-h-names">
+      <h2 id="rec-h-names">What it may have been</h2>
+      {{ parts.names(study, press=true) }}
+      <p class="r-note">The kind of sender, never which device.</p>
+    </section>
+    {% endif %}
+    <section class="panel rec-part" aria-labelledby="rec-h-repeats">
+      <h2 id="rec-h-repeats">What repeats</h2>
+      {% if study.repeats %}{{ parts.repeats(study, press=true) }}{% else %}<p>Nothing that comes back regularly, every 0.3 to 30 seconds, stood out from chance.</p>{% endif %}
+    </section>
+    {% if study.air %}
+    <section class="panel rec-part" aria-labelledby="rec-h-air">
+      <h2 id="rec-h-air">Who used the air{{ ' on channel ' ~ study.air.channel if study.air.channel }}</h2>
+      {{ parts.users(study.air) }}
+      {% if study.air.points %}<p>{{ study.air.points }}</p>{% endif %}
+      {% if rec.why_air %}<p class="muted">{{ rec.why_air }}</p>{% endif %}
+      <p class="r-note">Heard by the USB adapter, from the first bytes of each frame. What it did not hear counts as nobody.</p>
+    </section>
+    {% elif rec.why_air %}
+    <section class="panel rec-part" aria-labelledby="rec-h-air"><h2 id="rec-h-air">Who used the air</h2><p>{{ rec.why_air }}</p></section>
+    {% endif %}
+  </div>
+</div>
+
+<section class="panel rec-part" id="compare" aria-labelledby="rec-h-compare">
+  <h2 id="rec-h-compare">Compare with another recording</h2>
+  {% if others %}
+  <form class="rec-against" method="get" action="/radio/recording/{{ rec.id }}#compare">
+    <label for="rec-other">Before and after a change, for example a router at another place.</label>
+    <select id="rec-other" name="against">{% for o in others %}<option value="{{ o.id }}"{{ ' selected' if o.id == against }}>{{ o.title }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">Compare</button>
+  </form>
+  {% else %}<p>There is no other one yet that has been studied.</p>{% endif %}
+  {% if compared %}
+  <p class="rec-line">{{ compared.sentence }}</p>
+  {% for line in compared.more %}<p>{{ line }}</p>
+  {% endfor %}
+  {% if compared.rows %}
+  <p class="rec-legend">{% for name in compared.names %}<span><i class="{{ 'this' if loop.index0 == compared.this else 'other' }}"></i> {{ 'Before' if loop.first else 'After' }}: {{ name }}{{ ' (this one)' if loop.index0 == compared.this }}</span>{% endfor %}</p>
+  <table class="rec-table rec-pair">
+    <thead><tr><th>Channel</th><th class="wide">Busy <small>(the line ends at {{ compared.top }})</small></th><th>Before</th><th>After</th><th></th></tr></thead>
+    <tbody>{% for r in compared.rows %}
+      <tr><th scope="row">{{ r.channel }}{{ ', yours' if r.channel == rec.own }}</th><td class="wide">{{ parts.bar(r.wide[0], 'this' if compared.this == 0 else 'other') }}{{ parts.bar(r.wide[1], 'this' if compared.this == 1 else 'other') }}</td><td class="num">{{ r.words[0] }}</td><td class="num">{{ r.words[1] }}</td><td>{{ r.word }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="r-note">"Busier" and "calmer" stand only where the difference is clear. The rest can be chance.</p>
+  {% endif %}
+  {% elif against %}<p>That recording cannot be read.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="panel rec-part" aria-labelledby="rec-h-files">
+  <h2 id="rec-h-files">Download</h2>
+  <ul class="rec-list rec-files">
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/picture.png" download>Picture (PNG)</a> The whole recording with its axes and names.</li>
+    {% if study %}<li><a class="btn" href="/radio/recording/{{ rec.id }}/study.html" download>The study (HTML)</a> One page with the picture in it, to read, send or print.</li>{% endif %}
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/looks.csv" download>Numbers (CSV)</a> Every look as one line, for a spreadsheet.</li>
+    <li><a class="btn" href="/radio/recording/{{ rec.id }}/recording.json" download>Everything (JSON)</a> For programs of your own.</li>
+  </ul>
+  <p class="r-note">Names are only those of your own network and devices.</p>
+</section>
+
+{% if not readonly %}
+<section class="panel rec-part air-js" aria-labelledby="rec-h-change">
+  <h2 id="rec-h-change">Name and delete</h2>
+  <form class="r-acts" id="rec-rename">
+    <label class="air-name">Name <input type="text" name="name" maxlength="40" value="{{ rec.name }}" autocomplete="off"></label>
+    <button class="btn" type="submit">Save the name</button>
+    <button class="btn" type="button" id="rec-delete">Delete this recording</button>
+  </form>
+  <p class="rec-told" id="rec-told" role="status"></p>
+</section>
+{% endif %}
+</div>
+<script type="application/json" id="rec-data">{{ data }}</script>
+<script src="/static/js/radio/air_draw.js?v={{ asset_v }}" defer></script>
+<script src="/static/js/radio/air_range.js?v={{ asset_v }}" defer></script>
+<script src="/static/js/radio/recording.js?v={{ asset_v }}" defer></script>
+{% endblock %}

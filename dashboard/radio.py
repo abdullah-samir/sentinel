@@ -3,9 +3,10 @@
 the serial bridge, and shows them on the page ``/radio``.
 
 A feature brings its own section: ``templates/radio/<key>.html``, and if it needs them
-``static/js/radio/<key>.js`` and ``static/css/radio/<key>.css``. Nothing here has to be changed
-for a new one. The routes are in ``app.py`` with all the others; this module has no web
-framework in it, so it can be tested on its own.
+``static/js/radio/<key>.js`` and ``static/css/radio/<key>.css``; a large one may have more
+scripts beside it, ``<key>_*.js``, which are loaded first. Nothing here has to be changed for a
+new one. The routes are in ``app.py`` with all the others; this module has no web framework in
+it, so it can be tested on its own.
 """
 from __future__ import annotations
 
@@ -83,9 +84,16 @@ def sections(live: dict) -> List[dict]:
             {"state": "unavailable", "why": live["why"] or "It has not started yet.",
              "headline": "Not running", "level": "none"}, live["at"])
         out.append({"key": key, "title": live["titles"].get(key, key.capitalize()), "v": view,
-                    "js": (_HERE / "static" / "js" / "radio" / f"{key}.js").is_file(),
+                    "js": scripts(key),
                     "css": (_HERE / "static" / "css" / "radio" / f"{key}.css").is_file()})
     return out
+
+
+def scripts(key: str) -> List[str]:
+    """The names of a feature's scripts in the order in which they are loaded."""
+    folder = _HERE / "static" / "js" / "radio"
+    return [p.name for p in (*sorted(folder.glob(f"{key}_*.js")), folder / f"{key}.js")
+            if p.is_file()]
 
 
 def ask(engine: Optional[Engine], key: str, verb: str, args: Any, by: str) -> Answer:

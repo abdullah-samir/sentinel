@@ -1,6 +1,7 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    Live picture of the air on the Radio page: the picture, beside it what it may be, and below
-   them how much Wi-Fi is heard. */
+   them how much Wi-Fi is heard, the closer look and the recordings. The row "Show" and the scale
+   also stand on the page of a recording. */
 .air [hidden]{display:none}
 @media (scripting:none){.air .air-js{display:none}}
 .air-two{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:22px;align-items:start} .air-two>*{min-width:0}
@@ -8,8 +9,18 @@
 
 /* The picture. air.js sets its size in whole pixels; until then it already has its height. At its
    side stand the names of the two zones, in 20 pixels that air.js leaves free (SIDE). */
+/* "Show": which part of the band. One line that scrolls sideways where there is little room. */
+.air-show{margin-bottom:10px} .air-chips{display:flex;flex-wrap:wrap;gap:6px}
+.air-chip-b{min-width:34px;min-height:34px;padding:5px 11px;border:1px solid var(--border-strong);border-radius:var(--r-pill);background:var(--surface-3);color:var(--ink-dim);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+.air-chip-b:hover,.air-chip-b:focus-visible{border-color:var(--cyan);color:var(--ink);outline:none}
+.air-chip-b[aria-pressed=true]{border-color:var(--cyan);background:var(--glow-soft);color:var(--ink);font-weight:600}
+.air-ends{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:10px;font-size:14px;color:var(--ink-dim)} .air-ends input{width:92px} .air-ends .r-note{margin:0}
+.air-ends[hidden]{display:none}
+.air-pick{position:absolute;top:0;bottom:0;border:solid var(--cyan);border-width:0 1px;background:var(--glow-soft);pointer-events:none}
+.air-pick span{position:absolute;top:6px;left:50%;transform:translateX(-50%);padding:3px 8px;border-radius:6px;background:var(--surface-2);font-size:12.5px;white-space:nowrap}
+
 .air-frame{position:relative;display:flex;width:fit-content;max-width:100%;min-width:min(100%,274px)}
-.air-frame canvas{height:453px;flex:none;image-rendering:pixelated}
+.air-frame canvas{height:453px;flex:none;image-rendering:pixelated;touch-action:pan-y;cursor:crosshair}
 .air-zones{position:relative;flex:none;width:20px;font-size:11.5px;line-height:14px;color:var(--ink-dim)}
 .air-zones span{position:absolute;right:0;writing-mode:vertical-rl;width:16px;border-left:1px solid var(--border-strong);text-align:center;white-space:nowrap}
 .air-frame.old canvas{filter:grayscale(1);opacity:.45}
@@ -19,6 +30,7 @@
 .air-axis{position:relative;height:20px;margin-top:5px;font-size:12px;line-height:16px;color:var(--ink-dim)}
 .air-axis>span{position:absolute;transform:translateX(-50%)} .air-axis i{position:absolute;top:0;font-style:normal;white-space:pre}
 .air-axis i:first-child{right:100%} .air-axis i:last-child{left:100%} .air-axis .own{color:var(--cyan);font-weight:600}
+.air-axis.two{height:38px} .air-axis.two>span{white-space:nowrap} .air-axis.two .ch{top:19px}
 .air-key{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:6px}
 .air-key i{display:inline-block;width:16px;height:11px;margin-right:2px;vertical-align:-1px;border:1px solid var(--border-strong)}
 .air-key .air-hatch{background:repeating-linear-gradient(135deg,var(--border-strong) 0 1px,transparent 1px 4px)}
@@ -40,6 +52,20 @@
 .air-then{min-height:19px;margin-top:4px}
 .air-kick{display:inline-block;width:2px;height:12px;margin:0 6px 0 2px;vertical-align:-2px;background:var(--warn)}
 
+/* A closer look with the USB adapter: who sends, as bars. And what is recorded. */
+.air-about{margin:0 0 6px;font-size:14px;color:var(--ink-dim)} .air-about:empty{display:none} .air h4{margin:14px 0 4px;font:500 14px var(--font-display)}
+.air-who{list-style:none;margin:0;padding:0;max-width:620px;font-size:13.5px} .air-who li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 62px;gap:10px;align-items:center;padding:5px 0}
+.air-who i{height:10px;border-radius:0 4px 4px 0;background:var(--surface-3)} .air-who i b{display:block;height:100%;min-width:1px;border-radius:0 4px 4px 0;background:var(--cyan)} .air-who .rest b{background:var(--surface-4)}
+.air-who span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.air-long{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;padding:0;border:0} .air-long legend{padding:0;margin-bottom:6px;font-size:13px;color:var(--ink-dim)}
+.air-long input{position:absolute;opacity:0;width:1px;height:1px} .air-long label{position:relative} .air-long span{display:inline-flex;align-items:center;min-height:36px;padding:5px 14px;border:1px solid var(--border-strong);border-radius:var(--r-pill);background:var(--surface-3);color:var(--ink-dim);font-size:13.5px;cursor:pointer}
+.air-long input:checked+span{border-color:var(--cyan);background:var(--glow-soft);color:var(--ink);font-weight:600} .air-long input:focus-visible+span{box-shadow:0 0 0 3px var(--glow-soft)}
+.air-tick{display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--ink-dim)} .air-tick input{flex:none;width:18px;height:18px;margin:2px 0 0}
+.air-name{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink-dim)} .air-name input{width:min(240px,100%)}
+.air-runs{margin:0 0 8px} .air-red{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--danger)}
+.air-recs{margin-top:12px} .air-recs b{font-size:15px} .air-recs p{flex:1 1 100%;margin:0;font-size:13.5px;color:var(--ink-dim)} .air-recs .air-name{flex:1 1 100%;margin-top:6px}
+.air-get summary{list-style:none} .air-get summary::-webkit-details-marker{display:none} .air-get[open]{flex:1 1 100%;order:9} .air-get div{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 0 2px;font-size:14px}
+
 /* What it may be. air.js keeps the list from getting shorter, so that nothing below it jumps. */
 .air-names b{flex:1;font-size:15px} .air-names p{flex:1 1 100%;margin:0;font-size:13px;color:var(--ink-dim)}
 .air-names li:first-child{padding-top:0} .air-names .odd b{color:var(--warn)} .air-names.old{opacity:.7}
@@ -55,9 +81,12 @@
 @media (max-width:820px){
   .air-two{grid-template-columns:minmax(0,1fr);gap:16px}
   .air .btn,.air-more summary{min-height:44px} .air-more summary{padding:10px 0}
+  .air-chip-b,.air-long span{min-height:44px;min-width:44px} .air-get a{padding:10px 0}
 }
 @media (max-width:480px){
   .air-frame canvas{height:323px} .air-plot canvas{height:96px}
+  .air-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-18px;padding-right:18px} .air-chips::-webkit-scrollbar{display:none} .air-chip-b{flex:none}
+  .air-name{flex:1 1 100%} .air-name input{flex:1;width:auto;min-width:0}
   /* "Save" is always at the same place, and "Delete" not beside it */
   .air-examples .btn{order:1} .air-examples span,.air-examples .del{order:3}
 }
