@@ -33,7 +33,7 @@ WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
          "little": ("Movement", "a little", "Your hand counts too."),
          "much": ("Movement", "much", "Your hand counts too."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
-         "disturbed": ("Disturbed", "not by movement", "It goes on by itself."),
+         "disturbed": ("Disturbed", "cannot tell now", "It goes on by itself."),
          "paused": ("Paused", "a scan is running", "It goes on by itself.")}
 READING = ("Reading", "", "It goes on by itself.")
 NEVER = "none noticed yet"                     # nothing has moved since it was switched on
@@ -142,7 +142,7 @@ class MotionPanel(RadioPart):
             picture, note = _curve(series_h, True, self._turn), _hour_in_words(series_h)
         busy = "It is paused" if now == "paused" else ""
         where = str(v.get("where") or "") if moves else ""
-        hint = str(v.get("hint") or "")
+        hint = disturbed or str(v.get("hint") or "")
         return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
@@ -231,8 +231,8 @@ def _helping(v: dict) -> str:
 
 
 def _where(words: str) -> Block:
-    """Always two lines high: it changes while a row below it is being held."""
-    return replace(parts.text("where", words, limit=2), height=33, rows=())
+    """Always three lines high: it changes while a row below it is being held."""
+    return replace(parts.text("where", words, limit=3), height=45, rows=())
 
 
 def _word(word: str, small: str = "", *, room: bool = False, bright: bool = False,

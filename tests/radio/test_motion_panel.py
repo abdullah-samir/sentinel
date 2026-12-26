@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from core.config import Config
-from core.radio.motion_words import ENDED
+from core.radio.motion_words import DISTURBED, ENDED
 from core.radio.part_motion import MotionPart
 from core.radio.parts import Answer, complete
 from display import preview, preview_radio_motion as made_up, radio_motion, radio_parts, sonar
@@ -244,7 +244,7 @@ def test_it_says_how_much_and_when_something_moved_last():
     assert "Paused by a scan" in words(shown("paused"))
     assert "Paused The box is carried" in words(shown("carried"))
     said = words(shown("disturbed"))
-    assert said.startswith("Disturbed not by movement") and "perhaps an oven." in said
+    assert said.startswith("Disturbed cannot tell now") and DISTURBED in said
 
 
 def test_it_says_how_well_it_knows_the_place():
