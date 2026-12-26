@@ -102,6 +102,21 @@ def running(*found: Label, reason: str = "", new: Optional[Tuple[int, int]] = No
             "pace_note": note}
 
 
+RECORDED = {"id": "20270115-143200-4f3a", "name": "", "at": 1_800_000_000.0, "seconds": 60,
+            "state": "ready", "level": "none", "adapter": False, "bytes": 41_000,
+            "line": "Maybe a microwave oven ran for 41 seconds, around channels 8 to 12. Your Wi-Fi "
+                    "is there as well."}
+
+
+def recording(v: dict, *last: dict, seconds: Optional[int] = None,
+              until: Optional[int] = 60) -> dict:
+    """``seconds``: one runs for so long. ``last``: those that are there, the newest first."""
+    now = None if seconds is None else {
+        "id": "20270115-144000-0000", "since": 0.0, "seconds": seconds, "until": until,
+        "adapter": False, "channel": None, "by": "panel"}
+    return {**v, "recording": now, "recordings": list(last)}
+
+
 def still(reason: str, ended: str = "", **more) -> dict:
     """It does not run now. ``reason``: a key of air_words.STATES, or a feature's title."""
     state, level, headline, why = air_words.state(reason)
@@ -135,6 +150,12 @@ STATES = {
     "running-with-gaps": (running(WIFI, BEACONS), USUAL, 0,
                           looks((6, evening), (5, None), (14, evening), (2, None), (93, evening))),
     "running-band-full": (running(reason="full"), rows((40, full)), 0, looks((120, full))),
+    "recording": (recording(running(WIFI, BEACONS), RECORDED, seconds=18), USUAL, 0, CALM),
+    "recording-until-stop": (recording(running(WIFI), seconds=247, until=None), USUAL, 0, CALM),
+    "recording-paused": (recording(still("Find it"), seconds=31), USUAL),
+    "recorded": (recording(running(WIFI, BEACONS), RECORDED), USUAL, 0, CALM),
+    "studying": (recording(running(WIFI, BEACONS), {**RECORDED, "state": "studying", "line": "",
+                                                    "name": "Kitchen"}), USUAL, 0, CALM),
     "starting": (running(reason="few"), [], 14),
     "first-rows": (running(reason="few"), USUAL[:5], 9),
     "ordinary-day": (running(WIFI, BEACONS), USUAL),
@@ -206,6 +227,13 @@ def add(show, over) -> None:
     over("radio-air-just-opened", lambda: sheet(0.0), shown["not-started"])
     for name in ("not-started", "lost-frames"):
         over(f"radio-air-read-only-{name}", sheet, replace(shown[name], readonly=True))
+    for choice in ("own", "wifi-11", "ble"):
+        def larger(shown: str = choice) -> RadioSheet:
+            it = sheet()
+            it.part.choice = shown
+            return it
+        over(f"radio-air-show-{choice}", larger, shown["running-download"])
+    over("radio-air-recorded-end", rest, shown["recorded"])
     over("radio-air-microwave-end", rest, shown["microwave"])
     for i, offset in enumerate((0, 90, 180, 999), 1):
         over(f"radio-air-explain-{i}", lambda at=offset: explained(at), shown["microwave"])

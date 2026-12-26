@@ -284,10 +284,11 @@ class Near:
         """Have the adapter listen where somebody wants it, and give it back when nobody does."""
         channel = self._wanted()
         self._let_go()
-        if self._heard is not None:
-            return
-        if channel is None:
+        if channel is None or self._heard and not self._heard.over:
             self._waits = None
+            return
+        if self._heard:
+            self._wait(mono)
             return
         heard = Heard(channel, self.box.known(), self.box.home())
         self._heard = heard
@@ -295,10 +296,16 @@ class Near:
                             partial(self._returned, heard), channel=channel):
             self._waits = None
             return
-        self._heard, self._waits = None, self._waits or mono
+        self._heard = None
         if self.box.scanning():
             self._fail(air_words.NEAR["scan"])
-        elif mono - self._waits > LOAN_S:
+        else:
+            self._wait(mono)
+
+    def _wait(self, mono: float) -> None:
+        """The last loan is not back yet."""
+        self._waits = mono if self._waits is None else self._waits
+        if mono - self._waits > LOAN_S:
             self._fail(air_words.NEAR["back"])
 
     def _returned(self, heard: Heard, _result: Any, error: Optional[Exception]) -> None:

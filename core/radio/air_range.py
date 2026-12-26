@@ -21,6 +21,7 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 PLACES = 84                                # 2400 to 2483 MHz
 WIFI = range(1, 14)
 HALF = 8                                   # MHz from the middle of a Wi-Fi channel to its edge
+FEWEST = 6                                 # parts that a comparison needs
 APART = (1, 6, 11)                         # the three that do not overlap: one of them to choose
 # Bluetooth LE devices call at 2402, 2426 and 2480 MHz, each time 2 MHz wide.
 BLE = tuple(n + d for n in (2, 26, 80) for d in (-1, 0, 1))
@@ -83,7 +84,7 @@ def differs(a: Sequence[Optional[float]], b: Sequence[Optional[float]],
     wobbles from part to part (Student's t; chance would do that once in about 2,000 cases,
     because three channels are compared at once and people ask again and again)."""
     pairs = [(x, y) for x, y in zip(a, b) if x is not None and y is not None]
-    if len(pairs) < 6:
+    if len(pairs) < FEWEST:
         return False
     low, high = fmean(x for x, _ in pairs), fmean(y for _, y in pairs)
     if high - low < least or high < 1.5 * low:
@@ -92,7 +93,7 @@ def differs(a: Sequence[Optional[float]], b: Sequence[Optional[float]],
                          len(pairs) - 1)
 
 
-def beyond_chance(difference: float, error: float, free: int) -> bool:
+def beyond_chance(difference: float, error: float, free: float) -> bool:
     """Is it so much larger than its own error that chance does it once in 2,000 cases at most?
     ``free``: degrees of freedom. The limit is that of Student's t, as a formula."""
     return abs(difference) > error * (3.3 + 11 / free + 35 / free ** 2)
