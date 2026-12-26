@@ -73,7 +73,8 @@ def tile(live: Any) -> Optional[dict]:
     if not guard:
         return None
     n = whole(guard.get("devices_now"))
-    out = {"n": n, "word": "heard on your Wi-Fi" if n is not None else _line(guard.get("word"), 40),
+    word = _line(guard.get("word"), 40).lower() or "not known"
+    out = {"n": n, "word": f"{NAMES['guard']}: {word}" if n is None else "heard on your Wi-Fi",
            "level": "", "href": _link("guard")}
     warnings = [(k, v) for k in _TILE if words.needs_look(k, v := view(live, k))]
     worst = next((w for w in warnings if w[1]["level"] == "bad"), next(iter(warnings), None))

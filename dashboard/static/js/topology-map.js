@@ -56,7 +56,7 @@
     plans = {};
     everyone().forEach(function (r) {
       byId[r.id] = r;
-      r.words = [r.name, r.names.join(" "), r.ip, r.mac, r.vendor, r.device_type,
+      r.words = [r.name, r.names.join(" "), r.place, r.ip, r.mac, r.vendor, r.device_type,
                  data.kinds[r.kind].label, (group(r.group) || {}).label, r.worst,
                  r.services.map(function (s) { return s.name + " " + s.port; }).join(" ")]
         .join(" ").toLowerCase();
@@ -1057,6 +1057,7 @@
 
     var facts = el("dl", "tp-facts");
     fact(facts, "Address", row.ip, "mono copyable");
+    fact(facts, "Place", row.place);
     fact(facts, "Hardware address", row.mac, "mono copyable");
     fact(facts, "Maker", row.vendor);
     fact(facts, row.names.length > 1 ? "Names" : "Name", row.named ? row.names.slice(0, 4).join(", ") : "");

@@ -75,7 +75,7 @@ def test_the_tile_of_a_quiet_day():
 def test_the_tile_without_the_addition_and_on_the_first_day():
     basic = {**GUARD, "devices_now": None, "heard_day": None, "headline": "For attacks only"}
     said = shown.tile(_live(guard=basic))
-    assert (said["n"], said["word"], said["line"]) == (None, "Listening", "For attacks only")
+    assert (said["n"], said["word"], said["line"]) == (None, "Radio guard: listening", "For attacks only")
     young = {**GUARD, "begun": NOW - 3600}
     assert shown.tile(_live(guard=young))["line"] == "Listening since 1 Dec"
 

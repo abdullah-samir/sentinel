@@ -44,7 +44,7 @@ def test_the_tile_before_and_after_the_first_scan(tmp_path):
 def test_todays_board_has_no_number(tmp_path):
     tile = plain(_tile(_page(tmp_path, _guard(devices_now=None, heard_day=None, level="note",
                                               headline="Listening for attacks only"))))
-    assert tile == "Listening Listening for attacks only"
+    assert tile == "Radio guard: listening Listening for attacks only"
 
 
 @pytest.mark.parametrize("key", ["proof", "jam", "doors", "ears"])

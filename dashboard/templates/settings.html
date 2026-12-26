@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
-{% block head %}<style>.radio-hint{margin:0;font-size:12px;color:var(--warn)}
+{% block head %}<style>.radio-hint{margin:0;font-size:12px;color:var(--muted)} .radio-hint.on{color:var(--warn)}
+.radio-switch{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center} .radio-switch .muted{grid-column:2}
 .radio-points{list-style:none;margin:0;padding:0;max-width:520px;font-size:13px}
 .radio-points li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--hairline)}
 .radio-points span{overflow-wrap:anywhere}</style>{% endblock %}
@@ -101,7 +102,7 @@
 {# The page Radio and the features' own words send people here ("Settings, Radio"). #}
 {% macro radio_switch(name, on, title, about) %}
     {{ stood(name, on) }}
-    <label><input type="checkbox" name="{{ name }}" value="1" onchange="this.form.{{ name }}_was.value = ''"
+    <label class="radio-switch"><input type="checkbox" name="{{ name }}" value="1" onchange="this.form.{{ name }}_was.value = ''"
              {{ 'checked' if on }} {{ 'disabled' if readonly }}> <b>{{ title }}</b>
       <span class="muted" style="display:block;font-size:12px">{{ about }}</span></label>
 {% endmacro %}
@@ -116,8 +117,8 @@
     {{ radio_switch('find_ping', radio.find_ping, 'Find it may ping the device it looks for', 'Ordinary pings, only while somebody looks and only in your own network. Without them a quiet device may not be heard.') }}
     {% set n = radio_messages.count %}
     {{ radio_switch('notify', radio.notify, 'Send a message', 'For a proven attack, a second access point with your name, or an open hotspot of one of your devices. In the last 7 days this would have been ' ~ n ~ ' message' ~ ('' if n == 1 else 's') ~ '.') }}
-    {% if not radio_messages.channels %}<p class="radio-hint">Nothing can be sent yet: no webhook or mail server is set up.</p>{% endif %}
-    {% if not radio_messages.enabled %}<p class="radio-hint">Notifications are switched off for the whole appliance (<span class="mono">SENTINEL_ALERT_ENABLED</span>).</p>{% endif %}
+    {% if not radio_messages.channels %}<p class="radio-hint{{ ' on' if radio.notify }}">Nothing can be sent yet: no webhook or mail server is set up.</p>{% endif %}
+    {% if not radio_messages.enabled %}<p class="radio-hint{{ ' on' if radio.notify }}">Notifications are switched off for the whole appliance (<span class="mono">SENTINEL_ALERT_ENABLED</span>).</p>{% endif %}
     <div><b style="font-size:13px">No messages between</b>
       <input type="time" name="quiet_from" value="{{ radio.quiet_hours[:5] }}" aria-label="No messages from" {{ 'disabled' if readonly }}> and
       <input type="time" name="quiet_to" value="{{ radio.quiet_hours[6:] }}" aria-label="No messages until" {{ 'disabled' if readonly }}>

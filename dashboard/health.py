@@ -6,7 +6,7 @@ Pure except for ``services``, which asks systemd about the hotspot services thro
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 _THROTTLE_C = 80          # from here the Pi's processor slows itself down
 _WARM_C = 70
@@ -94,9 +94,11 @@ _TUNNEL = {
 }
 
 
-def services(tunnel: Optional[bool], hotspots: dict, units: Optional[dict] = None) -> List[dict]:
+def services(tunnel: Optional[bool], hotspots: dict, units: Optional[dict] = None,
+             radio: Iterable[dict] = ()) -> List[dict]:
     """The programs that run beside a scan. `hotspots` is ``provisioning_discovery.
-    service_status``, `units` its ``unit_states(UNITS)``. Something switched off on purpose is
+    service_status``, `units` its ``unit_states(UNITS)``, `radio`
+    ``radio_shown.services``. Something switched off on purpose is
     no problem, so it has no level."""
     hotspots = hotspots if isinstance(hotspots, dict) else {}
     label, level, note = _TUNNEL.get(tunnel, _TUNNEL[None])
@@ -110,4 +112,4 @@ def services(tunnel: Optional[bool], hotspots: dict, units: Optional[dict] = Non
                      "label": f"{label} on {st['iface']}" if st.get("iface") else label,
                      "level": level if level in ("ok", "warn") else "",
                      "notes": [str(n) for n in st.get("notes") or []]})
-    return rows + _extras(units if isinstance(units, dict) else {})
+    return rows + _extras(units if isinstance(units, dict) else {}) + list(radio)

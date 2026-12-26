@@ -225,8 +225,12 @@ def create_app(core_config: Optional[Config] = None,
         bridge = getattr(app.state, "esp_bridge", None)
         if bridge is not None and esp_bridge_effective_enabled(core_config):
             bridge.start()                    # starts iff effective-on; no-op when off
+        sender = None
         if app.state.radio is not None:
             app.state.radio.start()           # shows why when the bridge is off
+            sender = notices.Sender(core_config)      # messages about an attack, if wanted
+            app.state.radio.on_event.append(sender.told)
+            sender.start()
         try:
             yield
         finally:
@@ -238,6 +242,8 @@ def create_app(core_config: Optional[Config] = None,
                 await asyncio.sleep(0.1)
             if sched is not None:
                 sched.stop()
+            if sender is not None:
+                sender.stop()
             if app.state.radio is not None:
                 app.state.radio.stop()
             if bridge is not None:
@@ -633,7 +639,8 @@ def create_app(core_config: Optional[Config] = None,
                           meters=health_mod.meters(read_resources()),
                           services=health_mod.services(
                               state["tunnel_active"], prov_disc.service_status(core_config),
-                              prov_disc.unit_states(health_mod.UNITS)),
+                              prov_disc.unit_states(health_mod.UNITS),
+                              radio_shown.services(radio_now(), not core_config.radio_enabled)),
                           modules=module_rows(),
                           updates=updates_view.page(core_config, state["feeds"]))
         try:
@@ -1183,7 +1190,8 @@ def create_app(core_config: Optional[Config] = None,
             try:
                 inv = assets_mod.inventory(core_config, assets_cache)
                 topo = topology_data.with_keys(
-                    topo, inv["hosts"], device_names.load(core_config))
+                    topo, inv["hosts"], device_names.load(core_config),
+                    places.places(core_config))
             except Exception as e:  # noqa: BLE001 — the map's own keys are nearly as good
                 log.warning("topology: links without the asset inventory (%s)", e)
         return topo
