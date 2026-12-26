@@ -41,7 +41,8 @@ EVERY = 1.0                                # seconds from one question to the ne
 FLOW, HEARD = 120, 300                     # tenths of a second that are shown: 12 s and 30 s
 RATE = 3.0                                 # seconds over which the sweeps are counted
 EACH = 0.2                                 # single sweeps that need longer than this are no gain ...
-WHOLE = 10.0                               # ... so for so long whole ones are asked for
+WHOLE, WHOLE_MOST = 10.0, 60.0             # ... so for so long whole ones are asked for; longer
+#                                            when the next try is no better
 SPARED = 600.0                             # the board suffers: so long the picture is slow
 LATE = 7.0                                 # from one heartbeat to the next; they come every 5 s
 FINE = 1.0                                 # so old the last of the quick lines may be
@@ -52,6 +53,7 @@ SLOW = 45.0                                # so long without enough rows on end 
 BROKEN = 5                                 # answers in a row that cannot be used
 AGAIN = {"busy": 1.0, "in use": 5.0, "few": 10.0, "silent": 10.0, "no answer": 30.0}
 RESTARTS = 2                               # of the board while it runs, then it ends
+SUFFERED = ("lost", "late", "hot", "restarts")         # it ended because the board did
 EXAMPLE = 60.0                             # seconds
 ROWS_MIN = 40                              # ... and rows in it: busy air brings one in 1.2 s
 DELETE = 20                                # examples at once: each costs the engine some ms
@@ -95,7 +97,7 @@ class AirPart(Part):
         self._lates = 0                        # ... which came late so many times on end
         # the pace
         self._spared = (0.0, "")               # slow until then, and why
-        self._whole_until = 0.0
+        self._whole_until, self._whole = 0.0, WHOLE
         self._ten = (0.0, 0)                   # single sweeps since the last row: from when, how many
         # what moves
         self.flow = Flow(FLOW, "", louder)
@@ -243,7 +245,7 @@ class AirPart(Part):
         self._dropped = self._up = None
         if self._spared[0] <= mono:
             self._spared = (0.0, "")
-        self._whole_until, self._fine = 0.0, None
+        self._whole_until, self._whole, self._fine = 0.0, WHOLE, None
         self.flow.begin(mono)
         self.heard.begin(mono)
         self.box.quick(self.key, True)
@@ -294,11 +296,13 @@ class AirPart(Part):
     def _pace(self, mono: float) -> str:
         if self._example or mono < self._spared[0]:
             return "slow"
-        return "close" if mono < self._whole_until else "fast"
+        return "close" if self.watch.closer.looking or mono < self._whole_until else "fast"
 
     def _ask(self, mono: float) -> None:
         pace = self._pace(mono)
-        passes = 1 if pace == "fast" else air_rules.PASSES
+        passes = 1
+        if pace != "fast":
+            passes, self._ten = air_rules.PASSES, (0.0, 0)
         self._ticket += 1
         self._asking, self._asked, self._passes = True, mono, passes
         self._calling = True                       # the answer may come inside sweep()
@@ -354,11 +358,12 @@ class AirPart(Part):
         since, count = self._ten if self._ten[1] else (self._asked, 0)
         self._ten = (since, count + 1)
         if mono - since > max(0.5, EACH * (count + 1)):
-            self._ten, self._whole_until = (0.0, 0), mono + WHOLE
+            self._whole_until, self._whole = mono + self._whole, min(2 * self._whole, WHOLE_MOST)
 
     def _came_ten(self, frame: dict) -> None:
         """The engine has added up ten of our single sweeps: a row like any other."""
         (since, _count), self._ten, own = self._ten, (0.0, 0), self._own()
+        self._whole = WHOLE
         row = None if self._blocked() else air_rules.read_row(frame, air_rules.PASSES, own)
         if row is not None:
             self._take(row, since or self._well, self._well)
@@ -510,7 +515,7 @@ class AirPart(Part):
         if watch.last is not None:
             view["at"] = round(now - (mono - watch.last), 1)
         return {**view, "active": self.active,
-                "ended": "guard" if self.ended in ("lost", "restarts") else self.ended,
+                "ended": "guard" if self.ended in SUFFERED else self.ended,
                 "own_channel": own, "labels": labels, "say": say,
                 "note": air_words.NO_OVEN if self.active and watch.beat_lost else "",
                 "pace_note": self._pace_note(mono) if self.active and not reason else "",
@@ -523,7 +528,9 @@ class AirPart(Part):
 
     def _pace_note(self, mono: float) -> str:
         until, why = self._spared
-        return air_words.PACE[why] if mono < until else ""
+        if mono < until:
+            return air_words.PACE[why]
+        return air_words.PACE["oven"] if self.watch.closer.looking and not self._example else ""
 
     def _stale(self, mono: float) -> bool:
         """Is the newest row from before a pause?"""
@@ -544,7 +551,7 @@ class AirPart(Part):
         mono, (at, last) = self.box.mono(), self._pulse
         if last is None or mono - at > 1.5 * EVERY:
             last = {"rows": self.watch.picture, "start": self.watch.start,
-                    "names_in": NAMED if self._stale(mono) else self.watch.names_in,
+                    "names_in": self._names_in(mono),
                     "example_left": self._left(mono) if self._example else None}
             self._pulse = (mono, last)
         if self.active:
@@ -553,6 +560,13 @@ class AirPart(Part):
         return {**last, "flow": self.flow.shown(),
                 "heard": {**self.heard.shown(), "fine": self._is_fine(mono)},
                 "rate": round(lately / RATE, 1) if lately else None, "pace": self._pace(mono)}
+
+    def _names_in(self, mono: float) -> int:
+        """Seconds until names can come. A row of a busy band takes longer than one."""
+        rows = NAMED if self._stale(mono) else self.watch.names_in
+        times = [t for t in self._answers if mono - t <= RATE]
+        each = 1.0 if self._pace(mono) != "fast" or len(times) < 10 else 10 * RATE / len(times)
+        return math.ceil(rows * each - .2)
 
     def _is_fine(self, mono: float) -> bool:
         return self._fine is not None and mono - self._fine <= FINE
