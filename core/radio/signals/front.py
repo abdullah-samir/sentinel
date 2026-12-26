@@ -66,6 +66,8 @@ OTHER = .2                                 # many, so many sigmas from the middl
 AWAY, AWAY_S, AWAY_N = .3, 3.0, 6          # this share fits no more, for so long: begin again
 
 BELIEVED, JUDGED_OF = 1.5, 100             # dB on average, of so many waves: the gain is true
+GAIN = .029                                # a quarter of a dB, the smallest step of the gain: so
+#                                            far it may be off until the noise is measured
 UNSURE, UNSURE_S = 3.0, 120.0              # noise at most so many times its rough part; so long
 EVEN_N = 8                                 # ... or until so many pieces were equally loud
 CALM_S = 300.0                             # the calmest tenth of so many seconds is the noise
@@ -296,17 +298,19 @@ class Noise:
         return n < 3 * CHANNELS and self.n > 2 * n + CHANNELS / 4 \
             or self._sized > 0 and not each / CALM < self.each < each * CALM
 
-    def white(self, first: float) -> Tuple[np.ndarray, np.ndarray]:
+    def white(self, first: float, unsure: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """The matrix that makes the noise 1 in every direction, and the way back. As long as few
-        waves are known, all directions count the same. A matrix learned from few waves fits these
-        better than those that come after it: by how much, the calm stretches after it tell."""
+        waves are known, all directions count the same, but for ``unsure``: what a wrong gain would
+        look like. A matrix learned from few waves fits these better than those that come after
+        it: by how much, the calm stretches after it tell."""
         each, before = (self.each if self._sized else first), self._used[0]
         self._over = 1 + max(0.0, self._over - 1) * min(1.0, before / max(1.0, self.n)) \
             if before else 1.15 if self.n else 1.0
         self._used = (self.n, each)
+        guess = max(0.0, 1 - self.n / CHANNELS) * np.outer(unsure, unsure)
         value, turn = np.linalg.eigh(
             (self._sum + CHANNELS * each * np.eye(CHANNELS, dtype=np.float32))
-            / (self.n + CHANNELS))
+            / (self.n + CHANNELS) + guess.astype(np.float32))
         root = np.sqrt(np.maximum(value, each * 1e-2) * self._over)
         return ((turn / root) @ turn.T).astype(np.float32), \
             ((turn * root) @ turn.T).astype(np.float32)
@@ -422,6 +426,7 @@ class _Line:
         self.good = self.spoilt = 0.0                              # waves, of the last ones
         self.twin: Optional[_Line] = None                          # the second picture ...
         self.second = False                                        # ... is this one
+        self.told = False                                          # does the chip tell the gain?
 
     # --- waves in -----------------------------------------------------------------------
     def begin(self, t: float, y: np.ndarray) -> None:
@@ -555,7 +560,7 @@ class _Line:
     def _split(self, other: np.ndarray, now: float) -> None:
         """Two pictures from now on. What was learned of the mixture is worth nothing."""
         twin = self.twin = _Line(self.line, self.how)
-        twin.second, both = True, (self.t, self.a, self.agc)
+        twin.second, twin.told, both = True, self.told, (self.t, self.a, self.agc)
         for line, mine in ((self, ~other), (twin, other)):
             line.slow, line.noise = _Slow(), Noise()
             line.t, line.a, line.agc = (x[mine] for x in both)
@@ -588,7 +593,9 @@ class _Line:
     def _renew(self, still: np.ndarray) -> None:
         self.still = still
         self.turned = still.conj() / np.maximum(np.abs(still), 1e-9)
-        self.white, self.back = self.noise.white(self.first)
+        told = GAIN * self.told
+        self.white, self.back = self.noise.white(
+            self.first, np.r_[told * np.abs(still), np.zeros(CARRIERS)])
         power = float(np.sum(np.abs(still) ** 2))
         noise = CHANNELS * (self.noise.each or self.first)
         self.heat = noise / (noise + power)                        # share of a wave that is noise
@@ -654,7 +661,7 @@ class Front:
         keep[1:], step[1:] = t[1:] > t[:-1] + 1e-5, db[1:] - db[:-1]
         for a, b in zip(begins, begins[1:] + [len(rows)]):
             part = slice(a, b)
-            line = self._line(rows[a], t[part], y[part])
+            line = self._line(rows[a], told[a], t[part], y[part])
             keep[a] = True
             if len(line.t):
                 keep[part] &= t[part] > line.t[-1] + 1e-5
@@ -685,12 +692,13 @@ class Front:
                for line, part in parts if all(told[part])]
         return not off or self.gains.judge(np.concatenate(off))
 
-    def _line(self, row: Row, t: np.ndarray, y: np.ndarray) -> _Line:
+    def _line(self, row: Row, told: bool, t: np.ndarray, y: np.ndarray) -> _Line:
         """The line of this row, or a new one: also when the board's clock began again."""
         key = (row.line, row.how)
         line = self._lines.get(key)
         if line is None or len(line.t) and t[-1] < line.t[-1] - 5:
             line = self._lines[key] = _Line(*key)
+            line.told = told
             line.begin(float(t[0]), y)
             line.last = 20 * math.log10(float(np.sqrt(np.mean(np.abs(y[0]) ** 2))))
         return line
