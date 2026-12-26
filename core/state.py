@@ -432,6 +432,11 @@ def _lent(reg: InterfaceRegistry, iface: str) -> bool:
     return bool(held.get("alive")) and str(held.get("run_id") or "").startswith(LOAN)
 
 
+def lent_to(iface: str, reg: InterfaceRegistry) -> str:
+    """The radio feature that has borrowed the adapter ("Find it"), "" when none has."""
+    return reg.holder_label(iface) if _lent(reg, iface) else ""
+
+
 def interface_safety_check(iface: str, run_id: Optional[str] = None,
                            reg: Optional[InterfaceRegistry] = None,
                            route_fn: Optional[Callable[[], Optional[str]]] = None,

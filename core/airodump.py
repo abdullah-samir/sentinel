@@ -59,6 +59,26 @@ def power(value: Optional[str]) -> str:
     return "" if text == "-1" else text
 
 
+def strength(value) -> Optional[int]:
+    """The signal as a number, None when there is none (airodump writes -1 for that)."""
+    try:
+        dbm = int(value)
+    except (TypeError, ValueError):
+        return None
+    return dbm if -120 <= dbm < -1 else None
+
+
+def ears(wifi: object, ear: str, value) -> Dict[str, int]:
+    """The strength at which each ear heard a device, when another ear had noted it before this
+    one (``wifi``: the entry it left on the host); {} for a single ear."""
+    before = wifi if isinstance(wifi, dict) else {}
+    old = before["heard"] if isinstance(before.get("heard"), dict) else \
+        {before.get("seen_by"): strength(before.get("signal"))}
+    others = {name: dbm for name, dbm in old.items() if name and name != ear and dbm}
+    dbm = strength(value)
+    return {**others, **({ear: dbm} if dbm else {})} if others else {}
+
+
 def whole(value: Optional[str]) -> Optional[int]:
     v = (value or "").strip()
     return int(v) if v.isascii() and v.isdigit() and len(v) < 10 else None
@@ -100,6 +120,9 @@ def parse_csv(text: str) -> Table:
             "auth": r.get("authentication", ""), "signal": power(r.get("power")),
             "beacons": whole(r.get("# beacons"))}
            for r in section(ap_hdr, "essid") if r.get("bssid")]
+    for ap in aps:                         # one stray frame proves nothing: only a beacon says
+        if ap["encryption"] == "OPEN" and ap["beacons"] == 0:      # whether there is a password
+            ap["encryption"] = ""
     clients = [{"mac": r["station mac"], "bssid": r.get("bssid", ""),
                 "signal": power(r.get("power")), "packets": whole(r.get("# packets"))}
                for r in section(st_hdr, "probed essids") if r.get("station mac")]

@@ -29,6 +29,7 @@ from pathlib import Path
 from shutil import which
 from typing import Dict, List, Optional, Tuple
 
+from core import airodump
 from core.module import Module, Manifest
 from core.oui import hosts_by_mac, mac_key
 from core.provisioning_iface import wifi_adapters
@@ -39,7 +40,7 @@ from core.schema import Severity
 from core.kismetdb import parse_kismetdb
 from core.sensor import EngineRun, run_engine
 from core.state import (LOAN, LOAN_WAIT, default_route_iface, get_interface_registry,
-                        interface_safety_check, ssh_iface)
+                        interface_safety_check, lent_to, ssh_iface)
 
 log = logging.getLogger("sentinel.kismet_monitor")
 
@@ -149,15 +150,6 @@ def _own_points(config) -> Dict[str, Optional[int]]:
         return {}
 
 
-def _strength(value) -> Optional[int]:
-    """dBm, None when there is none (airodump-ng writes -1 for that)."""
-    try:
-        dbm = int(value)
-    except (TypeError, ValueError):
-        return None
-    return dbm if -120 <= dbm < -1 else None
-
-
 def _run_kismet(args: List[str], logdir: Path, *, duration: int,
                 should_stop=None) -> Optional[EngineRun]:
     """Run Kismet headless for ``duration`` seconds then SIGINT (clean flush of
@@ -211,6 +203,9 @@ class KismetMonitor(Module):
             return
         reg = get_interface_registry(cfg)
         run_id = self._run_id(ctx)
+        if borrower := lent_to(iface, reg):
+            ctx.log.info("kismet_monitor: the Wi-Fi adapter is lent to %s; it comes back in a "
+                         "moment", borrower)
         ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg, config=cfg,
                                             wait=LOAN_WAIT)
         if not ok:
@@ -359,14 +354,7 @@ class KismetMonitor(Module):
                 "channel": str(network.get("channel") or heard.get("channel") or ""),
                 "signal": heard.get("signal", ""), "seen_by": "kismet", **cls._times(heard)}
         before = host.extra.get("wifi") if isinstance(host.extra, dict) else None
-        ears = {}
-        if isinstance(before, dict):
-            ears = before["heard"] if isinstance(before.get("heard"), dict) else \
-                {before.get("seen_by"): _strength(before.get("signal"))}
-        others = {ear: dbm for ear, dbm in ears.items() if ear and ear != "kismet" and dbm}
-        if others:
-            dbm = _strength(heard.get("signal"))
-            wifi["heard"] = {**others, **({"kismet": dbm} if dbm else {})}
+        wifi["heard"] = airodump.ears(before, "kismet", heard.get("signal"))
         ctx.store.add_asset(ip=host.ip, extra={"wifi": {k: v for k, v in wifi.items() if v}})
 
     @staticmethod
