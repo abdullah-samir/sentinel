@@ -61,6 +61,8 @@ HINTS = {
     "old": "The radio addition on the board measures only the router. With the newer one all "
            "devices help.",
     "alone": "Only the router is heard. Every other device on this Wi-Fi that is switched on helps.",
+    "ears": "The sensor board hears badly here, so many devices are missed. The Ear check says what "
+            "helps.",
     "moved": "The box was moved. Press \"Look round\" again: the directions are not known any more.",
     "round": "Press \"Look round\" once and turn with the box: then the radar knows the directions.",
 }

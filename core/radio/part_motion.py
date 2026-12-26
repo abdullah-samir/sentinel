@@ -87,6 +87,7 @@ class _Run:
     spots: Dict[str, Spot] = field(default_factory=dict)
     missed: int = 0                                    # reports on end with too many frames missed
     skips: bool = False                                # ... or with so many that pings must go
+    lost: Optional[int] = None                         # frames of the board at the last plan
     asked: int = 0                                     # for the lines of everybody, in vain
     lines_at: float = -1e9                             # when a line about everybody came last
     shapes: Shapes = field(default_factory=Shapes)
@@ -259,14 +260,23 @@ class MotionPart(Part):
             "five" if link.channel is None else \
             "channel" if on and link.channel != on else \
             "scope" if not box.scanning() and not box.may_ask(box.home().router[0])[0] else ""
+        if on is None:
+            return ""                                  # the board has not said where it listens
         if not name and run:
             helping = [x for x in run.lines.all.values() if x.counts and x.key != ROUTER]
             name = "pings" if self.asker.broken else \
                 "old" if run.asked >= TRIES and not run.lines.many else \
                 "moved" if run.was_moved else \
+                "ears" if self._hears_badly() else \
                 "alone" if not helping and run.at - run.began > 60 else \
                 "round" if len(helping) > 1 and not self.directions.any else ""
         return HINTS[name].format(on=on, own=link.channel if link else "") if name else ""
+
+    def _hears_badly(self) -> bool:
+        """What the Ear check says of the sensor board."""
+        ears = self.box.view_of("ears").get("ears")
+        return any(isinstance(e, dict) and e.get("key") == "board" and e.get("level") in (
+            "warn", "bad") for e in (ears if isinstance(ears, list) else ()))
 
     def _carried(self) -> bool:
         return bool(self.box.view_of("find").get("active")
@@ -398,7 +408,7 @@ class MotionPart(Part):
             level = None
         else:
             level = maths.together([[*list(x.values)[:-1], v] for x, v in zip(telling, levels)])
-        moving = run.judge.second(level, 1.0)
+        moving = run.judge.second(level, 1.0, at_once=len(telling) < 3)
         # "Movement" stays for some calm seconds: the hour counts only those above the limit.
         moves = moving and level is not None and level > 1
         run.hour.second(None if level is None or moving is None else moves)
@@ -522,9 +532,9 @@ class MotionPart(Part):
             self.box.ping(self.key, lines.all[ROUTER].ip, RATE)
             return
         angles = {k: angle_of(s.x, s.y) for k, s in run.spots.items()}
+        lost, run.lost = run.lost, self.box.board.dropped
         harm = "the addition skips frames" if run.skips else \
-            "the board loses frames" if run.dropped is not None \
-            and self.box.board.dropped != run.dropped else ""
+            "the board loses frames" if None not in (lost, run.lost) and run.lost > lost else ""
         run.skips = False
         asker.plan(run.turns.share_out(lines.all, self._may, asker.pace.now, angles, mono,
                                        TURN_RATE if self._turning(run) else plan.FULL), harm)

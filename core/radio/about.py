@@ -162,21 +162,28 @@ ABOUT: Dict[str, About] = {
         "than this box.",
         "blue.reach_test"),
     "motion": About(
-        "Notices when something moves between the box and your router. It is an experiment.",
-        "The Pi sends 20 small pings a second to your router. The answers reach the board directly "
-        "and over walls, furniture and people. When somebody moves, this mix changes, and the board "
-        "measures how much. The quietest moments tell it what is normal at this place. It uses no "
-        "camera and no microphone.",
+        "Shows where something moves around the box, by the radio waves of all devices near it. It "
+        "is an experiment.",
+        "Waves reach the box directly and over walls, furniture and people. When somebody moves, "
+        "this mix changes. The board measures how much, for every device on its channel by itself: "
+        "each one is a line from the box, and where lines become restless, something moves. The Pi "
+        "asks the devices of its network for small answers, so that they speak often enough. It "
+        "uses no camera and no microphone.",
         ("ESP32-S3 board with the big antenna, which measures the waves",
-         ADDITION,
-         "Pi's own Wi-Fi on 2.4 GHz, for the pings"),
-        ("Put the box down a few metres from the router, so that the room to watch lies between the "
-         "two.",
-         "Press \"Switch on\". The first answer comes within seconds.",
-         "Walk through the room: it should say \"Movement now\". Keep still or leave, and it says "
-         "\"Quiet now\" after some seconds.",
-         "It becomes more exact in the first minutes. Tell the people there that it is on."),
-        "It is no alarm system: it misses who sits still, and a fan or a pet counts too. It switches "
-        "itself off after 2 hours.",
+         f"{ADDITION}; the newer one hears all devices, the older one only the router",
+         "Pi's own Wi-Fi on 2.4 GHz, to ask the devices",
+         "USB Wi-Fi adapter when it is free, as a second opinion",
+         "Two nRF24L01+ radios, which tell a microwave oven from a movement",
+         "A phone with this page open, for its compass and steps"),
+        ("Put the box where it is to stay and press \"Switch on\". Nothing has to be prepared: whatever "
+         "can be heard joins by itself, on any Wi-Fi. The first answer comes within seconds.",
+         "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
+         "picture knows left and right.",
+         "Walk through the room: a cloud appears over the lines that you cross.",
+         "If you want numbers, press \"Teach\": one minute for each number of people, and all of it "
+         "twice. The second round is an examination, and only what passes it is ever shown.",
+         "Tell the people there that it is on. It stays on until you switch it off."),
+        "The cloud is where waves change, not a person. It misses who sits still, a fan or a pet "
+        "counts too, and how far away something is it knows only roughly. It is no alarm system.",
         ""),
 }

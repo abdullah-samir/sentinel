@@ -182,6 +182,12 @@ def test_movement_needs_two_seconds_in_a_row_or_one_far_above_the_limit():
     assert answers(Judge(), [10, 10, 31]) == [None, False, True]   # on the limit is not above it
 
 
+def test_among_many_lines_one_second_is_never_enough():
+    judge = maths.Judge()
+    assert [judge.second(v, 1.0, at_once=False) for v in (.2, .2, 9.0, .2, 9.0, 9.0)] == [
+        None, False, False, False, False, True]
+
+
 def test_the_first_quiet_needs_two_seconds_and_a_later_one_five():
     assert answers(Judge(), [10, 10]) == [None, False]
     assert answers(Judge(), [30, 30, 10, 10, 10, 10, 30] + [10] * 5) == \
