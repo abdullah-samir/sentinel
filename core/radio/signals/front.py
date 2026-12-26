@@ -11,11 +11,12 @@ is not movement, and measures how large the rest is when nothing moves. What dep
 the devices or the board is learned while it runs, all the time.
 
 1. **Gain.** The chip makes every frame equally strong and tells in two bytes how much it took for
-   that (so Espressif's own library reads them). They give the strength back. What a step of the gain does besides (a small fault, a ripple
-   over the carriers) is learned for all lines together, because it is the same chip: from three
-   waves in a row of which only the middle one has another gain (:class:`Gains`). A chip that does
-   not tell its gain, or tells one that does not go with the strength in dBm: every wave is made
-   equally strong, and what changes all carriers alike is lost.
+   that (so Espressif's own library reads them). They give the strength back. What a step of the
+   gain does besides (a small fault, a ripple over the carriers) is learned for all lines together,
+   because it is the same chip: from three waves in a row of which only the middle one has another
+   gain (:class:`Gains`). A chip that does not tell its gain, or tells one that does not go with
+   the strength in dBm: every wave is made equally strong, and what changes all carriers alike is
+   lost.
 2. **Phase and delay** are fitted to the line's own still picture (:func:`fit`). Of 104 numbers the
    fit costs two. (Ratios between carriers do the same without a picture; on recordings of real
    boards both came out alike, and the fit keeps the common strength.)
