@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from core.radio import heat
+from core.radio.files import number
 from core.radio.words import Alarm
 from display import alarms, net_sheets
 from display import widgets as w
@@ -32,7 +34,8 @@ LEAST, MOST = 3, 14                         # ... and up and down, the less ther
 CLOSE, FAR = 4, 9                           # between the time, the middle and the small lines
 LINE_H = 12
 LOUD = 2                                    # warnings in large letters
-CELLS = 6                                   # small facts, two on a line
+CELLS = 6                                   # small facts, two on a line; more when there is room
+CELL_W = WIDE // 2 - 16                     # for the words of one
 GRADES = tuple("ABCDF")
 GRADE_W = 48                                # the column of the grade, with its age below it
 
@@ -79,7 +82,7 @@ def warnings(m: Model) -> List[Warn]:
     said, colour = net_sheets.alert(m)
     if said:
         out.append(Warn("internet", said, colour))
-    out += _those(radio, "door", "second")
+    out += _those(radio, "door", "second", "hot")
     if s.disk is not None and s.disk >= .95:
         out.append(Warn("storage", "Disk nearly full"))
     if s.memory is not None and s.memory >= .95:
@@ -199,7 +202,7 @@ def _ungraded(m: Model, clock: Clock) -> Optional[Part]:
 def _loud(warning: Warn, below: str) -> Part:
     room = WIDE - 20
     icons = {"supply": "bolt", "heat": "heat", "internet": "globe",
-             "door": "door"}
+             "door": "door", "hot": "heat"}
 
     def paint(c: Canvas, x: int, y: int) -> None:
         w.icon(c, icons.get(warning.what, "warning"), x, y + 2, _ink(warning.colour), BLACK,
@@ -227,18 +230,20 @@ def _line(sign: str, text: str, colour: Colour = MUTED, *, face: str = "text",
     return Part(LINE_H, paint)
 
 
-def _cells(m: Model, now: datetime, said: Tuple[str, ...]) -> List[tuple]:
+def _cells(m: Model, now: datetime, said: Tuple[str, ...], most: int = CELLS) -> List[tuple]:
     """The small facts, two on a line: ``(icon, its colour, words, their colour)``. ``said``:
-    what a warning has already told."""
-    s, out = m.system, []
+    what a warning has already told. ``most``: what is not about the Pi itself only comes when
+    there is room."""
+    s, out, warmth = m.system, [], []
     word, colour = net_sheets.state(m)
     if word != "unknown" and "internet" not in said:
         if word == "works":
             word = net_sheets.lost(m, now) or "online"
         out.append(("globe", colour, word, colour if colour == WARN else DIM))
+    first = len(out)                        # the place of the temperature when it is alone
     if s.temperature is not None and "heat" not in said:
         warm = WARN if s.temperature >= 70 else DIM
-        out.append(("heat", warm if warm == WARN else MUTED, f"{s.temperature:.0f} °C", warm))
+        warmth.append(("heat", warm if warm == WARN else MUTED, f"{s.temperature:.0f} °C", warm))
     word, past = verdict(s)[0], before(m, now)
     if word != "unknown" and "supply" not in said:
         low = "voltage" in past or s.signs.get("voltage") == word
@@ -253,9 +258,15 @@ def _cells(m: Model, now: datetime, said: Tuple[str, ...]) -> List[tuple]:
         if h.on or h.lingers:
             out.append((sign, level_colour(h.level), _hotspot(h),
                         WARN if h.level == "warn" else DIM))
-    if m.radio.brief.get("radar") and len(out) < CELLS:     # that it runs, never what it notices
-        out.append(("eye", MUTED, "radar on", DIM))
-    return out
+    if m.radio.brief.get("radar") and len(out) + len(warmth) < most:
+        out.append(("eye", MUTED, "radar on", DIM))     # that it runs, never what it notices
+    board = number(m.radio.board.get("temp"))
+    if board is not None and "hot" not in said and len(out) + len(warmth) < most:
+        warm = DIM if heat.level(board) == "ok" else WARN
+        warmth.append(("heat", warm if warm == WARN else MUTED, choose(
+            (f"ESP {board:.0f}°", f"ESP {board:.0f}"), CELL_W, "text", 10), warm))
+        first = 2 if len(out) > 1 else 0    # the two temperatures share a line
+    return out[:first] + warmth + out[first:]
 
 
 def _hotspot(h: Hotspot) -> str:
@@ -269,7 +280,7 @@ def _pair(cells: List[tuple]) -> Part:
         for i, (sign, colour, text, tint) in enumerate(cells):
             at = x + i * half
             w.icon(c, sign, at, y, _ink(colour), BLACK, size=10)
-            c.text(at + 15, y + 9, text, width=half - 16, size=10, colour=_ink(tint),
+            c.text(at + 15, y + 9, text, width=CELL_W, size=10, colour=_ink(tint),
                    face="strong" if tint == WARN and text_width(text, "strong", 10) < half - 19
                    else "text")
     return Part(LINE_H, paint)
@@ -300,19 +311,21 @@ def picture(m: Model, clock: Clock) -> Frame:
     main = _running(m, clock) if m.running else _last(m, clock)
     middle = [main] if main else []
     middle += [_loud(warning, net_sheets.since(m, clock.now) if warning.what == "internet" else
-                     alarms.when(warning.alarm, clock.now) if warning.alarm else warning.below)
+                     alarms.when(warning.alarm, clock.now, m.radio.board) if warning.alarm else
+                     warning.below)
                for warning in loud]
+    top = _time(clock)
+    room = HEIGHT - 2 * LEAST - top.height - sum(part.height for part in middle)
+    fit_in = max(0, (room - 2 * CLOSE) // LINE_H)
+    others = [line for line in (None if m.running else _ungraded(m, clock), _plan(m, clock.now))
+              if line]
+    spare = fit_in - len(others) - bool(m.address)
     link = next((link for link in m.network.links if link.uplink), None)
-    cells = _cells(m, clock.now, said)
+    cells = _cells(m, clock.now, said, max(CELLS, 2 * spare))
     lines = [_line("wifi" if link and link.kind == "Wi-Fi" else "device", m.address, face="mono",
                    signal=link.signal if link else None)] if m.address else []
     lines += [_pair(cells[i:i + 2]) for i in range(0, len(cells), 2)]
-    others = (None if m.running else _ungraded(m, clock), _plan(m, clock.now))
-    lines += [line for line in others if line]
-
-    top = _time(clock)
-    room = HEIGHT - 2 * LEAST - top.height - sum(part.height for part in middle)
-    lines = lines[:max(0, (room - 2 * CLOSE) // LINE_H)]
+    lines = (lines + others)[:fit_in]
     room -= LINE_H * len(lines)
     groups = [group for group in ([top], middle, lines) if group]
     gap = min(FAR, max(CLOSE, room // 3))

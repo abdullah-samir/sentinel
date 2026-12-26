@@ -1,13 +1,16 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The graphs that move: what each one is about, the cards of the page Live, the three small ones
-on System, and the sheet that shows one of them large. The numbers come from
-display/facts_live.py."""
+"""The graphs that move: what each one is about, the cards of the page Live, the small ones on
+System, and the sheet that shows one of them large. The numbers come from display/facts_live.py.
+
+Two are about the sensor board. They are only there when it has said its number since the panel
+was started: without the board, or without the radio addition, nothing here looks unfinished."""
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
+from core.radio import heat
 from display import parts
 from display import widgets as w
 from display.gfx import CYAN, DANGER, INK, MUTED, WARN, Canvas, Colour, size_for, text_width
@@ -25,6 +28,10 @@ SLOW_AT = 80.0                                  # degrees C: from here on the Pi
 def heat_colour(value: float) -> Colour:
     value = round(value)
     return DANGER if value >= SLOW_AT else WARN if value >= 70 else INK
+
+
+def board_colour(value: float) -> Colour:
+    return {"warm": WARN, "hot": DANGER}.get(heat.level(round(value)), INK)
 
 
 def fill_colour(share: float) -> Colour:
@@ -47,12 +54,14 @@ class Kind:
     top: Optional[float] = 1.0
     mark: Optional[float] = None
     about: str = ""
+    least: float = QUIET                        # without ``top``: the scale never ends below it
+    always: bool = True                         # is it there although its value is not known?
 
     def scale(self, highest: float) -> float:
         """The value at the upper edge of a graph that shows ``highest``."""
         if self.top is not None:
             return self.top
-        highest = max(highest, QUIET)
+        highest = max(highest, self.least)
         ten = 10 ** math.floor(math.log10(highest))
         return next(top for top in (ten, 2 * ten, 5 * ten, 10 * ten) if top >= highest)
 
@@ -65,16 +74,26 @@ def _degrees(value: float) -> str:
     return f"{value:.0f} °C"
 
 
+def _heard(value: float) -> str:
+    return f"{value:,.0f}/s" if round(value) < 10_000 else f"{value / 1000:,.1f}k/s"
+
+
 KINDS = (
     Kind("processor", "Processor", _share, about="How busy all cores are together."),
     Kind("temperature", "Temperature", _degrees, heat_colour, 30.0, 90.0, SLOW_AT,
          "Of the processor. From 80 °C on, the dashed line, it slows itself down."),
     Kind("memory", "Memory", _share, fill_colour),
+    Kind("board", "Sensor board", _degrees, board_colour, 30.0, 100.0, heat.HOT,
+         "Inside the chip of the sensor board, which is warmer than the air around it. From "
+         f"{heat.HOT} °C on, the dashed line, it is too hot: give the box more air.", always=False),
     Kind("received", "Received", rate, top=None,
          about="Over the Pi's own network connection, also by scans."),
     Kind("sent", "Sent", rate, top=None,
          about="Over the Pi's own network connection, also by scans."),
     Kind("disk", "Disk", rate, top=None, about="Read from and written to the disk."),
+    Kind("frames", "Wi-Fi heard", _heard, top=None, least=100, always=False,
+         about="Wi-Fi frames a second, everybody's, that the sensor board hears on its channel. "
+               "A frame is one short transmission. Few do not mean that the air is free."),
 )
 BY_NAME = {kind.name: kind for kind in KINDS}
 
@@ -131,6 +150,14 @@ def _now(kind: Kind, value: Optional[float]) -> Tuple[str, Colour, Colour]:
     return kind.words(value), colour, CYAN if colour == INK else colour
 
 
+def shown(live: Live) -> List[Kind]:
+    """The measures that there is something to show of. Every value is also in the columns of
+    the longest time."""
+    slots = live.spans.get(max(SPANS), ())
+    return [kind for kind in KINDS if kind.always or kind.name in live.now
+            or any(kind.name in slot.values for slot in slots)]
+
+
 # --------------------------------------------------------------------------- #
 # the cards
 # --------------------------------------------------------------------------- #
@@ -147,24 +174,34 @@ def card(m: Model, kind: Kind) -> Block:
 
 
 def small(m: Model) -> Block:
-    """Processor, temperature and memory side by side, for System: the last three minutes."""
+    """Processor, temperature and memory side by side, for System: the last three minutes. When
+    the sensor board says how warm it is, the two temperatures stand beside each other, as "Pi"
+    and "ESP"; four graphs only leave room for the degree sign."""
     now, s = m.live.now, m.system
-    # the numbers are also known without the graphs
-    shown = [(label, BY_NAME[name], now.get(name, other)) for label, name, other in (
-        ("CPU", "processor", None), ("Temp", "temperature", s.temperature),
-        ("Mem", "memory", s.memory))]
+    # the numbers are also known without the graphs; (label, measure, number, width)
+    cells = [("CPU", "processor", now.get("processor"), 35),
+             ("Temp", "temperature", now.get("temperature", s.temperature), 35),
+             ("Mem", "memory", now.get("memory", s.memory), 35)]
+    four = "board" in now
+    if four:
+        cpu, warmth, memory = cells
+        cells = [(*cpu[:3], 28), (*memory[:3], 28), ("Pi", *warmth[1:3], 24),
+                 ("ESP", "board", now["board"], 24)]        # "100%" needs more than "101°"
 
     def paint(c: Canvas, box, look: Look) -> None:
         x0, y0, x1, y1 = box
         w.card(c, box, focused=look.focused)
-        wide = 35
-        for i, (label, kind, value) in enumerate(shown):
-            x = x0 + 5 + i * (wide + 4)
+        x = x0 + (4 if four else 5)
+        for label, name, value, wide in cells:
+            kind = BY_NAME[name]
             said, colour, line = _now(kind, value)
+            if four:
+                said = said.replace(" °C", "°")
             c.text(x, y0 + 12, label, width=wide, size=10, colour=MUTED)
             c.text(x, y0 + 25, said, width=wide, face="strong", colour=colour,
                    size=size_for(said, wide, "strong", (12, 11, 10)))
             draw(c, (x, y0 + 29, x + wide, y1 - 4), m.live, kind, 5, line)
+            x += wide + (3 if four else 4)
     # when there is much to say above, at least the numbers are on the first screen
     return Block("live", 49, paint, on_ok=lambda app: app.show_page("live"), ok="graphs",
                  rows=(27,))

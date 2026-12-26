@@ -14,7 +14,7 @@ from display.facts import Facts, Source
 from display.gfx import CARD, CYAN, DANGER, INK, WARN, Canvas
 from display.model import COLUMNS, HOLE_S, SPANS, Dropout, Live, Service, Slot, System
 from display.pages import Clock, Layout, View, compose, discover
-from display.preview_live import LIVE, recorded
+from display.preview_live import BOARD, LIVE, recorded
 from tests.display.fakes import MODEL, NOW, Rig
 from tests.display.test_pages import check, edges, everything_written
 
@@ -415,14 +415,20 @@ def test_the_sheet_keeps_everything_in_its_box(kind, name):
 
 @pytest.mark.parametrize("name, value", [
     ("processor", .004), ("processor", 1.0), ("memory", .97), ("temperature", 105.0),
-    ("temperature", -5.0),
+    ("temperature", -5.0), ("board", -3.0), ("board", -20.0), ("board", 53.0), ("board", 101.0),
+    ("frames", 0.0), ("frames", 4800.0), ("frames", 9999.6), ("frames", 98765.0),
     *((name, value) for name in ("received", "sent", "disk")
       for value in (0, 349_000, 999_000, 9.9e6, 118e6, 480e6, 1.2e9))])
 def test_every_value_is_shown_whole(name, value):
     """Half a number is worse than none."""
     kind, m = graphs.BY_NAME[name], replace(MODEL, live=every(value))
-    for page in ("live", "system") if name in ("processor", "memory", "temperature") else ("live",):
-        assert f"| {kind.words(value)}" in everything_written(PAGES[page], m)
+    alone = replace(MODEL, live=recorded(lambda t: {
+        k: value for k in graphs.BY_NAME if k not in V.BOARD}))
+    assert f"| {kind.words(value)}" in everything_written(PAGES["live"], m)
+    if name in ("processor", "memory", "temperature", "board"):
+        assert f"| {kind.words(value).replace(' °C', '°')}" in everything_written(PAGES["system"], m)
+    if name in ("processor", "memory", "temperature"):
+        assert f"| {kind.words(value)}" in everything_written(PAGES["system"], alone)
     frame = graphs.GraphSheet(kind).draw(m, CLOCK, 0.0)
     said = [what for c in frame.canvases for what, _, _ in c.ink if what.startswith("text")]
     assert f"text {kind.words(value)!r}" in said and not any("…" in s for s in said)
@@ -519,4 +525,5 @@ def test_the_idle_screen_does_not_care(config):
 
 
 def test_the_preview_has_everything_the_recorder_has():
-    assert set(LIVE.now) == set(graphs.BY_NAME) and set(LIVE.spans) == set(SPANS)
+    assert set(BOARD.now) == set(graphs.BY_NAME) and set(LIVE.spans) == set(SPANS)
+    assert set(BOARD.now) - set(LIVE.now) == {"board", "frames"} == set(V.BOARD)
