@@ -45,12 +45,13 @@ def test_every_page_shows_it(tmp_path):
 
 
 @pytest.mark.parametrize("parts, title", [
-    (_attack(14 * 60), "Probably an attack"), (_attack(16 * 60), ""),
+    # how long ago; the time itself is taken in the test, which may run long after this line
+    (14 * 60, "Probably an attack"), (16 * 60, ""),
     (_attack(verdict="own"), ""), (_attack(verdict="unclear", level="note"), ""),
     (JAM, "Your Wi-Fi is disturbed"), ({**JAM, **_attack()}, "Probably an attack"),
     ({"proof": 5, "jam": None}, ""), ({}, "")])
 def test_what_it_is_for(tmp_path, parts, title):
-    web = make_web(tmp_path, parts)
+    web = make_web(tmp_path, _attack(parts) if isinstance(parts, int) else parts)
     bar, told = _bar(web.get("/runs").text), web.get("/api/status").json()["radio"]
     assert (title in bar) if title else not bar
     assert bool(told) is bool(title) and (not told or title in told["title"])
