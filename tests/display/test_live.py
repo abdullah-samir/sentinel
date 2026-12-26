@@ -534,6 +534,12 @@ def test_the_scale_of_the_wifi_heard_begins_smaller_than_that_of_a_rate(highest,
     assert graphs.BY_NAME["frames"].scale(highest) == top
 
 
+@pytest.mark.parametrize("value, said", [(0.0, "0/s"), (211.6, "212/s"), (4800, "4,800/s"),
+                                         (9999.6, "10k/s"), (12_400, "12.4k/s")])
+def test_the_wifi_heard_in_words(value, said):
+    assert graphs.BY_NAME["frames"].words(value) == said
+
+
 def test_cards_about_the_board_are_only_there_when_there_is_or_was_a_value():
     def names(live):
         return [b.name for b in PAGES["live"].blocks(replace(MODEL, live=live), CLOCK)]

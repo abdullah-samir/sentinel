@@ -75,7 +75,9 @@ def _degrees(value: float) -> str:
 
 
 def _heard(value: float) -> str:
-    return f"{value:,.0f}/s" if round(value) < 10_000 else f"{value / 1000:,.1f}k/s"
+    if round(value) < 10_000:
+        return f"{value:,.0f}/s"
+    return f"{value / 1000:,.1f}".removesuffix(".0") + "k/s"
 
 
 KINDS = (
