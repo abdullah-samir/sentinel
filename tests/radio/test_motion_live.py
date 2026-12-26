@@ -296,6 +296,30 @@ def test_a_board_that_loses_frames_gets_rid_of_the_radar_first(tmp_path):
     assert now(lab) == "still"
 
 
+def test_frames_that_the_addition_skips_in_a_bunch_are_no_reason_to_stop(learned):
+    """The real board on 26 December 2026: 734 of 648,963 frames, and nobody missed them."""
+    for _ in range(6):
+        learned.board.seen += 11_774
+        learned.board.skipped += 40                           # ten times as many as there
+        learned.run(30)
+        assert now(learned) == "still"
+
+
+def test_an_addition_that_misses_every_fifth_frame_for_a_minute_gets_rid_of_the_radar(learned):
+    def half_a_minute(seen, skipped):
+        learned.board.seen += seen
+        learned.board.skipped += skipped
+        learned.run(30)
+    learned.run(30)
+    half_a_minute(4000, 1500)                                 # once: a big download next door
+    half_a_minute(4000, 10)
+    assert now(learned) == "still"
+    half_a_minute(4000, 1500)
+    half_a_minute(4000, 1500)
+    learned.run(1)
+    assert is_off(learned, "overload")
+
+
 def test_a_pulled_cable_ends_the_pings_at_once(learned):
     learned.plugged = False
     learned.run(1)

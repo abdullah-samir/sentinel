@@ -33,7 +33,10 @@ RATE = 20                                  # pings a second: one answer is one s
 NEVER_S = 30.0                             # not one good second since the start: give up
 LOST_S = 120.0                             # ... or since the last one
 MOVED_DB, MOVED_S = 10, 20                 # so far from the learned strength, for so long
-HARM = 10                                  # frames that the board lost while it runs
+HARM = 10                                  # frames that the board's own program lost meanwhile
+# The addition skips frames that come in one bunch, which costs nobody anything: on the real board
+# one of 900. Only when it misses this share, in two reports (a minute) on end, it cannot keep up.
+MISSED, MISSED_OF, MISSED_TIMES = .10, 200, 2
 CRASHES, REST_S = 2, 12 * 3600.0           # restarts of the board, then no more for half a day
 REPAIR_S = 8.0                             # the board answers a command within 3 s
 TOP = 2.5                                  # the curve's upper edge, in limits: limit = 0.4
@@ -80,8 +83,9 @@ class _Run:
     channel: int
     began: float
     restarts: int                                      # of the board, when it began ...
-    dropped: Optional[int]                             # ... and what it had lost by then,
-    lost: int                                          # None: it has not said yet
+    dropped: Optional[int]                             # ... and what it had lost by then, None:
+    #                                                    it has not said yet
+    said: protocol.Status                              # the addition's report that was judged last
     at: float                                          # of the newest line or turn
     since: float                                       # when ``now`` became so
     now: str = "away"
@@ -95,6 +99,7 @@ class _Run:
     hour: maths.Hour = field(default_factory=maths.Hour)
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
     strange: int = 0                                   # seconds with another strength
+    missed: int = 0                                    # reports on end with too many frames missed
 
 
 @part
@@ -126,7 +131,7 @@ class MotionPart(Part):
         if not self.box.ping(self.key, home.router[0], RATE)[0]:
             return Answer(False, ENDED["unasked"][1].format(to=self._to()))
         self.run = _Run(link.bssid, link.channel, mono, board.restarts, board.dropped,
-                        board.addition.lost, at=mono, since=mono)
+                        board.addition, at=mono, since=mono)
         self.box.need_addition(self.key, True)
         return Answer(True, f"Step away now. In {AWAY_S} seconds it begins to learn.")
 
@@ -272,7 +277,7 @@ class MotionPart(Part):
         if run.dropped is None:
             run.dropped = board.dropped                # what was lost before is not our doing
         dropped = 0 if run.dropped is None else board.dropped - run.dropped
-        if max(dropped, board.addition.lost - run.lost) >= HARM:
+        if dropped >= HARM or self._misses(run) >= MISSED_TIMES:
             return "overload"
         if mono - run.began >= RUN_S:
             return "ended"
@@ -289,6 +294,17 @@ class MotionPart(Part):
         elif run.level is not None and mono - run.heard >= LOST_S:
             return "lost" if self.box.pinging(self.key) else "unasked"
         return ""
+
+    def _misses(self, run: _Run) -> int:
+        """In how many reports on end has the addition missed too many frames?"""
+        said, before = self.box.board.addition, run.said
+        seen = said.seen - before.seen + said.lost - before.lost
+        if said is not before and seen >= MISSED_OF:
+            run.said = said
+            run.missed = run.missed + 1 if said.lost - before.lost > MISSED * seen else 0
+        elif seen < 0:                                 # it counts from the beginning again
+            run.said = said
+        return run.missed
 
     def _show(self, run: _Run, mono: float) -> None:
         if run.level is None:
