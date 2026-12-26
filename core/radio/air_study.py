@@ -144,7 +144,8 @@ def _clear(x: Sequence[float], y: Sequence[float], least: float) -> bool:
         return False
     a, b = pvariance(x) / (len(x) - 1), pvariance(y) / (len(y) - 1)
     free = (a + b) ** 2 / (a * a / (len(x) - 1) + b * b / (len(y) - 1)) if a + b else 1.0
-    return air_range.beyond_chance(step, math.sqrt(a + b), free)       # Welch's test
+    # Welch's test, and strict: 13 channels are asked at once
+    return air_range.beyond_chance(step, math.sqrt(a + b), free, air_range.IN_2000)
 
 
 # --------------------------------------------------------------------------- the program

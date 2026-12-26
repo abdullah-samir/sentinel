@@ -489,3 +489,24 @@ def test_which_access_points_are_on_which_channel(tmp_path):
     v = lab.view("air")
     assert v["stations"][0]["channel"] == 6 and v["stations"][0]["own"] == [sim.OWN_NAME]
     assert sim.NEIGHBOUR_NAME not in json.dumps(v)
+
+
+# --------------------------------------------------------------------------- all of it together
+def test_an_oven_that_runs_is_named_by_the_study_of_a_real_recording(tmp_path):
+    """The picture looks closer while it records, and the study sees the same whole sweeps."""
+    lab = laboratory(tmp_path)
+    assert lab.ask("air", "record", minutes=5).ok
+    lab.run(60)
+    play(lab, oven=True)
+    lab.run(70)
+    play(lab)
+    lab.run(30)
+    assert lab.ask("air", "record_stop").ok
+    lab.run(1)
+    got, (item,) = only(lab), items(lab)
+    assert {len(a) for _, a, _ in got["rows"]} == {20, 80}
+    assert re.fullmatch(r"Maybe a microwave oven ran for (6[6-9]|7[0-4]) seconds, around channels "
+                        r"\d+ to \d+\.( Your Wi-Fi is there as well\.)?", item["line"])
+    study = air_record.study_of(lab.config, item["id"])
+    (oven,) = [x for x in study["names"] if x["kind"] == "oven"]
+    assert abs(oven["from_ms"] - 60_000) <= 3000 and abs(oven["to_ms"] - 130_000) <= 3000
