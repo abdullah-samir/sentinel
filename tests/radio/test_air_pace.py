@@ -325,6 +325,29 @@ def test_an_answer_that_never_comes_in_the_middle_of_a_fast_picture(tmp_path):
     assert lab.view("air")["state"] == "ok" and lab.engine.pulses["air"]["rate"] > 7
 
 
+def test_one_lost_line_costs_the_fast_picture_a_moment(tmp_path):
+    lab = running(tmp_path)
+    lab.watch("air", 5)
+    ask, asked = lab.engine.bridge.ask, []
+
+    def lost(command, done):
+        asked.append(command)
+        lab.engine.bridge.ask = ask
+        done(False, "the ESP did not answer in time", None)
+        return True
+    lab.engine.bridge.ask = lost
+    lab.watch("air", 4)
+    assert asked == ["scan 1"] and lab.engine.pulses["air"]["rate"] > 7
+    assert lab.view("air")["state"] == "ok"
+
+
+def test_with_one_dead_radio_a_look_is_all_or_nothing(tmp_path):
+    lab = running(tmp_path, one_dead=True, download=6)
+    lab.watch("air", 12)
+    rows = lab.engine.pulses["air"]["flow"]["rows"]
+    assert len(rows) == 120 and {c for row in rows for c in row} == {"-", "0", "K"}
+
+
 def test_a_restart_of_the_board_in_the_middle_of_a_fast_picture(tmp_path):
     lab = Lab(tmp_path, AirPart, addition=True)
     play(lab)

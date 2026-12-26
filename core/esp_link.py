@@ -294,14 +294,14 @@ class LinkPublisher:
             kind = frame.get("t")
             if kind in PASSING:
                 return
-            self._dirty = self._dirty or not self.is_quiet(frame)
             if kind == "heartbeat":
                 self._last_heartbeat_at = now
-            line = self._guard(_line, Record(now, self._seq, frame))
-            if not line or len(line) > FRAME_MAX_BYTES:
-                self._counts["oversized"] += 1
-                return
-            if not self.is_quiet(frame):
+            if not self.is_quiet(frame):             # those come ten times a second
+                self._dirty = True
+                line = self._guard(_line, Record(now, self._seq, frame))
+                if not line or len(line) > FRAME_MAX_BYTES:
+                    self._counts["oversized"] += 1
+                    return
                 if kind in LATEST_KINDS:
                     self._latest[kind] = {"at": now, "seq": self._seq, "frame": frame}
                 self._guard(self._spool, now, line, kind)
@@ -359,7 +359,9 @@ class LinkPublisher:
             if not self._connected or self._pending is not None or not self._send(command):
                 return False
             self._counts["commands_sent"] += 1
-            limit = self._mono() + command_timeout(command)
+            # Single sweeps come one after the other: a lost line must not end them for long.
+            limit = self._mono() + (own_sweep_time(command) if command == "scan 1"
+                                    else command_timeout(command))
             self._pending = {"id": "", "cmd": command, "deadline": limit, "limit": limit,
                              "quiet": True, "done": done}
             return True
