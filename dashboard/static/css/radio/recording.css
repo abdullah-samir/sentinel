@@ -36,7 +36,7 @@
 .rec-table{width:100%;border-collapse:collapse;font-size:13.5px}
 .rec-table th,.rec-table td{font-size:inherit;padding:5px 10px 5px 0;border:0;border-top:1px solid var(--hairline);text-align:left;font-weight:400;vertical-align:middle;text-transform:none;letter-spacing:0;color:var(--ink);background:none}
 .rec-table thead th{border-top:0;color:var(--muted);font-size:12px} .rec-table small{color:var(--muted);font-size:12px}
-.rec-table .wide{width:46%;min-width:64px} .rec-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums} .rec-table tbody th,.rec-table .word{white-space:nowrap} .rec-who{table-layout:fixed} .rec-who tbody th{white-space:normal} .rec-who th:first-child{width:36%} .rec-table.rec-who .wide{width:30%} .rec-table thead .num{white-space:normal}
+.rec-table .wide{width:46%;min-width:64px} .rec-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums} .rec-table tbody th,.rec-table .word{white-space:nowrap} .rec-who{table-layout:fixed} .rec-who tbody th{white-space:normal} .rec-who th:first-child{width:31%} .rec-table.rec-who .wide{width:23%} .rec-who th:nth-child(3){width:26%} .rec-who td:last-child{padding-right:0} .rec-table thead .num{white-space:normal}
 .rec-table .calmest th{font-weight:600} .rec-table .calmest small{color:var(--ok);font-weight:500}
 .rec-bar{display:block;width:100%;height:10px} .rec-bar .track{fill:var(--surface-3)} .rec-bar .fill{fill:var(--kind-network)}
 .rest .rec-bar .fill{fill:var(--surface-4)} .rec-bar.other .fill,.rec-legend .other{fill:var(--kind-computers);background:var(--kind-computers)}
