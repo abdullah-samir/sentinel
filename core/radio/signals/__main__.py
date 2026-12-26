@@ -2,8 +2,9 @@
 """The signal chain as a program: ``python -m core.radio.signals``. Started by ``worker.py``.
 
 Waves come in at stdin (``pipe.py``), an answer goes out at stdout as one line of JSON, twice a
-second. It ends when stdin ends. It never takes more than a third of one processor core: when an
-answer took long, the next one comes later.
+second. It ends when stdin ends. It takes as much of the processor as good answers need; only its
+priority is lower than that of the dashboard, which must read the board in time. When an answer
+took longer than half a second, the next one begins at once with all waves that came meanwhile.
 """
 from __future__ import annotations
 
@@ -18,7 +19,6 @@ for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
     os.environ.setdefault(_name, "1")      # before numpy is loaded: one thread is enough
 
 EACH_S = .5                                # an answer
-SHARE = .33                                # of one core, at most
 NO_NUMPY = 3
 
 
@@ -46,7 +46,7 @@ def run(source: int, sink: int) -> int:
                     chain.who(got.get("who"))
         if time.monotonic() < due:
             continue
-        begin, used = time.monotonic(), time.process_time()
+        begin = time.monotonic()
         if rows:
             newest, came = max(r.t for r in rows), begin
         if came:
@@ -56,7 +56,7 @@ def run(source: int, sink: int) -> int:
                 os.write(sink, json.dumps(said, separators=(",", ":")).encode() + b"\n")
             except BrokenPipeError:
                 return 0
-        due = max(begin + EACH_S, begin + (time.process_time() - used) / SHARE)
+        due = begin + EACH_S
 
 
 def main() -> int:
