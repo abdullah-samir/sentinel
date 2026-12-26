@@ -51,6 +51,7 @@ class Line:
     ip: str = ""                           # "" when nobody knows it, or it is not ours
     room: str = ""                         # where its owner says it stands
     point: bool = False                    # an access point: it answers no ping of ours
+    laptop: bool = False                   # a computer: nobody walks about with it in his hand
     on: bool = True                        # switched off by hand: neither asked nor counted
     heard: float = 0.0
     got: Deque[int] = field(default_factory=lambda: deque(maxlen=12))      # samples, 3 s
@@ -244,7 +245,7 @@ class Lines:
         line.point = row.ap
         if not row.ap:
             line.kind = "phone" if self._carried(d, row.mac, line.steady()) else "fixed"
-            line.room = d.place if d else ""
+            line.room, line.laptop = (d.place, d.kind == "computer") if d else ("", False)
             if d is not None and d.ip and d.here is not False:
                 line.ip = d.ip
         return line.key

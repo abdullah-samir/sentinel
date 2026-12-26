@@ -384,7 +384,8 @@ class SimBoard:
             self._waves()
         if self.motion and self._every("motion", .25):
             r = self.air.radios.get(self.motion)
-            n = round(self.air.pings / 4) if r and r in self.air.heard(self.channel) else 0
+            pings = self.air.pings + sum(self.air.asked.values())      # each makes it send
+            n = round(pings / 4) if r and r in self.air.heard(self.channel) else 0
             wild = (260 if self.air.moving else 18) if n else 0
             self.say(t="guard_motion", b=self.motion, n=n, up=self.uptime,
                      score=max(0, min(1000, round(abs(self.air.random.gauss(wild, wild / 3))))),

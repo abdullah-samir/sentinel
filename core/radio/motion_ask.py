@@ -88,7 +88,7 @@ class Round:
         self.until = 0.0
         self.beam = ""                     # who is asked now
         self.sent = self.away = 0
-        self._next = self._turned = 0.0
+        self._next, self._turned = 0.0, -BEAM_S
         self._all = 1 / BEGIN              # seconds between two pings
         self._open: Dict[int, Tuple[str, float]] = {}      # number -> who, when
         self._looks: Deque[str] = deque()
@@ -103,7 +103,7 @@ class Round:
                 continue
             old = self.rows.get(key)
             if old is not None and old.ip == ip:
-                old.due, old.rate = min(old.due, mono + 1 / rate), rate
+                old.due, old.rate = min(old.due, mono + 1 / (rate * old.less)), rate
                 rows[key] = old
             else:
                 rows[key] = _Row(key, ip, rate, mono + i / pace)

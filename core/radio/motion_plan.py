@@ -43,9 +43,9 @@ class Turns:
         self.asked: List[str] = []
 
     def share_out(self, lines: Mapping[str, Line], may_ask: Callable[[str], bool], pace: float,
-                  angles: Mapping[str, float], at: float) -> List[Wish]:
+                  angles: Mapping[str, float], at: float, full: float = FULL) -> List[Wish]:
         """Who gets how many pings a second, in the order round the picture. ``angles``: where
-        the devices stand in the picture, by key."""
+        the devices stand in the picture, by key. ``full``: what one line needs."""
         router = lines.get(ROUTER)
         ask = [x for x in lines.values() if x.key != ROUTER and x.on and x.ip and may_ask(x.ip)]
         phones = [x for x in ask if x.kind == "phone"]
@@ -55,16 +55,16 @@ class Turns:
         left = pace - (ROUTER_AMONG if router else 0)
         wishes = {x.key: min(PHONE, PHONES_MAX * pace / len(phones)) for x in phones}
         left -= sum(wishes.values())
-        room = max(1, int(left // FULL))
+        room = max(1, int(left // full))
+        if len(fixed) > room:                      # one place is for those who wait
+            room = max(1, room - 1)
         chosen = self._chosen(fixed, room, at, angles)
-        waiting = [x for x in fixed if x not in chosen]
+        taken = {x.key for x in chosen}
+        waiting = [x for x in fixed if x.key not in taken]
         self.waits = len(waiting)
         if waiting:                                # one after the other, some seconds each
-            turn = waiting[int(at / TURN_S) % len(waiting)]
-            if len(chosen) == room and room > 1:
-                chosen = chosen[:-1]
-            wishes[turn.key] = FULL
-        each = min(ONE_MAX, max(FULL, left / max(1, len(chosen) + bool(waiting))))
+            wishes[waiting[int(at / TURN_S) % len(waiting)].key] = full
+        each = min(ONE_MAX, max(full, left / max(1, len(chosen) + bool(waiting))))
         for x in chosen:
             wishes[x.key] = min(each, 2 * FULL)
         self._since = {x.key: self._since.get(x.key, at) for x in chosen}

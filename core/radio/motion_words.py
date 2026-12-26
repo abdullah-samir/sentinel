@@ -8,11 +8,20 @@ from typing import Dict, Mapping, Sequence, Tuple
 from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import Spot, angle_of, apart
+from core.radio.motion_people import Exam, Lesson, School
 
 STARTED = "Switched on."
 ALREADY = "It is on already."
 SCAN = "It begins when the scan has ended."
 NOT_NOW = "That device is not there now."
+FIRST_ON = "Switch the radar on first, and wait until no scan runs."
+NO_LESSON = "Choose a number of people from 0 to 9, or give the room a name."
+FORGOTTEN = "The examples are deleted."
+TURNS = "Look round"
+DISTURBED_WORD = "Disturbed"
+DISTURBED = "Strong signals fill the channel, from a microwave oven for example. Until they stop, the " \
+            "radar cannot tell."
+JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar cannot tell."
 # Why it is off: headline, why. "{to}" is "your router" or "your access point".
 ENDED = {
     "off": ("Switched off", "It is off until you switch it on."),
@@ -52,10 +61,60 @@ HINTS = {
     "old": "The radio addition on the board measures only the router. With the newer one all "
            "devices help.",
     "alone": "Only the router is heard. Every other device on this Wi-Fi that is switched on helps.",
+    "moved": "The box was moved. Press \"Look round\" again: the directions are not known any more.",
     "round": "Press \"Look round\" once and turn with the box: then the radar knows the directions.",
 }
 _SIDES = ("in front of the box", "in front, to the right", "to the right", "behind, to the right",
           "behind the box", "behind, to the left", "to the left", "in front, to the left")
+
+
+def lesson(now: Lesson) -> str:
+    """What to do in this minute."""
+    if now.what == "rooms":
+        do = f"One person walks about in: {now.label}."
+    elif now.label == 0:
+        do = "Everybody leaves, or keeps still."
+    else:
+        do = "One person walks about." if now.label == 1 else f"{now.label} people walk about."
+    return f"{do} One minute, round {now.turn} of 2."
+
+
+def next_lesson(school: School) -> str:
+    if school.gone:
+        return "More phones are carried than people were counted, so the numbers are not used any " \
+               "more. Teach it again."
+    missing = sorted(school.rounds[0].keys() - school.rounds[1].keys())
+    if len(school.rounds[0]) < 2:
+        return "Now the same with another number." if school.what == "people" else \
+            "Now another room."
+    if missing:
+        return f"Add one more, or begin the second round, the examination, with: {missing[0]}."
+    return exam(school)
+
+
+def exam(school: School) -> str:
+    """What came of the examination."""
+    said = school.exam
+    if said is None:
+        return ""
+    if school.gone:
+        return next_lesson(school)
+    if said.ok:
+        return f"Passed: {said.words}."
+    worst = f"{said.worst} people" if school.what == "people" and said.worst != 1 else \
+        "1 person" if school.what == "people" else str(said.worst)
+    return f"Not passed: too often wrong with {worst}. So nothing is said about it here. Other " \
+           "places for the box may be better."
+
+
+def people(n: int, most: bool) -> str:
+    """``most``: more were never taught, so it can be more."""
+    return f"{n} {'person' if n == 1 else 'people'} or more moving" if most else \
+        f"About {n} {'person' if n == 1 else 'people'} moving"
+
+
+def in_room(room: str, said: Exam) -> str:
+    return f"In: {room} ({said.words})."
 
 
 def side(angle: float) -> str:
