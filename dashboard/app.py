@@ -44,7 +44,7 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import doors_words, notices, places
+from core.radio import doors_words, link, notices, places
 from core.radio import settings as radio_settings
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
@@ -1253,7 +1253,7 @@ def create_app(core_config: Optional[Config] = None,
         # Interface picker choices for interface-using workflows (free vs busy,
         # with holder names); default to the configured monitor interface.
         iface_choices = interfaces_mod.monitor_interface_choices(
-            core_config, iface_registry, default=core_config.wifi_iface)
+            core_config, iface_registry, default=core_config.wifi_iface, lent_ok=True)
         # v4: resolve the workflow's enrichment profile so the launcher panel
         # pre-fills budgets + active categories (all overridable per run).
         prof_opts = prefill.get("options", {})
@@ -1341,6 +1341,11 @@ def create_app(core_config: Optional[Config] = None,
                                            target or "")
         except Exception:  # noqa: BLE001 — the estimate must never break the page
             est = {"category": "moderate", "drivers": [], "intrusive": False}
+        live = radio_now()
+        if live["running"]:
+            here = link.here() if launcher.needs_target(core_config, workflow) else None
+            est["notes"] = [*est.get("notes", ()),
+                            *radio_shown.before_scan(radio_shown.walking(live), here)]
         return {**est, "problem": problem}
 
     @app.post("/api/scan/estimate")
@@ -1779,6 +1784,12 @@ def create_app(core_config: Optional[Config] = None,
             return _render_interfaces(request, notice="Invalid interface name.",
                                       notice_err=True)
         holder = iface_registry.holder_label(iface)
+        if interfaces_mod.is_lent(iface_registry.reservations().get(iface)):
+            # Freeing the name would not end the listening: a scan could take the adapter, and
+            # the feature would put it back to normal in the middle of that scan.
+            return _render_interfaces(
+                request, notice_err=True, notice=f"{holder} gives it back by itself. Stop it on "
+                                                 "the page Radio.")
         freed = iface_registry.release(iface)            # forced (any owner)
         log.warning("FORCE-RELEASE user=%s iface=%s holder=%r freed=%s",
                     current_user(request), iface, holder, freed)

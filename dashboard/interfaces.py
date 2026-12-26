@@ -170,6 +170,7 @@ def interfaces_panel(config, registry) -> dict:
             "mode": mode,
             "busy": busy,
             "holder": holder,
+            "lent": is_lent(res),
             "run_id": res.get("run_id", "") if busy else "",
             "pid": res.get("pid", "") if busy else "",
             "default_route": iface == default_if,
@@ -200,11 +201,20 @@ def supports_monitor(iface: str) -> bool:
         return False
 
 
-def monitor_interface_choices(config, registry, default: str = "") -> List[dict]:
+def is_lent(held: Optional[dict]) -> bool:
+    """Has a radio feature (Find it, Ear check ...) borrowed this adapter? It gives it back by
+    itself within seconds when a scan starts, so it is neither busy for one nor stuck."""
+    return bool(held and held.get("alive")) \
+        and str(held.get("run_id") or "").startswith(core_state.LOAN)
+
+
+def monitor_interface_choices(config, registry, default: str = "",
+                              lent_ok: bool = False) -> List[dict]:
     """Selectable Wi-Fi interfaces for a picker. Busy interfaces are listed but
     non-selectable, annotated with the holder's friendly name; the default-route
     / SSH interface is non-selectable (self-lockout). A busy monitor reservation
-    is assumed monitor-capable (never probed with iw mid-capture)."""
+    is assumed monitor-capable (never probed with iw mid-capture). ``lent_ok``: an adapter
+    that a radio feature has borrowed can be chosen. Only for a scan, which waits for it."""
     reservations = registry.reservations()
     default_if = core_state.default_route_iface() or ""
     ssh_if = core_state.ssh_iface()
@@ -220,9 +230,12 @@ def monitor_interface_choices(config, registry, default: str = "") -> List[dict]
         holder = ""
         if busy:
             holder = res.get("label") or ("run " + str(res.get("run_id", "")))
-        selectable = capable and not busy and not unsafe
+        lent = lent_ok and is_lent(res)
+        selectable = capable and (lent or not busy) and not unsafe
         if unsafe:
             note = "default-route / SSH — protected"
+        elif lent:
+            note = f"in use by {holder}, which gives it back when a scan starts"
         elif busy:
             note = "busy — in use by " + holder
         elif not capable:
