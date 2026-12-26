@@ -520,9 +520,9 @@ def test_another_part_of_the_project_is_not_as_before(world, capsys, what):
 
 
 def test_too_much_fixed_memory(world, capsys):
-    world.guard = addition("static volatile char room[11000];", start="room[seen] = room[10999];")
+    world.guard = addition("static volatile char room[12500];", start="room[seen] = room[12499];")
     assert world.plain().joined().ask() == 1
-    assert "bytes of fixed memory, only 10240 are allowed" in open_points(capsys)
+    assert "bytes of fixed memory, only 11776 are allowed" in open_points(capsys)
 
 
 def test_the_file_for_the_board_is_another_program(world, capsys):
