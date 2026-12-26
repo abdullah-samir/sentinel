@@ -254,7 +254,7 @@ def test_the_script_counts_like_the_box():
 # --------------------------------------------------------------------------- with JavaScript
 # As much of a browser as core.js and air.js use. `written`: how often anything was changed.
 BROWSER = r"""
-let written = 0, frames = [], streams = [], asked = [], timers = [], answer = { ok: true, words: "" }, active = null, top_ = 0;
+const inks = {}; let written = 0, frames = [], streams = [], asked = [], timers = [], answer = { ok: true, words: "" }, active = null, top_ = 0;
 class Node {
   constructor(tag, attrs = {}, kids = []) {
     this.tag = tag; this.attrs = { ...attrs }; this.kids = []; this.on = {}; this.dataset = {}; this.parentNode = null;
@@ -303,7 +303,7 @@ class Node {
     return c.pen = { boxes: [], line: [], rows: [], texts: [], save() {}, restore() {}, rect() {}, clip() {}, roundRect() {}, setTransform() {},
       measureText: t => ({ width: 6 * t.length }), fillText(t, x, y) { this.texts.push([String(t), x, y]); }, createPattern: () => "hatch", beginPath() { this.line = []; }, stroke() { this.drawn = this.line; }, fill() { this.filled = this.line; },
       clearRect() { this.boxes = []; this.texts = []; }, createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(4 * w * h) }),
-      putImageData(p, x, y) { for (let j = 0; j < p.height; j++) this.rows[y + j] = Array.from({ length: p.width }, (_, i) => { const [r, g, b, a] = p.data.slice(4 * (j * p.width + i)); return a ? `rgb(${r},${g},${b})` : null; }); },
+      putImageData(p, x, y) { for (let j = 0; j < p.height; j++) this.rows[y + j] = Array.from({ length: p.width }, (_, i) => { const d = p.data, n = 4 * (j * p.width + i), key = d[n] << 16 | d[n + 1] << 8 | d[n + 2]; return d[n + 3] ? inks[key] ||= `rgb(${d[n]},${d[n + 1]},${d[n + 2]})` : null; }); },
       drawImage(from, sx, sy, sw, sh, x, y, w, h) {          // the nearest pixel, as a browser takes it
         const rows = from.pen.rows.slice();
         this.boxes.push([x, y, w, h, (px, py) => (rows[Math.floor(sy + (py + .5 - y) * sh / h)] || [])[Math.floor(sx + (px + .5 - x) * sw / w)] || null]);

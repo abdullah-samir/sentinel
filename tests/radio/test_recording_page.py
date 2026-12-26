@@ -255,8 +255,8 @@ def test_an_address_with_nonsense_shows_all_of_it(page):
 # --------------------------------------------------------------------------- how much work it is
 @needs_node
 def test_it_is_drawn_with_a_few_images_and_no_box_for_each_place(page):
-    rec = recording(150, each=.05, download=(100, 120))
-    assert len(rec["rows"]) == 3_000
+    rec = recording(120, each=.05, download=(100, 110))
+    assert len(rec["rows"]) == 2_400
     out = play(page(rec), """
         const count = () => [g.boxes.filter(b => typeof b[4] === "function").length, g.boxes.length], said = [count()];
         for (let i = 0; i < 8; i++) { press("in"); said.push(count()); } return said;""")

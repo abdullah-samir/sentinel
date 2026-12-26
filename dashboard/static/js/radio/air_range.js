@@ -8,7 +8,7 @@ window.AirRange = (function () {
   var LETTERS = "0123456789ABCDEFGHIJK";         /* heard in so many of LOOKS; anything else: not listened */
   var FIRST = 2400, SPOTS = 84, LOOKS = 20;      /* 2400 to 2483 MHz */
   var CALLING = [2, 26, 80], AROUND = 1, HALF = 8;
-  var CLEAR = .015, PARTS = 12;                  /* a difference that counts; parts of a minute */
+  var CLEAR = .02, PARTS = 12;                   /* a difference that counts; parts of a minute */
 
   /* --- which places ------------------------------------------------------------------- */
   function read(words) {                         /* a choice as it stands in an address, else "all" */
@@ -56,7 +56,7 @@ window.AirRange = (function () {
   }
   /* Is `b` clearly busier than `a`? Both are parts of the same time. By CLEAR at least, half as much
      again, and far more than the difference wobbles from part to part (Student's t): chance does
-     that once in 2,000 cases, for people ask again and again. */
+     that once in about 500 cases. */
   function differs(a, b) {
     var off = [], low = 0, high = 0, n, gap, error;
     a.forEach(function (x, i) {
@@ -66,7 +66,7 @@ window.AirRange = (function () {
     n = off.length; gap = (high - low) / n;
     if (n < 6 || gap < CLEAR || high < 1.5 * low) return false;
     error = Math.sqrt(off.reduce(function (sum, d) { return sum + (d - gap) * (d - gap); }, 0) / (n - 1) / n);
-    return gap > error * (3.3 + 11 / (n - 1) + 35 / ((n - 1) * (n - 1)));
+    return gap > error * (2.9 + 6 / (n - 1) + 18 / ((n - 1) * (n - 1)));
   }
   /* This channel beside the calmest of 1, 6 and 11 in the last minute (rows of a second each):
      {channel, here, there}; channel 0: this one was it. null when the difference is not clear. */
