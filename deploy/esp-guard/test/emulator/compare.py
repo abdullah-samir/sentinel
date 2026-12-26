@@ -368,9 +368,9 @@ def judge_speed(said: List[int], run: Run) -> List[str]:
     bit for bit."""
     told = [json.loads(text) for text in
             re.findall(rb'\{"t":"x","speeds":(\[[^\n]*\]),"clock":1\}', run.out)]
-    if len(told) != 5:
-        return [f"the speeds were told {len(told)} times, not five times"]
-    seen = told[4]
+    if len(told) != 6:
+        return [f"the speeds were told {len(told)} times, not six times"]
+    seen = told[-1]
     is_fast = lambda baud: abs(baud - 2 * USUAL) < USUAL / 50            # noqa: E731
     usual = max((c[1] for c in seen if abs(c[1] - USUAL) < USUAL / 50), default=0)
     ours = [c for c in seen if not c[4]]
@@ -383,12 +383,11 @@ def judge_speed(said: List[int], run: Run) -> List[str]:
         bad.append(f"the speed changed while bytes were still under way: {left}")
     if short := [c[3] for c in ours if 0 < c[3] < SILENT_MS]:
         bad.append(f"after a change somebody spoke already after {short} ms")
-    # Those that ended by themselves: nobody was heard at the new speed (twice), nobody asked again.
-    unheard, again, unasked = (after[len(before):] for before, after in zip(told, told[1:4]))
-    for there, about, until in ((unheard, 1500, 7000), (again, 1500, 7000),
-                                (unasked, 10000, 15000)):
-        if there == [] and about == 1500 and unheard != again:
-            continue                               # "not now", but the other time it was
+    # Those that ended by themselves: nobody was heard at the new speed (three times), nobody asked again.
+    *unheard, unasked = (after[len(before):] for before, after in zip(told, told[1:5]))
+    for there, about, until in (*((t, 1500, 7000) for t in unheard), (unasked, 10000, 15000)):
+        if there == [] and about == 1500 and any(unheard):
+            continue                               # "not now", but another time it was
         if len(there) != 2 or not about - 100 <= there[1][0] - there[0][0] < until:
             bad.append(f"it did not go back by itself after {about} ms: {there}")
     if seen[-1][1] != usual or said[-1:] != [USUAL]:

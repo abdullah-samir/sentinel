@@ -194,7 +194,9 @@ void stacks() {                       // how much of its stack each task has nev
 
 // The speed of the line, seen from outside once a millisecond: every change, how many bytes were
 // still in the chip's queue then, and after how long somebody spoke again (0: nobody has yet). It is
-// reckoned from the chip's divider, with the first one as 115200.
+// reckoned from the chip's divider, with the first one as 115200. On a busy Pi this task may look
+// late, so a change counts from the look before it; and a look that falls into the middle of a
+// change, half old and half new, is taken again.
 struct Change { uint32_t ms, baud, left, silent; bool mine; } changes[40];
 volatile int changed;
 volatile bool myChange;               // the stand-in itself sets the speed now
@@ -203,17 +205,20 @@ void speedWatch(void*) {
     return (UART0.clkdiv.clkdiv << 4 | UART0.clkdiv.clkdiv_frag) * (UART0.clk_conf.sclk_div_num + 1);
   };
   const uint32_t first = divider() * 115200 / 16;
-  uint32_t was = 0, is = 0;
+  uint32_t was = 0, is = 0, before = millis();
   for (;; vTaskDelay(1), was = is) {
-    is = first / divider() * 16;
+    uint32_t seen = divider();
+    for (uint32_t again; (again = divider()) != seen; seen = again) {}
+    is = first / seen * 16;
     const uint32_t left = UART_LL_FIFO_DEF_LEN - uart_ll_get_txfifo_len(&UART0);
     const uint32_t now = millis();
     if (was && is != was && changed < 40) {
-      changes[changed] = {now, is, left, 0, myChange};
+      changes[changed] = {before, is, left, 0, myChange};
       changed = changed + 1;
     } else if (changed && left && !changes[changed - 1].silent) {
       changes[changed - 1].silent = now - changes[changed - 1].ms;
     }
+    before = now;
   }
 }
 void speeds() {
