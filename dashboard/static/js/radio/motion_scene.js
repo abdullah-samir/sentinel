@@ -19,10 +19,10 @@ window.MotionScene = (function () {
   function ringOf(p) { return RINGS[p.ring] || number(p.ring) || 0; }
   /* the way round, in radians, from one direction to another: -pi to pi */
   function turned(from, to) { return ((to - from) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI; }
-  /* A device without a place stands on its ring, one beside the other */
+  /* A device without a place, or with that of the box itself, stands on its ring, one beside the other */
   function placed(p, i) {
     var x = number(p.x), y = number(p.y), far = [.36, .64, .92][(ringOf(p) || 3) - 1] || .92, a = 2.4 * i + .7;
-    return x === null || y === null ? [far * Math.sin(a), far * Math.cos(a)] : [within(x, 1), within(y, 1)];
+    return x === null || y === null || !x && !y ? [far * Math.sin(a), far * Math.cos(a)] : [within(x, 1), within(y, 1)];
   }
 
   return function () {
@@ -40,8 +40,8 @@ window.MotionScene = (function () {
       me.all = list(map.points).map(function (p, i) {
         if (!p || typeof p !== "object") return null;
         var key = String(p.key), to = placed(p, i), old = byKey[key];
-        var q = old || { key: key, x: to[0], y: to[1], lit: -1e9, doubt: 0, share: null, beam: 0, path: [] };
-        q.at = i; q.goal = q.held || q.walks && p.kind === "phone" ? q.goal : to;
+        var q = old || { key: key, x: to[0], y: to[1], lit: -1e9, doubt: 0, anywhere: false, share: null, beam: 0, path: [] };
+        q.at = i; q.goal = q.held || q.walks && !q.anywhere ? q.goal : to;
         q.name = String(p.name || "");
         q.known = p.known === true || p.known === undefined && (p.how === "round" || p.how === "hand");
         q.kind = KINDS.indexOf(p.kind) < 0 ? "fixed" : p.kind;
@@ -62,12 +62,16 @@ window.MotionScene = (function () {
         var q = Array.isArray(m) && byKey[m[0]];
         if (!q || number(m[1]) === null || number(m[2]) === null) return;
         walking[m[0]] = true;
-        q.goal = [within(m[1], 1), within(m[2], 1)]; q.doubt = Math.max(0, Math.min(.6, number(m[3]) || 0));
+        q.doubt = Math.max(0, Math.min(1, number(m[3]) || 0));
+        /* only how strong it is, not where: somewhere on a ring round the box; it keeps its place */
+        q.anywhere = !m[1] && !m[2] && q.doubt > 0;
+        if (q.anywhere) { q.path = []; return; }
+        q.goal = [within(m[1], 1), within(m[2], 1)];
         if (!q.path.length || t - q.path[q.path.length - 1][2] > 400) q.path.push([q.goal[0], q.goal[1], t]);
       });
       me.all.forEach(function (q) {
         q.walks = walking[q.key] === true;
-        if (!q.walks) q.doubt = 0;
+        if (!q.walks) { q.doubt = 0; q.anywhere = false; }
         q.path = q.path.filter(function (a) { return t - a[2] < 10000; });
       });
       me.trail = list(p.trail).filter(function (a) { return Array.isArray(a) && a.length > 3 && a.slice(0, 4).every(function (x) { return number(x) !== null; }); });
@@ -149,7 +153,7 @@ window.MotionScene = (function () {
     };
     me.forget = function () {                    /* no quick values: nothing old stays in the picture */
       fresh = false; past.take(null, 0); me.clouds = []; me.trail = []; me.round = null; me.beam.lit = -1e9;
-      me.all.forEach(function (p) { p.share = null; p.walks = false; p.doubt = 0; p.path = []; });
+      me.all.forEach(function (p) { p.share = null; p.walks = p.anywhere = false; p.doubt = 0; p.path = []; });
     };
     return me;
   };

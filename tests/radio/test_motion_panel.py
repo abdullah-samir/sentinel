@@ -171,6 +171,12 @@ def test_a_long_cloud_lies_along_its_angle():
     assert green(img, .3, .3) > 8 and green(img, .3, -.3) < -5
 
 
+def test_a_device_whose_direction_is_not_known_stands_on_its_ring_and_not_on_the_box():
+    p = {"key": "p1", "x": 0, "y": 0, "known": False, "ring": 2, "kind": "phone"}
+    [spot] = sonar.points({"map": {"points": [p]}})
+    assert round((spot["x"] ** 2 + spot["y"] ** 2) ** .5, 2) == .64
+
+
 def test_a_disturbed_line_is_bright_and_a_calm_one_is_not():
     p = {"key": "a", "x": 0, "y": .8, "used": True, "kind": "fixed"}
     view = {"map": {"points": [p, {**p, "key": "b", "y": -.8}]}}
@@ -237,6 +243,8 @@ def test_it_says_how_much_and_when_something_moved_last():
     assert "Quiet now none noticed yet" in words(shown("begun"))
     assert "Paused by a scan" in words(shown("paused"))
     assert "Paused The box is carried" in words(shown("carried"))
+    said = words(shown("disturbed"))
+    assert said.startswith("Disturbed not by movement") and "perhaps an oven." in said
 
 
 def test_it_says_how_well_it_knows_the_place():

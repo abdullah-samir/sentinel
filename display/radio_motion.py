@@ -33,6 +33,7 @@ WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
          "little": ("Movement", "a little", "Your hand counts too."),
          "much": ("Movement", "much", "Your hand counts too."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
+         "disturbed": ("Disturbed", "not by movement", "It goes on by itself."),
          "paused": ("Paused", "a scan is running", "It goes on by itself.")}
 READING = ("Reading", "", "It goes on by itself.")
 NEVER = "none noticed yet"                     # nothing has moved since it was switched on
@@ -121,7 +122,9 @@ class MotionPanel(RadioPart):
         changes it while a row is being held."""
         moves = bool(pulse) and now == "moving"
         much = "much" if pulse.get("much") is True else "little"
-        word, small, note = WORDS[much if moves else now] if pulse else READING
+        disturbed = str(v.get("disturbed") or "") if now == "unsure" else ""
+        word, small, note = WORDS["disturbed" if disturbed else much if moves else now] \
+            if pulse else READING
         ago = number(pulse.get("moved"))
         small = NEVER if pulse and now == "still" and ago is None else small.format(
             t=_lasted(ago or 0))
@@ -142,7 +145,7 @@ class MotionPanel(RadioPart):
         hint = str(v.get("hint") or "")
         return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
                 picture, parts.text("note", note),
-                _where(where or _helping(v)),
+                _where(disturbed or where or _helping(v)),
                 *_rows(m, self._row(m, "look", busy=busy), self._row(m, "anew", busy=busy),
                        self._row(m, "off")),
                 *([parts.text("hint", hint)] if hint else []),

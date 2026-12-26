@@ -145,6 +145,14 @@ def test_a_phone_leaves_its_way_behind_for_ten_seconds():
     assert 9 <= out[0] <= 11 and out[1:] == [True, False, 0]
 
 
+def test_a_phone_whose_direction_is_not_known_keeps_its_place_and_gets_a_ring_round_the_box():
+    out = drawn("""
+      const s = place("sonar", { map: { points: [point("p1", 0, 0, { kind: "phone", known: false })] } });
+      s.pulse({ moves: [["p1", 0, 0, .66]] }); for (let i = 0; i < 30; i++) s.go();
+      const p = s.scene.points[0]; return [Math.round(100 * Math.hypot(p.x, p.y)), p.anywhere, p.doubt];""")
+    assert out == [64, True, .66]
+
+
 def test_a_finger_finds_the_device_and_a_place_on_the_disc_is_the_right_place():
     out = drawn("""
       const s = place("sonar", { map: { points: [point("a", .5, .5), point("b", -.5, .1)] } }); s.go();

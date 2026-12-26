@@ -73,6 +73,7 @@ FITS = "Nothing else is in the way, as far as the box can tell without it."
 RUNS = {now: running(now) for now in RUNNING}
 RUNS["two"] = running("moving", places=2, carried=2, waits=0, where="Behind the box; to the left.")
 RUNS["people"] = running("still", people={"n": 2, "say": "About 2 people", "right": "right in 8 of 10 tests here"})
+RUNS["least"] = running("moving", places=None, carried=None, least=2)
 RUNS["alone"] = running("still", map={"points": POINTS[:1]}, lines=LINES[:1], found=1, using=1, carried=0, waits=0,
                         hint="Only the router is heard. Every other device on this Wi-Fi that is switched on helps.")
 RUNS["disturbed"] = running("unsure", disturbed="Something loud is on the air, perhaps a microwave oven.")
@@ -219,6 +220,7 @@ def test_the_server_says_where_how_many_and_who_helps(section):
     assert fact("still", "where") == "No line is disturbed now."
     assert fact("moving", "many") == "At least 1: movement in 1 place, 1 phone is being carried"
     assert fact("two", "many") == "At least 2: movement in 2 places, 2 phones are being carried"
+    assert fact("least", "many") == "At least 2"
     assert fact("still", "many") == "At least 1: 1 phone is being carried"
     assert fact("alone", "many") == "Nothing to count now."
     assert fact("people", "many") == "About 2 people, right in 8 of 10 tests here"
@@ -226,6 +228,7 @@ def test_the_server_says_where_how_many_and_who_helps(section):
     assert fact("two", "who") == "3 of 9 devices" and fact("alone", "who") == "1 device"
     assert fact("moving", "helps") == "Sensor boardPi's Wi-Fi"
     assert fact("disturbed", "disturbed").startswith("Something loud")
+    assert fact("disturbed", "word") == "Disturbed" and fact("unsure", "word") == "Cannot tell"
     assert fact("paused", "small") == "by a scan"
     assert fact("alone", "hint").startswith("Only the router is heard.")
 

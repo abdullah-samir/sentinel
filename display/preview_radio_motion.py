@@ -172,6 +172,8 @@ STATES = {
                pulse("paused", 24, 90)),
     "carried": (running("paused", "carried"),
                 pulse("paused", 24, 90)),
+    "disturbed": (running("unsure", disturbed="Something loud is on the air, perhaps an oven."),
+                  pulse("unsure", 9, 40)),
     "one-line": (running("moving", map={"points": PLACE_OF_ALL[:1]}, found=1, using=1, looked=False,
                          where="Between the box and the router.", hint=HINTS["alone"]),
                  pulse("moving", 8, 0, True)),

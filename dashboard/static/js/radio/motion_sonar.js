@@ -161,7 +161,9 @@
       }
       if (p.doubt) {                             /* somewhere in this circle */
         g.globalAlpha = .55; g.lineWidth = 1; g.strokeStyle = D.css(D.PHONE); g.fillStyle = D.css(D.PHONE, .15);
-        g.beginPath(); g.arc(x, y, p.doubt * R, 0, ALL); g.fill(); g.stroke();
+        g.beginPath();
+        if (p.anywhere) { g.arc(mid[0], mid[1], p.doubt * R, 0, ALL); g.setLineDash([3, 6]); g.stroke(); g.setLineDash([]); }
+        else { g.arc(x, y, p.doubt * R, 0, ALL); g.fill(); g.stroke(); }
       }
       if (loud) D.shine(g, D.colour(Math.max(.6, p.share)), x, y, r * 4.6, .35 + .5 * p.share);
       else if (p.carried) D.shine(g, rgb, x, y, r * 4.2, .55);

@@ -68,10 +68,11 @@
   /* People only when the box may say a number, else the least that must be there: as many as there
      are places with movement, or phones that are carried. */
   function many() {
-    var p = count(v.places), c = count(v.carried), of = v.people && typeof v.people === "object" ? v.people : {};
+    var p = count(v.places), c = count(v.carried), n = Math.max(p, c, count(v.least)), of = v.people && typeof v.people === "object" ? v.people : {};
     if (wordsOf(of.say)) return of.say + (wordsOf(of.right) ? ", " + of.right : "");
-    if (!p && !c) return words.count;
-    return fill(words.least, { n: Math.max(p, c) }) + [p && fill(p > 1 ? words.places : words.place, { n: p }),
+    if (!n) return words.count;
+    if (!p && !c) return fill(words.least, { n: n }).replace(": ", "");
+    return fill(words.least, { n: n }) + [p && fill(p > 1 ? words.places : words.place, { n: p }),
       c && fill(c > 1 ? words.carried : words.carried_1, { n: c })].filter(Boolean).join(", ");
   }
   function paused() {                            /* by a scan, or because the box is carried */
@@ -97,7 +98,7 @@
     if (!changed && drawn[1] === is && drawn[2] === (quick && quick.series)) return;
     drawn = [v, is, quick && quick.series];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
-    var now = !p ? "reading" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
+    var now = !p ? "reading" : p.now === "unsure" && wordsOf(v.disturbed) ? "disturbed" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
     show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);

@@ -14,7 +14,7 @@
   "tile": {"reading": ["Reading", ""], "begins": ["Listening", "the first answer comes in a few seconds"],
            "still": ["Quiet now", "last movement {t} ago"], "moving": ["Movement now", ""],
            "little": ["Movement now", "a little, for {l}"], "much": ["Movement now", "much, for {l}"],
-           "unsure": ["Cannot tell", "no clear answer yet"], "paused": ["Paused", "it goes on by itself"]},
+           "unsure": ["Cannot tell", "no clear answer yet"], "disturbed": ["Disturbed", "but not by movement"], "paused": ["Paused", "it goes on by itself"]},
   "never": "none noticed since it was switched on",
   "fitted": "Fitted to this place.", "rough": "Rough so far: it still fits itself to this place.",
   "moving": "Your hand counts too, if you are beside the box.",
@@ -71,6 +71,7 @@
 
 {% set now = v.now if v.now is string and v.now in ("begins", "still", "moving", "unsure", "paused") else "off" %}
 {% set runs = now != "off" %}
+{% set shown = "disturbed" if now == "unsure" and v.disturbed is string and v.disturbed else now %}
 {% set can = not runs and v.can is true %}
 {% set place = v.place if not runs and v.place is string else "" %}
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
@@ -104,8 +105,8 @@
 
 <div class="mo-top" data-mo="top" data-words='{{ words | tojson }}'{{ " hidden" if not runs }}>
   <div class="mo-tile{{ ' is-moving' if now == 'moving' }}" data-mo="tile" tabindex="-1">
-    <b class="r-big" data-mo="word" aria-live="polite">{{ words.tile[now][0] if runs }}</b>
-    <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[now][1] if now == "unsure" else "when this page was loaded" }}</span>
+    <b class="r-big" data-mo="word" aria-live="polite">{{ words.tile[shown][0] if runs }}</b>
+    <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[shown][1] if now == "unsure" else "when this page was loaded" }}</span>
     <span class="mo-odd" data-mo="disturbed"{{ " hidden" if not (v.disturbed is string and v.disturbed) }}>{{ v.disturbed if v.disturbed is string }}</span>
   </div>
 
@@ -162,9 +163,10 @@
     <dl class="mo-facts">
       <dt>Where</dt><dd data-mo="where">{% if v.where is string and v.where %}{{ v.where }}{% else %}{{ words.somewhere if now == "moving" else words.nowhere }}{% endif %}</dd>
       <dt>How many</dt><dd data-mo="many">
-        {%- set p, c = count(v.places) | int, count(v.carried) | int %}
+        {%- set p, c = count(v.places) | int, count(v.carried) | int %}{% set n = [p, c, count(v.least) | int] | max %}
         {%- if v.people is mapping and v.people.say is string and v.people.say %}{{ v.people.say }}{{ ", " ~ v.people.right if v.people.right is string and v.people.right }}
-        {%- elif p or c %}{{ words.least | replace("{n}", [p, c] | max) }}{{ (words.places if p > 1 else words.place) | replace("{n}", p) if p }}{{ ", " if p and c }}{{ (words.carried if c > 1 else words.carried_1) | replace("{n}", c) if c }}
+        {%- elif n and not p and not c %}{{ (words.least | replace("{n}", n))[:-2] }}
+        {%- elif n %}{{ words.least | replace("{n}", n) }}{{ (words.places if p > 1 else words.place) | replace("{n}", p) if p }}{{ ", " if p and c }}{{ (words.carried if c > 1 else words.carried_1) | replace("{n}", c) if c }}
         {%- else %}{{ words.count }}{% endif %}</dd>
       <dt>Who helps</dt><dd><span data-mo="who">
         {%- set found, using, waits = count(v.found) | int, count(v.using) | int, count(v.waits) | int %}

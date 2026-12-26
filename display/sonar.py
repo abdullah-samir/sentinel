@@ -37,6 +37,10 @@ def points(view: dict) -> List[dict]:
     for i, p in enumerate(_list(known.get("points"))):
         if isinstance(p, dict) and p.get("on") is not False:
             x, y = number(p.get("x")), number(p.get("y"))
+            if not x and not y:                 # its direction is not known: somewhere on its ring
+                ring, turn = number(p.get("ring"), 3), 2.4 * i + .7
+                far = RINGS[int(ring) - 1 if ring in (1, 2, 3) else 2]
+                x, y = far * math.sin(turn), far * math.cos(turn)
             if x is not None and y is not None and math.hypot(x, y) <= 1.5:
                 out.append({**p, "x": x, "y": y, "at": i})
     return out
@@ -118,7 +122,8 @@ def paint(c: Canvas, x: int, y: int, size: int, view: dict, pulse: dict,
     places = {str(p.get("key")): (p["x"], p["y"]) for p in everybody}
     walk = {}
     for m in _list(pulse.get("moves")):
-        if isinstance(m, list) and len(m) >= 3 and None not in (number(m[1]), number(m[2])):
+        if isinstance(m, list) and len(m) >= 3 and None not in (number(m[1]), number(m[2])) \
+                and (m[1] or m[2]):
             walk[str(m[0])] = (number(m[1]), number(m[2]))
     asked = places.get(str(pulse.get("beam")))
     if asked:

@@ -165,7 +165,9 @@
         g.globalAlpha = .6; g.strokeStyle = D.css(D.PHONE); g.lineWidth = 1.6; g.setLineDash([2, 5]); g.beginPath();
         p.path.forEach(function (a, i) { var q = at(a[0], a[1], 0); g[i ? "lineTo" : "moveTo"](q[0], q[1]); }); g.lineTo(foot[0], foot[1]); g.stroke(); g.setLineDash([]);
       }
-      if (p.doubt) { g.globalAlpha = .55; g.lineWidth = 1; g.strokeStyle = D.css(D.PHONE); g.fillStyle = D.css(D.PHONE, .16); ring(g, p.x, p.y, 0, p.doubt); g.fill(); g.stroke(); }
+      if (p.doubt) { g.globalAlpha = .55; g.lineWidth = 1; g.strokeStyle = D.css(D.PHONE); g.fillStyle = D.css(D.PHONE, .16); 
+        if (p.anywhere) { ring(g, 0, 0, 0, p.doubt); g.setLineDash([3, 6]); g.stroke(); g.setLineDash([]); } else { ring(g, p.x, p.y, 0, p.doubt); g.fill(); g.stroke(); }
+      }
       if (p.kind !== "light") { g.globalAlpha = p.used ? .5 : .25; g.lineWidth = 1; g.strokeStyle = D.css(rgb); g.beginPath(); g.moveTo(foot[0], foot[1]); g.lineTo(top[0], top[1]); g.stroke(); }
       if (loud) D.shine(g, D.colour(Math.max(.6, p.share)), top[0], top[1], r * 5, .35 + .5 * p.share);
       else if (p.carried) D.shine(g, rgb, top[0], top[1], r * 6, .75);
