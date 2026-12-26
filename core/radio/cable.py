@@ -32,6 +32,7 @@ from typing import Any, Callable, List, Optional, Tuple
 
 USUAL, FAST = 115_200, 460_800
 COMMANDS = {FAST: b"guard fast\n", USUAL: b"guard slow\n"}
+OFF = b"guard off\n"                       # the addition goes, and the fast speed with it
 
 AGAIN = 4.0                                # between two "guard fast"; the board waits for 10
 ANSWER_IN = 0.2                            # so long the commands wait for the board's answer
@@ -116,9 +117,13 @@ class Cable:
 
     def send(self, payload: bytes, asking: bool) -> bool:
         """A command of somebody else. ``asking``: the board still works on a question. When it
-        does not and the line shall be fast, this is the moment: the command comes right after."""
+        does not and the line shall be fast, this is the moment: the command comes right after.
+        And ``guard off`` waits until the line is slow: else the board would go back by itself, and
+        whatever is said at that moment would be lost."""
         if not asking and self._ready():
             self._ask(FAST)
+        elif payload == OFF and self.speed == FAST and not self.holding:
+            self._ask(USUAL)
         if not self.holding:
             self._write(payload)
         elif len(self._held) >= HELD_MAX:
@@ -191,7 +196,9 @@ class Cable:
             if self.speed == FAST:
                 self._go_on()
         if not self.holding:
-            self._release()
+            held, self._held = self._held, []
+            for payload in held:
+                self.send(payload, True)
 
     def _mind_fast(self, now: float, bad: bool) -> None:
         since = None if self._turned is None else now - self._turned
@@ -261,10 +268,8 @@ class Cable:
         self._settled_in, self._fresh_reads = SETTLED, 2
 
     def _calm(self) -> None:
+        """No answer came: say what waits as things are."""
         self._turned = None
-        self._release()
-
-    def _release(self) -> None:
         held, self._held = self._held, []
         for payload in held:
             self._write(payload)

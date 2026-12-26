@@ -314,6 +314,10 @@ def test_the_cable_is_fast_while_a_part_wants_quick_lines_and_no_scan_runs(tmp_p
     assert says(12) == (True, 1)
     box.quick("guard", False)
     assert says() == (False, 1)
+    box.quick("guard", True)
+    assert says() == (True, 1)
+    lab.engine.close()                                     # nobody would say it any more
+    assert told[-1] == (False, 1)
 
 
 def test_without_the_addition_nobody_asks_for_quick_lines(tmp_path):

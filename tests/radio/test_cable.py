@@ -47,6 +47,7 @@ class Evening:
         self.typed: List[str] = []         # what the old console got
         self.speeds: List[tuple] = []      # (when, this side's speed)
         self.looks, self.frozen, self.busy, self.starts = False, 0.0, busy, 0
+        self.engine_late, self._on_at = 0.0, 0.0       # before it knows that the addition is off
         self._due = self._chats = self.now
         self.said = 0                      # lines of the old program
         hear = self.board.command
@@ -77,7 +78,10 @@ class Evening:
                 continue
             self._due = self.now + self.random.uniform(0, self.slow_reader)
             on = self.board.on
-            self.bridge.want_fast(self.looks and on, self.starts)
+            if on:
+                self._on_at = self.now
+            self.bridge.want_fast(self.looks and self.now - self._on_at <= self.engine_late,
+                                  self.starts)
             waiting = self.port.in_waiting
             if waiting:
                 self.bridge._feed(self.port.read(waiting))
@@ -165,6 +169,37 @@ def test_commands_wait_for_the_change_and_keep_their_order(tmp_path):
     e.run(1, lambda: len(e.typed) >= before + 7)
     assert e.typed[before:] == ["guard fast", "guard fast", *(f"ch {n}" for n in range(5))]
     assert e.now - began < .2 and e.fast()
+
+
+@pytest.mark.parametrize("moment", (0, .01, .05, 1))
+def test_switching_the_addition_off_is_no_trouble_and_loses_no_command(tmp_path, moment):
+    """The board goes back by itself then. What a person sends right after it must not meet that."""
+    for n in range(4):                                     # more often than troubles are allowed
+        e = e if n else Evening(tmp_path)
+        e.engine_late = .5
+        e.look()
+        e.run(1, lambda: e.bridge._cable.holding)
+        e.run(moment)
+        before = len(e.typed)
+        assert e.bridge.send_command("guard off")
+        for k in range(20):                                # one every 5 ms
+            assert e.bridge.send_command(f"ch {k}")
+            e.run(.005)
+        e.run(1.5)
+        assert not e.board.on and e.usual() and not e.rubbish_typed()
+        assert [t for t in e.typed[before:] if t.startswith("ch")] == [f"ch {k}" for k in range(20)]
+        assert e.typed[before:].count("guard off") == 1
+        e.look(False).run(2.5)
+    e.look().run(3, e.fast)
+    assert e.fast() and e.bridge._cable._troubles == 0
+
+
+def test_a_board_that_does_not_answer_still_gets_the_off(tmp_path):
+    e = Evening(tmp_path).look().run(1)
+    e.board.can_be_fast = False                            # it no longer knows "guard slow"
+    assert e.bridge.send_command("guard off") and e.bridge.send_command("status")
+    e.run(1)
+    assert [t for t in e.typed[-6:] if t in ("guard off", "status")] == ["guard off", "status"]
 
 
 def test_a_question_that_comes_at_once_does_not_keep_the_line_slow(tmp_path):

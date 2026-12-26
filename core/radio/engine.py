@@ -578,6 +578,7 @@ class Engine:
 
     def close(self) -> None:
         self.pinger.end()
+        self._want_fast(False)                         # nobody would say it any more
         if self._begun:                                # else there is nothing to write yet, and
             for p in self.parts.values():              # what was written before must stay
                 self._run(p, "stop")
