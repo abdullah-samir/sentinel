@@ -191,7 +191,8 @@ def test_hostile_names_and_places_stay_text(config):
     assert block["rows"][0][:3] == [f"a{EVIL}", f"{NET}34", EVIL]
     assert block["notes"][0].endswith(f"b{EVIL} # head")
     assert "<img src=x" not in page and "<img" not in text
-    row = next(line for line in text.splitlines() if "14 Mar 2026" in line)
+    row = next(line for line in text.splitlines()
+               if "14 Mar 2026" in line and line.startswith("|"))
     assert len(re.findall(r"(?<!\\)\|", row)) == 5             # four cells, no more
     assert "\n# head" not in text
 

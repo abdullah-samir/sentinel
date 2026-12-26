@@ -23,7 +23,7 @@ import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Collection, Dict, List, Optional, Tuple
 
 from jinja2 import Environment, FileSystemLoader, pass_eval_context
 from jinja2.filters import do_join
@@ -34,7 +34,7 @@ from core.baseline import present_hosts
 from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner, wording
 from core.device_match import addresses_by_mac, device_count, same_mac
 from core.radio.places import places as device_places
-from core.radio.record import of as radio_records
+from core.radio.record import heard as radio_heard, of as radio_records
 from core.schema import (SEVERITY_RANK, host_counts, id_moment, run_end, run_order, utcnow_iso,
                          workflow_title)
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
@@ -42,6 +42,7 @@ from reporting import history, risk
 from reporting.provenance import (build_coverage, build_discovery, duration_text,
                                   method_label, reason_text)
 from reporting.radio import sections as radio_sections, together as radio_together
+from reporting.radio.find import day as written_down
 from reporting.remediation import remediation_for, split_remediation
 from reporting.topology import GUESSES, build_network_map, find_router, known_facts
 
@@ -627,7 +628,7 @@ def _top_risks(cves: List[dict], chains: List[dict], findings: List[dict],
 
     def add(key, kind, label, sev, target, *, last=False, note="", port="", **kw):
         g = groups.setdefault(key, {
-            "kind": kind, "label": label, "severity": sev, "kev": False, "epss": None,
+            "kind": kind, "type": key[0], "label": label, "severity": sev, "kev": False, "epss": None,
             "cvss": None, "verified": False, "exploit": False, "targets": [], "notes": [],
             "labels": [], "ports": [], "last": last, "refuted": True})
         if _sev_rank(sev) > _sev_rank(g["severity"]):
@@ -734,14 +735,25 @@ def _wireless_view(assets: List[dict], groups: List[dict], hosts: Dict[str, dict
                 "source": str(extra.get("observed_by") or ""),
                 "ap": _flat(extra.get("ap") or extra.get("bssid") or _dict(extra.get("wifi")).get("ap")),
                 "host": owner(mac, a.get("kind") == "wifi_ap"),
-                "own": extra.get("network") == "own"}
+                # Whose it is by its address or by a host of ours; a network that only has our
+                # name is not ours. An older run does not say how it knew.
+                "own": extra.get("network") == "own" and extra.get("own_by") != "name"
+                and not extra.get("hotspot_of"),
+                "own_by": str(extra.get("own_by") or ""),
+                "hotspot_of": str(extra.get("hotspot_of") or "")}
 
     aps = [row(a) for a in assets if a.get("kind") == "wifi_ap"]
     clients = [row(a) for a in assets if a.get("kind") == "wifi_client"]
     for rows in (aps, clients):
         rows.sort(key=lambda r: (not (r["host"] or r["own"]), -(r["signal"] if r["signal"] is not None else -999),
                                  r["ssid"], r["mac"]))
+    # A report is passed on as a file. So it names only the devices of this network, and of the
+    # phones of the neighbours it says how many there were.
+    ours = {a["mac"].lower() for a in aps if a["own"] or a["host"] and not a["hotspot_of"]
+            and a["own_by"] != "name"}
+    yours = [c for c in clients if c["host"] or c["own"] or c["ap"].lower() in ours]
     return {"present": bool(aps or clients or groups), "aps": aps, "clients": clients,
+            "clients_yours": yours, "clients_other": len(clients) - len(yours),
             "groups": groups, "hidden": sum(1 for a in aps if not a["ssid"]),
             "open": sum(1 for a in aps if a["encryption"].upper() in ("OPEN", "OPN", "NONE"))}
 
@@ -754,7 +766,7 @@ _RF_LABEL = {"frames_seen": "Frames seen", "dropped": "Frames dropped", "uptime_
              "transport": "Read through", "wifi_frames_seen": "Wi-Fi frames heard",
              "sweep_passes": "Sweep passes", "sensor_restarts": "Sensor restarts",
              "sweeps_ignored": "Sweeps ignored", "busiest_channels": "Busiest channels",
-             "detections": "Attack patterns heard", "stations": "Strongest Wi-Fi stations",
+             "detections": "Attack patterns heard", "other_devices": "Devices of other people", "stations": "Strongest Wi-Fi stations",
              "radios": "Radios", "mhz": "MHz", "busy_pct": "Busy %", "rssi": "Signal (dBm)",
              "ssid": "Network", "mac": "MAC", "ok": "Working", "id": "ID"}
 # Column names that mean something else than the field of the same name above.
@@ -780,6 +792,8 @@ def _rf_summary(rf: dict) -> List[dict]:
             rows.append({"k": k, "v": v})
 
     band = _flat(rf.get("band"))
+    if band == "quiet":                    # weak senders do not count, so it is not silence
+        band = "little strong energy"
     if band and rf.get("band_busy_pct") is not None:
         band += (f" (energy in {_flat(rf['band_busy_pct'])}% of the passes on average; "
                  f"{_flat(rf.get('active_channels'))} of {_flat(rf.get('swept_channels'))} "
@@ -799,10 +813,12 @@ def _rf_summary(rf: dict) -> List[dict]:
     return rows
 
 
-def _rf_view(stats: dict, assets: List[dict], groups: List[dict]) -> dict:
+def _rf_view(stats: dict, assets: List[dict], groups: List[dict],
+             told: Collection[str] = ()) -> dict:
     """The 2.4 GHz sensor: its per-run summary (``stats["rf"]``) when the run has one, what
     it found, and its own status. Any field not put into words here becomes a row, and a
-    list of records a table, so a new field the sensor module adds appears without an edit."""
+    list of records a table, so a new field the sensor module adds appears without an edit.
+    ``told``: which blocks of the section "Radio" say more about it."""
     rf = _dict(stats.get("rf"))
     rows, tables = _rf_summary(rf), []
     bars = [{"label": f"Channel {_flat(w.get('wifi_channel'))}"
@@ -819,13 +835,19 @@ def _rf_view(stats: dict, assets: List[dict], groups: List[dict]) -> dict:
                      for n, x in v.items()]
         if isinstance(items, list) and items and all(isinstance(x, dict) for x in items):
             cols = list(dict.fromkeys(c for x in items[:200] for c in x))[:8]
-            tables.append({"title": _rf_label(k),
+            tables.append({"key": k, "n": len(items), "title": _rf_label(k),
                            "cols": [_RF_COLUMN.get(c) or _rf_label(c) for c in cols],
                            "rows": [[_RF_VALUE.get(str(x.get(c))) or _flat(x.get(c), 120)
                                      for c in cols] for x in items[:60]],
                            "more": max(0, len(items) - 60)})
         else:
             rows.append({"k": _rf_label(k), "v": _flat(v)})
+    if "proof" in told:                    # the section "Radio" has explained these alarms
+        for t in tables:
+            t["raw"] = t["key"] == "detections"
+    notes = [_flat(n) for n in _list(rf.get("notes"))]
+    if "air" in told:
+        notes.append("What probably sent there is in the section Radio.")
     sensors = []
     for a in assets:
         if a.get("kind") != "esp_sensor":
@@ -837,7 +859,7 @@ def _rf_view(stats: dict, assets: List[dict], groups: List[dict]) -> dict:
              and isinstance(ex[k], (int, float)) else _flat(ex[k])}
             for k in ex if ex[k] not in (None, "", [], {}) and k != "rf"]})
     return {"present": bool(rows or tables or sensors or groups), "rows": rows, "bars": bars,
-            "tables": tables, "notes": [_flat(n) for n in _list(rf.get("notes"))],
+            "tables": tables, "notes": notes,
             "sensors": sensors, "groups": groups}
 
 
@@ -861,6 +883,22 @@ def _finding_rows(findings: List[dict]) -> List[dict]:
         row["more_hosts"] = max(0, len(row["hosts"]) - _ROW_HOSTS)
         row["hosts"] = row["hosts"][:_ROW_HOSTS]
     return list(rows.values())
+
+
+# Notes that the section "Radio" explains better, and the title of its block.
+_TOLD_BY_RADIO = {"radio_missing_in_scan": "rollcall", "radio_hearing": "ears"}
+
+
+def _with_radio(f: dict, blocks: Dict[str, dict], called: bool) -> dict:
+    """A note of the engine, when the section "Radio" (its ``blocks``) knows more about it.
+    ``called``: the roll call has listened. Recon wrote its notes before anybody had."""
+    block = blocks.get(_TOLD_BY_RADIO.get(str(f.get("type")), ""))
+    if block:
+        return {**f, "detail": f"See Radio, {block['title']}."}
+    if called and f.get("type") in ("known_host_silent", "host_unconfirmed"):
+        return {**f, "detail": f"{f.get('detail') or ''} The roll call (section Radio) says "
+                               "which of them were heard.".strip()}
+    return f
 
 
 def _notes_view(findings: List[dict]) -> List[dict]:
@@ -1056,6 +1094,12 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         if ip in twins:
             card["facts"].insert(0, {"k": "Same device as", "v": ", ".join(twins[ip])
                                      + " (probably: it has the same hardware address)"})
+        place = (places or {}).get(key)
+        card["place"] = place["place"] if place else ""
+        if place:
+            on = written_down(place["at"])
+            card["facts"].insert(0, {"k": "Place", "v": place["place"] + (
+                f" (written down {on})" if on else "")})
         hosts.append(card)
     overlay_factors = graded["factors"]
 
@@ -1079,7 +1123,12 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
     scan_groups = _group_findings([
         f for f in findings if id(f) not in carded and not (
             risk.finding_class(f) == "wireless" and f.get("finding_id") in own_wifi)])
-    notes = _notes_view(findings)
+    records = radio_records(run)
+    radio = radio_sections(run, {"places": places or {}, "names": own_names or {},
+                                 "hosts": hosts})
+    radio_blocks = {b["key"]: b for b in radio}
+    called = "rollcall" in radio_blocks and isinstance(records["rollcall"].get("heard"), int)
+    notes = _notes_view([_with_radio(f, radio_blocks, called) for f in findings])
     all_findings = [dict(_decorate(f), host=(f.get("target") or "(unspecified)"))
                     for f in by_rank(security + wireless)]
 
@@ -1095,7 +1144,8 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
 
     hosts_up = host_counts(run)["hosts_up"]
     all_skipped = (not assets) and bool(findings) and all(
-        risk.finding_class(f) in ("notice", "change") for f in findings)
+        risk.finding_class(f) in ("notice", "change") for f in findings) \
+        and not radio_heard(run)           # to listen is to assess, whatever was heard
 
     coverage = build_coverage(run, host_info, module_label)
     coverage["outside"] = _outside_view(graded["outside"], assets)
@@ -1127,7 +1177,9 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
     top = _top_risks(prioritized, chains, findings, host_info)
     change_text = _change_text(stats)
     risks_total = sum(n for s, n in by_sev.items() if s != "info")
+    radio_told = radio_together.arrange(radio, records)
     exec_summary = {
+        "radio": radio_together.for_managers(radio_told, records, run, top[:5]),
         "grade": graded["grade"], "score": graded["score"], "why": graded["reason"],
         "kev_count": len({r["cve"] for r in prioritized if r["kev"]}),
         "verified_count": sum(1 for r in prioritized if r["verified"]),
@@ -1165,8 +1217,6 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         scanner_ips=scanner_ips, maconly_extra=non_host, gateway_ip=router_ip or gateway_ip,
         gateway_how=router_how or "known")
 
-    radio = radio_sections(run, {"places": places or {}, "names": own_names or {},
-                                 "hosts": hosts})
     start, finish = run.get("started_at", ""), run.get("finished_at", "")
     interrupted = _interrupted(run, stats, findings)
     return {
@@ -1204,9 +1254,10 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         "scan_groups": scan_groups,
         "wireless": _wireless_view(assets, [g for g in scan_groups if g["wireless"]
                                             and g["module"] != _RF_MODULE], host_info),
-        "radio": radio, "radio_told": radio_together.arrange(radio, radio_records(run)),
+        "radio": radio, "radio_told": radio_told,
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
-                                       and g["module"] == _RF_MODULE]),
+                                       and g["module"] == _RF_MODULE],
+                       [k for k in radio_blocks if k != "air" or records["air"].get("labels")]),
         "notes": notes,
         "all_findings": all_findings, "finding_rows": finding_rows,
         "inventory": inventory,

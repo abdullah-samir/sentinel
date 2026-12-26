@@ -10,9 +10,10 @@ place that keeps it is there.
 from __future__ import annotations
 
 import importlib
+import re
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
-from core.radio import protocol
+from core.radio import hearing, protocol, verdicts
 from core.radio.files import number
 from core.radio.words import needs_look
 
@@ -59,6 +60,51 @@ def arrange(blocks: List[Dict[str, Any]], records: Mapping[str, dict]) -> Dict[s
     if have & {"proof", "jam"}:
         top.append(UNTRIED)
     return {"top": top, "blocks": out, "limits": limits}
+
+
+# The findings that tell the news of a block. When one stands among the top risks, the line for
+# managers does not say it again.
+_NEWS = {"proof": ("deauth_flood_src", "deauth_flood_aggregate", "evil_twin",
+                   "wireless_alert", "radio_attack"),
+         "jam": ("radio_jam",), "doors": ("own_device_hotspot",),
+         "guard": ("radio_attack", "radio_new_device"), "rollcall": ("radio_new_device",)}
+
+
+def for_managers(told: Mapping[str, Any], records: Mapping[str, dict], run: dict,
+                 top_risks: List[dict]) -> Optional[Dict[str, Any]]:
+    """The one line about radio in the executive summary: ``{"text", "warn"}``, or None when
+    there is nothing that a reader without time must know. ``told`` from :func:`arrange`."""
+    blocks = {b["key"]: b for b in told["blocks"]}
+    said = {r.get("type") for r in top_risks}
+    for b in told["blocks"]:
+        if b["look"] and b["lead"] and not said & set(_NEWS.get(b["key"], ())):
+            return {"text": _first(b["lead"]), "warn": True}
+    ears, proof = records.get("ears", {}), records.get("proof", {})
+    shown = hearing.shown(ears)
+    if shown and shown[0] == "bad":
+        return {"text": shown[1], "warn": True}
+    if "rollcall" in blocks:
+        from reporting.radio import rollcall      # each feature's file is loaded on its own
+        if rollcall.silent(records.get("rollcall", {}), run):
+            return {"text": _first(blocks["rollcall"]["lead"]), "warn": False}
+    if shown and shown[0] == "well" and _calm(proof):
+        return {"text": f"No attack on your Wi-Fi was heard in {hearing.span(proof['heard_s'])}, "
+                        "and the box heard well.", "warn": False}
+    return None
+
+
+def _calm(proof: Mapping[str, Any]) -> bool:
+    """Did the board listen for attacks, with nothing left that nobody has checked?"""
+    rows = proof.get("rows")
+    return _heard(proof) and proof.get("addition") is True \
+        and not verdicts.cases(proof.get("cases")) \
+        and all(isinstance(r, dict) and r.get("verdict") == verdicts.OWN
+                for r in (rows if isinstance(rows, list) else ()))
+
+
+def _first(text: str) -> str:
+    """The first sentence."""
+    return re.split(r"(?<=[.])\s+(?=[A-Z0-9])", text, maxsplit=1)[0]
 
 
 def _look(block: Mapping[str, Any], records: Mapping[str, dict]) -> bool:

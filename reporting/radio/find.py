@@ -42,7 +42,7 @@ def view(data: dict, run: dict, extra: Optional[dict] = None) -> Optional[dict]:
 
 def _row(card: dict, place: dict) -> List[str]:
     return [_name(card) or card["device"]["text"] or card["target"], card["target"],
-            place["place"], _day(place["at"])]
+            place["place"], day(place["at"])]
 
 
 def _name(card: dict) -> str:
@@ -56,7 +56,7 @@ def _share(some: int, total: int) -> str:
     return f"{some} of the {total} devices of this scan {'has' if some == 1 else 'have'}"
 
 
-def _day(at: float) -> str:
+def day(at: float) -> str:
     """"14 Mar 2026", in the time zone of this appliance; "" when no real time was kept."""
     try:
         day = datetime.fromtimestamp(at)

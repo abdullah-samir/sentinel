@@ -3,7 +3,7 @@
 {% import '_macros.html.j2' as m %}
 {% set severities = h.main_findings | map(attribute='severity') | unique | list %}
 <section class="host" data-host="{{ h.target }}"
-         data-search="{{ h.target }} {% for n in h.names %}{{ n.name }} {% endfor %}{{ h.device_type }} {{ h.device.text }} {{ h.vendor }} {{ h.mac }} {{ h.os_guess }} {% for p in h.port_rows %}{{ p.port }}/{{ p.proto }} {{ p.service }} {{ p.version }} {% endfor %}">
+         data-search="{{ h.target }} {% for n in h.names %}{{ n.name }} {% endfor %}{{ h.device_type }} {{ h.device.text }} {{ h.place }} {{ h.vendor }} {{ h.mac }} {{ h.os_guess }} {% for p in h.port_rows %}{{ p.port }}/{{ p.proto }} {{ p.service }} {{ p.version }} {% endfor %}">
   <details class="card">
   <summary class="hh">
     <span class="ip">{{ h.target }}</span>
@@ -14,6 +14,7 @@
     <span class="muted">{% if h.port_count or h.assessed.status == 'scanned' %}{{ h.port_count }} port{{ '' if h.port_count == 1 else 's' }}{% else %}ports unknown{% endif %}</span>
     {% endif %}
     {% if h.device.text %}<span class="pill">{{ h.device.text }}</span>{% endif %}
+    {% if h.place %}<span class="pill">{{ h.place }}</span>{% endif %}
     {% if h.late %}<span class="pill">joined during the scan</span>{% endif %}
     {% for sev in severities %}
     {% set of_sev = h.main_findings | selectattr('severity', 'equalto', sev) | list %}

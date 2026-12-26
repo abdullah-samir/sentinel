@@ -75,6 +75,10 @@ Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{{ ' · ' if not loop.la
 {{ exec_summary.ungraded }} finding{{ ' is' if exec_summary.ungraded == 1 else 's are' }} not tied to a scanned host and so not part of the grade.
 
 {% endif %}
+{% if exec_summary.radio %}
+**Radio:** {{ exec_summary.radio.text | mdsan }}
+
+{% endif %}
 {% if exec_summary.has_changes %}
 **Changes since last run:** {{ exec_summary.change_text | mdsan }}
 
@@ -345,14 +349,14 @@ Only your own network counts for the grade.
 | Network | BSSID | Channel | Security | Signal | Scanned host |
 |---|---|---|---|---|---|
 {% for a in wireless.aps[:100] %}
-| {{ a.ssid | mdsan or '(hidden)' }} | {{ a.mac | mdsan }} | {{ a.channel | mdsan or '—' }} | {{ a.encryption | mdsan or 'unknown' }} | {{ (a.signal ~ ' dBm') if a.signal is not none else '—' }} | {{ a.host | mdsan or ('yours' if a.own else '—') }} |
+| {{ a.ssid | mdsan or '(hidden)' }} | {{ a.mac | mdsan }} | {{ a.channel | mdsan or '—' }} | {{ a.encryption | mdsan or 'unknown' }} | {{ (a.signal ~ ' dBm') if a.signal is not none else '—' }} | {{ ('hotspot of ' ~ (a.hotspot_of | mdsan)) if a.hotspot_of else (a.host | mdsan or ('yours' if a.own else "has your network's name" if a.own_by == 'name' else '—')) }} |
 {% endfor %}
 
 {% endif %}
 {% if wireless.clients %}
-Wi-Fi clients seen: {{ wireless.clients | length }}
+Wi-Fi clients seen: {{ wireless.clients | length }}{{ (', ' ~ wireless.clients_other ~ ' of other people, only counted') if wireless.clients_other else '' }}
 
-{% for c in wireless.clients[:200] %}
+{% for c in wireless.clients_yours[:200] %}
 - {{ c.mac | mdsan }}{{ (' ' ~ (c.vendor | mdsan)) if c.vendor else '' }}{{ (', ' ~ c.signal ~ ' dBm') if c.signal is not none else '' }}{{ (', connected to ' ~ (c.ap | mdsan)) if c.ap else '' }}
 {% endfor %}
 
@@ -438,7 +442,7 @@ Wi-Fi clients seen: {{ wireless.clients | length }}
 
 {% endfor %}
 {% for t in rf.tables %}
-**{{ t.title | mdsan }}**
+**{{ ('Raw alarms (' ~ t.n ~ (' kind)' if t.n == 1 else ' kinds)')) if t.raw else (t.title | mdsan) }}**
 
 |{% for c in t.cols %} {{ c | mdsan }} |{% endfor %}
 

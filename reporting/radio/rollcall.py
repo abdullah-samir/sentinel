@@ -35,6 +35,15 @@ def view(data: dict, run: dict, extra: dict) -> dict:
             "notes": _notes(said["notes"], facts, extra)}
 
 
+def silent(data: dict, run: dict) -> int:
+    """How many devices were heard, but gave this scan no answer. 0 when nobody can say."""
+    facts = words.facts_in(data)
+    if facts is None or facts["apart"]:
+        return 0
+    facts = words.by_now(facts, read_run(run))
+    return facts["missing_n"] + facts["unmet"] + facts["unknown"]["n"]
+
+
 def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 

@@ -239,6 +239,10 @@
       {% if chains %}<div class="kpi"><div class="n">{{ exec_summary.chain_count }}</div><div class="l">Attack chains</div></div>{% endif %}
     </div>
     {% endif %}
+    {% if exec_summary.radio %}
+    <h3>Radio</h3>
+    <p{% if not exec_summary.radio.warn %} class="muted"{% endif %}>{{ exec_summary.radio.text }} <a class="noprint" href="#radio">Section Radio</a></p>
+    {% endif %}
     {% if exec_summary.has_changes %}
     <h3>Changes since last run</h3>
     <p class="muted">{{ exec_summary.change_text }}</p>
@@ -253,11 +257,13 @@
   {% endif %}
 
   <!-- Per-host risk strip, in address order -->
+  {% if hosts %}
   <div class="sec">
     <h2>Per-host risk</h2>
     {{ heat_svg | safe }}
     <p class="muted small">One cell per host in address order, marked with its grade; “–” has no grade (not scanned, or only in part).</p>
   </div>
+  {% endif %}
 
   {% if topology and topology.present %}
   <div class="sec">
@@ -445,18 +451,18 @@
         <tr><td>{% if a.ssid %}{{ a.ssid }}{% else %}<span class="muted">hidden</span>{% endif %}</td>
           <td class="mono">{{ a.mac }}</td><td data-num="{{ a.channel or 0 }}">{{ a.channel or '—' }}</td><td>{{ a.encryption or 'unknown' }}</td>
           <td data-num="{{ a.signal if a.signal is not none else -200 }}">{{ a.signal ~ ' dBm' if a.signal is not none else '—' }}</td>
-          <td>{% if a.own %}<span class="pill">yours</span> {% endif %}{% if a.host %}scanned host <span class="mono">{{ a.host }}</span>{% elif a.vendor %}{{ a.vendor }}{% endif %}</td></tr>
+          <td>{% if a.hotspot_of %}<span class="pill">hotspot of {{ a.hotspot_of }}</span> {% elif a.own %}<span class="pill">yours</span> {% elif a.own_by == 'name' %}<span class="pill">has your network's name</span> {% endif %}{% if a.host %}scanned host <span class="mono">{{ a.host }}</span>{% elif a.vendor %}{{ a.vendor }}{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table></div>
     {% if wireless.aps | length > 100 %}<p class="muted">{{ wireless.aps | length - 100 }} weaker networks not shown.</p>{% endif %}
     {% endif %}
-    {% if wireless.clients %}
-    <details class="more"><summary>{{ wireless.clients | length }} Wi-Fi client{{ '' if wireless.clients | length == 1 else 's' }}</summary>
+    {% if wireless.clients_yours %}
+    <details class="more"><summary>{{ wireless.clients_yours | length }} Wi-Fi client{{ '' if wireless.clients_yours | length == 1 else 's' }} of your network</summary>
       <div class="scroll"><table>
         <thead><tr><th>MAC</th><th>Vendor</th><th>Signal</th><th>Connected to</th><th>Scanned host</th></tr></thead>
         <tbody>
-          {% for c in wireless.clients[:200] %}
+          {% for c in wireless.clients_yours[:200] %}
           <tr><td class="mono">{{ c.mac }}</td><td>{{ c.vendor or '—' }}</td><td>{{ c.signal ~ ' dBm' if c.signal is not none else '—' }}</td>
             <td class="mono">{{ c.ap or '—' }}</td><td class="mono">{{ c.host or '—' }}</td></tr>
           {% endfor %}
@@ -464,6 +470,7 @@
       </table></div>
     </details>
     {% endif %}
+    {% if wireless.clients_other %}<p class="muted">{{ wireless.clients_other }} device{{ '' if wireless.clients_other == 1 else 's' }} of other people, only counted.</p>{% endif %}
     {% for g in wireless.groups %}
     {{ m.group(g) }}
     {% endfor %}
@@ -519,12 +526,13 @@
     {% endif %}
     {% for n in rf.notes %}<div class="gap">{{ n }}</div>{% endfor %}
     {% for t in rf.tables %}
-    <h3>{{ t.title }}</h3>
+    {% if t.raw %}<details class="more"><summary>Raw alarms ({{ t.n }} kind{{ '' if t.n == 1 else 's' }})</summary>{% else %}<h3>{{ t.title }}</h3>{% endif %}
     <div class="scroll"><table>
       <thead><tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
       <tbody>{% for row in t.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table></div>
     {% if t.more %}<p class="muted">{{ t.more }} more rows in the run file.</p>{% endif %}
+    {% if t.raw %}</details>{% endif %}
     {% endfor %}
     {% for s in rf.sensors %}
     <details class="more"{{ ' open' if not rf.rows and not rf.tables else '' }}><summary>{{ s.name }}</summary>
