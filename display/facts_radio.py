@@ -1,34 +1,70 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """What the radio features hear, from the engine in the dashboard (core/radio/client.py). Two
 small files in memory: read every few seconds, and four times a second while the sheet of a
-feature is open, because a bar that follows somebody through the rooms must not lag.
+feature is open, because a bar that follows somebody through the rooms must not lag. While the
+live picture runs it is ten times a second. The larger of the two, with everything that the
+features show, is then only read again when it has changed.
 
 Every other page gets only what it can show: a new picture is drawn whenever the model differs,
 and a time that nobody sees must not cause one.
 """
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import replace
 from typing import Any, Dict, List, Mapping, Tuple
 
-from core.radio import KEYS, client, places, reach_words, words
+from core.radio import KEYS, client, files, places, reach_words, words
 from core.radio.files import number
 from core.radio.protocol import text
 from display.facts import Facts, Source
-from display.model import RadioNow
+from display.model import RUNS, RadioNow
 
 SHEETS = tuple(f"radio-{key}" for key in KEYS)      # what a feature's sheet calls itself
 WATCH_S = 4.0                                       # how often the engine is told of it
+OPEN_S, RUNS_S = 0.25, 0.1                          # between two looks at a sheet, and at a
+                                                    # picture that runs
+AGAIN_S = 1.0                                       # live.json is read again after so long, also
+                                                    # unchanged: then it may be out of date
 DEVICES = ("results", "devices", "changes", "history", "air")    # the pages that show devices
 
 _SEEN = ("state", "why", "headline", "level")
+_AIR = ("rows", "names_in", "pace", "flow")
 _BOARD = ("open", "talking", "why", "channel", "addition", "fault")
+WARMTH = ("", "system")                             # the idle screen, and where an alarm of the
+                                                    # heat says it; else it redraws a page for nothing
 
 
 def read_radio(facts: Facts) -> dict:
-    return {"radio": replace(gate(client.live(facts.config), places.places(facts.config),
-                                  facts.page, time.time()), quick=_quick(facts))}
+    return {"radio": replace(_gated(facts), quick=_quick(facts))}
+
+
+def pace(facts: Facts) -> float:
+    """Until the next look, while the sheet of a feature is open."""
+    return RUNS_S if facts.page == "radio-air" and facts.model().radio.runs else OPEN_S
+
+
+def heard(facts: Facts) -> client.Live:
+    """What all features showed last, for every source here."""
+    try:
+        at = os.stat(files.live_dir(facts.config) / "live.json")
+        sign = at.st_ino, at.st_mtime_ns, at.st_size
+    except OSError:
+        sign = None
+    last = facts.cache.get("radio-live")
+    if last is None or last[0] != sign or not 0 <= facts.clock() - last[1] < AGAIN_S:
+        last = facts.cache["radio-live"] = sign, facts.clock(), client.live(facts.config)
+    return last[2]
+
+
+def _gated(facts: Facts) -> RadioNow:
+    """The same object as before as long as nothing new was read for the same page."""
+    now, last = heard(facts), facts.cache.get("radio-gated")
+    if last is None or last[0] is not now or last[1] != facts.page:
+        last = facts.cache["radio-gated"] = now, facts.page, gate(
+            now, places.places(facts.config), facts.page, time.time())
+    return last[2]
 
 
 def gate(now: client.Live, where: Mapping[str, dict], page: str, at: float) -> RadioNow:
@@ -41,7 +77,8 @@ def gate(now: client.Live, where: Mapping[str, dict], page: str, at: float) -> R
         views = {key: {f: v[f] for f in _SEEN} for key, v in views.items()}
         views["find"]["candidates"] = [{f: d.get(f) for f in ("key", "name", "ip")}
                                        for d in _rows(known)]
-    return RadioNow(now.fresh, now.why, {f: now.board.get(f) for f in _BOARD}, views,
+    fields = (*_BOARD, "temp") if page in WARMTH and now.fresh else _BOARD
+    return RadioNow(now.fresh, now.why, {f: now.board.get(f) for f in fields}, views,
                     carried=now.fresh and now.carried,
                     alarms=tuple(words.alarms(live, at, now.board)),
                     places={key: p["place"] for key, p in where.items()}, brief=seen)
@@ -110,7 +147,17 @@ def _quick(facts: Facts) -> dict:
     if last is None or last[0] != key or facts.clock() - last[1] >= WATCH_S:
         facts.cache["radio-watch"] = (key, facts.clock())
         client.watch(facts.config, key)
-    return client.pulses(facts.config)
+    return shown(client.pulses(facts.config))
 
 
-SOURCES = (Source("radio", read_radio, 3, 15, SHEETS, 0.25, direct=True),)
+def shown(quick: Dict[str, dict]) -> Dict[str, dict]:
+    """Of the live picture only what the panel draws: the rest changes ten times a second, and
+    each change costs a picture."""
+    air = quick.get("air")
+    if air is None:
+        return quick
+    fields = _AIR if air.get("pace") in RUNS else _AIR[:-1]
+    return {**quick, "air": {f: air[f] for f in fields if f in air}}
+
+
+SOURCES = (Source("radio", read_radio, 3, 15, SHEETS, pace, direct=True),)

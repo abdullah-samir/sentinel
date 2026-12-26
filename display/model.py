@@ -502,6 +502,10 @@ class Live:
     memory: Optional[Tuple[int, int]] = None            # bytes in use, bytes in all
 
 
+RUNS = ("fast", "close")                                # the paces of the live picture in which
+                                                        # the board looks without a pause
+
+
 @dataclass(frozen=True)
 class RadioNow:
     """What the radio features (core/radio) show now. ``parts``: for each one its view, always
@@ -522,6 +526,11 @@ class RadioNow:
     def pulse(self, key: str) -> dict:
         """The quickly changing values of the feature whose sheet is open, {} without any."""
         return self.quick.get(key, {})
+
+    @property
+    def runs(self) -> bool:
+        """Is the live picture open, and does the board look about ten times a second for it?"""
+        return self.pulse("air").get("pace") in RUNS
 
 
 @dataclass(frozen=True)
