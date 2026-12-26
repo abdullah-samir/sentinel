@@ -64,7 +64,8 @@ DIES = ("guard.cpp", OUR_WRITE,
 # The temperature by the system's own reading, as it was until the crash of 26 December.
 WAITS_FOR_THE_SENSOR = ("guard.cpp", "  const int value = ask_the_sensor();\n",
                         "  (void)ask_the_sensor;\n"
-                        "  const int value = temp_sensor_get_raw_value(nullptr) * 10000 / 4386 + 47;\n")
+                        "  const int value = (temp_sensor_get_raw_value(nullptr) * 10000 + 209585)"
+                        " / 4386;\n")
 
 FAULTS = (
     Fault("our line does not wait for the end of an old one", "everything",

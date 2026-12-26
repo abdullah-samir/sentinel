@@ -224,11 +224,13 @@ def silent_sensor(joined: Path) -> List[str]:
                 chip.turn(3)
                 said = _ask(chip, b"guard status")
                 temp = said.get("temp") if said else "nothing at all, no"
-                if temp == wants or START in chip.out[at:]:
+                if not said or temp == wants or START in chip.out[at:]:
                     break
             if START in chip.out[at:]:
                 bad.append(f"after '{how.decode()}' the board has started anew")
                 break
             if temp != wants:
                 bad.append(f"after '{how.decode()}' it says {temp} degrees, not {wants}")
+            if not said:
+                break
     return bad
