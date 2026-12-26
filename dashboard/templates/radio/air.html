@@ -1,0 +1,66 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   "Live picture of the air" on the page Radio. `v` = the view of core/radio/part_air.py; while
+   the features do not run it has none of its own fields. The reason, the names and the saved
+   examples stand here as text. The picture itself, the numbers and all buttons need
+   js/radio/air.js, which finds its places by `data-air`; without JavaScript css/radio/air.css
+   takes away what would only be an empty frame (class "air-js"). #}
+{% set say = v.say or {} %}{% set labels = v.labels or [] %}
+{% macro row(name, sure, about, odd=false) %}<li{% if odd %} class="odd"{% endif %}><b>{{ name }}</b><span class="pill"{{ ' hidden' if not sure }}>{{ sure }}</span><p>{{ about }}</p></li>{% endmacro %}
+<div class="air" data-air="all">
+<div class="air-two">
+  <div class="air-js" data-air="picture"{{ ' hidden' if v.state in ('unavailable', 'error') }}>
+    <div class="air-frame" data-air="frame">
+      <canvas role="img" aria-label="{{ v.headline }}" data-air="canvas"></canvas>
+      <div class="air-over">
+        <span class="air-chip" data-air="chip" hidden></span>
+        {% if not readonly %}<button class="btn primary" type="button" data-air="show" hidden>Show the picture</button>{% endif %}
+      </div>
+    </div>
+    <div class="air-axis" data-air="axis" aria-hidden="true"></div>
+    <div class="air-key r-note">
+      <span>Newest on top, about one minute</span>
+      <span>Heard: never <i data-of20="0"></i><i data-of20="1"></i><i data-of20="4"></i><i data-of20="10"></i><i data-of20="20"></i> always</span>
+      <span><i class="air-hatch"></i> Not listened</span>
+      <span>Bars: the last 5 seconds</span>
+      <span><i class="air-line"></i> Thin line: the first 20 seconds</span>
+    </div>
+    {% if not readonly %}<div class="r-acts"><button class="btn{{ ' off' if not v.active }}" type="button" data-air="stop">Stop</button></div>{% endif %}
+  </div>
+  <div data-air="side"{{ ' hidden' if v.state in ('unavailable', 'error') and not (say or labels) }}>
+    <h3>What it may be</h3>
+    <ul class="r-list air-names{{ ' old' if v.state != 'ok' }}" data-air="names" aria-live="polite">
+      {%- if say.line %}{{ row(say.line, '', say.about, v.level == 'warn') }}{% endif %}
+      {%- for l in labels %}{{ row(l.name, l.sure, l.about) }}{% endfor %}
+      {%- if say and not say.line %}{{ row(say.remark, '', say.about, v.level == 'warn') }}{% endif -%}
+    </ul>
+    <p class="air-none muted" data-air="none"{{ ' hidden' if say or labels }}>{{ 'Names come after about 15 seconds of listening.' if v.state in ('ok', 'off') else 'No names now.' }}</p>
+    <p class="r-note" data-air="note"{{ ' hidden' if not v.note }}>{{ v.note }}</p>
+  </div>
+</div>
+<noscript><p class="r-note">The moving picture needs JavaScript.</p></noscript>
+<p class="r-note">Brighter means more often, not stronger. Only strong, near senders show, and only on 2.4 GHz: a dark spot may still be in use. The names tell the kind of sender, never which device.</p>
+
+<details class="air-more air-js" data-air="numbers">
+  <summary>The numbers for each channel</summary>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Channel</th><th>Now</th><th>At the start</th></tr></thead>
+    <tbody data-air="table"></tbody>
+  </table></div>
+  <p class="r-note">Busy in so many of 100 looks, over the width of the channel. Now: the last 10 seconds. At the start: the first 20, roughly.</p>
+</details>
+
+<details class="air-more">
+  <summary>{{ 'Saved examples' if readonly else 'Save an example' }}</summary>
+  <p class="r-note">{% if readonly %}Each is 60 seconds of the picture. They help{% else %}Switch one thing on, stay near the box, and save 60 seconds of the picture. It helps{% endif %} the next training on a computer; the box does not learn by itself.</p>
+  {% if not readonly %}<noscript><p class="r-note">Saving needs JavaScript.</p></noscript>{% endif %}
+  <ul class="r-list air-examples" data-air="examples">
+    {%- for e in v.examples or [] %}<li><b>{{ e.name }}</b>{% if e.saved %}<span class="muted">{{ e.saved }} saved</span>{% endif %}<p>{{ e.hint }}</p></li>{% endfor -%}
+  </ul>
+</details>
+
+{# The model only changes when the dashboard starts anew, so no script has to follow it. #}
+<details class="air-more">
+  <summary>How it tells them apart</summary>
+  <p class="r-note">{% if v.model %}The names come from fixed rules and from a model of {{ v.model.made }}, trained with {{ v.model.examples }} examples from {{ v.model.days }} days. The rules ask how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. In its exam the model was better than the rules on days that it had not seen, by the few examples that there were: take the names as a hint.{% else %}The names come from fixed rules: how wide, how steady and how restless a patch is, and whether the box hears Wi-Fi there. Nobody has measured yet how often they are right: take them as a hint.{% endif %} The picture itself is kept nowhere; only the examples that you save stay on the box, as numbers.</p>
+</details>
+</div>

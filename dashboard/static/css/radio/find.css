@@ -1,0 +1,49 @@
+/* Sentinel - "Find it" on the Radio page. The shared pieces (.r-...) are in ../radio.css.
+   What changes by the second (word, bars, sentence) keeps its place: a finger is on the way
+   to a button. */
+.fi [hidden]{display:none!important}
+.fi [tabindex="-1"]:focus{outline:none}
+.fi-lead{margin:0 0 14px;font-size:14px;max-width:76ch}
+.fi-pick{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.fi-pick label{font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.fi-pick select,.fi-pick input{flex:1 1 240px;max-width:400px;min-width:0}
+.fi-end{margin-bottom:16px} .fi-end b{overflow-wrap:anywhere} .fi-end p{margin:2px 0 0} .fi-end .r-acts{margin-top:10px}
+
+/* the search */
+.fi-now{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 28px}
+.fi-who,.fi-small{grid-column:1/-1} .fi-who{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;margin-bottom:6px}
+.fi-who b{font:500 18px var(--font-display);overflow-wrap:anywhere}
+.fi-ago{margin-left:auto;font-size:13px;color:var(--ink-dim)} .fi-by{flex-basis:100%;font-size:13px;color:var(--ink-dim)}
+.fi-word{display:flex;align-items:center;height:64px;font:700 clamp(46px,14vw,58px)/1 var(--font-display);letter-spacing:-.02em;white-space:nowrap}
+.fi-word.long{font-size:clamp(32px,10vw,42px)} .fi-word.dim{color:var(--ink-dim)}
+.fi-steps{list-style:none;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:end;gap:6px;margin:10px 0 0;padding:0}
+.fi-steps li{font-size:11.5px;line-height:16px;color:var(--muted);white-space:nowrap}
+.fi-steps li::before{content:"";display:block;height:calc(10px + var(--i)*5px);border-radius:3px;background:var(--border-strong);margin-bottom:5px}
+.fi-steps li.on::before{background:var(--cyan)} .fi-steps.top li.on::before{background:var(--ok)} .fi-steps li.at{color:var(--ink);font-weight:600}
+.fi-say{font-size:18px;line-height:27px;font-weight:600;margin:8px 0 0;min-height:54px;color:var(--ink-dim)}
+.fi-say.good{color:var(--ok)} .fi-say.trouble{color:var(--warn)} .fi-say.plain{font-size:15px;font-weight:400}
+.fi-now .r-acts{margin-top:10px}
+.fi-curve svg{display:block;width:100%;height:112px;border-radius:var(--r-sm);background:var(--bg);border:1px solid var(--border)}
+.fi-curve .area{fill:var(--glow-soft)} .fi-curve .line{fill:none;stroke:var(--cyan);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke} .fi-curve .dots{stroke-width:6}
+.fi-ends{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+.fi-small .r-note{margin-top:6px} .fi-dbm{min-height:20px}
+
+/* the places */
+.fi-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.fi-count{margin:0 0 4px}
+.fi-list li{display:grid;grid-template-columns:minmax(120px,240px) minmax(0,1fr) auto auto;gap:2px 16px;align-items:center}
+.fi-list span{overflow-wrap:anywhere}
+.fi-more summary{cursor:pointer;color:var(--cyan);font-size:14px;padding:10px 0;border-top:1px solid var(--hairline)}
+
+@media (max-width:760px){
+  .fi-now{grid-template-columns:minmax(0,1fr)} .fi-curve{margin-top:12px}
+  .fi-ago{order:1;flex-basis:100%;min-height:20px} .fi-say{font-size:16px}
+  /* room for the two ends and the present word only; hidden by colour, so that all bars stand on one line */
+  .fi-steps li{color:transparent} .fi-steps li:first-child,.fi-steps li:last-child{color:var(--muted)}
+  .fi-steps li:last-child{display:flex;flex-direction:column;align-items:flex-end} .fi-steps li:last-child::before{align-self:stretch}
+  .fi-steps li.at{color:var(--ink)} .fi-steps:has(li:nth-child(2).at) li:first-child,.fi-steps:has(li:nth-child(5).at) li:last-child{color:transparent}
+  .fi-pick label,.fi-pick select,.fi-pick input{flex:1 0 100%;max-width:none}
+  .fi-pick .btn,.fi .r-acts .btn{flex:1 1 auto;justify-content:center}
+  .fi-list li{grid-template-columns:minmax(0,1fr) auto} .fi-list li>b,.fi-list li>span{grid-column:1}
+  .fi-list .btn{grid-area:1/2/4/3} .fi-list .muted{font-size:13px}
+}

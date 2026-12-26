@@ -2,6 +2,7 @@
 mocked; NO live radio, no real monitor-mode changes, no subprocess to a radio."""
 from __future__ import annotations
 
+import logging
 import re
 import struct
 import subprocess
@@ -15,7 +16,9 @@ from core.context import RunContext
 from core.events import EventBus
 from core.hardware import build_hardware
 from core.log import get_logger
+from core.radio import settings
 from core.schema import RunResult, utcnow_iso
+from core.state import get_interface_registry
 from core.store import Store
 from core.workflows import load_workflows
 from plugins.red import wifi_scan as mod
@@ -124,6 +127,27 @@ def test_unknown_encryption_is_not_open():
     # airodump leaves Privacy empty for a network it only overheard traffic of
     aps, _ = _parse_airodump_csv(SAMPLE_CSV.replace("54, OPN, , ,", "-1, , , ,"))
     assert aps[1]["encryption"] == ""
+
+
+def _with_beacons(csv: str, bssid: str, count: int) -> str:
+    """The table with another number of beacons for one access point."""
+    lines = csv.splitlines()
+    at = next(i for i, x in enumerate(lines) if x.startswith("BSSID")) + 1
+    column = [h.strip() for h in lines[at - 1].split(",")].index("# beacons")
+    for i, x in enumerate(lines):
+        if x.startswith(bssid) and i >= at:
+            cells = x.split(",")
+            cells[column] = f" {count}"
+            lines[i] = ",".join(cells)
+            break
+    return "\n".join(lines)
+
+
+def test_without_a_single_beacon_nobody_is_called_open():
+    aps, _ = _parse_airodump_csv(_with_beacons(SAMPLE_CSV, "AA:AA:AA:AA:AA:02", 0))
+    assert aps[1]["encryption"] == "" and aps[2]["encryption"] == "WEP"
+    aps, _ = _parse_airodump_csv(_with_beacons(SAMPLE_CSV, "AA:AA:AA:AA:AA:02", 1))
+    assert aps[1]["encryption"] == "OPEN"
 
 
 # --- WPS from the captured beacons ----------------------------------------
@@ -279,6 +303,47 @@ def test_an_access_point_that_is_a_scanned_host_is_the_labs(tmp_path, monkeypatc
     assert "10.0.0.1" in aps[AP + "2"].extra["own_because"]
 
 
+def _points(store):
+    return {a.ip: a for a in store.assets() if a.kind == "wifi_ap"}
+
+
+def test_an_open_network_is_reported_only_with_a_beacon(tmp_path, monkeypatch):
+    store = _scan(tmp_path, monkeypatch, wifi_own_networks="FreeWiFi",
+                  csv=_with_beacons(LAB_CSV, AP + "2", 0))
+    assert "wifi_open" not in _by_type(store)
+    assert _points(store)[AP + "2"].extra["beacons"] == 0
+
+
+def test_it_says_how_it_knows_whose_access_point_it_is(tmp_path, monkeypatch):
+    link = "Connected to 02:aa:00:00:00:01 (on wlan0)\n\tSSID: RouterX\n\tfreq: 2437\n"
+    store = _scan(tmp_path, monkeypatch, link=link, hosts=[
+        {"ip": "10.0.0.1", "mac": "00:AA:00:00:00:09"}])
+    said = {ip[-1]: a.extra.get("own_by") for ip, a in _points(store).items()}
+    assert said["1"] == "address" and said["4"] == "host"
+    store = _scan(tmp_path, monkeypatch, link=link)
+    said = {ip[-1]: a.extra.get("own_by") for ip, a in _points(store).items()}
+    assert said == {"1": "address", "2": None, "3": None, "4": "name"}
+
+
+def test_the_owners_answers_count_in_every_scan(tmp_path, monkeypatch):
+    settings.save(Config(root=tmp_path), mine=[AP + "3"], not_mine=[AP + "4"])
+    link = "Connected to 02:aa:00:00:00:01 (on wlan0)\n\tSSID: RouterX\n\tfreq: 2437\n"
+    points = _points(_scan(tmp_path, monkeypatch, link=link))
+    assert points[AP + "3"].extra["own_by"] == "address"
+    assert points[AP + "4"].extra["network"] == "neighbour"          # it only has our name
+    points = _points(_scan(tmp_path, monkeypatch, link=link, radio_enabled=False))
+    assert points[AP + "3"].extra["network"] == "neighbour"
+    assert points[AP + "4"].extra["network"] == "own"
+
+
+def test_a_finding_about_the_access_point_of_a_host_names_the_host(tmp_path, monkeypatch):
+    hosts = [{"ip": "10.0.0.1", "mac": "00:AA:00:00:00:09"}]
+    found, = _by_type(_scan(tmp_path, monkeypatch, hosts=hosts))["wifi_open"]
+    assert "asset:10.0.0.1" in found.tags
+    found, = _by_type(_scan(tmp_path, monkeypatch, wifi_own_networks="FreeWiFi"))["wifi_open"]
+    assert not any(t.startswith("asset:") for t in found.tags)
+
+
 # --- clients and the hosts recon found -------------------------------------
 def test_client_that_is_a_known_host_is_that_host(tmp_path, monkeypatch):
     store = _scan(tmp_path, monkeypatch, hosts=[
@@ -289,6 +354,17 @@ def test_client_that_is_a_known_host_is_that_host(tmp_path, monkeypatch):
                                   "channel": "6", "signal": "-50", "seen_by": "airodump-ng"}
     assert "identity" in host.extra
     assert [a.ip for a in store.assets() if a.kind == "wifi_client"] == ["02:CC:00:00:00:02"]
+
+
+def test_a_second_ear_does_not_wipe_what_the_first_one_noted(tmp_path, monkeypatch):
+    kismet = {"role": "client", "ap": AP + "1", "signal": "-61", "seen_by": "kismet",
+              "first": 100, "last": 160}
+    store = _scan(tmp_path, monkeypatch, hosts=[
+        {"ip": "10.0.0.7", "mac": "02:cc:00:00:00:01", "alive": True, "extra": {"wifi": kismet}}])
+    wifi = next(a for a in store.assets() if a.ip == "10.0.0.7").extra["wifi"]
+    assert wifi["heard"] == {"kismet": -61, "airodump-ng": -50}
+    assert (wifi["seen_by"], wifi["signal"], wifi["first"], wifi["last"]) == (
+        "airodump-ng", "-50", 100, 160)
 
 
 def test_client_keeps_the_access_point_it_is_on(tmp_path, monkeypatch):
@@ -329,14 +405,19 @@ def test_the_appliances_own_radio_is_not_a_device(tmp_path, monkeypatch):
 
 
 def test_known_host_that_did_not_answer_but_is_on_air_is_named(tmp_path, monkeypatch):
-    store = _scan(tmp_path, monkeypatch, discovery={"known_unresponsive": [
+    silent = {"known_unresponsive": [
         {"ip": "10.0.0.60", "mac": "02:cc:00:00:00:02"},
-        {"ip": "10.0.0.61", "mac": "02:cc:00:00:00:44"}, "junk", {"ip": "10.0.0.62"}]})
+        {"ip": "10.0.0.61", "mac": "02:cc:00:00:00:44"}, "junk", {"ip": "10.0.0.62"}]}
+    store = _scan(tmp_path, monkeypatch, discovery=silent, radio_enabled=False)
     found, = _by_type(store)["wifi_known_host_on_air"]
     assert found.severity == "info" and "10.0.0.60" in found.evidence
     assert "10.0.0.61" not in found.evidence
     radio = next(a for a in store.assets() if a.ip == "02:CC:00:00:00:02")
     assert radio.extra["known_as"] == "10.0.0.60"
+    # with the radio features the roll call tells it, with names and reasons
+    store = _scan(tmp_path, monkeypatch, discovery=silent)
+    assert "wifi_known_host_on_air" not in _by_type(store)
+    assert next(a for a in store.assets() if a.ip == radio.ip).extra["known_as"] == "10.0.0.60"
 
 
 # --- monitor enable/restore + cleanup + no airmon-ng ----------------------
@@ -667,6 +748,35 @@ def test_explicit_env_pin_wins(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "_wifi_interfaces", lambda: ["wlan0", "wlan7"])
     monkeypatch.setattr(mod, "_is_rtl8188eus", lambda i: False)
     assert mod.detect_adapter(Config(root=tmp_path)) == "wlan7"
+
+
+def test_while_the_connection_is_lost_its_adapter_is_left_alone(tmp_path, monkeypatch):
+    macs = {"wlan1": "02:00:00:00:00:31", "wlan2": "02:00:00:00:00:32"}
+    for iface, mac in macs.items():
+        (tmp_path / "net" / iface / "phy80211").mkdir(parents=True)
+        (tmp_path / "net" / iface / "phy80211" / "macaddress").write_text(mac)
+    monkeypatch.setattr(mod, "_sys_net", lambda: tmp_path / "net")
+    monkeypatch.setattr(mod, "_is_rtl8188eus", lambda iface: True)
+    monkeypatch.setattr(mod, "_default_route_iface", lambda: None)
+    monkeypatch.delenv("SENTINEL_WIFI_IFACE", raising=False)
+    config = Config(root=tmp_path)
+    assert mod.detect_adapter(config) == "wlan1"          # nobody knows which one it was
+    monkeypatch.setattr(mod.known, "uplink_mac", lambda config: "02:00:00:00:00:31")
+    assert mod.detect_adapter(config) == "wlan2"
+    monkeypatch.setattr(mod, "_default_route_iface", lambda: "wlan0")
+    assert mod.detect_adapter(config) == "wlan1"          # connected some other way
+
+
+def test_waiting_for_a_borrowed_adapter_is_said_in_the_log(tmp_path, monkeypatch, caplog):
+    wire(monkeypatch, iface="wlan1", airodump=_fake_airodump(SAMPLE_CSV, {}))
+    monkeypatch.setattr(mod, "interface_safety_check", lambda *a, **k: (False, "still lent"))
+    ctx = make_ctx(tmp_path, wifi_scan_seconds=1)
+    get_interface_registry(ctx.config).claim("wlan1", "radio-find", mode="monitor",
+                                             label="Find it")
+    with caplog.at_level("INFO"):
+        ctx.log = logging.getLogger("test.wifi")
+        WifiScan().run(ctx)
+    assert "the Wi-Fi adapter is lent to Find it; it comes back in a moment" in caplog.text
 
 
 # --- interface reservation registry integration ---------------------------

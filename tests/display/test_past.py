@@ -18,6 +18,7 @@ from dashboard.schedule import WEEKDAYS
 from display import facts, facts_past, report_sheets, scan_setup
 from display.model import Air, Issue, Past, Planned, Radio, Running, Scan
 from display.page_air import NetworkSheet
+from display.preview_alarms import ATTACK, JAM, OVER, with_radio
 from display.page_history import PastSheet, same_kind
 from display.page_planned import PlannedSheet, until
 from display.pages import Clock, Layout, View, compose, discover
@@ -621,3 +622,109 @@ def test_the_time_is_the_panels_own():
     sheet = PastSheet(USUAL.history[0])
     sheet.view.offset = 999
     assert "14 Mar 16:47" in str(sheet.draw(USUAL, there, 0.0).canvases[1].ink)
+
+
+# --------------------------------------------------------------------------- #
+# page Wi-Fi: what the radio features add
+# --------------------------------------------------------------------------- #
+def ears(seconds, share=None, watched="board", level="none", until=180, key="board"):
+    return {"ears": [{"key": key, "seconds": seconds, "share": share, "channel": 6}],
+            "watched": watched, "since": 0, "until": until, "level": level, "state": "ok"}
+
+
+def _listened(here, record=None, findings=()):
+    run = survey(step("red.wifi_scan"), step("blue.esp_sensor"), findings=findings)
+    if record is not None:
+        run["stats"]["radio"] = {"ears": record}
+    write(here, 1, "wireless_survey", assets=SURVEY["assets"], **run)
+    return replace(MODEL, **read(here)[1])
+
+
+@pytest.mark.parametrize("record, worth, title, sentence", [
+    (ears(175, .97), "well", "No alarms", ""),
+    (ears(30), "open", "No alarms", "too short"),                    # the board of today
+    (ears(120), "open", "No alarms", "not measured"),
+    (ears(175, .41), "bad", "Heard too little", "could not hear well enough"),
+    (ears(None, key="link"), None, "No alarms", ""), ("damaged", None, "No alarms", ""),
+    (None, None, "No alarms", "")])
+def test_no_alarms_says_what_it_is_worth(here, record, worth, title, sentence):
+    m = _listened(here, record)
+    assert (m.air.hearing[0] if m.air.hearing else None) == worth
+    text = words("air", m).replace(" | ", " ")
+    assert title in text and sentence in text
+    if title != "No alarms":
+        assert "No alarms" not in text
+    if worth in (None, "well"):             # and nothing is added to the page
+        page = next(p for p in PAGES if p.name == "air")
+        old = replace(m, air=replace(m.air, hearing=None))
+        assert compose(page, m, CLOCK, View()).img.tobytes() == \
+            compose(page, old, CLOCK, View()).img.tobytes()
+
+
+def test_an_alarm_of_the_scan_comes_before_how_well_it_heard(here):
+    m = _listened(here, ears(175, .41), [finding("evil_twin", "high", AP, "ESP: Evil twin")])
+    text = words("air", m)
+    assert "1 alarm, high" in text and "Heard too little" not in text and "could not" not in text
+
+
+def test_an_unknown_device_is_a_question_and_no_alarm(here):
+    new = finding("radio_new_device", "low", "02:00:00:00:00:21", "Unknown device on your Wi-Fi",
+                  module="blue.radio_guard")
+    assert _listened(here, findings=[new]).air.alarms == ()
+    attack = finding("radio_attack", "high", AP, "Forged disconnects", module="blue.radio_guard")
+    assert len(_listened(here, findings=[new, attack]).air.alarms) == 1
+
+
+def test_each_network_stands_under_whose_it_is(here):
+    door = "02:00:00:00:40:01"
+    write(here, 1, "wireless_survey", **{**SURVEY, "assets": [
+        *SURVEY["assets"], ap("00:00:5E:00:53:99", "Workshop", "own", encryption="OPEN", extra={
+            "own_by": "name", "own_because": "it has the name of your network"}),
+        ap(door, "lamp-1234", encryption="OPEN", extra={"hotspot_of": "hall lamp"}),
+        {"ip": "192.0.2.30", "mac": door, "kind": "host", "hostname": "x", "extra": {}}],
+        "findings": [finding("own_device_hotspot", "high", door, "hall lamp has opened its own "
+                             "hotspot", module="blue.side_doors")]})
+    m = with_radio(replace(MODEL, **read(here)[1]))
+    assert [(r.own, r.named, r.hotspot) for r in m.air.radios] == [
+        (True, False, ""), (True, False, ""), (False, True, ""), (False, False, "hall lamp"),
+        (False, False, "")]
+    text = words("air", m)
+    order = [text.index(f"| {title} |") for title in ("Yours", "With your name",
+                                                      "Hotspots of yours", "Others nearby")]
+    assert order == sorted(order)
+    assert m.air.alarms[0].where == "hall lamp"             # not the name that it sends
+    ours, _, named, lamp, _ = m.air.radios
+    assert "Hotspot of hall lamp." in said(NetworkSheet(lamp), m)
+    assert "Side doors" in said(NetworkSheet(lamp), m)
+    assert "It has your network's name" in said(NetworkSheet(named), m).replace("\\", "")
+    assert "Yours" not in said(NetworkSheet(named), m)
+    assert "Reach test" in said(NetworkSheet(ours), m)
+    for sheet in map(NetworkSheet, m.air.radios):
+        check(sheet.draw(m, CLOCK, 0.0))
+        assert "Side doors" not in said(sheet, replace(m, radio=MODEL.radio))
+
+
+def test_what_happens_now_stands_above_what_the_scan_heard():
+    quiet = replace(USUAL, air=replace(AIR, alarms=()))
+    page = next(p for p in PAGES if p.name == "air")
+
+    def names(m):
+        return [b.name for b in page.blocks(m, CLOCK)]
+    assert names(with_radio(quiet, ATTACK, JAM))[:3] == ["radio-proof", "radio-jam", "summary"]
+    assert names(with_radio(quiet))[0] == "summary"
+    assert names(with_radio(quiet, OVER))[0] == "radio-proof"
+    assert names(with_radio(MODEL, ATTACK))[:2] == ["radio-proof", "none"]
+    silent = {"proof": {"state": "unavailable", "level": "warn"}, "jam": {"level": "warn"}}
+    assert names(with_radio(quiet, silent))[0] == "summary"      # the guard speaks for the board
+
+
+def test_the_live_picture_is_one_press_away(config):
+    m = with_radio(USUAL)
+    rig = Rig(config, m).begin().go("air")
+    names = [b.name for b in rig.app.page.blocks(m, CLOCK)]
+    assert names[names.index("again") + 1] == "radio-air"
+    rig.app._shown().focus = "radio-air"
+    rig.tap("ok")
+    assert rig.app.overlay.part.key == "air"
+    rig.tap("left")
+    assert rig.app.page.name == "air" and rig.app._shown().focus == "radio-air"

@@ -19,12 +19,13 @@ from __future__ import annotations
 import datetime as _dt
 import ipaddress
 import re
-from typing import Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from core.device_kinds import (GROUPS, ROUTERS, called, describe, judge, maker,
                                radio_owner, short_name, wording)
 from core.oui import is_private_mac
 from core.schema import SEVERITY_RANK, moment
+from core.radio.words import signal_word
 from core.vantage import is_loopback
 
 ATTENTION_FROM = "medium"         # this severity and above needs somebody to look at it
@@ -214,7 +215,8 @@ def _state(row: dict, searches: _Searches, newest: _dt.datetime) -> str:
 
 
 def _device(row: dict, owners: Dict[str, str], searches: _Searches,
-            now: _dt.datetime, newest: _dt.datetime, given: str = "") -> dict:
+            now: _dt.datetime, newest: _dt.datetime, given: str = "", stands: Any = None,
+            on_air: str = "") -> dict:
     ip = str(row.get("ip") or "")
     mac = str(row.get("mac") or "")
     ports = [s.get("port") for s in row.get("services") or ()]
@@ -257,6 +259,9 @@ def _device(row: dict, owners: Dict[str, str], searches: _Searches,
                     and searches.first_look(ip) < moment(first)),
         "last_seen": row.get("last_seen"), "times_seen": row.get("times_seen") or 0,
         "wifi": row.get("wifi"), "twin": None, "given": given,
+        # where the owner found it, when he wrote that down, and how strong it is heard now
+        "place": stands["place"] if stands else "", "place_at": stands["at"] if stands else 0.0,
+        "on_air": on_air,
     }
     if given:
         # What the scans call it stays visible below the owner's name for it.
@@ -266,7 +271,7 @@ def _device(row: dict, owners: Dict[str, str], searches: _Searches,
     services = [x for v in row.get("services") or () for x in (
         service_word(v), v.get("service"), v.get("version"), v.get("port"))]
     out["search"] = " ".join(str(x) for x in (
-        out["title"], title, out["what"], kind.label, GROUPS[kind.group].label, ip,
+        out["title"], title, out["place"], out["what"], kind.label, GROUPS[kind.group].label, ip,
         *out["former_ips"], mac, mac.replace(":", "-"), mac.replace(":", ""), out["vendor"],
         worst if worst != "info" else "", *(n.get("name", "") for n in row.get("names") or ()),
         *services) if x not in (None, "")).lower()
@@ -319,16 +324,11 @@ def _signal(value) -> Optional[int]:
     return n if -120 <= n < -1 else None             # airodump writes -1 for "unknown"
 
 
-def signal_word(dbm: Optional[int]) -> str:
-    if dbm is None:
-        return ""
-    return "very strong" if dbm >= -50 else "strong" if dbm >= -65 else \
-        "fair" if dbm >= -78 else "weak"
-
-
 def _radio(row: dict, now: _dt.datetime) -> dict:
-    dbm = _signal(row.get("signal"))
-    return {"key": row["key"], "ap": row.get("kind") == "wifi_ap", "href": row["href"],
+    dbm, status = _signal(row.get("signal")), row.get("status") or {}
+    return {"hotspot_of": str(status.get("hotspot_of") or ""),
+            "hotspot_key": str(status.get("hotspot_of_key") or ""),
+            "bssid": str(status.get("bssid") or "").upper(), "key": row["key"], "ap": row.get("kind") == "wifi_ap", "href": row["href"],
             "label": row.get("label") or "",
             "name": str(row.get("hostname") or ""), "maker": maker(row.get("vendor")),
             "private_mac": is_private_mac(row["key"]), "ssid": str(row.get("ssid") or ""),
@@ -340,17 +340,19 @@ def _radio(row: dict, now: _dt.datetime) -> dict:
 
 
 def _wifi(rows: List[dict], hosts: List[dict], now: _dt.datetime,
-          own_macs: Iterable[str] = (), routers: Iterable[str] = ()) -> dict:
+          own_macs: Iterable[str] = (), routers: Iterable[str] = (),
+          own_points: Iterable[str] = ()) -> dict:
     """Networks and stations heard on the air that are not one of the listed devices;
     radios that are, are handed back by device in ``radios``. The appliance hears its own
     radios too (`own_macs`). `routers`: the keys of the devices that are one; they have
-    several radios, and one of them may be heard as somebody's client."""
-    routers = set(routers)
+    several radios, and one of them may be heard as somebody's client. `own_points`: the
+    addresses of the own access points; who talks to one of them is no neighbour (``ours``)."""
+    routers, points = set(routers), {str(p).upper() for p in own_points}
     listed = {h["key"] for h in hosts}
     me = next((h["key"] for h in hosts if h.get("is_self")), "(this appliance)")
     macs = [(h["key"], h["mac"]) for h in hosts if h.get("mac")] + [(me, m) for m in own_macs]
     networks: Dict[str, dict] = {}
-    hidden, clients = [], []
+    hidden, clients, ours = [], [], []
     radios: Dict[str, List[dict]] = {}
     joined = 0
     newest = _newest(rows, now)
@@ -363,7 +365,7 @@ def _wifi(rows: List[dict], hosts: List[dict], now: _dt.datetime,
             joined += owner in listed
             radios.setdefault(owner, []).append(r)
         elif not ap:
-            clients.append(r)
+            (ours if r["bssid"] in points else clients).append(r)
         elif not r["ssid"]:
             hidden.append(r)
         else:
@@ -375,6 +377,8 @@ def _wifi(rows: List[dict], hosts: List[dict], now: _dt.datetime,
         net.update(
             href=best["href"], signal=best["signal"], signal_word=best["signal_word"],
             security=next((r["security"] for r in rs if r["security"]), ""),
+            hotspot=next(({"of": r["hotspot_of"], "key": r["hotspot_key"]}
+                          for r in rs if r["hotspot_of"]), None),
             channels=sorted({r["channel"] for r in rs if r["channel"]},
                             key=lambda c: (len(c), c)),
             last_seen=max(str(r["last_seen"] or "") for r in rs),
@@ -384,9 +388,10 @@ def _wifi(rows: List[dict], hosts: List[dict], now: _dt.datetime,
         return (not r["recent"], -(r["signal"] if r["signal"] is not None else -999))
     return {"networks": sorted(networks.values(), key=strongest),
             "hidden": sorted(hidden, key=strongest),
-            "clients": sorted(clients, key=lambda r: str(r["last_seen"] or ""), reverse=True),
+            **{name: sorted(some, key=lambda r: str(r["last_seen"] or ""), reverse=True)
+               for name, some in (("clients", clients), ("ours", ours))},
             "joined": joined, "radios": radios,
-            "count": len(networks) + len(hidden) + len(clients)}
+            "count": len(networks) + len(hidden) + len(clients) + len(ours)}
 
 
 # ── the page ───────────────────────────────────────────────────────────────────────
@@ -405,22 +410,27 @@ def _at_current_address(row: dict, current: List[str], searches: _Searches) -> d
 
 
 def page(inv: dict, now: Optional[_dt.datetime] = None, current_ips: Iterable[str] = (),
-         own_macs: Iterable[str] = (), names: Optional[Dict[str, str]] = None) -> dict:
+         own_macs: Iterable[str] = (), names: Optional[Dict[str, str]] = None,
+         stands: Optional[Dict[str, dict]] = None, heard: Optional[Dict[str, str]] = None,
+         own_points: Iterable[str] = ()) -> dict:
     """Everything ``assets.html`` draws, from :func:`dashboard.assets.build`'s result.
     ``current_ips`` and ``own_macs``: the addresses the appliance has at this moment, so
     that it is shown where it is and its own radios are not taken for a neighbour's.
-    ``names``: what the owner calls a device, by its key (``core.device_names``)."""
-    names = names or {}
+    ``names``: what the owner calls a device, by its key (``core.device_names``). ``stands``:
+    where he found it (``core.radio.places``). ``heard``: which are on the Wi-Fi now
+    (``radio_shown.on_air``). ``own_points``: the addresses of the own access points."""
+    names, stands, heard = names or {}, stands or {}, heard or {}
     now = now or _dt.datetime.now(_dt.timezone.utc)
     rows = inv.get("hosts") or []
     searches = _Searches(inv.get("scans"))
     own = [str(i) for i in current_ips or () if _ip(i)]
     rows = [_at_current_address(r, own, searches) for r in rows] if own else rows
     owners, newest_seen = _owners(rows), _newest(rows, now)
-    devices = sorted((_device(r, owners, searches, now, newest_seen,
-                              names.get(str(r["key"]).lower(), "")) for r in rows), key=_order)
+    devices = sorted((_device(r, owners, searches, now, newest_seen, *(
+        known.get(str(r["key"]).lower()) or "" for known in (names, stands, heard)))
+        for r in rows), key=_order)
     wifi = _wifi(inv.get("wireless") or [], rows, now, own_macs,
-                 [d["key"] for d in devices if d["kind"] in ROUTERS])
+                 [d["key"] for d in devices if d["kind"] in ROUTERS], own_points)
     named = {r["key"] for r in rows if r.get("hostname") or r.get("names")}
     for d in devices:
         _add_radios(d, wifi["radios"].get(d["key"], []), d["key"] in named)

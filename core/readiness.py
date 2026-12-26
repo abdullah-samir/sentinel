@@ -201,8 +201,32 @@ def _probe_esp_sensor(name, config):
     from core import esp_link
     link = esp_link.link_state(config, getattr(config, "esp_serial_port", "") or "/dev/ttyACM0")
     url = (getattr(config, "esp_url", "") or "").strip()
+    if link.live and _board_without_addition(config):
+        return ProbeResult(name, True, "",
+                           "limited: alarms can only be judged while Kismet records")
     return ProbeResult(name, True, "", "live through the dashboard" if link.live
                        else url or "a scan opens the serial port itself")
+
+
+def _board_without_addition(config) -> bool:
+    from core.radio import client
+    if getattr(config, "radio_enabled", True) is False:
+        return False
+    live = client.live(config)
+    return live.fresh and live.board.get("talking") is True \
+        and live.board.get("addition") is False
+
+
+# Three steps read what a feature has noted all day, so its state is theirs. A missing radio
+# addition is not said here: every one of them says it on the page Radio.
+_LEARN = {"blue.radio_guard": "guard", "blue.ear_check": "ears", "blue.jam_check": "jam"}
+
+
+def _probe_radio(name, config):
+    from core.radio import client
+    view = client.live(config).part(_LEARN[name])
+    return ProbeResult(name, True, "", f"limited: {view['why'] or view['headline']}"
+                       if view["state"] == "learning" else "")
 
 
 # What a module finds out only while running, for those whose is_available cannot say no.
@@ -214,6 +238,7 @@ _PROBES: Dict[str, Callable] = {
     "red.name_discovery": _without_certificates,
     "blue.device_enrich": _probe_device_enrich,
     "blue.esp_sensor": _probe_esp_sensor,
+    **{step: _probe_radio for step in _LEARN},
 }
 
 

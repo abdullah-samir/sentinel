@@ -133,6 +133,39 @@ def test_it_says_how_a_scan_would_reach_the_sensor(monkeypatch, tmp_path, live, 
     assert R.probe_module(_cfg(tmp_path, esp_url=url), "blue.esp_sensor", contact=True).detail == said
 
 
+def _engine(monkeypatch, parts=None, **board):
+    from core.radio import client
+    view = {k: client.complete(v, 0) for k, v in (parts or {}).items()}
+    monkeypatch.setattr(client, "live", lambda config: client.Live(
+        True, "", board={"talking": True, **board}, parts=view))
+
+
+def test_without_the_radio_addition_an_alarm_is_judged_only_while_kismet_records(
+        monkeypatch, tmp_path):
+    from core import esp_link
+    monkeypatch.setattr(registry.get("blue.esp_sensor"), "is_available", lambda self, ctx: (True, ""))
+    monkeypatch.setattr(esp_link, "link_state", lambda cfg, port: type("L", (), {"live": True})())
+
+    def said(**over):
+        return R.probe_module(_cfg(tmp_path, **over), "blue.esp_sensor").detail
+    _engine(monkeypatch, addition=False)
+    assert said() == "limited: alarms can only be judged while Kismet records"
+    assert said(radio_enabled=False) == "live through the dashboard"
+    _engine(monkeypatch, addition=True)
+    assert said() == "live through the dashboard"
+
+
+@pytest.mark.parametrize("step, key", [
+    ("blue.radio_guard", "guard"), ("blue.ear_check", "ears"), ("blue.jam_check", "jam")])
+def test_a_feature_that_still_learns_is_limited_and_nothing_else_is(monkeypatch, tmp_path, step,
+                                                                    key):
+    monkeypatch.setattr(registry.get(step), "is_available", lambda self, ctx: (True, ""))
+    for state, detail in (("learning", "limited: It learns."), ("ok", ""), ("waiting", "")):
+        _engine(monkeypatch, {key: {"state": state, "why": "It learns."}})
+        r = R.probe_module(_cfg(tmp_path), step)
+        assert r.ok and r.detail == detail
+
+
 # --- the tools a module starts -----------------------------------------------
 def test_vhost_needs_httpx(tmp_path, tools):
     tools("httpx")

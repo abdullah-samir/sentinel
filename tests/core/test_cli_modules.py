@@ -9,7 +9,7 @@ from argparse import Namespace
 
 import pytest
 
-from core import cli, readiness
+from core import cli, readiness, registry
 from core.config import Config
 
 
@@ -34,9 +34,10 @@ def test_modules_listing_shows_phase_and_display(capsys):
     assert re.search(r"Phase 1 · red\.recon_nmap — Recon \(nmap\) \[available\]", out)
 
 
-def test_modules_listing_can_be_limited_to_a_role(capsys):
+def test_modules_listing_can_be_limited_to_a_role(capsys, monkeypatch):
     assert cli.cmd_modules(Namespace(category="blue")) == 0
     out = capsys.readouterr().out
     assert "blue.vuln_match" in out and "red." not in out
+    monkeypatch.setattr(registry, "by_category", lambda _category: {})
     assert cli.cmd_modules(Namespace(category="ml")) == 0
     assert "no modules found in category 'ml'" in capsys.readouterr().out

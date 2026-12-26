@@ -1,0 +1,42 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   One section per radio feature (dashboard/radio.py). A section is a file in radio/ and says
+   the present state also without JavaScript; js/radio/core.js keeps it up to date. #}
+{% extends "base.html" %}
+{% block title %}Radio{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
+{% for s in sections if s.css %}<link rel="stylesheet" href="/static/css/radio/{{ s.key }}.css?v={{ asset_v }}">
+{% endfor %}
+{% endblock %}
+{% block content %}
+<h1>Radio</h1>
+<p class="muted r-intro">What the box hears around it, all day. It only listens.</p>
+
+<div class="panel r-board" id="radio-board" data-csrf="{{ csrf_token }}" data-readonly="{{ 'yes' if readonly }}">
+  <span class="r-dot lv-{{ 'good' if live.board.talking else 'warn' }}" id="rb-dot" aria-hidden="true"></span>
+  <div>
+    <b id="rb-title">{% if not live.running %}Not running{% elif live.board.talking %}The sensor board is listening{% elif live.board.open %}The sensor board says nothing{% else %}No sensor board{% endif %}</b>
+    <p class="muted" id="rb-about">{% if not live.running %}{{ live.why }}{% elif live.board.talking %}{% if live.board.channel %}Wi-Fi channel {{ live.board.channel }}. {% endif %}{{ 'The radio addition is installed.' if live.board.addition else 'The radio addition is not installed: some features can do less or nothing. How to install it: deploy/esp-guard/README.md on the box.' }}{% else %}{{ live.board.why or 'It is connected, but nothing arrives.' }}{% endif %}</p>
+  </div>
+</div>
+
+<nav class="r-nav" aria-label="Radio features">
+  {% for s in sections %}
+  <a href="#radio-{{ s.key }}" data-tile="{{ s.key }}"><span class="r-dot lv-{{ s.v.level }}" aria-hidden="true"></span><b>{{ s.title }}</b><span class="r-head">{{ s.v.headline }}</span></a>
+  {% endfor %}
+</nav>
+
+{% for s in sections %}
+<section class="panel r-part" id="radio-{{ s.key }}" data-part="{{ s.key }}" aria-labelledby="rt-{{ s.key }}">
+  <h2 id="rt-{{ s.key }}">{{ s.title }}</h2>
+  <p class="r-why" data-why {{ 'hidden' if not s.v.why }}>{{ s.v.why }}</p>
+  {% with v = s.v, key = s.key %}{% include "radio/" ~ s.key ~ ".html" %}{% endwith %}
+</section>
+{% endfor %}
+
+<div class="r-said" id="radio-said" role="status" aria-live="polite" hidden></div>
+<script type="application/json" id="radio-live">{{ live | tojson }}</script>
+<script src="/static/js/radio/core.js?v={{ asset_v }}" defer></script>
+{% for s in sections if s.js %}<script src="/static/js/radio/{{ s.key }}.js?v={{ asset_v }}" defer></script>
+{% endfor %}
+{% endblock %}

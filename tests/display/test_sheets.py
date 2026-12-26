@@ -221,3 +221,41 @@ def test_the_end_of_a_scan_moves_nothing_under_somebodys_fingers(rig):
     rig.go("hotspot")
     rig.facts_are(running=None)
     assert rig.app.page.name == "hotspot"
+
+
+class News(Sheet):
+    title = "News"
+    news = ()
+
+    def blocks(self, m, clock):
+        return [*self.news, parts.row("next", "Further", on_ok=print), parts.text(
+            "end", "Many words. " * 40)]
+
+
+LONG = parts.text("burst", "Many hotspots at once. " * 14)
+
+
+def test_news_above_a_highlight_that_nobody_moved_are_read_from_the_top(rig):
+    sheet = News()
+    rig.app.open(sheet)
+    rig.wait(.1)
+    assert sheet.view.focus == "next"
+    sheet.news = (LONG,)
+    rig.facts_are(name=rig.app.model().name + ".")
+    assert (sheet.view.offset, sheet.view.focus) == (0, "")
+    sheet.news = ()
+    rig.facts_are(name=rig.app.model().name + ".")
+    assert sheet.view.focus == "next"
+
+
+@pytest.mark.parametrize("key", ["down", "up"])
+def test_who_has_pressed_a_key_stays_at_the_highlight(rig, key):
+    sheet = News()
+    rig.app.open(sheet)
+    rig.wait(.1)
+    rig.tap(key)
+    sheet.view.focus, sheet.view.offset = "next", 0
+    rig.facts_are(name=rig.app.model().name + ".")
+    sheet.news = (LONG,)
+    rig.facts_are(name=rig.app.model().name + ".")
+    assert sheet.view.focus == "next" and sheet.view.offset > 0

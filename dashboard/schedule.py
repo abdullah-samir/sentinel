@@ -47,6 +47,7 @@ from core.workflows import depth_for, load_workflows
 QUEUE_CAP = 10
 TICK_SECONDS = 30
 LATE_SECONDS = 600                  # a run seen later than this is missed, not started
+WAIT_MAX_SECONDS = 2400             # ... and so long at most it waits for `wait_fn`
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 
@@ -118,10 +119,19 @@ def _missed_text(n: int) -> str:
             "stopped or read-only, or the clock was wrong")
 
 
+def _late(req: dict) -> str:
+    """Why a run left the queue late, "" when it did not wait for anything."""
+    why = req.get("waited_for")
+    if not why:
+        return ""
+    return f"waited {WAIT_MAX_SECONDS // 60} minutes for {why}, then started all the same" \
+        if req.get("gave_up") else f"waited until {why} was over"
+
+
 class Scheduler:
     def __init__(self, config, run_state, dash_config, lock, launch_fn,
                  clock=None, logger: Optional[logging.Logger] = None,
-                 prepare_fn=None, tend_fn=None) -> None:
+                 prepare_fn=None, tend_fn=None, wait_fn=None) -> None:
         self.config = config
         self.run_state = run_state
         self.dash_config = dash_config
@@ -130,6 +140,9 @@ class Scheduler:
         # (workflow, target, options) -> the target to scan; ValueError = cannot run
         self.prepare_fn = prepare_fn or (lambda workflow, target, options: target)
         self.tend_fn = tend_fn or (lambda: None)     # the dashboard's own work at each tick
+        # () -> why a scan would be worth little at the moment ("the walk with the box": the
+        # own devices are out of reach), "" when nothing speaks against it
+        self.wait_fn = wait_fn or (lambda: "")
         self.clock = clock or time.time
         self.log = logger or logging.getLogger("sentinel.dashboard.schedule")
         self.schedules: List[dict] = []
@@ -457,6 +470,8 @@ class Scheduler:
                 if not self.queue or self.run_state.is_active():
                     return
                 req = self.queue[0]
+            if self._waits(req):
+                return
             target, problem = req["target"], ""
             try:
                 target = self.prepare_fn(req["workflow"], target, req["options"])
@@ -476,10 +491,41 @@ class Scheduler:
                 if not problem and not run_id:
                     return                   # unexpectedly busy: it stays first in line
                 self.queue.pop(0)
-                self._launch_settled(req["schedule_id"], run_id, problem)
+                self._launch_settled(req["schedule_id"], run_id, problem,
+                                     late=_late(req))
 
-    def _launch_settled(self, sched_id: str, run_id: Optional[str], problem: str) -> None:
-        """Record how a queued run left the queue. Caller must hold self.lock."""
+    def _waits(self, req: dict) -> bool:
+        """Should this run, the first in line, wait a little? The reason is asked for without
+        the lock. A walk that never ends does not keep the scans from running."""
+        try:
+            why = str(self.wait_fn() or "")
+        except Exception as e:  # noqa: BLE001 — a reason to wait is an extra
+            self.log.error("whether a scan should wait could not be asked: %s", e)
+            return False
+        if not why:
+            return False
+        now = self.clock()
+        since = req.setdefault("waits_since", now)
+        if not 0 <= now - since < WAIT_MAX_SECONDS:
+            req["gave_up"] = True
+            return False
+        if "waited_for" not in req:              # once, not at each tick
+            req["waited_for"] = why
+            self.log.info("scheduled run %s waits until %s is over", req["workflow"], why)
+            with self.lock:
+                self._note_wait(req["schedule_id"], why)
+                self._keep()
+        return True
+
+    def _note_wait(self, sched_id: str, why: str) -> None:
+        for s in self.schedules:
+            if s.get("id") == sched_id:
+                self._problem(s, f"waits until {why} is over", self.clock())
+
+    def _launch_settled(self, sched_id: str, run_id: Optional[str], problem: str,
+                        late: str = "") -> None:
+        """Record how a queued run left the queue; `late`: what it had waited for. Caller must
+        hold self.lock."""
         sched = next((s for s in self.schedules if s.get("id") == sched_id), None)
         if problem:
             # Not "busy": this run cannot start as it is. Keeping it at the head of the
@@ -498,8 +544,11 @@ class Scheduler:
                                                    sched.get("last_run_at"))}
             sched["last_run_id"] = run_id
             sched["last_run_at"] = _iso(self.clock())
-            sched.pop("last_problem", None)
-            sched.pop("last_problem_at", None)
+            if late:                             # why this run began so late
+                sched["last_problem"] = late[:200]
+            else:
+                sched.pop("last_problem", None)
+                sched.pop("last_problem_at", None)
         self._keep()
 
     def start_failed(self, run_id: str, problem: str) -> None:

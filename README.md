@@ -30,7 +30,11 @@ All pictures show an invented home network.
   KEV (known to be exploited), EPSS (likely to be) and CVSS (how severe); weak TLS and HTTP
   settings; nmap scripts per service; nuclei templates for web servers
 - **Listen:** to network traffic with Zeek, Suricata and tshark; to Wi-Fi with a monitor-mode
-  adapter, Kismet and an ESP32-S3 sensor
+  adapter and Kismet; and day and night with an ESP32-S3 sensor: whether its attack alarms came
+  from your own router, which device is new, and when one of your devices opened a hotspot
+- **Find and measure:** be led to a device by its radio signal, note where it stands, and see in
+  which room your Wi-Fi is weak. [`deploy/RADIO.md`](deploy/RADIO.md) describes all ten radio
+  features, and which of them need an addition to the sensor's program.
 - **Report:** a grade per device and for the whole network, the worst risks first, attack chains
   that join the evidence of several modules, what changed since the last comparable scan, and what
   was skipped or cut short; as a web page, PDF or Markdown
@@ -178,19 +182,22 @@ workflow without one runs at `SENTINEL_PROFILE`, or at `standard`.
 |---|---|---|
 | `quick_recon` | quick | recon |
 | `web_audit` | standard | recon, detect |
-| `vuln_audit` | deep | recon, detect, CVE match |
+| `vuln_audit` | deep | recon, radio guard, roll call, detect, CVE match |
 | `asset_discovery` | — | recon, ProjectDiscovery |
 | `deep_assessment` | paranoid | recon |
-| `full_audit` | paranoid | recon, Wi-Fi, capture, ESP sensor |
-| `full_spectrum` | max | Zeek, Suricata, recon, vendors, detect, nmap scripts, virtual hosts, CVE match, CVE tests, Kismet, Wi-Fi, capture, ESP sensor |
-| `watch` | standard | Zeek, Suricata, capture |
-| `wireless_survey` | standard | Kismet, Wi-Fi, ESP sensor |
+| `full_audit` | paranoid | recon, radio guard, Wi-Fi, capture, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
+| `full_spectrum` | max | Zeek, Suricata, recon, radio guard, vendors, detect, nmap scripts, virtual hosts, CVE match, CVE tests, Kismet, Wi-Fi, capture, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
+| `watch` | standard | radio guard, Zeek, Suricata, capture, jamming check |
+| `wireless_survey` | standard | radio guard, Kismet, Wi-Fi, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
+| `roll_call` | quick | Kismet, Wi-Fi, recon, roll call |
+| `radio_check` | — | radio guard, ESP sensor, reach test, ear check, air recogniser, jamming check |
 | `capture_only`, `passive_intel`, `ids_monitor`, `kismet_monitor`, `wifi_scan`, `esp_monitor` | — | one sensor each |
 
 ### Modules
 
 `red` modules send something to assess a target (except `red.wifi_scan`), `blue` ones listen or
-work on data that is there. `sentinel modules` shows what each of them can do on this machine
+work on data that is there (only `blue.roll_call` asks silent devices once more), and `ml` ones
+judge what the others heard, on the appliance itself. `sentinel modules` shows what each of them can do on this machine
 right now, and what it is missing.
 
 | Module | What it does | Needs |
@@ -210,8 +217,13 @@ right now, and what it is missing.
 | `blue.ids_monitor` | Suricata alerts, as a listener, never inline | suricata, `sentinel ids-update` |
 | `blue.kismet_monitor` | Access points and devices seen by Kismet (listens only) | kismet, monitor adapter |
 | `blue.esp_sensor` | Wi-Fi attacks and 2.4 GHz occupancy from the ESP32-S3 | the ESP sensor |
-
-A third group, `ml`, is reserved for models that run on the appliance. There is none yet.
+| `blue.radio_guard` | What the board heard since the last scan: hours, new devices, attacks | the ESP sensor, the dashboard's service |
+| `blue.roll_call` | Compares who answered with who was heard on your Wi-Fi, and asks the silent ones once more | something that hears Wi-Fi: Kismet, the monitor adapter or the ESP sensor |
+| `blue.ear_check` | How many of your router's calls each radio heard, and so what its silence is worth | the ESP sensor, Kismet or Wi-Fi |
+| `blue.side_doors` | Hotspots that your own devices opened | Kismet or the Wi-Fi scan |
+| `blue.jam_check` | Whether something disturbed the 2.4 GHz radio | the ESP sensor, the dashboard's service |
+| `blue.reach_test` | How strong your Wi-Fi is where the scan runs, and the last walk through the rooms | Wi-Fi |
+| `ml.air_recogniser` | What probably sends on 2.4 GHz: Wi-Fi, Bluetooth, a microwave oven or something unknown | the ESP sensor |
 
 ## Command line
 
@@ -225,6 +237,7 @@ sentinel wifi-check                                         # the monitor-mode a
 sentinel feeds [--update]                                   # age of the downloaded data
 sentinel vuln-sync | ids-update | pd-update | oui-update    # refresh one of them
 sentinel tools [--check] [--update NAME|all]                # versions of the tools, and updates
+sentinel radio [FEATURE] [VERB]                             # what the radio features hear
 sentinel dashboard | dashboard-setpass
 ```
 
@@ -253,6 +266,8 @@ their order:
 - **Hotspot, Provisioning:** the two hotspot switches, with a code that brings a phone onto the network
 - **Live:** graphs that move every second: processor, temperature, memory, network and disk. OK
   shows one large, from the last two minutes to the last 24 hours.
+- **Radio:** the ten radio features, for example *Find it*, which leads you to a device, and the
+  *Reach test* for a walk through the rooms
 - **Overview, Results, Devices, Changes:** grade, problems with what to do about them, each device
   with its ports, and what is different from the scan before
 - **Wi-Fi, History, Planned:** networks and alarms, the last 15 scans, the schedule. Each can start
@@ -351,7 +366,7 @@ A module that sends something has more to do: it must stay inside the scope, and
 | Raspberry Pi 4 (8 GB), microSD card, power supply or battery | everything | yes |
 | USB Wi-Fi adapter TP-Link WN722N v2/v3 (RTL8188EUS) | `red.wifi_scan`, `blue.kismet_monitor`: the Pi's own Wi-Fi stays free | optional |
 | A second USB Wi-Fi adapter | the management hotspot | optional |
-| ESP32-S3 board with two nRF24L01+ PA/LNA radios | `blue.esp_sensor` | optional |
+| ESP32-S3 board with two nRF24L01+ PA/LNA radios | `blue.esp_sensor` and the radio features | optional |
 | 1.8 inch ST7735R screen (128 x 160) and five push buttons | the front panel | optional |
 
 [`HARDWARE-WIRING.md`](HARDWARE-WIRING.md) has every pin. The Wi-Fi adapter needs a driver of its
@@ -369,7 +384,7 @@ own: [`deploy/README.md`](deploy/README.md#wi-fi-monitor-adapter-redwifi_scan).
 | `dashboard/` | the web dashboard (FastAPI) |
 | `display/` | the front panel |
 | `esp32/` | the firmware of the ESP32-S3 sensor, a passive detector of wireless attacks |
-| `deploy/` | services, settings, backup, notes on the scan engine |
+| `deploy/` | services, settings, backup, notes on the scan engine and the radio features, the kit that brings the radio addition onto the board |
 | `docs/` | command line, settings, pictures |
 | `tests/` | the tests |
 
@@ -380,10 +395,10 @@ are ignored by git. [`CLAUDE.md`](CLAUDE.md) is the original design brief.
 
 ```
 pip install -e '.[dev]'
-python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display
+python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display, radio
 ```
 
-There are about 10,000. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 16,000. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -395,10 +410,17 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - A CVE match rests on the version a service names. It is a candidate until it has been tested,
   and the report keeps the two apart.
 - Active checks can disturb weak devices; see the side effects below.
+- The ESP sensor hears 2.4 GHz only, and Wi-Fi on one channel at a time. A device on 5 GHz, on a
+  cable or asleep is not heard, and that does not mean that it is off.
+- Whether an alarm was a real attack, whether something jams, and what is sending has been tried
+  only with made-up signals.
+- *Find it* says nearer or farther, never a direction or a distance.
+- The *Movement radar* is an experiment: how often it is right has not been measured. A fan or a pet
+  counts too, and who sits still is not noticed.
 - **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
   but nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
   restart of the network from the panel, and updating a tool from the Health page, which have only
-  run with stand-ins.
+  run with stand-ins; the radio addition to the board, and everything that needs it.
 - **Covered by tests only:** alerts by webhook and e-mail.
 - **Not measured:** how long it runs on a battery.
 

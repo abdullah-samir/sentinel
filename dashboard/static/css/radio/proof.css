@@ -1,0 +1,24 @@
+/* Sentinel - Wi-Fi alarms on the Radio page. Colours and pieces come from sentinel.css and radio.css. */
+.pf{overflow-wrap:anywhere} .pf [hidden]{display:none!important}
+.pf-now{display:flex;align-items:baseline;gap:11px;margin:0 0 4px} .pf-now b{font:700 20px/1.3 var(--font-display)}
+.pf-limits{margin:0;font-size:14px;color:var(--ink-dim)}
+.pf .r-list>li{display:grid;grid-template-columns:10px minmax(0,1fr);gap:4px 12px} .pf .r-list>li>*{grid-column:2} .pf .r-list>li>.r-dot{grid-column:1}
+.pf .pill{justify-self:start;font-variant-numeric:tabular-nums}      /* "for 3:12" counts without shaking */
+.pf-words{font-size:14px;color:var(--ink-dim)}
+.pf details{margin-top:4px;font-size:14px} .pf summary{width:fit-content;padding:4px 0;font-size:13px;color:var(--ink-dim);cursor:pointer}
+.pf summary:focus-visible,.pf-now b:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:4px}
+.pf-more{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:4px 30px;margin:4px 0 6px;color:var(--ink-dim)}
+.pf-more h4{margin:4px 0;font-size:13px;color:var(--ink)} .pf-more p{margin:0 0 10px}
+.pf-signs{list-style:none;margin:0 0 10px;padding:0} .pf .pf-signs li{display:grid;grid-template-columns:18px 1fr;gap:6px;padding:2px 0;border:0}
+.pf-signs [role=img]{text-align:center;font-weight:700;color:var(--muted)} .pf-no [role=img]{color:#ff8b96} .pf-yes [role=img]{color:var(--ok)}
+.pf .r-facts{grid-template-columns:fit-content(45%) minmax(0,1fr);gap:3px 18px;font-size:13px} .pf .r-facts dd{margin:0} .pf .r-note{margin:6px 0 0} .pf>.r-note{margin-top:12px}
+.pf-how{margin:4px 0 0;padding-left:18px;color:var(--ink-dim)} .pf-how li{margin:4px 0}
+.pf .btn[aria-busy=true]{opacity:.5}
+@media (min-width:1100px){                                          /* name, time and words in columns */
+  .pf .r-list>li{grid-template-columns:10px 215px 180px minmax(0,1fr)} .pf .r-list>li>.pill{grid-column:3}
+  .pf .r-list>li>.pf-words{grid-column:4} .pf .r-list>li>details{grid-column:2/-1}
+}
+@media (max-width:700px){
+  .pf summary{padding:9px 0}
+  .pf .btn{width:100%;min-height:44px;justify-content:center;font-size:14px}
+}

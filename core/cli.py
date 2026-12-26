@@ -11,6 +11,7 @@ Subcommands:
   sentinel feeds [--update]                   age of the CVE, IDS, template and maker data
   sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
   sentinel tools [--check] [--update NAME|all]   the installed tools, their versions and updates
+  sentinel radio [FEATURE] [VERB]             what the radio features hear; switch one on or off
   sentinel analyze <pcap> | wifi-check | dashboard | dashboard-setpass
 
 A run started here is the same run the dashboard would start: `deploy/sentinel.env`
@@ -352,6 +353,9 @@ def _scan(args, config: Config, target: str, options, should_stop) -> int:
     print(f"  written to: {store.path}")
     print(f"  findings: {_counted(store)}")
     print(f"  assets:   {run.stats.get('assets_total', 0)}")
+    from core.radio import shell
+    for line in shell.of_run({"stats": run.stats}):
+        print(f"  {line}")
     return 0
 
 
@@ -498,6 +502,11 @@ def cmd_wifi_check(args) -> int:
     print(f"  default-route interface (never the scan target): {r['default_iface'] or '(none)'}")
     print(f"  detected USB adapter: {r['adapter_iface'] or '(none detected)'}")
     print(f"  monitor mode available: {yn(r['monitor_ok'])}")
+    if getattr(config, "radio_enabled", True) is not False:
+        from core.radio import shell
+        heard = shell.adapter_heard(config)
+        if heard:
+            print(f"  {heard}")
     for note in r["notes"]:
         print(f"  ! {note}")
     print(f"  READY: {yn(r['ready'])}")
@@ -505,6 +514,26 @@ def cmd_wifi_check(args) -> int:
         print("  Run `deploy/wifi-monitor-setup.sh` (then reboot) if the driver is "
               "missing; re-run `sentinel wifi-check` after any kernel update.")
     return 0 if r["ready"] else 1
+
+
+# --------------------------------------------------------------------------
+# subcommand: radio
+# --------------------------------------------------------------------------
+def cmd_radio(args) -> int:
+    """What the radio features show now. Exit status: 0 nothing to do, 1 something needs a
+    look, 2 cannot tell."""
+    from core.radio import shell
+
+    config, key = _config(), shell.key_of(args.feature or "")
+    if args.feature and not key:
+        print(f"error: no such feature. There are: {', '.join(shell.CHOICES)}", file=sys.stderr)
+        return shell.UNKNOWN
+    shown = shell.ask(config, key, args.verb) if args.verb else shell.show(config, key)
+    if args.json:
+        print(json.dumps(shown.data, indent=2, default=str))
+    else:
+        print("\n".join(shown.lines))
+    return shown.status
 
 
 # --------------------------------------------------------------------------
@@ -956,6 +985,16 @@ def build_parser() -> argparse.ArgumentParser:
     pwc = sub.add_parser("wifi-check",
                          help="verify the RTL8188EUS Wi-Fi monitor adapter + driver")
     pwc.set_defaults(func=cmd_wifi_check)
+
+    pra = sub.add_parser("radio", help="what the radio features hear; switch one on or off",
+                         description="Without a feature: one line for each. Exit status: 0 "
+                                     "nothing to do, 1 something needs a look, 2 cannot tell.")
+    pra.add_argument("feature", nargs="?", help="guard, rollcall, alarms, find, ears, doors, air, "
+                                                "jam, reach or motion")
+    pra.add_argument("verb", nargs="?", help="guard on|off, jam check, ears compare, "
+                                             "motion on|off")
+    pra.add_argument("--json", action="store_true", help="the same as JSON")
+    pra.set_defaults(func=cmd_radio)
 
     pv = sub.add_parser("vuln-sync",
                         help="build/refresh the local CVE cache (ONLINE, out-of-band; "

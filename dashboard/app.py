@@ -43,6 +43,9 @@ from core import scope as scope_mod
 from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
+from core import notify
+from core.radio import doors_words, link, notices, places
+from core.radio import settings as radio_settings
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
@@ -62,6 +65,8 @@ from dashboard.auth import (
     open_old_session, open_session, read_device_token, read_terminal_token, verify_password,
 )
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
+from dashboard import radio as radio_mod
+from dashboard import radio_shown
 from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
 from dashboard.live import RUN_MARKS, attach_log_capture, detach_log_capture, run_facts, sse
@@ -165,6 +170,7 @@ def create_app(core_config: Optional[Config] = None,
     # (keyed off PID liveness), so a genuinely-running CLI/scheduler process
     # still holding the adapter is left untouched.
     iface_registry = get_interface_registry(core_config, lock=shared_lock)
+    radio_mod.put_back_strays(core_config)     # needs the reservations that go now
     _freed = iface_registry.reset_dead()
     if _freed:
         log.info("released stale interface reservations from dead runs: %s", _freed)
@@ -177,6 +183,9 @@ def create_app(core_config: Optional[Config] = None,
     # it without a restart. While active it is the single owner of the ESP serial
     # port, and blue.esp_sensor reads what it publishes (core/esp_link.py).
     esp_bridge = EspBridge(core_config)
+    # The radio features (core/radio) listen to what the bridge hears, on a thread of their
+    # own. None when they are switched off.
+    radio = radio_mod.make_engine(core_config, esp_bridge)
     limiter = RateLimiter()
     # Every check of the dashboard password goes through this one.
     guard = PasswordGuard(limiter, AccountThrottle() if direct_ports else None)
@@ -197,7 +206,7 @@ def create_app(core_config: Optional[Config] = None,
         static = Path(__file__).parent / "static"
         try:
             return str(int(max(p.stat().st_mtime for p in
-                               (*static.glob("css/*.css"), *static.glob("js/*.js")))))
+                               (*static.glob("css/**/*.css"), *static.glob("js/**/*.js")))))
         except Exception:  # noqa: BLE001
             return _version()
 
@@ -216,6 +225,12 @@ def create_app(core_config: Optional[Config] = None,
         bridge = getattr(app.state, "esp_bridge", None)
         if bridge is not None and esp_bridge_effective_enabled(core_config):
             bridge.start()                    # starts iff effective-on; no-op when off
+        sender = None
+        if app.state.radio is not None:
+            app.state.radio.start()           # shows why when the bridge is off
+            sender = notices.Sender(core_config)      # messages about an attack, if wanted
+            app.state.radio.on_event.append(sender.told)
+            sender.start()
         try:
             yield
         finally:
@@ -227,6 +242,10 @@ def create_app(core_config: Optional[Config] = None,
                 await asyncio.sleep(0.1)
             if sched is not None:
                 sched.stop()
+            if sender is not None:
+                sender.stop()
+            if app.state.radio is not None:
+                app.state.radio.stop()
             if bridge is not None:
                 bridge.stop()                 # idempotent; releases the serial claim
             background_monitor.stop()         # release any dedicated monitor adapter
@@ -242,6 +261,7 @@ def create_app(core_config: Optional[Config] = None,
     app.state.iface_registry = iface_registry
     app.state.background_monitor = background_monitor
     app.state.esp_bridge = esp_bridge
+    app.state.radio = radio
 
     # Offline static assets (vendored xterm.js for the terminal, etc.).
     _static = Path(__file__).parent / "static"
@@ -398,6 +418,11 @@ def create_app(core_config: Optional[Config] = None,
                 "started_at": _epoch(other.get("started_at")), "elapsed": other.get("elapsed"),
                 "stop_requested": bool(other.get("stop_requested"))}
 
+    def radio_now() -> dict:
+        """What the radio features show now, for ``radio_shown``. From memory: it reads no file
+        and asks nobody, so any page may call it."""
+        return radio_mod.snapshot(app.state.radio, dash_config.readonly)
+
     def _nav_alerts() -> int:
         """High+critical count of the newest run, for the nav badge. Never raises;
         0 means the badge is absent."""
@@ -415,6 +440,9 @@ def create_app(core_config: Optional[Config] = None,
         ctx.setdefault("active", active_run())
         user = current_user(request)
         ctx.setdefault("nav_alerts", _nav_alerts() if user else 0)
+        if user and app.state.radio is not None:
+            ctx.setdefault("radio_bar", True)
+            ctx.setdefault("radio_alarm", radio_shown.alarm(radio_now(), time.time()))
         # What a pressed Stop did (the redirect of a browser without JavaScript).
         ctx.setdefault("stopped", request.query_params.get("stopped"))
         html = env.get_template(name).render(csrf_token=tok, readonly=dash_config.readonly,
@@ -594,8 +622,14 @@ def create_app(core_config: Optional[Config] = None,
                          daemon=True).start()
         return run_id
 
+    def walk() -> str:
+        """Why a planned scan should wait: the box is carried, so the own devices are far."""
+        engine = app.state.radio
+        return "the walk with the box" if engine is not None and engine.running \
+            and engine.carried else ""
+
     scheduler = Scheduler(core_config, run_state, dash_config, shared_lock, _scheduler_launch,
-                          prepare_fn=resolve_target, tend_fn=mark_lost_runs)
+                          prepare_fn=resolve_target, tend_fn=mark_lost_runs, wait_fn=walk)
     app.state.scheduler = scheduler
 
     # --- health (no auth) -------------------------------------------------
@@ -611,7 +645,8 @@ def create_app(core_config: Optional[Config] = None,
                           meters=health_mod.meters(read_resources()),
                           services=health_mod.services(
                               state["tunnel_active"], prov_disc.service_status(core_config),
-                              prov_disc.unit_states(health_mod.UNITS)),
+                              prov_disc.unit_states(health_mod.UNITS),
+                              radio_shown.services(radio_now(), not core_config.radio_enabled)),
                           modules=module_rows(),
                           updates=updates_view.page(core_config, state["feeds"]))
         try:
@@ -693,10 +728,11 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         base_rows = run_rows()                       # newest-first
         sort, direction = _sort_params(request)
-        rows = _sorted_rows(base_rows, sort, direction)
+        rows, live = _sorted_rows(base_rows, sort, direction), radio_now()
         return render("overview.html", request, rows=rows[:OVERVIEW_ROWS], show_stats=True,
                       total=len(rows), query="", pages=1, page=1, sig=_runs_signature(),
                       now=_present_state(base_rows), nav_active="overview",
+                      radio=radio_shown.tile(live), findable=radio_shown.findable(live),
                       sort=sort, direction=direction, active=active_run(),
                       started=request.query_params.get("started"), damaged=summaries.damaged,
                       msg_deleted=request.query_params.get("deleted"),
@@ -741,7 +777,8 @@ def create_app(core_config: Optional[Config] = None,
         finished or deleted; it is not affected by a running scan's checkpoints."""
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse({"active": active_run(), "runs": _runs_signature()},
+        return JSONResponse({"active": active_run(), "runs": _runs_signature(),
+                             "radio": radio_shown.alarm(radio_now(), time.time())},
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/modules")
@@ -841,10 +878,12 @@ def create_app(core_config: Optional[Config] = None,
         while, so an existing file is reused until the run, its extras, the names of the
         devices or the report code change."""
         pdf = manage.safe_path(core_config.reports_dir, f"{run_id}.pdf")
-        inputs = [result, device_names.path(core_config), Path(report_engine.__file__)]
+        inputs = [result, device_names.path(core_config), places.path(core_config),
+                  Path(report_engine.__file__)]
         inputs += [Path(core_config.reports_dir) / f"{run_id}{s}"
                    for s in (".launch.json", ".console.txt", ".resources.json")]
-        inputs += list((Path(report_engine.__file__).parent / "templates").glob("*"))
+        inputs += list((Path(report_engine.__file__).parent / "templates").glob("**/*"))
+        inputs += list((Path(report_engine.__file__).parent / "radio").glob("*.py"))
         with pdf_lock:
             problem = ""
             try:
@@ -1157,7 +1196,8 @@ def create_app(core_config: Optional[Config] = None,
             try:
                 inv = assets_mod.inventory(core_config, assets_cache)
                 topo = topology_data.with_keys(
-                    topo, inv["hosts"], device_names.load(core_config))
+                    topo, inv["hosts"], device_names.load(core_config),
+                    places.places(core_config))
             except Exception as e:  # noqa: BLE001 — the map's own keys are nearly as good
                 log.warning("topology: links without the asset inventory (%s)", e)
         return topo
@@ -1196,13 +1236,22 @@ def create_app(core_config: Optional[Config] = None,
         if workflow not in wfs:
             workflow = wfs[0] if wfs else ""
         prefill = {"target": "", "options": {}}
-        rerun = request.query_params.get("rerun")
+        rerun, lj = request.query_params.get("rerun"), None
         if rerun and manage.valid_run_id(rerun):
             lj = launcher.load_launch(core_config, rerun)
             if lj:
                 if lj.get("workflow") in wfs:
                     workflow = lj["workflow"]
                 prefill = {"target": lj.get("target", ""), "options": lj.get("options", {})}
+        # "Scan this device" of another page. A blank target means the whole network, so one
+        # that cannot be used must be said, not dropped in silence.
+        asked, bad_link = request.query_params.get("target"), False
+        if asked and not lj:
+            try:
+                bad_link = not orchestrator.validate_target(asked)
+            except ValueError:
+                bad_link = True
+            prefill["target"] = "" if bad_link else asked.strip()
         # L1/L3: a goal is the primary, human-facing entry point. A ?goal= picks
         # the goal's workflow (when it exists) + its default depth; otherwise the
         # selected goal is reverse-mapped from the chosen workflow.
@@ -1218,7 +1267,7 @@ def create_app(core_config: Optional[Config] = None,
         # Interface picker choices for interface-using workflows (free vs busy,
         # with holder names); default to the configured monitor interface.
         iface_choices = interfaces_mod.monitor_interface_choices(
-            core_config, iface_registry, default=core_config.wifi_iface)
+            core_config, iface_registry, default=core_config.wifi_iface, lent_ok=True)
         # v4: resolve the workflow's enrichment profile so the launcher panel
         # pre-fills budgets + active categories (all overridable per run).
         prof_opts = prefill.get("options", {})
@@ -1238,6 +1287,11 @@ def create_app(core_config: Optional[Config] = None,
             health = readiness_mod.system_health(core_config)
         except Exception:  # noqa: BLE001
             health = {}
+        estimate = _initial_estimate(workflow, prefill.get("target", ""), {
+            **(prefill.get("options", {}) or {}), "profile": sel_profile})
+        if bad_link:
+            estimate["problem"] = {"field": "target", "text": "The address in the link is not "
+                                   "valid. Enter the target yourself."}
         return render("scan.html", request, nav_active="scan", workflows=wfs,
                       workflow=workflow, prefill=prefill, active=active_run(),
                       option_groups=launcher.workflow_option_groups(core_config, workflow),
@@ -1249,12 +1303,10 @@ def create_app(core_config: Optional[Config] = None,
                       nse_category_meta=nse_category_meta_public(),
                       profile_presets_json=json.dumps(profile_presets_public()),
                       privileged=(bool(core_config.nmap_privileged) or os.geteuid() == 0),
-                      scan_estimate=_initial_estimate(
-                          workflow, prefill.get("target", ""),
-                          {**(prefill.get("options", {}) or {}), "profile": sel_profile}),
+                      scan_estimate=estimate,
                       discovery=_discovery_view(prof_opts.get("scope")),
-                      goals=goals_mod.goals_public(), selected_goal=selected_goal,
-                      goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public()},
+                      goals=goals_mod.goals_public(core_config), selected_goal=selected_goal,
+                      goal_workflows={g["key"]: g["workflow"] for g in goals_mod.goals_public(core_config)},
                       workflow_descriptions=launcher.workflow_descriptions(core_config),
                       configured_scope=list(core_config.scope or []),
                       needs_target=launcher.needs_target(core_config, workflow),
@@ -1303,6 +1355,11 @@ def create_app(core_config: Optional[Config] = None,
                                            target or "")
         except Exception:  # noqa: BLE001 — the estimate must never break the page
             est = {"category": "moderate", "drivers": [], "intrusive": False}
+        live = radio_now()
+        if live["running"]:
+            here = link.here() if launcher.needs_target(core_config, workflow) else None
+            est["notes"] = [*est.get("notes", ()),
+                            *radio_shown.before_scan(radio_shown.walking(live), here)]
         return {**est, "problem": problem}
 
     @app.post("/api/scan/estimate")
@@ -1514,7 +1571,9 @@ def create_app(core_config: Optional[Config] = None,
             return login_redirect()
         wfs = load_workflows(core_config)
         return render("esp.html", request, nav_active="esp",
-                      esp=esp_mod.esp_panel(core_config, app.state.esp_bridge),
+                      esp=esp_mod.esp_panel(core_config, app.state.esp_bridge, radio_now(),
+                                            getattr(app.state.radio, "home", None)),
+                      radio_on=radio_now()["running"],
                       can_run=("esp_monitor" in wfs) and not dash_config.readonly,
                       active=active_run())
 
@@ -1539,7 +1598,8 @@ def create_app(core_config: Optional[Config] = None,
         # command controls are live only when the bridge is on (never a dead end).
         return render("esp_control.html", request, nav_active="esp",
                       bridge_enabled=enabled, alive=alive, seed=seed,
-                      commands=esp_control_mod.COMMANDS, modes=esp_control_mod.MODES)
+                      commands=esp_control_mod.COMMANDS, modes=esp_control_mod.MODES,
+                      radio_on=radio_now()["running"])
 
     @app.post("/esp/bridge")
     async def esp_bridge_toggle(request: Request):
@@ -1607,9 +1667,64 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+        def judge(frame: dict) -> tuple:
+            return radio_shown.raw(radio_now(), [frame], app.state.radio.home)[0]
+
         return StreamingResponse(
-            _relay(request, esp_control_mod.esp_stream_events(app.state.esp_bridge)),
+            _relay(request, esp_control_mod.esp_stream_events(
+                app.state.esp_bridge, said=judge if app.state.radio is not None else None)),
             media_type="text/event-stream", headers=headers)
+
+    # --- the radio features (dashboard/radio.py, core/radio) ----------------
+    @app.get("/radio")
+    def radio_page(request: Request):
+        if not current_user(request):
+            return login_redirect()
+        live = radio_now()
+        return render("radio.html", request, nav_active="radio", live=live,
+                      sections=radio_mod.sections(live))
+
+    @app.get("/api/radio")
+    def radio_api(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(radio_now())
+
+    @app.get("/api/radio/stream")
+    async def radio_stream(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        look = request.query_params.get("look", "")[:200].split(",")
+        return StreamingResponse(_relay(
+            request, radio_mod.stream(app.state.radio, look, dash_config.readonly)),
+                                 media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/radio/{key}/{verb}")
+    async def radio_ask(request: Request, key: str, verb: str):
+        user = current_user(request)
+        if not user:
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if dash_config.readonly:
+            return JSONResponse({"ok": False, "words": "This dashboard is read-only."},
+                                status_code=403)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return JSONResponse({"ok": False, "words": "Reload the page and try again."},
+                                status_code=403)
+        try:
+            args = json.loads(form.get("args") or "{}") \
+                if len(form.get("args") or "") <= radio_mod.ARGS_MAX else None
+        except ValueError:
+            args = None
+        if not isinstance(args, dict):
+            return JSONResponse({"ok": False, "words": "That request was damaged."},
+                                status_code=400)
+        said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,
+                                       f"dashboard {user}")
+        log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
+        return JSONResponse({"ok": said.ok, "words": said.words, "data": said.data})
 
     # --- interfaces (read-only live panel + mode-assignment control) ------
     def _render_interfaces(request: Request, notice=None, notice_err=False):
@@ -1683,6 +1798,12 @@ def create_app(core_config: Optional[Config] = None,
             return _render_interfaces(request, notice="Invalid interface name.",
                                       notice_err=True)
         holder = iface_registry.holder_label(iface)
+        if interfaces_mod.is_lent(iface_registry.reservations().get(iface)):
+            # Freeing the name would not end the listening: a scan could take the adapter, and
+            # the feature would put it back to normal in the middle of that scan.
+            return _render_interfaces(
+                request, notice_err=True, notice=f"{holder} gives it back by itself. Stop it on "
+                                                 "the page Radio.")
         freed = iface_registry.release(iface)            # forced (any owner)
         log.warning("FORCE-RELEASE user=%s iface=%s holder=%r freed=%s",
                     current_user(request), iface, holder, freed)
@@ -1846,10 +1967,15 @@ def create_app(core_config: Optional[Config] = None,
         owner calls a device."""
         if dash_config.readonly:
             names = device_names.follow(device_names.load(core_config), inv["moved"])
+            stands = device_names.follow(places.places(core_config), inv["moved"])
         else:
             names = device_names.move(core_config, inv["moved"])
+            stands = places.move(core_config, inv["moved"])
+        live, engine = radio_now(), app.state.radio
         return {"current_ips": sorted(scope_mod.local_ips()),
-                "own_macs": interfaces_mod.own_macs(), "names": names}
+                "own_macs": interfaces_mod.own_macs(), "names": names, "stands": stands,
+                "heard": radio_shown.on_air(live),
+                "own_points": tuple(engine.home.points) if live["running"] else ()}
 
     @app.get("/assets")
     def assets_page(request: Request):
@@ -1879,6 +2005,25 @@ def create_app(core_config: Optional[Config] = None,
             return error_page(request, 500, "Name not saved", str(e))
         return RedirectResponse(row["href"], status_code=303)
 
+    @app.post("/assets/place")
+    async def asset_place(request: Request):
+        """Where the owner found a device."""
+        if not current_user(request):
+            return login_redirect()
+        if dash_config.readonly:
+            return HTMLResponse("Read-only mode: editing is disabled.", status_code=403)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return HTMLResponse("CSRF validation failed.", status_code=403)
+        row = assets_mod.find(assets_mod.inventory(core_config, assets_cache), form.get("key", ""))
+        if row is None or row["kind"] != "host":
+            return error_page(request, 404, "Asset not found", "No saved scan has seen this device.")
+        try:
+            places.set_place(core_config, row["key"], form.get("place", ""))
+        except (OSError, ValueError) as e:
+            return error_page(request, 500, "Place not saved", str(e))
+        return RedirectResponse(row["href"], status_code=303)
+
     @app.get("/assets/{key:path}")               # a sensor's key is a device path
     def asset_detail(key: str, request: Request):
         if not current_user(request):
@@ -1888,9 +2033,15 @@ def create_app(core_config: Optional[Config] = None,
         if host is None:
             return error_page(request, 404, "Asset not found",
                               f"No saved scan has seen {key}.")
+        shown, live = asset_view.detail(host, inv, **known_here(inv)), radio_now()
+        dev = shown["dev"] or {}
         return render("asset_detail.html", request, nav_active="assets", host=host,
-                      service_word=asset_view.service_word,
-                      **asset_view.detail(host, inv, **known_here(inv)))
+                      service_word=asset_view.service_word, rooms=places.ROOMS,
+                      can_place=core_config.radio_enabled or bool(dev.get("place")),
+                      written=doors_words.day(dev["place_at"]) if dev.get("place_at") else "",
+                      about=radio_shown.about(live, dev, dev.get("place", "")),
+                      can_find=str(dev.get("key", "")).lower() in radio_shown.findable(live),
+                      **shown)
 
     # --- schedule ---------------------------------------------------------
     @app.get("/schedule")
@@ -1903,7 +2054,7 @@ def create_app(core_config: Optional[Config] = None,
         if sel not in wfs:
             sel = next((w for w in wfs if not offensive.get(w)), (wfs[0] if wfs else ""))
         return render("schedule.html", request, nav_active="schedule",
-                      schedules=scheduler.list(), now_text=local_text(time.time()),
+                      schedules=scheduler.list(), now_text=local_text(time.time()), walk=walk(),
                       save_problem=scheduler.save_problem,
                       workflows=wfs, offensive=offensive, depth=depth_for(core_config, sel),
                       workflow=sel, sel_offensive=offensive.get(sel, False),
@@ -1961,6 +2112,20 @@ def create_app(core_config: Optional[Config] = None,
         return RedirectResponse("/schedule?msg=deleted", status_code=303)
 
     # --- settings ---------------------------------------------------------
+    def radio_choices() -> dict:
+        """What the panel "Radio" of the settings shows."""
+        if not core_config.radio_enabled:
+            return {"radio_off": radio_mod.NOT_RUNNING}
+        kept, points = radio_settings.load(core_config), {}
+        if app.state.radio is not None:
+            points = {m.upper(): p.ssid for m, p in app.state.radio.home.points.items()}
+        return {"radio_off": "", "radio": kept, "radio_points": [
+                    {"mac": mac, "name": points.get(mac.upper(), ""), "mine": mine}
+                    for macs, mine in ((kept.mine, True), (kept.not_mine, False)) for mac in macs],
+                "radio_messages": {"count": notices.would_have_sent(core_config, time.time()),
+                                   "channels": notify.channels(core_config),
+                                   "enabled": core_config.alert_enabled}}
+
     @app.get("/settings")
     def settings_page(request: Request):
         if not current_user(request):
@@ -2004,7 +2169,7 @@ def create_app(core_config: Optional[Config] = None,
                       how_to_offer=prov_disc.how_to_offer("<new address>", forwarder),
                       shell_enabled=dash_config.shell_enabled,
                       terminal_password_set=dash_config.terminal_password_set,
-                      msg=request.query_params.get("msg"))
+                      msg=request.query_params.get("msg"), **radio_choices())
 
     @app.post("/settings/password")
     async def settings_password(request: Request):
@@ -2145,6 +2310,51 @@ def create_app(core_config: Optional[Config] = None,
                  current_user(request), saved["provisioning_enabled"])
         tag = "provwarn" if warnings else "provsaved"
         return RedirectResponse(f"/settings?msg={tag}#provisioning", status_code=303)
+
+    @app.post("/settings/radio")
+    async def settings_radio(request: Request):
+        user = current_user(request)
+        if not user:
+            return login_redirect()
+        if dash_config.readonly:
+            return RedirectResponse("/settings?msg=readonly#radio", status_code=303)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return HTMLResponse("CSRF validation failed.", status_code=403)
+
+        def answer(said: str) -> RedirectResponse:
+            return RedirectResponse(f"/settings?msg={said}#radio", status_code=303)
+
+        try:
+            if "forget" in form:                  # the answer to "is this one yours?" is taken back
+                kept = radio_settings.load(core_config)
+                radio_settings.save(core_config, **{
+                    k: tuple(m for m in getattr(kept, k) if m != form["forget"])
+                    for k in ("mine", "not_mine")})
+                return answer("radiosaved")
+            changes = {k: v for name in ("jam", "find_ping", "notify", "guard")
+                       for k, v in moved_switch(form, name).items()}
+            hours = [form.get(k, "").strip() for k in ("quiet_from", "quiet_to")]
+            changes["quiet_hours"] = "-".join(hours) if any(hours) else ""
+            if not form.get("keep_days", "").isascii() or not form.get("keep_days", "").isdigit():
+                return answer("radioinvalid")
+            changes["keep_days"] = int(form["keep_days"][:9])
+            guard, engine = changes.pop("guard", None), app.state.radio
+            radio_settings.save(core_config, **changes)
+            if guard is not None:
+                # The guard itself remembers who switched it off, and forgives a faulty board.
+                said = await asyncio.to_thread(radio_mod.ask, engine, "guard",
+                                               "on" if guard else "off", {}, f"dashboard {user}") \
+                    if engine is not None and engine.running else None
+                if said is None or not said.ok:
+                    radio_settings.save(core_config, guard=guard)
+        except ValueError:
+            return answer("radioinvalid")
+        except OSError as e:
+            log.warning("the radio settings could not be saved: %s", e)
+            return answer("radionotsaved")
+        log.info("radio settings saved user=%s", user)
+        return answer("radiosaved")
 
     @app.post("/settings/mgmt_ap")
     async def settings_mgmt_ap(request: Request):

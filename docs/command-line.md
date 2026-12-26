@@ -91,13 +91,24 @@ written all the same.
 
 | Command | What it does |
 |---|---|
-| `sentinel modules` | The modules, and whether each can run here. `--category red` or `blue` filters |
+| `sentinel modules` | The modules, and whether each can run here. `--category red`, `blue` or `ml` filters |
 | `sentinel analyze FILE` | Examines a `.pcap` or `.pcapng` file, offline |
 | `sentinel wifi-check` | Looks at the Wi-Fi adapter for monitor mode, and its driver |
 | `sentinel dashboard` | Runs the dashboard here; `--host` and `--port` change 127.0.0.1 and 8000 |
 | `sentinel dashboard-setpass` | Sets the admin password |
 
+| `sentinel radio [FEATURE]` | What the [radio features](../deploy/RADIO.md) hear now: one line for each, or everything about one. `--json` for programs |
+
 `sentinel -v <command>` writes a detailed log.
+
+`sentinel radio` also switches: `guard on` or `off`, `motion on` or `off`, `jam check`, `ears compare`.
+It ends with status 0 when nothing needs a look, 1 when something does, and 2 when it cannot tell, for
+example because the dashboard is not running. Then it shows what the newest scan has kept.
+
+`venv/bin/python deploy/train-air-model.py` trains a model for the live picture of the air. It reads
+the examples in `data/state/radio/air/`, says how often the model and the fixed rules were wrong, and
+writes `data/models/air.json` only when the model was better. It needs scikit-learn
+(`pip install -e '.[ml]'`) and can run on another computer; Sentinel itself does not need it.
 
 ## Keeping the data fresh
 

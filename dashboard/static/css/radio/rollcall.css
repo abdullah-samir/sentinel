@@ -1,0 +1,19 @@
+/* Sentinel - Roll call on the Radio page: its numbers in a row, and rows whose columns line up. */
+#radio-rollcall [hidden]{display:none}
+.rc-head{display:flex;gap:10px;align-items:baseline;font:700 20px/1.3 var(--font-display);margin:0 0 4px}
+.rc-about{margin:0 0 14px;font-size:14px;color:var(--ink-dim);overflow-wrap:anywhere}
+.rc-head~.r-why{margin-top:10px} #radio-rollcall .r-acts .muted{font-size:13px}
+.rc-nums{display:flex;flex-wrap:wrap;gap:10px 34px;margin:14px 0 4px}
+.rc-nums dt{font-size:12.5px;color:var(--ink-dim)} .rc-nums dd{margin:0;font:700 22px/1.25 var(--font-display)}
+.rc-nums small{display:block;font:400 12.5px/1.45 var(--font-sans);color:var(--ink-dim)}
+/* the stripe is grey, or amber for a device that no scan knows and that really got in: its first line says the same */
+.rc-list li{display:grid;grid-template-columns:minmax(0,1fr) 170px 150px 206px;gap:3px 16px;align-items:center;padding:11px 0 11px 14px;border-left:4px solid var(--muted)}
+.rc-list li.unknown{border-left-color:var(--warn)}
+.rc-list li>*{min-width:0;font-size:13px;color:var(--ink-dim);overflow-wrap:anywhere} .rc-list b{display:block;font-size:14.5px;color:var(--ink)}
+.rc-list .do{display:flex;gap:8px;justify-content:flex-end}
+.rc-fold{margin-top:10px;font-size:13.5px} .rc-fold summary{cursor:pointer;color:var(--ink-dim)} .rc-fold .r-note{margin-top:6px}
+.rc-names{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:8px 0;padding:0;color:var(--ink-dim)} .rc-names li{min-width:0;align-self:center}
+.rc-names a{display:inline-block;max-width:100%;color:var(--ink);background:var(--surface-3);border:1px solid var(--border);border-radius:7px;padding:3px 9px;overflow-wrap:anywhere}
+.rc-names a:hover,.rc-names a:focus-visible{border-color:var(--cyan)}
+@media (max-width:700px){.rc-list li{grid-template-columns:minmax(0,1fr) fit-content(55%);gap:2px 12px}
+  .rc-list .who,.rc-list .do{grid-column:1/3} .rc-list .do{justify-content:flex-start;margin-top:7px} .rc-list .do:empty{display:none}}

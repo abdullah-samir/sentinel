@@ -20,7 +20,8 @@ Also here: [settings for the service and the command line](#settings-deploysenti
 ## What gets installed
 - `sentinel-dashboard.service` — the FastAPI dashboard, as user `sentinel`, from
   the venv, bound to `127.0.0.1:8000`, `Restart=on-failure`. Reads ops flags from
-  `deploy/sentinel.env`.
+  `deploy/sentinel.env`. The [radio features](RADIO.md) run inside it: while it is stopped,
+  nobody listens.
 - `sentinel-tunnel.service` — `ngrok http --url=<your-domain>.ngrok-free.dev 127.0.0.1:8000`,
   `Requires=`/`After=` the dashboard, `Restart=on-failure`.
 - **IPv4 upstream (do not revert):** the tunnel targets `127.0.0.1:8000`, not a bare `8000`/`localhost` —
@@ -363,6 +364,8 @@ deploy/publish-backup.sh <archive>  # upload a small one as a release on GitHub
 ```
 **On a new Pi** `deploy/install.sh` puts it back with one command: it takes the newest release (or
 a file), downloads the rest and asks what to install. [`RESTORE.md`](RESTORE.md) is the guide.
+The small one also leaves out what the [radio features](RADIO.md#settings-and-files) noted by
+themselves; it keeps their switches, the places of your devices and the examples you saved.
 
 The archive rebuilds the appliance even without GitHub: every commit, including those
 never pushed (a git bundle), uncommitted work, all git-ignored files (settings, secrets,
@@ -495,6 +498,9 @@ This deployment is **public + network-scan-capable + unattended**. Therefore:
   The restart makes the new password count, and it ends every session: everybody has to
   sign in again. (Changing the password on the Settings page needs no restart.)
 - Only scan networks/devices you own or are explicitly authorized to test.
+- Whoever can sign in to the dashboard sees who is on your Wi-Fi now, where your devices stand,
+  and, while the [movement radar](RADIO.md#movement-radar) is on, whether something moves in the
+  room.
 - Secrets (password hash, session secret) live in `data/dashboard.json` and are
   git-ignored — never commit them. `deploy/sentinel.env` is git-ignored too.
 - To take it offline fast, stop the tunnel that is running:

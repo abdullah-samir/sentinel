@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from core.esp_link import MAX_COMMAND_CHARS, channel_series
 from dashboard.live import sse
@@ -111,7 +111,7 @@ def _scan_summary(obj: dict, kind: str) -> str:
     series = esp_chart_series(obj)
     passes = obj.get("passes", "?")
     if not series:
-        return f"{kind} done: {passes} pass(es), no activity detected"
+        return f"{kind} done: {passes} pass(es), no strong signal heard"
     peak = max(series, key=lambda p: p["value"])
     return (f"{kind} done: {passes} pass(es), {len(series)} channel(s) active, "
             f"busiest ch {peak['mhz'] - 2400} ({peak['value']} hits)")
@@ -409,10 +409,22 @@ def stream_snapshot(bridge) -> dict:
     }
 
 
-async def esp_stream_events(bridge, *, idle_timeout: float = 15.0):
+def _judged(said: Optional[Callable[[dict], tuple]], obj: dict) -> tuple:
+    if said is None or obj.get("t") != "detection":
+        return "", ""
+    try:
+        words, level = said(obj)
+        return str(words or ""), str(level or "")
+    except Exception:  # noqa: BLE001 - the console must not stop because nobody could judge
+        return "", ""
+
+
+async def esp_stream_events(bridge, *, idle_timeout: float = 15.0,
+                            said: Optional[Callable[[dict], tuple]] = None):
     """Async SSE generator for /esp/stream. Registers a bounded listener BEFORE the
     snapshot. Contract: a JSON frame with a `t` -> sse('frame', {t, obj, text, heartbeat})
-    (heartbeat frames are flagged so the client keeps them OUT of the log); anything
+    (heartbeat frames are flagged so the client keeps them OUT of the log); a detection
+    also gets `said` and `level` when ``said(obj)`` knows what it was (words, level); anything
     else (non-JSON, or JSON with no `t`) -> sse('line', raw). Idle beats send a 'tick'.
     Always deregisters in finally. Kept at module scope so it is unit-tested directly
     (TestClient buffers streaming responses, so it can't drive it)."""
@@ -430,8 +442,12 @@ async def esp_stream_events(bridge, *, idle_timeout: float = 15.0):
             raw, obj = normalize_stream_item(item)
             if isinstance(obj, dict) and obj.get("t"):
                 t = obj["t"]
-                yield sse("frame", {"t": t, "obj": obj, "text": humanize_frame(obj),
-                                    "heartbeat": t == "heartbeat"})
+                frame = {"t": t, "obj": obj, "text": humanize_frame(obj),
+                         "heartbeat": t == "heartbeat"}
+                words, level = _judged(said, obj)
+                if words:
+                    frame.update(text=f"{frame['text']} · {words}", said=words, level=level)
+                yield sse("frame", frame)
             else:
                 yield sse("line", raw)
     finally:

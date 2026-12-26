@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
+from core.radio.words import Alarm
 
 UP = "HOTSPOT UP"                               # provisioning_discovery's word for it
 ABSENT, IN_USE = "absent", "in use"             # an adapter that cannot carry a hotspot now
@@ -192,6 +193,7 @@ class Issue:
     exploited: bool = False                     # known to be used in attacks (KEV)
     path: bool = False                          # several findings that make one way in
     devices: Tuple[str, ...] = ()               # their addresses, when it is on several
+    about: str = ""                             # the radio feature that knows more (core.radio)
 
 
 @dataclass(frozen=True)
@@ -232,6 +234,7 @@ class Change:
     severity: str = ""
     good: bool = False
     address: str = ""                           # of the device, when the last scan has it
+    why: str = ""                               # what the radio knows of a device that is gone
 
 
 @dataclass(frozen=True)
@@ -241,6 +244,18 @@ class Changes:
     items: Tuple[Change, ...] = ()
     reason: str = ""
     notes: Tuple[str, ...] = ()                 # what could not be compared, in sentences
+
+
+@dataclass(frozen=True)
+class RadioNote:
+    """What one radio feature noted in a scan."""
+    key: str                                    # one of core.radio.KEYS
+    headline: str = ""
+    level: str = "none"
+    why: str = ""
+    lines: Tuple[str, ...] = ()                 # who did not answer, whose hotspot, ...
+    look: bool = False                          # somebody should look at it
+    silent: int = 0                             # heard on the Wi-Fi, but gave no answer
 
 
 @dataclass(frozen=True)
@@ -256,6 +271,7 @@ class Report:
     devices: Tuple[Device, ...] = ()
     changes: Changes = Changes()
     air: int = 0                                # findings about other people's Wi-Fi
+    radio: Tuple[RadioNote, ...] = ()           # what needs a look first
 
 
 @dataclass(frozen=True)
@@ -303,6 +319,8 @@ class Radio:
     why: str = ""                               # what makes it one of ours
     wps: str = ""                               # "on" or "locked", "" = not announced
     issues: Tuple[Issue, ...] = ()              # what is wrong with it; only for our own
+    hotspot: str = ""                           # the device of ours that opened it, by its name
+    named: bool = False                         # it has our network's name, and no more is known
 
 
 @dataclass(frozen=True)
@@ -318,6 +336,8 @@ class Air:
     note: str = ""                              # why the newest attempt has no list, ...
     noted: Optional[datetime] = None            # ... and when that was
     watched: bool = True                        # a step that notices attacks took part
+    hearing: Optional[Tuple[str, str]] = None   # core.radio.hearing.shown: what "No alarms" is
+                                                # worth, and the sentence; None = not known
 
 
 # --------------------------------------------------------------------------- #
@@ -483,6 +503,28 @@ class Live:
 
 
 @dataclass(frozen=True)
+class RadioNow:
+    """What the radio features (core/radio) show now. ``parts``: for each one its view, always
+    with state, why, headline, level and at."""
+    fresh: bool = False                                 # the engine in the dashboard runs
+    why: str = ""                                       # ... and if it does not, why
+    board: Dict[str, object] = field(default_factory=dict)
+    parts: Dict[str, dict] = field(default_factory=dict)
+    quick: Dict[str, dict] = field(default_factory=dict)     # see pulse()
+    carried: bool = False                               # somebody walks with the box, or just did
+    alarms: Tuple[Alarm, ...] = ()                      # core.radio.words.alarms
+    places: Dict[str, str] = field(default_factory=dict)     # where a device stands, by its key
+    brief: Dict[str, object] = field(default_factory=dict)   # see display/facts_radio.py
+
+    def part(self, key: str) -> dict:
+        return self.parts.get(key, {})
+
+    def pulse(self, key: str) -> dict:
+        """The quickly changing values of the feature whose sheet is open, {} without any."""
+        return self.quick.get(key, {})
+
+
+@dataclass(frozen=True)
 class Job:
     """What the panel is doing for its user at the moment."""
     what: str                                           # "provisioning", "mgmt", "scan", ...
@@ -545,6 +587,7 @@ class Model:
     about: About = About()
     supply: Supply = Supply()                           # what is known beyond ``system.signs``
     live: Live = Live()                                 # only new while a graph is on the screen
+    radio: RadioNow = RadioNow()
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now

@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
+{% block head %}<style>.radio-hint{margin:0;font-size:12px;color:var(--muted)} .radio-hint.on{color:var(--warn)}
+.radio-switch{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:center} .radio-switch .muted{grid-column:2}
+.radio-points{list-style:none;margin:0;padding:0;max-width:520px;font-size:13px}
+.radio-points li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--hairline)}
+.radio-points span{overflow-wrap:anywhere}</style>{% endblock %}
 {% block content %}
 <h1>Settings</h1>
 
@@ -15,6 +20,8 @@
   'mgmtforward':'Management hotspot settings not saved. sentinel-mgmt-proxy.socket did not listen on the new hotspot address, so the dashboard could not have been opened there. First ' ~ how_to_offer ~ '. Then change the address here again.',
   'termpwchanged':'Terminal password set.','badtermcurrent':'Current terminal password is incorrect.',
   'termtooshort':'Terminal password must be at least 8 characters.','termmismatch':'Terminal passwords do not match.',
+  'radiosaved':'Radio settings saved.','radionotsaved':'Not saved: the disk may be full.',
+  'radioinvalid':'Not saved: the days must be 1 to 90, and quiet hours need a beginning and an end that differ. To get no messages at all, switch them off.',
   'readonly':'Read-only mode — change not saved.',
   'pwlocked':'Too many wrong passwords — the password was not changed. Wait a while, then try again.'} %}
 {% if msg and notes.get(msg) %}
@@ -92,6 +99,48 @@
 {# How a switch stood when this page was loaded. The server leaves a switch alone that still
    stands so: the front panel may have moved it since. Touching the box always counts. #}
 {% macro stood(name, on) %}<input type="hidden" name="{{ name }}_was" value="{{ 1 if on else 0 }}">{% endmacro %}
+{% if radio is defined or radio_off is defined %}
+{# The page Radio and the features' own words send people here ("Settings, Radio"). #}
+{% macro radio_switch(name, on, title, about) %}
+    {{ stood(name, on) }}
+    <label class="radio-switch"><input type="checkbox" name="{{ name }}" value="1" onchange="this.form.{{ name }}_was.value = ''"
+             {{ 'checked' if on }} {{ 'disabled' if readonly }}> <b>{{ title }}</b>
+      <span class="muted" style="display:block;font-size:12px">{{ about }}</span></label>
+{% endmacro %}
+<div class="panel" id="radio">
+  <h2>Radio</h2>
+  {% if radio_off %}<p class="muted">{{ radio_off }}</p>
+  {% else %}
+  <form method="post" action="/settings/radio#radio" style="display:flex;flex-direction:column;gap:14px;max-width:520px">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    {{ radio_switch('guard', radio.guard, 'Listen day and night', 'Who is on your Wi-Fi, new devices, attacks, and when the box could not hear. Off: the features that need it say so.') }}
+    {{ radio_switch('jam', radio.jam, 'Jamming alarm', 'Watches for something that stops the Wi-Fi around the box. At a new place it needs 6 hours to learn what is usual there.') }}
+    {{ radio_switch('find_ping', radio.find_ping, 'Find it may ping the device it looks for', 'Ordinary pings, only while somebody looks and only in your own network. Without them a quiet device may not be heard.') }}
+    {% set n = radio_messages.count %}
+    {{ radio_switch('notify', radio.notify, 'Send a message', 'For a proven attack, a second access point with your name, or an open hotspot of one of your devices. In the last 7 days this would have been ' ~ n ~ ' message' ~ ('' if n == 1 else 's') ~ '.') }}
+    {% if not radio_messages.channels %}<p class="radio-hint{{ ' on' if radio.notify }}">Nothing can be sent yet: no webhook or mail server is set up.</p>{% endif %}
+    {% if not radio_messages.enabled %}<p class="radio-hint{{ ' on' if radio.notify }}">Notifications are switched off for the whole appliance (<span class="mono">SENTINEL_ALERT_ENABLED</span>).</p>{% endif %}
+    <div><b style="font-size:13px">No messages between</b>
+      <input type="time" name="quiet_from" value="{{ radio.quiet_hours[:5] }}" aria-label="No messages from" {{ 'disabled' if readonly }}> and
+      <input type="time" name="quiet_to" value="{{ radio.quiet_hours[6:] }}" aria-label="No messages until" {{ 'disabled' if readonly }}>
+      <span class="muted" style="display:block;font-size:12px">Messages of these hours are sent together at their end.</span></div>
+    <label><b>Keep the history for</b>
+      <input type="number" name="keep_days" value="{{ radio.keep_days }}" min="1" max="90" required style="width:80px" {{ 'disabled' if readonly }}> days
+      <span class="muted" style="display:block;font-size:12px">Older entries are deleted.</span></label>
+    <button class="btn primary" type="submit" style="align-self:flex-start" {{ 'disabled' if readonly }}>Save radio settings</button>
+  </form>
+  <p style="font-size:13px;margin-top:16px"><b>Movement radar</b><span class="muted" style="display:block;font-size:12px"><a href="/radio#radio-motion">Switched on and off on the page Radio</a>, because it has to learn first.</span></p>
+  <h3>Access points that are yours</h3>
+  {% if radio_points %}
+  <ul class="radio-points">{% for p in radio_points %}
+    <li><span>{{ p.name }} <span class="mono">{{ p.mac }}</span> · {{ 'yours' if p.mine else 'not yours' }}</span>
+      <form method="post" action="/settings/radio#radio"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="forget" value="{{ p.mac }}">
+        <button class="btn sm" type="submit" aria-label="Remove {{ p.mac }}" {{ 'disabled' if readonly }}>Remove</button></form></li>{% endfor %}</ul>
+  {% else %}<p class="muted" style="font-size:12px">You are asked on the page Radio when one is not known.</p>{% endif %}
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="panel" id="provisioning">
   <h2>Network / Provisioning {{ svc_pill(svc.provisioning, prov.provisioning_enabled) }}</h2>
   {{ svc_notes(svc.provisioning, prov.provisioning_enabled, 'sentinel-provisioning.service') }}

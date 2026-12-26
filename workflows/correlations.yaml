@@ -30,9 +30,9 @@ rules:
     severity: escalate
     target_from: bssid
     narrative: >-
-      The ESP sensor counted a flood of disconnect messages in the name of access point
-      "{ssid}" ({bssid}), and the recorded messages look forged: they do not continue that
-      access point's own frame counter. Somebody nearby is probably throwing devices off it.
+      Disconnect messages were heard in the name of access point "{ssid}" ({bssid}), and they
+      look forged: they do not continue that access point's own frame counter. Somebody nearby
+      is probably throwing devices off it.
     clauses:
       - select: finding
         module: blue.esp_sensor
@@ -78,10 +78,11 @@ rules:
   # lab's own access points by their addresses and marks their facts with lab=yes. If the
   # sensor names one of those, the detection says lab_match:own_twin and does not count
   # here: the impostor, if there is one, is the other access point.
+  # Medium: an ordinary repeater looks the same.
   - id: esp_lab_network_twin
     name: Second access point announcing the lab network's name
     join: ssid
-    severity: high
+    severity: medium
     target_from: ssid
     narrative: >-
       The ESP sensor saw more than one access point announce "{ssid}", the lab network's
@@ -102,6 +103,112 @@ rules:
         key: {ssid: ssid}
         bind: {bssid: bssid}
         reason: one of the lab's own access points
+
+  # --- the radio features (core/radio). A disconnect message carries no network name:
+  # blue.esp_sensor adds the one of the own access point it is about (tag ssid:).
+  - id: radio_twin_attack
+    name: Forged disconnect messages and a second access point with the same name
+    join: ssid
+    severity: critical
+    target_from: ssid
+    narrative: >-
+      Somebody sends forged disconnect messages in the name of {ap}, while an access point that
+      is not known ({twin}) offers the same network name, "{ssid}". Together this is the usual
+      trap for passwords. Do not type the Wi-Fi password anywhere until the second access point
+      is explained.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: evil_twin
+        severity: [medium, high, critical]
+        tags_all: ["lab_match:ssid"]
+        key: {ssid: "tag:ssid"}
+        bind: {twin: target}
+        reason: an unknown access point with the own network's name
+      - select: finding
+        module: blue.esp_sensor
+        type: deauth_flood_src
+        tags_all: ["deauth:forged"]
+        tags_none: [ambient]
+        key: {ssid: "tag:ssid"}
+        bind: {ap: target}
+        reason: forged disconnect messages on that network
+
+  # Not critical: a guest's new watch is an unknown device as well.
+  - id: radio_attack_and_new_device
+    name: Forged disconnect messages, and an unknown device on the same Wi-Fi
+    join: ssid
+    severity: high
+    target_from: ssid
+    narrative: >-
+      Since the last scan somebody sent forged disconnect messages in the name of {ap}, and a
+      device that no scan knows ({mac}) used the same Wi-Fi, "{ssid}". Throwing devices off is a
+      way to record their next login and guess the password. It can also be chance. Find out
+      whose device it is; if nobody knows it, change the Wi-Fi password.
+    clauses:
+      - select: finding
+        module: [blue.radio_guard, blue.esp_sensor]
+        type: [radio_attack, deauth_flood_src]
+        tags_all: ["deauth:forged"]
+        key: {ssid: "tag:ssid"}
+        bind: {ap: target}
+        reason: forged disconnect messages
+      - select: finding
+        module: blue.radio_guard
+        type: radio_new_device
+        key: {ssid: "tag:ssid"}
+        bind: {mac: target}
+        reason: a device that no scan knows
+
+  # The hotspot's own name is foreign text: it is left out of both stories on purpose.
+  - id: door_opened_by_an_attack
+    name: A device was pushed off the Wi-Fi and opened its own hotspot
+    join: bssid
+    severity: high
+    target_from: bssid
+    narrative: >-
+      Messages that throw devices off the access point {bssid} look forged, and {device} has
+      left it and opened its own hotspot. Somebody nearby may have caused that on purpose. Bring
+      the device back first.
+    clauses:
+      - select: finding
+        module: blue.esp_sensor
+        type: [deauth_flood_src, deauth_flood_aggregate]
+        tags_all: ["deauth:forged"]
+        tags_none: [ambient, "lab_match:channel"]
+        key: {bssid: "regex:evidence:mac=([0-9A-Fa-f:]{17})"}
+        reason: forged disconnect messages in this access point's name
+      - select: finding
+        module: blue.side_doors
+        type: own_device_hotspot
+        tags_all: ["door:left"]
+        key: {bssid: "tag:left_ap"}
+        bind: {device: "regex:evidence:device=([^;]+)"}
+        reason: a device of this access point opened its own hotspot
+
+  - id: open_hotspot_on_vulnerable_host
+    name: A Wi-Fi without a password leads to a vulnerable device
+    join: host
+    severity: critical
+    target_from: host
+    narrative: >-
+      {host} has a Wi-Fi of its own without a password, and a program on it has a known
+      weakness: {cve}. Anybody in radio range can probably reach it without the password of your
+      network. Switch that Wi-Fi off, or give it a password, before anything else.
+    clauses:
+      - select: finding
+        # red.wifi_scan or blue.side_doors, whoever reported it
+        type: [wifi_open, own_device_hotspot]
+        tags_all: [open, own_network]
+        key: {host: "tag:asset"}
+        reason: the device offers a Wi-Fi without a password
+      - select: finding
+        type: vuln
+        severity: [high, critical]
+        tags_none: [client-only]
+        key: {host: target}
+        bind: {cve: "tag:cve"}
+        reason: matched CVE on the same device
 
   # --- fake access points on the very channel the lab's access point uses: every client
   # there has to receive them, whoever they are aimed at.

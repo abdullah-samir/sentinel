@@ -131,7 +131,8 @@ if [ "$(value private < "$TMP/repo")" = false ]; then
   echo
   log "THIS REPOSITORY IS PUBLIC. Everybody can download the archive, also years from now. What is"
   log "in it lets a stranger sign in to the dashboard without the password, take over the"
-  log "tunnel, join the saved Wi-Fi networks, and read every scan result."
+  log "tunnel, join the saved Wi-Fi networks, and read every scan result and where your devices"
+  log "stand."
   if [ "$YES" -eq 1 ] && [ "$PUBLIC" -eq 0 ]; then
     stop "nothing was uploaded: the repository is public." \
          "Upload it to a private one (SENTINEL_BACKUP_GITHUB=owner/name), or add --public."

@@ -6,7 +6,8 @@
 # MANIFEST/REBUILD.txt inside the archive the same in short.
 #
 # Two sizes: the full one, and --small, which leaves out everything install.sh downloads
-# again. The small one is what deploy/publish-backup.sh uploads.
+# again, and what the radio features noted by themselves. The small one is what
+# deploy/publish-backup.sh uploads.
 #
 # What it holds:
 #   repo/          sentinel.bundle: every commit of every branch, also those never pushed;
@@ -41,8 +42,8 @@ usage() {
 Usage: deploy/backup.sh [--small] [--dry-run] [--no-tools] [--no-feeds]
 
   --small      only what cannot be downloaded again, packed tighter (.tar.zst). Leaves out
-               what --no-tools and --no-feeds do, the leftovers of compiling, and exported
-               assistant sessions. deploy/install.sh downloads the rest
+               what --no-tools and --no-feeds do, the leftovers of compiling, exported
+               assistant sessions, and what the radio features noted by themselves. deploy/install.sh downloads the rest
   --dry-run    only list what would be saved: no archive is written, sudo is never used
   --no-tools   leave out the scanner folders deploy/sentinel.env points at (they can be
                downloaded again; MANIFEST/tools.txt names them)
@@ -292,6 +293,18 @@ others "the git-ignored files" "$STAGE/all-ignored.list" --ignored
 # -wal and -shm belong to a database in use: the copy of it has what is in them.
 SKIP="$SKIP|\.(sqlite3?|db3?|kismet)-(wal|shm|journal)\$"
 grep -zEv "$SKIP" "$STAGE/all-ignored.list" > "$STAGE/ignored.list" || true
+# Of the radio features a small backup has what a person made. What the box noted by itself it
+# learns again. This names what stays, so a new file is left out until somebody adds it here.
+if [ "$SMALL" -eq 1 ]; then
+  mv "$STAGE/ignored.list" "$STAGE/both.list"
+  { grep -zEv '^data/state/(radio|esp_link)/' "$STAGE/both.list" || true
+    grep -zE '^data/state/radio/(settings\.json$|places\.json$|air/)' "$STAGE/both.list" || true
+  } > "$STAGE/ignored.list"
+  if [ -e "$REPO/data/state/radio" ]; then
+    left "what the radio features noted by themselves (new devices, attacks, walks, hours)"
+  fi
+  if [ -e "$REPO/data/state/esp_link" ]; then left "the raw lines of the sensor board"; fi
+fi
 no_tokens "$STAGE/ignored.list"
 # Keep the BUILT firmware image (lives under the excluded .pio/ tree) so the ESP
 # can be re-flashed without a rebuild.
@@ -440,6 +453,9 @@ done
 for f in "$HOME_DIR"/.ssh/id_*; do
   case "$f" in *.pub|*'*') ;; *) left "$f (a private key: make a new one)" ;; esac
 done
+if [ -d "$HOME_DIR/sentinel-board" ]; then
+  left "$HOME_DIR/sentinel-board (a copy of the board's memory: keep it private, on your own computer)"
+fi
 if [ -e "$HOME_DIR/.claude" ]; then left "the Claude sign-in and its conversations"; fi
 
 sect "tunnels (config + credentials — filenames only are shown)"

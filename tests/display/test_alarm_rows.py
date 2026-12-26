@@ -1,0 +1,99 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""An alarm of the radio features on System and Overview: a row that leads to its feature, and
+nothing at all without one."""
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
+
+from core.radio.words import Alarm
+from display import alarms
+from display.gfx import text_width
+from display.model import RadioNow
+from display.pages import Clock, View, compose, discover
+from display.preview_alarms import (AT, ATTACK, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT, door,
+                                    with_radio)
+from tests.display.fakes import MODEL, NOW, Rig
+from tests.display.test_pages import check
+
+CLOCK = Clock(NOW, 0.0)
+PAGES = {p.name: p for p in discover()}
+ALL = (ATTACK, JAM, DOOR)
+
+
+def names(page, m):
+    return [b.name for b in PAGES[page].blocks(m, CLOCK)]
+
+
+@pytest.mark.parametrize("page", ["system", "overview"])
+def test_without_an_alarm_the_page_is_as_it_was(page):
+    draw = lambda m: compose(PAGES[page], m, CLOCK, View()).img.tobytes()       # noqa: E731
+    assert draw(with_radio(MODEL)) == draw(MODEL)
+    assert not any(n.startswith("alarm") for n in names(page, with_radio(MODEL)))
+
+
+def test_system_has_the_two_most_urgent_first_and_overview_one():
+    m = with_radio(MODEL, *ALL)
+    assert names("system", m)[:3] == ["alarm-attack", "alarm-jam", "pages"]
+    assert names("overview", m)[:2] == ["alarm-attack", "scan"]
+    both = replace(with_radio(MODEL, ATTACK), stuck=(13,))
+    assert names("system", both)[:2] == ["stuck", "alarm-attack"]
+
+
+def test_overview_has_no_row_for_what_is_only_amber():
+    for change, board in ((SECOND, None), (SILENT, QUIET)):
+        m = with_radio(MODEL, change, board=board)
+        assert names("overview", m)[0] == "scan"
+        assert names("system", m)[0].startswith("alarm-")
+
+
+@pytest.mark.parametrize("change, board, sheet", [
+    (ATTACK, None, "proof"), (JAM, None, "jam"), (DOOR, None, "doors"), (SECOND, None, "proof"),
+    (SILENT, QUIET, "guard")])
+def test_ok_opens_the_feature_and_left_leads_back(config, change, board, sheet):
+    rig = Rig(config, with_radio(MODEL, change, board=board)).begin().go("system")
+    row = next(b.name for b in rig.app.page.blocks(rig.app.model(), CLOCK)
+               if b.name.startswith("alarm"))
+    rig.app._shown().focus = row
+    rig.tap("ok")
+    assert rig.app.overlay.part.key == sheet
+    rig.tap("left")
+    assert rig.app.overlay is None and rig.app.page.name == "system"
+    assert rig.app._shown().focus == row
+
+
+def test_overview_opens_the_alarm_and_afterwards_the_menu_again(config):
+    rig = Rig(config, with_radio(MODEL, ATTACK)).begin().go("overview")
+    rig.tap("ok")
+    assert rig.app.overlay.part.key == "proof"
+    rig.tap("left")
+    rig.facts_are(radio=RadioNow())                     # it is over while its row is highlighted
+    rig.tap("ok")
+    assert rig.overlay == "Menu"
+
+
+def test_every_word_fits_and_every_name_is_drawn_inside_the_row():
+    for said in alarms.SHORT.values():
+        assert text_width(said, "strong", 11) <= 86 and text_width(said, "strong", 12) <= 96
+    for name in (LONG, "شبكة 😀 <b>", ""):
+        for page in ("system", "overview"):
+            m = with_radio(MODEL, {"doors": {"doors": [door(name)]}})
+            check(compose(PAGES[page], m, CLOCK, View()))
+
+
+def test_the_time_below_it():
+    def alarm(since, until=None, kind="attack", name=""):
+        return Alarm("proof", kind, "bad", "x", name, since, until)
+    now = datetime.fromtimestamp(AT, timezone.utc)
+    assert alarms.when(alarm(AT - 300), now) == "since 14:02"
+    assert alarms.when(alarm(AT - 900, AT - 300), now) == "at 14:02"
+    assert alarms.when(alarm(AT - 86400 * 2), now) == "since Thu 14:07"
+    assert alarms.when(alarm(0.0), now) == "" == alarms.when(alarm(1e300), now)
+    assert alarms.when(alarm(AT, kind="door", name="lamp"), now) == "lamp"
+
+
+def test_the_alarms_that_were_over_say_when():
+    row = next(b for b in PAGES["system"].blocks(with_radio(MODEL, OVER), CLOCK))
+    assert row.name == "alarm-attack" and row.height == 31

@@ -37,6 +37,8 @@ from urllib.parse import quote
 from core import baseline, device_names, topology_roles, vantage
 from core.device_kinds import (GROUPS, KINDS, called, describe, group_of, in_sentence, judge,
                                short_name)
+from core.radio import places, record
+from core.radio.protocol import whole
 from core.schema import (NO_TIME, SEVERITY_RANK, coerce_severity, host_assets, id_moment,
                          run_end, run_order, valid_run_id, workflow_title)
 from dashboard.state import is_running
@@ -287,6 +289,7 @@ def _device(ip: str, asset: dict, role: str = "endpoint", given: Optional[Dict[s
         "href": _href(key),
         "found": True,          # the scan saw it (else it is drawn from what else is known)
         "elsewhere": False,     # on another network than the router
+        "place": "",            # where the owner found it: see _put_places
         **more,
     }
 
@@ -575,7 +578,9 @@ def _changes(run: dict, before: dict, rows: Dict[str, dict], own: set,
         if h.get("probed_directly"):
             said = ("Not seen in this scan. It was asked directly and did not answer; it may be "
                     "switched off, asleep or out of reach.")
-        if h.get("heard_on_wifi"):
+        if h.get("own_hotspot"):
+            said = "Not seen in this scan. It has opened its own hotspot."
+        elif h.get("heard_on_wifi"):
             said += " Its Wi-Fi radio was heard, so it is probably near."
         ghost.update(change={"state": "missing", "notes": [said], "alarm": "",
                              "opened": [], "closed": []},
@@ -895,6 +900,11 @@ def _notes(run: dict, assets: List[dict], rows: List[dict], drawn: Iterable[str]
     if outside:
         out.append(f"{_count(len(outside), 'address', 'addresses')} outside the scanned network "
                    "turned up in its traffic; these are not devices of this network.")
+    unknown = record.of(run).get("rollcall", {}).get("unknown")
+    n = whole(unknown.get("n")) if isinstance(unknown, dict) else None
+    if n:
+        out.append(f"{_count(n, 'unknown device was', 'unknown devices were')} heard on your Wi-Fi "
+                   f"but did not answer, so {'it is' if n == 1 else 'they are'} not drawn.")
     if dropped:
         out.append(f"{dropped} more devices are not drawn here. The asset page lists all of them.")
     return out
@@ -911,7 +921,8 @@ _EMPTY = {
     "unreadable": ("This scan cannot be read", "Its result file is damaged. Other scans are not "
                                                "affected; choose one from the list."),
     "radio": ("This scan has no network devices", "It only listened to radio. Wi-Fi stations and "
-              "access points have no address on this network, so there is nothing to draw."),
+              "access points have no address on this network, so there is nothing to draw. "
+              "What it heard is in its report."),
     "unfinished": ("No devices yet", "This scan has not finished. Devices appear here as soon as "
                                      "it finds them."),
     "cut": ("This scan did not finish", "It ended before it found any device. Choose another one "
@@ -1096,9 +1107,20 @@ def _choose(files: List[tuple], results: Path, ref: str,
     return (last, "", "") if _files.head(*last)["run_id"] else (None, "", "unreadable")
 
 
-def with_keys(data: dict, devices: Iterable[dict], given: Dict[str, str]) -> dict:
+def _put_places(data: dict, stands: Dict[str, dict]) -> dict:
+    """The same map with the place of each device (``core.radio.places``), by its key."""
+    def placed(rows: List[dict]) -> List[dict]:
+        return [{**r, "place": _dict(stands.get(r["key"].lower())).get("place", "")} for r in rows]
+
+    changes = data["changes"]
+    return {**data, "hosts": placed(data["hosts"]), "extra": placed(data["extra"]),
+            "changes": {**changes, "missing": placed(changes["missing"])}}
+
+
+def with_keys(data: dict, devices: Iterable[dict], given: Dict[str, str],
+              stands: Optional[Dict[str, dict]] = None) -> dict:
     """The same map with the keys and links of the asset inventory (``devices``: its hosts),
-    and with the owner's name (``given``) for the device behind that key. They differ where a
+    and with the owner's name (``given``) and place (``stands``) for the device behind that key. They differ where a
     scan recorded no hardware address: whose address it was at the time is something the
     inventory knows from the other scans."""
     at = {(h["run_id"], h["ip"]): d["key"] for d in devices for h in d["history"]}
@@ -1117,8 +1139,10 @@ def with_keys(data: dict, devices: Iterable[dict], given: Dict[str, str]) -> dic
         return out
 
     changes = data["changes"]
-    return {**data, "hosts": linked(data["hosts"], data["run"]),
-            "changes": {**changes, "missing": linked(changes["missing"], changes["compared"])}}
+    return _put_places({
+        **data, "hosts": linked(data["hosts"], data["run"]),
+        "changes": {**changes, "missing": linked(changes["missing"], changes["compared"])}},
+        stands or {})
 
 
 def choices(rows: Iterable[dict], chosen: str = "", most: int = 50) -> List[dict]:
@@ -1152,11 +1176,14 @@ def payload(config, ref: str = "latest", scanner_ips: Iterable = frozenset(),
             before, older, probed = (_previous(run, chosen, files)
                                      if _files.fact(*chosen)["devices"] else (None, [], False))
             given, running = device_names.load(config), _is_running(run, active)
+            stands = places.places(config)
             key = (chosen, before, tuple(older), note, running, frozenset(scanner_ips or ()),
-                   tuple(sorted(given.items())))
+                   tuple(sorted(given.items())),
+                   tuple(sorted((k, v["place"]) for k, v in stands.items())))
             if key not in _files.maps:
                 data = build(run, _files.load(*before) if before else None, scanner_ips, given,
                              (_files.load(*f) for f in _usable(older, probed)), running)
+                data = _put_places(data, stands)
                 if note:
                     data["notes"].insert(0, note)
                 _files.maps[key] = data

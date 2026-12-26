@@ -27,6 +27,7 @@ from typing import Tuple
 
 from core import mgmt_ap, provisioning, provisioning_net
 from core.readiness import active_run, ask_to_stop
+from core.radio import NAMES as FEATURES
 from core.state import default_route_iface
 from dashboard import provisioning_discovery as discovery
 from display.gfx import NBSP, fit
@@ -127,6 +128,11 @@ def question(which: str, m: Model) -> Question:
     if missing:                                 # the checks would refuse it
         return Question(which, True, (missing, WHERE), blocked=True)
     text = _on_text(which, h, m)
+    lent = m.radio.brief.get("lent")
+    if h.adapter_note and lent and not _service_gap(m, which):      # it comes back by itself
+        return Question(which, True, (), warning=(          # no room for more
+            f"The USB adapter is lent to {FEATURES.get(str(lent), 'a radio feature')} now. It gives "
+            "it back for the hotspot, which can take half a minute."))
     if h.adapter_note:                          # in monitor mode: something listens with it
         return Question(which, True, text[:1], warning=(
             f"{h.adapter} is {h.adapter_note} now, so this may be refused."))

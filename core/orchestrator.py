@@ -52,13 +52,15 @@ from core.baseline import run_baseline
 from core.correlate import CorrelationConfigError, run_correlation
 from core.correlate import load_rules as load_correlation_rules
 from core.notify import run_alerts
+from core.radio import record
 from core.events import EventBus
 from core.gating import target_scope_error
 from core.hardware import build_hardware
 from core.hostdisc import AddressHold
 from core.kb import KnowledgeBase, RunKB, StepOutput, facts_from_step
 from core.findings import finding_class, severity_counts
-from core.schema import RunResult, Severity, make_run_id, utcnow_iso, valid_run_id
+from core.schema import (RunResult, Severity, make_run_id, moment, utcnow_iso,
+                         valid_run_id)
 from core.scope import connected_networks, in_scope, mistyped_address, unread_limit
 from core.store import NotSaved, Store
 from core.enrichment import (SWITCHED_OFF, EnrichmentOptions, legacy_options, option_notes,
@@ -353,7 +355,12 @@ def _resource_stop(config) -> str:
 def _empty_run_reason(run, scope) -> str:
     """When a run produced no assets and only info-level findings (skips/notes),
     explain why so the report can state it plainly. '' when the run found
-    something substantive."""
+    something substantive. A run that asked nobody and only listened did its work when a radio
+    really heard for some time, also when there was nothing to report."""
+    stats = getattr(run, "stats", None) or {}
+    steps = {s.get("module") for s in stats.get("steps") or () if isinstance(s, dict)}
+    if "red.recon_nmap" not in steps and record.heard({"stats": stats}):
+        return ""
     assets = getattr(run, "assets", None) or []
     findings = getattr(run, "findings", None) or []
     substantive = [f for f in findings
@@ -371,6 +378,18 @@ def _empty_run_reason(run, scope) -> str:
                 "absent) — install them and re-run")
     return ("nothing assessed: no live, in-scope hosts responded within the "
             f"declared scope {scope}")
+
+
+def _note_disturbance(store: Store, config, rows: List[dict]) -> None:
+    """Keep what the jamming alarm noticed during this run, when no step has done so. Reads two
+    small files; without a disturbance the run stays as it is."""
+    if getattr(config, "radio_enabled", True) is False \
+            or "jam" in record.of({"stats": store.run.stats}):
+        return
+    from core.radio import jam_run
+    began, now = moment(store.run.started_at), time.time()
+    if 0 < began <= now and jam_run.spells(config, began, now):
+        record.put(store, "jam", {**jam_run.during(config, began, now, rows), "noted": True})
 
 
 # --------------------------------------------------------------------------- #
@@ -1442,7 +1461,14 @@ def _run_workflow(workflow: str, target: Optional[str], config: Config, authoriz
         except Exception as e:  # noqa: BLE001 — a note about the data can't kill a run
             log.error("the age of the downloaded data was not recorded: %s", e)
 
-        # 6a2. L6 credentialed checks: the max profile asks for them, and no module has any.
+        # 6a2. was the radio disturbed meanwhile? Said in every run, also in one without the
+        # step for it: then a device that is missing may only have been cut off.
+        try:
+            _note_disturbance(store, config, rows)
+        except Exception as e:  # noqa: BLE001 — a note about the radio can't kill a run
+            log.error("whether the radio was disturbed was not recorded: %s", e)
+
+        # 6a3. L6 credentialed checks: the max profile asks for them, and no module has any.
         if getattr(options, "credentialed", False):
             store.add_finding(
                 module="orchestrator", type="module_status", severity=Severity.INFO,

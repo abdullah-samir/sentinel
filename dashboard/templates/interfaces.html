@@ -38,7 +38,7 @@
         <td data-label="Reservation">
           {% if i.busy %}
             <span class="pill" style="background:#1d2a1e;color:#2DD4BF">busy</span>
-            <span class="muted">in use by {{ i.holder }}</span>
+            <span class="muted">in use by {{ i.holder }}{% if i.lent %}, gives it back when a scan starts{% endif %}</span>
           {% else %}
             <span class="pill" style="background:#1a2232;color:#8B98AB">free</span>
           {% endif %}
@@ -90,7 +90,7 @@
       <div class="muted" style="font-size:12px;margin-top:8px">No Wi-Fi interfaces present.</div>
     {% endif %}
 
-    {% set busy_ifaces = panel.interfaces | selectattr('busy') | list %}
+    {% set busy_ifaces = panel.interfaces | selectattr('busy') | rejectattr('lent') | list %}
     <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
       <div style="font-weight:600;font-size:13px;margin-bottom:6px">Force-release a stuck reservation</div>
       <p class="muted" style="font-size:12px;margin:0 0 8px">
@@ -192,7 +192,7 @@
       res.appendChild(pill("busy", "#1d2a1e", "#2DD4BF"));
       var m = document.createElement("span");
       m.className = "muted";
-      m.textContent = " in use by " + (i.holder || "a run");
+      m.textContent = " in use by " + (i.holder || "a run") + (i.lent ? ", gives it back when a scan starts" : "");
       res.appendChild(m);
     } else {
       res.appendChild(pill("free", "#1a2232", "#8B98AB"));

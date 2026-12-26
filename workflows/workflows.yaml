@@ -1,6 +1,8 @@
 # Sentinel workflows — data, not code. Each workflow is an ordered list of
 # module names (the list IS the execution order). Compose from any role.
 # `description` is the plain line on its card in the launcher, `profile` its depth.
+# `without_radio` is the description when the radio features are off (SENTINEL_RADIO=0): then
+# their seven steps, and the two workflows at the end, are left out (core/workflows.py).
 #
 # Phase 0 ships only the three template modules. Add more workflows here as
 # modules land (e.g. wireless_check once red.wifi_scan + ml.detector_deauth exist).
@@ -34,10 +36,17 @@ esp_monitor:
 # On a single monitor adapter the Wi-Fi step sequences through the interface
 # registry; a step whose hardware/interface is busy or absent is reported as
 # skipped (with a reason), never silently dropped. Adding a step is data, here.
+#
+# The radio steps stand in the same order everywhere. The guard comes right after recon: it
+# needs the run's hosts to know who is new. After the steps that listen: reach first (it notes
+# where the box stands), ears before air and jam (is a sweep to be believed?), roll call after
+# all ears, side doors last ("asked once more, silent" is its strongest sign).
 full_audit:
   description: "Deep network scan with all follow-up checks, then Wi-Fi, a traffic capture and the ESP32 sensor."
   profile: paranoid
-  steps: [red.recon_nmap, red.wifi_scan, blue.capture_tshark, blue.esp_sensor]
+  steps: [red.recon_nmap, blue.radio_guard, red.wifi_scan, blue.capture_tshark, blue.esp_sensor,
+          blue.reach_test, blue.ear_check, ml.air_recogniser, blue.jam_check, blue.roll_call,
+          blue.side_doors]
 
 # Web audit (Scan Engine v2, Phase P2) — recon finds services, then the detection
 # engine runs read-only TLS/HTTP templates against them. A direct demo of the
@@ -56,9 +65,11 @@ web_audit:
 # time), ranked KEV -> EPSS -> CVSS. With triggers on (default) any recon workflow
 # already chains into vuln_match; this is the explicit end-to-end demo.
 vuln_audit:
-  description: "Finds hosts and services, checks the web ones and matches versions with known vulnerabilities."
+  description: "Finds hosts, services and web pages, matches known vulnerabilities, and names silent devices."
+  without_radio: "Finds hosts and services, checks the web ones and matches versions with known vulnerabilities."
   profile: deep
-  steps: [red.recon_nmap, red.detect, blue.vuln_match]
+  # Roll call comes early here: a silent device that answers late is then checked like any other.
+  steps: [red.recon_nmap, blue.radio_guard, blue.roll_call, red.detect, blue.vuln_match]
 
 # Passive intel (Scan Engine v3, S1) — Zeek observes a pcap or a bounded live
 # capture on the default interface (read-only, never transmits) and emits
@@ -101,18 +112,23 @@ deep_assessment:
 # intel + Suricata IDS + a bounded wired capture, all observe-only. Active
 # follow-ups on anything observed stay scope-locked (fail-closed).
 watch:
-  description: "Listens with Zeek, Suricata and a traffic capture. Follow-up scans only reach hosts in your scope."
+  description: "Listens with Zeek, Suricata, a capture and the radio guard. Follow-up scans only reach hosts in your scope."
+  without_radio: "Listens with Zeek, Suricata and a traffic capture. Follow-up scans only reach hosts in your scope."
   profile: standard
-  steps: [blue.passive_intel, blue.ids_monitor, blue.capture_tshark]
+  steps: [blue.radio_guard, blue.passive_intel, blue.ids_monitor, blue.capture_tshark,
+          blue.jam_check]
 
 # Wireless survey (Scan Engine L1) — the "survey wireless" goal. Observe-only
 # radio: Kismet on a capability-detected monitor adapter (never the uplink),
 # an adapter Wi-Fi scan, and the ESP sensor. Serialized via the interface
 # registry; a busy/absent adapter is skipped with a reason.
 wireless_survey:
-  description: "Listens to Wi-Fi and other 2.4 GHz radio with Kismet, the USB adapter and the ESP32 sensor."
+  description: "Listens to Wi-Fi and 2.4 GHz radio, says how well each ear heard, and finds hotspots of your own devices."
+  without_radio: "Listens to Wi-Fi and other 2.4 GHz radio with Kismet, the USB adapter and the ESP32 sensor."
   profile: standard
-  steps: [blue.kismet_monitor, red.wifi_scan, blue.esp_sensor]
+  steps: [blue.radio_guard, blue.kismet_monitor, red.wifi_scan, blue.esp_sensor,
+          blue.reach_test, blue.ear_check, ml.air_recogniser, blue.jam_check, blue.roll_call,
+          blue.side_doors]
 
 # Everything / full_spectrum (Scan Engine L6) — the "everything" goal at MAXIMUM
 # strength. Every module runs SEQUENTIALLY (one at a time — no simultaneous
@@ -123,7 +139,7 @@ wireless_survey:
 # host only they saw is scanned in one batch right after recon. device_enrich is
 # offline and instant, so it comes first after recon; versions (nse_enum) come before
 # CVE matching; the capture (the whole scope's traffic) comes near the end. The ESP sensor
-# is last: through the dashboard it reports what it heard since the scan began, and only
+# comes after it: through the dashboard it reports what it heard since the scan began, and only
 # after the Wi-Fi scan can it tell the lab's access points from the neighbours'.
 # A module that is a step here is not also triggered per host. Everything
 # chains through the KB -> enrichment loop -> correlation into ONE unified
@@ -135,7 +151,23 @@ wireless_survey:
 full_spectrum:
   description: "Runs every module, one after the other, until nothing new turns up. The longest scan."
   profile: max
-  steps: [blue.passive_intel, blue.ids_monitor, red.recon_nmap,
+  steps: [blue.passive_intel, blue.ids_monitor, red.recon_nmap, blue.radio_guard,
           blue.device_enrich, red.detect, red.nse_enum, red.vhost_enum,
           blue.vuln_match, red.cve_verify, blue.kismet_monitor,
-          red.wifi_scan, blue.capture_tshark, blue.esp_sensor]
+          red.wifi_scan, blue.capture_tshark, blue.esp_sensor,
+          blue.reach_test, blue.ear_check, ml.air_recogniser, blue.jam_check,
+          blue.roll_call, blue.side_doors]
+
+# Roll call — two lists held against each other: who answers, and who is heard on the own
+# Wi-Fi. Recon only at depth quick: this asks who is there, not what is open.
+roll_call:
+  description: "Listens to your Wi-Fi, asks who is here, and compares the two lists."
+  profile: quick
+  steps: [blue.kismet_monitor, red.wifi_scan, red.recon_nmap, blue.roll_call]
+
+# Radio check — everything the box can tell by listening alone. It needs no target, asks no
+# device, and does not use the USB adapter, so it takes about a minute.
+radio_check:
+  description: "Only listens, about a minute: what the sensor board heard, how well it hears, what sends on 2.4 GHz."
+  steps: [blue.radio_guard, blue.esp_sensor, blue.reach_test, blue.ear_check,
+          ml.air_recogniser, blue.jam_check]

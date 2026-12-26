@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Deque, Dict, Optional, Tuple
 
 from core.device_match import device_count
-from core.goals import GOALS
+from core.goals import GOALS, describe
 from core.schema import workflow_title
 from core.scope import this_network
 from core.workflows import depth_for, load_workflows, steps_for
@@ -34,6 +34,7 @@ log = logging.getLogger("sentinel.panel.facts")
 # dashboard has a sentence. What they do is said in the dashboard's words.
 ICONS = {"assess": "shield", "watch": "eye", "wireless": "wifi", "quick": "radar",
          "everything": "bolt"}
+SIGNS = {"radio_check": "broadcast", "roll_call": "list"}      # of the others, else "play"
 HEARS = ("blue.passive_intel", "blue.ids_monitor")      # what they hear in scope is scanned
 
 LOG_TAIL = 64 * 1024                        # as much of the log is read when it is opened
@@ -64,10 +65,10 @@ def read_presets(facts: Facts) -> dict:
                       any(s in LISTENERS for s in steps), goal, where)
 
     goals = [g for g in GOALS.values() if g.workflow in workflows]
-    out = [preset(g.key, TITLES.get(g.workflow, g.title), g.description, ICONS.get(
+    out = [preset(g.key, TITLES.get(g.workflow, g.title), describe(g, config), ICONS.get(
         g.key, "radar"), g.workflow, g.profile, True) for g in goals]
     taken = {g.workflow for g in goals}
-    out += [preset(name, workflow_title(name), told.get(name, ""), "play", name,
+    out += [preset(name, workflow_title(name), told.get(name, ""), SIGNS.get(name, "play"), name,
                    depth_for(config, name), False)
             for name in workflows if name not in taken and steps_for(config, name)]
     return {"presets": tuple(out)}

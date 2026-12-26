@@ -153,7 +153,7 @@ def _mock_live(monkeypatch, *, run_cmd_calls):
     monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
     monkeypatch.setattr(km, "detect_adapter", lambda cfg: "wlan1mon")
     monkeypatch.setattr(km, "interface_safety_check",
-                        lambda iface, run_id=None, reg=None, config=None: (True, ""))
+                        lambda iface, **_more: (True, ""))
 
     def fake_run_cmd(args, timeout=10):
         run_cmd_calls.append(args)

@@ -79,3 +79,44 @@ def test_a_cve_fix_names_the_product_once_or_not_at_all():
     assert text.startswith("Upgrade the affected software") and "affects" not in risk
     assert risk == "It may be exploitable while unpatched."
     assert fix("kev")[1].startswith("It is on CISA's Known-Exploited list")
+
+
+# --- the radio features ------------------------------------------------------------------
+def test_every_radio_finding_has_an_advice_or_is_only_a_note():
+    """Read from the modules, so that a new finding type cannot be forgotten here."""
+    import re
+    from pathlib import Path
+
+    import core
+    from core.findings import finding_class
+    from core.radio import STEPS
+    root, seen = Path(core.__file__).parents[1] / "plugins", set()
+    for step in STEPS:
+        code = (root / (step.replace(".", "/") + ".py")).read_text()
+        seen |= set(re.findall(r'type="(\w+)"', code))
+        seen |= set(re.findall(r'_add\(ctx, "(\w+)"', code))
+    assert {"radio_new_device", "radio_attack", "radio_jam", "own_device_hotspot",
+            "radio_air_disturber", "radio_weak_spot", "radio_hearing", "radio_guard_gap",
+            "radio_missing_in_scan"} <= seen
+    for ftype in sorted(seen):
+        f = _f(ftype, "low", tags=["radio", "wireless"])
+        if finding_class(f) == "notice":
+            assert remediation_for(f) is None, ftype
+        else:
+            assert remediation_for(f)["fix"] and remediation_for(f)["risk"], ftype
+
+
+def test_disconnect_alarms_get_the_advice_that_fits_their_sender():
+    for ftype in ("deauth_flood_src", "deauth_flood_aggregate", "wireless_alert"):
+        own = remediation_for(_f(ftype, "info", tags=["deauth:own"]))
+        forged = remediation_for(_f(ftype, tags=["deauth:forged"]))
+        assert "Nothing has to be done" in own["fix"] and "802.11w" in forged["fix"]
+        assert "transmitter" not in own["fix"] + forged["fix"]
+        assert remediation_for(_f(ftype, tags=["deauth:unclear"])) == remediation_for(_f(ftype))
+    assert remediation_for(_f("evil_twin", tags=["deauth:own"])) == remediation_for(
+        _f("evil_twin"))
+
+
+def test_the_advice_that_the_radio_guard_brings_wins():
+    f = {**_f("radio_new_device"), "detail": "It is new.\nRemediation: Look at its label."}
+    assert remediation_for(f)["fix"] == "Look at its label."

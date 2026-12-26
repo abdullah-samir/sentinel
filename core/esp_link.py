@@ -16,6 +16,10 @@ importing ``dashboard`` or the other way round. Everything lives in
   ``requests/<id>.json``                 a run asks for one command
   ``results/<id>.json``                  the bridge's answer
 
+The frames that the radio features read at once and nobody needs later (``PASSING``) are not
+recorded, and neither are the sweeps of a live picture (:meth:`LinkPublisher.ask`): one a
+second would push everything else out of the record within the hour.
+
 **Command safety.** A command that reaches the device through this module is one of the
 four that only listen or report (``PASSIVE_COMMANDS``). :func:`validate_command` is
 applied by the client before asking and again by the bridge before writing, so a file
@@ -72,10 +76,15 @@ LEFTOVER_AGE = 180.0               # unclaimed answers and strays are deleted af
 MAX_COMMAND_TIMEOUT = 120.0
 _ID_RE = re.compile(r"[0-9]{13}-[0-9a-f]{8}")
 
+# Frames of the radio addition (core/radio/protocol.py) that are never recorded: they come
+# often, and the roster names the devices of the neighbours too.
+PASSING = frozenset({"wifi_roster", "guard_count", "guard_beacons", "guard_proof",
+                     "guard_track", "guard_motion"})
+
 # Frame kinds whose latest instance is kept in the snapshot.
 LATEST_KINDS = ("heartbeat", "detection", "scan_result", "search_result", "status_result",
                 "diag_result", "selftest_result", "config_result", "ctrl_result", "info",
-                "boot")
+                "boot", "guard_status")
 SNAPSHOT_MAX_BYTES = (len(LATEST_KINDS) + 1) * FRAME_MAX_BYTES
 
 
@@ -282,17 +291,20 @@ class LinkPublisher:
             self._seq += 1
             self._counts["frames"] += 1
             self._last_frame_at = now
-            self._dirty = True
             kind = frame.get("t")
+            if kind in PASSING:
+                return
+            self._dirty = self._dirty or not self.is_quiet(frame)
             if kind == "heartbeat":
                 self._last_heartbeat_at = now
             line = self._guard(_line, Record(now, self._seq, frame))
             if not line or len(line) > FRAME_MAX_BYTES:
                 self._counts["oversized"] += 1
                 return
-            if kind in LATEST_KINDS:
-                self._latest[kind] = {"at": now, "seq": self._seq, "frame": frame}
-            self._guard(self._spool, now, line, kind)
+            if not self.is_quiet(frame):
+                if kind in LATEST_KINDS:
+                    self._latest[kind] = {"at": now, "seq": self._seq, "frame": frame}
+                self._guard(self._spool, now, line, kind)
             self._guard(self._match_pending, now, frame)
 
     def noise(self) -> None:
@@ -333,6 +345,33 @@ class LinkPublisher:
             self._detail = "the bridge was stopped"
             if owned and not self._guard(self._other_bridge_live):
                 self._guard(self._write_snapshot, True, False)
+
+    def ask(self, command: str, done: Callable[[bool, str, Optional[dict]], None]) -> bool:
+        """One of the passive commands for somebody in this very process (the radio features):
+        no files, and the answer is not recorded. ``done(ok, words, frame)`` follows on the
+        reader's thread and must return at once. False when another question is open or the
+        port is closed; then it is not called."""
+        try:
+            command = validate_command(command)
+        except CommandRejected:
+            return False
+        with self._lock:
+            if not self._connected or self._pending is not None or not self._send(command):
+                return False
+            self._counts["commands_sent"] += 1
+            limit = self._mono() + command_timeout(command)
+            self._pending = {"id": "", "cmd": command, "deadline": limit, "limit": limit,
+                             "quiet": True, "done": done}
+            return True
+
+    def is_quiet(self, frame: dict, acks: bool = False) -> bool:
+        """Is this the answer to a question that asked not to be recorded (or, with ``acks``,
+        its acknowledgement, after which the control page would ask the board again)?"""
+        with self._lock:
+            if not self._pending or not self._pending["quiet"]:
+                return False
+            return answers(frame, self._pending["cmd"]) == "result" or (
+                acks and frame.get("t") == "ack")
 
     # --- internals (called with the lock held) ------------------------------
     def _guard(self, fn, *args):
@@ -418,7 +457,8 @@ class LinkPublisher:
             self._counts["commands_sent"] += 1
             log.info("esp link: sent %r for %s", command, str(request.get("by") or "a run")[:80])
             limit = self._mono() + command_timeout(command)
-            self._pending = {"id": rid, "cmd": command, "deadline": limit, "limit": limit}
+            self._pending = {"id": rid, "cmd": command, "deadline": limit, "limit": limit,
+                             "quiet": False}
             return
 
     def _match_pending(self, now: float, frame: dict) -> None:
@@ -439,7 +479,11 @@ class LinkPublisher:
     def _answer_pending(self, ok: bool, status: str, detail: str,
                         extra: Optional[dict] = None) -> None:
         pending, self._pending = self._pending, None
-        if pending is not None:
+        if pending is None:
+            return
+        if "done" in pending:
+            pending["done"](ok, detail or status, (extra or {}).get("frame"))
+        else:
             self._answer(pending["id"], pending["cmd"], ok, status, detail, extra)
 
     def _answer(self, rid: str, command: str, ok: bool, status: str, detail: str,

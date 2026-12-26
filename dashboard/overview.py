@@ -56,6 +56,7 @@ def _look(devices: List[dict], findings: Dict[str, list]) -> List[dict]:
                          key=lambda f: -SEVERITY_RANK.get(f.get("severity"), 0))
         wrong = list(dict.fromkeys(f["words"] for f in serious if f.get("words")))
         out.append({"title": d["title"], "ip": d["ip"], "href": d["href"], "icon": d["icon"],
+                    "key": d["key"], "place": d.get("place", ""),
                     "group": d["group"], "worst": d["worst"], "count": len(wrong),
                     "wrong": wrong[:2], "more": max(0, len(wrong) - 2)})
     return sorted(out, key=lambda d: (-SEVERITY_RANK.get(d["worst"], 0), -d["count"]))

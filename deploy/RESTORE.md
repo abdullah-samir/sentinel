@@ -97,7 +97,7 @@ use. *Everything* also brings the tools for use by hand and all other programs o
 | `exploitdb` | Exploit-DB: says offline whether an exploit for a CVE is public | 75 MB | recommended |
 | `wifi` | Driver for the TP-Link WN722N v2/v3 Wi-Fi adapter (compiled here) | 100 MB | yes with a TP-Link WN722N v2/v3, else no |
 | `pentest` | Wi-Fi and password tools for use by hand: hashcat, bettercap, airgeddon, BeEF, ... | 205 MB | no |
-| `esp32` | PlatformIO and esptool: only to write the ESP32 sensor's program to it, or to change it | 30 MB | no: the sensor also works without |
+| `esp32` | PlatformIO and esptool: only to write the ESP32 sensor's program to it, to change it, or to add the radio addition | 30 MB | no: the sensor also works without |
 | `claude` | Claude Code, the assistant the project is maintained with (needs an account) | 345 MB | no |
 | `tailscale` | Tailscale: reach the Pi from anywhere over a private network (needs an account) | 38 MB | no |
 | `cloudflared` | Cloudflare tunnel: the dashboard at its public address (from the backup) | 40 MB | yes for the public address |
@@ -213,6 +213,11 @@ Copy that one to another computer.
   warns once: `ssh-keygen -R <name or address of the Pi>`, then connect again.
 - Sign-ins: GitHub, Claude and its conversations, Tailscale, Raspberry Pi Connect.
 - In a small one: what `install.sh` downloads. `MANIFEST/left-out.txt` in the archive lists it.
+- In a small one also: what the [radio features](RADIO.md) noted by themselves (which device was new
+  when, attacks, walks through the rooms, hours). The switches, the places of your devices and what
+  you taught the live picture are in it.
+- The folder `~/sentinel-board`: the copy of your radio board, and the way back from the radio
+  addition. Copy it to your own computer yourself.
 - Logs of the system, and changes in other working copies that were in no commit.
 
 ---
@@ -346,6 +351,8 @@ chmod 600 /home/sentinel/sentinel/data/dashboard.json \
           /home/sentinel/sentinel/data/dashboard_settings.json 2>/dev/null || true
 chmod 700 /home/sentinel/sentinel/data/state 2>/dev/null || true
 chmod 600 /home/sentinel/sentinel/data/state/*.json 2>/dev/null || true   # provisioning.json, mgmt_ap.json (PSKs)
+chmod 700 /home/sentinel/sentinel/data/state/radio 2>/dev/null || true
+chmod 600 /home/sentinel/sentinel/data/state/radio/*.json* 2>/dev/null || true   # who and what the box heard
 chmod 600 /home/sentinel/sentinel/esp32/config.h 2>/dev/null || true
 ```
 
@@ -452,7 +459,10 @@ sudo apt install -y pipx && pipx install esptool
   "$A/repo-ignored/esp32/.pio/build/esp32-s3-devkitc-1/firmware.bin"
 ```
 A new, empty board also needs what goes before the program. That comes with a build from source
-(`esp32/config.h` was restored in step 5):
+(`esp32/config.h` was restored in step 5). Take it as well when the
+[radio addition](esp-guard/README.md) was on this board: the line above is not enough then, because
+the board may go on with the program in its second place. The build sets that right; add the addition
+again afterwards.
 ```bash
 pipx install platformio
 cd /home/sentinel/sentinel/esp32 && ~/.local/bin/pio run -t upload
@@ -483,6 +493,8 @@ if [ -s "$A/repo/uncommitted.patch" ]; then git apply "$A/repo/uncommitted.patch
 cp -a "$A/repo/untracked/." .
 cp -a "$A/repo-ignored/." .                      # secrets, state, run history back
 chmod 600 data/dashboard.json deploy/sentinel.env data/state/*.json esp32/config.h 2>/dev/null || true
+chmod 700 data/state/radio 2>/dev/null || true
+chmod 600 data/state/radio/*.json* 2>/dev/null || true
 ```
 ```bash
 . venv/bin/activate && pip install -e .          # in case deps changed

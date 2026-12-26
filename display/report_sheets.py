@@ -10,13 +10,14 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from display import facts_report, parts, scan_setup
+from core.radio import NAMES
+from display import facts_report, parts, radio_parts, scan_setup
 from display import widgets as w
 from display.gfx import (CARD, CYAN, DANGER, DIM, INK, MUTED, OK, WARN, Canvas, Colour, choose,
                          fit, grade_colour, mix, severity_colour, text_width, wrap)
-from display.model import Device, Issue, Model, Report, Scan
-from display.pages import GAP, Block, Clock, Look
-from display.sheets import Sheet
+from display.model import Device, Issue, Model, RadioNote, RadioNow, Report, Scan
+from display.pages import GAP, Block, Clock, Look, text_rows
+from display.sheets import Sheet, Text
 from display.words import ago, duration, few
 
 MEANING = {"A": "No risks found", "B": "Small things only", "C": "Worth a look",
@@ -99,7 +100,41 @@ def results(r: Report, clock: Clock, *, past: bool = False) -> List[Block]:
         out.append(parts.text("fine", "The devices were not checked for problems.", sign="eye")
                    if r.devices and s.grade not in MEANING else
                    parts.text("fine", "Nothing that needs attention.", sign="check", colour=OK))
-    return out + _aside(r) + [_about(r, clock, past)]
+    return out + _radio(r) + _aside(r) + [_about(r, clock, past)]
+
+
+def _radio(r: Report) -> List[Block]:
+    """What the radio features have noted in this scan, behind one row."""
+    look, silent = sum(n.look for n in r.radio), sum(n.silent for n in r.radio)
+    says = (f"{look} of {len(r.radio)} to look at", f"{look} to look at") if look else \
+        (f"{few(silent)} did not answer", f"{few(silent)} no answer") if silent else ("",)
+    sub = choose(says, w.INNER - 24, "text", 10)
+    return [parts.row("radio", "Radio", icon="broadcast", sub=sub,
+                      sub_colour=WARN if look else DIM, on_ok=lambda app: app.open(
+                          Text("Radio", lambda m, clock: [_noted(n) for n in r.radio] + [
+                              origin("origin", r.scan, clock)])))] if r.radio else []
+
+
+def _noted(n: RadioNote) -> Block:
+    """One feature: its name, what it noted, why, and who or what it is about."""
+    part = radio_parts.RADIO.get(n.key)
+    words = [(line, radio_parts.colour(n.level) if n.look else INK)
+             for line in wrap(n.headline, w.INNER, "strong", 10)]
+    words += [(line, DIM) for said in (n.why, *n.lines) if said
+              for line in wrap(said, w.INNER, "text", 10)]
+
+    def paint(c: Canvas, box, look: Look) -> None:
+        x, y = box[0] + w.PAD, box[1]
+        back = w.card(c, box, colour=radio_parts.colour(n.level) if n.look else None)
+        w.icon(c, part.icon if part else "broadcast", x - 1, y + 4, radio_parts.colour(n.level),
+               back, size=11)
+        c.text(x + 15, y + 13, part.title if part else NAMES[n.key], width=w.INNER - 15, size=11,
+               face="strong")
+        for i, (line, colour) in enumerate(words):
+            c.text(x, y + 26 + 12 * i, line, width=w.INNER, size=10, colour=colour,
+                   face="text" if colour == DIM else "strong")
+    return Block(f"radio {n.key}", 19 + 12 * len(words), paint,
+                 rows=[17, *text_rows(len(words), 26)])
 
 
 def _ended(s: Scan) -> str:
@@ -273,11 +308,14 @@ class DeviceSheet(Sheet):
 
     def blocks(self, m: Model, clock: Clock) -> List[Block]:
         d, r = self.device, self.report
-        out = [_who(d)]
+        out = [_who(d, m.radio), *_weak(d, m.radio)]
         if d.new:
             out.append(parts.text("new", "New: the scan before did not have it.", sign="change",
                                   colour=CYAN))
-        out += self._newer(m, clock) or self._scan(m)
+        out += _doors(d, m.radio) + (self._newer(m, clock) or self._scan(m))
+        out += radio_parts.find(d.key, m)
+        if d.address and d.address == m.network.gateway:
+            out += radio_parts.card("reach", m)
         if d.issues:
             out += by_severity(d.issues[:ON], lambda i, issue: issue_row(
                 f"issue{i}", issue, r, on_device=True))
@@ -309,15 +347,38 @@ class DeviceSheet(Sheet):
                                                                   target=d.address))]
 
 
-def _who(d: Device) -> Block:
-    """Everything that says which device it is."""
+def _place(d: Device, radio: RadioNow) -> str:
+    return radio.places.get(d.key.lower(), "")
+
+
+def _weak(d: Device, radio: RadioNow) -> List[Block]:
+    if _place(d, radio).casefold() not in (radio.brief.get("weak") or ()):
+        return []
+    return [parts.text("weak", "Its place is weak in your Wi-Fi.", sign="wifi")]
+
+
+def _doors(d: Device, radio: RadioNow) -> List[Block]:
+    """The hotspot that this device has opened itself."""
+    for key, _, is_open, level in radio.brief.get("doors") or ():
+        if key == d.key.lower():
+            return [parts.row(
+                "door", "Its hotspot", icon="door", colour=radio_parts.colour(level),
+                sub={True: "without password", False: "has a password"}.get(is_open, ""),
+                edge=level == "bad", on_ok=lambda app: radio_parts.open_part(app, "doors"))]
+    return []
+
+
+def _who(d: Device, radio: RadioNow) -> Block:
+    """Everything that says which device it is and where. The last two are of this moment, not of
+    the scan. That it is not heard now is not said: it proves nothing."""
     name = d.name or d.address or "Unknown"
     lines = _lines(name, w.INNER, "strong", 12, 3)
     kind = _lines(d.kind if d.kind != name else "", w.INNER, "text", 10, 2)
     top = 7 + 14 * len(lines) + 12 * len(kind)
     values = _values([(label, value) for label, value in (
         ("Address", d.address if d.name else ""), ("MAC", d.mac), ("Maker", d.maker),
-        ("System", d.system)) if value])
+        ("System", d.system), ("Place", _place(d, radio)),
+        ("Wi-Fi now", str((radio.brief.get("on_air") or {}).get(d.key.lower(), "")))) if value])
 
     def paint(c: Canvas, box, look: Look) -> None:
         x, y = box[0] + w.PAD, box[1]
@@ -394,6 +455,10 @@ class IssueSheet(Sheet):
             out.append(parts.text("exploited", "Not listed as used in real attacks."))
         if not self.on_device:
             out += self._where()
+        feature = radio_parts.RADIO.get(i.about)
+        if feature and m.radio.fresh:       # never Find it: the address of an alarm is a victim's
+            out.append(parts.row("feature", feature.title, sub="how it is now", icon=feature.icon,
+                                 on_ok=feature.open))
         if i.path:
             out.append(parts.text("path", "Concluded from several findings together."))
         for name, title, words in (("means", "What it means", i.detail),

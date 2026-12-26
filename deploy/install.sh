@@ -42,7 +42,7 @@ PARTS=(
   "exploitdb|yes|75|370|Exploit-DB: says offline whether an exploit for a CVE is public"
   "wifi|yes|100|450|Driver for the TP-Link WN722N v2/v3 Wi-Fi adapter (compiled here)"
   "pentest|no|205|1250|Wi-Fi and password tools for use by hand: hashcat, bettercap, airgeddon, BeEF, ..."
-  "esp32|no|30|80|PlatformIO and esptool: only to write the ESP32 sensor's program to it, or to change it"
+  "esp32|no|30|80|PlatformIO and esptool: only to write the ESP32 sensor's program to it, to change it, or to add the radio addition"
   "claude|no|345|350|Claude Code, the assistant the project is maintained with (needs an account)"
   "tailscale|no|38|85|Tailscale: reach the Pi from anywhere over a private network (needs an account)"
   "cloudflared|yes|40|40|Cloudflare tunnel: the dashboard at its public address (from the backup)"
@@ -636,9 +636,11 @@ do_data() {
   if [ ! -f "$env" ]; then cp "$env.example" "$env"; log "OK: new settings in deploy/sentinel.env"; fi
   # As they are written by Sentinel itself: some hold passwords.
   chmod 600 "$env"
-  for f in "$REPO"/data/dashboard*.json "$REPO"/data/state/{provisioning,mgmt_ap,known_hosts}.json "$REPO/esp32/config.h"; do
+  for f in "$REPO"/data/dashboard*.json "$REPO"/data/state/{provisioning,mgmt_ap,known_hosts}.json "$REPO/esp32/config.h" \
+      "$REPO"/data/state/radio/*.json "$REPO"/data/state/radio/*.jsonl; do
     if [ -e "$f" ]; then chmod 600 "$f"; fi
   done
+  if [ -d "$REPO/data/state/radio" ]; then chmod 700 "$REPO/data/state/radio"; fi
   chown -R "$OWNER:$OWNER" "$REPO"
 }
 

@@ -1536,3 +1536,105 @@ def test_garbage_runs_do_not_raise():
     for a, b in ((odd, odd), (odd, _run("r", "1")), (_run("r", "1", assets=[_host("10.77.1.5")]), odd)):
         assert compute_changes(a, b)["has_previous"] is True
     assert select_previous(odd, [None, 3, odd]) == (None, [])
+
+
+# --- what the radio features know ---------------------------------------------
+def _away(tmp_path, *macs, new=(), before=None, **radio):
+    """The findings about hosts of a run in which the devices with these MACs are missing."""
+    cfg = Config(root=tmp_path)
+    cfg.results_dir.mkdir(parents=True)
+    hosts = [_host("10.77.1.5", M1, [80])]
+    (cfg.results_dir / "r1.json").write_text(json.dumps(_run(
+        "r1", "2026-01-01T00:00:00Z", stats={**_recon(), **_steps("red.recon_nmap"),
+                                             **(before or {})},
+        assets=hosts + [_host(f"10.77.1.{20 + i}", mac) for i, mac in enumerate(macs)])))
+    cur = _run("r2", "2026-01-02T00:00:00Z", assets=hosts + list(new), stats={
+        **_recon(), **_steps("red.recon_nmap"), **({"radio": radio} if radio else {})})
+    run = RunResult(run_id="r2", workflow="vuln_audit", target="10.77.1.0/24",
+                    started_at=cur["started_at"])
+    store = Store(run, cfg.results_dir / "r2.json")
+    for a in cur["assets"]:
+        store.add_asset(**a)
+    run.stats = cur["stats"]
+    run_baseline(SimpleNamespace(config=cfg, store=store, log=logging.getLogger("t"),
+                                 scope=["10.77.1.0/24"]))
+    return {f.target: f for f in store.findings()}, store.get("baseline")
+
+
+def _hotspot(mac):
+    return {"doors": [{"kind": "hotspot", "sure": True, "imitated": False, "where": "away",
+                       "device": {"mac": mac.upper()}}]}
+
+
+ASLEEP = "It may be switched off, asleep or gone."
+
+
+def test_a_missing_device_gets_the_best_reason_there_is(tmp_path):
+    found, told = _away(
+        tmp_path, M2, M3, "02:00:00:00:00:44", doors=_hotspot(M2), jam={"disturbed_s": 240},
+        rollcall={"missing": [{"mac": M2.upper()}, {"mac": M3.upper()}]})
+    lamp, plug, other = (found[f"10.77.1.{n}"] for n in (20, 21, 22))
+    assert "It has opened its own hotspot." in lamp.detail and "own-hotspot" in lamp.tags
+    assert "it is switched on and in range" in plug.detail and "heard-on-wifi" in plug.tags
+    assert "The radio was disturbed for a part of that time." in other.detail
+    assert all("host-missing" in f.tags for f in (lamp, plug, other))
+    assert not any(ASLEEP in f.detail for f in (lamp, plug, other))
+    assert [h["own_hotspot"] for h in told["missing_hosts"]] == [True, False, False]
+    assert told["notes"] == [
+        "The radio was disturbed for 4 min while this run searched the network, so a missing "
+        "device may only have been cut off."]
+
+
+def test_without_the_radio_the_words_are_the_ones_of_before(tmp_path):
+    found, told = _away(tmp_path, M2)
+    assert ASLEEP in found["10.77.1.20"].detail and told["notes"] == []
+    assert not {"heard-on-wifi", "own-hotspot"} & set(found["10.77.1.20"].tags)
+
+
+def test_a_disturbance_counts_only_from_a_minute_and_for_a_run_that_searched(tmp_path):
+    found, told = _away(tmp_path / "a", M2, jam={"disturbed_s": 59})
+    assert ASLEEP in found["10.77.1.20"].detail and told["notes"] == []
+    _found, told = _away(tmp_path / "b", M2, before={"radio": {"jam": {"disturbed_s": 90}}})
+    assert told["notes"][0].startswith("The radio was disturbed for 2 min while the previous run")
+    quiet = {"steps": [{"module": "red.wifi_scan"}], "radio": {"jam": {"disturbed_s": 90}}}
+    notes = Comparison(_run("b", "2026-01-02", stats=quiet), _run("a", "2026-01-01")).notes()
+    assert not any("disturbed" in n for n in notes)
+
+
+def test_a_new_host_says_since_when_its_radio_is_known(tmp_path):
+    first = 1_768_446_720                                 # 15 January 2026
+    found, _ = _away(tmp_path, new=[_host("10.77.1.9", M2)],
+                     guard={"new": [{"mac": M2.upper(), "first": first}, {"mac": M3}, 7]})
+    assert "Its radio was first heard on 15 January at " in found["10.77.1.9"].detail
+
+
+def test_the_notes_of_the_sensor_board_are_no_changes():
+    def esp(severity, *tags):
+        return _finding("blue.esp_sensor", "deauth_flood_src", M1, tags=["asset:10.77.1.5", *tags],
+                        severity=severity)
+    kept = RunRecord(_run("r", "2026-01-01", findings=[
+        esp("info"), esp("high", "deauth:own"), esp("high", "deauth:forged"),
+        _finding("blue.kismet_monitor", "wireless_alert", M1, severity="info",
+                 tags=["asset:10.77.1.5"])])).diffable
+    assert all(f["module"] != "blue.esp_sensor" or "deauth:forged" in f["tags"] for f in kept)
+    assert any("deauth:forged" in f["tags"] for f in kept)
+
+
+def test_an_open_hotspot_ends_when_its_device_is_back():
+    """Opened, not heard, heard again, the lamp is back: new, nothing, nothing, resolved."""
+    door = _finding("blue.side_doors", "own_device_hotspot", "02:00:00:00:00:99", tags=[
+        "radio", "doors", "wireless", "asset:10.77.1.1", f"own_device:{M2}", "door:away"])
+    router, lamp = _host("10.77.1.1", M1, [53]), _host("10.77.1.9", M2)
+    steps = {**_recon(), **_steps("red.recon_nmap", "red.wifi_scan", "blue.side_doors")}
+    spot = {"ip": "02:00:00:00:00:99", "kind": "wifi_ap", "ssid": "lamp"}
+    runs = [_run("r0", "2026-01-01", assets=[router, lamp], stats=steps),
+            _run("r1", "2026-01-02", assets=[router, spot], findings=[door], stats=steps),
+            _run("r2", "2026-01-03", assets=[router], stats=steps),
+            _run("r3", "2026-01-04", assets=[router, spot], findings=[door], stats=steps),
+            _run("r4", "2026-01-05", assets=[router, lamp], stats=steps)]
+    said = []
+    for i in range(1, 5):
+        changes = compute_changes(runs[i], runs[i - 1], reversed(runs[:i - 1]))["findings"]
+        said.append([k for k in ("new", "resolved") if any(
+            "own_device_hotspot" in key for key in changes.get(k, ()))])
+    assert said == [["new"], [], [], ["resolved"]]

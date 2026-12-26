@@ -34,10 +34,12 @@ import json
 import logging
 import threading
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from core.esp_link import LinkPublisher, RadioWatch
-from core.state import claim_serial, release_serial
+from core.esp_link import PASSING, LinkPublisher, RadioWatch
+from core.radio.protocol import is_command
+from core.radio.parts import NO_BOARD
+from core.state import claim_serial, release_serial, serial_wanted
 
 log = logging.getLogger("sentinel.dashboard.esp_bridge")
 
@@ -49,6 +51,8 @@ _READ_TIMEOUT = 0.5        # serial read timeout (also the stop-flag poll cadenc
 _WRITE_TIMEOUT = 1.0       # never block a getter behind a stuck write
 _BUFFER_MAX = 65536        # bytes without a newline: line noise, not a frame
 
+OFF = "The ESP bridge is switched off. Switch it on in the dashboard: page ESP."
+
 _RESULT_KINDS = ("scan_result", "search_result", "status_result")
 
 
@@ -58,6 +62,12 @@ def _default_serial_factory(**kwargs):
     reconnect mode). Tests inject a fake factory instead."""
     import serial  # type: ignore
     return serial.Serial(**kwargs)
+
+
+def _about_guard(frame: dict) -> bool:
+    """The old firmware's complaint about a command that was meant for the addition."""
+    return frame.get("t") in ("cmd_error", "nak") \
+        and str(frame.get("cmd") or "").split()[:1] == ["guard"]
 
 
 class EspBridge:
@@ -89,7 +99,10 @@ class EspBridge:
         self._logs = collections.deque(maxlen=_LOG_MAX)
 
         self._listeners: List[Tuple] = []     # (loop, queue)
+        self._taps: List[Callable[[dict], None]] = []   # see add_tap
+        self._lent_to = ""                    # a program that needs the port for a while
         self._connected = False               # for disconnect/reconnect transition logs
+        self._why = OFF                       # ... and why it is not
         # What scans read, and where they ask. Writes nothing until the port opens or
         # fails to, i.e. never for a bridge that is not started.
         self._link = LinkPublisher(config, self._port, self.send_command)
@@ -145,6 +158,10 @@ class EspBridge:
     def _session(self) -> None:
         """One connect→read→(error/close) cycle. Opening may reset the ESP, so
         boot-ROM noise simply flows through as non-JSON log lines."""
+        self._lent_to = serial_wanted(self._port, self._config)
+        if self._lent_to:
+            self._on_disconnect("lent")
+            return
         try:
             ser = self._serial_factory(port=self._port, baudrate=self._baud,
                                        timeout=_READ_TIMEOUT, write_timeout=_WRITE_TIMEOUT,
@@ -163,6 +180,9 @@ class EspBridge:
         self._on_connect()
         try:
             while not self._stop.is_set():
+                self._lent_to = serial_wanted(self._port, self._config)
+                if self._lent_to:
+                    break
                 data = self._read_available(ser)
                 if data:
                     self._feed(data)
@@ -201,7 +221,6 @@ class EspBridge:
         """Route ONE decoded, non-empty line by its JSON "t"; push the raw line
         to subscribers. Never raises."""
         try:
-            self._publish("line", line)
             obj = None
             try:
                 parsed = json.loads(line)
@@ -209,14 +228,24 @@ class EspBridge:
                     obj = parsed
             except (ValueError, TypeError):
                 obj = None
+            # The addition's lines and the rows of a live picture are for the radio features;
+            # there are several a second.
+            # The old console reads along and calls every command of the addition unknown.
+            quiet = obj is not None and (obj.get("t") in (*PASSING, "guard_status")
+                                         or _about_guard(obj)
+                                         or self._link.is_quiet(obj, acks=True))
+            if not quiet:
+                self._publish("line", line)
             if obj is None:
                 self._append_log(line)            # non-JSON (human logs, boot noise)
                 self._link.noise()
                 return
+            if _about_guard(obj):
+                return
             t = obj.get("t")
             with self._lock:
                 self._radios.feed(obj)
-                if t in ("scan_result", "search_result") and self._radios.idle:
+                if t in ("scan_result", "search_result") and self._radios.idle and not quiet:
                     self._idle_sweeps[t] = obj
                 if t == "heartbeat":
                     self._latest_status = obj
@@ -230,10 +259,14 @@ class EspBridge:
                     self._last_ack = obj
                 elif t == "nak":
                     self._last_nak = obj
+                elif t in PASSING or t == "guard_status":
+                    pass                          # for the radio features, not for the log
                 else:
                     # boot/info/error OR any unknown/missing "t" -> the log deque
                     self._logs.append(line)
             self._link.frame(obj)                 # after the lock: it may send a command
+            for tap in self._taps:
+                tap(obj)
         except Exception as e:  # noqa: BLE001 — a bad line must never kill the reader
             log.debug("esp_bridge: route error: %s", e)
 
@@ -254,7 +287,7 @@ class EspBridge:
     def _on_connect(self) -> None:
         with self._lock:
             was = self._connected
-            self._connected = True
+            self._connected, self._why = True, ""
             self._radios = RadioWatch()           # whatever it did before, it may not now
         self._link.connected()
         if not was:
@@ -264,6 +297,8 @@ class EspBridge:
         with self._lock:
             was = self._connected
             self._connected = False
+            self._why = OFF if self._stop.is_set() else \
+                f"The board is lent to: {self._lent_to}." if self._lent_to else NO_BOARD
         self._link.disconnected(why)
         if was:
             log.info("esp_bridge: disconnected from %s (will retry)", self._port)
@@ -284,6 +319,25 @@ class EspBridge:
             except Exception as e:  # noqa: BLE001 — closed/unplugged mid-write
                 log.debug("esp_bridge: write failed: %s", e)
                 return False
+
+    # --- for the radio features (core/radio/engine.py) --------------------
+    def add_tap(self, tap: Callable[[dict], None]) -> None:
+        """Have every JSON frame handed to ``tap``, on the reader's thread: it must return at
+        once and never raise (one that does only costs that frame)."""
+        self._taps.append(tap)
+
+    def send_guard(self, line: str) -> bool:
+        """One command for the addition to the firmware; nothing else gets through here."""
+        return is_command(line) and self.send_command(line)
+
+    def ask(self, command: str, done: Callable[[bool, str, Optional[dict]], None]) -> bool:
+        """One passive question; see ``LinkPublisher.ask``."""
+        return self._link.ask(command, done)
+
+    def port_state(self) -> Tuple[bool, str]:
+        """Is the port open, and if not, why, in words."""
+        with self._lock:
+            return self._connected, self._why
 
     # --- getters (lock-guarded, return copies) ----------------------------
     def latest_status(self) -> Optional[dict]:

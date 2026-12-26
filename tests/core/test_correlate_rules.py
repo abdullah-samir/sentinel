@@ -30,7 +30,10 @@ def _finding(module, type, target, *, severity="info", tags=None, evidence="", t
 def test_shipped_rules_validate_and_expected_ids():
     ids = set(_by_id(_rules()))
     assert {"esp_wifi_active_attack", "kev_exposed_service",
-            "exploitable_web_service", "cleartext_creds_exposure"} <= ids
+            "exploitable_web_service", "cleartext_creds_exposure", "radio_twin_attack",
+            "radio_attack_and_new_device", "door_opened_by_an_attack",
+            "open_hotspot_on_vulnerable_host"} <= ids
+    assert _by_id(_rules())["esp_lab_network_twin"].severity == "medium"
 
 
 def test_esp_wifi_active_attack_fires():
@@ -179,3 +182,60 @@ def test_cleartext_creds_exposure_fires():
     assert len(chains) == 1
     assert chains[0].severity == "critical"
     assert chains[0].target == "10.0.0.8"
+
+
+# --- the radio features -------------------------------------------------------
+AP, OTHER = "02:00:00:00:00:01", "02:00:00:00:00:02"
+FORGED = _finding("blue.esp_sensor", "deauth_flood_src", AP, severity="high",
+                  tags=["deauth:forged", "ssid:Lab-WiFi"], evidence=f"3x mac={AP}")
+BEFORE = _finding("blue.radio_guard", "radio_attack", AP, severity="high",
+                  tags=["deauth:forged", "ssid:Lab-WiFi"])
+TWIN = _finding("blue.esp_sensor", "evil_twin", OTHER, severity="medium",
+                tags=["lab_match:ssid", "ssid:Lab-WiFi"])
+NEW = _finding("blue.radio_guard", "radio_new_device", OTHER, severity="low",
+               tags=["ssid:Lab-WiFi"])
+LEFT = _finding("blue.side_doors", "own_device_hotspot", OTHER, severity="high",
+                tags=["open", "own_network", "asset:192.0.2.1", "door:left", f"left_ap:{AP}"],
+                evidence="device=hall lamp; channel=6")
+OPEN = _finding("red.wifi_scan", "wifi_open", OTHER, severity="medium",
+                tags=["open", "own_network", "asset:192.0.2.9"])
+HOLE = _finding("blue.vuln_match", "vuln", "192.0.2.9", severity="high",
+                tags=["vuln", "cve:CVE-2020-0001"])
+
+
+def _fired(*findings) -> dict:
+    return {c.rule_id: c for c in evaluate(_rules(), list(findings), [])}
+
+
+def _as(finding, *tags):
+    """The same alarm, but its frames came from the access point itself."""
+    return {**finding, "tags": [*tags, *(t for t in finding["tags"] if t != "deauth:forged")]}
+
+
+def test_the_radio_chains_need_both_halves_and_a_proven_attack():
+    for rule, severity, attack, other in (
+            ("radio_twin_attack", "critical", FORGED, TWIN),
+            ("radio_attack_and_new_device", "high", FORGED, NEW),
+            ("radio_attack_and_new_device", "high", BEFORE, NEW),
+            ("door_opened_by_an_attack", "high", FORGED, LEFT)):
+        assert _fired(attack, other)[rule].severity == severity
+        for halves in ((attack,), (other,), (_as(attack, "deauth:own"), other)):
+            assert rule not in _fired(*halves), rule
+
+
+def test_the_story_of_a_pushed_off_device_names_ours_and_not_the_hotspot():
+    chain = _fired(FORGED, LEFT)["door_opened_by_an_attack"]
+    assert "hall lamp" in chain.narrative and AP in chain.narrative
+    assert OTHER not in chain.narrative
+
+
+def test_an_open_wifi_on_a_device_with_a_hole():
+    assert _fired(OPEN, HOLE)["open_hotspot_on_vulnerable_host"].target == "192.0.2.9"
+    for odd in (OPEN,), (HOLE,), (OPEN, {**HOLE, "target": "192.0.2.8"}), \
+            (OPEN, {**HOLE, "severity": "medium"}), (_as(OPEN), {**HOLE, "tags": ["client-only"]}):
+        assert "open_hotspot_on_vulnerable_host" not in _fired(*odd)
+
+
+def test_two_neighbouring_networks_are_not_joined():
+    theirs = {**TWIN, "tags": ["lab_match:ssid", "ssid:Neighbour"]}
+    assert "radio_twin_attack" not in _fired(FORGED, theirs)

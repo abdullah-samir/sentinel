@@ -1,0 +1,644 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Live picture of the air on the page "Radio": what the section says without JavaScript, that
+its script says the same and draws what the box sent, and what its buttons ask for. The page
+comes from the real dashboard; js/radio/core.js and air.js run in node, with a browser that is
+just large enough for them. All air is invented."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from core.config import Config
+from core.radio import air_rules, air_watch, air_words, part_air
+from core.radio.air_rules import Label
+from core.radio.parts import complete
+from tests.dashboard.test_topology_map import _Tree, needs_node
+from tests.radio.air_frames import play
+from tests.radio.helpers import Lab
+from tests.radio.test_base_shown import _Running
+
+DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
+SCRIPT = (DASHBOARD / "static/js/radio/air.js").read_text(encoding="utf-8")
+STYLE = (DASHBOARD / "static/css/radio/air.css").read_text(encoding="utf-8")
+EVIL = "<img src=x onerror=alert(1)>\"'`{{ 7 * 7 }}</script>\u202e" + "W" * 80
+MEANING = ("Brighter means more often, not stronger. Only strong, near senders show, and only on "
+           "2.4 GHz: a dark spot may still be in use. The names tell the kind of sender, never "
+           "which device.")
+LATER = "Names come after about 15 seconds of listening."
+
+WIFI = Label("wifi", 3, 28, 46, wifi=6)
+OTHER = Label("wifi", 2, 54, 71, wifi=11)
+CALLS = Label("beacons", 2, 2, 80)
+OVEN = Label("oven", 1, 41, 73)
+
+
+# --------------------------------------------------------------------------- what the box says
+def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, signals=False,
+         **more):
+    """The view of ``part_air`` in one state: ``key`` of ``air_words.STATES``, "" = it runs."""
+    shown = air_words.shown(labels, own, new, linked=own)
+    state, level, head, why = air_words.state(key) if key else (
+        "ok", air_words.level(reason), air_words.headline(shown, reason, signals), "")
+    return complete({
+        "state": state, "level": level, "headline": head, "why": why, "at": 5.0,
+        "active": active, "ended": "", "own_channel": own, "labels": shown,
+        "say": None if key else air_words.say(reason, bool(shown), new is not None, signals),
+        "example": None, "examples": [
+            {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
+            for k, n, h in air_words.EXAMPLES], "model": None, "note": "",
+        **more}, 5.0)
+
+
+def example(state, words="", kind="oven"):
+    return {"kind": kind, "name": air_words.example_name(kind), "state": state, "words": words}
+
+
+VIEWS = {
+    "never": view(key="left", active=False),
+    "early": view(reason="few"), "nameless": view(signals=True),
+    "wide": view(WIFI, note=air_words.NO_OVEN),
+    "names": view(WIFI, CALLS, OVEN),
+    "many": view(WIFI, OTHER, CALLS, OVEN, Label("hopping", 1, 2, 80), Label("steady", 2, 9, 9),
+                 Label("unknown", 1, 20, 22), new=(60, 75)),
+    "nothing": view(),
+    "full": view(reason="full"), "full and new": view(reason="full", new=(5, 78)),
+    "own": view(reason="own"), "disagree": view(reason="disagree"), "deaf": view(reason="deaf"),
+    "one": view(WIFI, reason="one"),
+    **{key: view(key=key, active=air_words.STATES[key][0] != "off") for key in air_words.STATES
+       if key != "left"},
+    "find": view(key="Find it"),
+    "saving": view(WIFI, example=example("saving")),
+    "saved": view(WIFI, example=example("saved", air_words.saved("oven", 2))),
+    "failed": view(WIFI, example=example("failed", air_words.NOT_SAVED["scan"])),
+    "no board": complete({"state": "unavailable", "headline": "No sensor board",
+                          "why": "Plug the sensor board into a USB port of the Pi."}, 5.0),
+    "broken": complete({"state": "error"}, 5.0),
+}
+VIEWS["hostile"] = {**{k: EVIL for k in ("headline", "why", "own_channel", "ended")},
+                    "state": "ok", "level": "warn", "at": 5.0, "active": True,
+                    "labels": [{k: EVIL for k in ("kind", "name", "short", "sure", "about")}],
+                    "say": {k: EVIL for k in ("line", "remark", "about")},
+                    "example": {k: EVIL for k in ("kind", "name", "words")} | {"state": "failed"},
+                    "examples": [{"kind": EVIL, "name": EVIL, "hint": EVIL, "saved": 3}],
+                    "model": {k: EVIL for k in ("made", "examples", "days")}}
+
+
+# --------------------------------------------------------------------------- the page
+class _Air(_Running):
+    pulses: dict = {}
+
+    def live(self):
+        return {**super().live(), "titles": {"air": "Live picture of the air"}}
+
+
+@pytest.fixture(scope="module")
+def web(tmp_path_factory):
+    """The real dashboard, signed in, once for all tests: starting it is what takes long."""
+    from dashboard.app import create_app
+    from dashboard.auth import hash_password
+    from dashboard.config import DashConfig
+    root = tmp_path_factory.mktemp("site")
+    config = Config(root=root)
+    config.results_dir.mkdir(parents=True)
+    app = create_app(config, DashConfig(user="admin", password_hash=hash_password("pw"),
+                                        secret="s" * 32, readonly=False,
+                                        path=root / "data" / "dashboard.json"))
+    client = TestClient(app)
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get("/login").text).group(1)
+    client.post("/login", data={"username": "admin", "password": "pw", "csrf": token})
+    return client
+
+
+@pytest.fixture
+def page(web):
+    def get(v, readonly=False):
+        web.app.state.radio = _Air({"air": v} if v else {})
+        web.app.state.dash_config.readonly = readonly
+        answer = web.get("/radio")
+        assert answer.status_code == 200
+        return answer.text
+    return get
+
+
+def section(html):
+    return next(n for n in _Tree(html).all("section") if n[1].get("id") == "radio-air")
+
+
+def words(node) -> str:
+    """What stands there for everybody: nothing hidden, nothing that needs the script."""
+    if isinstance(node, str):
+        return node
+    if "hidden" in node[1] or "air-js" in node[1].get("class", ""):
+        return ""
+    return " ".join(" ".join(map(words, node[2])).split())
+
+
+# --------------------------------------------------------------------------- without JavaScript
+@pytest.mark.parametrize("name", [n for n in VIEWS if n != "hostile"])
+def test_the_state_and_the_names_stand_there_without_javascript(page, name):
+    v, html = VIEWS[name], page(VIEWS[name])
+    text = words(section(html))
+    assert v["why"] in text and "The moving picture needs JavaScript." in text
+    assert "Saving needs JavaScript." in text
+    assert MEANING in text and "take them as a hint" in text
+    assert v["headline"] in " ".join(_Tree.text(n) for n in _Tree(html).all("nav"))
+    for label in v.get("labels") or []:
+        assert f"{label['name']} {label['sure']}".strip() in text and label["about"] in text
+    say = v.get("say")
+    if say:
+        assert (say["line"] or say["remark"]) in text and say["about"] in text
+    nothing = LATER if v["state"] in ("ok", "off") else "No names now."
+    possible = v["state"] not in ("unavailable", "error")          # else the reason is enough
+    assert (nothing in text) == (possible and not say and not v.get("labels"))
+    assert ("What it may be" in text) == (possible or bool(v.get("labels")))
+    for e in v.get("examples") or []:
+        assert e["name"] in text and e["hint"] in text
+    assert ("2 saved" in text) == bool(v.get("examples"))
+    assert "None" not in text and "Undefined" not in text
+
+
+def test_a_page_whose_engine_does_not_run_says_so(page):
+    text = words(section(page(None)))
+    assert "It has not started yet." in text and MEANING in text
+
+
+def test_what_needs_the_script_is_not_shown_without_it(page):
+    """A button that can do nothing, an empty frame, a table without numbers."""
+    tree = _Tree(page(VIEWS["never"]))
+    assert "@media (scripting:none){.air .air-js{display:none}}" in STYLE
+    inside = [n for n in tree.all("div", section(page(VIEWS["never"])))
+              if "air-js" in n[1].get("class", "")]
+    assert {"canvas", "button"} <= {n[0] for box in inside for n in tree.all("", box)}
+    assert "<button" not in "".join(
+        re.split(r'<div class="air-js".*?\n  </div>\n', page(VIEWS["never"]), flags=re.S)[1:]
+        ).split("</section>")[0]
+
+
+def test_hostile_words_stay_words(page):
+    html = page(VIEWS["hostile"])
+    assert "<img" not in html and html.count("</script>") == html.count("<script")
+    assert EVIL.split("{")[0] in _Tree.text(section(html)) and "49" not in words(section(html))
+
+
+def test_no_html_is_made_from_data_and_no_handler_stands_in_the_page():
+    template = (DASHBOARD / "templates/radio/air.html").read_text(encoding="utf-8")
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b", SCRIPT)
+    assert not re.search(r"\son[a-z]+=|\|\s*safe|javascript:|\sstyle=", template)
+
+
+@pytest.mark.parametrize("name", VIEWS)
+def test_a_read_only_page_has_no_button(page, name):
+    part = section(page(VIEWS[name], readonly=True))
+    assert not _Tree("").all("button", part)
+    assert "Saved examples" in words(part) and "Save an example" not in words(part)
+
+
+def test_how_it_tells_them_apart_names_the_model_only_when_there_is_one(page):
+    without = words(section(page(VIEWS["names"])))
+    assert "The names come from fixed rules: how wide," in without and "model" not in without
+    v = {**VIEWS["names"], "model": {"made": "2027-01-20", "examples": 24, "days": 3}}
+    assert ("fixed rules and from a model of 2027-01-20, trained with 24 examples from 3 days."
+            in words(section(page(v))))
+    assert "Nobody has measured" in without and "Nobody has measured" not in words(section(page(v)))
+
+
+def test_a_setting_without_ovens_is_told_below_the_names(page):
+    assert air_words.NO_OVEN in words(section(page(VIEWS["wide"])))
+    assert "R.text(at.note" in SCRIPT
+
+
+def test_the_words_promise_nothing(page):
+    """Dark is not free, bright is not strong, and nobody learns which channel is better (C5)."""
+    said = " ".join(_Tree.text(section(page(v, ro))) for n, v in VIEWS.items() if n != "hostile"
+                    for ro in (False, True)) + " ".join(re.findall(r'"([^"\n]*)"', SCRIPT))
+    assert not re.search(r"\b(free|empty|quiet|clean|dBm|MHz|camera|addition|nRF24|safe)\b|"
+                         r"(best|better) channel|!", said.replace('"use strict"', ""))
+
+
+def test_the_script_counts_like_the_box():
+    def constant(name):
+        return re.search(rf'\b{name} = ("[^"]+"|\d+|\[[^\]]+\])', SCRIPT).group(1)
+    assert constant("LETTERS").strip('"') == air_watch.LETTERS
+    assert int(constant("SPOTS")) == air_rules.CHANNELS
+    assert int(constant("ROWS")) == air_watch.PICTURE
+    assert int(constant("LOOKS")) == 2 * air_rules.PASSES == len(air_watch.LETTERS) - 1
+    assert int(constant("EXAMPLE")) == part_air.EXAMPLE
+    style = (DASHBOARD / "static/css/sentinel.css").read_text(encoding="utf-8")
+    for name, token in (("CARD", "surface-2"), ("CYAN", "cyan")):
+        hexa = re.search(rf"--{token}:#(\w{{6}})", style).group(1)
+        assert json.loads(constant(name)) == list(bytes.fromhex(hexa))
+    for name, token in (("LINE", "border-strong"), ("INK", "ink")):
+        found = re.search(rf"--{token}:(#\w{{6}})", style).group(1)
+        assert constant(name).strip('"').lower() == found.lower()
+
+
+# --------------------------------------------------------------------------- with JavaScript
+# As much of a browser as core.js and air.js use. `written`: how often anything was changed.
+BROWSER = r"""
+let written = 0, streams = [], asked = [], timers = [], answer = { ok: true, words: "" }, active = null, top_ = 0;
+class Node {
+  constructor(tag, attrs = {}, kids = []) {
+    this.tag = tag; this.attrs = { ...attrs }; this.kids = []; this.on = {}; this.dataset = {}; this.parentNode = null;
+    this.style = new Proxy({}, { set: (o, k, v) => { if (o[k] !== v) written++; o[k] = v; return true; } });
+    for (const k in attrs) if (k.startsWith("data-")) this.dataset[k.slice(5)] = attrs[k];
+    kids.forEach(k => { const n = typeof k === "string" ? k : new Node(...k); if (n.tag) n.parentNode = this; this.kids.push(n); });
+  }
+  get children() { return this.kids.filter(k => typeof k !== "string"); }
+  get firstChild() { return this.kids[0] || null; }
+  get lastElementChild() { return this.children.at(-1) || null; }
+  appendChild(k) { written++; k.parentNode = this; this.kids.push(k); return k; }
+  removeChild(k) { written++; this.kids.splice(this.kids.indexOf(k), 1); return k; }
+  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
+  set textContent(t) { written++; this.kids = t === "" ? [] : [String(t)]; }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  setAttribute(k, v) { if (this.attrs[k] !== String(v)) written++; this.attrs[k] = String(v); }
+  get className() { return this.attrs.class || ""; }
+  set className(c) { this.setAttribute("class", c); }
+  all() { return this.children.flatMap(k => [k, ...k.all()]); }
+  fits(css) {
+    const m = css.match(/^\[([\w-]+)(?:="(.*)")?\]$/);
+    if (!m) return css[0] === "." && this.className.split(" ").includes(css.slice(1));
+    return m[1] in this.attrs && (m[2] === undefined || this.attrs[m[1]] === m[2]);
+  }
+  querySelectorAll(css) { return this.all().filter(n => n.fits(css)); }
+  querySelector(css) { return this.querySelectorAll(css)[0] || null; }
+  addEventListener(what, fn) { this.on[what] = fn; }
+  gone() { return this.hidden || !!this.parentNode && this.parentNode.gone(); }
+  click() {
+    if (this.gone() || this.disabled || !this.on.click) throw new Error("cannot be pressed: " + this.textContent);
+    active = this; this.on.click({});
+  }
+  focus() { active = this; }
+  blur() { if (active === this) active = null; }
+  getBoundingClientRect() { return { top: top_, bottom: top_ + 900 }; }
+  get clientWidth() { return this.gone() ? 0 : WIDTH; }
+  get offsetHeight() { return 20 + 30 * this.all().filter(n => n.tag === "li" && !n.gone()).length; }
+  words() {
+    if (this.gone()) return "";
+    return this.kids.map(k => typeof k === "string" ? k : k.words()).join(" ").replace(/\s+/g, " ").trim();
+  }
+  getContext() {                             // remembers what was painted where, the last one wins
+    const c = this; if (c.pen) return c.pen;
+    return c.pen = { boxes: [], line: [], createPattern: () => "hatch", beginPath() { this.line = []; }, stroke() { this.drawn = this.line; },
+      moveTo(x, y) { this.line.push([x, y]); }, lineTo(x, y) { this.line.push([x, y]); },
+      fillRect(x, y, w, h) {
+        if (!x && !y && w === c.width && h === c.height) { this.boxes = []; this.drawn = null; }
+        this.boxes.push([x, y, w, h, this.fillStyle]);
+      },
+      at(x, y) {
+        const there = this.boxes.filter(b => x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]);
+        return there.length ? there.at(-1)[4] : null;
+      } };
+  }
+}
+for (const flag of ["hidden", "open", "disabled"]) Object.defineProperty(Node.prototype, flag, {
+  get() { return flag in this.attrs; },
+  set(yes) {
+    if (yes === flag in this.attrs) return;
+    written++;
+    if (yes) this.attrs[flag] = ""; else delete this.attrs[flag];
+  } });
+let WIDTH = D.width || 612;
+const page = new Node(...D.page);
+const document = { hidden: false, body: new Node("body"), addEventListener() {}, createElement: t => new Node(t),
+  get activeElement() { return active || this.body; },
+  getElementById: id => page.all().find(n => n.attrs.id === id) || null,
+  querySelector: css => page.querySelector(css), querySelectorAll: css => page.querySelectorAll(css) };
+const window = { innerHeight: 900, devicePixelRatio: D.sharp || 1, on: {}, addEventListener(what, fn) { this.on[what] = fn; }, console };
+class EventSource { constructor() { this.on = {}; streams.push(this); } addEventListener(w, fn) { this.on[w] = fn; } close() {} }
+const fetch = (url, how) => { asked.push([url.replace("/api/radio/air/", ""), JSON.parse(how.body.get("args"))]);
+  return Promise.resolve({ status: 200, json: () => Promise.resolve(answer) }); };
+const setTimeout = (fn, ms) => timers.push([fn, ms]), clearTimeout = n => { if (timers[n - 1]) timers[n - 1][0] = () => {}; };
+let clock_ = 1.8e12; const every = [], setInterval = fn => every.push(fn), pass = ms => { clock_ += ms; every.forEach(fn => fn()); };
+class Clock extends Date { static now() { return clock_; } }
+const world = { document, window, EventSource, fetch, setInterval, setTimeout, clearTimeout, location: {}, Date: Clock };
+for (const src of [D.core, D.air]) new Function(...Object.keys(world), src)(...Object.values(world));
+const at = name => page.querySelector(`[data-air="${name}"]`), el = document.getElementById("radio-air");
+const send = v => streams.at(-1).on.live({ data: JSON.stringify({ running: true, at: 5, board: {}, parts: { air: v } }) });
+const pulse = p => streams.at(-1).on.pulse({ data: JSON.stringify({ air: p }) });
+const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+const later = ms => { const due = timers.filter(t => t[1] === ms); due.forEach(t => { t[0](); t[0] = () => {}; }); };
+const named = words => page.all().find(n => n.tag === "button" && !n.gone() && n.words() === words);
+const seen = b => !!b && !b.gone() && !b.disabled && !b.className.includes(" off");
+"""
+
+
+def browse(html, scenario, **data):
+    """Open this page in node and play the scenario: a list of what it returns."""
+    data = {"core": (DASHBOARD / "static/js/radio/core.js").read_text(encoding="utf-8"),
+            "air": SCRIPT, "page": _Tree(html).root, "views": VIEWS, **data}
+    js = ("const D = JSON.parse(require('fs').readFileSync(0));\n" + BROWSER
+          + "(async () => { console.log(JSON.stringify(await (async () => {" + scenario
+          + "})())); })();")
+    r = subprocess.run(["node", "-e", js], input=json.dumps(data), text=True,
+                       capture_output=True, timeout=60, check=False)
+    assert r.returncode == 0 and not r.stderr, r.stderr[-3000:]
+    return json.loads(r.stdout)
+
+
+def row(**spots):
+    """One row: everything listened to and nothing heard, but for ``_37="A"``."""
+    letters = ["-", *"0" * 80, "-", "-", "-"]
+    for spot, letter in spots.items():
+        letters[int(spot[1:])] = letter
+    return "".join(letters)
+
+
+def minute(*rows, start="", left=None):
+    return {"rows": list(rows), "start": start, "names_in": 0, "example_left": left}
+
+
+@needs_node
+def test_the_script_says_what_the_page_said(page):
+    """Nothing changes by loading it, and nothing is lost when a state comes later."""
+    text = "[el.querySelector('[data-why]'), at('side')].map(n => n.words())"
+    came = browse(page(VIEWS["many"]), f"""const said = {{}};
+        for (const name in D.views) {{ send(D.views[name]); said[name] = {text}; }}
+        return said;""")
+    for name, v in VIEWS.items():
+        tree = section(page(v))
+        said = [words(next(n for n in _Tree("").all("", tree) if n[1].get(key) == value))
+                for key, value in (("data-why", ""), ("data-air", "side"))]
+        assert came[name] == said, name
+        if name in ("never", "names", "one", "scan", "no board", "hostile"):
+            assert browse(page(v), f"return {text};") == said, name
+
+
+@needs_node
+def test_hostile_values_draw_nothing_and_break_nothing(page):
+    mess = [{"rows": [EVIL, 5, None, {}, "Z" * 200, "0"], "start": EVIL, "example_left": EVIL},
+            {"rows": EVIL}, {}, 7, {"rows": None, "start": 3}]
+    out = browse(page(VIEWS["hostile"]), """
+        at("numbers").open = true;
+        D.mess.forEach(p => { pulse(p); at("numbers").on.toggle(); });
+        const below = at("axis").words();
+        send({ labels: "x", examples: 5, say: 3, example: "y", state: 7 }); send({}); send(null);
+        return [page.all().filter(n => n.tag === "img").length, below, at("names").words()];
+        """, mess=mess)
+    assert out == [0, "Wi-Fi channel 1 6 11 13", ""]
+
+
+@needs_node
+def test_the_picture_shows_each_second_and_each_spot(page):
+    """Dark = listened and nothing strong; hatched = nobody listened, and never the other way."""
+    rows = [row(_37="K", _38="1"), "", row(_37="4")]
+    out = browse(page(VIEWS["names"]), """
+        pulse(D.minute);
+        const c = at("canvas"), g = c.getContext("2d"), px = c.width / 84, look = (x, y) => g.at(x * px + 1, 65 + y * 4 + 1);
+        return { size: [c.width, c.height, c.style.width, c.style.height], cells: [look(37, 0), look(38, 0), look(37, 2), look(10, 0)],
+                 holes: [look(0, 0), look(81, 0), look(83, 2), look(37, 1), look(10, 1), look(10, 3), look(37, 59)],
+                 bars: [g.at(37 * px + 1, 60), g.at(10 * px + 1, 60), g.at(0, 60)], old: at("frame").className, chip: at("chip").hidden };
+        """, minute=minute(*rows))
+    assert out["size"] == [84 * 7, 64 + 1 + 60 * 4, "590px", "307px"]
+    bright, dim, middle, dark = out["cells"]
+    assert dark == "rgb(21,29,44)" and len({bright, dim, middle, dark}) == 4
+    assert sum(map(int, re.findall(r"\d+", dim))) > 1.5 * (21 + 29 + 44)       # clearly visible
+    assert out["holes"] == ["hatch"] * 7
+    assert out["bars"] == ["rgb(34,211,238)", dark, "hatch"]
+    assert out["old"] == "air-frame" and out["chip"]
+
+
+@needs_node
+@pytest.mark.parametrize("width, sharp, wide, high", [(290, 2, 6, 6), (290, 3, 10, 9), (612, 2, 14, 8)])
+def test_every_spot_is_as_wide_as_the_others(page, width, sharp, wide, high):
+    out = browse(page(VIEWS["names"]), "pulse(D.minute); const c = at('canvas'); return [c.width, c.height, c.style.width];",
+                 minute=minute(row()), width=width, sharp=sharp)
+    bars = (44 if width < 400 else 64) * sharp
+    assert out == [84 * wide, bars + sharp + 60 * high, f"{84 * wide / sharp + 2:g}px"]
+
+
+@needs_node
+def test_a_picture_of_the_past_is_grey_and_has_no_bars(page):
+    out = browse(page(VIEWS["names"]), """
+        pulse(D.minute);
+        const g = at("canvas").getContext("2d"), said = {};
+        for (const name in D.views) {
+          send(D.views[name]);
+          said[name] = [at("chip").words(), !!named("Show the picture"), at("frame").className,
+                        g.at(37 * 7 + 1, 60), !!g.drawn, at("names").className];
+        }
+        return said;""", minute=minute(*[row(_37="K")] * 9, start=row(_37="K")))
+    past = ["air-frame old", "rgb(21,29,44)", False, "r-list air-names old"]
+    for name, chip, button in (
+            ("scan", "Paused", False), ("find", "Paused", False), ("no answer", "Paused", False),
+            ("no board", "Stopped", False), ("broken", "Stopped", False), ("hour", "", True),
+            ("stopped", "", True), ("lost", "", True), ("never", "", True)):
+        assert out[name] == [chip, button, *past], name
+    assert out["full"] == ["", False, "air-frame", "rgb(34,211,238)", True, "r-list air-names"]
+
+
+@needs_node
+def test_a_box_that_falls_silent_leaves_no_picture_that_looks_new(page):
+    out = browse(page(VIEWS["names"]), """
+        const said = [], look = () => said.push([at("frame").className, at("chip").words()]);
+        pulse(D.minute); look(); pass(2000); look(); pass(2000); look(); pulse(D.minute); look();
+        top_ = 2000; pass(4000); look();                         // he has scrolled on: no word
+        send(D.views.never); pass(9000); pulse({}); look();
+        return said;""", minute=minute(row()))
+    assert out == [["air-frame", ""], ["air-frame", ""],
+                   ["air-frame old", "No answer from the box"], ["air-frame", ""],
+                   ["air-frame old", ""], ["air-frame", ""]]
+
+
+@needs_node
+def test_one_reason_and_no_frame_when_there_never_was_a_picture(page):
+    out = browse(page(VIEWS["never"]), """
+        const seen = {};
+        for (const name in D.views) { send(D.views[name]); seen[name] = [!at("picture").hidden, at("chip").words()]; }
+        return seen;""")
+    for name in ("few", "silent", "no answer", "sweeps off", "no board", "broken"):
+        assert out[name][0] is False, name
+    for name in ("early", "names", "nothing"):
+        assert out[name] == [True, "Listening"], name
+    assert out["scan"] == [True, "Paused"] and out["never"] == [True, ""]
+
+
+@needs_node
+def test_the_own_channel_is_marked_and_no_number_covers_another(page):
+    want = {6: "1 6 , yours 11 13", None: "1 6 11 13", 1: "1 , yours 6 11 13",
+            2: "2 , yours 6 11 13", 13: "1 6 11 13 , yours", 12: "1 6 12 , yours",
+            0: "1 6 11 13", 14: "1 6 11 13"}
+    out = browse(page(VIEWS["names"]), """
+        return D.own.map(own => {
+          send({ ...D.views.names, own_channel: own });
+          return [at("axis").words(), at("axis").children.map(m => [+m.children[1].words(), parseFloat(m.style.left)])];
+        });""", own=list(want))
+    for (said, marks), channels in zip(out, want.values()):
+        assert said == f"Wi-Fi channel {channels}"
+        for channel, left in marks:
+            assert left == pytest.approx((7 + 5 * channel + .5) / 84 * 100)
+
+
+@needs_node
+def test_the_numbers_say_how_often_over_the_width_of_the_channel(page):
+    """17 spots; the newest 10 seconds; a second without listening does not count."""
+    wide = {f"_{n}": "A" for n in range(54, 71)}                   # channel 11: 10 of 20 looks
+    rows = [row(**wide), "", *[row(**wide)] * 8, *[row(_12="K")] * 50]
+    out = browse(page(VIEWS["names"]), """
+        const said = [], table = () => at("table").children.map(tr => tr.children.map(td => td.words()));
+        pulse(D.minute); said.push(table());                    // folded: nothing is worked out
+        at("numbers").open = true; at("numbers").on.toggle(); said.push(table());
+        send({ ...D.views.scan, own_channel: 3 }); said.push(table());
+        send({ ...D.views.names, own_channel: null }); said.push(table());
+        return said;""", minute=minute(*rows, start=row(_12="1", _37="K")))
+    folded, now, paused, unknown = out
+    assert folded == []
+    assert now == [["1", "0", "under 1"], ["6, yours", "0", "6"], ["11", "50", "under 3"]]
+    assert paused == [["1", "–", "under 1"], ["3, yours", "–", "under 3"], ["6", "–", "6"],
+                      ["11", "–", "under 3"]]
+    assert [r[0] for r in unknown] == ["1", "6", "11"]
+
+
+@needs_node
+def test_nothing_is_touched_when_nothing_has_changed(page):
+    """No flicker, and a screen reader is not told the same names again."""
+    out = browse(page(VIEWS["saving"]), """
+        send(D.views.saving); pulse(D.minute);
+        const before = written; send(D.views.saving); pulse(D.minute); const again = written - before;
+        const names = at("names").children.slice(); send(D.views.many);
+        return [again, names.length > 0 && names.every(li => at("names").children.includes(li))];
+        """, minute=minute(row(), left=42))
+    assert out == [0, True]
+
+
+@needs_node
+def test_the_list_of_names_never_gets_shorter(page):
+    out = browse(page(VIEWS["early"]), """
+        const side = at("side"), high = [];
+        for (const name of ["early", "many", "early", "nothing"]) { send(D.views[name]); high.push(side.style.minHeight); }
+        window.on.resize(); high.push(side.style.minHeight);     // a phone hides its address bar
+        WIDTH = 400; window.on.resize(); high.push(side.style.minHeight);
+        return high;""")
+    few, many, *still, turned = [int(h.removesuffix("px")) for h in out]
+    assert few < many and still == [many] * 3 and turned == few + 30
+
+
+@needs_node
+def test_only_a_press_starts_it_and_it_can_be_stopped(page):
+    out = browse(page(VIEWS["never"]), """
+        const said = [];
+        window.on.scroll(); later(300); pulse(D.minute); said.push([...asked]);
+        named("Show the picture").click(); said.push([at("chip").words(), seen(at("show"))]);
+        await settle(); said.push([...asked]);
+        send(D.views.early); said.push([at("chip").words(), seen(at("stop")), active === at("stop")]);
+        at("stop").click(); await settle(); said.push(asked.at(-1));
+        send(D.views.stopped); said.push([seen(at("show")), seen(at("stop")), active === at("show")]);
+        return said;""", minute=minute())
+    assert out == [[], ["Listening", False], [["start", {}]], ["Listening", True, True],
+                   ["stop", {}], [True, False, True]]
+
+
+@needs_node
+def test_a_refused_start_gives_the_button_back_and_says_why(page):
+    out = browse(page(VIEWS["never"]), """
+        answer = { ok: false, words: "The radio features are not running." };
+        at("show").click(); await settle();
+        return [seen(at("show")), at("chip").words(), document.getElementById("radio-said").words()];""")
+    assert out == [True, "", "The radio features are not running."]
+
+
+@needs_node
+def test_it_goes_on_by_itself_only_for_who_had_started_it_here(page):
+    out = browse(page(VIEWS["never"]), """
+        const left = { ...D.views.never, ended: "left" }, n = () => asked.filter(a => a[0] === "start").length, said = [];
+        send(left); await settle(); said.push(n());                              // he only scrolls past
+        at("show").click(); await settle(); send(D.views.names); said.push(n());
+        top_ = 2000; send(left); await settle(); said.push(n());                 // further down on the page
+        top_ = 0; send(left); await settle(); said.push(n());                    // back again
+        send(left); later(4000); send(left); await settle(); said.push(n());     // once
+        send(D.views.names); send(left); await settle(); said.push(n());         // left another time
+        send(D.views.names); at("stop").click(); await settle(); send(D.views.stopped); send(left); await settle(); said.push(n());
+        return said;""")
+    assert out == [0, 1, 1, 2, 2, 3, 3]
+
+
+@needs_node
+def test_on_a_read_only_page_nothing_is_asked_and_the_way_is_named(page):
+    out = browse(page(VIEWS["never"], readonly=True), """
+        send({ ...D.views.never, ended: "left" }); await settle();
+        const said = [at("chip").words()];
+        send(D.views.saving); pulse(D.minute);
+        said.push(at("chip").words(), el.all().filter(n => n.tag === "button").length,
+          at("examples").words().includes("42 seconds left"), asked);
+        return said;""", minute=minute(row(), left=42))
+    assert out == ["This dashboard is read-only. Start the picture on the front panel, then it "
+                   "shows here too.", "", 0, True, []]
+
+
+@needs_node
+def test_an_example_from_the_press_to_its_end(page):
+    """The other rows are off meanwhile, the end is told once, and the keyboard keeps its place."""
+    out = browse(page(VIEWS["names"]), """
+        const li = n => at("examples").children[n], said = [], tell = document.getElementById("radio-said");
+        const oven = li(3), save = oven.children[4];
+        save.click(); await settle(); said.push(asked.at(-1));
+        send(D.views.saving); pulse(D.minute); said.push(oven.words(), oven.children[6].firstChild.style.width);
+        const buttons = li => li.children.filter(n => seen(n) && n.tag === "button").map(n => n.words());
+        said.push(at("examples").children.map(buttons), active.words());
+        pulse({ ...D.minute, example_left: 1 }); said.push(oven.words());
+        send(D.views.saved); said.push(oven.words(), tell.words(), tell.className, active === save);
+        tell.textContent = ""; send(D.views.saved); said.push(tell.words());
+        return said;""", minute=minute(row(), left=42))
+    hint = "It runs, with a cup of water in it."
+    assert out == [["teach", {"kind": "oven"}], f"Microwave oven 42 seconds left Cancel {hint}",
+                   "30%", [[], [], [], ["Cancel"], []], "Cancel",
+                   f"Microwave oven 1 second left Cancel {hint}",
+                   "Microwave oven 2 saved Delete Save 60 s Saved: Microwave oven, 2 examples now.",
+                   "Saved: Microwave oven, 2 examples now.", "r-said", True, ""]
+
+
+@needs_node
+def test_a_failed_or_cancelled_example(page):
+    out = browse(page(VIEWS["saved"]), """
+        const said = [], tell = document.getElementById("radio-said"), save = at("examples").children[3].children[4];
+        save.click(); await settle(); pulse(D.minute); said.push(tell.words());  // the end of the one before is no news
+        send(D.views.saving); send(D.views.failed);
+        said.push(tell.words(), tell.className, at("examples").children[3].children[5].className);
+        save.click(); await settle(); send(D.views.saving); named("Cancel").click(); await settle(); said.push(asked.at(-1));
+        tell.textContent = ""; send(D.views.names); said.push(tell.words());
+        send(D.views.scan); said.push(at("examples").children.map(li => li.children[4].disabled));
+        return said;""", minute=minute(row()))
+    assert out == ["", air_words.NOT_SAVED["scan"], "r-said bad", "bad", ["cancel", {}], "",
+                   [True] * 5]
+
+
+@needs_node
+def test_deleting_takes_two_presses_within_five_seconds(page):
+    out = browse(page(VIEWS["names"]), """
+        const said = [], del = at("examples").children[3].children[2], n = () => asked.length;
+        said.push(at("examples").children.map(li => seen(li.children[2])));      // only where there are some
+        del.click(); said.push(del.words(), del.getAttribute("aria-label"), n());
+        later(5000); said.push(del.words());
+        del.click(); del.click(); await settle(); said.push(asked, del.words());
+        return said;""")
+    assert out == [[False, False, False, True, False], "Delete 2?", "Delete 2? Microwave oven", 0,
+                   "Delete", [["forget", {"kind": "oven"}]], "Delete"]
+
+
+# --------------------------------------------------------------------------- with the real part
+@needs_node
+def test_the_page_understands_what_the_real_feature_sends(page, tmp_path):
+    lab = Lab(tmp_path, part_air.AirPart)
+    play(lab, download=11)
+    lab.run(6)
+    assert set(lab.view("air")) == set(VIEWS["never"])
+    lab.ask("air", "start")
+    pulses = lab.watch("air", 40)
+    v = lab.view("air")
+    assert v["state"] == "ok" and v["labels"] and set(pulses[-1]) == set(minute())
+    out = browse(page(VIEWS["never"]), """
+        send(D.real); D.pulses.forEach(pulse);
+        at("numbers").open = true; at("numbers").on.toggle();
+        const c = at("canvas"), g = c.getContext("2d");
+        return [at("names").words(), at("chip").words(), at("table").children.map(tr => tr.words()),
+                g.at(62 * 7 + 1, 66), g.drawn.length];
+        """, real=v, pulses=pulses)
+    names, chip, table, colour, line = out
+    assert all(x["name"] in names and x["about"] in names for x in v["labels"]) and chip == ""
+    assert table[1].startswith("6, yours ") and int(table[2].split()[1]) > 40
+    assert colour not in ("hatch", "rgb(21,29,44)") and line == 80

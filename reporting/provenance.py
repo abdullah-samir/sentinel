@@ -17,7 +17,12 @@ from __future__ import annotations
 import re
 from typing import Callable, Dict, List, Optional
 
+from core.baseline import why_silent
 from core.device_match import same_mac
+from core.radio import hearing, jam_run, jam_words, record, verdicts
+from core.radio.ears_view import dbm
+from core.radio.files import number
+from core.radio.words import signal_word
 from reporting.risk import ip_sort_key, unswept_hosts
 
 # finding type -> human-readable discovery chain.
@@ -229,13 +234,13 @@ def _pct(part, whole) -> int:
 
 def method_label(token: str) -> str:
     try:
-        from core.hostdisc import METHOD_LABELS
+        from core.hostdisc import FOUND_LABELS
     except Exception:  # noqa: BLE001 — labels are cosmetic
-        METHOD_LABELS = {}
+        FOUND_LABELS = {}
     token = str(token)
     if token == "late":
         return "Late check"
-    return METHOD_LABELS.get(token, token.replace("-", " ").replace("_", " "))
+    return FOUND_LABELS.get(token, token.replace("-", " ").replace("_", " "))
 
 
 def round_label(r: dict) -> str:
@@ -343,7 +348,13 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
                  if _dict(_dict(hosts[ip]["asset"]).get("extra")).get("observed_by")]
 
     # --- headline + level -------------------------------------------------
-    if not found:
+    # Without a search for hosts, that none was found is no result.
+    only_listened = not found and not detailed and record.heard(run) and not any(
+        _dict(s).get("module") == "red.recon_nmap" for s in _list(stats.get("steps")))
+    if only_listened:
+        level = "none"
+        headline = "This scan only listened: it looked for no hosts."
+    elif not found:
         level = "none"
         headline = "No live host was found, so there was nothing to scan."
     elif discovery_only:
@@ -579,14 +590,15 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
                          missed, warn=True))
     silent = [k for k in _list(disc.get("known_unresponsive")) if isinstance(k, dict)]
     if silent:
+        known = [why_silent(run, k.get("mac")) for k in silent]
         gaps.append(_gap("known_silent",
                          f"{_plural(len(silent), 'known device')} did not answer",
-                         "Seen on this network in an earlier scan; switched off, asleep or "
-                         "gone this time.",
+                         _silent_text(known),
                          [" · ".join(str(x) for x in (
                              k.get("ip"), k.get("mac"), k.get("vendor"),
                              f"last seen {str(k.get('last_seen'))[:10]}"
-                             if k.get("last_seen") else "") if x) for k in silent]))
+                             if k.get("last_seen") else "", _WHY_SILENT.get(why)) if x)
+                          for k, why in zip(silent, known)]))
     late = sorted(set(ips("late")) | set(ips("late", disc)), key=ip_sort_key)
     if late:
         gaps.append(_gap("late", f"{_plural(len(late), 'host')} appeared during the scan",
@@ -595,7 +607,9 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
     gaps += _chain_gaps(stats, module_label)
     cve_facts, cve_gaps = _cve_coverage(stats)
     heard_facts, heard_gaps = _listening(stats)
-    gaps += cve_gaps + heard_gaps
+    radio_facts, radio_gaps = _radio(run, module_label)
+    gaps += cve_gaps + heard_gaps + radio_gaps
+    strength = _own_strength(run)
     skipped = ([s for s in steps if s["status"] not in ("ran", "still running")]
                if steps else _skips(findings, module_label))
     if skipped:
@@ -617,11 +631,12 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
                                       - _int(disc.get("unasked_addresses"))) or "")),
         ("Left out on purpose", ", ".join(ips("excluded")[:8])),
         ("Interface", ", ".join(str(i) for i in _list(recon.get("interfaces")))
-         + (" (Wi-Fi)" if recon.get("wireless") else "")),
+         + ("" if not recon.get("wireless") else " (Wi-Fi)" if strength is None else
+            f" (Wi-Fi, {dbm(strength)}, {signal_word(strength)})")),
         ("Open services", str(recon.get("open_services"))
          if recon.get("open_services") is not None else ""),
         ("Scan time", duration_text(recon.get("seconds"))),
-        *cve_facts, *heard_facts,
+        *cve_facts, *heard_facts, *radio_facts,
     ) if v.strip()]
 
     notes: List[str] = []
@@ -656,6 +671,7 @@ def build_coverage(run: dict, hosts: Dict[str, dict],
     return {
         "present": bool(found or detailed or steps or gaps),
         "detailed": detailed, "level": level, "headline": headline,
+        "only_listened": only_listened,
         "found": found, "scanned": scanned, "with_detail": detail,
         "discovery_only": discovery_only,
         "funnel": funnel, "methods": methods, "methods_skipped": methods_skipped,
@@ -761,6 +777,105 @@ def _listening(stats: dict) -> tuple:
                              f"{name} did not say what it inspected",
                              "So its result says nothing about the network."))
     return facts, gaps
+
+
+_WHY_SILENT = {"heard": "its Wi-Fi was heard, so it is on",
+               "hotspot": "it has opened its own hotspot"}
+
+
+def _silent_text(known: List[str]) -> str:
+    """Where the known devices without an answer may be; ``known``: what the radio of the box
+    says about each (``baseline.why_silent``)."""
+    n, heard, doors = len(known), known.count("heard"), known.count("hotspot")
+    if not heard + doors:
+        return "Seen on this network in an earlier scan; switched off, asleep or gone this time."
+    everybody = heard == n
+    said = []
+    if heard:
+        who = ("It" if n == 1 else "All") if everybody else f"{heard} of them"
+        one = n == 1 or not everybody and heard == 1
+        said.append(f"{who} {'was' if one else 'were'} heard on Wi-Fi, so "
+                    f"{'it is' if one else 'they are'} on"
+                    + (f", but {'it' if one else 'they'} gave no answer" if everybody else ""))
+    if doors:
+        who = "It" if n == 1 else "All" if doors == n else f"{doors} of them"
+        said.append(f"{who} {'has' if doors == 1 else 'have'} opened "
+                    f"{'its own hotspot' if doors == 1 else 'their own hotspots'}")
+    if heard + doors < n:
+        rest = n - heard - doors
+        said.append(f"the other{'s are' if rest > 1 else ' is'} switched off, asleep or gone")
+    return f"Seen on this network in an earlier scan. {'; '.join(said)}."
+
+
+def _own_strength(run: dict) -> Optional[int]:
+    """dBm of the box's own Wi-Fi while it looked for hosts; None over a cable or not known."""
+    recon = _dict(_dict(run.get("stats")).get("recon"))
+    if not recon.get("wireless"):
+        return None
+    here = _dict(record.of(run).get("reach", {}).get("here"))
+    n = number(recon.get("wifi_dbm"), number(here.get("signal")))
+    return round(n) if n is not None and -120 <= n < 0 else None
+
+
+def _radio(run: dict, module_label) -> tuple:
+    """(facts, gaps): what the radio features know about how far this scan can be believed.
+    A gap is only what was measured. That the board heard nothing for want of the addition, or
+    listened too short to judge its ear, is no news and stands in the section Radio."""
+    facts, gaps = [], []
+    strength, records = _own_strength(run), record.of(run)
+    if strength is not None and signal_word(strength) == "weak":
+        gaps.append(_gap("radio_weak", "This scan ran where your Wi-Fi is weak",
+                         f"The box heard your Wi-Fi with {dbm(strength)}. Devices that did not "
+                         "answer may be there all the same. Put the box nearer to the access "
+                         "point and scan again.", warn=True))
+    jam, ears = records.get("jam", {}), records.get("ears", {})
+    disturbed, silent = (number(jam.get(k), 0.0) for k in ("disturbed_s", "silent_s"))
+    if disturbed >= 60 or silent >= 60:
+        hit = _steps_hit(run, jam, disturbed >= 60)
+        during = f"These steps ran meanwhile: {', '.join(map(module_label, hit))}. " \
+            if hit else ""
+        gap = _gap("radio_disturbed",
+                   f"The radio was disturbed for {jam_words.took(disturbed)}",
+                   f"{during}Devices on 2.4 GHz Wi-Fi may be missing, and an attack may have "
+                   "gone unnoticed. Repeat the scan to be sure.", warn=True) \
+            if disturbed >= 60 else \
+            _gap("radio_silent", f"Almost no Wi-Fi was heard for {jam_words.took(silent)}",
+                 f"{during}Whether something disturbed it or all was switched off cannot be "
+                 "told.", warn=bool(hit))
+        gaps.append({**gap, "hit": hit})
+    shown = hearing.shown(ears)
+    if shown and shown[0] == "bad":
+        # An alarm wins: beside a proven attack nobody asks whether there was one.
+        gaps.append(_gap("radio_hearing", "The radio ears could not hear well enough",
+                         "There can have been more Wi-Fi alarms than this scan reports."
+                         if verdicts.attacked(run, records.get("proof")) else shown[1],
+                         warn=True))
+    board = next((e for e in _list(ears.get("ears"))
+                  if isinstance(e, dict) and e.get("key") == "board"), {})
+    if hearing.of_100(board.get("share")) is not None:
+        # Without the number: that stands in the section Radio, once in words and once counted.
+        facts.append(("Radio hearing", hearing.words(board["share"])))
+    return facts, gaps
+
+
+def _steps_hit(run: dict, jam: dict, strong: bool) -> List[str]:
+    """The modules that ran while the Wi-Fi was disturbed (``strong``), or only silent. The
+    record itself holds the names for people, which cannot be asked for."""
+    began, until = number(jam.get("began")), number(jam.get("until"))
+    if not began or not until:
+        return []
+    spells = []
+    for s in _list(jam.get("spells")):
+        if isinstance(s, dict) and s.get("in_run") is True and strong is (
+                s.get("verdict") in ("strong", "reserved")):
+            start, end = number(s.get("from")), number(s.get("to"))
+            pauses = [p for p in _list(s.get("pauses")) if isinstance(p, (list, tuple))
+                      and len(p) == 2 and None not in map(number, p)]
+            if start is not None and end is not None:
+                spells.append({"from": start, "to": end, "pauses": pauses})
+    steps = [s for s in _list(_dict(run.get("stats")).get("steps"))
+             if isinstance(s, dict) and s.get("module") != "blue.jam_check"]
+    return jam_run.steps_hit(jam_run.step_times(steps, began, until), spells)
 
 
 def _steps(stats: dict, module_label) -> List[dict]:

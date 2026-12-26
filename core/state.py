@@ -34,6 +34,7 @@ import os
 import stat
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -316,6 +317,12 @@ class InterfaceRegistry:
             self._maybe_reload()
             reason = self._busy(iface, run_id)
             if reason:
+                held = self._res[iface]
+                if str(held.get("run_id") or "").startswith(LOAN) \
+                        and not run_id.startswith(LOAN) and not held.get("wanted"):
+                    # A radio feature gives it back at once to whoever is no radio feature.
+                    held["wanted"] = True
+                    self._save()
                 return (False, reason)
             self._res[iface] = {"mode": mode, "run_id": run_id, "label": label,
                                 "pid": os.getpid(), "boot": boot_id(), "ts": utcnow_iso()}
@@ -414,20 +421,48 @@ def get_interface_registry(config=None, lock=None) -> InterfaceRegistry:
 # --------------------------------------------------------------------------- #
 # the central safety check (one reused function)
 # --------------------------------------------------------------------------- #
+# The radio features of the dashboard (core/radio) borrow a free adapter for a while, under a
+# name that begins like this. They see within seconds that a scan runs, and give it back.
+LOAN = "radio-"
+LOAN_WAIT = 20.0                       # seconds; what a scan waits for that
+
+
+def _lent(reg: InterfaceRegistry, iface: str) -> bool:
+    held = reg.reservations().get(iface) or {}
+    return bool(held.get("alive")) and str(held.get("run_id") or "").startswith(LOAN)
+
+
+def lent_to(iface: str, reg: InterfaceRegistry) -> str:
+    """The radio feature that has borrowed the adapter ("Find it"), "" when none has."""
+    return reg.holder_label(iface) if _lent(reg, iface) else ""
+
+
 def interface_safety_check(iface: str, run_id: Optional[str] = None,
                            reg: Optional[InterfaceRegistry] = None,
                            route_fn: Optional[Callable[[], Optional[str]]] = None,
                            ssh_fn: Optional[Callable[[], str]] = None,
-                           config=None) -> Tuple[bool, str]:
+                           config=None, *, lent_is_free: bool = False, wait: float = 0.0,
+                           sleep: Callable[[float], None] = time.sleep) -> Tuple[bool, str]:
     """Governs MONITOR-MODE Wi-Fi operations only (never ordinary capture on the
     default interface). Refuses an interface that carries the default route or
     the active SSH connection, and refuses a busy interface. Does NOT claim —
     a caller that intends to use the interface then calls ``reg.claim`` to
-    atomically reserve it. Returns (ok, reason)."""
+    atomically reserve it. Returns (ok, reason).
+
+    A radio feature that has borrowed the adapter lets a scan go first: ``wait`` seconds
+    are given for that, and ``lent_is_free`` counts such an adapter as free (for asking
+    whether a module could run)."""
     reason = self_link_reason(iface, route_fn=route_fn, ssh_fn=ssh_fn)
     if reason:
         return (False, reason)
     reg = reg or get_interface_registry(config)
+    lent = _lent(reg, iface)
+    if lent and lent_is_free:
+        return (True, "")
+    while lent and wait > 0:
+        sleep(0.5)
+        wait -= 0.5
+        lent = _lent(reg, iface)
     busy = reg.busy_reason(iface, run_id)
     if busy:
         return (False, busy)
@@ -523,6 +558,42 @@ def serial_claimed_by_other(port: str, config=None) -> str:
 # The dashboard toggle writes data/state/esp_bridge.json; its value overrides the
 # first-boot config default. Single source of truth for "should the bridge run".
 _ESP_BRIDGE_LOCK = threading.Lock()
+
+
+# A program on this Pi that needs the board's port for a while (the one that installs the radio
+# addition) says so in a small file. The dashboard's bridge lets go within a second, and takes
+# the port back when the file is gone or its writer is dead: nothing is a setting, so neither a
+# crash nor a power cut can leave the dashboard without its board.
+def _wanted_path(config=None) -> Path:
+    return serial_state_path(config).with_name("serial_wanted.json")
+
+
+def want_serial(port: str, label: str, config=None) -> None:
+    """Ask the bridge for this port, for as long as this process lives."""
+    with _SERIAL_LOCK:
+        path = _wanted_path(config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _save_serial_claims(path, {port: {"label": label, "pid": os.getpid(),
+                                          "boot": boot_id(), "ts": utcnow_iso()}})
+
+
+def drop_serial(port: str, config=None) -> None:
+    """Give it back."""
+    try:
+        _wanted_path(config).unlink()
+    except OSError:
+        pass
+
+
+def serial_wanted(port: str, config=None) -> str:
+    """Who wants this port now, "" for nobody. Cheap: the reader of the port asks all the time."""
+    path = _wanted_path(config)
+    if not path.exists():
+        return ""
+    held = _load_serial_claims(path).get(port)
+    if not isinstance(held, dict) or not owner_alive(held) or held.get("pid") == os.getpid():
+        return ""
+    return str(held.get("label") or "another program")
 
 
 def esp_bridge_state_path(config=None) -> Path:

@@ -1,12 +1,14 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Wi-Fi: what the last scan that listened has heard. Alarms first, then the networks: our own,
-then everybody else's, the strongest first."""
+then everybody else's, the strongest first. An attack or a disturbance of this moment stands above
+all of it, whatever the last scan has heard."""
 from __future__ import annotations
 
 from typing import List, Optional
 
+from core.radio.words import needs_look
 from dashboard.asset_view import signal_word
-from display import parts, report_sheets, scan_setup
+from display import parts, radio_parts, report_sheets, scan_setup
 from display import widgets as w
 from display.gfx import CYAN, DIM, INK, LINE, MUTED, OK, WARN, WIDTH, Canvas, choose, \
     severity_colour, text_width
@@ -20,6 +22,9 @@ ALARMS, NETWORKS = 10, 30                   # as many rows at most
 HIDDEN = "Hidden name"
 LEVELS = {"very strong": 4, "strong": 3, "fair": 2, "weak": 1}
 OPEN = ("OPEN", "OPN", "NONE")              # as the report counts them
+# What "no alarm" is worth (core.radio.hearing.shown): words, sign and colour.
+WORTH = {"well": ("No alarms", "check", OK), "open": ("No alarms", "eye", INK),
+         "bad": ("Heard too little", "eye", WARN)}
 
 
 def bars(c: Canvas, x: int, y: int, dbm: Optional[int], colour) -> None:
@@ -38,6 +43,23 @@ def unprotected(r: Radio) -> bool:
     return protection(r) in ("open", "WEP")
 
 
+def ours(r: Radio) -> bool:
+    """Not just anybody's: how it is protected concerns us."""
+    return bool(r.own or r.named or r.hotspot)
+
+
+def _heading(r: Radio) -> str:
+    return "Yours" if r.own else "With your name" if r.named else \
+        "Hotspots of yours" if r.hotspot else "Others nearby"
+
+
+def _now(m: Model) -> List[Block]:
+    """What needs somebody at this moment; nothing in calm times."""
+    r = m.radio
+    return [*(radio_parts.card("proof", m) if needs_look("proof", r.part("proof")) else []),
+            *(radio_parts.card("jam", m) if r.part("jam").get("level") == "bad" else [])]
+
+
 @page
 class AirPage(Page):
     name, title, order, source = "air", "Wi-Fi", 100, "past"
@@ -54,14 +76,19 @@ class AirPage(Page):
         again = [] if m.readonly else [parts.row(
             "again", title, icon=icon,
             on_ok=lambda app: scan_setup.open_setup(app, "wireless_survey"))]
+        again += radio_parts.card("air", m)
+        now = _now(m)
         if a is None:
-            return [parts.text("none", "None of the last scans has listened to Wi-Fi."), *again]
+            return [*now, parts.text("none", "None of the last scans has listened to Wi-Fi."),
+                    *again]
         if not a.title:
-            return [parts.text("none", "None of the last scans could listen to Wi-Fi."),
+            return [*now, parts.text("none", "None of the last scans could listen to Wi-Fi."),
                     *_remark(a, clock), *again]
-        out = [_summary(a, clock)]
+        out = [*now, _summary(a, clock)]
         if not a.watched:
             out.append(parts.text("unwatched", "That scan did not look for attacks."))
+        elif a.hearing and a.hearing[0] != "well" and not a.alarms:
+            out.append(parts.text("hearing", a.hearing[1]))
         out += parts.some(a.alarms, ALARMS, _alarm, "{} more alarms in the dashboard")
         out += _remark(a, clock) + again
         if a.radios:
@@ -69,9 +96,9 @@ class AirPage(Page):
             if old:
                 out.append(parts.heading("listed", f"Heard {ago(a.listed, clock.now)}"))
             shown = list(enumerate(a.radios[:NETWORKS]))
-            for title, own in (("Yours", True), ("Others nearby", False)):
-                rows = [_network(i, r) for i, r in shown if r.own is own]
-                out += [parts.heading(f"own-{own}", title), *rows] if rows else []
+            for title in ("Yours", "With your name", "Hotspots of yours", "Others nearby"):
+                rows = [_network(i, r) for i, r in shown if _heading(r) == title]
+                out += [parts.heading(f"group {title}", title), *rows] if rows else []
             left = len(a.radios) - NETWORKS
             if left > 0:
                 out.append(parts.text("weaker", f"{left} weaker ones are in the dashboard."))
@@ -89,8 +116,9 @@ def _remark(a: Air, clock: Clock) -> List[Block]:
 def _summary(a: Air, clock: Clock) -> Block:
     worst = a.alarms[0].severity if a.alarms else ""
     n = len(a.alarms)
-    alarm = f"{n} alarm{'' if n == 1 else 's'}" if n else \
-        "No alarms" if a.watched else "Networks only"
+    word, sign, tint = WORTH[a.hearing[0] if a.hearing else "well"] if a.watched else \
+        ("Networks only", "wifi", INK)
+    alarm = f"{n} alarm{'' if n == 1 else 's'}" if n else word
     nets = f"{few(len(a.radios))} network{'' if len(a.radios) == 1 else 's'}"
     heard = "No list of networks" if not a.listed else nets if a.clients is None else choose(
         (f"{nets}, {devices(a.clients)}", f"{nets}, {few(a.clients)} dev."), w.INNER, "text", 10)
@@ -98,9 +126,8 @@ def _summary(a: Air, clock: Clock) -> Block:
     def paint(c: Canvas, box, look: Look) -> None:
         x0, y0, x1, y1 = box
         back = w.card(c, box)
-        colour = severity_colour(worst) if n else OK if a.watched else INK
-        w.icon(c, "warning" if n else "check" if a.watched else "wifi", x0 + 5, y0 + 4, colour,
-               back, size=11)
+        colour = severity_colour(worst) if n else tint
+        w.icon(c, "warning" if n else sign, x0 + 5, y0 + 4, colour, back, size=11)
         room = x1 - x0 - 27
         c.text(x0 + 21, y0 + 14, choose((f"{alarm}, {worst}", alarm), room, "strong", 11)
                if n else alarm, width=room, face="strong", size=11, colour=colour)
@@ -120,7 +147,7 @@ def _alarm(i: int, issue: Issue) -> Block:
 
 def _network(i: int, r: Radio) -> Block:
     """Bars, the name, and below it channel, security and signal."""
-    bad = r.own and unprotected(r)
+    bad = ours(r) and unprotected(r)
     channel = f"ch {r.channel}" if r.channel else ""
     security = protection(r) if r.security else ""
     signal = "" if r.signal is None else f"{r.signal} dBm"
@@ -132,7 +159,7 @@ def _network(i: int, r: Radio) -> Block:
     def paint(c: Canvas, box, look: Look) -> None:
         x0, y0, x1, y1 = box
         w.card(c, box, focused=look.focused)
-        bars(c, x0 + 5, y0 + 4, r.signal, CYAN if r.own else DIM)
+        bars(c, x0 + 5, y0 + 4, r.signal, CYAN if ours(r) else DIM)
         c.text(x0 + 22, y0 + 13, r.name or HIDDEN, width=x1 - x0 - 34, face="strong",
                colour=INK if r.name else MUTED)
         x, right = x0 + w.PAD, x1 - w.PAD
@@ -160,19 +187,27 @@ class NetworkSheet(Sheet):
         if r.own:
             out.append(parts.text("own", f"Yours: {r.why}." if r.why else "Yours.", sign="check",
                                   colour=OK))
+        elif r.hotspot:
+            out += [parts.text("own", f"Hotspot of {r.hotspot}.", sign="door"),
+                    *radio_parts.card("doors", m)]
+        elif r.named:
+            out.append(parts.text("own", "It has your network's name. Whether it is yours is not "
+                                  "known."))
         out += [parts.row(f"issue{i}", issue.title, icon="warning", lines=2, sub=issue.severity,
                           colour=severity_colour(issue.severity),
                           sub_colour=severity_colour(issue.severity),
                           on_ok=lambda app, issue=issue: report_sheets.open_issue(app, issue))
                 for i, issue in enumerate(r.issues)]
         out.append(parts.pairs("radio", [
-            ("Security", protection(r), WARN if r.own and unprotected(r) else INK),
+            ("Security", protection(r), WARN if ours(r) and unprotected(r) else INK),
             *([("Signal", signal_word(r.signal)), ("Strength", f"{r.signal} dBm")]
               if r.signal is not None else [("Signal", "unknown")]),
             ("Channel", r.channel or "unknown"),
             *([("WPS", r.wps)] if r.wps else []),
             *([("Devices heard", few(r.clients))] if r.clients is not None else [])]))
-        if not r.own:
+        if r.own:
+            out += radio_parts.card("reach", m)
+        elif not ours(r):
             out.append(parts.text("other", "Not known to be yours." + (
                 " Anybody can read along on it: keep your devices from joining it."
                 if unprotected(r) else "")))

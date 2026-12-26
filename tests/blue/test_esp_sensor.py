@@ -19,6 +19,7 @@ from core.events import EventBus
 from core.hardware import build_hardware
 from core.kb import KnowledgeBase, RunKB
 from core.log import get_logger
+from core.radio import files
 from core.schema import RunResult, utcnow_iso
 from core.store import Store
 from plugins.blue import esp_sensor as mod
@@ -711,6 +712,39 @@ def test_wideband_activity(tmp_path, serial, channels, pct, found):
         assert f"{channels} of 80 channels" in f[0].detail
 
 
+def _a_day_of(ctx, frames_a_second: float) -> None:
+    """The diary of an ordinary day before this scan."""
+    now = mod._now()
+    book = files.Log(files.folder(ctx.config) / "diary.jsonl", 10**6)
+    for i in range(1, 100):
+        book.add({"at": now - now % 600 - i * 600, "heard_s": 600, "own_s": 600, "ch": 6,
+                  "frames": round(600 * frames_a_second)})
+
+
+@pytest.mark.parametrize("usual, heard, radio, doubted", [
+    (50, 60, True, True),         # the Wi-Fi goes on as always: it is at the box itself
+    (5000, 60, True, False),      # the Wi-Fi has nearly stopped: that is a disturbance
+    (50, 50, True, False),        # with gaps the counter gives no rate
+    (None, 60, True, False), (50, 60, False, False)])
+def test_a_band_that_is_busy_while_the_wifi_goes_on_is_not_believed(
+        tmp_path, clock, usual, heard, radio, doubted):
+    ctx = make_ctx(tmp_path, radio_enabled=radio)
+    if usual:
+        _a_day_of(ctx, usual)
+    full = everywhere(40)
+    ctx.store.set("rf.sweeps", [sweep(40, full, full)])
+    said = mod._not_believed(ctx, {"wifi_frames_seen": 6000, "heard_seconds": heard,
+                                   "window_seconds": 60})
+    assert ("the Wi-Fi works as always" in said) is doubted and bool(said) is doubted
+
+
+def test_what_is_not_believed_is_a_note_and_no_finding(tmp_path, serial, monkeypatch):
+    monkeypatch.setattr(mod, "_not_believed", lambda ctx, rf: "It is at the box.")
+    ctx = one_sweep(tmp_path, serial, everywhere(100))
+    assert {f.type for f in ctx.store.findings()} == {"rf_occupancy"}
+    assert "It is at the box." in rf(ctx)["notes"] and "band_doubt" not in rf(ctx)
+
+
 def test_one_busy_wifi_network_is_not_wideband_nor_narrow(tmp_path, serial):
     ctx = one_sweep(tmp_path, serial, everywhere(98, 2427, 21))
     assert {f.type for f in ctx.store.findings()} == {"rf_occupancy"}
@@ -993,20 +1027,44 @@ def test_requested_firmware_frames(tmp_path, serial):
         {"mac": "02:00:00:00:00:0C", "ap": False, "bssid": "02:00:00:00:00:0B", "rssi": -60,
          "channel": 11},
         {"mac": "bad"}, None, 7, {"mac": "02:00:00:00:00:0D", "rssi": "x", "channel": 999}]}
+    ctx.store.add_asset("10.0.0.9", mac="02:00:00:00:00:0C", alive=True)
     hopping = {**json.loads(HB), "hop": True, "channels": [1, 6, 11, "x", 0, None]}
     serial([hopping, roster, roster, det(rssi=-71), det(rssi=-64)])
     EspSensor().run(ctx)
     r = rf(ctx)
     assert r["wifi_channels_heard"] == [1, 6, 11] and r["wifi_channel_hopping"] is True
     assert not any("only" in n for n in r["notes"])
-    assert [s["mac"][-2:] for s in r["stations"]] == ["0C", "0B", "0A", "0D"]    # by signal
+    assert [s["mac"][-2:] for s in r["stations"]] == ["0C", "0B", "0A"]          # by signal
+    assert r["other_devices"] == 1                             # 0D: nobody knows it
     assets = {a.ip: a for a in ctx.store.assets()}
     assert assets["02:00:00:00:00:0A"].signal == "-30"         # the Wi-Fi scan's record stands
     assert assets["02:00:00:00:00:0B"].kind == "wifi_ap"
-    client = assets["02:00:00:00:00:0C"]
-    assert (client.kind, client.signal, client.extra["bssid"]) == (
-        "wifi_client", "-60", "02:00:00:00:00:0B")
+    assert not {"02:00:00:00:00:0C", "02:00:00:00:00:0D"} & set(assets)
+    assert assets["10.0.0.9"].extra["wifi"] == {
+        "role": "client", "ap": "02:00:00:00:00:0B", "channel": "11", "signal": "-60",
+        "seen_by": "esp"}
     assert "rssi=-64" in detections(ctx)[0].evidence
+
+
+def test_a_device_at_the_labs_access_point_is_not_counted_with_the_others(tmp_path, serial):
+    ctx = make_ctx(tmp_path, esp_active_sweep=False)
+    ctx.store.add_asset("10.0.0.1", mac=ROUTER, alive=True)
+    serial([{"t": "wifi_roster", "stations": [
+        {"mac": ROUTER, "ap": True, "ssid": "LabNet", "channel": 6},
+        {"mac": "02:00:00:00:00:0C", "bssid": ROUTER, "rssi": -60},
+        {"mac": "02:00:00:00:00:0D", "bssid": "02:AA:00:00:00:99", "rssi": -70}]}])
+    EspSensor().run(ctx)
+    assert rf(ctx)["other_devices"] == 1
+
+
+def test_the_board_adds_its_strength_to_what_another_ear_noted(tmp_path, serial):
+    ctx = make_ctx(tmp_path, esp_active_sweep=False)
+    noted = {"role": "client", "ap": ROUTER, "signal": "-50", "seen_by": "airodump-ng"}
+    ctx.store.add_asset("10.0.0.9", mac="02:00:00:00:00:0C", alive=True, extra={"wifi": noted})
+    serial([{"t": "wifi_roster", "stations": [{"mac": "02:00:00:00:00:0C", "rssi": -60}]}])
+    EspSensor().run(ctx)
+    host = next(a for a in ctx.store.assets() if a.ip == "10.0.0.9")
+    assert host.extra["wifi"] == {**noted, "heard": {"airodump-ng": -50, "esp": -60}}
 
 
 def test_an_access_point_in_the_roster_can_be_the_labs(tmp_path, serial):
@@ -1032,7 +1090,8 @@ def test_the_request_document_matches_the_parser(tmp_path, serial):
     EspSensor().run(ctx)
     assert _esp_asset(ctx).extra["malformed_lines"] == 0
     r = rf(ctx)
-    assert r["wifi_channels_heard"] == [1, 6, 11] and len(r["stations"]) == 2
+    assert r["wifi_channels_heard"] == [1, 6, 11]
+    assert len(r["stations"]) == r["other_devices"] == 1
     assert "rssi=-64" in detections(ctx)[0].evidence
     (sweep,) = [json.loads(ln) for ln in lines if '"scan_result"' in ln]
     occ = esp_link.occupancy([sweep])
@@ -1048,8 +1107,16 @@ def test_roster_is_bounded(tmp_path, serial):
     serial([{"t": "wifi_roster", "stations": [
         {"mac": f"02:00:00:00:{n >> 8:02X}:{n & 255:02X}", "rssi": -50} for n in range(2000)]}])
     EspSensor().run(ctx)
-    assert len([a for a in ctx.store.assets() if a.kind == "wifi_client"]) == mod.MAX_STATIONS
-    assert len(rf(ctx)["stations"]) == 50
+    assert not [a for a in ctx.store.assets() if a.kind == "wifi_client"]
+    assert rf(ctx)["other_devices"] == mod.MAX_STATIONS and rf(ctx)["stations"] == []
+
+
+def test_the_list_of_access_points_is_bounded(tmp_path, serial):
+    ctx = make_ctx(tmp_path, esp_active_sweep=False)
+    serial([{"t": "wifi_roster", "stations": [
+        {"mac": f"02:00:00:00:00:{n:02X}", "rssi": -50, "ap": True} for n in range(90)]}])
+    EspSensor().run(ctx)
+    assert len(rf(ctx)["stations"]) == 50 and "other_devices" not in rf(ctx)
 
 
 # --------------------------------------------------------------------------- #
@@ -1699,7 +1766,7 @@ def test_twin_of_the_lab_network_only(tmp_path, serial, on_lab_wifi):
     serial([det(type="evil_twin", ssid="LabNet", mac="02:00:00:00:00:66")])
     EspSensor().run(ctx)
     c = chains(ctx)["esp_lab_network_twin"]
-    assert c.target == "LabNet" and c.severity == "high"
+    assert c.target == "LabNet" and c.severity == "medium"
     assert "02:00:00:00:00:66" in c.narrative and LAB_AP["bssid"] in c.narrative
 
     other = make_ctx(tmp_path / "other", kb=False)
@@ -1709,6 +1776,34 @@ def test_twin_of_the_lab_network_only(tmp_path, serial, on_lab_wifi):
     serial([det(type="evil_twin", ssid="Neighbour", mac="02:00:00:00:00:66")])
     EspSensor().run(other)
     assert chains(other) == {}
+
+
+def test_an_attack_and_a_twin_on_one_network_are_one_story(tmp_path, serial, on_lab_wifi):
+    """The frames of the attack name no network: the finding gets it from the access point."""
+    attack = det(mac=LAB_AP["bssid"], ssid="", severity="high")
+    twin = det(type="evil_twin", ssid="LabNet", mac="02:00:00:00:00:66")
+    ctx = make_ctx(tmp_path, kb=True)
+    serial([attack, twin])
+    EspSensor().run(ctx)
+    c = chains(ctx)["radio_twin_attack"]
+    assert (c.target, c.severity) == ("LabNet", "critical")
+    assert LAB_AP["bssid"] in c.narrative and "02:00:00:00:00:66" in c.narrative
+    flood = next(f for f in detections(ctx) if f.type == "deauth_flood_src")
+    assert "ssid:LabNet" in flood.tags and "SSID=-" in flood.detail
+
+    for name, frames in (("own", {LAB_AP["bssid"]: "own"}), ("unclear", None)):
+        other = make_ctx(tmp_path / name, frames=frames)
+        other.kb = RunKB(KnowledgeBase(tmp_path / f"{name}.sqlite"), "t")
+        serial([attack, twin])
+        EspSensor().run(other)
+        assert "radio_twin_attack" not in chains(other)
+
+
+def test_a_message_in_the_name_of_a_neighbour_gets_no_network(tmp_path, serial, on_lab_wifi):
+    ctx = make_ctx(tmp_path)
+    serial([det(mac="02:00:00:00:00:77", ssid="", severity="high")])
+    EspSensor().run(ctx)
+    assert not any(t.startswith("ssid:") for f in detections(ctx) for t in f.tags)
 
 
 def test_the_labs_own_access_point_is_never_the_impostor(tmp_path, serial, on_lab_wifi):
@@ -1731,7 +1826,7 @@ def test_the_labs_own_access_point_is_never_the_impostor(tmp_path, serial, on_la
     serial([twin, det(type="evil_twin", ssid="LabNet", mac="02:00:00:00:00:66")])
     EspSensor().run(ctx)
     (c,) = chains(ctx).values()                                # now the other one is known too
-    assert c.rule_id == "esp_lab_network_twin" and c.severity == "high"
+    assert c.rule_id == "esp_lab_network_twin" and c.severity == "medium"
     assert "Reported by the sensor: 02:00:00:00:00:66." in c.narrative
 
 

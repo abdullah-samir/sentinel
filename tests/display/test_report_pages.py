@@ -12,9 +12,11 @@ from display import report_sheets as S
 from display import scan_setup
 from display.facts_report import ON_CLIENTS
 from display.gfx import WIDTH, Canvas
-from display.model import Change, Changes, Device, Issue, Model, Port, Report, Running, Scan
+from display.model import (Change, Changes, Device, Issue, Model, Port, RadioNote, Report,
+                           Running, Scan)
 from display.page_changes import ROWS, compared
 from display.pages import Clock, Layout, Look, View, compose, discover
+from display.preview_alarms import DOOR, LAMP, ROUTER, door, with_radio
 from display.preview_report import CAMERA, OWN, PHONE, PRINTER, SSH, TELNET, WAY_IN, WPS, report
 from tests.display.fakes import MODEL, NOW, SCAN, Rig
 from tests.display.test_pages import check
@@ -345,3 +347,206 @@ def test_dots_only_while_it_is_read():
     for page in PAGES.values():
         assert page.moving(MODELS["reading"]) and not page.moving(MODELS["usual"])
         assert "Reading" in words(page.blocks(MODELS["reading"], CLOCK))
+
+
+# --------------------------------------------------------------------------- #
+# what the radio features know of a device
+# --------------------------------------------------------------------------- #
+LIGHT = Device(LAMP, "kitchen lamp", "192.0.2.30", LAMP.upper(), "Espressif", "Lamp",
+               ports=(Port(80),))
+WEAK = {"reach": {"last": {"outside": False, "spots": [
+    {"label": "Garage", "tone": "weak", "state": "ok", "word": "Weak"}]}}}
+HEARD = {"guard": {"devices": [{"key": LAMP, "now": True, "signal": "strong"}]}}
+
+
+def _sheet(m, device=LIGHT):
+    return S.DeviceSheet(device, USUAL).blocks(m, CLOCK)
+
+
+def _with(*changes, places=((LAMP, "Garage"),), page="devices", **more):
+    return with_radio(_model(USUAL, **more), *changes, places=places, page=page)
+
+
+def test_a_device_sheet_says_where_it_stands_and_leads_there():
+    m = _with(DOOR, WEAK, HEARD)
+    blocks = _sheet(m)
+    names = [b.name for b in blocks]
+    assert names[:5] == ["who", "weak", "door", "scan", "find"]
+    said = words(blocks)
+    for word in ("Garage", "Wi-Fi now", "strong", "Its place is weak in your", "Its hotspot",
+                 "without password", "Find this", "Scan this"):
+        assert word in said, word
+    walk(blocks, lambda v: _draw(blocks, m, v))
+
+
+def _draw(blocks, m, view):
+    sheet = S.Sheet()
+    sheet.view, sheet.blocks = view, lambda m, clock: blocks
+    return sheet.draw(m, CLOCK, 0.0)
+
+
+@pytest.mark.parametrize("device", [CAMERA, PRINTER, PHONE, OWN])
+def test_a_device_that_the_radio_knows_nothing_of_looks_as_before(device):
+    sheet = S.DeviceSheet(device, USUAL)
+    calm, old = _with(places=()), _model(USUAL)
+    assert sheet.draw(calm, CLOCK, 0.0).img.tobytes() == sheet.draw(old, CLOCK, 0.0).img.tobytes()
+    assert [b.name for b in sheet.blocks(calm, CLOCK)] == [b.name for b in
+                                                           sheet.blocks(old, CLOCK)]
+
+
+def test_what_is_not_known_is_not_said():
+    away = {"guard": {"devices": [{"key": LAMP, "now": False, "signal": "strong"}]}}
+    said = words(_sheet(_with(away, places=())))
+    for word in ("Wi-Fi now", "Place", "weak", "heard", "hotspot"):
+        assert word not in said, word
+    assert "Wi-Fi now" not in words(_sheet(_with(HEARD, page="system")))    # not in the model
+
+
+@pytest.mark.parametrize("is_open, said", [(True, "without password"), (False, "has a password"),
+                                           (None, "")])
+def test_its_hotspot_says_whether_it_has_a_password(is_open, said):
+    m = _with({"doors": {"doors": [door(open=is_open, level="bad" if is_open else "warn")]}})
+    row = next(b for b in _sheet(m) if b.name == "door")
+    assert said in words([row]) and row.height == (31 if said else 19)
+
+
+def test_a_read_only_panel_and_a_device_that_cannot_be_looked_for_have_no_find_it():
+    assert "find" not in [b.name for b in _sheet(_with(readonly=True))]
+    phone = replace(LIGHT, key="02:00:00:00:00:12")
+    assert "find" not in [b.name for b in _sheet(_with(), phone)]
+
+
+def test_the_reach_test_is_offered_at_the_router():
+    router = replace(LIGHT, key=ROUTER, address="192.0.2.1")
+    m = _with(network=replace(MODEL.network, gateway="192.0.2.1"))
+    assert "radio-reach" in [b.name for b in _sheet(m, router)]
+    assert "radio-reach" not in [b.name for b in _sheet(m)]
+    assert "radio-reach" not in [b.name for b in _sheet(_with(), replace(router, address=""))]
+
+
+@pytest.mark.parametrize("place", ["In a cupboard above the washing machine", ODD, "x" * 64])
+def test_a_long_or_odd_place_stays_in_its_card(place):
+    m = _with(DOOR, HEARD, places=((LAMP, place),))
+    blocks = _sheet(m)
+    walk(blocks, lambda v: _draw(blocks, m, v))
+    assert "…" not in words(blocks)
+
+
+def test_the_place_is_there_without_an_engine_and_in_an_earlier_scan():
+    m = replace(_with(), radio=replace(MODEL.radio, places={LAMP: "Garage"}))
+    old = replace(USUAL, run_id="old")
+    said = words(S.DeviceSheet(LIGHT, old).blocks(m, CLOCK))
+    assert "Garage" in said and "Find" not in said
+
+
+def test_from_a_device_to_its_hotspot_and_back(rig):
+    rig.facts_are(radio=_with(DOOR).radio)
+    S.open_device(rig.app, LIGHT, USUAL)
+    focus(rig, "door").tap("ok")
+    assert rig.app.overlay.part.key == "doors"
+    rig.tap("left")
+    assert rig.app.overlay.device is LIGHT and rig.app.overlay.view.focus == "door"
+
+
+# --------------------------------------------------------------------------- #
+# from a problem to the feature, and what a scan has noted
+# --------------------------------------------------------------------------- #
+FORGED = Issue("Forged disconnects", "high", "Lab-WiFi", ROUTER.upper(), "Words.", "Do this.",
+               about="proof")
+
+
+def test_a_problem_leads_to_the_feature_that_knows_more_and_never_to_find_it(rig):
+    rig.facts_are(radio=with_radio(MODEL).radio)
+    S.open_issue(rig.app, FORGED, USUAL)
+    names = [b.name for b in rig.app.overlay.blocks(rig.app.model(), CLOCK)]
+    assert "feature" in names and "find" not in names
+    focus(rig, "feature").tap("ok")
+    assert rig.app.overlay.part.key == "proof"
+    rig.tap("left")
+    assert rig.app.overlay.issue is FORGED
+
+
+@pytest.mark.parametrize("issue, m", [
+    (FORGED, MODEL), (replace(FORGED, about=""), with_radio(MODEL)),
+    (replace(FORGED, about="nonsense"), with_radio(MODEL))])
+def test_without_an_engine_or_a_feature_the_problem_looks_as_before(issue, m):
+    sheet = S.IssueSheet(issue, USUAL)
+    plain = S.IssueSheet(replace(issue, about=""), USUAL)
+    assert sheet.draw(m, CLOCK, 0.0).img.tobytes() == plain.draw(MODEL, CLOCK, 0.0).img.tobytes()
+
+
+NOTED = (RadioNote("doors", "1 open hotspot", "bad", "", ("lamp opened its own hotspot",), True),
+         RadioNote("jam", "The Wi-Fi was disturbed for 3 minutes", "warn", "Why.", (), True),
+         RadioNote("rollcall", "2 did not answer", "note", "", ("lamp: Heard.", "fan: Heard."),
+                   False, 2),
+         RadioNote("guard", "Listened all the time"))
+
+
+def test_results_has_one_row_for_the_radio(rig):
+    r = replace(USUAL, radio=NOTED)
+    rig.facts_are(**{k: getattr(_model(r), k) for k in ("scan", "report", "hosts")})
+    rig.go("results")
+    row = next(b for b in rig.app.page.blocks(rig.app.model(), CLOCK) if b.name == "radio")
+    assert "2 of 4 to look at" in words([row])
+    focus(rig, "radio").tap("ok")
+    blocks = rig.app.overlay.blocks(rig.app.model(), CLOCK)
+    assert [b.name for b in blocks] == ["radio doors", "radio jam", "radio rollcall",
+                                        "radio guard", "origin"]
+    walk(blocks, lambda v: _draw(blocks, MODEL, v))
+    rig.tap("left")
+    assert rig.app.page.name == "results" and rig.app.view().focus == "radio"
+
+
+@pytest.mark.parametrize("notes, sub", [
+    (NOTED[2:], "2 did not answer"), (NOTED[3:], None),
+    ((replace(NOTED[2], silent=120),), "120 no answer"), ((), "")])
+def test_what_the_row_says_below(notes, sub):
+    row = [b for b in S.results(replace(USUAL, radio=notes), CLOCK) if b.name == "radio"]
+    assert bool(row) is bool(notes)
+    assert not sub or sub in words(row)
+    assert sub is not None or row[0].height == 19
+
+
+def test_a_scan_of_before_the_radio_looks_as_it_did_and_an_earlier_one_has_its_notes():
+    assert not any(b.name.startswith("radio") for b in S.results(USUAL, CLOCK, past=True))
+    assert any(b.name == "radio" for b in S.results(replace(USUAL, radio=NOTED), CLOCK, past=True))
+
+
+@pytest.mark.parametrize("odd", [LONG, ODD])
+def test_long_and_odd_notes_stay_in_their_cards(odd):
+    note = RadioNote("doors", odd, "bad", odd, (odd,) * 12, True)
+    blocks = [S._noted(note), S._noted(replace(note, key="motion", level="[]"))]
+    walk(blocks, lambda v: _draw(blocks, MODEL, v))
+
+
+def test_a_device_that_is_gone_has_its_reason_on_a_line_of_its_own():
+    gone = Changes(NOW, (Change("gone", "hall lamp", "192.0.2.44", why="heard on Wi-Fi"),
+                         Change("gone", "192.0.2.45", why="opened a hotspot"),
+                         Change("gone", "fan", "192.0.2.46")))
+    blocks = PAGES["changes"].blocks(_model(replace(USUAL, changes=gone)), CLOCK)
+    said = words(blocks)
+    assert "heard on Wi-Fi" in said and "opened a hotspot" in said
+    first, second, third = [b.height for b in blocks if b.name.startswith("gone")]
+    assert first > second == third and "…" not in said
+
+
+@pytest.mark.parametrize("new, silent", [(0, 0), (1, 0), (0, 1), (12, 12)])
+def test_who_is_missing_from_the_devices_has_a_row(new, silent):
+    m = _with({"guard": {"new_now": new}, "rollcall": {"missing_n": silent}})
+    blocks = PAGES["devices"].blocks(m, CLOCK)
+    names = [b.name for b in blocks]
+    assert ("unknown" in names, "silent" in names) == (bool(new), bool(silent))
+    assert names[:2] == ["which", "origin"]                 # the first key press lands as ever
+    assert not new or f"{new}" in words([blocks[2]])
+    if not new and not silent:
+        assert names == [b.name for b in PAGES["devices"].blocks(_model(USUAL), CLOCK)]
+
+
+def test_these_rows_lead_to_their_features_and_back(rig):
+    rig.facts_are(radio=_with({"guard": {"new_now": 1}, "rollcall": {"missing_n": 1}}).radio)
+    rig.go("devices")
+    for row, key in (("unknown", "guard"), ("silent", "rollcall")):
+        focus(rig, row).tap("ok")
+        assert rig.app.overlay.part.key == key
+        rig.tap("left")
+        assert rig.app.page.name == "devices" and rig.app.view().focus == row

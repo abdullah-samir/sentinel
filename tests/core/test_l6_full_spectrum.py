@@ -17,6 +17,7 @@ from core.enrichment import (ALL_CATEGORIES, PROFILE_PRESETS, PROFILES,
                             NSE_CATEGORY_CHOICES, options_for_profile)
 from core.module import Manifest, Module
 from core.triggers import RUNAWAY_DEPTH, TriggerGuardrails, TriggerTask
+from core.radio import STEPS
 from core.workflows import profile_for, steps_for
 
 PROBE_DEPTHS: list = []
@@ -98,8 +99,8 @@ def test_full_spectrum_includes_every_module():
     expected = {"red.recon_nmap", "red.detect", "red.nse_enum", "red.vhost_enum",
                 "blue.vuln_match", "red.cve_verify", "blue.device_enrich",
                 "blue.passive_intel", "blue.ids_monitor", "blue.kismet_monitor",
-                "blue.esp_sensor", "red.wifi_scan", "blue.capture_tshark"}
-    assert set(steps) == expected and len(steps) == len(expected)
+                "blue.esp_sensor", "red.wifi_scan", "blue.capture_tshark", *STEPS}
+    assert set(steps) == expected and len(steps) == len(expected) == 20
     assert profile_for(cfg, "full_spectrum") == "max"
 
 

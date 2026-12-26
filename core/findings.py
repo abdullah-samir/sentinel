@@ -18,13 +18,16 @@ NOTICE_TYPES = frozenset({
     "host_discovery", "known_host_silent", "known_host_moved", "host_unconfirmed",
     "host_late", "scan_side_effect",
     "esp_radio_fault", "esp_detections_truncated",
+    "radio_hearing", "radio_guard_gap", "radio_missing_in_scan", "radio_weak_spot",
 })
 _WIRELESS_TYPES = frozenset({
     "wireless_alert", "deauth_flood_src", "deauth_flood_aggregate", "beacon_flood",
     "beacon_ssid_spam", "evil_twin", "open_wifi",
 })
 _WIRELESS_MODULES = frozenset({"red.wifi_scan", "blue.kismet_monitor", "blue.esp_sensor"})
-_WIRELESS_TAGS = frozenset({"wireless", "wifi", "wifi_ap"})
+# "radio": the features of core/radio. Like all of these it is about the air, and only counts
+# for this network with the tag "own_network" or "asset:<ip>".
+_WIRELESS_TAGS = frozenset({"wireless", "wifi", "wifi_ap", "radio"})
 
 
 def _list(v) -> list:

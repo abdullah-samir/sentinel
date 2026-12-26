@@ -87,7 +87,7 @@
 .one-head{display:flex;align-items:center;gap:14px;margin:0 0 16px}
 .one-head .dev-ico{width:52px;height:52px;border-radius:15px}
 .one-head .dev-ico .ic{width:27px;height:27px}
-.one-head .to-map{margin-left:auto;flex:none}
+.one-head .to-map{margin-left:auto;flex:none;display:flex;flex-wrap:wrap;gap:8px}
 .one-head h1{margin:0;overflow-wrap:anywhere}
 .one-head p{margin:1px 0 0;color:var(--ink-dim);font-size:14px}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1px;padding:0!important;overflow:hidden;background:var(--hairline)!important}
@@ -99,9 +99,9 @@
 .about p:last-child{margin:0}
 .name-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 14px;font-size:14px}
 .name-form label{font-weight:600}
-.name-form input[name=name]{flex:0 1 260px;min-width:0}
-@media (max-width:560px){.one-head{flex-wrap:wrap}.one-head>div{flex:1 1 60%}.one-head .to-map{margin-left:66px}
-  .name-form label{flex:1 0 100%}.name-form input[name=name]{flex:1 1 0}}
+.name-form input:not([type=hidden]){flex:0 1 260px;min-width:0}
+@media (max-width:560px){.one-head{flex-wrap:wrap}.one-head>div{flex:1 1 60%}.one-head>.to-map{margin-left:66px;flex:none}
+  .name-form label,.name-form .dev-sub{flex:1 0 100%}.name-form input:not([type=hidden]){flex:1 1 0}}
 .about h2,.assets-page section>h2{margin-bottom:10px}
 
 /* Wi-Fi nearby */

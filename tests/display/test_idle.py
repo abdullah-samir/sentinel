@@ -15,6 +15,8 @@ from display.model import (Dropout, Hotspot, Link, Model, Network, Planned, Repa
                            Service, Supply)
 from display.net_sheets import SHORT
 from display.pages import Clock
+from display.preview_alarms import (ATTACK, DOOR, JAM, LONG, OVER, QUIET, SECOND, SILENT, case,
+                                    door, with_radio)
 from display.preview_pi import NETWORK
 from display.preview_scan import under_way
 from tests.display.fakes import MGMT, MODEL, NOW, SCAN, SETUP, Rig
@@ -262,3 +264,81 @@ def test_a_picture_that_fails_wakes_the_panel_instead_of_staying_dark(asleep, mo
     monkeypatch.setattr(idle, "picture", fail)
     asleep.wait(61)
     assert not asleep.app.asleep and asleep.app.page.name == "system"
+
+
+# --------------------------------------------------------------------------- #
+# the radio features
+# --------------------------------------------------------------------------- #
+ALL_AT_ONCE = ({"proof": {"incidents": [case(), case("second", title="x")]}}, JAM, DOOR)
+
+
+@pytest.mark.parametrize("change, said, below, colour", [
+    (ATTACK, "Wi-Fi attack", "since 14:02", gfx.DANGER),
+    (OVER, "Wi-Fi attack", "at 14:03", gfx.DANGER),
+    (JAM, "Wi-Fi disturbed", "since 13:55", gfx.DANGER),
+    (DOOR, "Open hotspot", "kitchen lamp", gfx.DANGER),
+    (SECOND, "Second Wi-Fi", "with your name", gfx.WARN)])
+def test_an_alarm_of_the_radio_is_large_and_says_since_when(change, said, below, colour):
+    m = with_radio(MUCH, change)
+    assert f"| {said} | {below} |" in text(m)
+    assert [(w.text, w.colour) for w in idle.warnings(m)] == [(said, colour)]
+
+
+def test_a_silent_sensor_comes_last_and_only_when_the_board_is_silent():
+    down = replace(MUCH, services=(Service("a.service", "Dashboard", state="failed"),))
+    m = with_radio(down, SILENT, board=QUIET)
+    assert [w.text for w in idle.warnings(m)] == ["Dashboard", "Sensor silent"]
+    assert "| since 13:42 |" in text(m)
+    assert idle.warnings(with_radio(MUCH, SILENT)) == []        # another trouble of the guard
+
+
+def test_the_most_urgent_two_are_shown():
+    """Supply, heat, attack, disturbed, internet, hotspot, second: the first two that are there."""
+    hot = bits(GONE, 0x50005, temperature=85.0, disk=.99)
+    m = with_radio(hot, *ALL_AT_ONCE)
+    assert [w.what for w in idle.warnings(m)] == [
+        "supply", "heat", "attack", "jam", "internet", "door", "second", "storage"]
+    assert "Wi-Fi attack" not in text(m)
+    low = with_radio(bits(GONE, 0x50005), ATTACK)
+    assert "| Low voltage |" in text(low) and "| Wi-Fi attack |" in text(low)
+    assert "No network" not in text(low)
+
+
+def test_calm_radio_features_and_none_look_the_same():
+    assert idle.picture(with_radio(MUCH), Clock(NOW, 0)).img.tobytes() == \
+        idle.picture(MUCH, Clock(NOW, 0)).img.tobytes()
+
+
+@pytest.mark.parametrize("changes", [(ATTACK,), (OVER, DOOR), ALL_AT_ONCE, (
+    {"doors": {"doors": [door(LONG)]}},), ({"doors": {"doors": [door("شبكة 😀 <b>")]}},),
+    ({"motion": {"now": "still"}},)])
+@pytest.mark.parametrize("name", ["usual", "much", "much-running", "much-wrong", "was-low"])
+def test_with_alarms_it_stays_whole_at_every_place(name, changes):
+    for minute in range(len(idle.SHIFTS)):
+        frame = check(idle.picture(with_radio(ALL[name], *changes),
+                                   Clock(NOW + timedelta(minutes=minute), 0)))
+        assert sum(frame.img.convert("L").histogram()[170:]) == 0
+
+
+def test_the_radar_is_named_while_there_is_room_and_never_what_it_notices():
+    off = replace(MUCH, mgmt=Hotspot(on=False, label="OFF", level="off"))       # five cells
+    on = {"motion": {"now": "moving", "headline": "Something moves"}}
+    assert "| radar on |" in text(with_radio(off, on))
+    assert "radar on" not in text(with_radio(MUCH, on))                         # six
+    assert "moves" not in text(with_radio(off, on))
+    assert "radar" not in text(with_radio(off, {"motion": {"now": "off"}}))
+
+
+def test_an_alarm_is_drawn_at_once_but_the_dark_screen_stays_dark(config):
+    rig = Rig(config, MUCH).begin()
+    rig.wait(200)
+    assert rig.app.asleep
+    before = len(rig.panel.pictures)
+    rig.facts_are(radio=with_radio(MUCH, ATTACK).radio)
+    rig.wait(.5)
+    assert rig.app.asleep and len(rig.panel.pictures) == before + 1
+    rig.wait(600)                                   # it goes on: once a minute, as always
+    assert rig.app.asleep and len(rig.panel.pictures) <= before + 12
+    rig.facts_are(radio=with_radio(MUCH).radio)
+    rig.wait(.5)
+    assert "attack" not in idle.signs(rig.app.model())[0]

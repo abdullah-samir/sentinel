@@ -46,12 +46,15 @@ from shutil import which
 from typing import Dict, List, Optional, Tuple
 
 from core import state as _state
+from core.airodump import ears, essid as _essid, parse_csv as _parse_airodump_csv
 from core.device_kinds import same_device
 from core.module import Module, Manifest
 from core.oui import hosts_by_mac, is_private_mac, mac_key, maker_for
+from core.provisioning_iface import stable_mac
+from core.radio import known, settings
 from core.registry import register
 from core.schema import Severity
-from core.state import get_interface_registry, interface_safety_check
+from core.state import LOAN_WAIT, get_interface_registry, interface_safety_check, lent_to
 
 # RTL8188EUS presents under one of these driver module names (new out-of-tree
 # `rtl8188eus`, or the legacy in-kernel `r8188eu`) and these USB ids.
@@ -200,14 +203,16 @@ def detect_adapter(config) -> Optional[str]:
     not by name. A deliberate operator override (`_explicit_pin`) wins when it
     names a present interface; otherwise auto-detect by chipset, skipping the
     default-route (built-in) interface so we never target the Pi's own uplink.
-    Returns None if none found."""
+    While that connection is lost, the adapter that carried it is left alone as well: it
+    is trying to come back. Returns None if none found."""
     wifis = _wifi_interfaces()
     pin = _explicit_pin(config)
     if pin and pin in wifis:
         return pin
     default_if = _default_route_iface()
+    lost = "" if default_if else known.uplink_mac(config)
     for iface in wifis:
-        if iface == default_if:
+        if iface == default_if or lost and stable_mac(iface, _sys_net()).upper() == lost:
             continue
         if _is_rtl8188eus(iface):
             return iface
@@ -222,6 +227,10 @@ def _self_link_reason(iface: str) -> str:
     (patchable) detectors so there is one implementation, not two."""
     return _state.self_link_reason(iface, route_fn=_default_route_iface,
                                    ssh_fn=_ssh_iface)
+
+
+def _radio(config) -> bool:
+    return getattr(config, "radio_enabled", True) is not False
 
 
 def _scan_label(ctx) -> str:
@@ -297,81 +306,6 @@ def wifi_check(config) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# airodump CSV parsing (pure function — easy to unit-test)
-# --------------------------------------------------------------------------- #
-def _norm_enc(privacy: str) -> str:
-    """The encryption as shown. '' = not known: airodump leaves the column empty for a
-    network it only overheard traffic of. That is not the same as an open one."""
-    p = (privacy or "").strip().upper()
-    if p in ("OPN", "OPEN", "NONE"):
-        return "OPEN"
-    return p
-
-
-def _essid(value: str) -> str:
-    """A network name as one printable line ('' when hidden). Anyone in range chooses it."""
-    return "".join(c for c in (value or "") if c.isprintable()).strip()
-
-
-def _parse_airodump_csv(text: str) -> Tuple[List[dict], List[dict]]:
-    """Parse an airodump-ng CSV into (access_points, clients).
-
-    The file has an AP table (header starts "BSSID,") then a blank line then a
-    station table (header starts "Station MAC,"). Columns are matched by name so
-    minor airodump version differences are tolerated. Nothing is quoted in this format,
-    so a network name containing commas spreads over several columns and is put together
-    again. (WPS is not in this file; see _wps_from_capture.)"""
-    lines = [ln.rstrip("\r") for ln in (text or "").splitlines()]
-    ap_hdr = next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("BSSID,")), None)
-    st_hdr = next((i for i, ln in enumerate(lines)
-                   if ln.lstrip().startswith("Station MAC,")), None)
-
-    def section(start: int, name_column: str) -> List[dict]:
-        if start is None:
-            return []
-        header = [h.strip().lower() for h in lines[start].split(",")]
-        rows = []
-        for ln in lines[start + 1:]:
-            if not ln.strip():
-                break                  # blank line terminates the table
-            vals = ln.split(",")
-            extra = len(vals) - len(header)
-            if extra > 0 and name_column in header:
-                at = header.index(name_column)
-                vals[at:at + extra + 1] = [",".join(vals[at:at + extra + 1])]
-            vals = [v.strip() for v in vals] + [""] * (len(header) - len(vals))
-            rows.append(dict(zip(header, vals)))
-        return rows
-
-    aps = []
-    for r in section(ap_hdr, "essid"):
-        bssid = r.get("bssid", "")
-        if not bssid:
-            continue
-        aps.append({
-            "bssid": bssid,
-            "essid": _essid(r.get("essid", "")),
-            "channel": (r.get("channel", "") or "").strip(),
-            "encryption": _norm_enc(r.get("privacy", "")),
-            "cipher": r.get("cipher", ""),
-            "auth": r.get("authentication", ""),
-            "signal": _power(r.get("power")),
-        })
-
-    clients = []
-    for r in section(st_hdr, "probed essids"):
-        mac = r.get("station mac", "")
-        if not mac:
-            continue
-        clients.append({
-            "mac": mac,
-            "bssid": r.get("bssid", ""),
-            "signal": _power(r.get("power")),
-        })
-    return aps, clients
-
-
-# --------------------------------------------------------------------------- #
 # WPS: only the access points' own beacons say whether it is on
 # --------------------------------------------------------------------------- #
 _PCAP_ENDIAN = {b"\xd4\xc3\xb2\xa1": "<", b"\x4d\x3c\xb2\xa1": "<",
@@ -439,12 +373,6 @@ def _wps_from_capture(path: Path, max_bytes: int = _MAX_CAPTURE_BYTES) -> Dict[s
 # --------------------------------------------------------------------------- #
 # which networks belong to the lab
 # --------------------------------------------------------------------------- #
-def _power(value) -> str:
-    """A signal in dBm as text, "" when unknown (airodump writes -1)."""
-    text = str(value or "").strip()
-    return "" if text == "-1" else text
-
-
 def _own_macs() -> set:
     """The appliance's own interface addresses."""
     out = set()
@@ -482,12 +410,18 @@ def _associated(exclude: str = "") -> List[Tuple[str, str]]:
 
 
 class OwnNetworks:
-    """Decides whether an access point is part of the lab, and why."""
+    """Decides whether an access point is part of the lab, and why. ``mine`` and ``not_mine``
+    are what its owner has answered on the page Radio. Anybody can give his access point our
+    name, so one of ``not_mine`` is never the lab's by its name."""
 
-    def __init__(self, configured: str = "", associated=(), hosts: Optional[dict] = None) -> None:
+    def __init__(self, configured: str = "", associated=(), hosts: Optional[dict] = None,
+                 mine=(), not_mine=()) -> None:
         entries = [e.strip() for e in (configured or "").split(",") if e.strip()]
         self._bssids = {mac_key(e): "listed in wifi_own_networks" for e in entries if mac_key(e)}
         self._ssids = {e: "listed in wifi_own_networks" for e in entries if not mac_key(e)}
+        self._not_mine = {mac_key(b) for b in not_mine}
+        for bssid in mine:
+            self._bssids.setdefault(mac_key(bssid), "you have marked it as yours")
         for bssid, ssid in associated:
             self._bssids.setdefault(bssid, "the appliance is connected to it")
             if ssid:
@@ -496,14 +430,26 @@ class OwnNetworks:
 
     def why(self, bssid: str, essid: str) -> str:
         """The reason the network counts as the lab's own, '' when it does not."""
+        return self.by(bssid, essid)[1]
+
+    def by(self, bssid: str, essid: str) -> Tuple[str, str]:
+        """("address", "host" or "name", the reason in words), ("", "") when it is not the
+        lab's. Only the first two prove that it is; by its name alone it may be an impostor."""
         mac = mac_key(bssid)
         if mac in self._bssids:
-            return self._bssids[mac]
-        for host_mac, assets in self._hosts.items():
-            # a router numbers its LAN port and its radios in a row
-            if same_device(mac, host_mac, router=True):
-                return f"its access point is the scanned host {assets[0].ip}"
-        return self._ssids.get(essid, "") if essid else ""
+            return "address", self._bssids[mac]
+        host = self.host(mac)
+        if host:
+            return "host", f"its access point is the scanned host {host}"
+        why = self._ssids.get(essid, "") if essid and mac not in self._not_mine else ""
+        return ("name", why) if why else ("", "")
+
+    def host(self, bssid: str) -> str:
+        """The scanned host whose access point this is, "" when there is none."""
+        mac = mac_key(bssid)
+        # a router numbers its LAN port and its radios in a row
+        return next((assets[0].ip for host_mac, assets in self._hosts.items()
+                     if same_device(mac, host_mac, router=True)), "")
 
 
 # --------------------------------------------------------------------------- #
@@ -668,9 +614,13 @@ class WifiScan(Module):
         # Central safety gate for this monitor-mode operation: refuse the
         # default-route / active-SSH interface and a busy interface (with the
         # holder's friendly name), before we touch the adapter.
+        # A radio feature gives a borrowed adapter back as soon as a scan runs.
+        if borrower := lent_to(iface, reg):
+            ctx.log.info("wifi_scan: the Wi-Fi adapter is lent to %s; it comes back in a moment",
+                         borrower)
         ok, reason = interface_safety_check(iface, run_id=run_id, reg=reg,
                                             route_fn=_default_route_iface,
-                                            ssh_fn=_ssh_iface)
+                                            ssh_fn=_ssh_iface, wait=LOAN_WAIT)
         if not ok:
             ctx.log.warning("wifi_scan: %s", reason)
             self._skip(ctx, reason)
@@ -765,13 +715,16 @@ class WifiScan(Module):
     def _emit(self, ctx, aps: List[dict], clients: List[dict], *,
               wps: Optional[Dict[str, dict]] = None, iface: str = "") -> None:
         hosts = hosts_by_mac(ctx.store.assets())
+        # With SENTINEL_RADIO=0 nobody has been asked, and nobody could change an answer.
+        said = settings.load(ctx.config) if _radio(ctx.config) else settings.Settings()
         own = OwnNetworks(getattr(ctx.config, "wifi_own_networks", "") or "",
-                          _associated(iface), hosts)
+                          _associated(iface), hosts, said.mine, said.not_mine)
         wps = wps or {}
         by_bssid = {mac_key(ap["bssid"]) or ap["bssid"]: ap for ap in aps}
         neighbours = []
         for bssid, ap in by_bssid.items():
-            ap["own"] = own.why(bssid, ap["essid"])
+            ap["own_by"], ap["own"] = own.by(bssid, ap["essid"])
+            ap["host"] = own.host(bssid)
             self._emit_ap(ctx, bssid, ap, wps.get(bssid), maker_for(bssid, ctx.config))
             for host in hosts.get(bssid, []):
                 self._annotate(ctx, host.ip, bssid, ap, ap["signal"], role="access point")
@@ -786,6 +739,9 @@ class WifiScan(Module):
                  "network": "own" if ap["own"] else "neighbour"}
         if ap["own"]:
             extra["own_because"] = ap["own"]
+            extra["own_by"] = ap["own_by"]
+        if ap["beacons"] is not None:            # how much the entry is worth
+            extra["beacons"] = ap["beacons"]
         if wps is not None:
             extra["wps"] = "locked" if wps.get("locked") else "on"
         ctx.store.add_asset(
@@ -797,13 +753,14 @@ class WifiScan(Module):
         label = ap["essid"] or "<hidden>"
         ev = f"BSSID {bssid} ch {ap['channel'] or '?'} enc {enc or 'unknown'}"
         why = f" It is one of the lab's networks: {ap['own']}."
+        whose = [f"asset:{ap['host']}"] if ap["host"] else []
         if enc == "OPEN":
             ctx.store.add_finding(
                 module=self.manifest.name, type="wifi_open",
                 severity=Severity.MEDIUM, target=bssid,
                 title=f"Open Wi-Fi network: {label}",
                 detail="No encryption — any client's traffic is observable." + why,
-                evidence=ev, tags=["wireless", "open", "wifi_ap", "own_network"],
+                evidence=ev, tags=["wireless", "open", "wifi_ap", "own_network", *whose],
             )
         elif "WEP" in enc:
             ctx.store.add_finding(
@@ -811,7 +768,7 @@ class WifiScan(Module):
                 severity=Severity.MEDIUM, target=bssid,
                 title=f"WEP Wi-Fi network: {label}",
                 detail="WEP is broken/legacy encryption and trivially cracked." + why,
-                evidence=ev, tags=["wireless", "wep", "wifi_ap", "own_network"],
+                evidence=ev, tags=["wireless", "wep", "wifi_ap", "own_network", *whose],
             )
         if wps is not None:
             locked = bool(wps.get("locked"))
@@ -823,7 +780,7 @@ class WifiScan(Module):
                        "PIN, the PIN can be guessed and gives away the Wi-Fi password."
                        + (" It reports that it is locked, i.e. it refuses PINs at the "
                           "moment." if locked else "") + why,
-                evidence=ev + " WPS", tags=["wireless", "wps", "wifi_ap", "own_network"],
+                evidence=ev + " WPS", tags=["wireless", "wps", "wifi_ap", "own_network", *whose],
             )
 
     def _neighbour_note(self, ctx, neighbours: List[dict]) -> None:
@@ -847,6 +804,11 @@ class WifiScan(Module):
         wifi = {"role": role, "ap": bssid, "ssid": (ap or {}).get("essid", ""),
                 "channel": (ap or {}).get("channel", ""), "signal": signal,
                 "seen_by": "airodump-ng"}
+        # When Kismet has heard it before in this run, the strength of each ear is kept, and
+        # when it was first and last heard: airodump's table does not say that.
+        before = next((a.extra.get("wifi") for a in ctx.store.assets() if a.ip == ip), None)
+        if several := ears(before, "airodump-ng", signal):
+            wifi.update(heard=several, first=before.get("first"), last=before.get("last"))
         ctx.store.add_asset(ip=ip, extra={"wifi": {k: v for k, v in wifi.items() if v}})
 
     def _emit_clients(self, ctx, clients, by_bssid, hosts) -> None:
@@ -868,6 +830,8 @@ class WifiScan(Module):
                 self._annotate(ctx, owners[0].ip, joined, ap, cl["signal"])
                 continue
             extra = {"observed_by": "airodump-ng"}
+            if cl["packets"] is not None:
+                extra["packets"] = cl["packets"]
             if joined:
                 extra["bssid"] = joined
             if ap:
@@ -884,7 +848,8 @@ class WifiScan(Module):
                 ip=mac, kind="wifi_client", mac=mac, alive=True, signal=cl["signal"],
                 vendor=vendor, ssid=(ap or {}).get("essid", ""),
                 channel=(ap or {}).get("channel", ""), extra=extra)
-        if on_air:
+        # The roll call says the same with names and reasons.
+        if on_air and not _radio(ctx.config):
             ctx.store.add_finding(
                 module=self.manifest.name, type="wifi_known_host_on_air",
                 severity=Severity.INFO, target=ctx.target or "(wifi)",

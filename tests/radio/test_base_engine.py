@@ -1,0 +1,536 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The engine that runs the radio features: what it promises to each of them, and that a
+fault in one stays there."""
+import json
+import threading
+import time
+
+import pytest
+
+from core.config import Config
+from core.radio import client, files, history, known, protocol, settings
+from core.radio.engine import Engine, NoAdapter
+from core.radio.parts import NO_BOARD, PARTS, Answer, Part, complete, discover
+from tests.radio import simboard as sim
+from tests.radio.helpers import START, Lab, home
+
+
+class Listener(Part):
+    key, title, order = "guard", "Listener", 1
+
+    def __init__(self, box):
+        super().__init__(box)
+        self.frames, self.ticks, self.stopped = [], 0, False
+
+    def frame(self, f, at):
+        self.frames.append((at, f["t"]))
+
+    def tick(self, now):
+        self.ticks += 1
+
+    def act(self, verb, args, by):
+        if verb == "track":
+            sent = self.box.board.send(protocol.command("track", args.get("mac")))
+            return Answer(sent, "It listens." if sent else "The addition is not there.")
+        if verb == "echo":
+            return Answer(True, "", {"args": args, "by": by})
+        return super().act(verb, args, by)
+
+    def view(self, now):
+        return self.missing(addition=True) or {
+            "state": "ok", "headline": f"{len(self.frames)} lines", "level": "good"}
+
+    def pulse(self, now):
+        return {"n": len(self.frames)}
+
+    def stop(self):
+        self.stopped = True
+
+
+class Broken(Part):
+    key, title, order = "jam", "Broken", 2
+    healthy = False
+
+    def tick(self, now):
+        if not self.healthy:
+            raise ValueError("on purpose")
+
+    def view(self, now):
+        return {"state": "ok", "headline": "fine", "level": "good"}
+
+
+def test_every_line_reaches_the_parts_with_the_time_it_came(tmp_path):
+    lab = Lab(tmp_path, Listener).run(12)
+    part = lab.engine.parts["guard"]
+    assert [t for t in part.frames if t[1] == "heartbeat"] == [
+        (pytest.approx(START + 5, abs=.1), "heartbeat"),
+        (pytest.approx(START + 10, abs=.1), "heartbeat")]
+    assert part.ticks == 48
+    assert lab.engine.board.talking and lab.engine.board.channel == 6
+
+
+def test_todays_firmware_never_gets_a_command_of_the_addition(tmp_path):
+    lab = Lab(tmp_path, Listener).run(120)
+    lab.engine.need("guard", True)
+    lab.run(20)
+    assert lab.ask("guard", "track", mac=sim.LAMP) == Answer(False, "The addition is not there.")
+    assert lab.board.commands == []
+    view = lab.view("guard")
+    assert view["state"] == "not_installed" and view["headline"] == "Addition not installed"
+
+
+def test_the_addition_is_switched_on_once_it_has_reported_itself(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(3)
+    first = ["guard on", f"guard own {sim.ROUTER}"]
+    assert lab.board.commands == first and lab.engine.board.addition.on
+    lab.run(60)
+    assert lab.board.commands == first and lab.view("guard")["state"] == "ok"
+
+
+def test_it_is_on_while_the_setting_or_a_part_needs_it(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    settings.save(lab.config, guard=False)
+    lab.run(10)
+    assert lab.board.commands == []
+    lab.engine.need("find", True)
+    lab.run(.5)
+    assert lab.board.on
+    lab.engine.need("find", False)
+    lab.run(6)
+    assert not lab.board.on
+
+
+def test_after_a_restart_the_board_has_to_report_itself_again(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(40)
+    lab.board.has_addition = False           # somebody has put the old firmware back
+    lab.board.restart()
+    lab.run(1)
+    assert lab.engine.board.addition is None
+    assert lab.view("guard")["state"] == "waiting"
+    lab.run(60)
+    assert lab.view("guard")["state"] == "not_installed"
+    assert "guard" not in lab.board.commands[-1] or lab.board.commands[-1].startswith("guard own")
+
+
+def test_an_addition_that_makes_the_board_restart_stays_off(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    lab.board.crashes = True
+    lab.run(300)
+    assert lab.board.commands.count("guard on") == 3 and not lab.board.on
+    assert "restarts" in lab.view("guard")["why"]
+    lab.board.crashes = False
+    lab.restart_engine()                     # also a new start of the dashboard changes nothing
+    lab.run(7 * 3600, step=30)
+    assert not lab.board.on
+    lab.engine.parts["guard"].box.try_again()                    # but a person can
+    lab.run(40)
+    assert lab.board.on and lab.view("guard")["state"] == "ok"
+
+
+def test_an_addition_that_makes_the_board_lose_frames_stays_off(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(30)
+    lab.board.dropped = 5
+    lab.run(30)
+    assert lab.board.on
+    lab.board.dropped = 60
+    lab.run(30)
+    assert not lab.board.on and "loses frames" in lab.view("guard")["why"]
+
+
+def test_a_part_that_fails_is_told_to_calm_down(tmp_path):
+    lab, calls = Lab(tmp_path, Broken), []
+    lab.engine.parts["jam"].calm = lambda: calls.append(1)
+    lab.run(30)
+    assert calls == [1]
+
+
+def test_who_may_get_a_ping(tmp_path):
+    lab = Lab(tmp_path, Listener).run(1)
+    box = lab.engine.parts["guard"].box
+    assert box.may_ask("192.0.2.30") == (True, "")
+    for wrong in ("198.51.100.7", "192.0.2.255", "", None, "lamp"):
+        ok, why = box.may_ask(wrong)
+        assert not ok and why
+    lab.scan = {"workflow": "quick_recon"}
+    lab.run(1)
+    assert not box.may_ask("192.0.2.30")[0]
+
+
+def test_a_restart_counts_once_whichever_line_tells_it(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(20)
+    for _ in range(2):
+        lab.run(100, step=1)                 # long after it was switched on: not its fault
+        lab.board.restart()
+        lab.run(12)
+        assert lab.engine.board.addition.on
+    assert lab.engine.board.restarts == 2
+    lab.run(100, step=1)
+    lab.board.began, lab.board.seen = lab.board.now, 0         # it does not say "boot"
+    lab.run(40)
+    assert lab.engine.board.restarts == 3 and lab.engine.board.addition.on
+
+
+def test_an_addition_that_says_why_it_cannot_run_is_not_asked_again(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    lab.board._guard = lambda words: lab.board.say(t="guard_status", v=1, on=False, why="memory",
+                                                   up=lab.board.uptime)
+    lab.run(120)
+    assert lab.board.commands == ["guard on"] and "memory" in lab.view("guard")["why"]
+
+
+def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    lab.board.dropped = 400                                # a long life, before we came
+    lab.run(60)
+    assert lab.engine.board.dropped == 400 and not lab.engine.board.fault
+    assert lab.engine.board.addition.on
+
+
+def test_a_part_that_never_began_is_not_told_to_stop(tmp_path):
+    lab = Lab(tmp_path, Listener)
+    lab.engine.close()
+    assert not lab.engine.parts["guard"].stopped
+
+
+def test_a_part_that_rests_after_a_fault_says_so(tmp_path):
+    lab = Lab(tmp_path, Listener).run(1)
+    lab.engine.parts["guard"].tick = lambda now: 1 / 0
+    lab.run(1)
+    assert lab.ask("guard", "echo", key="an argument may be called key").words.startswith(
+        "Something went wrong here.")
+
+
+def test_asking_who_may_get_a_ping_starts_no_programs(tmp_path, monkeypatch):
+    from core.radio import engine as engine_mod
+    made = []
+    real = engine_mod.HostFilter
+    monkeypatch.setattr(engine_mod, "HostFilter", lambda allowed: made.append(1) or real(allowed))
+    lab = Lab(tmp_path, Listener).run(1)
+    before = len(made)
+    for _ in range(50):
+        lab.engine.may_ask("192.0.2.1")
+    assert len(made) - before <= 1
+
+
+def test_a_round_in_several_lines_with_others_between_is_no_restart(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(20)
+    board, up = lab.engine.board, lab.board.uptime
+    before = board.restarts
+    for late, t in ((0, "wifi_roster"), (3000, "heartbeat"), (0, "wifi_roster"), (4000, "guard_motion"),
+                    (0, "wifi_roster")):
+        board._restarted({"t": t, "up": up + late})
+    assert board._uptime == up + 4000 and board.restarts == before
+    assert board._restarted({"t": "heartbeat", "uptime_ms": 900})          # this one is real
+
+
+def test_it_is_told_to_stay_on(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(1000, step=1)
+    assert 3 <= lab.board.commands.count("guard status") <= 4
+
+
+def test_an_addition_of_another_version_is_not_used(tmp_path):
+    lab = Lab(tmp_path, Listener).run(50)
+    lab.board.say(t="guard_status", v=2, on=False)
+    lab.run(1)
+    assert lab.engine.board.addition is None and lab.board.commands == []
+    assert lab.view("guard")["headline"] == "Another version"
+
+
+def test_only_commands_of_the_addition_can_be_sent(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(3)
+    for line in ("start", "guard on; start", "guard  on", "guard on\nstart", "", None, 7):
+        assert not lab.engine.board.send(line)
+    assert all(c.startswith("guard o") for c in lab.board.commands)
+    with pytest.raises(ValueError):
+        protocol.command("track", "everybody")
+
+
+def test_the_board_can_be_unplugged_and_come_back(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(10)
+    lab.plugged = False
+    lab.run(2)
+    assert lab.view("guard") == {**lab.view("guard"), "state": "unavailable",
+                                 "why": NO_BOARD}
+    lab.plugged = True
+    lab.run(32)
+    assert lab.view("guard")["state"] == "ok"
+
+
+def test_a_silent_board_is_not_a_quiet_night(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(20)
+    lab.board.silent = True
+    lab.run(20)
+    assert lab.view("guard")["why"].startswith("The sensor board says nothing.")
+
+
+def test_a_broken_part_costs_only_itself_and_is_tried_again(tmp_path):
+    lab = Lab(tmp_path, Listener, Broken).run(10)
+    assert lab.view("jam")["state"] == "error" and lab.view("jam")["why"]
+    assert lab.engine.parts["guard"].ticks == 40
+    lab.engine.parts["jam"].healthy = True
+    lab.run(65)
+    assert lab.view("jam")["state"] == "ok"
+
+
+def test_a_request_that_breaks_costs_only_its_answer(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(3)
+    assert lab.ask("guard", "track", mac=5) == Answer(False, "That did not work.")
+    before = len(lab.engine.parts["guard"].frames)
+    lab.run(20)
+    assert len(lab.engine.parts["guard"].frames) > before + 3
+
+
+def test_a_clock_that_is_set_changes_nothing_but_the_time(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    moved = []
+    lab.engine.parts["guard"].clock_moved = moved.append
+    lab.run(10)
+    for jump in (201, -50):
+        lab.set_clock(jump)
+        lab.run(5)
+        assert lab.view("guard")["state"] == "ok"
+    assert moved == [pytest.approx(201), pytest.approx(-50)]
+
+
+def test_nothing_is_known_before_it_was_read():
+    assert not known.Known().ready and not known.Home().ready
+
+
+def test_a_flood_of_events_becomes_one_line(tmp_path):
+    lab = Lab(tmp_path, Listener)
+    box = lab.engine.parts["guard"].box
+    for i in range(100):
+        box.event("guard", "new_device", "warn", f"Device {i}")
+    box.event("jam", "jam", "bad", "Something else")
+    kinds = [e["kind"] for e in history.events(lab.config)]
+    assert kinds == ["new_device"] * 20 + ["more", "jam"]
+
+
+def test_what_is_shown_is_complete_whatever_a_part_returns():
+    for view in (None, {}, [], {"state": "?"}, {"state": "off"}, {"state": "ok", "level": 3}):
+        full = complete(view, 5.0)
+        assert full["state"] in ("ok", "off", "error") and full["headline"] and full["at"] == 5.0
+        assert full["level"] in ("good", "note", "warn", "bad", "none")
+        assert full["why"] or full["state"] == "ok"
+
+
+def test_slow_work_comes_back_on_the_engines_turn_and_errors_with_it(tmp_path):
+    lab, got = Lab(tmp_path, Listener), []
+    box = lab.engine.parts["guard"].box
+    assert box.job("one", lambda: 41 + 1, lambda r, e: got.append((r, e)))
+    assert not box.job("one", lambda: 0, lambda r, e: None)      # it is not done yet
+    assert box.job("two", lambda: 1 / 0, lambda r, e: got.append((r, type(e))))
+    assert got == []
+    lab.run(.25)
+    assert got == [(42, None), (None, ZeroDivisionError)]
+
+
+def test_a_sweep_brings_a_row_of_the_band(tmp_path):
+    lab, got = Lab(tmp_path, Listener).run(6), []
+    lab.air.scene("download")
+    box = lab.engine.parts["guard"].box
+    assert box.sweep(10, lambda frame, why: got.append((frame, why)), "air")
+    assert not box.sweep(10, None, "jam")                        # one at a time ...
+    lab.run(.75)
+    frame, why = got[0]
+    assert frame["t"] == "scan_result" and frame["passes"] == 10 and why == ""
+    assert lab.board.commands == ["status", "scan 10"]           # it asks first if they rest
+    assert not box.sweep(5, None, "air")                         # ... and in turns
+    assert box.sweep(5, lambda frame, why: got.append((frame, why)), "jam")
+    lab.run(1)
+    assert box.sweep(5, lambda frame, why: got.append((frame, why)), "air")
+    lab.board.resting = False                                    # somebody uses them by hand
+    lab.board.command("status")
+    lab.run(1)
+    assert not box.sweep(5, None, "air")
+    lab.scan = {"workflow": "quick_recon"}
+    lab.run(.5)
+    assert not box.sweep(10, lambda frame, why: None)            # the scan comes first
+    assert box.stopping() and not box.adapter("find", lambda iface: 1, lambda r, e: None)
+
+
+def test_a_borrowed_adapter_and_none(tmp_path):
+    lab, got = Lab(tmp_path, Listener).run(1), []
+    box = lab.engine.parts["guard"].box
+    assert box.adapter("find", lambda iface: iface, lambda r, e: got.append((r, e)))
+    lab.run(.25)
+    lab.adapter = ""
+    box.adapter("find", lambda iface: iface, lambda r, e: got.append((r, type(e))))
+    lab.run(.25)
+    assert got == [("wlan8", None), (None, NoAdapter)]
+
+
+def test_quick_values_only_while_somebody_looks(tmp_path):
+    lab = Lab(tmp_path, Listener).run(6)
+    assert lab.engine.pulses == {}
+    assert lab.watch("guard", 2)
+    lab.run(20)
+    assert lab.engine.pulses == {}
+
+
+def test_files_of_a_part_survive_and_their_names_cannot_leave_the_folder(tmp_path):
+    lab = Lab(tmp_path, Listener)
+    box = lab.engine.parts["guard"].box
+    assert box.load("things", []) == []
+    assert box.store("things", {"a": float("nan"), "b": 1})
+    assert box.load("things") == {"a": None, "b": 1}
+    assert box.store("reach/one", [1]) and box.load("reach/one") == [1]
+    for name in ("../x", "/etc/passwd", "a/b/c", "", "A"):
+        with pytest.raises(ValueError):
+            box.store(name, 1)
+
+
+def test_settings_are_noticed_and_nonsense_is_refused(tmp_path):
+    lab = Lab(tmp_path, Listener).run(1)
+    assert lab.engine.settings.guard and not lab.engine.settings.quiet_hours
+    settings.save(lab.config, quiet_hours="22:00-07:00")
+    lab.run(3)
+    assert lab.engine.settings.quiet_hours
+    for wrong in ({"guard": "yes"}, {"keep_days": 0}, {"quiet_hours": "always"}, {"x": 1}):
+        with pytest.raises(ValueError):
+            settings.save(lab.config, **wrong)
+    settings.path(lab.config).write_text("{damaged")
+    assert settings.load(lab.config) == settings.Settings()
+
+
+def test_a_day_of_listening_is_in_the_diary(tmp_path):
+    lab = Lab(tmp_path, Listener).run(3600, step=5)
+    lab.board.silent = True
+    lab.run(1800, step=5)
+    lab.engine.close()
+    rows = history.diary(lab.config, START)
+    assert [r["at"] for r in rows] == [START + i * 600 for i in range(10)][:len(rows)]
+    assert all(r["heard_s"] > 590 for r in rows[1:6]) and all(r["frames"] > 1000 for r in rows[:6])
+    assert len(rows) >= 9 and not any(r["heard_s"] for r in rows[7:])    # on, but deaf
+    assert history.heard_share(rows, START, START + 5400) == pytest.approx(2 / 3, abs=.02)
+
+
+def test_hours_on_the_wrong_channel_are_worth_nothing(tmp_path):
+    lab = Lab(tmp_path, Listener)
+    lab.home = home(channel=11)
+    lab.run(1800, step=5)
+    lab.engine.close()
+    rows = history.diary(lab.config, START)
+    assert history.heard_share(rows, START, START + 1800) == 0
+    assert history.heard_share(rows, START, START + 1800, "heard_s") > .98
+
+
+def test_events_are_kept_told_and_forgotten(tmp_path):
+    lab, told = Lab(tmp_path, Listener), []
+    lab.engine.on_event.append(told.append)
+    box = lab.engine.parts["guard"].box
+    box.event("guard", "new_device", "warn", "A new device", sim.STRANGER, mac="x")
+    lab.run(86400 * 2, step=600)
+    box.event("guard", "board_silent", "warn", "Silent")
+    assert [e["kind"] for e in told] == ["new_device", "board_silent"]
+    assert [e["kind"] for e in history.events(lab.config)] == ["new_device", "board_silent"]
+    assert history.events(lab.config, since=START + 3600)[0]["kind"] == "board_silent"
+    assert history.events(lab.config, part="jam") == []
+    history.forget_before(lab.config, START + 86400)
+    assert [e["kind"] for e in history.events(lab.config)] == ["board_silent"]
+
+
+def test_a_cut_off_line_costs_only_itself(tmp_path):
+    config = Config(root=tmp_path)
+    history.add_event(config, 1.0, "guard", "one", "note", "One")
+    path = files.folder(config) / "events.jsonl"
+    path.write_bytes(path.read_bytes() + b'{"at": 2.0, "part": "gua')
+    history.add_event(config, 3.0, "guard", "three", "note", "Three")
+    assert [e["kind"] for e in history.events(config)] == ["one", "three"]
+
+
+def test_features_are_found_by_their_files():
+    assert [c.key for c in discover()] == [k for k in sorted(
+        PARTS, key=lambda k: (PARTS[k].order, k))]
+
+
+# --- from other processes, with the real thread -------------------------------
+def _real(tmp_path):
+    engine = Engine(Config(root=tmp_path), parts=[Listener])
+    engine.start()
+    end = time.monotonic() + 5
+    while not client.live(engine.config).fresh and time.monotonic() < end:
+        time.sleep(.02)
+    return engine
+
+
+def test_another_process_can_look_and_ask(tmp_path):
+    engine = _real(tmp_path)
+    try:
+        now = client.live(engine.config)
+        assert now.fresh and now.titles == {"guard": "Listener"}
+        assert now.part("guard")["state"] == "unavailable"       # there is no board
+        assert now.part("air")["state"] == "unavailable"
+        a = client.ask(engine.config, "guard", "echo", {"x": "Ä\"<"}, "panel")
+        assert a.ok and a.data == {"args": {"x": "Ä\"<"}, "by": "panel"}
+        assert not client.ask(engine.config, "nothing", "echo").ok
+        assert not client.ask(engine.config, "guard", "../../x").ok
+        assert engine.ask("guard", "echo", {"y": 1}).data["args"] == {"y": 1}
+        client.watch(engine.config, "guard")
+        end = time.monotonic() + 5
+        while not client.pulses(engine.config) and time.monotonic() < end:
+            time.sleep(.05)
+        assert client.pulses(engine.config) == {"guard": {"n": 0}}
+    finally:
+        engine.stop()
+    assert engine.parts["guard"].stopped
+    gone = client.live(engine.config)
+    assert not gone.fresh and "not running" in gone.why
+    assert client.ask(engine.config, "guard", "echo") == Answer(False, gone.why)
+
+
+def test_a_folder_that_somebody_else_made_is_not_believed(tmp_path, monkeypatch):
+    config = Config(root=tmp_path)
+    folder = files.make_live(config)
+    (folder / "live.json").write_bytes(files.dumps({"at": time.time(), "parts": {}}))
+    monkeypatch.setattr(files, "ours", lambda path, config: False)
+    assert not client.live(config).fresh and client.pulses(config) == {}
+
+
+def test_the_folder_in_memory_is_private_and_not_shared_between_installations(monkeypatch,
+                                                                              tmp_path):
+    monkeypatch.setattr(files, "MEMORY", tmp_path / "shm")
+    monkeypatch.setattr(files.tempfile, "gettempdir", lambda: "/nowhere")
+    (tmp_path / "shm").mkdir()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    a, b = (files.make_live(Config(root=tmp_path / n), "requests") for n in "ab")
+    assert a != b and a.parent == b.parent == tmp_path / "shm"
+    assert a.stat().st_mode & 0o777 == 0o700
+
+
+def test_ten_thousand_lines_do_not_pile_up(tmp_path):
+    lab = Lab(tmp_path, Listener)
+    for i in range(10_000):
+        lab.engine.feed({"t": "heartbeat", "uptime_ms": i})
+    assert len(lab.engine._waiting) == 4000
+    lab.engine.step()
+    assert len(lab.engine._waiting) == 0
+
+
+def test_the_thread_ends_with_the_dashboard(tmp_path):
+    engine = _real(tmp_path)
+    engine.stop()
+    assert not any(t.name == "radio" for t in threading.enumerate() if t.is_alive())
+
+
+def test_what_is_published_is_plain_json(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(12)
+    raw = (files.live_dir(lab.config) / "live.json").read_text()
+    data = json.loads(raw)
+    assert data["board"]["addition"] and data["parts"]["guard"]["state"] == "ok"
+    assert data["slot"]["heard_s"] > 5
+
+
+def test_a_scene_of_each_kind_runs(tmp_path):
+    for scene in ("quiet", "phone_leaves", "stranger", "attack", "router_kicks", "router_off",
+                  "twin", "jam", "reserve", "lamp_hotspot", "bluetooth", "download",
+                  "microwave", "movement", "false_door", "second_point", "move_channel",
+                  "wrong_password", "crowd", "guest_phone", "false_door"):
+        lab = Lab(tmp_path / scene, Listener, addition=True).run(3)
+        lab.air.scene(scene)
+        lab.run(31)
+        kinds = {t for _, t in lab.engine.parts["guard"].frames}
+        assert {"guard_status", "guard_count", "guard_beacons", "wifi_roster"} <= kinds, scene
+        assert lab.view("guard")["state"] == "ok"
+    assert sim.strength_at(1) > sim.strength_at(8)

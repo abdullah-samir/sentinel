@@ -27,7 +27,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
-from typing import Dict, List
+from typing import Dict, Iterable, List
 
 from core.schema import Severity
 
@@ -55,7 +55,8 @@ def _smtp_config(cfg) -> Dict[str, str]:
     }
 
 
-def _channels(cfg) -> List[str]:
+def channels(cfg) -> List[str]:
+    """The ways to send that are set up: "webhook", "email"."""
     chans: List[str] = []
     if _webhook_url(cfg):
         chans.append("webhook")
@@ -200,8 +201,8 @@ def run_alerts(ctx) -> None:
     cfg = ctx.config
     if not bool(getattr(cfg, "alert_enabled", False)):
         return
-    channels = _channels(cfg)
-    if not channels:
+    ways = channels(cfg)
+    if not ways:
         return                              # configured nothing -> strict no-op
     items = _alert_items(ctx)
     # L5: honour a per-run condition selection (subset of kev/chain/change).
@@ -220,7 +221,7 @@ def run_alerts(ctx) -> None:
                f"({grade if grade == _NO_GRADE else 'grade ' + grade})")
     body = _text_summary(payload)
     sent: List[str] = []
-    for ch in channels:
+    for ch in ways:
         try:
             if ch == "webhook":
                 _post_webhook(_webhook_url(cfg), payload)
@@ -249,6 +250,30 @@ def run_alerts(ctx) -> None:
             detail=f"{len(items)} condition(s): {', '.join(payload['conditions'])}",
             tags=["alert", "notify"] + [f"channel:{c}" for c in sent])
         ctx.log.info("notify: alert sent via %s (%d item(s))", ",".join(sent), len(items))
+
+
+def send_event(cfg, title: str, detail: str, items: List[dict],
+               only: Iterable[str] = ("webhook", "email")) -> Dict[str, str]:
+    """Send one message that belongs to no run, on every channel that is set up (of ``only``).
+    ``{channel: ""}``, or why it failed, in words without a secret. ``items`` as in the message
+    of a run: kind, severity, target, title. Never raises."""
+    payload = {"source": "sentinel", "run_id": "", "workflow": "radio", "target": "", "grade": "",
+               "alert_count": len(items), "conditions": sorted({i["kind"] for i in items}),
+               "items": items}
+    out: Dict[str, str] = {}
+    for ch in channels(cfg):
+        if ch not in only:
+            continue
+        try:
+            if ch == "webhook":
+                _post_webhook(_webhook_url(cfg), {**payload, "title": title, "detail": detail})
+            else:
+                _send_email(_smtp_config(cfg), f"[Sentinel] {title}", detail)
+            out[ch] = ""
+        except Exception as e:  # noqa: BLE001 - never leak a secret in the message
+            out[ch] = _why_failed(e)
+            log.error("notify: %s send failed: %s", ch, out[ch])
+    return out
 
 
 _NO_GRADE = "not graded"

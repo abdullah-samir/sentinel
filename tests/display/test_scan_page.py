@@ -61,6 +61,18 @@ def test_the_goals_come_first_and_then_every_other_workflow(facts):
                (p.where == "scan") for p in presets)
 
 
+def test_the_two_radio_scans_have_a_sign_and_are_gone_with_the_radio(facts):
+    of = {p.workflow: p for p in facts_scan.read_presets(facts)["presets"]}
+    assert (of["radio_check"].icon, of["roll_call"].icon, of["web_audit"].icon) == (
+        "broadcast", "list", "play")
+    assert (of["radio_check"].where, of["radio_check"].needs_target) == ("", False)
+    facts.config.radio_enabled = False
+    presets = facts_scan.read_presets(facts)["presets"]
+    assert not {"radio_check", "roll_call"} & {p.workflow for p in presets}
+    assert [p.text for p in presets if p.goal] == [
+        g.without_radio or g.description for g in GOALS.values()]
+
+
 def test_what_a_network_means_and_what_listens(facts):
     of = {p.workflow: p for p in facts_scan.read_presets(facts)["presets"]}
     assert [of[name].where for name in ("quick_recon", "watch", "wireless_survey")] == [

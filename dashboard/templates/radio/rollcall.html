@@ -1,0 +1,97 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Roll call: who answered the last scan, held against who was heard on the own Wi-Fi. The
+   reasons and notes come ready-made from core/radio/rollcall_words.py; the grey sentence on
+   top (`why`) is drawn by radio.html. js/radio/rollcall.js keeps every place marked data-rc
+   up to date and draws exactly the same: a change here needs the same change there. #}
+{%- set ok = v.state == 'ok' %}
+{%- set run = v.run or {} %}
+{%- set silent = v.missing or [] %}
+{%- set unknown = v.unknown or {} %}
+{%- set strangers = unknown.list or [] %}
+{%- set strangers_n = unknown.n or 0 if strangers else 0 %}
+{%- set silent_n = v.missing_n or 0 if silent else 0 %}
+{%- set names = v.names or {} %}
+{%- set listened = v.listened or {} %}
+{%- set ears = {'board': 'by the big antenna', 'adapter': 'by the USB adapter',
+                 'both': 'by the big antenna and the USB adapter'} %}
+{%- set may_ask = not readonly and not v.running %}
+
+{%- macro ago(s) -%}
+  {% if s < 2 %}now{% elif s < 120 %}{{ (s + 0.5)|int }} s ago{% elif s < 7200 %}{{ (s // 60)|int }} min ago
+  {%- elif s < 172800 %}{{ (s // 3600)|int }} h ago{% else %}{{ (s // 86400)|int }} days ago{% endif %}
+{%- endmacro %}
+{%- macro spell(s) -%}
+  {% set hours, minutes = (s // 3600)|int, (s % 3600 // 60)|int %}
+  {%- if s <= 0 %}not known{% elif s < 120 %}{{ s|int }} s
+  {%- else %}{{ hours ~ ' h' if hours }}{{ ' ' if hours and minutes }}{{ minutes ~ ' min' if minutes }}{% endif %}
+{%- endmacro %}
+{%- macro number(mark, label, n) -%}
+  <div data-rc="{{ mark }}"{{ ' hidden' if n is not number }}><dt>{{ label }}</dt><dd>{{ n if n is number }}</dd></div>
+{%- endmacro %}
+{%- macro device_names(list, n) -%}
+  <ul class="rc-names">
+    {%- for one in list %}<li><a href="/assets/{{ one.key|urlencode }}">{{ one.name or one.key }}</a></li>{% endfor %}
+    {%- if n > list|length %}<li>and {{ n - list|length }} more</li>{% endif -%}
+  </ul>
+{%- endmacro %}
+
+<p class="rc-head" data-rc="head"{{ ' hidden' if v.state not in ('ok', 'waiting', 'learning') }}><span class="r-dot lv-{{ v.level or 'none' }}" aria-hidden="true"></span><span>{{ v.headline }}</span></p>
+<p class="rc-about" data-rc="about"{{ ' hidden' if not (ok and run.id) }}>Compares who answered the last scan with who was heard on your Wi-Fi. The scan:
+  <a href="/run/{{ (run.id or '')|urlencode }}">{{ run.workflow|workflow_title }}</a><span>{% if run.end and run.end <= live.at + 120 %}, {{ ago(live.at - run.end) }}{% endif %}</span>.</p>
+<p class="r-why" data-rc="running"{{ ' hidden' if not v.running }}>{{ 'A scan is running: this is the one before.' if ok else 'A scan is running.' }}</p>
+<p class="r-why" data-rc="apart"{{ ' hidden' if not (ok and v.apart) }}>Your access point seems to keep devices apart, so a scan cannot reach them.</p>
+
+<div data-rc="silent"{{ ' hidden' if not (ok and strangers_n + silent_n) }}>
+  <h3>Heard, no&nbsp;answer (<span>{{ strangers_n + silent_n }}</span>)</h3>
+  <ul class="r-list rc-list">
+  {%- if strangers_n > 5 %}
+    {%- set makers = strangers|map(attribute='maker')|select|unique|join(', ') %}
+    <li{{ ' class="unknown"'|safe if unknown.proven }}><div class="who"><b>{{ strangers_n }} unknown devices</b>No saved scan has found them. {{ 'If they are not yours, change the Wi-Fi password.' if unknown.proven else 'They talk to your access point, but it is not known whether they got in.' }}{{ ' So many at once: somebody may be making them up.' if strangers_n > 20 }}</div>
+      <div>{{ 'among them ' ~ makers if makers }}</div><div></div><div class="do"></div></li>
+  {%- else %}{% for one in strangers %}
+    <li{{ ' class="unknown"'|safe if unknown.proven }}><div class="who"><b>{{ '1 unknown device' if strangers_n == 1 else 'Unknown device' }}</b>No saved scan has found it. {{ 'If it is not yours, change the Wi-Fi password.' if unknown.proven else 'It talks to your access point, but it is not known whether it got in.' }}</div>
+      <div>{{ one.maker or 'Maker not known' }}, <span class="mono">{{ one.mac }}</span></div><div>{{ one.signal ~ ' signal' if one.signal }}</div><div class="do"></div></li>
+  {%- endfor %}{% endif %}
+  {%- for one in silent %}
+    {%- set name = one.name or one.kind or one.mac %}
+    {%- set heard = ('now' if one.now else 'earlier') if v.source == 'live' else 'in the scan' %}
+    <li><div class="who"><b>{{ name }}</b>{{ one.why }}</div>
+      <div>{% if one.ip %}last at <span class="mono">{{ one.ip }}</span>{% endif %}</div><div>{{ one.signal ~ ' signal, ' ~ heard if one.signal else 'heard ' ~ heard }}</div>
+      <div class="do">{% if may_ask and one.scan and one.ip %}<a class="btn sm" href="/scan?workflow=vuln_audit&amp;target={{ one.ip|urlencode }}" aria-label="Scan this device: {{ name }}">Scan this device</a>{% endif %}</div></li>
+  {%- endfor %}
+  {%- if silent_n > silent|length %}
+    <li><div class="who">and {{ silent_n - silent|length }} more</div></li>
+  {%- endif %}
+  </ul>
+</div>
+
+<dl class="rc-nums" data-rc="nums"{{ ' hidden' if not (ok and v.answered is number) }}>
+  {{ number('answered', 'Answered', v.answered) }}
+  {{ number('heard', 'Heard on Wi-Fi', v.heard) }}
+  {{ number('both', 'Both', v.both) }}
+  <div data-rc="listened"{{ ' hidden' if listened.by not in ears }}><dt>Listened</dt><dd><span>{{ 'about ' if listened.by != 'board' and listened.seconds }}{{ spell(listened.seconds or 0) }}</span><small>{{ ears[listened.by] }}</small></dd></div>
+</dl>
+
+{% if not readonly -%}
+<div data-rc="new"{{ ' hidden' if v.running }}>
+  <p class="r-note" data-rc="without"{{ ' hidden' if v.state in ('ok', 'waiting', 'learning') }}>Works without it:</p>
+  <div class="r-acts"><a class="btn{{ ' primary' if not ok }}" data-rc="call" href="/scan?workflow=roll_call">New roll call</a>
+    <span class="muted">Listens to your Wi-Fi, then asks who is here. Takes some minutes.</span></div>
+</div>
+{%- endif %}
+
+{% set folded = ok and names.unheard and v.unheard -%}
+<details class="rc-fold" data-rc="unheard"{{ ' hidden' if not folded }}>
+  <summary>Answered, but not heard (<span>{{ v.unheard or 0 }}</span>)</summary>
+  <p class="r-note">On a cable or 5&nbsp;GHz, too far away, or quiet while the box listened.<span>{% if v.only_spoken %} Your router talks to {{ v.only_spoken if v.unheard != 1 else 'it' }}{{ ' of them' if v.unheard != 1 }}.{% endif %}</span></p>
+  {{ device_names(names.unheard or [], v.unheard or 0) }}
+</details>
+<details class="rc-fold" data-rc="both-names"{{ ' hidden' if not (ok and names.both and v.both) }}>
+  <summary>Answered and heard (<span>{{ v.both or 0 }}</span>)</summary>
+  {{ device_names(names.both or [], v.both or 0) }}
+</details>
+
+{# the first note says what the folded list "but not heard" says already #}
+<div data-rc="notes">
+  {%- for note in (v.notes or []) if ok and not (folded and note.startswith(v.unheard ~ ' answered, but ')) %}<p class="r-note">{{ note }}</p>{% endfor -%}
+</div>

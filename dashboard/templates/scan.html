@@ -161,7 +161,9 @@
   'deep_assessment': ('radar', 'Deep assessment'),
   'watch': ('eye', 'Watch the network'),
   'wireless_survey': ('wifi', 'Wireless survey'),
-  'full_spectrum': ('layers', 'Full spectrum')
+  'full_spectrum': ('layers', 'Full spectrum'),
+  'roll_call': ('wifi', 'Roll call'),
+  'radio_check': ('radio', 'Radio check')
 } %}
 {% macro humanize(name) %}{{ name.replace('_', ' ').replace('.', ' ')|title }}{% endmacro %}
 {% macro gib(n) %}{% if n is not none %}{{ '%.1f'|format(n / 1073741824) }} GB{% else %}—{% endif %}{% endmacro %}
@@ -542,7 +544,8 @@
     {% set mod_icon = {
       'red.recon_nmap': 'scan', 'red.wifi_scan': 'wifi', 'red.detect': 'shield-search',
       'red.pd_scan': 'radar', 'blue.capture_tshark': 'activity', 'blue.passive_intel': 'eye',
-      'blue.ids_monitor': 'shield', 'blue.esp_sensor': 'radio'
+      'blue.ids_monitor': 'shield', 'blue.esp_sensor': 'radio',
+      'blue.kismet_monitor': 'wifi'
     } %}
     {% for mod, specs in option_groups %}
       {% set req = (module_required.get(mod) if module_required is defined else []) or [] %}

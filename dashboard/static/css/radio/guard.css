@@ -1,0 +1,65 @@
+/* Sentinel - the section "Radio guard" of the Radio page. */
+.rg [hidden]{display:none!important}
+.rg-state{display:flex;flex-wrap:wrap;align-items:center;gap:2px 9px;margin:0;font:700 20px/1.3 var(--font-display);color:var(--ink-dim)}
+.rg-state:focus{outline:none}
+.rg-state small{font:500 14px var(--font-sans);color:var(--ink-dim)}
+.rg-state .ic{display:none;width:20px;height:20px}
+.rg-state[data-sign=check] .s-check,.rg-state[data-sign=eye] .s-eye,.rg-state[data-sign=more] .s-more,
+.rg-state[data-sign=question] .s-question,.rg-state[data-sign=x] .s-x,.rg-state[data-sign=alert] .s-alert{display:block}
+.rg[data-level=good] .rg-state{color:var(--ok)} .rg[data-level=note] .rg-state{color:var(--cyan)}
+.rg[data-level=warn] .rg-state{color:var(--warn)} .rg[data-level=bad] .rg-state{color:var(--danger)}
+.rg-say{margin:4px 0 0;font-size:14px;color:var(--ink-dim);max-width:78ch;overflow-wrap:anywhere}
+.rg-acts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}
+
+/* the last 24 hours: heard, or grey */
+.rg-day{margin:16px 0 4px}
+.rg-day p{display:flex;justify-content:space-between;gap:10px;margin:0 0 6px;font-size:13px;color:var(--ink-dim)}
+.rg-day p b{color:var(--ink);font-weight:600}
+.rg-day svg{display:block;width:100%;height:16px;border-radius:5px;background:var(--border-strong)}
+.rg-day rect{fill:var(--cyan)} .rg[data-level=good] .rg-day rect{fill:var(--ok)}
+.rg-day path{fill:var(--border-strong);stroke:var(--border-strong);stroke-width:2;vector-effect:non-scaling-stroke}
+.rg-axis{display:flex;justify-content:space-between;margin-top:5px;font-size:12px;color:var(--muted)}
+
+/* a new device */
+.rg-new{border:1px solid var(--cyan-600);border-left:3px solid var(--cyan);border-radius:var(--r-sm);padding:12px 14px;margin:14px 0 0}
+.rg-new p{margin:0 0 10px;font-size:14px;overflow-wrap:anywhere} .rg-new p:last-child{margin:0}
+.rg-new .dim{display:block;margin-top:2px;font-size:13px}
+.rg-new form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;font-size:14px}
+.rg-new form b{font-weight:600} .rg-new input{flex:0 1 230px;min-width:0}
+.rg-links{display:flex;flex-wrap:wrap;gap:4px 20px}
+.rg-new[data-gone]{border-color:var(--border-strong)}
+
+/* rows: name, what there is to say, and an arrow when there is more */
+.rg-rows{margin:14px 0 0}
+.rg-rows>*{border-top:1px solid var(--hairline)}
+.rg-row,.rg-row a,.rg details>summary{display:flex;flex:1;align-items:baseline;gap:10px;font-size:14px;color:var(--ink)}
+.rg-row,.rg details>summary{min-height:44px;padding:11px 0}
+.rg details>summary{cursor:pointer;list-style:none} .rg details>summary::-webkit-details-marker{display:none}
+.rg details>summary::after,.rg-row a[href]::after{content:"";flex:none;align-self:center;width:7px;height:7px;margin:0 3px;
+  border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg)}
+.rg-row a[href]::after{transform:rotate(-45deg)} .rg details[open]>summary::after{transform:rotate(225deg)}
+.rg-row b,.rg summary b{min-width:120px;font-weight:600} .rg-fold summary b{flex:1}
+.rg-rows .v{flex:1} .rg .dim{color:var(--ink-dim)} .rg .note{color:var(--cyan)} .rg .warn{color:var(--warn)} .rg .bad{color:var(--danger)}
+.rg h3{font:600 13px var(--font-sans);margin:14px 0 2px}
+.rg-list{list-style:none;margin:0 0 12px;padding:0;font-size:14px}
+.rg-list li{display:grid;grid-template-columns:22px minmax(0,1.5fr) minmax(0,1.2fr) 110px;gap:2px 12px;align-items:center;padding:8px 0;
+  border-top:1px solid var(--hairline)}
+.rg-list li>*{overflow-wrap:anywhere} .rg-list a:not([href]){color:var(--ink)}
+.rg-list .sub{color:var(--ink-dim);font-size:13px} .rg-list .when{text-align:right}
+.rg-list.rg-gaps li{grid-template-columns:150px 100px minmax(0,1fr)}
+.rg-gaps b{font-weight:600} .rg-gaps .open{color:var(--warn)}
+.rg-bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
+.rg-bars i{width:3px;height:4px;border-radius:2px;background:var(--border-strong)}
+.rg-bars i:nth-child(2){height:7px} .rg-bars i:nth-child(3){height:10px} .rg-bars i:nth-child(4){height:14px}
+.b4 i,.b3 i:nth-child(-n+3),.b2 i:nth-child(-n+2),.b1 i:first-child{background:var(--cyan)}
+.rg-foot{margin:12px 0 0;font-size:13px;color:var(--ink-dim);max-width:78ch} .rg details .rg-foot{margin:0 0 12px}
+.rg-ask{margin:14px 0 0;padding:12px 14px;font-size:14px;border:1px solid var(--border-strong);border-left:3px solid var(--warn);border-radius:var(--r-sm)}
+.rg-ask p{margin:0 0 10px;max-width:78ch} .rg-ask .btn+.btn{margin-left:6px}
+
+@media (max-width:640px){
+  .rg-new form b,.rg-new input{flex:1 0 100%}
+  .rg-list li{grid-template-columns:22px minmax(0,1fr) auto}
+  .rg-list .sub{grid-column:2} .rg-list .when{grid-column:3;grid-row:1}
+  .rg-list.rg-gaps li{grid-template-columns:minmax(0,1fr) auto} .rg-list.rg-gaps .sub{grid-column:1/-1}
+  .rg-axis span:nth-child(even){display:none}
+}

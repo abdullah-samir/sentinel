@@ -218,7 +218,8 @@ OPTION_GROUPS = {
          "default": "", "maxlen": 500, "pattern": r"^[^\x00-\x1f\x7f]*$",
          "help": "Names or BSSIDs of the Wi-Fi networks that belong to your lab, separated by "
                  "commas. Only your own networks are assessed. The one the appliance is "
-                 "connected to, and access points among the scanned hosts, always count."},
+                 "connected to, and access points among the scanned hosts, always count. A second "
+                 "access point of yours that is not named here can look like somebody else's."},
     ],
     "red.detect": [
         {"key": "detect_max_ports_per_host", "label": "Web ports checked per host",
@@ -283,10 +284,11 @@ OPTION_GROUPS = {
                  "start, so this only makes a shorter scan wait. With the bridge off it is "
                  "how long the module itself listens."},
         {"key": "esp_active_sweep", "label": "Sweep the 2.4 GHz band", "kind": "choice",
-         "default": "", "config_bool": True, "impact": "a few seconds",
+         "default": "", "config_bool": True, "impact": "about 25 seconds",
          "choices": _DEFAULT_ON_OFF,
          "help": "Ask the sensor's two nRF24 radios which channels are busy. They only "
-                 "listen for this. Skipped while the radios were started by hand."},
+                 "listen for this. They are also used to say what probably sends there. "
+                 "Skipped while the radios were started by hand."},
         {"key": "esp_scan_sweeps", "label": "Scan passes", "kind": "int",
          "default": 50, "min": 0, "max": 200, "impact": "higher → slower, steadier figures",
          "help": "Passes over the band for the sensor's `scan` command; 0 = do not send it. "
@@ -297,7 +299,14 @@ OPTION_GROUPS = {
         {"key": "esp_lookback_seconds", "label": "Include earlier sensor data (s)",
          "kind": "int", "default": 0, "min": 0, "max": 86400, "impact": "none",
          "help": "Also use what the bridge recorded this long before the scan started. "
-                 "0 = only the scan's own time."},
+                 "0 = only the scan's own time. What was proven before the scan is reported by "
+                 "the radio guard anyway."},
+    ],
+    "blue.kismet_monitor": [
+        {"key": "kismet_duration_seconds", "label": "Duration (s)", "kind": "int",
+         "default": 90, "min": 1, "max": 3600, "impact": "higher → slower",
+         "help": "How long Kismet listens with the USB Wi-Fi adapter. Longer hears more quiet "
+                 "devices, and how well the adapter hears is known more exactly."},
     ],
 }
 
@@ -314,7 +323,7 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "ids_interface", "ids_pcap", "ids_scope",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface", "wifi_own_networks",
                 "esp_listen_seconds", "esp_scan_sweeps", "esp_search_sweeps",
-                "esp_lookback_seconds")
+                "esp_lookback_seconds", "kismet_duration_seconds")
 
 # Booleans offered as Default / On / Off (see _DEFAULT_ON_OFF).
 _DEFAULT_ON_KEYS = ("nmap_discovery_memory", "nmap_discovery_passive", "nmap_identity",

@@ -456,3 +456,120 @@ def test_interrupted_flag_from_missing_finish(tmp_path):
     run = _run([], [])
     run["finished_at"] = ""                                  # never finished
     assert eng.build_context(run)["interrupted"] is True
+
+
+# --- what the radio features add outside of their own section -------------------------------
+_AP, _LAMP_AP, _TWIN_AP, _NEXT_DOOR = (f"02:00:00:00:00:0{n}" for n in "1234")
+_LAMP, _GUEST, _STRANGER = (f"02:00:00:00:01:0{n}" for n in "123")
+_EVIL = "<img src=x>|`"
+
+
+def _air_run(assets=(), findings=(), radio=None, **stats) -> dict:
+    return {"run_id": "r1", "workflow": "wireless_survey", "target": "",
+            "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:09:00+00:00",
+            "findings": list(findings), "assets": list(assets),
+            "stats": {"status": "complete", "radio": radio or {}, **stats}}
+
+
+def _notice(type_="skipped", **more) -> dict:
+    return {"finding_id": "f-1", "module": "blue.x", "type": type_, "severity": "info",
+            "target": "", "title": "A note", "detail": "The long text.", "evidence": "",
+            "tags": [], **more}
+
+
+def _both(run, **kw):
+    context = eng.build_context(run, **kw)
+    return context, eng.render_html(context), eng.render_markdown(context)
+
+
+def test_a_scan_that_only_listened_is_not_called_skipped():
+    heard = {"guard": {"state": "ok", "heard_s": 600, "window_s": 600}}
+    nothing = {"guard": {"state": "unavailable", "heard_s": 0}, "reach": {"state": "ok"}}
+    context, page, _text = _both(_air_run(findings=[_notice()], radio=heard))
+    assert not any("skipped" in b["title"] for b in context["banners"])
+    assert context["banners"] == []
+    assert context["coverage"]["headline"] == "This scan only listened: it looked for no hosts."
+    searched = _air_run(findings=[_notice()], radio=heard, recon={"hosts_alive": 0})
+    assert "No live host was found" in _both(searched)[0]["coverage"]["headline"]
+    assert "<h2>Per-host risk" not in page                          # nobody has a cell in it
+    context, _page, _text = _both(_air_run(findings=[_notice()], radio=nothing))
+    assert any("All modules were skipped" in b["title"] for b in context["banners"])
+
+
+def test_every_access_point_is_called_what_it_is():
+    def ap(mac, **extra):
+        return {"ip": mac, "mac": mac, "kind": "wifi_ap", "ssid": f"net-{mac[-1]}",
+                "channel": "6", "encryption": "WPA2", "signal": "-60", "extra": extra}
+    run = _air_run([ap(_AP, network="own", own_by="address"),
+                    ap(_LAMP_AP, network="own", own_by="address", hotspot_of="hall lamp" + _EVIL),
+                    ap(_TWIN_AP, network="own", own_by="name"), ap(_NEXT_DOOR, own_by="")])
+    context, page, text = _both(run)
+    assert {a["mac"]: a["own"] for a in context["wireless"]["aps"]} == {
+        _AP: True, _LAMP_AP: False, _TWIN_AP: False, _NEXT_DOOR: False}
+    assert page.count('<span class="pill">yours</span>') == 1 and "<img src=x>" not in page
+    assert "hotspot of hall lamp" in page and "hotspot of hall lamp" in text
+    assert "network&#39;s name" in page or "network's name" in page
+    assert "has your network's name" in text
+    old = _air_run([ap(_AP, network="own")])                    # it did not say how it knew
+    assert _both(old)[0]["wireless"]["aps"][0]["own"] is True
+
+
+def test_devices_that_nobody_can_name_are_a_number_and_not_called_other_peoples():
+    def client(mac, **extra):
+        return {"ip": mac, "mac": mac, "kind": "wifi_client", "signal": "-60", "extra": extra}
+    own = {"ip": _AP, "mac": _AP, "kind": "wifi_ap", "ssid": "Lab-WiFi",
+           "extra": {"network": "own", "own_by": "address"}}
+    run = _air_run([own, client(_LAMP, bssid=_AP), client(_GUEST, network="own"),
+                    client(_STRANGER, bssid=_NEXT_DOOR), client("02:00:00:00:01:04"),
+                    client("02:00:00:00:01:05", known_as="192.0.2.77")])
+    context, page, text = _both(run)
+    assert context["wireless"]["clients_other"] == 2 and len(context["wireless"]["clients"]) == 5
+    for shown in (page, text):
+        assert _LAMP in shown and _GUEST in shown and _STRANGER not in shown
+        assert "02:00:00:00:01:04" not in shown and "of other people" not in shown
+        assert "02:00:00:00:01:05" in shown and "is not known" in shown
+
+
+def test_notes_that_the_radio_section_explains_only_point_there():
+    called = {"rollcall": {"state": "ok", "answered": 1, "heard": 2, "both": 1, "unheard": 0,
+                           "missing_n": 1, "listened": {"seconds": 60, "by": "adapter"}}}
+    findings = [_notice("radio_missing_in_scan"), _notice("known_host_silent"),
+                _notice("radio_guard_gap")]
+
+    def details(radio):
+        notes = _both(_air_run(findings=findings, radio=radio))[0]["notes"]
+        return {r["type"]: r["detail"] for g in notes for r in g["rows"]}
+    told = details(called)
+    assert told["radio_missing_in_scan"] == "See Radio, Roll call."
+    assert told["known_host_silent"] == ("The long text. The roll call (section Radio) says which "
+                                         "of them were heard.")
+    assert told["radio_guard_gap"] == "The long text."
+    assert set(details({}).values()) == {"The long text."}      # no block, no pointer to it
+
+
+def test_the_place_of_a_device_stands_on_its_card():
+    from datetime import datetime
+    host = {"ip": "192.0.2.5", "mac": "00:00:5E:00:53:05", "alive": True, "open_ports": [80]}
+    at = datetime(2026, 1, 25, 12).timestamp()
+    places = {"00:00:5e:00:53:05": {"place": "Kitchen" + _EVIL, "at": at}}
+    context, page, text = _both(_air_run([host]), places=places)
+    assert context["hosts"][0]["facts"][0] == {
+        "k": "Place", "v": f"Kitchen{_EVIL} (written down 25 Jan 2026)"}
+    assert '<span class="pill">Kitchen&lt;img' in page and "<img src=x>" not in page
+    assert "written down 25 Jan 2026" in text
+    without = _both(_air_run([host]))
+    assert without[1:] == _both(_air_run([host]), places={"other": places.popitem()[1]})[1:]
+    assert "written down" not in without[1]
+
+
+def test_the_sensors_raw_alarms_are_folded_when_the_radio_section_explains_them():
+    rf = {"band": "quiet", "band_busy_pct": 1, "detections": [
+        {"type": "deauth_flood_src", "severity": "critical", "count": 45}]}
+    _context, page, text = _both(_air_run(rf=rf))
+    assert "<h3>Attack patterns heard</h3>" in page and "Raw alarms" not in page + text
+    assert "little strong energy" in page and "quiet (energy" not in page
+    proof = {"proof": {"state": "ok", "heard_s": 60, "rows": [], "cases": []},
+             "air": {"state": "ok", "looks": 1, "seconds": 1, "labels": [{"name": "Bluetooth"}]}}
+    _context, page, text = _both(_air_run(rf=rf, radio=proof))
+    assert "<summary>Raw alarms (1 kind)</summary>" in page and "Raw alarms (1 kind)" in text
+    assert "What probably sent there is in the section Radio." in page

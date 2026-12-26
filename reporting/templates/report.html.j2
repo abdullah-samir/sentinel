@@ -72,7 +72,7 @@
   .facts-grid{display:grid;grid-template-columns:minmax(90px,150px) minmax(0,1fr);gap:4px 14px;font-size:13px;margin:10px 0}
   .facts-grid dt{color:var(--muted)} .facts-grid dd{margin:0;word-break:break-word}
   details.more{margin:10px 0;font-size:13px} summary{cursor:pointer}
-  details.more>summary{color:var(--cyan);font-weight:600}
+  details.more>summary{color:var(--cyan);font-weight:600} summary .said{color:var(--ink);font-weight:400}
   /* controls (only with JS) */
   .controls{display:none;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
   html.js .controls{display:flex}
@@ -239,6 +239,10 @@
       {% if chains %}<div class="kpi"><div class="n">{{ exec_summary.chain_count }}</div><div class="l">Attack chains</div></div>{% endif %}
     </div>
     {% endif %}
+    {% if exec_summary.radio %}
+    <h3>Radio</h3>
+    <p{% if not exec_summary.radio.warn %} class="muted"{% endif %}>{{ exec_summary.radio.text }} <a class="noprint" href="#radio">Section Radio</a></p>
+    {% endif %}
     {% if exec_summary.has_changes %}
     <h3>Changes since last run</h3>
     <p class="muted">{{ exec_summary.change_text }}</p>
@@ -253,11 +257,13 @@
   {% endif %}
 
   <!-- Per-host risk strip, in address order -->
+  {% if hosts %}
   <div class="sec">
     <h2>Per-host risk</h2>
     {{ heat_svg | safe }}
     <p class="muted small">One cell per host in address order, marked with its grade; “–” has no grade (not scanned, or only in part).</p>
   </div>
+  {% endif %}
 
   {% if topology and topology.present %}
   <div class="sec">
@@ -445,18 +451,18 @@
         <tr><td>{% if a.ssid %}{{ a.ssid }}{% else %}<span class="muted">hidden</span>{% endif %}</td>
           <td class="mono">{{ a.mac }}</td><td data-num="{{ a.channel or 0 }}">{{ a.channel or '—' }}</td><td>{{ a.encryption or 'unknown' }}</td>
           <td data-num="{{ a.signal if a.signal is not none else -200 }}">{{ a.signal ~ ' dBm' if a.signal is not none else '—' }}</td>
-          <td>{% if a.own %}<span class="pill">yours</span> {% endif %}{% if a.host %}scanned host <span class="mono">{{ a.host }}</span>{% elif a.vendor %}{{ a.vendor }}{% endif %}</td></tr>
+          <td>{% if a.hotspot_of %}<span class="pill">hotspot of {{ a.hotspot_of }}</span> {% elif a.own %}<span class="pill">yours</span> {% elif a.own_by == 'name' %}<span class="pill">has your network's name</span> {% endif %}{% if a.host %}scanned host <span class="mono">{{ a.host }}</span>{% elif a.vendor %}{{ a.vendor }}{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table></div>
     {% if wireless.aps | length > 100 %}<p class="muted">{{ wireless.aps | length - 100 }} weaker networks not shown.</p>{% endif %}
     {% endif %}
-    {% if wireless.clients %}
-    <details class="more"><summary>{{ wireless.clients | length }} Wi-Fi client{{ '' if wireless.clients | length == 1 else 's' }}</summary>
+    {% if wireless.clients_yours %}
+    <details class="more"><summary>{{ wireless.clients_yours | length }} Wi-Fi client{{ '' if wireless.clients_yours | length == 1 else 's' }} of your network</summary>
       <div class="scroll"><table>
         <thead><tr><th>MAC</th><th>Vendor</th><th>Signal</th><th>Connected to</th><th>Scanned host</th></tr></thead>
         <tbody>
-          {% for c in wireless.clients[:200] %}
+          {% for c in wireless.clients_yours[:200] %}
           <tr><td class="mono">{{ c.mac }}</td><td>{{ c.vendor or '—' }}</td><td>{{ c.signal ~ ' dBm' if c.signal is not none else '—' }}</td>
             <td class="mono">{{ c.ap or '—' }}</td><td class="mono">{{ c.host or '—' }}</td></tr>
           {% endfor %}
@@ -464,9 +470,47 @@
       </table></div>
     </details>
     {% endif %}
+    {% if wireless.clients_other %}<p class="muted">{{ wireless.clients_other }} other device{{ ' was' if wireless.clients_other == 1 else 's were' }} heard. Whose {{ 'it is' if wireless.clients_other == 1 else 'they are' }} is not known, so {{ 'it is' if wireless.clients_other == 1 else 'they are' }} only counted.</p>{% endif %}
     {% for g in wireless.groups %}
     {{ m.group(g) }}
     {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if radio_told.blocks %}
+  {% macro radio_body(s) %}
+    {% if s.template %}{% include s.template %}{% endif %}
+    {% if s.facts %}<dl class="facts-grid">{% for k, v in s.facts %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
+    {% if s.rows %}
+    <div class="scroll"><table>
+      {% if s.columns %}<thead><tr>{% for c in s.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>{% endif %}
+      <tbody>{% for row in s.rows %}<tr>{% for v in row %}<td>{{ v or '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% if s.more %}<p class="muted">{{ s.more }} more rows are not shown here.</p>{% endif %}
+    {% endif %}
+    {% for n in s.notes %}<p class="muted small">{{ n }}</p>{% endfor %}
+  {% endmacro %}
+  <div class="sec" id="radio">
+    <h2>Radio</h2>
+    {% for t in radio_told.top %}<p class="muted">{{ t }}</p>{% endfor %}
+    {% for s in radio_told.blocks %}
+    {% if s.look or s.level in ('warn', 'bad', 'note') or radio_told.blocks | length == 1 %}
+    <h3 id="radio-{{ s.key }}">{{ s.title }}</h3>
+    {% if s.lead %}<div class="gap{{ ' warn' if s.look }}">{{ s.lead }}</div>{% endif %}
+    {{ radio_body(s) }}
+    {% elif s.template or s.facts or s.rows or s.notes %}
+    <details class="more"><summary id="radio-{{ s.key }}">{{ s.title }}{% if s.lead %}: <span class="said">{{ s.lead }}</span>{% endif %}</summary>
+    {{ radio_body(s) }}
+    </details>
+    {% else %}
+    <p id="radio-{{ s.key }}"><strong>{{ s.title }}</strong>{% if s.lead %}: {{ s.lead }}{% endif %}</p>
+    {% endif %}
+    {% endfor %}
+    {% if radio_told.limits %}
+    <details class="more"><summary>What these checks cannot tell</summary>
+      <ul class="small">{% for title, text in radio_told.limits %}<li><strong>{{ title }}:</strong> {{ text }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
   </div>
   {% endif %}
 
@@ -482,12 +526,13 @@
     {% endif %}
     {% for n in rf.notes %}<div class="gap">{{ n }}</div>{% endfor %}
     {% for t in rf.tables %}
-    <h3>{{ t.title }}</h3>
+    {% if t.raw %}<details class="more"><summary>Raw alarms ({{ t.n }} kind{{ '' if t.n == 1 else 's' }})</summary>{% else %}<h3>{{ t.title }}</h3>{% endif %}
     <div class="scroll"><table>
       <thead><tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
       <tbody>{% for row in t.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table></div>
     {% if t.more %}<p class="muted">{{ t.more }} more rows in the run file.</p>{% endif %}
+    {% if t.raw %}</details>{% endif %}
     {% endfor %}
     {% for s in rf.sensors %}
     <details class="more"{{ ' open' if not rf.rows and not rf.tables else '' }}><summary>{{ s.name }}</summary>

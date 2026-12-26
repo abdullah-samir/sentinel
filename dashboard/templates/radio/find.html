@@ -1,0 +1,92 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   "Find it" on the page Radio: choose a device, carry the box, read one word from cold to hot,
+   write down where the device stands. `v` = the view of core/radio/part_find.py; it has none of
+   its own fields when the features do not run. Everything that changes has a `data-f`, and
+   js/radio/find.js fills it in. The buttons need that script, which is why they are off here. #}
+{% set devices = v.candidates or [] %}{% set places = v.places or [] %}
+{% set target = v.target if v.active and v.target else {} %}
+{% set ended = v.ended if v.ended and not target else {} %}
+{% macro ago(s) %}{{ 'just now' if s < 120 else (s / 60)|round|int ~ ' min ago' if s < 7200 else (s / 3600)|round|int ~ ' h ago' if s < 172800 else (s / 86400)|round|int ~ ' days ago' }}{% endmacro %}
+{% macro row(p) %}<li><b><a href="/assets/{{ p.key|urlencode }}">{{ p.name }}</a></b><span>{{ p.place }}</span><span class="muted" data-at="{{ p.at }}">{% if p.at %}written down {{ ago(live.at - p.at) }}{% endif %}</span><button class="btn sm" type="button" data-change="{{ p.key }}" aria-label="Change: {{ p.name }}" disabled>Change</button></li>{% endmacro %}
+{% macro option(d) %}<option value="{{ d.key }}">{{ [d.name, d.ip, '' if d.name else d.what, 'heard lately' if d.heard]|select|join(', ') }}</option>{% endmacro %}
+<div class="fi">
+
+<div class="r-why fi-end" data-f="ended" {{ 'hidden' if not ended }}>
+  <b data-f="endedName">{{ ended.name }}</b>
+  <p data-f="endedWhy">{{ ended.why }}</p>
+  <div class="r-acts">
+    <button class="btn primary" type="button" data-f="again" disabled {{ 'hidden' if not ended.again }}>Look again</button>
+    <button class="btn" type="button" data-f="hereEnded" disabled>Here it is</button>
+  </div>
+</div>
+
+<div data-f="idle" {{ 'hidden' if target or not devices }}>
+  <p class="fi-lead">Which thing is that? Choose a device, carry the box through the rooms, and follow the words from cold to hot. <b>The box listens, not your phone: carry the box.</b> Unplug it only if its battery is connected.</p>
+  <form class="fi-pick" data-f="pick">
+    <label for="fi-device">Device</label>
+    <select id="fi-device" data-f="device">
+      <option value="">Choose a device</option>
+      {% for title, cable in (('Your devices', false), ('Not heard on Wi-Fi so far', true)) %}{% for d in devices if (d.cable or false) == cable %}{% if loop.first %}<optgroup label="{{ title }}">{% endif %}{{ option(d) }}{% if loop.last %}</optgroup>{% endif %}{% endfor %}{% endfor %}
+    </select>
+    <button class="btn primary" type="submit" data-f="start" disabled>Start</button>
+    <button class="btn" type="button" data-f="know" disabled>I know where it is</button>
+  </form>
+  <p class="r-note" data-f="idleNote" {{ 'hidden' if not v.note }}>{{ v.note }}</p>
+</div>
+
+<div class="fi-now" data-f="now" {{ 'hidden' if not target }}>
+  <div class="fi-who">
+    <b data-f="name" tabindex="-1">{{ target.name or target.ip or target.what }}</b>
+    <span class="muted" data-f="which">{{ 'its own hotspot' if target.door else target.ip if target.name else target.what }}</span>
+    <span class="fi-ago" data-f="ago"></span>
+    <span class="fi-by" data-f="by" {{ 'hidden' if v.by != 'panel' }}>Started on the front panel.</span>
+  </div>
+  <div>
+    <div class="fi-word long" data-f="word" role="status">Searching now</div>
+    <ol class="fi-steps" data-f="steps" aria-hidden="true">
+      {% for word in ('Very cold', 'Cold', 'Cool', 'Warm', 'Hot', 'Very hot') %}<li style="--i:{{ loop.index0 }}">{{ word }}</li>{% endfor %}
+    </ol>
+    <p class="fi-say" data-f="say"></p>
+    <div class="r-acts">
+      <button class="btn primary" type="button" data-f="here" disabled>Here it is</button>
+      <button class="btn" type="button" data-f="stop" disabled>Stop</button>
+    </div>
+  </div>
+  <div class="fi-curve" data-f="curve" hidden>
+    <svg viewBox="0 -2 59 64" preserveAspectRatio="none" role="img" aria-label="Strength in the last minute"><path class="area" data-f="area"/><path class="line" data-f="line"/><path class="line dots" data-f="dots"/></svg>
+    <div class="fi-ends"><span>1 min ago</span><span data-f="range"></span><span>now</span></div>
+  </div>
+  <div class="fi-small">
+    <p class="r-note fi-dbm" data-f="dbm"></p>
+    <p class="r-note" data-f="nowNote" {{ 'hidden' if not v.note }}>{{ v.note }}</p>
+    <p class="r-note">The box listens, not your phone: carry the box. An experiment: walls and your own body change what is heard, so compare one spot with the next. Stops after 10 minutes, or when nobody looks.</p>
+  </div>
+</div>
+
+<form class="fi-form" data-f="form" hidden>
+  <h3 data-f="where" tabindex="-1">Where is it?</h3>
+  <div class="fi-pick">
+    <label for="fi-place" data-f="whose"></label>
+    <input id="fi-place" data-f="place" maxlength="40" autocomplete="off" placeholder="for example: kitchen, in a cupboard">
+    <button class="btn primary" type="submit" data-f="save">Save</button>
+    <button class="btn" type="button" data-f="cancel">Cancel</button>
+    <button class="btn" type="button" data-f="forget">Forget it</button>
+  </div>
+  <div class="fi-chips" data-f="chips"></div>
+  <p class="r-note">The report and the list of devices show it from then on. <span data-f="ends">Saving ends the search.</span></p>
+</form>
+
+{% if readonly and devices %}<p class="r-note">This dashboard is read-only. The front panel can start a search: Radio, Find it.</p>{% endif %}
+{% if devices %}<noscript><p class="r-note">The words from cold to hot need JavaScript. The front panel does not: Radio, Find it.</p></noscript>{% endif %}
+<p class="r-acts" data-f="scan" {{ 'hidden' if v.headline != 'Scan the network first' }}><a class="btn primary" href="/scan">Go to Scan</a></p>
+
+<div data-f="places" {{ 'hidden' if not devices }}>
+  <h3>Places</h3>
+  <p class="muted fi-count" data-f="count">{% if places %}{{ '1 device has' if places|length == 1 else places|length ~ ' devices have' }} a place.{% else %}None yet. A place stands beside the device in the report and in the list of devices.{% endif %}</p>
+  <ul class="r-list fi-list" data-f="list">{% for p in places[:8] %}{{ row(p) }}{% endfor %}</ul>
+  <details class="fi-more" data-f="more" {{ 'hidden' if places|length <= 8 }}>
+    <summary data-f="others">Show the other {{ [places|length - 8, 0]|max }}</summary>
+    <ul class="r-list fi-list" data-f="rest">{% for p in places[8:] %}{{ row(p) }}{% endfor %}</ul>
+  </details>
+</div>
+</div>
