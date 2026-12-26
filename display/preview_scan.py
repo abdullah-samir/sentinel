@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from core.goals import GOALS
 from display.actions import SMALL_DEVICES
 from display.facts import TITLES
-from display.facts_scan import ICONS
+from display.facts_scan import ICONS, SIGNS
 from display.model import Device, Job, Outcome, Past, Plan, Preset, Report, Request, Running, Step
 
 WHERE = {"assess": "scan", "watch": "heard", "quick": "scan", "everything": "scan"}
@@ -23,7 +23,13 @@ PRESETS = tuple(Preset(
     Preset("web_audit", "Web audit", "Finds hosts and services, then checks the web and TLS ones "
            "for weak settings.", "play", "web_audit", "standard", True, False, False, "scan"),
     Preset("kismet_monitor", "Kismet monitor", "Listens for Wi-Fi networks and devices with "
-           "Kismet on a monitor adapter.", "play", "kismet_monitor", "standard", False, True))
+           "Kismet on a monitor adapter.", "play", "kismet_monitor", "standard", False, True),
+    Preset("roll_call", "Roll call", "Listens to your Wi-Fi, asks who is here, and compares the "
+           "two lists.", SIGNS["roll_call"], "roll_call", "quick", True, True,
+           False, "scan"),
+    Preset("radio_check", "Radio check", "Only listens, about a minute: what the sensor board "
+           "heard, how well it hears, what sends on 2.4 GHz.", SIGNS["radio_check"], "radio_check",
+           "standard", False, True))
 
 STEPS = ("Passive intel (Zeek)", "IDS monitor (Suricata)", "Recon (nmap)", "Device enrichment",
          "Detection engine", "NSE deep enumeration", "Virtual-host discovery",

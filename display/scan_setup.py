@@ -12,6 +12,7 @@ import re
 from dataclasses import replace
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from core.radio.words import signal_word
 from display import parts
 from display import widgets as w
 from display.gfx import (CYAN, DIM, INK, MUTED, NBSP, OK, WARN, Canvas, choose, text_width,
@@ -40,6 +41,10 @@ PORTS = (("0", "By depth", "100 for a network, 1000 for a device, all from Paran
 LISTEN = ((60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 hour"))
 TAKES = {"fast": "not long", "moderate": "a while", "slow": "long", "very-slow": "very long"}
 AS_SET = "as set"
+# What a radio feature does meanwhile (``brief["busy"]``, display/facts_radio.py).
+UNDER_WAY = {"reach": "A reach test is under way. It waits until the scan has ended.",
+             "find": "Find it is running. The scan can end it.",
+             "ears": "The ear check ends when the scan starts."}
 DEVICE = "one device"                       # in Where: choose it on the next sheet
 MOST_DEVICES = 40
 
@@ -149,7 +154,7 @@ class SetupSheet(Sheet):
         r = settled(p, self.chosen, m)
         plan = m.plan if m.plan and m.plan.request == r else None
         look = scans(p, r.target)
-        out = [self._start(m, p, r, plan)] + self._remarks(m, r, plan)
+        out = [self._start(m, p, r, plan)] + self._remarks(m, p, r, plan)
         if look:
             out.append(self._row("depth", "Depth", "depth", _name(DEPTHS, r.depth), True,
                                  lambda app: self._ask_depth(app, p, r, plan)))
@@ -201,7 +206,7 @@ class SetupSheet(Sheet):
                           about=repr((r, heavy(r, plan))), on_ok=start, busy=busy)
 
     @staticmethod
-    def _remarks(m: Model, r: Request, plan: Optional[Plan]) -> List[Block]:
+    def _remarks(m: Model, p: Preset, r: Request, plan: Optional[Plan]) -> List[Block]:
         """What one should know before starting."""
         if plan and plan.problem:
             return [parts.warning("problem", f"{plan.problem[:1].upper()}{plan.problem[1:]}.",
@@ -215,6 +220,13 @@ class SetupSheet(Sheet):
                 f"{duration(took).replace(' ', NBSP)} last time" if took else "maybe hours")))
         elif took:
             out.append(parts.pairs("before", [("Last time", _took(took))]))
+        if scans(p, r.target) and any(link.uplink and link.kind == "Wi-Fi" and signal_word(
+                link.signal) == "weak" for link in m.network.links):
+            out.append(parts.warning("weak", "The Wi-Fi is weak at this place, so devices may be "
+                                     "missed."))
+        under_way = UNDER_WAY.get(str(m.radio.brief.get("busy")))
+        if under_way and not m.running:
+            out.append(parts.text("under way", under_way, sign="broadcast"))
         return out
 
     # --- the questions -------------------------------------------------------

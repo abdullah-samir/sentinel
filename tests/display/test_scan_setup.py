@@ -12,11 +12,13 @@ import pytest
 from core import enrichment
 from dashboard import launcher
 from display import actions, facts_scan, gfx, scan_setup
-from display.model import (Device, Job, Outcome, Past, Plan, Preset, Report, Request, Running,
-                           Step)
+from display.model import (Device, Job, Link, Network, Outcome, Past, Plan, Preset, Report, Request,
+                           Running, Step)
 from display.pages import Clock, Layout, View
+from display.preview_alarms import with_radio
 from display.preview_scan import PRESETS
-from display.scan_setup import DeviceList, MoreScans, SetupSheet, preset_for, settled
+from display.scan_setup import (UNDER_WAY, DeviceList, MoreScans, SetupSheet, preset_for,
+                                settled)
 from display.sheets import Text
 from tests.display.fakes import MODEL, NOW, SCAN, Rig
 from tests.display.test_pages import check, edges
@@ -683,3 +685,51 @@ def test_long_ago_and_never():
     old = replace(NEAR, hosts=Report(scan=replace(SCAN, at=NOW - timedelta(days=400)),
                                      devices=FOUND))
     assert "Found" in texts(DeviceList(print), old)
+
+
+# --------------------------------------------------------------------------- #
+# what the radio features say before a scan
+# --------------------------------------------------------------------------- #
+def _names(rig):
+    return [b.name for b in rig.app.sheet.blocks(rig.app.model(), CLOCK)]
+
+
+def _wifi(signal, kind="Wi-Fi"):
+    return Network(links=(Link("wlan0", kind, "192.0.2.17", up=True, uplink=True,
+                               signal=signal),))
+
+
+@pytest.mark.parametrize("signal, kind, workflow, target, warned", [
+    (-81, "Wi-Fi", "quick_recon", "", True), (-78, "Wi-Fi", "quick_recon", "", False),
+    (None, "Cable", "quick_recon", "", False), (None, "Wi-Fi", "quick_recon", "", False),
+    (-81, "Wi-Fi", "watch", "", False), (-81, "Wi-Fi", "watch", HERE, True)])
+def test_a_weak_wifi_is_said_before_a_scan_that_asks_devices(
+        rig, plans, signal, kind, workflow, target, warned):
+    rig.facts_are(network=_wifi(signal, kind))
+    rig.set_up(workflow, **({"target": target} if target else {}))
+    assert ("weak" in _names(rig)) is warned
+    check(rig.app.sheet.draw(rig.app.model(), CLOCK, 0.0))
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"reach": {"running": {"id": 1}}}, "It waits until"), ({"find": {"active": True}}, "end it"),
+    ({"ears": {"compare": {"running": True}}}, "ear check ends"), ({}, "")])
+def test_what_is_under_way_is_said(rig, plans, change, said):
+    rig.set_up()
+    rig.facts_are(radio=with_radio(MODEL, change).radio)
+    blocks = [b for b in rig.app.sheet.blocks(rig.app.model(), CLOCK) if b.name == "under way"]
+    assert bool(blocks) is bool(said)
+    assert not said or UNDER_WAY[rig.app.model().radio.brief["busy"]].endswith(".")
+
+
+def test_a_remark_that_comes_up_does_not_cancel_a_held_ok(rig, plans, started):
+    rig.set_up()
+    before = _names(rig)[0]
+    rig.down("ok")
+    rig.wait(.7)
+    rig.facts_are(network=_wifi(-85), radio=with_radio(MODEL, {"find": {"active": True}}).radio)
+    assert {"weak", "under way"} <= set(_names(rig)) and _names(rig)[0] == before == "start"
+    rig.wait(1.0)
+    rig.up("ok")
+    rig.finish_jobs()
+    assert len(started) == 1
