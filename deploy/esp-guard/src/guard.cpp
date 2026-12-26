@@ -164,7 +164,9 @@ bool told_off, told_twice;                    // it was told, but maybe nobody l
 
 uint32_t ticks() { return xTaskGetTickCount(); }
 void mark(Step what, uint32_t number = 0) {   // only our own task has steps
-  if (life && xTaskGetCurrentTaskHandle() == task) step(*life, what, number, ticks());
+  if (!life || xTaskGetCurrentTaskHandle() != task) return;
+  step(*life, what, number, ticks());
+  fence();                                    // it stands there before the step begins
 }
 uint64_t uptime() { return static_cast<uint64_t>(esp_timer_get_time()) / 1000; }
 void wake() { if (task) xTaskNotifyGive(task); }
@@ -1363,10 +1365,12 @@ esp_err_t __wrap_esp_ota_mark_app_valid_cancel_rollback(void) {
 // interrupt was heard for 0.3 s, the flash was used while it was off). It goes on as always.
 GUARD_FAST void __wrap_xt_unhandled_exception(void* frame) {
   fell(frame, FAULT);
+  fence();
   __real_xt_unhandled_exception(frame);
 }
 GUARD_FAST void __wrap_panicHandler(void* frame) {
   fell(frame, ALARM);
+  fence();
   __real_panicHandler(frame);
 }
 
