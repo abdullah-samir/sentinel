@@ -231,6 +231,7 @@ class SimBoard:
         self.crashes = False                   # it restarts 20 s after the addition goes on
         self.csi = True                        # it can measure the shape of the waves
         self.dropped = 0                       # what the heartbeat says of it
+        self.skipped = 0                       # frames that the addition did not look at
         self.loses = 0                         # so many parts of the next rosters get lost
         self.ballast = 0                       # bytes by which real air makes an answer longer
         self.channels = 80                     # MHz of one pass; 100 in its setting "full spectrum"
@@ -376,7 +377,7 @@ class SimBoard:
     # --- the addition -----------------------------------------------------------
     def _status(self) -> None:
         self.say(t="guard_status", v=1, on=self.on, ch=self.channel, up=self.uptime,
-                 seen=self.seen, lost=0, track=self.track, motion=bool(self.motion),
+                 seen=self.seen, lost=self.skipped, track=self.track, motion=bool(self.motion),
                  csi=self.csi, free=151_000, **self._warm())
 
     def _warm(self) -> Dict[str, int]:
