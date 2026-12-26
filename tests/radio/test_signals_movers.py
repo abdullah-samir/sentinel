@@ -90,6 +90,17 @@ def test_a_way_over_a_body_lies_in_the_directions_and_noise_does_not():
     assert np.median(shares) > .9 and min(shares) > .5
 
 
+def test_the_directions_follow_when_only_the_noise_is_learned_anew():
+    r = np.random.default_rng(3)
+    still, eye = np.exp(1j * np.arange(52) / 9), V.Eye()
+    a = V.Stream("d1", "d", 1.0, np.zeros(0), np.zeros((0, 104)), 9.0, 0.0, 1.0, -50.0, 1.0, (),
+                 still, np.eye(104), None)
+    eye.see(a, False)
+    a._back = np.diag(r.uniform(.5, 3, 104))
+    eye.see(a, False)
+    assert np.allclose(eye._turn, V.directions(still, a._back))
+
+
 # --- movement ---------------------------------------------------------------------------
 def test_one_crash_on_the_air_is_no_movement():
     r = np.random.default_rng(3)

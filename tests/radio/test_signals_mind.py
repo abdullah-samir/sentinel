@@ -72,30 +72,41 @@ def walks(speed="walk", *more):
     return said
 
 
-def test_one_walks_and_another_one_keeps_still_elsewhere():
-    mind, all_, said = M.Mind(), two_lines(), []
-    for now in np.arange(0, 20, .5):
+def beside(all_, movement=walks, before=15.0, seconds=30):
+    """Somebody breathes (``before``: his rate in calm, None: he was not found then), and after
+    five seconds something moves on the other line."""
+    mind, said = M.Mind(), []
+    for now in np.arange(0, seconds, .5):
         for s in all_.values():
             s.now = now
-        said.append(mind.put(now, all_, walks(), [breath("d2")]))
+        if now < 5:
+            mind.put(now, all_, CALM, [breath("d2", rate=before)] if before else [])
+        else:
+            said.append(mind.put(now, all_, movement(), [breath("d2")]))
+    return said
+
+
+def test_one_walks_and_another_one_keeps_still_elsewhere():
+    said = beside(two_lines())
     assert not any(a["least"] > 1 for a in said[:2 * int(M.APART_S)])
     assert (said[-1]["least"], said[-1]["why"]) == (2, "move+still")
 
 
 @pytest.mark.parametrize("what", ["he left", "a curtain", "a machine",
-                                  "the breath is on a line that moves"])
+                                  "the breath is on a line that moves",
+                                  "he paces, and nobody was there before", "another rate before"])
 def test_one_person_is_never_made_two_by_what_was_or_by_what_only_hangs_there(what):
-    all_ = two_lines(gone=0.0 if what == "he left" else 1e9)
-    mind = M.Mind()
-    for now in np.arange(0, 40, .5):
-        for s in all_.values():
-            s.now = now
+    def movement():
         said = walks("slow" if what == "a curtain" else "walk")
         if what == "a machine":
             said.lines["d2"] = M.Moving(0, 0, 1.0, None, True)
         if what.startswith("the breath"):
             said.lines["d2"] = M.Moving(20, .9, 1e-7)
-        assert mind.put(now, all_, said, [breath("d2")])["least"] == 1
+        return said
+    before = {"he paces, and nobody was there before": None, "another rate before": 20.0}
+    said = beside(two_lines(gone=5.0 if what == "he left" else 1e9), movement,
+                  before.get(what, 15.0), 45)
+    assert all(a["least"] == 1 for a in said)
 
 
 def test_a_swing_that_goes_on_stands_out_and_noise_does_not():

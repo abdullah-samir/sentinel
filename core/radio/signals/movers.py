@@ -96,11 +96,14 @@ class Eye:
 
     def __init__(self) -> None:
         self._still: Optional[np.ndarray] = None
+        self._back: Optional[np.ndarray] = None
         self._turn = self._size = np.zeros(0)
 
     def see(self, s: Stream, slow: bool) -> Seen:
-        if s.still is not self._still:
-            self._still, self._turn = s.still, directions(s.still, s._back)
+        if s.still is not self._still or s._back is not self._back:
+            # The noise is learned anew more often than the picture, and turns the channels.
+            self._still, self._back = s.still, s._back
+            self._turn = directions(s.still, s._back)
             way = self._turn.T @ s._back
             self._size = way @ way.T / float(np.sum(np.abs(s.still) ** 2))
         z = s.x @ self._turn
@@ -232,6 +235,7 @@ def _part(turn: np.ndarray, z: np.ndarray, many: int) -> Tuple[np.ndarray, np.nd
 # --- what is usual here ----------------------------------------------------------------
 BLOCK_S, USUAL_S, USUAL_FROM = 2.5, 300.0, 4
 QUIET = .2                                 # the quietest fifth
+NEAR = 1.3                                 # times that: still calm
 LEAST, MOST = .3, 2.5                      # times the noise: more is never taken for noise
 ALIKE = .02                                # so much alike may neighbours be in calm air
 ON_AND_ON = 12                             # blocks: half a minute of movement without a pause
@@ -264,7 +268,9 @@ class Usual:
         self._loudest = BESIDE * late[int(.9 * (len(late) - 1))]
         order = sorted(all_, key=lambda b: b[1])
         u = 2 / (9 * order[n // 2][2])
-        self._low = order[int(QUIET * (n - 1))][1] / (1 - u - .84 * math.sqrt(u)) ** 3
+        low = order[int(QUIET * (n - 1))][1] / (1 - u - .84 * math.sqrt(u)) ** 3
+        # The middle one is surer, as long as it is not far from that: then somebody was there.
+        self._low = max(low, min(order[n // 2][1], NEAR * low))
         last = all_[-ON_AND_ON:]
         middle = sorted(b[1] for b in last)[len(last) // 2]
         goes = last[-1][3] + last[-2][3] > 0 and last[-1][1] > .7 * middle
@@ -390,6 +396,7 @@ SPEED_SURE = 8.0                           # sigmas of the movement itself
 LAG_S, LAGS = .005, 50                     # pairs of waves are sorted into lags of this length
 SHORTEST = .016                            # seconds: the shortest lags
 HALF = .16                                 # wavelengths walked when the likeness has halved
+STAYS = .25                                # so alike long afterwards: it is not one movement
 SLOW_MS, QUICK_MS = .6, 1.7                # metres a second between the words
 
 
@@ -443,6 +450,9 @@ class Memory:
         i, at = below[0], (known + .5) * LAG_S
         half = at[0] if i == 0 else \
             at[i - 1] + (r[i - 1] - .5) / (r[i - 1] - r[i]) * (at[i] - at[i - 1])
+        late = r[(at > 3 * half) & (at < 8 * half)]
+        if len(late) and late.mean() > STAYS:
+            return None                    # something quick on top of something slow: a fan
         return float(HALF * WAVE / half)
 
 

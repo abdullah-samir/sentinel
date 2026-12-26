@@ -31,7 +31,8 @@ PIECES, PIECES_MIN = 60, 9                 # an hour is remembered; so many befo
 WANTED = 1e-5                              # chance of a line above which nobody is sure of it
 APART_S = 12.0                             # so long still while another one moves: two people
 STILL_S = 24.0                             # his breath is looked for in so many seconds at most
-STANDS_OUT = 3.5                           # sigmas of it in them
+STANDS_OUT, CLEARER = 3.5, 3.0             # sigmas of it in them; times what lies beside it
+KNOWN_S, SAME_RATE = 600.0, 2.5            # he was found in calm so long ago; breaths a minute
 WALKS, WALKS_S = 3, 8.0                    # so many looks of so many seconds show a person's speed
 ASK_S = 5.0                                # a wish for more waves lasts so long
 BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
@@ -98,7 +99,8 @@ class Watch:
 
 def goes_on(s: Stream, hz: float, seconds: float) -> float:
     """Sigmas by which a swing of this frequency stands out of the noise in the last seconds, in the
-    directions in which something that moves can lie."""
+    directions in which something that moves can lie. 0 when the frequencies beside it are nearly
+    as loud: then it is no breath."""
     from core.radio.signals.movers import directions, sigmas       # it loads this file
     t, x, n = s.slow(seconds)
     there = n > 0
@@ -108,14 +110,22 @@ def goes_on(s: Stream, hz: float, seconds: float) -> float:
     x = x[there] * w
     z = x @ directions(s.still, s._back)
     slow = np.cos(np.pi / seconds * np.outer(t[there] - t[0], np.arange(1 + int(.2 * seconds))))
-    turn = 2 * np.pi * hz * t[there]
-    swing = np.stack([np.cos(turn), np.sin(turn)], axis=1)
     slow, _ = np.linalg.qr(slow * w)
-    swing = swing * w
-    swing, _ = np.linalg.qr(swing - slow @ (slow.T @ swing))
+
+    def much(f: float) -> float:
+        turn = 2 * np.pi * f * t[there]
+        swing = np.stack([np.cos(turn), np.sin(turn)], axis=1) * w
+        swing, _ = np.linalg.qr(swing - slow @ (slow.T @ swing))
+        return float(np.sum((swing.T @ z) ** 2))
+
+    beside = [f for f in np.arange(1.5, .7 * seconds) / seconds
+              if min(abs(f - hz), abs(f - 2 * hz)) > 1.4 / seconds]
     a, b = 2 * z.shape[1], x.shape[0] * (x.shape[1] - z.shape[1] - 2)
     noise = max(float(np.sum(x * x) - np.sum(z * z)) / b, 1e-9)
-    return sigmas(float(np.sum((swing.T @ z) ** 2)) / a / noise, a, b)
+    here = much(hz)
+    if beside and here < CLEARER * max(np.mean([much(f) for f in beside]), a * noise):
+        return 0.0
+    return sigmas(here / a / noise, a, b)
 
 
 # --- one answer -------------------------------------------------------------------------
@@ -124,6 +134,7 @@ class Mind:
         self.watches: Dict[str, Watch] = {}
         self._moved: Dict[str, float] = {}                         # when each line moved last
         self._walked: Dict[str, Deque[float]] = {}                 # ... as quickly as a person
+        self._sat: Deque[Tuple[float, Breath]] = deque(maxlen=20)   # found while nothing moved
         self._since: Optional[float] = None                        # something moves since then
         self._last = -1e9
         self._wishes: Dict[str, Tuple[int, float]] = {}            # rate, until when
@@ -181,13 +192,18 @@ class Mind:
         over a minute, so who moves now may be he who sat there: it must still be found in the
         seconds since the movement began, on a line that has been calm all the time. And what
         moves may be a curtain or a fan: it must have been as quick as somebody who walks, which
-        only a line with many waves shows. A cat that runs is as quick, and counts."""
+        only a line with many waves shows. A cat that runs is as quick, and counts.
+
+        Somebody who paces up and down swings on far lines, too. So a breath counts beside a
+        movement only when it was there before it, in calm, at about the same rate."""
         moves, still = movement.least, len(breaths)
         if moves:
             if self._since is None or now - self._last > 3.0:
                 self._since = now
             self._last = now
         else:
+            if not self._sat or now - self._sat[-1][0] >= 5:
+                self._sat.extend((now, b) for b in breaths)
             return still, "still" if still else ""
         apart = 0
         if any(self._walks(k, now) for g in movement.groups for k in g):
@@ -207,6 +223,9 @@ class Mind:
                     + [self._moved.get(k, -1e9) for k in b.lines]) + 1
         if now - since < APART_S or any(
                 k in movement.lines and movement.lines[k].machine for k in b.lines):
+            return False
+        if not any(now - at < KNOWN_S and abs(b.rate - a.rate) <= SAME_RATE
+                   and set(a.lines) & set(b.lines) for at, a in self._sat):
             return False
         return any(goes_on(streams[k], b.rate / 60, min(STILL_S, now - since)) > STANDS_OUT
                    for k in b.lines if k in streams)
