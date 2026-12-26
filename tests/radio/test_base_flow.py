@@ -292,6 +292,30 @@ def test_quick_lines_come_while_a_part_wants_them(tmp_path):
     assert _quicks(lab) == 6 and lab.board.now > lab.board.quick_until
 
 
+def test_the_cable_is_fast_while_a_part_wants_quick_lines_and_no_scan_runs(tmp_path):
+    lab, told = Lab(tmp_path, Waiting, addition=True), []
+    lab.engine.bridge.want_fast = lambda wanted, starts: told.append((wanted, starts))
+
+    def says(seconds: float = 2) -> tuple:
+        del told[:]
+        lab.run(seconds)
+        assert len(set(told[-4:])) == 1
+        return told[-1]
+    assert says(5) == (False, 0)
+    box = lab.engine.parts["guard"].box
+    box.quick("guard", True)
+    assert says() == (True, 0)
+    lab.scan = {"workflow": "quick_recon"}
+    assert says() == (False, 0)
+    lab.scan = None
+    assert says() == (True, 0)
+    lab.board.restart()                                    # the addition is off, then on again
+    assert says(.75) == (False, 1)
+    assert says(12) == (True, 1)
+    box.quick("guard", False)
+    assert says() == (False, 1)
+
+
 def test_without_the_addition_nobody_asks_for_quick_lines(tmp_path):
     lab = Lab(tmp_path, Waiting)
     lab.engine.parts["guard"].box.quick("guard", True)

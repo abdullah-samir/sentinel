@@ -218,7 +218,14 @@ class Motion:
     uptime_ms: int = 0
 
 
-Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion]
+@dataclass(frozen=True)
+class Speed:
+    """The speed of the serial line from now on; ``core.radio.cable`` minds it."""
+    baud: int
+    uptime_ms: int = 0
+
+
+Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion, Speed]
 
 
 def _n(frame: dict, key: str) -> int:
@@ -328,9 +335,14 @@ def _motion(f: dict) -> Optional[Motion]:
                                              _n(f, "up"))
 
 
+def _speed(f: dict) -> Optional[Speed]:
+    baud = whole(f.get("baud"), 9600, 5_000_000)
+    return Speed(baud, _n(f, "up")) if baud else None
+
+
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
          "guard_live": _live, "guard_beacons": _beacons, "guard_proof": _proof,
-         "guard_track": _track, "guard_motion": _motion}
+         "guard_track": _track, "guard_motion": _motion, "guard_line": _speed}
 
 
 def parse(frame: Any) -> Optional[Line]:

@@ -21,6 +21,9 @@ Design notes
   simply enters reconnect mode.
 * All shared state is guarded by a single lock; no getter or the thread ever
   raises out.
+* The speed of the line changes while somebody looks at something that moves:
+  `core/radio/cable.py` decides, this module does it. Commands may be held back
+  for a moment meanwhile, so `send_command` returning True means "taken".
 * SSE fan-out uses EXACTLY the mechanism in `dashboard/live.py`
   (`loop.call_soon_threadsafe(queue.put_nowait, (event, payload))`).
 
@@ -30,13 +33,13 @@ the ESP panel.
 from __future__ import annotations
 
 import collections
-import json
 import logging
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from core.esp_link import PASSING, LinkPublisher, RadioWatch
+from core.radio.cable import USUAL, Cable
 from core.radio.protocol import is_command
 from core.radio.parts import NO_BOARD
 from core.state import claim_serial, release_serial, serial_wanted
@@ -52,6 +55,8 @@ _WRITE_TIMEOUT = 1.0       # never block a getter behind a stuck write
 _LENT_EVERY = 0.25         # seconds between two looks whether a program wants the port
 _REST_OF_LINE = 0.005      # a line comes in crumbs: 58 bytes in this time, not one by one
 _BUFFER_MAX = 65536        # bytes without a newline: line noise, not a frame
+_CHANGING = 0.004          # between two looks at the line while its speed changes
+_SLOW_DOWN_IN = 0.8        # so long somebody who wants the port waits for the usual speed
 
 OFF = "The ESP bridge is switched off. Switch it on in the dashboard: page ESP."
 
@@ -87,6 +92,9 @@ class EspBridge:
         self._stop = threading.Event()
         self._serial = None                   # the open port, or None
         self._buffer = b""                    # partial-line accumulator (reader-only)
+        # The speed of the line; every call to it with the lock held.
+        self._cable = Cable(self._write_port, self._set_speed, clock,
+                            usable=self._baud == USUAL)
 
         # routed state
         self._latest_status: Optional[dict] = None
@@ -107,7 +115,7 @@ class EspBridge:
         self._why = OFF                       # ... and why it is not
         # What scans read, and where they ask. Writes nothing until the port opens or
         # fails to, i.e. never for a bridge that is not started.
-        self._link = LinkPublisher(config, self._port, self.send_command)
+        self._link = LinkPublisher(config, self._port, self.send_command, mono=clock)
 
     # --- lifecycle --------------------------------------------------------
     def start(self) -> None:
@@ -140,8 +148,9 @@ class EspBridge:
         self._link.close()
 
     def _read_timeout_join(self) -> float:
-        # Give the reader a little longer than one read timeout to unwind.
-        return max(1.0, _READ_TIMEOUT * 2 + 0.5)
+        # Give the reader a little longer than one read timeout and the way back to the
+        # usual speed to unwind.
+        return max(1.0, _READ_TIMEOUT * 2 + 0.5, _READ_TIMEOUT + _SLOW_DOWN_IN + 0.5)
 
     # --- reader thread ----------------------------------------------------
     def _run(self) -> None:
@@ -175,6 +184,7 @@ class EspBridge:
         with self._lock:
             self._serial = ser
             self._buffer = b""
+            self._cable.open()
         try:
             claim_serial(self._port, label="dashboard ESP bridge", config=self._config)
         except Exception:  # noqa: BLE001
@@ -188,12 +198,9 @@ class EspBridge:
                     self._lent_to = serial_wanted(self._port, self._config)
                     if self._lent_to:
                         break
-                data = self._read_available(ser)
-                if data:
-                    self._feed(data)
-                    if self._buffer:
-                        time.sleep(_REST_OF_LINE)
+                self._turn(ser)
                 self._link.tick()             # publish, and serve a scan's request
+            self._slow_down(ser)
         finally:
             self._close_port()
             try:
@@ -202,8 +209,29 @@ class EspBridge:
                 pass
             self._on_disconnect()
 
-    @staticmethod
-    def _read_available(ser) -> bytes:
+    def _turn(self, ser) -> None:
+        """One turn of the reader's loop: take what has come, and let time pass."""
+        data = self._read_available(ser)
+        if data:
+            self._feed(data)
+            if self._buffer and not self._cable.holding:
+                time.sleep(_REST_OF_LINE)
+        self._mind_cable()
+
+    def _mind_cable(self) -> None:
+        with self._lock:
+            if self._cable.turn(self._link.asking, self._buffer):
+                self._buffer = b""
+
+    def _slow_down(self, ser) -> None:
+        """Somebody else gets the port, or nobody: leave the board at the usual speed. If it
+        does not follow in time it goes back by itself, ten seconds after our last word."""
+        end = time.monotonic() + _SLOW_DOWN_IN
+        self._cable.closing = True
+        while (self._cable.speed != USUAL or self._cable.holding) and time.monotonic() < end:
+            self._turn(ser)
+
+    def _read_available(self, ser) -> bytes:
         """Read buffered bytes without waiting for a full chunk; fall back to a
         1-byte timed read so the loop still wakes to check the stop flag. Any
         serial error propagates to end the session (then reconnect)."""
@@ -211,6 +239,9 @@ class EspBridge:
             waiting = ser.in_waiting
         except Exception:  # noqa: BLE001 — not all backends expose in_waiting
             waiting = 0
+        if not waiting and self._cable.holding:       # times count now: no long read
+            time.sleep(_CHANGING)
+            return b""
         return ser.read(waiting if waiting else 1)
 
     def _feed(self, data: bytes) -> None:
@@ -228,13 +259,11 @@ class EspBridge:
         """Route ONE decoded, non-empty line by its JSON "t"; push the raw line
         to subscribers. Never raises."""
         try:
-            obj = None
-            try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict):
-                    obj = parsed
-            except (ValueError, TypeError):
-                obj = None
+            with self._lock:                  # guard_line: the speed changes in here
+                heard = self._cable.heard(line)
+            if heard is None:                 # rubbish of a change
+                return
+            line, obj = heard
             # The addition's lines and the rows of a live picture are for the radio features;
             # there are several a second.
             # The old console reads along and calls every command of the addition unknown.
@@ -323,11 +352,19 @@ class EspBridge:
             if ser is None:
                 return False
             try:
-                ser.write(payload)
-                return True
+                return self._cable.send(payload, self._link.asking)
             except Exception as e:  # noqa: BLE001 — closed/unplugged mid-write
                 log.debug("esp_bridge: write failed: %s", e)
                 return False
+
+    # --- the speed of the line (called by the cable, with the lock held) ---
+    def _write_port(self, payload: bytes) -> None:
+        self._serial.write(payload)
+
+    def _set_speed(self, baud: int) -> None:
+        """On the open port: pyserial tells the driver at once, drops nothing that has come and
+        leaves the wires alone that could restart the board."""
+        self._serial.baudrate = baud
 
     # --- for the radio features (core/radio/engine.py) --------------------
     def add_tap(self, tap: Callable[[dict], None]) -> None:
@@ -338,6 +375,13 @@ class EspBridge:
     def send_guard(self, line: str) -> bool:
         """One command for the addition to the firmware; nothing else gets through here."""
         return is_command(line) and self.send_command(line)
+
+    def want_fast(self, wanted: bool, starts: int = 0) -> None:
+        """Somebody looks at something that moves, and the addition is on. Said again and again,
+        with the number of times that the board has restarted."""
+        with self._lock:
+            self._cable.want = wanted
+            self._cable.begun_again(starts)
 
     def ask(self, command: str, done: Callable[[bool, str, Optional[dict]], None]) -> bool:
         """One passive question; see ``LinkPublisher.ask``."""
