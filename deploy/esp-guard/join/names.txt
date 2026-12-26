@@ -1,0 +1,17 @@
+app_main
+uart_write_bytes
+uart_write_bytes_with_break
+uart_tx_chars
+esp_vfs_register_fs
+uart_read_bytes
+uart_driver_delete
+esp_wifi_set_promiscuous_rx_cb
+esp_wifi_set_promiscuous_filter
+esp_wifi_get_promiscuous_filter
+esp_wifi_set_promiscuous_ctrl_filter
+esp_wifi_get_promiscuous_ctrl_filter
+esp_wifi_deinit
+esp_wifi_set_csi_rx_cb
+esp_wifi_set_csi_config
+esp_wifi_set_csi
+esp_ota_mark_app_valid_cancel_rollback

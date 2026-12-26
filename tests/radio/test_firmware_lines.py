@@ -1,0 +1,421 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The addition to the board and the Pi speak the same language.
+
+``deploy/esp-guard/test/host/lines.cpp`` holds the very code that makes the lines on the board.
+It gets a recording of invented frames, so it is known what every line must say; the Pi's
+parser must find these numbers in them, and not only "something that it can read". The same is
+asked of a recording of the emulated board (``tests/fixtures/radio``, made by
+``deploy/esp-guard/test/record.py``).
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from core.config import Config
+from core.radio import beacons, protocol
+from dashboard.esp_bridge import EspBridge
+
+ROOT = Path(__file__).resolve().parents[2]
+BENCH = ROOT / "deploy/esp-guard/test"
+RECORDED = ROOT / "tests/fixtures/radio"
+
+
+def _of_the_bench(name):
+    """A module of the bench. It is no package of the project, so its folder stands on Python's
+    path only while it is loaded."""
+    sys.path.insert(0, str(BENCH / "emulator"))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(BENCH / "emulator"))
+
+
+air = _of_the_bench("tape")
+LONGEST = 480                              # bytes of a line, its end included (the design)
+FLAGS = ("-std=c++17 -O1 -pthread -fsanitize=undefined,bounds-strict,object-size "
+         "-fno-sanitize-recover=all").split()
+
+
+@pytest.fixture(scope="module")
+def board(tmp_path_factory):
+    """``board(frames, "MS:command", ...)`` -> the lines, by the board's own code."""
+    if not shutil.which("g++"):
+        pytest.skip("no g++ on this machine: the board's code cannot be compiled here")
+    folder = tmp_path_factory.mktemp("board")
+    program = folder / "lines"
+    subprocess.run(["g++", *FLAGS, "-o", str(program), str(BENCH / "host/lines.cpp")], check=True)
+
+    def say(frames, *typed):
+        recording = folder / "air"
+        recording.write_bytes(air.tape(frames))
+        done = subprocess.run([str(program), str(recording), *typed], capture_output=True)
+        assert done.returncode == 0, done.stderr.decode()[-2000:]
+        return done.stdout.splitlines(keepends=True)
+    say.program = program
+    return say
+
+
+def read(raw):
+    """Every line as the Pi reads it; none may be lost on the way."""
+    out = []
+    for line in raw:
+        assert len(line) <= LONGEST and line.endswith(b"\n"), line
+        frame = json.loads(line)
+        said = protocol.parse(frame)
+        assert said is not None, line
+        for key in ("stations", "aps", "frames"):          # no row that the parser threw away
+            if key in frame:
+                kept = getattr(said, {"stations": "stations", "aps": "points",
+                                      "frames": "rows"}[key])
+                assert len(kept) == len(frame[key]), line
+        out.append(said)
+    return out
+
+
+def of(kind, said):
+    return [s for s in said if isinstance(s, kind)]
+
+
+HOME = air.home(40)
+TYPED = (f"0:guard own {air.ROUTER}", f"1:guard track {air.PHONE}",
+         f"2:guard motion on {air.ROUTER}", "39900:guard proof")
+
+
+@pytest.fixture(scope="module")
+def evening(board):
+    """An ordinary home for 40 seconds and half a minute of silence, by the board's own code."""
+    return read(board(HOME, *TYPED))
+
+
+@pytest.fixture(scope="module")
+def recorded():
+    """The same evening, said by the emulated board: the real program with the real task."""
+    return read((RECORDED / "guard_lines.jsonl").read_bytes().splitlines(keepends=True))
+
+
+@pytest.fixture(params=["evening", "recorded"])
+def said(request):
+    return request.getfixturevalue(request.param)
+
+
+# --------------------------------------------------------------------------- #
+# the values that were fed in
+# --------------------------------------------------------------------------- #
+def test_the_counts_add_up_to_the_frames_that_were_there(said):
+    true = air.truth(HOME)
+    lines = of(protocol.Count, said)
+    skipped = max(s.lost for s in of(protocol.Status, said))
+    assert skipped <= len(HOME) // 100
+    for name in ("mgmt", "data", "ctrl", "beacon", "retry", "deauth", "disassoc", "auth",
+                 "assoc", "rts", "cts", "bytes"):
+        total = sum(getattr(line, name) for line in lines)
+        slack = skipped * (1504 if name == "bytes" else 1)
+        assert true.counts[name] - slack <= total <= true.counts[name], name
+    assert max(line.nav_max for line in lines) == true.nav_max
+    assert {line.channel for line in lines} == {6}
+    assert all(5000 <= line.ms <= 7000 for line in lines[:7])
+
+
+def test_the_roster_names_everybody_with_the_right_numbers(said):
+    true = air.truth(HOME)
+    seen, sums = {}, {n: Counter() for n in ("frames", "data", "to")}
+    for roster in of(protocol.Roster, said):
+        assert roster.more == 0 and 0 <= roster.part < roster.of
+        for s in roster.stations:
+            seen[s.mac] = s
+            for name, counter in sums.items():
+                counter[s.mac] += getattr(s, name) or 0
+    assert set(seen) == {p.mac for p in air.POINTS} | {d.mac for d in air.DEVICES}
+    skipped = max(s.lost for s in of(protocol.Status, said))
+    for device in air.DEVICES:
+        mac, got = device.mac, seen[device.mac]
+        assert true.sent[mac] - skipped <= sums["frames"][mac] <= true.sent[mac]
+        assert true.locked[mac] - skipped <= sums["data"][mac] <= true.locked[mac]
+        assert true.to[mac] - skipped <= sums["to"][mac] <= true.to[mac]
+        assert abs(got.rssi - device.rssi) <= 5 and got.bssid == device.ap and not got.ap
+    for point in air.POINTS:
+        got = seen[point.mac]
+        assert got.ap and got.channel == point.channel and got.open is not point.locked
+        assert abs(got.rssi - point.rssi) <= 2
+    assert seen[air.ROUTER].ssid == "Lab-WiFi"
+    assert seen[air.NEIGHBOUR].ssid == 'Next "door" \\ é'
+    assert seen[air.LAMP].ssid == "Lab-WiFi"               # that of its access point
+    assert "\n" not in seen[air.UPSTAIRS].ssid and seen[air.UPSTAIRS].ssid.startswith("Upstairs")
+
+
+def test_the_beacons_are_the_ones_that_were_heard(said):
+    true = air.truth(HOME)
+    clocks = {}
+    for f in HOME:
+        if f.data[:1] == b"\x80":
+            by = ":".join(f"{b:02X}" for b in f.data[10:16])
+            clocks[by, int.from_bytes(f.data[24:32], "little")] = \
+                int.from_bytes(f.data[22:24], "little") >> 4
+    heard = Counter()
+    for line in of(protocol.Beacons, said):
+        for p in line.points:
+            heard[p.bssid] += p.heard
+            assert clocks[p.bssid, p.clock_us] == p.number and p.interval == 100
+            assert p.at_ms <= line.uptime_ms + 2000
+    skipped = max(s.lost for s in of(protocol.Status, said))
+    for mac in (air.ROUTER, air.NEIGHBOUR):
+        assert true.beacons[mac] - skipped <= heard[mac] <= true.beacons[mac]
+    assert air.UPSTAIRS not in heard                       # its beacon names another channel
+
+
+def test_the_share_of_beacons_is_right(evening):
+    """5 % of the router's beacons and 20 % of the neighbour's were left out of the recording."""
+    meter, share = beacons.Meter(), {}
+    for line in of(protocol.Beacons, evening)[:4]:
+        for mac, tally in meter.feed(line).items():
+            share.setdefault(mac, []).append(tally.share)
+            assert not tally.double
+    assert statistics.mean(share[air.ROUTER]) == pytest.approx(.95, abs=.03)
+    assert statistics.mean(share[air.NEIGHBOUR]) == pytest.approx(.80, abs=.06)
+
+
+def test_following_a_device_counts_its_frames_and_never_falls_silent(said):
+    true, lines = air.truth(HOME), of(protocol.Track, said)
+    skipped = max(s.lost for s in of(protocol.Status, said))
+    assert {line.mac for line in lines} == {air.PHONE}
+    total = sum(line.frames for line in lines)
+    assert true.sent[air.PHONE] - skipped - 2 <= total <= true.sent[air.PHONE]
+    for line in lines:
+        assert 200 <= line.ms <= 2500
+        assert (line.rssi is None) == (line.frames == 0)
+        if line.frames:
+            assert min(true.rssi[air.PHONE]) <= line.rssi <= line.best <= max(true.rssi[air.PHONE])
+
+
+def test_the_kept_frames_are_the_real_ones(said):
+    there = {f.data[:36] for f in HOME if f.data[:1] == b"\x80"} | {
+        f.data[:26] for f in HOME if f.data[:1] in (b"\xc0", b"\xa0")}
+    series = {}
+    for line in of(protocol.Proof, said):
+        series.setdefault((line.id, line.why), []).append(line)
+    assert {why for _, why in series} >= {"asked", "burst"}
+    for parts in series.values():
+        assert [p.part for p in parts] == list(range(parts[0].of))
+        rows = [row for p in parts for row in p.rows]
+        assert rows or len(parts) == 1                     # nothing kept yet: one line says so
+        assert all(row[3] in there for row in rows)
+        assert [row[0] for row in rows] == sorted(row[0] for row in rows)
+    full = max(series.values(), key=lambda parts: sum(len(p.rows) for p in parts))
+    kicks = [row for p in full for row in p.rows if row[3][:1] != b"\x80"]
+    assert len(kicks) == sum(f.data[:1] in (b"\xc0", b"\xa0") for f in HOME)
+
+
+def test_waves_that_do_not_change_score_low_and_changing_ones_high(board):
+    def scores(moving):
+        said = read(board(air.home(30, kicks=False, moving=moving), *TYPED[:3]))
+        lines = [m for m in of(protocol.Motion, said) if m.samples]
+        assert {m.bssid for m in lines} == {air.ROUTER} and all(m.rssi for m in lines)
+        return [m.score for m in lines if m.uptime_ms > 17000]
+    assert statistics.median(scores(False)) <= 10
+    assert statistics.median(scores(True)) >= 100
+
+
+def test_the_pace_of_the_lines(evening):
+    def steps(kind, name="uptime_ms"):
+        at = sorted({getattr(line, name) for line in of(kind, evening)})
+        return [b - a for a, b in zip(at, at[1:])]
+    assert all(4900 <= s <= 5600 for s in steps(protocol.Count))
+    assert all(9900 <= s <= 10600 for s in steps(protocol.Beacons))
+    assert all(29900 <= s <= 30600 for s in steps(protocol.Roster))
+    assert all(240 <= s <= 800 for s in steps(protocol.Motion))
+
+
+def test_the_same_when_the_boards_clock_runs_over(board, evening):
+    """The ticks begin again after 49.7 days, their sign changes after 24.8."""
+    for start in (2 ** 32 - 20_000, 2 ** 31 - 20_000):
+        assert read(board(HOME, f"clock={start}", *TYPED)) == evening
+
+
+# --------------------------------------------------------------------------- #
+# what anybody can send
+# --------------------------------------------------------------------------- #
+def test_hostile_frames_make_no_broken_line(board):
+    said = read(board(air.hostile(12000), "0:guard proof", "3000:guard proof"))
+    names = {s.ssid for r in of(protocol.Roster, said) for s in r.stations}
+    assert len(names) > 3 and all(name.isprintable() or not name for name in names)
+    assert sum(len(r.stations) for r in of(protocol.Roster, said)) > 20
+
+
+def test_a_crowd_of_access_points_in_several_lines_calls_nobody_silent(board):
+    frames = []
+    points = [f"02:00:00:00:07:{n:02X}" for n in range(9)]
+    for k in range(300):
+        for n, mac in enumerate(points):
+            frames.append(air.beacon(mac, b"n%d" % n * 6, k, (k + 1) * 102_400, rssi=-50 - n,
+                                     gap_us=102_400 if n == 0 else 0))
+    said = of(protocol.Beacons, read(board(frames, "rest=1000")))
+    assert len(said) >= 10                                 # 9 of them: five lines for one round
+    meter = beacons.Meter()
+    tallies = [tally for line in said for tally in meter.feed(line).values()]
+    assert tallies and all(tally.heard > 0 for tally in tallies)
+
+
+# --------------------------------------------------------------------------- #
+# the commands
+# --------------------------------------------------------------------------- #
+VERBS = "NONE STATUS ON OFF PROOF TRACK TRACK_OFF MOTION MOTION_OFF OWN KEEP NARROW".split()
+
+
+def understood(board, text):
+    done = subprocess.run([str(board.program), "read"], input=text, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    rows = [line.split() for line in done.stdout.splitlines()]
+    return [(VERBS[int(verb)], "" if mac == "-" else mac) for verb, mac in rows]
+
+
+def test_the_board_understands_every_command_of_the_pi(board):
+    mac = "02:00:00:00:20:01"
+    all_of_them = {protocol.command("status"): ("STATUS", ""), protocol.command("on"): ("ON", ""),
+                   protocol.command("off"): ("OFF", ""), protocol.command("proof"): ("PROOF", ""),
+                   protocol.command("track", mac): ("TRACK", mac),
+                   protocol.command("track", "off"): ("TRACK_OFF", ""),
+                   protocol.command("motion", "on", mac): ("MOTION", mac),
+                   protocol.command("motion", "off"): ("MOTION_OFF", ""),
+                   protocol.command("own", mac): ("OWN", mac)}
+    assert understood(board, "\n".join(all_of_them) + "\n") == list(all_of_them.values())
+    assert all(len(line) <= 47 and len(line.split()) <= 4 for line in all_of_them)
+    assert {verb for verb, _ in all_of_them.values()} == set(VERBS) - {"NONE", "KEEP", "NARROW"}
+
+
+def test_what_the_pi_refuses_to_send_does_nothing_on_the_board(board):
+    """But for the two commands that belong to the kit alone."""
+    for line in ("guard", "guard nonsense", "guard track", "guard track FF:FF:FF:FF:FF:FF",
+                 "guard track 02:00:00:00:20", "guard motion on", "guard own off", "guard on now"):
+        assert not protocol.is_command(line)
+        verb, mac = understood(board, line + "\n")[0]
+        assert mac == "" and verb in ("NONE", "TRACK", "MOTION", "OWN"), line
+    for line in ("guard keep", "guard narrow"):
+        assert not protocol.is_command(line)
+        assert understood(board, line + "\n")[0][0] in ("KEEP", "NARROW")
+
+
+# --------------------------------------------------------------------------- #
+# the Pi's bridge, as it is, with a board that has the addition
+# --------------------------------------------------------------------------- #
+class _Port:
+    """A serial port that plays a recording in odd pieces."""
+
+    def __init__(self, data):
+        self.data, self.at, self.sent = data, 0, []
+
+    def read(self, size=1):
+        n = min(size, 1 + self.at * 7 % 61)
+        piece = self.data[self.at:self.at + n]
+        self.at += len(piece)
+        if not piece:
+            time.sleep(.005)
+        return piece
+
+    @property
+    def in_waiting(self):
+        return len(self.data) - self.at
+
+    def write(self, data):
+        self.sent.append(data)
+        return len(data)
+
+    def close(self):
+        pass
+
+
+def _until(what, seconds=60.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what():
+            return True
+        time.sleep(.02)
+    return False
+
+
+def _heard(tmp_path, raw):
+    """What the bridge makes of these bytes: (status, detections, results, everything)."""
+    port, frames = _Port(raw), []
+    bridge = EspBridge(Config(root=tmp_path, esp_serial_port="/dev/recorded"),
+                       serial_factory=lambda *_a, **_k: port)
+    bridge.add_tap(lambda frame: frames.append(frame))
+    bridge.start()
+    try:
+        assert _until(lambda: port.at == len(raw))
+        time.sleep(.1)
+        return bridge.latest_status(), bridge.latest_result("search_result"), frames
+    finally:
+        bridge.stop()
+
+
+def test_the_old_lines_reach_the_bridge_as_before(tmp_path):
+    """The emulated board's whole talk, once with the lines of the addition, once without."""
+    whole = (RECORDED / "guard_board.txt").read_bytes()
+    ours = (b'{"t":"guard_', b'{"t":"wifi_roster"')
+    old = b"".join(line for line in whole.splitlines(keepends=True) if not line.startswith(ours))
+    assert len(old) < len(whole)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    status, search, frames = _heard(tmp_path / "a", whole)
+    status_, search_, frames_ = _heard(tmp_path / "b", old)
+    assert status and search and frames_
+
+    def bare(frame):
+        return {k: v for k, v in frame.items() if k not in ("at", "ts", "received_at")}
+    kept = [bare(f) for f in frames if protocol.parse(f) is None]
+    assert kept == [bare(f) for f in frames_]
+    assert bare(status) == bare(status_) and bare(search) == bare(search_)
+    assert sum(protocol.parse(f) is not None for f in frames) == \
+        sum(line.startswith(ours) for line in whole.splitlines())
+
+
+def _emulated_port(**kw):
+    """pyserial on a pseudo-terminal. The project's tests open no real port (conftest.py), and
+    this one does not either: it refuses everything else."""
+    from serial.serialposix import Serial
+    assert kw["port"].startswith("/dev/pts/"), kw["port"]
+    return Serial(**kw)
+
+
+def test_the_bridge_and_the_emulated_board(tmp_path):
+    """The real bridge through pyserial, the real program of the chip behind it. Only where the
+    bench has built it (``ESP_GUARD_BENCH`` names its folder)."""
+    folder = os.environ.get("ESP_GUARD_BENCH")
+    if not folder or not (Path(folder) / "air/joined/firmware.flash").exists():
+        pytest.skip("the emulated board is not built: deploy/esp-guard/test/prove.sh does it")
+    chip = _of_the_bench("chip")
+    said = []
+    with chip.on_a_port(Path(folder) / "air/joined/firmware.flash", "beat=700 det=300",
+                        air.tape(HOME)) as port:
+        bridge = EspBridge(Config(root=tmp_path, esp_serial_port=port),
+                           serial_factory=_emulated_port)
+        bridge.add_tap(lambda frame: said.append(protocol.parse(frame)))
+        bridge.start()
+        try:
+            def status():
+                return ([s for s in said if isinstance(s, protocol.Status)] or [None])[-1]
+            assert _until(lambda: status() is not None), "no guard_status after the start"
+            assert status().on is False and bridge.latest_status() is not None
+            assert bridge.send_command(protocol.command("on"))
+            assert _until(lambda: status().on)
+            assert bridge.send_command(protocol.command("track", air.PHONE))
+            assert _until(lambda: status().track == air.PHONE)
+            assert bridge.send_command("play 3000")
+            assert bridge.send_command("search 10")
+            assert _until(lambda: bridge.latest_result("search_result") is not None)
+            assert _until(lambda: any(isinstance(s, protocol.Count) and s.data for s in said))
+            assert bridge.send_command(protocol.command("off"))
+            assert _until(lambda: not status().on)
+        finally:
+            bridge.stop()
+

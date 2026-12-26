@@ -1,0 +1,342 @@
+// Sentinel — © 2026 Abdullah Samir. All rights reserved.
+// Hours of listening and talking: the real order of the lines on a line that sometimes refuses
+// one. Every frame must be told once, also when lines get lost, the limits of the design must hold,
+// and nothing may ever stop. (From the tests of the builder of the addition.)
+#include "../../src/guard_talk.h"
+#include <math.h>
+#include <algorithm>
+#include <map>
+#include "check.h"
+using namespace guard;
+
+static Radio radio; static Talk talk; static char out[LINE_LONGEST + 1];
+static std::string text;                                  // the line that is being looked at
+
+struct Life {
+  const char* name;
+  double hours = 1;
+  double from = 10000;
+  double lost = 0;
+  uint32_t devices = 12, points = 3;
+  double rate = 60;
+  bool track = false, motion = false, storm = false, deaf = false, moves = false;
+};
+struct Totals {
+  long lines[8] = {}, bytes = 0, lost = 0, mgmt = 0, data = 0, worst = 0;
+  std::map<std::string, long> told;
+};
+
+static double chance() { return std::uniform_real_distribution<>(0, 1)(dice); }
+static uint32_t ms_of(double t) { return static_cast<uint32_t>(static_cast<uint64_t>(t)); }
+static long field(const char* name, size_t from = 0) {
+  const std::string key = std::string("\"") + name + "\":"; const size_t at = text.find(key, from);
+  return at == std::string::npos ? -1 : atol(text.c_str() + at + key.size());
+}
+static std::string address(uint32_t n) {
+  char s[20]; const Mac m(n);
+  snprintf(s, sizeof s, "%02X:%02X:%02X:%02X:%02X:%02X", m.b[0], m.b[1], m.b[2], m.b[3], m.b[4],
+      m.b[5]);
+  return s;
+}
+
+static Totals live(const Life& l) {
+  Totals t;
+  double now = l.from, next_frame = now, next_beacon = now, wave_at = now, last_line = now;
+  const double end = now + l.hours * 3600000;
+  radio.clear(dice()); talk = Talk{}; talk.begin(radio, ms_of(now)); radio.name_own(Mac(1).b);
+  if (l.track) {
+    put_mac(radio.follow.mac, 100);
+    radio.follow.on = 1;
+    talk.follow(radio, ms_of(now));
+  }
+  if (l.motion) { put_mac(radio.wave_from, 1); radio.wave_on = 1; talk.waves(radio, ms_of(now)); }
+  Pace pace;
+  int number = 0, channel = 6;
+  uint32_t slot = 0;
+  long mgmt_there = 0, data_there = 0;
+  std::map<std::string, long> sent;
+  std::vector<std::pair<double, int>> lately;
+  auto hear = [&](int kind, const Bytes& f, double at, uint32_t by) {
+    const uint32_t ms = ms_of(at);
+    radio.frame(kind,
+        {f.data(), ms, ms * 1000, static_cast<uint16_t>(f.size()), -55,
+        static_cast<uint8_t>(channel)});
+    (kind ? data_there : mgmt_there)++; sent[address(by)]++;
+  };
+  while (now < end) {
+    // seven minutes of ten
+    const bool hearing = !l.deaf || fmod(now - l.from, 600000) < 420000;
+    if (l.moves && now - l.from > 1800000) channel = 11;
+    // in order of time, as the driver hands them over
+    while (std::min(next_beacon, next_frame) <= now) {
+      if (next_beacon <= next_frame) {
+        for (uint32_t a = 1 + slot; hearing && a <= l.points; a += 2)
+          if (chance() < .95) {
+            const uint64_t clock = static_cast<uint64_t>(next_beacon * 1000);
+            const Bytes f = beacon(a, clock, ++number & 4095, 100, "Lab-WiFi", false, channel);
+            hear(0, f, next_beacon, a);
+          }
+        // half of them each time: at most 8 frames a millisecond are looked at
+        next_beacon += 51.2; slot = 1 - slot;
+        continue;
+      }
+      const uint32_t d = 100 + roll(l.devices);
+      if (hearing) hear(2, data_frame(d, 1 + d % l.points, true), next_frame, d);
+      if (hearing && l.storm && chance() < .3)
+        hear(0, mgmt(12, 7 + roll(3), 1, 1, ++number & 4095), next_frame, 1);
+      next_frame += 1 - log(1 - chance()) * 1000 / l.rate;
+    }
+    const uint32_t ms = ms_of(now);
+    if (l.motion && hearing && now - wave_at >= 50) {
+      wave_at = now;
+      int8_t iq[128];
+      for (int i = 0; i < 128; i++) iq[i] = static_cast<int8_t>(30 + i % 7);
+      const Bytes f = data_frame(100, 1, false);
+      radio.waves_in(f.data(), static_cast<int>(f.size()) + 4, 1, -50, ms, iq, 128, true);
+    }
+    if (l.motion) talk.moving.gather(radio);
+    talk.listen(radio, ms, hearing, static_cast<uint8_t>(channel), 7);
+    double sleep = 50;
+    if (!pace.may(ms)) sleep = std::min(50u, pace.wait(ms));
+    else {
+      const int n = talk.next(radio, ms, static_cast<uint64_t>(now), false, out);
+      if (talk.what != Say::NOTHING) {
+        sleep = 1; last_line = now;
+        CHECK(n > 0 && n <= LINE_LONGEST && out[n - 1] == '\n', "%s: a line of %d bytes", l.name,
+            n);
+        text.assign(out, static_cast<size_t>(std::max(n, 0)));
+        if (chance() < l.lost) {
+          t.lost++;
+          now += Talk::patience(talk.what);
+          talk.failed(radio, ms);
+        } else {
+          pace.sent(ms, n);
+          talk.went(radio, ms, 7);
+          t.lines[static_cast<int>(talk.what)]++;
+          t.bytes += n;
+          lately.push_back({now, n}); long second = 0;
+          for (size_t i = lately.size(); i-- && now - lately[i].first < 1000;)
+            second += lately[i].second;
+          t.worst = std::max(t.worst, second);
+          if (talk.what == Say::COUNT) {
+            t.mgmt += field("mgmt");
+            t.data += field("data");
+            CHECK(field("ms") >= 5000 && (field("ms") < 12000 || l.lost > .1), "%s: %ld ms", l.name,
+                field("ms"));
+          }
+          size_t at = talk.what == Say::ROSTER ? text.find("{\"mac\"") : std::string::npos;
+          for (; at != std::string::npos; at = text.find("{\"mac\"", at + 1))
+            t.told[text.substr(at + 8, 17)] += field("n", at);
+          // the write returns when the last 128 bytes are in the chip
+          now += n * .0868 * .73;
+        }
+      }
+    }
+    if (hearing && now - last_line >= (l.moves ? 11000 : 6000)) {
+      CHECK(false, "%s: silent for too long", l.name);
+      last_line = now;
+    }
+    if (!hearing) last_line = now;
+    now += sleep;
+  }
+  CHECK(radio.c.shed == 0 && radio.c.mgmt == mgmt_there && radio.c.data == data_there, "%s",
+      l.name);
+  // What was told, and what cannot have been told yet, is what was there.
+  if (!l.moves) {
+    CHECK(t.mgmt <= mgmt_there && mgmt_there - t.mgmt < 60 * (l.points * 10 + l.rate),
+        "%s: %ld of %ld", l.name, t.mgmt, mgmt_there);
+    CHECK(t.data <= data_there && data_there - t.data < 60 * l.rate + 50, "%s: %ld of %ld", l.name,
+        t.data, data_there);
+  }
+  for (auto& s : sent) CHECK(t.told[s.first] <= s.second
+      && s.second - t.told[s.first] < (l.lost > .1 ? 6 : 1.5) * 40 * (l.rate / 2 + 12),
+      "%s: %s: %ld of %ld", l.name, s.first.c_str(), t.told[s.first], s.second);
+  return t;
+}
+
+static void look_at(const Life& l) {
+  const Totals t = live(l); const double seconds = l.hours * 3600;
+  auto count = [&](Say s) { return t.lines[static_cast<int>(s)]; };
+  printf("  %-40s %4.0f bytes a second, at most %4ld in one; %ld lines lost\n", l.name,
+      static_cast<double>(t.bytes) / seconds, t.worst, t.lost);
+  CHECK(t.worst <= 3360 + LINE_LONGEST, "%s", l.name);
+  if (!l.lost
+      && !l.deaf
+      && !l.moves) CHECK(labs(count(Say::COUNT) - lround(seconds / 5)) <= seconds / 5 * .02 + 2,
+      "%s", l.name);
+  if (l.motion && !l.lost) CHECK(count(Say::MOTION) > seconds * 4 * .7, "%s", l.name);
+  if (l.track && !l.lost) CHECK(count(Say::TRACK) > seconds * .95, "%s", l.name);
+  if (l.storm) CHECK(count(Say::PROOF) >= l.hours * 55 * 8 * (1 - l.lost * 3), "%s", l.name);
+  else CHECK(count(Say::PROOF) == 0, "%s", l.name);
+}
+
+// following somebody who is silent; asking for frames when none is kept
+static void nobody_there() {
+  radio.clear(1); talk = Talk{}; talk.begin(radio, 1000);
+  put_mac(radio.follow.mac, 5); radio.follow.on = 1; talk.follow(radio, 1000);
+  int lines = 0;
+  for (uint32_t ms = 1000; ms < 21000; ms += 50) {
+    talk.listen(radio, ms, true, 6, 7);
+    text.assign(out, static_cast<size_t>(talk.next(radio, ms, ms, false, out)));
+    if (talk.what == Say::TRACK) {
+      lines++;
+      CHECK(field("n") == 0 && text.find("rssi") == std::string::npos);
+    }
+    talk.went(radio, ms, 7);
+  }
+  CHECK(lines == 19 || lines == 20, "%d lines in 20 seconds", lines);
+  talk.prove(radio, 21000, 21000);
+  text.assign(out, static_cast<size_t>(talk.next(radio, 21000, 21000, true, out)));
+  CHECK(talk.what == Say::PROOF && field("of") == 1
+      && text.find("\"frames\":[]") != std::string::npos);
+  talk.went(radio, 21000, 7);
+  CHECK(!talk.answering() && !radio.frozen);
+}
+
+// ---- who is told in which place ----
+static uint32_t clock_ms;
+static void hear(const Bytes& f) {
+  clock_ms++;
+  const int kind = f[0] >> 2 & 3;
+  radio.frame(kind, {at_edge(f), clock_ms, clock_ms * 1000, static_cast<uint16_t>(f.size()), -60,
+      6});
+}
+static void search(uint32_t device) { hear(mgmt(4, UINT32_MAX, device, UINT32_MAX, 1, 4)); }
+static void call(uint32_t point) { hear(beacon(point, clock_ms * 1000ull, 1)); }
+static std::string roster() {                             // all its lines, all of them went out
+  std::string all;
+  const int parts = talk.rosters.plan(radio, clock_ms, clock_ms);
+  for (int part = 0; part < parts; part++) {
+    all.append(out, static_cast<size_t>(talk.rosters.write(out, part)));
+    talk.rosters.said(part);
+  }
+  return all;
+}
+static long told_of(uint32_t who, const char* name) {
+  const size_t at = text.find(address(who));
+  return at == std::string::npos ? -1 : field(name, at);
+}
+
+// The mark of a place has 8 bits: its 256th new owner has the same one as the first.
+static void a_place_with_256_owners() {
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  const uint32_t fresh = STATION_PLACES - STATIONS;
+  for (uint32_t a = 1; a <= fresh; a++) { search(a); search(a); }
+  roster();
+  for (uint32_t a = 0; a < 256 * fresh; a++) search(1000 + a);
+  text = roster();
+  int rows = 0;
+  for (uint32_t a = 255 * fresh; a < 256 * fresh; a++) if (told_of(1000 + a, "n") >= 0) {
+    rows++;
+    CHECK(told_of(1000 + a, "n") == 1 && told_of(1000 + a, "p") == 1, "device: n %ld, p %ld",
+        told_of(1000 + a, "n"), told_of(1000 + a, "p"));
+  }
+  CHECK(rows == static_cast<int>(fresh), "%d devices", rows);
+
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  const uint32_t late = POINT_PLACES - POINTS;
+  // the settled ones are heard often enough to keep their places
+  auto settled = [] { for (uint32_t a = 1; a <= POINTS; a++) call(a); };
+  for (int i = 0; i < 12; i++) settled();
+  for (uint32_t a = 1; a <= late; a++) { call(100 + a); call(100 + a); }
+  roster();
+  for (uint32_t a = 0; a < 256 * late; a++) { call(1000 + a); if (a % 200 == 0) settled(); }
+  text = roster();
+  rows = 0;
+  for (uint32_t a = 255 * late; a < 256 * late; a++) if (told_of(1000 + a, "n") >= 0) {
+    rows++;
+    CHECK(told_of(1000 + a, "n") == 1, "access point: n %ld", told_of(1000 + a, "n"));
+  }
+  CHECK(rows == static_cast<int>(late), "%d access points", rows);
+}
+
+// Told among the newcomers, then settled: only what came since then may be told.
+static void settled_after_it_was_told() {
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  for (int i = 0; i < 20; i++) for (uint32_t a = 1; a <= POINTS; a++) call(a);
+  for (int i = 0; i < 50; i++) call(99);
+  text = roster();
+  CHECK(told_of(99, "n") == 50, "access point: %ld", told_of(99, "n"));
+  clock_ms += 61000;                                      // the first one is silent since then
+  for (uint32_t a = 2; a <= POINTS; a++) call(a);
+  call(99);
+  int place = -1;
+  for (int i = 0; i < POINTS; i++) if (radio.pkey[i] == radio.key(Mac(99).b)) place = i;
+  CHECK(place >= 0, "it did not settle");
+  text = roster();
+  CHECK(told_of(99, "n") == 1, "access point: %ld", told_of(99, "n"));
+
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  search(7); search(7);
+  text = roster();
+  CHECK(told_of(7, "n") == 2, "device: %ld", told_of(7, "n"));
+  search(7);                                              // the third sign: it settles
+  text = roster();
+  CHECK(told_of(7, "n") == 1 && told_of(7, "p") == 1, "device: %ld", told_of(7, "n"));
+}
+
+// Told among the newcomers, pushed out by others, back within the minute and settled: it counts
+// from zero again, and so must the roster.
+static void back_after_it_was_pushed_out() {
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  for (int i = 0; i < 20; i++) for (uint32_t a = 1; a <= POINTS; a++) call(a);
+  for (int i = 0; i < 50; i++) call(99);
+  roster();
+  for (uint32_t a = 0; a < 2 * (POINT_PLACES - POINTS); a++) call(200 + a);
+  clock_ms += 61000;
+  for (uint32_t a = 2; a <= POINTS; a++) call(a);
+  call(99);
+  text = roster();
+  CHECK(told_of(99, "n") == 1, "access point: %ld", told_of(99, "n"));
+
+  auto others = [] {
+    for (uint32_t a = 0; a < 2 * (STATION_PLACES - STATIONS); a++) search(200 + a);
+  };
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  search(7); search(7);
+  for (int i = 0; i < 2; i++) hear(data_frame(8, 1, false));
+  text = roster();
+  CHECK(told_of(7, "p") == 2 && told_of(8, "to") == 2, "p %ld, to %ld", told_of(7, "p"),
+      told_of(8, "to"));
+  others();
+  for (int i = 0; i < 3; i++) { hear(data_frame(7, 1, true)); search(8); }
+  text = roster();
+  CHECK(told_of(7, "n") == 3 && told_of(7, "d") == 3 && told_of(7, "p") == 0,
+      "n %ld, d %ld, p %ld", told_of(7, "n"), told_of(7, "d"), told_of(7, "p"));
+  CHECK(told_of(8, "n") == 3 && told_of(8, "p") == 3 && told_of(8, "to") == 0,
+      "n %ld, p %ld, to %ld", told_of(8, "n"), told_of(8, "p"), told_of(8, "to"));
+}
+
+int main() {
+  Life l{"an ordinary home"}; look_at(l);
+  Life full = l;
+  full.name = "tables full, a storm";
+  full.devices = 64;
+  full.points = 12;
+  full.rate = 300;
+  full.storm = true;
+  look_at(full);
+  full.name = "... with track and motion"; full.track = full.motion = true; look_at(full);
+  Life bad = l;
+  bad.name = "every 20th line cannot go out";
+  bad.lost = .05;
+  bad.storm = true;
+  look_at(bad);
+  bad.name = "every second line cannot go out"; bad.lost = .5; look_at(bad);
+  Life deaf = l; deaf.name = "deaf for three of ten minutes"; deaf.deaf = true; look_at(deaf);
+  Life moves = l;
+  moves.name = "another channel after half an hour";
+  moves.moves = true;
+  look_at(moves);
+  Life wrap = l;
+  wrap.name = "across 49.7 days";
+  wrap.track = wrap.motion = true;
+  wrap.from = 4294967296.0 - 900000;
+  look_at(wrap);
+  wrap.name = "across 24.8 days"; wrap.from = 2147483648.0 - 900000; look_at(wrap);
+  nobody_there();
+  a_place_with_256_owners();
+  settled_after_it_was_told();
+  back_after_it_was_pushed_out();
+  return verdict("talk");
+}
