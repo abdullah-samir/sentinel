@@ -527,6 +527,8 @@ def test_when_nobody_listened_nothing_is_called_quiet(house, why, words):
 # what must not happen
 # --------------------------------------------------------------------------- #
 def test_no_finding_changes_a_grade_or_makes_a_host(house):
+    """The access point is no scanned host here. One that is (a router with a single address) is
+    graded for a proven attack, as it is for the alarms of ``blue.esp_sensor``."""
     hosts = [(ROUTER_IP, sim.ROUTER_2), (LAMP_IP, sim.LAMP)]
     house.new(NEW, TEN - HOUR)
     attack(house, TEN - 2 * HOUR)
