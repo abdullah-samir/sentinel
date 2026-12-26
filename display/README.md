@@ -277,7 +277,7 @@ file `preview_<name>.py` and look at it.
 | `report_sheets.py` | a finding, a device, a whole scan |
 | `radio_parts.py` | what the sheets of all radio features have in common |
 | `radio_guard.py` | Radio guard: its state and the last 24 hours, who is heard now, new devices, gaps, on and off |
-| `radio_rollcall.py` | Roll call: who of the known devices is here, and who is missing |
+| `radio_rollcall.py` | Roll call: who was heard on the Wi-Fi, but gave no answer to the last scan |
 | `radio_proof.py` | Wi-Fi alarms: each with what was seen, so that it can be checked |
 | `radio_find.py` | Find it: the list of devices, the meter for walking, the places |
 | `radio_ears.py` | Ear check: how many of the router's calls each ear hears, what "No alarm" is worth here, and the check of a minute |
