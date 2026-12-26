@@ -213,10 +213,11 @@ class Chain:
 
 
 def _part(file: str, name: str) -> Any:
-    """``movers`` and ``still``: None when it is not there."""
+    """``movers`` and ``still``: None when it is not there or does not work."""
     try:
         return getattr(importlib.import_module(f"core.radio.signals.{file}"), name)()
-    except ImportError:
+    except Exception:                                              # noqa: BLE001
+        log.warning("radar: the part %s cannot be used", file, exc_info=True)
         return None
 
 
