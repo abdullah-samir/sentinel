@@ -30,7 +30,7 @@
   var wish = false, again = false;               /* the picture was wanted here; it was begun anew */
   var rows = {}, order = "", armed = "", disarm = null;                  /* the examples */
   var mine = "", begun = false;                  /* the kind that is being saved from here; the box said so */
-  var width = 0, tallest = 0;                    /* of the section; of the list of names */
+  var width = 0, tallest = 0, named = "";        /* of the section; of the list of names; what it says */
   var marked = -1, heir = null;                  /* the own channel below the picture; see leave() */
   var board = {};                                /* what is known of the sensor board */
 
@@ -165,8 +165,24 @@
       g.putImageData(line, 0, KEEP - 1 - place); g.putImageData(line, 0, 2 * KEEP - 1 - place);
     }
   }
+  /* Asking for a width makes the browser work out the whole page, too much for every second: so it
+     is told when one changes, and asked only where it cannot do that. */
+  var widths = {};
+  function widthOf(name) { return widths[name] || at[name].clientWidth; }
+  function watchWidths() {
+    if (!window.ResizeObserver) return;
+    var watcher = new window.ResizeObserver(function (all) {
+      var other = false;
+      all.forEach(function (e) {
+        var name = e.target.dataset.air, wide = Math.round(e.contentRect.width);
+        other = other || widths[name] !== wide; widths[name] = wide;
+      });
+      if (other) paintPicture();
+    });
+    watcher.observe(at.picture); watcher.observe(at.plot);
+  }
   function measure() {
-    var room = at.picture.clientWidth - 2 - SIDE, small = room < 380;        /* 2: the frame's lines */
+    var room = widthOf("picture") - 2 - SIDE, small = room < 380;        /* 2: the frame's lines */
     if (room < SPOTS) return null;                                           /* not on the screen */
     var scale = Math.max(1, Math.round(window.devicePixelRatio || 1)), s = { scale: scale };
     s.wide = Math.floor(room * scale / SPOTS); s.width = SPOTS * s.wide;
@@ -284,7 +300,8 @@
   }
   function fitPlot() {
     var c = at.graph, scale = Math.max(1, Math.round(window.devicePixelRatio || 1));
-    var wide = (at.plot.clientWidth - 2) * scale, high = c.clientHeight * scale;
+    var wide = (widthOf("plot") - 2) * scale, same = plot && plot.width === wide && plot.scale === scale;
+    var high = same ? plot.height : c.clientHeight * scale;
     if (wide < SPOTS || !high) return false;
     if (c.width !== wide || c.height !== high) { c.width = wide; c.height = high; }
     plot = { scale: scale, width: wide, height: high, top: plot && plot.top || 0, goal: plot && plot.goal || 0 };
@@ -420,14 +437,14 @@
      the words of the own channel gives way to it. */
   function axis() {
     var yours = own(), first = true;
-    if (marked === yours || !at.picture.clientWidth) return;
+    if (marked === yours || !widthOf("picture")) return;
     marked = yours;
     R.clear(at.axis);
     [1, 6, 11, 13].concat(yours).sort(function (a, b) { return a - b; }).forEach(function (ch, i, all) {
       if (!ch || all.indexOf(ch) !== i || yours && ch !== yours && ch >= yours - 1 && ch <= yours + 3) return;
       var mark = R.make("span", ch === yours ? "own" : "");
       mark.style.left = (middle(ch) + .5) / SPOTS * 100 + "%";
-      mark.appendChild(R.make("i", "", first ? (at.picture.clientWidth < 400 ? "Wi-Fi " : "Wi-Fi channel ") : ""));
+      mark.appendChild(R.make("i", "", first ? (widthOf("picture") < 400 ? "Wi-Fi " : "Wi-Fi channel ") : ""));
       mark.appendChild(R.make("span", "", ch));
       mark.appendChild(R.make("i", "", ch === yours ? ", yours" : ""));
       at.axis.appendChild(mark);
@@ -485,6 +502,9 @@
       return { name: l.name, sure: l.sure, about: l.about };
     });
     if (say) items[say.line ? "unshift" : "push"]({ name: say.line || say.remark, about: say.about, odd: odd });
+    var all = JSON.stringify([items, now.state, now.note, at.picture.hidden]);
+    if (all === named) return;                   /* a view comes every second, new names seldom */
+    named = all;
     items.forEach(function (item, i) {           /* in place: only a text that differs is written */
       var li = at.names.children[i];
       if (!li) {
@@ -597,6 +617,7 @@
         at.stop.addEventListener("click", function () { begin("stop"); });
       }
       at.numbers.addEventListener("toggle", paint);
+      watchWidths();
       ["pointermove", "pointerdown"].forEach(function (what) {
         at.plot.addEventListener(what, function (e) {
           pointer = Math.max(0, e.clientX - at.plot.getBoundingClientRect().left - 1); tellHeard();
@@ -609,7 +630,7 @@
       width = at.all.clientWidth;
       window.addEventListener("resize", function () {
         if (at.all.clientWidth === width) return;            /* a phone only hid its address bar */
-        width = at.all.clientWidth; marked = -1; tallest = 0;
+        width = at.all.clientWidth; marked = -1; tallest = 0; named = ""; widths = {};
         at.side.style.minHeight = "";
         paint();
       });
