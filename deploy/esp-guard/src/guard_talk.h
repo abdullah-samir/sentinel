@@ -449,13 +449,19 @@ struct Rosters {                              // everybody who was heard in the 
   // A newcomer that settled has changed its place: what was told of it goes along, else its
   // frames would be told twice.
   void follow_moves() {
-    for (int i = POINT_PLACES; i < ROWS; i++) {
+    follow_moves(0, POINTS, POINT_PLACES, r->pkey);
+    follow_moves(POINT_PLACES, POINT_PLACES + STATIONS, ROWS, r->skey);
+  }
+  // The places from `first` on; the newcomers' ones begin at `fresh`. Only for a settled one the
+  // key is looked at here: a newcomer may be moving at this moment, then it is still needed.
+  void follow_moves(int first, int fresh, int end, const uint32_t* keys) {
+    for (int i = first; i < end; i++) {
       Last& l = last[i];
-      const uint32_t key = r->skey[i - POINT_PLACES];
-      if (l.used && l.gen == gens[i]) continue;
+      const uint32_t key = keys[i - first];
+      if (l.used && l.gen == gens[i] && (i >= fresh || l.key == key)) continue;
       l = {};
-      if (i >= POINT_PLACES + STATIONS || !key) continue;
-      for (int k = POINT_PLACES + STATIONS; k < ROWS; k++)
+      if (i >= fresh || !key) continue;
+      for (int k = fresh; k < end; k++)
         if (last[k].used && last[k].key == key && last[k].gen != gens[k]) {
           l = last[k];
           l.gen = gens[i];
@@ -463,14 +469,19 @@ struct Rosters {                              // everybody who was heard in the 
           break;
         }
     }
-    for (int i = 0; i < POINT_PLACES; i++) if (last[i].gen != gens[i]) last[i] = {};
+  }
+  // What was told of the one who is in this place now. `gen` alone does not tell: it has 8 bits,
+  // and in a flood a place can get its 256th new owner between two rosters.
+  Last told_of(int place, const Last& now) const {
+    const Last& l = last[place];
+    return l.used && l.gen == now.gen && l.key == now.key ? l : Last{};
   }
   bool row(Text& t, int place, Last& now, bool with_name) {
-    const Last& old = last[place];
     if (place < POINT_PLACES) {
       Point p;
       if (!r->ap[place].copy(p) || p.gen != gens[place]) return false;
-      now = {r->pkey[place], p.n, 0, 0, 0, p.gen, 1};
+      now = {r->key(p.head + 10), p.n, 0, 0, 0, p.gen, 1};
+      const Last old = told_of(place, now);
       t.raw("{\"mac\":\"");
       t.address(p.head + 10);
       t.raw("\",\"ap\":true");
@@ -486,6 +497,7 @@ struct Rosters {                              // everybody who was heard in the 
     Station s;
     if (!r->st[place - POINT_PLACES].copy(s) || s.gen != gens[place]) return false;
     now = {r->key(s.mac), s.n, s.enc, s.to, s.probes, s.gen, 1};
+    const Last old = told_of(place, now);
     t.raw("{\"mac\":\"");
     t.address(s.mac);
     t.raw("\",\"ap\":false");

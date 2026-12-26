@@ -193,6 +193,86 @@ static void nobody_there() {
   CHECK(!talk.answering() && !radio.frozen);
 }
 
+// ---- who is told in which place ----
+static uint32_t clock_ms;
+static void hear(const Bytes& f) {
+  clock_ms++;
+  radio.frame(0, {at_edge(f), clock_ms, clock_ms * 1000, static_cast<uint16_t>(f.size()), -60, 6});
+}
+static void search(uint32_t device) { hear(mgmt(4, UINT32_MAX, device, UINT32_MAX, 1, 4)); }
+static void call(uint32_t point) { hear(beacon(point, clock_ms * 1000ull, 1)); }
+static std::string roster() {                             // all its lines, all of them went out
+  std::string all;
+  const int parts = talk.rosters.plan(radio, clock_ms, clock_ms);
+  for (int part = 0; part < parts; part++) {
+    all.append(out, static_cast<size_t>(talk.rosters.write(out, part)));
+    talk.rosters.said(part);
+  }
+  return all;
+}
+static long told_of(uint32_t who, const char* name) {
+  const size_t at = text.find(address(who));
+  return at == std::string::npos ? -1 : field(name, at);
+}
+
+// The mark of a place has 8 bits: its 256th new owner has the same one as the first.
+static void a_place_with_256_owners() {
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  const uint32_t fresh = STATION_PLACES - STATIONS;
+  for (uint32_t a = 1; a <= fresh; a++) { search(a); search(a); }
+  roster();
+  for (uint32_t a = 0; a < 256 * fresh; a++) search(1000 + a);
+  text = roster();
+  int rows = 0;
+  for (uint32_t a = 255 * fresh; a < 256 * fresh; a++) if (told_of(1000 + a, "n") >= 0) {
+    rows++;
+    CHECK(told_of(1000 + a, "n") == 1 && told_of(1000 + a, "p") == 1, "device: n %ld, p %ld",
+        told_of(1000 + a, "n"), told_of(1000 + a, "p"));
+  }
+  CHECK(rows == static_cast<int>(fresh), "%d devices", rows);
+
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  const uint32_t late = POINT_PLACES - POINTS;
+  // the settled ones are heard often enough to keep their places
+  auto settled = [] { for (uint32_t a = 1; a <= POINTS; a++) call(a); };
+  for (int i = 0; i < 12; i++) settled();
+  for (uint32_t a = 1; a <= late; a++) { call(100 + a); call(100 + a); }
+  roster();
+  for (uint32_t a = 0; a < 256 * late; a++) { call(1000 + a); if (a % 200 == 0) settled(); }
+  text = roster();
+  rows = 0;
+  for (uint32_t a = 255 * late; a < 256 * late; a++) if (told_of(1000 + a, "n") >= 0) {
+    rows++;
+    CHECK(told_of(1000 + a, "n") == 1, "access point: n %ld", told_of(1000 + a, "n"));
+  }
+  CHECK(rows == static_cast<int>(late), "%d access points", rows);
+}
+
+// Told among the newcomers, then settled: only what came since then may be told.
+static void settled_after_it_was_told() {
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  for (int i = 0; i < 20; i++) for (uint32_t a = 1; a <= POINTS; a++) call(a);
+  for (int i = 0; i < 50; i++) call(99);
+  text = roster();
+  CHECK(told_of(99, "n") == 50, "access point: %ld", told_of(99, "n"));
+  clock_ms += 61000;                                      // the first one is silent since then
+  for (uint32_t a = 2; a <= POINTS; a++) call(a);
+  call(99);
+  int place = -1;
+  for (int i = 0; i < POINTS; i++) if (radio.pkey[i] == radio.key(Mac(99).b)) place = i;
+  CHECK(place >= 0, "it did not settle");
+  text = roster();
+  CHECK(told_of(99, "n") == 1, "access point: %ld", told_of(99, "n"));
+
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  search(7); search(7);
+  text = roster();
+  CHECK(told_of(7, "n") == 2, "device: %ld", told_of(7, "n"));
+  search(7);                                              // the third sign: it settles
+  text = roster();
+  CHECK(told_of(7, "n") == 1 && told_of(7, "p") == 1, "device: %ld", told_of(7, "n"));
+}
+
 int main() {
   Life l{"an ordinary home"}; look_at(l);
   Life full = l;
@@ -221,5 +301,7 @@ int main() {
   look_at(wrap);
   wrap.name = "across 24.8 days"; wrap.from = 2147483648.0 - 900000; look_at(wrap);
   nobody_there();
+  a_place_with_256_owners();
+  settled_after_it_was_told();
   return verdict("talk");
 }
