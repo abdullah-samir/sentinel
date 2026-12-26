@@ -422,7 +422,7 @@ struct Rosters {                              // everybody who was heard in the 
   struct Last {                               // what the last roster has told of this place
     uint32_t key, n;
     uint16_t enc, to, probes;
-    uint8_t gen, used;
+    uint8_t gen, used;                        // used: 1 told in this place, 2 came along
   };
   Radio* r = nullptr;
   uint32_t at = 0;
@@ -465,16 +465,23 @@ struct Rosters {                              // everybody who was heard in the 
         if (last[k].used && last[k].key == key && last[k].gen != gens[k]) {
           l = last[k];
           l.gen = gens[i];
+          l.used = 2;
           last[k] = {};
           break;
         }
     }
   }
   // What was told of the one who is in this place now. `gen` alone does not tell: it has 8 bits,
-  // and in a flood a place can get its 256th new owner between two rosters.
+  // and in a flood a place can get its 256th new owner between two rosters. Nor does the key:
+  // who was pushed out and came back counts from zero again. Then a number is smaller than
+  // before, or grew by more than the frames did. `to` may run over, so it is asked only once.
   Last told_of(int place, const Last& now) const {
     const Last& l = last[place];
-    return l.used && l.gen == now.gen && l.key == now.key ? l : Last{};
+    const uint32_t more = now.n - l.n;
+    const bool goes_on = l.used && l.gen == now.gen && l.key == now.key && now.n >= l.n
+        && static_cast<uint16_t>(now.enc - l.enc) <= more
+        && static_cast<uint16_t>(now.probes - l.probes) <= more && (l.used == 1 || now.to >= l.to);
+    return goes_on ? l : Last{};
   }
   bool row(Text& t, int place, Last& now, bool with_name) {
     if (place < POINT_PLACES) {

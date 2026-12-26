@@ -197,7 +197,9 @@ static void nobody_there() {
 static uint32_t clock_ms;
 static void hear(const Bytes& f) {
   clock_ms++;
-  radio.frame(0, {at_edge(f), clock_ms, clock_ms * 1000, static_cast<uint16_t>(f.size()), -60, 6});
+  const int kind = f[0] >> 2 & 3;
+  radio.frame(kind, {at_edge(f), clock_ms, clock_ms * 1000, static_cast<uint16_t>(f.size()), -60,
+      6});
 }
 static void search(uint32_t device) { hear(mgmt(4, UINT32_MAX, device, UINT32_MAX, 1, 4)); }
 static void call(uint32_t point) { hear(beacon(point, clock_ms * 1000ull, 1)); }
@@ -273,6 +275,38 @@ static void settled_after_it_was_told() {
   CHECK(told_of(7, "n") == 1 && told_of(7, "p") == 1, "device: %ld", told_of(7, "n"));
 }
 
+// Told among the newcomers, pushed out by others, back within the minute and settled: it counts
+// from zero again, and so must the roster.
+static void back_after_it_was_pushed_out() {
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  for (int i = 0; i < 20; i++) for (uint32_t a = 1; a <= POINTS; a++) call(a);
+  for (int i = 0; i < 50; i++) call(99);
+  roster();
+  for (uint32_t a = 0; a < 2 * (POINT_PLACES - POINTS); a++) call(200 + a);
+  clock_ms += 61000;
+  for (uint32_t a = 2; a <= POINTS; a++) call(a);
+  call(99);
+  text = roster();
+  CHECK(told_of(99, "n") == 1, "access point: %ld", told_of(99, "n"));
+
+  auto others = [] {
+    for (uint32_t a = 0; a < 2 * (STATION_PLACES - STATIONS); a++) search(200 + a);
+  };
+  radio.clear(5); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  search(7); search(7);
+  for (int i = 0; i < 2; i++) hear(data_frame(8, 1, false));
+  text = roster();
+  CHECK(told_of(7, "p") == 2 && told_of(8, "to") == 2, "p %ld, to %ld", told_of(7, "p"),
+      told_of(8, "to"));
+  others();
+  for (int i = 0; i < 3; i++) { hear(data_frame(7, 1, true)); search(8); }
+  text = roster();
+  CHECK(told_of(7, "n") == 3 && told_of(7, "d") == 3 && told_of(7, "p") == 0,
+      "n %ld, d %ld, p %ld", told_of(7, "n"), told_of(7, "d"), told_of(7, "p"));
+  CHECK(told_of(8, "n") == 3 && told_of(8, "p") == 3 && told_of(8, "to") == 0,
+      "n %ld, p %ld, to %ld", told_of(8, "n"), told_of(8, "p"), told_of(8, "to"));
+}
+
 int main() {
   Life l{"an ordinary home"}; look_at(l);
   Life full = l;
@@ -303,5 +337,6 @@ int main() {
   nobody_there();
   a_place_with_256_owners();
   settled_after_it_was_told();
+  back_after_it_was_pushed_out();
   return verdict("talk");
 }
