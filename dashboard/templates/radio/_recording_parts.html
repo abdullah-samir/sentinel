@@ -14,11 +14,11 @@
 </table>{% endmacro %}
 
 {% macro names(study, press=false) %}<ul class="rec-list">{% for n in study.names %}
-  <li><b>{{ n.name }}</b>{% if n.sure %} <span class="pill">{{ n.sure }}</span>{% endif %} <span class="when">{{ n.times }}</span> {{ place(n.at, press) }}</li>{% endfor %}
+  <li><b>{{ n.name }}</b>{% if n.sure %} <span class="pill">{{ n.sure }}</span>{% endif %} <span class="when">{{ n.times }}{{ ',' if n.at and not press }}</span> {{ place(n.at, press) }}</li>{% endfor %}
 </ul>{% endmacro %}
 
 {% macro repeats(study, press=false) %}<ul class="rec-list">{% for r in study.repeats %}
-  <li>{{ r.words }} {{ place(r.at, press) }}</li>{% endfor %}
+  <li>{{ r.words }}{% if press %} {{ place(r.at, press) }}{% endif %}</li>{% endfor %}
 </ul>{% endmacro %}
 
 {% macro users(air) %}<table class="rec-table rec-who">

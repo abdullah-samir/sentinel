@@ -13,7 +13,7 @@ import io
 import math
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Sequence, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -141,15 +141,16 @@ def _coloured(rec: Dict[str, Any], end: int, size: Tuple[int, int], look: Look) 
 
 
 # --------------------------------------------------------------------------- the whole picture
-def draw(rec: Dict[str, Any], sentence: str, head: Tuple[str, str], light: bool = False,
-         events: Sequence[int] = ()) -> bytes:
-    """A PNG. ``head``: its title and the line below it. ``events``: milliseconds."""
+def draw(rec: Dict[str, Any], sentence: str = "", head: Optional[Tuple[str, str]] = None,
+         light: bool = False, events: Sequence[int] = ()) -> bytes:
+    """A PNG. ``head``: its title and the line below it; None when both stand beside the picture
+    already. ``events``: milliseconds."""
     look = LIGHT if light else DARK
     end = max(1000, round(1000 * rec["seconds"]), rec["rows"][-1][0] if rec["rows"] else 0)
     wide, high = WIDTH - LEFT - RIGHT, PLACES * EACH
     said = _wrapped(sentence, _for(sentence, "text", 24), WIDTH - 2 * 40, 3)
     lanes = _lanes(rec["names"])
-    top = 116 + 34 * len(said) + 14 + 32 * len(lanes) + 20
+    top = (130 if head else 24) + 34 * len(said) + 32 * len(lanes) + 20
     out = Image.new("RGB", (WIDTH, top + high + 164), look.page)
     pen = ImageDraw.Draw(out)
 
@@ -157,8 +158,10 @@ def draw(rec: Dict[str, Any], sentence: str, head: Tuple[str, str], light: bool 
               fill: Colour = look.soft, anchor: str = "ls") -> None:
         pen.text((x, y), words, font=_for(words, face, size), fill=fill, anchor=anchor)
 
-    write(40, 58, _short(head[0], _for(head[0], "title", 36), WIDTH - 80), 36, "title", look.ink)
-    write(40, 92, head[1])
+    if head:
+        write(40, 58, _short(head[0], _for(head[0], "title", 36), WIDTH - 80), 36, "title",
+              look.ink)
+        write(40, 92, head[1])
     for i, line in enumerate(said):
         write(40, 132 + 34 * i, line, 24, "text", look.ink)
 

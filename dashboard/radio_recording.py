@@ -15,7 +15,7 @@ import base64
 import csv
 import io
 from datetime import datetime, timedelta
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from jinja2.utils import htmlsafe_json_dumps
 
@@ -85,7 +85,8 @@ def page(config, id_: str, against: str = "") -> Optional[Dict[str, Any]]:
     return {"rec": about(rec), "state": line.get("state", "studying"), "failed": line.get("line"),
             "study": study(kept, rec["own_channel"]), "others": others, "against": against,
             "compared": compared(config, rec, against) if against else None,
-            "data": htmlsafe_json_dumps({"recording": rec, "study": kept},
+            "data": htmlsafe_json_dumps({"recording": {**rec, "names": names(rec, kept)},
+                                         "study": kept},
                                         separators=(",", ":"))}
 
 
@@ -132,14 +133,36 @@ def study(got: Any, own: Optional[int] = None) -> Optional[Dict[str, Any]]:
     busy = _dict(got.get("busy"))
     calm = _dict(busy.get("calmest"))
     clear = whole(calm.get("channel")) if calm.get("clear") is True else None
-    more = got.get("more") if isinstance(got.get("more"), list) else []
-    return {"sentence": text(got.get("sentence"), 300),
-            "more": [line for x in more[:6] if (line := text(x, 400))],
-            "bars": _bars(busy.get("wifi"), own, clear), "calmest": text(calm.get("words"), 300),
+    more, words = _lines(got.get("more")), text(calm.get("words"), 400)
+    longest = number(_dict(got.get("looked")).get("longest_s"))
+    return {"sentence": text(got.get("sentence"), 300), "more": more,
+            "bars": _bars(busy.get("wifi"), own, clear), "calmest": "" if words in more else words,
+            "no_repeat": f"Nothing that comes back regularly, every 0.3 to {longest:g} seconds, "
+                         "stood out from chance." if longest else
+                         "The box looked too seldom to find something that comes back regularly.",
             "names": _spans(got.get("names")), "events": _events(got.get("events")),
             "repeats": [{"words": text(x.get("words"), 300), "at": _mhz(_places(x))}
                         for x in _rows(got.get("repeats"), 20) if text(x.get("words"), 300)],
             "heard": _heard(got.get("wifi_heard")), "air": _air(got.get("air"))}
+
+
+def _lines(got: Any) -> List[str]:
+    return [line for x in got[:6] if (line := text(x, 400))] if isinstance(got, list) else []
+
+
+def names(rec: Dict[str, Any], found: Any) -> List[Dict[str, Any]]:
+    """What was there and when, for the band above the picture: as the study has found it over the
+    whole recording. Without a study, the names that stood beside the live picture."""
+    got = _dict(found).get("names")
+    if not isinstance(got, list):
+        return rec["names"]
+    end = 1000 * rec["seconds"] + 5000
+    return [{"name": name, "short": text(x.get("short"), 30) or name, "sure":
+             _SURE.get(x.get("sure"), ""), "from_ms": round(start), "to_ms": round(stop)}
+            for x in _rows(got, 500)
+            if (name := text(x.get("name"), 60))
+            and (start := number(x.get("from_ms"))) is not None
+            and (stop := number(x.get("to_ms"))) is not None and 0 <= start <= stop <= end]
 
 
 def scale(most: float) -> float:
@@ -185,11 +208,12 @@ def _spans(got: Any) -> List[Dict[str, Any]]:
 
 
 def _events(got: Any) -> List[Dict[str, Any]]:
-    return [{"ms": round(ms), "clock": clock(ms / 1000), "words": words,
-             "at": _mhz(_places(x))}
+    """Their words begin with the time; here it stands in front of them already."""
+    return [{"ms": round(ms), "clock": clock(ms / 1000), "at": _mhz(_places(x)),
+             "words": words[0].upper() + words[1:]}
             for x in _rows(got, 60)
             if (ms := number(x.get("ms"))) is not None and ms >= 0
-            and (words := text(x.get("words"), 300))]
+            and (words := text(x.get("words"), 300).removeprefix(f"{clock(ms / 1000)}: "))]
 
 
 def _heard(got: Any) -> str:
@@ -246,9 +270,8 @@ def compared(config, rec: Dict[str, Any], other_id: str) -> Optional[Dict[str, A
     for r in rows:
         r["wide"] = [round(100 * r[k] / top, 1) for k in ("before", "after")]
         r["words"] = [percent(r[k]) for k in ("before", "after")]
-    more = got.get("more") if isinstance(got.get("more"), list) else []
     return {"sentence": text(got.get("sentence"), 300), "rows": rows, "top": percent(top),
-            "more": [line for x in more[:6] if (line := text(x, 400))],
+            "more": _lines(got.get("more")),
             "names": [title(first), title(second)], "this": 0 if first is rec else 1}
 
 
@@ -280,9 +303,10 @@ def _cell(words: str) -> str:
     return f"'{words}" if words.startswith(_FORMULA) else words
 
 
-def spreadsheet(rec: Dict[str, Any]) -> Iterator[str]:
+def spreadsheet(rec: Dict[str, Any], found: Any = None) -> Iterator[str]:
     """One line for each radio's part of each look, so that the mean of a column is the share of
     the looks. In pieces: ten minutes make some megabytes."""
+    there = names(rec, found)
     out = io.StringIO()
     write = csv.writer(out)
     write.writerow(["Seconds", "Time", "Radio", "Looks in this line", "Wi-Fi frames a second",
@@ -292,13 +316,12 @@ def spreadsheet(rec: Dict[str, Any]) -> Iterator[str]:
     for i, (ms, *sides) in enumerate(rec["rows"], 1):
         while at < len(heard) and heard[at][0] <= ms:
             frames, at = heard[at][1], at + 1
-        names = _cell("; ".join(x["name"] for x in rec["names"]
-                                if x["from_ms"] <= ms <= x["to_ms"]))
+        said = _cell("; ".join(x["name"] for x in there if x["from_ms"] <= ms <= x["to_ms"]))
         when = (begun + timedelta(milliseconds=ms)).isoformat(" ", "milliseconds")
         for radio, side in enumerate(sides, 1):
             if side is not None:
                 passes, hits = counts(side, rec["channels"])
-                write.writerow([ms / 1000, when, radio, passes, frames, names, *hits])
+                write.writerow([ms / 1000, when, radio, passes, frames, said, *hits])
         if i % _CHUNK == 0:
             yield out.getvalue()
             out.seek(0)
@@ -306,21 +329,18 @@ def spreadsheet(rec: Dict[str, Any]) -> Iterator[str]:
     yield out.getvalue()
 
 
-def picture(rec: Dict[str, Any], found: Any, light: bool = False) -> bytes:
+def picture(rec: Dict[str, Any], found: Any, inside: bool = False) -> bytes:
+    """``inside``: for the study as a page: light, and without the words that stand there."""
     from dashboard import radio_picture        # Pillow is only loaded when somebody wants one
-    said = study(found)
-    return radio_picture.draw(rec, said["sentence"] if said else "", light=light,
-                              events=[e["ms"] for e in said["events"]] if said else (), head=(
-        rec["name"] or "Live picture of the air", f"{recorded(rec['id'], long=True)}, {lasted(rec['seconds'])}"))
+    said = study(found) or {"sentence": "", "events": []}
+    head = (rec["name"] or "Live picture of the air",
+            f"{recorded(rec['id'], long=True)}, {lasted(rec['seconds'])}")
+    return radio_picture.draw({**rec, "names": names(rec, found)},
+                              "" if inside else said["sentence"], None if inside else head,
+                              inside, [e["ms"] for e in said["events"]])
 
 
 def study_page(rec: Dict[str, Any], found: Any) -> Dict[str, Any]:
     """For ``templates/recording_file.html``: one file, with the picture in it."""
     return {"rec": about(rec), "study": study(found, rec["own_channel"]),
-            "image": base64.b64encode(picture(rec, found, light=True)).decode("ascii")}
-
-
-def columns(rows: Sequence[Any]) -> Tuple[Sequence[Any], Sequence[Any]]:
-    """A long list in two halves, for paper."""
-    half = (len(rows) + 1) // 2
-    return rows[:half], rows[half:]
+            "image": base64.b64encode(picture(rec, found, inside=True)).decode("ascii")}

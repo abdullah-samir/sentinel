@@ -297,8 +297,8 @@
     box(g, s.left, 0, s.plot, s.top);
     lanes.forEach(function (lane, i) {
       var y = i * NAME, until = -1e9;
-      lane.forEach(function (x) {
-        var a = Math.max(s.left - 6, xOf(x.from_ms)), b = Math.min(s.left + s.plot + 6, Math.max(xOf(x.to_ms), xOf(x.from_ms) + 3));
+      lane.forEach(function (x, k) {
+        var next = lane[k + 1] ? xOf(lane[k + 1].from_ms) : s.left + s.plot + 6, a = Math.max(s.left - 6, xOf(x.from_ms)), b = Math.min(s.left + s.plot + 6, Math.max(xOf(x.to_ms), xOf(x.from_ms) + 3));
         if (b < s.left || a > s.left + s.plot) return;
         var maybe = x.sure === "maybe", words = x.name + (maybe ? "?" : ""), long, put;
         g.beginPath();
@@ -309,7 +309,8 @@
         letters(g, 12, D.INK, "left");
         long = g.measureText(words).width; put = Math.max(a, s.left) + 7;
         if (put + long + 6 > b) { words = x.short + (maybe ? "?" : ""); long = g.measureText(words).width; }
-        if (put + long + 4 <= b && put > until) { g.fillText(words, put, y + 9.5); until = put + long; }
+        if (put + long + 4 > b) put = b + 5;                            /* no room in it: beside it, up to the next one */
+        if (put + long + 4 <= Math.max(b, next) && put > until) { g.fillText(words, put, y + 9.5); until = put + long; }
       });
     });
     g.restore();
@@ -405,12 +406,12 @@
     text(at.under, from > 0 || to < total ? "Shown: " + clock(from) + " to " + clock(to) + " of " + clock(total) + "." : "Shown: all of it, " + clock(total) + " minutes.");
   }
   function mark(e) {
-    var el = at.marks.appendChild(document.createElement("button"));
-    el.type = "button"; el.className = "rec-mark"; el.textContent = "\u25be"; el.title = e.words;
-    el.setAttribute("aria-label", clock(e.ms) + ": " + e.words);
+    var words = e.words.replace(/^\d+:\d\d: ./, function (head) { return head.slice(-1).toUpperCase(); }), el = at.marks.appendChild(document.createElement("button"));
+    el.type = "button"; el.className = "rec-mark"; el.textContent = "\u25be"; el.title = words;
+    el.setAttribute("aria-label", clock(e.ms) + ": " + words);
     el.addEventListener("click", function () {
       marks.forEach(function (m) { m.el.className = "rec-mark" + (m.el === el ? " on" : ""); });
-      text(at.under, clock(e.ms) + " (" + ofDay(e.ms) + "): " + e.words);
+      text(at.under, clock(e.ms) + " (" + ofDay(e.ms) + "): " + words);
     });
     return { ms: e.ms, el: el };
   }

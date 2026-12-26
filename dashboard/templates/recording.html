@@ -29,7 +29,7 @@
   <p class="rec-line" role="status">The box is studying this recording.</p>
   <p>That takes up to a minute. The picture and the numbers are there already.</p>
 {% endif %}
-  {% if rec.note %}<p class="muted">{{ rec.note }}</p>{% endif %}
+  {% if rec.note and not study %}<p class="muted">{{ rec.note }}</p>{% endif %}
   {% for p in rec.pauses[:3] %}<p class="muted">Nobody listened from {{ p.from }} to {{ p.to }}{{ ': ' ~ p.why if p.why }}.</p>
   {% endfor %}
 </div>
@@ -99,7 +99,7 @@
     {% endif %}
     <section class="panel rec-part" aria-labelledby="rec-h-repeats">
       <h2 id="rec-h-repeats">What repeats</h2>
-      {% if study.repeats %}{{ parts.repeats(study, press=true) }}{% else %}<p>Nothing that comes back regularly, every 0.3 to 30 seconds, stood out from chance.</p>{% endif %}
+      {% if study.repeats %}{{ parts.repeats(study, press=true) }}{% else %}<p>{{ study.no_repeat }}</p>{% endif %}
     </section>
     {% if study.air %}
     <section class="panel rec-part" aria-labelledby="rec-h-air">

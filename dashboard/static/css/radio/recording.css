@@ -29,7 +29,7 @@
 .rec-list .when{color:var(--ink-dim)} .rec-list b{font-weight:600}
 .rec-at{padding:3px 9px;border:1px solid var(--border-strong);border-radius:8px;background:none;color:var(--cyan);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap} .rec-at:hover,.rec-at:focus-visible{border-color:var(--cyan);outline:none}
 .rec-events li{display:flex;gap:12px;align-items:baseline} .rec-events .rec-at{flex:none;min-width:52px;font-variant-numeric:tabular-nums}
-.rec-files .btn{min-width:150px;margin-right:10px;justify-content:center}
+.rec-files .btn{min-width:172px;margin-right:10px;justify-content:center}
 
 /* Bars: a table, so that every number can be read without them. This recording has the colour of
    the network devices, the other one that of the computers: told apart by everybody. */

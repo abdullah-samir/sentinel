@@ -1756,7 +1756,7 @@ def create_app(core_config: Optional[Config] = None,
         if rec is None or file == "study.html" and found is None:
             return _no_recording(request)
         if file == "looks.csv":
-            body = radio_recording.spreadsheet(rec)
+            body = radio_recording.spreadsheet(rec, found)
         elif file == "picture.png":
             body = [radio_recording.picture(rec, found)]
         elif file == "recording.json":

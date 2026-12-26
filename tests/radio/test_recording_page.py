@@ -81,7 +81,7 @@ def test_a_part_and_a_channel_are_enlarged(page):
     rec = of(rows(60, (10, 20, 2437)), 60, own_channel=6)
     out = play(page(rec), """
         const line = n => g.texts.find(t => t[0] === String(n))[2], ys = n => line(2436) + (line(2434) - line(2436)) * (2436 - n) / 2, see = (s, mhz) => g.at(50 + (s - 8) / 8 * 526, ys(mhz));
-        return [see(9.5, 2437), see(11, 2437), see(11, 2439), texts().includes("2480"), texts().includes("0:08"), texts().includes("0:15"), rec("busy").words()];
+        return [see(9.5, 2437), see(11, 2437), see(11, 2439), texts().includes("2480"), texts().includes("0:08"), texts().includes("0:14"), rec("busy").words()];
         """, address="?show=own&from=8&to=16")
     assert out[:3] == [CARD, MOST, CARD] and out[3:6] == [False, True, True]
     assert out[6] == "Channel 6, yours (2429 to 2445 MHz):"

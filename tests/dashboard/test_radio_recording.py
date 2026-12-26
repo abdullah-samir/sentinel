@@ -91,8 +91,50 @@ def test_the_calmest_channel_is_told_in_words_and_only_when_it_is_clear():
 def test_the_page_carries_the_looks_for_its_picture(web):
     html = web.get(PAGE).text
     data = json.loads(re.search(r'id="rec-data">(.*?)</script>', html, re.S).group(1))
-    assert data["recording"] == air_record.load(web.config, ONE)
+    rec = air_record.load(web.config, ONE)
+    assert {**data["recording"], "names": rec["names"]} == rec
+    assert [x["name"] for x in data["recording"]["names"]] == ["Wi-Fi, channel 6",
+                                                               "Wi-Fi, channel 11"]
     assert data["study"]["events"][0]["ms"] == 5000
+
+
+def test_the_names_are_those_of_the_study_once_there_is_one():
+    rec = recording(20, download=(5, 12))
+    found = study(rec, names=[{"name": "Microwave oven", "sure": "maybe", "from_ms": 100,
+                               "to_ms": 4000, "lo": 2440, "hi": 2470},
+                              {"name": EVIL, "sure": EVIL, "from_ms": -5, "to_ms": 1}, 7,
+                              {"name": "x", "from_ms": 0, "to_ms": 1e9}])
+    assert rr.names(rec, None) == rec["names"]
+    assert rr.names(rec, found) == [{"name": "Microwave oven", "short": "Microwave oven",
+                                     "sure": "maybe", "from_ms": 100, "to_ms": 4000}]
+    lines = "".join(rr.spreadsheet(rec, found)).splitlines()
+    assert ",Microwave oven," in lines[2] and ",Microwave oven," not in lines[-1]
+
+
+def test_a_sentence_is_said_once_and_the_words_of_an_event_without_its_time():
+    rec = recording(5)
+    found = study(rec, more=["Calm.", "B."], looked={"longest_s": None},
+                  events=[{"ms": 1000, "lo": 2440, "hi": 2450, "words": "0:01: busier there."}])
+    found["busy"]["calmest"]["words"] = "Calm."
+    shown = rr.study(found)
+    assert shown["calmest"] == "" and shown["events"][0]["words"] == "Busier there."
+    assert shown["no_repeat"].startswith("The box looked too seldom")
+    found["looked"]["longest_s"] = 12
+    assert "every 0.3 to 12 seconds" in rr.study(found)["no_repeat"]
+
+
+def test_the_real_study_of_a_recording_fits_the_page(mine):
+    rec = recording(40, each=.12, oven=(5, 18), adapter=True)
+    web = mine(rec)
+    found = air_study.study(air_record.load(web.config, ONE))
+    save(web.config, rec, found)
+    text = plain(web.get(PAGE).text)
+    assert found["sentence"] in text and all(line in text for line in found["more"])
+    assert "camera" in text and "Microwave oven" in text
+    save(web.config, {**rec, "id": TWO, "at": 5.0}, {**found, "id": TWO})
+    both = plain(web.get(f"{PAGE}?against={TWO}").text)
+    assert "No Wi-Fi channel was clearly busier or calmer in the second recording." in both
+    assert found["sentence"] in plain(web.get(f"{PAGE}/study.html").text)
 
 
 def test_it_is_packed_only_for_who_can_read_that(web):
@@ -289,7 +331,7 @@ def test_the_study_is_one_file_with_its_picture(web):
 
 # --------------------------------------------------------------------------- the picture
 def _pixel(rec, seconds, mhz, light=False):
-    im = Image.open(io.BytesIO(rr.picture(rec, None, light=light))).convert("RGB")
+    im = Image.open(io.BytesIO(rr.picture(rec, None, inside=light))).convert("RGB")
     wide = radio_picture.WIDTH - radio_picture.LEFT - radio_picture.RIGHT
     # the frame of the picture is the only long line of its colour: find its upper left corner
     top = next(y for y in range(im.height) if all(
