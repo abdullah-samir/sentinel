@@ -11,9 +11,11 @@ from __future__ import annotations
 import re
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 from core.radio.known import IW, Link, parse_link
+from core.this_device import default_route
 
 
 @dataclass(frozen=True)
@@ -57,3 +59,18 @@ def read(link: Optional[Link]) -> Reading:
     if more["signal"] is None or not -127 <= more["signal"] < 0:
         more["signal"] = now.signal
     return Reading(True, now.bssid, **more)
+
+
+def here(proc: Path = Path("/proc/net")) -> Optional[int]:
+    """How strongly the Pi receives its own Wi-Fi, in dBm: of the interface with the way to the
+    internet. None over a cable, or when it is not known. Reads two small files."""
+    iface = default_route(proc)[0]
+    try:
+        for row in (proc / "wireless").read_text().splitlines()[2:]:
+            name, _, values = row.partition(":")
+            if iface and name.strip() == iface:
+                dbm = round(float(values.split()[2]))
+                return dbm if -127 <= dbm < 0 else None
+    except (OSError, ValueError, IndexError, OverflowError):
+        pass
+    return None

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.radio import KEYS
+from core.radio.files import number
 from core.radio.parts import complete
 from core.this_device import router
 
@@ -41,11 +42,37 @@ def of(run: Any) -> Dict[str, dict]:
         if isinstance(radio, dict) else {}
 
 
-def newest(config, key: str) -> Optional[Tuple[str, float, dict]]:
+def heard(run: Any) -> bool:
+    """Did a radio of the box really listen in this run? Reach, ears and roll call are "ok" on
+    every box with Wi-Fi, also when nobody listened, so a good state alone says nothing. A
+    record that no module wrote (``noted``) is no listening either."""
+    return any(r.get("state") == "ok" and not r.get("noted") and _an_ear(key, r)
+               for key, r in of(run).items())
+
+
+def _an_ear(key: str, r: dict) -> bool:
+    if key in ("guard", "proof"):
+        return number(r.get("heard_s"), 0) > 0
+    if key == "jam":
+        times = r.get("listened_s")
+        return isinstance(times, list) and bool(times) and number(times[0], 0) > 0
+    if key == "ears":                          # "link" is the Pi's own connection
+        rows = r.get("ears")
+        return any(isinstance(e, dict) and e.get("key") not in (None, "link")
+                   for e in (rows if isinstance(rows, list) else ()))
+    if key == "rollcall":
+        said = r.get("listened")
+        return isinstance(said, dict) and bool(said.get("by"))
+    return key in ("doors", "air")
+
+
+def newest(config, key: str, noted: bool = True) -> Optional[Tuple[str, float, dict]]:
     """(run id, when it ended, record) of the newest finished run with a record of this
-    feature, whatever kind of run it was."""
+    feature, whatever kind of run it was. ``noted=False`` passes over those that the
+    orchestrator wrote because the run had no step for the feature."""
     from core.radio import known               # which reads the records through this module
     for run in known.runs(config):
-        if run.end and isinstance(run.radio.get(key), dict):
-            return run.id, run.end, run.radio[key]
+        found = run.radio.get(key)
+        if run.end and isinstance(found, dict) and (noted or not found.get("noted")):
+            return run.id, run.end, found
     return None

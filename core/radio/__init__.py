@@ -23,3 +23,14 @@ outlast a power cut, in ``data/state/radio``.
 
 # The features in the order in which people see them.
 KEYS = ("guard", "rollcall", "proof", "find", "ears", "doors", "air", "jam", "reach", "motion")
+# ... and what they are called, everywhere the same.
+NAMES = {"guard": "Radio guard", "rollcall": "Roll call", "proof": "Wi-Fi alarms",
+         "find": "Find it", "ears": "Ear check", "doors": "Side doors",
+         "air": "Live picture of the air", "jam": "Jamming alarm", "reach": "Reach test",
+         "motion": "Movement radar"}
+
+# The steps of a scan that belong to them, and the workflows that are nothing without them.
+# With SENTINEL_RADIO=0 both are gone (core/workflows.py).
+STEPS = ("blue.radio_guard", "blue.reach_test", "blue.ear_check", "ml.air_recogniser",
+         "blue.jam_check", "blue.roll_call", "blue.side_doors")
+ONLY_RADIO = ("roll_call", "radio_check")

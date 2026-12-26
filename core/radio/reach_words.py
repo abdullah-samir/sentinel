@@ -10,16 +10,12 @@ written from right to left.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
+from core.radio.places import OUTSIDE, ROOMS       # one list for all features
 from core.radio.reach_math import advice as judge
 from core.radio.words import signal_word
 
-ROOMS = ("Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Office", "Stairs",
-         "Balcony", "Garage", "Basement", "Attic", "Garden", "Lab", "Classroom", "Room 1",
-         "Room 2", "Room 3")
-OUTSIDE = ("Front door", "Street", "Garden", "Parking", "Courtyard", "Gate", "Corner",
-           "Next door", "Stairwell", "Roof")
 EDGE = -90                                 # below it only the best beacons arrive: no number
 NOTHING = ("Your Wi-Fi was not heard at any spot. Is it switched on, and at 2.4 GHz? "
            "Nothing was kept.")
@@ -81,6 +77,19 @@ def shown(spot: dict, outside: bool, finished: bool) -> dict:
                     "plain" if outside or lit == 2 else "good",
             "about": about, "why": why, "signal": small, "strength": _strength(small),
             "big": (_strength(spot["big"]) or "nothing") if spot["big_on"] else ""}
+
+
+def weak_places(last: Any) -> FrozenSet[str]:
+    """The names of the spots where the last walk inside found the Wi-Fi weak, in small letters.
+    ``last``: a finished walk as :func:`finished` makes it (``last`` of the view, ``walk`` of a
+    scan's record). A spot that was not measured, or of which we are not sure, is not weak."""
+    if not isinstance(last, dict) or last.get("outside") is not False:
+        return frozenset()
+    spots = last.get("spots")
+    return frozenset(
+        s["label"].casefold() for s in (spots if isinstance(spots, (list, tuple)) else ())
+        if isinstance(s, dict) and isinstance(s.get("label"), str) and s["label"]
+        and s.get("tone") == "weak" and s.get("state") != "failed" and s.get("word") != "Not sure")
 
 
 def listening(n: int, label: str) -> dict:

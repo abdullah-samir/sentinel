@@ -1450,6 +1450,26 @@ class Comparison:
         return out
 
 
+def why_silent(run: dict, mac: str) -> str:
+    """What the radio of the box knows about a device that did not answer this run: it opened a
+    hotspot of its own ("hotspot"), it was heard on the own Wi-Fi ("heard"), or nothing ("").
+    Everybody who shows a missing device asks here, so all give the same reason. A device beside
+    whose hotspot it was heard in the network, or one that is only "probably" the owner of the
+    hotspot, gets no reason: the feature itself does not claim more."""
+    mac = _mac(mac)
+    radio = _dict(_dict(_dict(run).get("stats")).get("radio"))
+    if not mac or not radio:
+        return ""
+    for d in _rows(_dict(radio.get("doors")).get("doors")):
+        if _mac(_dict(d.get("device")).get("mac")) == mac and d.get("kind") == "hotspot" \
+                and d.get("sure") is True and not d.get("imitated") \
+                and d.get("where") not in ("beside", "back"):
+            return "hotspot"
+    called = _dict(radio.get("rollcall"))
+    heard = [*_rows(called.get("missing")), *_rows(_dict(called.get("asked")).get("back"))]
+    return "heard" if any(_mac(r.get("mac")) == mac for r in heard) else ""
+
+
 def _derived_last(keys: Iterable[str], findings: Dict[str, dict]) -> List[str]:
     """The derived findings among `keys`, attack chains after the notes they may rest on."""
     return sorted((k for k in keys if is_derived(findings[k])),
