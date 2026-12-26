@@ -1,9 +1,9 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
-// The waves as the chip gives them, all the way to the line. Every invented wave carries a number of
-// its own, so for every row that goes out it is known what must stand in it: each of the 104 bytes,
-// the two gains and the strength of just this frame, whose it is, and when it was on the air. A row
-// goes out once or never. Then the rules for who gets how much: the beams, their end, the same share
-// for all others.
+// The waves as the chip gives them, all the way to the line. Every invented wave carries a number
+// of its own, so for every row that goes out it is known what must stand in it: each of the 104
+// bytes, the gains, the strength and the rate of just this frame, whose it is, and when it was on
+// the air. A row goes out once or never. Then the rules for who gets how much: the beams, their end,
+// the same share for all others.
 #include "../../src/guard_talk.h"
 #include <math.h>
 #include <algorithm>
@@ -16,7 +16,13 @@ static Radio radio; static Talk talk; static Crowd crowd; static Everybody all;
 static Shape shapes[320]; static Sample raws[96]; static char out[LINE_LONGEST + 1];
 static double chance() { return std::uniform_real_distribution<>(0, 1)(dice); }
 
-struct Given { int8_t iq[2 * CARRIERS]; int agc, fft, rssi, rate; double at_ms; uint32_t by; int told; };
+struct Given {
+  int8_t iq[2 * CARRIERS];
+  int agc, fft, rssi, rate;
+  double at_ms;
+  uint32_t by;
+  int told;
+};
 struct Row { double at_ms; int line; char how; std::string rssi, agc, fft, rate; Bytes iq; };
 static std::vector<Given> given;
 
@@ -97,7 +103,8 @@ static Told play(const Life& l) {
   auto hear = [&](const Bytes& f, double at, double seen, uint32_t by) {
     const uint32_t stamp = static_cast<uint32_t>(static_cast<int64_t>(at * 1000 + off));
     const uint32_t ms = l.from + static_cast<uint32_t>(seen);
-    Given g{{}, l.mute ? 0 : static_cast<int>(roll(100)), l.mute ? 0 : static_cast<int>(roll(80)) - 40,
+    Given g{{}, l.mute ? 0 : static_cast<int>(roll(100)),
+            l.mute ? 0 : static_cast<int>(roll(80)) - 40,
             -30 - static_cast<int>(roll(60)), static_cast<int>(8 + roll(17)), at, by, 0};
     if (g.rate == ALL_SPEEDS) g.rate = NOBODY;                // one that the driver cannot name
     int8_t iq[128]; make(static_cast<uint32_t>(given.size()), iq);
@@ -233,7 +240,10 @@ static void everybody_gets_his_share() {
   many = devices(30, 60);
   many.push_back({200, 1});
   t = play({"30 loud ones and a quiet one", many, {}, 60});
-  CHECK(a_second(t, 200) > .75, "of the quiet one %.2f a second", a_second(t, 200));
+  // His first three frames bring him a place, and two more seconds may go until that was told.
+  const long sent = std::count_if(given.begin(), given.end(), [](const Given& g) {
+    return g.by == 200; });
+  CHECK(t.rows[200] >= (sent - 6) * .95, "of %ld of the quiet one %d", sent, t.rows[200]);
 }
 
 static void more_where_it_is_asked_for() {
