@@ -1,20 +1,21 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Invented rooms, and what the board would measure in them: rows exactly as they come from it.
 
-**Physics**, checked against formulas in ``test_signals_rows.py``. A wave is the sum of its ways: straight, over walls, floor and ceiling (mirror images, first and second order), over furniture, and over each
-part of every body. A way of the length ``d`` arrives with the strength 1/d (free space) and turns
-once for every wavelength (12.3 cm) that it grows. A body sends back what an object of its radar
-cross section does (bistatic radar equation), and takes away from the straight way what a strip as
-wide as a trunk does (Fresnel's integral). So a walk gives the Doppler shift that it must, and a
-chest that rises by some millimetres the swing that it must.
+**Physics**, checked against formulas in ``test_signals_rows.py``. A wave is the sum of its ways:
+straight, over walls, floor and ceiling (mirror images, first and second order), over furniture,
+and over each part of every body. A way of the length ``d`` arrives with the strength 1/d (free
+space) and turns once for every wavelength (12.3 cm) that it grows. A body sends back what an
+object of its radar cross section does (bistatic radar equation), and takes away from the straight
+way what a strip as wide as a trunk does (Fresnel's integral). So a walk gives the Doppler shift
+that it must, and a chest that rises by some millimetres the swing that it must.
 
 **The chip.** Heat of the receiver from the strength in dBm; a gain in steps, chosen anew for each
 frame, with small faults of its own; whole numbers of 8 bit; a phase and a delay that are new in
 every frame.
 
-**Invented, not measured**: sizes of the faults (:class:`Chip`), how people sway and fidget, how often
-frames are lost. Where recordings of real boards gave a number, the comment says so. A test with
-these rooms shows that the logic is right, never how well it works in a real one.
+**Invented, not measured**: how the gain is chosen and its faults (:class:`Chip`), how people sway
+and fidget, how often frames are lost. Where recordings of real boards gave a number, it says so. A
+test with these rooms shows that the logic is right, never how well it works in a real one.
 """
 from __future__ import annotations
 
@@ -409,7 +410,7 @@ class Curtain(Body):
 class Chip:
     """The receiver of an ESP32-S3. ``told``: does it say its two gain bytes?
 
-    Measured in 76 recordings of real boards (notes/sig/code.md): the noise ``each`` and ``heat``, the
+    Measured in 76 open recordings of real boards: the noise ``each`` and ``heat``, the
     scale (every frame is made equally strong, 51.7 steps on average, or just half of it, by
     chance), the size of the delay, the mirror. Not measured, because nobody recorded the gain
     bytes: how the gain is chosen, ``fault``, ``ripple``."""

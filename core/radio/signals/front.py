@@ -10,15 +10,15 @@ clocks of their own, and the gain jumps. This file takes out, one after the othe
 is not movement, and measures how large the rest is when nothing moves. What depends on the place,
 the devices or the board is learned while it runs, all the time.
 
-1. **Gain.** The chip makes every frame equally strong and tells in two bytes how much it took for that.
-   They give the strength back. What a step of the gain does besides (a small fault, a ripple over
-   the carriers) is learned for all lines together, because it is the same chip: from three waves
-   in a row of which only the middle one has another gain (:class:`Gains`). A chip that does not
-   tell its gain, or tells one that does not go with the strength in dBm: every wave is made
+1. **Gain.** The chip makes every frame equally strong and tells in two bytes how much it took for
+   that (so Espressif's own library reads them). They give the strength back. What a step of the gain does besides (a small fault, a ripple
+   over the carriers) is learned for all lines together, because it is the same chip: from three
+   waves in a row of which only the middle one has another gain (:class:`Gains`). A chip that does
+   not tell its gain, or tells one that does not go with the strength in dBm: every wave is made
    equally strong, and what changes all carriers alike is lost.
-2. **Phase and delay** are fitted to the line's own still picture (:func:`fit`). Of 104 numbers the fit
-   costs two. (Ratios between carriers do the same without a picture; on recordings of real boards
-   both came out alike, and the fit keeps the common strength.)
+2. **Phase and delay** are fitted to the line's own still picture (:func:`fit`). Of 104 numbers the
+   fit costs two. (Ratios between carriers do the same without a picture; on recordings of real
+   boards both came out alike, and the fit keeps the common strength.)
 3. **The still picture** is the geometric median of the last minutes, newer moments counting more.
    Half of them may be spoilt by people who walk about, it stays the room's. When something was
    moved, the new state has the majority after half a minute; when nothing fits any more (the box
@@ -31,10 +31,10 @@ the devices or the board is learned while it runs, all the time.
    over a body that is 60 m longer still turns the phase by only 22 degrees from one carrier to
    the next. For the same reason the rough part of any wave is noise, also while people walk
    about: that is how large the noise is supposed to be until calm air tells it better.
-5. **Noise** from three neighbours in a row: how far the middle one lies from the straight line between
-   the two others (Gasser, Sroka and Jennen-Steinmetz 1986). Slow changes, a breath also, hardly
-   count there. Only the calmest stretches of the last minutes are learned from, and at first
-   only when they are hardly louder than their rough part. The noise is not the same in all
+5. **Noise** from three neighbours in a row: how far the middle one lies from the straight line
+   between the two others (Gasser, Sroka and Jennen-Steinmetz 1986). Slow changes, a breath also,
+   hardly count there. Only the calmest stretches of the last minutes are learned from, and at
+   first only when they are hardly louder than their rough part. The noise is not the same in all
    directions of the 104 numbers: with its covariance the streams are made *white* (as the minimum
    noise fraction of Green et al. 1988 does with pictures), so that chance alone gives 1 in every
    direction, and what is louder than chance stands out.
@@ -436,7 +436,7 @@ class _Line:
         self.agc = np.zeros(0, np.int64)
         self.slow, self.noise = _Slow(), Noise()
         self.still = np.ones(CARRIERS, np.complex64)
-        self.turned = self.still                                   # its phase alone, to be taken out
+        self.turned = self.still                                   # its phase, to be taken out
         self.strong_way = np.zeros(CHANNELS)                       # the direction of its strength
         self.white = self.back = np.eye(CHANNELS, dtype=np.float32)
         self.first = 1e-30                                         # noise by the rough part ...

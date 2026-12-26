@@ -54,7 +54,8 @@ def test_phase_and_delay_of_a_frame_are_taken_out():
 def test_the_still_picture_stays_the_rooms_while_somebody_walks_a_third_of_the_time():
     r = np.random.default_rng(2)
     still = np.exp(1j * r.uniform(0, 6, 52)).astype(np.complex64)
-    a = np.repeat(still[None], 60, 0) + .02 * (r.normal(size=(60, 52)) + 1j * r.normal(size=(60, 52)))
+    noise = r.normal(size=(60, 52)) + 1j * r.normal(size=(60, 52))
+    a = np.repeat(still[None], 60, 0) + .02 * noise
     a[::3] += .5 * np.exp(1j * r.uniform(0, 6, (20, 1)))
     assert F.misfit(F.picture(a.astype(np.complex64), np.ones(60))[None], still)[0] < .002
 
@@ -212,7 +213,8 @@ def test_a_wave_without_its_gain_does_not_spoil_a_line_that_tells_it():
 def test_a_board_that_begins_again_and_nonsense_from_the_air():
     rows = place(count=1).rows(20)
     again = [r._replace(t=r.t - 15) for r in rows]
-    bad = [Row(5.0, "router", "r", -50, 20, 0, bytes(104)), Row(5.1, "x", "q", None, None, 3, bytes(104)),
+    bad = [Row(5.0, "router", "r", -50, 20, 0, bytes(104)),
+           Row(5.1, "x", "q", None, None, 3, bytes(104)),
            Row(5.2, "one", "d", -90, 300, -900, raw(np.ones((1, 52), complex))[0])]
     front = F.Front()
     front.add(rows)

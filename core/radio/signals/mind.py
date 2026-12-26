@@ -1,10 +1,10 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Puts together what the others found: who moves, who keeps still, how many at least.
 
-``movers.py`` and ``still.py`` look at the same clean streams and hand in what they found in the shapes
-below. Each says how sure he is, and by which chance noise alone would have looked like that. Here
-the two become one answer that the radar can show, the lowest number of people that explains it, and
-the wish for more waves from the lines on which something is going on.
+``movers.py`` and ``still.py`` look at the same clean streams and hand in what they found in the
+shapes below. Each says how sure he is, and by which chance noise alone would have looked like
+that. Here the two become one answer that the radar can show, the lowest number of people that
+explains it, and the wish for more waves from the lines on which something is going on.
 
 It also watches itself (:class:`Watch`): in calm times a chance of one in a hundred must come up in
 one look of a hundred. Where it comes more often, that line is more restless than the theory
