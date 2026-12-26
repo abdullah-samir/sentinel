@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import logging
 import pkgutil
+from dataclasses import replace
 from typing import Callable, Dict, List, Optional, Type
 
 import display
@@ -184,6 +185,32 @@ def discover() -> List[RadioPart]:
                 log.error("the file %s.py cannot be loaded (%s: %s)", info.name,
                           type(e).__name__, e)
     return sorted(RADIO.values(), key=lambda p: (p.order, p.key))
+
+
+# --------------------------------------------------------------------------- #
+# a feature on the other pages
+# --------------------------------------------------------------------------- #
+def card(key: str, m: Model) -> List[Block]:
+    """The card of a feature as on the page "Radio", so that the words are the same everywhere.
+    Nothing while no engine runs: then a page looks as it did without the radio features."""
+    part, view = RADIO.get(key), m.radio.part(key)
+    if part is None or not view or not m.radio.fresh:
+        return []
+    return [replace(part.row(view, m), name=f"radio-{key}")]
+
+
+def open_part(app, key: str) -> None:
+    """Open the sheet of a feature, from wherever one is. LEFT leads back there."""
+    if key in RADIO:
+        RADIO[key].open(app)
+
+
+def find(key: object, m: Model, door: bool = False) -> List[Block]:
+    """The row that leads to Find it, when that is there and can look for this device."""
+    if "find" not in RADIO:
+        return []
+    from display.radio_find import find_row     # a feature: it is there, or RADIO had none
+    return find_row(str(key or ""), m, door=door)
 
 
 def level_bar(name: str, share: Optional[float], label: str, level: str) -> Block:

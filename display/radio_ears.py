@@ -35,17 +35,6 @@ HOW = (f"Your router calls “I{NBSP}am{NBSP}here” about ten times a second. W
        "these calls each ear hears. They are easy to hear, so this is the best case.")
 
 
-def _ear(d, s) -> None:
-    w._arc(d, s, 6.3, 4.9, 4.3, 160, 385, 1.4)
-    w._path(d, s, [(10.2, 6.7), (8.3, 9.0), (7.6, 10.4), (6.1, 11.2), (4.6, 10.6), (4.0, 9.4)],
-            1.4)
-    w._arc(d, s, 6.3, 5.0, 1.9, 170, 380, 1.2)
-    w._path(d, s, [(8.1, 5.6), (6.7, 7.2), (6.4, 8.4)], 1.2)
-
-
-w.ICONS.setdefault("ear", _ear)
-
-
 class Row(NamedTuple):
     """One ear in a card of several. ``share`` None: no bar, because nothing was counted."""
     name: str

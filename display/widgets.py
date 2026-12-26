@@ -211,13 +211,25 @@ def _graph(d, s) -> None:                   # two axes and a line that goes up a
     _path(d, s, [(3, 7.8), (5.2, 4.6), (7.4, 6.6), (10.8, 1.8)], 1.4)
 
 
+def _ear(d, s) -> None:
+    _arc(d, s, 6.3, 4.9, 4.3, 160, 385, 1.4)
+    _path(d, s, [(10.2, 6.7), (8.3, 9.0), (7.6, 10.4), (6.1, 11.2), (4.6, 10.6), (4.0, 9.4)], 1.4)
+    _arc(d, s, 6.3, 5.0, 1.9, 170, 380, 1.2)
+    _path(d, s, [(8.1, 5.6), (6.7, 7.2), (6.4, 8.4)], 1.2)
+
+
+def _door(d, s) -> None:                    # a frame and the leaf that stands open
+    d.rounded_rectangle([2.4 * s, .6 * s, 9.6 * s, 11.4 * s], .8 * s, outline=255,
+                        width=round(1.3 * s))
+    d.polygon([(x * s, y * s) for x, y in ((2.4, .8), (7, 2.6), (7, 11.8), (2.4, 11.2))], fill=255)
+
 ICONS = {"pad": _pad, "phone": _phone, "wifi": _wifi, "broadcast": _broadcast,
          "warning": _warning, "bolt": _bolt, "lock": _lock, "check": _check, "cross": _cross,
          "radar": _radar, "shield": _shield, "code": _code, "stop": _stop, "eye": _eye,
          "list": _list, "device": _device, "change": _change, "clock": _clock,
          "calendar": _calendar, "globe": _globe, "data": _data, "gear": _gear, "play": _play,
          "again": _again, "power": _power, "target": _target, "depth": _depth,
-         "heat": _heat, "graph": _graph}
+         "heat": _heat, "graph": _graph, "ear": _ear, "door": _door}
 
 
 @lru_cache(maxsize=256)

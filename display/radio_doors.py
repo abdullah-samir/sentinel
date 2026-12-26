@@ -14,13 +14,13 @@ from typing import List, Optional, Sequence, Tuple
 
 from core.radio import doors_words
 from core.radio.words import signal_word
-from display import parts, scan_setup
+from display import parts, radio_parts, scan_setup
 from display import widgets as w
 from display.gfx import DANGER, DIM, INK, MUTED, NBSP, OK, WARN, Canvas, Colour, wrap
 from display.model import Model
 from display.pages import Block, Clock, Look, text_rows
 from display.pi_sheets import values
-from display.radio_parts import RADIO, RadioPart, radio_part
+from display.radio_parts import RadioPart, radio_part
 from display.report_sheets import below, striped
 from display.sheets import Sheet
 from display.words import ago, first_clause, moment
@@ -36,7 +36,7 @@ READING = doors_words.picture([], None, 0, ready=False, now=0.0)["why"]
 @radio_part
 class DoorsPanel(RadioPart):
     key, title, order = "doors", "Side doors", 60
-    icon = "door" if "door" in w.ICONS else "wifi"
+    icon = "door"
 
     def __init__(self) -> None:
         self._last: dict = {}
@@ -240,10 +240,9 @@ class DoorSheet(Sheet):
 def _find_it(d: dict, m: Model) -> List[Block]:
     """The row that leads to this hotspot. Only for one that is surely ours: nobody is to be
     sent after a neighbour's."""
-    if "find" not in RADIO or d["kind"] != "hotspot" or not d["sure"] or not d["device"]:
+    if d["kind"] != "hotspot" or not d["sure"] or not d["device"]:
         return []
-    from display.radio_find import find_row             # it is loaded, or RADIO had no "find"
-    return find_row(d["device"]["key"], m, door=True)
+    return radio_parts.find(d["device"]["key"], m, door=True)
 
 
 def _ended(d: dict, clock: Clock) -> Block:

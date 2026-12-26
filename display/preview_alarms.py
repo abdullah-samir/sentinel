@@ -1,0 +1,95 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Pictures of what the radio features add to the pages that are not theirs: alarms on the idle
+screen, System and Overview, a device's place, and so on. Also the invented state of the engine
+they are made of, which the tests use as well: it goes through the same gate as the real one."""
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any, Dict, Optional
+
+from core.radio import KEYS
+from core.radio.client import Live
+from display.facts_radio import gate
+from display.model import Model, RadioNow
+
+AT = 1773497240.0                           # display.preview.NOW: 14 March 2026, 14:07:20
+MINUTE, HOUR = 60.0, 3600.0
+BOARD = {"open": True, "talking": True, "why": "", "channel": 6, "addition": True, "fault": ""}
+QUIET = {**BOARD, "talking": False, "why": "The sensor board says nothing. Unplug it and plug it "
+         "in again."}
+LAMP, CAMERA, PHONE, ROUTER = (f"02:00:00:00:00:{n:02x}" for n in (0x30, 0x40, 0x12, 0x01))
+
+
+def view(headline: str = "All as usual", level: str = "good", state: str = "ok", why: str = "",
+         **more) -> dict:
+    return {"state": state, "why": why, "headline": headline, "level": level, "at": AT, **more}
+
+
+def case(kind: str = "disconnect", ago: float = 5 * MINUTE, *, on: bool = True, last: float = 0,
+         **more) -> dict:
+    return {"kind": kind, "verdict": "attack", "level": "bad", "on": on, "first": AT - ago,
+            "last": AT if on else AT - last, "title": "Forged disconnects", **more}
+
+
+def door(name: str = "kitchen lamp", key: str = LAMP, level: str = "bad", **more) -> dict:
+    return {"id": "d1", "kind": "hotspot", "level": level, "open": True, "sure": True,
+            "imitated": False, "now": False, "title": f"{name} has opened its own hotspot",
+            "device": {"key": key, "name": name}, "first": AT - 2 * HOUR, "last": AT - 9 * MINUTE,
+            **more}
+
+
+LONG = "shelf-lamp-upstairs-left-behind-the-door"
+ATTACK = {"proof": view("Attack on your Wi-Fi", "bad", incidents=[case()])}
+OVER = {"proof": view("Attack on your Wi-Fi", "bad", incidents=[case(on=False, last=4 * MINUTE)])}
+JAM = {"jam": view("The Wi-Fi is disturbed", "bad", since=AT - 12 * MINUTE)}
+DOOR = {"doors": view("1 open hotspot", "bad", doors=[door()])}
+SECOND = {"proof": view("Second access point", "warn", incidents=[case(
+    "second", title="Another access point has your network's name")])}
+SILENT = {"guard": view("The board is silent", "warn", "unavailable", QUIET["why"], on=True,
+                        since=AT - 25 * MINUTE)}
+
+
+def views(*changes: Dict[str, dict]) -> Dict[str, dict]:
+    """A calm evening with the radio addition, and what is different."""
+    out = {key: view() for key in KEYS}
+    out["guard"].update(on=True, since=None, devices=[], devices_now=17, new_now=0)
+    out["find"].update(headline="29 devices", level="none", active=False, candidates=[
+        {"key": LAMP, "name": "kitchen lamp", "ip": "192.0.2.30"},
+        {"key": CAMERA, "name": "Camera", "ip": "192.0.2.40"}])
+    for change in changes:
+        for key, more in change.items():
+            out[key] = {**out[key], **more}
+    return out
+
+
+def radio(*changes: Dict[str, dict], page: str = "", board: Optional[dict] = None,
+          at: float = AT, carried: bool = False, places: Any = ()) -> RadioNow:
+    """What the panel would show of it on this page."""
+    return gate(Live(True, "", at, board or BOARD, {}, views(*changes), {}, carried),
+                {key: {"place": place} for key, place in dict(places).items()}, page, at)
+
+
+def with_radio(m: Model, *changes: Dict[str, dict], **more) -> Model:
+    return replace(m, radio=radio(*changes, **more))
+
+
+def add(show, over) -> None:
+    from display.preview import MODEL, SYSTEM
+    from display.preview_idle import Idle
+    low = replace(MODEL, system=replace(SYSTEM, throttled=0x50005))
+
+    for name, m, changes in (
+            ("attack", MODEL, (ATTACK,)), ("attack-over", MODEL, (OVER,)),
+            ("attack-low-voltage", low, (ATTACK,)), ("disturbed", MODEL, (JAM,)),
+            ("disturbed-attack", MODEL, (ATTACK, JAM)), ("hotspot", MODEL, (DOOR,)),
+            ("second-wifi", MODEL, (SECOND,)),
+            ("hotspot-long-name", MODEL, ({"doors": {"doors": [door(LONG)], "level": "bad"}},)),
+            ("sensor-silent", MODEL, (SILENT,)), ("radar-on", replace(
+                MODEL, mgmt=replace(MODEL.mgmt, on=False, label="OFF", level="off")),
+                ({"motion": {"now": "still"}},))):
+        given = with_radio(m, *changes, board=QUIET if name == "sensor-silent" else BOARD)
+        over(f"idle-radio-{name}", Idle, given)
+        if name != "radar-on":
+            show(f"system-radio-{name}", "system", given)
+    for name, change in (("attack", ATTACK), ("disturbed", JAM), ("hotspot", DOOR)):
+        show(f"overview-radio-{name}", "overview", with_radio(MODEL, change))

@@ -193,10 +193,12 @@ def test_find_it_is_there_only_when_it_can_run(monkeypatch, find):
 
     def offered(**others):
         return [b.name for b in DeviceSheet(v, LAMP).blocks(model(v, **others), CLOCK)]
-    assert "find" in offered(find=OK)
+    known = {**OK, "candidates": [{"key": LAMP["key"], "name": LAMP["name"], "ip": LAMP["ip"]}]}
+    assert "find" in offered(find=known)
+    assert "find" not in offered(find=OK)                   # it cannot be looked for
     assert "find" not in offered(find={**OK, "state": "unavailable"}) + offered()
     monkeypatch.delitem(radio_parts.RADIO, "find")
-    assert "find" not in offered(find=OK)
+    assert "find" not in offered(find=known)
 
 
 def test_a_device_whose_old_address_is_taken_is_not_scanned():
@@ -248,7 +250,8 @@ def rig(tmp_path, started):
     for folder in ("state", "results"):
         (tmp_path / "data" / folder).mkdir(parents=True)
     v = result(heard([LAMP]))
-    rig = fakes.Rig(Config(root=tmp_path), model(v, find=OK)).begin().go("radio")
+    known = {**OK, "candidates": [{"key": LAMP["key"], "name": LAMP["name"], "ip": LAMP["ip"]}]}
+    rig = fakes.Rig(Config(root=tmp_path), model(v, find=known)).begin().go("radio")
     press(rig, "rollcall")
     return rig
 
@@ -297,13 +300,13 @@ def test_scanning_a_silent_device_does_not_skip_it_for_its_silence(rig, started)
     assert not started
 
 
-def test_find_it_answers_at_once_and_opens_its_sheet(rig, find, monkeypatch):
+def test_find_it_opens_the_meter_at_once_and_a_refusal_says_why(rig, monkeypatch):
     asked = []
     monkeypatch.setattr(radio_parts.client, "ask", lambda config, key, verb, args, by: (
-        asked.append((key, verb, args)), Answer(len(asked) > 1, "Not now."))[1])
+        asked.append((key, verb, args)), Answer(len(asked) > 1, "Not now.", {"id": 1}))[1])
     press(rig, "device 00:00:5E:00:53:01")
     press(rig, "find")
-    assert not asked and "One moment" in written(rig.app.sheet, rig.app.model())
+    assert not asked and rig.overlay == "MeterSheet"
     rig.finish_jobs()
     assert rig.overlay == "Message"                         # the first time it is refused
     rig.wait(.1)
@@ -311,8 +314,8 @@ def test_find_it_answers_at_once_and_opens_its_sheet(rig, find, monkeypatch):
     assert rig.overlay == "DeviceSheet"
     press(rig, "find")
     rig.finish_jobs()
-    assert asked == [("find", "start", {"mac": LAMP["mac"]})] * 2
-    assert rig.app.sheet.shows == "radio-find"
+    assert asked == [("find", "start", {"key": LAMP["key"]})] * 2
+    assert rig.overlay == "MeterSheet"
 
 
 def test_drawing_asks_nobody(monkeypatch):

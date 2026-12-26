@@ -460,14 +460,6 @@ def _facts(d: dict, clock: Clock, *labels: str) -> List[Block]:
     return values(labels[0], [(label, said[label]) for label in labels if said[label]])
 
 
-def _find(d: dict, m: Model) -> List[Block]:
-    """The row that leads to Find it, when that is there and can look for this device."""
-    if "find" not in radio_parts.RADIO:
-        return []
-    from display import radio_find          # another feature: it may not be installed
-    return radio_find.find_row(str(d.get("key") or ""), m)
-
-
 class DeviceSheet(GuardSheet):
     title = "Device"
 
@@ -480,7 +472,8 @@ class DeviceSheet(GuardSheet):
         if not d:
             return [_gone()]
         return [parts.row("name", _name(d), icon="device", lines=3),
-                *_facts(d, clock, "Address", "Last heard", "Signal", "Maker", "MAC"), *_find(d, m)]
+                *_facts(d, clock, "Address", "Last heard", "Signal", "Maker", "MAC"),
+                *radio_parts.find(d.get("key"), m)]
 
 
 def _gone() -> Block:
@@ -554,7 +547,7 @@ class NotOursSheet(GuardSheet):
     def rows(self, v: dict, m: Model, clock: Clock) -> List[Block]:
         out = [parts.text("what", "Somebody may have your Wi-Fi password. Change it at the "
                                   "router, then the device has to leave."),
-               *_find(_device(v, self.mac), m)]
+               *radio_parts.find(_device(v, self.mac).get("key"), m)]
         if scan_setup.preset_for(m, "quick_recon") is not None:
             out.append(parts.row("scan", "Quick scan", icon="radar", sub="to see what it is",
                                  on_ok=lambda app: scan_setup.open_setup(app, "quick_recon")))

@@ -174,17 +174,7 @@ def _ways(d: dict, m: Model) -> List[Block]:
     if d["scan"]:
         out.append(parts.row("scan", "Scan this device", icon="radar", lines=2,
                              on_ok=lambda app: _scan_it(app, d["ip"])))
-    find = radio_parts.RADIO.get("find")
-    if find and m.radio.part("find").get("state") == "ok":
-        asked = m.job is not None and m.job.what == "radio start"
-        out.append(parts.row("find", "One moment" if asked else find.title, icon=find.icon,
-                             on_ok=lambda app: find.ask(app, "start", _found, mac=d["mac"])))
-    return out
-
-
-def _found(app, answer) -> None:
-    if answer.ok:                           # a refusal has been shown already
-        radio_parts.RADIO["find"].open(app)
+    return out + radio_parts.find(d["key"], m)
 
 
 def _scan_it(app, ip: str) -> None:

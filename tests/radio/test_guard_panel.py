@@ -504,7 +504,8 @@ def test_find_it_is_asked_with_the_key_of_the_device(features, monkeypatch):
     from display import parts
     got = []
     module = types.ModuleType("display.radio_find")
-    module.find_row = lambda key, m: got.append(key) or [parts.row("find", "Find this device")]
+    module.find_row = lambda key, m, door=False: got.append(key) or [
+        parts.row("find", "Find this device")]
     d = radio_guard.DeviceSheet(CAMERA["mac"])
     assert "find" not in blocks(state("listening"), d)
     features("find")

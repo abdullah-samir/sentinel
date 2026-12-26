@@ -275,7 +275,8 @@ file `preview_<name>.py` and look at it.
 | `scan_setup.py` | putting a scan together |
 | `pi_sheets.py` | links, data, tools, services, the screen, about, restart or off |
 | `report_sheets.py` | a finding, a device, a whole scan |
-| `radio_parts.py` | what the sheets of all radio features have in common |
+| `alarms.py` | an alarm of the radio features on the idle screen, System and Overview |
+| `radio_parts.py` | what the sheets of all radio features have in common, and their cards on other pages |
 | `radio_guard.py` | Radio guard: its state and the last 24 hours, who is heard now, new devices, gaps, on and off |
 | `radio_rollcall.py` | Roll call: who was heard on the Wi-Fi, but gave no answer to the last scan |
 | `radio_proof.py` | Wi-Fi alarms: each with what was seen, so that it can be checked |
