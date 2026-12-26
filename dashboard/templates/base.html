@@ -93,6 +93,17 @@
   </aside>
 {% endblock %}
   <main class="main">
+    {# An attack, or the radio is disturbed: seen wherever the owner is. js/status.js keeps it
+       up to date. Not on the terminal, where it would push the lines somebody is typing on,
+       and not on the page Radio, where the thing itself stands. #}
+    {% if radio_bar is defined and nav_active|default('') not in ('terminal', 'radio') %}
+    {% set alarm = radio_alarm|default(none) %}
+    <div class="banner err" id="radio-alarm" role="alert"{% if alarm %} data-since="{{ alarm.since or '' }}" data-until="{{ alarm.until or '' }}"{% else %} hidden{% endif %}>
+      <b data-title>{{ alarm.title if alarm }}</b> <span data-when></span>
+      <span data-more>{{ alarm.more if alarm }}</span>
+      <a href="{{ alarm.href if alarm else '/radio' }}">What to do</a>
+    </div>
+    {% endif %}
     {% if user and stopped is defined and stopped in ('0', '1') %}
     <div class="banner {{ 'warn' if stopped == '1' }}" role="status">
       {%- if stopped == '1' and active %}Stop requested — the scan ends as soon as its current task lets go. What it found so far is kept.

@@ -4,6 +4,8 @@
  * page notices when a scan starts, is being stopped, or has ended, without a
  * reload. Pages that show the run list listen for the "sentinel:status" event.
  *
+ * It also shows the bar for an attack or a disturbed radio (#radio-alarm).
+ *
  * Works on what base.html rendered (#live-indicator); without JavaScript that
  * markup is still a correct, if static, link + Stop form.
  */
@@ -78,6 +80,29 @@
     }
   }
 
+  /* The bar for an attack or a disturbed radio. Writes only what changed: a screen reader
+   * reads every change of it aloud. */
+  var bar = $("radio-alarm");
+  function clock(at) {
+    var d = new Date(at * 1000);
+    return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  function when(a) {
+    if (!a.since) return "";
+    return a.until ? "from " + clock(a.since) + " to " + clock(a.until) : "since " + clock(a.since);
+  }
+  function alarm(a) {
+    if (!bar) return;
+    if (a) {
+      text(bar.querySelector("[data-title]"), String(a.title || ""));
+      text(bar.querySelector("[data-when]"), when(a));
+      text(bar.querySelector("[data-more]"), String(a.more || ""));
+      var to = bar.querySelector("a");
+      if (/^\/radio#/.test(a.href || "") && to.getAttribute("href") !== a.href) to.href = a.href;
+    }
+    if (bar.hidden !== !a) bar.hidden = !a;
+  }
+
   var busy = false;
   function poll() {
     if (document.hidden || busy) return;
@@ -91,6 +116,7 @@
         busy = false;
         if (!d) return;
         apply(d.active);
+        alarm(d.radio || null);
         document.dispatchEvent(new CustomEvent("sentinel:status", { detail: d }));
       })
       .catch(function () { busy = false; });
@@ -112,6 +138,10 @@
       });
   });
 
+  if (bar && !bar.hidden) {                        // the times of the first picture
+    text(bar.querySelector("[data-when]"), when({
+      since: +bar.getAttribute("data-since"), until: +bar.getAttribute("data-until") }));
+  }
   told(box.getAttribute("data-elapsed"));
   show(!!run);
   tick();

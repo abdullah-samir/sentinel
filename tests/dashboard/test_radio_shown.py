@@ -138,10 +138,10 @@ def test_a_side_door_and_alarms_in_its_name():
     assert shown.about(_live(proof={"incidents": [CASE]}), heard_as)[0]["text"] == CASE["words"]
 
 
-def test_a_place_with_weak_wifi(monkeypatch):
-    monkeypatch.setattr(shown.reach_words, "weak_places", lambda walk: frozenset({"garage"}),
-                        raising=False)
-    live = _live(reach={"last": {"end": NOW, "spots": []}})
+def test_a_place_with_weak_wifi():
+    live = _live(reach={"last": {"end": NOW, "outside": False, "spots": [
+        {"label": "Garage", "tone": "weak", "word": "Weak", "state": "heard"},
+        {"label": "Kitchen", "tone": "weak", "word": "Not sure", "state": "silent"}]}})
     said, = shown.about(live, _dev(), "Garage")
     assert said["text"].startswith("Garage is weak in your Wi-Fi (walk of ")
     assert shown.about(live, _dev(), "Kitchen") == [] == shown.about(live, _dev(), "")
@@ -208,7 +208,7 @@ def test_a_pulled_cable_is_told_once():
 def test_ears_and_jam_only_with_a_warning_and_movement_without_a_word_about_it():
     warn = {"state": "ok", "level": "warn", "headline": "Hears badly", "why": "w"}
     rows = shown.services(_live(guard=GUARD, ears=warn, jam=JAM, motion={"now": "moving"}), False)
-    assert [r["name"] for r in rows] == ["Radio guard", "Radio ears", "Jamming alarm",
+    assert [r["name"] for r in rows] == ["Radio guard", "Ear check", "Jamming alarm",
                                          "Movement radar"]
     assert rows[-1]["label"] == "on" and "moving" not in json.dumps(rows)
     paused = shown.services(_live(guard=GUARD, motion={"now": "paused"}), False)[-1]

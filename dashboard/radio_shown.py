@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence
 
-from core.radio import hearing, reach_words, verdicts, words
+from core.radio import NAMES, hearing, reach_words, verdicts, words
 from core.radio.doors_words import day
 from core.radio.files import number
 from core.radio.protocol import address, text, whole
@@ -158,18 +158,11 @@ def _in_its_name(live: Any, dev: Mapping[str, Any]) -> Optional[dict]:
 
 def _weak(live: Any, place: str) -> Optional[dict]:
     walk = _dict(view(live, "reach").get("last"))
-    if not place or not walk or place.casefold() not in weak_places(walk):
+    if not place or not walk or place.casefold() not in reach_words.weak_places(walk):
         return None
     at = number(walk.get("end")) or number(walk.get("at"))
     return {"label": "Where it stands", "href": _link("reach"), "link": "Reach test",
             "text": f"{place} is weak in your Wi-Fi" + (f" (walk of {day(at)})." if at else ".")}
-
-
-def weak_places(walk: dict) -> FrozenSet[str]:
-    try:
-        return reach_words.weak_places(walk)
-    except (AttributeError, KeyError, TypeError, ValueError):      # a walk of another version
-        return frozenset()
 
 
 # --------------------------------------------------------------------------- #
@@ -251,28 +244,28 @@ def services(live: Any, switched_off: bool) -> List[dict]:
         return {"name": name, "label": label, "level": level,
                 "notes": [n for n in map(_line, notes) if n]}
     if switched_off:
-        return [row("Radio guard", "switched off", "", NOT_RUNNING)]
+        return [row(NAMES["guard"], "switched off", "", NOT_RUNNING)]
     guard = view(live, "guard")
     if not guard:
-        return [row("Radio guard", "not running", "warn", "Restart the dashboard.")]
+        return [row(NAMES["guard"], "not running", "warn", "Restart the dashboard.")]
     state, why = guard.get("state"), guard.get("why")
     if state in ("ok", "learning"):
         hours = _listened(live, "listening,").replace("the last 24 hours", "the last 24 h")
-        rows = [row("Radio guard", hours or "listening", "ok" if guard.get("level") not in (
+        rows = [row(NAMES["guard"], hours or "listening", "ok" if guard.get("level") not in (
             "warn", "bad") else "warn", why)]
     elif state == "off":
-        rows = [row("Radio guard", "switched off", "", why)]
+        rows = [row(NAMES["guard"], "switched off", "", why)]
     else:
         head = _line(guard.get("headline"), 80) or "not running"
-        rows = [row("Radio guard", head[0].lower() + head[1:],
+        rows = [row(NAMES["guard"], head[0].lower() + head[1:],
                     "warn" if guard.get("level") == "warn" else "", why)]
-    for key, name in (("ears", "Radio ears"), ("jam", "Jamming alarm")):
+    for key in ("ears", "jam"):
         v = view(live, key)
         if words.needs_look(key, v):
-            rows.append(row(name, _line(v.get("headline"), 80), "warn", v.get("why")))
+            rows.append(row(NAMES[key], _line(v.get("headline"), 80), "warn", v.get("why")))
     now = view(live, "motion").get("now")
     if now not in (None, "off"):
-        rows.append(row("Movement radar", "paused" if now == "paused" else "on", "",
+        rows.append(row(NAMES["motion"], "paused" if now == "paused" else "on", "",
                         "Sends 20 small pings a second to your router."))
     return rows
 

@@ -434,6 +434,9 @@ def create_app(core_config: Optional[Config] = None,
         ctx.setdefault("active", active_run())
         user = current_user(request)
         ctx.setdefault("nav_alerts", _nav_alerts() if user else 0)
+        if user and app.state.radio is not None:
+            ctx.setdefault("radio_bar", True)
+            ctx.setdefault("radio_alarm", radio_shown.alarm(radio_now(), time.time()))
         # What a pressed Stop did (the redirect of a browser without JavaScript).
         ctx.setdefault("stopped", request.query_params.get("stopped"))
         html = env.get_template(name).render(csrf_token=tok, readonly=dash_config.readonly,
@@ -760,7 +763,8 @@ def create_app(core_config: Optional[Config] = None,
         finished or deleted; it is not affected by a running scan's checkpoints."""
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse({"active": active_run(), "runs": _runs_signature()},
+        return JSONResponse({"active": active_run(), "runs": _runs_signature(),
+                             "radio": radio_shown.alarm(radio_now(), time.time())},
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/modules")
