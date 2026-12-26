@@ -65,6 +65,7 @@ OTHER = .2                                 # many, so many sigmas from the middl
 #                                            in one direction, which the white streams leave out
 AWAY, AWAY_S, AWAY_N = .3, 3.0, 6          # this share fits no more, for so long: begin again
 
+ODD = 5                                    # looks in a row: the gain is told from now on, or not
 BELIEVED, JUDGED_OF = 1.5, 100             # dB on average, of so many waves: the gain is true
 GAIN = .029                                # a quarter of a dB, the smallest step of the gain: so
 #                                            far it may be off until the noise is measured
@@ -451,6 +452,7 @@ class _Line:
         self.twin: Optional[_Line] = None                          # the second picture ...
         self.second = False                                        # ... is this one
         self.told = False                                          # does the chip tell the gain?
+        self.odd = 0                                               # looks in a row that differ
 
     # --- waves in -----------------------------------------------------------------------
     def begin(self, t: float, y: np.ndarray) -> None:
@@ -687,17 +689,17 @@ class Front:
         db = 10 * np.log10(np.mean(y.real ** 2 + y.imag ** 2, axis=1))
         bits = np.zeros(len(rows))
         keep, step = np.ones(len(rows), bool), np.zeros(len(rows))
-        keep[1:], step[1:] = t[1:] > t[:-1] + 1e-5, db[1:] - db[:-1]
+        keep[1:] = t[1:] > t[:-1] + 1e-5
         for a, b in zip(begins, begins[1:] + [len(rows)]):
             part = slice(a, b)
-            most = 2 * sum(told[part]) > b - a                    # a line is told all the time or
-            line = self._line(rows[a], most, t[part], y[part])    # never; what differs is left out
+            line = self._line(rows[a], 2 * sum(told[part]) > b - a, t[part], y[part])
             keep[a] = True
-            keep[part] &= np.array(told[part]) == most
+            keep[part] &= np.array(told[part]) == line.told       # what differs is left out
             if len(line.t):
                 keep[part] &= t[part] > line.t[-1] + 1e-5
-            if most:
-                step[a] = db[a] - line.last
+            if line.told:
+                db[part] = np.where(told[part], db[part], line.last)
+                step[part] = np.diff(db[part], prepend=line.last)
                 self.gains.bits(step[part])
                 bits[part] = line.one_bit(db[part], self.gains.shifts)
             parts.append((line, part))
@@ -727,10 +729,13 @@ class Front:
         return not off or self.gains.judge(np.concatenate(off))
 
     def _line(self, row: Row, told: bool, t: np.ndarray, y: np.ndarray) -> _Line:
-        """The line of this row, or a new one: also when the board's clock began again."""
+        """The line of this row, or a new one: also when the board's clock began again, or when
+        the gain, which was told, is not told any more."""
         key = (row.line, row.how)
         line = self._lines.get(key)
-        if line is None or line.told != told or len(line.t) and t[-1] < line.t[-1] - 5:
+        if line is not None:
+            line.odd = 0 if line.told == told else line.odd + 1
+        if line is None or line.odd > ODD or len(line.t) and t[-1] < line.t[-1] - 5:
             line = self._lines[key] = _Line(*key)
             line.told = told
             line.begin(float(t[0]), y)
