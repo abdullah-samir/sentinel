@@ -43,8 +43,8 @@ the authoritative, detailed list):
   board; each feature is a file `part_<key>.py`), their modules `blue.radio_guard`,
   `blue.roll_call`, `blue.ear_check`, `blue.side_doors`, `blue.jam_check`, `blue.reach_test` and
   `ml.air_recogniser`, the page `/radio`, the panel's page Radio, and `reporting/radio/`. They
-  only listen. The addition to the board's program (`deploy/esp-guard/`) has not run on the real
-  board. See `deploy/RADIO.md`.
+  only listen. The addition to the board's program (`deploy/esp-guard/`) runs on the real board since
+  2026-12-26. See `deploy/RADIO.md`.
 - **Live-validated** on an authorized lab `/24` (2026-12-23, two full-spectrum runs): recon,
   triggers, detect, NSE, vuln_match, CVE verification, the Zeek/Suricata/Kismet/PD modules,
   Wi-Fi scan, capture, baseline, report. Zeek, Suricata, Kismet and the ProjectDiscovery

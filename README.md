@@ -420,7 +420,8 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
   but nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
   restart of the network from the panel, and updating a tool from the Health page, which have only
-  run with stand-ins; the radio addition to the board, and everything that needs it.
+  run with stand-ins. The radio addition has been on the board since 26 December 2026, but no real
+  attack and no real disturbance has met it yet.
 - **Covered by tests only:** alerts by webhook and e-mail.
 - **Not measured:** how long it runs on a battery.
 
