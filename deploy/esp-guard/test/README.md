@@ -6,7 +6,8 @@ listening). Espressif's emulator runs it as real chip code, once alone and once 
 typed, and both must say the same, byte for byte.
 
     deploy/esp-guard/test/prove.sh             everything but the last two rows of the table: an hour on a quiet Pi
-    deploy/esp-guard/test/prove.sh --quick     four scenes instead of all
+    deploy/esp-guard/test/prove.sh --quick     five scenes instead of all
+    deploy/esp-guard/test/prove.sh --beside 3  three scenes at the same time instead of two
     deploy/esp-guard/test/prove.sh --faults    also plants the known mistakes: each must be found
     deploy/esp-guard/test/prove.sh --long 60   also an hour without a pause
     deploy/esp-guard/test/prove.sh host        only one step: host joints real compare room restarts faults soak
