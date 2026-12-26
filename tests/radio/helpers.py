@@ -207,7 +207,8 @@ class Lab:
                 self.board.command(command)
                 (_at, frame), = self.board.until(self.board.now)
                 if command.startswith("scan"):                 # ... and now its line travels
-                    at += .02 + len(json.dumps(frame, separators=(",", ":"))) / sim.LINE
+                    size = len(json.dumps(frame, separators=(",", ":"))) + self.board.ballast
+                    at += .006 + size / sim.LINE               # as measured on the real board
                     self.questions.append((at, command, done, frame))
                     continue
             done(frame is not None, "" if frame else "no answer", frame)       # first who asked
