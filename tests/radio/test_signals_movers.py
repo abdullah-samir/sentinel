@@ -199,7 +199,8 @@ def test_who_moves_besides_a_machine_is_seen():
         slow = slots(r, lambda t: fan(t + now)) if now % 10 == 0 else None     # noqa: B023
         said = movers.judge(now, {"d1": seen(r, now=now, move=fan, slow=slow)})
     assert said.lines["d1"].machine and said.least == 0
-    assert said.lines["d1"].period == pytest.approx(9, abs=.1)
+    # To and fro in 9 seconds: with the cosine alone both halves are the same.
+    assert said.lines["d1"].period == pytest.approx(4.5, abs=.1)
     both = lambda t: fan(t) + walk(r, 1.0, 8.0)(t)                             # noqa: E731
     said = movers.judge(100.0, {"d1": seen(r, now=100.0, move=both)})
     assert said.least == 1 and said.lines["d1"].machine

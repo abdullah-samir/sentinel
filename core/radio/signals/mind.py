@@ -219,9 +219,9 @@ class Mind:
 
     @staticmethod
     def _of_machine(b: Breath, movement: Movement) -> bool:
-        """A fan that turns its head swings at two, three, four times its own pace, too, and all lines
-        see it a little. So nobody breathes where that is seen best on the line of a machine, or
-        at such a rate."""
+        """A fan that turns its head swings at two, three, four times its own pace, too, and all
+        lines see it a little. So nobody breathes where that is seen best on the line of a
+        machine, or at such a rate."""
         if b.lines and movement.lines.get(b.lines[0], Moving()).machine:
             return True
         for m in movement.lines.values():
