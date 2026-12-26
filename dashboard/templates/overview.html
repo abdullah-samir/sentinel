@@ -28,9 +28,10 @@
 </div>
 {% endif %}
 
-{% if now %}
-{% set d = now.devices %}
+{% set radio = radio|default(none) %}
+{% if now or radio %}
 <div class="ov-tiles stagger">
+  {% if now %}{% set d = now.devices %}
   <a class="ov-tile" href="/assets">
     <div class="ov-num"><b>{{ d.devices }}</b><span>device{{ 's' if d.devices != 1 }}</span></div>
     <small>{% if d.devices %}{{ d.here }} here when last checked{{ ', this appliance included' if now.with_us }}{% if d.new %}. {{ d.new }} new this week{% endif %}{% else %}No scan has found one yet{% endif %}</small></a>
@@ -43,8 +44,15 @@
   <a class="ov-tile" href="/runs">
     <div class="ov-num"><b>{{ now.scans }}</b><span>scan{{ 's' if now.scans != 1 }} saved</span></div>
     <small>{% if now.scans > 1 %}The first one {{ when(now.first_scan) }}{% else %}More scans show what changes{% endif %}</small></a>
+  {% endif %}
+  {% if radio %}<a class="ov-tile ov-radio" href="{{ radio.href }}">
+    <div class="ov-num">{% if radio.n is not none %}<b>{{ radio.n }}</b>{% endif %}<span>{{ radio.word }}</span></div>
+    <small>{% if radio.level %}<i class="ov-dot is-{{ radio.level }}" aria-hidden="true"></i>{% endif %}{{ radio.line }}</small></a>{% endif %}
 </div>
+{% endif %}
 
+{% if now %}
+{% set d = now.devices %}
 {% if d.devices %}
 <div class="ov-now">
   <section class="panel">
@@ -66,7 +74,7 @@
     {% if now.look %}
     <ul class="ov-look">{% for x in now.look %}
       <li class="k-{{ x.group }} c-{{ x.worst }}"><span class="ov-ico" aria-hidden="true">{{ icon(x.icon) }}</span>
-        <div><a href="{{ x.href }}">{{ x.title }}</a><span class="mono">{{ x.ip }}</span>
+        <div><a href="{{ x.href }}">{{ x.title }}</a><span class="mono">{{ x.ip }}</span>{% if x.place %}<span class="ov-place">{{ x.place }}</span>{% endif %}{% if x.key|lower in findable %}<a class="ov-find" href="/radio?find={{ x.key|urlencode }}#radio-find" aria-label="Find it: {{ x.title }}">Find it</a>{% endif %}
           <small>{{ x.wrong | join('; ') }}{% if x.more %}; {{ x.more }} more{% endif %}</small></div>
         <span class="ov-sev">{{ x.worst | capitalize }}</span></li>{% endfor %}
     </ul>
