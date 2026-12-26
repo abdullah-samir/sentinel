@@ -103,7 +103,7 @@ class Board:
         self.waves = False                             # did it measure waves when it restarted?
         self.temp_at: Optional[float] = None           # steady: when it said how warm it is
         self._temp: Optional[int] = None
-        self._hot: Optional[float] = None              # steady: since when it is too hot
+        self._hot: Optional[float] = None              # epoch: since when it is too hot
         self._beats: Deque[Tuple[float, int, int]] = deque(maxlen=2)   # when, uptime, frames
 
     @property
@@ -169,7 +169,7 @@ class Board:
         if isinstance(said, (protocol.Status, protocol.Count)) and said.temp is not None:
             self._temp, self.temp_at = said.temp, self.last
             hot = heat.level(said.temp) == "hot"
-            self._hot = None if not hot else self.last if self._hot is None else self._hot
+            self._hot = None if not hot else self._hot or round(self._engine.now(), 1)
         if isinstance(said, protocol.Status):
             self.other_version = said.version != protocol.VERSION
             self.addition = None if self.other_version else said
@@ -207,7 +207,7 @@ class Board:
                 "since": epoch(self.since), "last": epoch(self.last), "channel": self.channel,
                 "resting": self.resting, "addition": a is not None, "fault": self.fault,
                 "listening": bool(a and a.on), "csi": bool(a and a.csi), "temp": self.temp,
-                "hot_since": None if self.temp is None else epoch(self._hot),
+                "hot_since": None if self.temp is None else self._hot,
                 "frames_s": self.frames_s}
 
 
