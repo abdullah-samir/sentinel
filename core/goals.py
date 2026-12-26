@@ -36,6 +36,13 @@ class Goal:
     icon: str
     workflow: str
     profile: str
+    without_radio: str = ""      # its description with SENTINEL_RADIO=0
+
+
+def describe(goal: Goal, config=None) -> str:
+    """The text for its card. Without the radio features it must not promise what they do."""
+    off = getattr(config, "radio_enabled", True) is False
+    return goal.without_radio if off and goal.without_radio else goal.description
 
 
 # Ordered: this is the order goal cards are offered in the launcher.
@@ -45,21 +52,28 @@ GOALS: Dict[str, Goal] = {
         description="Discover hosts and services, then match known CVEs with "
                     "exploit/exposure context — the standard security audit. "
                     "Names devices that were heard but did not answer.",
-        icon="shield-search", workflow="vuln_audit", profile="standard"),
+        icon="shield-search", workflow="vuln_audit", profile="standard",
+        without_radio="Discover hosts and services, then match known CVEs with "
+                      "exploit/exposure context — the standard security audit."),
     "watch": Goal(
         key="watch", title="Watch the network",
         description="Listens only: traffic, DNS, certificates, attack alerts, and "
                     "what the radio guard heard since the last scan. "
                     "Nothing is probed, unless you give a scope: then the hosts "
                     "heard in it are scanned too.",
-        icon="eye", workflow="watch", profile="standard"),
+        icon="eye", workflow="watch", profile="standard",
+        without_radio="Listens only: traffic, DNS, certificates and attack alerts. "
+                      "Nothing is probed, unless you give a scope: then the hosts "
+                      "heard in it are scanned too."),
     "wireless": Goal(
         key="wireless", title="Survey wireless",
         description="Observe Wi-Fi access points, clients and nearby radios "
                     "(Kismet + adapter scan + ESP sensor), observe-only. Says how "
                     "well each of them heard, and which of your own devices "
                     "opened a hotspot.",
-        icon="wifi", workflow="wireless_survey", profile="standard"),
+        icon="wifi", workflow="wireless_survey", profile="standard",
+        without_radio="Observe Wi-Fi access points, clients and nearby radios "
+                      "(Kismet + adapter scan + ESP sensor), observe-only."),
     "quick": Goal(
         key="quick", title="Quick look",
         description="Fast recon of the target — live hosts, open ports, basic "
@@ -112,9 +126,9 @@ class Plan:
         }
 
 
-def goals_public() -> List[dict]:
+def goals_public(config=None) -> List[dict]:
     """JSON-friendly goal catalogue for the launcher UI (ordered)."""
-    return [{"key": g.key, "title": g.title, "description": g.description,
+    return [{"key": g.key, "title": g.title, "description": describe(g, config),
              "icon": g.icon, "workflow": g.workflow, "profile": g.profile}
             for g in GOALS.values()]
 
@@ -214,7 +228,7 @@ def resolve_plan(
     if g is None:
         raise ValueError(f"unknown goal: {goal!r}")
     return _build_plan(
-        config, goal_key=g.key, title=g.title, description=g.description,
+        config, goal_key=g.key, title=g.title, description=describe(g, config),
         workflow=g.workflow, chosen_profile=profile or g.profile,
         target=target, scope=scope, readiness=readiness, overrides=overrides,
         missing_note=f"workflow {g.workflow!r} is not available yet — no steps resolved")

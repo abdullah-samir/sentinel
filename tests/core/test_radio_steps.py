@@ -3,7 +3,7 @@
 import pytest
 
 from core.config import Config
-from core.goals import workflow_plan
+from core.goals import GOALS, goals_public, resolve_plan, workflow_plan
 from core.radio import ONLY_RADIO, STEPS
 from core.workflows import depth_for, load_workflows, steps_for
 
@@ -76,3 +76,15 @@ def test_odd_entries_stay_as_they_are(tmp_path):
         "a: 7\nb: {steps: x}\nc: {}\nd: {steps: [blue.jam_check, red.mine]}\n")
     assert load_workflows(Config(root=tmp_path, radio_enabled=False)) == {
         "a": 7, "b": {"steps": "x"}, "c": {}, "d": {"steps": ["red.mine"]}}
+
+
+def test_the_cards_of_the_goals_promise_only_what_runs():
+    on, off = (goals_public(Config(radio_enabled=r)) for r in (True, False))
+    assert [g["description"] for g in on] == [g.description for g in GOALS.values()]
+    said = {g["key"]: g["description"] for g in off}
+    assert not any(w in text for text in said.values() for w in (
+        "radio guard", "did not answer", "how well", "hotspot"))
+    assert said["quick"] == GOALS["quick"].description
+    for goal in ("assess", "watch", "wireless"):
+        plan = resolve_plan(Config(radio_enabled=False), goal)
+        assert plan.description == said[goal] != GOALS[goal].description

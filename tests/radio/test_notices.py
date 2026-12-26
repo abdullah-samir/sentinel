@@ -86,8 +86,9 @@ def test_after_a_pause_it_is_a_new_story(post):
 
 
 @pytest.mark.parametrize("event", [
-    door(level="warn"), {**attack(), "kind": "twin", "level": "warn"}, {**attack(), "level": "note"},
-    {**attack(), "kind": "router_gone"}, {**attack(), "part": "jam", "kind": "jam"},
+    door(level="warn"), {**attack(), "kind": "twin", "level": "warn"},
+    {**attack(), "level": "note"}, {**attack(), "kind": "router_gone"},
+    {**attack(), "part": "jam", "kind": "jam"},
     {**attack(), "part": "motion"}, {**attack(), "part": "guard", "kind": "new_device"},
     {**attack(), "at": "noon"}, {**attack(), "part": ["proof"]}, {}, None, 7])
 def test_everything_else_is_told_to_nobody(post, event):

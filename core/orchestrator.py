@@ -357,8 +357,9 @@ def _empty_run_reason(run, scope) -> str:
     explain why so the report can state it plainly. '' when the run found
     something substantive. A run that asked nobody and only listened did its work when a radio
     really heard for some time, also when there was nothing to report."""
-    steps = {s.get("module") for s in run.stats.get("steps") or () if isinstance(s, dict)}
-    if "red.recon_nmap" not in steps and record.heard({"stats": run.stats}):
+    stats = getattr(run, "stats", None) or {}
+    steps = {s.get("module") for s in stats.get("steps") or () if isinstance(s, dict)}
+    if "red.recon_nmap" not in steps and record.heard({"stats": stats}):
         return ""
     assets = getattr(run, "assets", None) or []
     findings = getattr(run, "findings", None) or []

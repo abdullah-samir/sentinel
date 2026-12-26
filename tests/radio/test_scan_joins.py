@@ -434,7 +434,8 @@ def test_a_planned_scan_waits_for_the_end_of_a_walk_and_says_so_once(workflows):
     plan.walk = "the walk with the box"
     plan.minutes(12)
     said = dict(plan.entry)
-    assert not plan.started and said["last_problem"] == "waited until the walk with the box was over"
+    assert not plan.started
+    assert said["last_problem"] == "waited until the walk with the box was over"
     plan.walk = ""
     plan.minutes(1)
     assert len(plan.started) == 1

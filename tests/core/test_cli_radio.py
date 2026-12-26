@@ -13,7 +13,8 @@ from core.radio.parts import Answer, complete
 FULL = {
     "guard": ({"devices": [{"name": "hall lamp", "ip": "192.0.2.30", "now": True},
                            {"name": "camera", "now": False}],
-               "gaps": [{"words": "The board was silent."}]}, ["hall lamp", "The board was silent."]),
+               "gaps": [{"words": "The board was silent."}]},
+              ["hall lamp", "The board was silent."]),
     "rollcall": ({"missing": [{"name": "plug", "why": "It may be asleep."}]}, ["plug: It may be"]),
     "proof": ({"incidents": [{"title": "Unclear alarm", "when": "14:02", "words": "x"}]},
               ["Unclear alarm: 14:02: x"]),
@@ -70,14 +71,15 @@ def test_a_feature_shows_its_rows(box, capsys, key):
     status, out, _ = run(capsys, word)
     assert status == 0 and out.startswith(f"{NAMES[key]}: H")
     assert all(s in out for s in said) and "camera" not in out
-    for odd in ({}, {k: None for k in more}, {k: 7 for k in more}, {k: [None, 3, {}] for k in more}):
+    for odd in ({}, *({k: junk for k in more} for junk in (None, 7, [None, 3, {}]))):
         box({key: {"state": "ok", "headline": "H", "level": "none", **odd}})
         assert run(capsys, key)[0] == 0
 
 
 @pytest.mark.parametrize("key, view, status", [
     ("jam", {"state": "ok", "level": "bad"}, 1), ("jam", {"state": "learning", "level": "none"}, 0),
-    ("jam", {"state": "waiting", "level": "warn"}, 2), ("guard", {"state": "ok", "level": "warn"}, 1),
+    ("jam", {"state": "waiting", "level": "warn"}, 2),
+    ("guard", {"state": "ok", "level": "warn"}, 1),
     ("doors", {"state": "off", "level": "none"}, 2),
     ("proof", {"state": "unavailable", "level": "warn"}, 2)])
 def test_the_exit_status_of_one_feature(box, capsys, key, view, status):

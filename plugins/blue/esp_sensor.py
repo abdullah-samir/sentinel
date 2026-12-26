@@ -63,8 +63,8 @@ from core.device_kinds import radio_owner, same_device
 from core.esp_link import CommandReply, FrameWindow, Occupancy, Record
 from core.module import Manifest, Module
 from core.oui import hosts_by_mac
-from core.radio import (hearing, history, known as radio_known, proof_words, record, settings as radio_settings,
-                        verdicts)
+from core.radio import (hearing, history, known as radio_known, proof_words, record,
+                        settings as radio_settings, verdicts)
 from core.radio.files import number
 from core.radio.proof_incidents import DISCONNECT, MANY, NAMES, PAUSE, SECOND, Incident
 from core.radio.verdicts import ATTACK, OWN, UNCLEAR
@@ -1182,7 +1182,8 @@ class EspSensor(Module):
                 f"The sensor sent nothing in {window} s. This run says nothing about Wi-Fi "
                 "attacks or the 2.4 GHz band.", got.transport)
 
-        stations, strangers = self._emit_stations(ctx, air)     # before asking which of them are the lab's
+        # before asking which of the access points are the lab's
+        stations, strangers = self._emit_stations(ctx, air)
         lab = _lab_network(ctx)
         self._note_lab_network(ctx, lab)
         said = self._ask_engine(ctx, got, ended)
