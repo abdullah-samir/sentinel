@@ -108,18 +108,18 @@
       scene.points.forEach(function (p) {
         if (p.lit > 0 && p.lit !== lastLit[p.key]) {
           lastLit[p.key] = p.lit;
-          if (!fronts.length || t - fronts[fronts.length - 1].at > 320) fronts.push({ at: t, to: Math.atan2(p.x, p.y) });
+          if (!fronts.length || p.lit - fronts[fronts.length - 1].at > 320) fronts.push({ at: p.lit, to: Math.atan2(p.x, p.y) });
         }
       });
       fronts = fronts.filter(function (f) { return t - f.at < TRAVEL; }).slice(-FRONTS);
     }
     function domes(t) {
-      g.lineWidth = 1.1; g.strokeStyle = D.css(D.BOX);
+      g.lineWidth = 1.4; g.strokeStyle = D.css(D.BOX);
       fronts.forEach(function (f) {
-        var way = (t - f.at) / TRAVEL, r = .05 + 1 * way, left = Math.pow(1 - way, 1.4);
+        var way = Math.max(0, t - f.at) / TRAVEL, r = .05 + 1 * way, left = Math.pow(1 - way, 1.15);
         [0, .42, .84, 1.2].forEach(function (up, i) {                     /* the same dome at four heights */
           var wide = r * Math.cos(up), z = .72 * r * Math.sin(up);
-          g.globalAlpha = .24 * left * (1 - .16 * i); ring(g, 0, 0, z, wide); g.stroke();
+          g.globalAlpha = .42 * left * (1 - .16 * i); ring(g, 0, 0, z, wide); g.stroke();
           g.globalAlpha = .85 * left * (1 - .2 * i); ring(g, 0, 0, z, wide, f.to - .34, f.to + .34); g.stroke();
         });
       });
@@ -128,20 +128,20 @@
 
     /* --- the cloud, as fog that rises from the floor ------------------------------------------------- */
     function column(c) {
-      var i, part, p, r = Math.sqrt(c.rx * c.ry), high = (.2 + .5 * c.heat), a, off;
+      var i, part, p, r = Math.sqrt(c.rx * c.ry), high = .26 + .54 * c.heat, a, off;
       if (c.heat < .01) return;
       p = at(c.x, c.y, 0); g.save(); g.translate(p[0], p[1]); g.scale(1, .55); D.shine(g, D.MOVES, 0, 0, 2 * r * size * p[2], .34 * c.heat); g.restore();
       for (i = 0; i < 11; i++) {
         part = i / 10; a = 2.4 * i + c.flown * (.7 + .07 * i); off = r * (.4 - .16 * part);
         p = at(c.x + off * Math.cos(a), c.y + off * Math.sin(a), high * part);
-        D.shine(g, D.MOVES, p[0], p[1], r * size * (1.25 - .55 * part) * p[2], .25 * c.heat * (1 - .6 * part));
+        D.shine(g, D.MOVES, p[0], p[1], r * size * (1.15 - .4 * part) * p[2], .34 * c.heat * (1 - .5 * part));
       }
       p = at(c.x, c.y, .3 * high); D.shine(g, D.colour(1), p[0], p[1], .7 * r * size, .13 * c.heat);
     }
     function trail() {
       scene.trail.forEach(function (a) {
         var left = 1 - Math.min(1, Math.max(0, a[3]) / 10), p = at(a[0], a[1], .01);
-        g.save(); g.translate(p[0], p[1]); g.scale(1, .55); D.shine(g, D.MOVES, 0, 0, (.05 + .05 * left) * size, .5 * left * Math.min(1, a[2] + .2)); g.restore();
+        g.save(); g.translate(p[0], p[1]); g.scale(1, .55); D.shine(g, D.MOVES, 0, 0, (.05 + .05 * left) * size, .36 * left * Math.min(1, a[2] + .2)); g.restore();
       });
     }
 

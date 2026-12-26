@@ -374,7 +374,7 @@ for (const flag of ["hidden", "disabled"]) Object.defineProperty(Node.prototype,
     if (yes) this.attrs[flag] = ""; else delete this.attrs[flag];
     if (yes && flag === "disabled" && active === this) active = document.body;   // as Chromium does
   } });
-let document, window, body, seen;
+let document, window, body, seen, sensors, phone = null;              // phone: what a window on a phone has besides
 function load(tree) {
   const page = new Node(...tree); streams = []; asked = []; every = []; seen = {};
   body = active = page.querySelector("body");
@@ -384,7 +384,8 @@ function load(tree) {
     getElementById: id => page.all().find(n => n.attrs.id === id) || null,
     querySelector: css => page.querySelector(css),
     querySelectorAll: css => page.querySelectorAll(css) };
-  window = { innerHeight: 900, addEventListener() {},
+  sensors = {};
+  window = { innerHeight: 900, addEventListener: (w, fn) => { sensors[w] = fn; }, ...phone,
     console: { error: (...a) => { throw a[1]; } } };
   const EventSource = class { constructor() { this.on = {}; streams.push(this); }
     addEventListener(w, fn) { this.on[w] = fn; } close() {} };
@@ -604,10 +605,12 @@ def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
     out = in_browser("""
       const el = load(D.page), strips = () => mo(el, "strips").children.map(li => [li.attrs["aria-label"],
         ...li.querySelectorAll("path").map(p => p.attrs.d.split("M").length - 1)]);
-      live(D.view); const out = [strips()];
+      live(D.view); const out = [strips()];          // nothing is made while nobody looks at it
+      mo(el, "hours").hidden = false; el.send("hours"); out.push(strips());
       live({ ...D.view, lines: [D.view.lines[1]] }); out.push(strips());
       live({ ...D.view, lines: [] }); out.push(strips(), mo(el, "strips-none").hidden);
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
+    assert out.pop(0) == []
     assert out[0] == [["Router: movement in 0 of 10 minutes", 50, 10, 0],
                       ["lamp: movement in 2 of 60 minutes", 0, 60, 2]]
     assert out[1] == out[0][1:] and out[2:] == [[], False]
@@ -711,6 +714,31 @@ def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
     assert out[6] == ["2 people", "Walk about as you usually do.", "41", ["Stop"]]
     assert out[7] == "Passed: right in 8 of 10 tests here."
     assert out[8] == ["/api/radio/motion/teach_stop", "{}"], "Stop in the middle of a minute; Close asks nothing"
+
+
+@needs_node
+def test_a_phone_says_by_itself_which_way_it_faces_and_how_many_steps_were_made(section):
+    out = in_browser("""
+      const hand = { matchMedia: q => ({ matches: q.includes("coarse") }), DeviceOrientationEvent: class {}, ondeviceorientationabsolute: null };
+      const said = el => mo(el, "phone").hidden ? "" : mo(el, "phone-words").textContent, out = [];
+      phone = hand; let el = load(D.page); live(D.view); out.push(said(el));                     // came by http
+      phone = { ...hand, isSecureContext: true }; el = load(D.page); mo(el, "pictures").hidden = false; live(D.view); pulse(D.pulse); pass(1); out.push(said(el), asked.length);
+      sensors.deviceorientationabsolute({ absolute: true, alpha: 270 });
+      const swing = z => sensors.devicemotion({ accelerationIncludingGravity: { x: 0, y: 0, z } });
+      for (let i = 0; i < 3; i++) { swing(9.8); clock += 400; swing(13); clock += 100; swing(13); swing(9.5); }
+      pulse(D.pulse); every.forEach(fn => fn()); out.push(asked.at(-1));
+      reply({ ok: false, words: "Not there." }); await settle();
+      const which = mo(el, "phone-which"); out.push(said(el), which.children.map(b => b.textContent));
+      which.children[0].click(); clock += 400; swing(13); pulse(D.pulse); every.forEach(fn => fn()); out.push(asked.at(-1));
+      reply({ ok: true, words: "" }); await settle(); out.push(said(el));
+      const n = asked.length; pulse(D.pulse); every.forEach(fn => fn()); out.push(asked.length - n);        // nothing new to say
+      live(D.off); pass(4); sensors.deviceorientationabsolute({ absolute: true, alpha: 10 }); every.forEach(fn => fn()); out.push(asked.length - n);
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=AGAIN["off"], pulse=pulse("still"))
+    assert out[0].startswith("Open this page by its https address") and out[1:3] == ["", 0]
+    assert out[3] == ["/api/radio/motion/heading", '{"deg":90,"steps":3}']
+    assert out[4].startswith("Which of these is the phone in your hand?") and out[5] == ["Phone 1", "None of them"]
+    assert out[6][1] == '{"deg":90,"steps":1,"key":"p1"}' and out[7].startswith("This phone helps")
+    assert out[8:] == [0, 0], "and nothing at all when the radar is off"
 
 
 @needs_node

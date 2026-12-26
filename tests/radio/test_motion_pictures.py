@@ -163,15 +163,17 @@ def test_the_room_can_be_turned_and_the_devices_turn_with_it():
 
 
 def test_every_row_of_the_waves_is_painted_once():
-    """A row costs 51 short lines. Only new ones are painted, however often the picture is drawn."""
+    """However often the picture is drawn. A row like those before is one stroke; where it differs from
+    them it is brighter, so it has more."""
     out = drawn("""
       const row = "Uz".repeat(26), s = place("waves", { map: { points: [] } }), out = [], rows = Array.from({ length: 200 }, () => row);
-      s.pulse({ shape: flow(500, rows, 100) }); s.go(); out.push(count.stroke > 51 * 40); clear();
+      s.pulse({ shape: flow(500, rows, 100) }); s.go(); out.push(count.stroke); clear();
       for (let i = 0; i < 5; i++) s.go(); out.push(count.stroke || 0); clear();
       s.pulse({ shape: flow(503, rows, 100) }); s.go(); out.push(count.stroke); clear();
       s.pulse({ shape: flow(504, ["", ...rows], 100) }); s.go(); out.push(count.stroke || 0);           // nothing came: a gap
+      clear(); s.pulse({ shape: flow(505, ["Uz".repeat(12) + "zU" + "Uz".repeat(13), ...rows], 100) }); s.go(); out.push(count.stroke);
       return out;""")
-    assert out == [True, 0, 153, 0]
+    assert 60 < out[0] < 120 and out[1:] == [0, 3, 0, 3]
 
 
 def test_without_shapes_the_lanes_show_the_shares_of_all_lines():
