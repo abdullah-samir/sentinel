@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The mathematics of the movement radar, on invented recordings: calm is a score of about 5
-to 20, movement 40 and more. They show that the rules do what they say, not how often the radar
+"""The mathematics of the movement radar, on the only real recording and on invented ones: calm
+is a score of about 5 to 20, movement 40 and more. They show that the rules do what they say, not how often the radar
 is right in a real room. At the end: it makes way for a scan, and has no part in one."""
 from __future__ import annotations
 
@@ -12,13 +12,11 @@ import pytest
 from core import readiness, registry
 from core.config import Config
 from core.radio import motion_math as maths
-from core.radio.motion_math import Hour, Judge, Level, Seconds, learn, second, to_go
+from core.radio.motion_math import Fit, Hour, Judge, Seconds, second
 from core.radio.part_motion import MotionPart
 from core.workflows import load_workflows
 from reporting import radio
 from tests.radio.helpers import Lab, sim
-
-CALM_10 = [10] * maths.LEARN_S
 
 
 def lines(rng, seconds, moving=False, lost=0.0):
@@ -38,8 +36,27 @@ def values(recording):
     return [(value, rssi) for _at, value, rssi in out + seconds.until(int(line[0]) + 1)]
 
 
-def answers(judge, seconds):
-    return [judge.second(value) for value in seconds]
+def answers(judge, seconds, limit=20):
+    return [judge.second(value, limit) for value in seconds]
+
+
+def radar(seconds):
+    """A whole run as the feature has it: ``(answers, limits, fit)``."""
+    fit, judge, told, limits = Fit(), Judge(), [], []
+    for value in seconds:
+        limits.append(fit.limit)
+        told.append(judge.second(value, fit.limit))
+        fit.second(value)
+    return told, limits, fit
+
+
+def pieces(rng, real, seconds, times=1.0):
+    """As long as asked for, out of pieces of eight seconds of a real recording."""
+    out = []
+    while len(out) < seconds:
+        at = rng.randrange(len(real) - 7)
+        out += [times * value for value in real[at:at + 8]]
+    return out[:seconds]
 
 
 # --- one second --------------------------------------------------------------------------
@@ -94,144 +111,145 @@ def test_time_that_goes_back_starts_anew():
     assert seconds.until(51.0) == [(50, 12, -53)]              # without the old line
 
 
-# --- learning ----------------------------------------------------------------------------
-def test_fifty_measured_seconds_are_enough_to_learn_and_fewer_are_not():
-    assert learn(CALM_10[:50] + [None] * 10) == Level(20, 10, None)
-    assert learn(CALM_10[:49] + [None] * 11) == "thin"
-    assert learn([None] * 60) == learn([]) == "thin"
-
-
-def test_the_limit_keeps_a_distance_from_the_highest_calm_second():
-    assert learn([4] * 59 + [6]).limit == 16                   # at least 10 above it
-    assert learn([20] * 59 + [30]).limit == 45                 # or half of it
-    assert learn([0] * 60) == Level(10, 0, None)
-
-
-def test_it_keeps_the_middle_strength():
-    assert learn(CALM_10, [-50, -53, None, -80, -53, -52]).rssi == -53
-
-
-def test_one_high_second_is_noise_up_to_25_and_movement_above():
-    assert isinstance(learn([5] * 59 + [25]), Level)
-    assert learn([5] * 59 + [26]) == "restless"
-
-
-def test_the_highest_limit_is_60():
-    assert learn([40] * 60).limit == 60
-    assert learn([41] * 60) == "restless"
-
-
-def test_it_does_not_learn_while_something_moves():
-    assert learn([10] * 45 + [50] * 15) == "restless"          # somebody comes back
-    assert learn([v for v, _ in values(lines(random.Random(1), 60, True))]) == "restless"
-    assert learn([random.Random(i).randint(100, 160) for i in range(60)]) == "restless"
-
-
+# --- the limit fits itself ------------------------------------------------------------------
 # What the real board said on 26 December 2026, second by second: somebody was about for half a
 # minute, then it was calm.
-REAL = [None, 10, 16, 30, 50, 22, 31, 26, 89, 76, 73, 56, 24, 102, 97, 56, 54, 69, 70, 37, 25, 30, 34,
-        22, 44, 22, 31, 50, 26, 15, 18, 38, 10, 9, 12, 5, 3, 7, 9, 8, 10, 9, 9, 12, 9, 8, 2, 8, 9, 2,
-        10, 2, 18, 13, 8, 9, 12, 9, 6, 3, 8, 8, 4, 6, 4, 6, 7, 8, 0, 8, 10, 11, 10, 8, 5, 6, 7, 6, 7,
-        4, 10, 8, 7, 8, 4, 7, 6, 10, 9, 6, 3, 0, 0, 7, 6, 7, 6, 2, 2, 5]
+ABOUT = [10, 16, 30, 50, 22, 31, 26, 89, 76, 73, 56, 24, 102, 97, 56, 54, 69, 70, 37, 25, 30, 34,
+         22, 44, 22, 31, 50, 26, 15, 18, 38]
+CALM = [10, 9, 12, 5, 3, 7, 9, 8, 10, 9, 9, 12, 9, 8, 2, 8, 9, 2, 10, 2, 18, 13, 8, 9, 12, 9, 6, 3,
+        8, 8, 4, 6, 4, 6, 7, 8, 0, 8, 10, 11, 10, 8, 5, 6, 7, 6, 7, 4, 10, 8, 7, 8, 4, 7, 6, 10, 9,
+        6, 3, 0, 0, 7, 6, 7, 6, 2, 2, 5]
 
 
-def test_it_learns_from_the_first_calm_minute_that_the_real_board_brought():
-    ends = [n for n in range(60, len(REAL) + 1) if isinstance(learn(REAL[n - 60:n]), Level)]
-    assert ends[0] == 92 and REAL[31] == 38                    # a minute after the last movement
-    level = learn(REAL[ends[0] - 60:ends[0]])
-    assert (level.limit, level.usual) == (28, 8)
-    judge = Judge(level.limit)
-    said = [judge.second(value) for value in REAL]
-    assert said.index(True) == 10 and said.index(False) == 41  # ten calm seconds after it
-    assert said[41:] == [False] * len(said[41:])
+def test_it_answers_at_once_on_the_real_two_minutes():
+    told, limits, fit = radar([None, *ABOUT, *CALM])
+    assert told[:4] == [None, None, False, False]              # two quiet seconds, and one higher
+    assert told[4:36] == [True] * 32                           # from the first step to the last
+    assert set(told[36:]) == {False}
+    assert limits[0] == 28 and 18 <= fit.limit <= 30 and fit.known
 
 
-def test_the_countdown_begins_anew_with_every_movement():
-    assert to_go([]) == 60 and to_go([5] * 20) == 40 and to_go([5] * 80) == 0
-    assert to_go([5] * 20 + [80]) == 60 and to_go([5] * 20 + [80] + [5] * 7) == 53
-    assert to_go([90] * 30 + [5] * 10) == 50                   # calm is what the calm ones say
-    assert to_go([5] * 10 + [None] * 5) == 45                  # not measured is not movement
-    for n in range(1, len(REAL) + 1):
-        window = REAL[max(0, n - 60):n]
-        if to_go(window) == 0:
-            assert isinstance(learn(window), Level)
-            break
-    assert n == 92
+def test_a_very_quiet_place_gets_a_low_limit_quickly_and_never_one_below_18():
+    _, limits, fit = radar([0, 2, 1, 0, 8, 3] * 20)
+    assert limits[19] == 28 and limits[40] < 22 and fit.limit <= 20
+    assert radar([0] * 600)[2].limit == 18
 
 
-# --- yes, no, cannot tell ----------------------------------------------------------------
-def test_yes_needs_three_seconds_in_a_row():
-    judge = Judge(20)
-    assert answers(judge, [30, 30, 20, 30, 30]) == [None] * 5  # on the limit is not above it
-    assert judge.second(30) is True
+def test_the_calm_seconds_need_not_be_in_a_row():
+    seconds = pieces(random.Random(1), ABOUT, 400)
+    seconds[::3] = [1] * len(seconds[::3])                     # one of three
+    _, _, fit = radar(seconds)
+    assert fit.limit == 20 and fit.known
 
 
-def test_no_needs_ten_seconds_in_a_row():
-    judge = Judge(20)
-    answers(judge, [30] * 3)
-    assert answers(judge, [10] * 9 + [30] + [10] * 9) == [True] * 19
-    assert judge.second(10) is False
+@pytest.mark.parametrize("times", [.5, 1, 2])
+def test_somebody_who_walks_about_all_the_time_never_becomes_calm(times):
+    for seed in range(5):
+        told, limits, fit = radar(pieces(random.Random(seed), ABOUT, 3600, times))
+        assert max(limits) <= 40 and limits[-1] >= 28
+        assert sum(x is True for x in told[-600:]) > (300 if times < 1 else 590), times
+
+
+def test_the_limit_rises_slowly_in_a_noisy_place_and_not_above_40():
+    seconds = pieces(random.Random(2), CALM, 300) + [35, 33, 37, 34, 36] * 200
+    _, limits, fit = radar(seconds)
+    assert max(limits[:480]) <= 30                             # minutes, not seconds
+    assert max(b - a for a, b in zip(limits, limits[1:])) <= .11 and fit.limit == 40
+
+
+def test_what_was_not_measured_changes_no_limit():
+    fit = Fit()
+    for _ in range(600):
+        fit.second(None)
+    assert fit.limit == 28 and not fit.known and fit.rssi is None
+
+
+def test_it_knows_the_place_after_a_calm_minute_and_not_while_somebody_walks():
+    assert not radar(CALM[:59])[2].known and radar(CALM[:60])[2].known
+    assert not radar(ABOUT * 20)[2].known
+
+
+def test_the_usual_strength_is_the_middle_of_the_last_minutes():
+    fit = Fit()
+    for rssi in [-50, -53, None, -80, -53, -52] * 12:
+        fit.second(10, rssi)
+    assert fit.rssi == -53
+
+
+# --- quiet, movement, cannot tell --------------------------------------------------------
+def test_movement_needs_two_seconds_in_a_row_or_one_far_above_the_limit():
+    assert answers(Judge(), [10, 10, 30, 20, 30, 30]) == [None] + [False] * 4 + [True]
+    assert answers(Judge(), [10, 10, 31]) == [None, False, True]   # on the limit is not above it
+
+
+def test_the_first_quiet_needs_two_seconds_and_a_later_one_five():
+    assert answers(Judge(), [10, 10]) == [None, False]
+    assert answers(Judge(), [30, 30, 10, 10, 10, 10, 30] + [10] * 5) == \
+        [None] + [True] * 10 + [False]
 
 
 def test_a_second_that_was_not_measured_breaks_both_rows():
-    judge = Judge(20)
-    assert answers(judge, [30, 30, None, 30, 30]) == [None] * 5
-    judge = Judge(20)
-    assert answers(judge, [10] * 9 + [None] + [10] * 9) == [None] * 19
+    assert answers(Judge(), [None, 10, None, 10, 10]) == [None] * 4 + [False]
+    assert answers(Judge(), [10, 10, 30, None, 30]) == [None] + [False] * 4
 
 
 @pytest.mark.parametrize("before, answer", [([30] * 3, True), ([10] * 10, False)])
 def test_a_short_hole_keeps_the_answer_and_a_longer_one_ends_it(before, answer):
-    judge = Judge(20)
+    judge = Judge()
     answers(judge, before)
     assert answers(judge, [None, None]) == [answer] * 2
-    assert judge.second(None) is None
-    assert judge.second(10) is None                            # one calm second is no answer
+    assert answers(judge, [None, 10, 10, 90, 90]) == [None] * 5
 
 
 @pytest.mark.parametrize("seconds", [[None, None, 10], [None, None, 90], [90, 90, None]])
 def test_an_answer_does_not_live_on_among_regular_holes(seconds):
-    judge = maths.Judge(20)
-    for _ in range(10):
-        judge.second(10)
-    assert [judge.second(v) for v in seconds * 20][-30:] == [None] * 30
+    judge = Judge()
+    answers(judge, [10] * 10)
+    assert answers(judge, seconds * 20)[-30:] == [None] * 30
 
 
-def test_four_high_lines_in_one_second_change_nothing():
-    """The board looks back over a whole second, so its four lines are one observation."""
-    recording = [(at / 4, 90 if at // 4 == 12 else 10, 5, -53) for at in range(4 * 30)]
-    judge = Judge(20)
-    assert set(answers(judge, [v for v, _ in values(recording)])[9:]) == {False}
+def test_how_much_moves():
+    def much(seconds):
+        judge = Judge()
+        answers(judge, seconds)
+        return judge.much
+    assert not much([10] * 5) and not much([10, 25, 25]) and much([10, 25, 36])
+    assert much([90, 30, 30, 30, 30]) and not much([90] + [30] * 5)
+    assert not much([90] * 3 + [10] * 5)                       # quiet is not much
+
+
+def test_four_high_lines_in_one_second_are_one_observation():
+    """The board looks back over a whole second."""
+    recording = [(at / 4, 25 if at // 4 == 12 else 10, 5, -53) for at in range(4 * 30)]
+    assert set(answers(Judge(), [v for v, _ in values(recording)])[1:]) == {False}
 
 
 # --- whole days and evenings ---------------------------------------------------------------
 def changes_to_yes(rng, bursts_an_hour):
     """One day: calm air scatters around 10; a burst is two seconds, three times as high."""
-    air = [rng.lognormvariate(2.3, .25) for _ in range(60 + 86_400)]
+    air = [rng.lognormvariate(2.3, .25) for _ in range(86_400)]
     for _ in range(24 * bursts_an_hour):
         at = rng.randrange(60, len(air) - 1)
         air[at], air[at + 1] = 3 * air[at], 3 * air[at + 1]
-    told = answers(Judge(learn(air[:60]).limit), air[60:])
+    told = radar(air)[0]
     return sum(now is True and before is not True for before, now in zip([None, *told], told))
 
 
-def test_a_calm_day_has_hardly_a_false_yes():
+def test_a_calm_day_has_hardly_a_false_movement():
     assert changes_to_yes(random.Random(7), 0) <= 1
 
 
-def test_short_bursts_all_day_give_only_a_few():
-    assert changes_to_yes(random.Random(7), 30) <= 15
-
-
 @pytest.mark.parametrize("lost", [0, .1, .5])
-def test_ten_seconds_of_movement_are_noticed_also_when_samples_are_lost(lost):
+def test_five_seconds_of_movement_are_noticed_also_when_samples_are_lost(lost):
     for seed in range(10):
         rng = random.Random(seed)
-        level = learn([v for v, _ in values(lines(rng, 60))])
-        judge = Judge(level.limit)
-        before = answers(judge, [v for v, _ in values(lines(rng, 60, lost=lost))])
-        during = answers(judge, [v for v, _ in values(lines(rng, 10, True, lost))])
-        assert True not in before and True in during
+        fit, judge = Fit(), Judge()
+        for moving, seconds in ((False, 120), (True, 5)):
+            told = []
+            for value, _ in values(lines(rng, seconds, moving, lost)):
+                told.append(judge.second(value, fit.limit))
+                fit.second(value)
+            assert (True in told) == moving
 
 
 # --- the hour ------------------------------------------------------------------------------
@@ -258,7 +276,7 @@ def test_it_pauses_for_a_real_scan_and_goes_on_afterwards(tmp_path):
     lab = Lab(tmp_path, MotionPart, addition=True).run(5)
     lab.engine._running_scan = lambda: readiness.active_run(lab.config)
     assert lab.ask("motion", "on").ok
-    lab.run(100)
+    lab.run(6)
     assert lab.view("motion")["now"] == "still" and lab.board.motion == sim.ROUTER
     with readiness.run_lock(lab.config, "quick_recon", "192.0.2.0/24"):
         lab.run(3)

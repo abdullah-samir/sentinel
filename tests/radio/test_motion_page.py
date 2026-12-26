@@ -21,24 +21,22 @@ STATIC = Path(__file__).resolve().parents[2] / "dashboard" / "static"
 EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
 LEAD = ("An experiment: notices when something moves between the box and your router. "
         "It misses people who sit still or pass by quickly.")
-STEP = "Press the button and step away. You have 20 seconds."
+STEP = "Press the button and walk through the room:"
 HOUR = [None] * 4 + [0] * 10 + [30, 60, 100] + [None] * 8 + [0] * 30 + [5] * 5      # 48 measured
 HOUR_SAID = "Movement in 8 of the 48 minutes it measured. Not measured for 8 minutes."
-WORD = {"away": "Step away", "learning": "Learning", "still": "No movement",
-        "moving": "Movement", "unsure": "Cannot tell", "paused": "Paused"}
-TURNING = ("away", "learning")                  # counting down: no curves yet
+WORD = {"begins": "Listening", "still": "Quiet now", "moving": "Movement now", "unsure": "Cannot tell", "paused": "Paused"}
 
 
 def view(state="off", headline="", why="", level="none", **more):
     return complete({"state": state, "headline": headline, "why": why, "level": level, "at": 5.0,
                      "now": "off", "can": False, "ended": False, "to": "your router", "hour": [],
-                     "place": "", "pinging": False, **more}, 5.0)
+                     "place": "", "pinging": False, "fitted": False, **more}, 5.0)
 
 
 def running(now, **more):
     state, headline, why, level = RUNNING[now]
     return view(state, headline, why.format(to="your router"), level, now=now, pinging=True,
-                **{"hour": [] if now in TURNING else HOUR, **more})
+                **{"hour": HOUR, "fitted": now != "begins", **more})
 
 
 def off(reason):
@@ -65,8 +63,8 @@ VIEWS = {**RUNS, **AGAIN, **NO_BUTTON}
 SERIES = [None] * 20 + [.1] * 30 + [None] * 3 + [.9] * 7
 
 
-def pulse(now, lasts=12, left=None, series=()):
-    return {"now": now, "lasts": lasts, "left": left, "series": list(series)}
+def pulse(now, lasts=12, moved=None, series=(), much=False):
+    return {"now": now, "lasts": lasts, "much": much, "moved": moved, "series": list(series)}
 
 
 class _Motion(_Running):
@@ -133,6 +131,9 @@ def section(site):  # noqa: F811
         assert page.status_code == 200
         tree = _Tree(page.text).root
         [part] = [n for n in find(tree, part="motion")]
+        # the description that every feature has is of the page (tests/radio/test_about.py)
+        part[2] = [n for n in part[2] if n[0] not in ("details", "p") or
+                   n[1].get("class") not in ("r-what", "r-about")]
         return part, tree, page.text
     return get
 
@@ -162,14 +163,15 @@ def test_every_state_is_told_without_a_script(section):
         assert v.get("place", "") in words
         assert ("need JavaScript" in words) == (name not in NO_BUTTON), name
         now = v.get("now", "off")
-        assert ("Last hour" in words) == (now in RUNS and now not in TURNING), name
+        assert ("Last hour" in words) == (now in RUNS), name
+        assert ("Rough so far" in words) == (now == "begins"), name
+        assert ("Fitted to this place." in words) == (now in RUNS and now != "begins"), name
         assert "Last minute" not in words, "that curve comes from the script"
 
 
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
     wanted = {**{n: {"Switch on": True} for n in AGAIN}, **{n: {} for n in NO_BUTTON},
-              **{n: {"Learn again": True, "Switch off": True} for n in RUNS},
-              **{n: {"Switch off": True} for n in TURNING}}
+              **{n: {"Begin anew": True, "Switch off": True} for n in RUNS}}
     assert {name: buttons(section(v)[0]) for name, v in VIEWS.items()} == wanted
 
 
@@ -193,7 +195,7 @@ def test_the_hour_is_drawn_and_told(section):
 
 @pytest.mark.parametrize("now,hour,said", [
     ("still", [None] * 60, "No minute with an answer in the last hour."),
-    # also right after the learning, when the curve above already shows measured seconds
+    # also in the first minute, when the curve above already shows measured seconds
     ("paused", [None] * 60, "No minute with an answer in the last hour."),
     ("still", [None] * 59 + [0], "No movement noticed in the 1 minute it measured."),
     ("still", [None] * 59 + [7], "Movement in the 1 minute it measured."),
@@ -208,8 +210,8 @@ def test_the_sentence_of_the_hour(section, now, hour, said):
 
 
 def test_another_access_point_is_called_by_its_right_name(section):
-    part, _, _ = section(running("away", to="your access point"))
-    assert text(part).count("your access point") == 3 and "your router" not in text(part)
+    part, _, _ = section(running("begins", to="your access point"))
+    assert text(part).count("your access point") == 2 and "your router" not in text(part)
 
 
 def test_a_read_only_page_says_on_or_off_and_no_more(section):
@@ -224,7 +226,7 @@ def test_a_read_only_page_says_on_or_off_and_no_more(section):
             "The radar is off."), name
         [style] = [n for n in part[2] if n[0] == "style"]
         assert style[2] == ["#radio-motion > [data-why]{display:none}"]
-        assert "motion-learn" not in str(part) and not list(find(part, do="on")), name
+        assert "Begin anew" not in str(part) and not list(find(part, do="on")), name
 
 
 def test_no_word_promises_or_counts_what_nobody_measured(section):
@@ -340,7 +342,7 @@ const pass = seconds => {
 };
 const settle = async () => { for (let i = 0; i < 30; i++) await null; };
 const mo = (el, name) => el.querySelector(`[data-mo="${name}"]`);
-const tile = el => ["word", "count", "small"].map(n => mo(el, n).textContent)
+const tile = el => ["word", "small"].map(n => mo(el, n).textContent)
   .concat(mo(el, "tile").className.includes("is-moving"));
 """
 
@@ -377,7 +379,7 @@ def test_the_script_turns_every_state_into_what_the_server_writes(section):
             assert text(part, True) == text(pages[name][0], True), name
             assert set(buttons(part)) == set(buttons(pages[name][0])), name
             assert not any(buttons(part).values()), "with the script they can be pressed"
-            if name in RUNS and name not in TURNING:
+            if name in RUNS:
                 for d in ("hour-bars", "hour-calm", "hour-holes"):
                     assert drawn(part, d) == drawn(pages[name][0], d), (name, d)
 
@@ -392,45 +394,27 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
       pulse(D.pulses[0]); out.push(tile(el));
       document.hidden = true; seen.visibilitychange.forEach(fn => fn()); out.push(tile(el));
       return out;""", page=section(RUNS["still"])[1], pulses=[
-        pulse("still", 119), pulse("still", 120), pulse("still", 3600), pulse("moving", 0),
-        pulse("unsure"), pulse("paused")])
-    reading = ["Reading", "", "", False]
-    assert out == [reading, ["No movement", "", "noticed for 119 s", False],
-                   ["No movement", "", "noticed for 2 min", False],
-                   ["No movement", "", "noticed for over 1 h", False],
-                   ["Movement", "", "for 0 s", True],
-                   ["Cannot tell", "", "no clear answer yet", False],
-                   ["Paused", "", "a scan is running", False],
-                   ["Paused", "", "a scan is running", False], reading, ["", ""],
-                   ["No movement", "", "noticed for 119 s", False], reading]
-
-
-@needs_node
-def test_the_countdown_and_the_end_of_it(section):
-    out = in_browser("""
-      const el = load(D.page), out = [], look = () => out.push([...tile(el).slice(0, 3),
-        ...["away", "learning", "minute", "hour", "learn"].filter(
-          n => !mo(el, n).closest("[hidden]"))]);
-      live(D.away); look();
-      pulse(D.away20); look(); pulse(D.learn60); look(); pulse(D.learn7); look();
-      pulse(D.still); look();                          // the view follows within a second
-      live(D.calm); look(); live(D.ended); look();
-      return out;""", page=section(AGAIN["off"])[1], away=RUNS["away"], calm=RUNS["still"],
-                     away20=pulse("away", 0, 20), learn60=pulse("learning", 0, 60),
-                     learn7=pulse("learning", 53, 7), still=pulse("still", 0, None, SERIES),
-                     ended=AGAIN["restless"])
-    still = ["No movement", "", "noticed for 0 s", "minute", "hour", "learn"]
-    assert out[:6] == [["Reading", "", "", "away"], ["Step away", "20", "seconds", "away"],
-                       ["Learning", "1:00", "to go", "learning"],
-                       ["Learning", "0:07", "to go", "learning"], still, still]
-    assert out[6][3:] == []
+        pulse("still", 5, 119), pulse("still", 5, 120), pulse("still", 5, 3600), pulse("still"),
+        pulse("moving", 0, 0), pulse("moving", 0, 0, much=True), pulse("unsure"),
+        pulse("paused")])
+    reading = ["Reading", "", False]
+    assert out == [reading, ["Quiet now", "last movement 119 s ago", False],
+                   ["Quiet now", "last movement 2 min ago", False],
+                   ["Quiet now", "last movement over 1 h ago", False],
+                   ["Quiet now", "none noticed since it was switched on", False],
+                   ["A little movement", "about as much as a hand, or a shift on a chair", True],
+                   ["Much movement", "about as much as somebody who walks", True],
+                   ["Cannot tell", "no clear answer yet", False],
+                   ["Paused", "a scan is running", False],
+                   ["Paused", "a scan is running", False], reading, ["", ""],
+                   ["Quiet now", "last movement 119 s ago", False], reading]
 
 
 @needs_node
 def test_the_minute_has_gaps_where_nothing_was_measured(section):
     out = in_browser("""
       const el = load(D.page);
-      return D.series.map(s => { pulse({ now: "still", lasts: 1, left: null, series: s });
+      return D.series.map(s => { pulse({ now: "still", lasts: 1, much: false, moved: 1, series: s });
         return ["line", "wash", "holes"].map(n => mo(el, n).getAttribute("d")); });""",
                      page=section(RUNS["still"])[1],
                      series=[SERIES, [None] * 60, [], [.4], ["x", True, -1, 2, None, {}], "no",
@@ -452,7 +436,7 @@ def test_movement_that_does_not_end_gets_other_advice(section):
                          pulse("still"), pulse("moving", 599), pulse("moving", 600)])
     assert out[0] == "" and out[1].startswith("Your hand counts too")
     assert out[2] == ("Not true? Then a fan may be running, or the box was moved: "
-                      "learn again.")
+                      "begin anew.")
 
 
 @needs_node
@@ -467,7 +451,7 @@ def test_the_buttons_ask_only_for_on_and_off_and_wait_for_the_answer(section):
                         document.getElementById("radio-said").textContent);
       }
       return out;""", presses=[(section(AGAIN["off"])[1], "on"),
-                               (section(RUNS["still"])[1], "learn"),
+                               (section(RUNS["still"])[1], "anew"),
                                (section(RUNS["still"])[1], "off")])
     assert out == [[1, [f"/api/radio/motion/{verb}", "{}"], True, False, True, "Not now."]
                    for verb in ("on", "on", "off")]
@@ -491,8 +475,8 @@ def test_the_keyboard_stays_in_the_section(section):
       }
       const el = load(D.presses[0][0]);                // who is elsewhere is left there
       live(D.presses[0][2]); out.push(at());
-      return out;""", presses=[(section(AGAIN["off"])[1], "on", RUNS["away"]),
-                               (section(RUNS["away"])[1], "off", AGAIN["off"]),
+      return out;""", presses=[(section(AGAIN["off"])[1], "on", RUNS["begins"]),
+                               (section(RUNS["begins"])[1], "off", AGAIN["off"]),
                                (section(RUNS["still"])[1], "off", NO_BUTTON["scan"])])
     assert out == [["", "", "tile"], ["", "on", "tile"], ["", "", "on"], ["", "off", "on"],
                    ["", "", "radio-motion"], ["", "off", "radio-motion"], ""]
@@ -503,7 +487,7 @@ def test_nothing_is_written_when_nothing_has_changed(section):
     out = in_browser("""
       const el = load(D.page), n = []; live(D.view); pulse(D.pulse);
       for (const send of [() => pulse(D.pulse), () => live(D.view),
-                          () => pulse({ ...D.pulse, lasts: 13 })]) {
+                          () => pulse({ ...D.pulse, moved: 13 })]) {
         written = []; send(); n.push(written.filter(e => el.contains(e)).map(e => e.dataset.mo)); }
       return n;""", page=section(RUNS["still"])[1], view=RUNS["still"],
                      pulse=pulse("still", 12, None, SERIES))
@@ -516,7 +500,7 @@ def test_a_read_only_page_stays_silent_whatever_arrives(section):
       const el = load(D.page), out = [];
       for (const v of D.views) { live(v); pulse(D.pulse); out.push(el.tree()); }
       return out;""", page=section(AGAIN["off"], readonly=True)[1], pulse=pulse("moving", 5),
-                     views=[RUNS["moving"], AGAIN["restless"], view("ok", now="on"), {}])
+                     views=[RUNS["moving"], AGAIN["overload"], view("ok", now="on"), {}])
     for part, on in zip(out, (True, False, True, False)):
         [said] = find(part, mo="readonly")
         assert text(said).startswith("The radar is on." if on else "The radar is off.")
@@ -530,14 +514,15 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
     out = in_browser("""
       const el = load(D.page), out = [];
       for (const v of D.odd) { live(v); pulse(D.pulse); out.push(el.textContent); }
-      for (const p of [null, {}, { now: 5 }, { now: "off" }, { now: "away", left: "x" },
-                       { now: "still", lasts: "x", series: 7 }]) {
-        live(D.still); pulse(p); out.push(tile(el)[2]); }
+      for (const p of [null, {}, { now: 5 }, { now: "off" }, { now: "begins", lasts: "x" },
+                       { now: "still", moved: "x", series: 7 }]) {
+        live(D.still); pulse(p); out.push(tile(el)[1]); }
       live(D.evil); out.push(mo(el, "place").textContent, mo(el, "place").kids.length);
       return out;""", page=section(RUNS["still"])[1], odd=odd, pulse=pulse("moving"),
                      still=RUNS["still"], evil=blocked("ok", EVIL, EVIL, place=EVIL))
     assert not any(EVIL in words for words in out[:len(odd)])
-    assert out[len(odd):] == ["", "", "", "", "seconds", "noticed for 0 s", EVIL, 1]
+    assert out[len(odd):] == ["", "", "", "", "the first answer comes in a few seconds",
+                               "none noticed since it was switched on", EVIL, 1]
 
 
 def test_the_script_writes_no_html():
@@ -552,10 +537,10 @@ def test_the_page_shows_what_the_real_part_says(tmp_path, section):
     lab = Lab(tmp_path, addition=True).run(40)
     assert buttons(section(lab.view("motion"))[0]) == {"Switch on": True}
     assert lab.ask("motion", "on").ok
-    assert "Step away" in text(section(lab.view("motion"))[0])
-    lab.run(85)
+    assert "Listening" in text(section(lab.view("motion"))[0])
+    lab.run(6)
     part, _, _ = section(json.loads(json.dumps(lab.view("motion"))))
-    assert "No movement" in text(part) and "No minute with an answer" in text(part)
+    assert "Quiet now" in text(part) and "No minute with an answer" in text(part)
     assert lab.ask("motion", "off").ok
     assert STEP in text(section(lab.view("motion"))[0])
 

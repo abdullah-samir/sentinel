@@ -2,11 +2,10 @@
 """The sheet of the movement radar: does something move between the box and its router?
 
 Whoever stands at the panel is the movement. So the answer can be read from across the room: one
-large word, on a card that is filled with cyan while something moves; and large digits while one
-steps away and the radar learns.
+large word, on a card that is filled with cyan while something moves.
 
 The word comes from the quick values, which are at most a few seconds old. Without them the sheet
-says "Reading": an old "No movement" would be a lie.
+says "Reading": an old "Quiet now" would be a lie.
 """
 from __future__ import annotations
 
@@ -21,34 +20,33 @@ from display.model import Model
 from display.pages import Block, Clock, Look
 from display.radio_parts import RadioPart, RadioSheet, radio_part
 
-COUNTING = {"away": 20, "learning": 60}         # how many seconds each of them lasts
-JUDGING = ("still", "moving", "unsure", "paused")
-RUNNING = (*COUNTING, *JUDGING)                 # what "now" can be besides "off"
+RUNNING = ("begins", "still", "moving", "unsure", "paused")     # what "now" can be besides "off"
 
 # The large word, the line below it, and the line below the curve.
-WORDS = {"still": ("No movement", "noticed for {t}", "Sitting still is missed."),
-         "moving": ("Movement", "for {t}", "Your hand counts too."),
+WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
+         "still": ("Quiet now", "moved {t} ago", "Sitting still is missed."),
+         "little": ("Movement", "a little", "Your hand counts too."),
+         "much": ("Movement", "much", "Your hand counts too."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
          "paused": ("Paused", "a scan is running", "It goes on by itself.")}
 READING = ("Reading", "", "It goes on by itself.")
-LONG_S, NOT_TRUE = 600, "Not true? Learn again."
+NEVER = "none noticed yet"                     # nothing has moved since it was switched on
+LONG_S, NOT_TRUE = 600, "Not true? Begin anew."
 
 INTRO = ("An experiment: notices movement between the box and {to}. Put the box down first. Tell "
          "people it is on.")
-COUNTDOWN = {"away": ("Step away", "Keep the way to {to} clear."),
-             "learning": ("Learning", "Nothing should move now. Pets and fans count too.")}
+FITTED = {True: "Fitted to this place.", False: "Rough so far."}
 WITHOUT = "Find it and Reach test work without it."
 READONLY = "This panel is set to read-only."
 SMALL_PRINT = (
     ("limits", "It tells that something moves, not who, where or how many. It misses people who "
      "sit still or pass by quickly."),
     ("alarm", "An experiment, not an alarm system. A pet, a fan or a neighbour counts too."))
-CURVE_IS = ("Above the dashed line for 3 seconds: movement. A gap: not measured. All of it is only "
-            "in memory.")
+CURVE_IS = "Above the dashed line: movement. A gap: not measured."
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
 ROWS = {"on": ("on", "Switch on", "for up to 2 hours", "on", "power"),
-        "learn": ("on", "Learn again", "takes 80 seconds", "learn", "again"),
+        "anew": ("on", "Begin anew", "after moving it", "anew", "again"),
         "off": ("off", "Switch off", "deletes the curve", "off", "power")}
 
 
@@ -74,10 +72,9 @@ class MotionPanel(RadioPart):
             now = pulse["now"]
         else:
             pulse = {}
-        return self._counting(now, v, to, m, pulse) if now in COUNTING else \
-            self._judging(now, v, m, pulse)
+        return self._running(now, v, m, pulse)
 
-    # --- the four layouts -------------------------------------------------------
+    # --- the layouts -------------------------------------------------------
     def _off(self, v: dict, to: str, m: Model, new: bool) -> List[Block]:
         """``new``: nothing is wrong, so it says what the radar is. Else: why it is off."""
         out = [parts.text("what", INTRO.format(to=to))] if new else \
@@ -90,21 +87,16 @@ class MotionPanel(RadioPart):
         return [*out, parts.text("without", WITHOUT), *([parts.text("place", place)] if place
                                                         else [])]
 
-    def _counting(self, now: str, v: dict, to: str, m: Model, pulse: dict) -> List[Block]:
-        word, sentence = COUNTDOWN[now]
-        if v.get("anew") is True:                   # something moved: the engine says what now
-            sentence = str(v.get("why") or sentence)
-        left = number(pulse.get("left"))
-        return [_count(word if pulse else READING[0], left, COUNTING[now]),
-                parts.text("how", sentence.format(to=to)),
-                *_rows(m, self._row(m, "off", "stops learning"))]
-
-    def _judging(self, now: str, v: dict, m: Model, pulse: dict) -> List[Block]:
+    def _running(self, now: str, v: dict, m: Model, pulse: dict) -> List[Block]:
         """Every block keeps its name and its height, whatever the answer is: the hand at the box
         changes it while a row is being held."""
-        word, small, note = WORDS[now] if pulse else READING
-        lasts = number(pulse.get("lasts"), 0)
-        if now == "moving" and lasts >= LONG_S:
+        moves = bool(pulse) and now == "moving"
+        much = "much" if pulse.get("much") is True else "little"
+        word, small, note = WORDS[much if moves else now] if pulse else READING
+        ago = number(pulse.get("moved"))
+        small = NEVER if pulse and now == "still" and ago is None else small.format(
+            t=_lasted(ago or 0))
+        if moves and number(pulse.get("lasts"), 0) >= LONG_S:
             note = NOT_TRUE
         if self.hour:
             values = _sixty(v.get("hour"), 100)
@@ -112,28 +104,28 @@ class MotionPanel(RadioPart):
         else:
             values = _sixty(pulse.get("series"), 1)
         busy = "A scan is running" if now == "paused" else ""
-        return [_word(word, small.format(t=_lasted(lasts)), room=True,
-                      bright=bool(pulse) and now == "moving"),
+        return [_word(word, small, room=True, bright=moves),
                 _curve(values, self.hour, self._turn), parts.text("note", note),
-                *_rows(m, self._row(m, "learn", busy=busy), self._row(m, "off")),
+                *_rows(m, self._row(m, "anew", busy=busy), self._row(m, "off")),
+                parts.text("fitted", FITTED[v.get("fitted") is True]),
                 *_small_print(), parts.text("curve-is", CURVE_IS)]
 
     # --- the keys -----------------------------------------------------------------
     def _turn(self, app) -> None:
         self.hour = not self.hour
 
-    def _row(self, m: Model, name: str, sub: str = "", busy: str = "") -> Block:
-        """``sub``: another line below the title than usual. ``busy``: why it cannot be used now."""
-        verb, title, usual, ok, icon = ROWS[name]
+    def _row(self, m: Model, name: str, busy: str = "") -> Block:
+        """``busy``: why it cannot be used now."""
+        verb, title, sub, ok, icon = ROWS[name]
         if m.job and m.job.what == f"radio {verb}":     # it was held: the answer is on its way
             sub = "One moment"
-        return parts.hold(name, title, about=name, sub=sub or usual, ok=ok, icon=icon, busy=busy,
+        return parts.hold(name, title, about=name, sub=sub, ok=ok, icon=icon, busy=busy,
                           on_ok=lambda app: self.ask(app, verb))
 
 
 class MotionSheet(RadioSheet):
     """Goes back to the top whenever it is made of other blocks. The row that was held may have
-    been further down, and who has stepped away has to see the digits, later the word."""
+    been further down, and who has switched it on has to see the word."""
 
     def __init__(self, part: RadioPart) -> None:
         super().__init__(part)
@@ -178,24 +170,6 @@ def _word(word: str, small: str = "", *, room: bool = False, bright: bool = Fals
         c.text(x0 + w.PAD, y1 - 7, small, width=w.INNER, face="strong",
                colour=BG if bright else DIM)
     return Block("word", 28 + step * (len(lines) - 1) + (15 if small or room else 0), paint)
-
-
-def _count(word: str, left: Optional[float], of: int) -> Block:
-    """The countdown, to be read while one walks away from it. ``left`` None: not known."""
-    digits, share = "", 0.0
-    if left is not None:
-        seconds = int(min(of, max(0, left)))
-        digits = f"{seconds // 60}:{seconds % 60:02d}" if of >= 60 else str(seconds)
-        share = 1 - seconds / of
-
-    def paint(c: Canvas, box, look: Look) -> None:
-        x0, y0, x1, y1 = box
-        w.card(c, box)
-        c.text(x0 + w.PAD, y0 + 18, word, width=w.INNER, face="title", size=17)
-        c.text(x0 + w.PAD, y0 + 54, digits, width=w.INNER, face="title", size=38, colour=CYAN,
-               align="center")
-        w.bar(c, (x0 + w.PAD, y1 - 9, x1 - w.PAD, y1 - 5), share, CYAN)
-    return Block("count", 72, paint)
 
 
 def _curve(values: Sequence[Optional[float]], hour: bool, turn) -> Block:
