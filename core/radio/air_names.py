@@ -44,10 +44,15 @@ def timeline(contents: Dict[str, Any], looks: Looks) -> Tuple[List[Name], List[L
              or not any(_meet(x, y) and _same_place(x, y) for y in ovens)]
     out = [_edges(looks, x) for x in names + _joined(ovens)]
     out = [x for x in _joined(out) if x["to_ms"] - x["from_ms"] >= 2000]
-    band = {"lo": 2400 + looks.heard[0], "hi": 2400 + looks.heard[-1]} if looks.heard else {}
-    full = [[x["from_ms"], x["to_ms"]] for a, b in full
-            for x in [_edges(looks, {"from_ms": a, "to_ms": b, **band})]]
-    return sorted(out, key=lambda x: (x["from_ms"], x["lo"])), full
+    band = {"kind": "full", "lo": 2400 + looks.heard[0], "hi": 2400 + looks.heard[-1]} if looks.heard else {}
+    spans: List[List[int]] = []
+    for a, b in full:
+        x = _edges(looks, {"from_ms": a, "to_ms": b, **band})
+        if spans and x["from_ms"] <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], x["to_ms"])
+        elif x["to_ms"] - x["from_ms"] >= FLICKER:
+            spans.append([x["from_ms"], x["to_ms"]])
+    return sorted(out, key=lambda x: (x["from_ms"], x["lo"])), spans
 
 
 def _meet(x: Name, y: Name) -> bool:
@@ -151,9 +156,9 @@ def _joined(names: Sequence[Name]) -> List[Name]:
 def _its_places(looks: Looks, x: Name, first: int, last: int) -> List[int]:
     """Where to look for it. What jumps over the whole band shows best where nothing else is."""
     places = [n for n in range(x["lo"] - 2400, x["hi"] - 2399) if n in looks.heard]
-    if x.get("kind") == "beacons":
+    if x["kind"] == "beacons":
         return [n for n in places if n in BLE]
-    if x.get("kind") == "hopping":
+    if x["kind"] == "hopping":
         there = [looks.seconds[s] for s in range(first, last + 1) if s in looks.seconds]
         return sorted(places, key=lambda n: sum(s.hits[n] for s in there))[:len(places) // 2]
     return places
@@ -173,9 +178,12 @@ def _edges(looks: Looks, x: Name) -> Name:
     usual = [v for s in range(first, last + 1) if (v := level(s)) is not None]
     if not usual or not places:
         return x
-    calls = x.get("kind") in ("wifi", "beacons") and median(usual) < STRONG
-    need = STILL * median(usual)
-    need, most = (min(need, FAINT), 1.0) if calls else (need, OTHER * median(usual))
+    # the window that is judged still holds rows from after its end: the median would be low
+    level_then = max(usual) if x["kind"] == "full" else median(usual)
+    calls = x["kind"] in ("wifi", "beacons") and level_then < STRONG
+    need, most = STILL * level_then, min(1.0, OTHER * level_then)
+    if calls:
+        need, most = min(need, FAINT), 1.0
     begin = first
     while begin > 0 and need <= (level(begin - 1) or 0) <= most \
             and (calls or first - begin < BACK):

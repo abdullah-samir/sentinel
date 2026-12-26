@@ -187,7 +187,8 @@ def _looked(out: Dict[str, Any]) -> str:
     words = f"The box looked {looked['rate']:g} times a second" if looked["rate"] else \
         "The box looked about once a second"
     if looked["silent"]:
-        words += f", but not for {looked['silent']} of {looked['seconds']} seconds"
+        words += f", but not for {looked['silent']} of {looked['seconds']} seconds" \
+            + ("," if looked["longest_s"] and not out["repeats"] else "")
     if out["repeats"]:
         return f"{words}. Weak and far senders do not show."
     if looked["longest_s"] is None:
