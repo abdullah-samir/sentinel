@@ -224,7 +224,8 @@ def test_nobody_is_called_the_sender_and_nothing_leads_to_the_victim(section):
     part, _, page = section(VIEWS["attack_now"])
     said = text(part)
     assert "in the name of your router" in said and "Sender unknown" in said
-    assert "Find it" not in said and "/radio?find" not in page
+    ours = page.split('id="radio-proof"', 1)[1].split('id="radio-', 1)[0]        # not the others'
+    assert "Find it" not in said and "/radio?find" not in ours
 
 
 def test_the_page_says_what_was_never_tried(section):

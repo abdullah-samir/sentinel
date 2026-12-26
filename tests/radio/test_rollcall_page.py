@@ -393,8 +393,11 @@ for (const [name, attr] of [["className", "class"], ["href", "href"], ["type", "
   Object.defineProperty(El.prototype, name, { get() { return this.attrs[attr] || ""; }, set(v) { this.attrs[attr] = String(v); } });
 class Words { constructor(t) { this.textContent = String(t); this.parentNode = null; } contains(e) { return e === this; } }
 
+let asked = [];
+
 async function visit(page, steps) {
-  const root = new El(...page), timers = [], asked = [], streams = [];
+  asked = [];
+  const root = new El(...page), timers = [], streams = [];
   const window = { addEventListener() {}, innerHeight: 900, console };
   const document = { hidden: false, addEventListener() {}, createElement: t => new El(t), createTextNode: t => new Words(t),
     getElementById: id => root.querySelector('[id="' + id + '"]'), querySelector: w => root.querySelector(w),
