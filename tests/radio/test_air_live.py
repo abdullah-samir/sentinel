@@ -82,14 +82,83 @@ def test_looking_alone_starts_nothing(tmp_path):
     assert not v["active"] and v["labels"] == [] and v["say"] is None and v["ended"] == ""
 
 
-@pytest.mark.parametrize("scene", [{"quiet": True}, {"full": .6}])
-def test_a_row_comes_every_second_in_calm_and_in_busy_air(tmp_path, scene):
-    lab = running(tmp_path, **scene)
+def _asked(lab):
+    return Counter(c for c in lab.board.commands if c.startswith("scan"))
+
+
+def test_it_looks_about_nine_times_a_second_and_makes_a_row_of_every_ten(tmp_path):
+    lab = running(tmp_path)
     lab.watch("air", 60)
-    assert 54 <= sweeps(lab) <= 60
-    assert {c for c in lab.board.commands if c.startswith("scan")} == {"scan 10"}
-    rows = lab.engine.pulses["air"]["rows"]
-    assert 54 <= len(rows) <= 60 and all(len(r) == 84 for r in rows)
+    assert set(_asked(lab)) == {"scan 1"} and 500 <= sweeps(lab) <= 660
+    p = lab.engine.pulses["air"]
+    assert 52 <= len(p["rows"]) <= 60 and all(len(r) == 84 for r in p["rows"])
+    assert p["pace"] == "fast" and p["rate"] == pytest.approx(sweeps(lab) / 60, abs=1.5)
+
+
+def test_when_the_band_is_full_whole_sweeps_say_more_in_the_same_time(tmp_path):
+    """The line needs 0.4 s for a full answer, whether it is about one pass or ten."""
+    lab = running(tmp_path, full=.6)
+    lab.watch("air", 60)
+    assert _asked(lab)["scan 10"] >= 45 and _asked(lab)["scan 1"] <= 20
+    p = lab.engine.pulses["air"]
+    assert len(p["rows"]) >= 45 and "" not in p["rows"] and p["pace"] == "close"
+    assert lab.view("air")["headline"] == "The band is full" and lab.view("air")["pace_note"] == ""
+
+
+def test_the_moving_picture_has_a_row_for_every_tenth_of_a_second(tmp_path):
+    lab = running(tmp_path)
+    lab.watch("air", 20)
+    flow = lab.engine.pulses["air"]["flow"]
+    assert flow["ms"] == 100 and len(flow["rows"]) == 120 and "" not in flow["rows"]
+    assert {len(r) for r in flow["rows"]} == {84} and set("".join(flow["rows"])) <= set("-0AK")
+    assert abs(flow["n"] - lab.steady * 10) <= 2 and lab.engine.quick
+    lab.scan = {"id": "x"}
+    lab.watch("air", 3)                        # nobody listens, and the picture says so
+    now = lab.engine.pulses["air"]["flow"]
+    new = now["n"] - flow["n"]
+    assert 27 <= new <= 30 and now["rows"][:20] == [""] * 20
+    assert now["rows"][new:] == flow["rows"][:120 - new]
+
+
+def test_what_was_told_of_the_moving_picture_never_changes(tmp_path):
+    lab = Lab(tmp_path, AirPart, addition=True)
+    lab.engine.parts["air"].sending = Still()
+    play(lab)
+    lab.run(6)
+    lab.ask("air", "start")
+    told = {"flow": {}, "heard": {}}
+    for p in lab.watch("air", 40):
+        for name, seen in told.items():
+            for i, row in enumerate(p[name]["rows"]):
+                assert seen.setdefault(p[name]["n"] - i, row) == row
+    assert all(len(seen) >= 380 for seen in told.values())
+
+
+def test_the_wifi_heard_is_fine_with_the_addition_and_coarse_without(tmp_path):
+    fine, coarse = (Lab(tmp_path / str(with_it), AirPart, addition=with_it)
+                    for with_it in (True, False))
+    for lab in (fine, coarse):
+        play(lab)
+        lab.run(12)
+        lab.ask("air", "start")
+        lab.watch("air", 32)
+    a, b = (lab.engine.pulses["air"]["heard"] for lab in (fine, coarse))
+    assert a["fine"] and len(a["rows"]) == 300 and a["rows"].count(None) == 0
+    assert len({tuple(r) for r in a["rows"]}) > 20 and a["rows"][0][1] > 0
+    assert fine.board.commands.count("guard quick") == 4
+    assert not b["fine"] and b["rows"][0] == [coarse.engine.board.frames_s, None, 0]
+    assert len({tuple(r) for r in b["rows"]}) <= 7
+
+
+def test_disconnect_frames_are_counted_once(tmp_path):
+    lab = Lab(tmp_path, AirPart, addition=True).run(6)
+    lab.ask("air", "start")
+    lab.watch("air", 3)
+    before = lab.board.kicked
+    lab.air.scene("router_kicks")
+    lab.watch("air", 4)
+    counted = sum(r[2] for r in lab.engine.pulses["air"]["heard"]["rows"] if r)
+    assert 8 <= counted <= 16 and before == 0
 
 
 def test_names_come_after_the_third_judgement_and_not_before(tmp_path):
@@ -136,7 +205,7 @@ def test_a_second_start_joins_and_stop_ends_it_for_everybody(tmp_path):
     lab.watch("air", 16)
     assert lab.ask("air", "start").ok          # somebody else
     lab.watch("air", 4)
-    assert len(lab.engine.pulses["air"]["rows"]) >= 18
+    assert len(lab.engine.pulses["air"]["rows"]) >= 17
     assert lab.view("air")["headline"] == "Nothing strong"
     assert lab.ask("air", "stop").ok
     count = sweeps(lab)
@@ -155,10 +224,11 @@ def test_a_view_with_nothing_new_does_not_change(tmp_path):
     assert dict(lab.view("air"), at=0) == before and lab.engine.turn <= turn + 1
 
 
-def test_the_quick_values_change_with_a_row_and_not_four_times_a_second(tmp_path):
+def test_the_minute_changes_with_a_row_and_not_ten_times_a_second(tmp_path):
     lab = running(tmp_path)
     lab.ask("air", "teach", kind="quiet")
-    seen = [json.dumps(p) for p in lab.watch("air", 20)]
+    seen = [json.dumps([p["rows"], p["start"], p["names_in"], p["example_left"]])
+            for p in lab.watch("air", 20)]
     assert 18 <= len(set(seen)) <= 24 and len(seen) >= 70
 
 
@@ -168,12 +238,12 @@ class ByHand:
     def __init__(self, tmp_path, monkeypatch, **scene):
         self.lab = laboratory(tmp_path)
         self.part = self.lab.engine.parts["air"]
-        self.frame, self.asked = Air(1).frame(**scene), []
+        self.frames, self.asked = {n: Air(1).frame(n, **scene) for n in (1, 10)}, []
         monkeypatch.setattr(self.part.box, "sweep", self.sweep, raising=False)
 
     def sweep(self, passes, done, who):
         self.asked.append(self.lab.steady)
-        done(self.frame, "")
+        done(self.frames[passes], "")
         return True
 
     def pass_time(self, seconds, look=False, step=1.0):
