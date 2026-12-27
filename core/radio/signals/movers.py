@@ -606,6 +606,7 @@ class Movers:
         whole = chance(self.whole[1]) if middle else 1.0
         by_chance = min(1.0, 2 * min(alone, whole))
         self._decide(now, by_chance)
+        out.chance = by_chance
         if self._moving:
             self._sure = max(self._sure * .8, 1 - by_chance)
             out.least, out.sure = 1, self._sure

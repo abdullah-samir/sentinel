@@ -916,6 +916,43 @@ def test_the_least_number_stands_there_as_figures_and_how_sure_by_the_lines(sect
     assert out[4] == [0, True], "nothing of it stays when the quick values stop"
 
 
+def test_the_percentage_stands_beside_its_own_word_and_goes_with_it(section):
+    out = in_browser("""
+      const el = load(D.page), at = n => mo(el, n), out = [];
+      const say = p => { clock += 1000; pulse(p); out.push([at("word").textContent, at("ring").hidden ? null : at("ring-n").textContent + " " + at("ring-of").textContent, at("sure").textContent.slice(0, 40)]); };
+      const waves = { n: 1, ms: 250, rows: [[.9, .5]] }, b = [{ key: "d1", keys: ["d1"], rate: 15, swing: [] }];
+      live({ ...D.view, signals: { state: "on", learned: 100, say: "" } });
+      say({ now: "moving", much: true, waves, sure: { word: 92 }, sure_say: "About 92 % for movement, estimated." });
+      say({ now: "still", moved: 9, waves, sure: { word: 70, still: null }, sure_say: "A walk near these 2 lines would show in about 7 of 10 cases, estimated." });
+      say({ now: "still", moved: 9, waves, still: b, sure: { word: 70, still: 80 } });
+      for (const odd of [null, 7, {}, { word: null }, { word: "92" }, { word: 12 }, { word: 100 }]) say({ now: "moving", waves, sure: odd, sure_say: 7 });
+      say({ now: "unsure", sure: { word: 92 } }); pulse(null); out.push(at("ring").hidden);
+      return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
+    assert out[0] == ["Movement now", "92 % estimated", "About 92 % for movement, estimated. 2 of"]
+    assert out[1] == ["Quiet now", "70 % of walks would show, estimated", "A walk near these 2 lines would show in "]
+    assert out[2][:2] == ["Somebody keeps still", "80 % estimated"]
+    assert all(x[1] is None for x in out[3:11]) and out[3][2].startswith("2 of 2 lines"), out[3:]
+    assert out[-1] is True, "nothing of it stays when the quick values stop"
+
+
+def test_the_table_how_exact_is_there_also_while_it_is_off_and_begins_with_his_own_test(section):
+    from core.radio.motion_sure import CANNOT, KNOWN, PROOF
+    done = {"step": "choose", "what": "", "next": "", "steps": [], "say": "Right in 9 of 10 while somebody walked.",
+            "done": [["walk", 9, 10]], "total": [9, 10]}
+    for v in (RUNS["still"], AGAIN["off"], {**RUNS["still"], "test": done}):
+        [table] = find(section(v)[0], mo="exact")
+        said = text(table)
+        assert all(f"{x.says}{PROOF[x.proof]} {x.right}{x.tried}{x.wrong}" in said for x in KNOWN)
+        assert CANNOT in said and ("Not done yet." in said) == (v.get("test") is None)
+    assert "your own test Right in 9 of 10 while somebody walked." in said
+    out = in_browser("""
+      const el = load(D.page), own = () => mo(el, "exact-own").textContent, out = [own()];
+      live({ ...D.view, test: D.done }); pulse({ now: "still" }); out.push(own());
+      mo(el, "exact-test").click(); out.push(el.dataset.guide); return out;""",
+                     page=section(RUNS["still"])[1], view=RUNS["still"], done=done)
+    assert out == ["Not done yet.", done["say"], "test"]
+
+
 def test_the_page_radio_has_only_a_card_that_leads_here(site):  # noqa: F811
     def card(v, readonly=False):
         site.state.radio, site.state.dash_config.readonly = _Motion(v), readonly

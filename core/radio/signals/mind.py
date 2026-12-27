@@ -67,6 +67,7 @@ class Movement:
     least: int = 0                         # so many move at the same time, at least
     sure: float = 0.0
     groups: List[List[str]] = field(default_factory=list)      # which lines belong to whom
+    chance: float = 1.0                    # by which chance noise alone looks like all of this
 
 
 @dataclass
@@ -173,7 +174,8 @@ class Mind:
                 "still": [{"rate": round(b.rate, 1), "sure": round(b.sure, 2), "lines": b.lines,
                            "swing": [round(x, 3) for x in b.swing]} for b in breaths],
                 "movers": {"least": movement.least, "sure": round(movement.sure, 2),
-                           "groups": movement.groups},
+                           "groups": movement.groups,
+                           "evidence": round(-math.log10(max(movement.chance, 1e-99)), 1)},
                 "least": least, "why": why, "ask": self._ask(now, streams, movement, maybe),
                 "learned": round(max(learned, default=0.0), 2)}
 
@@ -196,7 +198,8 @@ class Mind:
         if not doubted:
             return said
         groups = [g for g in ([k for k in g if k not in doubted] for g in said.groups) if g]
-        return Movement(lines, min(said.least, len(groups)), said.sure if groups else 0.0, groups)
+        return Movement(lines, min(said.least, len(groups)), said.sure if groups else 0.0, groups,
+                        said.chance if groups else 1.0)
 
     def _least(self, now: float, streams: Mapping[str, Stream], movement: Movement,
                breaths: Sequence[Breath]) -> Tuple[int, str]:

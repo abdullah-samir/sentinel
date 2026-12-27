@@ -25,7 +25,7 @@ from core.radio.motion_ask import Answer
 from core.radio.signals.pipe import Row
 from core.radio.signals.worker import Worker
 
-ENOUGH, LEARNED = 10.0, .9                 # waves a second, share of its noise that is known: from
+ENOUGH, LEARNED = 1.4, .9                  # waves a second, share of its noise that is known: from
 #                                            there on the chain is surer of a line than the score
 SCALE = .084                               # a wave that changes by so much of itself: three limits
 DB_FROM, DB_EACH = -60.0, 50 / 99          # what its 0 to 99 for "how much" mean (movers.py)
@@ -163,6 +163,19 @@ class Signals:
     def moving(self) -> bool:
         """Is it sure that something moves? False says nothing: it may only know too little."""
         return bool((self.said.get("movers") or {}).get("least"))
+
+    @property
+    def evidence(self) -> float:
+        """How unlikely it is that noise alone looks like this: 7 is 1 in 10 million."""
+        return (self.said.get("movers") or {}).get("evidence") or 0.0
+
+    def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:
+        """Waves a second, share of its noise that is known, and how small a change it shows (0 to
+        1), of each line that counts."""
+        all_ = self.said.get("lines") or {}
+        return [(x["rate"], x["learned"], x["good"]) for k, x in all_.items()
+                if k in lines and lines[k].counts and lines[k].share is not None
+                and not x["machine"]]
 
     @property
     def least(self) -> int:

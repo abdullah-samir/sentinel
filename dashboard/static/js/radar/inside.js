@@ -9,7 +9,7 @@
   if (!R || !D) return;
   var ASK = 6000, ROWS = 46, SLICES = 52, KEPT = 120, HALF = 500;       /* the box answers for 10 s; rows of the waterfalls; half minutes of the curve */
   var LOW = [10, 19, 33], OVER = [251, 146, 60], VIOLET = [167, 139, 250];
-  var el, f = {}, words, v = {}, now = null, line = "", chosen = false, seen = true, asked = -1e9, wait = [], due = 0, curve = [], falls = {}, ticking = false, all = [];
+  var el, f = {}, words, steps = [], v = {}, quick = {}, drawn = "", now = null, line = "", chosen = false, seen = true, asked = -1e9, wait = [], due = 0, curve = [], falls = {}, ticking = false, all = [];
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -111,6 +111,26 @@
     });
     dashed(p, y - (y - 10) * D.LIMIT, words.limit); foot(p, words.lines, "");
   }
+  /* The last step: how often somebody really walked when the evidence was as strong as this. The dot is now.
+     Along the bottom the evidence, as the figures of "one in so many", closer together where it is strong */
+  function percent() {
+    var e = num(quick.evidence), n = quick.now === "moving" && quick.sure ? num(quick.sure.word) : null, is = [e, n, f["calc-7"].clientWidth].join(), p, high, began, g, top = 80;
+    if (is === drawn) return;                    /* a pulse comes ten times a second */
+    p = paper("calc-7"); if (!p) return;
+    drawn = is;
+    g = p.g; high = p.H - 30;
+    function x(v) { return 50 + (p.W - 62) * Math.sqrt(Math.max(0, Math.min(top, v)) / top); }
+    function y(v) { return 14 + (high - 14) * (100 - v) / 50; }
+    began = x(steps[0][0]);
+    [50, 75, 100].forEach(function (v) { g.strokeStyle = "rgba(126,172,208,.16)"; g.lineWidth = 1; g.beginPath(); g.moveTo(42, y(v)); g.lineTo(p.W - 12, y(v)); g.stroke(); g.fillStyle = D.MUTED; g.textAlign = "right"; g.fillText(v + " %", 36, y(v) + 4); });
+    g.strokeStyle = D.DIM; g.lineWidth = 1.2; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(began, 14); g.lineTo(began, high); g.stroke(); g.setLineDash([]);
+    g.fillStyle = D.DIM; g.textAlign = began > p.W * .5 ? "right" : "left"; g.fillText(words.says, began + (began > p.W * .5 ? -6 : 6), high - 6);
+    g.beginPath(); steps.forEach(function (s, i) { var to = i + 1 < steps.length ? x(steps[i + 1][0]) : p.W - 12; g.lineTo(x(s[0]), y(s[1])); g.lineTo(to, y(s[1])); });
+    g.strokeStyle = D.css(D.MOVES); g.lineWidth = 2.4; g.lineJoin = "round"; g.stroke();
+    if (e !== null) { g.beginPath(); g.arc(x(e), n === null ? high : y(n), 6, 0, 7); g.fillStyle = n === null ? D.MUTED : "#fff"; g.fill(); g.lineWidth = 2; g.strokeStyle = D.css(n === null ? D.BOX : D.MOVES); g.stroke(); }
+    foot(p, words.noise, words.clear);
+    R.text(f["calc-n7"], n === null ? words.quiet : words.percent.replace("{n}", Math.round(n)));
+  }
   function above(x) { x = num(x); return round(x === null ? x : Math.max(0, x)); }              /* calmer than usual is calm */
   function numbers() {
     var e = now.energy || {}, a = now.alike || {}, r = now.rhythm || {}, t = now.together || {}, most = list(r.all).reduce(function (m, x) { return Math.max(m, num(x) || 0); }, 0);
@@ -119,7 +139,8 @@
     R.text(f["calc-n4"], num(a.speed) === null ? "\u2013" : words.step.replace("{n}", round(a.speed)));
     R.text(f["calc-n5"], r.all ? words.of.replace("{a}", round(most)).replace("{b}", round(r.limit, 0)) : "\u2013");
     R.text(f["calc-n6"], num(t.sigmas) === null ? "\u2013" : words.of.replace("{a}", above(t.sigmas)).replace("{b}", round(t.limit)));
-    R.text(f["calc-word"], f.word.textContent);
+    var n = quick.now === "moving" && quick.sure ? num(quick.sure.word) : null;
+    R.text(f["calc-word"], f.word.textContent + (n === null ? "" : ", " + words.percent.replace("{n}", Math.round(n))));
   }
 
   /* --- which line ------------------------------------------------------------------------------------------------ */
@@ -159,7 +180,8 @@
       el = section;
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.calc || !f["calc-1"].getContext) { el = null; return; }
-      words = JSON.parse(f.top.dataset.words).calc;
+      words = JSON.parse(f.top.dataset.words).calc; steps = list(JSON.parse(f.top.dataset.curve || "[]"));
+      f["exact-go"].addEventListener("click", function () { f.exact.open = true; });
       f.calc.addEventListener("toggle", function () { lines(); if (!chosen) take(best()); ask(); });
       f["calc-line"].addEventListener("change", function () { chosen = true; take(f["calc-line"].value); });
       el.addEventListener("calc", function (e) {                        /* from the card of a device */
@@ -171,7 +193,9 @@
     view: function (view) { if (!el) return; v = view; if (f.calc.open) lines(); },
     pulse: function (p) {
       var x = p && p.inside, i, a, b;
-      if (!el || !wanted() || !x || x === now || x.line !== line) return;
+      if (!el || !wanted()) return;
+      if (p && steps.length) { quick = p; percent(); }
+      if (!x || x === now || x.line !== line) return;
       now = x; a = list(x.measured); b = list(x.clean);
       for (i = Math.max(a.length, b.length) - 1; i >= 0; i--) wait.push([a[i], b[i]]);
       wait = wait.slice(-12); wait.n = Math.max(1, wait.length); due = Math.max(due, performance.now());

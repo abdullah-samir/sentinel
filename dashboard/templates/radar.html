@@ -54,14 +54,16 @@
              "carried": "It seems to be carried.", "unknown": "Its direction is not known.",
              "rate": "{n} waves a second.", "rate_1": "About one wave a second."},
   "choice": {"hand": "{n} left out by hand.", "only": "Watch only these ({n})", "hide": "Hide the others", "show": "Show the others"},
-  "rest": "The radar is off",
+  "rest": "The radar is off", "exact": "Not done yet.",
   "sure": {"moving": "{n} of {of} lines tremble", "together": "Only all {of} lines together show it, none by itself", "still": "All {of} lines are calm", "one": "The only line is calm", "none": "No line is measured now",
-           "learns": "It knows {n} % of the noise here", "waves": "{n} waves a second"},
+           "learns": "It knows {n} % of the noise here", "waves": "{n} waves a second",
+           "percent": "{n} %", "moving_": "estimated", "still_": "of walks would show, estimated"},
   "past": {"play": "Play", "pause": "Pause", "ago": "ago", "live": "now", "moved": "Movement", "quiet": "Quiet", "kept": "Somebody kept still", "unknown": "Not known", "paused": "Paused",
            "none": "The last ten minutes will stand here", "goes": "goes on", "trembled": "Near the line to {to}.", "more": " and {n} more", "near": "near the line to {to}"},
   "calc": {"strength": "strength", "phase": "phase", "limit": "limit", "minute": "1 min ago", "now": "now", "later": "later", "breaths": "a minute", "lines": "one bar for each line", "waves": "waves a second",
            "known": "{n} % of its noise is known", "of": "{a}, limit {b}", "step": "about {n} m a second", "other": "Another network", "asks": "The next values come at once",
-           "learns": "It still learns the noise of this line", "few": "Only while something moves,|and on a line with many waves", "slow": "It needs about a minute of this line"},
+           "learns": "It still learns the noise of this line", "few": "Only while something moves,|and on a line with many waves", "slow": "It needs about a minute of this line",
+           "percent": "{n} %, estimated", "quiet": "No movement, so no percentage for it", "says": "from here on: movement", "noise": "like noise", "clear": "not like noise at all"},
   "unturned": "The rings are true, the directions are not known yet.",
   "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
   "list": {"kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network"},
@@ -187,11 +189,12 @@
   </div>
 
   {# --- beside it: the word, and what is known ---------------------------------------------- #}
-  <div class="rd-side" data-mo="top" data-words='{{ words | tojson }}'{{ " hidden" if not runs }}>
+  <div class="rd-side" data-mo="top" data-words='{{ words | tojson }}' data-curve='{{ curve | tojson }}'{{ " hidden" if not runs }}>
     {% set quiet = w.quiet if shown == "still" and w.quiet is string else "" %}
     <div class="mo-tile{{ ' is-moving' if now == 'moving' }}{{ ' is-part' if quiet }}" data-mo="tile" tabindex="-1">
       <b class="r-big" data-mo="word" aria-live="polite">{{ (quiet or words.tile[shown][0]) if runs }}</b>
       <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[shown][1] if now == "unsure" or shown == "nothing" else "when this page was loaded" }}</span>
+      <span class="rd-sure" data-mo="ring" hidden><b data-mo="ring-n"></b><i class="rd-sure-bar"><i data-mo="ring-bar"></i></i><small data-mo="ring-of"></small></span>
       <span class="mo-odd" data-mo="disturbed"{{ " hidden" if not (v.disturbed is string and v.disturbed) }}>{{ v.disturbed if v.disturbed is string }}</span>
     </div>
     <div class="mo-tile rd-then" data-mo="then" hidden><b class="r-big" data-mo="then-word"></b><span class="mo-small" data-mo="then-when"></span><span class="mo-say" data-mo="then-lines"></span></div>
@@ -277,8 +280,31 @@
     {{ step(4, "Alike in time", "Noise forgets at once, a body moves smoothly: so two waves shortly after each other are alike. The quicker this curve falls, the quicker the movement.") }}
     {{ step(5, "The rhythm", "Does something swing slowly and evenly, as a chest does? All lines are searched at every rate. Only a peak above the limit is called a breath.") }}
     {{ step(6, "All lines together", "When several lines change together, that is no chance. The word above is made of the surest line and of all of them together.") }}
+    <li class="rd-last"><h3><i>7</i>From evidence to percent</h3><canvas data-mo="calc-7" aria-hidden="true"></canvas><div><b class="rd-n" data-mo="calc-n7"></b><p>The same evidence was there in recordings, in which somebody noted when he walked. The curve says in how many of 100 such seconds he really did. The dot is now. <a href="#exact" data-mo="exact-go">How exact is it?</a></p></div></li>
   </ol>
   <p class="rd-so">So it says now: <b data-mo="calc-word"></b></p>
+</details>
+
+{# --- how exact is it (core/radio/motion_sure.py): there also while it is off -------------------- #}
+{% set proof = exact.PROOF %}
+{% set trial = v.test if v.test is mapping else {} %}
+<details class="rd-lane" data-mo="exact" id="exact">
+  <summary>How exact is it?<span>What is known about each thing it says, and how that was tried</span></summary>
+  <p class="mo-say rd-marks">{% for k in ("board", "others", "simulated") %}<span class="rd-proof is-{{ k }}">{{ proof[k] }}</span> {{ {"board": "tried on this box", "others": "recordings that others made with the same radio chip", "simulated": "tried with invented rooms and people, so it may be worse here"}[k] }}{{ ". " if loop.last else "; " }}{% endfor %}</p>
+  <table class="rd-exact">
+    <thead><tr><th>It says</th><th>How often it is right</th><th>How that was tried</th><th>What makes it wrong</th></tr></thead>
+    <tbody>
+      <tr class="is-own"><th scope="row">Everything, in this place</th>
+        <td><span class="rd-proof is-here">your own test</span> <span data-mo="exact-own">{{ trial.say if trial.say is string and trial.step == "choose" and trial.total else words.exact }}</span></td>
+        <td>"Test it": the box says what to do, a minute or two for each step. Nothing tells more about this place.
+          <button type="button" class="btn sm" data-mo="exact-test"{{ " hidden" if not runs }} disabled>Test it</button></td>
+        <td>Another place for the box, or other furniture: then test it again.</td></tr>
+{% for x in exact.KNOWN %}
+      <tr><th scope="row">{{ x.says }}</th><td><span class="rd-proof is-{{ x.proof }}">{{ proof[x.proof] }}</span> {{ x.right }}</td><td>{{ x.tried }}</td><td>{{ x.wrong }}</td></tr>
+{% endfor %}
+    </tbody>
+  </table>
+  <p class="mo-say rd-cannot">{{ exact.CANNOT }}</p>
 </details>
 
 <details class="rd-lane" data-mo="hourlane"{{ " hidden" if not runs }}>
@@ -312,6 +338,7 @@
   <p class="r-what">{{ about.what }}</p>
   <dl>
     <dt>How it works</dt><dd>{{ about.how }}</dd>
+    {% if not readonly %}<dt>How exact</dt><dd><a href="#exact">What is known about each thing it says</a></dd>{% endif %}
     <dt>Hardware</dt><dd><ul>{% for h in about.hardware %}<li>{{ h[:1]|upper }}{{ h[1:] }}</li>{% endfor %}</ul></dd>
     <dt>How to use it</dt><dd><ol>{% for step in about.use %}<li>{{ step }}</li>{% endfor %}</ol></dd>
     <dt>Good to know</dt><dd>{{ about.limits }}</dd>

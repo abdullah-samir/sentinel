@@ -70,7 +70,16 @@
     R.clear(f.people);
     while (f.people.children.length < n) f.people.appendChild(R.make("i"));
   }
-  /* How sure: so many lines say the same */
+  /* How sure it is of the large word, in percent (core/radio/motion_sure.py): a number, a bar, what it counts */
+  function ring(p, now) {
+    var of = p && p.sure && typeof p.sure === "object" ? p.sure : {}, n = now === "breath" ? of.still : p && (p.now === "moving" || p.now === "still") ? of.word : null;
+    n = typeof n === "number" && n >= 50 && n <= 99 ? Math.round(n) : null;
+    show(f.ring, n !== null);
+    if (n === null) return;
+    R.text(f["ring-n"], fill(words.sure.percent, { n: n })); R.text(f["ring-of"], now === "still" ? words.sure.still_ : words.sure.moving_);
+    if (f["ring-bar"].style.width !== n + "%") f["ring-bar"].style.width = n + "%";
+  }
+  /* ... and in words, with what the lines say themselves */
   function sure(p) {
     var row = p && p.waves && Array.isArray(p.waves.rows) ? p.waves.rows[0] : null, of = 0, n = 0, said = "", all = p && p.chain && typeof p.chain === "object" ? p.chain : {}, waves = 0;
     (Array.isArray(row) ? row : []).forEach(function (x) { if (typeof x === "number") { of += 1; n += x > LIMIT ? 1 : 0; } });
@@ -78,7 +87,8 @@
     if (p && (p.now === "moving" || p.now === "still")) said = !of ? words.sure.none : p.now === "moving" ? fill(n ? words.sure.moving : words.sure.together, { n: n, of: of }) : n ? fill(words.sure.moving, { n: n, of: of }) : of > 1 ? fill(words.sure.still, { of: of }) : words.sure.one;
     if (said && v.signals && v.signals.state === "learns" && count(v.signals.learned) < 90) said += ". " + fill(words.sure.learns, { n: count(v.signals.learned) });
     if (said && waves) said += ". " + fill(words.sure.waves, { n: waves });
-    R.text(f.sure, said && said + "."); show(f.sure, said); show(f["sure-name"], said);
+    if (said) said = (wordsOf(p.sure_say) ? p.sure_say + " " : "") + said + ".";
+    R.text(f.sure, said); show(f.sure, said); show(f["sure-name"], said);
   }
   /* The swing of who keeps still, as it was measured in the last 20 seconds */
   function breath(b) {
@@ -110,7 +120,7 @@
     /* A pulse comes ten times a second, and most of them change nothing here */
     var still = quick && quick.now === "still" && Array.isArray(quick.still) && quick.still[0] || null;
     var is = quick ? [quick.now, quick.lasts, quick.much, quick.moved, quick.speed, still && Math.round(still.rate)].join() : "", changed = !drawn || drawn[0] !== v;
-    if (quick && Date.now() - told > 450 && has(RUNS, v.now)) { told = Date.now(); sure(quick); breath(still); }
+    if (quick && Date.now() - told > 450 && has(RUNS, v.now)) { told = Date.now(); sure(quick); breath(still); ring(quick, still && !wordsOf(v.disturbed) ? "breath" : quick.now); }
     if (!changed && drawn[1] === is) return;
     drawn = [v, is];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
@@ -127,7 +137,9 @@
     show(f["hint-off"], hint); R.text(f["hint-off"], hint);
 
     show(f.top, runs); show(f.off, runs);
-    R.each([f.anew, f.look, f.teach, f.test, f.beside, f.fitted, f.hour, f.hourlane, f.list], function (e) { show(e, runs); });
+    R.each([f.anew, f.look, f.teach, f.test, f.beside, f.fitted, f.hour, f.hourlane, f.list, f["exact-test"]], function (e) { show(e, runs); });
+    var own = v.test && typeof v.test === "object" && Array.isArray(v.test.total) && v.test.step === "choose" ? wordsOf(v.test.say) : "";
+    if (own || !runs) R.text(f["exact-own"], own || words.exact);
     if (runs) {
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
@@ -141,7 +153,7 @@
       R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);
       facts(p ? p.now : v.now, to);
       figures(p && (p.now === "moving" || p.now === "still") ? v.least : 0);
-      if (!p) { sure(null); breath(null); }
+      if (!p) { sure(null); breath(null); ring(null); }
       if (changed) hour(v.hour);
     }
     if (held && el.contains(held) && held.closest("[hidden]")) focus(held);
@@ -192,4 +204,6 @@
   /* A link from the page Modules leads to the description: open it. */
   function open() { var d = document.getElementById("about-motion"); if (d && location.hash === "#about-motion") { d.open = true; d.scrollIntoView(); } }
   open(); window.addEventListener("hashchange", open);
+  function exact() { var d = document.getElementById("exact"); if (d && location.hash === "#exact") { d.open = true; d.scrollIntoView(); } }
+  exact(); window.addEventListener("hashchange", exact);
 })();

@@ -46,6 +46,7 @@ from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
 from core.radio.motion_signals import Signals
+from core.radio.motion_sure import Sure
 from core.radio.motion_test import STEPS, Said, Trial
 from core.radio.motion_watch import FILE as CHOSEN, Watch
 from core.radio import motion_words as words
@@ -96,6 +97,7 @@ class _Run:
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
     moved: Optional[float] = None                      # the last second with movement
     past: Past = field(default_factory=Past)
+    sure: Sure = field(default_factory=Sure)
     sky: Sky = field(default_factory=Sky)
     beside: Together = field(default_factory=Together)
     carried_off: Moved = field(default_factory=Moved)
@@ -554,6 +556,7 @@ class MotionPart(Part):
             run.judge.sees()                           # before the second is over
         self._picture(run)
         self._show(run, mono, paused)
+        self._how_sure(run)
         self._remember(run)
         self._ask(run, mono, paused)
         self._ask_beam(run, mono)
@@ -743,6 +746,15 @@ class MotionPart(Part):
                 now = "begins"
         if now != run.now:
             run.now, run.since = now, mono
+
+    def _how_sure(self, run: _Run) -> None:
+        """In percent, for what it says now. Without the signal chain nothing is known of that."""
+        signals, sure = self.signals, run.sure
+        now = "" if self._turning(run) or self._disturbed(run) or not signals.said else run.now
+        sure.hear(signals.evidence if signals.said else None, signals.moving)
+        if run.is_due("sure", self.box.mono(), 1.0) or now != sure.now:    # never beside another word
+            sure.second(now, signals.seen_by(run.lines.all),
+                        len(signals.breaths(run.lines.all)), self._least(run), self.trial.results)
 
     def _remember(self, run: _Run) -> None:
         """This second, for who looks back."""
@@ -946,7 +958,8 @@ class MotionPart(Part):
                "using": 0, "waits": 0, "helping": [], "where": "", "places": None, "least": None,
                "people": None, "carried": None, "round": None, "teach": None, "exam": None,
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
-               "speed": None, "signals": None, "test": None, "watch": None}
+               "speed": None, "signals": None, "test": None, "watch": None,
+                "sure": None, "sure_say": ""}
         if run:
             return self._running(run, own, to)
         way = self._in_the_way()
@@ -1003,7 +1016,8 @@ class MotionPart(Part):
             speed=speed, watch=watch, signals={**chain, "say": words.SIGNALS[chain["state"]].format(
                 n=chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
-            teach=self._lessons(run, phones), exam=self._exam())
+            teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
+            sure_say=run.sure.say)
         return self.short(state, why.format(to=to), headline, level, **own)
 
     def _least(self, run: _Run) -> int:
@@ -1136,7 +1150,7 @@ class MotionPart(Part):
 
     def _chain(self, run: _Run) -> dict:
         """What the signal chain hears, twice a second."""
-        signals = self.signals
+        signals, sure = self.signals, run.sure
         left = self.trial.left(run.at) if self.trial.now else None
         return {"still": [{"key": b.keys[0], "keys": b.keys, "rate": b.rate, "sure": b.sure,
                            "swing": b.swing} for b in signals.breaths(run.lines.all)]
@@ -1144,6 +1158,7 @@ class MotionPart(Part):
                 "speed": signals.speed if run.now == "moving" else None,
                 "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
                 "prints": signals.prints, "whose": signals.owners,
+                "sure": dict(sure.said), "sure_say": sure.say, "evidence": sure.evidence,
                 "test": {"left": left[0], "of": left[1]} if left else None}
 
 
