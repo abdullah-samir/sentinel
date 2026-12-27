@@ -216,6 +216,7 @@ def test_every_state_is_told_without_a_script(section):
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
     wanted = {**{n: {"Switch on": True} for n in AGAIN}, **{n: {} for n in NO_BUTTON},
               **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True,
+                      "Use the old simple measure as a backup: off": True,
                       **{b: True for b in ("Near", "Middle", "Far", "Choose lines")},
                       **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
                       **({} if RUNS[n]["watch"]["every"] else {"All lines again": True})}

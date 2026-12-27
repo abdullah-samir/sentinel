@@ -192,7 +192,7 @@ class Lab:
         self.time = START
         self.steady = 100.0                    # the clock that nobody sets
         self.config = config or Config(root=root)
-        if simple:
+        if simple and (not parts or any(p.key == "motion" for p in parts)):
             settings.save(self.config, radar_simple=True)
         self.air = sim.Air(seed)
         self.board = sim.SimBoard(self.air, addition=addition, now=START)

@@ -23,7 +23,7 @@
     if (f.simple && typeof v.simple === "boolean" && f.simple.getAttribute("aria-pressed") !== String(v.simple)) {
       f.simple.setAttribute("aria-pressed", String(v.simple)); R.text(f["simple-is"], v.simple ? "on" : "off");
     }
-    show(f.choice, w); show(f.pickbar, w && picks);
+    show(f.choice, w); show(f.pickbar, w && picks); show(f["simple-row"], RUNS.indexOf(v.now) >= 0);
     if (!w) return;
     part = count(w.on) < count(w.of);
     R.each(f.rings.children, function (b) {

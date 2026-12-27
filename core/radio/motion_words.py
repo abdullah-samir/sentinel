@@ -194,7 +194,7 @@ def tested(trial: Trial) -> str:
 
 
 # --- the choice of lines -----------------------------------------------------------------------
-SIMPLE_ON = "The board's simple score helps out again. That brings more false movement."
+SIMPLE_ON = "The board's simple measure helps out again. That brings more false movement."
 SIMPLE_OFF = "Only the signal processing decides now."
 NOT_SAVED = "That could not be saved."
 # Without the simple score, for as long as nothing can be said:
@@ -205,7 +205,7 @@ NO_CHAIN = {
     "waits": ("The signal processing is not running", "It has stopped and starts again by itself. "
               "Until then nothing is said about movement."),
     "cannot": ("The signal processing is not running", "It does not run on this box. The old "
-               "simple score can be switched on instead, below How it calculates.")}
+               "simple measure can be switched on instead, below How it calculates.")}
 NO_CHOICE = "That is no choice of lines."
 NOTHING_LEFT = "No line is left"
 CHOOSE_ONE = "Choose at least one."

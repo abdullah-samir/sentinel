@@ -164,7 +164,7 @@ PROOF = {"board": "your board", "others": "other boards with this chip",
 KNOWN: Tuple[Known, ...] = (
     Known("Quiet now",
           "In quiet recordings it said movement in 3 to 8 of 100 seconds, with the old simple "
-          "score as a backup in 6 to 12.",
+          "measure as a backup in 6 to 12.",
           "This box by night and early in the morning, 15 minutes in three pieces, played again. "
           "It was not written down who was up.",
           "Somebody who got up or turned in bed may be in these numbers. It says nothing until "

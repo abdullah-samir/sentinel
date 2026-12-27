@@ -286,10 +286,10 @@
   <p class="rd-so">So it says now: <b data-mo="calc-word"></b></p>
 </details>
 
-{# --- may the board's old simple score help out? Off: only the signal processing decides -------- #}
-<div class="rd-simple" data-mo="simple-row">
-  <button type="button" class="btn" data-mo="simple" aria-pressed="{{ 'true' if v.simple is sameas true else 'false' }}" disabled>Use the old simple score as a backup: <b data-mo="simple-is">{{ 'on' if v.simple is sameas true else 'off' }}</b></button>
-  <p>Off: only the signal processing decides, and a line counts as soon as its noise is known. On: the board's simple score helps out for lines that are not known yet or get too few waves. That brings more false movement.</p>
+{# --- may the board's old simple measure help out? Off: only the signal processing decides -------- #}
+<div class="rd-simple" data-mo="simple-row"{{ " hidden" if not runs }}>
+  <button type="button" class="btn" data-mo="simple" aria-pressed="{{ 'true' if v.simple is sameas true else 'false' }}" disabled>Use the old simple measure as a backup: <b data-mo="simple-is">{{ 'on' if v.simple is sameas true else 'off' }}</b></button>
+  <p>Off: only the signal processing decides, and a line counts as soon as its noise is known. On: the board's simple measure helps out for lines that are not known yet or get too few waves. That brings more false movement.</p>
 </div>
 
 {# --- how exact is it (core/radio/motion_sure.py): there also while it is off -------------------- #}
