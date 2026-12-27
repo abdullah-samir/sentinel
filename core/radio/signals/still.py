@@ -26,9 +26,9 @@ chance that was measured on the same line, in the same minute, is handed on.
    do too, and many deaf ones do not hide them.
 6. **Time.** Evidence of windows half a window apart is added up along paths whose rate changes
    slowly (track before detect, by Viterbi's rule). Chance does not come back at the same rate.
-7. **Machine or person.** A pump keeps its rate to a thousandth, breath left to itself
-   wanders. What stays one single sharp line for two minutes, twice, or keeps the same rate to a hundredth for eight,
-   is a machine and is not handed on as a person.
+7. **Machine or person.** A pump keeps its rate to a thousandth, breath left to itself wanders.
+   What stays one single sharp line for two minutes, twice, or keeps the same rate to a hundredth
+   for eight, is a machine and is not handed on as a person.
 
 The best single carrier, which most papers use, the ratio between carriers (SA-WiSense, arXiv
 2507.17623) and the autocorrelation (SMARS) were tried on the same recordings and found much less
