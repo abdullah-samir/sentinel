@@ -393,6 +393,7 @@ class Still:
         self._people: List[_Person] = []
         self._found: List[Breath] = []
         self._next = 0.0
+        self.evidence = _NOTHING                                   # of all lines, for each rate
         self.machines: List[Tuple[float, List[str]]] = []          # rate and lines of each
 
     def look(self, now: float, streams: Mapping[str, Stream],
@@ -423,6 +424,8 @@ class Still:
         found, self.machines = [], []
         for path in self._paths:
             much = path.add(now, together(_lines(looks, people)) if looks else _NOTHING)
+            if not people:
+                self.evidence = much
             p = self._who(now, much, len(people)) if looks else None
             if p is None or people and _flank(p, looks, people):
                 break

@@ -288,6 +288,7 @@ class Chain:
         self.front, self.mind = Front(), Mind()
         self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
         self.lines: Dict[str, Dict[str, Any]] = {}
+        self.asked = ""                    # the line of which somebody wants to see the inside
         self._told: set = set()
 
     def who(self, who: Any) -> None:
@@ -299,14 +300,24 @@ class Chain:
                 self.lines.pop(key, None)
                 self.front.forget(key)
 
-    def look(self, rows: Iterable[Row], now: float) -> Dict[str, Any]:
+    def look(self, rows: Sequence[Row], now: float) -> Dict[str, Any]:
         self._try("front", None, self.front.add, rows)
         streams = self._try("front", {}, self.front.streams, now)
         movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \
             if self.movers else Movement()
         breaths = self._try("still", [], self.still.look, now, streams, movement) \
             if self.still else []
-        return self.mind.put(now, streams, movement, breaths)
+        said = self.mind.put(now, streams, movement, breaths)
+        if self.asked:
+            said["inside"] = self._try("inside", None, self._inside, now, streams, rows)
+        return said
+
+    def _inside(self, now: float, streams: Mapping[str, Stream], rows: Sequence[Row]
+                ) -> Dict[str, Any]:
+        from core.radio.signals.inside import inside               # seldom needed; loads this file
+        key = self.asked
+        return inside(key, now, streams.get(key), [r for r in rows if r.line == key], self.movers,
+                      self.still)
 
     def _try(self, what: str, otherwise: Any, work: Any, *more: Any) -> Any:
         try:

@@ -151,6 +151,10 @@ class Judge:
             self.moving = False
         return self.moving
 
+    def sees(self) -> None:
+        """The signal chain is sure that something moves: nothing has to be counted."""
+        self.moving = True
+
     def _row(self, seconds: int, above: bool) -> bool:
         """Were the last seconds all above the limit, or all not above it?"""
         last = list(self._last)[-seconds:]

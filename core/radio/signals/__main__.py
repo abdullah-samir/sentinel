@@ -44,6 +44,8 @@ def run(source: int, sink: int) -> int:
                     rows.append(got)
                 else:
                     chain.who(got.get("who"))
+                    if isinstance(got.get("inside"), str):
+                        chain.asked = got["inside"]
         if time.monotonic() < due:
             continue
         begin = time.monotonic()

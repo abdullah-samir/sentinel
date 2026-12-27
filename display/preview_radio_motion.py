@@ -8,7 +8,7 @@ import random
 from dataclasses import replace
 from typing import List, Optional
 
-from core.radio.motion_words import DISTURBED, ENDED, HINTS, PAUSED, RUNNING
+from core.radio.motion_words import DISTURBED, ENDED, HINTS, PAUSED, RUNNING, TEST
 from display.model import Job, Model, RadioNow
 from display.pages import Layout
 from display.radio_motion import MotionSheet
@@ -157,6 +157,8 @@ def turns(step: str, angle: float = 0.0, left: int = 0, say: str = "") -> tuple:
             {**pulse("still", 40, 200), "round": quick})
 
 
+BREATH = [{"key": "d1", "keys": ["d1"], "rate": 14.6, "sure": .97, "swing": [0.0] * 80}]
+
 # name: the view and the quick values. The tests go through all of them.
 STATES = {
     "off": (off(), {}),
@@ -167,6 +169,20 @@ STATES = {
     "moving": (running("moving"), pulse("moving", 12, 0, True)),
     "little": (running("moving"), pulse("moving", 3, 1, kind="little")),
     "moving-long": (running("moving"), pulse("moving", 660, 0, True, "restless")),
+    "breath": (running("still", still=[{"key": "d1", "keys": ["d1"], "rate": 15, "near": "lamp"}],
+                       least=1, many="At least 1: one keeps still"),
+               {**pulse("still", 300, 320), "still": BREATH}),
+    "two": (running("moving", least=2, many="At least 2: one moves (walking), one keeps still",
+                    turning_say="Something turns steadily near the line to plug, perhaps a fan. It "
+                    "does not count as movement."),
+            {**pulse("moving", 12, 0, True), "speed": "walk", "still": BREATH}),
+    "test": (running("still", test={"step": "run", "what": "still", "next": "still", "done": [],
+                                    "say": TEST["still"], "total": None}),
+             {**pulse("still", 40, 60), "test": {"left": 44, "of": 60}}),
+    "tested": (running("still", test={
+        "step": "choose", "what": "", "next": "walk", "total": [16, 20], "say": "Right in 10 of 10 in "
+        "the empty room, in 6 of 10 while somebody kept still.",
+        "done": [["alone", 10, 10], ["still", 6, 10]]}), pulse("still", 40, 60)),
     "unsure": (running("unsure"), pulse("unsure", 9, 40)),
     "paused": (running("paused", "scan"),
                pulse("paused", 24, 90)),

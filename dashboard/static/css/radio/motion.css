@@ -89,3 +89,6 @@
   .mo-strips li{grid-template-columns:88px minmax(0,1fr);gap:8px} .mo-hours .mo-ends{padding-left:96px} .mo-hours{padding:12px 10px}
   .mo-dev{grid-template-columns:12px minmax(0,1fr) 54px 88px}}
 @media (prefers-reduced-motion:reduce){#radio-motion *{transition:none!important}}
+/* "Test it": words instead of numbers */
+.mo-tries .mo-num{min-height:62px;align-content:center} .mo-tries .mo-num b{font-size:15px;line-height:1.2}
+@media (max-width:560px){.mo-tries{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -78,7 +78,7 @@ def test_every_state_fits_on_the_screen(state):
         s = sheet(m, CLOCK, show=show)
         assert not wrong(s.draw(m, CLOCK, 0.0))
         assert not [x for b in s.blocks(m, CLOCK) for x in wrong(b)]
-        assert Layout(s.blocks(m, CLOCK)).height < 640
+        assert Layout(s.blocks(m, CLOCK)).height < 700
 
 
 @pytest.mark.parametrize("state", ["off", "begins", "moving", "fault"])

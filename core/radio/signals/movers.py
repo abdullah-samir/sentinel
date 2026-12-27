@@ -473,6 +473,16 @@ ON, OFF, OFF_S = 1e-7, 1e-3, 2.0           # chance: something moves; nothing mo
 STILL_THERE = .5                           # sigmas of the middle look that the long one needs
 SLOW_EVERY = 10.0                          # seconds between two looks for machines
 DB_FROM, DB_TO = -60.0, -10.0              # of the whole wave: 0 and 99 on the picture
+NEEDS, NEEDS_ALL = 4.6, 5.3                # sigmas at which a line, and all together, are sure
+
+
+@dataclass
+class _Seen:
+    """What was decided last about one line, for ``inside.py``."""
+    ratio: float                           # movement beside the noise of the same seconds
+    level: float                           # what it usually is here
+    sigmas: List[Optional[float]]          # of the three looks
+    memory: Optional["Memory"]
 
 
 @dataclass
@@ -483,6 +493,7 @@ class _Line:
     speeds: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=5))
     slow_at: float = -1e9
     how: str = ""
+    seen: Optional[_Seen] = None
 
 
 class Movers:
@@ -492,6 +503,7 @@ class Movers:
         self._lines: Dict[str, _Line] = {}
         self._moving, self._sure = False, 0.0
         self._calm_since: Optional[float] = None
+        self.whole = (0, 0.0)              # lines that were looked at together, and their sigmas
 
     def look(self, now: float, streams: Mapping[str, Stream], who: Mapping[str, Any]) -> Movement:
         for key in [k for k in self._lines if k not in streams]:
@@ -514,7 +526,8 @@ class Movers:
             if z is not None:
                 middle.append(z)
         alone = min((m.chance for m in out.lines.values()), default=1.0) * max(1, len(middle))
-        whole = chance(sum(middle) / math.sqrt(len(middle))) if middle else 1.0
+        self.whole = len(middle), sum(middle) / math.sqrt(len(middle)) if middle else 0.0
+        whole = chance(self.whole[1]) if middle else 1.0
         by_chance = min(1.0, 2 * min(alone, whole))
         self._decide(now, by_chance)
         if self._moving:
@@ -531,6 +544,7 @@ class Movers:
             line.slow_at = s.now
         middle = three[1]
         if middle is None:
+            line.seen = None
             return Moving(), None
         line.usual.add(s.now, middle)
         # Only what is clearly more than the noise can be a machine or have a speed.
@@ -540,6 +554,7 @@ class Movers:
         machine = line.machine.runs(s.now)
         level = line.usual.level(machine, s.learned)
         z = [sigmas(x.ratio / (level + RINGS * x.sway), x.a, x.b) if x else None for x in three]
+        line.seen = _Seen(middle.ratio, level, list(z), memory)
         if z[1] < STILL_THERE:
             z[2] = None                    # it was some seconds ago
         most = max(x for x in z if x is not None)

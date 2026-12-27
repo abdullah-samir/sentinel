@@ -8,9 +8,10 @@ import time
 
 import pytest
 
-from core.radio.signals.pipe import Row, pack
+from core.radio.signals.pipe import Row, pack, pack_say
 from core.radio.signals.worker import AGAIN, END_S, NO_NUMPY, WAIT_MAX, Worker
 
+HELLO = pack_say({"who": {}, "inside": ""})
 ROW = Row(1.0, "d1", "d", -60, 20, 0, bytes(range(104)))
 
 
@@ -53,7 +54,7 @@ def test_it_starts_takes_answers_and_ends(world):
     p = world.made[0]
     assert w.state == "on" and world.env["OPENBLAS_NUM_THREADS"] == "1"
     w.feed([ROW, ROW])
-    assert os.read(p.got, 9999) == pack(ROW) * 2
+    assert os.read(p.got, 9999) == HELLO + pack(ROW) * 2
     os.write(p.says, b'{"at":1}\n{"at":2}\n{"at":3')
     w.turn()
     assert w.answer() == {"at": 2}
@@ -77,7 +78,7 @@ def test_a_full_pipe_never_makes_it_wait_and_no_wave_is_torn(world):
         world.worker.turn()
     os.set_blocking(p.got, False)
     got += os.read(p.got, 1 << 17)
-    assert len(got) > WAIT_MAX and len(got) % len(pack(ROW)) == 0
+    assert len(got) > WAIT_MAX and (len(got) - len(HELLO)) % len(pack(ROW)) == 0
 
 
 def test_it_is_started_again_later_and_later_and_told_who_is_who(world):
@@ -85,7 +86,8 @@ def test_it_is_started_again_later_and_later_and_told_who_is_who(world):
     w.begin()
     w.who({"d1": {"kind": "fixed"}, "d2": {"kind": "phone"}})
     w.who({"d2": None})
-    for wait in AGAIN[:3]:
+    assert len(AGAIN) == 3                                  # and that is all
+    for wait in AGAIN:
         world.made[-1].code = 1
         w.turn()
         assert w.state == "waits"
@@ -97,7 +99,47 @@ def test_it_is_started_again_later_and_later_and_told_who_is_who(world):
         w.turn()
         assert len(world.made) == n + 1 and w.state == "on"
     w.turn()
-    assert b'{"who":{"d1":{"kind":"fixed"}}}' in os.read(world.made[-1].got, 999)
+    assert b'{"who":{"d1":{"kind":"fixed"}},"inside":""}' in os.read(world.made[-1].got, 999)
+
+
+def test_after_three_new_starts_it_stays_down_until_somebody_switches_it_on_again(world):
+    w = world.worker
+    w.begin()
+    for _ in range(6):
+        world.made[-1].code = 1
+        w.turn()
+        world.now += 1000
+        w.turn()
+    assert len(world.made) == 4 and w.state == "cannot"
+    w.end()
+    w.begin()
+    assert w.state == "on" and len(world.made) == 5
+
+
+def test_nothing_of_a_process_is_left_over(world):
+    w = world.worker
+    w.begin()
+    w.end()
+    w.begin()                                               # the old one has not gone yet
+    assert len(world.made) == 1 and w._old is world.made[0]
+    world.made[0].code = 0
+    w.turn()                                                # its code is read: no zombie
+    assert w._old is None and len(world.made) == 2 and w.state == "on"
+
+
+def test_one_line_is_asked_for_its_inside_and_only_when_that_changes(world):
+    w = world.worker
+    w.begin()
+    p = world.made[0]
+    os.read(p.got, 999)
+    w.inside("d1")
+    w.inside("d1")
+    assert os.read(p.got, 999) == pack_say({"inside": "d1"})
+    world.made[0].code = 1
+    w.turn()
+    world.now += AGAIN[0] + 1
+    w.turn()
+    assert b'"inside":"d1"' in os.read(world.made[1].got, 999)
 
 
 def test_without_numpy_it_is_not_tried_again(world):
@@ -129,10 +171,19 @@ def test_the_real_program_answers_and_ends_with_its_pipe():
             worker.turn()
         said = worker.answer()
         assert set(said["lines"]) == {"router", "d1"} and 2.5 < said["at"] < 60
-        assert json.dumps(said) and worker.state == "on"
+        assert json.dumps(said) and worker.state == "on" and "inside" not in said
+        worker.inside("d1")
+        end = time.monotonic() + 60
+        while "inside" not in (worker.answer() or {}) and time.monotonic() < end:
+            worker.feed(rows)
+            time.sleep(.1)
+            worker.turn()
+        inside = worker.answer()["inside"]
+        assert inside["line"] == "d1" and inside["how"] == "d" and len(json.dumps(inside)) < 5000
     finally:
         worker.end()
-    end = time.monotonic() + 20
-    while worker._old.poll() is None and time.monotonic() < end:
+    old, end = worker._old, time.monotonic() + 20
+    while worker._old is not None and time.monotonic() < end:
         time.sleep(.1)
-    assert worker._old.poll() == 0
+        worker.turn()
+    assert worker._old is None and old.returncode == 0

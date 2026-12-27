@@ -1,20 +1,22 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Movement radar: what it says. Plain words, and never more than was measured: a cloud is where
-the waves change, not a person, and who sits still is not noticed."""
+the waves change, not a person, and who keeps still is found only now and then, by his breath."""
 from __future__ import annotations
 
-from typing import Dict, Mapping, Sequence, Tuple
+from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import Spot, angle_of, apart
 from core.radio.motion_people import Exam, Lesson, School
+from core.radio.motion_test import Trial
 
 STARTED = "Switched on."
 ALREADY = "It is on already."
 SCAN = "It begins when the scan has ended."
 NOT_NOW = "That device is not there now."
 FIRST_ON = "Switch the radar on first, and wait until no scan runs."
+NO_TEST = "There is no such step of the test."
 NO_LESSON = "Choose a number of people from 0 to 9, or give the room a name."
 SHORT = "Too little was heard or moved in that minute, so it does not count. Try it again."
 FORGOTTEN = "The examples are deleted."
@@ -123,31 +125,98 @@ def in_room(room: str, said: Exam) -> str:
     return f"In: {room} ({said.words})."
 
 
+# --- what the signal chain hears -------------------------------------------------------------
+SPEED = {"slow": "slowly", "walk": "walking", "quick": "quickly"}
+SIGNALS = {
+    "none": "",
+    "learns": "Movement is seen already. Somebody who keeps still can be found by his breath after "
+              "a calm minute: {n} s more.",
+    "on": "",
+    "waits": "The part that listens for breath has stopped. It starts again by itself.",
+    "cannot": "The part that listens for breath does not run on this box. The rest works without "
+              "it."}
+NO_BREATH = "No breathing found near the lines. Somebody may still be there."
+
+
+def keeps_still(rate: float, near: Line) -> str:
+    return f"Somebody keeps still near the line to {named(near)}, about {rate:.0f} breaths a " \
+           "minute."
+
+
+def turns(near: Sequence[Line]) -> str:
+    """Something that only turns or swings steadily is no movement."""
+    if not near:
+        return ""
+    lines = " and ".join(named(x) for x in near[:2])
+    return f"Something turns steadily near the line{'s' * (len(near) > 1)} to {lines}, perhaps a " \
+           "fan. It does not count as movement."
+
+
+def many(least: int, moves: bool, still: int, phones: int, speed: Optional[str]) -> str:
+    """How many people at least, and from what that is known. One person disturbs many lines at
+    once, so movement in two places is not two people."""
+    if not least:
+        return "Nothing to count now."
+    who = ["one moves" + (f" ({SPEED[speed]})" if speed == "walk" else f" {SPEED[speed]}"
+                          if speed else "")] if moves else []
+    if still and least >= still + moves:
+        who.append("one keeps still" if still == 1 else f"{still} keep still")
+    if phones:
+        who.append("1 phone seems to be carried" if phones == 1 else
+                   f"{phones} phones seem to be carried")
+    return f"At least {least}" + (f": {', '.join(who)}" if who else "")
+
+
+# --- "Test it" -------------------------------------------------------------------------------
+TEST = {
+    "alone": "Everybody leaves the room, and the box stays.",
+    "still": "Sit down a few steps from the box and keep still for two minutes.",
+    "walk": "Walk about in the room as you usually do.",
+    "two": "For two people. Both keep still for a minute. Then one of you walks about, best in the "
+           "next room, and the other one stays seated."}
+TESTED = {"alone": "in the empty room", "still": "while somebody kept still",
+          "walk": "while somebody walked", "two": "at finding two people"}
+TEST_ALL = "Every step is done. Press one to try it again."
+
+
+def test(trial: Trial) -> str:
+    """What to do now, or what came of it."""
+    if trial.now:
+        return TEST[trial.now.what]
+    return " ".join(filter(None, (tested(trial), "" if trial.next else TEST_ALL)))
+
+
+def tested(trial: Trial) -> str:
+    """"Right in 9 of 10 in the empty room, in 10 of 10 while somebody walked."""
+    said = [f"in {r} of {n} {TESTED[what]}" for what, (r, n) in trial.results.items()]
+    return f"Right {', '.join(said)}." if said else ""
+
+
 def side(angle: float) -> str:
     return _SIDES[round(angle / 45) % 8]
 
 
-def _named(x: Line) -> str:
+def named(x: Line) -> str:
     """"lamp (Kitchen)"."""
     name = "the router" if x.key == ROUTER else x.name
     return f"{name} ({x.room})" if x.room else name
 
 
 def direction(clouds: Sequence[Cloud], fixed: Mapping[str, Tuple[Line, Spot]]) -> str:
-    """Where something moves, in one sentence. Left and right only when somebody has turned round
-    with the box; else only near whose line it is."""
+    """Which lines are disturbed most, in one sentence. Left and right only when somebody has turned
+    round with the box. It is said of the lines and not of who moves: walls throw the waves back, so
+    in invented rooms the cloud lay on his side in only 54 to 63 of 100 seconds."""
     known: Dict[str, Tuple[Line, Spot]] = {k: v for k, v in fixed.items() if v[1].known}
     if not known:
         hot = sorted((v[0] for v in fixed.values() if v[0].share and v[0].share > 1 / 3),
                      key=lambda x: -(x.share or 0))[:2]
         # Not "between": what moves elsewhere in the room bends the line, too.
         return f"Near the line{'s' * (len(hot) > 1)} to " \
-               f"{' and '.join(_named(x) for x in hot)}." if hot else ""
+               f"{' and '.join(named(x) for x in hot)}." if hot else ""
     said = []
     for c in clouds:
         angle = angle_of(c.x, c.y)
         x, s = min(known.values(), key=lambda v: apart(angle, angle_of(v[1].x, v[1].y)))
-        near = "" if apart(angle, angle_of(s.x, s.y)) > 30 else f", towards {_named(x)}"
-        said.append("around the box" if (c.x ** 2 + c.y ** 2) ** .5 < .15 else side(angle) + near)
-    text = "; ".join(dict.fromkeys(said))
-    return text[:1].upper() + text[1:] + "."
+        near = "" if apart(angle, angle_of(s.x, s.y)) > 30 else f", towards {named(x)}"
+        said.append("all around the box" if (c.x ** 2 + c.y ** 2) ** .5 < .15 else side(angle) + near)
+    return f"The lines {'; '.join(dict.fromkeys(said))}." if said else ""

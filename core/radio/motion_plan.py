@@ -14,16 +14,20 @@ from __future__ import annotations
 
 import ipaddress
 from pathlib import Path
+from types import MappingProxyType
 from typing import Callable, Dict, List, Mapping, Tuple
 
 from core.oui import mac_key
-from core.radio.motion_ask import ONE_MAX, Wish
+from core.radio.motion_ask import BEAM_MAX, ONE_MAX, Wish
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import apart
 
 FULL, PHONE = 4.0, 2.0                     # pings a second: a line, a phone
 ROUTER_ALONE, ROUTER_AMONG = 20.0, 5.0     # every ping of another device makes it send, too
 PHONES_MAX = .25                           # share of all pings that goes to phones
+WANTED_MAX, WELL = .6, 10.0                # ... and to the lines that the signal chain wants; so
+#                                            many a second leave the others well measured
+PER_PING = 2                               # waves of the router for each ping to it, at least
 TRY_S, REST_S = 20.0, 120.0                # a line that brings nothing after so long rests so long
 WORTH_IT = 3.0                             # samples a second
 TURN_S = 5.0                               # so long one of the waiting ones is tried
@@ -42,9 +46,13 @@ class Turns:
         self.asked: List[str] = []
 
     def share_out(self, lines: Mapping[str, Line], may_ask: Callable[[str], bool], pace: float,
-                  angles: Mapping[str, float], at: float, full: float = FULL) -> List[Wish]:
+                  angles: Mapping[str, float], at: float, full: float = FULL,
+                  wants: Mapping[str, float] = MappingProxyType({}), wide: bool = False
+                  ) -> List[Wish]:
         """Who gets how many pings a second, in the order round the picture. ``angles``: where
-        the devices stand in the picture, by key. ``full``: what one line needs."""
+        the devices stand in the picture, by key. ``full``: what one line needs. ``wants``: lines
+        that the signal chain wants to see more closely, and with how many waves a second.
+        ``wide``: every wave is used, so all lines get as many as the pace allows."""
         router = lines.get(ROUTER)
         ask = [x for x in lines.values() if x.key != ROUTER and x.on and x.ip and may_ask(x.ip)]
         phones = [x for x in ask if x.kind == "phone"]
@@ -55,6 +63,18 @@ class Turns:
         wishes = {x.key: min(PHONE, PHONES_MAX * pace / len(phones)) for x in phones}
         left -= sum(wishes.values())
         room = max(1, int(left // full))
+        here = {x.key for x in fixed}
+        more = [k for k in wants if k in here]
+        if more:                                   # what the others need stays theirs
+            others = len(fixed) - len(more)
+            spare = max(left - WELL * others, min(left - full * others, WANTED_MAX * pace))
+            for i, k in enumerate(more):           # one line with many waves tells more than two
+                rest = full * (len(more) - i - 1)
+                wishes[k] = min(BEAM_MAX, wants[k], max(full, spare - rest))
+                spare -= wishes[k]
+            left -= sum(wishes[k] for k in more)
+            fixed = [x for x in fixed if x.key not in more]
+            room = max(1, int(left // full))
         if len(fixed) > room:                      # one place is for those who wait
             room = max(1, room - 1)
         chosen = self._chosen(fixed, room, at, angles)
@@ -65,10 +85,11 @@ class Turns:
             wishes[waiting[int(at / TURN_S) % len(waiting)].key] = full
         each = min(ONE_MAX, max(full, left / max(1, len(chosen) + bool(waiting))))
         for x in chosen:
-            wishes[x.key] = min(each, 2 * FULL)
+            wishes[x.key] = min(each, ONE_MAX if wide else 2 * FULL)
         self._since = {x.key: self._since.get(x.key, at) for x in chosen}
         if router is not None:
-            wishes[ROUTER] = max(ROUTER_AMONG, ROUTER_ALONE - sum(wishes.values()))
+            wishes[ROUTER] = max(ROUTER_AMONG, ROUTER_ALONE - sum(wishes.values()),
+                                 min(wants.get(ROUTER, 0) / PER_PING, WANTED_MAX * pace))
         self.asked = sorted(wishes, key=lambda k: (angles.get(k, 0.0), k))
         return [(k, lines[k].ip, wishes[k]) for k in self.asked]
 

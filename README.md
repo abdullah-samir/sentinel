@@ -415,8 +415,8 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - Whether an alarm was a real attack, whether something jams, and what is sending has been tried
   only with made-up signals.
 - *Find it* says nearer or farther, never a direction or a distance.
-- The *Movement radar* is an experiment: how often it is right has not been measured. A fan or a pet
-  counts too, and who sits still is not noticed.
+- The *Movement radar* is an experiment: how often it is right has not been measured. A pet counts
+  too, who sits still is found only now and then, and two who walk look like one.
 - **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
   but nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
   restart of the network from the panel, and updating a tool from the Health page, which have only

@@ -37,6 +37,15 @@ STEADY, UNSTEADY = 6, 12                   # dB between its weak and its strong 
 LYING, CARRIED = 5, 9                      # the same in ten seconds: it lies still, is carried
 WAVE_MS, WAVES_KEPT = 250, 240             # the flow of the shares: one minute
 CARRIED_KINDS = frozenset({"phone", "computer"})
+CALM = .7 * EDGE                           # a line that is known to be calm shows no more
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What the signal chain (``motion_signals``) says of a line now."""
+    share: float                           # 0: nothing moves; else on the scale of ``Line.share``
+    knows: bool                            # it is surer than the board's score
+    machine: bool = False                  # something turns steadily there: that is no movement
 
 
 @dataclass
@@ -66,6 +75,8 @@ class Line:
     values: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))  # in limits
     strengths: Deque[int] = field(default_factory=lambda: deque(maxlen=STEADY_S))
     gain: float = 1.0                      # by its most sensitive carriers (motion_shape)
+    chain: Optional[Heard] = None       # what the signal chain says
+    _score: Optional[float] = None         # the share by the board's score alone
 
     @property
     def samples(self) -> float:
@@ -108,14 +119,43 @@ class Line:
         enough = self.samples >= maths.LINE_ENOUGH and (
             wave.score > 0 or self.samples >= maths.BOARD_MIN)
         score = min(1000, round(wave.score * self.gain))
-        self.share = min(1.0, score / self.fit.limit / TOP) if enough else None
+        self._score = min(1.0, score / self.fit.limit / TOP) if enough else None
+        self.share = self._both(self._score)
         return self.seconds.line(at, score, wave.samples, wave.rssi)
 
+    def hears(self, said: Optional[Heard]) -> None:
+        self.chain = said
+        self.share = self._both(self._score)
+
+    def _both(self, share: Optional[float]) -> Optional[float]:
+        """The board's score and the signal chain. Where the chain knows the line it decides: it
+        needs no limit that was learned, and a fan is no movement for it. Where it gets too few
+        waves for that, whichever of the two sees more."""
+        said = self.chain
+        if said is None:
+            return share
+        if said.share:
+            return max(said.share, 0.0 if said.knows else share or 0.0)
+        return min(CALM, share or 0.0) if said.knows else share
+
+    @property
+    def loud(self) -> Optional[float]:
+        """The share that the cloud is made of: by the board's score, except beside a machine.
+        Whether something moves the chain knows better, but where, it does not: in invented rooms
+        with walls that throw the waves back its clouds lay no better, and one person was two of
+        them more often (in 54 of 100 seconds, by the score in 24)."""
+        beside = self.chain is not None and self.chain.machine
+        return self.share if beside or self._score is None else self._score
+
+    def silent(self) -> None:
+        self.share = self._score = self.chain = None
+
     def second(self, value: Optional[float], rssi: Optional[int]) -> None:
-        limit = self.fit.limit
-        self.values.append(None if value is None else value / limit)
-        moving = self.judge.second(value, limit)
-        self.hour.second(None if value is None or moving is None else moving and value > limit)
+        level = self._both(None if value is None else value / self.fit.limit / TOP)
+        level = None if level is None else TOP * level
+        self.values.append(level)
+        moving = self.judge.second(level, 1.0)
+        self.hour.second(None if level is None or moving is None else moving and level > 1)
         self.fit.second(value, rssi)
         if rssi is not None:
             self.strengths.append(rssi)
@@ -346,7 +386,7 @@ class Lines:
         for line in self.all.values():
             out += self._done(line, line.seconds.until(at))
             if at - line.heard > SHOWN_S:
-                line.share = None
+                line.silent()
         return out
 
     @staticmethod
@@ -365,4 +405,4 @@ class Lines:
         return [x for x in self.all.values() if x.counts and x.share is not None]
 
 
-__all__ = ["EDGE", "Line", "Lines", "ROUTER", "TOP"]
+__all__ = ["EDGE", "Heard", "Line", "Lines", "ROUTER", "TOP"]

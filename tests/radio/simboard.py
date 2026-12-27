@@ -249,6 +249,7 @@ class SimBoard:
         self.everybody = True                  # ... of everybody: the newer addition
         self.dropped = 0                       # what the heartbeat says of it
         self.skipped = 0                       # frames that the addition did not look at
+        self.physics = None                    # (address, times) -> its waves, else invented ones
         self.shapes = False                    # it sends the waves themselves also at the slow cable
         self.loses = 0                         # so many parts of the next rosters get lost
         self.ballast = 0                       # bytes by which real air makes an answer longer
@@ -440,9 +441,21 @@ class SimBoard:
             first = [row for row in raws if row[1] in beam][:37]   # ... but first the beams
             rows = [[ago, n, how, dbm, 40, 0, 11, wave_of(place.shape(mac, score))]
                     for _i, n, how, dbm, ago, mac, score in
-                    (first + [row for row in raws if row[1] not in beam])[:50]]
+                    (first + [row for row in raws if row[1] not in beam])[:50]] \
+                if self.physics is None else self._by_physics(raws[:60])
             for i in range(0, len(rows), 2):
                 self.say(t="guard_raw", up=self.uptime, w=rows[i:i + 2])
+
+    def _by_physics(self, raws: List[tuple]) -> List[list]:
+        """The oldest first, as the real board sends them."""
+        rows, by_mac = [], {}
+        for _i, n, how, _dbm, ago, mac, _score in raws:
+            by_mac.setdefault((n, how, mac), []).append(ago)
+        for (n, how, mac), agos in by_mac.items():
+            waves = self.physics(mac, [self.uptime / 1000 - ago / 10_000 for ago in agos])
+            rows += [[ago, n, how, dbm, agc, fft, 11, base64.b64encode(iq).decode()]
+                     for ago, (iq, dbm, agc, fft) in zip(agos, waves)]
+        return sorted(rows, key=lambda row: -row[0])
 
     def _alarm(self, kind: str, mac: str, ssid: str, evidence: str,
                severity: str = "medium") -> None:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 import select
 import socket
 import struct
@@ -33,6 +34,8 @@ log = logging.getLogger("sentinel.radio")
 
 BEGIN, MOST, LEAST = 45, 200, 10           # pings a second, for everybody together
 ONE_MAX = 20                               # ... for one device
+BEAM_MAX = 90                              # ... for one that is to be seen closely for a while
+EARLY_S = .01                              # so much too early or too late a ping may be, by chance
 HOLDS_S = 3.0                              # a plan that nobody renews
 BEAM_S = .25                               # so long the beam stays at one device
 LATE_S = 1.0                               # no answer after so long: it stays away
@@ -62,6 +65,7 @@ class _Row:
     ip: str
     rate: float
     due: float
+    late: float = 0.0                      # seconds by which the next one comes off its time
     less: float = 1.0                      # its own part of the rate: a silent one gets less
     judged: float = 0.0
     last: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))    # ms, None:
@@ -96,7 +100,8 @@ class _Row:
 class Round:
     """Whose turn is it? No clock and no network of its own, so that it can be tested."""
 
-    def __init__(self) -> None:
+    def __init__(self, chance: Callable[[], float] = random.random) -> None:
+        self._chance = chance
         self.rows: Dict[str, _Row] = {}
         self.until = 0.0
         self.beam = ""                     # who is asked now
@@ -111,7 +116,7 @@ class Round:
         """From now on these, in this order (round the picture). Who was there keeps his turn."""
         rows: Dict[str, _Row] = {}
         for i, (key, ip, rate) in enumerate(wishes):
-            rate = min(rate, ONE_MAX)
+            rate = min(rate, BEAM_MAX)
             if rate <= 0:
                 continue
             old = self.rows.get(key)
@@ -144,11 +149,14 @@ class Round:
             return "", self._looks.popleft()
         row = self._in_beam(mono)
         if row is None:
-            due = [r for r in self.rows.values() if r.due <= mono]
+            due = [r for r in self.rows.values() if r.due + r.late <= mono]
             if not due:
                 return None
             row = min(due, key=lambda r: r.due)
-            row.due = max(row.due + 1 / (row.rate * row.less), mono + .5 / row.rate)
+            row.due = max(row.due + 1 / (row.rate * row.less), mono - row.late + .5 / row.rate)
+            # A lamp hums with the mains. Asked at even times, that looks like something slow; at
+            # uneven ones it is noise.
+            row.late = (2 * self._chance() - 1) * min(EARLY_S, .3 / row.rate)
         self._sent(mono)
         return row.key, row.ip
 
@@ -168,7 +176,7 @@ class Round:
 
     def wait(self, mono: float) -> float:
         """Seconds until the next ping, at most a twentieth."""
-        due = min((r.due for r in self.rows.values()), default=mono + 1)
+        due = min((r.due + r.late for r in self.rows.values()), default=mono + 1)
         return max(0.0, min(.05, max(due, self._next) - mono))
 
     # --- what became of them ---------------------------------------------------------

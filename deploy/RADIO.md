@@ -166,9 +166,15 @@ lines become restless, something moves. Switch it on, on any Wi-Fi, and walk abo
 says *Movement now*, how much, and over whose lines. It stays on until you switch it off; a scan pauses
 it.
 
-It is no alarm system. A cloud is where waves change, not a person. It misses who sits still, and a fan
-or a pet counts too. Tell the people there that it is on. *Look round*, *Teach*, the pings, whom it
-leaves alone and what is proven: [`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
+With the newest addition the board also sends the raw waves, and a process of its own looks for more in
+them: somebody who keeps still, by his breath; how quickly somebody goes; a fan, which is no movement.
+It sets every limit by itself, from the noise that it measures where the box stands. *Test it* tells you
+how often it is right there.
+
+It is no alarm system. A cloud is where waves change, not a person. Who keeps still is found only now and
+then, two who walk look like one, and a pet counts too. Nobody's breath is stored. Tell the people there
+that it is on. *Look round*, *Teach*, *Test it*, the pings, whom it leaves alone and what is proven:
+[`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 

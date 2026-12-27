@@ -315,7 +315,7 @@ def test_while_the_jamming_alarm_rings_it_cannot_tell(tmp_path):
 
 
 # --- everything together ---------------------------------------------------------------------
-def test_at_least_so_many_is_the_larger_of_places_and_phones(tmp_path):
+def test_at_least_so_many_is_one_who_moves_or_the_phones_and_never_the_clouds(tmp_path):
     lab = world(tmp_path, "flat", phones=2)
     lab.ask("motion", "on")
     lab.run(70)
@@ -326,9 +326,9 @@ def test_at_least_so_many_is_the_larger_of_places_and_phones(tmp_path):
         lab.run(1)
         v = lab.view("motion")
         if v["now"] == "moving":
-            assert v["least"] == max(v["places"], v["carried"] or 0)
-            seen.append(v["least"])
-    assert max(seen) == 2
+            assert v["least"] == max(1, v["carried"] or 0)       # one person can be two clouds
+            seen.append((v["least"], v["places"]))
+    assert (1, 2) in seen
 
 
 def test_the_shapes_reach_the_picture(tmp_path):

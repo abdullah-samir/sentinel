@@ -17,6 +17,7 @@ reads the board's serial line, never waits for it. That process loads only ``wor
 ``still``    who keeps still: breath
 ``movers``   movement, speed, machines, how many at least
 ``mind``     puts together what these two found, and watches how often chance deceives them
+``inside``   how it calculated on one line, for a page that shows it
 ``worker``   the radar's side: starts the process, hands waves over, takes answers
 ===========  ==================================================================================
 """
