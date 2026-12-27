@@ -341,6 +341,8 @@ static void by_hand(bool ends) {
     radio.stamps = 0;
     t.hear(2, down, 9, 300, 0, false);
     t.hear(1, ack(1), 9, 16); CHECK(t.nobody());
+    t.hear(0, mgmt(11, 7, 100, 7, 1, 6), 11, 300);
+    t.hear(1, ack(100), 9, 16); CHECK(t.nobody(), "it has just talked to another one");
   }
   {
     Try t(ends);                                              // a frame without its wave, and ...

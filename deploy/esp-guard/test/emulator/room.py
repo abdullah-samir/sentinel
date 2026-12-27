@@ -23,8 +23,10 @@ WAVES_MOST = 44 * 1024                     # and that of "guard waves on", given
 # finished program (48). What is measured here is the lowest mark of a task's stack, and in it is
 # also how deep an old writer goes when it waits for the end of a line of ours (up to 84 bytes more
 # than its write alone needs, nothing while the addition is off) and how deep an old reader goes when
-# it wakes our task because a command has come (seen: 68, and 132 with an interrupt just there).
-LOWEST_MARK = 160
+# it wakes our task because a command has come. An interrupt just there adds its own part, with and
+# without us: so one pair of runs can differ by 172, but the lowest marks of many runs differ by 116
+# at most, and the best ones by 128 (ten pairs). That is why several runs are compared.
+LOWEST_MARK = 128
 IN_WIFI_TASK = 350 + 64
 OWN_LEAST = 700                            # what must stay free of our own task's stack
 

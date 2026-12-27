@@ -250,7 +250,10 @@ uint32_t fast_ms;                             // when the Pi last asked for it
 
 // The samples of the Wi-Fi task become ours: often, because only some thirty can wait.
 void take_waves() {
-  if (room && room->talk.all) room->talk.all->gather(ticks(), uptime(), fast && sure);
+  if (!room || !room->talk.all) return;
+  uint64_t up;
+  const uint32_t now = one_moment(ticks, uptime, up);
+  room->talk.all->gather(now, up, fast && sure);
 }
 // Has the old program written nothing for a moment?
 bool calm(uint32_t now) {
@@ -1003,7 +1006,8 @@ uint32_t speak(uint32_t now) {
   const bool talks = what == TALK;
   const bool out = n > 0 && say(port, pace, line, n,
                                 talks ? Talk::patience(room->talk.what) : PATIENCE_MS,
-                                talks && room->talk.is_extra());
+                                talks && room->talk.is_extra(),
+                                talks && room->talk.what == Say::RAW);
   if (!out && !(talks && Talk::may_be_left_out(room->talk.what))) late++;
   switch (what) {
     case STATUS_LINE:
