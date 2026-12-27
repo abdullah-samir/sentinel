@@ -136,6 +136,17 @@ read-only dashboard shows only whether it is on. A pet or somebody behind the wa
 alarm system.
 Tell the people there that it is on.
 
+
+### Only the signal processing decides
+
+The board also reckons a simple score by itself. Since 27 December 2026 it decides nothing any more. A
+line counts as soon as the signal processing knows its noise; until then the page says "Still learning"
+with how far it is. If the processing stops, the page says that, never "Quiet now". The switch "Use the
+old simple score as a backup" below *How it calculates* (`radar_simple` in the radio settings) brings the
+score back for lines that are not known yet or get too few waves. The cloud in the picture is then drawn
+by the score, too: in invented rooms it showed one person as two clouds less often (24 instead of 54 of
+100 seconds).
+
 ## How sure, and how exact
 
 Beside the word stands a percentage. The signal chain knows how unlikely it is that noise alone looks like
@@ -163,7 +174,7 @@ The same table stands on the page, under *How exact is it?*:
 
 | It says | How often it is right | How that was tried | What makes it wrong |
 |---|---|---|---|
-| Quiet now | your board: In quiet recordings it said movement in 2 to 17 of 100 seconds, by the raw waves alone in 0 to 8. | This box by night and early in the morning, about an hour in all, cut in two ways and played again. It was not written down who was up. | Somebody who got up or turned in bed may be in these numbers. While it still learns the noise of a line, or gets too few waves of it, the board's simple measure counts, and it is less exact: in the first minutes empty rooms moved in 28 of 100 seconds. |
+| Quiet now | your board: In quiet recordings it said movement in 3 to 8 of 100 seconds, with the old simple score as a backup in 6 to 12. | This box by night and early in the morning, 15 minutes in three pieces, played again. It was not written down who was up. | Somebody who got up or turned in bed may be in these numbers. It says nothing until it knows the noise of a line: on this box for 17 to 28 seconds, in recordings of others for up to 91. |
 | Movement now | other boards with this chip: Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 seconds. While he only sat, the raw waves never said movement, in empty rooms in 0.4 of 100 looks. | 10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, 1.2 hours, some of them with two sister chips. | Who walks from the first second on is taken for noise. With only 1.5 to 2 waves a second a line saw him in 83 to 87 of 100 seconds, weak ones much less. |
 | How sure, for movement | other boards with this chip: Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 such seconds. | 16 recordings in three rooms that were kept apart when the curve was made. They hold only the strength of the waves, which is half of what this box uses. | Somebody who shifts on his chair counts as not walking. Movement that only the simple measure shows has no percentage. |
 | How often a walk would show, for quiet | other boards with this chip: On lines that hear very clearly 100 of 100 walks showed, on the others 57. | 21 recordings that were kept apart, one line each. 7 of them were clear ones, all with a sister chip. | On a weak line it can be every walk or none, that depends on the place. Your own test says how it is here. |

@@ -85,6 +85,7 @@ class Line:
     strengths: Deque[int] = field(default_factory=lambda: deque(maxlen=STEADY_S))
     gain: float = 1.0                      # by its most sensitive carriers (motion_shape)
     chain: Optional[Heard] = None       # what the signal chain says
+    simple: bool = True                    # may the board's score help out? (settings.radar_simple)
     _score: Optional[float] = None         # the share by the board's score alone
     _other: int = 0                        # seconds in another ring than ``lies``
     _dbm: List[int] = field(default_factory=list)          # of this second, also when it has too few
@@ -164,8 +165,11 @@ class Line:
     def _both(self, share: Optional[float]) -> Optional[float]:
         """The board's score and the signal chain. Where the chain knows the line it decides: it
         needs no limit that was learned, and a fan is no movement for it. Where it gets too few
-        waves for that, whichever of the two sees more."""
+        waves for that, whichever of the two sees more; or, unless the owner wants that help, the
+        line says nothing until the chain knows it."""
         said = self.chain
+        if not self.simple:
+            return said.share if said and (said.share or said.knows) else None
         if said is None:
             return share
         if said.share:
@@ -177,8 +181,9 @@ class Line:
         """The share that the cloud is made of: by the board's score, except beside a machine.
         Whether something moves the chain knows better, but where, it does not: in invented rooms
         with walls that throw the waves back its clouds lay no better, and one person was two of
-        them more often (in 54 of 100 seconds, by the score in 24)."""
-        beside = self.chain is not None and self.chain.machine
+        them more often (in 54 of 100 seconds, by the score in 24). Still, where the score is not
+        wanted it does not draw either."""
+        beside = not self.simple or self.chain is not None and self.chain.machine
         return self.share if beside or self._score is None else self._score
 
     def silent(self) -> None:
@@ -275,6 +280,7 @@ class Lines:
         self.off: set = set()              # idents that somebody has left out by hand
         self.takes: Takes = lambda x: True                         # the choice of lines
         self.own: Optional[int] = None     # the number of the box itself
+        self.simple = True                 # for all lines: ``Line.simple``
         self._maker = maker                # who made a device that no scan has seen
         self._by_number: Dict[int, str] = {}
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
@@ -294,6 +300,7 @@ class Lines:
     def follow(self) -> None:
         """A device has come nearer, or its strength is known now."""
         for x in self.all.values():
+            x.simple = self.simple
             self._take(x)
 
     def _take(self, x: Line) -> None:
@@ -393,7 +400,7 @@ class Lines:
 
     def _router(self, at: float) -> Line:
         line = self.all[ROUTER] = Line(ROUTER, self.bssid.lower(), at, kind="router", point=True,
-                                       heard=at)
+                                       heard=at, simple=self.simple)
         line.on = line.ident not in self.off
         self._take(line)
         return line
@@ -401,7 +408,7 @@ class Lines:
     def _new(self, letter: str, ident: str, at: float) -> Line:
         self._count[letter] += 1
         key = f"{letter}{self._count[letter]}"
-        line = self.all[key] = Line(key, ident, at, heard=at)
+        line = self.all[key] = Line(key, ident, at, heard=at, simple=self.simple)
         return line
 
     @staticmethod
@@ -437,7 +444,7 @@ class Lines:
             line = self.all.get(key)
             if line is None:
                 line = self.all[key] = Line(key, key, at, name="A device", kind="light",
-                                            by_look=True)
+                                            by_look=True, simple=self.simple)
             line.heard, dbm = at, what.get("dbm")
             if dbm is not None:
                 line.rssi = dbm

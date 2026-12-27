@@ -20,6 +20,9 @@
 
   function draw() {
     var w = watch(), part, n;
+    if (f.simple && typeof v.simple === "boolean" && f.simple.getAttribute("aria-pressed") !== String(v.simple)) {
+      f.simple.setAttribute("aria-pressed", String(v.simple)); R.text(f["simple-is"], v.simple ? "on" : "off");
+    }
     show(f.choice, w); show(f.pickbar, w && picks);
     if (!w) return;
     part = count(w.on) < count(w.of);
@@ -72,6 +75,13 @@
       });
       f["pick-go"].addEventListener("click", function () { ask(f["pick-go"], { only: chosen() }, end); });
       f["pick-end"].addEventListener("click", end);
+      if (f.simple) {
+        f.simple.disabled = false;
+        f.simple.addEventListener("click", function () {
+          f.simple.disabled = true;
+          R.ask("motion", "simple", { on: f.simple.getAttribute("aria-pressed") !== "true" }).then(function () { f.simple.disabled = false; });
+        });
+      }
       el.addEventListener("pick", function (e) {
         if (!picks) return;
         if (picks[e.detail]) delete picks[e.detail]; else picks[e.detail] = true;

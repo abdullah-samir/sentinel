@@ -676,6 +676,17 @@ def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(secti
 
 
 @needs_node
+def test_the_old_simple_score_is_a_switch_that_is_off(section):
+    out = in_browser(BAR + """
+      const b = at("simple"), on = () => b.getAttribute("aria-pressed") + " " + at("simple-is").textContent;
+      live({ ...D.still, simple: false }); out.push(on(), b.disabled);
+      b.click(); out.push(asked.at(-1), b.disabled); reply({ ok: true, words: "" }); await settle(); out.push(b.disabled);
+      live({ ...D.still, simple: true }); out.push(on()); b.click(); out.push(asked.at(-1)[1]);
+      return out;""", page=section(RUNS["still"])[1], still=RUNS["still"])
+    assert out == ["false off", False, ["/api/radio/motion/simple", '{"on":true}'], True, False, "true on", '{"on":false}']
+
+
+@needs_node
 def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(section):
     out = in_browser(BAR + """
       const rows = () => at("devices").children.map(li => [li.children[0].textContent, li.querySelector("button").hidden ? "" : li.querySelector("button").textContent, li.className.includes("is-picked")]);

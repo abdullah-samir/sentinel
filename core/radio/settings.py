@@ -28,6 +28,9 @@ class Settings:
     find_ping: bool = True          # ask a quiet device to speak while Find it looks for it
     keep_days: int = 7              # how long the history is kept
     quiet_hours: str = ""           # "22:00-07:00": no notification then
+    # The movement radar: may the board's simple score help out where the signal processing cannot
+    # judge a line yet? That brings more false movement.
+    radar_simple: bool = False
     # What the owner has answered to "is this access point yours?": addresses
     mine: Tuple[str, ...] = ()
     not_mine: Tuple[str, ...] = ()

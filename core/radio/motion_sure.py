@@ -163,13 +163,13 @@ PROOF = {"board": "your board", "others": "other boards with this chip",
          "simulated": "simulated only"}
 KNOWN: Tuple[Known, ...] = (
     Known("Quiet now",
-          "In quiet recordings it said movement in 2 to 17 of 100 seconds, by the raw waves alone "
-          "in 0 to 8.",
-          "This box by night and early in the morning, about an hour in all, cut in two ways and "
-          "played again. It was not written down who was up.",
-          "Somebody who got up or turned in bed may be in these numbers. While it still learns "
-          "the noise of a line, or gets too few waves of it, the board's simple measure counts, "
-          "and it is less exact: in the first minutes empty rooms moved in 28 of 100 seconds.",
+          "In quiet recordings it said movement in 3 to 8 of 100 seconds, with the old simple "
+          "score as a backup in 6 to 12.",
+          "This box by night and early in the morning, 15 minutes in three pieces, played again. "
+          "It was not written down who was up.",
+          "Somebody who got up or turned in bed may be in these numbers. It says nothing until "
+          "it knows the noise of a line: on this box for 17 to 28 seconds, in recordings of "
+          "others for up to 91.",
           "board", "done/sure.md and done/check7.md, 27 Dec 2026"),
     Known("Movement now",
           "Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 "

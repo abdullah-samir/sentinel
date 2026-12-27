@@ -18,7 +18,7 @@ from typing import Callable, Dict, List, Optional, Type
 
 from core import airodump, ear
 from core.config import Config
-from core.radio import known as known_
+from core.radio import known as known_, settings
 from core.radio.engine import Engine, NoAdapter
 from core.radio.known import Device, Home, Known, Link, Point
 from core.radio.link import Reading
@@ -186,11 +186,14 @@ class _Bridge:
 
 class Lab:
     def __init__(self, root: Path, *parts: Type[Part], addition: bool = False, seed: int = 7,
-                 config: Optional[Config] = None) -> None:
-        """``parts``: the features to run, all of them when none is named."""
+                 config: Optional[Config] = None, simple: bool = True) -> None:
+        """``parts``: the features to run, all of them when none is named. ``simple``: may the
+        board's simple score help the radar out? Most invented places have no raw waves."""
         self.time = START
         self.steady = 100.0                    # the clock that nobody sets
         self.config = config or Config(root=root)
+        if simple:
+            settings.save(self.config, radar_simple=True)
         self.air = sim.Air(seed)
         self.board = sim.SimBoard(self.air, addition=addition, now=START)
         self.plugged = True                    # is the board connected? ...

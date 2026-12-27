@@ -144,3 +144,4 @@
 /* "Test it": words instead of numbers */
 .mo-tries .mo-num{min-height:62px;align-content:center} .mo-tries .mo-num b{font-size:15px;line-height:1.2}
 @media (max-width:560px){.mo-tries{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.rd-simple{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:14px 0 18px} .rd-simple p{flex:1 1 320px;margin:0;font-size:14px;color:var(--ink-dim)} .rd-simple .btn[aria-pressed="true"]{border-color:currentColor;font-weight:600}

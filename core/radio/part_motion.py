@@ -32,7 +32,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 
 from core.device_kinds import same_device
 from core.oui import mac_key, maker_for
-from core.radio import motion_math as maths, motion_plan as plan, protocol
+from core.radio import motion_math as maths, motion_plan as plan, protocol, settings
 from core.radio.files import number
 from core.radio.known import Device
 from core.radio.motion_ask import Asker
@@ -190,6 +190,7 @@ class MotionPart(Part):
     def _begin(self) -> Answer:
         board, mono = self.box.board, self.box.mono()
         lines = Lines("", self._maker)
+        lines.simple = self.box.settings.radar_simple
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = _Run(mono, board.restarts, board.dropped, board.addition, at=mono, since=mono,
@@ -211,6 +212,24 @@ class MotionPart(Part):
             self.box.store(CHOSEN, self.watch.written())
         self._other_lines(self.run)
         return Answer(True, f"{line.name} {'helps again' if on else 'is left out'}.")
+
+    def _do_simple(self, args: dict) -> Answer:
+        """May the board's simple score help out where the signal processing cannot judge?"""
+        on = args.get("on")
+        if not isinstance(on, bool):
+            return Answer(False, NOT_NOW)
+        try:
+            settings.save(self.box.config, radar_simple=on)
+        except OSError:
+            return Answer(False, words.NOT_SAVED)
+        return Answer(True, words.SIMPLE_ON if on else words.SIMPLE_OFF)
+
+    def _simple(self, run: _Run) -> None:
+        """The owner may have changed it, here or in the settings."""
+        if run.lines.simple != self.box.settings.radar_simple:
+            run.lines.simple = not run.lines.simple
+            run.lines.follow()
+            run.judge, run.moved, run.listens = maths.Judge(), None, self.box.mono()
 
     def _do_watch(self, args: dict) -> Answer:
         """Which lines count: ``rings`` [1, 2, 3], ``only`` these keys ([]: the rings again),
@@ -538,6 +557,7 @@ class MotionPart(Part):
     def _go_on(self, run: _Run, mono: float) -> None:
         paused = self._pause()
         self._follow_link(run)
+        self._simple(run)
         run.lines.follow()
         if run.is_due("leave", mono, 10):
             for key in run.lines.leave(run.at):
@@ -968,7 +988,8 @@ class MotionPart(Part):
                "people": None, "carried": None, "round": None, "teach": None, "exam": None,
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
                "speed": None, "signals": None, "test": None, "watch": None,
-               "sure": None, "sure_say": "", "returns": False}
+               "sure": None, "sure_say": "", "returns": False,
+               "simple": self.box.settings.radar_simple}
         if run:
             return self._running(run, own, to)
         way, own["returns"] = self._in_the_way(), self.reason == "restarted"
@@ -997,6 +1018,9 @@ class MotionPart(Part):
             state, headline, why, level = "waiting", words.NOTHING_LEFT, watch["none"], "note"
         elif run.now == "still" and watch["quiet"] and not self._turning(run):
             headline = watch["quiet"]
+        elif not lines.simple and run.now in ("begins", "unsure") and not self._turning(run) \
+                and not disturbed:
+            headline, why, level = self._not_yet(run, headline, why, level)
         phones = self._phones(run)
         telling = lines.telling()
         breaths, turning = [], []
@@ -1029,6 +1053,17 @@ class MotionPart(Part):
             teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
             sure_say=run.sure.say)
         return self.short(state, why.format(to=to), headline, level, **own)
+
+    def _not_yet(self, run: _Run, headline: str, why: str, level: str) -> Tuple[str, str, str]:
+        """Only the signal chain decides, and it says nothing. Is it not there, or does it learn?"""
+        chain = self.signals.state(run.at)
+        state = chain["state"]
+        if state == "cannot" or run.now == "unsure" and state in words.NO_CHAIN:
+            return (*words.NO_CHAIN[state], "warn")
+        if state in ("learns", "on") and any(
+                x.counts and x.chain and not x.chain.knows for x in run.lines.all.values()):
+            return words.LEARNING[0].format(n=min(99, chain["learned"])), words.LEARNING[1], "none"
+        return headline, why, level
 
     def _least(self, run: _Run) -> int:
         """So many people at least. Not by the clouds: one person who walks is two of them now and
