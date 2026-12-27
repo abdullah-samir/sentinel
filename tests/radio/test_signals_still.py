@@ -293,3 +293,19 @@ def test_a_first_idea_can_be_taken_back():
     said, _ = listen({"d1": air}, 250, begin=60, still=still)
     assert any(b for now, b in said if now < 80) and not any(b for now, b in said if now > 120)
     assert still.machines
+
+
+def test_since_when_something_swings():
+    t, r = np.arange(512) / 4, np.random.default_rng(5)
+    z = np.sin(2 * np.pi * .25 * t) + r.normal(0, .3, 512)
+    assert S.began(z, np.ones(512), .25) == 0
+    z[:200] = r.normal(0, .5, 200)
+    assert 180 <= S.began(z, np.ones(512), .25) <= 225
+
+
+def test_a_pump_that_starts_is_nobody_from_the_beginning_on():
+    """That it has begun made its line as wide as a breath, and it was a person for two minutes."""
+    for seed, hz in ((41, .25), (42, .4)):
+        air = Air(seed, 260).body(lambda t: .8 * np.sin(2 * np.pi * hz * t) * (t > 60), 3.0, 4.0)
+        said, still = listen({"d1": air}, 250)
+        assert sum(bool(b) for _, b in said) <= 20 and still.machines

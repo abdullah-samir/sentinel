@@ -280,6 +280,16 @@ class Paths:
 
 
 # --- 7. machine or person ---------------------------------------------------------------
+def began(z: np.ndarray, w: np.ndarray, hz: float) -> int:
+    """Since which value something swings at ``hz``: behind the last one at which its strength over
+    two periods is less than half of the usual one. 0: since before the first value."""
+    turn = z * w * np.exp(-2j * np.pi * hz * np.arange(len(z)) / HZ)
+    two = np.ones(min(len(z), round(2 * HZ / hz)))
+    much = np.abs(np.convolve(turn, two, "same")) / np.maximum(np.convolve(w, two, "same"), 1e-9)
+    less = np.flatnonzero(much < np.median(much[len(z) // 2:]) / 2)
+    return int(less[-1]) + 1 if len(less) else 0
+
+
 def sharp(z: np.ndarray, w: np.ndarray, n: np.ndarray, hz: float, white: float = 1.0
           ) -> Tuple[float, float, float]:
     """``(what lies beside one single sharp line at about hz, as a share of the line; the share
@@ -489,7 +499,12 @@ class Still:
         p.asked = now + 2 * LOOK_S
         look, hz = looks[line], float(GRID[p.cell + FIRST])
         white = float(np.sum(look.to[p.cell] ** 2))
-        beside, noise, p.at = sharp(look.y @ look.to[p.cell], look.w, look.n, hz, white)
+        z = look.y @ look.to[p.cell]
+        k = began(z, look.w, hz)                                   # that something has begun makes
+        if len(z) - k < SHORT_S * HZ:                              # any line wide: wait for more
+            p.machine = p.machine if p.told else None
+            return
+        beside, noise, p.at = sharp(z[k:], look.w[k:], look.n[k:], hz, white)
         p.wide = beside > max(WIDE, noise)
         if now - p.noted >= WINDOW_S:
             p.noted = now
@@ -498,8 +513,12 @@ class Still:
             p.machine = 1                                          # quiet, but the same for minutes
             return
         x, n = quarter(*streams[line].slow()[1:])
-        known = np.flatnonzero(n)
-        if not len(known) or len(n) - known[0] < SHARP_S * HZ:     # one minute: only a first idea
+        got = calm(x.astype(float) @ self._ears[line].ways, n) if n.any() else None
+        if got is None:
+            return
+        z, k = got[0] @ look.to[p.cell], int(np.argmax(n > 0))
+        k += began(z[k:], got[1][k:], hz)
+        if len(n) - k < SHARP_S * HZ:                              # one minute: only a first idea
             if beside > SHARP:
                 p.votes = min(p.votes + 1, SURELY)
             elif noise < CLEAR:
@@ -511,10 +530,9 @@ class Still:
             elif not p.told:
                 p.machine = None if p.votes else 0
             return
-        got = calm(x.astype(float) @ self._ears[line].ways, n)
-        if got is None:
-            return
-        beside, noise, p.at = sharp(got[0] @ look.to[p.cell], got[1], n, hz, white)
+        beside, noise, p.at = sharp(z, got[1], n, hz, white)
+        if p.machine == 1 and beside < WIDE:                       # a machine that is disturbed a
+            beside = min(beside, SHARP)                            # little is no person
         if beside > SHARP or noise > CLEAR:
             p.machine, p.sharp = -1 if beside > SHARP else 0, None
         else:                                                      # twice, a minute apart

@@ -383,15 +383,15 @@ def repeats(z: np.ndarray, n: np.ndarray, hz: float = 8.0) -> Optional[float]:
     i = again[0]
     while i + 1 < top and r[i + 1] > r[i]:
         i += 1
-    period = float(i)
+    period, last = float(i), i
     k = 2
     while period * k <= top - 2:                                  # and so on, for a minute
         at = int(round(period * k))
         near = np.arange(max(1, at - 2), min(top, at + 3))
         best = near[np.argmax(r[near])]
-        if r[best] < SAME:
-            return None
-        period = best / k
+        if r[best] < SAME or best <= last:                        # it must also go forward, or this
+            return None                                           # would never end
+        period, last = best / k, best
         k += 1
     return period / hz if period * (k - 1) >= BACK_S[0] * hz else None
 

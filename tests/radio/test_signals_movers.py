@@ -289,3 +289,18 @@ def test_a_line_with_two_waves_a_second_shows_a_movement_and_no_breath():
     assert play(lambda now: None) == 0
     assert play(lambda now: lambda t: np.sin(2 * np.pi * .25 * t)[:, None] * way) == 0
     assert play(lambda now: walk(r, 1.0, much=4.0) if now > 40 else None) > .7
+
+
+def test_a_jump_among_few_waves_never_keeps_it_searching_for_ever():
+    """Each multiple of a period lay back where the last one had been, and the process hung."""
+    for seed in (133, 287):
+        g = np.random.default_rng(seed)
+        n, t = (g.random(1024) < g.choice([.12, .3, .6, 1])).astype(int), np.arange(1024)
+        z, at = np.zeros((1024, 8)), int(g.integers(300, 900))
+        z[at:] += g.normal(size=8) * 20
+        z += np.outer(np.sin(2 * np.pi * t / g.uniform(20, 400)), g.normal(size=8)) \
+            * g.choice([0, 1, 5])
+        z[at - 40:at] += g.normal(size=(40, 8)) * g.choice([0, 3, 9])
+        z += g.normal(size=z.shape) * .3
+        z[n == 0] = 0
+        assert V.repeats(z, n) is None
