@@ -15,6 +15,8 @@ works, what it does to your network, and what is proven. The short version is in
 3. Walk about, and look at the cloud.
 4. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 
+**Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
+
 It stays on until you switch it off. A scan, *Find it* and the *Reach test* only pause it. It never
 starts by itself, and a restart of the board ends it.
 
@@ -32,7 +34,9 @@ starts by itself, and a restart of the board ends it.
 | A phone that moves | its changing strength. Its direction only when one phone is carried and something moves in one place. With the page open on it, its steps and compass, when *Look round* was done with such a phone |
 
 When many devices suddenly arrive with quite another strength for a minute, the box was moved: then
-directions and examples are thrown away, and it says so.
+directions and examples are thrown away, and it says so. That is also noticed when it was moved while the
+radar was off. In another network the directions are forgotten at once, and the examples wait until the
+devices arrive as they did when it was taught.
 
 **What gives more** stands in one sentence on the page: another channel, a Wi-Fi on 2.4 GHz instead of a
 cable, the newer addition on the board, *Look round*. It works without any of it, with less.
@@ -48,13 +52,15 @@ Devices must speak to be measured. One small ping after the other goes round the
 that the box is on, in the order of their directions, 45 a second for all together. That grows up to 200
 while the answers stay as quick as before, fewer than 2 of 100 stay away, and the board loses nothing.
 At the first sign of trouble it is halved, and stays below that for 5 minutes. A device that is slow or
-silent gets fewer. If there are more devices than the pings allow, they take turns.
+silent gets fewer. After every pause, and in another network, it begins with 45 again. If there are more devices than the pings allow, they take turns.
 
 - They go only to addresses that the scope allows, and never while a scan runs.
 - A smart-home hub is always left alone. **Whom else it must never ping** stands in
   `data/state/radio/settings.json`: `"leave_alone": ["192.0.2.7", "02:00:00:00:00:01"]`.
 - When it hears a device of your network that no scan has found, it asks once through the 254 addresses
-  around the router, two a second, to learn its address.
+  around the router, two a second, to learn its address. Whom it must leave alone it leaves out, by both
+  addresses. If only his hardware address is in the settings and nobody knows where he is, it does not
+  ask through at all. So write down both.
 - Devices of other networks are only listened to.
 
 ## Privacy

@@ -130,10 +130,14 @@ class SimAsker:
     def look(self, ips) -> None:
         self.looked += ips
 
+    def keep(self, may_ask) -> None:
+        pass
+
     looking = 0
 
     def end(self) -> None:
         self.plan(())
+        self.pace.again()
 
     @property
     def busy(self) -> bool:
@@ -201,8 +205,7 @@ class Lab:
         engine.pinger = _Pinger(self)
         if "motion" in engine.parts:
             engine.parts["motion"].make_asker = lambda _mono: SimAsker(self)
-            engine.parts["motion"].neighbours = lambda: {
-                mac: ip for ip, mac in self.table.items()}
+            engine.parts["motion"].neighbours = lambda: dict(self.table)
         engine._allowed = ["192.0.2.0/24"]
         return engine
 

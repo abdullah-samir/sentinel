@@ -43,7 +43,7 @@ class Dot:
 
     @property
     def known(self) -> bool:
-        return self.doubt <= SURE
+        return self.doubt <= SURE and bool(self.x or self.y)   # (0, 0): only how far, not where
 
 
 class Dots:

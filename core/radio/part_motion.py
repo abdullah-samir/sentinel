@@ -28,11 +28,13 @@ from core.device_kinds import same_device
 from core.oui import mac_key, maker_for
 from core.radio import motion_math as maths, motion_plan as plan, protocol
 from core.radio.files import number
+from core.radio.known import Device
 from core.radio.motion_ask import Asker
 from core.radio.motion_cloud import Ray, Sky
 from core.radio.motion_help import EAR_REST_S, PASSES, Disturber, SecondEar
 from core.radio.motion_lines import ROUTER, TOP as TOP_SHARE, Line, Lines
-from core.radio.motion_map import Directions, Moved, Spot, Together, angle_of, places, point
+from core.radio.motion_map import (MOVED_DB, Directions, Moved, Spot, Together, angle_of, places,
+                                   point)
 from core.radio.motion_move import Dots
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_round import SHOWN_S, LookRound
@@ -128,6 +130,9 @@ class MotionPart(Part):
         self._off: set = set()                         # devices that somebody has switched off
         self.teacher = Teacher(self.box.load(TAUGHT))
         self.north: Optional[float] = None             # the compass angle of the box's front
+        self._stood: Dict[str, int] = {}               # how strong all arrived when it was last on
+        self._router = ""                              # of the network that the box was on last
+        self._seen_at: Dict[str, str] = {}             # address -> who had it, by the kernel
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
@@ -144,8 +149,22 @@ class MotionPart(Part):
         way = self._in_the_way()
         if way:
             return Answer(False, way["why"])
-        board, mono = self.box.board, self.box.mono()
         self.directions = self.directions.without_strangers()
+        return self._begin()
+
+    def _do_anew(self, _args: dict) -> Answer:
+        """"Begin anew": the box stands somewhere else, or a fan runs that is part of the place."""
+        run = self.run
+        if run is None or self._pause():
+            return Answer(False, words.FIRST_ON)
+        run.ear_wanted = False
+        self.teacher.elsewhere()
+        self.directions, self.north = Directions(), None
+        self._stood = {}
+        return self._begin()
+
+    def _begin(self) -> Answer:
+        board, mono = self.box.board, self.box.mono()
         lines = Lines("", self._maker)
         lines.off = self._off
         self.run = _Run(mono, board.restarts, board.dropped, board.addition, at=mono, since=mono,
@@ -271,8 +290,15 @@ class MotionPart(Part):
                 "moved" if run.was_moved else \
                 "ears" if self._hears_badly() else \
                 "alone" if not helping and run.at - run.began > 60 else \
-                "round" if len(helping) > 1 and not self.directions.any else ""
+                "round" if len(helping) > 1 and not self._facing(run) else ""
         return HINTS[name].format(on=on, own=link.channel if link else "") if name else ""
+
+    @staticmethod
+    def _facing(run: _Run) -> bool:
+        """Is the direction of anything known that is here now? Directions of another place say
+        nothing, and a phone has its own from a cloud."""
+        return any(s.known and k in run.lines.all and run.lines.all[k].kind != "phone"
+                   for k, s in run.spots.items())
 
     def _hears_badly(self) -> bool:
         """What the Ear check says of the sensor board."""
@@ -316,6 +342,8 @@ class MotionPart(Part):
         elif isinstance(said, protocol.Motion) and said.bssid == run.link[0]:
             self._time(run, at)
             run.lines.router_only(said, run.at)
+            if self._turning(run) and not run.lines.many and said.samples:
+                run.round.hear(ROUTER, said.rssi, run.at)
 
     @staticmethod
     def _hear_round(run: _Run, said: protocol.Waves) -> None:
@@ -390,9 +418,24 @@ class MotionPart(Part):
         if here != run.link:
             run.link = here
             run.lines.moved_on(here[0])
+            self.teacher.elsewhere()                   # perhaps: the strengths will tell
+        if here[0] and home.router[1] and home.router[1] != self._router:
+            if self._router:                           # another network, so another place
+                self._other_place(run)
+            self._router = home.router[1]
         if here[0]:
             run.lines.router(run.at, "Router" if self._to() == "your router" else "Access point",
                              home.router[0], link.signal)
+
+    def _other_place(self, run: _Run) -> None:
+        """No direction holds any more, and no address that a device had in the old network: here
+        somebody else has it. The pings begin gently again."""
+        self.asker.end()
+        self.directions, run.beside, self.north = Directions(), Together(), None
+        run.dots.forget()
+        for x in run.lines.all.values():
+            if x.key != ROUTER:
+                x.ip = ""
 
     def _second(self, run: _Run) -> None:
         """One second of all lines has ended."""
@@ -418,10 +461,20 @@ class MotionPart(Part):
             run.moved = run.at
             run.beside.second([x.key for x, v in zip(telling, levels) if v > 1])
         phones = [x for x in every if x.kind == "phone" and x.on]
-        run.dots.second(phones, run.sky.now, self.directions.any, run.at)
+        run.dots.second(phones, run.sky.now, self._facing(run), run.at)
         self._teach(run, telling)
-        if not self._turning(run) and run.carried_off.second(every):
+        if not self._turning(run) and (run.carried_off.second(every) or self._moved_while_off(run)):
             self._box_moved(run)
+
+    def _moved_while_off(self, run: _Run) -> bool:
+        """Directions outlive "off". When most arrive quite differently now than before it, the box
+        was put somewhere else meanwhile."""
+        both = [abs(x.fit.rssi - self._stood[x.ident]) for x in run.lines.all.values()
+                if x.ident in self._stood and x.kind != "phone" and x.fit.rssi is not None]
+        if not both or len(both) < min(2, len(self._stood)):
+            return False                               # not enough of them are known yet
+        self._stood = {}
+        return self.directions.any and 2 * sum(d >= MOVED_DB for d in both) >= len(both)
 
     def _teach(self, run: _Run, telling: List[Line]) -> None:
         strengths = {x.ident: x.fit.rssi for x in telling
@@ -500,6 +553,9 @@ class MotionPart(Part):
     def _end(self, reason: str) -> None:
         if self.run:
             self.run.ear_wanted = False                # the adapter goes back within a second
+            stood = {x.ident: x.fit.rssi for x in self.run.lines.all.values()
+                     if x.kind in ("router", "fixed") and x.fit.rssi is not None}
+            self._stood = stood or self._stood
         self.run, self.reason = None, reason
         self.teacher.pause()
         self.box.quick(self.key, False)
@@ -512,11 +568,27 @@ class MotionPart(Part):
     def _may(self, ip: str) -> bool:
         """May this address get a ping? Everybody in the network that the box is on, but not who
         is to be left alone: by the settings, or because the house hangs on it."""
-        book = self.box.known()
-        d = book.by_ip(ip)
+        d = self.box.known().by_ip(ip)
+        return ip not in self.box.settings.leave_alone and not self._alone(d) \
+            and not self._is_alone(self._seen_at.get(ip, "")) and self.box.may_ask(ip)[0]
+
+    def _alone(self, d: Optional[Device]) -> bool:
         alone = self.box.settings.leave_alone
-        return ip not in alone and not (d and (d.kind == "hub" or d.mac in alone)) \
-            and self.box.may_ask(ip)[0]
+        return d is not None and (d.kind == "hub" or d.mac in alone or d.ip in alone)
+
+    def _is_alone(self, ident: str) -> bool:
+        """The same by the hardware address: also when it has got another address since the last
+        scan, or no scan has ever seen it."""
+        book, mac = self.box.known(), mac_key(ident)
+        return bool(mac) and (mac in self.box.settings.leave_alone or self._alone(book.exact(mac))
+                              ) or self._alone(book.by_key(ident))
+
+    def _hides(self) -> bool:
+        """Is somebody to be left alone of whom nobody knows where he is? Then no address can be
+        tried: it might be his."""
+        book, seen = self.box.known(), set(self._seen_at.values())
+        return any(mac and mac not in seen and not ((d := book.exact(mac)) and d.ip)
+                   for mac in map(mac_key, self.box.settings.leave_alone))
 
     def _ask(self, run: _Run, mono: float, paused: str) -> None:
         lines, asker = run.lines, self.asker
@@ -538,7 +610,9 @@ class MotionPart(Part):
         harm = "the addition skips frames" if run.skips else \
             "the board loses frames" if None not in (lost, run.lost) and run.lost > lost else ""
         run.skips = False
-        asker.plan(run.turns.share_out(lines.all, self._may, asker.pace.now, angles, mono,
+        asker.plan(run.turns.share_out({k: x for k, x in lines.all.items()
+                                        if not self._is_alone(x.ident)},
+                                       self._may, asker.pace.now, angles, mono,
                                        TURN_RATE if self._turning(run) else plan.FULL), harm)
 
     def _ask_helpers(self, run: _Run, mono: float, paused: str) -> None:
@@ -564,15 +638,19 @@ class MotionPart(Part):
 
     def _find(self, run: _Run, mono: float) -> None:
         """Devices that are heard but were never scanned have no address yet."""
-        missing = plan.nameless_of(run.lines.all)
+        seen = self.neighbours()
+        self._seen_at.update(seen)
+        self.asker.keep(self._may)                     # whoever is to be left alone since then
+        missing = [x for x in plan.nameless_of(run.lines.all) if not self._is_alone(x.ident)]
         if not missing:
             return
-        table = self.neighbours()
+        table = {mac: ip for ip, mac in reversed(seen.items())}
         for x in missing:
             x.ip = table.get(mac_key(x.ident), "")
-        if any(not x.ip for x in missing) and mono - run.found > plan.AGAIN_S:
+        if any(not x.ip for x in missing) and mono - run.found > plan.AGAIN_S \
+                and not self._hides():
             run.found = mono
-            known = set(table.values())
+            known = set(seen)
             self.asker.look([ip for ip in plan.addresses(self.box.home().router[0])
                              if ip not in known and self._may(ip)])
 
@@ -683,8 +761,8 @@ class MotionPart(Part):
         own.update(
             now=run.now, hour=_hour(run.hour), pinging=pinging, hint=self._hint(),
             fitted=any(x.fit.known for x in telling), map={"points": self._points(run)},
-            looked=self.directions.any, lines=run.shown,
-            beside=not self.directions.any and run.beside.told,
+            looked=self._facing(run), lines=run.shown,
+            beside=not self._facing(run) and run.beside.told,
             found=len(lines.all), using=len(telling), waits=run.turns.waits if pinging else 0,
             helping=self._helping(run, pinging), where=self._where(run),
             disturbed=disturbed, places=places_, carried=phones,

@@ -2,11 +2,13 @@
 """What the page and the panel read of the movement radar (``notes/scene-shapes.md`` was the
 agreement): every field is there in every state, and means what it says."""
 import json
+from dataclasses import replace
 
 import pytest
 
 from core.radio.part_motion import MotionPart
 from tests.radio.helpers import Lab, sim
+from tests.radio.simworlds import people, world
 
 VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint", "disturbed",
         "map", "looked", "beside", "lines", "found", "using", "waits", "helping", "where",
@@ -135,3 +137,21 @@ def test_a_device_can_be_left_out_and_dragged(lab):
                 {"key": key, "x": float("nan"), "y": 1}, {"key": key, "x": "1", "y": 1}):
         assert not lab.ask("motion", "put", **odd).ok
         assert not lab.ask("motion", "device", **odd).ok
+
+
+def test_nothing_depends_on_who_made_the_devices(tmp_path):
+    """The same place with other makers, and with none that is known: only the names differ."""
+    said = []
+    for maker in ("", "Samsung", "Espressif"):
+        lab = world(tmp_path / (maker or "none"), "flat")
+        lab.known = replace(lab.known, devices=())
+        lab.engine.parts["motion"]._maker = lambda mac, m=maker: m
+        assert lab.ask("motion", "on").ok
+        lab.run(40)
+        people(lab, 1)
+        pulses = lab.watch("motion", 10)
+        points = [{k: x for k, x in p.items() if k != "name"}
+                  for p in lab.view("motion")["map"]["points"]]
+        said.append((points, [(p["now"], p["clouds"], p["waves"]["rows"][0]) for p in pulses]))
+    assert said[0] == said[1] == said[2]
+    assert any(now == "moving" and clouds for now, clouds, _ in said[0][1])

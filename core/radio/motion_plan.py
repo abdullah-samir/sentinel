@@ -97,7 +97,7 @@ class Turns:
 
 
 def neighbours(path: Path = ARP) -> Dict[str, str]:
-    """``{hardware address: address}`` of everybody the Pi has talked to: the kernel's table."""
+    """``{address: hardware address}`` of everybody the Pi has talked to: the kernel's table."""
     out: Dict[str, str] = {}
     try:
         rows = path.read_text(encoding="ascii", errors="replace").splitlines()[1:]
@@ -107,7 +107,7 @@ def neighbours(path: Path = ARP) -> Dict[str, str]:
         words = row.split()
         mac = mac_key(words[3]) if len(words) >= 4 else ""
         if mac and mac != "00:00:00:00:00:00":
-            out.setdefault(mac, words[0])
+            out[words[0]] = mac
     return out
 
 

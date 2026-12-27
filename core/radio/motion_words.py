@@ -140,7 +140,9 @@ def direction(clouds: Sequence[Cloud], fixed: Mapping[str, Tuple[Line, Spot]]) -
     if not known:
         hot = sorted((v[0] for v in fixed.values() if v[0].share and v[0].share > 1 / 3),
                      key=lambda x: -(x.share or 0))[:2]
-        return f"Between the box and {' or '.join(_named(x) for x in hot)}." if hot else ""
+        # Not "between": what moves elsewhere in the room bends the line, too.
+        return f"Near the line{'s' * (len(hot) > 1)} to " \
+               f"{' and '.join(_named(x) for x in hot)}." if hot else ""
     said = []
     for c in clouds:
         angle = angle_of(c.x, c.y)

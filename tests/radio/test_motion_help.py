@@ -337,3 +337,10 @@ def test_the_shapes_reach_the_picture(tmp_path):
     rows = lab.watch("motion", 8)[-1]["shape"]["rows"]
     assert sum(len(r) == 52 for r in rows) > 10
     assert base64.b64decode(lab.air.place.shape(sim.ROUTER, 5)).__len__() == 52
+
+
+def test_a_phone_near_the_box_of_which_only_the_strength_is_known_has_no_direction():
+    dots, x = Dots(), phone(rssis=(-40,) * 10)
+    dots.second([x], [], True, 1.0)
+    d = dots.all["p1"]
+    assert x.ring == 1 and (d.x, d.y) == (0.0, 0.0) and not d.known

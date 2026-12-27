@@ -284,6 +284,36 @@ def test_the_kernels_table_is_read_as_it_is(tmp_path):
                     "192.0.2.7   0x1  0x2  02:00:00:00:00:07  *  wlan9\n"
                     "192.0.2.8   0x1  0x0  00:00:00:00:00:00  *  wlan9\n"
                     "rubbish\n".replace("\n", "\n"))
-    assert plan.neighbours(path) == {"02:00:00:00:00:07": "192.0.2.7"}
+    assert plan.neighbours(path) == {"192.0.2.7": "02:00:00:00:00:07"}
     assert plan.neighbours(tmp_path / "none") == {}
     assert len(plan.addresses("192.0.2.1")) == 254 and plan.addresses("") == []
+
+
+def test_after_a_pause_it_begins_gently_and_remembers_what_was_too_much():
+    pace = Pace()
+    for at in range(200):
+        pace.judge(float(at), 500, 0, 1.0)
+    pace.judge(200.0, 500, 0, 1.0, "the board loses frames")
+    pace.again()
+    assert pace.now == ask.BEGIN
+    for at in range(201, 400):                               # what is usual is learned first
+        pace.judge(float(at), 500, 0, 1.0)
+        assert pace.now <= (ask.BEGIN if at < 201 + ask.USUAL_S else .8 * ask.MOST)
+
+
+def test_a_pace_that_nobody_uses_does_not_grow():
+    pace = Pace()
+    for at in range(300):                                    # the router alone
+        pace.judge(float(at), 500, 0, 1.0, wanted=20)
+    assert pace.now == ask.BEGIN
+    pace.judge(305.0, 500, 0, 1.0, wanted=45)                # fifty devices come
+    assert pace.now == ask.BEGIN + ask.MORE
+
+
+def test_who_is_to_be_left_alone_from_now_on_is_not_looked_for_any_more():
+    r = Round()
+    r.plan(wishes(1), 0.0)
+    r.look(["192.0.2.50", "192.0.2.51", "192.0.2.52"])
+    r.keep(lambda ip: ip != "192.0.2.51")
+    asked = [ip for _, key, ip in play(r, 5, plan_=wishes(1)) if not key]
+    assert asked == ["192.0.2.50", "192.0.2.52"]
