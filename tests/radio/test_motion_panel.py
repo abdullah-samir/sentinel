@@ -25,7 +25,7 @@ from tests.radio.helpers import Lab
 CLOCK = preview.CLOCK
 CALM = re.compile(r"quiet|noticed|moved|misses who|nothing in", re.I)
 FORBIDDEN = re.compile(
-    r"\b(nobody|no one|intruders?|safe|all clear|secure|detect\w*|37|41)\b|[%!]|"
+    r"\b(nobody|no one|intruders?|safe|all clear|secure|detect\w*|37|41)\b|(?<![5-9]\d )%|!|"
     r"(?<!not the shape of a )\bpersons?\b", re.I)
 PICTURES = radio_motion.PICTURES
 
@@ -234,6 +234,16 @@ def test_it_says_where_and_how_many_help_and_what_would_give_more():
     assert "Behind the box, to the right, towards plug." in words(shown("moving"))
     assert "6 of 9 devices help." in words(shown("still"))
     assert "Every other device on this Wi-Fi that is switched on helps." in words(shown("one-line"))
+
+
+def test_it_says_how_sure_it_is_only_where_that_is_known():
+    assert "95 %" in words(shown("moving")) and "80 %" in words(shown("little"))
+    assert "7 of 10 walks would show. 6 of 9 devices help." in words(shown("still"))
+    assert "70 % sure." in words(shown("breath")) and "would show" not in words(shown("breath"))
+    view, quick = STATES["moving"]
+    for odd in (None, 7, {"word": None}, {"word": "x"}, {"word": 100}, {"word": 12}, {"word": True}):
+        said = words(model(fakes.MODEL, view, {**quick, "sure": odd}))
+        assert "%" not in said and "Movement much" in said, odd
 
 
 def test_it_says_how_much_and_when_something_moved_last():

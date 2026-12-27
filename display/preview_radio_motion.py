@@ -142,7 +142,9 @@ def pulse(now: str, lasts: int = 0, moved: Optional[int] = None, much: bool = Fa
     return {"now": now, "lasts": lasts, "much": much, "moved": moved,
             "series": curve(kind or now), "waves": None if now == "paused" else waves(
                 "little" if moves and not much else now), "beam": None if now == "paused" else "d3",
-            "clouds": [cloud] if moves else [], "trail": [], "moves": []}
+            "clouds": [cloud] if moves else [], "trail": [], "moves": [],
+            "sure": {"word": (95 if much else 80) if moves else 70 if now == "still" else None,
+                     "still": 70 if now == "still" else None}}
 
 
 def turns(step: str, angle: float = 0.0, left: int = 0, say: str = "") -> tuple:

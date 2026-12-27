@@ -152,12 +152,15 @@ class MotionPanel(RadioPart):
             series_h = _sixty(v.get("hour"), 100)
             picture, note = _curve(series_h, True, self._turn), _hour_in_words(series_h)
         busy = "It is paused" if now == "paused" else ""
-        where = _breathes(v) if breath else str(v.get("where") or "") if moves else ""
+        where = _breathes(v, _sure(pulse, "still")) if breath else str(v.get("where") or "") if moves else ""
         if number(v.get("least"), 0) > 1 and v.get("many"):
             where = f"{v['many']}."
+        if now == "still" and pulse and not (breath or where):      # how well it would notice a walk
+            where = f"{_would_show(pulse)} {_helping(v)}".strip()
         said = str(_test(v).get("say") or "")
         hint = disturbed or str(v.get("hint") or "")
-        return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
+        return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None,
+                      sure=_sure(pulse, "word") if moves else ""),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
                 *_rows(m, self._row(m, "look", busy=busy),
@@ -269,11 +272,25 @@ def _breath(pulse: dict) -> Optional[float]:
         and isinstance(still[0], dict) else None
 
 
-def _breathes(v: dict) -> str:
+def _breathes(v: dict, sure: str) -> str:
     still = v.get("still")
     near = still[0].get("near") if isinstance(still, list) and still \
         and isinstance(still[0], dict) else ""
-    return f"Near the line to {near}." if near else ""
+    return " ".join(([f"Near the line to {near}."] if near else [])
+                    + ([f"{sure} sure."] if sure else []))
+
+
+def _sure(pulse: dict, what: str) -> str:
+    """How sure it is of the large word, "" where nothing is known of that."""
+    said = pulse.get("sure") if isinstance(pulse.get("sure"), dict) else {}
+    percent = number(said.get(what))
+    return f"{percent:.0f} %" if percent is not None and 50 <= percent <= 99 else ""
+
+
+def _would_show(pulse: dict) -> str:
+    """For quiet: how often somebody who walks near these lines would be noticed."""
+    tenths = _sure(pulse, "word")
+    return f"{tenths[0]} of 10 walks would show." if tenths else ""
 
 
 def _helping(v: dict) -> str:
@@ -288,12 +305,15 @@ def _where(words: str) -> Block:
 
 
 def _word(word: str, small: str = "", *, room: bool = False, bright: bool = False,
-          level: Optional[float] = -1.0) -> Block:
+          level: Optional[float] = -1.0, sure: str = "") -> Block:
     """The one thing to know, as large as it fits; a long one takes two lines. ``room``: keep the
     room for ``small`` also without it. ``bright``: filled with green. ``level``: how much moves, as
-    a bar with a mark at the limit (0.4); None: not measured, below 0: no bar."""
+    a bar with a mark at the limit (0.4); None: not measured, below 0: no bar. ``sure``: in percent,
+    behind the small line when there is room for it: the word stays as large as it was."""
     barred = level is None or level >= 0
     size = size_for(word, w.INNER, "title", (20, 18, 17, 16, 15, 14))
+    if text_width(f"{small}  {sure}", "strong", 11) > w.INNER:
+        sure = ""
     lines: Sequence[str] = (word,)
     if text_width(word, "title", size) > w.INNER:
         size = 16
@@ -313,6 +333,9 @@ def _word(word: str, small: str = "", *, room: bool = False, bright: bool = Fals
                 colour=BG if bright else INK)
         c.text(x0 + w.PAD, y1 - 7, small, width=w.INNER, face="strong",
                colour=BG if bright else DIM)
+        if sure:
+            c.text(x0 + w.PAD, y1 - 7, sure, width=w.INNER, face="strong",
+                   colour=BG if bright else DIM, align="right")
     return Block("word", 28 + step * (len(lines) - 1) + (15 if small or room else 0)
                  + (5 if barred else 0), paint)
 

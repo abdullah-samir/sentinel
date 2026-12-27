@@ -182,7 +182,8 @@ ABOUT: Dict[str, About] = {
          "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
          "beside a line for one to two minutes: perhaps it finds your breath.",
          "Press \"Test it\" to see how often it is right here: the box says what to do, a minute or "
-         "two for each step.",
+         "two for each step. The percentage beside the word then counts your test, too. What is known "
+         "without it stands under \"How exact is it?\".",
          "If you want numbers, press \"Teach\": one minute for each number of people, and all of it "
          "twice. The second round is an examination, and only what passes it is ever shown.",
          "Tell the people there that it is on. It stays on until you switch it off."),

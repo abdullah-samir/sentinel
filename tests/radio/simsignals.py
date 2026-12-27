@@ -98,7 +98,8 @@ def answer(lines: Dict[str, dict], still=(), least: Optional[int] = None, ask=()
                       for rate, key in still],
             "prints": {k: looks(k) for k in lines},
             "movers": {"least": int(bool(moves)), "sure": .99 if moves else 0.0,
-                       "groups": [moves] if moves else []},
+                       "groups": [moves] if moves else [],
+                       "evidence": 40.0 if moves else 0.0},
             "least": count if least is None else least,
             "why": "move+still" if moves and least == 2 else "move" if moves else
             "still" if still else "", "ask": [{"line": k, "rate": r} for k, r in ask]}
