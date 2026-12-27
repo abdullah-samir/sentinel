@@ -44,7 +44,8 @@ from core.radio.signals.front import fit, picture, rough
 from core.radio.signals.rows import CARRIERS, NUMBER, Row, waves
 
 NAMELESS, PI = "n", "pi"                   # the kind of these rows; the key of the box itself
-DOUBT = .002                               # chance of all others together: more is thrown away
+DOUBT, DOUBT_MOVED = .002, .0005           # chance of all others together: more is thrown away;
+#                                            the same when it does not look like his usual ones
 UNKNOWN = .5                               # waves a second of somebody whom nobody knows
 SIZES = (0.0, .002, .01, .04, .16)         # the moved part of a wave, as a share of its power
 RARE, SMALL = .01, .01                     # so likely each of them is at least; no large one
@@ -433,9 +434,10 @@ class Point:
             if k >= 0 and 1 - together[n, m] <= DOUBT:
                 part = np.exp(size[k] - size[k].max())
                 part /= part.sum()
-                if look.named and part[:2].sum() < .5 and not asked[n, m] \
-                        and self.whose.names.asked.get(look.key, 0) >= 10:
-                    continue                                       # another picture, and not asked
+                if part[:2].sum() < .5 and (1 - together[n, m] > DOUBT_MOVED or known[m]
+                                            and not asked[n, m]):
+                    continue                                       # not his usual picture, and he
+                #                                                    was not asked just now
                 out[n] = look
                 look.last = max(look.last, rows[n].t)
                 if rows[n].rssi is not None:
