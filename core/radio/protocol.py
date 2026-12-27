@@ -91,6 +91,7 @@ class Status:
     temp: Optional[int] = None             # degrees C inside the board's chip
     waves: Optional[bool] = None           # does it measure the waves of all devices now? None:
     #                                        this addition cannot
+    boot: str = ""                         # why the board started last: "power", "watchdog" ...
 
 
 @dataclass(frozen=True)
@@ -323,7 +324,8 @@ def _status(f: dict) -> Status:
                   free=whole(f.get("free")), version=whole(f.get("v"), 1, 1000) or 1,
                   why=text(f.get("why"), 16), trial=f.get("trial") is True,
                   temp=degrees(f.get("temp")),
-                  waves=f["waves"] if isinstance(f.get("waves"), bool) else None)
+                  waves=f["waves"] if isinstance(f.get("waves"), bool) else None,
+                  boot=text(f.get("boot"), 16))
 
 
 def _station(s: dict) -> Optional[Station]:
