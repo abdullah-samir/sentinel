@@ -67,12 +67,13 @@ SPOILT = .4                                # more of the window than that: no lo
 QUICK = .4                                 # unrest beside all movement: breath .3, a walk .6
 
 BEST = 4                                   # lines that may prove a breath together
-SURE = 18.0                                # -ln of the chance: more than that no look can say
+SURE = 22.0                                # -ln of the chance: more than that no look can say
 LOOK_S, HOP_S = 4.0, 32.0                  # a line's next look; evidence is added at this distance
 STAY, WANDER = 4.0, 4                      # price of going on; cells that a rate wanders
 MEMORY = 24.0                              # of older evidence, no more counts: some minutes
 STAY_2, MEMORY_2 = 5.0, 9.0                # ... for a second person: a trace of the first one stays
-#                                            for minutes, too
+#                                            for minutes, too. And for what may be a machine
+WIDE = .3                                  # so much beside a sharp line: it wanders, as people do
 FRESH = 5.0                                # so much must the last half minute itself show
 TELL, KEEP = 15.0, 9.0                     # evidence to begin with, and to go on
 OTHERS = 7                                 # cells (3.3 a minute) that a second person is away
@@ -81,6 +82,7 @@ SECOND_S = 60.0                            # so long both must be there
 MOST = 3                                   # people that can be told apart by their rates
 SHARP, CLEAR = .03, .1                     # a machine: so little beside one sharp line, and so
 SHARP_S = 120.0                            # little noise that this can be seen; for so long
+SURELY, SHARPLY = 2, 4                     # looks that make a first idea of a person, of a machine
 STEADY, STEADY_N = .0075, 8                # or so little change of the rate in so many windows
 SWING_S = 20.0
 
@@ -380,7 +382,10 @@ class _Person:
     since: float
     heard: float = 0.0                     # when a window showed him last
     told: bool = False
+    clear: bool = False                    # it took no minutes to find him
+    wide: bool = False                     # ... it did, but he wanders: no weak pump
     machine: Optional[int] = 0             # see Still._ask
+    votes: int = 0                         # looks that say person, less those that say machine
     asked: float = 0.0
     at: float = 0.0                        # Hz: where the sharp line is, if it is one
     sharp: Optional[float] = None          # since when two minutes at a time are one sharp line
@@ -395,6 +400,7 @@ class Still:
     def __init__(self) -> None:
         self._ears: Dict[str, _Ear] = {}
         self._paths = [Paths()] + [Paths(STAY_2, MEMORY_2) for _ in range(MOST - 1)]
+        self._soon = Paths(STAY_2, MEMORY_2)                       # of the first one, without minutes
         self._people: List[_Person] = []
         self._found: List[Breath] = []
         self._next = 0.0
@@ -431,19 +437,21 @@ class Still:
             fresh = together(_lines(looks, people)) if looks else _NOTHING
             much = path.add(now, fresh)
             if not people:
-                self.evidence = much
+                self.evidence, soon = much, self._soon.add(now, fresh)
             p = self._who(now, much, fresh, len(people)) if looks else None
             if p is None or people and _flank(p, looks, people):
                 break
             people.append(p)
             evidence = float(much[p.cell])
+            near_ = slice(max(0, p.cell - WANDER), p.cell + WANDER + 1)
+            p.clear = p.clear or len(people) > 1 or soon[near_].max() >= TELL
             lines = _best(looks, p.cell)
             rate = _rate([looks[k] for k in lines], p.cell)
             p.cell = min(max(round((rate / 60 - GRID[0]) / STEP) - FIRST, 0), LAST - FIRST - 1)
             self._ask(now, p, looks, lines[0], streams)
             if p.machine == 1:
                 self.machines.append((60 * p.at, _names(lines)))
-            elif p.told or p.machine is not None and (
+            elif p.told or p.machine is not None and (p.clear or p.wide) and (
                     len(people) == 1 or now - p.since >= SECOND_S):
                 p.told = True
                 found.append(Breath(rate, _sure(evidence, p.machine == -1), _names(lines),
@@ -482,6 +490,7 @@ class Still:
         look, hz = looks[line], float(GRID[p.cell + FIRST])
         white = float(np.sum(look.to[p.cell] ** 2))
         beside, noise, p.at = sharp(look.y @ look.to[p.cell], look.w, look.n, hz, white)
+        p.wide = beside > max(WIDE, noise)
         if now - p.noted >= WINDOW_S:
             p.noted = now
             p.rates.append(p.at)
@@ -492,9 +501,15 @@ class Still:
         known = np.flatnonzero(n)
         if not len(known) or len(n) - known[0] < SHARP_S * HZ:     # one minute: only a first idea
             if beside > SHARP:
+                p.votes = min(p.votes + 1, SURELY)
+            elif noise < CLEAR:
+                p.votes = max(p.votes - 1, -SHARPLY)
+            if p.votes >= SURELY:
                 p.machine = -1
+            elif p.votes == -SHARPLY:                              # the first idea was wrong
+                p.machine, p.told = None, False
             elif not p.told:
-                p.machine = None if noise < CLEAR else 0
+                p.machine = None if p.votes else 0
             return
         got = calm(x.astype(float) @ self._ears[line].ways, n)
         if got is None:

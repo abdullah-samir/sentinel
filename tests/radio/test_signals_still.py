@@ -281,3 +281,15 @@ def test_what_was_long_ago_does_not_come_back_by_chance():
     air = Air(29, 420).body(lambda t: chest(15)(t) * (t < 120), 3.0, 4.0)
     said, still = listen({"d1": air}, 400)
     assert not any(b for now, b in said if now > 215) and still.evidence.max() < S.TELL
+
+
+def test_a_first_idea_can_be_taken_back():
+    """A pump, just switched on together with the radar, may look like a person in a first window."""
+    air = Air(33, 260).body(lambda t: .5 * np.sin(2 * np.pi * .26 * t), 3.0, 4.0)
+    still = S.Still()
+    listen({"d1": air}, 60, still=still)
+    person = still._people[0]
+    person.votes, person.machine, person.told = S.SURELY, -1, True          # so it seemed
+    said, _ = listen({"d1": air}, 250, begin=60, still=still)
+    assert any(b for now, b in said if now < 80) and not any(b for now, b in said if now > 120)
+    assert still.machines
