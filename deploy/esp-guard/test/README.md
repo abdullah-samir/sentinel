@@ -26,7 +26,7 @@ checksum is compared) and compiles the framework once.
 | `compare` | the promise: 35 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off, and 100 times with the waves of everybody |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; our task stops in the middle of a line and the old program goes on |
-| `faults` | 41 mistakes planted on a copy: a test that cannot fail proves nothing |
+| `faults` | 42 mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
 
 A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must
