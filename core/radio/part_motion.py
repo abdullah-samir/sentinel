@@ -447,7 +447,7 @@ class MotionPart(Part):
         if not name and run:
             here = run.lines.all.values()
             helping = [x for x in here if x.counts and x.key != ROUTER]
-            alone = not any(x.on and x.stands and x.key != ROUTER for x in here)
+            alone = not any(x.stands and x.key != ROUTER for x in here)
             name = "pings" if self.asker.broken else \
                 "old" if run.asked >= TRIES and not run.lines.many else \
                 "moved" if run.was_moved else \

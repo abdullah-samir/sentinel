@@ -432,3 +432,14 @@ def test_examples_of_other_lines_say_nothing_and_are_not_mixed(lab):
     assert view(lab)["teach"]["step"] == "walk"
     choose(lab, rings=[1])
     assert view(lab)["teach"]["step"] == "choose", "a lesson with half of the lines is none"
+
+
+def test_who_has_left_out_all_others_is_not_told_that_only_the_router_is_heard(tmp_path):
+    lab = world(tmp_path, "flat")
+    lab.ask("motion", "on")
+    lab.run(70)
+    for p in lab.view("motion")["map"]["points"]:
+        if p["kind"] != "router":
+            assert lab.ask("motion", "device", key=p["key"], on=False).ok
+    lab.run(5)
+    assert "Only the router is heard" not in lab.view("motion")["hint"]
