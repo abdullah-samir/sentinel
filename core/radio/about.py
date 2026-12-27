@@ -164,14 +164,11 @@ ABOUT: Dict[str, About] = {
     "motion": About(
         "Shows where something moves around the box, by the radio waves of all devices near it. It "
         "is an experiment.",
-        "Waves reach the box directly and over walls, furniture and people. When somebody moves, "
-        "this mix changes. The board measures how much, for every device on its channel by itself: "
-        "each one is a line from the box, and where lines become restless, something moves. The Pi "
-        "asks the devices of its network for small answers, so that they speak often enough. With "
-        "the newest addition the raw waves come over, too: a chest that rises and falls bends them a "
-        "little, so somebody who keeps still can be found by his breath, and a fan by turning always "
-        "the same way. Every limit comes from the noise that it measures here, so nobody has to "
-        "teach it anything. It uses no camera and no microphone.",
+        "Waves reach the box directly and over walls and people. When somebody moves, this mix changes. "
+        "The board measures that for every device on its channel, and where lines become restless, "
+        "something moves. A chest that breathes bends them, too, a little: so somebody who keeps still "
+        "can be found. The Pi asks the devices for small answers, so that they speak often enough. "
+        "Every limit comes from the noise measured here. No camera, no microphone.",
         ("ESP32-S3 board with the big antenna, which measures the waves",
          f"{ADDITION}; the newer one hears all devices, the older one only the router",
          "Pi's own Wi-Fi on 2.4 GHz, to ask the devices",

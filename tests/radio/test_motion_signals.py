@@ -4,6 +4,7 @@ more waves are asked for, "Test it". Most answers of the chain are written down 
 have the real arithmetic on waves made by physics. None of it has met a real room."""
 import json
 import math
+import time
 from dataclasses import replace
 
 import pytest
@@ -12,6 +13,7 @@ from core.radio import motion_words as words, protocol, settings
 from core.radio.motion_lines import EDGE
 from core.radio.motion_test import BEFORE, PIECE, PIECES, STEPS, Said, Trial
 from core.radio.part_motion import MotionPart
+from core.radio.signals.worker import Worker
 from tests.radio import simwaves
 from tests.radio.helpers import Lab, sim
 from tests.radio.simplace import Person
@@ -73,6 +75,25 @@ def test_it_runs_as_long_as_the_radar_and_gets_the_waves_of_all_who_stand_somewh
     lab.board.restart()
     lab.run(60)
     assert view(lab)["now"] == "off" and lab.signals.state == "off"
+
+
+def test_the_real_process_begins_and_ends_with_the_radar(tmp_path):
+    lab = Lab(tmp_path, MotionPart, addition=True).run(8)
+    lab.board._listen = lambda passed: None
+    signals = lab.engine.parts["motion"].signals
+    worker = signals.worker = Worker()                     # its clock is the real one
+    lab.ask("motion", "on")
+    lab.run(1)
+    process, end = worker._proc, time.monotonic() + 60
+    while not signals.said and time.monotonic() < end:
+        lab.run(.25)
+        time.sleep(.05)
+    assert set(signals.said["lines"]) <= set(signals._who) and signals.said["lines"]
+    lab.ask("motion", "off")
+    while worker._old is not None and time.monotonic() < end + 20:
+        lab.run(.25)
+        time.sleep(.05)
+    assert worker._old is None and process.returncode == 0, "it ended by itself, and nothing is left"
 
 
 @pytest.mark.parametrize("state", ["cannot", "waits"])

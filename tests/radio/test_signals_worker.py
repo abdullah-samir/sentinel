@@ -131,13 +131,15 @@ def test_one_line_is_asked_for_its_inside_and_only_when_that_changes(world):
     w = world.worker
     w.begin()
     p = world.made[0]
-    os.read(p.got, 999)
+    w.turn()
+    assert os.read(p.got, 999) == HELLO
     w.inside("d1")
     w.inside("d1")
     assert os.read(p.got, 999) == pack_say({"inside": "d1"})
     world.made[0].code = 1
     w.turn()
     world.now += AGAIN[0] + 1
+    w.turn()
     w.turn()
     assert b'"inside":"d1"' in os.read(world.made[1].got, 999)
 
