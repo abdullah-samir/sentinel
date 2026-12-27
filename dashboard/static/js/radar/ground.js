@@ -23,7 +23,7 @@ window.RadarGround = (function () {
     function look() {
       var yaw = me.yaw * me.tilt, pitch = Math.PI / 2 - me.tilt * (Math.PI / 2 - me.flat);
       cy = Math.cos(yaw); sy = Math.sin(yaw); cp = Math.cos(pitch); sp = Math.sin(pitch);
-      me.size = from + (wide - from) * me.tilt; mid = [W / 2, head + (H - head) * (.5 + .035 * me.tilt)]; me.squash = sp;
+      me.size = from + (wide - from) * me.tilt; mid = [W / 2, head + (H - head) * (.5 - .02 * me.tilt)]; me.squash = sp;
     }
     me.flat = SIDE;
     /* From the floor to the page: x to the right, y to the front, z up. The last one is how near it is.

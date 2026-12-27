@@ -99,7 +99,7 @@
         to.push(ground.P[0], ground.P[1], Math.min(1, 7 * way, 7 * (1 - way)));
         on(p, Math.min(.99, part + .035), v ? bent(p, Math.min(.99, part + .035), v) : 0); to.push(ground.P[0], ground.P[1]);
       }
-      [[calm, D.BOX, .5], [loud, D.colour(1), .9]].forEach(function (set) {
+      [[calm, D.BOX, .5], [loud, D.BRIGHT, .9]].forEach(function (set) {
         var a = set[0], k;
         if (!a.length) return;
         g.globalAlpha = set[2]; g.lineWidth = 1.5; g.strokeStyle = D.css(set[1]); g.beginPath();
@@ -124,7 +124,7 @@
         if (p.anywhere) { ground.ring(g, 0, 0, 0, p.doubt); g.setLineDash([3, 6]); g.stroke(); g.setLineDash([]); } else { ground.ring(g, p.x, p.y, 0, p.doubt); g.fill(); g.stroke(); }
       }
       if (ground.tilt > .05 && p.kind !== "light") {
-        g.globalAlpha = .4 * ground.tilt * alpha; g.lineWidth = 1; g.strokeStyle = D.css(rgb); g.beginPath(); g.moveTo(foot[0], foot[1]); g.lineTo(x, y); g.stroke(); ground.ring(g, p.x, p.y, 0, .018); g.stroke();
+        g.globalAlpha = .4 * ground.tilt * alpha; g.lineWidth = 1; g.strokeStyle = D.css(rgb); g.beginPath(); g.moveTo(foot[0], foot[1]); g.lineTo(x, y); g.stroke(); g.fillStyle = g.strokeStyle; g.fillRect(foot[0] - 1.5, foot[1] - 1, 3, 2);
       }
       if (p.glow > .2) D.shine(g, D.MOVES, x, y, Math.max(16, 2.5 * r), .75 * p.glow);
       else if (p.carried) D.shine(g, rgb, x, y, Math.max(20, 2.2 * r), .55);

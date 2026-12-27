@@ -30,7 +30,7 @@
   function busy() { return scene.lively() || !!drag || touched > performance.now() || !!(made.disc && made.disc.ground.moving) || scene.lights.length > 0 && !D.still(); }
   function touch() { touched = performance.now() + 1500; wake(); }                    /* somebody does something: draw it, also when it is off */
   function resized() {
-    size = [Math.round(f.stage.clientWidth), Math.round(f.stage.clientHeight)]; touch();
+    size = [f.canvas.clientWidth, f.canvas.clientHeight]; touch();
   }
 
   /* --- which one --------------------------------------------------------------------------------- */
@@ -145,7 +145,7 @@
       show(f.large, !!f.view.requestFullscreen); f.large.addEventListener("click", large);
       if (D.less.addEventListener) D.less.addEventListener("change", function () { touch(); });
       el.addEventListener("guide", function () { lean(); stood = ""; below(); touch(); });       /* guide.js opened or closed one */
-      if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.stage); else window.addEventListener("resize", resized);
+      if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.canvas); else window.addEventListener("resize", resized);
       if (window.IntersectionObserver) new window.IntersectionObserver(function (all) { seen = all[all.length - 1].isIntersecting; wake(); }).observe(f.stage);
       resized(); choose("sonar");
     },

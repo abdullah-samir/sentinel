@@ -111,13 +111,14 @@
     });
     dashed(p, y - (y - 10) * D.LIMIT, words.limit); foot(p, words.lines, "");
   }
+  function above(x) { x = num(x); return round(x === null ? x : Math.max(0, x)); }              /* calmer than usual is calm */
   function numbers() {
     var e = now.energy || {}, a = now.alike || {}, r = now.rhythm || {}, t = now.together || {}, most = list(r.all).reduce(function (m, x) { return Math.max(m, num(x) || 0); }, 0);
     R.text(f["calc-n1"], round(now.rate) + " " + words.waves); R.text(f["calc-n2"], num(now.learned) === null ? "\u2013" : words.known.replace("{n}", Math.round(100 * now.learned)));
-    R.text(f["calc-n3"], num(list(e.sigmas)[1]) === null ? "\u2013" : words.of.replace("{a}", round(e.sigmas[1])).replace("{b}", round(e.limit)));
+    R.text(f["calc-n3"], num(list(e.sigmas)[1]) === null ? "\u2013" : words.of.replace("{a}", above(e.sigmas[1])).replace("{b}", round(e.limit)));
     R.text(f["calc-n4"], num(a.speed) === null ? "\u2013" : words.step.replace("{n}", round(a.speed)));
     R.text(f["calc-n5"], r.all ? words.of.replace("{a}", round(most)).replace("{b}", round(r.limit, 0)) : "\u2013");
-    R.text(f["calc-n6"], num(t.sigmas) === null ? "\u2013" : words.of.replace("{a}", round(t.sigmas)).replace("{b}", round(t.limit)));
+    R.text(f["calc-n6"], num(t.sigmas) === null ? "\u2013" : words.of.replace("{a}", above(t.sigmas)).replace("{b}", round(t.limit)));
     R.text(f["calc-word"], f.word.textContent);
   }
 

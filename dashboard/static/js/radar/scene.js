@@ -110,7 +110,7 @@ window.RadarScene = (function () {
         var row = list(now[q.key]), n = number(row[5]), more = n !== null && q.heard !== null ? Math.min(60, n - q.heard) : 0, i, off = q.at * .618 % 1;
         q.rate = number(row[4]) || 0; q.sure = part((number(row[1]) || 0) / 100); q.machine = row[3] === 1; q.heard = n;
         me.rate += q.rate;
-        for (i = 0; i < more && me.lights.length < LIGHTS; i++) if (q.on && !(q.count++ % me.every)) me.lights.push({ p: q, at: t + HALF * (i + off) / more });
+        for (i = 0; i < more && me.lights.length < LIGHTS && !D.still(); i++) if (q.on && !(q.count++ % me.every)) me.lights.push({ p: q, at: t + HALF * (i + off) / more });
       });
     }
     /* Who keeps still: the measured swing of his line, the newest 4 s of it, shown 4 s late, so that it runs on */

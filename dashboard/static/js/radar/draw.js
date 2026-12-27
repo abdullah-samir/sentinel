@@ -28,9 +28,9 @@ window.RadarDraw = (function () {
     return between(a[1], b[1], Math.max(0, Math.min(1, (share - a[0]) / (b[0] - a[0]))));
   }
   function css(rgb, alpha) {
-    return alpha === undefined ? "rgb(" + rgb.join(",") + ")" : "rgba(" + rgb.join(",") + "," + alpha + ")";
+    return alpha === undefined ? rgb.said = rgb.said || "rgb(" + rgb.join(",") + ")" : "rgba(" + rgb.join(",") + "," + alpha + ")";
   }
-  var TONES = [];
+  var BRIGHT = colour(1), TONES = [];
   for (var s = 0; s <= STEPS; s++) TONES.push(css(colour(s / STEPS)));
   function step(share) { return Math.max(0, Math.min(STEPS, Math.round(share * STEPS))); }
   function tone(share) { return TONES[step(share)]; }
@@ -38,9 +38,11 @@ window.RadarDraw = (function () {
   /* --- soft lights: painted once, then only laid on -------------------------------------------- */
   var lights = {};
   function light(rgb) {
-    var name = rgb.join(), size = 128, c = lights[name], g, soft;
+    var name, size = 128, c = rgb.light, g, soft;                      /* asked some hundred times for every picture */
     if (c) return c;
-    c = lights[name] = document.createElement("canvas"); c.width = c.height = size;
+    name = rgb.join(); c = rgb.light = lights[name];
+    if (c) return c;
+    c = rgb.light = lights[name] = document.createElement("canvas"); c.width = c.height = size;
     g = c.getContext("2d");
     soft = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     [[0, 1], [.12, .82], [.3, .46], [.55, .16], [.8, .035], [1, 0]].forEach(function (p) {
@@ -97,10 +99,10 @@ window.RadarDraw = (function () {
   /* --- one canvas, sharp but never larger than an old phone can bear --------------------------------- */
   function stage(canvas) {
     var me = { canvas: canvas, g: canvas.getContext("2d"), scale: 1, most: 2, width: 0, height: 0 };
-    me.fit = function (width, height) {          /* in pixels of the page; true when it is another size */
+    me.fit = function (width, height) {          /* in pixels of the page (the style sheet gives it its size); true when it is another one */
       var scale = Math.min(me.most, window.devicePixelRatio || 1), w = Math.round(width * scale), h = Math.round(height * scale);
       if (canvas.width === w && canvas.height === h && me.scale === scale) return false;
-      canvas.width = w; canvas.height = h; canvas.style.height = height + "px";
+      canvas.width = w; canvas.height = h;
       me.scale = scale; me.width = width; me.height = height;
       return true;
     };
@@ -120,7 +122,9 @@ window.RadarDraw = (function () {
   /* --- what follows, follows like a damped spring: it never jumps and never swings over ------------- */
   /* `o[k]` comes nearer to `goal`; `gone`: milliseconds since the last picture, `time`: so long it takes, roughly */
   function pull(o, k, goal, gone, time) {
-    var w = 2 / time, name = "v" + k, v = o[name] || 0, d = o[k] - goal, left = Math.exp(-w * gone), j = (v + w * d) * gone;
+    var name = "v" + k, v = o[name] || 0, d = o[k] - goal, w = 2 / time, left, j;
+    if (d < 1e-5 && d > -1e-5 && v < 1e-7 && v > -1e-7) return o[k] = goal;                                /* it has arrived */
+    left = Math.exp(-w * gone); j = (v + w * d) * gone;
     if (left < 1e-6) { o[name] = 0; return o[k] = goal; }
     o[name] = (v - w * j) * left;
     return o[k] = goal + (d + j) * left;
@@ -129,24 +133,26 @@ window.RadarDraw = (function () {
   /* --- how often it is drawn --------------------------------------------------------------------------- */
   /* With every picture of the screen while something moves, with every second one while all is calm. A
      machine that needs too long for one gets fewer lights, then fewer points, then fewer pictures: so it
-     never costs more than a fifth of the time, and it does not stutter. `lights`: one light for so many waves. */
+     never costs much more than a sixth of the time, and it does not stutter. `lights`: one light for so many waves. */
   var LEVELS = [{ most: 2, lights: 1, gap: 16 }, { most: 1.5, lights: 2, gap: 24 }, { most: 1, lights: 3, gap: 33 }, { most: 1, lights: 6, gap: 50 }];
   function pace(draw, wanted, busy, changed) {
-    var level = 0, cost = 0, drawn = 0, last = -1e9, ticking = false, rises = 2, calm = 0;
-    function set(n) { level = n; drawn = 0; cost = 0; changed(LEVELS[n]); }
-    function judge(took, gap) {
+    var level = 0, cost = 0, apart = 0, drawn = 0, last = -1e9, ticking = false, rises = 2, calm = 0;
+    function set(n) { level = n; drawn = 0; cost = apart = 0; changed(LEVELS[n]); }
+    function judge(took, gap, since) {
       cost += (took - cost) * (drawn < 8 ? .3 : .06); drawn += 1;
+      apart += (Math.min(400, since) / gap - apart) * .06;
       calm = cost < .05 * gap ? calm + 1 : 0;
-      if (drawn > 14 && cost > .22 * gap && level < LEVELS.length - 1) set(level + 1);
+      /* it reckons too long, or the screen cannot follow: the browser paints without a graphics chip */
+      if (drawn > 14 && level < LEVELS.length - 1 && (cost > .17 * gap || drawn > 40 && apart > 2.2)) set(level + 1);
       else if (calm > 900 && level && rises) { rises -= 1; calm = 0; set(level - 1); }
     }
     function tick(t) {
       ticking = false;
       if (document.hidden || !wanted()) return;                        /* the next pulse wakes it again */
       if (A.still()) t = performance.now();
-      var gap = busy() ? LEVELS[level].gap : Math.max(33, LEVELS[level].gap), began;
+      var gap = busy() ? LEVELS[level].gap : Math.max(33, LEVELS[level].gap), since = t - last, began;
       if (A.still() || t - last >= gap - 3 || t < last) {
-        last = t; began = performance.now(); draw(t); judge(performance.now() - began, gap);
+        last = t; began = performance.now(); draw(t); judge(performance.now() - began, gap, since);
       }
       wake();
     }
@@ -205,7 +211,7 @@ window.RadarDraw = (function () {
   }
 
   return { LIMIT: LIMIT, INK: INK, DIM: DIM, MUTED: MUTED, LINE: LINE, BACK: BACK, BOX: BOX, ROUTER: ROUTER,
-           DEVICE: DEVICE, PHONE: PHONE, MOVES: MOVES, FONT: FONT, colour: colour, css: css, tone: tone, step: step,
+           DEVICE: DEVICE, PHONE: PHONE, MOVES: MOVES, BRIGHT: BRIGHT, FONT: FONT, colour: colour, css: css, tone: tone, step: step,
            TONES: TONES, light: light, shine: shine, sign: sign, rgbOf: rgbOf, short: short, past: past, stage: stage,
            pull: pull, pace: pace, LEVELS: LEVELS, values: values, wreath: wreath, labels: labels, still: A.still,
            less: A.less, inView: A.inView, isFlow: A.isFlow, pictures: {} };
