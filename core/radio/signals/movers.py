@@ -58,7 +58,8 @@ SLOWEST, QUICKEST = .7, 16.0               # Hz: below is breath, above moves no
 LOOKS = (1.0, 2.5, 6.0)                    # seconds; all three are tried
 GATHER, FEWER = 40, 70                     # waves a second, waves: see looks()
 RINGS = .1                                 # a breath has quicker parts, too: never more than this
-FEW = 5                                    # waves: with fewer nothing can be said
+FEW, SLOW_FEW, OF_SLOW = 5, 7, 3           # waves: with fewer nothing can be said; in the longest
+#                                            look; one of so many may go for what is slow
 FIRST_LEVEL, TWO_LEVEL = 12.0, 60.0        # see unknown()
 CRASH_EACH = 25                            # one of so many waves is left out, at least one
 ALONE = 4.0                                # times the louder one of its two neighbours: no wave
@@ -148,7 +149,10 @@ def looks(lines: Sequence[Seen], seconds: float) -> List[Optional[Look]]:
     out: List[Optional[Look]] = [None] * len(lines)
     low = int(2 * seconds * SLOWEST) + 1
     size = [int(np.count_nonzero(s.t > s.now - seconds)) for s in lines]
-    good = [i for i, n in enumerate(size) if n >= max(FEW, low + 3)]
+    # A line with few waves cannot tell slow from quick: less is taken out of it, and only the
+    # longest look counts, where a breath is a part of what is usual.
+    least = max(FEW, low + 3) if seconds < LOOKS[-1] else SLOW_FEW
+    good = [i for i, n in enumerate(size) if n >= least]
     for group in ([i for i in good if size[i] <= FEWER], [i for i in good if size[i] > FEWER]):
         if group:
             for i, x in zip(group, _looks([lines[i] for i in group], [size[i] for i in group],
@@ -201,6 +205,8 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
     n = n - out
     # What is slow, by least squares over the true times.
     c = np.cos(np.pi / seconds * t[..., None] * np.arange(low)).astype(np.float32) * w
+    lows = np.minimum(low, np.maximum(1, n // OF_SLOW)) if seconds == LOOKS[-1] else 0 * n + low
+    c *= np.arange(low) < lows[:, None, None]
     much = c.transpose(0, 2, 1) @ c
     much[:, range(low), range(low)] += 1e-4 * n[:, None]
     hat = np.linalg.solve(much, c.transpose(0, 2, 1))
@@ -215,7 +221,7 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
     pairs = np.count_nonzero(w[:, 1:, 0] * w[:, :-1, 0], axis=1) * WIDTH
     made = []
     for i, s in enumerate(lines):
-        whole, free = float(both[i].trace()), int(n[i] - low) * WIDTH
+        whole, free = float(both[i].trace()), int(n[i] - lows[i]) * WIDTH
         noise = max(rest[i], 1e-9)
         like = float(alike[i]) / max(whole / free, 1e-9) + float(less[i])
         share = float(np.sum(both[i] * s.size)) / float(np.sum(w[i] ** 2))
@@ -286,15 +292,16 @@ class Usual:
         self.on_and_on = _together(last) if goes else 0.0
         self._moves = max(_together(last), _together(order[:(n + 1) // 2]), _together(all_) - 1) > 2
 
-    def level(self, machine: bool, learned: float, two: bool = False) -> float:
-        """The noise in the directions of movement beside that in the others."""
+    def level(self, machine: bool, learned: float, two: bool = False, slow: bool = False) -> float:
+        """The noise in the directions of movement beside that in the others. ``slow``: a line with
+        so few waves that a breath cannot be told from a movement, but by being there always."""
         if machine:
             return max(1.0, self._loudest)
         if self._low is None:
             return unknown(learned, two)
         if self._moves:                    # then he may have become a part of the noise
             return max(LEAST, min(1.0, self._low))
-        most = TWO_LEVEL if two and learned < 1 else MOST          # it was seen by now
+        most = TWO_LEVEL if two and learned < 1 else FIRST_LEVEL if slow else MOST
         return max(unknown(learned), min(self._low, most))
 
 
@@ -580,23 +587,24 @@ class Movers:
     @staticmethod
     def _one(line: _Line, s: Seen, three: Sequence[Optional[Look]]
              ) -> Tuple[Moving, Optional[float]]:
-        """One line: what it shows, and sigmas of the middle look."""
+        """One line: what it shows, and sigmas of the middle look; of a slow line, the long one."""
         if s.slow is not None:
             line.slow_at = s.now
-        middle = three[1]
+        middle = three[1] or three[2]
         if middle is None:
             line.seen = None
             return Moving(), None
         line.usual.add(s.now, middle)
+        slow = three[1] is None
         # Only what is clearly more than the noise can be a machine or have a speed.
-        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.two), middle.a, middle.b)
+        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.two, slow), middle.a, middle.b)
         memory = Memory.of(s) if clear > SPEED_SURE else None
         line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
-        level = line.usual.level(machine, s.learned, s.two)
+        level = line.usual.level(machine, s.learned, s.two, slow)
         z = [sigmas(x.ratio / (level + RINGS * x.sway), x.a, x.b) if x else None for x in three]
         line.seen = _Seen(middle.ratio, level, list(z), memory)
-        if z[1] < STILL_THERE:
+        if z[1] is not None and z[1] < STILL_THERE:
             z[2] = None                    # it was some seconds ago
         most = max(x for x in z if x is not None)
         if not machine:
@@ -609,7 +617,8 @@ class Movers:
         line.speeds.append(fast)
         return Moving(int(min(99, max(1 if sure > .5 else 0, move))), round(sure, 3), by_chance,
                       word([v for v in line.speeds if v is not None]), machine,
-                      line.machine.period if machine else None), z[1]
+                      line.machine.period if machine else None), \
+            z[2] if three[1] is None else z[1]
 
     def _decide(self, now: float, by_chance: float) -> None:
         if by_chance < ON:

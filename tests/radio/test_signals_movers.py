@@ -273,3 +273,19 @@ def test_the_second_picture_of_a_sender_must_agree():
     few = V.Movers().judge(8.0, {"d1": loud_, "d1" + V.TWICE: seen(r, 6)})
     assert alone.least == two.least == few.least == 1 and one.lines["d1"].sure < .5
     assert all(set(m.lines) == {"d1"} for m in (one, two, few))
+
+
+# --- few waves a second -----------------------------------------------------------------
+def test_a_line_with_two_waves_a_second_shows_a_movement_and_no_breath():
+    """Most lines of a real place have one to three waves a second."""
+    r = np.random.default_rng(12)
+
+    def play(move):
+        movers = V.Movers()
+        said = [movers.judge(now, {"d1": seen(r, 16, now=now, move=move(now))})
+                for now in np.arange(8.0, 128.0, 2.0)]
+        return np.mean([m.least for m in said[10:]])
+    way = 4 * r.normal(size=V.WIDTH) / math.sqrt(V.WIDTH)
+    assert play(lambda now: None) == 0
+    assert play(lambda now: lambda t: np.sin(2 * np.pi * .25 * t)[:, None] * way) == 0
+    assert play(lambda now: walk(r, 1.0, much=4.0) if now > 40 else None) > .7
