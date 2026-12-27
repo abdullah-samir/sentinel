@@ -70,6 +70,7 @@ HEAPS_N, HEAP_N, APART = 40, 6, 4.5        # two pictures: of so many waves, eac
 OTHER = .2                                 # many, so many sigmas from the middle between them,
 #                                            and so much of a wave another one. Less is just noise
 #                                            in one direction, which the white streams leave out
+JUMPS = 1.5                                # who walks jumps less, he remembers
 HEAPS_S = 1.0                              # it is looked for so often. In recordings people who
 #                                            walk came to 3.9 sigmas, two antennas had 10 to 60
 SELDOM = .15                               # this share of the waves or less is a seldom picture
@@ -227,7 +228,7 @@ def heaps(a: np.ndarray, still: np.ndarray, agc: np.ndarray) -> Optional[np.ndar
                                OTHER ** 2 * np.sum(np.abs(still) ** 2)):
         return None
     jumps = np.mean(second[1:] != second[:-1])
-    if jumps < share * (1 - share):                                # without memory: twice that
+    if jumps < JUMPS * share * (1 - share):                        # without memory: twice that
         return None
     return second if share < .5 else ~second
 

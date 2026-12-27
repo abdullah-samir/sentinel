@@ -69,8 +69,11 @@ QUICK = .4                                 # unrest beside all movement: breath 
 BEST = 4                                   # lines that may prove a breath together
 SURE = 18.0                                # -ln of the chance: more than that no look can say
 LOOK_S, HOP_S = 4.0, 32.0                  # a line's next look; evidence is added at this distance
-STAY, WANDER = 5.0, 4                      # price of going on; cells that a rate wanders
-MEMORY = 9.0                               # of older evidence, no more counts
+STAY, WANDER = 4.0, 4                      # price of going on; cells that a rate wanders
+MEMORY = 24.0                              # of older evidence, no more counts: some minutes
+STAY_2, MEMORY_2 = 5.0, 9.0                # ... for a second person: a trace of the first one stays
+#                                            for minutes, too
+FRESH = 5.0                                # so much must the last half minute itself show
 TELL, KEEP = 15.0, 9.0                     # evidence to begin with, and to go on
 OTHERS = 7                                 # cells (3.3 a minute) that a second person is away
 UNEVEN = .10                               # so far from the double rate a harmonic may wander
@@ -251,10 +254,13 @@ def together(looks: np.ndarray) -> np.ndarray:
 
 # --- 6. time ----------------------------------------------------------------------------
 class Paths:
-    """Evidence for each rate, added up along paths that wander slowly."""
+    """Evidence for each rate, added up along paths that wander slowly. Of pure noise each window
+    brings 1 on average, and as good as never 4 again and again; a weak breath that goes on for
+    minutes does."""
 
-    def __init__(self) -> None:
+    def __init__(self, stay: float = STAY, memory: float = MEMORY) -> None:
         self._then: Deque[Tuple[float, np.ndarray]] = deque()
+        self._stay, self._memory = stay, memory
 
     def add(self, now: float, chance: np.ndarray) -> np.ndarray:
         while self._then and now - self._then[0][0] > HOP_S + LOOK_S:
@@ -263,7 +269,7 @@ class Paths:
         if self._then and now - self._then[0][0] >= HOP_S - .1:
             old = np.pad(self._then[0][1], WANDER)
             old = np.lib.stride_tricks.sliding_window_view(old, 2 * WANDER + 1).max(axis=1)
-            out = out + np.maximum(np.minimum(old, MEMORY) - STAY, 0)
+            out = out + np.maximum(np.minimum(old, self._memory) - self._stay, 0)
         self._then.append((now, out))
         return out
 
@@ -372,6 +378,7 @@ class _Ear:
 class _Person:
     cell: int
     since: float
+    heard: float = 0.0                     # when a window showed him last
     told: bool = False
     machine: Optional[int] = 0             # see Still._ask
     asked: float = 0.0
@@ -387,7 +394,7 @@ class Still:
 
     def __init__(self) -> None:
         self._ears: Dict[str, _Ear] = {}
-        self._paths = [Paths() for _ in range(MOST)]
+        self._paths = [Paths()] + [Paths(STAY_2, MEMORY_2) for _ in range(MOST - 1)]
         self._people: List[_Person] = []
         self._found: List[Breath] = []
         self._next = 0.0
@@ -421,10 +428,11 @@ class Still:
         people: List[_Person] = []
         found, self.machines = [], []
         for path in self._paths:
-            much = path.add(now, together(_lines(looks, people)) if looks else _NOTHING)
+            fresh = together(_lines(looks, people)) if looks else _NOTHING
+            much = path.add(now, fresh)
             if not people:
                 self.evidence = much
-            p = self._who(now, much, len(people)) if looks else None
+            p = self._who(now, much, fresh, len(people)) if looks else None
             if p is None or people and _flank(p, looks, people):
                 break
             people.append(p)
@@ -445,17 +453,24 @@ class Still:
         self._people = people
         return found
 
-    def _who(self, now: float, much: np.ndarray, i: int) -> Optional[_Person]:
-        """The person that this path knew goes on as long as the evidence does; else a new one."""
+    def _who(self, now: float, much: np.ndarray, fresh: np.ndarray, i: int) -> Optional[_Person]:
+        """The person that this path knew goes on as long as the evidence does, and as long as the
+        last windows show him themselves; else a new one."""
         if i < len(self._people):
             p = self._people[i]
             low = max(0, p.cell - WANDER)
             near_ = much[low:p.cell + WANDER + 1]
-            if near_.max() >= KEEP:
+            if fresh[low:p.cell + WANDER + 1].max() >= FRESH:
+                p.heard = now
+            if near_.max() >= KEEP and now - p.heard <= HOP_S / 2:
                 p.cell = low + int(np.argmax(near_))
                 return p
+            self._paths[i].forget()                                # gone: what was, counts no more
+            return None
         c = int(np.argmax(much))
-        return _Person(c, now) if much[c] >= TELL else None
+        if much[c] < TELL or fresh[max(0, c - 1):c + 2].max() < FRESH:
+            return None
+        return _Person(c, now, heard=now)
 
     def _ask(self, now: float, p: _Person, looks: Mapping[str, Look], line: str,
              streams: Mapping[str, Stream]) -> None:

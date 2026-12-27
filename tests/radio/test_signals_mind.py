@@ -137,6 +137,24 @@ def test_a_swing_that_goes_on_stands_out_and_noise_does_not():
     assert np.mean(np.array(z) > 2.33) < .03 and abs(np.mean(z)) < .25
 
 
+def test_a_breath_that_begins_with_a_movement_is_the_walkers_and_not_told():
+    """Who paces up and down sways the lines around him as evenly as a chest does."""
+    mind, all_ = M.Mind(), lines("d1", "d2")
+    for now in range(0, 20):
+        said = mind.put(float(now), all_, moves(["d1"]), [breath("d2", rate=9)])
+        assert not said["still"] and said["least"] == 1
+        assert now < 1 or {"line": "d2", "rate": M.CLOSER} in said["ask"]    # but looked at
+    assert not mind.put(50.0, all_, CALM, [breath("d2", rate=9)])["still"]
+    assert mind.put(70.0, all_, CALM, [breath("d2", rate=9)])["still"]
+
+
+def test_who_was_found_in_calm_is_told_while_somebody_else_moves():
+    mind, all_ = M.Mind(), lines("d1", "d2")
+    for now in range(0, 60, 5):
+        mind.put(float(now), all_, CALM, [breath("d2")])
+    assert mind.put(61.0, all_, moves(["d1"]), [breath("d2")])["still"]
+
+
 def test_two_breaths_are_two_and_movers_count_as_they_are_told():
     all_ = lines("d1", "d2", "d3")
     assert M.Mind().put(1, all_, CALM, [breath("d1"), breath("d2", rate=20)])["least"] == 2

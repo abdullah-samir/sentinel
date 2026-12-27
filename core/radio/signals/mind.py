@@ -31,6 +31,7 @@ PIECE = 120                                # looks of a line that are judged tog
 PIECES, PIECES_MIN = 60, 9                 # an hour is remembered; so many before it judges
 WANTED = 1e-5                              # chance of a line above which nobody is sure of it
 APART_S = 12.0                             # so long still while another one moves: two people
+AFTER_S = 45.0                             # so long after a movement a breath may be its trace
 STILL_S = 24.0                             # his breath is looked for in so many seconds at most
 STANDS_OUT, CLEARER = 3.5, 3.0             # sigmas of it in them; times what lies beside it
 KNOWN_S, SAME_RATE = 600.0, 2.5            # he was found in calm so long ago; breaths a minute
@@ -148,7 +149,8 @@ class Mind:
             breaths: Sequence[Breath]) -> Dict[str, Any]:
         """One answer, as the radar gets it."""
         movement = self._doubted(streams, movement)
-        breaths = [b for b in breaths if not self._of_machine(b, movement)]
+        maybe = [b for b in breaths if not self._of_machine(b, movement)]
+        breaths = [b for b in maybe if not self._of_walker(now, b, movement)]
         lines = {}
         for key, s in streams.items():
             m = movement.lines.get(key, Moving())
@@ -166,7 +168,7 @@ class Mind:
                            "swing": [round(x, 3) for x in b.swing]} for b in breaths],
                 "movers": {"least": movement.least, "sure": round(movement.sure, 2),
                            "groups": movement.groups},
-                "least": least, "why": why, "ask": self._ask(now, streams, movement, breaths),
+                "least": least, "why": why, "ask": self._ask(now, streams, movement, maybe),
                 "learned": round(max(learned, default=0.0), 2)}
 
     def _doubted(self, streams: Mapping[str, Stream], said: Movement) -> Movement:
@@ -232,6 +234,16 @@ class Mind:
                     return True
         return False
 
+    def _of_walker(self, now: float, b: Breath, movement: Movement) -> bool:
+        """Who paces up and down sways the far lines as evenly as somebody breathes. So while
+        something moves, and as long as that is in the minute that is looked at, only he is told
+        who was found before, in calm."""
+        return (movement.least > 0 or now - self._last < AFTER_S) and not self._known(now, b)
+
+    def _known(self, now: float, b: Breath) -> bool:
+        return any(now - at < KNOWN_S and abs(b.rate - a.rate) <= SAME_RATE
+                   and set(a.lines) & set(b.lines) for at, a in self._sat)
+
     def _walks(self, key: str, now: float) -> bool:
         last = self._walked.get(key, ())
         return len(last) == WALKS and now - last[0] < WALKS_S
@@ -244,8 +256,7 @@ class Mind:
         if now - since < APART_S or any(
                 k in movement.lines and movement.lines[k].machine for k in b.lines):
             return False
-        if not any(now - at < KNOWN_S and abs(b.rate - a.rate) <= SAME_RATE
-                   and set(a.lines) & set(b.lines) for at, a in self._sat):
+        if not self._known(now, b):
             return False
         return any(goes_on(streams[k], b.rate / 60, min(STILL_S, now - since)) > STANDS_OUT
                    for k in b.lines if k in streams)

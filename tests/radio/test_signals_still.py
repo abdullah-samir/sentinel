@@ -266,3 +266,18 @@ def test_somebody_sits_in_an_invented_room(seed, count):
 def test_nobody_in_an_invented_room():
     said = through(sim.Place(sim.spread(3, seed=43, rate=10.0), [], seed=43), 240)
     assert not any(b for _, b in said)
+
+
+def test_a_weak_breath_that_goes_on_for_minutes_is_found_in_the_end():
+    """Each window alone says too little; that they say the same for minutes does not happen by
+    chance."""
+    weak, alone = Air(32, 420).body(chest(14), 3.0, .22), S.Still()
+    said, _ = listen({"d1": weak}, 400, still=alone)
+    first = next(now for now, b in said if b)
+    assert first > 90 and all(abs(b[0].rate - 14) < 1.5 for now, b in said if b)
+
+
+def test_what_was_long_ago_does_not_come_back_by_chance():
+    air = Air(29, 420).body(lambda t: chest(15)(t) * (t < 120), 3.0, 4.0)
+    said, still = listen({"d1": air}, 400)
+    assert not any(b for now, b in said if now > 215) and still.evidence.max() < S.TELL

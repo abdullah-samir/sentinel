@@ -61,6 +61,7 @@ RINGS = .1                                 # a breath has quicker parts, too: ne
 FEW, SLOW_FEW, OF_SLOW = 5, 7, 3           # waves: with fewer nothing can be said; in the longest
 #                                            look; one of so many may go for what is slow
 FIRST_LEVEL, TWO_LEVEL = 12.0, 60.0        # see unknown()
+CLEARLY, ALIKE_COUNTS = 2.0, 1.7           # see beyond()
 CRASH_EACH = 25                            # one of so many waves is left out, at least one
 ALONE = 4.0                                # times the louder one of its two neighbours: no wave
 #                                            counts for more
@@ -142,6 +143,7 @@ class Look:
     pairs: float                           # ... whose spread is the root of this
     share: float                           # of the whole wave
     sway: float                            # what is slower than a movement, in the units of ratio
+    apart: float = .1                      # seconds between neighbours
 
 
 def looks(lines: Sequence[Seen], seconds: float) -> List[Optional[Look]]:
@@ -159,6 +161,23 @@ def looks(lines: Sequence[Seen], seconds: float) -> List[Optional[Look]]:
                                           seconds, low)):
                 out[i] = x
     return out
+
+
+def beyond(x: Look, level: float) -> float:
+    """Sigmas by which this look is more than the usual ``level``. With many waves a second even a
+    tenth more is far beyond chance, and it may only be that the noise is not known better. So a
+    little more counts only as far as neighbours in time go together, as in every movement."""
+    usual = level + RINGS * x.sway
+    z = sigmas(x.ratio / usual, x.a, x.b)
+    if x.ratio > CLEARLY * usual:
+        return z
+    return min(z, max(sigmas(x.ratio / usual / CLEARLY, x.a, x.b),
+                      ALIKE_COUNTS * (x.alike - sways(x) * x.pairs) / math.sqrt(max(x.pairs, 1))))
+
+
+def sways(x: Look) -> float:
+    """So much alike are neighbours in time when somebody only sits there."""
+    return float(np.interp(x.apart, *ALIKE))
 
 
 def look(s: Seen, seconds: float) -> Optional[Look]:
@@ -226,7 +245,8 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
         like = float(alike[i]) / max(whole / free, 1e-9) + float(less[i])
         share = float(np.sum(both[i] * s.size)) / float(np.sum(w[i] ** 2))
         made.append(Look(whole / free / noise, free, size[i] * OTHERS, like,
-                         float(pairs[i]), share, float(sway[i]) / free / noise))
+                         float(pairs[i]), share, float(sway[i]) / free / noise,
+                         seconds / max(1, int(n[i]))))
     return made
 
 
@@ -252,7 +272,10 @@ BLOCK_S, USUAL_S, USUAL_FROM = 2.5, 300.0, 4
 QUIET = .2                                 # the quietest fifth
 NEAR = 1.3                                 # times that: still calm
 LEAST, MOST = .3, 2.5                      # times the noise: more is never taken for noise
-ALIKE = .02                                # so much alike may neighbours be in calm air
+ALIKE = ((.03, .1), (.16, .025))           # so much alike may neighbours be that lie so many
+#                                            seconds apart: somebody who sits there sways a little.
+#                                            In recordings of our chip who sits came to .13 and .02,
+#                                            who walks had .22 and .03 at least
 ON_AND_ON = 12                             # blocks: half a minute of movement without a pause
 BESIDE, MACHINE_OF = 1.5, 48               # a machine's loudest usual times this: somebody else
 
@@ -272,7 +295,7 @@ class Usual:
         if self._blocks and 0 <= now - self._blocks[-1][0] < BLOCK_S:
             return
         # What is only the quicker part of a breath is alike, too: that does not count.
-        alike = x.alike - (ALIKE + RINGS * x.sway / max(x.ratio, .1)) * x.pairs
+        alike = x.alike - (sways(x) + RINGS * x.sway / max(x.ratio, .1)) * x.pairs
         self._blocks.append((now, x.ratio, x.a, alike, x.pairs))
         while self._blocks and not 0 <= now - self._blocks[0][0] < USUAL_S:
             self._blocks.popleft()
@@ -602,7 +625,7 @@ class Movers:
         line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
         level = line.usual.level(machine, s.learned, s.two, slow)
-        z = [sigmas(x.ratio / (level + RINGS * x.sway), x.a, x.b) if x else None for x in three]
+        z = [beyond(x, level) if x else None for x in three]
         line.seen = _Seen(middle.ratio, level, list(z), memory)
         if z[1] is not None and z[1] < STILL_THERE:
             z[2] = None                    # it was some seconds ago
