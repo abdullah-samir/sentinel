@@ -292,6 +292,22 @@ static void a_clock_that_slips() {
   }
 }
 
+// Somebody else may run for some milliseconds between our questions for the two clocks. What we
+// learn from them must belong together all the same, else all times move for some seconds.
+static void two_clocks_one_moment() {
+  uint32_t us = 5000000;
+  auto passes = [&] { us += roll(20) ? roll(5) : roll(9000); };
+  auto ticks = [&] { passes(); return us / 1000; };
+  auto up = [&] { passes(); return static_cast<uint64_t>(us / 1000 + 777); };
+  for (int k = 0; k < 100000; k++) {
+    uint64_t since_start;
+    const uint32_t now = one_moment(ticks, up, since_start);
+    CHECK(since_start - now == 777, "%d ms apart", static_cast<int>(since_start - now) - 777);
+    us += 5000;
+    if (us > 4000000000u) us = 5000000;
+  }
+}
+
 static void what_the_chip_does_not_say() {
   Life l{"a chip that does not say its gains", devices(5, 20)};
   l.mute = true;
@@ -353,6 +369,14 @@ static void by_hand() {
   hear(101, 3, true);
   ms += 600;
   CHECK(!all.raw_due(ms), "too old");
+  const uint8_t his = POINTS, somebody = POINTS + 5;          // a new beam ends the one before
+  for (bool still_his : {true, false}) {
+    all.aim(still_his ? &his : &somebody, 1, ms);
+    const uint32_t before = crowd.samples;
+    for (int k = 0; k < 100; k++) { ms -= 30; hear(101, 1, true); }             // every 10 ms
+    const uint32_t many = crowd.samples - before;
+    CHECK(still_his ? many >= 99 : many <= 34, "%u samples a second", many);
+  }
   radio.crowd = nullptr;
 }
 
@@ -361,6 +385,7 @@ int main() {
   more_where_it_is_asked_for();
   the_time_is_that_of_the_radio();
   a_clock_that_slips();
+  two_clocks_one_moment();
   what_the_chip_does_not_say();
   the_old_program_comes_first();
   by_hand();

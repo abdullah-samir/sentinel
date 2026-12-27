@@ -308,13 +308,17 @@ struct Pace {
 // it could not go out in time (or not whole) and is given up.
 // Port: uint32_t now(); void rest(uint32_t ms); bool take(uint32_t ms); void give();
 //       bool may(): end of line and driver there; int write(const char*, int);
+// `last`: only when every byte before it has gone out; bool still(uint32_t ms) says so. An old
+// program can have a long sending queue in the driver. Behind its bytes our raw waves would keep
+// that queue full, and its next write would wait for all that we have put into it.
 template <class Port>
-bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms, bool extra = false) {
+bool say(Port& p, Pace& pace, const char* line, int n, uint32_t patience_ms, bool extra = false,
+         bool last = false) {
   const uint32_t began = p.now();
   for (;;) {
     if (pace.may(p.now(), extra) && p.take(20)) {
       const uint32_t at = p.now();
-      const bool ours = p.may();
+      const bool ours = p.may() && (!last || p.still(0));
       const int wrote = ours ? p.write(line, n) : 0;
       p.give();
       if (ours) { pace.sent(at, n, extra); return wrote == n; }
@@ -358,6 +362,18 @@ Turned turn_line(Port& p, Pace& pace, const char* line, int n, uint32_t from, ui
     }
     if (p.now() - began >= TURN_PATIENCE_MS) return Turned::NOT_NOW;
     p.rest(5);
+  }
+}
+
+// Now by both of our clocks: the ticks, and the time since the start in ms. Our task is the last
+// one of all, so others can run between the two questions, and then the two would not belong
+// together: asked again until no tick has passed in between.
+template <class Ticks, class Up>
+uint32_t one_moment(Ticks ticks, Up up, uint64_t& since_start) {
+  for (;;) {
+    const uint32_t now = ticks();
+    since_start = up();
+    if (ticks() == now) return now;
   }
 }
 

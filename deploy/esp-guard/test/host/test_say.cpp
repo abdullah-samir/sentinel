@@ -18,14 +18,15 @@ struct Line {                          // the chip's side
   std::string said;
   uint32_t baud = USUAL_BAUD;
   double silent_until = 0;             // after a change of the speed
+  int queue = 128;                     // the chip's; more when the driver has one of its own, too
   int cut = 0, early = 0;              // changes with bytes under way; writes into the silence
   double byte_us() const { return 1e7 / baud; }
-  // A write returns when its last bytes fit into the queue of 128.
+  // A write returns when its last bytes fit into the queue.
   double write(double now, const char* s, int n) {
     if (std::max(free_at, now) < silent_until) early++;
     free_at = std::max(free_at, now) + n * byte_us();
     said.append(s, static_cast<size_t>(n)); line_end = s[n - 1] == '\n';
-    return std::max(now, free_at - 128 * byte_us());
+    return std::max(now, free_at - queue * byte_us());
   }
   void speed(double now, uint32_t to) {
     if (free_at > now) cut++;
@@ -41,6 +42,8 @@ static std::vector<Piece> old_side; static size_t next_old;
 static double waited_most, waited_all; static long waited_count;
 static double old_ready;                            // its last write has returned then
 static double held_most;                            // so much later was an answer out
+struct Went { double back, out; };                  // a write has returned, its bytes were out
+static std::vector<Went> went;                      // of every old write
 // From may() on, when it said yes, until give() no old write begins (guard.cpp: enter()).
 static bool claimed; static double claim_ended;
 static double wire_before, ours_to;                 // the old bytes, and then ours, have gone out
@@ -58,6 +61,7 @@ static void old_until(double until) {               // the old program runs, unl
     waited_count++;
     old_ready = line.write(std::max(wants, claim_ended), p.text.data(),
                            static_cast<int>(p.text.size()));
+    went.push_back({old_ready, line.free_at});
     if (p.done_by > 0) held_most = std::max(held_most, line.free_at - p.done_by);
     next_old++;
   }
@@ -221,7 +225,7 @@ static void raw_waves(bool answers) {
     const uint32_t ms = port.now();
     if (next_old != seen || old_ready > now_us) { seen = next_old; last_ms = ms; }
     const bool goes = ms - last_ms >= CALM_MS && !pace.wait(ms, true) &&
-                      say(port, pace, ours.data(), BYTES, Talk::patience(Say::RAW), true);
+                      say(port, pace, ours.data(), BYTES, Talk::patience(Say::RAW), true, true);
     port.rest(goes ? 2 : 1);
   }
   const double a_second = static_cast<double>(Port::sent.size()) / SECONDS;
@@ -231,6 +235,49 @@ static void raw_waves(bool answers) {
   CHECK(waited_most <= (BYTES + 1) * FAST_BYTE_US, "%.0f us", waited_most);
   CHECK(held_most <= (BYTES + 1) * FAST_BYTE_US + 1, "%.0f us", held_most);
   CHECK(a_second > (answers ? 50 : 92) && a_second * BYTES <= FAST_BYTES_PER_S, "%.1f", a_second);
+}
+
+// The same with an old program that has given the driver a queue of its own: its writes return at
+// once as long as there is room, and the queue goes out behind their back. Raw waves in it would
+// take that room. So the same program runs without us first, and no write of it may return, and no
+// byte of it may be out, later than by one line of ours.
+static void raw_waves_behind_a_queue(int queue) {
+  constexpr int BYTES = 378;
+  constexpr double SECONDS = 60, FAST_BYTE_US = 1e7 / FAST_BAUD;
+  std::vector<Piece> all;
+  for (double t = 2e5; t < SECONDS * 1e6; t += 4e4 + roll(120000))
+    all.push_back({t, std::string(queue * 3 / 4, 'a') + "\r\n"});
+  std::vector<Went> alone;
+  for (bool with_us : {false, true}) {
+    line = Line{}; line.baud = FAST_BAUD; line.queue = 128 + queue;
+    Port::sent.clear(); Port port; Pace pace{};
+    pace.fast = true;
+    claimed = false; claim_ended = wire_before = ours_to = 0;
+    now_us = 0; old_side = all; next_old = 0; old_ready = 0; went.clear();
+    const std::string ours = std::string(BYTES - 1, 'g') + "\n";
+    size_t seen = 0; uint32_t last_ms = 0;
+    while (now_us < SECONDS * 1e6) {
+      const uint32_t ms = port.now();
+      if (next_old != seen || old_ready > now_us) { seen = next_old; last_ms = ms; }
+      if (with_us && ms - last_ms >= CALM_MS && !pace.wait(ms, true))
+        say(port, pace, ours.data(), BYTES, Talk::patience(Say::RAW), true, true);
+      port.rest(1);
+    }
+    if (!with_us) alone = went;
+  }
+  double back = 0, out = 0;
+  for (size_t i = 0; i < std::min(went.size(), alone.size()); i++) {
+    back = std::max(back, went[i].back - alone[i].back);
+    out = std::max(out, went[i].out - alone[i].out);
+  }
+  const double a_second = static_cast<double>(Port::sent.size()) / SECONDS;
+  printf("  raw waves behind a queue of %4d bytes %5.1f lines a second; an old write returns at most "
+         "%4.1f ms later, its bytes are out at most %4.1f ms later\n",
+         queue, a_second, back / 1000, out / 1000);
+  CHECK(alone.size() > 400 && went.size() + 1 >= alone.size());
+  CHECK(back <= (BYTES + 1) * FAST_BYTE_US && out <= (BYTES + 1) * FAST_BYTE_US,
+        "%.0f and %.0f us", back, out);
+  CHECK(a_second > 10, "%.1f", a_second);
 }
 
 int main() {
@@ -244,6 +291,7 @@ int main() {
   refusals();
   raw_waves(false);
   raw_waves(true);
+  for (int queue : {256, 1024, 4096}) raw_waves_behind_a_queue(queue);
   changes("the speed changes, quiet", 240, false);
   changes("the speed changes, busy", 240, true);
   return verdict("say");

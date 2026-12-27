@@ -26,12 +26,15 @@ checksum is compared) and compiles the framework once.
 | `compare` | the promise: 35 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off, and 100 times with the waves of everybody |
 | `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; what is told after a fault and after a core that hears no interrupt any more, once, and once more with the first `guard on`; the temperature sensor never answers and the board goes on; our task stops in the middle of a line and the old program goes on |
-| `faults` | 38 mistakes planted on a copy: a test that cannot fail proves nothing |
+| `faults` | 41 mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
 
 A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must
 be the same in that case too, so nothing is done against it: it found three gaps in the addition that a quiet run did not show.
-Only the recordings are made by a clock that counts instructions (`compare.calm`), which is right at any load and slow.
+Only the recordings and the scene "everybody's waves, stamped at the end" have a clock that counts instructions
+(`compare.calm`), which is right at any load and slow (a quarter of an hour): the raw waves come last of all, and with a load
+above 15 the board of the other clock has no time for one of them. Some scenes need a moment that comes in time ("another
+speed", "memory goes later"): what is wrong there on a very busy Pi has to be looked at once more, alone.
 
 `emulator/scenes.py` holds the scenes, `emulator/compare.py` the verdict, `emulator/tape.py` the invented air,
 `standin/src/air.cpp` the invented Wi-Fi driver. `record.py` renews the recordings that the tests of the Pi's side use
