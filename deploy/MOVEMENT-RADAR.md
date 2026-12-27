@@ -56,25 +56,35 @@ jamming alarm, the ear check, the address book, and the places that you gave to 
 ## How it calibrates itself
 
 The part that listens to the raw waves (`core/radio/signals/`) is a process of its own. It starts and ends
-with the radar. If it falls it is started again three times, and without it the radar works as before.
+with the radar. If it falls or hangs it is started again three times, and without it the radar works as before.
 It needs the newest addition on the board and the quick cable, which the radar keeps while it is on.
 Nobody teaches it, and no number in it was made for one home:
 
-1. **Clean.** Gain, phase and delay of the receiver are taken out of each wave, by comparing it with the
+1. **Whose wave is it?** Many small devices are heard only by their receipts: the short frame with which
+   a device confirms that it got something. It does not say who sent it. But a device that stands still has
+   a pattern of its own in the waves, like a fingerprint, and a strength of its own. So receipts that are
+   alike are put together. The name comes from the pings: the receipt just before the answer of a device is
+   its own. In doubt a wave is thrown away. What gets no name is shown as *A device*. These patterns are in
+   memory only. When a device or something beside it is moved, its pattern is learned anew.
+2. **Clean.** Gain, phase and delay of the receiver are taken out of each wave, by comparing it with the
    still picture of the same line. The picture follows slowly. When the room has become another one, it
    is learned anew.
-2. **Noise.** The calmest tenth of the last five minutes says how large pure noise is on this line. All
+3. **Noise.** The calmest tenth of the last five minutes says how large pure noise is on this line. All
    that follows is measured in this unit. People may be in the room from the beginning.
-3. **Movement.** A body changes neighbouring carriers alike, noise does not. So the noise of the same
+4. **Movement.** A body changes neighbouring carriers alike, noise does not. So the noise of the same
    second is the limit, and what is said is a chance: how rarely noise alone would look like that.
-4. **Breath.** The spectrum of the last 64 seconds, each rate against its neighbours, all lines together,
+5. **Breath.** The spectrum of the last 64 seconds, each rate against its neighbours, all lines together,
    followed for longer than one look. The limit is set for less than one false breath a day in pure noise.
-5. **It watches itself.** Where rare things come too often in calm hours, that line counts for less.
+6. **It watches itself.** Where rare things come too often in calm hours, that line counts for less.
 
-Movement is seen after about half a second, a breath after one to two minutes. The page says how long is left.
+Movement is seen after half a second to five seconds, a breath after one to two minutes. The page says how
+long is left.
 
 **What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
-found in 7 of 31. Two who walk: they look like one. One who keeps still while somebody walks in the same
+found in 10 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
+moment on at which it is switched on, on lines with few waves: it takes him for noise until he pauses. So
+keep still for the first half minute. A fan that has just begun can count as movement for two minutes, and
+a pump for a breath. One who keeps still while somebody walks in the same
 room: the walk hides him; from the next room both were found in 10 of 12 invented places, for a part of
 the time. A cat at rest breathes, too. It says nothing about anybody's health.
 
@@ -109,7 +119,7 @@ Tell the people there that it is on.
 ## What is proven
 
 - **On the real board** (26 December 2026): the line of the router alone. Calm seconds had 0 to 18,
-  seconds with movement 10 to 102. Everything else below has never met a real room.
+  seconds with movement 10 to 102. Only this and the raw waves below have met a real room.
 - **Only calculated**, with invented rooms, people and devices around those real calm seconds: the lines
   of all devices, directions, clouds, places, phones, people. That shows that the rules hold together,
   not how often they are right in your house.
@@ -120,10 +130,15 @@ Tell the people there that it is on.
   lines, not his place, and does not count clouds.
 - In none of eight invented places the examination for 0, 1, 2 and 3 people was passed, for 0 and 1 in six
   of ten. That is what it is for.
-- **The raw waves** were tried with recordings that others made with boards like ours, and with invented
-  rooms, never with our own board. Empty rooms of others: no false breath in 1.3 hours, but one unclear one
-  in another recording; 11 times movement in 1.6 hours, half of it by a router with two antennas, which is
-  not solved. "At least 2" was said of one person in 1 of 84 invented places, one with a weak fan.
+- **The raw waves, on our own board** (27 December 2026): 67 minutes by night and in the early morning. Nine
+  times it said movement, 79 seconds in all, and never a breath. Nobody wrote down who moved, so none of it
+  is proven right or wrong. Of receipts whose sender the board knew but kept to itself, 93 of 100 got an
+  owner. 6 of 100 of these went to another device: nearly all in three pairs that are probably one device
+  under two addresses each.
+- **In recordings that others made** with the same chip, somebody sat there and then walked, 10 times. He
+  was seen in 91 to 99 of 100 looks, with 3 waves a second as with 12, and never while he only sat.
+- **In invented rooms** a fan that started was movement in 15 of 100 looks and never a breath. "At least 2"
+  was said of one person in 1 of 84 places.
 
 Try it like this: *Look round*, then walk about with your phone in your hand. The cloud should be on
 your side in more than half of the seconds, and stay away for an hour when nobody is there.
