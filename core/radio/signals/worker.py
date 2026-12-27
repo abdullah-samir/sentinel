@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[3]
 WAIT_MAX = 128 * 1024                      # bytes that may wait for the pipe: five seconds
 AGAIN = (2.0, 10.0, 60.0)                  # seconds until it is started again: three times
 OLD_S = 3.0                                # an answer older than that is none
+HANGS_S = 30.0                             # waves came for so long, but no answer: it hangs
+LASTS_S = 3600.0                           # who has run for so long may fall three times again
 END_S = 3.0                                # so long it may take to end by itself
 NO_NUMPY = 3                               # its exit code when it cannot work here at all
 
@@ -40,6 +42,8 @@ class Worker:
         self._ends = 0.0
         self._on = False
         self._falls, self._next = 0, 0.0
+        self._ran = 0.0                                    # since when it runs
+        self._fed: Optional[float] = None                  # the first waves after its last answer
         self._out, self._in = bytearray(), b""
         self._who: Dict[str, Any] = {}
         self._inside = ""
@@ -80,7 +84,11 @@ class Worker:
             self._read()
             code = self._proc.poll()
             if code is not None:
-                self._fell(code, now)
+                self._fell(f"ended with code {code}", now)
+                if code == NO_NUMPY:
+                    self._next = float("inf")
+            elif self._fed is not None and now - self._fed > HANGS_S:
+                self._fell("does not answer any more", now)
         elif self._on and now >= self._next and self._old is None:
             self._run(now)
 
@@ -95,16 +103,16 @@ class Worker:
         except OSError as e:
             log.warning("radar: its arithmetic cannot be started: %s", e)
             return self._again(now)
-        self._proc = proc
+        self._proc, self._ran, self._fed = proc, now, None
         self._out = bytearray(pack_say({"who": self._who, "inside": self._inside}))
         self._in = b""
 
-    def _fell(self, code: int, now: float) -> None:
-        log.warning("radar: its arithmetic ended with code %s", code)
+    def _fell(self, why: str, now: float) -> None:
+        log.warning("radar: its arithmetic %s", why)
+        if now - self._ran > LASTS_S:
+            self._falls = 0
         self._leave()
         self._again(now)
-        if code == NO_NUMPY:
-            self._next = float("inf")
 
     def _again(self, now: float) -> None:
         self._next = now + AGAIN[self._falls] if self._falls < len(AGAIN) else float("inf")
@@ -127,6 +135,9 @@ class Worker:
     def feed(self, rows: Iterable[Row]) -> None:
         if self._proc is None:
             return
+        rows = list(rows)
+        if rows and self._fed is None:
+            self._fed = self._mono()
         for row in rows:
             if len(self._out) > WAIT_MAX:
                 self.lost += 1
@@ -189,7 +200,7 @@ class Worker:
             except ValueError:
                 continue
             if isinstance(said, dict):
-                self._answer, self._came = said, self._mono()
+                self._answer, self._came, self._fed = said, self._mono(), None
                 return
 
 

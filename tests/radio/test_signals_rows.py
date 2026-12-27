@@ -8,7 +8,7 @@ import pytest
 from core.radio.signals import pipe, rows as R
 from tests.radio import simwaves as sim
 
-ROW = R.Row(12.3456, "d12", "d", -61, 23, -3, bytes(range(104)))
+ROW = R.Row(12.3456, "d12", "d", -61, 23, -3, bytes(range(104)), 11)
 
 
 # --- the pipe ---------------------------------------------------------------------------

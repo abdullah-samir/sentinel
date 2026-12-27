@@ -40,6 +40,7 @@ WALKS, WALKS_S = 3, 8.0                    # so many looks of so many seconds sh
 ASK_S = 5.0                                # a wish for more waves lasts so long
 BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
 OF_MACHINE = .012                          # so near to a multiple of its pace
+NEW_CLOCK_S = 5.0                          # so far back: the board has begun again
 LEARN = 4                                  # so many lines that do not know their noise yet
 LISTEN, OF_BEST, TURN_S = 3, 9, 120.0      # so many lines are listened to for a breath at a time,
 #                                            of so many that see best; then the next ones
@@ -312,11 +313,17 @@ class Chain:
     """Waves in, an answer out. A part that stumbles is left out for that look: the others go on."""
 
     def __init__(self) -> None:
-        self.front, self.mind, self.whose = Front(), Mind(), Whose()
-        self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
         self.lines: Dict[str, Dict[str, Any]] = {}
         self.asked = ""                    # the line of which somebody wants to see the inside
         self._told: set = set()
+        self._begin()
+
+    def _begin(self) -> None:
+        """Nothing is known yet: at first, and when the board's clock begins again. All that was
+        remembered has moments of the old clock, which would lie in the future for hours."""
+        self._now = -1e9
+        self.front, self.mind, self.whose = Front(), Mind(), Whose()
+        self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
 
     def who(self, who: Any) -> None:
         """What the lines are; None instead: it is gone."""
@@ -334,6 +341,9 @@ class Chain:
                       said.get("to"))
 
     def look(self, rows: Sequence[Row], now: float) -> Dict[str, Any]:
+        if now < self._now - NEW_CLOCK_S:
+            self._begin()
+        self._now = now
         self.whose.who = self.lines
         rows = self._try("whose", [r for r in rows if r.how != NAMELESS and r.line != PI],
                          self.whose.sort, rows, now, self.front.gains.believed)

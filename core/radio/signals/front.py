@@ -202,16 +202,15 @@ def picture(a: np.ndarray, weight: np.ndarray, begin: Optional[np.ndarray] = Non
     return still
 
 
-def heaps(a: np.ndarray, still: np.ndarray, agc: np.ndarray) -> Optional[np.ndarray]:
+def heaps(a: np.ndarray, still: np.ndarray) -> Optional[np.ndarray]:
     """Do these waves (in the order of time) form two heaps, and do they jump between them without
-    memory? Then which one belongs to the second heap. What goes with the gain is the receiver's
-    own and does not count."""
+    memory? Then which one belongs to the second heap. That the gain goes with the heaps says
+    nothing against it: one picture is often stronger than the other. What the gain itself does to a
+    wave is a hundred times less than ``OTHER``."""
     n, r = len(a), a - still
     if n < HEAPS_N:
         return None
     r = np.concatenate([r.real, r.imag], axis=1)
-    for state in np.unique(agc):
-        r[agc == state] -= r[agc == state].mean(axis=0)
     way = r[np.argmax(np.sum(r * r, axis=1))]                     # the direction of most change
     for _ in range(8):
         way = (r @ way) @ r
@@ -565,13 +564,13 @@ class _Line:
         self.split = now + HEAPS_S
         if self.twin is not None or self.second:
             return False
-        a, agc = self.a, self.agc
+        a = self.a
         if len(a) < HEAPS_N:
             i, age = self.slow.filled()
             i = i[(self.slow.n[i] == 1) & (age < NEWER_S)][-3 * HEAPS_N:]
             if len(i) > len(a):
-                a, agc = fit(self.slow.a[i], self.still), np.zeros(len(i), int)
-        other = heaps(a, self.still, agc)
+                a = fit(self.slow.a[i], self.still)
+        other = heaps(a, self.still)
         if other is None:
             return False
         self._split([picture(a[mine], np.ones(np.count_nonzero(mine))) for mine in (~other, other)],
@@ -668,8 +667,7 @@ class _Line:
 
 def kind(row: Row) -> str:
     """Frames that a sender may send in different ways: "t", and "t+" for those of 802.11n."""
-    rate = getattr(row, "rate", None)
-    return row.how + "+" * (rate is not None and rate >= NEW_SPEEDS)
+    return row.how + "+" * (row.rate is not None and row.rate >= NEW_SPEEDS)
 
 
 class Front:

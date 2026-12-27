@@ -21,7 +21,7 @@ SAY_MAX = 60_000                           # bytes of one JSON object
 
 _MARK, _ROW, _SAY = 0xA5, 1, 2
 _HEAD = struct.Struct("<BBH")
-_BODY = struct.Struct(f"<d{KEY_MAX}scbhh{IQ_BYTES}s")
+_BODY = struct.Struct(f"<d{KEY_MAX}scbhhb{IQ_BYTES}s")
 _NONE = -32768                             # a gain that the chip did not tell
 _NO_DBM = 127
 
@@ -38,13 +38,16 @@ class Row(NamedTuple):
     agc: Optional[int]                     # the two gain bytes of the chip, None: not told
     fft: Optional[int]
     iq: bytes                              # 52 carriers from -26 to 26: imaginary, real part
+    rate: Optional[int] = None             # how the frame was sent: 0 to 15 the old speeds, 16 to
+    #                                        23 those of 802.11n. None: not told
 
 
 def pack(row: Row) -> bytes:
     body = _BODY.pack(row.t, row.line.encode("ascii", "replace")[:KEY_MAX], row.how.encode()[:1],
                       _NO_DBM if row.rssi is None else max(-128, min(126, row.rssi)),
                       _NONE if row.agc is None else row.agc,
-                      _NONE if row.fft is None else row.fft, row.iq)
+                      _NONE if row.fft is None else row.fft,
+                      -1 if row.rate is None else max(-1, min(127, row.rate)), row.iq)
     return _HEAD.pack(_MARK, _ROW, len(body)) + body
 
 
@@ -57,12 +60,12 @@ def pack_say(said: Dict[str, Any]) -> bytes:
 
 
 def _row(body: bytes) -> Optional[Row]:
-    t, line, how, rssi, agc, fft, iq = _BODY.unpack(body)
+    t, line, how, rssi, agc, fft, rate, iq = _BODY.unpack(body)
     if not math.isfinite(t):
         return None
     return Row(t, line.rstrip(b"\0").decode("ascii", "replace"), how.decode("ascii", "replace"),
                None if rssi == _NO_DBM else rssi, None if agc == _NONE else agc,
-               None if fft == _NONE else fft, iq)
+               None if fft == _NONE else fft, iq, None if rate < 0 else rate)
 
 
 class Reader:

@@ -9,7 +9,8 @@ import time
 import pytest
 
 from core.radio.signals.pipe import Row, pack, pack_say
-from core.radio.signals.worker import AGAIN, END_S, NO_NUMPY, WAIT_MAX, Worker
+from core.radio.signals.worker import (AGAIN, END_S, HANGS_S, LASTS_S, NO_NUMPY, WAIT_MAX,
+                                       Worker)
 
 HELLO = pack_say({"who": {}, "inside": ""})
 ROW = Row(1.0, "d1", "d", -60, 20, 0, bytes(range(104)))
@@ -189,3 +190,41 @@ def test_the_real_program_answers_and_ends_with_its_pipe():
         time.sleep(.1)
         worker.turn()
     assert worker._old is None and old.returncode == 0
+
+
+def test_one_that_hangs_is_ended_and_started_again(world):
+    w = world.worker
+    w.begin()
+    p = world.made[0]
+    world.now += 100
+    w.turn()
+    assert w.state == "on"                                  # no waves came: nothing to answer
+    w.feed([ROW])
+    world.now += HANGS_S - 1
+    w.turn()
+    os.write(p.says, b'{"at":1}\n')
+    w.turn()
+    world.now += HANGS_S - 1                                # it has answered: all is well
+    w.turn()
+    assert w.state == "on"
+    w.feed([ROW])
+    world.now += HANGS_S + 1
+    w.turn()
+    assert w.state == "waits" and p.stdin.closed
+    world.now += END_S + 1
+    w.turn()
+    assert p.killed
+    w.turn()
+    assert w.state == "on" and len(world.made) == 2
+
+
+def test_falls_that_lie_hours_apart_do_not_add_up(world):
+    w = world.worker
+    w.begin()
+    for n in range(8):
+        world.now += LASTS_S + 1
+        world.made[-1].code = 1
+        w.turn()
+        world.now += AGAIN[0]
+        w.turn()
+        assert w.state == "on" and len(world.made) == n + 2

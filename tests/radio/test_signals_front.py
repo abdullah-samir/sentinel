@@ -2,8 +2,6 @@
 """The front of the signal chain: what it takes out, what it lets through, and that it finds its way
 alone in every place. The rooms are invented (simwaves.py); what real boards gave stands in the
 bench."""
-from typing import NamedTuple
-
 import numpy as np
 import pytest
 
@@ -117,15 +115,11 @@ def test_a_sender_that_changes_its_power_from_frame_to_frame_is_calm():
     assert front.gains.believed and np.quantile([loud(s) for s in late], .95) < 1.5
 
 
-class Told(NamedTuple("Told", [*Row.__annotations__.items(), ("rate", int)])):
-    """A row that also says at which rate the frame was sent."""
-
-
 def test_frames_of_old_and_new_speeds_are_two_kinds():
-    old = [Told(*r, 11) for r in place(count=1).rows(30)]
+    old = [r._replace(rate=11) for r in place(count=1).rows(30)]
     other = sim.Place({"router": sim.Device((2.0, 4.0, 1.0), rate=3)}).rows(30)
     front = F.Front()
-    front.add(old + [Told(*r, 20)._replace(how="r") for r in other])
+    front.add(old + [r._replace(rate=20, how="r") for r in other])
     assert {how for _, how in front._lines} == {"r", "r+"}
     assert front.streams(30.0)["router"].how == "r"               # the one that comes more often
     assert np.mean(front.streams(30.0)["router"].x ** 2) < 1.5
@@ -258,3 +252,13 @@ def test_a_board_that_begins_again_and_nonsense_from_the_air():
     assert s["router"].t.max() <= 5.0 and np.isfinite(s["router"].x).all()
     front.forget("router")
     assert "router" not in front.streams(5.0)
+
+
+def test_two_antennas_are_found_when_one_picture_is_stronger_and_gets_another_gain():
+    """The chip then chooses another gain for it, so the gain goes with the heaps."""
+    p = place(rate=20.0, chip=sim.Chip(fault=.3, each=.022, seed=3))
+    p.devices["d1"].second = .5
+    out, _ = run(p.rows(25))
+    assert all(a["d1"].other is not None for now, a in out if now > 8)
+    assert len({r.agc for r in p.rows(25) if r.line == "d1"}) > 2
+    assert all(a[k].other is None for _, a in out for k in ("router", "d2") if k in a)

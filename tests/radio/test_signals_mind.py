@@ -228,3 +228,15 @@ def test_a_part_that_stumbles_does_not_take_the_others_with_it():
     chain.who("nonsense")
     said = chain.look([], 1.0)
     assert said["least"] == 0 and said["lines"] == {} and chain.lines == {"d1": {"kind": "fixed"}}
+
+
+def test_a_board_that_begins_again_leaves_no_moments_of_its_old_clock():
+    chain = M.Chain()
+    chain.who({"d1": {"kind": "fixed"}})
+    chain.look([], 9000.0)
+    chain.mind._last, chain.whose._due, old = 9000.0, 9001.0, chain.front    # it moved just now
+    chain.look([], 8998.0)
+    assert chain.front is old                              # only a wave that came late
+    chain.look([], 3.0)
+    assert chain.front is not old and chain.mind._last < 0 and chain.whose._due < 9
+    assert chain.lines == {"d1": {"kind": "fixed"}}

@@ -13,7 +13,7 @@ import pytest
 from core.radio.signals import whose as W
 from core.radio.signals.mind import Chain
 from core.radio.signals.pipe import Row
-from core.radio.signals.whose import NAMELESS, PI, Whose
+from core.radio.signals.whose import NAMELESS, PI, Look, Whose
 from tests.radio import simwaves
 
 OFF, LAG = 500.0, .009                     # the Pi's clock is ahead; the quickest line takes 9 ms
@@ -280,3 +280,21 @@ def test_the_whole_chain_sees_a_walk_beside_devices_that_only_send_receipts():
     assert set(said["lines"]) >= set(place.devices)
     assert np.mean(np.array(calm) > 0) < .06 and np.mean(np.array(moves) > 0) > .8
     assert max(moves) == 1 and math.isfinite(said["whose"]["kept"])
+
+
+def test_the_rate_of_a_receipt_makes_another_sender_less_likely_but_proves_nothing(home):
+    look = Look("x1", "x1", np.ones(52, np.complex64), .01, 0.0)
+    rates = np.array([9, 11, -1])
+    assert np.allclose(look.speed(rates)[:2], -np.log(8)) and look.speed(rates)[2] == 0
+    for _ in range(100):
+        look.add(Row(1.0, "router", NAMELESS, -60, 30, 0, b"", 11), look.still, 0.0, 0.0, None)
+    usual, other = look.speed(rates)[1], look.speed(rates)[0]
+    assert usual > -.1 and -7 < other < -4
+    place, _, _, _ = home                                  # the same place, all rates told
+    air = Air(place, 60)
+    speed = {k: 9 if i % 2 else 11 for i, k in enumerate([*place.devices, PI])}
+    air.rows = [r._replace(rate=speed[air.who[r.t]]) for r in air.rows]
+    w = known(place)
+    out = air.play(w)
+    assert air.wrong(out) <= len(out) / 200 and air.lost(out) < .2
+    assert {r.rate for _, r in out} == {9, 11}

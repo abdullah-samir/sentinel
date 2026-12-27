@@ -76,13 +76,14 @@ class Signals:
     def hear(self, raw: protocol.Raw, lines: Lines, at: float, mono: float) -> None:
         """A line of the board with raw waves. ``mono``: now, by the clock of the pings."""
         rows = []
-        for ago, number, how, rssi, agc, fft, _rate, iq in raw.rows:
+        for ago, number, how, rssi, agc, fft, rate, iq in raw.rows:
             key = PI if number == lines.own and self._unnamed else ""
             line = None if key else lines.with_number(-1 - number if number < 0 else number)
             if line is not None and line.key in self._who:
                 key = line.key
             if key and how:
-                rows.append(Row(raw.uptime_ms / 1000 - ago / 10_000, key, how, rssi, agc, fft, iq))
+                rows.append(Row(raw.uptime_ms / 1000 - ago / 10_000, key, how, rssi, agc, fft, iq,
+                                rate))
             if number < 0:
                 self._nameless = at
         lag = mono - raw.uptime_ms / 1000

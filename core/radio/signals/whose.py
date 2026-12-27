@@ -72,6 +72,8 @@ _NS = 2 * math.pi * .3125e6 * 1e-9
 _ways = np.exp(-1j * _NS * np.outer(np.arange(-60, 241, 20), NUMBER))
 SMOOTH = np.linalg.svd(_ways, full_matrices=False)[2][:6].astype(np.complex64)     # 6 x 52
 FREE = SMOOTH.shape[0]
+SPEEDS = 24                                # rates of a frame, as the board numbers them ...
+KINDS, OF_RATES = 8, 200                   # ... that a receipt can have; waves that are remembered
 _ONES = np.ones(CARRIERS, np.complex64)
 _SIZES = np.array(SIZES, np.float32)
 
@@ -127,6 +129,10 @@ def alike(y: np.ndarray, noise: np.ndarray, stills: np.ndarray, his: np.ndarray,
     return near
 
 
+def _speed(row: Row) -> int:
+    return row.rate if row.rate is not None and 0 <= row.rate < SPEEDS else -1
+
+
 def _sum(x: np.ndarray, axis: int) -> np.ndarray:
     top = x.max(axis=axis, keepdims=True)
     return (top + np.log(np.sum(np.exp(x - top), axis=axis, keepdims=True))).squeeze(axis)
@@ -156,6 +162,7 @@ class Look:
     shown: bool = False
     mixed: bool = False                    # it seems to be more than one sender
     taught: float = -1e9
+    speeds: np.ndarray = field(default_factory=lambda: np.zeros(SPEEDS))      # how often each rate
     fresh: int = 0                         # waves since the picture was made
     count: float = 0.0                     # ... and since its rates were looked at: the chances
     others: float = 0.0                    # of all waves, also of those that were thrown away
@@ -180,6 +187,16 @@ class Look:
             self.sizes += .03 * (sizes + RARE - self.sizes)
         self.last = max(self.last, row.t)
         self.fresh += 1
+        if row.rate is not None and 0 <= row.rate < SPEEDS:
+            self.speeds *= 1 - 1 / OF_RATES
+            self.speeds[row.rate] += 1
+
+    def speed(self, rates: np.ndarray) -> np.ndarray:
+        """The logarithm of the chance that a receipt of his has this rate (-1: not told). Most
+        devices always answer with the same one. It is no proof: the rate follows that of the
+        question, so another one is only less likely, the less the more was heard."""
+        much = np.log((self.speeds + .5) / (self.speeds.sum() + .5 * KINDS))
+        return np.where(rates < 0, 0.0, much[rates])
 
     def learn(self, now: float) -> None:
         """The picture anew from its last waves, soon at first and then every few seconds."""
@@ -384,8 +401,10 @@ class Point:
         size = likely(rest, smooth, more, noise[i], level[j],
                       np.array([k.exact for k in looks])[j]) \
             + np.log(np.stack([k.weights for k in looks]))[j]
+        speeds = np.array([_speed(r) for r in rows])
+        nobody = nobody - np.where(speeds < 0, 0.0, math.log(KINDS))
         each = np.full(far.shape, -1e9)
-        each[i, j] = _sum(size, 1)
+        each[i, j] = _sum(size, 1) + np.stack([k.speed(speeds) for k in looks], axis=1)[i, j]
         pair = np.full(far.shape, -1)
         pair[i, j] = np.arange(len(i))
         keys = [k.key for k in looks]
@@ -464,7 +483,9 @@ class Point:
         some = np.flatnonzero(t > self._new)[-CENTRES:]
         self._new = pool[-1][0]
         noise = 2 * rough(y) + 1e-30
-        near = alike(y, noise, y[some], noise[some], self.whose.exact)
+        speeds = np.array([_speed(p[2]) for p in pool])
+        near = alike(y, noise, y[some], noise[some], self.whose.exact) \
+            & (speeds[:, None] == speeds[some])
         i = np.flatnonzero(near[:, int(near.sum(axis=0).argmax())])
         if len(i) < BORN or np.ptp(t[i]) < BORN_S:
             return
