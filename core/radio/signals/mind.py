@@ -41,6 +41,8 @@ ASK_S = 5.0                                # a wish for more waves lasts so long
 BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
 OF_MACHINE = .012                          # so near to a multiple of its pace
 LEARN = 4                                  # so many lines that do not know their noise yet
+LISTEN, OF_BEST, TURN_S = 3, 9, 120.0      # so many lines are listened to for a breath at a time,
+#                                            of so many that see best; then the next ones
 
 
 # --- what the two hand in ---------------------------------------------------------------
@@ -261,13 +263,25 @@ class Mind:
         return any(goes_on(streams[k], b.rate / 60, min(STILL_S, now - since)) > STANDS_OUT
                    for k in b.lines if k in streams)
 
+    def _listens(self, now: float, streams: Mapping[str, Stream], movement: Movement) -> List[str]:
+        if movement.least or now - self._last < CALM_S:
+            return []
+        best = sorted((k for k, s in streams.items() if s.rate and s.learned >= 1),
+                      key=lambda k: -streams[k].good)[:OF_BEST]
+        first = int(now / TURN_S) * LISTEN
+        return [k for i, k in enumerate(sorted(best)) if (i - first) % max(len(best), 1) < LISTEN]
+
     def _ask(self, now: float, streams: Mapping[str, Stream], movement: Movement,
              breaths: Sequence[Breath]) -> List[Dict[str, Any]]:
         """More waves from the lines that see most of what goes on: many where something moves,
         because only they tell how quickly and whether it is a machine; some where somebody seems
         to breathe, and where the noise is not known yet: in recordings of weak lines on which
         somebody walked from the beginning, he was seen in 35 to 68 percent of the time with 10
-        waves a second and in 99 with 33. More than that adds little to the seeing itself."""
+        waves a second and in 99 with 33. More than that adds little to the seeing itself.
+
+        While nothing moves, the best lines get many in turns: of 31 people who sat there with one
+        line, a breath was found in 2 percent of the time with 10 waves a second, 12 with 20 and
+        14 with 30. For movement four a second are enough."""
         moving = sorted((k for k, m in movement.lines.items()
                          if m.sure > .5 and k in streams and not m.machine),
                         key=lambda k: -streams[k].good * (1 + movement.lines[k].move))
@@ -282,7 +296,8 @@ class Mind:
                 held += [key] if key not in held else []
         new = sorted((k for k, s in streams.items() if s.rate and s.learned < 1),
                      key=lambda k: -streams[k].good)[:LEARN]
-        for key in {k for b in breaths for k in b.lines if k in streams} | set(new):
+        for key in {k for b in breaths for k in b.lines if k in streams} | set(new) \
+                | set(self._listens(now, streams, movement)):
             if self._wishes.get(key, (0, 0.0))[1] <= now:
                 self._wishes[key] = (CLOSER, now + ASK_S)
         self._wishes = {k: w for k, w in self._wishes.items() if w[1] > now and k in streams}

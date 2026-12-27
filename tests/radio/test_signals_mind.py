@@ -32,7 +32,8 @@ CALM = M.Movement()
 
 def test_nothing_found_is_nobody_counted():
     said = M.Mind().put(1.0, lines("d1", "router"), CALM, [])
-    assert (said["least"], said["why"], said["ask"]) == (0, "", [])
+    assert (said["least"], said["why"]) == (0, "")
+    assert {a["rate"] for a in said["ask"]} == {M.CLOSER}          # somebody may breathe there
     assert said["lines"]["d1"] == {"move": 0, "sure": 0, "speed": None, "machine": False,
                                    "learned": 1.0, "good": .9, "rate": 10.0}
 
@@ -195,6 +196,17 @@ def test_it_asks_for_more_waves_where_something_goes_on_and_not_for_ever():
     assert len([a for a in said["ask"] if a["rate"] == M.BEAM]) == M.BEAMS
     assert {"line": "d5", "rate": M.CLOSER} in said["ask"]
     assert mind.put(12, all_, CALM, [])["ask"] and not mind.put(16, all_, CALM, [])["ask"]
+
+
+def test_while_nothing_moves_the_best_lines_are_listened_to_in_turns():
+    mind, names, heard = M.Mind(), [f"d{i}" for i in range(8)], set()
+    for now in np.arange(0, 480, 2.0):
+        asked = mind.put(now, lines(*names), CALM, [])["ask"]
+        assert all(a["rate"] == M.CLOSER for a in asked) and len(asked) <= 2 * M.LISTEN
+        heard |= {a["line"] for a in asked}
+    assert heard == set(names)
+    asked = mind.put(481, lines(*names), moves(["d1"]), [])["ask"]
+    assert {"line": "d1", "rate": M.BEAM} in asked
 
 
 def test_it_asks_for_more_waves_until_it_knows_the_noise():
