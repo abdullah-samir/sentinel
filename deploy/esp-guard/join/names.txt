@@ -17,3 +17,4 @@ esp_wifi_set_csi
 esp_ota_mark_app_valid_cancel_rollback
 panicHandler
 xt_unhandled_exception
+lmacProcessRxSucData

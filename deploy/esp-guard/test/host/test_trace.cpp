@@ -1,9 +1,23 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
 // What is told after a restart: whatever stands in that memory, the line is a whole one and fits;
 // the last steps in their order; and the warmth, reckoned from the sensor's own number.
+#include <cstring>
+#include <map>
+#include <utility>
 #include "../../src/guard_trace.h"
 #include "check.h"
 using namespace guard;
+
+struct Fake {                                 // the chip's memory, for struct Handed
+  static inline std::map<uint32_t, uint32_t> m;
+  static inline int64_t once = -1;            // what the next look at the word sees, -1: as it is
+  static uint32_t at(uint32_t a) {
+    if (a == 0x3fcef944 && once >= 0) return static_cast<uint32_t>(std::exchange(once, -1));
+    const auto i = m.find(a);
+    return i == m.end() ? 0 : i->second;
+  }
+  static void put(uint32_t a, uint32_t v) { m[a] = v; }
+};
 
 static char out[LINE_LONGEST + 1];
 
@@ -102,5 +116,50 @@ int main() {
     last = sensor_degrees(v, last, range);
     CHECK(last >= degrees - 1.3 && last <= degrees + 1.3, "%.1f: %d", degrees, last);
   }
+  // the word in the chip's memory: Wi-Fi begins, the word is overwritten, Wi-Fi begins anew
+  constexpr uint32_t WORD = 0x3fcef944, TABLE = 0x3fcb1000, OTHER = 0x3fcb7004, HAND = 0x40378abc;
+  for (const uint32_t bad : {0u, 0x01833136u, 0x3fcef945u, 0x3fcc0000u, 0xffffffffu, 0x3fd00000u}) {
+    Fake::m.clear();
+    Handed h = {};
+    h.look<Fake>(WORD);                       // no Wi-Fi yet: nothing is known, nothing is written
+    CHECK(!h.good && Fake::m.empty(), "%x", bad);
+    Fake::m = {{WORD, TABLE}, {TABLE + 4, HAND}, {OTHER + 4, HAND}, {WORD - 8, 1}, {WORD - 4, 2},
+               {WORD + 4, 3}, {WORD + 8, 4}};
+    for (int k = 0; k < 3; k++) h.look<Fake>(WORD);
+    CHECK(h.good == TABLE && h.hand == HAND && !h.mended && !h.misread, "%x", bad);
+    Fake::m[WORD] = bad;
+    h.look<Fake>(WORD);
+    CHECK(Fake::m[WORD] == TABLE && h.mended == 1 && h.was == bad && !h.misread, "%x", bad);
+    CHECK(h.beside[0] == 1 && h.beside[1] == 2 && h.beside[2] == 3 && h.beside[3] == 4, "%x", bad);
+    Fake::once = bad;                         // the memory is right, one look is wrong
+    h.look<Fake>(WORD);
+    CHECK(Fake::m[WORD] == TABLE && h.mended == 1 && h.misread == 1, "%x", bad);
+    Fake::m[WORD] = OTHER;                    // Wi-Fi was ended and has begun anew: no mistake
+    h.look<Fake>(WORD);
+    CHECK(h.good == OTHER && Fake::m[WORD] == OTHER && h.mended == 1, "%x", bad);
+    Fake::m[WORD] = bad;
+    Fake::m[OTHER + 4] = 7;                   // ... and the table is gone: nothing to put back
+    h.look<Fake>(WORD);
+    CHECK(Fake::m[WORD] == bad && h.mended == 1, "%x", bad);
+  }
+  Handed full = {1, 2, 4294967295u, 4294967295u, 4294967295u, {1, 2, 3, 4294967295u}};
+  Status now = {};
+  now.on = now.trial = now.wide = now.motion = now.csi = now.waves = true;
+  now.ch = 13;
+  now.up = 4294967295999ull;
+  now.seen = now.lost = now.late = now.free = now.stack = now.took.looked = now.took.slow = 4294967295u;
+  now.took.longest = now.took.sum = 4000000000u;
+  now.cycles = 240;
+  now.idle = 100;
+  now.temp = -40;
+  const uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
+  now.track = mac;
+  now.why = "crashed";
+  now.boot = "watchdog";
+  now.handed = &full;
+  const int n = write_status(out, now);
+  CHECK(n > 0 && n <= LINE_LONGEST && out[n - 1] == '\n' && strstr(out, "\"mended\":[4294967295,"),
+        "%d", n);
+  printf("  the longest status: %d bytes\n", n);
   return verdict("trace");
 }

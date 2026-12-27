@@ -401,6 +401,49 @@ inline int chip_degrees(int raw, int tenths) {
   return whole < -40 || whole > 125 ? NO_TEMP : whole;
 }
 
+// ------------------------------------------------------------------ the way of a frame in the chip
+// Wi-Fi's interrupt hands every received frame on through a table of functions, and where that table
+// lies stands in one word of the memory that belongs to the chip's own code. It is written when Wi-Fi
+// begins and never again. On the real board it was found overwritten after hours of measuring waves
+// (27 Dec 2026: 0x01833136 in place of an address; another project with this chip fell at the same
+// instruction with a 0), and with the next frame everything stands still. Who writes there is not
+// known. So each frame looks at the word first, and what stood there is put back. M: the memory.
+struct Handed {
+  uint32_t good, hand;                        // the table, and whom it names for a frame; 0: unknown
+  uint32_t mended, misread;                   // so often it was wrong, and only for one look
+  uint32_t was, beside[4];                    // what stood there, two words before it and two after
+
+  GUARD_TINY static bool is_memory(uint32_t a) {
+    return a - 0x3FC88000 < 0x68000 && !(a & 3);
+  }
+  GUARD_TINY static bool is_code(uint32_t a) {
+    return a - 0x40370000 < 0x70000 || a - 0x42000000 < 0x2000000 || a - 0x40000000 < 0x60000;
+  }
+  template <class M> GUARD_TINY bool fits(uint32_t table) const {
+    if (!is_memory(table)) return false;
+    const uint32_t its = M::at(table + 4);
+    return hand ? its == hand : is_code(its);
+  }
+  template <class M> GUARD_TINY void look(uint32_t word) {
+    const uint32_t now = M::at(word);
+    if (now == good && now) return;           // always
+    if (fits<M>(now)) {                       // Wi-Fi has just begun, or begun anew
+      good = now;
+      hand = M::at(now + 4);
+      return;
+    }
+    if (!good || !fits<M>(good)) return;      // nothing better is known
+    if (M::at(word) == good) { misread++; return; }
+    was = now;
+    for (uint32_t k = 0; k < 2; k++) {
+      beside[k] = M::at(word - 8 + 4 * k);
+      beside[2 + k] = M::at(word + 4 + 4 * k);
+    }
+    mended++;
+    M::put(word, good);
+  }
+};
+
 struct Status {
   bool on, motion, csi, wide, trial, waves;
   uint8_t ch;                                 // 0: we do not hear at the moment
@@ -412,6 +455,7 @@ struct Status {
   int temp;                                   // degrees, or NO_TEMP
   const uint8_t* track;                       // or null
   const char *why, *boot;                     // or null
+  const Handed* handed;                       // or null
 };
 
 inline int write_status(char* out, const Status& s) {
@@ -447,6 +491,21 @@ inline int write_status(char* out, const Status& s) {
   }
   if (s.on && s.idle >= 0) t.put("idle", s.idle);
   t.put("stack", s.stack);
+  if (s.handed && (s.handed->mended || s.handed->misread)) {
+    t.raw(",\"mended\":[");
+    t.number(s.handed->mended);
+    t.raw(',');
+    t.number(s.handed->misread);
+    for (int k = -1; k < 4; k++) {            // what was found there, and beside it
+      const uint32_t v = k < 0 ? s.handed->was : s.handed->beside[k];
+      const uint8_t b[4] = {static_cast<uint8_t>(v >> 24), static_cast<uint8_t>(v >> 16),
+                            static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
+      t.raw(",\"");
+      t.hex(b, 4);
+      t.raw('"');
+    }
+    t.raw(']');
+  }
   return t.end("}");
 }
 
