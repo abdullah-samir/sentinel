@@ -121,8 +121,8 @@ def trial(plain: Path, joined: Path) -> List[str]:
 
 
 def memory_of_crashes(joined: Path) -> List[str]:
-    """One crash while waves were measured: no more waves. Two while it was on: it stays off.
-    An ordinary restart and a crash while it was off count for nothing."""
+    """One crash while waves were measured: no waves for a minute, and it says how long. Four while
+    it was on: it stays off. An ordinary restart and a crash while it was off count for nothing."""
     bad: List[str] = []
     router = air.ROUTER.encode()
     frames = air.home(10)
@@ -148,12 +148,17 @@ def memory_of_crashes(joined: Path) -> List[str]:
         if not _speeds(chip):
             bad.append("after a crash at the fast speed the speed of the line does not change")
         waves = _ask(chip, b"guard motion on " + router)
-        if waves.get("motion") or waves.get("why") != "crashed":
-            bad.append(f"after a crash with waves they are not refused: {waves}")
+        if waves.get("motion") or waves.get("why") != "crashed" or not 0 < waves.get("rest", 0) <= 60:
+            bad.append(f"after a crash with waves they are not refused for a minute: {waves}")
+        for crashes in (2, 3):
+            _again(chip, b"crash")
+            after = _ask(chip, b"guard on")
+            if not after.get("on") or not after.get("rest", 0) > (500, 3000)[crashes - 2]:
+                bad.append(f"after {crashes} crashes: {after}")
         _again(chip, b"crash")
         after = _ask(chip, b"guard on")
         if after.get("on") or after.get("why") != "crashed":
-            bad.append(f"after two crashes while it was on it does not refuse: {after}")
+            bad.append(f"after four crashes while it was on it does not refuse: {after}")
         if not chip.ask(b"status", b'"status_result"', PATIENCE):
             bad.append("the old console does not answer after the crashes")
     return bad
@@ -207,6 +212,27 @@ def what_is_told(joined: Path) -> List[str]:
         chip.turn(2)
         if b"guard_trace" in chip.out[at:]:
             bad.append("it tells something after a restart that was wanted")
+    return bad
+
+
+def overwritten_word(joined: Path) -> List[str]:
+    """The word by which the chip finds the way of each frame is overwritten: with 0, and with what
+    stood there on the real board on 27 December 2026. Without the addition's look the chip falls at
+    the next frame. With it every frame gets through, and the next status tells it."""
+    bad: List[str] = []
+    with Chip(picture(joined), SCENE, air.tape(air.home(10)), speed=NO_BRAKE) as chip:
+        _first(chip)
+        _ask(chip, b"guard on")
+        for times, value in enumerate((0, 0x01833136, 0), 1):
+            at = len(chip.out)
+            chip.ask(b"hand %d" % value, b'"cmd":"hand","arg":6}', PATIENCE)
+            if START in chip.out[at:] or b'"cmd":"hand","arg":6}' not in chip.out[at:]:
+                bad.append(f"overwritten with {value:#x}: not all six frames got through")
+                break
+            said = _ask(chip, b"guard status")
+            mended = (said or {}).get("mended") or []
+            if mended[:3] != [times, 0, f"{value:08X}"] or len(mended) != 7:
+                bad.append(f"overwritten with {value:#x} for the {times}. time, it says {mended}")
     return bad
 
 

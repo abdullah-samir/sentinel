@@ -25,8 +25,8 @@ checksum is compared) and compiles the framework once.
 | `way` | what a usual frame runs through, noted by the emulator step by step: how many instructions, and how many pieces of the slow flash (none is allowed). The second witness beside `join/check.py`, which reads the program |
 | `compare` | the promise: 35 scenes, each a way in which a firmware may read, write, use the Wi-Fi driver or leave little memory |
 | `room` | how much memory and stack the old program loses; that nothing is lost after 100 times on and off, and 100 times with the waves of everybody |
-| `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; what is told after a fault and after a core that hears no interrupt any more, once, and once more with the first `guard on`; the temperature sensor never answers and the board goes on; our task stops in the middle of a line and the old program goes on |
-| `faults` | 48 mistakes planted on a copy: a test that cannot fail proves nothing |
+| `restarts` | on trial every restart brings the old program back, after `guard keep` none does; the memory of crashes; what is told after a fault and after a core that hears no interrupt any more, once, and once more with the first `guard on`; the temperature sensor never answers and the board goes on; the chip's own word is overwritten and every frame still gets through; our task stops in the middle of a line and the old program goes on |
+| `faults` | 50 mistakes planted on a copy: a test that cannot fail proves nothing |
 | `soak` | an hour of floods and questions without a pause |
 
 A busy Pi makes the emulated board stand still for moments that the real one does not know. The old and the new program must

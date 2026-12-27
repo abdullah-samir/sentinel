@@ -239,6 +239,22 @@ void speeds() {
   unlock();
 }
 
+// The way of a frame in the chip's own code (struct Handed of the addition). "hand N": Wi-Fi begins,
+// three frames; the word is overwritten with N; three frames more. Says how many got through.
+extern "C" { void lmacProcessRxSucData(void); extern volatile uint32_t pp_wdev_funcs; }
+volatile int got_through;
+void IRAM_ATTR gets_through(int what, int) { if (what == 25) got_through = got_through + 1; }
+int handOn(uint32_t bad) {
+  static uint32_t table[8];
+  table[1] = reinterpret_cast<uint32_t>(gets_through);
+  got_through = 0;
+  pp_wdev_funcs = reinterpret_cast<uint32_t>(table);
+  for (int k = 0; k < 3; k++) lmacProcessRxSucData();
+  pp_wdev_funcs = bad;
+  for (int k = 0; k < 3; k++) lmacProcessRxSucData();
+  return got_through;
+}
+
 void say(const char* kind, const char* name, int number) {
   Voice& out = *answerOut;
   lock();
@@ -276,6 +292,7 @@ void answer(char* line) {
   else if (c == "wait") { while (airBusy()) delay(5); delay(20); say("ack", "wait", a); }
   else if (c == "heat") { airWarmth(a); say("ack", "heat", a); }
   else if (c == "cold") { airCold(); say("ack", "cold", a); }
+  else if (c == "hand") say("ack", "hand", handOn(a));
   else if (c == "warm") {             // the old program reads the temperature itself
     const float warm = temperatureRead();
     lock();

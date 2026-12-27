@@ -92,6 +92,7 @@ class Status:
     waves: Optional[bool] = None           # does it measure the waves of all devices now? None:
     #                                        this addition cannot
     boot: str = ""                         # why the board started last: "power", "watchdog" ...
+    rest: Optional[int] = None             # seconds for which it refuses waves after a crash
 
 
 @dataclass(frozen=True)
@@ -327,7 +328,7 @@ def _status(f: dict) -> Status:
                   why=text(f.get("why"), 16), trial=f.get("trial") is True,
                   temp=degrees(f.get("temp")),
                   waves=f["waves"] if isinstance(f.get("waves"), bool) else None,
-                  boot=text(f.get("boot"), 16))
+                  boot=text(f.get("boot"), 16), rest=whole(f.get("rest"), 1, 3600))
 
 
 def _station(s: dict) -> Optional[Station]:

@@ -71,6 +71,12 @@ Changed since then, and not yet on the real board:
   about it (`guard_trace`): the last steps of the addition, and where each core was when the system
   gave up.
 
+- On 27 December this note told where the board had fallen: in the chip's own code, which Wi-Fi's
+  interrupt runs through for every received frame. The word in the chip's memory that shows the way
+  there had been overwritten; other people's boards of this kind fell at the same place. Who writes
+  there is not known. Now each frame looks at that word first, and what stood there is put back.
+  Then `guard_status` says `mended`: how often, and what was found there and beside it.
+
 **Still not proven:** whether the receipts really bring waves on this board and how many, and whether
 the two gains make sense there (`log.txt` says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
 the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its

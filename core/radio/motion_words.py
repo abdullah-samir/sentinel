@@ -28,7 +28,7 @@ JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar
 # Why it is off: headline, why. "{to}" is "your router" or "your access point".
 ENDED = {
     "off": ("Switched off", "It is off until you switch it on."),
-    "restarted": ("Switched off", "The sensor board restarted, so the radar is off."),
+    "restarted": ("Goes on soon", "The sensor board restarted. The radar goes on by itself."),
     "overload": ("Switched off", "The sensor board could not keep up. Try it again later."),
     "broken": ("Switched off", "Something went wrong, so the radar is off."),
 }

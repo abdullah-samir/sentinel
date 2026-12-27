@@ -303,7 +303,8 @@ def judge_old(scene: Scene, run: Run, plain: Run, sure: bytes = b"") -> List[str
         bad.append(f"{sums['wrong_writes']} writes gave back a wrong number")
     if not sums["heap_ok"]:
         bad.append("the heap is damaged")
-    if scene.stays_off and plain.last("x")["free"] - run.last("x")["free"] > 1500:
+    # 1,708 of the fixed part; refused three times as often it is the same.
+    if scene.stays_off and plain.last("x")["free"] - run.last("x")["free"] > 1900:
         bad.append("it stayed off, but keeps memory all the same: "
                    f"{run.last('x')['free']} bytes free instead of {plain.last('x')['free']}")
     return bad

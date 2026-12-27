@@ -15,8 +15,9 @@ and with ``motion_watch`` he chooses which lines count.
 
 It needs no preparation and no certain network: a person switches it on, and whatever can be heard
 joins by itself. What would give more is said in one sentence, the ``hint``. It stays on until it is
-switched off; a scan or a walk with the box only pauses it. But it never starts by itself, and a
-restart of the board ends it: a board that crashes because of it must not be made to crash again.
+switched off; a scan or a walk with the box only pauses it. After a restart of the board it goes on
+by itself as soon as the board allows it (the chip's own Wi-Fi falls now and then while waves are
+measured), but not after the sixth one in twelve hours. Else it never starts by itself.
 Everything of a run is in memory only, and no event is raised. Only the examples of "Teach" are
 kept, as numbers without a time, and which lines somebody has chosen.
 """
@@ -61,8 +62,8 @@ HARM = 10                                  # frames that the board's own program
 # one of 900. At this share the pings become fewer. Only when it misses the second one, in two
 # reports (a minute) on end, it cannot keep up.
 SKIPS, MISSED, MISSED_OF, MISSED_TIMES = .05, .10, 200, 2
-CRASHES, REST_S = 2, 12 * 3600.0           # restarts of the board, then no more for half a day
-BREAK_S = 3600.0                           # so long the addition itself refuses waves after one
+CRASHES, REST_S = 6, 12 * 3600.0           # restarts of the board, then no more for half a day
+BREAK_S = 3600.0                           # so long an older addition refuses waves after one
 REPAIR_S = 8.0                             # the board answers a command within 3 s
 LEASE_S = 7.0                              # its lines about everybody end after 20 s
 TRIES = 4                                  # so often it is asked for them in vain
@@ -393,15 +394,17 @@ class MotionPart(Part):
 
     # --- can it be switched on? ---------------------------------------------------
     def _no_waves(self, addition) -> dict:
-        """After a crash with waves the addition refuses them until the board has run for an hour:
-        that is a break with an end, and not an addition that cannot do it."""
-        left = BREAK_S - addition.uptime_ms / 1000
+        """After a crash with waves the addition refuses them for a while and says how long (an older
+        one until the board has run for an hour): that is a break with an end, and not an addition
+        that cannot do it."""
+        left = BREAK_S - addition.uptime_ms / 1000 if addition.rest is None else addition.rest
         if addition.boot in ("crash", "watchdog") and left > 0:
             until = time.strftime("%H:%M", time.localtime(self.box.now() + left + 59))
+            then = "it goes on by itself" if self.reason == "restarted" else \
+                "you can switch it on again"
             return self.short("unavailable", "The sensor board restarted by itself while the radar "
                               "was measuring. As a protection the radar has a break until "
-                              f"{until}, then you can switch it on again.", f"Break until {until}",
-                              "none")
+                              f"{until}, then {then}.", f"Break until {until}", "none")
         return self.short("unavailable", "The radar needs a radio addition that can measure "
                           "waves.", "No wave data", "none")
 
@@ -419,8 +422,8 @@ class MotionPart(Part):
             return self._no_waves(board.addition)
         if len(self.crashes) == CRASHES and mono - self.crashes[-1] < REST_S \
                 and self.crashes[-1] - self.crashes[0] < REST_S:
-            return self.short("unavailable", "The sensor board restarted twice while the radar "
-                              "was on. Try it again tomorrow.", "Not today", "none")
+            return self.short("unavailable", "The sensor board restarted again and again while the "
+                              "radar was on. Try it again tomorrow.", "Not today", "none")
         return None
 
     def _ready(self) -> bool:
@@ -520,6 +523,9 @@ class MotionPart(Part):
                 self._go_on(run, mono)
         else:
             self.signals.worker.turn()                 # until its process has gone
+            if self.reason == "restarted" and not self._in_the_way():
+                log.warning("movement radar: the sensor board restarted, the radar goes on")
+                self._begin()                          # nobody has switched it off
         self._measure(mono)
 
     def _go_on(self, run: _Run, mono: float) -> None:

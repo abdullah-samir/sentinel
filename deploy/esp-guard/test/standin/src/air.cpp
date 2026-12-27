@@ -324,6 +324,10 @@ void airPlay(uint32_t frames) { start(frames, 0); }
 void airFlood(uint32_t frames, uint32_t perSecond) { start(frames, perSecond ? perSecond : 1000); }
 bool airBusy() { return left != 0 || (queue && uxQueueMessagesWaiting(queue)); }
 AirTotals airTotals() { return totals; }
+// The chip's own code knows this function, and the Wi-Fi library brings it as well, with all of its
+// Wi-Fi behind it. The emulator's program has its own Wi-Fi, so it names the chip's one itself.
+asm(".global lmacProcessRxSucData\n.set lmacProcessRxSucData, 0x4000537c\n");
+
 #else
 // The program with the real Wi-Fi library: linked and looked through, never run.
 #include "air.h"
@@ -334,4 +338,5 @@ void airPlay(uint32_t) {}
 void airFlood(uint32_t, uint32_t) {}
 bool airBusy() { return false; }
 AirTotals airTotals() { return {}; }
+
 #endif

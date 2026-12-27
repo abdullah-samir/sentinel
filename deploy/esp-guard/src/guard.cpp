@@ -75,6 +75,8 @@ esp_err_t __real_esp_wifi_set_csi(bool);
 esp_err_t __real_esp_ota_mark_app_valid_cancel_rollback(void);
 void __real_panicHandler(void*);
 void __real_xt_unhandled_exception(void*);
+void __real_lmacProcessRxSucData(void);
+extern volatile uint32_t pp_wdev_funcs;       // the word (struct Handed), in the chip's own memory
 extern portMUX_TYPE rtc_spinlock;             // the system's own lock around the sensor
 extern void* volatile pxCurrentTCBs[];        // which task runs on each core
 }
@@ -161,6 +163,12 @@ RTC_NOINIT_ATTR Trace trace;
 Life* life;
 const Life* told;                             // the one before, while it is still to be told
 bool told_off, told_twice;                    // it was told, but maybe nobody listened yet
+
+struct Memory {                               // of the chip, for struct Handed
+  GUARD_TINY static uint32_t at(uint32_t a) { return *reinterpret_cast<volatile uint32_t*>(a); }
+  GUARD_TINY static void put(uint32_t a, uint32_t v) { *reinterpret_cast<volatile uint32_t*>(a) = v; }
+};
+Handed handed;                                // written by Wi-Fi's interrupt only
 
 uint32_t ticks() { return xTaskGetTickCount(); }
 void mark(Step what, uint32_t number = 0) {   // only our own task has steps
@@ -356,6 +364,7 @@ volatile bool standing;                       // our callback stands in the driv
 volatile bool look_soon;                      // the old program has registered its callback anew
 volatile uint32_t telling;                    // so many are telling the driver something now
 volatile bool waves;                          // acknowledgements are wanted too
+volatile bool learning = true;                // data frames are taken, too (see learns())
 
 // Changes some of these words in one piece: both cores and the Wi-Fi task use them. Only plain
 // words inside, never a call.
@@ -372,7 +381,7 @@ void set_narrow(uint32_t why) { at_once([=] { narrow = narrow | why; }); }
 void end_narrow(uint32_t why) { at_once([=] { narrow = narrow & ~why; }); }
 
 bool wide() { return on && !away && !narrow; }
-uint32_t filter_now() { return wide() ? widened(old_filter) : old_filter; }
+uint32_t filter_now() { return wide() ? widened(old_filter, !waves || learning) : old_filter; }
 uint32_t ctrl_now() { return wide() ? widened_ctrl(old_filter, old_ctrl, waves) : old_ctrl; }
 
 void remember_filter(uint32_t mask) {
@@ -600,6 +609,8 @@ struct Fuse { uint32_t note, strikes, sum; };
 RTC_NOINIT_ATTR Fuse fuse;
 
 uint32_t fuse_sum() { return ~((fuse.note * 2654435761u) ^ (fuse.strikes * 40503u) ^ 0x47554152u); }
+// Waves are refused for a while after a crash.
+bool resting() { return fuse.strikes && uptime() < rest_after(fuse.strikes); }
 __attribute__((noinline)) void note(uint32_t what) {
   fuse.note = what;
   fuse.sum = fuse_sum();
@@ -818,7 +829,7 @@ void begin_report() {
 void switch_on(uint32_t now) {
   refused = nullptr;
   if (told_off) { told_off = false; told = &trace.life[(trace.turn - 1) & 1]; }   // now the Pi listens
-  if (fuse.strikes >= 2) { refused = "crashed"; return; }
+  if (fuse.strikes >= 4) { refused = "crashed"; return; }        // until it has run for an hour
   if (!room) {
     if (heap_caps_get_free_size(INSIDE_8BIT) >= FREE_TO_START &&
         heap_caps_get_largest_free_block(INSIDE_8BIT) >= PIECE_TO_START)
@@ -901,7 +912,7 @@ void obey(const Command& c, uint32_t now) {
     case Verb::OWN: if (on && c.named) quietly([&] { room->radio.name_own(c.mac); }); break;
     case Verb::MOTION: {
       if (!on || !c.named || their_waves || !waves_possible) break;
-      refused = fuse.strikes ? "crashed" : nullptr;
+      refused = resting() ? "crashed" : nullptr;
       if (refused) break;
       Radio& radio = room->radio;
       if (radio.wave_on && same(radio.wave_from, c.mac)) break;
@@ -916,7 +927,7 @@ void obey(const Command& c, uint32_t now) {
       break;
     case Verb::WAVES:
       if (!on || their_waves || !waves_possible) break;
-      refused = fuse.strikes ? "crashed" : nullptr;
+      refused = resting() ? "crashed" : nullptr;
       if (refused) break;
       hall_ms = now;
       if (hall) { hall->all.loudest = c.loudest; break; }   // only for longer
@@ -1010,6 +1021,18 @@ void look_after_the_flood(uint32_t now) {
   known = flood;
 }
 
+// Data frames only now and then while waves are measured.
+void look_after_the_data(uint32_t now) {
+  static uint32_t began;
+  static bool were;
+  if (waves && !were) began = now;
+  were = waves;
+  const bool now_too = !waves || learns(now - began);
+  if (now_too == learning) return;
+  at_once([=] { learning = now_too; });
+  if (standing) set_filters();
+}
+
 // Everything that has to happen without a command.
 void housekeeping(uint32_t now) {
   if (fuse.strikes && uptime() >= HOUR_MS) { fuse.strikes = 0; note(fuse.note); }
@@ -1026,6 +1049,7 @@ void housekeeping(uint32_t now) {
     if (standing) set_filters();
   }
   look_after_the_hall(now);
+  look_after_the_data(now);
   look_after_the_flood(now);
   look_after_the_memory(now);
   look_after_the_driver(now);
@@ -1042,7 +1066,7 @@ uint32_t looks() {                            // changes when something changed 
   const bool motion = on && room->radio.wave_on && waves_set;
   return (on ? 1u : 0u) | (motion ? 2u : 0u) | (wide() ? 4u : 0u) | (trial ? 8u : 0u) |
          (on && hearing ? 16u : 0u) | (on && room->radio.follow.on ? 32u : 0u) |
-         (their_waves || !waves_possible || fuse.strikes ? 64u : 0u) |
+         (their_waves || !waves_possible || resting() ? 64u : 0u) |
          (hall && waves_set ? 128u : 0u) | narrow << 8;
 }
 uint32_t looked;                              // ... when the last status went out
@@ -1059,7 +1083,8 @@ int build_status(uint32_t now) {
   s.on = on;
   s.trial = trial;
   s.up = uptime();
-  s.csi = !their_waves && waves_possible && !fuse.strikes;
+  s.csi = !their_waves && waves_possible && !resting();
+  if (resting()) s.rest = static_cast<uint32_t>((rest_after(fuse.strikes) - uptime()) / 1000) + 1;
   s.wide = wide() && withheld;
   s.seen = seen_before + (room ? room->radio.c.seen - room->radio.c.shed : 0);
   s.lost = lost_before + (room ? room->radio.c.shed : 0);
@@ -1067,6 +1092,7 @@ int build_status(uint32_t now) {
   s.free = heap_caps_get_free_size(INSIDE_8BIT);
   s.stack = uxTaskGetStackHighWaterMark(nullptr);
   s.boot = boot;
+  s.handed = &handed;
   s.idle = -1;
   s.why = refused;
   if (on) {
@@ -1364,6 +1390,12 @@ esp_err_t __wrap_esp_wifi_set_csi(bool yes) {
 // program back. Not on trial: straight through.
 esp_err_t __wrap_esp_ota_mark_app_valid_cancel_rollback(void) {
   return on_trial() ? ESP_OK : __real_esp_ota_mark_app_valid_cancel_rollback();
+}
+
+// Wi-Fi's interrupt, once for each received frame (struct Handed).
+GUARD_FAST void __wrap_lmacProcessRxSucData(void) {
+  handed.look<Memory>(reinterpret_cast<uintptr_t>(&pp_wdev_funcs));
+  __real_lmacProcessRxSucData();
 }
 
 // The system gives up: a fault that nobody handles, and everything that comes as an alarm (no

@@ -32,13 +32,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MEMORY_MOST = 11776         # bytes of fixed memory that the addition may take: half of it is the
+MEMORY_MOST = 12160         # bytes of fixed memory that the addition may take: half of it is the
 #                             code that has to lie in the internal memory
 JOINT_STACK_MOST = 64       # bytes that lie under the old program's own call
 CALLBACK_STACK_MOST = 350   # bytes on the deepest way through our part inside the Wi-Fi task
 CALLBACKS = ("on_frame", "on_wave")
 # These run when the system gives up. The flash may be switched off then.
 FALLEN, GIVES_UP = "fell", ("__wrap_panicHandler", "__wrap_xt_unhandled_exception")
+IN_THE_INTERRUPT = "__wrap_lmacProcessRxSucData"    # of Wi-Fi, for each frame
 # A frame must never wait for the flash. The one way that may lead there: a flood, and the brake.
 RARE = "brake"
 ROM_CODE = ("memcpy", "memset")     # of the chip's own code; it lies in the chip itself
@@ -677,6 +678,12 @@ def prove_way(program: Program, link: LinkMap, ours: str, drawing: Path, proof: 
                 "What is noted when the system gives up would need the flash: "
                 + "; ".join([*dict.fromkeys(noted.faults), *outside][:4] or [FALLEN]) + ".",
                 *noted.details)
+
+    # The chip's own function behind it (in the chip) calls by a register: that way is not ours.
+    handed = [at for at, who in program.functions if who == IN_THE_INTERRUPT]
+    proof.check(all(within(at, INSIDE[1:]) for at in handed),
+                "What each frame passes in the interrupt lies in the internal memory.",
+                "What each frame passes in the interrupt lies in the flash: " + IN_THE_INTERRUPT)
 
 
 def prove_stacks(drawing: Path, names: list[str], proof: Proof) -> None:
