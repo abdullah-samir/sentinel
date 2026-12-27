@@ -36,7 +36,7 @@
     <tbody>
       {% for key, title, a in radio %}
       <tr>
-        <td><a href="/radio#about-{{ key }}">{{ title }}</a></td>
+        <td><a href="{{ '/radar' if key == 'motion' else '/radio' }}#about-{{ key }}">{{ title }}</a></td>
         <td>{{ a.what }}</td>
         <td class="muted">{% for h in a.hardware %}{{ h[:1]|upper }}{{ h[1:] }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
         <td class="mono" style="white-space:nowrap">{{ a.step or '–' }}</td>

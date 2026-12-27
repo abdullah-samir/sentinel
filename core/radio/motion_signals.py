@@ -223,11 +223,24 @@ class Signals:
 
     def shown(self) -> Optional[Dict[str, list]]:
         """All lines in short: how much moves (0 to 99), how sure (0 to 100), speed, machine (0 or
-        1), waves a second."""
+        1), waves a second, waves in all so far."""
         lines = self.said.get("lines")
         return None if lines is None else {
-            k: [x["move"], round(100 * x["sure"]), x["speed"], int(x["machine"]), round(x["rate"])]
-            for k, x in lines.items()}
+            k: [x["move"], round(100 * x["sure"]), x["speed"], int(x["machine"]), round(x["rate"]),
+                x.get("heard", 0)] for k, x in lines.items()}
+
+    @property
+    def prints(self) -> Dict[str, str]:
+        """What the waves of each line look like when nothing moves, as 52 letters."""
+        return self.said.get("prints") or {}
+
+    @property
+    def owners(self) -> Optional[Dict[str, Any]]:
+        """Of the waves without a name: how many in a hundred were given to a device, how many
+        devices have a name by their picture and how many have none. None: the board sends none."""
+        w = self.said.get("whose")
+        return w and {"kept": round(100 * w["kept"]), "named": len(w["named"]),
+                      "others": len(w["others"])}
 
 
 def _heard(x: Optional[Mapping[str, Any]]) -> Optional[Heard]:

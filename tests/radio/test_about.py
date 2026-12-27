@@ -31,7 +31,8 @@ def test_the_buttons_that_are_named_are_on_the_page():
     here = radio._HERE
     for key, a in ABOUT.items():
         files = [*(here / "templates/radio").glob(f"*{key}*.html"),
-                 *(here / "static/js/radio").glob(f"{key}*.js")]
+                 *(here / "static/js/radio").glob(f"{key}*.js"),
+                 *([here / "templates/radar.html"] if key == "motion" else [])]
         page = re.sub(r"\s+", " ", " ".join(f.read_text(encoding="utf-8") for f in files))
         for name in re.findall(r'[Pp]ress "([^"]+)"', " ".join(a.use)):
             if name == "Listen now":                      # "Listen {{ again or now }}"
@@ -46,8 +47,13 @@ def test_the_pages_show_them(tmp_path, path, parts):
     for key, a in ABOUT.items():
         what = a.what.replace('"', "&#34;").replace("'", "&#39;")
         assert NAMES[key] in page and what in page and f"about-{key}" in page, key
-    if path == "/radio":
-        assert page.count("How to use it") == page.count("Good to know") == len(KEYS)
+    if path == "/radio":                                  # the movement radar does it on its own page
+        assert page.count("How to use it") == page.count("Good to know") == len(KEYS) - 1
+        assert page.count('href="/radar#about-motion"') == 1
+        page = make_web(tmp_path / "radar", parts).get("/radar").text
+        a = ABOUT["motion"]
+        assert page.count("How to use it") == 1 and 'id="about-motion"' in page
+        assert all(step[:40].split('"')[0] in page for step in a.use) and a.what in page
 
 
 def test_modules_says_nothing_of_them_while_they_do_not_run(tmp_path):

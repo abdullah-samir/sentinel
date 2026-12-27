@@ -14,18 +14,12 @@ import numpy as np
 
 from core.radio.signals import movers, still
 from core.radio.signals.front import Stream
+from core.radio.signals.letters import LETTERS, letters
 from core.radio.signals.rows import CARRIERS, Row, waves
 
-LETTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 WAVES = 6                                  # of the last half second
 CLEAN = 6.0                                # sigmas: the first and the last letter
 VALUES = 60                                # in one row of numbers
-
-
-def letters(values: np.ndarray, low: float, high: float) -> str:
-    """Each value as a letter: ``low`` is the first one, ``high`` the last."""
-    at = np.clip((np.nan_to_num(values) - low) / (high - low), 0, 1) * (len(LETTERS) - 1)
-    return "".join(LETTERS[int(i)] for i in np.rint(at))
 
 
 def _numbers(values: Sequence[float], digits: int = 2) -> List[Optional[float]]:

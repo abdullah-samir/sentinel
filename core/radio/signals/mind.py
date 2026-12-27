@@ -15,18 +15,20 @@ from __future__ import annotations
 import importlib
 import logging
 import math
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from core.radio.signals.front import GONE, Front, Stream
+from core.radio.signals.letters import letters
 from core.radio.signals.rows import Row
 from core.radio.signals.whose import NAMELESS, PI, Whose
 
 log = logging.getLogger("sentinel.radio")
 
+PRINTS_S = 5.0                             # the pictures of the devices are drawn again
 PIECE = 120                                # looks of a line that are judged together: a minute
 PIECES, PIECES_MIN = 60, 9                 # an hour is remembered; so many before it judges
 WANTED = 1e-5                              # chance of a line above which nobody is sure of it
@@ -324,6 +326,9 @@ class Chain:
         self._now = -1e9
         self.front, self.mind, self.whose = Front(), Mind(), Whose()
         self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
+        self.heard: Counter = Counter()    # waves of each line, since it was there
+        self.prints: Dict[str, str] = {}
+        self._printed = -1e9
 
     def who(self, who: Any) -> None:
         """What the lines are; None instead: it is gone."""
@@ -349,6 +354,7 @@ class Chain:
                          self.whose.sort, rows, now, self.front.gains.believed)
         for key in self.whose.leave():
             self.front.forget(key)
+        self.heard.update(r.line for r in rows)
         self._try("front", None, self.front.add, rows)
         streams = self._try("front", {}, self.front.streams, now)
         movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \
@@ -356,11 +362,23 @@ class Chain:
         breaths = self._try("still", [], self.still.look, now, streams, movement) \
             if self.still else []
         said = self.mind.put(now, streams, movement, breaths)
+        for key, line in said["lines"].items():
+            line["heard"] = self.heard[key]
+        said["prints"] = self._try("prints", {}, self._look_like, now, streams)
         if self.whose.works(now):
             said["whose"] = self._try("whose", None, self.whose.answer)
         if self.asked:
             said["inside"] = self._try("inside", None, self._inside, now, streams, rows)
         return said
+
+    def _look_like(self, now: float, streams: Mapping[str, Stream]) -> Dict[str, str]:
+        """The still picture of every line, by which its waves are known: how strong each of the 52
+        carriers is, as a letter. It changes slowly, so it is drawn seldom."""
+        if now - self._printed >= PRINTS_S:
+            self._printed = now
+            self.prints = {k: letters(a := np.abs(s.still), 0, max(float(a.max()), 1e-9))
+                           for k, s in streams.items() if s.learned > 0}
+        return self.prints
 
     def _inside(self, now: float, streams: Mapping[str, Stream], rows: Sequence[Row]
                 ) -> Dict[str, Any]:

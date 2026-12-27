@@ -1,9 +1,9 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   Two lists of the movement radar: "Last hour", with a strip for each line to a device, and all the
+   Two lists of the page Radar: "Last hour", with a strip for each line to a device, and all the
    devices, each with a switch. Both say in words and lengths what the pictures show with light. */
 (function () {
   "use strict";
-  var R = window.Radio, D = window.MotionDraw;
+  var R = window.Radio, D = window.RadarDraw;
   if (!R) return;
   var SVG = "http://www.w3.org/2000/svg", LIMIT = 1 / 3;
   var el, f = {}, words, v = {}, strips = {}, rows = {}, last = 0;
@@ -29,7 +29,7 @@
     return me;
   }
   function hours() {                             /* only while it is looked at */
-    if (f.hours.hidden) return;
+    if (!f.hourlane.open) return;
     var known = {}, before = null;
     points().forEach(function (p) { known[p.key] = p; });
     var lines = list(v.lines).filter(function (l) { return l && Array.isArray(l.hour); }), keep = {};

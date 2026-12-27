@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional
 
+from core.radio.motion_past import LETTERS
 from core.radio.signals.pipe import Row
 
 FULL_S = 40.0                              # so long until invented lines know their noise
@@ -76,7 +77,15 @@ class SimWorker:
 def line(move: int = 0, sure: float = 0.0, **more) -> dict:
     """One line of an answer: calm, well known, enough waves."""
     return {"move": move, "sure": sure, "speed": None, "machine": False, "learned": 1.0, "good": .8,
-            "rate": 28.0, **more}
+            "rate": 28.0, "heard": 0, **more}
+
+
+def looks(key: str) -> str:
+    """An invented picture of a device's 52 carriers, always the same one for the same line."""
+    a, b, c = (int.from_bytes(key.encode(), "big") // n % 97 / 97 for n in (1, 97, 9409))
+    return "".join(LETTERS[round(30 + 14 * math.sin(6.28 * (a + (1 + 2 * b) * i / 51))
+                                 + 14 * math.sin(6.28 * (c + (3 + 2 * a) * i / 51)))]
+                   for i in range(52))
 
 
 def answer(lines: Dict[str, dict], still=(), least: Optional[int] = None, ask=()) -> dict:
@@ -87,6 +96,7 @@ def answer(lines: Dict[str, dict], still=(), least: Optional[int] = None, ask=()
     return {"at": 1.0, "lines": lines, "learned": 1.0,
             "still": [{"rate": rate, "sure": .97, "lines": [key], "swing": swing}
                       for rate, key in still],
+            "prints": {k: looks(k) for k in lines},
             "movers": {"least": int(bool(moves)), "sure": .99 if moves else 0.0,
                        "groups": [moves] if moves else []},
             "least": count if least is None else least,
@@ -121,7 +131,8 @@ def invented(lab) -> Optional[dict]:
         db = 20 * math.log10(max(moved, .1) / 1000)
         lines[key] = line(max(0, min(99, round(99 * (db + 60) / 50))) if sure else 0,
                           .99 if sure else .01, speed="walk" if moved > 40 and sure else None,
-                          machine=fan, learned=round(known, 2))
+                          machine=fan, learned=round(known, 2),
+                          heard=int(28 * (lab.steady - lab.signals.since)))
     long = lab.steady - lab.signals.since > 64
     still = [(15.0 + 2 * i, key) for i, (_, key) in near.items()] if long else []
     return answer(lines, still, (1 + len(still)) if any(p.moving for p in place.people) else None,

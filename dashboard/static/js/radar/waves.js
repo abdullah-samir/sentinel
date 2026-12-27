@@ -8,10 +8,10 @@
    one lane for each, wide and bright where it was. Every row is painted once and then only moved. */
 (function () {
   "use strict";
-  var D = window.MotionDraw;
+  var D = window.RadarDraw;
   if (!D) return;
   var LETTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-  var FOOT = 8, SIDE = 14;                       /* pixels that stay free */
+  var FOOT = 8, SIDE = 14, HEAD = 48;            /* pixels that stay free; HEAD: for the buttons that lie above */
 
   function heights(row) {                        /* 0 to 1 for each slice; null when nothing came */
     if (typeof row !== "string" || row.length < 8) return null;
@@ -76,7 +76,7 @@
     function paint(flow, points) {
       var step = steps(), most = Math.ceil((H - TOP) / step) + 14, fresh = paper ? Math.min(most, flow.n - done) : most, k, c;
       if (!paper) { paper = stage.sheet(); p = paper.g; p.lineJoin = "bevel"; usual = null; }
-      done = flow.n; TOP = kind === "shape" ? 40 + high : 40;
+      done = flow.n; TOP = HEAD + (kind === "shape" ? 40 + high : 40);
       if (fresh < most) {
         c = paper.canvas; p.save(); p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = "copy";
         p.drawImage(c, 0, Math.round(fresh * step * stage.scale)); p.restore();
@@ -108,14 +108,14 @@
       g.fillStyle = fade; g.fillRect(0, H - 90, W, 90);
       g.font = "11.5px " + D.FONT; g.fillStyle = D.DIM; g.textAlign = "left"; g.fillText(long + " s ago", SIDE, H - FOOT - 6);
       if (kind === "shape") {
-        g.fillText("now", SIDE, 16); g.textAlign = "right"; g.fillText(small ? "the channel, slice by slice" : "one Wi-Fi channel, slice by slice, from its left end to its right end", W - SIDE, 16);
+        g.fillText("now", SIDE, HEAD + 18); g.textAlign = "right"; g.fillText(small ? "the channel, slice by slice" : "one Wi-Fi channel, slice by slice, from its left end to its right end", W - SIDE, HEAD + 18);
         return;
       }
       g.textAlign = "center"; g.font = "600 " + (small ? 10.5 : 11.5) + "px " + D.FONT;
       points.forEach(function (q, i) {
         var l = lane(i, points.length), words = q.name || (q.kind === "light" ? "Other" : "");
         if (l[1] < 44 && q !== picked) return;
-        g.fillStyle = q === picked || q.share > D.LIMIT ? D.INK : D.DIM; g.fillText(D.short(words, Math.max(4, Math.floor(l[1] / 6.4))), l[0], 16);
+        g.fillStyle = q === picked || q.share > D.LIMIT ? D.INK : D.DIM; g.fillText(D.short(words, Math.max(4, Math.floor(l[1] / 6.4))), l[0], HEAD + 18);
       });
     }
     me.at = function (x) {

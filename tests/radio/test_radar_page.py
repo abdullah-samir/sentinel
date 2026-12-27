@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""The section "Movement radar" of the page Radio: what the server writes in every state, that
+"""The page Radar: what the server writes in every state, that
 the script writes the same, and that neither ever shows an old answer or a number."""
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 
 from core.radio.motion_words import ENDED, PAUSED, RUNNING
 from core.radio.parts import complete
-from dashboard.radio import scripts
+from dashboard.radio import RADAR, scripts
 from tests.radio.helpers import Lab
 from tests.radio.test_base_shown import _Running, site  # noqa: F401 - site is a fixture
 
@@ -90,7 +90,6 @@ NO_BUTTON = {
     "just started": blocked("waiting", "Waiting", "The box has just started. Try it again in a minute."),
     "error": complete({"state": "error", "why": "It is tried again in a minute."}, 5.0)}
 VIEWS = {**RUNS, **AGAIN, **NO_BUTTON}
-SERIES = [None] * 20 + [.1] * 30 + [None] * 3 + [.9] * 7
 
 
 def pulse(now, lasts=12, moved=None, series=(), much=False):
@@ -157,13 +156,13 @@ def _text(node, script):
 def section(site):  # noqa: F811
     def get(v, readonly=False):
         site.state.radio, site.state.dash_config.readonly = _Motion(v), readonly
-        page = site.get("/radio")
+        page = site.get("/radar")
         assert page.status_code == 200
         tree = _Tree(page.text).root
         [part] = [n for n in find(tree, part="motion")]
         # the description that every feature has is of the page (tests/radio/test_about.py)
-        part[2] = [n for n in part[2] if n[0] not in ("details", "p") or
-                   n[1].get("class") not in ("r-what", "r-about")]
+        part[2] = [n for n in part[2] if n[1:] == [] or isinstance(n, str) or
+                   n[1].get("id") != "about-motion"]
         return part, tree, page.text
     return get
 
@@ -193,6 +192,7 @@ def test_every_state_is_told_without_a_script(section):
         assert "who keeps still is found only now and then, by his breath." in words.lower(), name
         assert v["why"] in words and "None" not in words and "{" not in words, name
         assert (STEP in words) == (name in AGAIN), name
+        assert ("How it calculates" in words) == (name == "breath"), "only with the signal chain"
         assert ("Reach test work without it. " in words) == name.startswith("missing"), name
         assert v.get("place", "") in words
         assert ("need JavaScript" in words) == (name not in NO_BUTTON), name
@@ -200,7 +200,7 @@ def test_every_state_is_told_without_a_script(section):
         assert ("Last hour" in words) == (name in RUNS), name
         assert ("Rough so far" in words) == (now == "begins"), name
         assert ("Fitted to this place." in words) == (name in RUNS and now != "begins"), name
-        assert "Last minute" not in words, "that curve comes from the script"
+        assert "10 min ago" not in words, "the last ten minutes come from the script"
 
 
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
@@ -272,14 +272,11 @@ def test_a_read_only_page_says_on_or_off_and_no_more(section):
     for name, v in {**VIEWS, "cut by the dashboard": view("ok", now="on"),
                     "nothing": None}.items():
         part, _, _ = section(v, readonly=True)
-        [why] = [n for n in part[2] if not isinstance(n, str) and "data-why" in n[1]]
-        part[2].remove(why)                          # the style beside it hides it
+        assert not [n for n in find(part) if "data-why" in n[1]], "no reason is told"
         on = name in RUNS or name == "cut by the dashboard"
-        assert text(part) == "Movement radar " + LEAD + " " + (
+        assert text(part) == "Radar " + LEAD + " " + (
             "The radar is on. A read-only dashboard says no more about it." if on else
             "The radar is off."), name
-        [style] = [n for n in part[2] if n[0] == "style"]
-        assert style[2] == ["#radio-motion > [data-why]{display:none}"]
         assert "Begin anew" not in str(part) and not list(find(part, do="on")), name
 
 
@@ -287,7 +284,8 @@ def test_no_word_promises_or_counts_what_nobody_measured(section):
     for name, v in VIEWS.items():
         part, _, _ = section({**v, "score": 837, "limit": 841, "level_db": 843})
         words = text(part) + json.dumps(json.loads(next(find(part, mo="top"))[1]["data-words"]))
-        words = words.replace("not the shape of a person", "").replace("1 person", "")
+        words = words.replace("not a person", "").replace("1 person", "")
+        words = re.sub(r"\{\w+\} %", "", words)             # how much of the noise is known: measured
         assert not re.search(r"\b(nobody|no one|intruder|person|safe|all clear|score|the Pi)\b|%|!",
                              words, re.I), name
         assert not re.search(r"837|841|843|\bdBm?\b", str(part)), name
@@ -310,7 +308,7 @@ def test_an_odd_view_does_not_break_the_page(section):
 
 def test_a_hostile_text_stays_a_text(section):
     part, tree, page = section(blocked("unavailable", EVIL, EVIL, place=EVIL))
-    assert "<img src=x" not in page and text(part).count("onerror") == 2
+    assert "<img src=x" not in page and text(part).count("onerror") == 3
     assert not [n for n in find(tree) if "onerror" in n[1]]
 
 
@@ -403,7 +401,7 @@ function load(tree) {
     "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,
     fn => every.push(fn), () => 0, () => {}, {}, NOW);
   ALL.forEach(run);
-  return document.getElementById("radio-motion");
+  return document.getElementById("radar");
 }
 const live = v => streams.at(-1).on.live({ data: JSON.stringify(
   { running: true, at: 5, board: {}, parts: { motion: v } }) });
@@ -423,8 +421,8 @@ def in_browser(scenario, **data):
     js = BROWSER + ("const D = JSON.parse(require('fs').readFileSync(0)), { ALL } = D;\n"
                     "(async () => {" + scenario + "})().then(r => console.log(JSON.stringify(r)));")
     # In the order of the page. There is no canvas here, so the pictures leave the rest alone.
-    sources = [(STATIC / "js" / "radio" / file).read_text(encoding="utf-8")
-               for file in ("core.js", "air_draw.js", *scripts("motion"))]
+    sources = [(STATIC / "js" / file).read_text(encoding="utf-8") for file in
+               ("radio/core.js", "radio/air_draw.js", *(f"radar/{name}.js" for name in RADAR))]
     r = subprocess.run(["node", "-e", js], input=json.dumps({"ALL": sources, **data}), text=True,
                        capture_output=True, timeout=60, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-2000:]
@@ -445,7 +443,7 @@ def test_the_script_turns_every_state_into_what_the_server_writes(section):
     for name, found in zip(VIEWS, out):
         for part in found:
             for p in (part, pages[name][0]):
-                for only in ("tile", "minute", "beside", "where", "devices", "list-title"):
+                for only in ("tile", "beside", "where", "devices", "list-title", "past", "events", "what", "sure", "sure-name", "caption"):
                     for n in find(p, mo=only):
                         n[2].clear()
             assert text(part, True) == text(pages[name][0], True), name
@@ -462,7 +460,6 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
       const el = load(D.page), out = [tile(el)];
       for (const p of D.pulses) { pulse(p); out.push(tile(el)); }
       pass(3); out.push(tile(el)); pass(1); out.push(tile(el));
-      out.push(["line", "wash"].map(n => mo(el, n).getAttribute("d")));
       pulse(D.pulses[0]); out.push(tile(el));
       document.hidden = true; seen.visibilitychange.forEach(fn => fn()); out.push(tile(el));
       return out;""", page=section(RUNS["still"])[1], pulses=[
@@ -478,25 +475,8 @@ def test_the_word_comes_from_the_pulse_and_never_stays_when_it_stops(section):
                    ["Movement now", "much, for 0 s", True],
                    ["Cannot tell", "no clear answer yet", False],
                    ["Paused", "it goes on by itself", False],
-                   ["Paused", "it goes on by itself", False], reading, ["", ""],
+                   ["Paused", "it goes on by itself", False], reading,
                    ["Quiet now", "last movement 119 s ago", False], reading]
-
-
-@needs_node
-def test_the_minute_has_gaps_where_nothing_was_measured(section):
-    out = in_browser("""
-      const el = load(D.page);
-      return D.series.map(s => { pulse({ now: "still", lasts: 1, much: false, moved: 1, series: s });
-        return ["line", "wash", "holes"].map(n => mo(el, n).getAttribute("d")); });""",
-                     page=section(RUNS["still"])[1],
-                     series=[SERIES, [None] * 60, [], [.4], ["x", True, -1, 2, None, {}], "no",
-                             [1] * 70])
-    line, wash, holes = out[0]
-    assert line.startswith("M200 87L205 87") and "H500M530 15" in line and line.endswith("H600")
-    assert wash.count("Z") == 2 and holes.count("M") == 23
-    assert out[1] == out[2] == out[4] == out[5] and out[1][0] == "" and out[1][2].count("M") == 60
-    assert out[3][0] == "M590 60L595 60H600", "one value is a short line, on the limit"
-    assert out[6][2] == "" and out[6][0].count("L") == 60
 
 
 @needs_node
@@ -551,7 +531,7 @@ def test_the_keyboard_stays_in_the_section(section):
                                (section(RUNS["begins"])[1], "off", AGAIN["off"]),
                                (section(RUNS["still"])[1], "off", NO_BUTTON["just started"])])
     assert out == [["", "", "tile"], ["", "on", "tile"], ["", "", "on"], ["", "off", "on"],
-                   ["", "", "radio-motion"], ["", "off", "radio-motion"], ""]
+                   ["", "", "radar"], ["", "off", "radar"], ""]
 
 
 @needs_node
@@ -562,7 +542,7 @@ def test_nothing_is_written_when_nothing_has_changed(section):
                           () => pulse({ ...D.pulse, moved: 13 })]) {
         written = []; send(); n.push(written.filter(e => el.contains(e)).map(e => e.dataset.mo)); }
       return n;""", page=section(RUNS["still"])[1], view=RUNS["still"],
-                     pulse=pulse("still", 12, None, SERIES))
+                     pulse=pulse("still", 12, None))
     assert out == [[], [], ["small"]]
 
 
@@ -598,9 +578,10 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
 
 
 def test_the_scripts_write_no_html():
-    assert len(scripts("motion")) == 10
-    for name in scripts("motion"):
-        source = (STATIC / "js" / "radio" / name).read_text(encoding="utf-8")
+    files = sorted((STATIC / "js" / "radar").glob("*.js"))
+    assert {f.stem for f in files} == set(RADAR) and scripts("motion") == ["motion.js"]
+    for name in (*files, STATIC / "js" / "radio" / "motion.js"):
+        source = name.read_text(encoding="utf-8")
         assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|eval\(", source), name
 
 
@@ -612,8 +593,8 @@ def test_the_last_hour_has_a_strip_for_each_line_and_says_it_in_words(section):
     out = in_browser("""
       const el = load(D.page), strips = () => mo(el, "strips").children.map(li => [li.attrs["aria-label"],
         ...li.querySelectorAll("path").map(p => p.attrs.d.split("M").length - 1)]);
-      live(D.view); const out = [strips()];          // nothing is made while nobody looks at it
-      mo(el, "hours").hidden = false; el.send("hours"); out.push(strips());
+      mo(el, "hourlane").open = false; live(D.view); const out = [strips()];          // nothing is made while nobody looks at it
+      mo(el, "hourlane").open = true; el.send("hours"); out.push(strips());
       live({ ...D.view, lines: [D.view.lines[1]] }); out.push(strips());
       live({ ...D.view, lines: [] }); out.push(strips(), mo(el, "strips-none").hidden);
       return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
@@ -836,3 +817,97 @@ def test_the_page_shows_what_the_real_part_says(tmp_path, section):
 def test_without_the_addition_the_page_says_what_works(tmp_path, section):
     part, _, _ = section(Lab(tmp_path).run(100).view("motion"))
     assert MISSING in text(part) and buttons(part) == {}
+
+
+# --------------------------------------------------------------------------- #
+# what is new beside the picture, and the card on the page Radio
+# --------------------------------------------------------------------------- #
+@needs_node
+def test_the_least_number_stands_there_as_figures_and_how_sure_by_the_lines(section):
+    out = in_browser("""
+      const el = load(D.page), at = n => mo(el, n), out = [];
+      const say = p => { clock += 1000; pulse(p); out.push([at("people").children.length, at("sure").hidden ? null : at("sure").textContent]); };
+      const waves = row => ({ n: clock, ms: 250, rows: [row] });
+      live({ ...D.view, least: 2, signals: { state: "on", learned: 100, say: "" } });
+      say({ now: "moving", waves: waves([.9, .5, .1, null]), chain: { d1: [50, 99, null, 0, 17, 100], router: [0, 1, null, 0, 24, 5] } });
+      say({ now: "moving", chain: null, waves: waves([.2, .2, .1, null]) }); say({ now: "still", waves: waves([0, .1, .1, null]) });
+      live({ ...D.view, least: null, signals: { state: "learns", learned: 40, say: "" } }); say({ now: "still", waves: waves([0]) });
+      pulse(null); out.push([at("people").children.length, at("sure").hidden]);
+      return out;""", page=section(RUNS["moving"])[1], view=RUNS["moving"])
+    assert out[0] == [2, "2 of 3 lines tremble. 41 waves a second."]
+    assert out[1][1] == "Only all 3 lines together show it, none by itself."
+    assert out[2][1] == "All 3 lines are calm."
+    assert out[3] == [0, "The only line is calm. It knows 40 % of the noise here."]
+    assert out[4] == [0, True], "nothing of it stays when the quick values stop"
+
+
+def test_the_page_radio_has_only_a_card_that_leads_here(site):  # noqa: F811
+    def card(v, readonly=False):
+        site.state.radio, site.state.dash_config.readonly = _Motion(v), readonly
+        page = site.get("/radio")
+        [part] = find(_Tree(page.text).root, part="motion")
+        return part, page.text
+    for name, v in VIEWS.items():
+        part, page = card(v)
+        assert "/static/css/radio/motion.css" in page, "it hides what is hidden"
+        assert 'href="/radar"' in page and "js/radar/" not in page and "canvas" not in str(part), name
+        assert set(buttons(part)) == ({"Switch off"} if name in RUNS else {"Switch on"} if name in AGAIN else set()), name
+        assert "It is on." in text(part) if name in RUNS else "The radar is off." in text(part), name
+        assert "Movement now" not in text(part), "a card is only as new as the page"
+        part, _ = card(v, readonly=True)
+        said = text(part)
+        assert ("The radar is on." in said) == (name in RUNS) and "Open the radar" not in said, name
+
+
+@needs_node
+def test_the_card_follows_and_asks(site):  # noqa: F811
+    site.state.radio, site.state.dash_config.readonly = _Motion(AGAIN["off"]), False
+    page = _Tree(site.get("/radio").text).root
+    js = BROWSER.replace('getElementById("radar")', 'getElementById("radio-motion")')
+    js += """const D = JSON.parse(require('fs').readFileSync(0)), { ALL } = D;
+      (async () => { const el = load(D.page), on = el.querySelector('[data-mc="on"]'), off = el.querySelector('[data-mc="off"]'), out = [];
+        on.click(); on.click(); out.push(asked, on.disabled); await settle(); reply({ ok: true, words: "" }); await settle(); out.push(on.disabled);
+        live(D.still); out.push(on.hidden, off.hidden, el.querySelector('[data-mc="say"]').textContent); live({ now: 7 }); out.push(on.hidden, off.hidden);
+        return out; })().then(r => console.log(JSON.stringify(r)));"""
+    sources = [(STATIC / "js/radio" / f).read_text(encoding="utf-8") for f in ("core.js", "motion.js")]
+    r = subprocess.run(["node", "-e", js], input=json.dumps({"ALL": sources, "page": page, "still": RUNS["still"]}),
+                       text=True, capture_output=True, timeout=60, check=False)
+    assert r.returncode == 0, r.stderr[-1500:]
+    out = json.loads(r.stdout)
+    assert out[:3] == [[["/api/radio/motion/on", "{}"]], True, False]
+    assert out[3:5] == [True, False] and out[5].startswith("It is on.") and out[6:] == [True, True]
+
+
+def test_the_way_to_the_page_stands_beside_topology_and_in_the_settings(site):  # noqa: F811
+    settings = site.get("/settings").text
+    site.state.radio = _Motion(RUNS["still"])
+    page = site.get("/radar").text
+    found = re.findall(r'<a class="nav ?(active)? ?" href="(/[a-z/]*)"', page)
+    at = [where for _, where in found]
+    assert at.index("/radar") == at.index("/topology") + 1 and [w for a, w in found if a] == ["/radar"]
+    assert settings.count('href="/radar"') == 2, "the way there and the sentence on the settings"
+
+
+def test_nobody_sees_the_page_without_signing_in(site):  # noqa: F811
+    site.cookies.clear()
+    said = site.get("/radar", follow_redirects=False)
+    assert said.status_code in (302, 303, 307) and "/login" in said.headers["location"]
+
+
+def test_the_page_hears_only_of_the_radar():
+    import asyncio
+
+    from dashboard import radio
+
+    class Two(_Motion):
+        def live(self):
+            return {**super().live(), "parts": {"motion": RUNS["still"], "guard": {"state": "ok"}}}
+
+    async def first(only):
+        s = radio.stream(Two(RUNS["still"]), ["motion"], only=only)
+        try:
+            return json.loads((await s.__anext__()).split("data: ", 1)[1])
+        finally:
+            await s.aclose()
+    assert set(asyncio.run(first("motion"))["parts"]) == {"motion"}
+    assert set(asyncio.run(first(""))["parts"]) == {"motion", "guard"}

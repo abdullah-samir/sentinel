@@ -1,9 +1,10 @@
 # The movement radar
 
-An experiment. A body that moves changes the radio waves that arrive from the devices around. The box
-makes a picture of it: over which lines something moves, in which direction, and in how many places at
-least. It is a feature of the dashboard's page **Radio** and of the front panel. This paper says how it
-works, what it does to your network, and what is proven. The short version is in [`RADIO.md`](RADIO.md).
+An experiment. A body that moves changes the radio waves that arrive from the devices around. The box makes
+a picture of it: over which lines something moves, in which direction, and in how many places at least. It
+has a page of its own in the dashboard, **Radar** (`/radar`), and one on the front panel. This paper says
+how it works, what it does to your network, and what is proven. The short version is in
+[`RADIO.md`](RADIO.md).
 
 ## What you do
 
@@ -44,6 +45,12 @@ When many devices suddenly arrive with quite another strength for a minute, the 
 directions and examples are thrown away, and it says so. That is also noticed when it was moved while the
 radar was off. In another network the directions are forgotten at once, and the examples wait until the
 devices arrive as they did when it was taught.
+
+**What the page shows** is measured, all of it. A light that runs along a line is a wave that has arrived (a
+slow computer shows one for several). A line that trembles is disturbed. The wreath around a device is its
+pattern in the waves. *Sonar* and *Room* are one place, seen from above and from the side. The strip below
+goes back ten minutes, *Last hour* warms the lines that were busy, and *How it calculates* shows one line
+step by step, from the raw waves to the word; its numbers are sent only while it is open.
 
 **What gives more** stands in one sentence on the page: another channel, a Wi-Fi on 2.4 GHz instead of a
 cable, the newer addition on the board, *Look round*. It works without any of it, with less.
@@ -109,7 +116,8 @@ at even times the hum of a lamp would look like something slow. After every paus
 
 ## Privacy
 
-What it sees is in memory only and gone when it is switched off. Kept are the examples of *Teach*
+What it sees, also the last ten minutes and the list of what happened, is in memory only and gone when it
+is switched off. Kept are the examples of *Teach*
 (`motion-teach.json`): numbers without a time, and the strengths by which it knows that the box still
 stands there. *Forget* deletes them. Nobody's breath is written down: it is the last minute, in memory. A
 read-only dashboard shows only whether it is on. A pet or somebody behind the wall counts too. It is no

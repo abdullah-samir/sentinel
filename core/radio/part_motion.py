@@ -39,6 +39,7 @@ from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
 from core.radio.motion_map import (MOVED_DB, Directions, Moved, Spot, Together, angle_of, places,
                                    point)
 from core.radio.motion_move import Dots
+from core.radio.motion_past import Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
@@ -91,6 +92,7 @@ class _Run:
     hour: maths.Hour = field(default_factory=maths.Hour)
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
     moved: Optional[float] = None                      # the last second with movement
+    past: Past = field(default_factory=Past)
     sky: Sky = field(default_factory=Sky)
     beside: Together = field(default_factory=Together)
     carried_off: Moved = field(default_factory=Moved)
@@ -280,6 +282,13 @@ class MotionPart(Part):
         self.signals.look_inside(line.key, self.run.at)
         return Answer(True, "")
 
+    def _do_past(self, args: dict) -> Answer:
+        """The last ten minutes, for a page that was opened just now; with ``events`` only the list
+        of what happened."""
+        run = self.run
+        return Answer(True, "", {} if run is None else {"events": run.past.events()}
+                      if args.get("events") else run.past.shown(run.lines.order()))
+
     def _do_heading(self, args: dict) -> Answer:
         """A phone with the page open says which way it goes. ``ip`` is what the server saw, never
         what the phone wrote."""
@@ -459,6 +468,7 @@ class MotionPart(Part):
             run.judge.sees()                           # before the second is over
         self._picture(run)
         self._show(run, mono, paused)
+        self._remember(run)
         self._ask(run, mono, paused)
         self._ask_beam(run, mono)
         self._ask_helpers(run, mono, paused)
@@ -640,6 +650,15 @@ class MotionPart(Part):
                 now = "begins"
         if now != run.now:
             run.now, run.since = now, mono
+
+    def _remember(self, run: _Run) -> None:
+        """This second, for who looks back."""
+        lines, moves = run.lines.all, run.now == "moving"
+        still = self.signals.breaths(lines) if run.now in ("moving", "still") else []
+        run.past.second(int(run.at), run.now, run.judge.much,
+                        {k: x.share for k, x in lines.items() if x.on},
+                        [c.shown() for c in run.sky.now] if moves else (),
+                        self.signals.speed if moves else None, [b.keys[0] for b in still])
 
     def _end(self, reason: str) -> None:
         if self.run:
@@ -1021,6 +1040,7 @@ class MotionPart(Part):
                 if run.now in ("moving", "still") else [],
                 "speed": signals.speed if run.now == "moving" else None,
                 "chain": signals.shown(), "asks": signals.wants, "inside": signals.inside,
+                "prints": signals.prints, "whose": signals.owners,
                 "test": {"left": left[0], "of": left[1]} if left else None}
 
 

@@ -32,7 +32,8 @@
 <section class="panel r-part" id="radio-{{ s.key }}" data-part="{{ s.key }}" aria-labelledby="rt-{{ s.key }}">
   <h2 id="rt-{{ s.key }}">{{ s.title }}</h2>
   {% if s.about %}{% set a = s.about %}<p class="r-what">{{ a.what }}</p>
-  <details class="r-about" id="about-{{ s.key }}">
+  {# the movement radar explains itself on its own page #}
+  {% if s.key == "motion" %}<p class="muted" id="about-motion"><a href="/radar#about-motion">How it works, hardware, how to use it</a></p>{% else %}<details class="r-about" id="about-{{ s.key }}">
     <summary>How it works, hardware, how to use it</summary>
     <dl>
       <dt>How it works</dt><dd>{{ a.how }}</dd>
@@ -40,7 +41,7 @@
       <dt>How to use it</dt><dd><ol>{% for step in a.use %}<li>{{ step }}</li>{% endfor %}</ol></dd>
       <dt>Good to know</dt><dd>{{ a.limits }}</dd>
     </dl>
-  </details>{% endif %}
+  </details>{% endif %}{% endif %}
   <p class="r-why" data-why {{ 'hidden' if not s.v.why }}>{{ s.v.why }}</p>
   {% with v = s.v, key = s.key %}{% include "radio/" ~ s.key ~ ".html" %}{% endwith %}
 </section>
