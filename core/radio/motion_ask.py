@@ -35,7 +35,7 @@ log = logging.getLogger("sentinel.radio")
 BEGIN, MOST, LEAST = 45, 200, 10           # pings a second, for everybody together
 ONE_MAX = 20                               # ... for one device
 BEAM_MAX = 90                              # ... for one that is to be seen closely for a while
-EARLY_S = .01                              # so much too early or too late a ping may be, by chance
+EARLY_S = .04                              # so much too early or too late a ping may be, by chance
 HOLDS_S = 3.0                              # a plan that nobody renews
 BEAM_S = .25                               # so long the beam stays at one device
 LATE_S = 1.0                               # no answer after so long: it stays away
@@ -159,7 +159,8 @@ class Round:
             row = min(due, key=lambda r: r.due)
             row.due = max(row.due + 1 / (row.rate * row.less), mono - row.late + .5 / row.rate)
             # A lamp hums with the mains. Asked at even times, that looks like something slow; at
-            # uneven ones it is noise.
+            # uneven ones it is noise. And when two devices were always asked in the same order,
+            # the receipts of the second would seem to belong to the first (signals/whose.py).
             row.late = (2 * self._chance() - 1) * min(EARLY_S, .3 / row.rate)
         self._sent(mono)
         return row.key, row.ip

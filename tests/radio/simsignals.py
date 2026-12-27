@@ -24,6 +24,7 @@ class SimWorker:
         self.lab, self.says = lab, None
         self.state, self.lost = "off", 0
         self.rows: List[Row] = []
+        self.pings: List[tuple] = []
         self.told: Dict[str, dict] = {}
         self.asked, self.begun, self.since = "", 0, 0.0
         self.chain: Any = None             # the real one, see ``real``
@@ -59,6 +60,11 @@ class SimWorker:
             self.told.pop(key, None) if what is None else self.told.__setitem__(key, what)
         if self.chain is not None:
             self.chain.who(news)
+
+    def answered(self, pings, lag: float, to: float) -> None:
+        self.pings += pings
+        if self.chain is not None:
+            self.chain.pings({"asked": [list(p) for p in pings], "lag": lag, "to": to})
 
     def inside(self, line: str) -> None:
         self.asked = line

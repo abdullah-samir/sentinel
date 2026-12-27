@@ -250,6 +250,9 @@ class SimBoard:
         self.dropped = 0                       # what the heartbeat says of it
         self.skipped = 0                       # frames that the addition did not look at
         self.physics = None                    # (address, times) -> its waves, else invented ones
+        self.nameless = False                  # of small devices only their receipts come, unnamed
+        self.loudest = 127                     # ... those above so many dBm are not wanted
+        self.answered: List[Tuple[str, float]] = []            # (address, its clock): answers
         self.shapes = False                    # it sends the waves themselves also at the slow cable
         self.loses = 0                         # so many parts of the next rosters get lost
         self.ballast = 0                       # bytes by which real air makes an answer longer
@@ -419,6 +422,7 @@ class SimBoard:
                 self.say(t="guard_who", l=rows[i:i + 16])
         lines, raws = [], []
         beam = self.beam if self.now < self.beam_until else ()
+        self.answered = self.answered[-500:]
         for r in heard:
             n = self.numbers.get(r.mac)
             if n is None:
@@ -431,6 +435,15 @@ class SimBoard:
             dbm = max(-99, min(-10, round(r.rssi + air.box_shift + place.shift(r.mac)
                                           + air.random.gauss(0, 1))))
             lines.append([n, score if got else 0, got, dbm if got else None])
+            if self.nameless and not r.ap and r.mac != PHONE:      # it hears only their receipts,
+                point = self.numbers.get(r.bssid)                  # and does not know whose they are
+                most = min(got, 8) if point is not None and (dbm <= self.loudest) else 0
+                raws += [(i, -1 - point, "n", dbm, 2500 * i // most + 40 * n % 300, r.mac, score)
+                         for i in range(most)]
+                lines[-1] = [n, 0, 0, None]
+                self.answered += [(r.mac, self.uptime / 1000 - row[4] / 10_000 + .0015)
+                                  for row in raws[len(raws) - most:]] if most else []
+                continue
             most = min(got, 25 if n in beam else 8)
             raws += [(i, n, "r" if r.ap else "d", dbm, 2500 * i // most, r.mac, score)
                      for i in range(most)]
@@ -625,6 +638,7 @@ class SimBoard:
         elif what == "motion" and self.on:
             self.motion = (mac or ROUTER) if arg == "on" else ""
         elif what == "waves" and self.on and self.everybody:
+            self.loudest = int(mac) if mac else 127
             self.waves_until = self.now + 20 if arg == "on" else 0.0
         elif what == "beam" and self.now < self.waves_until:
             self.beam, self.beam_until = tuple(map(int, arg.split(","))), self.now + 5

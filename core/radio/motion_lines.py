@@ -46,6 +46,7 @@ class Heard:
     share: float                           # 0: nothing moves; else on the scale of ``Line.share``
     knows: bool                            # it is surer than the board's score
     machine: bool = False                  # something turns steadily there: that is no movement
+    rate: float = 0.0                      # waves a second that it gets of this line
 
 
 @dataclass
@@ -61,6 +62,8 @@ class Line:
     ip: str = ""                           # "" when nobody knows it, or it is not ours
     room: str = ""                         # where its owner says it stands
     point: bool = False                    # an access point: it answers no ping of ours
+    at: str = ""                           # the key of the access point that it is connected to
+    by_look: bool = False                  # known only by the picture of its receipts (whose.py)
     laptop: bool = False                   # a computer: nobody walks about with it in his hand
     on: bool = True                        # switched off by hand: neither asked nor counted
     heard: float = 0.0
@@ -82,6 +85,12 @@ class Line:
     def samples(self) -> float:
         """A second, over the last three."""
         return round(4 * sum(self.got) / len(self.got), 1) if self.got else 0.0
+
+    @property
+    def measured(self) -> float:
+        """The same, or more when the signal chain has found out whose the receipts without a name
+        are: a small device often gives nothing else."""
+        return max(self.samples, self.chain.rate if self.chain else 0.0)
 
     @property
     def level(self) -> Optional[float]:
@@ -222,6 +231,7 @@ class Lines:
         self.rows = Rows()
         self.many = False                  # does the board tell the lines of everybody?
         self.off: set = set()              # idents that somebody has switched off
+        self.own: Optional[int] = None     # the number of the box itself
         self._maker = maker                # who made a device that no scan has seen
         self._by_number: Dict[int, str] = {}
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
@@ -259,13 +269,18 @@ class Lines:
                     del self.all[old]                          # nobody can find it again
             self._rows_of[row.number] = row
             if row.mac and row.mac in home.own:
+                self.own = row.number
                 continue                                       # the Pi itself
+            if row.number == self.own:
+                self.own = None
             key = self._join(row, book, home, names, at)
             for number, k in list(self._by_number.items()):
                 if k == key and number != row.number:
                     del self._by_number[number]                # it has got a new number
             self._by_number[row.number] = key
             self.all[key].number = row.number
+            self.all[key].at = "" if row.ap or row.point is None else \
+                self._by_number.get(row.point, "")
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
@@ -342,6 +357,22 @@ class Lines:
         if phone and not maker:
             return f"Phone {number}"
         return f"{called('unknown', maker)} {number}" if maker else f"Device {number}"
+
+    def by_look(self, found: Mapping[str, Mapping[str, Optional[int]]], at: float) -> None:
+        """Devices that the signal chain tells apart by their receipts, and nobody knows more of
+        them: ``{key: {"dbm": -70}}``. Each one is a line like that of a stranger's device. Who is
+        not among them any more has got his name, or is gone."""
+        for key in [k for k, x in self.all.items() if x.by_look and k not in found]:
+            del self.all[key]
+        for key, what in found.items():
+            line = self.all.get(key)
+            if line is None:
+                line = self.all[key] = Line(key, key, at, name="A device", kind="light",
+                                            by_look=True)
+            line.heard, dbm = at, what.get("dbm")
+            if dbm is not None:
+                line.rssi = dbm
+                line._to_ring(dbm)
 
     def leave(self, at: float) -> List[str]:
         gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]

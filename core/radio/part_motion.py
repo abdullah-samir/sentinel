@@ -402,7 +402,7 @@ class MotionPart(Part):
                 self._hear_round(run, said)
         elif isinstance(said, protocol.Shapes):
             if said.raw is not None:
-                self.signals.hear(said.raw, run.lines, run.at)
+                self.signals.hear(said.raw, run.lines, run.at, self.box.mono())
             for ago, number_, how, _rssi, raw in said.rows:
                 line = run.lines.with_number(number_)
                 if line is not None:
@@ -446,6 +446,7 @@ class MotionPart(Part):
         if paused:
             self.teacher.pause()
             self.trial.stop()
+        self.signals.answered(self.asker.told(), mono)
         self.signals.turn(run.lines, run.at, not paused and not self._turning(run))
         if int(run.at) > run.second:
             run.second = int(run.at)
@@ -794,7 +795,9 @@ class MotionPart(Part):
         if run.asked < TRIES and run.is_due("waves", mono, LEASE_S):
             self._waves_on = True
             run.asked += 1
-            self.box.board.send(protocol.command("waves", "on"))
+            limit = self.signals.loudest                       # above it there is only the box
+            self.box.board.send(protocol.command("waves", "on", "" if limit is None else
+                                                 str(limit)))
 
     def calm(self) -> None:
         self._end("broken")
@@ -924,7 +927,7 @@ class MotionPart(Part):
     @staticmethod
     def _row(x: Line) -> dict:
         return {"key": x.key, "share": None if x.share is None else round(x.share, 2),
-                "samples": round(x.samples), "limit": round(x.fit.limit), "fitted": x.fit.known,
+                "samples": round(x.measured), "limit": round(x.fit.limit), "fitted": x.fit.known,
                 "hour": _hour(x.hour)}
 
     def _helping(self, run: _Run, pinging: bool) -> List[str]:

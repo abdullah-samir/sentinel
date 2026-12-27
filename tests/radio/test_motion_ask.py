@@ -344,7 +344,7 @@ def test_pings_come_a_little_early_or_late_but_as_many_as_planned():
             now += .001
         return out
     even, uneven = times(lambda: .5), times(random.Random(4).random)
-    assert abs(len(even) - len(uneven)) <= .02 * len(even)
+    assert abs(len(even) - len(uneven)) <= .06 * len(even)
 
     def on_time(all_):
         return sum(abs(b - a - .1) < .0015 for a, b in zip(all_, all_[1:])) / len(all_)

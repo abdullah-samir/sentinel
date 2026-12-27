@@ -98,7 +98,7 @@ class Turns:
         if len(fixed) <= room:
             return fixed
         for x in fixed:
-            if at - self._since.get(x.key, at) > TRY_S and x.samples < WORTH_IT:
+            if at - self._since.get(x.key, at) > TRY_S and x.measured < WORTH_IT:
                 self._rests[x.key] = at + REST_S
         out: List[Line] = []
 

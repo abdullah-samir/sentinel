@@ -23,6 +23,7 @@ import numpy as np
 
 from core.radio.signals.front import Front, Stream
 from core.radio.signals.rows import Row
+from core.radio.signals.whose import NAMELESS, PI, Whose
 
 log = logging.getLogger("sentinel.radio")
 
@@ -285,7 +286,7 @@ class Chain:
     """Waves in, an answer out. A part that stumbles is left out for that look: the others go on."""
 
     def __init__(self) -> None:
-        self.front, self.mind = Front(), Mind()
+        self.front, self.mind, self.whose = Front(), Mind(), Whose()
         self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
         self.lines: Dict[str, Dict[str, Any]] = {}
         self.asked = ""                    # the line of which somebody wants to see the inside
@@ -300,7 +301,18 @@ class Chain:
                 self.lines.pop(key, None)
                 self.front.forget(key)
 
+    def pings(self, said: Mapping[str, Any]) -> None:
+        """The answers of the devices that were asked, for the names."""
+        if isinstance(said.get("asked"), list):
+            self._try("pings", None, self.whose.told, said["asked"], said.get("lag"),
+                      said.get("to"))
+
     def look(self, rows: Sequence[Row], now: float) -> Dict[str, Any]:
+        self.whose.who = self.lines
+        rows = self._try("whose", [r for r in rows if r.how != NAMELESS and r.line != PI],
+                         self.whose.sort, rows, now, self.front.gains.believed)
+        for key in self.whose.leave():
+            self.front.forget(key)
         self._try("front", None, self.front.add, rows)
         streams = self._try("front", {}, self.front.streams, now)
         movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \
@@ -308,6 +320,8 @@ class Chain:
         breaths = self._try("still", [], self.still.look, now, streams, movement) \
             if self.still else []
         said = self.mind.put(now, streams, movement, breaths)
+        if self.whose.works(now):
+            said["whose"] = self._try("whose", None, self.whose.answer)
         if self.asked:
             said["inside"] = self._try("inside", None, self._inside, now, streams, rows)
         return said

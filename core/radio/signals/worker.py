@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence
 
 from core.radio.signals.pipe import Row, pack, pack_say
 
@@ -144,6 +144,13 @@ class Worker:
                 self._who[key] = dict(what)
         if self._proc is not None and who:
             self._out += pack_say({"who": dict(who)})
+            self._write()
+
+    def answered(self, pings: Iterable[Sequence[Any]], lag: float, to: float) -> None:
+        """Who was asked when and answered when, up to ``to``, by this program's steady clock; and
+        how much later than the board's that is (see ``whose.py``)."""
+        if self._proc is not None and len(self._out) <= WAIT_MAX:
+            self._out += pack_say({"asked": [list(p) for p in pings], "lag": lag, "to": to})
             self._write()
 
     def inside(self, line: str) -> None:

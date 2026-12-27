@@ -31,7 +31,9 @@ class Row(NamedTuple):
     t: float                               # seconds of the board's clock
     line: str                              # short key of the line: "router", "d12", "n3"
     how: str                               # "t" own address, "r" receipt of an access point, "d"
-    #                                        receipt of a device: each is sent in its own way
+    #                                        receipt of a device: each is sent in its own way.
+    #                                        "n" receipt of nobody knows whom, for the access
+    #                                        point ``line``: whose.py finds that out
     rssi: Optional[int]                    # dBm
     agc: Optional[int]                     # the two gain bytes of the chip, None: not told
     fft: Optional[int]

@@ -343,8 +343,9 @@ def test_other_makers_give_the_same_lines_clouds_breaths_and_words(tmp_path):
 
 
 # --- the real arithmetic on waves made by physics ----------------------------------------------------------
-def physics(root, *bodies) -> Lab:
+def physics(root, *bodies, nameless=False) -> Lab:
     lab = Lab(root, MotionPart, addition=True)
+    lab.board.nameless = nameless
     lab.board._listen = lambda passed: None
     lab.air.radios = {m: r for m, r in lab.air.radios.items()
                       if m in (sim.PI, sim.ROUTER, sim.LAMP, sim.CAMERA)}
@@ -389,3 +390,67 @@ def test_real_arithmetic_finds_who_keeps_still_by_his_breath(tmp_path):
     assert inside["measured"] and inside["clean"] and len(inside["clean"][0][0]) == 52
     assert inside["energy"]["limit"] > 0 and len(inside["rhythm"]["all"]) == 60
     assert len(json.dumps(inside)) < 5000 and protocol.command("beam", "3")
+
+
+# --------------------------------------------------------------------------- #
+# receipts without a name (signals/whose.py)
+# --------------------------------------------------------------------------- #
+def test_devices_that_only_send_receipts_get_their_own_waves(tmp_path):
+    """The board hears nothing of the small devices but receipts that it cannot name. The names
+    come from the questions; then a walk beside them is seen as with any other line."""
+    lab = physics(tmp_path, simwaves.Walker(way=((1.0, 3.0), (4.2, 2.0)), begin=70, end=100),
+                  nameless=True)
+    run = lab.engine.parts["motion"].run
+    now = []
+    while lab.board.uptime / 1000 < 99:
+        lab.run(1)
+        now.append((lab.board.uptime / 1000, view(lab)["now"]))
+    fixed = [x for x in run.lines.all.values() if x.kind == "fixed" and x.ip and not x.point]
+    got = [x for x in fixed if x.chain is not None and x.measured > 3]
+    assert len(got) >= 2 and all(x.samples == 0 for x in got)
+    assert not any(state == "moving" for t, state in now if 40 < t < 69)
+    assert sum(state == "moving" for t, state in now if t > 74) > 18
+
+
+def test_the_radar_tells_the_chain_who_was_asked_and_where_he_is(tmp_path):
+    lab = Lab(tmp_path, MotionPart, addition=True).run(8)
+    lab.board.nameless = True
+    lab.ask("motion", "on")
+    lab.run(12)
+    signals, lines = lab.signals, lab.engine.parts["motion"].run.lines
+    assert any(r.how == "n" and r.line == "router" for r in signals.rows)
+    keys = {key for key, _, _ in signals.pings}
+    assert keys and keys <= set(lines.all) and all(sent < got for _, sent, got in signals.pings)
+    fixed = {k for k in keys if lines.all[k].kind == "fixed"}
+    assert fixed and all(signals.told[k]["at"] == "router" for k in fixed)
+    assert signals.told["router"]["at"] == ""
+
+
+def test_a_device_without_a_name_is_a_line_until_it_has_one(tmp_path):
+    lab = Lab(tmp_path, MotionPart, addition=True).run(8)
+    lab.board.nameless = True
+    lab.ask("motion", "on")
+    lab.run(3)
+    lines = lab.engine.parts["motion"].run.lines
+    found = {"kept": .9, "named": [], "others": {"x4": {"dbm": -70, "at": "router"}},
+             "loudest": -31}
+    lab.signals.says = {**answer({"x4": line(40, .99), "router": line()}), "whose": found}
+    lab.run(3)
+    x = lines.all["x4"]
+    assert (x.kind, x.name, x.ip, x.ring, x.counts) == ("light", "A device", "", 2, True)
+    assert x.share and x.measured == 28.0 and "x4" not in lab.signals.told
+    shown = next(p for p in view(lab)["map"]["points"] if p["key"] == "x4")
+    assert shown["name"] == "A device" and "02:" not in str(shown)
+    lab.run(12)
+    assert "guard waves on -31" in lab.board.commands, "the box's own receipts are not wanted"
+    lab.signals.says = {**answer({"router": line()}), "whose": {**found, "others": {}}}
+    lab.run(2)
+    assert "x4" not in lines.all
+
+
+def test_an_older_board_gets_no_limit_and_the_chain_no_pings(tmp_path):
+    lab = Lab(tmp_path, MotionPart, addition=True).run(8)
+    lab.ask("motion", "on")
+    lab.run(30)
+    assert "guard waves on" in lab.board.commands and not lab.signals.pings
+    assert not any(c.startswith("guard waves on ") for c in lab.board.commands)

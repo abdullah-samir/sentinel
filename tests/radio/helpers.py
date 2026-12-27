@@ -148,6 +148,16 @@ class SimAsker:
     def beam(self) -> str:
         return self.wishes[int(self.lab.steady * 4) % len(self.wishes)][0] if self.busy else ""
 
+    def told(self) -> list:
+        """The answers to which the board has heard a receipt without a name."""
+        board, keys = self.lab.board, {ip: key for key, ip, _ in self.wishes}
+        by_mac = {d.mac: keys.get(d.ip) for d in self.lab.known.devices}
+        ahead = self.lab.steady - board.uptime / 1000
+        out = [(by_mac[mac], t + ahead - .006, t + ahead) for mac, t in board.answered
+               if by_mac.get(mac)]
+        board.answered = []
+        return out
+
     def answers(self, key: str) -> Optional[float]:
         return 1.0 if any(k == key for k, _, _ in self.wishes) else None
 
