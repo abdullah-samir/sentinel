@@ -59,7 +59,7 @@ LOOKS = (1.0, 2.5, 6.0)                    # seconds; all three are tried
 GATHER, FEWER = 40, 70                     # waves a second, waves: see looks()
 RINGS = .1                                 # a breath has quicker parts, too: never more than this
 FEW = 5                                    # waves: with fewer nothing can be said
-FIRST_LEVEL = 12.0                         # see unknown()
+FIRST_LEVEL, TWO_LEVEL = 12.0, 60.0        # see unknown()
 CRASH_EACH = 25                            # one of so many waves is left out, at least one
 ALONE = 4.0                                # times the louder one of its two neighbours: no wave
 #                                            counts for more
@@ -92,6 +92,7 @@ class Seen:
     size: np.ndarray                       # WIDTH x WIDTH: from here to shares of the whole wave
     learned: float = 1.0                   # how well its noise is known
     slow: Optional[Tuple[np.ndarray, np.ndarray]] = None   # (z, waves) of 8 slots a second
+    two: bool = False                      # has its sender two pictures?
 
 
 class Eye:
@@ -223,11 +224,11 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
     return made
 
 
-def unknown(learned: float) -> float:
+def unknown(learned: float, two: bool = False) -> float:
     """So much louder than the others may the directions of movement be while the noise is not
     learned yet: what all carriers of a chip do together was up to 7.5 times in 18 recordings of
-    empty rooms by others."""
-    return FIRST_LEVEL ** math.sqrt(max(0.0, 1 - learned))
+    empty rooms by others, and up to 60 times when the sender has ``two`` pictures."""
+    return (TWO_LEVEL if two else FIRST_LEVEL) ** math.sqrt(max(0.0, 1 - learned))
 
 
 def _part(turn: np.ndarray, z: np.ndarray, many: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -285,15 +286,16 @@ class Usual:
         self.on_and_on = _together(last) if goes else 0.0
         self._moves = max(_together(last), _together(order[:(n + 1) // 2]), _together(all_) - 1) > 2
 
-    def level(self, machine: bool, learned: float) -> float:
+    def level(self, machine: bool, learned: float, two: bool = False) -> float:
         """The noise in the directions of movement beside that in the others."""
         if machine:
             return max(1.0, self._loudest)
         if self._low is None:
-            return unknown(learned)
+            return unknown(learned, two)
         if self._moves:                    # then he may have become a part of the noise
             return max(LEAST, min(1.0, self._low))
-        return max(unknown(learned), min(self._low, MOST))
+        most = TWO_LEVEL if two and learned < 1 else MOST          # it was seen by now
+        return max(unknown(learned), min(self._low, most))
 
 
 def _together(blocks: Sequence[Tuple[float, float, int, float, float]]) -> float:
@@ -478,6 +480,7 @@ def word(speeds: Sequence[float]) -> Optional[str]:
 
 # --- all together ----------------------------------------------------------------------
 ON, OFF, OFF_S = 1e-7, 1e-3, 2.0           # chance: something moves; nothing moves any more
+SURE_AT = 1e-5                             # by this chance noise alone: as good as anything else
 STILL_THERE = .5                           # sigmas of the middle look that the long one needs
 SLOW_EVERY = 10.0                          # seconds between two looks for machines
 DB_FROM, DB_TO = -60.0, -10.0              # of the whole wave: 0 and 99 on the picture
@@ -504,6 +507,27 @@ class _Line:
     seen: Optional[_Seen] = None
 
 
+TWICE = "\n2"                              # behind the name of a line: its second picture
+
+
+def twice(streams: Mapping[str, Stream]) -> Dict[str, Stream]:
+    """A sender with two antennas has two pictures: two looks at the same movement, each with a
+    noise of its own."""
+    out = dict(streams)
+    out.update((k + TWICE, s.other) for k, s in streams.items() if s.other is not None)
+    return out
+
+
+def both(a: Moving, b: Moving) -> Moving:
+    """The two looks at one line. What moves in the room shows in both, a wave at the wrong picture
+    in one. That noise alone passes a chance twice at the same time has the square of it."""
+    less, more = sorted((a, b), key=lambda m: m.chance)
+    by_chance = more.chance ** 2
+    sure = 1 / (1 + by_chance / SURE_AT)
+    return Moving(max(a.move, b.move, 1) if sure > .5 else 0, round(sure, 3), by_chance,
+                  less.speed or more.speed, a.machine or b.machine, a.period or b.period)
+
+
 class Movers:
     """Two looks a second at all lines."""
 
@@ -514,6 +538,7 @@ class Movers:
         self.whole = (0, 0.0)              # lines that were looked at together, and their sigmas
 
     def look(self, now: float, streams: Mapping[str, Stream], who: Mapping[str, Any]) -> Movement:
+        streams = twice(streams)
         for key in [k for k in self._lines if k not in streams]:
             del self._lines[key]
         seen = {}
@@ -523,15 +548,23 @@ class Movers:
                 line = self._lines[key] = _Line(eye=line.eye, how=s.how, slow_at=now - SLOW_EVERY)
             if s.rate:
                 seen[key] = line.eye.see(s, now - line.slow_at >= SLOW_EVERY)
+                seen[key].two = s.other is not None or key.endswith(TWICE)
         return self.judge(now, seen)
 
     def judge(self, now: float, seen: Mapping[str, Seen]) -> Movement:
-        out, middle = Movement(), []
+        out, middle, known = Movement(), [], set()
         all_ = list(seen.values())
         for (key, s), *three in zip(seen.items(), *(looks(all_, x) for x in LOOKS)):
             line = self._lines.setdefault(key, _Line())
-            out.lines[key], z = self._one(line, s, three)
+            said, z = self._one(line, s, three)
+            name = key.split(TWICE)[0]
+            if name in known and z is not None:
+                said = both(out.lines[name], said)
+            if name not in known:                                  # ... or too few waves for it
+                out.lines[name] = said
             if z is not None:
+                out.lines[name] = said
+                known.add(name)
                 middle.append(z)
         alone = min((m.chance for m in out.lines.values()), default=1.0) * max(1, len(middle))
         self.whole = len(middle), sum(middle) / math.sqrt(len(middle)) if middle else 0.0
@@ -556,11 +589,11 @@ class Movers:
             return Moving(), None
         line.usual.add(s.now, middle)
         # Only what is clearly more than the noise can be a machine or have a speed.
-        clear = sigmas(middle.ratio / line.usual.level(False, s.learned), middle.a, middle.b)
+        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.two), middle.a, middle.b)
         memory = Memory.of(s) if clear > SPEED_SURE else None
         line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
-        level = line.usual.level(machine, s.learned)
+        level = line.usual.level(machine, s.learned, s.two)
         z = [sigmas(x.ratio / (level + RINGS * x.sway), x.a, x.b) if x else None for x in three]
         line.seen = _Seen(middle.ratio, level, list(z), memory)
         if z[1] < STILL_THERE:
@@ -569,7 +602,7 @@ class Movers:
         if not machine:
             most = max(most, line.usual.on_and_on)
         by_chance = min(1.0, (len(LOOKS) + 1) * chance(most))
-        sure = 1 / (1 + by_chance / 1e-5)
+        sure = 1 / (1 + by_chance / SURE_AT)
         share = middle.share * max(0.0, 1 - level / middle.ratio) if sure > .5 else 0.0
         move = 99 * (10 * math.log10(share + 1e-12) - DB_FROM) / (DB_TO - DB_FROM)
         fast = memory.speed() if memory and not machine else None

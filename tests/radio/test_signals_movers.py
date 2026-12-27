@@ -251,3 +251,25 @@ def test_a_line_that_comes_and_goes_does_not_make_it_stumble():
     movers.judge(8.0, {"d1": seen(r), "d2": seen(r, 5)})
     movers.judge(8.5, {"d2": seen(r, now=8.5)})
     assert movers.look(9.0, {}, {}).lines == {} and movers.judge(9.5, {}).least == 0
+
+
+# --- one wild wave, two pictures --------------------------------------------------------
+def test_a_wild_wave_between_two_calm_ones_is_no_movement_and_two_together_are():
+    def look(*wild):
+        r = np.random.default_rng(8)
+        s = seen(r, 60)
+        s.z[list(wild)] += 14 * r.normal(size=(len(wild), V.WIDTH))
+        return V.Movers().judge(8.0, {"d1": s}).lines["d1"]
+    assert look(50).sure < .5 and look(42, 47, 52).sure < .5      # also several of them
+    assert look(48, 49, 50, 51).sure > .5
+
+
+def test_the_second_picture_of_a_sender_must_agree():
+    r = np.random.default_rng(9)
+    loud_, calm = seen(r, move=walk(r, 1.0)), seen(r)
+    alone = V.Movers().judge(8.0, {"d1": loud_})
+    one = V.Movers().judge(8.0, {"d1": loud_, "d1" + V.TWICE: calm})
+    two = V.Movers().judge(8.0, {"d1": loud_, "d1" + V.TWICE: seen(r, move=walk(r, 1.0))})
+    few = V.Movers().judge(8.0, {"d1": loud_, "d1" + V.TWICE: seen(r, 6)})
+    assert alone.least == two.least == few.least == 1 and one.lines["d1"].sure < .5
+    assert all(set(m.lines) == {"d1"} for m in (one, two, few))

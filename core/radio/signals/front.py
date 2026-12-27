@@ -29,7 +29,9 @@ the devices or the board is learned while it runs, all the time.
    A sender with two antennas has **two pictures**: the sign between its antennas changes by chance
    from frame to frame. Where the waves of a line form two heaps and jump between them without
    memory, each heap gets a picture and a stream of its own (:func:`heaps`). A person never does
-   that. (T. Kim, data set RippleSign, 2026.)
+   that. (T. Kim, data set RippleSign, 2026.) A slow line shows it only in the waves of a minute.
+   Frames of the old speeds and of 802.11n leave such a sender in two different ways as well (seen
+   at a repeater of our own and in those recordings): they are two kinds of frames, never mixed.
 4. **Spoilt waves** (another frame on top) are rough over the carriers. A movement never is: a way
    over a body that is 60 m longer still turns the phase by only 22 degrees from one carrier to
    the next. For the same reason the rough part of any wave is noise, also while people walk
@@ -64,10 +66,14 @@ PICTURE_OF = 128                           # moments are enough for it
 LEARN_AT = (1.0, 3.0, 8.0, 15.0)           # seconds after the beginning, then every ...
 LEARN_S = 30.0
 STEP = 2.0                                 # sigmas: so far from the old picture is another room
-HEAPS_N, HEAP_N, APART = 40, 6, 3.5        # two pictures: of so many waves, each heap at least so
+HEAPS_N, HEAP_N, APART = 40, 6, 4.5        # two pictures: of so many waves, each heap at least so
 OTHER = .2                                 # many, so many sigmas from the middle between them,
 #                                            and so much of a wave another one. Less is just noise
 #                                            in one direction, which the white streams leave out
+HEAPS_S = 1.0                              # it is looked for so often. In recordings people who
+#                                            walk came to 3.9 sigmas, two antennas had 10 to 60
+SELDOM = .15                               # this share of the waves or less is a seldom picture
+NEW_SPEEDS = 16                            # from here on a rate is one of 802.11n
 AWAY, AWAY_S, AWAY_N = .3, 3.0, 6          # this share fits no more, for so long: begin again
 
 BELIEVED, JUDGED_OF = 1.5, 100             # dB on average, of so many waves: the gain is true
@@ -426,6 +432,7 @@ class _Line:
         self.most = 0.0                                            # rougher than that is spoilt
         self.above: Optional[float] = None                         # dB above the dBm, usually
         self.begun = self.next = self.away = self.learned = self.looked = 0.0
+        self.split = 0.0                                           # when heaps are looked for again
         self.heat = self.clear = 0.0
         self.breaks: List[float] = []
         self.good = self.spoilt = 0.0                              # waves, of the last ones
@@ -491,6 +498,8 @@ class _Line:
         if now - self.looked >= min(BLOCK_S, max(BLOCK_S / 3, (now - self.begun) / 2)):
             self._listen(now, gains)                               # sooner at the beginning
         self._watch(t, strange - self.heat > AWAY)
+        if now >= self.split and self._two(now):
+            return
         if now >= self.next:
             self._learn(now)
         elif self.noise.news and now > self.learned + 1:
@@ -540,10 +549,6 @@ class _Line:
 
     def _learn(self, now: float) -> None:
         """The still picture and the noise anew, and with them all values that are remembered."""
-        if self.twin is None and not self.second:
-            other = heaps(self.a, self.still, self.agc)
-            if other is not None:
-                return self._split(other, now)
         i, age = self.slow.filled()
         step = max(1, len(i) // PICTURE_OF)                        # neighbours are put together
         many = np.arange(0, len(i), step)
@@ -554,18 +559,50 @@ class _Line:
         self._note(old, i, now - age)
         self._later(now)
 
-    def _split(self, other: np.ndarray, now: float) -> None:
-        """Two pictures from now on. What was learned of the mixture is worth nothing."""
+    def _two(self, now: float) -> bool:
+        """Has the sender two pictures? A line with few waves shows it in its last minute."""
+        self.split = now + HEAPS_S
+        if self.twin is not None or self.second:
+            return False
+        a, agc = self.a, self.agc
+        if len(a) < HEAPS_N:
+            i, age = self.slow.filled()
+            i = i[(self.slow.n[i] == 1) & (age < NEWER_S)][-3 * HEAPS_N:]
+            if len(i) > len(a):
+                a, agc = fit(self.slow.a[i], self.still), np.zeros(len(i), int)
+        other = heaps(a, self.still, agc)
+        if other is None:
+            return False
+        self._split([picture(a[mine], np.ones(np.count_nonzero(mine))) for mine in (~other, other)],
+                    np.mean(other) < SELDOM, now)
+        return True
+
+    def _split(self, stills: List[np.ndarray], seldom: bool, now: float) -> None:
+        """Two pictures from now on. What was learned of the mixture is worth nothing, unless the
+        second one is ``seldom``: then the calmest stretches were without it."""
         twin = self.twin = _Line(self.line, self.how)
-        twin.second, both = True, (self.t, self.a, self.agc)
-        for line, mine in ((self, ~other), (twin, other)):
-            line.slow, line.noise = _Slow(), Noise()
-            line.t, line.a, line.agc = (x[mine] for x in both)
+        twin.second = True
+        t, y, agc = self.t, self.a, self.agc
+        i, age = self.slow.filled()
+        i, age = i[self.slow.n[i] == 1], age[self.slow.n[i] == 1]  # a mixture of both is nobody's
+        at, old = now - age, self.slow.a[i]
+        fits = [[fit(x, still) for still in stills] for x in (y, old)]
+        nearer = [np.sum(np.abs(b - stills[1]) ** 2, 1) < np.sum(np.abs(a - stills[0]) ** 2, 1)
+                  for a, b in fits]
+        for k, line in enumerate((self, twin)):
+            mine, his = (x if k else ~x for x in nearer)
+            line.slow, line.noise = _Slow(), Noise() if k or not seldom else line.noise
+            line.t, line.a, line.agc = t[mine], fits[0][k][mine], agc[mine]
             line.begun, line.looked, line.rough = self.begun, now, []
-            still = picture(line.a, np.ones(len(line.a)))
-            line._rough(rough(fit(line.a, still) - still))
-            line._renew(still)
-            line.slow.add(line.t, line.a, line.x)
+            known = line.a if len(line.a) else fits[1][k][his]
+            line._rough(rough(known - stills[k]))
+            line._renew(stills[k])
+            earlier = his & (at < (t[0] if len(t) else now) - 1 / SLOW_HZ)
+            if earlier.any():
+                a = fits[1][k][earlier]
+                line.slow.add(at[earlier], a, line._channels(a))
+            if len(line.t):
+                line.slow.add(line.t, line.a, line.x)
             line._later(now)
 
     def _note(self, old: np.ndarray, i: np.ndarray, at: np.ndarray) -> None:
@@ -628,6 +665,12 @@ class _Line:
                       tuple(self.breaks), self.still, self.back, self.slow)
 
 
+def kind(row: Row) -> str:
+    """Frames that a sender may send in different ways: "t", and "t+" for those of 802.11n."""
+    rate = getattr(row, "rate", None)
+    return row.how + "+" * (rate is not None and rate >= NEW_SPEEDS)
+
+
 class Front:
     """All lines."""
 
@@ -641,7 +684,7 @@ class Front:
         step of numpy costs as much for one wave as for a hundred. Nothing of what comes from the
         air makes it stumble."""
         rows = sorted((r for r in rows if r.iq.count(0) < len(r.iq)),
-                      key=lambda r: (r.line, r.how, r.t))
+                      key=lambda r: (r.line, kind(r), r.t))
         if not rows:
             return
         y = waves([r.iq for r in rows])
@@ -652,13 +695,14 @@ class Front:
         db = 10 * np.log10(np.mean(y.real ** 2 + y.imag ** 2, axis=1) + 1e-9) - agc - fft / 4
         y = self.gains.level(agc if self.gains.believed else 0 * agc - 1, y)
         # Which rows belong to which line, and which of them are new?
-        begins = [0] + [i for i in range(1, len(rows)) if rows[i][1:3] != rows[i - 1][1:3]]
+        kinds = [(r.line, kind(r)) for r in rows]
+        begins = [0] + [i for i in range(1, len(rows)) if kinds[i] != kinds[i - 1]]
         parts: List[Tuple[_Line, slice]] = []
         keep = np.ones(len(rows), bool)
         keep[1:] = t[1:] > t[:-1] + 1e-5
         for a, b in zip(begins, begins[1:] + [len(rows)]):
             part = slice(a, b)
-            line = self._line(rows[a], t[part], y[part])
+            line = self._line(kinds[a], t[part], y[part])
             keep[a] = True
             if len(line.t):
                 keep[part] &= t[part] > line.t[-1] + 1e-5
@@ -685,9 +729,8 @@ class Front:
         if off:
             self.gains.judge(np.concatenate(off))
 
-    def _line(self, row: Row, t: np.ndarray, y: np.ndarray) -> _Line:
-        """The line of this row, or a new one: also when the board's clock began again."""
-        key = (row.line, row.how)
+    def _line(self, key: Tuple[str, str], t: np.ndarray, y: np.ndarray) -> _Line:
+        """This line and kind of frame, or a new one: also when the board's clock began again."""
         line = self._lines.get(key)
         if line is None or len(line.t) and t[-1] < line.t[-1] - 5:
             line = self._lines[key] = _Line(*key)

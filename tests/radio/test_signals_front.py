@@ -2,6 +2,8 @@
 """The front of the signal chain: what it takes out, what it lets through, and that it finds its way
 alone in every place. The rooms are invented (simwaves.py); what real boards gave stands in the
 bench."""
+from typing import NamedTuple
+
 import numpy as np
 import pytest
 
@@ -101,10 +103,42 @@ def test_a_sender_with_two_antennas_gets_two_pictures_and_nobody_else_does():
 
 
 def test_a_chip_that_halves_its_numbers_without_telling():
-    out, front = run(place(chip=sim.Chip(halves=.3, half_told=False, seed=3)).rows(60))
-    assert front.gains.shifts
+    out, _ = run(place(chip=sim.Chip(halves=.3, half_told=False, seed=3)).rows(60))
     assert np.median([loud(s) for now, a in out if now > 30 for s in a.values()]) < 1.3
-    assert not run(place([sim.Walker()]).rows(20))[1].gains.shifts
+
+
+def test_a_sender_that_changes_its_power_from_frame_to_frame_is_calm():
+    """As access points do, up to 5 dB for each speed; the chip tells it by its gain."""
+    r = np.random.default_rng(4)
+    rows = [x._replace(agc=x.agc - d, rssi=x.rssi + d) for x in place().rows(40)
+            for d in [int(r.integers(-3, 4))]]
+    out, front = run(rows)
+    late = [s for now, a in out if now > 20 for s in a.values()]
+    assert front.gains.believed and np.quantile([loud(s) for s in late], .95) < 1.5
+
+
+class Told(NamedTuple("Told", [*Row.__annotations__.items(), ("rate", int)])):
+    """A row that also says at which rate the frame was sent."""
+
+
+def test_frames_of_old_and_new_speeds_are_two_kinds():
+    old = [Told(*r, 11) for r in place(count=1).rows(30)]
+    other = sim.Place({"router": sim.Device((2.0, 4.0, 1.0), rate=3)}).rows(30)
+    front = F.Front()
+    front.add(old + [Told(*r, 20)._replace(how="r") for r in other])
+    assert {how for _, how in front._lines} == {"r", "r+"}
+    assert front.streams(30.0)["router"].how == "r"               # the one that comes more often
+    assert np.mean(front.streams(30.0)["router"].x ** 2) < 1.5
+
+
+def test_a_slow_sender_with_two_antennas_shows_them_within_a_minute():
+    p = sim.Place({"router": sim.Device((1.0, 4.0, 1.0), rate=2.5)}, (), box=(3, 2.5, 1), seed=5)
+    p.devices["router"].second = .6
+    out, _ = run(p.rows(70))
+    late = [a["router"] for now, a in out if now > 40]
+    assert all(s.other is not None for s in late)
+    t, x, n = late[-1].other.slow(60)
+    assert n[t < 40].sum() > 10                                    # what came before is not lost
 
 
 def test_gain_bytes_that_are_something_else_are_not_used():
