@@ -46,6 +46,20 @@ def _ask(chip: Chip, line: bytes) -> dict:
     return _status(chip, at)
 
 
+def _speeds(chip: Chip) -> bool:
+    """Make the line fast, slow and fast again; it stays fast. The board says each change twice. When
+    the Pi is busy it may say "not now": then it is asked once more."""
+    for line, baud in ((b"guard fast", 460800), (b"guard slow", 115200), (b"guard fast", 460800)):
+        text = b'"baud":%d}' % baud
+        for _ in range(4):
+            at = len(chip.out)
+            if chip.ask(line, text, 8) and chip.turn(8, text, chip.out.find(text, at) + len(text)):
+                break
+        else:
+            return False
+    return True
+
+
 def _again(chip: Chip, how: bytes, joined: bool = True) -> dict:
     """Restart the board this way; the first status after it, {} when nobody says one.
     ``joined``: a program with the addition is expected, so wait for its status."""
@@ -83,6 +97,8 @@ def trial(plain: Path, joined: Path) -> List[str]:
                 bad.append(f"first start: {first} instead of on trial and off")
             if not _ask(chip, b"guard on").get("on"):
                 bad.append("on trial it does not go on")
+            if not _speeds(chip):              # and the restart comes while the line is fast
+                bad.append("on trial the speed of the line does not change as it should")
             after = _again(chip, how, joined=False)
             if after:
                 bad.append(f"after a {how.decode()} on trial the old program does not run: {after}")
@@ -122,11 +138,15 @@ def memory_of_crashes(joined: Path) -> List[str]:
                     or _ask(chip, b"guard off").get("on") is not False:
                 bad.append(f"after a {how.decode()} while it was off it does not work")
         _ask(chip, b"guard on")
+        if not _speeds(chip):                  # so the crash comes while the line is fast
+            bad.append("after a restart the speed of the line does not change")
         if not _ask(chip, b"guard motion on " + router).get("motion"):
             bad.append("no measuring of waves before the crash")
         _again(chip, b"crash")
         if not _ask(chip, b"guard on").get("on"):
             bad.append("after one crash it refuses to go on at all")
+        if not _speeds(chip):
+            bad.append("after a crash at the fast speed the speed of the line does not change")
         waves = _ask(chip, b"guard motion on " + router)
         if waves.get("motion") or waves.get("why") != "crashed":
             bad.append(f"after a crash with waves they are not refused: {waves}")
@@ -138,3 +158,79 @@ def memory_of_crashes(joined: Path) -> List[str]:
             bad.append("the old console does not answer after the crashes")
     return bad
 
+
+def _told(chip: Chip, since: int) -> dict:
+    """What the board tells about its life before the restart, {} for nothing."""
+    chip.turn(PATIENCE, b'"t":"guard_trace"', since)
+    chip.turn(0.3)
+    said = lines(bytes(chip.out[since:]), "guard_trace")
+    return json.loads(said[-1]) if said else {}
+
+
+# How it is brought down; what the chip says about it (guard_trace.h); on how many cores it is noted.
+ENDS = ((b"crash", 1, (28, 29), 1),        # a fault: somebody reads or writes where nothing is
+        (b"stuck", 2, (6,), 2))            # an alarm: core 1 hears no interrupt any more
+
+
+def what_is_told(joined: Path) -> List[str]:
+    """After a crash one line says what was going on, and once more with the first `guard on`. After a
+    restart that somebody wanted there is none."""
+    bad: List[str] = []
+    with Chip(picture(joined), SCENE, air.tape(air.home(10)), speed=NO_BRAKE) as chip:
+        _first(chip)
+        for how, kind, causes, cores in ENDS:
+            _ask(chip, b"guard on")
+            chip.turn(1)
+            at = len(chip.out)
+            after, told = _again(chip, how), _told(chip, at)
+            fell = {f[0]: f for f in told.get("fell", [])}
+            if after.get("boot") not in ("crash", "watchdog") or len(fell) != cores:
+                bad.append(f"after '{how.decode()}': {after}, told: {told}")
+                continue
+            core, what, cause, _, where, _, task, callers = fell[1]       # the console's core
+            if what != kind or cause not in causes or task != "loopTask" \
+                    or not where.startswith("42") or callers[0] == "00000000":
+                bad.append(f"after '{how.decode()}' it is told wrongly where it happened: {fell[1]}")
+            if not told["steps"] or told["ms"] < 1000 or not 100 <= told["khz"] <= 200:
+                bad.append(f"after '{how.decode()}' the last steps are missing: {told}")
+            at = len(chip.out)
+            _ask(chip, b"guard on")
+            if _told(chip, at).get("fell") != told["fell"]:
+                bad.append("with the first 'guard on' it is not told again")
+            at = len(chip.out)
+            _ask(chip, b"guard on")
+            chip.turn(2)
+            if b"guard_trace" in chip.out[at:]:
+                bad.append("it is told a third time")
+        at = len(chip.out)
+        _again(chip, b"restart")
+        chip.turn(2)
+        if b"guard_trace" in chip.out[at:]:
+            bad.append("it tells something after a restart that was wanted")
+    return bad
+
+
+def silent_sensor(joined: Path) -> List[str]:
+    """The temperature sensor never says "ready" again, as it was seen on real boards while Wi-Fi was
+    on. The board goes on, only without a temperature, and has one again when the sensor has."""
+    bad: List[str] = []
+    with Chip(picture(joined), SCENE, air.tape(air.home(10)), speed=NO_BRAKE) as chip:
+        _first(chip)
+        _ask(chip, b"guard on")
+        for how, wants in ((b"heat 41", 41), (b"cold", None), (b"heat 43", 43)):
+            at = len(chip.out)
+            chip.ask(how, b'"t":"ack"', PATIENCE)
+            for _ in range(12):            # it is read every five seconds of the board's clock
+                chip.turn(3)
+                said = _ask(chip, b"guard status")
+                temp = said.get("temp") if said else "nothing at all, no"
+                if not said or temp == wants or START in chip.out[at:]:
+                    break
+            if START in chip.out[at:]:
+                bad.append(f"after '{how.decode()}' the board has started anew")
+                break
+            if temp != wants:
+                bad.append(f"after '{how.decode()}' it says {temp} degrees, not {wants}")
+            if not said:
+                break
+    return bad

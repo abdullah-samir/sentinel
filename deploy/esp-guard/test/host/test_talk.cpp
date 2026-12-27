@@ -10,6 +10,7 @@
 using namespace guard;
 
 static Radio radio; static Talk talk; static char out[LINE_LONGEST + 1];
+static Crowd crowd; static Everybody all; static Shape shapes[320]; static Sample raws[96];
 static std::string text;                                  // the line that is being looked at
 
 struct Life {
@@ -20,10 +21,12 @@ struct Life {
   uint32_t devices = 12, points = 3;
   double rate = 60;
   bool track = false, motion = false, storm = false, deaf = false, moves = false, quick = false;
+  bool waves = false, fast = false;                       // of everybody; on the faster line
 };
 struct Totals {
-  long lines[9] = {}, bytes = 0, lost = 0, mgmt = 0, data = 0, worst = 0;
+  long lines[12] = {}, bytes = 0, lost = 0, mgmt = 0, data = 0, worst = 0;
   long moving = 0, longest = 0;                           // frames in the live lines; widest one
+  long usual = 0, worst_usual = 0;                        // bytes without the extra lines
   std::map<std::string, long> told;
 };
 
@@ -54,16 +57,26 @@ static Totals live(const Life& l) {
   if (l.quick) talk.quick(radio, ms_of(now));
   double asked = now;
   Pace pace;
+  radio.crowd = l.waves ? &crowd : nullptr;
+  if (l.waves) {
+    crowd.begin(ms_of(now));
+    all.begin(&crowd, shapes, 320, raws, 96, ms_of(now));
+    talk.all = &all;
+    talk.quick_line = pace.fast = l.fast;
+    talk.calm = true;
+  }
   int number = 0, channel = 6;
-  uint32_t slot = 0;
+  uint32_t slot = 0, half = 0;
   long mgmt_there = 0, data_there = 0;
   std::map<std::string, long> sent;
   std::vector<std::pair<double, int>> lately;
   auto hear = [&](int kind, const Bytes& f, double at, uint32_t by) {
-    const uint32_t ms = ms_of(at);
+    const uint32_t ms = ms_of(at), us = ms * 1000 + slot++ % 1000;
+    int8_t iq[128];
+    for (int i = 0; i < 128; i++) iq[i] = static_cast<int8_t>(30 + i % 7 + roll(3));
+    if (l.waves && kind == 2) crowd.wave(us, -55, iq, 128, true);
     radio.frame(kind,
-        {f.data(), ms, ms * 1000, static_cast<uint16_t>(f.size()), -55,
-        static_cast<uint8_t>(channel)});
+        {f.data(), ms, us, static_cast<uint16_t>(f.size()), -55, static_cast<uint8_t>(channel), 9});
     (kind ? data_there : mgmt_there)++; sent[address(by)]++;
   };
   while (now < end) {
@@ -73,14 +86,14 @@ static Totals live(const Life& l) {
     // in order of time, as the driver hands them over
     while (std::min(next_beacon, next_frame) <= now) {
       if (next_beacon <= next_frame) {
-        for (uint32_t a = 1 + slot; hearing && a <= l.points; a += 2)
+        for (uint32_t a = 1 + half; hearing && a <= l.points; a += 2)
           if (chance() < .95) {
             const uint64_t clock = static_cast<uint64_t>(next_beacon * 1000);
             const Bytes f = beacon(a, clock, ++number & 4095, 100, "Lab-WiFi", false, channel);
             hear(0, f, next_beacon, a);
           }
         // half of them each time: at most 8 frames a millisecond are looked at
-        next_beacon += 51.2; slot = 1 - slot;
+        next_beacon += 51.2; half = 1 - half;
         continue;
       }
       const uint32_t d = 100 + roll(l.devices);
@@ -98,12 +111,16 @@ static Totals live(const Life& l) {
       radio.waves_in(f.data(), static_cast<int>(f.size()) + 4, 1, -50, ms, iq, 128, true);
     }
     if (l.motion) talk.moving.gather(radio);
+    if (l.waves) all.gather(ms, static_cast<uint64_t>(now), l.fast);
     talk.listen(radio, ms, hearing, static_cast<uint8_t>(channel), 7);
     if (l.quick && now - asked >= 8000) { talk.quick(radio, ms); asked = now; }
-    double sleep = talk.rest(ms, 50);
-    if (!pace.may(ms)) sleep = std::min(50u, pace.wait(ms));
+    const uint32_t most = l.waves ? 10 : 50;
+    double sleep = talk.rest(ms, most);
+    const Say extra = !pace.may(ms) && pace.may(ms, true) ? talk.extra(radio, ms) : Say::NOTHING;
+    if (!pace.may(ms) && extra == Say::NOTHING)               // as speak() in guard.cpp
+      sleep = std::min(most, pace.may(ms, true) || !l.fast ? pace.wait(ms) : pace.wait(ms, true));
     else {
-      const int n = talk.next(radio, ms, static_cast<uint64_t>(now), false, out);
+      const int n = talk.next(radio, ms, static_cast<uint64_t>(now), false, out, extra);
       if (talk.what != Say::NOTHING) {
         sleep = 1; last_line = now;
         CHECK(n > 0 && n <= LINE_LONGEST && out[n - 1] == '\n', "%s: a line of %d bytes", l.name,
@@ -114,14 +131,19 @@ static Totals live(const Life& l) {
           now += Talk::patience(talk.what);
           talk.failed(radio, ms);
         } else {
-          pace.sent(ms, n);
+          const bool more = talk.is_extra();
+          pace.sent(ms, n, more);
           talk.went(radio, ms, 7);
           t.lines[static_cast<int>(talk.what)]++;
           t.bytes += n;
-          lately.push_back({now, n}); long second = 0;
-          for (size_t i = lately.size(); i-- && now - lately[i].first < 1000;)
-            second += lately[i].second;
+          t.usual += more ? 0 : n;
+          lately.push_back({now, more ? -n : n}); long second = 0, usual = 0;
+          for (size_t i = lately.size(); i-- && now - lately[i].first < 1000;) {
+            second += abs(lately[i].second);
+            usual += std::max(0, lately[i].second);
+          }
           t.worst = std::max(t.worst, second);
+          t.worst_usual = std::max(t.worst_usual, usual);
           if (talk.what == Say::COUNT) {
             t.mgmt += field("mgmt");
             t.data += field("data");
@@ -137,7 +159,7 @@ static Totals live(const Life& l) {
           for (; at != std::string::npos; at = text.find("{\"mac\"", at + 1))
             t.told[text.substr(at + 8, 17)] += field("n", at);
           // the write returns when the last 128 bytes are in the chip
-          now += n * .0868 * .73;
+          now += n * .0868 * .73 / (l.fast ? 4 : 1);
         }
       }
     }
@@ -166,20 +188,54 @@ static Totals live(const Life& l) {
   return t;
 }
 
+// The three lines about everybody's waves come as often as they should, and the others still do.
+static void everybodys(const Life& l, const Totals& t) {
+  const double seconds = l.hours * 3600;
+  auto each = [&](const Totals& of, Say s) {
+    return static_cast<double>(of.lines[static_cast<int>(s)]) / seconds;
+  };
+  Life calm = l; calm.waves = false;
+  const Totals before = live(calm);
+  printf("    lines %.2f a second, who %.2f, raw lines %.1f; %.0f bytes a second without extra ones\n",
+      each(t, Say::LINES), each(t, Say::WHO), each(t, Say::RAW),
+      static_cast<double>(t.usual) / seconds);
+  printf("    the others, with and without: count %.3f %.3f, beacons %.3f %.3f, proof %.3f %.3f, "
+      "roster %.3f %.3f, live %.2f %.2f\n", each(t, Say::COUNT), each(before, Say::COUNT),
+      each(t, Say::BEACONS), each(before, Say::BEACONS), each(t, Say::PROOF),
+      each(before, Say::PROOF), each(t, Say::ROSTER), each(before, Say::ROSTER),
+      each(t, Say::LIVE), each(before, Say::LIVE));
+  CHECK(each(t, Say::LINES) > (l.fast ? 3.5 : 2.9) && each(t, Say::WHO) >= .099, "%s", l.name);
+  // On the usual line they take the place of others when very much is going on: most of all of the
+  // live lines, which come last. On the faster one the others have as much room as without them.
+  for (Say s : {Say::COUNT, Say::BEACONS, Say::PROOF, Say::ROSTER})
+    CHECK(each(t, s) >= each(before, s) * .95 - .001, "%s: kind %d", l.name, static_cast<int>(s));
+  for (Say s : {Say::TRACK, Say::MOTION})
+    CHECK(each(t, s) >= each(before, s) * (l.fast ? .97 : .7), "%s: kind %d, %.2f of %.2f", l.name,
+          static_cast<int>(s), each(t, s), each(before, s));
+  if (l.fast && l.quick) CHECK(each(t, Say::LIVE) >= each(before, Say::LIVE) * .7, "%s", l.name);
+  CHECK(l.fast ? each(t, Say::RAW) > l.rate / 2 * .8 || each(t, Say::RAW) > 80
+               : !each(t, Say::RAW), "%s", l.name);
+}
+
 static void look_at(const Life& l) {
   const Totals t = live(l); const double seconds = l.hours * 3600;
   auto count = [&](Say s) { return t.lines[static_cast<int>(s)]; };
   printf("  %-40s %4.0f bytes a second, at most %4ld in one; %ld lines lost\n", l.name,
       static_cast<double>(t.bytes) / seconds, t.worst, t.lost);
-  CHECK(t.worst <= 3360 + LINE_LONGEST, "%s", l.name);
+  CHECK(t.worst_usual <= 3360 + LINE_LONGEST, "%s", l.name);
+  CHECK(t.worst <= (l.fast ? FAST_BYTES_PER_S + 1000 : 3360) + LINE_LONGEST, "%s", l.name);
   if (!l.lost
       && !l.deaf
-      && !l.moves) CHECK(labs(count(Say::COUNT) - lround(seconds / 5)) <= seconds / 5 * .02 + 2,
+      && !l.moves
+      && !(l.waves && l.storm))
+    CHECK(labs(count(Say::COUNT) - lround(seconds / 5)) <= seconds / 5 * .02 + 2,
       "%s", l.name);
   if (l.motion && !l.lost) CHECK(count(Say::MOTION) > seconds * 4 * .7, "%s", l.name);
   if (l.track && !l.lost) CHECK(count(Say::TRACK) > seconds * .95, "%s", l.name);
   if (l.storm) CHECK(count(Say::PROOF) >= l.hours * 55 * 8 * (1 - l.lost * 3), "%s", l.name);
   else CHECK(count(Say::PROOF) == 0, "%s", l.name);
+  if (l.waves) { everybodys(l, t); return; }
+  CHECK(!count(Say::WHO) && !count(Say::LINES) && !count(Say::RAW), "%s", l.name);
   if (!l.quick) { CHECK(count(Say::LIVE) == 0, "%s", l.name); return; }
   // Ten a second, and nobody else has fewer lines for it.
   Life calm = l; calm.quick = false;
@@ -376,6 +432,60 @@ static void back_after_it_was_pushed_out() {
       "n %ld, p %ld, to %ld", told_of(8, "n"), told_of(8, "p"), told_of(8, "to"));
 }
 
+// A number is a place in the tables. When its owner goes and another one comes, nothing of the
+// first may be told of the second, and no line may use the number before it was told whose it is.
+static void a_number_gets_another_owner() {
+  radio.clear(6); talk = Talk{}; talk.begin(radio, clock_ms = 1000);
+  crowd.begin(clock_ms);
+  all.begin(&crowd, shapes, 320, raws, 96, clock_ms);
+  radio.crowd = &crowd;
+  talk.all = &all;
+  radio.name_own(Mac(1).b);
+  auto waves = [](uint32_t device, int many) {
+    for (int k = 0; k < many; k++) {
+      int8_t iq[128];
+      for (int i = 0; i < 128; i++) iq[i] = static_cast<int8_t>(40 + i % 9 * (k % 2));
+      clock_ms += 39;                                     // and one more in hear()
+      crowd.wave((clock_ms + 1) * 1000, -60, iq, 128, true);
+      hear(data_frame(device, 1, true));
+      all.gather(clock_ms, clock_ms, false);
+    }
+  };
+  auto line = [](int n) { text.assign(out, static_cast<size_t>(n)); return text; };
+  auto rows = [&] { return line(all.write_lines(out, clock_ms, 0)); };
+  auto who = [&] { return line(all.write_who(out, radio, clock_ms)); };
+  hear(beacon(1, 0, 1));
+  waves(100, 12);
+  CHECK(rows().find("\"l\":[]") != std::string::npos, "%s", text.c_str());    // not told yet
+  CHECK(who().find("[24,\"" + address(100) + "\",0,1]") != std::string::npos, "%s", text.c_str());
+  CHECK(rows().find("[24,") == std::string::npos, "the line about him was not sent yet");
+  who(); all.who_said(clock_ms);
+  CHECK(rows().find("[24,") != std::string::npos && rows().find(",12,-60]") == std::string::npos,
+      "his first two waves came before he had a number: %s", text.c_str());
+  all.lines_said(clock_ms);
+  CHECK(!all.who_due(radio, clock_ms + 1) && !all.who_due(radio, clock_ms + 300), "all is told");
+
+  radio.skey[0] = 0;                                      // as when he was silent for long enough
+  waves(101, 7);
+  CHECK(radio.skey[0] == radio.key(Mac(101).b), "the place was not given away");
+  CHECK(rows().find("[24,") == std::string::npos, "whose is it? %s", text.c_str());
+  CHECK(all.who_due(radio, clock_ms + 600), "a new owner is told soon");
+  CHECK(who().find("[24,\"" + address(101) + "\",0,1]") != std::string::npos, "%s", text.c_str());
+  all.who_said(clock_ms);
+  rows();
+  const size_t at = text.find("[24,");
+  CHECK(at != std::string::npos && text.find(",5,-60]", at) != std::string::npos,
+      "only his own five waves count: %s", text.c_str());
+  CHECK(all.who_due(radio, clock_ms + 10000), "after ten seconds all of it is said again");
+
+  radio.owns = 0;                                         // a stranger now: only a number
+  for (auto& s : radio.st) s.v.flags &= static_cast<uint8_t>(~OWN);
+  CHECK(all.who_due(radio, clock_ms + 1200) && who().find("[24,\"\",0,0]") != std::string::npos,
+      "%s", text.c_str());
+  CHECK(text.find("[0,\"" + address(1) + "\",0,0]") != std::string::npos, "%s", text.c_str());
+  radio.crowd = nullptr;
+}
+
 int main() {
   Life l{"an ordinary home"}; look_at(l);
   Life full = l;
@@ -406,6 +516,12 @@ int main() {
   Life quick = l; quick.name = "a picture that moves"; quick.quick = true; look_at(quick);
   full.name = "... with tables full, storm, track, motion"; full.quick = true; look_at(full);
   quick.name = "... every 20th line cannot go out"; quick.lost = .05; look_at(quick);
+  Life waves = l; waves.name = "everybody's waves"; waves.waves = true; look_at(waves);
+  waves.hours = full.hours = .3;                          // the raw waves are most of the work
+  waves.name = "... on the faster line"; waves.fast = waves.quick = true; look_at(waves);
+  full.name = "... all of it, and the tables full"; full.waves = true; look_at(full);
+  full.name = "... on the faster line"; full.fast = true; look_at(full);
+  a_number_gets_another_owner();
   nobody_there();
   a_picture_that_moves();
   a_place_with_256_owners();

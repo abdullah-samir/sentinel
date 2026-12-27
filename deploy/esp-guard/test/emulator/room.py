@@ -16,12 +16,16 @@ from build import Joined, picture, sizes
 from chip import NO_BRAKE, Chip, lines
 
 FIXED = (".dram0.data", ".dram0.bss", ".noinit", ".iram0.text", ".iram0.bss")
-FIXED_MOST = 10240
+FIXED_MOST = 11776
 TABLES_MOST = 20 * 1024                    # the one block of the first "guard on"
+WAVES_MOST = 44 * 1024                     # and that of "guard waves on", given back with "off"
 # Under a call of the old program lie at most 64 bytes of ours: join/check.py proves that from the
 # finished program (48). What is measured here is the lowest mark of a task's stack, and in it is
-# also how deep an old writer goes when it waits for the end of a line of ours. That is up to 84
-# bytes more than its write alone needs, and nothing at all while the addition is off.
+# also how deep an old writer goes when it waits for the end of a line of ours (up to 84 bytes more
+# than its write alone needs, nothing while the addition is off) and how deep an old reader goes when
+# it wakes our task because a command has come. An interrupt just there adds its own part, with and
+# without us: so one pair of runs can differ by 256, but the lowest marks of all runs differ by 112
+# at most, and the best ones by 128 (fifteen pairs). That is why several runs are compared.
 LOWEST_MARK = 128
 IN_WIFI_TASK = 350 + 64
 OWN_LEAST = 700                            # what must stay free of our own task's stack
@@ -40,7 +44,8 @@ def fixed(joined: Joined) -> Tuple[int, int, List[str]]:
 
 def _numbers(chip: Chip) -> dict:
     at = len(chip.out)
-    chip.ask(b"end", b'"write_us"')
+    if chip.ask(b"end", b'"write_us"'):
+        chip.turn(60, b"}", chip.out.find(b'"write_us"', at))      # the whole line, on a busy Pi too
     chip.turn(0.5)
     found = lines(bytes(chip.out[at:]), "x")
     return json.loads(found[-1]) if found else {}
@@ -55,28 +60,48 @@ def _work(chip: Chip) -> None:
 
 def _one(folder: Path, joined: bool, read: str,
          voice: str) -> Tuple[Dict[str, int], Dict[str, int]]:
-    """One run with much to do: (free memory in each state, free stack of every task)."""
+    """One run with much to do: (free memory in each state, free stack of every task). The program
+    without the addition gets the same commands: whether an interrupt comes at the deepest moment
+    of a reader is chance, and both must have the same chances."""
     free: Dict[str, int] = {}
     with Chip(picture(folder), f"beat=700 det=100 read={read} voice={voice}",
               air.tape(air.crowd(9000)), speed=NO_BRAKE) as chip:
         chip.boot().turn(3)
         free["off" if joined else "without"] = _numbers(chip).get("free", 0)
-        if joined:
-            chip.ask(b"guard on", b'"on":true')
-            for more in (b"guard track " + ROUTER, b"guard motion on " + ROUTER):
-                chip.ask(more, b'"t":"guard_status"')
-                chip.turn(0.3)
+
+        def ask(line: bytes, end: bytes) -> None:
+            chip.ask(line, end if joined else b"cmd_error")
+
+        def count(state: str) -> None:
+            if joined:
+                free[state] = _numbers(chip).get("free", 0)
+
+        def times(line: bytes, word: bytes) -> None:
+            for _ in range(100):
+                ask(line + b" off", b'"%s":false' % word)
+                ask(line + b" on", b'"%s":true' % word)
+
+        ask(b"guard on", b'"on":true')
+        for more in (b"guard track " + ROUTER, b"guard motion on " + ROUTER):
+            ask(more, b'"t":"guard_status"')
+            chip.turn(0.3)
         _work(chip)
         chip.turn(6)                       # some lines of every kind
-        if joined:
-            chip.ask(b"guard proof", b'"t":"guard_proof"')
-            free["on"] = _numbers(chip).get("free", 0)
-            for _ in range(100):
-                chip.ask(b"guard off", b'"on":false')
-                chip.ask(b"guard on", b'"on":true')
-            chip.ask(b"guard off", b'"on":false')
-            chip.turn(2)
-            free["off after 100 times on"] = _numbers(chip).get("free", 0)
+        ask(b"guard proof", b'"t":"guard_proof"')
+        count("on")
+        for command in (b"guard waves on", b"guard fast", b"guard fast"):
+            ask(command, b'"t":"guard_')
+        _work(chip)
+        chip.turn(1)                       # the three lines about everybody's waves, all of them
+        ask(b"guard waves on", b'"waves":true')
+        count("everybody's waves")
+        times(b"guard waves", b"waves")
+        ask(b"guard waves off", b'"waves":false')
+        count("on after 100 times waves")
+        times(b"guard", b"on")
+        ask(b"guard off", b'"on":false')
+        chip.turn(2)
+        count("off after 100 times on")
         at = len(chip.out)
         chip.ask(b"stacks", b'"task":""')
         said = bytes(chip.out[at:])
@@ -109,6 +134,12 @@ def heap_and_stacks(joined: Joined, read: str, voice: str) -> Tuple[Dict[str, in
         bad.append(f"{free['without'] - free['off']} bytes less memory while it is off")
     if free["off"] - free["on"] > TABLES_MOST:
         bad.append(f"{free['off'] - free['on']} bytes for the tables")
+    if free["on"] - free["everybody's waves"] > WAVES_MOST:
+        bad.append("{} bytes for everybody's waves".format(
+            free["on"] - free["everybody's waves"]))
+    if abs(free["on"] - free["on after 100 times waves"]) > 512:
+        bad.append("the memory for everybody's waves is not given back: "
+                   f"{free['on']} -> {free['on after 100 times waves']}")
     if abs(free["on"] - free["off after 100 times on"]) > 512:
         bad.append(f"memory is lost: {free['on']} -> {free['off after 100 times on']}")
     own = {t: left for t, left in after.items() if t not in before}

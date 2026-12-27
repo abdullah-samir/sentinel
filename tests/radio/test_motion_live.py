@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.radio import files, history, settings
+from core.radio import files, history, protocol, settings
 from core.radio import motion_math as maths, motion_words as words
 from core.radio import part_motion as motion
 from core.radio.motion_map import Directions
@@ -457,6 +457,21 @@ def test_an_addition_that_measures_no_waves_is_told(lab):
     assert view(lab)["level"] == "none"                       # nobody uses it: no amber row
     cannot(lab, "No wave data", "The radar needs a radio addition that can measure waves.",
            "unavailable")
+
+
+@pytest.mark.parametrize("boot, minutes, headline", [
+    ("watchdog", 10, "Break until "), ("crash", 59, "Break until "), ("power", 10, "No wave data"),
+    ("watchdog", 61, "No wave data")])
+def test_a_break_after_a_crash_is_told_with_its_end(lab, boot, minutes, headline):
+    """On 26 December the page said after a restart that the addition cannot measure waves."""
+    said = protocol.parse({"t": "guard_status", "v": 1, "on": False, "csi": False, "boot": boot,
+                           "up": minutes * 60000})
+    now = part(lab)._no_waves(said)
+    assert now["headline"].startswith(headline) and now["state"] == "unavailable"
+    if headline == "Break until ":
+        until = time.strftime("%H:%M", time.localtime(lab.engine.now() + 3659 - minutes * 60))
+        assert until in now["headline"] and until in now["why"]
+        assert "switch it on again" in now["why"]
 
 
 def test_it_waits_until_the_network_and_the_address_book_are_read(tmp_path):

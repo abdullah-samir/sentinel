@@ -25,6 +25,7 @@ import signal
 import struct
 import subprocess
 import sys
+import termios
 import time
 import tty
 import zlib
@@ -35,6 +36,7 @@ import pytest
 
 from core import esp_link, readiness, state  # noqa: F401  (from this tree, not from a laboratory)
 from core.radio import beacons, protocol  # noqa: F401
+from tests.radio.simboard import FAST, USUAL, misread
 
 TREE = Path(__file__).resolve().parents[2]
 KIT = TREE / "deploy" / "esp-guard"
@@ -192,6 +194,10 @@ class Program:
         self.beats, self.seen, self.guards, self.rounds = 0, 0, 0, 0
         self.on_at = self.wide_at = began
         self.live_from, self.lives = -1e9, 0
+        self.waves, self.told = 1e9, 0         # since when the waves of everybody are asked for
+        self.raws, self.beam = 0, -1           # lines with raw waves; the line that gets more
+        self.next_speed = (1e9, USUAL)         # the line gets this speed then
+        self.fast_until = 1e9
         self.alive, self.turns = True, -1      # the kit's turns: it switches on once before them
 
     def say(self, frame) -> None:
@@ -216,6 +222,15 @@ class Program:
         if "mumbles_at" in r and up > r["mumbles_at"]:
             self.say("xx{half a li")
             del r["mumbles_at"]
+        if self.board.t >= self.next_speed[0]:
+            self.board.speed = self.next_speed[1]
+            self.next_speed = (1e9, USUAL)
+            self.say({"t": "guard_line", "up": round(up * 1000), "baud": self.board.speed})
+            if r.get("restarts_fast") and self.board.speed == FAST:
+                self.board.boot()
+                return
+        if self.board.speed == FAST and self.board.t >= self.fast_until:
+            self.change(USUAL)
         first = r.get("first_beat", 5.0)
         while up >= first + 5 * self.beats and not r.get("no_heartbeat"):
             self.beats += 1
@@ -239,6 +254,25 @@ class Program:
             self.lives += 1
             self.say({"t": "guard_live", "up": round(up * 1000), "ms": 100, "m": 3, "d": 12, "c": 5,
                       "b": 8123})
+        while self.on and self.told < (self.board.t - self.waves) * 4:
+            self.told += 1
+            if self.told % 40 == 1:
+                self.say({"t": "guard_who", "how": [10 * self.told, 0, 9, 8, 7, 1, 9, 8],
+                          "l": [[0, SECRET, 0, 1]]})
+            self.say({"t": "guard_lines", "up": round(up * 1000),
+                      "l": [[0, 9, 6, -55], [24 + self.told % 2, 41, 2, -78]]})
+            if self.rules.get("crashes_with_waves"):
+                self.say("Guru Meditation Error: Core  0 panic'ed (LoadProhibited).")
+                self.board.boot()
+                return
+        while self.on and self.board.speed == FAST and self.waves < 1e9 \
+                and self.raws < (self.board.t - self.waves) * 10:
+            self.raws += 1
+            wave = "A" * 139 + "="
+            self.say({"t": "guard_raw", "up": round(up * 1000),
+                      "w": [[12, 24, "d", -61, 40, -3, 11, wave],
+                            [9, 24 if self.beam == 24 else self.raws % 5, "t", -55, 44, 2, 23,
+                             wave]]})
         if up >= 0.4 + 30 * self.guards and not (self.rules.get("no_answer") and self.guards):
             self.guards += 1
             self.status()
@@ -260,7 +294,10 @@ class Program:
         frame = {"t": "guard_status", "v": 1, "on": self.on, "ch": 6, "up": round(self.up() * 1000),
                  "seen": self.seen if self.on else 0, "lost": 0, "track": "", "motion": False,
                  "wide": self.on and not self.narrow and not r.get("never_wide"),
-                 "late": r.get("late", 0), "stack": r.get("stack", 1200), "temp": 53}
+                 "waves": self.waves < 1e9, "late": r.get("late", 0),
+                 "stack": r.get("stack", 1200), "temp": 53}
+        if r.get("no_waves"):
+            frame.pop("waves")
         if self.on:
             frame.update({k: v for k, v in times.items() if v is not None})
         if self.trial and not r.get("hides_trial"):
@@ -268,6 +305,12 @@ class Program:
         if r.get("why") and not self.on:
             frame["why"] = r["why"]
         self.say(frame)
+
+    def change(self, speed: int) -> None:
+        if speed == self.board.speed or self.next_speed[0] < 1e9:
+            return
+        self.say({"t": "guard_line", "up": round(self.up() * 1000), "baud": speed})
+        self.next_speed, self.fast_until = (self.board.t + .02, speed), self.board.t + 1.5
 
     def hear(self, text: str) -> None:
         r, word = self.rules, text.split()[0] if text.split() else ""
@@ -305,6 +348,16 @@ class Program:
             self.on = bool(r.get("stays_on"))
         elif what == "quick" and self.on:
             self.live_from, self.lives = self.board.t, 0
+        elif what == "waves" and self.on and not r.get("no_waves"):
+            self.waves, self.told = self.board.t if words[1:] == ["on"] else 1e9, 0
+            self.raws = 0
+        elif what == "beam":
+            self.beam = int(words[1])
+        elif what in ("fast", "slow") and not r.get("one_speed"):
+            if what == "fast" and self.board.speed == FAST:
+                self.fast_until = self.board.t + 10
+            self.change(FAST if what == "fast" else USUAL)
+            return
         elif what == "keep" and not r.get("keeps_not"):
             self.trial = False
             self.board.confirm()
@@ -326,6 +379,7 @@ class Board:
         link.symlink_to(os.ttyname(self.slave))
         link.rename(world / "port")
         self.t, self.typed, self.in_reset, self.listener = 5000.0, b"", False, False
+        self.speed = USUAL                 # of its side of the line
         self.out = b""
         self.opened = 0
         self.known, self.program = 0, None
@@ -340,13 +394,13 @@ class Board:
         self.t += seconds
         self.look()
         try:
-            self.typed += os.read(self.master, 4096)
+            self.typed += misread(os.read(self.master, 4096), self.other_side(), self.speed)
         except (BlockingIOError, OSError):
             pass
         *lines, self.typed = self.typed.split(b"\n")
         for line in lines:
             if self.program:
-                self.program.hear(line.decode())
+                self.program.hear(line.decode("utf-8", "replace"))
         waiting = len(self.out)
         if self.program:
             self.program.turn()
@@ -392,6 +446,7 @@ class Board:
 
     def boot(self) -> None:
         """What the chip's loader does at every start."""
+        self.speed = USUAL
         flash = bytearray((self.world / "flash.bin").read_bytes())
         rows = []
         for i in (0, 1):
@@ -428,7 +483,15 @@ class Board:
 
     def say(self, text: str) -> None:
         if self.listener:
-            self.out += text.encode() + b"\r\n"
+            line = text.encode() + b"\r\n"
+            if self.speed == FAST and self.rules.get("new", {}).get("bad_cable"):
+                line = bytes(b ^ 0x91 for b in line)
+            self.out += misread(line, self.speed, self.other_side())
+
+    def other_side(self) -> int:
+        """The speed that the kit has given to its side."""
+        return {termios.B115200: USUAL, termios.B460800: FAST}.get(
+            termios.tcgetattr(self.slave)[5], USUAL)
 
     def close(self) -> None:
         os.close(self.master)
@@ -1061,7 +1124,8 @@ def comes_back(lab, sentence: str, **rules) -> None:
     ("never says", {"mumbles_at": 30}),
     ("answers the question diag in another way", {"forgets": ["diag"]}),
     ("answers the question help in another way", {"silent_about": ["help"]}),
-    ("less memory than before", {"heap": 170000 - 12289}),
+    ("less memory than before", {"heap": 170000 - 13825}),
+    ("it crashed", {"crashes_with_waves": True}),
     ("the board always went back", {"no_addition": True}),
     ("did not start it on trial", {"hides_trial": True}),
     ("could not be switched on, there is too little free memory", {"why": "memory"}),
@@ -1091,7 +1155,7 @@ def test_a_loader_that_knows_no_trial_is_noticed(lab):
 
 
 def test_small_differences_are_no_reason(lab):
-    said = lab.run(new={"loses": 4, "late_at": 30, "late_ms": 45, "heap": 170000 - 12288, "late": 4,
+    said = lab.run(new={"loses": 4, "late_at": 30, "late_ms": 45, "heap": 170000 - 13824, "late": 4,
                         "chatty": True, "late_quick": 900})
     assert lab.good, said
     late = re.search(r"the old heartbeat at most (\d+) ms late", (lab.private / "log.txt").read_text())
@@ -1126,12 +1190,65 @@ def test_the_numbers_of_every_turn_are_noted(lab):
         frames = int(turn.split(": ")[1].split(" frames")[0])
         assert frames >= 600 and "0 of them 40 us or longer, mean 3.2 us, longest 9 us" in turn
         assert "chip 53 degrees" in turn
-    assert "live lines in 20 seconds" in log and "free memory of the old program: 170000" in log
+    waves = next(line for line in log.splitlines() if "the waves of everybody" in line)
+    assert "3 senders, " in waves and "how they were told: [410, 0, 9, 8, 7, 1, 9, 8]" in waves
+    assert SECRET not in log and "live lines in 20 seconds" in log and "free memory of the old program: 170000" in log
 
 
 def test_live_lines_that_do_not_come_are_only_noted(lab):
     lab.run(new={"no_live": True})
     assert lab.good and "0 live lines in 20 seconds" in (lab.private / "log.txt").read_text()
+
+
+def of_the_log(lab, words: str) -> str:
+    return next(line for line in (lab.private / "log.txt").read_text().splitlines() if words in line)
+
+
+def test_waves_that_cannot_be_measured_are_only_noted(lab):
+    lab.run(new={"no_waves": True})
+    assert lab.good
+    assert "no (it says nothing about them)" in of_the_log(lab, "the waves of everybody")
+
+
+def test_the_faster_line_is_tried_and_noted(lab):
+    said = lab.run()
+    assert lab.good, said
+    line = of_the_log(lab, "the line four times as fast for 10 seconds")
+    lines, beats = map(int, re.search(r"works, (\d+) lines, (\d+) of them heartbeats", line).groups())
+    assert beats in (2, 3) and lines > beats
+    trial = (lab.private / "trial.txt").read_text()
+    assert trial.count('"baud": 460800') >= 2 and trial.count('"baud": 115200') == 2
+    assert lab.boards[-1].speed == USUAL
+
+
+def test_the_raw_waves_on_the_faster_line_are_noted(lab):
+    said = lab.run()
+    assert lab.good, said
+    line = of_the_log(lab, "the raw waves on it")
+    first, of_it, second, of_it_then = map(int, re.search(
+        r"(\d+) \((\d+) of the busiest line\) in the first [\d.]+ seconds, "
+        r"(\d+) \((\d+) of the busiest line\) in the next", line).groups())
+    assert first > 50 and of_it / first < .65 and of_it_then / second > .75
+    assert "gains 40 to 44 and -3 to 2" in line
+
+
+def test_no_raw_waves_are_only_noted(lab):
+    lab.run(new={"no_waves": True})
+    assert lab.good and "the raw waves on it: none" in of_the_log(lab, "the raw waves")
+
+
+@pytest.mark.parametrize("rules, why", [
+    ({"one_speed": True}, "the addition did not change the speed"),
+    ({"bad_cable": True}, "nothing could be read at the new speed")])
+def test_a_faster_line_that_does_not_work_is_only_noted(lab, rules, why):
+    said = lab.run(new=rules)
+    assert lab.good, said
+    assert f"no, {why}. Sentinel then stays at the usual speed" in of_the_log(lab, "four times as fast")
+    assert lab.boards[-1].speed == USUAL
+
+
+def test_a_restart_at_the_faster_speed_brings_the_old_program_back(lab):
+    comes_back(lab, "it restarted by itself", new={"restarts_fast": True})
 
 
 def test_an_addition_that_never_widens_is_not_compared(lab):

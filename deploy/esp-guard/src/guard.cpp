@@ -1,22 +1,28 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
 //
 // The addition itself: it stands between a firmware that nobody here has read and the system
-// below it, and only listens. The linker option --wrap sends 17 functions of the ready-made
+// below it, and only listens. The linker option --wrap sends 19 functions of the ready-made
 // libraries through this file (../join/names.txt); no file of the firmware is changed.
 //
 // The promise: what the old program does today it still does, bit for bit on its side of the
 // line. So every joint calls the real function with the same values and returns its answer.
 // While the addition is off a joint is one comparison (on the serial line: counting); nothing
-// is listened to, no table exists, the old callback stands directly in the driver.
+// is listened to, no table exists, the old callback stands directly in the driver. Two of the
+// joints stand where nobody comes by before the system gives up: they note it (guard_trace.h).
 //
 // Rules of this file, all for reasons that cost somebody a restart:
 //  - The real functions only as __real_...: by their plain names we would call ourselves.
 //  - No lock of ours around a Wi-Fi call. Such a call waits for the Wi-Fi task, and that one
 //    may be in the old callback, which waits for the lock. Plain words and a turn number do.
 //  - In the Wi-Fi task: no waiting, no memory, no text, no floating point.
-//  - No printf, no log, no memory taken after the first `guard on`, nothing of Arduino.
+//  - No printf, no log, nothing of Arduino. Memory is taken with the first `guard on`, and once
+//    more for the waves of everybody, which is given back when nobody asks for them any more.
 //  - Our joints run on stacks that we do not know: they are small, and most of what they need
 //    is used after the real call has returned.
+//  - No wait without an end, and none at all with the interrupts off. The system's own reading of
+//    the temperature has one (`while (!ready)` inside its lock), and on some boards the sensor
+//    never says "ready" while Wi-Fi is on (espressif/esp-idf, issues 18320 and 18392): so the
+//    sensor is asked here.
 #include <stddef.h>
 #include <string.h>
 
@@ -27,6 +33,7 @@
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_private/esp_clk.h"
 #include "esp_private/sar_periph_ctrl.h"
 #include "esp_random.h"
 #include "esp_rom_sys.h"
@@ -40,9 +47,11 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "soc/sens_struct.h"
+#include "soc/uart_struct.h"
+#include "xtensa_context.h"
 
 #define GUARD_FAST __attribute__((section(".iram1.guard")))   // see guard_radio.h
-#include "guard_talk.h"
+#include "guard_trace.h"
 
 using namespace guard;
 
@@ -64,6 +73,10 @@ esp_err_t __real_esp_wifi_set_csi_rx_cb(wifi_csi_cb_t, void*);
 esp_err_t __real_esp_wifi_set_csi_config(const wifi_csi_config_t*);
 esp_err_t __real_esp_wifi_set_csi(bool);
 esp_err_t __real_esp_ota_mark_app_valid_cancel_rollback(void);
+void __real_panicHandler(void*);
+void __real_xt_unhandled_exception(void*);
+extern portMUX_TYPE rtc_spinlock;             // the system's own lock around the sensor
+extern void* volatile pxCurrentTCBs[];        // which task runs on each core
 }
 
 static_assert(F_MGMT == WIFI_PROMIS_FILTER_MASK_MGMT && F_CTRL == WIFI_PROMIS_FILTER_MASK_CTRL &&
@@ -95,10 +108,24 @@ constexpr uint32_t FLOOD_PER_S = 4000, FLOOD_REST_MS = 30000;
 constexpr uint32_t SILENT_MS = 500, CHECK_MS = 5000, STATUS_MS = 30000;
 constexpr uint32_t LEASE_MS = 15 * 60000, TRACK_ENDS_MS = 20 * 60000, TAIL_MS = 1000;
 constexpr uint32_t MEMORY_CHECK_MS = 200, HOUR_MS = 3600000;
+constexpr uint32_t ASIDE_MS = 1000;           // our part of a callback needs some microseconds
+constexpr int ROUNDS = 8;                     // so often we follow somebody who changes his mind
 constexpr uint32_t INSIDE_8BIT = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 struct Room { Radio radio; Talk talk; };      // everything big, taken at the first `guard on`
 static_assert(sizeof(Room) <= 20480, "it has to fit into the largest free piece easily");
+
+// What `guard waves on` takes: this, and behind it up to PORTIONS times so many samples, as shapes
+// for our own scores and raw for the Pi. 320 shapes are enough for 40 devices with eight samples
+// a second each; with fewer the last second is a little shorter when much is going on. 96 raw ones
+// are half a second of what the faster line can carry, and older ones are worth nothing. The old
+// program keeps at least 64 KB, else we do without.
+struct Hall { Crowd crowd; Everybody all; };
+constexpr int PORTIONS = 4, SHAPES_EACH = 80, RAWS_EACH = 24;
+constexpr uint32_t PORTION = SHAPES_EACH * sizeof(Shape) + RAWS_EACH * sizeof(Sample);
+constexpr uint32_t FREE_TO_KEEP = 65536, WAVES_MS = 20000;    // `guard waves on` lasts so long
+static_assert(sizeof(Hall) + PORTIONS * PORTION <= 43008 && !(sizeof(Hall) % 4) &&
+              PORTIONS * RAWS_EACH < 256, "the waves of everybody");
 
 struct Shared {                               // what the callback needs, in one piece: so its code
   wifi_promiscuous_cb_t volatile old_cb;      // finds all of it from one address
@@ -106,17 +133,19 @@ struct Shared {                               // what the callback needs, in one
   volatile uint32_t narrow;
   volatile bool on;                           // the Pi wants us to listen, and the room is there
   volatile bool away;                         // Wi-Fi is being taken down: hands off
-  volatile bool aside, inside;                // our part of the callback stands aside / runs
+  volatile bool aside;                        // our part of the callback shall stand aside
+  volatile uint8_t inside;                    // which part of ours runs
   Room* room;
   uint32_t second_ms, in_second;              // the brake, see look()
   volatile uint32_t flood_ms;
   Stopwatch watch;
 } shared = {.old_cb = nullptr, .withheld = lacking(F_MGMT | F_DATA), .narrow = 0, .on = false,
-            .away = false, .aside = false, .inside = false, .room = nullptr, .second_ms = 0,
+            .away = false, .aside = false, .inside = 0, .room = nullptr, .second_ms = 0,
             .in_second = 0, .flood_ms = 0, .watch = {}};
 constexpr auto &old_cb = shared.old_cb;
 constexpr auto &withheld = shared.withheld, &narrow = shared.narrow, &flood_ms = shared.flood_ms;
-constexpr auto &on = shared.on, &away = shared.away, &aside = shared.aside, &inside = shared.inside;
+constexpr auto &on = shared.on, &away = shared.away, &aside = shared.aside;
+constexpr auto &inside = shared.inside;
 constexpr auto &room = shared.room;
 constexpr auto &watch = shared.watch;
 
@@ -126,7 +155,19 @@ StaticSemaphore_t lock_room;
 TaskHandle_t task;
 char line[LINE_LONGEST + 1];
 
+// The notes for after a restart (guard_trace.h). `life` is this one, from begin() on. `task` is
+// known a moment after our task runs, so its very first steps may be missing.
+RTC_NOINIT_ATTR Trace trace;
+Life* life;
+const Life* told;                             // the one before, while it is still to be told
+bool told_off, told_twice;                    // it was told, but maybe nobody listened yet
+
 uint32_t ticks() { return xTaskGetTickCount(); }
+void mark(Step what, uint32_t number = 0) {   // only our own task has steps
+  if (!life || xTaskGetCurrentTaskHandle() != task) return;
+  step(*life, what, number, ticks());
+  fence();                                    // it stands there before the step begins
+}
 uint64_t uptime() { return static_cast<uint64_t>(esp_timer_get_time()) / 1000; }
 void wake() { if (task) xTaskNotifyGive(task); }
 
@@ -136,8 +177,14 @@ void wake() { if (task) xTaskNotifyGive(task); }
 // byte ended a line; who comes while it goes out waits for its end. Our task holds `lock` in
 // this time, a mutex, so that whoever waits lends it his priority.
 SemaphoreHandle_t lock;
-portMUX_TYPE line_lock = portMUX_INITIALIZER_UNLOCKED;        // for the words below
+// Our three locks for a few words, none of them ever taken inside of another one.
+struct Locks { portMUX_TYPE line, ear, words; } locks = {portMUX_INITIALIZER_UNLOCKED,
+                                                         portMUX_INITIALIZER_UNLOCKED,
+                                                         portMUX_INITIALIZER_UNLOCKED};
+static_assert(sizeof(Locks) == LOCKS * sizeof(portMUX_TYPE), "as fell() reads them");
+constexpr auto &line_lock = locks.line, &ear_lock = locks.ear, &words = locks.words;
 volatile uint32_t writers;                    // old writers at work now
+volatile uint32_t written;                    // how often one of them was done
 volatile bool line_end = true;                // the last byte of the old program ended a line
 volatile bool ours;                           // a line of ours goes out
 volatile bool gave_up;                        // somebody has waited for its end in vain
@@ -159,28 +206,61 @@ void leave(const void* from = nullptr, int n = 0) {
   portENTER_CRITICAL_SAFE(&line_lock);
   if (n > 0) line_end = end;
   writers = writers - 1;
+  written = written + 1;
   portEXIT_CRITICAL_SAFE(&line_lock);
 }
 
+void take_waves();
 struct Port {                                 // what say() needs, for our own lines
   uint32_t now() { return ticks(); }
   void rest(uint32_t ms) {                    // only a few wave samples can wait
     if (room && room->radio.wave_on) room->talk.moving.gather(room->radio);
+    take_waves();
+    mark(Step::SLEEPS);
     vTaskDelay(ms);
   }
-  bool take(uint32_t ms) { return xSemaphoreTake(lock, ms) == pdTRUE; }
+  bool take(uint32_t ms) {
+    mark(Step::WAITS);
+    return xSemaphoreTake(lock, ms) == pdTRUE;
+  }
   void give() {
     claim(false);
     gave_up = false;
     xSemaphoreGive(lock);
   }
   bool may() {                                // from true on until give() every old writer waits
+    mark(Step::WRITES);                       // nothing between the claim and the write itself
     claim(true);
     if (ours && !ready()) claim(false);       // asked now, when nobody can take the driver away
     return ours;
   }
   int write(const char* s, int n) {
     return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));
+  }
+  // The three for turn_line(). The driver may say that all is out while something still waits in a
+  // queue of its own (an old program can give it one), when an interrupt came late. A moment later
+  // that has moved on, so it is asked twice.
+  bool still(uint32_t ms) {
+    return uart_wait_tx_done(UART_NUM_0, ms) == ESP_OK &&
+           uart_wait_tx_done(UART_NUM_0, 0) == ESP_OK;
+  }
+  // Of the usual speed the Pi is the proof: we could not have read what it asked for. Of the fast
+  // one it is what the chip got from us. (The driver's own question for it may print an error.)
+  bool has(uint32_t baud) { return baud == USUAL_BAUD || UART0.clkdiv.val == fast_divider; }
+  // The driver reckons the fast speed. The usual one is not reckoned anew: afterwards the chip has
+  // bit for bit what the old program had put there.
+  bool speed(uint32_t baud) {
+    mark(Step::SPEED);
+    if (baud == USUAL_BAUD) {
+      UART0.clkdiv.val = usual_divider;
+      UART0.clk_conf.val = usual_clock;
+      return true;
+    }
+    usual_divider = UART0.clkdiv.val;
+    usual_clock = UART0.clk_conf.val;
+    if (uart_set_baudrate(UART_NUM_0, baud) != ESP_OK) return false;
+    fast_divider = UART0.clkdiv.val;
+    return true;
   }
   // The driver is there first and gets its speed a moment later: no line of ours in between.
   bool ready() {
@@ -191,6 +271,7 @@ struct Port {                                 // what say() needs, for our own l
   uint32_t since = 0;
 
  private:
+  uint32_t usual_divider = 0, usual_clock = 0, fast_divider = 0;
   void claim(bool yes) {
     portENTER_CRITICAL(&line_lock);
     ours = yes && line_end && !writers;
@@ -199,9 +280,47 @@ struct Port {                                 // what say() needs, for our own l
 } port;
 Pace pace;
 
+// Only our task touches these, and only it changes the speed. After a start the line has the old
+// program's speed again, whatever we did before.
+bool fast, sure;                              // fast now; and the Pi was heard at this speed
+bool tell_speed;                              // a guard_line is due
+uint32_t fast_ms;                             // when the Pi last asked for it
+
+// The samples of the Wi-Fi task become ours: often, because only some thirty can wait.
+void take_waves() {
+  if (!room || !room->talk.all) return;
+  uint64_t up;
+  const uint32_t now = one_moment(ticks, uptime, up);
+  room->talk.all->gather(now, up, fast && sure);
+}
+// Has the old program written nothing for a moment?
+bool calm(uint32_t now) {
+  static uint32_t seen, last_ms;
+  if (written != seen || writers) { seen = written; last_ms = now; }
+  return now - last_ms >= CALM_MS;
+}
+
+void change_speed(bool to_fast) {
+  const uint32_t from = to_fast ? USUAL_BAUD : FAST_BAUD, to = to_fast ? FAST_BAUD : USUAL_BAUD;
+  const Turned turned = turn_line(port, pace, line, write_speed(line, to, uptime()), from, to);
+  if (turned == Turned::NOT_NOW && !to_fast) return;          // tried again with the next turn
+  fast = pace.fast = to_fast && turned == Turned::DONE;
+  sure = false;
+  fast_ms = ticks();
+  tell_speed = true;                          // done or not: which speed it has now
+}
+void ask_for_fast(uint32_t now) {
+  if (fast && port.has(FAST_BAUD)) { sure = true; fast_ms = now; return; }
+  fast = pace.fast = false;                   // also when somebody else has set it back meanwhile
+  change_speed(true);
+}
+// Back by itself: when nobody asks for it any more, or nobody was heard at the new speed at all.
+void look_after_the_speed(uint32_t now) {
+  if (fast && (!on || now - fast_ms >= (sure ? FAST_MS : UNSURE_MS))) change_speed(false);
+}
+
 // The commands. The old console gets every byte, also of ours; we only read along.
 Ear ear;
-portMUX_TYPE ear_lock = portMUX_INITIALIZER_UNLOCKED;
 
 void read_along(const uint8_t* b, int n) {
   bool waiting = false;
@@ -231,7 +350,6 @@ ssize_t file_write(int uart, const void* from, size_t n) {
 // What the old program has set last, and what we add to it. `turn` counts every change: whoever
 // tells the driver something looks afterwards whether it is still true, and repeats it if not.
 enum : uint32_t { ASKED = 1, MEMORY = 2, FLOOD = 4 };         // why we are not wide
-portMUX_TYPE words = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t turn;
 volatile uint32_t old_filter = F_MGMT | F_DATA, old_ctrl;     // the driver's own start values
 volatile bool standing;                       // our callback stands in the driver
@@ -269,13 +387,14 @@ esp_err_t set_filters(bool second = false) {
   esp_err_t r = ESP_OK, r2 = ESP_OK;
   uint32_t before;
   int rounds = 0;
+  mark(Step::DRIVER, 3);
   do {
     before = turn;
     wifi_promiscuous_filter_t f = {filter_now()};
     r = __real_esp_wifi_set_promiscuous_filter(&f);
     f.filter_mask = ctrl_now();
     r2 = __real_esp_wifi_set_promiscuous_ctrl_filter(&f);
-  } while (before != turn && ++rounds < 8);
+  } while (before != turn && ++rounds < ROUNDS);
   return second ? r2 : r;
 }
 
@@ -294,11 +413,21 @@ __attribute__((noinline)) void brake(uint32_t ms) {
   end_telling();
 }
 
+// How fast a frame was sent, as SPEEDS counts, and how. 40 MHz and more than one stream: not known.
+GUARD_TINY uint8_t speed(const wifi_pkt_rx_ctrl_t& c) {
+  if (!c.sig_mode) return static_cast<uint8_t>(c.rate & 15);
+  return c.sig_mode == 1 && !c.cwb && c.mcs < 8 ? static_cast<uint8_t>(OLD_SPEEDS + c.mcs) : NOBODY;
+}
+GUARD_TINY uint8_t flags(const wifi_pkt_rx_ctrl_t& c) {
+  return static_cast<uint8_t>((c.sig_mode && c.aggregation ? GROUPED : 0) |
+                              (c.sig_mode && c.sgi ? SHORT_GUARD : 0));
+}
+
 // Our part. A function of its own, so that its stack is not below the old callback's.
 __attribute__((noinline)) GUARD_FAST void look(const wifi_promiscuous_pkt_t* p, int kind,
                                                uint32_t ms) {
   Shared& now = here(shared);
-  now.inside = true;
+  now.inside = IN_FRAME;
   fence();
   if (now.on && !now.aside && !now.away) {
     const uint32_t from = esp_cpu_get_cycle_count();
@@ -307,13 +436,14 @@ __attribute__((noinline)) GUARD_FAST void look(const wifi_promiscuous_pkt_t* p, 
       now.room->radio.frame(kind, {p->payload, ms, p->rx_ctrl.timestamp,
                                    static_cast<uint16_t>(len),
                                    static_cast<int8_t>(p->rx_ctrl.rssi),
-                                   static_cast<uint8_t>(p->rx_ctrl.channel)});
+                                   static_cast<uint8_t>(p->rx_ctrl.channel), speed(p->rx_ctrl),
+                                   flags(p->rx_ctrl)});
     now.watch.took(esp_cpu_get_cycle_count() - from);
     if (ms - now.second_ms >= 1000) { now.second_ms = ms; now.in_second = 0; }
     if (++now.in_second > FLOOD_PER_S && !now.narrow && now.withheld) brake(ms);
   }
   fence();
-  now.inside = false;
+  now.inside = 0;
 }
 
 // Stands in the driver while we are on. The old callback comes first, with the untouched
@@ -328,29 +458,94 @@ GUARD_FAST void on_frame(void* buf, wifi_promiscuous_pkt_type_t type) {
     look(static_cast<const wifi_promiscuous_pkt_t*>(buf), static_cast<int>(type), ms);
 }
 
+// The two gains that the receiver had set for a frame. The chip writes them into words that the
+// system's header calls reserved; Espressif's own tools for such waves name these two bytes
+// (esp-csi, wifi_pkt_rx_ctrl_phy_t: the same for S3 and C3), and the library here hands them on
+// untouched. We only read them. Whether they make sense on the board only the board can say.
+constexpr int FFT_AT = 22, AGC_AT = 23;
+
+// The wave of a frame comes before the frame itself, in the same task, with the same time stamp.
 GUARD_FAST void on_wave(void*, wifi_csi_info_t* d) {
-  if (!d || !d->hdr || !d->buf || d->rx_ctrl.rx_state) return;
+  if (!d || !d->hdr || !d->buf) return;
   Shared& now = here(shared);
-  now.inside = true;
+  now.inside = IN_WAVE;
   fence();
   if (now.on && !now.aside && !now.away) {
     const uint32_t from = esp_cpu_get_cycle_count();
-    now.room->radio.waves_in(d->hdr, static_cast<int>(d->rx_ctrl.sig_len),
-                             static_cast<uint8_t>(d->rx_ctrl.sig_mode),
-                             static_cast<int8_t>(d->rx_ctrl.rssi), xTaskGetTickCount(), d->buf,
-                             d->len, d->first_word_invalid);
+    Radio& radio = now.room->radio;
+    if (d->rx_ctrl.rx_state) {                // a damaged end: nobody knows whose it was
+      if (radio.crowd) radio.crowd->tally.broken++;
+    } else {
+      const uint8_t* head = reinterpret_cast<const uint8_t*>(&d->rx_ctrl);
+      if (radio.crowd)
+        radio.crowd->wave(d->rx_ctrl.timestamp, static_cast<int8_t>(d->rx_ctrl.rssi), d->buf,
+                          d->len, d->first_word_invalid, head[AGC_AT],
+                          static_cast<int8_t>(head[FFT_AT]));
+      radio.waves_in(d->hdr, static_cast<int>(d->rx_ctrl.sig_len),
+                     static_cast<uint8_t>(d->rx_ctrl.sig_mode),
+                     static_cast<int8_t>(d->rx_ctrl.rssi), xTaskGetTickCount(), d->buf,
+                     d->len, d->first_word_invalid);
+    }
     now.watch.took(esp_cpu_get_cycle_count() - from);
   }
   fence();
-  now.inside = false;
+  now.inside = 0;
+}
+
+// ---- when the system gives up ----
+// Before it does anything else: afterwards it may stop once more, as on 26 December. Whatever
+// happened may have happened here, too, so nothing is taken for granted: every address is looked at
+// before it is read, and a fault while this runs, or later while the system prints, is not noted
+// again. In the fast memory, because the flash may be switched off.
+constexpr size_t NAME_AT = offsetof(StaticTask_t, ucDummy7) / 4;             // its name in a task
+static_assert(offsetof(StaticTask_t, ucDummy7) % 4 == 0 && configMAX_TASK_NAME_LEN >= 8, "words");
+GUARD_FAST const uint32_t* readable(uint32_t at) {            // whole words of the chip's own memory
+  return at >= 0x3FC88000 && at < 0x3FCFFF00 && !(at & 3) ? reinterpret_cast<uint32_t*>(at) : nullptr;
+}
+__attribute__((noinline)) GUARD_FAST void fell(const void* frame, uint32_t how) {
+  Life* const l = life;
+  if (!l) return;
+  const int core = xPortGetCoreID() & 1;
+  Fallen& me = l->fallen[core];
+  if (me.how) return;
+  me.how = how;
+  me.ms = xTaskGetTickCount();
+  const Shared& now = here(shared);
+  l->place = now.inside;
+  if (now.room) l->frame_ms = now.room->radio.at_ms;
+  const portMUX_TYPE* const all = &locks.line;
+  for (int i = 0; i < LOCKS; i++) l->owner[i] = all[i].owner;
+  // Not by the system's own functions: they complain with a text from the flash.
+  const uint32_t* words = readable(reinterpret_cast<uint32_t>(pxCurrentTCBs[core]));
+  if (words) { me.task[0] = words[NAME_AT]; me.task[1] = words[NAME_AT + 1]; }
+  words = readable(reinterpret_cast<uint32_t>(frame));
+  if (!words) return;
+  const XtExcFrame& f = *static_cast<const XtExcFrame*>(frame);
+  me.cause = static_cast<uint32_t>(f.exccause);
+  me.pc = static_cast<uint32_t>(f.pc);
+  me.address = static_cast<uint32_t>(f.excvaddr);
+  uint32_t from = static_cast<uint32_t>(f.a0), at = static_cast<uint32_t>(f.a1);
+  for (int i = 0; i < CALLERS; i++) {         // the registers of all callers lie in the stack now
+    me.from[i] = from;
+    words = readable(at - 16);
+    if (!words) return;
+    from = words[0];
+    at = words[1];
+  }
 }
 
 // ---- in our task ----
-// Changes something that the callback uses, while its part of ours stands aside.
+// Changes something that the callback uses, while its part of ours stands aside. To wait for it is
+// only necessary when Wi-Fi runs on the other core. If it does not come out in a second, its task
+// was ended in the middle of a frame: then it never will.
 template <class Work> void quietly(Work work) {
   aside = true;
   fence();
-  while (inside) vTaskDelay(1);               // only possible when Wi-Fi runs on the other core
+  if (inside) {
+    mark(Step::ASIDE);
+    for (uint32_t ms = 0; inside && ms < ASIDE_MS; ms++) vTaskDelay(1);
+    inside = 0;
+  }
   work();
   fence();
   aside = false;
@@ -358,7 +553,7 @@ template <class Work> void quietly(Work work) {
 
 // What the driver has now is what the old program wants. False: there is no Wi-Fi yet.
 bool ask_for_the_old() {
-  for (;;) {
+  for (int round = 0; round < ROUNDS; round++) {
     const uint32_t before = turn;
     wifi_promiscuous_filter_t f = {}, c = {};
     if (__real_esp_wifi_get_promiscuous_filter(&f) != ESP_OK ||
@@ -373,6 +568,8 @@ bool ask_for_the_old() {
     portEXIT_CRITICAL(&words);
     if (still) return true;
   }
+  look_soon = true;                           // it is being changed all the time: later
+  return true;
 }
 
 // Our callback goes into the driver. The filters are asked from the driver itself; nobody can
@@ -385,13 +582,13 @@ void stand() {
 // One second after `off`: frames that we asked for have left the driver's queue, so the old
 // callback can stand there itself again.
 void stand_down() {
-  uint32_t before;
-  do {
-    before = turn;
+  for (int round = 0; round < ROUNDS; round++) {
+    const uint32_t before = turn;
     if (on || away) return;
+    mark(Step::DRIVER, 0);
     __real_esp_wifi_set_promiscuous_rx_cb(old_cb);
-  } while (before != turn);
-  standing = false;
+    if (before == turn) { standing = false; return; }
+  }                                           // else tried again with the next turn
 }
 
 // ---------------------------------------------------------------- the fuse
@@ -409,6 +606,7 @@ __attribute__((noinline)) void note(uint32_t what) {
 }
 
 const char* boot = "other";
+uint32_t reset;                               // the chip's own number for it
 bool trial;                                   // a new program that the kit has not accepted yet
 
 bool on_trial() {
@@ -436,6 +634,17 @@ void begin() {
   else if (crash && fuse.note != NOTHING_ON) fuse.strikes++;
   note(NOTHING_ON);
   trial = on_trial();
+
+  reset = static_cast<uint32_t>(esp_rom_get_reset_reason(0));
+  if (why == ESP_RST_POWERON || trace.sure != TRACE_SURE) {
+    memset(&trace, 0, sizeof(trace));
+    trace.sure = TRACE_SURE;
+  } else if (why != ESP_RST_SW) {
+    told = &trace.life[trace.turn & 1];
+  }
+  trace.turn = trace.turn + 1;
+  life = &trace.life[trace.turn & 1];
+  memset(life, 0, sizeof(*life));
 }
 
 // ---------------------------------------------------------------- wave data
@@ -457,6 +666,7 @@ const wifi_csi_config_t FIRST_CONFIG = {.lltf_en = true, .htltf_en = true, .stbc
 void waves_out() {
   if (!waves_set) return;
   waves_set = false;
+  mark(Step::WAVES_OFF);
   __real_esp_wifi_set_csi(false);
   __real_esp_wifi_set_csi_rx_cb(nullptr, nullptr);
   __real_esp_wifi_set_csi_config(&FIRST_CONFIG);
@@ -469,6 +679,7 @@ void their_turn() {                           // in the old program's task
 }
 void waves_in() {
   if (waves_set || their_waves || away) return;
+  mark(Step::WAVES_ON);
   // This one first: without wave data in the driver it says so quietly, set_csi would print.
   esp_err_t r = __real_esp_wifi_set_csi_config(&OUR_CONFIG);
   if (r == ESP_FAIL) waves_possible = false;
@@ -477,40 +688,114 @@ void waves_in() {
   if (__real_esp_wifi_set_csi_rx_cb(on_wave, nullptr) != ESP_OK ||
       __real_esp_wifi_set_csi(true) != ESP_OK) waves_out();
 }
-void end_waves() {
-  quietly([] { room->radio.wave_on = 0; });
+// Two may want them: `guard motion on` those of one access point, `guard waves on` everybody's.
+bool waves_wanted() { return room->radio.wave_on || room->radio.crowd; }
+
+// Whoever ends one of the two calls this. The filters are the caller's work.
+void waves_ended() {
+  if (waves_wanted()) return;
   waves = false;
   changed();
   if (!their_waves) waves_out();
   if (fuse.note == WAVES_TOO) note(LISTENING);
 }
+void end_motion() {
+  quietly([] { room->radio.wave_on = 0; });
+  waves_ended();
+}
+
+Hall* hall;                                   // the waves of everybody, while they are asked for
+uint32_t hall_ms;                             // when they were asked for last
+
+bool open_hall(uint32_t now) {
+  const uint32_t free = heap_caps_get_free_size(INSIDE_8BIT);
+  int many = PORTIONS + 1;
+  while (!hall && --many) {
+    const uint32_t size = sizeof(Hall) + static_cast<uint32_t>(many) * PORTION;
+    if (free >= FREE_TO_KEEP + size)
+      hall = static_cast<Hall*>(heap_caps_malloc(size, INSIDE_8BIT));
+  }
+  if (!hall) return false;
+  Sample* raws = reinterpret_cast<Sample*>(hall + 1);
+  hall->crowd.begin(now);
+  hall->all.begin(&hall->crowd, reinterpret_cast<Shape*>(raws + many * RAWS_EACH),
+                  many * SHAPES_EACH, raws, many * RAWS_EACH, now);
+  room->talk.all = &hall->all;
+  quietly([] { room->radio.crowd = &hall->crowd; });
+  return true;
+}
+void end_hall() {
+  if (!hall) return;
+  quietly([] { room->radio.crowd = nullptr; });
+  room->talk.all = nullptr;
+  heap_caps_free(hall);
+  hall = nullptr;
+  waves_ended();
+}
+void end_waves() {
+  end_hall();
+  end_motion();
+}
 
 // ---------------------------------------------------------------- the warmth of the chip
-// Through the shared reading that the Wi-Fi library uses as well: it counts its users, has a lock
-// of its own and says whole degrees. The driver for this sensor is never touched: it exists only
-// once, and an old program that installs it for itself would find it taken.
+// The sensor exists once, and Wi-Fi uses it as well. So its power comes from the system, which
+// counts the users, and its words are only touched under the system's own lock. The driver for this
+// sensor is never touched: an old program that installs it for itself would find it taken.
+//
+// Nor is the system's own reading: it waits for the sensor's "ready" with every interrupt of this
+// core switched off, and if the sensor never says it, for ever. Here it is asked, our task sleeps,
+// and looks again. If nothing comes there is no temperature, and nobody was held up.
 int warmth = NO_TEMP;
+constexpr int LOOKS = 5;                      // with 2 ms between them
+constexpr uint32_t LOCK_CYCLES = 240 * 100;   // so long at most we wait for the system's lock
 
-// At most once in five seconds, and only in our task: the reading waits with every interrupt of
-// this core switched off, for as long as the sensor needs for one value. A sensor that nobody used
-// needs 0.2 ms more after it was switched on. That time is slept away here first. And not in the
-// first five seconds: then the old program starts, and Wi-Fi measures things of its own.
+int ask_the_sensor() {                        // its number, -1: it said none
+  bool asked = false;
+  for (int look = 0; look <= LOOKS; look++) {
+    if (look) vTaskDelay(2);
+    if (portTRY_ENTER_CRITICAL(&rtc_spinlock, LOCK_CYCLES) != pdPASS) continue;
+    decltype(SENS.sar_tctrl) s;
+    s.val = SENS.sar_tctrl.val;
+    // If the chip has slept in between, the sensor is off. If the wish is gone, somebody else has
+    // just read it: then its number is as new as ours would be.
+    const bool off = !s.tsens_power_up, done = asked && (s.tsens_ready || !s.tsens_dump_out);
+    if (!off) {
+      s.tsens_dump_out = !done && look < LOOKS;
+      SENS.sar_tctrl.val = s.val;
+      asked = true;
+    }
+    s.val = SENS.sar_tctrl.val;
+    portEXIT_CRITICAL(&rtc_spinlock);
+    if (done && !off) return static_cast<int>(s.tsens_out);
+    if (off) break;
+  }
+  return -1;
+}
+
+// At most once in five seconds, and only in our task. A sensor that nobody used needs 0.2 ms after
+// it was switched on. Not in the first five seconds: then the old program starts, and Wi-Fi
+// measures things of its own.
 void feel(uint32_t now) {
   static bool ever;
-  static uint32_t felt_ms;
+  static uint32_t felt_ms, known_ms;
+  static int known = NO_TEMP, range;          // what the sensor said last, without the correction
   static float correction;                    // of the factory, in tenths of a degree
   if (ever ? now - felt_ms < CHECK_MS : uptime() < CHECK_MS) return;
   // Without one (an old chip) it stays 0, as the system's own driver does it.
   if (!ever) esp_efuse_rtc_calib_get_tsens_val(&correction);
   ever = true;
   felt_ms = now;
+  mark(Step::WARMTH);
   temperature_sensor_power_acquire();
   vTaskDelay(2);
-  // If the chip has slept in between, the sensor is off and would never be ready.
-  warmth = SENS.sar_tctrl.tsens_power_up
-               ? chip_degrees(temp_sensor_get_raw_value(nullptr), static_cast<int>(correction))
-               : NO_TEMP;
+  const int value = ask_the_sensor();
   temperature_sensor_power_release();
+  warmth = NO_TEMP;
+  if (value < 0) return;
+  if (now - known_ms > 12 * CHECK_MS) known = NO_TEMP;
+  known = sensor_degrees(static_cast<uint32_t>(value), known, range);
+  known_ms = now;
+  warmth = chip_degrees(known, static_cast<int>(correction));
 }
 
 // ---------------------------------------------------------------- what the Pi asks for
@@ -532,6 +817,7 @@ void begin_report() {
 
 void switch_on(uint32_t now) {
   refused = nullptr;
+  if (told_off) { told_off = false; told = &trace.life[(trace.turn - 1) & 1]; }   // now the Pi listens
   if (fuse.strikes >= 2) { refused = "crashed"; return; }
   if (!room) {
     if (heap_caps_get_free_size(INSIDE_8BIT) >= FREE_TO_START &&
@@ -581,9 +867,20 @@ void switch_off(uint32_t now) {
   note(NOTHING_ON);
 }
 
+void begin_waves() {
+  note(WAVES_TOO);
+  waves = true;
+  changed();
+  waves_in();
+  if (!waves_possible) end_waves();
+  if (standing) set_filters();
+}
+
 void obey(const Command& c, uint32_t now) {
   last_command = now;
-  answer_status = c.verb != Verb::PROOF;
+  mark(Step::COMMAND, static_cast<uint32_t>(c.verb));
+  tell_speed = c.verb == Verb::FAST || c.verb == Verb::SLOW;
+  answer_status = c.verb != Verb::PROOF && !tell_speed;
   switch (c.verb) {
     case Verb::ON: switch_on(now); break;
     case Verb::OFF: switch_off(now); refused = nullptr; break;
@@ -610,19 +907,30 @@ void obey(const Command& c, uint32_t now) {
       if (radio.wave_on && same(radio.wave_from, c.mac)) break;
       quietly([&] { memcpy(radio.wave_from, c.mac, 6); radio.wave_on = 1; });
       room->talk.waves(radio, now);
-      note(WAVES_TOO);
-      waves = true;
-      changed();
-      waves_in();
-      if (!waves_possible) end_waves();
-      if (standing) set_filters();
+      begin_waves();
       break;
     }
     case Verb::MOTION_OFF:
       refused = nullptr;
-      if (on && room->radio.wave_on) { end_waves(); if (standing) set_filters(); }
+      if (on && room->radio.wave_on) { end_motion(); if (standing) set_filters(); }
       break;
+    case Verb::WAVES:
+      if (!on || their_waves || !waves_possible) break;
+      refused = fuse.strikes ? "crashed" : nullptr;
+      if (refused) break;
+      hall_ms = now;
+      if (hall) break;                        // only for longer
+      if (!open_hall(now)) { refused = "memory"; break; }
+      begin_waves();
+      break;
+    case Verb::WAVES_OFF:
+      refused = nullptr;
+      if (hall) { end_hall(); if (standing) set_filters(); }
+      break;
+    case Verb::BEAM: if (hall) hall->all.aim(c.line, c.many, now); break;
     case Verb::QUICK: if (on) room->talk.quick(room->radio, now); break;
+    case Verb::FAST: if (on) ask_for_fast(now); break;
+    case Verb::SLOW: fast_ms = now - FAST_MS; break;          // look_after_the_speed() does it
     case Verb::KEEP:
       if (trial && __real_esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) trial = false;
       break;
@@ -641,6 +949,7 @@ void ask_the_driver(uint32_t now) {
   }
   if (now - ask_ms < SILENT_MS) return;
   ask_ms = now;
+  mark(Step::DRIVER, 2);
   bool listens = false;
   hearing = standing && !away && esp_wifi_get_promiscuous(&listens) == ESP_OK && listens;
   if (hearing && now - channel_ms >= CHECK_MS) {              // silence, or an empty channel?
@@ -656,6 +965,7 @@ void look_after_the_driver(uint32_t now) {
   if (away || (!look_soon && now - check_ms < CHECK_MS)) return;
   look_soon = false;
   check_ms = now;
+  mark(Step::DRIVER, 1);
   if (standing) {
     const uint32_t before = turn;
     wifi_promiscuous_filter_t f = {};
@@ -663,10 +973,10 @@ void look_after_the_driver(uint32_t now) {
     const bool other = f.filter_mask != filter_now();
     if (telling || before != turn) { look_soon = true; return; }      // just being changed
     if (other) ask_for_the_old();
-    else if (waves_set || !room->radio.wave_on) return;       // all as it should be
+    else if (waves_set || !waves_wanted()) return;            // all as it should be
   }
   stand();
-  if (room->radio.wave_on) waves_in();
+  if (waves_wanted()) waves_in();
   if (standing) set_filters();
 }
 
@@ -677,6 +987,17 @@ void look_after_the_memory(uint32_t now) {
   if (!(narrow & MEMORY) && free < FREE_LOW) set_narrow(MEMORY);
   else if (narrow & MEMORY && free > FREE_AGAIN) end_narrow(MEMORY);
   else return;
+  if (standing) set_filters();
+}
+
+// The memory for the waves of everybody goes back when nobody asks for them any more, and at once
+// when the old program needs it itself.
+void look_after_the_hall(uint32_t now) {
+  if (!hall) return;
+  const bool scarce = heap_caps_get_free_size(INSIDE_8BIT) < FREE_TO_KEEP;
+  if (!scarce && now - hall_ms < WAVES_MS) return;
+  end_hall();
+  if (scarce) refused = "memory";
   if (standing) set_filters();
 }
 
@@ -699,15 +1020,17 @@ void housekeeping(uint32_t now) {
   Radio& radio = room->radio;
   if (radio.follow.on && now - track_began >= TRACK_ENDS_MS)
     quietly([] { room->radio.follow.on = 0; });
-  if (radio.wave_on && (their_waves || !waves_possible)) {
+  if (waves_wanted() && (their_waves || !waves_possible)) {
     end_waves();
     if (standing) set_filters();
   }
+  look_after_the_hall(now);
   look_after_the_flood(now);
   look_after_the_memory(now);
   look_after_the_driver(now);
   ask_the_driver(now);
   if (radio.wave_on) room->talk.moving.gather(radio);
+  take_waves();
   feel(now);
   room->talk.temp = warmth;
   room->talk.listen(radio, now, hearing, channel, complete(filter_now(), ctrl_now()));
@@ -718,7 +1041,8 @@ uint32_t looks() {                            // changes when something changed 
   const bool motion = on && room->radio.wave_on && waves_set;
   return (on ? 1u : 0u) | (motion ? 2u : 0u) | (wide() ? 4u : 0u) | (trial ? 8u : 0u) |
          (on && hearing ? 16u : 0u) | (on && room->radio.follow.on ? 32u : 0u) |
-         (their_waves || !waves_possible || fuse.strikes ? 64u : 0u) | narrow << 8;
+         (their_waves || !waves_possible || fuse.strikes ? 64u : 0u) |
+         (hall && waves_set ? 128u : 0u) | narrow << 8;
 }
 uint32_t looked;                              // ... when the last status went out
 
@@ -747,6 +1071,7 @@ int build_status(uint32_t now) {
   if (on) {
     const Radio& radio = room->radio;
     s.motion = radio.wave_on && waves_set;
+    s.waves = hall && waves_set;
     s.ch = hearing ? channel : 0;
     s.track = radio.follow.on ? radio.follow.mac : nullptr;
     s.took = watch.since_report();
@@ -769,18 +1094,41 @@ void status_told(uint32_t now, uint32_t as_it_was) {
 
 // Says at most one line. Returns how long our task may sleep.
 uint32_t speak(uint32_t now) {
-  const uint32_t longest_sleep = on ? 50 : 1000;
+  // While everybody's waves come some hundred samples a second want to be taken over. And they may
+  // go out soon after the old program has become silent.
+  const bool still = calm(now), waves_go = hall && fast && sure;
+  const uint32_t longest_sleep = !on ? 1000 : waves_go && !still ? CALM_MS : hall ? 10 : 50;
   if (!port.ready()) return on ? 50 : SETTLED_MS;             // no line to talk on yet
-  const uint32_t wait = pace.wait(now);
+  uint32_t wait = pace.wait(now);
+  Say extra = Say::NOTHING;                   // the faster line may have room for another one
+  if (on) {
+    room->talk.quick_line = fast && sure;
+    room->talk.calm = still;
+  }
+  if (wait && waves_go) {
+    const uint32_t gap = pace.wait(now, true);
+    if (gap) wait = gap;
+    else if ((extra = room->talk.extra(room->radio, now)) != Say::NOTHING) wait = 0;
+  }
   if (wait) return wait < longest_sleep ? wait : longest_sleep;
 
-  enum { NO, STATUS_LINE, EMPTY_PROOF, TALK } what = NO;
+  enum { NO, SPEED, STATUS_LINE, EMPTY_PROOF, TRACE, TALK } what = NO;
   int n = 0;
-  if (answer_status) {
+  if (extra != Say::NOTHING) {
+    n = room->talk.next(room->radio, now, uptime(), false, line, extra);
+    what = TALK;
+  } else if (tell_speed) {
+    what = SPEED;
+    n = write_speed(line, fast ? FAST_BAUD : USUAL_BAUD, uptime());
+  } else if (answer_status) {
     what = STATUS_LINE;
   } else if (answer_no_proof) {
     what = EMPTY_PROOF;
     n = write_no_proof(line, static_cast<uint16_t>(empty_proofs + 1), uptime());
+  } else if (told && status_wait) {           // behind the first status, which says that we are here
+    what = TRACE;
+    const uint32_t slow = esp_clk_slowclk_cal_get();          // microseconds, 19 binary places
+    n = write_trace(line, *told, boot, reset, slow ? 524288000u / slow : 0, uptime());
   } else if (on) {
     n = room->talk.next(room->radio, now, uptime(), status_due(now), line);
     what = room->talk.what == Say::NOTHING ? NO
@@ -797,16 +1145,19 @@ uint32_t speak(uint32_t now) {
     return standing && rest > TAIL_MS ? TAIL_MS : rest;
   }
 
+  const bool talks = what == TALK;
   const bool out = n > 0 && say(port, pace, line, n,
-                                what == TALK ? Talk::patience(room->talk.what) : PATIENCE_MS);
-  // A live line may be left out: what it would have said is in the next one.
-  if (!out && !(what == TALK && room->talk.what == Say::LIVE)) late++;
+                                talks ? Talk::patience(room->talk.what) : PATIENCE_MS,
+                                talks && room->talk.is_extra(),
+                                talks && room->talk.what == Say::RAW);
+  if (!out && !(talks && Talk::may_be_left_out(room->talk.what))) late++;
   switch (what) {
     case STATUS_LINE:
       answer_status = false;
       if (out) status_told(now, as_it_was);
       else { status_ms = now; status_wait = CHECK_MS; }       // soon again
       break;
+    case SPEED: tell_speed = false; break;
     case EMPTY_PROOF:
       answer_no_proof = false;
       empty_proofs = static_cast<uint16_t>(empty_proofs + 1);
@@ -817,8 +1168,12 @@ uint32_t speak(uint32_t now) {
       else room->talk.failed(room->radio, now);
       if (room->talk.what == Say::PROOF) empty_proofs = room->talk.proofs.id;
       break;
+    case TRACE:                               // told again with the first `guard on`
+      if (out) { told = nullptr; told_off = !told_twice; told_twice = true; }
+      break;
     case NO: break;
   }
+  mark(Step::SLEEPS);
   vTaskDelay(1);
   return 1;
 }
@@ -826,7 +1181,7 @@ uint32_t speak(uint32_t now) {
 void run(void*) {
   begin();
   for (;;) {
-    if (!answer_status && !answer_no_proof && !(on && room->talk.answering())) {
+    if (!tell_speed && !answer_status && !answer_no_proof && !(on && room->talk.answering())) {
       char text[COMMAND_LONGEST + 1];         // one command after the other, each is answered
       portENTER_CRITICAL(&ear_lock);
       const int n = ear.next(text);
@@ -834,7 +1189,9 @@ void run(void*) {
       if (n >= 0) obey(read_command(text, n), ticks());
     }
     housekeeping(ticks());
+    look_after_the_speed(ticks());
     const uint32_t sleep = speak(ticks());
+    mark(Step::SLEEPS);
     ulTaskNotifyTake(pdTRUE, sleep ? sleep : 1);
   }
 }
@@ -905,13 +1262,14 @@ esp_err_t __wrap_esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t cb) {
   begin_telling();
   esp_err_t r;
   bool ours, still;
+  int rounds = 0;
   do {
     const uint32_t then = turn;
     ours = on && !away;
     if (ours && !standing) ask_for_the_old(); // Wi-Fi was started anew: so was its filter
     r = __real_esp_wifi_set_promiscuous_rx_cb(ours ? on_frame : cb);
     portENTER_CRITICAL(&words);
-    still = then == turn;                     // else we were switched on or off meanwhile
+    still = then == turn || ++rounds == ROUNDS;               // else we were switched on or off
     if (still && r == ESP_OK) standing = ours;
     portEXIT_CRITICAL(&words);
   } while (!still);
@@ -1005,6 +1363,19 @@ esp_err_t __wrap_esp_wifi_set_csi(bool yes) {
 // program back. Not on trial: straight through.
 esp_err_t __wrap_esp_ota_mark_app_valid_cancel_rollback(void) {
   return on_trial() ? ESP_OK : __real_esp_ota_mark_app_valid_cancel_rollback();
+}
+
+// The system gives up: a fault that nobody handles, and everything that comes as an alarm (no
+// interrupt was heard for 0.3 s, the flash was used while it was off). It goes on as always.
+GUARD_FAST void __wrap_xt_unhandled_exception(void* frame) {
+  fell(frame, FAULT);
+  fence();
+  __real_xt_unhandled_exception(frame);
+}
+GUARD_FAST void __wrap_panicHandler(void* frame) {
+  fell(frame, ALARM);
+  fence();
+  __real_panicHandler(frame);
 }
 
 }  // extern "C"

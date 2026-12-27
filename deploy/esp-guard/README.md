@@ -34,8 +34,40 @@ The second try passed all eight minutes and stayed:
 | free memory, addition off / on | 162,644 / 141,616 bytes | 157,720 / 136,692 bytes | 65,536 at least |
 | your program's heartbeat beside ten lines a second | not tried | 1 thousandth of a second late | 1 second |
 
-**Still not proven:** weeks without a pause, the wave data of the Movement radar, a chip above 80 °C, and
-how exact its temperature is (it said 39 to 45 °C).
+Changed since then, and not yet on the real board:
+
+- While somebody looks at a picture that moves, the cable carries four times as much (460,800 baud
+  instead of 115,200). Your program is not asked and not changed: its lines are the same, they only
+  arrive sooner. When nobody looks any more, when the board restarts, or when the Pi is not heard for
+  ten seconds, the cable is as before. If that does not work with your board, Sentinel notices it
+  within seconds and stays at the usual speed.
+
+- While the Movement radar is on, the board measures the waves of every device and access point that
+  it can hear on its channel, not only those of the router. A device confirms each message with a
+  short receipt that does not name its sender; the board knows him by the message just before it and
+  by the time, and leaves out every receipt that it is not sure of. This takes about 40 KB of memory
+  while the radar is on, only when your program keeps 64 KB, and gives them back afterwards; the 1.4 KB
+  of new code are there all the time.
+
+- On the faster cable the board also sends these waves themselves, exactly as the chip measured them,
+  up to about 200 a second, each with its time and with the two gains that the receiver had set. The
+  Pi can ask for more samples of up to three lines (`guard beam`, for five seconds). What your program
+  says always goes first: a wave goes out only when your program has been silent for three
+  thousandths of a second. Nothing of the receiver is changed, its gains are only read.
+
+- On 26 December at 22:36, after 5 h 45 min, the board stood still for nine seconds and started
+  again by itself, without a word about it. The reason is **not proven**. Two things changed because
+  of it. The addition no longer reads the temperature through the system: that reading waits for the
+  sensor with all interrupts of its core switched off, without an end, and other people's boards of
+  this kind have hung there while Wi-Fi was on. And the board notes what it is doing in the piece of
+  its memory that a restart leaves alone. After a restart that nobody asked for it says one line
+  about it (`guard_trace`): the last steps of the addition, and where each core was when the system
+  gave up.
+
+**Still not proven:** whether the receipts really bring waves on this board and how many, and whether
+the two gains make sense there (`log.txt` says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
+the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its
+temperature is (it said 39 to 45 °C). That is why a new version goes there on trial again.
 
 ## Before you start
 
@@ -64,7 +96,7 @@ command again shows it to you again.
 | 5 | checks that nothing of your program was changed | works as always |
 | | **the question: only `yes`, typed after it appears, goes on** | |
 | 6 | writes the new program beside yours | is with the kit |
-| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second | is with the kit |
+| 7 | tries it for eight minutes and compares it with step 2, also with ten lines a second, for fifteen seconds with the waves of everybody and for ten with the faster cable | is with the kit |
 
 While the board is with the kit, the panel and the dashboard do not hear it. That is normal.
 
@@ -127,8 +159,11 @@ card of the Pi dies.
   never deletes one. Older ones you may delete yourself; the newest one is needed for the way back.
 - `back`, `esptool`, `board.json` what the way back needs.
 - `log.txt`, `trial.txt` what was done, and what the board said during the trial. In `log.txt` stand
-  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean. They
-  can name files of your project, so do not show them to others. What the kit prints on the screen names nothing.
+  also the numbers of every turn of the trial: how many frames, how many of them slow, the mean, what
+  came of the waves of everybody and of the raw ones, and whether the faster cable works (if not, nothing is wrong: the
+  usual speed stays). They can name
+  files of your project, so do not show them to others. What the kit prints on the screen names
+  nothing.
 
 ## For whoever looks after it
 

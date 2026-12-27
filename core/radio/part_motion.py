@@ -20,6 +20,7 @@ kept, as numbers without a time.
 from __future__ import annotations
 
 import logging
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Deque, Dict, List, Optional, Tuple
@@ -53,6 +54,7 @@ HARM = 10                                  # frames that the board's own program
 # reports (a minute) on end, it cannot keep up.
 SKIPS, MISSED, MISSED_OF, MISSED_TIMES = .05, .10, 200, 2
 CRASHES, REST_S = 2, 12 * 3600.0           # restarts of the board, then no more for half a day
+BREAK_S = 3600.0                           # so long the addition itself refuses waves after one
 REPAIR_S = 8.0                             # the board answers a command within 3 s
 LEASE_S = 7.0                              # its lines about everybody end after 20 s
 TRIES = 4                                  # so often it is asked for them in vain
@@ -252,6 +254,19 @@ class MotionPart(Part):
         return self.run.lines.all.get(key) if self.run and isinstance(key, str) else None
 
     # --- can it be switched on? ---------------------------------------------------
+    def _no_waves(self, addition) -> dict:
+        """After a crash with waves the addition refuses them until the board has run for an hour:
+        that is a break with an end, and not an addition that cannot do it."""
+        left = BREAK_S - addition.uptime_ms / 1000
+        if addition.boot in ("crash", "watchdog") and left > 0:
+            until = time.strftime("%H:%M", time.localtime(self.box.now() + left + 59))
+            return self.short("unavailable", "The sensor board restarted by itself while the radar "
+                              "was measuring. As a protection the radar has a break until "
+                              f"{until}, then you can switch it on again.", f"Break until {until}",
+                              "none")
+        return self.short("unavailable", "The radar needs a radio addition that can measure "
+                          "waves.", "No wave data", "none")
+
     def _in_the_way(self) -> Optional[dict]:
         """A view that says why it cannot be switched on now, None when it can. The place and the
         network are never in the way: they only decide how much can be heard."""
@@ -263,8 +278,7 @@ class MotionPart(Part):
             return self.short("waiting", "The box has just started. Try it again in a minute.",
                               "Waiting", "none")
         if not board.addition.csi:
-            return self.short("unavailable", "The radar needs a radio addition that can measure "
-                              "waves.", "No wave data", "none")
+            return self._no_waves(board.addition)
         if len(self.crashes) == CRASHES and mono - self.crashes[-1] < REST_S \
                 and self.crashes[-1] - self.crashes[0] < REST_S:
             return self.short("unavailable", "The sensor board restarted twice while the radar "

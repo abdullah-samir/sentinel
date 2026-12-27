@@ -12,7 +12,7 @@ from typing import Dict, List
 
 import tape as air
 from chip import NO_BRAKE
-from compare import Scene
+from compare import Scene, calm
 
 
 def typed(*lines: str) -> List[bytes]:
@@ -26,8 +26,9 @@ ON, OFF, WAIT = typed("guard on", "guard off", "wait")
 FLOOD = b"flood 6000 1500\n"
 
 # Every command that the Pi can send, and the two of the kit.
-COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard quick", "guard proof",
-                 "guard track off", "guard motion off", "guard off")
+COMMANDS = typed("guard status", "guard on", OWN, TRACK, MOTION, "guard waves on", "guard quick",
+                 "guard fast", "guard proof", "guard slow", "guard track off", "guard motion off",
+                 "guard waves off", "guard off")
 KITS = typed("guard narrow", "guard keep")
 
 # As people, scripts and slow programs type: in pieces, too long, broken, empty, glued together.
@@ -43,11 +44,13 @@ ODD = [
            "GUARD status", "guard  status", "guardian")]
 
 HOME = tuple(air.home(40))
+ASKED, ENDS = (tuple(air.everybody(24, ends=ends, moving=(air.LAMP,))) for ends in (False, True))
 CROWD = tuple(air.crowd(12000))
 # Short frames, for a chip that has no 4 KB left to take a long one in.
 SMALL = tuple(replace(f, length=min(f.length, 200)) for f in HOME)
 ALL = ("guard_status", "guard_count", "guard_beacons", "guard_track", "guard_motion",
-       "guard_proof", "wifi_roster", "guard_live")
+       "guard_proof", "wifi_roster", "guard_live", "guard_line")
+WAVES = ("guard_who", "guard_lines")
 LOUD = "beat=700 det=60"
 # The chip loses what comes while its queue is full. The emulator does so only when asked to.
 LOSES = ("-global", "driver=esp32s3_soc.uart,property=rx-overflow,value=on")
@@ -72,11 +75,12 @@ def _wifi() -> List[bytes]:
     out = [b"play 300\n", WAIT]
     for change in changes:
         out += [change, some, WAIT]
-    out += [ON]
-    for change in changes:
-        out += [change, some, WAIT]
+    waves = typed("guard waves on")                  # it asks for one kind of frames more
+    out += [ON, *waves]
+    for k, change in enumerate(changes):
+        out += [*waves * (k % 4 == 0), change, some, WAIT]
     for change in filters:                           # changed while on, looked at while off
-        out += [ON, change, some, WAIT, OFF, some, WAIT]
+        out += [ON, *waves, change, some, WAIT, OFF, some, WAIT]
     return out + [ON, b"flood 3000 3000\n", OFF, WAIT, ON, b"flood 3000 3000\n", WAIT]
 
 
@@ -89,10 +93,11 @@ def _warm() -> List[bytes]:
     """The old program reads the temperature of the chip with the system's own driver, which exists
     only once: after the addition has done so (before it: scene "everything"), while it is off,
     while it is on, at the same moments. What it reads must be what it reads alone, and the
-    addition must say the same degrees."""
+    addition must say the same degrees. Below 70: from there on it takes a fall by more than 14
+    degrees within seconds, which no chip knows, for another range of the sensor."""
     later = typed("rest 5200")                       # it reads at most once in five seconds
     out = [*later, *typed("guard status")]
-    for heat in (53, 71, 34):
+    for heat in (53, 69, 34):
         out += [*typed(f"heat {heat}", "warm"), *later, *typed("guard status", "warm"),
                 b"warm\nguard status\nwarm\n" * 3, ON, FLOOD, *typed("warm"), *later,
                 b"guard status\nwarm\n" * 3, WAIT, OFF]
@@ -106,10 +111,44 @@ def _quick() -> List[bytes]:
             *typed("guard quick"), *talk, *talk, WAIT, *typed("guard quick"), OFF, *talk]
 
 
+def _speed() -> List[bytes]:
+    """The line becomes faster and slower beside everything that the old program says: asked for,
+    by itself when nobody was heard at the new speed (1.5 s) or nobody asks any more (10 s), with
+    ``guard off``, and when the old program sets the speed itself or opens its line anew.
+    ``speeds`` stands before and after each of the times that must end by themselves. When the Pi
+    is busy the board may be, too, and say "not now": so everything is asked more than once. And
+    the first of those times begins only when it has surely gone back: a ``guard slow`` that had
+    to wait is over as soon as the next ``guard fast`` comes."""
+    talk = typed("search 10", "status")
+    fast, slow = typed("guard fast", "guard slow")
+    return [ON, *typed("watch", TRACK, "guard quick"), b"flood 20000 1000\n",
+            fast, fast, *talk, fast, *talk, slow, *talk,
+            *[fast, slow] * 5, *typed("quiet 1"), slow, slow, *typed("rest 2000", "speeds"),
+            *[fast, *typed("rest 8000", "speeds")] * 3,
+            *[fast] * 8, *typed("search 10", "rest 12000", "speeds", "quiet 0"), *talk,
+            fast, fast, *talk, OFF, *talk, fast, slow, ON,
+            fast, fast, *typed("baud 115200"), *talk, fast, fast, *typed("port 50", "rest 600"),
+            fast, *talk, slow,
+            *typed("rest 2000", "speeds"), WAIT]
+
+
+def _waves() -> List[bytes]:
+    """The waves of everybody beside what the old program says: on the usual line, on the faster one
+    and back, with the movement of one access point and without, off and on again, and at the end
+    nobody asks for them any more."""
+    talk = typed("search 10", "status")
+    on, off, fast, slow, rest = typed("guard waves on", "guard waves off", "guard fast",
+                                      "guard slow", "rest 2000")
+    return [on, ON, *typed(OWN), on, b"play %d\n" % len(ASKED), *talk, rest, fast, fast, rest,
+            *talk, on, fast, rest, *typed(MOTION, "guard quick"), fast, *talk, off, on, fast, rest, *talk,
+            *typed("guard motion off"), fast, rest, slow, *talk, WAIT, on,
+            *typed("rest 21000", "guard status"), on, OFF, ON, OFF]
+
+
 def _long(rounds: int) -> List[bytes]:
     out = [ON, *typed(TRACK, MOTION), b"flood %d 1500\n" % (rounds * 800)]
-    others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "nonsense",
-                   "diag", "warm")
+    others = typed("status", "guard status", "scan 5", "guard proof", "guard quick", "guard fast",
+                   "nonsense", "diag", "warm")
     for k in range(rounds):
         out += [b"search 10\n", others[k % len(others)]]
     return out + [WAIT, OFF]
@@ -125,7 +164,8 @@ def scenes() -> Dict[str, Scene]:
         Scene("all lines", [ON, *typed(OWN, TRACK, MOTION, "guard quick"),
                             b"play %d\n" % len(HOME),
                             *typed("guard proof", "search 10"), WAIT,
-                            *typed("guard proof", "rest 32000")],
+                            *typed("guard fast", "guard proof", "guard fast", "guard slow",
+                                   "rest 32000")],
               "beat=2000 det=400", HOME, ALL),
         Scene("two tasks mix", [*SHORT, ON, *typed("search 10"), FLOOD,
                                 *typed("search 9", "guard status"), WAIT],
@@ -136,6 +176,11 @@ def scenes() -> Dict[str, Scene]:
         Scene("it reads the temperature too", _warm(), "beat=700 det=200", CROWD,
               ("guard_status", "guard_count")),
         Scene("ten lines a second", _quick(), LOUD, CROWD, ("guard_status", "guard_live")),
+        Scene("another speed", _speed(), LOUD, CROWD, ("guard_line", "guard_live"),
+              settle=0.1),
+        Scene("everybody's waves", _waves(), "beat=2000 det=400", ASKED, WAVES, settle=0.1),
+        calm(Scene("everybody's waves, stamped at the end", _waves(), "beat=2000 det=400", ENDS,
+                   (*WAVES, "guard_raw"), settle=0.1)),
         Scene("no callback at first", [ON, FLOOD, WAIT, *typed("wifi first"), FLOOD, WAIT, OFF,
                                        FLOOD, WAIT], LOUD + " nocb=1", CROWD),
         Scene("setup never ends", SHORT, LOUD + " stay=1", CROWD, TALKS),
@@ -175,4 +220,5 @@ def scenes() -> Dict[str, Scene]:
     return {s.name: s for s in every}
 
 
-QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "ten lines a second")
+QUICK = ("everything", "all lines", "two tasks mix", "Wi-Fi changes", "another speed",
+         "everybody's waves")

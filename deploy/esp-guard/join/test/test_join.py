@@ -68,26 +68,32 @@ INSIDE = '__attribute__((noinline, section(".iram1.guard")))'       # not in the
 
 
 def addition(more: str = "", joint: str = "", frame: str = "", start: str = "",
-             swallows: str = "", wave: str = "") -> str:
+             swallows: str = "", wave: str = "", fallen: str = "") -> str:
     """The addition in small. The texts are put in: before everything, into each joint, into the
-    callback, into the start; `swallows` is a joint that does not hand on what it gets."""
+    callback, into the start, into the note of a crash; `swallows` is a joint that does not hand on
+    what it gets."""
     text = "static volatile int seen;\n" + more + "\n"
     for name in SYSTEM_NAMES:
         real = "a" if name == swallows else f"__real_{name}(a)"
+        # each in a place of its own: a joint that nobody uses is left out of the program
+        where = INSIDE.replace("guard", "guard." + name) if f"__wrap_{name}" in check.GIVES_UP \
+            else ""
         text += f"""
 int __real_{name}(int);
-int __wrap_{name}(int a) {{ {joint} int r = {real}; seen = r; return r; }}
+{where} int __wrap_{name}(int a) {{ {joint} int r = {real}; seen = r; return r; }}
 """
     return text + f"""
 __attribute__((noinline)) static int file_write(int a) {{ return __real_uart_write_bytes(a); }}
 {INSIDE} static void on_frame(int a) {{ {frame} seen = seen + a; }}
 {INSIDE} static void on_wave(int a) {{ {wave} seen = seen - a; }}
+{INSIDE} static void fell(int a) {{ {fallen} seen = seen ^ a; }}
 static void (*volatile hands[2])(int) = {{on_frame, on_wave}};
+static void (*volatile falls)(int) = fell;
 static int (*volatile table)(int) = file_write;
 void __real_app_main(void);
 void __wrap_app_main(void) {{
   {start}
-  hands[0](1); hands[1](2); table(3);
+  hands[0](1); hands[1](2); table(3); falls(4);
   __real_app_main();
 }}
 """
@@ -189,7 +195,7 @@ def test_a_program_joined_rightly_is_proven(world, capsys):
     screen = capsys.readouterr().out
     assert "Every joint holds. This program may be written to the board." in screen
     assert "uart_tx_chars: used by 1 part of the program, always through us." in screen
-    assert "5 of 17 joints are in use" in screen
+    assert "5 of 19 joints are in use" in screen
     assert "No frame waits for the flash: 2 functions on its way" in screen
     assert "quokka" not in screen and "main.o" in world.private()
     for file in ("private.txt", "before.json"):
@@ -316,7 +322,8 @@ def test_optimisation_in_the_options_alone_is_enough(world, capsys):
 
 @pytest.mark.parametrize("name", [
     "malloc", "printf", "vTaskDelete", "esp_wifi_80211_tx", "esp_wifi_set_channel", "_Znwj",
-    "nvs_set_blob", "esp_partition_write", "esp_restart", "uart_flush", "esp_log_write"])
+    "nvs_set_blob", "esp_partition_write", "esp_restart", "uart_flush", "uart_param_config",
+    "esp_log_write"])
 def test_our_part_must_not_ask_for_this(world, capsys, name):
     world.guard = addition(f"int {name}();", start=f"{name}(1);")
     world.plain()
@@ -327,7 +334,8 @@ def test_our_part_must_not_ask_for_this(world, capsys, name):
 
 @pytest.mark.parametrize("name", [
     "heap_caps_calloc", "esp_wifi_get_promiscuous", "esp_wifi_get_channel", "vTaskDelay", "memcpy",
-    "xTaskGenericNotify", "uart_is_driver_installed", "esp_ota_get_state_partition"])
+    "xTaskGenericNotify", "uart_is_driver_installed", "esp_ota_get_state_partition",
+    "uart_wait_tx_done", "uart_set_baudrate"])
 def test_our_part_may_ask_for_this(name):
     assert not check.NEVER.fullmatch(name)
 
@@ -429,6 +437,40 @@ def test_a_callback_in_the_flash_is_found(world, capsys):
     assert "on_wave lies in the flash" in open_points(capsys)
 
 
+@pytest.mark.parametrize("guard", ids=["helper", "hidden", "fell", "joint", "none"], argvalues=[
+    addition(FAR, fallen="a = helper(a);"),
+    addition("static int (*volatile hidden)(int);", fallen="a = hidden(a);"),
+    addition().replace(INSIDE + " static void fell", "__attribute__((noinline)) static void fell"),
+    addition(start="seen = __wrap_panicHandler(1);").replace(".guard.panicHandler", "far"),
+    addition().replace(" fell", " tumbled"),
+])
+def test_what_is_noted_at_a_crash_may_not_need_the_flash(world, capsys, guard):
+    """The flash may be switched off when the system gives up."""
+    world.guard = guard
+    assert world.plain().joined().ask() == 1
+    assert "when the system gives up would need the flash" in open_points(capsys)
+
+
+def test_a_library_that_comes_in_several_makes(world):
+    world.plain().joined()
+    held = world.known["libraries"]["libsystem.a"]
+    held["sha256"] = ["0" * 64, held["sha256"]]
+    assert world.ask() == 0
+    held["sha256"] = ["0" * 64]
+    assert world.ask() == 2
+
+
+def test_nobody_may_wait_for_the_sensor_with_the_interrupts_off(world, capsys):
+    """The system's own reading has no end when the sensor never answers."""
+    world.system += "int temp_sensor_get_raw_value(int a) { return a; }\n"
+    world.guard = addition("int temp_sensor_get_raw_value(int);",
+                           start="seen = temp_sensor_get_raw_value(0);")
+    world.project = ("int temp_sensor_get_raw_value(int);"
+                     + world.project.replace("kept(3)", "kept(temp_sensor_get_raw_value(3))"))
+    assert world.plain().joined().ask() == 1
+    assert "temp_sensor_get_raw_value" in open_points(capsys)
+
+
 def test_a_function_of_the_system_that_leads_into_the_flash(world, capsys):
     """Itself it lies in the internal memory, but what it calls does not."""
     world.system += INSIDE + " int ticks(int a) { return esp_wifi_set_csi(a) + 1; }\n"
@@ -518,9 +560,9 @@ def test_another_part_of_the_project_is_not_as_before(world, capsys, what):
 
 
 def test_too_much_fixed_memory(world, capsys):
-    world.guard = addition("static volatile char room[11000];", start="room[seen] = room[10999];")
+    world.guard = addition("static volatile char room[12500];", start="room[seen] = room[12499];")
     assert world.plain().joined().ask() == 1
-    assert "bytes of fixed memory, only 10240 are allowed" in open_points(capsys)
+    assert "bytes of fixed memory, only 11776 are allowed" in open_points(capsys)
 
 
 def test_the_file_for_the_board_is_another_program(world, capsys):

@@ -78,8 +78,10 @@ def real(tell: Tell, _: argparse.Namespace) -> None:
 
 
 def ways(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
-    for kind, frames in way.usual().items():
-        w = way.of(joined.folder, frames)
+    kinds = [(kind, frames, ()) for kind, frames in way.usual().items()]
+    kinds.append(("everybody's waves", way.with_waves(), way.WAVES))
+    for kind, frames, ask in kinds:
+        w = way.of(joined.folder, frames, ask=ask)
         tell(f"no waiting for the flash: {kind}", [f"runs in the flash: {n}" for n in w.in_flash],
              f"{w.frames} frames, {w.instructions[0]} instructions, at most {w.instructions[1]}; "
              f"lines of flash {w.flash_lines[0]}, at most {w.flash_lines[1]}")
@@ -119,6 +121,8 @@ def starts(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
     tell("on trial, then kept", restarts.trial(joined.plain, joined.folder),
          "two programs on the chip")
     tell("restarts and crashes", restarts.memory_of_crashes(joined.folder), "")
+    tell("what is told after a crash", restarts.what_is_told(joined.folder), "")
+    tell("the temperature sensor never answers", restarts.silent_sensor(joined.folder), "")
     wrong = faults.when_our_task_dies(joined)
     tell("our task stops in the middle of a line", [wrong] if wrong else [],
          "the old program goes on")
@@ -130,6 +134,9 @@ def planted(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None
         tell(f"planted: {fault.name}", [] if found else ["not found"], how)
     how = faults.when_our_task_dies(joined, wait_for_ever=True)
     tell("planted: an old write waits for ever", [] if how else ["not found"], how)
+    how = faults.the_sensor_is_waited_for(joined)
+    tell("planted: we wait for the sensor with the interrupts off", [] if how else ["not found"],
+         "; ".join(how))
 
 
 def endurance(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None:

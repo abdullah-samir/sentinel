@@ -79,8 +79,8 @@ _ID_RE = re.compile(r"[0-9]{13}-[0-9a-f]{8}")
 # Frames of the radio addition (core/radio/protocol.py) that are never recorded: they come
 # often, and the roster names the devices of the neighbours too.
 PASSING = frozenset({"wifi_roster", "guard_count", "guard_live", "guard_beacons",
-                     "guard_proof", "guard_track", "guard_motion",
-                     "guard_lines", "guard_who", "guard_shape"})
+                     "guard_proof", "guard_track", "guard_motion", "guard_line",
+                     "guard_lines", "guard_who", "guard_shape", "guard_raw"})
 
 # Frame kinds whose latest instance is kept in the snapshot.
 LATEST_KINDS = ("heartbeat", "detection", "scan_result", "search_result", "status_result",
@@ -366,6 +366,12 @@ class LinkPublisher:
             self._pending = {"id": "", "cmd": command, "deadline": limit, "limit": limit,
                              "quiet": True, "done": done}
             return True
+
+    @property
+    def asking(self) -> bool:
+        """Is a question open, so that the board works or speaks? (Without the lock: the bridge
+        asks while it holds its own.)"""
+        return self._pending is not None
 
     def is_quiet(self, frame: dict, acks: bool = False) -> bool:
         """Is this the answer to a question that asked not to be recorded (or, with ``acks``,

@@ -101,6 +101,8 @@ static void words() {
       {"guard proof", Verb::PROOF, false}, {"guard track off", Verb::TRACK_OFF, false},
       {"guard motion off", Verb::MOTION_OFF, false}, {"guard keep", Verb::KEEP, false},
           {"guard narrow", Verb::NARROW, false},
+      {"guard quick", Verb::QUICK, false}, {"guard fast", Verb::FAST, false},
+          {"guard slow", Verb::SLOW, false}, {"guard fast 1", Verb::NONE, false},
       {"guard track 02:00:00:00:20:01", Verb::TRACK, true},
           {"guard motion on 02:00:00:00:20:01", Verb::MOTION, true},
       {"guard own 02:00:00:00:20:01", Verb::OWN, true},
