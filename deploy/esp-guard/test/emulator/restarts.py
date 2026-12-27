@@ -210,6 +210,27 @@ def what_is_told(joined: Path) -> List[str]:
     return bad
 
 
+def overwritten_word(joined: Path) -> List[str]:
+    """The word by which the chip finds the way of each frame is overwritten: with 0, and with what
+    stood there on the real board on 27 December 2026. Without the addition's look the chip falls at
+    the next frame. With it every frame gets through, and the next status tells it."""
+    bad: List[str] = []
+    with Chip(picture(joined), SCENE, air.tape(air.home(10)), speed=NO_BRAKE) as chip:
+        _first(chip)
+        _ask(chip, b"guard on")
+        for times, value in enumerate((0, 0x01833136, 0), 1):
+            at = len(chip.out)
+            chip.ask(b"hand %d" % value, b'"cmd":"hand","arg":6}', PATIENCE)
+            if START in chip.out[at:] or b'"cmd":"hand","arg":6}' not in chip.out[at:]:
+                bad.append(f"overwritten with {value:#x}: not all six frames got through")
+                break
+            said = _ask(chip, b"guard status")
+            mended = (said or {}).get("mended") or []
+            if mended[:3] != [times, 0, f"{value:08X}"] or len(mended) != 7:
+                bad.append(f"overwritten with {value:#x} for the {times}. time, it says {mended}")
+    return bad
+
+
 def silent_sensor(joined: Path) -> List[str]:
     """The temperature sensor never says "ready" again, as it was seen on real boards while Wi-Fi was
     on. The board goes on, only without a temperature, and has one again when the sensor has."""

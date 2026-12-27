@@ -82,6 +82,11 @@ FAULTS = (
                           "  int r = __real_uart_read_bytes(uart, to, n, wait);\n"
                           "  if (r == 1 && ++k % 400 == 0)\n"
                           "    r = __real_uart_read_bytes(uart, to, n, wait);\n")),
+    Fault("the overwritten word of the chip is not put back", HOST + "trace",
+          (("guard_talk.h", "    M::put(word, good);\n", ""),)),
+    Fault("a table that Wi-Fi has given back is put back", HOST + "trace",
+          (("guard_talk.h", "    if (!good || !fits<M>(good)) return;      // nothing better is known\n",
+            "    if (!good) return;\n"),)),
     Fault("our task rests while old writers wait for it", HOST + "say",
           (("guard_talk.h", "      const int wrote = ours ? p.write(line, n) : 0;\n",
             "      if (ours) p.rest(300);\n"

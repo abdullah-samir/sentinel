@@ -22,7 +22,7 @@
   },
   "libpp.a": {
    "sha256": "f0adb57a8377f4c18909b58bc261f842fdb5ec15f1c5fe53c98a8328fd299a1d",
-   "names": []
+   "names": ["lmacProcessRxSucData"]
   },
   "libesp_wifi.a": {
    "sha256": "56b83b45ad14f84eb63a242843799ed67b215f2f6d2cc6e92d276d5c71c33c29",

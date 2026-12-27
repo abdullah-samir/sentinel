@@ -75,6 +75,8 @@ esp_err_t __real_esp_wifi_set_csi(bool);
 esp_err_t __real_esp_ota_mark_app_valid_cancel_rollback(void);
 void __real_panicHandler(void*);
 void __real_xt_unhandled_exception(void*);
+void __real_lmacProcessRxSucData(void);
+extern volatile uint32_t pp_wdev_funcs;       // the word (struct Handed), in the chip's own memory
 extern portMUX_TYPE rtc_spinlock;             // the system's own lock around the sensor
 extern void* volatile pxCurrentTCBs[];        // which task runs on each core
 }
@@ -161,6 +163,12 @@ RTC_NOINIT_ATTR Trace trace;
 Life* life;
 const Life* told;                             // the one before, while it is still to be told
 bool told_off, told_twice;                    // it was told, but maybe nobody listened yet
+
+struct Memory {                               // of the chip, for struct Handed
+  GUARD_TINY static uint32_t at(uint32_t a) { return *reinterpret_cast<volatile uint32_t*>(a); }
+  GUARD_TINY static void put(uint32_t a, uint32_t v) { *reinterpret_cast<volatile uint32_t*>(a) = v; }
+};
+Handed handed;                                // written by Wi-Fi's interrupt only
 
 uint32_t ticks() { return xTaskGetTickCount(); }
 void mark(Step what, uint32_t number = 0) {   // only our own task has steps
@@ -1067,6 +1075,7 @@ int build_status(uint32_t now) {
   s.free = heap_caps_get_free_size(INSIDE_8BIT);
   s.stack = uxTaskGetStackHighWaterMark(nullptr);
   s.boot = boot;
+  s.handed = &handed;
   s.idle = -1;
   s.why = refused;
   if (on) {
@@ -1364,6 +1373,12 @@ esp_err_t __wrap_esp_wifi_set_csi(bool yes) {
 // program back. Not on trial: straight through.
 esp_err_t __wrap_esp_ota_mark_app_valid_cancel_rollback(void) {
   return on_trial() ? ESP_OK : __real_esp_ota_mark_app_valid_cancel_rollback();
+}
+
+// Wi-Fi's interrupt, once for each received frame (struct Handed).
+GUARD_FAST void __wrap_lmacProcessRxSucData(void) {
+  handed.look<Memory>(reinterpret_cast<uintptr_t>(&pp_wdev_funcs));
+  __real_lmacProcessRxSucData();
 }
 
 // The system gives up: a fault that nobody handles, and everything that comes as an alarm (no

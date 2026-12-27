@@ -54,7 +54,8 @@ def joints(tell: Tell, _: argparse.Namespace) -> build.Joined:
     # proof rightly calls that a hole. With the real library, in the step "real", it must not.
     # The same goes for the words of the temperature sensor (SENS).
     bad = [line.strip() for line in joined.said.splitlines() if line.strip().startswith("OPEN")
-           and not (" esp_wifi_" in line and "brings its own function of this name" in line)
+           and not ((" esp_wifi_" in line or " lmacProcessRxSucData:" in line)
+                    and "brings its own function of this name" in line)
            and not line.strip().endswith("part asks the system for: SENS")]
     if joined.code not in (0, 1):
         bad = joined.said.strip().splitlines()
@@ -123,6 +124,7 @@ def starts(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
     tell("restarts and crashes", restarts.memory_of_crashes(joined.folder), "")
     tell("what is told after a crash", restarts.what_is_told(joined.folder), "")
     tell("the temperature sensor never answers", restarts.silent_sensor(joined.folder), "")
+    tell("the chip's own word is overwritten", restarts.overwritten_word(joined.folder), "")
     wrong = faults.when_our_task_dies(joined)
     tell("our task stops in the middle of a line", [wrong] if wrong else [],
          "the old program goes on")

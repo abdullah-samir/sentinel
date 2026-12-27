@@ -195,7 +195,7 @@ def test_a_program_joined_rightly_is_proven(world, capsys):
     screen = capsys.readouterr().out
     assert "Every joint holds. This program may be written to the board." in screen
     assert "uart_tx_chars: used by 1 part of the program, always through us." in screen
-    assert "5 of 19 joints are in use" in screen
+    assert "5 of 20 joints are in use" in screen
     assert "No frame waits for the flash: 2 functions on its way" in screen
     assert "quokka" not in screen and "main.o" in world.private()
     for file in ("private.txt", "before.json"):
@@ -562,7 +562,7 @@ def test_another_part_of_the_project_is_not_as_before(world, capsys, what):
 def test_too_much_fixed_memory(world, capsys):
     world.guard = addition("static volatile char room[12500];", start="room[seen] = room[12499];")
     assert world.plain().joined().ask() == 1
-    assert "bytes of fixed memory, only 11776 are allowed" in open_points(capsys)
+    assert "bytes of fixed memory, only 12160 are allowed" in open_points(capsys)
 
 
 def test_the_file_for_the_board_is_another_program(world, capsys):
