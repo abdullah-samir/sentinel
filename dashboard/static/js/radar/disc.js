@@ -6,7 +6,8 @@
    - A line shows its own last three seconds: each measured value starts at the box and runs outwards,
      high when the line was disturbed and flat when it was calm.
    - The wreath around a device is how its waves look when nothing moves: by it the box knows it.
-   - The green fog lies over the disturbed lines. It is a hint, not a place and not a person. */
+   - The green fog lies over the disturbed lines. It is a hint, not a place and not a person.
+   - A device that nobody watches is only a faint sign, without a name and a line. It never moves. */
 (function () {
   "use strict";
   var D = window.RadarDraw, Ground = window.RadarGround, Round = window.RadarRound;
@@ -79,14 +80,14 @@
       }
       var swell = 1 + .5 * p.swell;              /* the measured breath of somebody who keeps still */
       if (p.swing && scene.back === null) {
-        g.globalAlpha = .3 + .16 * p.swell; g.lineWidth = Math.max(2, 9 * swell); g.strokeStyle = D.css(D.PHONE); g.stroke();
-        g.globalAlpha = .95; g.lineWidth = Math.max(1.4, 2.6 * swell); g.stroke();
+        g.globalAlpha = p.here * (.3 + .16 * p.swell); g.lineWidth = Math.max(2, 9 * swell); g.strokeStyle = D.css(D.PHONE); g.stroke();
+        g.globalAlpha = .95 * p.here; g.lineWidth = Math.max(1.4, 2.6 * swell); g.stroke();
         return;
       }
-      if (glow > .2) { g.globalAlpha = .16 * glow; g.lineWidth = 10; g.strokeStyle = D.tone(glow); g.stroke(); g.globalAlpha = .3 * glow; g.lineWidth = 5; g.stroke(); }
-      g.globalAlpha = share === null ? .2 : Math.min(1, .34 + .3 * Math.min(1, p.rate / 14) + .5 * glow);
+      if (glow > .2) { g.globalAlpha = .16 * glow * p.here; g.lineWidth = 10; g.strokeStyle = D.tone(glow); g.stroke(); g.globalAlpha = .3 * glow * p.here; g.lineWidth = 5; g.stroke(); }
+      g.globalAlpha = p.here * (share === null ? .2 : Math.min(1, .34 + .3 * Math.min(1, p.rate / 14) + .5 * glow));
       g.lineWidth = 1.1 + 1.3 * Math.max(0, glow - .2); g.strokeStyle = D.tone(glow < .1 ? .22 : glow); g.stroke();
-      for (i = 0; i < grains.length; i += 3) D.shine(g, D.MOVES, grains[i], grains[i + 1], (.035 + .05 * grains[i + 2]) * R, .2 * grains[i + 2]);
+      for (i = 0; i < grains.length; i += 3) D.shine(g, D.MOVES, grains[i], grains[i + 1], (.035 + .05 * grains[i + 2]) * R, .2 * p.here * grains[i + 2]);
     }
     /* Every wave that was heard: a light that runs from its device to the box */
     function lights() {
@@ -113,14 +114,17 @@
       g.globalAlpha = alpha; g.drawImage(c, x - side / 2, y - side / 2, side, side);
     }
     function device(p) {
-      var foot = ground.spot(p.x, p.y, 0), top = ground.spot(p.x, p.y, high(p)), x = top[0], y = top[1], r = radius(p) * (.72 + .28 * top[2]), rgb = D.rgbOf(p.kind), alpha = p.used || p.kind === "router" ? 1 : .42;
+      var foot = ground.spot(p.x, p.y, 0), top = ground.spot(p.x, p.y, high(p)), x = top[0], y = top[1], r = radius(p) * (.72 + .28 * top[2]), rgb = D.rgbOf(p.kind), alpha = p.here * (p.used || p.kind === "router" || !p.on ? 1 : .42);
       var core = p.print && p.kind !== "light" ? .24 * r : r;
+      if (p.here < .98 && (scene.faint || scene.picks)) faint(p, x, y, 1 - p.here);
+      p.spot = [x, y, p.here > .5 ? r : 6];
+      if (p.here < .02) { tick(p, x, y, 6); return; }
       if (p.path.length > 1) {                   /* the way of a phone in the last ten seconds */
-        g.globalAlpha = .6; g.strokeStyle = D.css(D.PHONE); g.lineWidth = 1.6; g.setLineDash([2, 5]); g.beginPath();
+        g.globalAlpha = .6 * p.here; g.strokeStyle = D.css(D.PHONE); g.lineWidth = 1.6; g.setLineDash([2, 5]); g.beginPath();
         p.path.forEach(function (a, i) { ground.at(a[0], a[1], 0); g[i ? "lineTo" : "moveTo"](ground.P[0], ground.P[1]); }); g.lineTo(foot[0], foot[1]); g.stroke(); g.setLineDash([]);
       }
       if (p.doubt) {                             /* somewhere in this circle */
-        g.globalAlpha = .55; g.lineWidth = 1; g.strokeStyle = D.css(D.PHONE); g.fillStyle = D.css(D.PHONE, .15);
+        g.globalAlpha = .55 * p.here; g.lineWidth = 1; g.strokeStyle = D.css(D.PHONE); g.fillStyle = D.css(D.PHONE, .15);
         if (p.anywhere) { ground.ring(g, 0, 0, 0, p.doubt); g.setLineDash([3, 6]); g.stroke(); g.setLineDash([]); } else { ground.ring(g, p.x, p.y, 0, p.doubt); g.fill(); g.stroke(); }
       }
       if (ground.tilt > .05 && p.kind !== "light") {
@@ -129,12 +133,25 @@
       if (p.glow > .2) D.shine(g, D.MOVES, x, y, Math.max(16, 2.5 * r), .75 * p.glow);
       else if (p.carried) D.shine(g, rgb, x, y, Math.max(20, 2.2 * r), .55);
       if (p.beam > 0) D.shine(g, D.BOX, x, y, Math.max(12, 1.9 * r), .32 * p.beam);
-      if (p.kind !== "light") { g.globalAlpha = .82; g.fillStyle = "#0a1322"; g.beginPath(); g.arc(x, y, p.print ? 1.03 * r : r + 3, 0, ALL); g.fill(); }
-      if (p.print && p.kind !== "light") { wreath(p, x, y, r, rgb, alpha * (1 - .85 * Math.min(1, p.glow))); if (p.glow > .06) wreath(p, x, y, r, D.MOVES, Math.min(1, 1.3 * p.glow)); }
+      if (p.kind !== "light") { g.globalAlpha = .82 * p.here; g.fillStyle = "#0a1322"; g.beginPath(); g.arc(x, y, p.print ? 1.03 * r : r + 3, 0, ALL); g.fill(); }
+      if (p.print && p.kind !== "light") { wreath(p, x, y, r, rgb, alpha * (1 - .85 * Math.min(1, p.glow))); if (p.glow > .06) wreath(p, x, y, r, D.MOVES, p.here * Math.min(1, 1.3 * p.glow)); }
       g.globalAlpha = alpha; D.sign(g, p.kind, x, y, core); g.fillStyle = g.strokeStyle = D.css(rgb);
       if (p.known || p.kind === "light") g.fill(); else { g.lineWidth = 1.5; g.stroke(); }
       if (p === picked) { g.globalAlpha = 1; g.lineWidth = 1.5; g.strokeStyle = D.INK; g.beginPath(); g.arc(x, y, r + 5, 0, ALL); g.stroke(); }
-      p.spot = [x, y, r];
+      tick(p, x, y, r);
+    }
+    function faint(p, x, y, part) {              /* nobody watches it */
+      g.globalAlpha = (scene.picks ? .8 : .24) * part; D.sign(g, p.kind, x, y, p.kind === "light" ? 2 : 4); g.fillStyle = g.strokeStyle = D.css(D.rgbOf(p.kind));
+      if (p.known || p.kind === "light") g.fill(); else { g.lineWidth = 1.2; g.stroke(); }
+    }
+    /* While somebody chooses: a ring around everybody who can be chosen, and a tick on who is */
+    function tick(p, x, y, r) {
+      if (!scene.picks || p.hand) return;
+      var yes = scene.picks[p.key] === true, a = x + .72 * (r + 5), b = y - .72 * (r + 5);
+      g.globalAlpha = yes ? 1 : .34; g.lineWidth = yes ? 2 : 1; g.strokeStyle = yes ? D.css(D.BOX) : D.INK; g.beginPath(); g.arc(x, y, r + 5, 0, ALL); g.stroke();
+      if (!yes) return;
+      g.fillStyle = D.css(D.BOX); g.beginPath(); g.arc(a, b, 7.5, 0, ALL); g.fill();
+      g.strokeStyle = D.BACK; g.lineWidth = 2; g.beginPath(); g.moveTo(a - 3.4, b + .2); g.lineTo(a - .9, b + 2.8); g.lineTo(a + 3.6, b - 2.6); g.stroke();
     }
     function box() {                             /* its light is as strong as many waves arrive */
       var many = Math.min(1, scene.rate / 160), c = ground.spot(0, 0, .05 * ground.tilt), a = .062, b = .042, z = .085, floor, low, top;
@@ -158,21 +175,22 @@
     function written(loud) {
       if (names && Math.abs(scene.now - toldAt) < 200) return;
       toldAt = scene.now;
-      var words = [ground.yaw, ground.flat, ground.tilt, scene.points.map(function (p) {
+      var shown = scene.picks ? scene.all : scene.points;                    /* who chooses wants to read them all */
+      var words = [ground.yaw, ground.flat, ground.tilt, shown.map(function (p) {
         return p.key + p.name + p.kind + !!p.print + Math.round(40 * p.x) + "," + Math.round(40 * p.y) + (loud.indexOf(p) < 0 ? "" : "!") + (p === picked ? "?" : "") + p.carried;
       })].join();
       if (names && words === told) return;
       told = words; names = names || stage.sheet();
-      var h = names.g, small = W < 420, few = scene.points.filter(mine).length <= MANY, wanted, c = ground.spot(0, 0, 0);
+      var h = names.g, small = W < 420, few = shown.filter(mine).length <= MANY, wanted, c = ground.spot(0, 0, 0);
       h.clearRect(0, 0, W, H); h.font = (small ? "600 11px " : W > 900 ? "600 13.5px " : "600 12.5px ") + D.FONT; h.textAlign = "left";
-      wanted = scene.points.filter(function (p) {
-        return p.spot && (p.name && (few && (mine(p) || scene.points.length <= MANY) || p.kind === "router" || p.carried || loud.indexOf(p) >= 0) || p === picked);
+      wanted = shown.filter(function (p) {
+        return p.spot && (p.name && (few && (mine(p) || shown.length <= MANY) || p.kind === "router" || p.carried || loud.indexOf(p) >= 0) || p === picked);
       }).map(function (p) {
         return { point: p, words: D.short(p.name || "Another network", small ? 14 : 22), x: p.spot[0], y: p.spot[1], gap: p.spot[2] + 6,
                  rank: p === picked ? 0 : p.kind === "router" ? 1 : p.kind === "phone" && p.carried ? 2 : loud.indexOf(p) >= 0 ? 3 : p.used ? 4 : 5 };
       }).sort(function (a, b) { return a.rank - b.rank || a.point.at - b.point.at; });
       wanted.unshift({ words: "This box", x: c[0], y: c[1], gap: 18 + 8 * ground.tilt });
-      D.labels(h, wanted, [W, H], scene.points.map(function (p) { return p.spot ? [p.spot[0], p.spot[1], p.spot[2]] : [0, 0, 0]; }).concat([[c[0], c[1], 13]])).forEach(function (w) {
+      D.labels(h, wanted, [W, H], shown.map(function (p) { return p.spot ? [p.spot[0], p.spot[1], p.spot[2]] : [0, 0, 0]; }).concat([[c[0], c[1], 13]])).forEach(function (w) {
         var p = w.point;
         h.lineWidth = 3.5; h.strokeStyle = "rgba(9,15,26,.86)"; h.lineJoin = "round"; h.strokeText(w.words, w.x, w.y);
         h.fillStyle = !p || p === picked || loud.indexOf(p) >= 0 ? D.INK : p.used ? D.DIM : D.MUTED; h.fillText(w.words, w.x, w.y);
@@ -195,15 +213,15 @@
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, stage.canvas.width, stage.canvas.height); g.globalAlpha = 1; ground.lay();
       if (scene.round) { ground.at(0, 0, 0); Round(g, scene, [ground.P[0], ground.P[1]], ground.size); return; }
       g.globalCompositeOperation = "lighter";
-      ground.embers(fade.hot); scene.points.forEach(function (p) { if (p.used && !p.walks) near(p); });
+      ground.embers(fade.hot); scene.all.forEach(function (p) { if ((p.used || !p.on) && !p.walks) near(p); });
       scene.trail.forEach(function (a) { var left = scene.left(a); flat(a[0], a[1], 0, .09 + .06 * left, D.MOVES, .2 * left * left * a[2]); });
       if (scene.back === null || !D.still()) scene.clouds.forEach(cloud);
       g.globalCompositeOperation = "source-over"; ground.floor(); ground.edge();
       g.globalCompositeOperation = "lighter";
-      scene.points.forEach(function (p) { if ((p.used || p.rate) && !p.walks) line(p); });
+      scene.all.forEach(function (p) { if ((p.on ? p.used || p.rate : p.here > .02) && !p.walks) line(p); });
       lights();
       g.globalCompositeOperation = "source-over";
-      order = scene.points.slice().sort(ground.farther);
+      order = scene.all.filter(function (p) { return p.here > .02 || scene.faint || !!scene.picks; }).sort(ground.farther);
       order.filter(ground.behind).forEach(device); box(); order.filter(function (p) { return !ground.behind(p); }).forEach(device);
       if (!ground.moving) { written(loud); g.globalAlpha = 1; stage.lay(names); } else names = null;
       if (me.tips && !ground.moving) tips(loud);
@@ -214,8 +232,8 @@
     me.at = function (x, y) {                    /* the nearest one within a finger's width */
       var best = null, near = 28;
       if (scene.round) return null;
-      scene.points.forEach(function (p) {
-        if (!p.spot) return;
+      (scene.picks ? scene.all : scene.points).forEach(function (p) {
+        if (!p.spot || scene.picks && p.hand) return;
         var far = Math.sqrt((p.spot[0] - x) * (p.spot[0] - x) + (p.spot[1] - y) * (p.spot[1] - y));
         if (far < near) { near = far; best = p; }
       });

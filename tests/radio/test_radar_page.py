@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from core.radio.motion_words import ENDED, PAUSED, RUNNING
+from core.radio.motion_words import ENDED, PAUSED, RUNNING, watching
 from core.radio.parts import complete
 from dashboard.radio import RADAR, scripts
 from tests.radio.helpers import Lab
@@ -34,12 +34,18 @@ def view(state="off", headline="", why="", level="none", **more):
                      "map": {"points": []}, "looked": False, "beside": False, "lines": [], "found": 0,
                      "using": 0, "waits": 0, "helping": [], "where": "", "places": None, "people": None,
                      "carried": None, "round": None, "teach": None, "exam": None, "many": "", "still": [], "still_say": "",
-                     "turning": [], "turning_say": "", "speed": None, "signals": None, "test": None, **more}, 5.0)
+                     "turning": [], "turning_say": "", "speed": None, "signals": None, "test": None, "watch": None, **more}, 5.0)
+
+
+def watch(rings=(1, 2, 3), on=4, of=4, only=False, chosen=0, hand=0, quiet="", none=""):
+    """Which lines count."""
+    return {"rings": list(rings), "only": only, "every": not only and len(rings) == 3, "chosen": chosen, "on": on, "of": of,
+            "hand": hand, "none": none, "say": watching(on, of), "quiet": quiet}
 
 
 def point(key, name="", kind="fixed", x=.5, y=.5, **more):
     return {"key": key, "name": name, "kind": kind, "x": x, "y": y, "known": True, "ring": 2, "used": True,
-            "on": True, "carried": None, "near": "", **more}
+            "on": True, "watched": True, "picked": False, "carried": None, "near": "", **more}
 
 
 POINTS = [point("router", "Router", "router", .4, .5), point("d1", "lamp", x=.6, y=-.2),
@@ -54,7 +60,7 @@ def running(now, **more):
         headline, why = PAUSED["scan"]
     return view(state, headline, why.format(to="your router"), level, now=now, pinging=True,
                 **{"hour": HOUR, "fitted": now != "begins", "map": {"points": POINTS}, "lines": LINES,
-                   "found": 9, "using": 3, "waits": 2, "helping": ["Sensor board", "Pi's Wi-Fi"],
+                   "watch": watch(), "found": 9, "using": 3, "waits": 2, "helping": ["Sensor board", "Pi's Wi-Fi"],
                    "where": "To the right, towards lamp." if now == "moving" else "",
                    "places": 1 if now == "moving" else 0, "carried": 1,
                    "many": "At least 1: one moves, 1 phone seems to be carried", **more})
@@ -81,6 +87,10 @@ RUNS["breath"] = running("still", still=[{"key": "d1", "keys": ["d1"], "rate": 1
                          turning=["d2"], turning_say="Something turns steadily near the line to plug, perhaps a fan.")
 RUNS["alone"] = running("still", map={"points": POINTS[:1]}, lines=LINES[:1], found=1, using=1, carried=0, waits=0, many="",
                         hint="Only the router is heard. Every other device on this Wi-Fi that is switched on helps.")
+RUNS["part"] = running("still", watch=watch((1, 2), 3, quiet="Quiet on the 3 lines you watch"))
+RUNS["chosen"] = running("still", watch=watch(on=2, only=True, chosen=2, hand=1, quiet="Quiet on 1 of the 2 lines you watch"))
+RUNS["none left"] = {**running("unsure", watch=watch((), 0, none="Choose at least one.")), "headline": "No line is left", "why": "Choose at least one."}
+RUNS["without one"] = running("still", watch=watch(on=3, hand=1, quiet="Quiet on the 3 lines you watch"))
 RUNS["disturbed"] = running("unsure", disturbed="Something loud is on the air, perhaps a microwave oven.")
 AGAIN = {reason: off(reason) for reason in ENDED}
 NO_BUTTON = {
@@ -205,7 +215,10 @@ def test_every_state_is_told_without_a_script(section):
 
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
     wanted = {**{n: {"Switch on": True} for n in AGAIN}, **{n: {} for n in NO_BUTTON},
-              **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True}
+              **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True,
+                      **{b: True for b in ("Near", "Middle", "Far", "Choose lines")},
+                      **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
+                      **({} if RUNS[n]["watch"]["every"] else {"All lines again": True})}
                  for n in RUNS}}
     assert {name: buttons(section(v)[0]) for name, v in VIEWS.items()} == wanted
 
@@ -346,6 +359,7 @@ class Node {
   set innerHTML(t) { throw new Error("HTML was written"); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   setAttribute(k, v) { written.push(this); this.attrs[k] = String(v); }
+  removeAttribute(k) { written.push(this); delete this.attrs[k]; }
   get className() { return this.attrs.class || ""; }
   set className(c) { this.attrs.class = c; }
   get classList() { return { toggle: (c, yes) => {
@@ -624,6 +638,67 @@ def test_every_device_can_be_left_out_and_comes_back(section):
     assert out[3] == ["/api/radio/motion/device", '{"key":"d1","on":false}']
     assert out[4] == ["lamp", "stands still, middle, left out", "", "Use again"]
     assert out[5] == ["/api/radio/motion/device", '{"key":"d1","on":true}']
+
+
+# --------------------------------------------------------------------------- #
+# which lines count
+# --------------------------------------------------------------------------- #
+BAR = """
+      const el = load(D.page), at = n => mo(el, n), out = [];
+      const bar = () => ({ rings: at("rings").children.map(b => (b.attrs["aria-pressed"] === "true" ? 1 : 0) + (b.disabled ? "x" : "")).join(" "),
+        says: at("watching").textContent, all: !at("all").hidden, others: at("others").hidden ? null : at("others").textContent,
+        hand: at("hand").hidden ? null : at("hand-words").textContent });
+"""
+
+
+@needs_node
+def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(section):
+    out = in_browser(BAR + """
+      live(D.still); out.push(bar());
+      const [near, middle, far] = at("rings").children;
+      far.click(); out.push(asked.at(-1), far.disabled); reply({ ok: true, words: "" }); await settle(); out.push(far.disabled);
+      live(D.part); out.push(bar(), at("word").textContent); pulse({ now: "still", lasts: 4, moved: null }); out.push(at("word").textContent, at("where").textContent);
+      far.click(); out.push(asked.at(-1)[1]); reply({ ok: true, words: "" }); await settle();
+      at("all").click(); out.push(asked.at(-1)[1]); reply({ ok: true, words: "" }); await settle();
+      live(D.chosen); out.push(bar()); near.click(); out.push(asked.at(-1)[1]); reply({ ok: true, words: "" }); await settle(); at("hand-go").click(); out.push(asked.at(-1)[1]);
+      at("others").click(); out.push(at("others").textContent);
+      live(D.none); pulse({ now: "unsure", lasts: 4 }); out.push(tile(el), at("where").textContent, at("why").textContent);
+      return out;""", page=section(RUNS["still"])[1], none=RUNS["none left"], **{k: RUNS[k] for k in ("still", "part", "chosen")})
+    assert out[0] == {"rings": "1 1 1", "says": "Watching all 4 lines", "all": False, "others": None, "hand": None}
+    assert out[1:4] == [["/api/radio/motion/watch", '{"rings":[1,2]}'], True, False]
+    assert out[4] == {"rings": "1 1 0", "says": "Watching 3 of 4 lines", "all": True, "others": "Hide the others", "hand": None}
+    assert out[5:8] == ["Reading", "Quiet on the 3 lines you watch", "No line that you watch is disturbed now."]
+    assert out[8:10] == ['{"rings":[1,2,3]}', '{"rings":[1,2,3],"only":[]}']
+    assert out[10] == {"rings": "0 0 0", "says": "Watching 2 of 4 lines", "all": True, "others": "Hide the others",
+                       "hand": "1 left out by hand."}, "the rings say nothing while single lines are chosen"
+    assert out[11:14] == ['{"rings":[1],"only":[]}', '{"hand":[]}', "Show the others"]
+    assert out[14:] == [["No line is left", "nothing is watched now", False], "No line is watched now.", "Choose at least one."]
+
+
+@needs_node
+def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(section):
+    out = in_browser(BAR + """
+      const rows = () => at("devices").children.map(li => [li.children[0].textContent, li.querySelector("button").hidden ? "" : li.querySelector("button").textContent, li.className.includes("is-picked")]);
+      const go = () => [at("pick-go").textContent, at("pick-go").disabled];
+      const v = structuredClone(D.view); v.map.points[3].on = v.map.points[3].watched = false; live(v);
+      at("choose").click(); out.push(at("pickbar").hidden, go(), at("list").open, rows());
+      at("devices").children[1].send("click", { target: null });                         // anywhere on the row
+      el.send("pick", { detail: "router" }); el.send("pick", { detail: "p1" }); el.send("pick", { detail: "p1" });      // in the picture
+      out.push(go(), rows());
+      at("devices").children[3].send("click", { target: null }); out.push(go());          // left out by hand: it stays out
+      at("pick-go").click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle(); out.push(at("pickbar").hidden, rows()[1]);
+      v.map.points[1].picked = v.map.points[0].picked = true; live(structuredClone(v)); at("choose").click(); out.push(go());        // the ones of the last time
+      at("pick-end").click(); out.push(at("pickbar").hidden, asked.length);
+      at("choose").click(); live(D.off); out.push(at("pickbar").hidden, at("choice").hidden);
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=off("off"))
+    assert out[:3] == [False, ["Watch only these (0)", True], True]
+    assert out[3] == [["Router", "Choose", False], ["lamp", "Choose", False], ["Phone 1", "Choose", False], ["Light 1", "", False]]
+    assert out[4] == ["Watch only these (2)", False]
+    assert out[5] == [["Router", "Chosen", True], ["lamp", "Chosen", True], ["Phone 1", "Choose", False], ["Light 1", "", False]]
+    assert out[6] == ["Watch only these (2)", False]
+    assert out[7] == ["/api/radio/motion/watch", '{"only":["router","d1"]}']
+    assert out[8:10] == [True, ["lamp", "Leave out", False]]
+    assert out[10:] == [["Watch only these (2)", False], True, 1, True, True]
 
 
 GUIDE = """

@@ -47,7 +47,7 @@
     show(f.key, runs() && (n === "sonar" || n === "room")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot);
     R.text(f.caption, words.caption[n === "waves" && !shapes ? "lanes" : n]);
     f.stage.classList.toggle("is-old", runs() && (!live || live.now === "paused"));
-    var wait = !runs() ? "" : !live ? words.stage.reading : live.now === "paused" ? words.stage.paused : live.now === "begins" ? words.stage.begins : "";
+    var wait = !runs() || v.watch && v.watch.none ? "" : !live ? words.stage.reading : live.now === "paused" ? words.stage.paused : live.now === "begins" ? words.stage.begins : "";
     show(f.chip, wait && !turning()); R.text(f.chip, wait);
     var said = [words.look[n] || "", f.word.textContent, v.where || ""].filter(Boolean).join(". ");
     if (f.canvas.getAttribute("aria-label") !== said) f.canvas.setAttribute("aria-label", said);
@@ -81,7 +81,7 @@
   function down(e) {
     var p = picture(), s = spot(e), hit = p && p.at && p.at(s[0], s[1]);
     if (!p || e.button > 0) return;
-    drag = { x: s[0], y: s[1], from: s, hit: hit, far: false, can: !!hit && corrects() && (e.pointerType === "mouse" || hit === picked) };
+    drag = { x: s[0], y: s[1], from: s, hit: hit, far: false, can: !!hit && !scene.picks && corrects() && (e.pointerType === "mouse" || hit === picked) };
     if (f.canvas.setPointerCapture && (drag.can || p.turn)) try { f.canvas.setPointerCapture(e.pointerId); } catch (x) { /* it has gone already */ }
   }
   function move(e) {
@@ -107,7 +107,9 @@
       if (e.type === "pointerup") R.ask("motion", "put", { key: q.key, x: Math.round(1000 * q.x) / 1000, y: Math.round(1000 * q.y) / 1000 });
       setTimeout(function () { q.held = false; }, 3000);                    /* until the box has said so itself */
       pick(null);
-    } else if (!d.far) pick(q && q !== picked ? q : null);
+    } else if (d.far) return;
+    else if (scene.picks) { if (q) el.dispatchEvent(new CustomEvent("pick", { detail: q.key })); }
+    else pick(q && q !== picked ? q : null);
   }
 
   /* --- large: nothing but the picture and the word, for a projector ------------------------------------ */
@@ -145,6 +147,7 @@
       show(f.large, !!f.view.requestFullscreen); f.large.addEventListener("click", large);
       if (D.less.addEventListener) D.less.addEventListener("change", function () { touch(); });
       el.addEventListener("guide", function () { lean(); stood = ""; below(); touch(); });       /* guide.js opened or closed one */
+      el.addEventListener("choosing", function (e) { scene.picks = e.detail.picks; scene.faint = e.detail.faint; pick(null); touch(); });          /* choose.js */
       if (window.ResizeObserver) new window.ResizeObserver(resized).observe(f.canvas); else window.addEventListener("resize", resized);
       if (window.IntersectionObserver) new window.IntersectionObserver(function (all) { seen = all[all.length - 1].isIntersecting; wake(); }).observe(f.stage);
       resized(); choose("sonar");

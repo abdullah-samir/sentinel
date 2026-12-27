@@ -30,12 +30,13 @@ class _Event:
     began: int
     last: int
     much: bool = False
+    over: bool = False                     # somebody chose other lines, so it does not go on
     speeds: Counter = field(default_factory=Counter)
     lines: Counter = field(default_factory=Counter)        # how much each one trembled, summed
 
     def shown(self, now: int) -> Dict[str, Any]:
         return {"ago": now - self.began, "lasts": self.last - self.began + 1, "much": self.much,
-                "on": now - self.last < JOINED_S,
+                "on": now - self.last < JOINED_S and not self.over,
                 "speed": self.speeds.most_common(1)[0][0] if self.speeds else None,
                 "lines": [k for k, _ in self.lines.most_common(LINES)]}
 
@@ -65,12 +66,17 @@ class Past:
 
     def _moves(self, at: int, much: bool, shares: Mapping[str, Optional[float]],
                speed: Optional[str]) -> None:
-        if not self._events or at - self._events[-1].last > JOINED_S:
+        if not self._events or self._events[-1].over or at - self._events[-1].last > JOINED_S:
             self._events.append(_Event(at, at))
         event = self._events[-1]
         event.last, event.much = at, event.much or much
         event.speeds.update([speed] if speed else [])
         event.lines.update({k: v for k, v in shares.items() if v is not None and v > TREMBLES})
+
+    def cut(self) -> None:
+        """From now on other lines count: what moves then is told apart from what moved before."""
+        if self._events:
+            self._events[-1].over = True
 
     def events(self) -> List[Dict[str, Any]]:
         """What happened, the newest first: how many seconds ago it began, how long it lasted, the

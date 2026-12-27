@@ -28,13 +28,14 @@ class SimWorker:
         self.pings: List[tuple] = []
         self.told: Dict[str, dict] = {}
         self.asked, self.begun, self.since = "", 0, 0.0
+        self.out: set = set()              # lines that nobody watches
         self.chain: Any = None             # the real one, see ``real``
         self._said: Optional[dict] = None
         self._due = 0.0
 
     def begin(self) -> None:
         self.state, self.begun, self.since = "on", self.begun + 1, self.lab.steady
-        self.told, self.rows, self._said = {}, [], None
+        self.told, self.rows, self._said, self.out = {}, [], None, set()
 
     def end(self) -> None:
         self.state, self.asked, self._said = "off", "", None
@@ -46,7 +47,7 @@ class SimWorker:
         if self.chain is None:
             self._said = self.says(self.lab) if callable(self.says) else self.says
         elif self.rows:
-            self.chain.asked = self.asked
+            self.chain.asked, self.chain.aside = self.asked, frozenset(self.out)
             now = self.lab.board.uptime / 1000
             self._said = self.chain.look(sorted(self.rows, key=lambda r: r.t), now)
             self.rows = []
@@ -61,6 +62,9 @@ class SimWorker:
             self.told.pop(key, None) if what is None else self.told.__setitem__(key, what)
         if self.chain is not None:
             self.chain.who(news)
+
+    def aside(self, keys) -> None:
+        self.out = set(keys)
 
     def answered(self, pings, lag: float, to: float) -> None:
         self.pings += pings
@@ -111,7 +115,7 @@ def invented(lab) -> Optional[dict]:
     if run is None:
         return None
     known, lines, near = min(1.0, (lab.steady - lab.signals.since) / FULL_S), {}, {}
-    for key in lab.signals.told:
+    for key in (k for k in lab.signals.told if k not in lab.signals.out):
         x = run.lines.all.get(key)
         mac = next((r for r in lab.air.radios if r.lower() == (x.ident if x else "").lower()), "")
         mac = mac or next((d.mac for d in lab.known.devices if x and d.key == x.ident), "")
@@ -135,7 +139,8 @@ def invented(lab) -> Optional[dict]:
                           heard=int(28 * (lab.steady - lab.signals.since)))
     long = lab.steady - lab.signals.since > 64
     still = [(15.0 + 2 * i, key) for i, (_, key) in near.items()] if long else []
-    return answer(lines, still, (1 + len(still)) if any(p.moving for p in place.people) else None,
+    seen = any(x["sure"] > .5 for x in lines.values()) and any(p.moving for p in place.people)
+    return answer(lines, still, 1 + len(still) if seen else None,
                   [(k, 90) for k, x in lines.items() if x["speed"]][:2])
 
 

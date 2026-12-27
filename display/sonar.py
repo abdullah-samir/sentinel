@@ -35,7 +35,7 @@ def points(view: dict) -> List[dict]:
     known = view.get("map") if isinstance(view.get("map"), dict) else {}
     out = []
     for i, p in enumerate(_list(known.get("points"))):
-        if isinstance(p, dict) and p.get("on") is not False:
+        if isinstance(p, dict) and p.get("on") is not False and p.get("watched") is not False:
             x, y = number(p.get("x")), number(p.get("y"))
             if not x and not y:                 # its direction is not known: somewhere on its ring
                 ring, turn = number(p.get("ring"), 3), 2.4 * i + .7

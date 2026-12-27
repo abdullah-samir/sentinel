@@ -65,7 +65,7 @@ window.RadarGround = (function () {
       for (i = 0; i < TICKS; i++) rim.push(0);
     })();
     function beside() {
-      var lines = scene.points.filter(function (p) { return p.used && !p.walks; });
+      var lines = scene.all.filter(function (p) { return (p.on ? p.used : p.here > .05) && !p.walks; });
       var now = lines.map(function (p) { return p.key + p.goal; }).join();
       if (now === ways) return;
       ways = now; warm = null;
@@ -139,14 +139,14 @@ window.RadarGround = (function () {
     me.floor = function () {
       var g = stage.g, by = [], lit = scene.clouds.length > 0, i, k, awake = {}, some = lit;
       beside();
-      scene.points.forEach(function (p) { awake[p.key] = p.glow > .08 || (scene.along(p, .5) || 0) > .12 || (scene.along(p, 1) || 0) > .12; some = some || awake[p.key]; });
+      scene.all.forEach(function (p) { awake[p.key] = p.glow > .08 || (scene.along(p, .5) || 0) > .12 || (scene.along(p, 1) || 0) > .12; some = some || awake[p.key]; });
       if (!some) return;
       dots.forEach(function (d) {
         var v = 0, up = 0, one, n, m;
         for (m = 0; m < d.near.length; m++) {
           n = d.near[m];
           if (!awake[n.p.key]) continue;
-          one = (scene.along(n.p, n.part) || 0) * n.heavy;
+          one = (scene.along(n.p, n.part) || 0) * n.heavy * n.p.here;
           if (one > v) { v = one; up = me.tilt ? .09 * scene.wave(n.p, n.part, one) : 0; }
         }
         if (lit) v = Math.max(v, .42 * scene.fog(d.x, d.y));
@@ -162,7 +162,7 @@ window.RadarGround = (function () {
     };
     /* The edge shines in the direction of the disturbed lines: seen from across a room */
     me.edge = function () {
-      var g = stage.g, loud = scene.points.filter(function (p) { return p.used && p.glow > .2; }).map(function (p) { return [Math.atan2(p.x, p.y), p.glow]; }), i, a, v, k;
+      var g = stage.g, loud = scene.all.filter(function (p) { return (p.used || !p.on) && p.glow > .2; }).map(function (p) { return [Math.atan2(p.x, p.y), p.glow]; }), i, a, v, k;
       if (!loud.length) return;
       g.lineCap = "round";
       for (i = 0; i < TICKS; i++) {

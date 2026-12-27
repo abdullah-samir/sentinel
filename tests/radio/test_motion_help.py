@@ -85,7 +85,7 @@ def test_the_picture_of_the_waves_shows_the_router_or_who_is_heard_most():
     for at in (1.0, 2.0):
         for i, raw in enumerate(shapes(rng, False, many=5)):
             s.add("d1", "d", at + i / 10, raw)
-        s.choose("router")
+        s.choose("router", ("router", "d1", "d2"))
     flow = s.shown(3.0)
     assert flow["ms"] == 100 and {len(r) for r in flow["rows"]} <= {0, 52}
     assert any(r and set(r) <= set(shape.LETTERS) for r in flow["rows"])

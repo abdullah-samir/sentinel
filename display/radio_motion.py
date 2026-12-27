@@ -35,7 +35,9 @@ WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
          "much": ("Movement", "much", "Your hand counts too."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
          "disturbed": ("Disturbed", "cannot tell now", "It goes on by itself."),
-         "paused": ("Paused", "a scan is running", "It goes on by itself.")}
+         "paused": ("Paused", "a scan is running", "It goes on by itself."),
+         "part": ("Quiet", "on {n} lines", "Moved {t} ago."),
+         "nothing": ("No line left", "nothing to watch", "Choose at least one.")}
 READING = ("Reading", "", "It goes on by itself.")
 NEVER = "none noticed yet"                     # nothing has moved since it was switched on
 LONG_S, NOT_TRUE = 600, "Not true? Begin anew."
@@ -62,6 +64,7 @@ ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "f
          "second": ("Turn back", "just as slowly"), "done": ("Done", ""),
          "failed": ("Not clear", "")}
 ENDS = ("done", "failed")
+RINGS = {1: "near", 2: "middle", 3: "far"}
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
 ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
@@ -128,15 +131,21 @@ class MotionPanel(RadioPart):
     def _running(self, now: str, v: dict, m: Model, pulse: dict) -> List[Block]:
         """Every block keeps its name and its height, whatever the answer is: the hand at the box
         changes it while a row is being held."""
-        moves = bool(pulse) and now == "moving"
+        moves, watch = bool(pulse) and now == "moving", _watch(v)
+        nothing = bool(watch.get("none")) and now in ("begins", "still", "unsure")
+        part = now == "still" and bool(watch.get("quiet"))     # not the whole place is watched
         much = "much" if pulse.get("much") is True else "little"
         disturbed = str(v.get("disturbed") or "") if now == "unsure" else ""
         breath = _breath(pulse) if now == "still" else None
         word, small, note = WORDS["disturbed" if disturbed else much if moves else
-                                  "breath" if breath else now] if pulse else READING
+                                  "nothing" if nothing else "breath" if breath else
+                                  "part" if part else now] if pulse else READING
         ago = number(pulse.get("moved"))
-        small = NEVER if pulse and now == "still" and ago is None and not breath else \
-            small.format(t=_lasted(ago or 0), r=round(breath or 0))
+        if part and pulse:
+            note = "None noticed yet." if ago is None else note.format(t=_lasted(ago))
+        small = NEVER if pulse and now == "still" and ago is None and not (
+            breath or part or nothing) else \
+            small.format(t=_lasted(ago or 0), r=round(breath or 0), n=_how_many(watch))
         if moves and pulse.get("speed") in SPEED:
             small += f", {SPEED[pulse['speed']]}"
         if now == "paused" and pulse:           # by a scan, or the box is carried
@@ -160,7 +169,7 @@ class MotionPanel(RadioPart):
         return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
-                *_rows(m, self._row(m, "look", busy=busy),
+                *_rows(m, self._lines(m, watch), self._row(m, "look", busy=busy),
                        self._row(m, "test", busy=busy, sub=_next(v)),
                        self._row(m, "anew", busy=busy), self._row(m, "off")),
                 *([parts.text("tested", said)] if said else []),
@@ -210,6 +219,18 @@ class MotionPanel(RadioPart):
     def _close(self, app) -> None:
         self._read = True
 
+    def _lines(self, m: Model, watch: dict) -> Block:
+        """Which lines count. OK goes to the next: all, near, near and middle, and those that were
+        chosen on the page. Choosing one by one needs a larger screen."""
+        rings, on, of = watch.get("rings"), number(watch.get("on"), 0), number(watch.get("of"), 0)
+        named = [n for n in rings if n in RINGS] if isinstance(rings, list) else []
+        which = f"chosen ({number(watch.get('chosen'), 0):.0f})" if watch.get("only") is True else \
+            "all" if len(named) == len(RINGS) else "+".join(RINGS[n] for n in named) or "none"
+        asked = m.job and m.job.what == "radio watch"
+        return parts.row("lines", "Lines", value=which, ok="next",
+                         sub="One moment" if asked else f"{on:.0f} of {of:.0f} watched",
+                         on_ok=lambda app: self.ask(app, "watch", next=True))
+
     def _row(self, m: Model, name: str, busy: str = "", sub: str = "") -> Block:
         """``busy``: why it cannot be used now. ``sub``: another line below the title."""
         verb, title, usual, ok, icon = ROWS[name]
@@ -254,6 +275,17 @@ def _step(v: dict) -> str:
 
 def _test(v: dict) -> dict:
     return v["test"] if isinstance(v.get("test"), dict) else {}
+
+
+def _watch(v: dict) -> dict:
+    """Which lines count."""
+    return v["watch"] if isinstance(v.get("watch"), dict) else {}
+
+
+def _how_many(watch: dict) -> str:
+    """"3", or "2 of 3" when one of them was not measured."""
+    found = [int(x) for x in str(watch.get("quiet") or "").split() if x.isdigit()]
+    return " of ".join(map(str, found[:2])) or "one of the"
 
 
 def _next(v: dict) -> str:

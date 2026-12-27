@@ -63,7 +63,7 @@ class Directions:
 
 def is_stranger(ident: str) -> bool:
     """Is this ``Line.ident`` that of a light? All others are addresses."""
-    return ident[:1] == "n"
+    return ident[:1] in ("n", "x")
 
 
 def point(x: Any, y: Any) -> Optional[Tuple[float, float]]:

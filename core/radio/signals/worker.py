@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from core.radio.signals.pipe import Row, pack, pack_say
 
@@ -47,6 +47,7 @@ class Worker:
         self._out, self._in = bytearray(), b""
         self._who: Dict[str, Any] = {}
         self._inside = ""
+        self._aside: List[str] = []
         self._answer: Optional[Dict[str, Any]] = None
         self._came = 0.0
         self.lost = 0                                      # waves that were left out
@@ -59,7 +60,7 @@ class Worker:
             self.turn()
 
     def end(self) -> None:
-        self._on, self._who, self._inside = False, {}, ""
+        self._on, self._who, self._inside, self._aside = False, {}, "", []
         self._leave()
 
     @property
@@ -104,7 +105,8 @@ class Worker:
             log.warning("radar: its arithmetic cannot be started: %s", e)
             return self._again(now)
         self._proc, self._ran, self._fed = proc, now, None
-        self._out = bytearray(pack_say({"who": self._who, "inside": self._inside}))
+        self._out = bytearray(pack_say({"who": self._who, "inside": self._inside,
+                                        "aside": self._aside}))
         self._in = b""
 
     def _fell(self, why: str, now: float) -> None:
@@ -156,6 +158,16 @@ class Worker:
         if self._proc is not None and who:
             self._out += pack_say({"who": dict(who)})
             self._write()
+
+    def aside(self, keys: Iterable[str]) -> None:
+        """These lines count for nothing from now on. They go on being known: their waves must not
+        be taken for those of others, and when they are back they need not be learned again."""
+        keys = sorted(keys)
+        if keys != self._aside:
+            self._aside = keys
+            if self._proc is not None:
+                self._out += pack_say({"aside": keys})
+                self._write()
 
     def answered(self, pings: Iterable[Sequence[Any]], lag: float, to: float) -> None:
         """Who was asked when and answered when, up to ``to``, by this program's steady clock; and

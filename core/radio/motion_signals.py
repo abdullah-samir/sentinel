@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core.radio import protocol
 from core.radio.motion_lines import EDGE, Heard, Line, Lines
@@ -62,6 +62,11 @@ class Signals:
         self._asked, self._until = "", 0.0
         self._lags: Deque[Tuple[float, float]] = deque()           # when, Pi's clock less board's
         self._nameless = -1e9                                      # when such a wave came last
+
+    def chosen(self, lines: Lines) -> None:
+        """Somebody has chosen other lines: tell the process now, and do not wait for its answer."""
+        self._due = -1e9
+        self.said = _without(self.said, {k for k, x in lines.all.items() if not x.watched})
 
     # --- on and off ---------------------------------------------------------------------
     def begin(self) -> None:
@@ -117,15 +122,17 @@ class Signals:
 
     def _tell(self, lines: Lines) -> None:
         """Who is a line: everybody who stands somewhere. A phone that is carried changes its own
-        waves all the time, so it is none."""
+        waves all the time, so it is none. And whom nobody watches: he stays known, so that his
+        waves are not taken for those of somebody else, but he counts for nothing."""
         who = {k: {"kind": x.kind, "point": x.point, "at": x.at} for k, x in lines.all.items()
-               if x.counts and not x.by_look}
+               if x.stands and not x.by_look}
         news: Dict[str, Optional[Mapping[str, Any]]] = {
             k: v for k, v in who.items() if self._who.get(k) != v}
         news.update({k: None for k in self._who if k not in who})
         self._who = who
         if news:
             self.worker.who(news)
+        self.worker.aside(k for k, x in lines.all.items() if not x.watched)
 
     # --- answers out ----------------------------------------------------------------------
     def turn(self, lines: Lines, at: float, listens: bool) -> None:
@@ -139,7 +146,8 @@ class Signals:
             self._asked = ""
             self.worker.inside("")
         self.worker.turn()
-        self.said = (self.worker.answer() or {}) if listens and self.raw else {}
+        said = (self.worker.answer() or {}) if listens and self.raw else {}
+        self.said = _without(said, {k for k, x in lines.all.items() if not x.watched})
         lines.by_look((self.said.get("whose") or {}).get("others") or {}, at)
         all_ = self.said.get("lines") or {}
         for key, line in lines.all.items():
@@ -241,6 +249,22 @@ class Signals:
         w = self.said.get("whose")
         return w and {"kept": round(100 * w["kept"]), "named": len(w["named"]),
                       "others": len(w["others"])}
+
+
+def _without(said: Dict[str, Any], out: Set[str]) -> Dict[str, Any]:
+    """An answer from the moment before somebody chose still speaks of lines that do not count any
+    more. The still pictures stay: they are how a device looks, not what happens there."""
+    if out.isdisjoint(said.get("lines") or ()):
+        return said
+    movers = said.get("movers") or {}
+    groups = [g for g in ([k for k in g if k not in out] for g in movers.get("groups") or ()) if g]
+    still = [{**b, "lines": keys} for b in said.get("still") or ()
+             if (keys := [k for k in b["lines"] if k not in out])]
+    moves = min(movers.get("least") or 0, len(groups))
+    return {**said, "lines": {k: x for k, x in said["lines"].items() if k not in out},
+            "movers": {**movers, "groups": groups, "least": moves}, "still": still,
+            "least": min(said.get("least") or 0, moves + len(still)),
+            "ask": [w for w in said.get("ask") or () if w["line"] not in out]}
 
 
 def _heard(x: Optional[Mapping[str, Any]]) -> Optional[Heard]:

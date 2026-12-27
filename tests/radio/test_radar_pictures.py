@@ -248,3 +248,36 @@ def test_no_value_from_the_air_stops_a_picture(name):
       }
       return bad.slice(0, 5);""", name=name, views=VIEWS, pulses=PULSES)
     assert out == []
+
+
+# --- lines that nobody watches ------------------------------------------------------------------------
+def test_who_does_not_count_any_more_fades_and_never_moves_again():
+    out = drawn("""
+      const v = watched => ({ watch: { rings: [1, 2, 3], only: !watched }, map: { points: [point("lamp", .8, 0, { watched, used: watched }), point("tv", -.5, .2)] } });
+      return ["sonar", "room"].map(name => {
+        const s = place(name, v(true)), waves = { waves: steady(100, [.9, 0]), clouds: [D.cloud] };
+        s.pulse(waves); for (let i = 0; i < 60; i++) s.go();
+        const lamp = s.scene.all[0], out = [[lamp.here, lamp.glow > .8, s.scene.trail.length > 0]];
+        s.scene.view(v(false)); s.pulse({ waves: steady(100, [null, 0]), chain: { lamp: [90, 99, null, 0, 9, 1], tv: [0, 1, null, 0, 9, 1] } });
+        s.go(); out.push([lamp.here > .9, s.scene.lively()]);                 // it does not vanish with a jump
+        for (let i = 0; i < 90; i++) s.go();
+        s.pulse({ waves: steady(101, [.9, 0]), chain: { lamp: [90, 99, null, 0, 9, 50], tv: [0, 1, null, 0, 9, 2] } }); s.go();
+        out.push([lamp.here < .02, lamp.glow < .01, s.scene.points.length, s.scene.trail.length, s.scene.disturbed().length, s.scene.lights.every(l => l.p.key === "tv")]);
+        const drawn = () => { clear(); s.go(); return (count.arc || 0); }, faint = drawn(); s.scene.faint = false; const hidden = drawn();
+        out.push([faint - hidden, s.p.at(...s.scene.all[0].spot) === null]);      // its sign, no line; it cannot be asked
+        return out; });""", cloud=CLOUD)
+    for before, after, later, sign in out:
+        assert before == [1, True, True] and after == [True, True]
+        assert later == [True, True, 1, 0, 0, True] and sign == [1, True]
+
+
+def test_who_chooses_can_point_at_everybody_and_sees_a_tick():
+    out = drawn("""
+      const s = place("sonar", { map: { points: [point("lamp", .8, 0, { watched: false, used: false }), point("tv", -.5, .2), point("fan", 0, .6, { on: false, watched: false, used: false })] } });
+      s.pulse({ waves: steady(9, [null, .1, null]) }); s.go();
+      const at = k => { const p = s.scene.all[k]; return s.p.at(p.spot[0], p.spot[1]); }, key = p => p && p.key;
+      const before = [0, 1, 2].map(k => key(at(k)));
+      s.scene.picks = {}; clear(); s.go(); const rings = count.arc;
+      s.scene.picks = { lamp: true }; clear(); s.go();
+      return [before, [0, 1, 2].map(k => key(at(k))), count.arc - rings];""")
+    assert out == [[None, "tv", None], ["lamp", "tv", None], 1], "who was left out by hand stays out"

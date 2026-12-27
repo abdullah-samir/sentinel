@@ -17,7 +17,7 @@ import logging
 import math
 from collections import Counter, deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -143,6 +143,7 @@ def goes_on(s: Stream, hz: float, seconds: float) -> float:
 class Mind:
     def __init__(self) -> None:
         self.watches: Dict[str, Watch] = {}
+        self.aside: FrozenSet[str] = frozenset()                   # see Chain
         self._moved: Dict[str, float] = {}                         # when each line moved last
         self._walked: Dict[str, Deque[float]] = {}                 # ... as quickly as a person
         self._sat: Deque[Tuple[float, Breath]] = deque(maxlen=20)   # found while nothing moved
@@ -179,7 +180,7 @@ class Mind:
     def _doubted(self, streams: Mapping[str, Stream], said: Movement) -> Movement:
         """What a line says that is restless in calm times, too, counts only when it is far more
         than that."""
-        for key in [k for k in self.watches if k not in streams]:
+        for key in [k for k in self.watches if k not in streams and k not in self.aside]:
             del self.watches[key]
         lines, doubted = dict(said.lines), set()
         for key, m in said.lines.items():
@@ -317,6 +318,7 @@ class Chain:
     def __init__(self) -> None:
         self.lines: Dict[str, Dict[str, Any]] = {}
         self.asked = ""                    # the line of which somebody wants to see the inside
+        self.aside: FrozenSet[str] = frozenset()   # lines that nobody watches: known, but silent
         self._told: set = set()
         self._begin()
 
@@ -349,14 +351,15 @@ class Chain:
         if now < self._now - NEW_CLOCK_S:
             self._begin()
         self._now = now
-        self.whose.who = self.lines
+        self.whose.who, self.whose.aside = self.lines, self.aside
         rows = self._try("whose", [r for r in rows if r.how != NAMELESS and r.line != PI],
                          self.whose.sort, rows, now, self.front.gains.believed)
         for key in self.whose.leave():
             self.front.forget(key)
         self.heard.update(r.line for r in rows)
         self._try("front", None, self.front.add, rows)
-        streams = self._try("front", {}, self.front.streams, now)
+        known = self._try("front", {}, self.front.streams, now)
+        streams, self.mind.aside = {k: s for k, s in known.items() if k not in self.aside}, self.aside
         movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \
             if self.movers else Movement()
         breaths = self._try("still", [], self.still.look, now, streams, movement) \
@@ -364,7 +367,7 @@ class Chain:
         said = self.mind.put(now, streams, movement, breaths)
         for key, line in said["lines"].items():
             line["heard"] = self.heard[key]
-        said["prints"] = self._try("prints", {}, self._look_like, now, streams)
+        said["prints"] = self._try("prints", {}, self._look_like, now, known)
         if self.whose.works(now):
             said["whose"] = self._try("whose", None, self.whose.answer)
         if self.asked:

@@ -1,7 +1,7 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    The page Radar (templates/radar.html): its words, the facts beside the picture and the buttons. The
    picture is in show.js and what it names, looking back in time.js, "How it calculates" in inside.js, the
-   lists in list.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
+   lists in list.js, which lines count in choose.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
    Each of them works without the others.
 
    Whether it is off or runs comes from the view; what it says about movement only
@@ -26,6 +26,7 @@
   }
   function count(x) { return typeof x === "number" && x % 1 === 0 && x >= 0 && x < 10000 ? x : 0; }
   function wordsOf(x) { return typeof x === "string" ? x : ""; }
+  function watch() { return v.watch && typeof v.watch === "object" ? v.watch : {}; }                     /* which lines count */
   /* exactly 60 numbers from 0 to `top` or null, the newest last */
   function sixty(list, top) {
     var out = (Array.isArray(list) ? list : []).slice(-60).map(function (x) {
@@ -91,7 +92,8 @@
   var b_ = null, told = 0;
   function facts(now, to) {
     var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
-    R.text(f.where, wordsOf(v.where) || (now === "moving" ? words.somewhere : words.nowhere));
+    var w = watch();
+    R.text(f.where, wordsOf(v.where) || (now === "moving" ? words.somewhere : wordsOf(w.none) ? words.nowhere_none : count(w.on) < count(w.of) ? words.nowhere_part : words.nowhere));
     R.text(f.many, many());
     say(f.why, v.why); say(f.still, v.still_say); show(f["still-name"], wordsOf(v.still_say));
     say(f.turning, v.turning_say); say(f.chain, v.signals && v.signals.say);
@@ -113,6 +115,7 @@
     drawn = [v, is];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
     var now = !p ? "reading" : p.now === "unsure" && wordsOf(v.disturbed) ? "disturbed" : p.now !== "moving" ? still && !wordsOf(v.disturbed) ? "breath" : p.now : p.much === true ? "much" : "little";
+    if (p && !wordsOf(v.disturbed) && has(["begins", "still", "unsure"], p.now) && wordsOf(watch().none)) now = "nothing";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
     show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs);
@@ -128,8 +131,9 @@
     if (runs) {
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
-      R.text(f.word, words.tile[now][0]);
-      R.text(f.small, now === "still" && ago === null ? words.never : now === "paused" ? paused() :
+      var quiet = now === "still" ? wordsOf(watch().quiet) : "";                  /* never of the whole place when only some lines count */
+      R.text(f.word, quiet || words.tile[now][0]); f.tile.classList.toggle("is-part", !!quiet);
+      R.text(f.small, now === "still" && ago === null ? quiet ? words.never_part : words.never : now === "paused" ? paused() :
         fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts), r: still ? Math.round(still.rate) : 0 }) +
         (moves && words.speed[p.speed] ? ", " + words.speed[p.speed] : ""));
       f.tile.classList.toggle("is-moving", moves);

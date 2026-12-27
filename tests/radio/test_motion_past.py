@@ -55,6 +55,17 @@ def test_what_happened_joins_what_belongs_together_and_names_the_lines_that_trem
     assert len(past.events()) == EVENTS
 
 
+def test_a_movement_does_not_go_on_when_other_lines_were_chosen():
+    past = Past()
+    past.cut()                                             # nothing has happened yet
+    moving(past, range(5), {"a": .9})
+    assert past.events()[0]["on"]
+    past.cut()
+    assert not past.events()[0]["on"]
+    moving(past, [5, 6], {"b": .9})
+    assert [(e["on"], e["lines"]) for e in past.events()] == [(True, ["b"]), (False, ["a"])]
+
+
 def test_the_part_tells_the_page_what_was_and_forgets_it_with_off(tmp_path):
     lab = sw.world(tmp_path, "room", seed=3)
     lab.signals.says = invented

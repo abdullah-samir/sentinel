@@ -23,13 +23,14 @@
            "still": ["Quiet now", "last movement {t} ago"], "moving": ["Movement now", ""],
            "little": ["Movement now", "a little, for {l}"], "much": ["Movement now", "much, for {l}"],
            "unsure": ["Cannot tell", "no clear answer yet"], "disturbed": ["Disturbed", "it cannot tell until that is over"], "paused": ["Paused", "it goes on by itself"],
+           "nothing": ["No line is left", "nothing is watched now"],
            "breath": ["Somebody keeps still", "about {r} breaths a minute"]},
   "speed": {"slow": "slowly", "walk": "walking", "quick": "quickly"},
-  "never": "none noticed since it was switched on",
+  "never": "none noticed since it was switched on", "never_part": "no movement noticed on them",
   "fitted": "Fitted to this place.", "rough": "Rough so far: it still fits itself to this place.",
   "moving": "Your hand counts too, if you are beside the box.",
   "long": "Not true? Then a fan may be running, or the box was moved: begin anew.",
-  "nowhere": "No line is disturbed now.", "somewhere": "Not clear where.",
+  "nowhere": "No line is disturbed now.", "nowhere_part": "No line that you watch is disturbed now.", "nowhere_none": "No line is watched now.", "somewhere": "Not clear where.",
   "count": "Nothing to count now.",
   "who": "{using} of {found} devices", "who_1": "1 device", "who_wait": ", {n} wait for their turn", "who_none": "Only the line to {to}.",
   "hour": {"some": "Movement in {m} of the {of} minutes it measured.",
@@ -38,8 +39,8 @@
            "none_1": "No movement noticed in the 1 minute it measured.",
            "gap": "Not measured for {gap} minutes.", "gap_1": "Not measured for 1 minute.",
            "nothing": "No minute with an answer in the last hour."},
-  "caption": {"sonar": "Every light that runs to the box is a radio wave that has arrived. A line that trembles is disturbed: something moves near it. The green fog is a hint around such lines, not a place and not a person. The rings are strength, not metres.",
-              "room": "The same place, seen from the side. Drag to turn it. Where a line is disturbed, it trembles and the floor below it rises. The green fog is a hint around such lines, not a place and not a person. The rings are strength, not metres.",
+  "caption": {"sonar": "Every light that runs to the box is a radio wave that has arrived. A line that trembles is disturbed: something moves near it. The green fog is a hint around such lines, not a place and not a person.",
+              "room": "The same place, seen from the side. Drag to turn it. Where a line is disturbed, it trembles and the floor below it rises. The green fog is a hint around such lines, not a place and not a person.",
               "waves": "Every line is one measurement of the radio waves, ten in a second, the newest at the top. In a still room they all look alike. What moves bends them, and that shines green.",
               "lanes": "One lane for each device, the newest at the top. A thin lane is calm, a wide green one is disturbed: something moves near the way to this device.",
               "round": "Each curve is one device: the further out, the stronger the box hears it in this direction. Behind your back it gets weak, and that tells where the device stands.",
@@ -52,6 +53,7 @@
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
              "carried": "It seems to be carried.", "unknown": "Its direction is not known.",
              "rate": "{n} waves a second.", "rate_1": "About one wave a second."},
+  "choice": {"hand": "{n} left out by hand.", "only": "Watch only these ({n})", "hide": "Hide the others", "show": "Show the others"},
   "rest": "The radar is off",
   "sure": {"moving": "{n} of {of} lines tremble", "together": "Only all {of} lines together show it, none by itself", "still": "All {of} lines are calm", "one": "The only line is calm", "none": "No line is measured now",
            "learns": "It knows {n} % of the noise here", "waves": "{n} waves a second"},
@@ -64,8 +66,8 @@
   "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
   "list": {"kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network"},
            "ring": {"1": "near", "2": "middle", "3": "far"},
-           "device": {"off": "left out", "waits": "waits for its turn", "carried": "being carried"},
-           "devices": "All devices ({n})", "off": "Leave out", "use": "Use again", "more": " and {n} more",
+           "device": {"off": "left out", "out": "not watched", "waits": "waits for its turn", "carried": "being carried"},
+           "devices": "All devices ({n})", "off": "Leave out", "use": "Use again", "pick": "Choose", "picked": "Chosen", "more": " and {n} more",
            "strip": "movement in {m} of {of} minutes", "calm": "all lines calm", "gap": "not measured",
            "pointing": "Point at a minute to read it."},
   "guide": {"close": "Close", "stop": "Stop",
@@ -94,7 +96,8 @@
 
 {% set now = v.now if v.now is string and v.now in ("begins", "still", "moving", "unsure", "paused") else "off" %}
 {% set runs = now != "off" %}
-{% set shown = "disturbed" if now == "unsure" and v.disturbed is string and v.disturbed else now %}
+{% set w = v.watch if runs and v.watch is mapping else {} %}
+{% set shown = "disturbed" if now == "unsure" and v.disturbed is string and v.disturbed else "nothing" if now in ("begins", "still", "unsure") and w.none is string and w.none else now %}
 {% set can = not runs and v.can is true %}
 {% set place = v.place if not runs and v.place is string else "" %}
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
@@ -130,6 +133,22 @@
 
 
 <div class="rd-view" data-mo="view">
+  {# --- which lines count (js/radar/choose.js) ---------------------------------------------- #}
+  {% set hand = count(w.hand) | int %}{% set part = count(w.on) | int < count(w.of) | int %}
+  <div class="rd-choice{{ ' is-part' if part }}{{ ' is-only' if w.only is true }}" data-mo="choice"{{ " hidden" if not w }}>
+    <span class="rd-rings" data-mo="rings" role="group" aria-label="Which rings are watched">
+      {%- for name in ("Near", "Middle", "Far") %}<button type="button" class="rd-tab" data-ring="{{ loop.index }}" aria-pressed="{{ "true" if w.only is not true and w.rings is sequence and loop.index in w.rings else "false" }}" disabled>{{ name }}</button>{% endfor -%}
+    </span>
+    <button type="button" class="btn sm" data-mo="choose" aria-pressed="false" disabled>Choose lines</button>
+    <p class="rd-watching"><b data-mo="watching" aria-live="polite">{{ w.say if w.say is string }}</b> <span>Near and far are strength, not metres.</span></p>
+    <span class="rd-hand" data-mo="hand"{{ " hidden" if not hand }}><span data-mo="hand-words">{{ words.choice.hand | replace("{n}", hand) if hand }}</span> <button type="button" class="btn sm" data-mo="hand-go" disabled>Use them again</button></span>
+    <button type="button" class="btn sm" data-mo="others"{{ " hidden" if not part }} disabled>{{ words.choice.hide }}</button>
+    <button type="button" class="btn sm" data-mo="all"{{ " hidden" if w.every is true or not w }} disabled>All lines again</button>
+  </div>
+  <div class="rd-pick" data-mo="pickbar" role="group" aria-label="Choose lines" hidden>
+    <span>Tap devices in the picture or in the list below.</span>
+    <button type="button" class="btn primary" data-mo="pick-go">Watch only these</button><button type="button" class="btn" data-mo="pick-end">Cancel</button>
+  </div>
   {# --- the picture (js/radar/show.js, disc.js, waves.js) --------------------------------- #}
   <div class="rd-picture" data-mo="pictures" hidden>
     <div class="rd-stage" data-mo="stage">
@@ -169,9 +188,10 @@
 
   {# --- beside it: the word, and what is known ---------------------------------------------- #}
   <div class="rd-side" data-mo="top" data-words='{{ words | tojson }}'{{ " hidden" if not runs }}>
-    <div class="mo-tile{{ ' is-moving' if now == 'moving' }}" data-mo="tile" tabindex="-1">
-      <b class="r-big" data-mo="word" aria-live="polite">{{ words.tile[shown][0] if runs }}</b>
-      <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[shown][1] if now == "unsure" else "when this page was loaded" }}</span>
+    {% set quiet = w.quiet if shown == "still" and w.quiet is string else "" %}
+    <div class="mo-tile{{ ' is-moving' if now == 'moving' }}{{ ' is-part' if quiet }}" data-mo="tile" tabindex="-1">
+      <b class="r-big" data-mo="word" aria-live="polite">{{ (quiet or words.tile[shown][0]) if runs }}</b>
+      <span class="mo-small" data-mo="small">{{ (v.headline.removeprefix("Paused ") if v.headline is string and v.headline and v.headline != "Paused" else words.tile.paused[1]) if now == "paused" else words.tile[shown][1] if now == "unsure" or shown == "nothing" else "when this page was loaded" }}</span>
       <span class="mo-odd" data-mo="disturbed"{{ " hidden" if not (v.disturbed is string and v.disturbed) }}>{{ v.disturbed if v.disturbed is string }}</span>
     </div>
     <div class="mo-tile rd-then" data-mo="then" hidden><b class="r-big" data-mo="then-word"></b><span class="mo-small" data-mo="then-when"></span><span class="mo-say" data-mo="then-lines"></span></div>
@@ -201,7 +221,7 @@
     <div class="mo-side" data-mo="side">
     <p class="mo-say" data-mo="why"{{ " hidden" if not (runs and v.why is string and v.why) }}>{{ v.why if runs and v.why is string }}</p>
     <dl class="mo-facts">
-      <dt>Where</dt><dd data-mo="where">{% if v.where is string and v.where %}{{ v.where }}{% else %}{{ words.somewhere if now == "moving" else words.nowhere }}{% endif %}</dd>
+      <dt>Where</dt><dd data-mo="where">{% if v.where is string and v.where %}{{ v.where }}{% else %}{{ words.somewhere if now == "moving" else words.nowhere_none if w.none is string and w.none else words.nowhere_part if part else words.nowhere }}{% endif %}</dd>
       <dt>How many</dt><dd><span class="rd-people" data-mo="people" aria-hidden="true"></span><span data-mo="many">
         {%- if v.people is mapping and v.people.say is string and v.people.say %}{{ v.people.say }}{{ ", " ~ v.people.right if v.people.right is string and v.people.right }}
         {%- elif v.many is string and v.many %}{{ v.many }}

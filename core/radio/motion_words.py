@@ -136,6 +136,7 @@ SIGNALS = {
     "cannot": "The part that listens for breath does not run on this box. The rest works without "
               "it."}
 NO_BREATH = "No breathing found near the lines. Somebody may still be there."
+NO_BREATH_WATCHED = "No breathing found near the lines you watch. Somebody may still be there."
 
 
 def keeps_still(rate: float, near: Line) -> str:
@@ -190,6 +191,36 @@ def tested(trial: Trial) -> str:
     """"Right in 9 of 10 in the empty room, in 10 of 10 while somebody walked."""
     said = [f"in {r} of {n} {TESTED[what]}" for what, (r, n) in trial.results.items()]
     return f"Right {', '.join(said)}." if said else ""
+
+
+# --- the choice of lines -----------------------------------------------------------------------
+NO_CHOICE = "That is no choice of lines."
+NOTHING_LEFT = "No line is left"
+CHOOSE_ONE = "Choose at least one."
+NOT_HEARD = "What you chose is not heard now. It counts again as soon as it is."
+OTHER_LINES = "The examples were made with other lines. Watch those again, or forget the examples."
+
+
+def watching(on: int, of: int) -> str:
+    return f"Watching all {of} lines" if on == of and of != 1 else \
+        f"Watching {on} of {of} line{'s' * (of != 1)}"
+
+
+def quiet_on(measured: int, watched: int) -> str:
+    """Never "Quiet now" when somebody watches only a part of the place."""
+    if watched == 1:
+        return "Quiet on the line you watch"
+    if measured < watched:
+        return f"Quiet on {measured} of the {watched} lines you watch"
+    return f"Quiet on the {watched} lines you watch"
+
+
+def chosen(on: int, of: int, hand: int, none: str) -> str:
+    """The answer to a choice. ``hand``: so many are left out by hand and stay so."""
+    if none:
+        return f"{NOTHING_LEFT}. {none}"
+    more = f" {hand} {'is' if hand == 1 else 'are'} left out by hand." if hand else ""
+    return f"{watching(on, of)}.{more}"
 
 
 def side(angle: float) -> str:

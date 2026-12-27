@@ -13,7 +13,7 @@ from tests.radio.simworlds import people, world
 VIEW = {"now", "can", "ended", "to", "hour", "place", "pinging", "fitted", "hint", "disturbed",
         "map", "looked", "beside", "lines", "found", "using", "waits", "helping", "where",
         "places", "least", "people", "carried", "round", "teach", "exam", "many", "still",
-        "still_say", "turning", "turning_say", "speed", "signals", "test"}
+        "still_say", "turning", "turning_say", "speed", "signals", "test", "watch"}
 PULSE = {"now", "lasts", "much", "moved", "series", "waves", "beam", "cloud", "clouds", "trail",
          "moves", "shape", "round", "teach", "still", "speed", "chain", "asks", "inside", "prints", "whose", "test"}
 BASE = {"state", "why", "headline", "level", "at"}

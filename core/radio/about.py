@@ -179,6 +179,9 @@ ABOUT: Dict[str, About] = {
          "can be heard joins by itself, on any Wi-Fi. The first answer comes within seconds.",
          "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
          "picture knows left and right.",
+         "Watch only a part of the place if you want: switch Near, Middle or Far off, or press "
+         "\"Choose lines\" and tap the devices. Who does not count is neither asked nor shown as "
+         "movement, and his pings go to the others.",
          "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
          "beside a line for one to two minutes: perhaps it finds your breath.",
          "Press \"Test it\" to see how often it is right here: the box says what to do, a minute or "

@@ -20,6 +20,12 @@ how it works, what it does to your network, and what is proven. The short versio
    Nothing is learned from it, and nothing needs it.
 6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 
+**Which lines count** you choose above the picture: switch *Near*, *Middle* or *Far* off (strength, not
+metres), or press *Choose lines*, tap devices and *Watch only these*. Everybody else is out at once: not
+asked, in no answer, only a faint sign in the picture; but he stays known, so nothing begins anew when he is
+back. Single lines beat the rings, and who was left out by hand stays out. The box keeps the choice for each
+network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
+
 **Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
 
 It stays on until you switch it off. A scan, *Find it* and the *Reach test* only pause it. It never
@@ -112,6 +118,9 @@ at even times the hum of a lamp would look like something slow. After every paus
   around the router, two a second, to learn its address. Whom it must leave alone it leaves out, by both
   addresses. If only his hardware address is in the settings and nobody knows where he is, it does not
   ask through at all. So write down both.
+- Who does not count by the choice of lines is not asked, and the others get his share, up to 20 a second
+  each (30 to 90 where the calculation wants more). Only when the rings decide and nobody knows yet how strong
+  a device is, it gets one a second for at most 20 seconds, then a pause of two minutes.
 - Devices of other networks are only listened to.
 
 ## Privacy
@@ -119,7 +128,8 @@ at even times the hum of a lamp would look like something slow. After every paus
 What it sees, also the last ten minutes and the list of what happened, is in memory only and gone when it
 is switched off. Kept are the examples of *Teach*
 (`motion-teach.json`): numbers without a time, and the strengths by which it knows that the box still
-stands there. *Forget* deletes them. Nobody's breath is written down: it is the last minute, in memory. A
+stands there. *Forget* deletes them. Kept is also which lines you chose (`motion-watch.json`), with the
+addresses of these devices of your own network. Nobody's breath is written down: it is the last minute, in memory. A
 read-only dashboard shows only whether it is on. A pet or somebody behind the wall counts too. It is no
 alarm system.
 Tell the people there that it is on.

@@ -1,12 +1,12 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    Two lists of the page Radar: "Last hour", with a strip for each line to a device, and all the
-   devices, each with a switch. Both say in words and lengths what the pictures show with light. */
+   devices, each with a switch; while somebody chooses lines, a tap on a row chooses it. Both say in words and lengths what the pictures show with light. */
 (function () {
   "use strict";
   var R = window.Radio, D = window.RadarDraw;
   if (!R) return;
   var SVG = "http://www.w3.org/2000/svg", LIMIT = 1 / 3;
-  var el, f = {}, words, v = {}, strips = {}, rows = {}, last = 0;
+  var el, f = {}, words, v = {}, strips = {}, rows = {}, last = 0, picks = null;          /* picks: while somebody chooses lines (choose.js) */
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function path(e, d) { if (e.getAttribute("d") !== d) e.setAttribute("d", d); }
@@ -68,7 +68,10 @@
   function row(key) {
     var li = R.make("li"), name = R.make("b"), about = R.make("span", "mo-dev-about"), meter = R.make("span", "mo-meter"), fill = R.make("i"), b = R.make("button", "btn sm");
     b.type = "button"; meter.setAttribute("aria-hidden", "true"); meter.appendChild(fill);
+    function pick() { if (rows[key].on) el.dispatchEvent(new CustomEvent("pick", { detail: String(key) })); }
+    li.addEventListener("click", function (e) { if (picks && !b.contains(e.target)) pick(); });
     b.addEventListener("click", function () {
+      if (picks) { pick(); return; }
       b.disabled = true;
       R.ask("motion", "device", { key: key, on: !rows[key].on }).then(function () { b.disabled = false; });
     });
@@ -83,11 +86,12 @@
       var key = String(p.key), r = rows[key] = rows[key] || row(p.key), ring = { near: 1, middle: 2, far: 3 }[p.ring] || p.ring;
       keep[key] = true; r.on = p.on !== false; r.at = i;
       R.text(r.name, nameOf(p));
-      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], p.near ? "near " + p.near : "", !r.on ? words.device.off : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
+      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], p.near ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
         .filter(Boolean).join(", "));
-      var look = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (r.on ? "" : " is-off");
+      var look = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (picks ? picks[key] && r.on ? " is-picked" : "" : r.on && p.watched !== false ? "" : " is-off");
       if (r.li.className !== look) r.li.className = look;
-      R.text(r.button, r.on ? words.off : words.use); r.button.hidden = p.kind === "router";
+      R.text(r.button, picks ? picks[key] && r.on ? words.picked : words.pick : r.on ? words.off : words.use); r.button.hidden = picks ? !r.on : p.kind === "router";
+      if (picks) r.button.setAttribute("aria-pressed", String(!!picks[key])); else if (r.button.getAttribute("aria-pressed")) r.button.removeAttribute("aria-pressed");
       if (r.li.parentNode !== f.devices || r.li.previousSibling !== before) f.devices.insertBefore(r.li, before ? before.nextSibling : f.devices.firstChild);
       before = r.li;
     });
@@ -108,6 +112,11 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.strips) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).list;
+      el.addEventListener("choosing", function (e) {
+        picks = e.detail.picks; f.list.classList.toggle("is-choosing", !!picks);
+        if (picks) f.list.open = true;
+        devices();
+      });
       f.list.addEventListener("toggle", devices); el.addEventListener("hours", hours);
       f.hours.addEventListener("pointermove", pointed); f.hours.addEventListener("pointerdown", pointed); f.hours.addEventListener("pointerleave", left);
     },

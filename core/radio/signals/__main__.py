@@ -45,6 +45,8 @@ def run(source: int, sink: int) -> int:
                 else:
                     chain.who(got.get("who"))
                     chain.pings(got)
+                    if isinstance(got.get("aside"), list):
+                        chain.aside = frozenset(got["aside"])
                     if isinstance(got.get("inside"), str):
                         chain.asked = got["inside"]
         if time.monotonic() < due:

@@ -160,15 +160,16 @@ measured spots count.
 
 ### Movement radar
 
-An experiment. A moving body changes the shape of the radio waves that arrive from the devices around. The
-board measures that for everybody on its channel: every device is a line from the box, and where lines
-tremble, something moves. Its page is **Radar** (`/radar`). Switch it on, on any Wi-Fi, and walk about:
-within seconds it says *Movement now*, and over whose lines. It stays on until you switch it off; a scan
-pauses it. With the newest addition it also finds, by itself, who keeps still (by his breath), and a fan, and
-it hears receipts without a name: the Pi knows each sender by his pattern in the waves, in memory only.
+An experiment. A moving body changes the shape of the radio waves that arrive from the devices around. The board
+measures that for everybody on its channel: every device is a line from the box, and where lines tremble,
+something moves. Its page is **Radar** (`/radar`). Switch it on, on any Wi-Fi, and walk about: within seconds it
+says *Movement now*, and over whose lines. It stays on until you switch it off; a scan pauses it. The newest
+addition also finds who keeps still (by his breath), and a fan, and hears receipts without a name: the Pi knows
+each sender by his pattern in the waves, in memory only. You choose which lines count: the rings Near, Middle
+and Far (strength, not metres), or single devices.
 
-It is no alarm system. A cloud is where waves change, not a person. Who keeps still is found only now and
-then, two who walk look like one, a pet counts too. Tell the people there that it is on. All the rest:
+It is no alarm system. A cloud is where waves change, not a person. Who keeps still is found only now and then,
+two who walk look like one, a pet counts too. Tell the people there that it is on. More:
 [`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
 
 ## How warm the board is
@@ -235,7 +236,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `ears.json` | how strong each ear usually hears, the last checks | no |
 | `jam.json` | what is usual at each place, disturbances | no |
 | `reach.json` | the last 20 walks | no |
-| `motion-teach.json` | the examples of the radar's *Teach* | no |
+| `motion-teach.json`, `motion-watch.json` | the examples of the radar's *Teach*; which lines it watches | no |
 | `points.json` | the access points of your own network | no |
 | `notices.json` | which messages wait or were sent | no |
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
@@ -250,7 +251,7 @@ in 6 hours, who belongs here in a day. A model of your own is `data/models/air.j
 - An unknown device on your Wi-Fi is shown with its address, so that you can compare it. No contents
   are recorded, and no password is tried.
 - What the movement radar sees is written down nowhere, only the examples of *Teach*, as numbers
-  without a time. A read-only dashboard shows only whether it is on.
+  without a time, and which of your devices you chose to watch. A read-only dashboard shows only whether it is on.
 - Whoever can sign in to the dashboard sees who is on your Wi-Fi now and where your devices stand.
 
 ## Not proven

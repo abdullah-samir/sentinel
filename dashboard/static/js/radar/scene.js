@@ -36,9 +36,10 @@ window.RadarScene = (function () {
   }
 
   return function () {
-    var past = D.past(), byKey = {}, spare = {}, was = 0, fresh = false, chain = null, trailed = 0;
-    /* `all` has also those that somebody switched off; the pictures show `points` */
-    var me = { all: [], points: [], clouds: [], trail: [], lights: [], looked: false, beside: false, head: 0, past: past, flight: FLIGHT,
+    var past = D.past(), byKey = {}, spare = {}, was = 0, fresh = false, chain = null, trailed = 0, counted = "";
+    /* `points` are the devices that count; `all` has also those that nobody watches: with `faint` the
+       disc shows them, too, and while somebody chooses lines, `picks` has the chosen ones */
+    var me = { all: [], points: [], picks: null, faint: true, clouds: [], trail: [], lights: [], looked: false, beside: false, head: 0, past: past, flight: FLIGHT,
                round: null, every: 1, rate: 0, back: null, tape: null, warm: {} };
 
     me.view = function (v) {
@@ -55,19 +56,21 @@ window.RadarScene = (function () {
         if (!p || typeof p !== "object") return null;
         var key = String(p.key), to = placed(p, i), old = byKey[key];
         var q = old || { key: key, x: to[0], y: to[1], lit: -1e9, doubt: 0, anywhere: false, share: null, glow: 0, beam: 0, asked: 0, near_: 0, path: [],
-                         print: "", rate: 0, sure: 0, machine: false, heard: null, count: 0, swell: 0, swing: null };
+                         print: "", rate: 0, sure: 0, machine: false, heard: null, count: 0, swell: 0, swing: null, here: p.on !== false && p.watched !== false ? 1 : 0 };
         q.at = i; q.goal = q.held || q.walks && !q.anywhere ? q.goal : to;
         q.name = String(p.name || "");
         q.known = p.known === true || p.known === undefined && (p.how === "round" || p.how === "hand");
         q.kind = KINDS.indexOf(p.kind) < 0 ? "fixed" : p.kind;
-        q.ring = ringOf(p); q.used = p.used !== false; q.on = p.on !== false;
+        q.ring = ringOf(p); q.used = p.used !== false; q.hand = p.on === false; q.on = !q.hand && p.watched !== false;
         q.carried = p.carried === true; q.near = String(p.near || "");
         known[key] = q;
         return q;
       }).filter(function (q) { return q; });
       me.points = me.all.filter(function (q) { return q.on; });
-      byKey = known;
+      byKey = known; choice(JSON.stringify(v.watch ? [v.watch.rings, v.watch.only, v.watch.hand, v.watch.only && me.points.length] : 0));
     };
+    /* Somebody has chosen other lines: where the cloud was before says nothing of these */
+    function choice(now) { if (now !== counted) { counted = now; me.trail = []; } }
     /* How busy a line was in the last hour, 0 to 1: the mean of its minutes; null: never measured */
     function busy(hour) {
       var of = 0, sum = 0;
@@ -155,9 +158,10 @@ window.RadarScene = (function () {
       var gone = Math.max(0, Math.min(500, t - was));
       if (D.still()) gone = 1e6;                 /* less motion: at once where it belongs */
       was = t; me.now = t; me.head = past.head(t);
-      me.points.forEach(function (p) {
+      me.all.forEach(function (p) {
+        D.pull(p, "here", p.on ? 1 : 0, gone, 420);                    /* who does not count any more fades away */
         if (!p.held) { D.pull(p, "x", p.goal[0], gone, 700); D.pull(p, "y", p.goal[1], gone, 700); }
-        p.share = me.back !== null ? me.tape.share(p.key, me.back) : !fresh ? null : past.known() ? past.at(me.head, p.at) : p.key in spare ? spare[p.key] : null;
+        p.share = !p.on ? null : me.back !== null ? me.tape.share(p.key, me.back) : !fresh ? null : past.known() ? past.at(me.head, p.at) : p.key in spare ? spare[p.key] : null;
         D.pull(p, "glow", p.share || 0, gone, 220);
         D.pull(p, "near_", p.asked && me.back === null ? 1 : 0, gone, 600);
         D.pull(p, "swell", swell(p, t), gone, 200);
@@ -173,7 +177,7 @@ window.RadarScene = (function () {
       while (me.clouds.length && me.clouds[me.clouds.length - 1].heat < .01 && !me.clouds[me.clouds.length - 1].goal.heat) me.clouds.pop();
       if (t - trailed > EACH) {
         trailed = t; me.trail = me.trail.filter(function (a) { return t - a[3] < TRAIL; });
-        if (me.back === null) me.clouds.forEach(function (c) { if (c.heat > .12) me.trail.push([c.x, c.y, c.heat, t]); });
+        if (me.back === null) me.clouds.forEach(function (c) { if (c.heat > .12 && c.goal.heat) me.trail.push([c.x, c.y, c.heat, t]); });
       }
       if (me.back === null) me.lights = me.lights.filter(function (l) { return t - l.at < TRAVEL && l.p.on; }); else me.lights = [];
     };
@@ -194,7 +198,7 @@ window.RadarScene = (function () {
     };
     /* Does anything move in the picture, so that it is worth to be drawn with every picture of the screen? */
     me.lively = function () {
-      return me.clouds.length > 0 || !!me.round || me.points.some(function (p) { return p.glow > .12 || p.held; });
+      return me.clouds.length > 0 || !!me.round || me.points.some(function (p) { return p.glow > .12 || p.held; }) || me.all.some(function (p) { return Math.abs(p.here - (p.on ? 1 : 0)) > .02; });
     };
     /* the light of the cloud at a place, 0 to 1 */
     me.fog = function (x, y) {
