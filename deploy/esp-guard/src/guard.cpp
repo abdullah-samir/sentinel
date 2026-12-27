@@ -96,7 +96,7 @@ static_assert(configTICK_RATE_HZ == 1000, "one tick is one millisecond");
 
 namespace {
 
-constexpr uint32_t STACK = 3584;
+constexpr uint32_t STACK = 3456;
 constexpr uint32_t OLD_WAITS_MS = 1000;       // an old write waits for the end of a line of ours:
                                               // 42 ms. Longer only if our task is dead; then it
                                               // goes on, and nobody waits for us again
@@ -919,8 +919,9 @@ void obey(const Command& c, uint32_t now) {
       refused = fuse.strikes ? "crashed" : nullptr;
       if (refused) break;
       hall_ms = now;
-      if (hall) break;                        // only for longer
+      if (hall) { hall->all.loudest = c.loudest; break; }   // only for longer
       if (!open_hall(now)) { refused = "memory"; break; }
+      hall->all.loudest = c.loudest;
       begin_waves();
       break;
     case Verb::WAVES_OFF:

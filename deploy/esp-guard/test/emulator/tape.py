@@ -375,7 +375,14 @@ def misnamed(lines: Iterable[dict]) -> List[str]:
             if shape is None or row[4:6] != gains(shape):
                 bad.append(f"not what the chip has given: {row}")
                 continue
-            named, by = who.get(row[1], [0, "", None, 0]), SENDERS[shape // MOVES]
+            by = SENDERS[shape // MOVES]
+            if row[2] == "n":                  # -1 is access point 0: whose he is, it knows not
+                point = who.get(-1 - row[1], [0, "", None, 0])
+                home = next((d.ap for d in DEVICES if d.mac == by), "")
+                if row[1] >= 0 or not home or point[1] != home or point[0] != point[2]:
+                    bad.append(f"a receipt of {by} without a name stands at {point}")
+                continue
+            named = who.get(row[1], [0, "", None, 0])
             if named[1] != ("" if by == STRANGER else by):
                 bad.append(f"a wave of {by} stands at {named}")
             if (row[2] == "r") > (named[0] == named[2]) or (row[2] == "d" and named[0] == named[2]):

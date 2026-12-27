@@ -27,7 +27,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, Optional, Sequence, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 log = logging.getLogger("sentinel.radio")
 
@@ -37,6 +37,7 @@ HOLDS_S = 3.0                              # a plan that nobody renews
 BEAM_S = .25                               # so long the beam stays at one device
 LATE_S = 1.0                               # no answer after so long: it stays away
 LOOKS = 2.0                                # a second, to addresses of which nobody knows a thing
+TOLD_MAX = 2000                            # answers that are remembered for :meth:`Asker.told`
 
 # The pace.
 EACH_S, MORE, REST_S = 5.0, 15, 30.0       # judged so often; so much more; a rest after a cut
@@ -46,8 +47,10 @@ AWAY, SURE = .02, 50                       # share of answers that may stay away
 USUAL_S = 20.0                             # the first seconds say how quick an answer is here
 SILENT = .5                                # a device that answers less than that is silent
 _ECHO, _REPLY = 8, 0
+_STAMP, _TIME = 35, struct.Struct("@ll")   # SO_TIMESTAMPNS: when the kernel got a packet
 
 Wish = Tuple[str, str, float]              # key, address, pings a second
+Answer = Tuple[str, float, float]          # key, when it was asked, when its answer came
 
 
 def packet(number: int) -> bytes:
@@ -104,6 +107,7 @@ class Round:
         self._next, self._turned = 0.0, -BEAM_S
         self._all = 1 / BEGIN              # seconds between two pings
         self._open: Dict[int, Tuple[str, float]] = {}      # number -> who, when
+        self.told: Deque[Answer] = deque(maxlen=TOLD_MAX)
         self._looks: Deque[str] = deque()
         self._look = 0.0
 
@@ -182,6 +186,7 @@ class Round:
         if row is not None and row.ip == ip:
             del self._open[number]
             row.last.append(1000 * (mono - at))
+            self.told.append((key, at, mono))
             self.sent += 1
 
     def _late(self, mono: float) -> None:
@@ -320,11 +325,24 @@ class Asker:
             row = self._round.rows.get(key)
             return None if row is None or not row.last else 1 - row.away
 
+    def told(self) -> List[Answer]:
+        """Every answer since the last call. Between the question and the answer the device has
+        confirmed the question to its access point: that is how ``signals/whose.py`` finds out
+        whose receipts are whose."""
+        with self._lock:
+            out = list(self._round.told)
+            self._round.told.clear()
+        return out
+
     # --- the thread ---------------------------------------------------------------------
     def _loop(self) -> None:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as line:
                 line.setblocking(False)
+                try:
+                    line.setsockopt(socket.SOL_SOCKET, _STAMP, 1)
+                except OSError:            # then the moment at which this thread gets it
+                    pass
                 number = 0
                 while self._turn(line, number):
                     number = (number + 1) & 0xFFFF
@@ -356,12 +374,24 @@ class Asker:
             if not select.select([line], [], [], left)[0]:
                 return
             try:
-                data, (ip, _port) = line.recvfrom(256)
+                data, extra, _flags, (ip, _port) = line.recvmsg(256, 64)
             except OSError:
                 return
             if len(data) >= 8 and data[0] == _REPLY:
+                now = self._mono() - _waited(extra, time.time())
                 with self._lock:
-                    self._round.answered(struct.unpack_from("!H", data, 6)[0], ip, self._mono())
+                    self._round.answered(struct.unpack_from("!H", data, 6)[0], ip, now)
 
 
-__all__ = ["Asker", "BEGIN", "MOST", "ONE_MAX", "Pace", "Round", "Wish"]
+def _waited(extra: Sequence[Tuple[int, int, bytes]], now: float) -> float:
+    """So many seconds ago the kernel got this packet. This thread may have had to wait for the
+    others of its program."""
+    for level, kind, data in extra:
+        if level == socket.SOL_SOCKET and kind == _STAMP and len(data) >= _TIME.size:
+            whole, part = _TIME.unpack_from(data)
+            late = now - whole - part / 1e9
+            return late if 0 < late < LATE_S else 0.0
+    return 0.0
+
+
+__all__ = ["Answer", "Asker", "BEGIN", "MOST", "ONE_MAX", "Pace", "Round", "Wish"]

@@ -208,8 +208,9 @@ struct Sample {                // one wave sample of somebody whose number is kn
   int8_t iq[2 * CARRIERS];
 };
 // BY_NAME: the frame names its sender. FROM_POINT, FROM_DEVICE: a receipt, which names only its
-// receiver. All receipts are sent in the same way, so they are one group.
-enum : uint8_t { BY_NAME = 0, FROM_POINT = 1, FROM_DEVICE = 2 };
+// receiver. All receipts are sent in the same way, so they are one group. NAMELESS: a receipt for
+// an access point from nobody knows whom; `line` is that access point then.
+enum : uint8_t { BY_NAME = 0, FROM_POINT = 1, FROM_DEVICE = 2, NAMELESS = 3 };
 enum : uint8_t { MORE = 0x80 };                // in Sample::rate
 
 struct Counts {                // they only ever grow, nav_max apart
@@ -338,8 +339,8 @@ struct Crowd {
   uint8_t next, pad;
   uint8_t speeds[ALL_SPEEDS];  // a copy: the constants lie in the flash
   uint8_t beam[LINES];         // 1 to BEAMS: more samples of this line; written by our task
-  uint32_t last_ms[2][LINES];  // the last sample of each line: receipts, others
-  uint32_t beam_ms[2][BEAMS + 1];                             // the same with those in between
+  uint32_t last_ms[3][LINES];  // the last sample of each line: receipts, others, nameless ones
+  uint32_t beam_ms[3][BEAMS + 1];                             // the same with those in between
   Early early[EARLY];
   Slot<Sample> ready[READY];
 
@@ -400,12 +401,14 @@ struct Crowd {
     if (gap < before.air && stamps > -MOST_VOTES) stamps--;
     if (gap < its_air && stamps < MOST_VOTES) stamps++;
   }
+  // Of the nameless ones one in each millisecond for each access point: a busy one cannot take all
+  // the places here. How many of them go out is decided later.
   GUARD_FAST void take(const Early& e, int line, uint8_t gen, uint32_t group, const Rx& r) {
-    tally.named++;
     const uint32_t ms = r.ms;
-    const int sort = (group & 3) == BY_NAME, ray = beam[line];
+    const bool nameless = (group & 3) == NAMELESS;
+    const int sort = nameless ? 2 : (group & 3) == BY_NAME, ray = nameless ? 0 : beam[line];
     uint32_t& last = last_ms[sort][line];
-    const bool more = ms - last < STEP_MS;
+    const bool more = ms - last < (nameless ? 1 : STEP_MS);
     if (more && (!ray || ms - beam_ms[sort][ray] < BEAM_STEP_MS)) return;
     if (!more) last = ms;
     beam_ms[sort][ray] = ms;                  // [0] belongs to all the others, nobody reads it
@@ -938,12 +941,13 @@ class Radio {
   // before came from him and asked for one, and this is it by the time, the receiver of that frame
   // has sent it, whoever he is. Else a device's receipts come from its access point (the frame
   // before may have been too fast to be read here); but not when the device has just talked to
-  // somebody else.
+  // somebody else, and not when it is an access point itself: a repeater can have one address for
+  // both sides, and then its own devices answer it as well.
   GUARD_TINY const uint8_t* sender_of(int sub, const uint8_t* to, uint32_t us) {
     Crowd& w = here(*crowd);
     const bool his = w.before.answer == sub && same(w.before.by, to);
     if (his && w.answers(us, stamps)) { w.tally.answers++; return w.before.to; }
-    const int i = sub == 13 ? find(stations, to) : -1;
+    const int i = sub == 13 && find(points, to) < 0 ? find(stations, to) : -1;
     if (i < 0) return nullptr;
     const Station& s = here(st[i].v);
     if (!(s.flags & BONDED) || (his && !same(w.before.to, s.bssid))) return nullptr;
@@ -976,9 +980,15 @@ class Radio {
       w.tally.met++;
       if (receipt) w.tally.receipts++;
       const uint8_t* m = receipt ? sender_of(sub, b + 4, r.us) : names ? by : nullptr;
+      // An ACK for an access point from nobody knows whom goes to the Pi under the number of that
+      // access point. Not a CTS: with that an access point also reserves the way for itself.
+      const bool nameless = receipt && !m && sub == 13;
+      if (nameless) m = b + 4;
       const int i = m ? number_of(m) : NOBODY;
-      if (i != NOBODY) {
-        const uint32_t how = !receipt ? BY_NAME : i < POINTS ? FROM_POINT : FROM_DEVICE;
+      if (i < (nameless ? POINTS : LINES)) {
+        w.tally.named += !nameless;
+        const uint32_t how = nameless ? NAMELESS : !receipt ? BY_NAME
+                             : i < POINTS ? FROM_POINT : FROM_DEVICE;
         const uint32_t sort = static_cast<uint32_t>(r.speed >= OLD_SPEEDS) << 6 |
                               static_cast<uint32_t>(kind << 4 | (kind == 2 ? 0 : sub));
         const uint32_t group = (key(b + 4) ^ sort) * 2654435761u >> 16;

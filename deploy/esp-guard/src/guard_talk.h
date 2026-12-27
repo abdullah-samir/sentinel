@@ -31,6 +31,8 @@ constexpr uint32_t CALM_MS = 3;               // a raw wave goes out when the ol
                                               // nothing for so long: it often says one thing in
                                               // several pieces, and all of it comes first
 constexpr uint32_t BEAM_MS = 5000;            // `guard beam` lasts so long
+constexpr uint32_t PART_MS = 100;             // receipts that nobody can name are counted in parts
+constexpr uint8_t PART = 15;                  // of a second: so many in each, 150 a second
 
 // The speed of the line: 115,200 baud as always, or four times that for as long as the Pi asks.
 constexpr uint32_t USUAL_BAUD = 115200, FAST_BAUD = 460800;
@@ -161,6 +163,7 @@ struct Command {
   bool named;                                 // a usable address was given
   uint8_t mac[6];
   uint8_t many, line[BEAMS];                  // the numbers of `guard beam`
+  int8_t loudest;                             // of `guard waves on`, without a number INT8_MAX
 };
 
 inline bool read_address(const char* s, int n, uint8_t* mac) {
@@ -192,6 +195,17 @@ inline uint8_t read_lines(const char* s, int n, uint8_t line[BEAMS]) {
   return static_cast<uint8_t>(many);
 }
 
+// "-42": a strength in dBm, else 0.
+inline int8_t read_strength(const char* s, int n) {
+  int value = 0;
+  if (n < 2 || n > 4 || s[0] != '-') return 0;
+  for (int i = 1; i < n; i++) {
+    if (s[i] < '0' || s[i] > '9') return 0;
+    value = value * 10 + s[i] - '0';
+  }
+  return static_cast<int8_t>(value > 127 ? 0 : -value);
+}
+
 // NONE: it begins with guard, but is no command of ours. It is answered all the same.
 inline Command read_command(const char* s, int n) {
   const char* word[5];
@@ -220,8 +234,10 @@ inline Command read_command(const char* s, int n) {
       c.verb = Verb::MOTION;
       c.named = words == 4 && read_address(word[3], size[3], c.mac);
     }
-  } else if (words == 3 && is(1, "waves")) {
-    c.verb = is(2, "on") ? Verb::WAVES : is(2, "off") ? Verb::WAVES_OFF : Verb::NONE;
+  } else if (is(1, "waves")) {
+    c.loudest = words == 3 ? INT8_MAX : words == 4 ? read_strength(word[3], size[3]) : 0;
+    if (is(2, "on") && c.loudest) c.verb = Verb::WAVES;
+    else if (words == 3 && is(2, "off")) c.verb = Verb::WAVES_OFF;
   } else if (words == 3 && is(1, "beam")) {
     c.many = read_lines(word[2], size[2], c.line);
     if (c.many) c.verb = Verb::BEAM;
@@ -1073,6 +1089,8 @@ class Everybody {
   static constexpr int LEAST = 3;             // samples for a score; the Pi wants as many
   static constexpr int RAW_ROWS = 2, ROWS = 40;               // in one line
   static constexpr uint32_t OTHERS = 4;       // of so many raw rows one is not of a beam
+  int8_t loudest;                             // a nameless receipt that is stronger is not wanted:
+                                              // the Pi stands beside us, its own ones are many
 
   void begin(Crowd* c, Shape* for_shapes, int shapes, Sample* for_raws, int raws, uint32_t now) {
     memset(static_cast<void*>(this), 0, sizeof(*this));
@@ -1081,6 +1099,7 @@ class Everybody {
     room = static_cast<uint32_t>(shapes);
     raw = for_raws;
     raw_room = raws;
+    loudest = INT8_MAX;
     drop_raws();
     lines_ms = now;
     how_ms = who_ms = now - WHO_MS;
@@ -1101,9 +1120,11 @@ class Everybody {
     for (; taken != there; taken++) {
       Sample got;
       if (!from->ready[taken % READY].copy(got)) continue;
+      if (nameless(got) && got.rssi > loudest) continue;
       clock.learn((got.ms + ticks_to_up) * 1000, got.us);
       gains |= got.agc | got.fft;
       if (raws) keep(got, now);
+      if (nameless(got)) continue;            // nobody's score
       if (got.rate & MORE) continue;          // the scores are the same with and without a beam
       Shape& s = shape[count % room];
       shape_of(got.iq, s.v);
@@ -1189,7 +1210,7 @@ class Everybody {
   bool raw_due(uint32_t now) {
     int waiting = 0;
     for (int i = 0; i < raw_room; i++) {
-      if (!worth(raw[i], now)) continue;
+      if (!worth(raw[i], now) || !may_go(raw[i], now)) continue;
       if (++waiting == RAW_ROWS || since(now, raw[i].ms) >= RAW_MS) return true;
     }
     return false;
@@ -1206,14 +1227,14 @@ class Everybody {
       if (i < 0) break;
       in[rows] = static_cast<uint8_t>(i);
       const Sample& s = raw[i];
-      turn[s.line] = ++turns;
+      turn[bucket(s)] = ++turns;
       const int32_t us = static_cast<int32_t>(up_us - clock.ours(s.us));
       t.raw(rows ? ",[" : "[");
       t.number(us < 0 ? 0 : us < 999900 ? static_cast<uint32_t>(us + 50) / 100 : 9999);
       t.raw(',');
-      t.number(s.line);
+      t.value(nameless(s) ? -1 - s.line : s.line);
       t.raw(",\"");
-      t.raw("trd"[s.group & 3]);
+      t.raw("trdn"[s.group & 3]);
       t.raw("\",");
       t.value(s.rssi);
       t.raw(',');
@@ -1259,10 +1280,18 @@ class Everybody {
   }
 
   // ---- the raw samples that wait ----
-  // They lie in any order. An empty place has the line NOBODY.
+  // They lie in any order. An empty place has the line NOBODY. The nameless ones wait together, but
+  // they take turns as if each access point had one more line for them.
+  static bool nameless(const Sample& s) { return (s.group & 3) == NAMELESS; }
+  static int bucket(const Sample& s) { return s.line + (nameless(s) ? LINES : 0); }
+  static int queue(const Sample& s) { return nameless(s) ? LINES : s.line; }
+  bool may_go(const Sample& s, uint32_t now) {                // not more than so many in a second
+    if (now - part_ms >= PART_MS) { part_ms = now; part = 0; }
+    return !nameless(s) || part < PART;
+  }
   void drop(Sample& s) {
     if (s.line == NOBODY) return;
-    waits[s.line]--;
+    waits[queue(s)]--;
     s.line = NOBODY;
   }
   void drop_raws() {
@@ -1276,41 +1305,46 @@ class Everybody {
     return false;
   }
   // When there is no place left, the line of which most are waiting gives up its oldest one; a line
-  // with a beam may have four times as many. So nobody can push out the few of a quiet device.
+  // with a beam may have four times as many, and so may all nameless ones together. So nobody can
+  // push out the few of a quiet device.
   void keep(const Sample& got, uint32_t now) {
     if (!counts(got)) return;
     constexpr int EMPTY = 1024;
     int at = -1, most = 0;
     for (int i = 0; i < raw_room && most < EMPTY; i++) {
       const bool there = worth(raw[i], now);
-      const int many = !there ? EMPTY : waits[raw[i].line] * (from->beam[raw[i].line] ? 1 : 4);
+      const bool more = there && (nameless(raw[i]) || from->beam[raw[i].line]);
+      const int many = !there ? EMPTY : waits[queue(raw[i])] * (more ? 1 : 4);
       if (many > most || (many == most && earlier(raw[i].ms, raw[at].ms))) { most = many; at = i; }
     }
     if (at < 0) return;
     drop(raw[at]);
     raw[at] = got;
-    waits[got.line]++;
+    waits[queue(got)]++;
   }
-  // The one that goes out next, -1: none. First those of the beams, but one of four is of somebody
-  // else, so that three beams cannot make all others silent. Among these the line that has waited
-  // longest, and of that line its oldest.
+  // The one that goes out next, -1: none. A nameless one and one with a name in turn, as long as
+  // there are both. Of those with a name first the beams, but one of four is of somebody else, so
+  // that three beams cannot make all others silent. Among these the line that has waited longest,
+  // and of that line its oldest.
   int next_raw(uint32_t now) {
-    int best = -1;
-    bool preferred = false;
-    raw_turn++;
+    int best = -1, first = 0;
     for (int i = 0; i < raw_room; i++) {
       const Sample& s = raw[i];
-      if (!worth(raw[i], now) || (rows && i == in[0])) continue;
-      const bool now_his = !from->beam[s.line] == !(raw_turn % OTHERS);
+      if (!worth(raw[i], now) || !may_go(s, now) || (rows && i == in[0])) continue;
+      const int rank = (nameless(s) != was_nameless ? 2 : 0) +
+                       (!nameless(s) && !from->beam[s.line] == !(raw_turn % OTHERS) ? 1 : 0);
       if (best >= 0) {
         const Sample& b = raw[best];
-        if (preferred != now_his ? preferred
-            : b.line != s.line ? !earlier(turn[s.line], turn[b.line])
+        if (rank != first ? rank < first
+            : bucket(b) != bucket(s) ? !earlier(turn[bucket(s)], turn[bucket(b)])
             : !earlier(s.us, b.us)) continue;
       }
       best = i;
-      preferred = now_his;
+      first = rank;
     }
+    if (best < 0) return best;
+    was_nameless = nameless(raw[best]);
+    if (was_nameless) part++; else raw_turn++;
     return best;
   }
   // Who has this number now? 0: nobody, else something that changes with whatever is told of him.
@@ -1403,8 +1437,11 @@ class Everybody {
   Sample* raw;
   int raw_room, beams;
   uint32_t beam_ms, raw_turn;
-  uint32_t turn[LINES], turns;                // when a raw sample of this line was last told
-  uint8_t waits[LINES];                       // how many of it are waiting
+  uint32_t turn[LINES + POINTS], turns;       // when a raw sample of this line was last told
+  uint32_t part_ms;                           // `part` nameless ones were chosen since then
+  uint8_t part;
+  bool was_nameless;                          // the last one that went out
+  uint8_t waits[LINES + 1];                   // how many of it are waiting
   uint8_t gains;                              // not 0: the chip does say its gains
   Clock clock;
   Told saying[ROWS];                          // what the line of guard_who tells that goes out now

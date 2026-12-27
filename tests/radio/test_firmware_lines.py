@@ -292,6 +292,28 @@ def test_the_raw_waves_come_in_full_rows_with_the_rate_of_their_frames(told):
     assert receipts == {9} and {row[6] for row in rows} >= {9, 11, 13, 19, 23}
 
 
+def test_the_receipts_that_nobody_can_name_come_with_their_access_point(told):
+    said = told[2]
+    points = {n for n, row in _senders(said).items() if row.ap}
+    rows = [row for line in of(protocol.Shapes, said) for row in line.raw.rows]
+    nameless = [row for row in rows if row[1] < 0]
+    assert len(nameless) > 20 and {row[2] for row in nameless} == {"n"}
+    assert {-1 - row[1] for row in nameless} <= points
+    assert "n" not in {row[2] for line in of(protocol.Shapes, said) for row in line.rows}
+
+
+def test_the_pis_own_receipts_can_be_left_away(board):
+    """The Pi stands beside the board: it is heard with -20 dBm, all others with less than -50."""
+    def nameless(limit):
+        lines, said = _asked(board, air.everybody(20), "3000:guard fast", "3500:guard fast",
+                             f"4000:guard waves on{limit}")
+        assert air.misnamed(lines) == []
+        return Counter((row[3] or -99) > -40 for line in of(protocol.Shapes, said)
+                       if 4600 < line.uptime_ms < 15_000 for row in line.raw.rows if row[1] < 0)
+    every, others = nameless(""), nameless(" -40")
+    assert every[True] > 100 and others[True] == 0 and others[False] >= every[False] > 20
+
+
 @pytest.mark.parametrize("ends", STAMPED.values(), ids=STAMPED)
 def test_nor_when_half_of_all_is_not_heard(board, ends):
     for seed in range(4):
@@ -515,6 +537,7 @@ def test_the_board_understands_every_command_of_the_pi(board):
                    protocol.command("motion", "off"): ("MOTION_OFF", ""),
                    protocol.command("own", mac): ("OWN", mac),
                    protocol.command("waves", "on"): ("WAVES", ""),
+                   protocol.command("waves", "on", "-40"): ("WAVES", "-40"),
                    protocol.command("waves", "off"): ("WAVES_OFF", ""),
                    protocol.command("beam", "12,3,87"): ("BEAM", "12,3,87"),
                    cable.COMMANDS[cable.FAST].decode().strip(): ("FAST", ""),
@@ -530,7 +553,9 @@ def test_what_the_pi_refuses_to_send_does_nothing_on_the_board(board):
                  "guard track 02:00:00:00:20", "guard motion on", "guard own off", "guard on now",
                  "guard beam", "guard beam 1,2,3,4", "guard beam 1,", "guard beam ,1",
                  "guard beam x", "guard beam 0001", "guard beam 256", "guard beam -1",
-                 "guard beam 1 2"):
+                 "guard beam 1 2", "guard waves", "guard waves on 40", "guard waves on -",
+                 "guard waves on -0", "guard waves on -128", "guard waves on -4x",
+                 "guard waves on -0040", "guard waves off -40"):
         assert not protocol.is_command(line)
         verb, mac = understood(board, line + "\n")[0]
         assert mac == "" and verb in ("NONE", "TRACK", "MOTION", "OWN"), line
