@@ -317,6 +317,11 @@ class Teacher:
         self.here = True
         return False
 
+    def elsewhere(self) -> None:
+        """The box may stand somewhere else: nothing is said until ``check`` knows better."""
+        self.here = None
+        self.pause()
+
     def forget(self) -> None:
         self.schools = {what: School(what) for what in self.schools}
         self.lesson, self.strengths, self.here = None, {}, None

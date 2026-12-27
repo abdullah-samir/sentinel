@@ -59,7 +59,7 @@
     var said = [words.look[n] || "", f.word.textContent, v.where || ""].filter(Boolean).join(". ");
     if (f.canvas.getAttribute("aria-label") !== said) f.canvas.setAttribute("aria-label", said);
     /* unless the box says the same already */
-    var turn = runs() && v.looked !== true && String(v.hint).indexOf("Look round") < 0 && scene.points.length > 1 && !turning() && (n === "sonar" || n === "room");
+    var turn = runs() && v.looked !== true && String(v.hint).indexOf("Look round") < 0 && scene.points.length > 0 && !turning() && (n === "sonar" || n === "room");
     show(f.unturned, turn); R.text(f["unturned-words"], v.beside === true ? words.beside : words.unturned);
   }
 

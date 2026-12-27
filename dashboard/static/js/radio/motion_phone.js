@@ -89,7 +89,10 @@
       else begin();
       setInterval(send, EVERY);
     },
-    view: function (view) { v = view; },
+    view: function (view) {
+      v = view;
+      if (key !== null && ["begins", "still", "moving", "unsure", "paused"].indexOf(v.now) < 0) { key = null; wait = 0; }    /* the next run numbers the phones anew */
+    },
     pulse: function (p) { if (el && p && p.now !== "paused") seen = Date.now(); }
   });
 })();

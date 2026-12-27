@@ -126,6 +126,9 @@ class Round:
         """Ask these once each, slowly: is anybody there?"""
         self._looks = deque(ips)
 
+    def keep(self, may_ask: Callable[[str], bool]) -> None:
+        self._looks = deque(ip for ip in self._looks if may_ask(ip))
+
     @property
     def looking(self) -> int:
         return len(self._looks)
@@ -220,8 +223,15 @@ class Pace:
         self._due: Optional[float] = None
         self._ceiling, self._until = float(MOST), 0.0
 
-    def judge(self, mono: float, sent: int, away: int, slower: float, harm: str = "") -> bool:
-        """``sent`` and ``away`` since the last True; ``harm``: what else suffers. True when the
+    def again(self) -> None:
+        """After a pause, or in another network: how quick an answer is here has to be learned
+        anew, and that only a gentle round can tell. What was too much is still remembered."""
+        self.now, self._due = min(self.now, float(BEGIN)), None
+
+    def judge(self, mono: float, sent: int, away: int, slower: float, harm: str = "",
+              wanted: float = MOST) -> bool:
+        """``sent`` and ``away`` since the last True; ``harm``: what else suffers; ``wanted``: so
+        many are really planned, and a pace that nobody has used proves nothing. True when the
         numbers have been used and begin again."""
         if self._due is None:
             self._due = mono + USUAL_S
@@ -239,7 +249,8 @@ class Pace:
         if sent < SURE:                    # too few answers to say that nobody suffers
             return False
         top = self._ceiling if mono < self._until else MOST
-        self.now = max(self.now, min(top, self.now + MORE))
+        most = max(float(BEGIN), wanted + MORE)
+        self.now = min(most, max(self.now, min(top, self.now + MORE)))
         return True
 
 
@@ -258,8 +269,12 @@ class Asker:
             now, r = self._mono(), self._round
             if wishes:
                 r.spare(now)
-                if self.pace.judge(now, r.sent, r.away, r.slower(), harm):
+                if self.pace.judge(now, r.sent, r.away, r.slower(), harm,
+                                   sum(rate for _, _, rate in wishes)):
                     r.sent = r.away = 0
+            else:
+                self.pace.again()
+                r.sent = r.away = 0
             r.plan(wishes, now, self.pace.now)
             run = bool(r.rows) and not self.broken and (
                 self._thread is None or not self._thread.is_alive())
@@ -272,6 +287,11 @@ class Asker:
     def look(self, ips: Sequence[str]) -> None:
         with self._lock:
             self._round.look(ips)
+
+    def keep(self, may_ask: Callable[[str], bool]) -> None:
+        """Of those that are still to be looked for only these."""
+        with self._lock:
+            self._round.keep(may_ask)
 
     @property
     def looking(self) -> int:
