@@ -382,6 +382,9 @@ def judge_waves(lines: List[dict], known: bool, steady: bool) -> List[str]:
     status = [line for line in lines if line["t"] == "guard_status"]
     if not any(s["waves"] for s in status) or status[-1]["waves"]:
         bad.append("it does not say when it measures everybody's waves")
+    ended = sum(a["waves"] and b["on"] and not b["waves"] for a, b in zip(status, status[1:]))
+    if ended < 2:                          # once with "off", once because nobody asks any more
+        bad.append("the waves do not end by themselves")
     free = [s["free"] for s in status if s["on"] and not s["waves"]]
     if free and max(free) - free[-1] > 20000:                 # it takes 42 KB while it measures
         bad.append(f"the memory for the waves did not come back: {free}")

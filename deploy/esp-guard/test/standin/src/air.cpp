@@ -300,6 +300,11 @@ void airWarmth(int degrees) {          // as the system reckons back: 0.4386 * v
   SENS.sar_tctrl.tsens_ready = 1;
   portEXIT_CRITICAL(&rtc_spinlock);
 }
+void airCold() {                       // seen on real chips: espressif/esp-idf, issues 18320, 18392
+  portENTER_CRITICAL(&rtc_spinlock);
+  SENS.sar_tctrl.tsens_ready = 0;
+  portEXIT_CRITICAL(&rtc_spinlock);
+}
 
 void airBegin() {
   const esp_partition_t* place = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
@@ -323,6 +328,7 @@ AirTotals airTotals() { return totals; }
 // The program with the real Wi-Fi library: linked and looked through, never run.
 #include "air.h"
 void airWarmth(int) {}
+void airCold() {}
 void airBegin() {}
 void airPlay(uint32_t) {}
 void airFlood(uint32_t, uint32_t) {}

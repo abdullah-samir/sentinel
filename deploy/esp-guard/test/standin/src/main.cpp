@@ -7,6 +7,10 @@
 //
 // How it reads and writes is chosen by a "scene", a text that the bench writes into an unused
 // block of the flash before the start: one program plays all of them.
+#include <esp_rom_sys.h>
+#include <soc/interrupts.h>
+#include <soc/soc.h>
+#include <soc/system_reg.h>
 #include <Arduino.h>
 #include "driver/uart.h"
 #include "esp_flash.h"
@@ -271,6 +275,7 @@ void answer(char* line) {
   else if (c == "play") { airPlay(a); say("ack", "play", a); }
   else if (c == "wait") { while (airBusy()) delay(5); delay(20); say("ack", "wait", a); }
   else if (c == "heat") { airWarmth(a); say("ack", "heat", a); }
+  else if (c == "cold") { airCold(); say("ack", "cold", a); }
   else if (c == "warm") {             // the old program reads the temperature itself
     const float warm = temperatureRead();
     lock();
@@ -299,6 +304,17 @@ void answer(char* line) {
   }
   else if (c == "restart") ESP.restart();
   else if (c == "crash") *reinterpret_cast<volatile int*>(4) = a;
+  else if (c == "stuck") {            // this core waits for ever and hears no interrupt
+    // The emulator has no watchdog that would notice it. So its alarm is raised here after the same
+    // 0.3 s, on the very line of both cores on which it would come.
+    static portMUX_TYPE never = portMUX_INITIALIZER_UNLOCKED;
+    for (uint32_t core = 0; core < 2; core++)
+      esp_rom_route_intr_matrix(core, ETS_FROM_CPU_INTR2_SOURCE, ETS_INT_WDT_INUM);
+    portENTER_CRITICAL(&never);
+    esp_rom_delay_us(300000);
+    REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_2_REG, 1);
+    for (volatile bool yes = true; yes;) {}
+  }
   else if (c == "port") {             // the console's line is closed and opened again
     lock();
     Serial0.flush();

@@ -121,6 +121,8 @@ def starts(tell: Tell, _: argparse.Namespace, joined: build.Joined) -> None:
     tell("on trial, then kept", restarts.trial(joined.plain, joined.folder),
          "two programs on the chip")
     tell("restarts and crashes", restarts.memory_of_crashes(joined.folder), "")
+    tell("what is told after a crash", restarts.what_is_told(joined.folder), "")
+    tell("the temperature sensor never answers", restarts.silent_sensor(joined.folder), "")
     wrong = faults.when_our_task_dies(joined)
     tell("our task stops in the middle of a line", [wrong] if wrong else [],
          "the old program goes on")
@@ -132,6 +134,9 @@ def planted(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None
         tell(f"planted: {fault.name}", [] if found else ["not found"], how)
     how = faults.when_our_task_dies(joined, wait_for_ever=True)
     tell("planted: an old write waits for ever", [] if how else ["not found"], how)
+    how = faults.the_sensor_is_waited_for(joined)
+    tell("planted: we wait for the sensor with the interrupts off", [] if how else ["not found"],
+         "; ".join(how))
 
 
 def endurance(tell: Tell, asked: argparse.Namespace, joined: build.Joined) -> None:

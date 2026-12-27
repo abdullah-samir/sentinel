@@ -37,6 +37,8 @@ MEMORY_MOST = 11776         # bytes of fixed memory that the addition may take: 
 JOINT_STACK_MOST = 64       # bytes that lie under the old program's own call
 CALLBACK_STACK_MOST = 350   # bytes on the deepest way through our part inside the Wi-Fi task
 CALLBACKS = ("on_frame", "on_wave")
+# These run when the system gives up. The flash may be switched off then.
+FALLEN, GIVES_UP = "fell", ("__wrap_panicHandler", "__wrap_xt_unhandled_exception")
 # A frame must never wait for the flash. The one way that may lead there: a flood, and the brake.
 RARE = "brake"
 ROM_CODE = ("memcpy", "memset")     # of the chip's own code; it lies in the chip itself
@@ -56,7 +58,9 @@ NEVER = re.compile(
     r"|esp_wifi_(?!get_)\w*|esp_now_\w*|esp_netif_\w*|esp_event_\w*|lwip_\w*"
     r"|uart_(?!is_|get_|(?:wait_tx_done|set_baudrate)$)\w*|spi_\w*|gpio_\w*"
     r"|nvs_\w*|esp_partition_(write|erase)\w*|esp_flash_\w*"
-    r"|esp_ota_(begin|write|end|abort|set_boot|mark_app_invalid)\w*")
+    r"|esp_ota_(begin|write|end|abort|set_boot|mark_app_invalid)\w*"
+    # waits without an end, with the interrupts off, for a sensor that may never answer
+    r"|temp_sensor_get_raw_value|temperature_sensor_(?!power_)\w*")
 LTO = "the project uses link time optimisation, with it calls can pass our joints without a trace"
 Places = dict[str, list[tuple[int, str]]]   # function -> (address, name of what lies there)
 
@@ -415,7 +419,7 @@ def stacks(graph: str) -> tuple[dict[str, int], dict[str, int], list[str]]:
     return one, whole, unknown
 
 
-def goes_blindly(graph: str) -> set[str]:
+def goes_blindly(graph: str, starts: tuple[str, ...] = CALLBACKS) -> set[str]:
     """Our functions on the way of a frame that call something whose address stands only in a
     register, by the compiler's drawing: it has one box for all of these goals, and a line to it
     for each call. One such call is right: on_frame hands the frame to the old program's own
@@ -430,7 +434,7 @@ def goes_blindly(graph: str) -> set[str]:
     def name(title: str) -> str:            # "...guard.cpp:_ZN12_GLOBAL__N_18on_frameE..."
         return plain(title.rpartition(":")[2])
 
-    todo = [t for t in ways if name(t) in CALLBACKS]
+    todo = [t for t in ways if name(t) in starts]
     seen: set[str] = set()
     while todo:
         title = todo.pop()
@@ -551,7 +555,9 @@ def known_tools(build: Path, link: LinkMap, joined: dict, known: dict, names: li
     other = [n for n, v in known["packages"].items() if joined["versions"].get(n) != v]
     paths = {os.path.basename(f): f for f in link.files}
     for library, about in known["libraries"].items():
-        if library not in paths or checksum(real_path(build, paths[library])) != about["sha256"]:
+        # The framework brings some libraries in several makes, one for each kind of memory.
+        read = [about["sha256"]] if isinstance(about["sha256"], str) else about["sha256"]
+        if library not in paths or checksum(real_path(build, paths[library])) not in read:
             other.append(library)
     if other:
         raise CannotLook("this was examined for another version of the building tools "
@@ -661,6 +667,16 @@ def prove_way(program: Program, link: LinkMap, ours: str, drawing: Path, proof: 
                 "the internal memory.",
                 "A frame would have to wait for the flash: " + "; ".join(faults[:4]) + ".",
                 *way.details)
+
+    noted = Way(program, link, ours, called(FALLEN), [])
+    outside = [n for n in GIVES_UP if n in program.names
+               and not within(program.names[n][0], INSIDE[1:])]
+    proof.check(bool(called(FALLEN)) and not noted.faults and not outside
+                and not goes_blindly(drawing.read_text("utf-8", "replace"), (FALLEN,)),
+                "What is noted when the system gives up needs no flash either.",
+                "What is noted when the system gives up would need the flash: "
+                + "; ".join([*dict.fromkeys(noted.faults), *outside][:4] or [FALLEN]) + ".",
+                *noted.details)
 
 
 def prove_stacks(drawing: Path, names: list[str], proof: Proof) -> None:

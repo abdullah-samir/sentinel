@@ -14,13 +14,14 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 
 from build import GUARD, Joined, picture
 
 sys.path.insert(0, str(GUARD / "join"))
 import check                                                  # noqa: E402
 import compare                                                # noqa: E402
+import restarts                                               # noqa: E402
 from chip import Chip, NoStart                                # noqa: E402
 from scenes import scenes                                     # noqa: E402
 
@@ -59,6 +60,12 @@ DIES = ("guard.cpp", OUR_WRITE,
         "    if (++k < 4) return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));\n"
         "    __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n / 2));\n"
         "    for (;;) vTaskDelay(1000);\n")
+
+# The temperature by the system's own reading, as it was until the crash of 26 December.
+WAITS_FOR_THE_SENSOR = ("guard.cpp", "  const int value = ask_the_sensor();\n",
+                        "  (void)ask_the_sensor;\n"
+                        "  const int value = (temp_sensor_get_raw_value(nullptr) * 10000 + 209585)"
+                        " / 4386;\n")
 
 FAULTS = (
     Fault("our line does not wait for the end of an old one", "everything",
@@ -167,6 +174,9 @@ FAULTS = (
           (("guard_talk.h", "    if (ticks() == now) return now;\n", "    return now;\n"),)),
     Fault("the memory for everybody's waves is not given back", "everybody's waves",
           _in_guard("  heap_caps_free(hall);\n", "")),
+    Fault("everybody's waves never end by themselves", "everybody's waves",
+          _in_guard("  if (!scarce && now - hall_ms < WAVES_MS) return;\n",
+                    "  if (!scarce) return;\n")),
     Fault("the copy of a wave lies in the flash", FLASH,
           (("guard_radio.h", "GUARD_FAST inline void carriers(",
             "__attribute__((noinline)) inline void carriers("),)),
@@ -268,3 +278,9 @@ def when_our_task_dies(joined: Joined, wait_for_ever: bool = False) -> str:
         if chip.out.count(b'"t":"heartbeat"', at) < 2 or chip.starts != 1:
             return "the old heartbeats do not go on"
     return ""
+
+
+def the_sensor_is_waited_for(joined: Joined) -> List[str]:
+    """What is wrong when we read the temperature as before and the sensor never answers."""
+    copy = planted("waits for the sensor", joined, WAITS_FOR_THE_SENSOR)
+    return restarts.silent_sensor(joined.variant(copy.name, copy / "src/guard.cpp"))
