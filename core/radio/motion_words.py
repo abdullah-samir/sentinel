@@ -197,6 +197,7 @@ def tested(trial: Trial) -> str:
 NO_CHOICE = "That is no choice of lines."
 NOTHING_LEFT = "No line is left"
 CHOOSE_ONE = "Choose at least one."
+ONLY_PHONES = "What is carried about says nothing about the place. Choose a device that stands."
 NOT_HEARD = "What you chose is not heard now. It counts again as soon as it is."
 OTHER_LINES = "The examples were made with other lines. Watch those again, or forget the examples."
 

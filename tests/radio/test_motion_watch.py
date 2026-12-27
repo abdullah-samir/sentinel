@@ -245,6 +245,26 @@ def test_nothing_left_is_never_called_quiet(lab):
     assert view(lab)["headline"] == "No line is left"
 
 
+def test_a_phone_alone_is_no_line(tmp_path):
+    lab = begun(tmp_path, phones=1)
+    choose(lab, only=[next(k for k, x in lines(lab).items() if x.kind == "phone")])
+    assert view(lab)["headline"] == "No line is left" and view(lab)["why"] == words.ONLY_PHONES
+
+
+def test_a_light_can_be_chosen_and_left_out_but_only_until_the_radar_begins_anew(tmp_path):
+    lab = begun(tmp_path, "strangers")
+    a, b = sorted(k for k, x in lines(lab).items() if x.kind == "light")[:2]
+    lab.ask("motion", "device", key=a, on=False)
+    choose(lab, only=[b])
+    assert watched(lab) == {b} and view(lab)["watch"]["hand"] == 1
+    choose(lab, only=[], hand=[])
+    assert watched(lab) == set(lines(lab)) and view(lab)["watch"]["hand"] == 0
+    choose(lab, only=[b])
+    assert lab.ask("motion", "anew").ok
+    lab.run(15)
+    assert view(lab)["watch"]["every"] and watched(lab) == set(lines(lab)), "another one has its number"
+
+
 # --- kept -----------------------------------------------------------------------------------------
 def test_the_choice_is_kept_over_a_restart_but_not_the_lights_of_strangers(tmp_path):
     lab = begun(tmp_path)

@@ -168,7 +168,6 @@ class MotionPart(Part):
         if way:
             return Answer(False, way["why"])
         self.directions = self.directions.without_strangers()
-        self.watch.now.without_strangers()
         return self._begin()
 
     def _do_anew(self, _args: dict) -> Answer:
@@ -187,6 +186,7 @@ class MotionPart(Part):
     def _begin(self) -> Answer:
         board, mono = self.box.board, self.box.mono()
         lines = Lines("", self._maker)
+        self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = _Run(mono, board.restarts, board.dropped, board.addition, at=mono, since=mono,
                         listens=mono, lines=lines, ear=SecondEar(self.box.mono))
@@ -217,6 +217,8 @@ class MotionPart(Part):
         if not choice.ask(args, run.lines.all):
             return Answer(False, NOT_NOW if args.get("only") else words.NO_CHOICE)
         run.lines.choose(choice.takes, choice.off)
+        for x in run.lines.all.values():
+            x.on = x.on or args.get("hand") == []      # also the lights, which nobody writes down
         self.box.store(CHOSEN, self.watch.written())
         self._other_lines(run)
         w = self._watched(run)
@@ -256,7 +258,8 @@ class MotionPart(Part):
         waits = run.at - run.listens < BEGINS_S and any(
             x.on and x.waits and x.stands for x in lines.values())
         none = "" if waits or any(x.stands for x in watched) or not lines else \
-            words.NOT_HEARD if choice.only and not there else words.CHOOSE_ONE
+            words.NOT_HEARD if choice.only and not there else \
+            words.ONLY_PHONES if watched else words.CHOOSE_ONE
         part_ = len(watched) < len(lines)
         measured = sum(x.stands and x.lately for x in watched)
         return {"rings": sorted(choice.rings), "only": choice.only, "every": choice.every,

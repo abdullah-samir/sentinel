@@ -12,7 +12,7 @@ from core.radio.signals.pipe import Row, pack, pack_say
 from core.radio.signals.worker import (AGAIN, END_S, HANGS_S, LASTS_S, NO_NUMPY, WAIT_MAX,
                                        Worker)
 
-HELLO = pack_say({"who": {}, "inside": ""})
+HELLO = pack_say({"who": {}, "inside": "", "aside": []})
 ROW = Row(1.0, "d1", "d", -60, 20, 0, bytes(range(104)))
 
 
@@ -100,7 +100,7 @@ def test_it_is_started_again_later_and_later_and_told_who_is_who(world):
         w.turn()
         assert len(world.made) == n + 1 and w.state == "on"
     w.turn()
-    assert b'{"who":{"d1":{"kind":"fixed"}},"inside":""}' in os.read(world.made[-1].got, 999)
+    assert b'{"who":{"d1":{"kind":"fixed"}},"inside":"","aside":[]}' in os.read(world.made[-1].got, 999)
 
 
 def test_after_three_new_starts_it_stays_down_until_somebody_switches_it_on_again(world):
@@ -137,12 +137,15 @@ def test_one_line_is_asked_for_its_inside_and_only_when_that_changes(world):
     w.inside("d1")
     w.inside("d1")
     assert os.read(p.got, 999) == pack_say({"inside": "d1"})
+    w.aside({"d3", "d2"})                                  # nobody watches these: told once, too
+    w.aside(["d2", "d3"])
+    assert os.read(p.got, 999) == pack_say({"aside": ["d2", "d3"]})
     world.made[0].code = 1
     w.turn()
     world.now += AGAIN[0] + 1
     w.turn()
     w.turn()
-    assert b'"inside":"d1"' in os.read(world.made[1].got, 999)
+    assert b'"inside":"d1","aside":["d2","d3"]' in os.read(world.made[1].got, 999)
 
 
 def test_without_numpy_it_is_not_tried_again(world):
