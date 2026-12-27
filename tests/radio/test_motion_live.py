@@ -252,33 +252,44 @@ def test_whom_the_settings_leave_alone_never_gets_a_ping(tmp_path):
 # --------------------------------------------------------------------------- #
 # every way out, and every pause
 # --------------------------------------------------------------------------- #
-def test_a_board_that_crashes_is_never_asked_again_by_itself(lab):
-    on(lab, 60)
-    lab.board.restart()
-    lab.run(600, step=1)
-    assert asked(lab).count(MEASURE) == 1 and not lab.engine.board.fault
-    assert is_off(lab, "restarted")
+def test_after_a_restart_of_the_board_it_goes_on_by_itself(lab):
+    """... at once when the board allows it, and after its break when it does not."""
     on(lab, 60)
     lab.board.restart()
     lab.run(40)
-    assert view(lab)["headline"] == "Not today" and not view(lab)["can"]
-    assert not lab.ask("motion", "on").ok and asked(lab).count(MEASURE) == 2
-    lab.steady += motion.REST_S
-    lab.run(5)
-    assert view(lab)["can"] and lab.ask("motion", "on").ok
+    assert now(lab) in ("begins", "still") and asked(lab).count(MEASURE) == 2
+    lab.board.csi = False                                     # the break after the next one
+    lab.board.restart()
+    lab.run(60)
+    assert part(lab).run is None and not pings(lab.run(30)) and view(lab)["state"] != "ok"
+    lab.board.csi = True
+    lab.run(40)
+    assert now(lab) in ("begins", "still")
 
 
-def test_two_crashes_rest_from_the_second_on_and_only_when_they_are_close(tmp_path):
-    for name, between, headline in (("close", motion.REST_S - 400, "Not today"),
-                                    ("far", motion.REST_S + 400, "Switched off")):
+def test_who_was_switched_off_stays_off_after_a_restart(lab):
+    on(lab, 60)
+    lab.ask("motion", "off")
+    lab.board.restart()
+    lab.run(60)
+    assert is_off(lab, "off") and asked(lab).count(MEASURE) == 1
+
+
+def test_after_six_restarts_in_twelve_hours_it_rests(tmp_path):
+    for name, between, rests in (("close", motion.REST_S / 8, True), ("far", motion.REST_S / 4, False)):
         lab = lab_(tmp_path / name)
-        for pause in (between, 3600):
-            on(lab, 30)
+        on(lab, 30)
+        for _ in range(motion.CRASHES):
             lab.board.restart()
             lab.run(40)
-            lab.steady += pause
+            lab.steady += between
             lab.run(6)
-        assert view(lab)["headline"] == headline
+        assert (view(lab)["headline"] == "Not today") is rests
+        if rests:
+            assert not lab.ask("motion", "on").ok and not view(lab)["can"]
+            lab.steady += motion.REST_S
+            lab.run(40)
+            assert part(lab).run is not None                  # and then it goes on
 
 
 def test_a_silent_board_is_a_pause_and_never_calm(fitted):
@@ -472,6 +483,10 @@ def test_a_break_after_a_crash_is_told_with_its_end(lab, boot, minutes, headline
         until = time.strftime("%H:%M", time.localtime(lab.engine.now() + 3659 - minutes * 60))
         assert until in now["headline"] and until in now["why"]
         assert "switch it on again" in now["why"]
+        part(lab).reason = "restarted"
+        short = part(lab)._no_waves(replace(said, rest=60))
+        until = time.strftime("%H:%M", time.localtime(lab.engine.now() + 119))
+        assert until in short["headline"] and "goes on by itself" in short["why"]
 
 
 def test_it_waits_until_the_network_and_the_address_book_are_read(tmp_path):

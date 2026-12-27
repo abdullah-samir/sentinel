@@ -285,9 +285,22 @@ constexpr uint32_t lacking(uint32_t old) {
   return (old & F_MGMT ? 0u : 1u) | (old & F_CTRL ? 0u : 2u) |
          (old & (F_DATA | F_MPDU | F_AMPDU) ? 0u : 4u);
 }
-constexpr uint32_t widened(uint32_t old) {
+constexpr uint32_t widened(uint32_t old, bool data = true) {
   return old | (lacking(old) & 1 ? F_MGMT : 0) | (lacking(old) & 2 ? F_CTRL : 0) |
-         (lacking(old) & 4 ? F_DATA : 0);
+         (lacking(old) & 4 && data ? F_DATA : 0);
+}
+// While waves are measured the data frames stay away but for a while at the beginning, and a
+// moment now and then: then the board learns which device talks to which access point, more it does
+// not need them for. The chip writes what it receives into the memory by itself. Twice on 27 Dec 2026
+// a whole piece of the old program's memory was written over while waves were on, and the board
+// fell; other people's boards of this kind stopped falling when they took no data frames any more.
+constexpr uint32_t LEARN_FIRST_MS = 10000, LEARN_EVERY_MS = 120000, LEARN_MS = 3000;
+constexpr bool learns(uint32_t since_ms) {    // since the waves began
+  return since_ms < LEARN_FIRST_MS || since_ms % LEARN_EVERY_MS < LEARN_MS;
+}
+// So long after a restart waves are refused, by the number of crashes in the last hour.
+constexpr uint32_t rest_after(uint32_t crashes) {
+  return crashes == 0 ? 0 : crashes == 1 ? 60000 : crashes == 2 ? 600000 : 3600000;
 }
 // Acknowledgements are a third of all frames and name no sender: only for the waves.
 constexpr uint32_t widened_ctrl(uint32_t old, uint32_t old_ctrl, bool waves) {

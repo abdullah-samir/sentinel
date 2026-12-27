@@ -121,8 +121,8 @@ def trial(plain: Path, joined: Path) -> List[str]:
 
 
 def memory_of_crashes(joined: Path) -> List[str]:
-    """One crash while waves were measured: no more waves. Two while it was on: it stays off.
-    An ordinary restart and a crash while it was off count for nothing."""
+    """One crash while waves were measured: no waves for a minute, and it says how long. Four while
+    it was on: it stays off. An ordinary restart and a crash while it was off count for nothing."""
     bad: List[str] = []
     router = air.ROUTER.encode()
     frames = air.home(10)
@@ -148,12 +148,17 @@ def memory_of_crashes(joined: Path) -> List[str]:
         if not _speeds(chip):
             bad.append("after a crash at the fast speed the speed of the line does not change")
         waves = _ask(chip, b"guard motion on " + router)
-        if waves.get("motion") or waves.get("why") != "crashed":
-            bad.append(f"after a crash with waves they are not refused: {waves}")
+        if waves.get("motion") or waves.get("why") != "crashed" or not 0 < waves.get("rest", 0) <= 60:
+            bad.append(f"after a crash with waves they are not refused for a minute: {waves}")
+        for crashes in (2, 3):
+            _again(chip, b"crash")
+            after = _ask(chip, b"guard on")
+            if not after.get("on") or not after.get("rest", 0) > (500, 3000)[crashes - 2]:
+                bad.append(f"after {crashes} crashes: {after}")
         _again(chip, b"crash")
         after = _ask(chip, b"guard on")
         if after.get("on") or after.get("why") != "crashed":
-            bad.append(f"after two crashes while it was on it does not refuse: {after}")
+            bad.append(f"after four crashes while it was on it does not refuse: {after}")
         if not chip.ask(b"status", b'"status_result"', PATIENCE):
             bad.append("the old console does not answer after the crashes")
     return bad
