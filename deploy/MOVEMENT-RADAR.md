@@ -130,8 +130,8 @@ Tell the people there that it is on.
   lines, not his place, and does not count clouds.
 - In none of eight invented places the examination for 0, 1, 2 and 3 people was passed, for 0 and 1 in six
   of ten. That is what it is for.
-- **The raw waves, on our own board** (27 December 2026): 67 minutes by night and in the early morning. Nine
-  times it said movement, 79 seconds in all, and never a breath. Nobody wrote down who moved, so none of it
+- **The raw waves, on our own board** (27 December 2026): 67 minutes by night and in the early morning. About
+  a dozen times it said movement, some 100 seconds in all, and never a breath. Nobody wrote down who moved, so none of it
   is proven right or wrong. Of receipts whose sender the board knew but kept to itself, 93 of 100 got an
   owner. 6 of 100 of these went to another device: nearly all in three pairs that are probably one device
   under two addresses each.
