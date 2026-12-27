@@ -25,6 +25,7 @@ from core.radio.link import Reading
 from core.radio.motion_ask import Pace
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
+from tests.radio.simsignals import SimWorker
 
 START = 1_800_000_000.0                    # a moment on a round ten minutes
 
@@ -147,6 +148,16 @@ class SimAsker:
     def beam(self) -> str:
         return self.wishes[int(self.lab.steady * 4) % len(self.wishes)][0] if self.busy else ""
 
+    def told(self) -> list:
+        """The answers to which the board has heard a receipt without a name."""
+        board, keys = self.lab.board, {ip: key for key, ip, _ in self.wishes}
+        by_mac = {d.mac: keys.get(d.ip) for d in self.lab.known.devices}
+        ahead = self.lab.steady - board.uptime / 1000
+        out = [(by_mac[mac], t + ahead - .006, t + ahead) for mac, t in board.answered
+               if by_mac.get(mac)]
+        board.answered = []
+        return out
+
     def answers(self, key: str) -> Optional[float]:
         return 1.0 if any(k == key for k, _, _ in self.wishes) else None
 
@@ -195,6 +206,7 @@ class Lab:
         self.tuned = 6                         # the channel of the borrowed adapter
         self.hold: set = set()                 # jobs that stay open ("adapter find") ...
         self.held: Dict[str, tuple] = {}       # ... until finish() runs them
+        self.signals = SimWorker(self)         # the radar's signal chain
         self.engine = self._engine(parts)
 
     def _engine(self, parts) -> LabEngine:
@@ -205,6 +217,7 @@ class Lab:
         engine.pinger = _Pinger(self)
         if "motion" in engine.parts:
             engine.parts["motion"].make_asker = lambda _mono: SimAsker(self)
+            engine.parts["motion"].make_worker = lambda mono: self.signals
             engine.parts["motion"].neighbours = lambda: dict(self.table)
         engine._allowed = ["192.0.2.0/24"]
         return engine

@@ -308,6 +308,7 @@ file `preview_<name>.py` and look at it.
 | `sheets.py` | what a row opens: the menu, a choice, details; LEFT goes back |
 | `idle.py` | the idle screen |
 | `graphs.py` | the graphs: their cards, and one of them large |
+| `sonar.py` | the small sonar of the movement radar: lines, dots, the cloud, and the mark of Look round |
 | `net_sheets.py` | the internet: its row and its words, Restart network, the list of dropouts |
 | `supply.py` | the power supply: its row, its sheet and its words |
 | `scan_setup.py` | putting a scan together |

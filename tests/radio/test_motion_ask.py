@@ -330,3 +330,41 @@ def test_who_is_to_be_left_alone_from_now_on_is_not_looked_for_any_more():
     r.keep(lambda ip: ip != "192.0.2.51")
     asked = [ip for _, key, ip in play(r, 5, plan_=wishes(1)) if not key]
     assert asked == ["192.0.2.50", "192.0.2.52"]
+
+
+def test_pings_come_a_little_early_or_late_but_as_many_as_planned():
+    """The hum of the mains must not look like something slow."""
+    def times(chance):
+        turn, now, out = Round(chance), 0.0, []
+        while now < 60:
+            turn.plan([(f"d{i}", f"192.0.2.{i + 8}", 10) for i in range(4)], now, 200)
+            got = turn.turn(now)
+            if got and got[0] == "d1":
+                out.append(now)
+            now += .001
+        return out
+    even, uneven = times(lambda: .5), times(random.Random(4).random)
+    assert abs(len(even) - len(uneven)) <= .06 * len(even)
+
+    def on_time(all_):
+        return sum(abs(b - a - .1) < .0015 for a, b in zip(all_, all_[1:])) / len(all_)
+    assert on_time(even) > .4 and on_time(uneven) < .25
+
+
+def line_(key, ip):
+    return Line(key, key, 0.0, ip=ip, kind="router" if key == "router" else "fixed")
+
+
+@pytest.mark.parametrize("pace, count", [(45, 3), (45, 10), (120, 10), (200, 10), (200, 30)])
+def test_the_wanted_lines_come_first_and_the_others_keep_what_they_need(pace, count):
+    lines = {"router": line_("router", "192.0.2.1"),
+             **{f"d{i}": line_(f"d{i}", f"192.0.2.{i + 10}") for i in range(count)}}
+    plain = dict((k, r) for k, _, r in plan.Turns().share_out(lines, lambda ip: True, pace, {}, 0.0, wide=True))
+    wants = {"d1": 90, "d2": 90}
+    got = dict((k, r) for k, _, r in plan.Turns().share_out(lines, lambda ip: True, pace, {}, 0.0,
+                                                      wants=wants, wide=True))
+    assert sum(got.values()) <= pace + 1e-6 or pace == 45 and sum(got.values()) <= 50
+    assert set(got) >= set(wants) and len(got) >= min(len(plain), len(got)) >= min(count, 8) - 1
+    assert min(got.values()) >= 4 and got["d1"] >= plain.get("d1", 0) * .9
+    if pace == 200:
+        assert got["d1"] > 50, "fewer waves show no speed"

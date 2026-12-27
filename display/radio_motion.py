@@ -29,7 +29,8 @@ RUNNING = ("begins", "still", "moving", "unsure", "paused")     # what "now" can
 
 # The large word, the line below it, and the line below the curve.
 WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
-         "still": ("Quiet now", "moved {t} ago", "Sitting still is missed."),
+         "still": ("Quiet now", "moved {t} ago", "It can miss who sits."),
+         "breath": ("Keeps still", "{r} breaths a min", "Somebody, or a pet."),
          "little": ("Movement", "a little", "Your hand counts too."),
          "much": ("Movement", "much", "Your hand counts too."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
@@ -41,12 +42,15 @@ LONG_S, NOT_TRUE = 600, "Not true? Begin anew."
 
 INTRO = ("An experiment: shows where something moves around the box. Put it down first. Tell people "
          "it is on.")
+SPEED = {"slow": "slowly", "walk": "walking", "quick": "quickly"}
+# "Test it": what to do in each step, as a large word, and as the row offers it.
+TEST = {"alone": "Leave the room", "still": "Keep still", "walk": "Walk about", "two": "Two people"}
 FITTED = {True: "Fitted to this place.", False: "Rough so far."}
 WITHOUT = "Find it and Reach test work without it."
 READONLY = "This panel is set to read-only."
 SMALL_PRINT = (
-    ("limits", "It shows which lines are disturbed, not who is there. It misses people who sit "
-     "still or pass by quickly."),
+    ("limits", "It shows which lines are disturbed, not who is there. Who keeps still is found only "
+     "now and then, by his breath."),
     ("alarm", "An experiment, not an alarm system. A pet, a fan or a neighbour counts too."))
 PICTURES = ("sonar", "minute", "hour")          # OK on the picture goes to the next one
 PICTURE_IS = {"sonar": "The green cloud lies where the disturbed lines run. It is not the shape of a "
@@ -62,6 +66,8 @@ ENDS = ("done", "failed")
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
 ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
         "look": ("round", "Look round", "with the box, 90 s", "begin", "target"),
+        "test": ("test", "Test it", "how often it is right", "begin", "target"),
+        "end": ("test_stop", "Stop", "forgets this step", "stop", "stop"),
         "stop": ("round_stop", "Stop", "keeps what was known", "stop", "stop"),
         "anew": ("anew", "Begin anew", "after moving it", "anew", "again"),
         "off": ("off", "Switch off", "deletes the curve", "off", "power")}
@@ -100,6 +106,8 @@ class MotionPanel(RadioPart):
         if step:
             self._read = False
             return self._round(v, m, pulse, clock)
+        if _test(v).get("step") in ("ready", "run"):
+            return self._try(_test(v), m, pulse)
         return self._running(now, v, m, pulse)
 
     # --- the layouts -------------------------------------------------------
@@ -123,11 +131,14 @@ class MotionPanel(RadioPart):
         moves = bool(pulse) and now == "moving"
         much = "much" if pulse.get("much") is True else "little"
         disturbed = str(v.get("disturbed") or "") if now == "unsure" else ""
-        word, small, note = WORDS["disturbed" if disturbed else much if moves else now] \
-            if pulse else READING
+        breath = _breath(pulse) if now == "still" else None
+        word, small, note = WORDS["disturbed" if disturbed else much if moves else
+                                  "breath" if breath else now] if pulse else READING
         ago = number(pulse.get("moved"))
-        small = NEVER if pulse and now == "still" and ago is None else small.format(
-            t=_lasted(ago or 0))
+        small = NEVER if pulse and now == "still" and ago is None and not breath else \
+            small.format(t=_lasted(ago or 0), r=round(breath or 0))
+        if moves and pulse.get("speed") in SPEED:
+            small += f", {SPEED[pulse['speed']]}"
         if now == "paused" and pulse:           # by a scan, or the box is carried
             small = str(v.get("headline") or "").removeprefix("Paused ") or small
         if moves and number(pulse.get("lasts"), 0) >= LONG_S:
@@ -141,13 +152,19 @@ class MotionPanel(RadioPart):
             series_h = _sixty(v.get("hour"), 100)
             picture, note = _curve(series_h, True, self._turn), _hour_in_words(series_h)
         busy = "It is paused" if now == "paused" else ""
-        where = str(v.get("where") or "") if moves else ""
+        where = _breathes(v) if breath else str(v.get("where") or "") if moves else ""
+        if number(v.get("least"), 0) > 1 and v.get("many"):
+            where = f"{v['many']}."
+        said = str(_test(v).get("say") or "")
         hint = disturbed or str(v.get("hint") or "")
         return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
-                *_rows(m, self._row(m, "look", busy=busy), self._row(m, "anew", busy=busy),
-                       self._row(m, "off")),
+                *_rows(m, self._row(m, "look", busy=busy),
+                       self._row(m, "test", busy=busy, sub=_next(v)),
+                       self._row(m, "anew", busy=busy), self._row(m, "off")),
+                *([parts.text("tested", said)] if said else []),
+                *[parts.text(name, str(v[name])) for name in ("turning_say",) if v.get(name)],
                 *([parts.text("hint", hint)] if hint else []),
                 parts.text("fitted", FITTED[v.get("fitted") is True]),
                 *_small_print(), parts.text("picture-is", PICTURE_IS[self.show])]
@@ -164,6 +181,16 @@ class MotionPanel(RadioPart):
                     *_rows(m, self._row(m, "look"))]
         return [_word(word, small, room=True), _turning(self._smooth(quick, clock.t), v),
                 *_rows(m, self._row(m, "stop")), *([parts.text("say", said)] if said else [])]
+
+    def _try(self, test: dict, m: Model, pulse: dict) -> List[Block]:
+        """One step of "Test it": what to do, and how long it still takes."""
+        quick = pulse.get("test") if isinstance(pulse.get("test"), dict) else {}
+        left = number(quick.get("left"))
+        small = "It counts now" if test["step"] == "run" else "Get into place"
+        return [_word(TEST.get(str(test.get("what")), "Test it"), small),
+                _word("One moment" if left is None else f"{left:.0f} s", "left", room=True),
+                parts.text("say", str(test.get("say") or "")), *_rows(m, self._row(m, "end")),
+                *_small_print()]
 
     def _smooth(self, quick: dict, t: float) -> dict:
         """The box says where the mark is about once a second; between two answers it goes on as
@@ -183,9 +210,10 @@ class MotionPanel(RadioPart):
     def _close(self, app) -> None:
         self._read = True
 
-    def _row(self, m: Model, name: str, busy: str = "") -> Block:
-        """``busy``: why it cannot be used now."""
-        verb, title, sub, ok, icon = ROWS[name]
+    def _row(self, m: Model, name: str, busy: str = "", sub: str = "") -> Block:
+        """``busy``: why it cannot be used now. ``sub``: another line below the title."""
+        verb, title, usual, ok, icon = ROWS[name]
+        sub = sub or usual
         if m.job and m.job.what == f"radio {verb}":     # it was held: the answer is on its way
             sub = "One moment"
         return parts.hold(name, title, about=name, sub=sub, ok=ok, icon=icon, busy=busy,
@@ -222,6 +250,30 @@ def _step(v: dict) -> str:
     """The step of "Look round", "" when nobody turns round."""
     step = v["round"].get("step") if isinstance(v.get("round"), dict) else ""
     return step if step in ROUND else ""
+
+
+def _test(v: dict) -> dict:
+    return v["test"] if isinstance(v.get("test"), dict) else {}
+
+
+def _next(v: dict) -> str:
+    """The step that "Test it" begins with now, "" before the first one."""
+    step = TEST.get(str(_test(v).get("next")), "")
+    return f"next: {step[:1].lower()}{step[1:]}" if step else ""
+
+
+def _breath(pulse: dict) -> Optional[float]:
+    """Breaths a minute of the surest one who keeps still."""
+    still = pulse.get("still")
+    return number(still[0].get("rate")) if isinstance(still, list) and still \
+        and isinstance(still[0], dict) else None
+
+
+def _breathes(v: dict) -> str:
+    still = v.get("still")
+    near = still[0].get("near") if isinstance(still, list) and still \
+        and isinstance(still[0], dict) else ""
+    return f"Near the line to {near}." if near else ""
 
 
 def _helping(v: dict) -> str:

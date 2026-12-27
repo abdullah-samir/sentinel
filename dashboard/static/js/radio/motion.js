@@ -65,16 +65,13 @@
   }
 
   /* --- the facts beside the picture ----------------------------------------------------- */
-  /* People only when the box may say a number, else the least that must be there: as many as there
-     are places with movement, or phones that are carried. */
+  /* A number of people only when the box may say one, else the least that must be there. */
   function many() {
-    var p = count(v.places), c = count(v.carried), n = Math.max(p, c, count(v.least)), of = v.people && typeof v.people === "object" ? v.people : {};
+    var of = v.people && typeof v.people === "object" ? v.people : {};
     if (wordsOf(of.say)) return of.say + (wordsOf(of.right) ? ", " + of.right : "");
-    if (!n) return words.count;
-    if (!p && !c) return fill(words.least, { n: n }).replace(": ", "");
-    return fill(words.least, { n: n }) + [p && fill(p > 1 ? words.places : words.place, { n: p }),
-      c && fill(c > 1 ? words.carried : words.carried_1, { n: c })].filter(Boolean).join(", ");
+    return wordsOf(v.many) || words.count;
   }
+  function say(e, text) { R.text(e, wordsOf(text)); show(e, wordsOf(text)); }
   function paused() {                            /* by a scan, or because the box is carried */
     var said = wordsOf(v.headline).replace(/^Paused /, "");
     return v.now === "paused" && said && said !== "Paused" ? said : words.tile.paused[1];
@@ -83,6 +80,8 @@
     var found = count(v.found), waits = count(v.waits), helps = (Array.isArray(v.helping) ? v.helping : []).filter(wordsOf);
     R.text(f.where, wordsOf(v.where) || (now === "moving" ? words.somewhere : words.nowhere));
     R.text(f.many, many());
+    say(f.still, v.still_say); show(f["still-name"], wordsOf(v.still_say));
+    say(f.turning, v.turning_say); say(f.chain, v.signals && v.signals.say);
     R.text(f.who, found ? fill(found > 1 ? words.who : words.who_1, { using: count(v.using), found: found }) + (waits ? fill(words.who_wait, { n: waits }) : "") : fill(words.who_none, { to: to }));
     if (f.helps.children.length !== helps.length || helps.some(function (h, i) { return f.helps.children[i].textContent !== h; })) {
       R.clear(f.helps); helps.forEach(function (h) { f.helps.appendChild(R.make("span", "", h)); });
@@ -94,11 +93,12 @@
   /* --- the section -------------------------------------------------------------------- */
   function draw() {
     /* A pulse comes ten times a second, and most of them change nothing here */
-    var is = quick ? [quick.now, quick.lasts, quick.much, quick.moved].join() : "", changed = !drawn || drawn[0] !== v;
+    var breath = quick && quick.now === "still" && Array.isArray(quick.still) && quick.still[0] || null;
+    var is = quick ? [quick.now, quick.lasts, quick.much, quick.moved, quick.speed, breath && Math.round(breath.rate)].join() : "", changed = !drawn || drawn[0] !== v;
     if (!changed && drawn[1] === is && drawn[2] === (quick && quick.series)) return;
     drawn = [v, is, quick && quick.series];
     var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
-    var now = !p ? "reading" : p.now === "unsure" && wordsOf(v.disturbed) ? "disturbed" : p.now !== "moving" ? p.now : p.much === true ? "much" : "little";
+    var now = !p ? "reading" : p.now === "unsure" && wordsOf(v.disturbed) ? "disturbed" : p.now !== "moving" ? breath && !wordsOf(v.disturbed) ? "breath" : p.now : p.much === true ? "much" : "little";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
     show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs || can);
@@ -109,13 +109,14 @@
     show(f["hint-off"], hint); R.text(f["hint-off"], hint);
 
     show(f.top, runs); show(f.off, runs);
-    R.each([f.minute, f.anew, f.look, f.teach, f.beside, f.fitted, f.hour, f.list], function (e) { show(e, runs); });
+    R.each([f.minute, f.anew, f.look, f.teach, f.test, f.beside, f.fitted, f.hour, f.list], function (e) { show(e, runs); });
     if (runs) {
       var lasts = p && typeof p.lasts === "number" ? p.lasts : 0;
       var moves = !!p && p.now === "moving", ago = p && typeof p.moved === "number" ? p.moved : null;
       R.text(f.word, words.tile[now][0]);
       R.text(f.small, now === "still" && ago === null ? words.never : now === "paused" ? paused() :
-        fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts) }));
+        fill(words.tile[now][1], { t: lasted(ago || 0), l: lasted(lasts), r: breath ? Math.round(breath.rate) : 0 }) +
+        (moves && words.speed[p.speed] ? ", " + words.speed[p.speed] : ""));
       f.tile.classList.toggle("is-moving", moves);
       R.text(f.fitted, v.fitted === true ? words.fitted : words.rough);
       R.text(f.beside, !moves ? "" : lasts >= LONG ? words.long : words.moving);

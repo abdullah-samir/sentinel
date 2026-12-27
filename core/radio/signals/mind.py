@@ -1,0 +1,391 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""Puts together what the others found: who moves, who keeps still, how many at least.
+
+``movers.py`` and ``still.py`` look at the same clean streams and hand in what they found in the
+shapes below. Each says how sure he is, and by which chance noise alone would have looked like
+that. Here the two become one answer that the radar can show, the lowest number of people that
+explains it, and the wish for more waves from the lines on which something is going on.
+
+It also watches itself (:class:`Watch`): in calm times a chance of one in a hundred must come up in
+one look of a hundred. Where it comes more often, that line is more restless than the theory
+knows, and its chances are taken for less than they say, by as much as it was seen here.
+"""
+from __future__ import annotations
+
+import importlib
+import logging
+import math
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+
+import numpy as np
+
+from core.radio.signals.front import GONE, Front, Stream
+from core.radio.signals.rows import Row
+from core.radio.signals.whose import NAMELESS, PI, Whose
+
+log = logging.getLogger("sentinel.radio")
+
+PIECE = 120                                # looks of a line that are judged together: a minute
+PIECES, PIECES_MIN = 60, 9                 # an hour is remembered; so many before it judges
+WANTED = 1e-5                              # chance of a line above which nobody is sure of it
+APART_S = 12.0                             # so long still while another one moves: two people
+AFTER_S = 45.0                             # so long after a movement a breath may be its trace
+STILL_S = 24.0                             # his breath is looked for in so many seconds at most
+STANDS_OUT, CLEARER = 3.5, 3.0             # sigmas of it in them; times what lies beside it
+KNOWN_S, SAME_RATE = 600.0, 2.5            # he was found in calm so long ago; breaths a minute
+CALM_S = 30.0                              # so long nothing moved: that was no walker's rhythm
+WALKS, WALKS_S = 3, 8.0                    # so many looks of so many seconds show a person's speed
+ASK_S = 5.0                                # a wish for more waves lasts so long
+BEAMS, BEAM, CLOSER = 2, 90, 30            # lines at once; waves a second: moves; may breathe
+OF_MACHINE = .012                          # so near to a multiple of its pace
+NEW_CLOCK_S = 5.0                          # so far back: the board has begun again
+LEARN = 4                                  # so many lines that do not know their noise yet
+LISTEN, OF_BEST, TURN_S = 3, 9, 120.0      # so many lines are listened to for a breath at a time,
+#                                            of so many that see best; then the next ones
+
+
+# --- what the two hand in ---------------------------------------------------------------
+@dataclass
+class Moving:
+    """One line, by ``movers.py``."""
+    move: int = 0                          # 0 to 99: how much moves
+    sure: float = 0.0                      # 0 to 1: that something moves at all
+    chance: float = 1.0                    # by which chance noise alone looks like this or more
+    speed: Optional[str] = None            # "slow", "walk", "quick"; None: too few waves for it
+    machine: bool = False                  # something turns steadily
+    period: Optional[float] = None         # ... once in so many seconds, when that is known
+
+
+@dataclass
+class Movement:
+    """All lines, by ``movers.py``."""
+    lines: Dict[str, Moving] = field(default_factory=dict)
+    least: int = 0                         # so many move at the same time, at least
+    sure: float = 0.0
+    groups: List[List[str]] = field(default_factory=list)      # which lines belong to whom
+
+
+@dataclass
+class Breath:
+    """Somebody who keeps still, by ``still.py``."""
+    rate: float                            # breaths a minute
+    sure: float
+    lines: List[str]
+    swing: List[float]                     # the measured movement of the last 20 s
+    chance: float = 1.0
+
+
+# --- does chance keep its word? ---------------------------------------------------------
+class Watch:
+    """One line's chances over the last hour, against theory."""
+
+    def __init__(self) -> None:
+        self._now: List[float] = []
+        self._pieces: Deque[Tuple[float, float]] = deque(maxlen=PIECES)
+        self.keeps = 1.0                   # 1: as theory says. 0.5: 1 in 10,000 is 1 in 100 here
+
+    def add(self, chance: float) -> None:
+        self._now.append(-math.log10(max(chance, 1e-300)))
+        if len(self._now) < PIECE:
+            return
+        last = sorted(self._now)
+        self._pieces.append((last[int(.9 * PIECE)], last[int(.99 * PIECE)]))
+        self._now = []
+        if len(self._pieces) < PIECES_MIN:
+            return
+        # Somebody may have been there for most of the hour. The calmest third was calm if any was.
+        calm = sorted(self._pieces)[:len(self._pieces) // 3]
+        tenth = sum(p[0] for p in calm) / len(calm)               # by theory 1 ...
+        rare = sum(p[1] for p in calm) / len(calm)                # ... and 2
+        self.keeps = min(1.0, 1 / max(tenth, .1), 2 / max(rare, .1))
+
+    def fair(self, chance: float) -> float:
+        """The chance as it is here."""
+        return chance ** self.keeps
+
+
+def goes_on(s: Stream, hz: float, seconds: float) -> float:
+    """Sigmas by which a swing of this frequency stands out of the noise in the last seconds, in the
+    directions in which something that moves can lie. 0 when the frequencies beside it are nearly
+    as loud: then it is no breath."""
+    from core.radio.signals.movers import directions, sigmas       # it loads this file
+    t, x, n = s.slow(seconds)
+    there = n > 0
+    if there.sum() < 4 * seconds:
+        return 0.0
+    w = np.sqrt(n[there])[:, None]
+    x = x[there] * w
+    z = x @ directions(s.still, s._back)
+    slow = np.cos(np.pi / seconds * np.outer(t[there] - t[0], np.arange(1 + int(.2 * seconds))))
+    slow, _ = np.linalg.qr(slow * w)
+
+    def much(f: float) -> float:
+        turn = 2 * np.pi * f * t[there]
+        swing = np.stack([np.cos(turn), np.sin(turn)], axis=1) * w
+        swing, _ = np.linalg.qr(swing - slow @ (slow.T @ swing))
+        return float(np.sum((swing.T @ z) ** 2))
+
+    beside = [f for f in np.arange(1.5, .7 * seconds) / seconds
+              if min(abs(f - hz), abs(f - 2 * hz)) > 1.4 / seconds]
+    a, b = 2 * z.shape[1], x.shape[0] * (x.shape[1] - z.shape[1] - GONE)
+    noise = max(float(np.sum(x * x) - np.sum(z * z)) / b, 1e-9)
+    here = much(hz)
+    if beside and here < CLEARER * max(np.mean([much(f) for f in beside]), a * noise):
+        return 0.0
+    return sigmas(here / a / noise, a, b)
+
+
+# --- one answer -------------------------------------------------------------------------
+class Mind:
+    def __init__(self) -> None:
+        self.watches: Dict[str, Watch] = {}
+        self._moved: Dict[str, float] = {}                         # when each line moved last
+        self._walked: Dict[str, Deque[float]] = {}                 # ... as quickly as a person
+        self._sat: Deque[Tuple[float, Breath]] = deque(maxlen=20)   # found while nothing moved
+        self._since: Optional[float] = None                        # something moves since then
+        self._last = -1e9
+        self._wishes: Dict[str, Tuple[int, float]] = {}            # rate, until when
+
+    def put(self, now: float, streams: Mapping[str, Stream], movement: Movement,
+            breaths: Sequence[Breath]) -> Dict[str, Any]:
+        """One answer, as the radar gets it."""
+        movement = self._doubted(streams, movement)
+        maybe = [b for b in breaths if not self._of_machine(b, movement)]
+        breaths = [b for b in maybe if not self._of_walker(now, b, movement)]
+        lines = {}
+        for key, s in streams.items():
+            m = movement.lines.get(key, Moving())
+            if m.sure > .5 and m.move and not m.machine:
+                self._moved[key] = now
+                if m.speed in ("walk", "quick"):
+                    self._walked.setdefault(key, deque(maxlen=WALKS)).append(now)
+            lines[key] = {"move": m.move, "sure": round(m.sure, 2), "speed": m.speed,
+                          "machine": m.machine, "learned": round(s.learned, 2),
+                          "good": round(s.good, 2), "rate": round(s.rate, 1)}
+        least, why = self._least(now, streams, movement, breaths)
+        learned = [s.learned for s in streams.values() if s.rate]
+        return {"at": round(now, 2), "lines": lines,
+                "still": [{"rate": round(b.rate, 1), "sure": round(b.sure, 2), "lines": b.lines,
+                           "swing": [round(x, 3) for x in b.swing]} for b in breaths],
+                "movers": {"least": movement.least, "sure": round(movement.sure, 2),
+                           "groups": movement.groups},
+                "least": least, "why": why, "ask": self._ask(now, streams, movement, maybe),
+                "learned": round(max(learned, default=0.0), 2)}
+
+    def _doubted(self, streams: Mapping[str, Stream], said: Movement) -> Movement:
+        """What a line says that is restless in calm times, too, counts only when it is far more
+        than that."""
+        for key in [k for k in self.watches if k not in streams]:
+            del self.watches[key]
+        lines, doubted = dict(said.lines), set()
+        for key, m in said.lines.items():
+            if key not in streams or not streams[key].rate:
+                continue
+            watch = self.watches.setdefault(key, Watch())
+            if not m.machine:
+                watch.add(m.chance)
+            fair = watch.fair(m.chance)
+            if watch.keeps < 1 and m.sure > .5 and fair > WANTED:
+                lines[key] = Moving(0, round(WANTED / (WANTED + fair), 3), fair)
+                doubted.add(key)
+        if not doubted:
+            return said
+        groups = [g for g in ([k for k in g if k not in doubted] for g in said.groups) if g]
+        return Movement(lines, min(said.least, len(groups)), said.sure if groups else 0.0, groups)
+
+    def _least(self, now: float, streams: Mapping[str, Stream], movement: Movement,
+               breaths: Sequence[Breath]) -> Tuple[int, str]:
+        """The lowest number of people that explains it.
+
+        Who moves and who breathes are two only when nothing else explains it. A breath is measured
+        over a minute, so who moves now may be he who sat there: it must still be found in the
+        seconds since the movement began, on a line that has been calm all the time. And what
+        moves may be a curtain or a fan: it must have been as quick as somebody who walks, which
+        only a line with many waves shows. A cat that runs is as quick, and counts.
+
+        Somebody who paces up and down swings on far lines, too. So a breath counts beside a
+        movement only when it was there before it, in calm, at about the same rate."""
+        moves, still = movement.least, len(breaths)
+        if moves:
+            if self._since is None or now - self._last > 3.0:
+                self._since = now
+            self._last = now
+        else:
+            if now - self._last >= CALM_S and (not self._sat or now - self._sat[-1][0] >= 5):
+                self._sat.extend((now, b) for b in breaths)
+            return still, "still" if still else ""
+        apart = 0
+        if any(self._walks(k, now) for g in movement.groups for k in g):
+            apart = sum(self._still_there(now, streams, movement, b) for b in breaths)
+        if apart:
+            return moves + apart, "move+still"
+        return (moves, "move") if moves >= still else (still, "still")
+
+    @staticmethod
+    def _of_machine(b: Breath, movement: Movement) -> bool:
+        """A fan that turns its head swings at two, three, four times its own pace, too, and all
+        lines see it a little. So nobody breathes where that is seen best on the line of a
+        machine, or at such a rate."""
+        if b.lines and movement.lines.get(b.lines[0], Moving()).machine:
+            return True
+        for m in movement.lines.values():
+            if m.machine and m.period:
+                times = b.rate * m.period / 60
+                if round(times) and abs(times / round(times) - 1) < OF_MACHINE:
+                    return True
+        return False
+
+    def _of_walker(self, now: float, b: Breath, movement: Movement) -> bool:
+        """Who paces up and down sways the far lines as evenly as somebody breathes. So while
+        something moves, and as long as that is in the minute that is looked at, only he is told
+        who was found before, in calm."""
+        return (movement.least > 0 or now - self._last < AFTER_S) and not self._known(now, b)
+
+    def _known(self, now: float, b: Breath) -> bool:
+        return any(now - at < KNOWN_S and abs(b.rate - a.rate) <= SAME_RATE
+                   and set(a.lines) & set(b.lines) for at, a in self._sat)
+
+    def _walks(self, key: str, now: float) -> bool:
+        last = self._walked.get(key, ())
+        return len(last) == WALKS and now - last[0] < WALKS_S
+
+    def _still_there(self, now: float, streams: Mapping[str, Stream], movement: Movement,
+                     b: Breath) -> bool:
+        """Does he keep still and breathe while somebody else moves?"""
+        since = max([now if self._since is None else self._since]
+                    + [self._moved.get(k, -1e9) for k in b.lines]) + 1
+        if now - since < APART_S or any(
+                k in movement.lines and movement.lines[k].machine for k in b.lines):
+            return False
+        if not self._known(now, b):
+            return False
+        return any(goes_on(streams[k], b.rate / 60, min(STILL_S, now - since)) > STANDS_OUT
+                   for k in b.lines if k in streams)
+
+    def _listens(self, now: float, streams: Mapping[str, Stream], movement: Movement) -> List[str]:
+        if movement.least or now - self._last < CALM_S:
+            return []
+        best = sorted((k for k, s in streams.items() if s.rate and s.learned >= 1),
+                      key=lambda k: -streams[k].good)[:OF_BEST]
+        first = int(now / TURN_S) * LISTEN
+        return [k for i, k in enumerate(sorted(best)) if (i - first) % max(len(best), 1) < LISTEN]
+
+    def _ask(self, now: float, streams: Mapping[str, Stream], movement: Movement,
+             breaths: Sequence[Breath]) -> List[Dict[str, Any]]:
+        """More waves from the lines that see most of what goes on: many where something moves,
+        because only they tell how quickly and whether it is a machine; some where somebody seems
+        to breathe, and where the noise is not known yet: in recordings of weak lines on which
+        somebody walked from the beginning, he was seen in 35 to 68 percent of the time with 10
+        waves a second and in 99 with 33. More than that adds little to the seeing itself.
+
+        While nothing moves, the best lines get many in turns: of 31 people who sat there with one
+        line, a breath was found in 2 percent of the time with 10 waves a second, 12 with 20 and
+        14 with 30. For movement four a second are enough."""
+        moving = sorted((k for k, m in movement.lines.items()
+                         if m.sure > .5 and k in streams and not m.machine),
+                        key=lambda k: -streams[k].good * (1 + movement.lines[k].move))
+        # The best line of each group, then those whose movement was not looked at closely yet.
+        first = [next((k for k in moving if k in g), None) for g in movement.groups]
+        new = [k for k in moving if not self._walks(k, now)]
+        beams = list(dict.fromkeys([k for k in first if k] + new[:1] + moving))[:BEAMS]
+        held = [k for k, (rate, until) in self._wishes.items() if rate == BEAM and until > now + 1]
+        for key in beams:
+            if key in held or len(held) < BEAMS:
+                self._wishes[key] = (BEAM, now + ASK_S)
+                held += [key] if key not in held else []
+        new = sorted((k for k, s in streams.items() if s.rate and s.learned < 1),
+                     key=lambda k: -streams[k].good)[:LEARN]
+        for key in {k for b in breaths for k in b.lines if k in streams} | set(new) \
+                | set(self._listens(now, streams, movement)):
+            if self._wishes.get(key, (0, 0.0))[1] <= now:
+                self._wishes[key] = (CLOSER, now + ASK_S)
+        self._wishes = {k: w for k, w in self._wishes.items() if w[1] > now and k in streams}
+        best = sorted(self._wishes, key=lambda k: (-self._wishes[k][0], -self._wishes[k][1], k))
+        beams = [k for k in best if self._wishes[k][0] == BEAM][:BEAMS]
+        return [{"line": k, "rate": self._wishes[k][0]} for k in best
+                if k in beams or self._wishes[k][0] != BEAM]
+
+
+# --- all together -----------------------------------------------------------------------
+class Chain:
+    """Waves in, an answer out. A part that stumbles is left out for that look: the others go on."""
+
+    def __init__(self) -> None:
+        self.lines: Dict[str, Dict[str, Any]] = {}
+        self.asked = ""                    # the line of which somebody wants to see the inside
+        self._told: set = set()
+        self._begin()
+
+    def _begin(self) -> None:
+        """Nothing is known yet: at first, and when the board's clock begins again. All that was
+        remembered has moments of the old clock, which would lie in the future for hours."""
+        self._now = -1e9
+        self.front, self.mind, self.whose = Front(), Mind(), Whose()
+        self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
+
+    def who(self, who: Any) -> None:
+        """What the lines are; None instead: it is gone."""
+        for key, what in who.items() if isinstance(who, dict) else ():
+            if isinstance(what, dict):
+                self.lines[key] = what
+            else:
+                self.lines.pop(key, None)
+                self.front.forget(key)
+
+    def pings(self, said: Mapping[str, Any]) -> None:
+        """The answers of the devices that were asked, for the names."""
+        if isinstance(said.get("asked"), list):
+            self._try("pings", None, self.whose.told, said["asked"], said.get("lag"),
+                      said.get("to"))
+
+    def look(self, rows: Sequence[Row], now: float) -> Dict[str, Any]:
+        if now < self._now - NEW_CLOCK_S:
+            self._begin()
+        self._now = now
+        self.whose.who = self.lines
+        rows = self._try("whose", [r for r in rows if r.how != NAMELESS and r.line != PI],
+                         self.whose.sort, rows, now, self.front.gains.believed)
+        for key in self.whose.leave():
+            self.front.forget(key)
+        self._try("front", None, self.front.add, rows)
+        streams = self._try("front", {}, self.front.streams, now)
+        movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \
+            if self.movers else Movement()
+        breaths = self._try("still", [], self.still.look, now, streams, movement) \
+            if self.still else []
+        said = self.mind.put(now, streams, movement, breaths)
+        if self.whose.works(now):
+            said["whose"] = self._try("whose", None, self.whose.answer)
+        if self.asked:
+            said["inside"] = self._try("inside", None, self._inside, now, streams, rows)
+        return said
+
+    def _inside(self, now: float, streams: Mapping[str, Stream], rows: Sequence[Row]
+                ) -> Dict[str, Any]:
+        from core.radio.signals.inside import inside               # seldom needed; loads this file
+        key = self.asked
+        return inside(key, now, streams.get(key), [r for r in rows if r.line == key], self.movers,
+                      self.still)
+
+    def _try(self, what: str, otherwise: Any, work: Any, *more: Any) -> Any:
+        try:
+            return work(*more)
+        except Exception:                                          # noqa: BLE001
+            if what not in self._told:                             # once is enough
+                self._told.add(what)
+                log.exception("radar: %s failed", what)
+            return otherwise
+
+
+def _part(file: str, name: str) -> Any:
+    """``movers`` and ``still``: None when it is not there or does not work."""
+    try:
+        return getattr(importlib.import_module(f"core.radio.signals.{file}"), name)()
+    except Exception as e:                                         # noqa: BLE001
+        log.warning("radar: the part %s cannot be used: %s", file, e)
+        return None
+
+
+__all__ = ["Breath", "Chain", "Mind", "Movement", "Moving", "Watch", "goes_on"]

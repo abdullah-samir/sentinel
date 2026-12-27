@@ -249,6 +249,10 @@ class SimBoard:
         self.everybody = True                  # ... of everybody: the newer addition
         self.dropped = 0                       # what the heartbeat says of it
         self.skipped = 0                       # frames that the addition did not look at
+        self.physics = None                    # (address, times) -> its waves, else invented ones
+        self.nameless = False                  # of small devices only their receipts come, unnamed
+        self.loudest = 127                     # ... those above so many dBm are not wanted
+        self.answered: List[Tuple[str, float]] = []            # (address, its clock): answers
         self.shapes = False                    # it sends the waves themselves also at the slow cable
         self.loses = 0                         # so many parts of the next rosters get lost
         self.ballast = 0                       # bytes by which real air makes an answer longer
@@ -418,6 +422,7 @@ class SimBoard:
                 self.say(t="guard_who", l=rows[i:i + 16])
         lines, raws = [], []
         beam = self.beam if self.now < self.beam_until else ()
+        self.answered = self.answered[-500:]
         for r in heard:
             n = self.numbers.get(r.mac)
             if n is None:
@@ -430,6 +435,15 @@ class SimBoard:
             dbm = max(-99, min(-10, round(r.rssi + air.box_shift + place.shift(r.mac)
                                           + air.random.gauss(0, 1))))
             lines.append([n, score if got else 0, got, dbm if got else None])
+            if self.nameless and not r.ap and r.mac != PHONE:      # it hears only their receipts,
+                point = self.numbers.get(r.bssid)                  # and does not know whose they are
+                most = min(got, 8) if point is not None and (dbm <= self.loudest) else 0
+                raws += [(i, -1 - point, "n", dbm, 2500 * i // most + 40 * n % 300, r.mac, score)
+                         for i in range(most)]
+                lines[-1] = [n, 0, 0, None]
+                self.answered += [(r.mac, self.uptime / 1000 - row[4] / 10_000 + .0015)
+                                  for row in raws[len(raws) - most:]] if most else []
+                continue
             most = min(got, 25 if n in beam else 8)
             raws += [(i, n, "r" if r.ap else "d", dbm, 2500 * i // most, r.mac, score)
                      for i in range(most)]
@@ -440,9 +454,21 @@ class SimBoard:
             first = [row for row in raws if row[1] in beam][:37]   # ... but first the beams
             rows = [[ago, n, how, dbm, 40, 0, 11, wave_of(place.shape(mac, score))]
                     for _i, n, how, dbm, ago, mac, score in
-                    (first + [row for row in raws if row[1] not in beam])[:50]]
+                    (first + [row for row in raws if row[1] not in beam])[:50]] \
+                if self.physics is None else self._by_physics(raws[:60])
             for i in range(0, len(rows), 2):
                 self.say(t="guard_raw", up=self.uptime, w=rows[i:i + 2])
+
+    def _by_physics(self, raws: List[tuple]) -> List[list]:
+        """The oldest first, as the real board sends them."""
+        rows, by_mac = [], {}
+        for _i, n, how, _dbm, ago, mac, _score in raws:
+            by_mac.setdefault((n, how, mac), []).append(ago)
+        for (n, how, mac), agos in by_mac.items():
+            waves = self.physics(mac, [self.uptime / 1000 - ago / 10_000 for ago in agos])
+            rows += [[ago, n, how, dbm, agc, fft, 11, base64.b64encode(iq).decode()]
+                     for ago, (iq, dbm, agc, fft) in zip(agos, waves)]
+        return sorted(rows, key=lambda row: -row[0])
 
     def _alarm(self, kind: str, mac: str, ssid: str, evidence: str,
                severity: str = "medium") -> None:
@@ -612,6 +638,7 @@ class SimBoard:
         elif what == "motion" and self.on:
             self.motion = (mac or ROUTER) if arg == "on" else ""
         elif what == "waves" and self.on and self.everybody:
+            self.loudest = int(mac) if mac else 127
             self.waves_until = self.now + 20 if arg == "on" else 0.0
         elif what == "beam" and self.now < self.waves_until:
             self.beam, self.beam_until = tuple(map(int, arg.split(","))), self.now + 5

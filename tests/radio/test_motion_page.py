@@ -20,7 +20,7 @@ from tests.radio.test_base_shown import _Running, site  # noqa: F401 - site is a
 
 STATIC = Path(__file__).resolve().parents[2] / "dashboard" / "static"
 EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
-LEAD = "An experiment. It misses people who sit still or pass by quickly."
+LEAD = "An experiment. Who keeps still is found only now and then, by his breath."
 STEP = "Every device around joins by itself, nothing has to be prepared."
 HOUR = [None] * 4 + [0] * 10 + [30, 60, 100] + [None] * 8 + [0] * 30 + [5] * 5      # 48 measured
 HOUR_SAID = "Movement in 8 of the 48 minutes it measured. Not measured for 8 minutes."
@@ -33,7 +33,8 @@ def view(state="off", headline="", why="", level="none", **more):
                      "place": "", "pinging": False, "fitted": False, "hint": "", "disturbed": "",
                      "map": {"points": []}, "looked": False, "beside": False, "lines": [], "found": 0,
                      "using": 0, "waits": 0, "helping": [], "where": "", "places": None, "people": None,
-                     "carried": None, "round": None, "teach": None, "exam": None, **more}, 5.0)
+                     "carried": None, "round": None, "teach": None, "exam": None, "many": "", "still": [], "still_say": "",
+                     "turning": [], "turning_say": "", "speed": None, "signals": None, "test": None, **more}, 5.0)
 
 
 def point(key, name="", kind="fixed", x=.5, y=.5, **more):
@@ -55,7 +56,8 @@ def running(now, **more):
                 **{"hour": HOUR, "fitted": now != "begins", "map": {"points": POINTS}, "lines": LINES,
                    "found": 9, "using": 3, "waits": 2, "helping": ["Sensor board", "Pi's Wi-Fi"],
                    "where": "To the right, towards lamp." if now == "moving" else "",
-                   "places": 1 if now == "moving" else 0, "carried": 1, **more})
+                   "places": 1 if now == "moving" else 0, "carried": 1,
+                   "many": "At least 1: one moves, 1 phone seems to be carried", **more})
 
 
 def off(reason):
@@ -71,10 +73,13 @@ def blocked(state, headline, why, **more):
 MISSING = "Needs the radio addition on the board."
 FITS = "Nothing else is in the way, as far as the box can tell without it."
 RUNS = {now: running(now) for now in RUNNING}
-RUNS["two"] = running("moving", places=2, carried=2, waits=0, where="Behind the box; to the left.")
+RUNS["two"] = running("moving", places=2, carried=2, waits=0, many="At least 2: 2 phones seem to be carried", where="Behind the box; to the left.")
 RUNS["people"] = running("still", people={"n": 2, "say": "About 2 people", "right": "right in 8 of 10 tests here"})
-RUNS["least"] = running("moving", places=None, carried=None, least=2)
-RUNS["alone"] = running("still", map={"points": POINTS[:1]}, lines=LINES[:1], found=1, using=1, carried=0, waits=0,
+RUNS["breath"] = running("still", still=[{"key": "d1", "keys": ["d1"], "rate": 15, "near": "lamp"}],
+                         many="At least 1: one keeps still", signals={"state": "on", "say": ""},
+                         still_say="Somebody keeps still near the line to lamp, about 15 breaths a minute.",
+                         turning=["d2"], turning_say="Something turns steadily near the line to plug, perhaps a fan.")
+RUNS["alone"] = running("still", map={"points": POINTS[:1]}, lines=LINES[:1], found=1, using=1, carried=0, waits=0, many="",
                         hint="Only the router is heard. Every other device on this Wi-Fi that is switched on helps.")
 RUNS["disturbed"] = running("unsure", disturbed="Something loud is on the air, perhaps a microwave oven.")
 AGAIN = {reason: off(reason) for reason in ENDED}
@@ -185,7 +190,7 @@ def test_every_state_is_told_without_a_script(section):
         part, _, page = section(v)
         words = text(part)
         assert (LEAD in words) == (name not in RUNS) and "Not an alarm system." in words, name
-        assert "misses people who sit still or pass by quickly." in words, name
+        assert "who keeps still is found only now and then, by his breath." in words.lower(), name
         assert v["why"] in words and "None" not in words and "{" not in words, name
         assert (STEP in words) == (name in AGAIN), name
         assert ("Reach test work without it. " in words) == name.startswith("missing"), name
@@ -200,7 +205,7 @@ def test_every_state_is_told_without_a_script(section):
 
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
     wanted = {**{n: {"Switch on": True} for n in AGAIN}, **{n: {} for n in NO_BUTTON},
-              **{n: {"Look round": True, "Teach": True, "Begin anew": True, "Switch off": True}
+              **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True}
                  for n in RUNS}}
     assert {name: buttons(section(v)[0]) for name, v in VIEWS.items()} == wanted
 
@@ -218,10 +223,9 @@ def test_the_server_says_where_how_many_and_who_helps(section):
         return text(next(find(section(RUNS[name])[0], mo=what)))
     assert fact("moving", "where") == "To the right, towards lamp."
     assert fact("still", "where") == "No line is disturbed now."
-    assert fact("moving", "many") == "At least 1: movement in 1 place, 1 phone seems to be carried"
-    assert fact("two", "many") == "At least 2: movement in 2 places, 2 phones seem to be carried"
-    assert fact("least", "many") == "At least 2"
-    assert fact("still", "many") == "At least 1: 1 phone seems to be carried"
+    assert fact("moving", "many") == "At least 1: one moves, 1 phone seems to be carried"
+    assert fact("two", "many") == "At least 2: 2 phones seem to be carried"
+    assert fact("breath", "still") == RUNS["breath"]["still_say"] and "a fan" in fact("breath", "turning")
     assert fact("alone", "many") == "Nothing to count now."
     assert fact("people", "many") == "About 2 people, right in 8 of 10 tests here"
     assert fact("moving", "who") == "3 of 9 devices, 2 wait for their turn"
@@ -717,6 +721,43 @@ def test_teach_asks_for_a_number_twice_and_says_how_the_test_went(section):
     assert out[6] == ["2 people", "Walk about as you usually do.", "41", ["Stop"]]
     assert out[7] == "Passed: right in 8 of 10 tests here."
     assert out[8] == ["/api/radio/motion/teach_stop", "{}"], "Stop in the middle of a minute; Close asks nothing"
+
+
+@needs_node
+def test_test_it_leads_through_the_steps_and_says_how_often_it_was_right(section):
+    ready = {"step": "ready", "what": "still", "next": "alone", "steps": ["alone", "still", "walk", "two"],
+             "say": "Sit down and keep still.", "done": [["alone", 9, 10]], "total": [9, 10]}
+    out = in_browser(GUIDE + """
+      const steps = () => at("tries").children.filter(b => !b.hidden).map(b => [b.children[0].textContent, b.children[1].textContent, b.className.includes("is-next")]);
+      at("test").click(); out.push(shown(), steps());
+      live({ ...D.view, signals: { state: "on", say: "" } }); out.push(steps().length);
+      at("tries").children[1].click(); out.push(asked.at(-1)); reply({ ok: true, words: "" }); await settle();
+      live({ ...D.view, test: D.ready }); pulse({ now: "still", test: { left: 41, of: 60 } }); out.push(shown());
+      live({ ...D.view, test: { ...D.ready, step: "run" } }); out.push(shown()[0]);
+      live({ ...D.view, test: { ...D.ready, step: "choose", next: "still" } }); out.push(steps()[0], at("test-total").textContent);
+      live({ ...D.view, test: D.ready }); at("guide-end").click(); out.push(asked.at(-1)[0], shown(), active.dataset.mo);
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], ready=ready)
+    assert out[0][0] == "Test it" and out[0][3] == ["Close"]
+    assert out[1] == [["Empty room", "80 s", True], ["Walk", "70 s", False]], "only what can be found"
+    assert out[2] == 4 and out[3] == ["/api/radio/motion/test", '{"what":"walk"}']
+    assert out[4] == ["Get into place", "Sit down and keep still.", "41", ["Stop"]] and out[5] == "Now it counts"
+    assert out[6] == ["Empty room", "right in 9 of 10", False] and out[7] == "Together: right in 9 of 10 tests here."
+    assert out[8:] == ["/api/radio/motion/test_stop", None, "test"]
+
+
+@needs_node
+def test_a_breath_is_told_in_large_words_and_never_from_an_old_answer(section):
+    still = [{"key": "d1", "keys": ["d1"], "rate": 14.6, "sure": .97, "swing": []}]
+    out = in_browser("""
+      const el = load(D.page), at = n => mo(el, n), out = [], say = () => out.push([at("word").textContent, at("small").textContent]);
+      live(D.view); pulse({ now: "still", moved: 9, still: D.still }); say();
+      pulse({ now: "still", moved: 9, still: [] }); say();
+      pulse({ now: "moving", lasts: 12, much: true, speed: "walk", still: D.still }); say();
+      pulse(null); say();
+      return out;""", page=section(RUNS["breath"])[1], view=RUNS["breath"], still=still)
+    assert out[0] == ["Somebody keeps still", "about 15 breaths a minute"]
+    assert out[1] == ["Quiet now", "last movement 9 s ago"]
+    assert out[2] == ["Movement now", "much, for 12 s, walking"] and out[3][0] == "Reading"
 
 
 @needs_node

@@ -13,7 +13,11 @@ works, what it does to your network, and what is proven. The short version is in
 2. Press **Look round** once. Hold the box at your chest and turn with the mark on the screen: 40 seconds
    to the right, 40 seconds back.
 3. Walk about, and look at the cloud.
-4. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
+4. Keep still beside a line for one to two minutes, and look whether it finds your breath.
+5. Press **Test it** to see how often it is right in this place. The box says what to do: an empty room,
+   keep still, walk, and with a second person both at once. It compares and says "Right in 9 of 10".
+   Nothing is learned from it, and nothing needs it.
+6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 
 **Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
 
@@ -29,7 +33,10 @@ starts by itself, and a restart of the board ends it.
 | Near, middle, far | the strength. It is never a distance |
 | Directions | *Look round*: your body is in the way of what stands behind you, so a device arrives strongest when you face it. A direction counts only when the shadow is deep enough and both turns say the same |
 | The cloud | the lines that are restless now, less the calm ones beside them. It is where waves change, not a person |
-| At least so many | the larger of the places with movement (far apart, with calm lines between them, known directions) and the phones that are carried |
+| At least so many | the largest of these: one when something moves; the phones that are carried; those who keep still and breathe at different rates; and one more than those when somebody walks meanwhile (see below). Never from two clouds: one person who walks is often two of them |
+| Somebody keeps still, about 15 breaths a minute | the raw waves of the last minute: a chest moves by some millimetres, evenly but not as evenly as a machine |
+| Walking, slowly, quickly | how soon the waves of a line forget what they were. Only where the board can send 50 waves a second of it |
+| Something turns steadily | the same again and again for a minute, or quicker than any body: a fan, a pump. Its line then counts only when more than that happens |
 | About so many people | only after *Teach*. The second round is the examination: every number that was taught must be right in 7 of 10 pieces of 5 seconds, else none is ever said |
 | A phone that moves | its changing strength. Its direction only when one phone is carried and something moves in one place. With the page open on it, its steps and compass, when *Look round* was done with such a phone |
 
@@ -46,13 +53,50 @@ cable, the newer addition on the board, *Look round*. It works without any of it
 minute and when all lines become restless at once (a microwave oven is told as *Disturbed*); the
 jamming alarm, the ear check, the address book, and the places that you gave to devices.
 
+## How it calibrates itself
+
+The part that listens to the raw waves (`core/radio/signals/`) is a process of its own. It starts and ends
+with the radar. If it falls or hangs it is started again three times, and without it the radar works as before.
+It needs the newest addition on the board and the quick cable, which the radar keeps while it is on.
+Nobody teaches it, and no number in it was made for one home:
+
+1. **Whose wave is it?** Many small devices are heard only by their receipts: the short frame with which
+   a device confirms that it got something. It does not say who sent it. But a device that stands still has
+   a pattern of its own in the waves, like a fingerprint, and a strength of its own. So receipts that are
+   alike are put together. The name comes from the pings: the receipt just before the answer of a device is
+   its own. In doubt a wave is thrown away. What gets no name is shown as *A device*. These patterns are in
+   memory only. When a device or something beside it is moved, its pattern is learned anew.
+2. **Clean.** Gain, phase and delay of the receiver are taken out of each wave, by comparing it with the
+   still picture of the same line. The picture follows slowly. When the room has become another one, it
+   is learned anew.
+3. **Noise.** The calmest tenth of the last five minutes says how large pure noise is on this line. All
+   that follows is measured in this unit. People may be in the room from the beginning.
+4. **Movement.** A body changes neighbouring carriers alike, noise does not. So the noise of the same
+   second is the limit, and what is said is a chance: how rarely noise alone would look like that.
+5. **Breath.** The spectrum of the last 64 seconds, each rate against its neighbours, all lines together,
+   followed for longer than one look. The limit is set for less than one false breath a day in pure noise.
+6. **It watches itself.** Where rare things come too often in calm hours, that line counts for less.
+
+Movement is seen after half a second to five seconds, a breath after one to two minutes. The page says how
+long is left.
+
+**What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
+found in 10 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
+moment on at which it is switched on, on lines with few waves: it takes him for noise until he pauses. So
+keep still for the first half minute. A fan that has just begun can count as movement for two minutes, and
+a pump for a breath. One who keeps still while somebody walks in the same
+room: the walk hides him; from the next room both were found in 10 of 12 invented places, for a part of
+the time. A cat at rest breathes, too. It says nothing about anybody's health.
+
 ## The pings
 
 Devices must speak to be measured. One small ping after the other goes round the devices of the network
 that the box is on, in the order of their directions, 45 a second for all together. That grows up to 200
 while the answers stay as quick as before, fewer than 2 of 100 stay away, and the board loses nothing.
 At the first sign of trouble it is halved, and stays below that for 5 minutes. A device that is slow or
-silent gets fewer. After every pause, and in another network, it begins with 45 again. If there are more devices than the pings allow, they take turns.
+silent gets fewer. Where something moves or somebody seems to breathe, one or two lines get up to 90 a
+second of these, and the others keep at least 4 each. Every ping comes up to 10 ms early or late by chance:
+at even times the hum of a lamp would look like something slow. After every pause, and in another network, it begins with 45 again. If there are more devices than the pings allow, they take turns.
 
 - They go only to addresses that the scope allows, and never while a scan runs.
 - A smart-home hub is always left alone. **Whom else it must never ping** stands in
@@ -67,28 +111,44 @@ silent gets fewer. After every pause, and in another network, it begins with 45 
 
 What it sees is in memory only and gone when it is switched off. Kept are the examples of *Teach*
 (`motion-teach.json`): numbers without a time, and the strengths by which it knows that the box still
-stands there. *Forget* deletes them. A read-only dashboard shows only whether it is on. Whoever sits
-still is not noticed, and a fan, a pet or somebody behind the wall counts too. It is no alarm system.
+stands there. *Forget* deletes them. Nobody's breath is written down: it is the last minute, in memory. A
+read-only dashboard shows only whether it is on. A pet or somebody behind the wall counts too. It is no
+alarm system.
 Tell the people there that it is on.
 
 ## What is proven
 
 - **On the real board** (26 December 2026): the line of the router alone. Calm seconds had 0 to 18,
-  seconds with movement 10 to 102. Everything else below has never met a real room.
+  seconds with movement 10 to 102. Only this and the raw waves below have met a real room.
 - **Only calculated**, with invented rooms, people and devices around those real calm seconds: the lines
   of all devices, directions, clouds, places, phones, people. That shows that the rules hold together,
   not how often they are right in your house.
-- In the invented rooms a cloud lay on the side of a person in nearly every second that it was
-  there, and never showed more places than people. The number of places was often too small. In
-  none of eight invented places the examination for 0, 1, 2 and 3 people was passed, for 0 and 1 in six
+- **The cloud is weaker than it looks.** In simple invented rooms it lay on the side of a person in nearly
+  every second. In rooms where walls throw the waves back, reckoned by physics (12 rooms, 8 devices with
+  known directions, one person), a cloud lay within 60 degrees of him in only 63 of 100 seconds, by
+  chance it would be 33. And he was two clouds in 24 of 100 seconds. So the page names the disturbed
+  lines, not his place, and does not count clouds.
+- In none of eight invented places the examination for 0, 1, 2 and 3 people was passed, for 0 and 1 in six
   of ten. That is what it is for.
+- **The raw waves, on our own board** (27 December 2026): 67 minutes by night and in the early morning. About
+  a dozen times it said movement, some 100 seconds in all, and never a breath. Nobody wrote down who moved, so none of it
+  is proven right or wrong. Of receipts whose sender the board knew but kept to itself, 93 of 100 got an
+  owner. 6 of 100 of these went to another device: nearly all in three pairs that are probably one device
+  under two addresses each.
+- **In recordings that others made** with the same chip, somebody sat there and then walked, 10 times. He
+  was seen in 91 to 99 of 100 looks, with 3 waves a second as with 12, and never while he only sat.
+- **In invented rooms** a fan that started was movement in 15 of 100 looks and never a breath. "At least 2"
+  was said of one person in 1 of 84 places.
 
 Try it like this: *Look round*, then walk about with your phone in your hand. The cloud should be on
-your side in more than two of three seconds, and stay away for an hour when nobody is there.
+your side in more than half of the seconds, and stay away for an hour when nobody is there.
 
 ## For developers
 
 `core/radio/part_motion.py` holds it together; the files `motion_*.py` beside it each do one thing and
-say it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in. The
+say it in their first lines. `tests/radio/simworlds.py` has whole invented places to try it in,
+`tests/radio/simwaves.py` rooms by physics, and `tests/radio/simsignals.py` puts the two together. The
 board's lines are `guard_motion` (the router, every addition), `guard_who`, `guard_lines` and
-`guard_shape` (everybody, the newer one; asked for with `guard waves on` for 20 seconds at a time).
+`guard_shape` or, from the newest one, `guard_raw` (everybody; asked for with `guard waves on` for 20
+seconds at a time, and `guard beam` for more waves of up to three lines). `motion_signals.py` is the only
+file that talks to the process; `inside.py` there collects how it calculated on one line.

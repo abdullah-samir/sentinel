@@ -14,14 +14,15 @@
   "tile": {"reading": ["Reading", ""], "begins": ["Listening", "the first answer comes in a few seconds"],
            "still": ["Quiet now", "last movement {t} ago"], "moving": ["Movement now", ""],
            "little": ["Movement now", "a little, for {l}"], "much": ["Movement now", "much, for {l}"],
-           "unsure": ["Cannot tell", "no clear answer yet"], "disturbed": ["Disturbed", "it cannot tell until that is over"], "paused": ["Paused", "it goes on by itself"]},
+           "unsure": ["Cannot tell", "no clear answer yet"], "disturbed": ["Disturbed", "it cannot tell until that is over"], "paused": ["Paused", "it goes on by itself"],
+           "breath": ["Somebody keeps still", "about {r} breaths a minute"]},
+  "speed": {"slow": "slowly", "walk": "walking", "quick": "quickly"},
   "never": "none noticed since it was switched on",
   "fitted": "Fitted to this place.", "rough": "Rough so far: it still fits itself to this place.",
   "moving": "Your hand counts too, if you are beside the box.",
   "long": "Not true? Then a fan may be running, or the box was moved: begin anew.",
   "nowhere": "No line is disturbed now.", "somewhere": "Not clear where.",
-  "least": "At least {n}: ", "places": "movement in {n} places", "place": "movement in 1 place",
-  "carried": "{n} phones seem to be carried", "carried_1": "1 phone seems to be carried", "count": "Nothing to count now.",
+  "count": "Nothing to count now.",
   "who": "{using} of {found} devices", "who_1": "1 device", "who_wait": ", {n} wait for their turn", "who_none": "Only the line to {to}.",
   "hour": {"some": "Movement in {m} of the {of} minutes it measured.",
            "some_1": "Movement in the 1 minute it measured.",
@@ -61,7 +62,12 @@
                       "phones": "By the phones that are carried: {n}.",
                       "noexam": "It says a number only after it has passed a test with your second round.",
                       "noexam_rooms": "It names a room only after it has passed a test with your second round.",
-                      "sure": "Forget all examples of this place?"}},
+                      "sure": "Forget all examples of this place?"},
+            "test": {"title": "Test it", "ready": "Get into place", "run": "Now it counts",
+                     "choose": "One step after the other. The box says what to do and compares it with what it found. Nothing is learned from it.",
+                     "steps": {"alone": "Empty room", "still": "Keep still", "walk": "Walk", "two": "Two people"},
+                     "takes": {"alone": "80 s", "still": "2 min", "walk": "70 s", "two": "2 min 15 s"},
+                     "right": "right in {r} of {n}", "total": "Together: right in {r} of {n} tests here."}},
   "phone": {"helps": "This phone helps: it tells the box which way it faces and how many steps you make.",
             "touch": "Touch the radar once, and this phone helps with its compass and your steps.",
             "denied": "This phone does not share its compass. The radar works without it.",
@@ -77,7 +83,7 @@
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
 {% macro count(x) %}{{ x if x is integer and x is not boolean and 0 <= x < 10000 else 0 }}{% endmacro %}
 
-<p class="mo-lead" data-mo="lead"{{ " hidden" if runs and not readonly }}>An experiment. It misses people who sit still or pass by quickly.</p>
+<p class="mo-lead" data-mo="lead"{{ " hidden" if runs and not readonly }}>An experiment. Who keeps still is found only now and then, by his breath.</p>
 {% if readonly %}
 <style>#radio-motion > [data-why]{display:none}</style>
 <p class="mo-say" data-mo="readonly" data-words='{{ {"on": words.on, "off": words.off} | tojson }}'>{{ words.on if runs or v.now == "on" else words.off }}</p>
@@ -128,6 +134,7 @@
       <p class="mo-exam" data-mo="exam"></p>
       <button type="button" class="btn sm" data-mo="forget" hidden>Forget all examples</button>
     </div>
+    <div class="mo-teach" data-mo="test-box" hidden><div class="mo-nums mo-tries" data-mo="tries"></div><p class="mo-exam" data-mo="test-total"></p></div>
     <div class="r-acts"><button type="button" class="btn primary" data-mo="guide-go">Begin</button><button type="button" class="btn" data-mo="guide-end">Close</button></div>
   </div>
 
@@ -163,16 +170,17 @@
     <dl class="mo-facts">
       <dt>Where</dt><dd data-mo="where">{% if v.where is string and v.where %}{{ v.where }}{% else %}{{ words.somewhere if now == "moving" else words.nowhere }}{% endif %}</dd>
       <dt>How many</dt><dd data-mo="many">
-        {%- set p, c = count(v.places) | int, count(v.carried) | int %}{% set n = [p, c, count(v.least) | int] | max %}
         {%- if v.people is mapping and v.people.say is string and v.people.say %}{{ v.people.say }}{{ ", " ~ v.people.right if v.people.right is string and v.people.right }}
-        {%- elif n and not p and not c %}{{ (words.least | replace("{n}", n))[:-2] }}
-        {%- elif n %}{{ words.least | replace("{n}", n) }}{{ (words.places if p > 1 else words.place) | replace("{n}", p) if p }}{{ ", " if p and c }}{{ (words.carried if c > 1 else words.carried_1) | replace("{n}", c) if c }}
+        {%- elif v.many is string and v.many %}{{ v.many }}
         {%- else %}{{ words.count }}{% endif %}</dd>
+      <dt data-mo="still-name"{{ " hidden" if not (v.still_say is string and v.still_say) }}>Keeps still</dt><dd data-mo="still"{{ " hidden" if not (v.still_say is string and v.still_say) }}>{{ v.still_say if v.still_say is string }}</dd>
       <dt>Who helps</dt><dd><span data-mo="who">
         {%- set found, using, waits = count(v.found) | int, count(v.using) | int, count(v.waits) | int %}
         {%- if found %}{{ words.who_1 if found == 1 else words.who | replace("{using}", using) | replace("{found}", found) }}{{ words.who_wait | replace("{n}", waits) if waits }}{% else %}{{ words.who_none | replace("{to}", to) }}{% endif %}</span>
         <span class="mo-helps" data-mo="helps">{% if v.helping is sequence and v.helping is not string %}{% for x in v.helping if x is string %}<span>{{ x }}</span>{% endfor %}{% endif %}</span></dd>
     </dl>
+    <p class="mo-say" data-mo="turning"{{ " hidden" if not (v.turning_say is string and v.turning_say) }}>{{ v.turning_say if v.turning_say is string }}</p>
+    <p class="mo-say" data-mo="chain"{{ " hidden" if not (v.signals is mapping and v.signals.say) }}>{{ v.signals.say if v.signals is mapping }}</p>
     <p class="mo-hint" data-mo="hint"{{ " hidden" if not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string }}</p>
     <div data-mo="minute" hidden>
       <p class="mo-cap">Last minute</p>
@@ -196,6 +204,7 @@
   <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
   <button type="button" class="btn" data-mo="look"{{ " hidden" if not runs }} disabled>Look round</button>
   <button type="button" class="btn" data-mo="teach"{{ " hidden" if not runs }} disabled>Teach</button>
+  <button type="button" class="btn" data-mo="test"{{ " hidden" if not runs }} disabled>Test it</button>
   <button type="button" class="btn" data-do="anew" data-mo="anew"{{ " hidden" if not runs }} disabled>Begin anew</button>
   <button type="button" class="btn" data-do="off" data-mo="off"{{ " hidden" if not runs }} disabled>Switch off</button>
   <span class="mo-say" data-mo="tell"{{ " hidden" if not can }}>Tell the people there that it is on. It stays on until you switch it off.</span>
@@ -209,6 +218,6 @@
   <ul class="mo-devices" data-mo="devices"></ul>
 </details>
 
-<p class="r-note"><span data-mo="misses"{{ " hidden" if not runs }}>An experiment: it misses people who sit still or pass by quickly. </span>Not an alarm system. It shows which lines are disturbed, not who is there. Pets and fans count, and so can neighbours behind a wall.</p>
-<p class="r-note">While it is on, the box sends small pings to the devices around it and listens to what they answer; during scans it pauses. The pictures are only in memory, and switching it off deletes them.</p>
+<p class="r-note"><span data-mo="misses"{{ " hidden" if not runs }}>An experiment: who keeps still is found only now and then, by his breath. Two who walk look like one. </span>Not an alarm system. It shows which lines are disturbed, not who is there. Pets count, a fan may until it is known, and so can neighbours behind a wall.</p>
+<p class="r-note">While it is on, the box sends small pings to the devices around it and listens to what they answer; during scans it pauses. The pictures are only in memory, and switching it off deletes them. No breath is stored.</p>
 {% endif %}

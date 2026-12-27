@@ -37,6 +37,16 @@ STEADY, UNSTEADY = 6, 12                   # dB between its weak and its strong 
 LYING, CARRIED = 5, 9                      # the same in ten seconds: it lies still, is carried
 WAVE_MS, WAVES_KEPT = 250, 240             # the flow of the shares: one minute
 CARRIED_KINDS = frozenset({"phone", "computer"})
+CALM = .7 * EDGE                           # a line that is known to be calm shows no more
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What the signal chain (``motion_signals``) says of a line now."""
+    share: float                           # 0: nothing moves; else on the scale of ``Line.share``
+    knows: bool                            # it is surer than the board's score
+    machine: bool = False                  # something turns steadily there: that is no movement
+    rate: float = 0.0                      # waves a second that it gets of this line
 
 
 @dataclass
@@ -52,6 +62,8 @@ class Line:
     ip: str = ""                           # "" when nobody knows it, or it is not ours
     room: str = ""                         # where its owner says it stands
     point: bool = False                    # an access point: it answers no ping of ours
+    at: str = ""                           # the key of the access point that it is connected to
+    by_look: bool = False                  # known only by the picture of its receipts (whose.py)
     laptop: bool = False                   # a computer: nobody walks about with it in his hand
     on: bool = True                        # switched off by hand: neither asked nor counted
     heard: float = 0.0
@@ -66,11 +78,19 @@ class Line:
     values: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))  # in limits
     strengths: Deque[int] = field(default_factory=lambda: deque(maxlen=STEADY_S))
     gain: float = 1.0                      # by its most sensitive carriers (motion_shape)
+    chain: Optional[Heard] = None       # what the signal chain says
+    _score: Optional[float] = None         # the share by the board's score alone
 
     @property
     def samples(self) -> float:
         """A second, over the last three."""
         return round(4 * sum(self.got) / len(self.got), 1) if self.got else 0.0
+
+    @property
+    def measured(self) -> float:
+        """The same, or more when the signal chain has found out whose the receipts without a name
+        are: a small device often gives nothing else."""
+        return max(self.samples, self.chain.rate if self.chain else 0.0)
 
     @property
     def level(self) -> Optional[float]:
@@ -108,14 +128,43 @@ class Line:
         enough = self.samples >= maths.LINE_ENOUGH and (
             wave.score > 0 or self.samples >= maths.BOARD_MIN)
         score = min(1000, round(wave.score * self.gain))
-        self.share = min(1.0, score / self.fit.limit / TOP) if enough else None
+        self._score = min(1.0, score / self.fit.limit / TOP) if enough else None
+        self.share = self._both(self._score)
         return self.seconds.line(at, score, wave.samples, wave.rssi)
 
+    def hears(self, said: Optional[Heard]) -> None:
+        self.chain = said
+        self.share = self._both(self._score)
+
+    def _both(self, share: Optional[float]) -> Optional[float]:
+        """The board's score and the signal chain. Where the chain knows the line it decides: it
+        needs no limit that was learned, and a fan is no movement for it. Where it gets too few
+        waves for that, whichever of the two sees more."""
+        said = self.chain
+        if said is None:
+            return share
+        if said.share:
+            return max(said.share, 0.0 if said.knows else share or 0.0)
+        return min(CALM, share or 0.0) if said.knows else share
+
+    @property
+    def loud(self) -> Optional[float]:
+        """The share that the cloud is made of: by the board's score, except beside a machine.
+        Whether something moves the chain knows better, but where, it does not: in invented rooms
+        with walls that throw the waves back its clouds lay no better, and one person was two of
+        them more often (in 54 of 100 seconds, by the score in 24)."""
+        beside = self.chain is not None and self.chain.machine
+        return self.share if beside or self._score is None else self._score
+
+    def silent(self) -> None:
+        self.share = self._score = self.chain = None
+
     def second(self, value: Optional[float], rssi: Optional[int]) -> None:
-        limit = self.fit.limit
-        self.values.append(None if value is None else value / limit)
-        moving = self.judge.second(value, limit)
-        self.hour.second(None if value is None or moving is None else moving and value > limit)
+        level = self._both(None if value is None else value / self.fit.limit / TOP)
+        level = None if level is None else TOP * level
+        self.values.append(level)
+        moving = self.judge.second(level, 1.0)
+        self.hour.second(None if level is None or moving is None else moving and level > 1)
         self.fit.second(value, rssi)
         if rssi is not None:
             self.strengths.append(rssi)
@@ -182,6 +231,7 @@ class Lines:
         self.rows = Rows()
         self.many = False                  # does the board tell the lines of everybody?
         self.off: set = set()              # idents that somebody has switched off
+        self.own: Optional[int] = None     # the number of the box itself
         self._maker = maker                # who made a device that no scan has seen
         self._by_number: Dict[int, str] = {}
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
@@ -219,13 +269,18 @@ class Lines:
                     del self.all[old]                          # nobody can find it again
             self._rows_of[row.number] = row
             if row.mac and row.mac in home.own:
+                self.own = row.number
                 continue                                       # the Pi itself
+            if row.number == self.own:
+                self.own = None
             key = self._join(row, book, home, names, at)
             for number, k in list(self._by_number.items()):
                 if k == key and number != row.number:
                     del self._by_number[number]                # it has got a new number
             self._by_number[row.number] = key
             self.all[key].number = row.number
+            self.all[key].at = "" if row.ap or row.point is None else \
+                self._by_number.get(row.point, "")
         for key, line in list(self.all.items()):
             if line.number is not None and self._by_number.get(line.number) != key:
                 line.number = None
@@ -303,6 +358,22 @@ class Lines:
             return f"Phone {number}"
         return f"{called('unknown', maker)} {number}" if maker else f"Device {number}"
 
+    def by_look(self, found: Mapping[str, Mapping[str, Optional[int]]], at: float) -> None:
+        """Devices that the signal chain tells apart by their receipts, and nobody knows more of
+        them: ``{key: {"dbm": -70}}``. Each one is a line like that of a stranger's device. Who is
+        not among them any more has got his name, or is gone."""
+        for key in [k for k, x in self.all.items() if x.by_look and k not in found]:
+            del self.all[key]
+        for key, what in found.items():
+            line = self.all.get(key)
+            if line is None:
+                line = self.all[key] = Line(key, key, at, name="A device", kind="light",
+                                            by_look=True)
+            line.heard, dbm = at, what.get("dbm")
+            if dbm is not None:
+                line.rssi = dbm
+                line._to_ring(dbm)
+
     def leave(self, at: float) -> List[str]:
         gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]
         for key in gone:
@@ -346,7 +417,7 @@ class Lines:
         for line in self.all.values():
             out += self._done(line, line.seconds.until(at))
             if at - line.heard > SHOWN_S:
-                line.share = None
+                line.silent()
         return out
 
     @staticmethod
@@ -365,4 +436,4 @@ class Lines:
         return [x for x in self.all.values() if x.counts and x.share is not None]
 
 
-__all__ = ["EDGE", "Line", "Lines", "ROUTER", "TOP"]
+__all__ = ["EDGE", "Heard", "Line", "Lines", "ROUTER", "TOP"]

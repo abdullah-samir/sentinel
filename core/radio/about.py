@@ -164,11 +164,11 @@ ABOUT: Dict[str, About] = {
     "motion": About(
         "Shows where something moves around the box, by the radio waves of all devices near it. It "
         "is an experiment.",
-        "Waves reach the box directly and over walls, furniture and people. When somebody moves, "
-        "this mix changes. The board measures how much, for every device on its channel by itself: "
-        "each one is a line from the box, and where lines become restless, something moves. The Pi "
-        "asks the devices of its network for small answers, so that they speak often enough. It "
-        "uses no camera and no microphone.",
+        "Waves reach the box directly and over walls and people. When somebody moves, this mix changes. "
+        "The board measures that for every device on its channel, and where lines become restless, "
+        "something moves. A chest that breathes bends them, too, a little: so somebody who keeps still "
+        "can be found. The Pi asks the devices for small answers, so that they speak often enough. "
+        "Every limit comes from the noise measured here. No camera, no microphone.",
         ("ESP32-S3 board with the big antenna, which measures the waves",
          f"{ADDITION}; the newer one hears all devices, the older one only the router",
          "Pi's own Wi-Fi on 2.4 GHz, to ask the devices",
@@ -179,11 +179,15 @@ ABOUT: Dict[str, About] = {
          "can be heard joins by itself, on any Wi-Fi. The first answer comes within seconds.",
          "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
          "picture knows left and right.",
-         "Walk through the room: a cloud appears over the lines that you cross.",
+         "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
+         "beside a line for one to two minutes: perhaps it finds your breath.",
+         "Press \"Test it\" to see how often it is right here: the box says what to do, a minute or "
+         "two for each step.",
          "If you want numbers, press \"Teach\": one minute for each number of people, and all of it "
          "twice. The second round is an examination, and only what passes it is ever shown.",
          "Tell the people there that it is on. It stays on until you switch it off."),
-        "The cloud is where waves change, not a person. It misses who sits still, a fan or a pet "
-        "counts too, and how far away something is it knows only roughly. It is no alarm system.",
+        "The cloud is where waves change, not a person, and it often lies on another side of the box "
+        "than he does. Who keeps still is found only now and then, and two who walk look like one. A "
+        "pet counts too, and a fan until it is known. It is no alarm system.",
         ""),
 }

@@ -164,11 +164,12 @@ An experiment. A moving body changes the shape of the radio waves that arrive fr
 The board measures that for everybody on its channel, so every device is a line from the box, and where
 lines become restless, something moves. Switch it on, on any Wi-Fi, and walk about: within seconds it
 says *Movement now*, how much, and over whose lines. It stays on until you switch it off; a scan pauses
-it.
+it. With the newest addition it also finds, by itself, who keeps still (by his breath), and a fan, and it
+hears receipts without a name: the Pi knows each sender by his pattern in the waves, in memory only.
 
-It is no alarm system. A cloud is where waves change, not a person. It misses who sits still, and a fan
-or a pet counts too. Tell the people there that it is on. *Look round*, *Teach*, the pings, whom it
-leaves alone and what is proven: [`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
+It is no alarm system. A cloud is where waves change, not a person. Who keeps still is found only now and
+then, two who walk look like one, a pet counts too. Tell the people there that it is on. All the rest:
+[`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 

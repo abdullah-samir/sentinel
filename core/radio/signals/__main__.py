@@ -1,0 +1,77 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The signal chain as a program: ``python -m core.radio.signals``. Started by ``worker.py``.
+
+Waves come in at stdin (``pipe.py``), an answer goes out at stdout as one line of JSON, twice a
+second. It ends when stdin ends. It takes as much of the processor as good answers need; only its
+priority is lower than that of the dashboard, which must read the board in time. When an answer
+took longer than half a second, the next one begins at once with all waves that came meanwhile.
+"""
+from __future__ import annotations
+
+import json
+import os
+import select
+import sys
+import time
+from typing import Any, Dict, List
+
+for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
+    os.environ.setdefault(_name, "1")      # before numpy is loaded: one thread is enough
+
+EACH_S = .5                                # an answer
+NO_NUMPY = 3
+
+
+def run(source: int, sink: int) -> int:
+    try:
+        from core.radio.signals.mind import Chain
+        from core.radio.signals.pipe import Reader, Row
+    except ImportError as e:
+        print(f"the arithmetic of the radar cannot be loaded: {e}", file=sys.stderr)
+        return NO_NUMPY
+    reader, chain = Reader(), Chain()
+    rows: List[Row] = []
+    newest = came = 0.0                    # the board's clock, and when it was told
+    due = time.monotonic() + EACH_S
+    while True:
+        wait = max(0.0, due - time.monotonic())
+        if select.select([source], [], [], wait)[0]:
+            data = os.read(source, 1 << 16)
+            if not data:
+                return 0
+            for got in reader.feed(data):
+                if isinstance(got, Row):
+                    rows.append(got)
+                else:
+                    chain.who(got.get("who"))
+                    chain.pings(got)
+                    if isinstance(got.get("inside"), str):
+                        chain.asked = got["inside"]
+        if time.monotonic() < due:
+            continue
+        begin = time.monotonic()
+        if rows:
+            newest, came = max(r.t for r in rows), begin
+        if came:
+            said: Dict[str, Any] = chain.look(rows, newest + begin - came)
+            rows = []
+            try:
+                os.write(sink, json.dumps(said, separators=(",", ":")).encode() + b"\n")
+            except BrokenPipeError:
+                return 0
+        due = begin + EACH_S
+
+
+def main() -> int:
+    try:
+        os.nice(5)
+    except OSError:
+        pass
+    try:
+        return run(sys.stdin.fileno(), sys.stdout.fileno())
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
