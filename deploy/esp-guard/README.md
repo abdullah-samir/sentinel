@@ -46,7 +46,7 @@ Changed since then, and not yet on the real board:
   it can hear on its channel, not only those of the router. A device confirms each message with a
   short receipt that does not name its sender; the board knows him by the message just before it and
   by the time, and leaves out every receipt that it is not sure of. This takes about 40 KB of memory
-  while the radar is on, only when your program keeps 64 KB, and gives them back afterwards; the 1.4 KB
+  while the radar is on, only when your program keeps 64 KB, and gives them back afterwards; the 1.5 KB
   of new code are there all the time.
 
 - On the faster cable the board also sends these waves themselves, exactly as the chip measured them,
@@ -54,6 +54,13 @@ Changed since then, and not yet on the real board:
   Pi can ask for more samples of up to three lines (`guard beam`, for five seconds). What your program
   says always goes first: a wave goes out only when your program has been silent for three
   thousandths of a second. Nothing of the receiver is changed, its gains are only read.
+
+- Most devices of a home answer so quickly or so weakly that only their receipts can be heard, and a
+  receipt does not name its sender. These waves go to the Pi as well, only with the number of the
+  access point that the receipt was for: at most 150 a second, at most half of all while others
+  wait. The Pi sorts them by what they look like and finds out whose they are by asking one device
+  after the other. The board itself does not guess. The Pi's own receipts are the strongest and of
+  no use; `guard waves on -40` leaves away everything of this kind above -40 dBm.
 
 - On 26 December at 22:36, after 5 h 45 min, the board stood still for nine seconds and started
   again by itself, without a word about it. The reason is **not proven**. Two things changed because

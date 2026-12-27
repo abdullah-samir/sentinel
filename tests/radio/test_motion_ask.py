@@ -157,6 +157,15 @@ def test_the_pace_never_falls_to_nothing():
     assert pace.now == ask.LEAST
 
 
+def test_an_answer_that_waited_for_this_thread_came_when_the_kernel_got_it():
+    def stamp(ago):
+        at = 1_000_000_100.5 - ago
+        return [(ask.socket.SOL_SOCKET, ask._STAMP, struct.pack("@ll", int(at), int(at % 1 * 1e9)))]
+    assert abs(ask._waited(stamp(.004), 1_000_000_100.5) - .004) < 1e-6
+    for odd in ([], stamp(-2), stamp(7), [(1, 2, b"x")], [(*stamp(.004)[0][:2], b"short")]):
+        assert ask._waited(odd, 1_000_000_100.5) == 0.0
+
+
 class Net:
     """A socket that answers in the name of everybody."""
 
@@ -168,8 +177,9 @@ class Net:
         number = struct.unpack_from("!H", data, 6)[0]
         self.waiting.append((struct.pack("!BBHHH", 0, 0, 0, 0, number), (to[0], 0)))
 
-    def recvfrom(self, _n):
-        return self.waiting.pop(0)
+    def recvmsg(self, _n, _more):
+        data, ip = self.waiting.pop(0)
+        return data, [], 0, ip
 
 
 def test_the_real_loop_counts_the_answers(monkeypatch):
@@ -198,6 +208,9 @@ def test_the_real_loop_counts_the_answers(monkeypatch):
     assert asker.answers("d1") == 1.0 and asker.answers("d9") is None
     assert {ip for _, ip in net.sent} == {f"192.0.2.{i}" for i in (1, 2, 3, 4, 200, 201)}
     assert all(len(data) == 16 and data[0] == 8 for data, _ in net.sent)
+    told = asker.told()                                # only of devices that are lines
+    assert {key for key, _, _ in told} == {"d0", "d1", "d2", "d3"} and not asker.told()
+    assert all(0 < answered - sent < .02 for _, sent, answered in told)
     asker.end()
     assert not asker.busy and not asker._turn(net, number) and asker.beam == ""
 

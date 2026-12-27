@@ -6,7 +6,7 @@
 //
 //   lines RECORDING [MS:COMMAND ...]      e.g.  lines home.air "0:guard own 00:00:5E:00:53:01"
 //   lines read                            typed text on standard input: what the board makes of it,
-// one line for each command: number of the verb, address or numbers of lines or "-"
+// one line for each command: number of the verb, address or numbers of lines or dBm or "-"
 //
 // Time is the recording's. The sleeping, the lock and the driver are not in it: those are the
 // emulator's part.
@@ -46,10 +46,12 @@ static void obey(const std::string& text, uint32_t now) {
   if (c.verb == Verb::MOTION_OFF) { radio.wave_on = 0; waves_wanted = everybody; }
   if (c.verb == Verb::WAVES) {
     everybody_ms = now;
+    all.loudest = c.loudest;
     if (everybody) return;
     everybody = waves_wanted = true;
     crowd.begin(now);
     all.begin(&crowd, shapes, 320, raws, 96, now);
+    all.loudest = c.loudest;
     radio.crowd = &crowd;
     talk.all = &all;
   }
@@ -156,6 +158,7 @@ static int read_typed() {
       puts("");
       continue;
     }
+    if (got.verb == Verb::WAVES && got.loudest != 127) { printf("%d\n", got.loudest); continue; }
     if (!got.named) { puts("-"); continue; }
     for (int i = 0; i < 6; i++) printf("%s%02X", i ? ":" : "", got.mac[i]);
     puts("");

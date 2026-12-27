@@ -1307,8 +1307,8 @@ def raw_rows(raw: Sequence[dict]) -> List[Tuple[float, list]]:
 
 
 def busiest(raw: Sequence[dict]) -> int:
-    """The line of which most has come."""
-    many = Counter(row[1] for _, row in raw_rows(raw) if isinstance(row[1], int))
+    """The line of which most has come. A number below 0 is no line: a receipt without a name."""
+    many = Counter(row[1] for _, row in raw_rows(raw) if isinstance(row[1], int) and row[1] >= 0)
     return many.most_common(1)[0][0] if many else 0
 
 
@@ -1325,7 +1325,8 @@ def raw_waves(raw: Sequence[dict]) -> str:
     gains = [sorted({row[k] for _, row in rows if isinstance(row[k], int)}) for k in (4, 5)]
     said = " and ".join(f"{g[0]} to {g[-1]}" for g in gains if g) or "not said by the chip"
     return (f"{each[0]} in the first {half - start:.1f} seconds, {each[1]} in the next, with a beam "
-            f"on that line; gains {said}")
+            f"on that line; {sum(row[2] == 'n' for _, row in rows)} receipts without a name; "
+            f"gains {said}")
 
 
 def share_heard(rounds: Sequence[dict]) -> Dict[str, Tuple[int, int, int]]:
