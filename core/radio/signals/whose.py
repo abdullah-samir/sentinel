@@ -153,6 +153,7 @@ class Look:
     #                                        look like it, whoever was asked just then
     waits: List[Row] = field(default_factory=list)          # until it has a name
     shown: bool = False
+    mixed: bool = False                    # it seems to be more than one sender
     taught: float = -1e9
     fresh: int = 0                         # waves since the picture was made
     count: float = 0.0                     # ... and since its rates were looked at: the chances
@@ -339,24 +340,6 @@ class Names:
                 out[device] = (there * math.log(q / chance)
                                + (n - there) * math.log((1 - q) / (1 - chance)), q)
         return out
-
-    def odds(self, device: str, key: str, rate: float) -> float:
-        """Logarithm of how much better "this is his" explains it than chance does."""
-        n, h = self.asked.get(device, 0.0), self.hits.get((device, key), 0.0)
-        low, high = self.window or (0.0, 0.0)
-        by_chance = max(.01, 1 - math.exp(-rate * (high - low)))
-        # How often it comes up beside the answers of others. One of them may look just like this
-        # one: he is left out.
-        others = sorted((self.share(d, key), of) for d, of in self.asked.items() if d != device)
-        others = others[:-1] if len(others) > 1 else others
-        of = sum(n for _, n in others)
-        if of >= 10:
-            by_chance = max(.01, by_chance if of < 40 else 0.0,
-                            (sum(s * n for s, n in others) + .5) / (of + 1))
-        if n < 3 or h / n < max(FEW, 1.5 * by_chance):
-            return 0.0
-        q, p = min(.99, h / n), min(.95, by_chance)
-        return h * math.log(q / p) + (n - h) * math.log((1 - q) / (1 - p))
 
     def rename(self, old: str, new: str) -> None:
         for p, h in [(p, h) for p, h in self.hits.items() if p[1] == old != new]:
@@ -725,22 +708,23 @@ class Whose:
             ours = [d for d in names.asked if self.may_be(d, p.key)]
             by_rows = self._by_rows(p, k)
             if k.named:                                            # does it still fit?
-                other = self._first(by_rows, k.key)
+                other = self._first(k, by_rows)
                 if other:
                     taken.append((by_rows[0][0], k, other))
                 elif len(k.times) >= PINGS / 4 and names.asked.get(k.key, 0) > PINGS / 4 and max(
                         [o for o, d, _ in by_rows if d == k.key], default=0.0) < LOST_NAME:
                     taken.append((0.0, k, ""))
                 continue
-            by_pings = sorted(((names.odds(d, k.key, k.rate), d, 1.0) for d in ours), reverse=True)
-            device = self._first(by_rows) or self._first(by_pings)
+            device = self._first(k, by_rows)
             if device:
-                taken.append((max(by_rows + by_pings)[0], k, device))
+                taken.append((by_rows[0][0], k, device))
+            # Before the answers of two devices: a mixture. Point.missed() will part them.
+            k.mixed = not device and bool(by_rows) and by_rows[0][0] > SURE_NAME / 2
         for odds, k, device in sorted(taken, key=lambda x: -x[0]):
             has = [x for x in p.looks if x.key == device and x is not k]
             if device and has and names.rival(device, k.key):
-                if names.odds(device, k.key, k.rate) < 1.5 * names.odds(device, device,
-                                                                        sum(x.rate for x in has)):
+                before = [o for x in has for o, d, _ in self._by_rows(p, x) if d == device]
+                if odds < 1.5 * max(before, default=0.0):
                     continue                                       # who has the name keeps it
                 for x in has:
                     self._call(x, "")
@@ -752,20 +736,20 @@ class Whose:
         return sorted(((o, d, q) for d, (o, q) in inside.items() if self.may_be(d, p.key)),
                       reverse=True)
 
-    @staticmethod
-    def _first(odds: List[Tuple[float, str, float]], but: str = "") -> str:
-        """The device that is far better than chance and than every other one, if it is another
-        one than ``but``."""
-        best = odds[:2] + [(0.0, "", 0.0), (0.0, "", 0.0)]
-        sure = best[0][0] >= SURE_NAME and best[1][0] < max(LOST_NAME, best[0][0] / OTHER) \
-            and best[0][2] >= .5
-        return best[0][1] if sure and best[0][1] != but else ""
+    def _first(self, k: Look, odds: List[Tuple[float, str, float]]) -> str:
+        """The device that is far better than chance and than every other one, if that is not its
+        name already. Most of these waves must be answers to our questions, or he must talk a
+        lot besides: then many of his answers show the picture."""
+        (best, device, part), (second, _, _) = (odds + [(0.0, "", 0.0)] * 2)[:2]
+        sure = best >= SURE_NAME and second < max(LOST_NAME, best / OTHER) \
+            and (part >= .5 or self.names.share(device, k.key) >= FEW)
+        return device if sure and device != k.key else ""
 
     def christen(self, p: Point, k: Look, before: str) -> None:
         """A picture that was just born, from waves of which some were given to ``before``. Is it
         he, only that something has changed? The moments of the waves must not say otherwise."""
         odds = self._by_rows(p, k)
-        name = self._first(odds)
+        name = self._first(k, odds)
         if not name and before and not before.startswith("x") and (
                 before not in self.names.asked or odds and odds[0][1] == before):
             name = before
@@ -811,7 +795,7 @@ class Whose:
         for p in self.points.values():
             for k in p.looks:
                 if not (k.named or k.shown):
-                    k.shown = now - k.born > NAME_S and k.rate >= 1.0
+                    k.shown = now - k.born > NAME_S and k.rate >= 1.0 and not k.mixed
                     k.waits = [r for r in k.waits if now - r.t < 2 * NAME_S]
                 if (k.named or k.shown) and k.waits:
                     if self.is_line(k):
