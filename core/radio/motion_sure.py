@@ -1,5 +1,5 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Movement radar: how sure it is of what it says, in percent, and what is known about how exact it is.
+"""Movement radar: how sure it is of what it says, in percent, and how exact it is known to be.
 
 The signal chain knows how unlikely it is that noise alone looks like this. That is no percentage
 that a person can use: 1 in 10 million sounds like certainty, but somebody who shifts on his chair
@@ -26,36 +26,37 @@ THINGS = ("word", "many", "where", "still", "speed", "machine")
 LEAST, MOST = 50, 99                       # what is said is never less sure, and never certain
 
 # --- something moves ----------------------------------------------------------------------
-# From this evidence on: so many percent. The evidence is the number of zeros of the chance that noise
-# alone looks like it; from 7 on the chain says movement. The strongest of the last HOLD_S seconds
-# counts, because the word stays for some calm seconds, too.
+# From this evidence on: so many percent. The evidence is the number of zeros of the chance that
+# noise alone looks like it; from 7 on the chain says movement. The strongest of the last HOLD_S
+# seconds counts, because the word stays for some calm seconds, too.
 #
-# Counted on 27 December 2026 on recordings with the chip of our board, asked 4 to 30 times a second.
-# Moving: 14 times somebody walked. Not moving: our own board by night and early in the morning, empty
-# rooms, people who sit, and people who sit and stand beside a router with two antennas. Each of these
-# kinds counts alike. Then tried on 16 recordings in three other rooms that were kept apart: right in 79,
-# 89, 91 and 98 of 100 seconds.
+# Counted on 27 December 2026 on recordings with the chip of our board, asked 4 to 30 times a
+# second. Moving: 13 times somebody walked. Not moving: our own board by night and early in the
+# morning, empty rooms, people who sit, and people who sit and stand beside a router with two
+# antennas. Each of these kinds counts alike. Then tried on 16 recordings in three other rooms
+# that were kept apart: right in 79, 89, 91 and 98 of 100 seconds.
 CURVE: Tuple[Tuple[float, int], ...] = ((7, 65), (9, 80), (40, 92), (60, 95))
 HOLD_S = 6
 
 # --- nothing moves ------------------------------------------------------------------------
-# How good a line is (front.py: the smallest change that shows within a second), and in how many of 100
-# pieces of six seconds somebody who walked there was noticed. It counts from RATE waves a second on,
-# when the line knows its noise. Fitted on 23 pairs of recordings, sits and then walks: 99 and 61. Tried on
-# others that were kept apart: 100 and 57. Weaker lines than the last were in none of them.
+# How good a line is (front.py: the smallest change that shows within a second), and in how many
+# of 100 pieces of six seconds somebody who walked there was noticed. It counts from RATE waves a
+# second on, when the line knows its noise. Fitted on 23 pairs of recordings, sits and then walks:
+# 99 and 61. Tried on 21 others that were kept apart: 100 and 57. Weaker lines than the last were
+# in none of them.
 WALKS: Tuple[Tuple[float, int], ...] = ((.9, 95), (.47, 60))
 RATE, KNOWS = 1.4, .9
 OF_TEN = 90                                # never "in 10 of 10 cases"
 AGAIN = 7                                  # so far off, and the tenth that is shown changes
 
 # --- somebody keeps still -------------------------------------------------------------------
-# While nothing moved, a breath was told in 4 of 100 seconds in which somebody sat there (21 recordings
-# that were kept apart), and never in 192 minutes of quiet nights and empty rooms. That little quiet
-# shows no more (95 in 100) than that it is right in 68 of 100.
+# While nothing moved, a breath was told in 4 of 100 seconds in which somebody sat there (21
+# recordings that were kept apart), and never in 192 minutes of quiet nights and empty rooms. That
+# little quiet shows no more (95 in 100) than that it is right in 68 of 100.
 BREATH = 70
 
-OWN = 5                                    # a recording weighs as much as so many pieces of his own test
-TESTS = {"moving": ("alone", "walk"), "still": ("walk",), "breath": ("alone",)}      # that tell of it
+OWN = 5                                    # so many pieces of his own test weigh as much as this
+TESTS = {"moving": ("alone", "walk"), "still": ("walk",), "breath": ("alone",)}
 Trials = Mapping[str, Tuple[int, int]]     # step of "Test it": right, of
 
 
@@ -66,8 +67,8 @@ def step_of(evidence: float) -> int:
 
 def of_walks(lines: Sequence[Sequence[float]]) -> Tuple[Optional[float], int]:
     """In how many of 100 cases a walk near one of these lines would show, and how many lines that
-    are. ``lines``: waves a second, share of the noise that is known, how good it is. It is the middle of
-    the lines and not more for many: who walks beside one may be far from all others."""
+    are. ``lines``: waves a second, share of the noise that is known, how good it is. It is the
+    middle of the lines and not more for many: who walks beside one may be far from all others."""
     seen = [next(much for least, much in WALKS if good >= least) for rate, learned, good in lines
             if rate >= RATE and learned >= KNOWS and good >= WALKS[-1][0]]
     return (sum(seen) / len(seen) if seen else None), len(seen)
@@ -118,7 +119,7 @@ class Sure:
             these = f"these {many} lines" if many > 1 else "this one line"
             say.append(f"A walk near {these} would show in about {word // 10} of 10 cases, "
                        "estimated." if word else NO_LINE)
-            if breaths:                    # beside a movement it was only tried with invented people
+            if breaths:                    # beside a movement it was only tried in invented rooms
                 still = with_own(BREATH, trials, "breath")
                 say.append(f"That somebody keeps still: about {still} %.")
         right, of = own(trials, now) if now in TESTS else (0, 0)
@@ -164,60 +165,63 @@ KNOWN: Tuple[Known, ...] = (
     Known("Quiet now",
           "In four quiet recordings the raw waves said movement in 0, 0.6, 3.6 and 7.9 of 100 "
           "seconds.",
-          "This box by night and early in the morning, 41 minutes in all. It was not written down "
-          "who was up.",
-          "Somebody who got up or turned in bed may be in these numbers. On lines with few waves the "
-          "board's simple measure counts, too, and it is less exact: in a replay of the same nights "
-          "it said movement in 32 to 77 of 100 seconds.",
+          "This box by night and early in the morning, 41 minutes in all. It was not written "
+          "down who was up.",
+          "Somebody who got up or turned in bed may be in these numbers. On lines with few "
+          "waves the board's simple measure counts, too, and it is less exact: in a replay of "
+          "the same nights it said movement in 32 to 77 of 100 seconds.",
           "board", "done/check6.md, 27 Dec 2026"),
     Known("Movement now",
           "Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 "
-          "seconds. While he only sat, movement was never said. In empty rooms it was said in 0.4 of "
-          "100 looks.",
-          "10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, 1.2 "
-          "hours, some of them with two sister chips.",
-          "Who walks from the first second on is taken for noise. A line with less than about two "
-          "waves a second sees little.",
+          "seconds. While he only sat, movement was never said. In empty rooms it was said in "
+          "0.4 of 100 looks.",
+          "10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, "
+          "1.2 hours, some of them with two sister chips.",
+          "Who walks from the first second on is taken for noise. A line with less than about "
+          "two waves a second sees little.",
           "others", "done/check6.md, 27 Dec 2026"),
     Known("How sure, for movement",
-          "Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 "
-          "such seconds.",
-          "16 recordings in three rooms that were kept apart when the curve was made. They hold "
-          "only the strength of the waves, which is half of what this box uses.",
-          "Somebody who shifts on his chair counts as not walking. Movement that only the simple "
-          "measure shows has no percentage.",
+          "Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 "
+          "of 100 such seconds.",
+          "16 recordings in three rooms that were kept apart when the curve was made. They hold"
+          " only the strength of the waves, which is half of what this box uses.",
+          "Somebody who shifts on his chair counts as not walking. Movement that only the "
+          "simple measure shows has no percentage.",
           "others", "done/sure.md, 27 Dec 2026"),
     Known("How often a walk would show, for quiet",
           "On lines that hear very clearly 100 of 100 walks showed, on the others 57.",
-          "39 recordings that were kept apart, one line each; 12 of them clear ones. Some of them "
+          "21 recordings that were kept apart, one line each. 7 of them were clear ones, all "
           "with a sister chip.",
-          "On a weak line it can be every walk or none, that depends on the place. Your own test "
-          "says how it is here.",
+          "On a weak line it can be every walk or none, that depends on the place. Your own "
+          "test says how it is here.",
           "others", "done/sure.md, 27 Dec 2026"),
     Known("Where",
-          "The green fog lay on his side of the box in 63 of 100 looks. By chance it would be 33.",
+          "The green fog lay on his side of the box in 63 of 100 looks. By chance it would be "
+          "33.",
           "12 invented rooms with 8 devices and one who walks.",
           "Walls throw the waves back, so lines on the other side tremble, too. Which lines "
           "tremble is measured, the fog is only a hint.",
           "simulated", "done/show.md, 27 Dec 2026"),
     Known("At least 2",
-          "Never said of one alone in the last check. One who walks while another one sits: found in "
-          "10 of 12 places, there for 3 to 37 of 100 seconds.",
+          "Never said of one alone in the last check. One who walks while another one sits: "
+          "found in 10 of 12 places, there for 3 to 37 of 100 seconds.",
           "Invented rooms.",
-          "Two who walk look like one. Before the last check a fan was once taken for a second one.",
+          "Two who walk look like one. Before the last check a fan was once taken for a second "
+          "one.",
           "simulated", "done/movers.md and done/check6.md, 27 Dec 2026"),
     Known("Somebody keeps still",
-          "10 of 31 who sat there were found, the others not. In empty rooms it was never said, and "
-          "never in 67 quiet minutes on this box.",
-          "31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty rooms, "
-          "1.2 hours. Some of them with two sister chips.",
+          "10 of 31 who sat there were found, the others not. In empty rooms it was never said,"
+          " and never in 67 quiet minutes on this box.",
+          "31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty "
+          "rooms, 1.2 hours. Some of them with two sister chips.",
           "Most are missed. A pump that swings slowly, or a resting pet, can look the same.",
           "others", "done/tune.md, 27 Dec 2026"),
     Known("Breaths a minute",
-          "The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in the "
-          "other 9.",
+          "The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in"
+          " the other 9.",
           "Somebody breathed to a metronome, 6 to 20 times a minute, 2 minutes each.",
-          "Below 6 breaths a minute nothing is said. A machine that swings slowly has a rate, too.",
+          "Below 6 breaths a minute nothing is said. A machine that swings slowly has a rate, "
+          "too.",
           "others", "done/sure.md, 27 Dec 2026"),
     Known("Slowly, walking, quickly",
           "Slowly was right in 85 of 100 looks, walking in 86, quickly in 56.",
@@ -225,17 +229,17 @@ KNOWN: Tuple[Known, ...] = (
           "It needs a line with 50 waves a second, else it says nothing.",
           "simulated", "done/movers.md, 27 Dec 2026"),
     Known("Something turns steadily",
-          "A fan that starts counted as movement in 15 of 100 looks, for up to 2 minutes. Then it "
-          "is known. It was never a breath.",
+          "A fan that starts counted as movement in 15 of 100 looks, for up to 2 minutes. Then "
+          "it is known. It was never a breath.",
           "8 invented fans and 8 pumps in invented rooms.",
           "A weak fan far from the lines is often not recognised.",
           "simulated", "done/check6.md, 27 Dec 2026"),
     Known("Whose a wave is",
           "4 of 1,000 waves were given to another device.",
-          "5 minutes on this box, with names that the board knew and kept to itself. Three pairs that "
-          "are most likely one device each are not counted.",
-          "While somebody walks beside a device: up to 43 of 1,000, in recordings of others that "
-          "were mixed to one place.",
+          "5 minutes on this box, with names that the board knew and kept to itself. Three "
+          "pairs that are most likely one device each are not counted.",
+          "While somebody walks beside a device: up to 43 of 1,000, in recordings of others "
+          "that were mixed to one place.",
           "board", "sessions/README.md and done/whose.md, 27 Dec 2026"),
 )
 # What it cannot do at all, below the table.

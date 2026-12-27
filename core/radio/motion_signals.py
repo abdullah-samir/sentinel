@@ -162,8 +162,8 @@ class Signals:
         return (self.said.get("movers") or {}).get("evidence") or 0.0
 
     def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:
-        """Waves a second, share of its noise that is known, and how small a change it shows (0 to 1),
-        of each line that counts."""
+        """Waves a second, share of its noise that is known, and how small a change it shows (0 to
+        1), of each line that counts."""
         all_ = self.said.get("lines") or {}
         return [(x["rate"], x["learned"], x["good"]) for k, x in all_.items()
                 if k in lines and lines[k].counts and lines[k].share is not None

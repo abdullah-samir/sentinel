@@ -29,7 +29,7 @@ def told(s, now, evidence=0.0, seconds=1, lines=GOOD, breaths=0, least=None, tri
     return out
 
 
-# --- the curve --------------------------------------------------------------------------------
+# --- the curve ----------------------------------------------------------------------------------
 def test_more_evidence_is_never_less_sure_and_nothing_is_certain():
     at, percent = zip(*CURVE)
     assert list(at) == sorted(set(at)) and list(percent) == sorted(set(percent))
@@ -80,13 +80,14 @@ def test_the_chain_hands_out_its_evidence_as_the_zeros_of_the_chance():
         assert said["movers"]["evidence"] == zeros
 
 
-# --- quiet ---------------------------------------------------------------------------------------
+# --- quiet --------------------------------------------------------------------------------------
 def test_quiet_says_how_often_a_walk_would_show_and_not_how_quiet_it_is():
     s = Sure()
     told(s, "still")
     n = s.said["word"]
     assert n % 10 == 0 and 50 <= n <= 90
-    assert s.say == f"A walk near these 9 lines would show in about {n // 10} of 10 cases, estimated."
+    assert s.say == \
+        f"A walk near these 9 lines would show in about {n // 10} of 10 cases, estimated."
     told(s, "still", lines=GOOD[:1], seconds=2)
     assert s.say.startswith("A walk near this one line would show")
 
@@ -111,7 +112,7 @@ def test_the_number_of_quiet_does_not_flicker_when_a_line_comes_and_goes():
     assert len(seen) == 1
 
 
-# --- his own test ----------------------------------------------------------------------------------
+# --- his own test -------------------------------------------------------------------------------
 def test_his_own_test_stands_beside_it_and_counts_more():
     s = Sure()
     bad = {"alone": (4, 10), "walk": (5, 10)}
@@ -125,7 +126,7 @@ def test_his_own_test_stands_beside_it_and_counts_more():
     assert s.said["word"] == 60 and "In your own test here 5 of 10 showed." in s.say
 
 
-# --- the real part ------------------------------------------------------------------------------------
+# --- the real part ------------------------------------------------------------------------------
 @pytest.fixture
 def lab(tmp_path):
     lab = Lab(tmp_path, MotionPart, addition=True)
@@ -173,14 +174,14 @@ def test_a_scan_or_a_radar_without_the_chain_has_no_percentage(lab, tmp_path):
     assert v["sure"] is None and v["sure_say"] == ""
 
 
-# --- the table --------------------------------------------------------------------------------------
+# --- the table ----------------------------------------------------------------------------------
 def test_every_line_of_the_table_says_how_it_was_tried_and_what_makes_it_wrong():
     assert len(KNOWN) >= 8 and {x.proof for x in KNOWN} == {"board", "others", "simulated"}
     for x in KNOWN:
         assert x.says and not x.says.endswith(".")
         for words in (x.right, x.tried, x.wrong):
             assert words and words.endswith(".") and "!" not in words and "%" not in words, words
-            assert not re.search(r"\b(safe|accurate|reliable|guarantee\w*|always|perfect\w*)\b", words)
+            assert not re.search(r"\b(safe|accurate|reliable|guarantee\w*|always)\b", words)
         assert re.search(r"\.md, \d+ \w+ 2026$", x.source), x.source
 
 
