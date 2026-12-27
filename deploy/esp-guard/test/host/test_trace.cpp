@@ -84,11 +84,14 @@ int main() {
   // the warmth: what the system says itself for each number, 0.4386 a step and 20.52 less
   for (uint32_t v = 24; v < 230; v++) {
     const int here = static_cast<int>((v * 4386.0 - 205200.0) / 10000.0);
-    for (const int last : {NO_TEMP, here - 12, here, here + 12})
-      CHECK(sensor_degrees(v, last) == here, "%u %d", v, last);
+    // ... whatever it was before, as long as no range ends near there: also after a cold start
+    for (const int last : {NO_TEMP, here - 12, here, here + 12, 5, 20, 34, 45, 60, 69}) {
+      int range = USUAL;
+      CHECK(sensor_degrees(v, last, range) == here && range == USUAL, "%u %d", v, last);
+    }
   }
   // a chip that gets warmer than 80 degrees and cools down again: Wi-Fi changes the range under us
-  int last = NO_TEMP;
+  int last = NO_TEMP, range = 0;
   for (int tenths = 200, way = 5; tenths >= 200; tenths += way) {
     if (tenths == 950) way = -5;
     static bool upper;                        // it goes back at another place than it came
@@ -96,7 +99,7 @@ int main() {
     if (tenths < 210) upper = false;
     const double degrees = tenths / 10.0;
     const uint32_t v = static_cast<uint32_t>((degrees + 20.52 - (upper ? 27.88 : 0)) / 0.4386 + 0.5);
-    last = sensor_degrees(v, last);
+    last = sensor_degrees(v, last, range);
     CHECK(last >= degrees - 1.3 && last <= degrees + 1.3, "%.1f: %d", degrees, last);
   }
   return verdict("trace");

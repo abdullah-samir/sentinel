@@ -147,21 +147,21 @@ GUARD_ONCE inline int write_trace(char* out, const Life& l, const char* boot, ui
 }
 
 // ------------------------------------------------------------------ the warmth, reckoned here
-// The sensor's number in whole degrees, as the system reckons it for the range that it begins with
-// (-10 to 80 degrees). Above it Wi-Fi changes the range, and then the same number means 27.88
-// degrees more. Nobody can be asked for the range, but no chip cools down so far in the few seconds
-// since `last`: that tells it. NO_TEMP for `last`: not known.
-inline int sensor_degrees(uint32_t value, int last) {
+// The sensor's number in whole degrees. The system reads it in one of five ranges and begins with the
+// third. At the top of a range it takes the next hotter one, at its bottom the next colder one, and
+// from then on the same number means 27.88 degrees more or less. Nobody can be asked for it. So a
+// jump counts as another range only where the system really changes it: elsewhere (a cold start) it
+// is the chip that has become so much warmer. NO_TEMP for `last`: not known.
+constexpr int RANGES = 5, USUAL = 2;
+constexpr int8_t BOTTOM[RANGES] = {-40, -30, -10, 20, 50}, TOP[RANGES] = {20, 50, 80, 100, 125};
+inline int sensor_degrees(uint32_t value, int last, int& range) {
   const int here = static_cast<int>(value) * 4386 - 205200;   // ten thousandths of a degree
-  int there = here;
-  if (last != NO_TEMP)
-    for (int range = -2; range <= 2; range++) {
-      const int then = here + range * 278800, goal = last * 10000;
-      const int off = then < goal ? goal - then : then - goal;
-      const int before = there < goal ? goal - there : there - goal;
-      if (off < before) there = then;
-    }
-  return there / 10000;
+  const auto in = [&](int r) { return here + (r - USUAL) * 278800; };
+  const auto off = [&](int r) { return in(r) < last * 10000 ? last * 10000 - in(r) : in(r) - last * 10000; };
+  if (last == NO_TEMP) range = USUAL;
+  else if (range < RANGES - 1 && last >= TOP[range] - 10 && off(range + 1) < off(range)) range++;
+  else if (range > 0 && last <= BOTTOM[range] + 10 && off(range - 1) < off(range)) range--;
+  return in(range) / 10000;
 }
 
 }  // namespace

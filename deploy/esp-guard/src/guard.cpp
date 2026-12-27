@@ -778,7 +778,7 @@ int ask_the_sensor() {                        // its number, -1: it said none
 void feel(uint32_t now) {
   static bool ever;
   static uint32_t felt_ms, known_ms;
-  static int known = NO_TEMP;                 // what the sensor said last, without the correction
+  static int known = NO_TEMP, range;          // what the sensor said last, without the correction
   static float correction;                    // of the factory, in tenths of a degree
   if (ever ? now - felt_ms < CHECK_MS : uptime() < CHECK_MS) return;
   // Without one (an old chip) it stays 0, as the system's own driver does it.
@@ -793,7 +793,7 @@ void feel(uint32_t now) {
   warmth = NO_TEMP;
   if (value < 0) return;
   if (now - known_ms > 12 * CHECK_MS) known = NO_TEMP;
-  known = sensor_degrees(static_cast<uint32_t>(value), known);
+  known = sensor_degrees(static_cast<uint32_t>(value), known, range);
   known_ms = now;
   warmth = chip_degrees(known, static_cast<int>(correction));
 }
