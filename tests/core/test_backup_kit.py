@@ -147,7 +147,8 @@ def test_the_small_backup_has_what_nobody_can_download(old):
         assert name in said.split("Left out on purpose:")[1], name
 
 
-MADE = ("settings.json", "places.json", "air/oven-20260101-a1b2c3.json")          # by a person
+MADE = ("settings.json", "places.json", "motion-watch.json", "motion-teach.json",
+        "air/oven-20260101-a1b2c3.json")                        # by a person
 NOTED = ("guard.json", "proof.json", "jam.json", "reach.json", "notices.json", "events.jsonl",
          "diary.jsonl.1", "later.json")                          # by the box; one is of tomorrow
 KEPT_HERE = "air/recordings/20270115-080000-4f3a.json.gz"       # stays on the box: in no backup
@@ -177,6 +178,22 @@ def test_the_small_backup_has_what_a_person_told_the_radio_features(old):
     assert "what the radio features noted by themselves" in out
     assert "the recordings of the live picture" in out
     assert "the raw lines of the sensor board" in out and "sentinel-board (a copy" in out
+
+
+def test_only_the_branch_that_is_checked_out(old):
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-C",
+                               str(old.repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+    here = git("symbolic-ref", "--short", "HEAD")
+    git("checkout", "-q", "-b", "not-for-others")
+    git("commit", "-q", "--allow-empty", "-m", "a secret of this branch")
+    other = git("rev-parse", "HEAD")
+    git("checkout", "-q", here)
+    _rc, said = old.backup("--small", "--this-branch")
+    bundle = _unpack(old.archive(), old.tmp / "new") / "repo" / "sentinel.bundle"
+    heads = git("bundle", "list-heads", str(bundle))
+    assert {line.split()[1] for line in heads.splitlines()} == {"HEAD", f"refs/heads/{here}"}
+    assert other not in heads and "the other branches" in said
 
 
 def test_the_full_backup_has_everything_of_the_radio_features(old):

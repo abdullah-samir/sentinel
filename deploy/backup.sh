@@ -10,7 +10,8 @@
 # deploy/publish-backup.sh uploads.
 #
 # What it holds:
-#   repo/          sentinel.bundle: every commit of every branch, also those never pushed;
+#   repo/          sentinel.bundle: every commit of every branch, also those never pushed
+#                  (with --this-branch only of the one that is checked out);
 #                  uncommitted.patch and untracked/: work that is in no commit yet.
 #   repo-ignored/  all git-ignored files: run history, secrets, settings, state, caches,
 #                  esp32/config.h and the built firmware image. Left out: what is rebuilt
@@ -39,11 +40,14 @@ export LC_ALL=C                 # what git and tar could not read is found in th
 
 usage() {
   cat <<'EOF'
-Usage: deploy/backup.sh [--small] [--dry-run] [--no-tools] [--no-feeds]
+Usage: deploy/backup.sh [--small] [--this-branch] [--dry-run] [--no-tools] [--no-feeds]
 
   --small      only what cannot be downloaded again, packed tighter (.tar.zst). Leaves out
                what --no-tools and --no-feeds do, the leftovers of compiling, exported
                assistant sessions, and what the radio features noted by themselves. deploy/install.sh downloads the rest
+  --this-branch
+               only the commits of the branch that is checked out: for a backup that others can
+               read, when another branch holds something that they should not
   --dry-run    only list what would be saved: no archive is written, sudo is never used
   --no-tools   leave out the scanner folders deploy/sentinel.env points at (they can be
                downloaded again; MANIFEST/tools.txt names them)
@@ -55,11 +59,12 @@ $SENTINEL_BACKUP_DIR. It contains secrets: copy it off the Pi and keep it safe.
 EOF
 }
 
-DRY=0; TOOLS=1; FEEDS=1; SMALL=0
+DRY=0; TOOLS=1; FEEDS=1; SMALL=0; REFS=(--all)
 for arg in "$@"; do
   case "$arg" in
     -n|--dry-run) DRY=1 ;;
     --small)      SMALL=1; TOOLS=0; FEEDS=0 ;;
+    --this-branch) REFS=(HEAD) ;;
     --no-tools)   TOOLS=0 ;;
     --no-feeds)   FEEDS=0 ;;
     -h|--help)    usage; exit 0 ;;
@@ -243,8 +248,13 @@ tar_gaps() { # what  messages
 # ---------------------------------------------------------------------------- #
 sect "repository: every commit, also the ones never pushed"
 if git_ rev-parse -q --verify HEAD >/dev/null 2>&1; then
-  log "+ $(git_ rev-list --count --all) commits, $(git_ rev-list --count --all --not --remotes) of them on no remote"
-  if wet && ! { git_ bundle create -q "$ROOT/repo/sentinel.bundle" --all \
+  if [ "${REFS[0]}" = HEAD ]; then
+    this="$(git_ symbolic-ref -q --short HEAD || true)"
+    if [ -n "$this" ]; then REFS=(HEAD "refs/heads/$this"); fi
+    left "the other branches (--this-branch)"
+  fi
+  log "+ $(git_ rev-list --count "${REFS[@]}") commits, $(git_ rev-list --count "${REFS[@]}" --not --remotes) of them on no remote"
+  if wet && ! { git_ bundle create -q "$ROOT/repo/sentinel.bundle" "${REFS[@]}" \
                 && git_ bundle verify -q "$ROOT/repo/sentinel.bundle"; } >/dev/null 2>&1; then
     rm -f "$ROOT/repo/sentinel.bundle"
     gap "the commit history (git bundle failed)"
@@ -262,7 +272,7 @@ if git_ rev-parse -q --verify HEAD >/dev/null 2>&1; then
     if [ "$key" = worktree ] && [ "$other" != "$REPO" ] && [ -d "$other" ] \
        && [ -n "$(GIT_OPTIONAL_LOCKS=0 git -c safe.directory='*' -C "$other" \
                   status --porcelain 2>/dev/null | head -1)" ]; then
-      if [ "$SMALL" -eq 1 ]; then left "uncommitted work in $other (its commits are saved)"
+      if [ "$SMALL" -eq 1 ]; then left "uncommitted work in $other"
       else gap "uncommitted work in $other (commit it, or run its own deploy/backup.sh)"; fi
     fi
   done < <(git_ worktree list --porcelain 2>/dev/null)
@@ -303,7 +313,7 @@ grep -zEv "$SKIP" "$STAGE/all-ignored.list" > "$STAGE/ignored.list" || true
 if [ "$SMALL" -eq 1 ]; then
   mv "$STAGE/ignored.list" "$STAGE/both.list"
   { grep -zEv '^data/state/(radio|esp_link)/' "$STAGE/both.list" || true
-    grep -zE '^data/state/radio/(settings\.json$|places\.json$|air/)' "$STAGE/both.list" || true
+    grep -zE '^data/state/radio/(settings\.json$|places\.json$|motion-(watch|teach)\.json$|air/)' "$STAGE/both.list" || true
   } > "$STAGE/ignored.list"
   if [ -e "$REPO/data/state/radio" ]; then
     left "what the radio features noted by themselves (new devices, attacks, walks, hours)"

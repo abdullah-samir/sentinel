@@ -214,8 +214,8 @@ Copy that one to another computer.
 - Sign-ins: GitHub, Claude and its conversations, Tailscale, Raspberry Pi Connect.
 - In a small one: what `install.sh` downloads. `MANIFEST/left-out.txt` in the archive lists it.
 - In a small one also: what the [radio features](RADIO.md) noted by themselves (which device was new
-  when, attacks, walks through the rooms, hours). The switches, the places of your devices and what
-  you taught the live picture are in it.
+  when, attacks, walks through the rooms, hours). The switches, the places of your devices, which
+  lines the radar watches, and what you taught the radar and the live picture are in it.
 - The folder `~/sentinel-board`: the copy of your radio board, and the way back from the radio
   addition. Copy it to your own computer yourself.
 - Logs of the system, and changes in other working copies that were in no commit.
@@ -227,7 +227,7 @@ Copy that one to another computer.
 `sentinel-backup-<host>-<YYYYMMDD-HHMM>.tar.gz`:
 ```
 sentinel-backup-<host>-<stamp>/
-  repo/             # sentinel.bundle (every commit of every branch, also those never
+  repo/             # sentinel.bundle (every commit of every branch, or with --this-branch of one, also those never
                     #   pushed), uncommitted.patch and untracked/ (work that was in no commit)
   repo-ignored/     # git-ignored repo files, repo-relative (data/, deploy/sentinel.env,
                     #   esp32/config.h, captures/, esp32/.pio/build/<board>/firmware.bin, …)

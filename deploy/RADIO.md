@@ -235,7 +235,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `ears.json` | how strong each ear usually hears, the last checks | no |
 | `jam.json` | what is usual at each place, disturbances | no |
 | `reach.json` | the last 20 walks | no |
-| `motion-teach.json`, `motion-watch.json` | the examples of the radar's *Teach*; which lines it watches | no |
+| `motion-teach.json`, `motion-watch.json` | the examples of the radar's *Teach*; which lines it watches | yes |
 | `points.json` | the access points of your own network | no |
 | `notices.json` | which messages wait or were sent | no |
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
