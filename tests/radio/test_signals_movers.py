@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from core.radio.signals import movers as V
-from core.radio.signals.front import Front
+from core.radio.signals.front import Front, gone_ways
 from core.radio.signals.rows import NUMBER
 from tests.radio import simwaves as sim
 
@@ -16,7 +16,7 @@ def seen(r, n=80, seconds=8.0, now=8.0, move=None, louder=1.0, learned=1.0, slow
     """A line with noise, and ``move`` (times -> n x 8) on top of it."""
     t = np.sort(now - seconds + seconds * r.random(n))
     z = math.sqrt(louder) * r.standard_normal((n, V.WIDTH)) + (0 if move is None else move(t))
-    return V.Seen(now, t, z.astype(np.float32), louder * r.chisquare(94, n), n / seconds,
+    return V.Seen(now, t, z.astype(np.float32), louder * r.chisquare(V.OTHERS, n), n / seconds,
                   np.eye(V.WIDTH) / 1e4, learned, slow)
 
 
@@ -82,10 +82,8 @@ def test_a_way_over_a_body_lies_in_the_directions_and_noise_does_not():
         for phase in np.linspace(0, 2 * np.pi, 7):
             way = .01 * np.exp(1j * phase - 2j * np.pi * V.APART_HZ / V.LIGHT * more * NUMBER)
             u = way * still.conj() / np.abs(still)
-            x = np.r_[u.real, u.imag]
-            for bent in (np.abs(still), np.abs(still) * NUMBER):
-                gone = np.r_[np.zeros(52), bent]
-                x = x - gone * (x @ gone) / (gone @ gone)          # as the front does
+            x, gone = np.r_[u.real, u.imag], gone_ways(still)
+            x = x - gone @ (gone.T @ x)                            # as the front does
             shares.append(np.sum((x @ turn) ** 2) / np.sum(x * x))
     assert np.median(shares) > .9 and min(shares) > .5
 

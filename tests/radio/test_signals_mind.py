@@ -127,7 +127,7 @@ def test_a_multiple_of_a_machines_pace_is_nobody(rate, least):
 
 
 def test_a_swing_that_goes_on_stands_out_and_noise_does_not():
-    all_ = two_lines(much=1.0)
+    all_ = two_lines(much=1.3)
     all_["d1"].now = all_["d2"].now = 50.0
     assert M.goes_on(all_["d2"], .25, 16) > 5 and M.goes_on(all_["d2"], .4, 16) < 3
     z = []

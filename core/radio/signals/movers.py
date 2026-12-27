@@ -11,7 +11,9 @@ of light (:func:`directions`). Everything that lies elsewhere is noise, measured
 moment*. The ratio of the two has a known distribution (F) when nothing moves: no calm minute is
 needed, and noise that grows does not look like movement (matched subspace detector, Scharf and
 Friedlander 1994). Slower than .7 Hz is left out: that is breath, and ``still.py`` looks after it.
-The wildest wave of each look is left out, too: one crash on the air is no movement.
+One wave that lies far out while the one before it and the one after it do not is a crash on the
+air, or somebody else's wave under a wrong name: it counts no more than a few times as much as its
+neighbours (:data:`ALONE`), and the wildest of each look is left out.
 
 **Its own noise.** Where the smooth directions are always a little louder than the others, the
 quietest fifth of the last minutes shows it, and the line is measured by that (:class:`Usual`).
@@ -43,7 +45,7 @@ from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from core.radio.signals.front import CHANNELS, Stream
+from core.radio.signals.front import CHANNELS, GONE, Stream, gone_ways
 from core.radio.signals.mind import Movement, Moving
 from core.radio.signals.rows import CARRIERS, NUMBER
 
@@ -51,6 +53,7 @@ LIGHT, APART_HZ, WAVE = 299_792_458.0, 312_500.0, .123
 WAYS = np.arange(-20.0, 61.0, 4.0)         # metres: ways over a body beside the still ones
 USUAL_WAY = 15.0                           # ... each so many metres count a third
 WIDTH = 8                                  # directions in which a movement can lie
+OTHERS = CHANNELS - GONE - WIDTH           # ... and those that hold only noise
 SLOWEST, QUICKEST = .7, 16.0               # Hz: below is breath, above moves nobody at home
 LOOKS = (1.0, 2.5, 6.0)                    # seconds; all three are tried
 GATHER, FEWER = 40, 70                     # waves a second, waves: see looks()
@@ -58,6 +61,8 @@ RINGS = .1                                 # a breath has quicker parts, too: ne
 FEW = 5                                    # waves: with fewer nothing can be said
 FIRST_LEVEL = 12.0                         # see unknown()
 CRASH_EACH = 25                            # one of so many waves is left out, at least one
+ALONE = 4.0                                # times the louder one of its two neighbours: no wave
+#                                            counts for more
 
 
 # --- which directions ------------------------------------------------------------------
@@ -69,9 +74,7 @@ def directions(still: np.ndarray, back: np.ndarray) -> np.ndarray:
     v = np.exp(-2j * np.pi * APART_HZ / LIGHT * np.outer(WAYS, NUMBER)) * turn
     v *= np.exp(-np.abs(WAYS) / USUAL_WAY / 2)[:, None]
     plain = np.block([[v.real, v.imag], [-v.imag, v.real]])
-    # Phase and delay were fitted away: in these two directions nothing is left.
-    none = np.zeros(CARRIERS)
-    gone, _ = np.linalg.qr(np.stack([np.r_[none, strong], np.r_[none, strong * NUMBER]], axis=1))
+    gone = gone_ways(still)
     white = np.linalg.solve(back.astype(float).T, (plain - plain @ gone @ gone.T).T)
     size, turned = np.linalg.eigh(white.T @ white)
     size, turned = size[:-WIDTH - 1:-1], turned[:, :-WIDTH - 1:-1]
@@ -172,7 +175,7 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
     z, rest = np.zeros((count, most, WIDTH), np.float32), np.zeros(count)
     for i, (s, n) in enumerate(zip(lines, size)):
         at, some = s.t[-n:], s.z[-n:]
-        rest[i] = float(s.rest[-n:].sum()) / (n * (CHANNELS - 2 - WIDTH))
+        rest[i] = float(s.rest[-n:].sum()) / (n * OTHERS)
         if n > GATHER * seconds:
             at, some, many = _gather(at, some)
             n = len(at)
@@ -184,7 +187,12 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
     # The wildest ones out. A place without a wave has the weight 0.
     n = np.count_nonzero(w[..., 0], axis=1)
     middle = (z * w).sum(axis=1, keepdims=True) / (w * w).sum(axis=1, keepdims=True)
-    far = np.sum((z - w * middle) ** 2, axis=2) - (w[..., 0] == 0)
+    far = np.sum((z - w * middle) ** 2, axis=2)
+    beside = np.maximum(np.pad(far[:, 1:], ((0, 0), (0, 1))), np.pad(far[:, :-1], ((0, 0), (1, 0))))
+    top = ALONE * np.maximum(beside, WIDTH * np.maximum(rest, 1e-9)[:, None])
+    part = np.sqrt(np.minimum(1, top / np.maximum(far, 1e-9))).astype(np.float32)[..., None]
+    z = w * middle + (z - w * middle) * part
+    far = far * part[..., 0] ** 2 - (w[..., 0] == 0)
     out = 1 + n // CRASH_EACH
     edge = np.take_along_axis(np.sort(far, axis=1), (most - out)[:, None], axis=1)
     w[far >= edge] = 0
@@ -210,7 +218,7 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
         noise = max(rest[i], 1e-9)
         like = float(alike[i]) / max(whole / free, 1e-9) + float(less[i])
         share = float(np.sum(both[i] * s.size)) / float(np.sum(w[i] ** 2))
-        made.append(Look(whole / free / noise, free, size[i] * (CHANNELS - 2 - WIDTH), like,
+        made.append(Look(whole / free / noise, free, size[i] * OTHERS, like,
                          float(pairs[i]), share, float(sway[i]) / free / noise))
     return made
 
@@ -356,7 +364,7 @@ def tone(s: Seen) -> float:
     who walks changes his speed and direction all the time and gives many."""
     n = len(s.t)
     z = (s.z - s.z.mean(axis=0)).astype(np.float32)
-    noise = float(s.rest.sum()) / (n * (CHANNELS - 2 - WIDTH)) * WIDTH
+    noise = float(s.rest.sum()) / (n * OTHERS) * WIDTH
     size = float(np.sum(z * z)) - n * noise
     if size < n * noise / 4:
         return 0.0
@@ -423,7 +431,7 @@ class Memory:
             return None
         t, z = s.t[new], s.z[new]
         z = z - _part(np.pi / SPEED_S * (t - t[0]), z, int(2 * SPEED_S * SLOWEST) + 1)[0]
-        noise = float(s.rest[new].sum()) / (n * (CHANNELS - 2 - WIDTH)) * WIDTH
+        noise = float(s.rest[new].sum()) / (n * OTHERS) * WIDTH
         size = float(np.sum(z * z)) / n - noise
         if size < noise:
             return None

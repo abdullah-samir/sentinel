@@ -43,7 +43,7 @@ from typing import Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from core.radio.signals.front import CHANNELS, Stream
+from core.radio.signals.front import CHANNELS, Stream, gone_ways
 from core.radio.signals.mind import Breath, Movement
 from core.radio.signals.rows import CARRIERS, NUMBER
 
@@ -94,10 +94,8 @@ def ways(still: np.ndarray, back: np.ndarray) -> np.ndarray:
     u = np.exp(1j * np.outer(slope, NUMBER)) * turn
     u = np.concatenate([u, 1j * u])
     plain = np.concatenate([u.real, u.imag], axis=1)
-    strong, zero = np.abs(still), np.zeros(CARRIERS)               # the front has fitted these two
-    fitted = np.linalg.qr(np.stack([np.concatenate([zero, strong]),
-                                    np.concatenate([zero, strong * NUMBER])], axis=1))[0]
-    plain -= (plain @ fitted) @ fitted.T
+    gone = gone_ways(still)                                        # the front has taken these out
+    plain -= (plain @ gone) @ gone.T
     # Back to white: least squares, because a carrier may be dead.
     b = back.astype(float)
     g = b @ b.T

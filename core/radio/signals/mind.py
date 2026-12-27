@@ -21,7 +21,7 @@ from typing import Any, Deque, Dict, Iterable, List, Mapping, Optional, Sequence
 
 import numpy as np
 
-from core.radio.signals.front import Front, Stream
+from core.radio.signals.front import GONE, Front, Stream
 from core.radio.signals.rows import Row
 from core.radio.signals.whose import NAMELESS, PI, Whose
 
@@ -125,7 +125,7 @@ def goes_on(s: Stream, hz: float, seconds: float) -> float:
 
     beside = [f for f in np.arange(1.5, .7 * seconds) / seconds
               if min(abs(f - hz), abs(f - 2 * hz)) > 1.4 / seconds]
-    a, b = 2 * z.shape[1], x.shape[0] * (x.shape[1] - z.shape[1] - 2)
+    a, b = 2 * z.shape[1], x.shape[0] * (x.shape[1] - z.shape[1] - GONE)
     noise = max(float(np.sum(x * x) - np.sum(z * z)) / b, 1e-9)
     here = much(hz)
     if beside and here < CLEARER * max(np.mean([much(f) for f in beside]), a * noise):
