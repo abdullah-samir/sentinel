@@ -3,7 +3,7 @@
 // of its own, so for every row that goes out it is known what must stand in it: each of the 104
 // bytes, the gains, the strength and the rate of just this frame, whose it is, and when it was on
 // the air. A row goes out once or never. Then the rules for who gets how much: the beams, their end,
-// the same share for all others.
+// the same share for all others, and half for the receipts that nobody can name.
 #include "../../src/guard_talk.h"
 #include <math.h>
 #include <algorithm>
@@ -64,7 +64,12 @@ static std::vector<Row> read(const std::string& text) {
   return rows;
 }
 
-struct Who { uint32_t nr; double rate; double even = 0; };    // even: this share comes in step
+struct Who {
+  uint32_t nr;
+  double rate, even = 0;                                      // even: this share comes in step
+  uint32_t to = 0;                                            // not 0: only receipts for this one,
+  int rssi = 0;                                               // ... and how strong they are
+};
 struct Life {
   const char* name;
   std::vector<Who> who;                                       // devices of the access point 1
@@ -75,6 +80,7 @@ struct Life {
   double jumps_at = -1, talks = 0;                            // Wi-Fi anew; the old program writes
   bool mute = false;                                          // the chip does not say its gains
   uint32_t from = 10000, up_off = 777;
+  int loudest = 127;                                          // of `guard waves on`
 };
 struct Told {
   std::map<uint32_t, int> rows, from_beam, late_rows;         // of each device; since beam_from;
@@ -82,7 +88,7 @@ struct Told {
   std::map<uint32_t, long> samples;                           // ... as guard_lines counts them
   std::map<uint32_t, double> gap;                             // the longest between two rows
   double seconds = 0, shift = 0, spread = 0, oldest = 0;
-  int lines = 0, bytes = 0;
+  int lines = 0, bytes = 0, most = 0;                         // most: nameless ones in a second
 };
 
 static Told play(const Life& l) {
@@ -90,6 +96,8 @@ static Told play(const Life& l) {
   radio.clear(dice()); talk = Talk{}; talk.begin(radio, l.from);
   crowd.begin(l.from);
   all.begin(&crowd, shapes, 320, raws, 96, l.from);
+  CHECK(all.loudest == 127, "without a limit all of them");
+  all.loudest = static_cast<int8_t>(l.loudest);
   radio.crowd = &crowd; talk.all = &all; talk.quick_line = talk.calm = true;
   radio.name_own(Mac(1).b);
   given.clear();
@@ -98,14 +106,16 @@ static Told play(const Life& l) {
   for (const Who& w : l.who) next.push_back(chance() * 1000 / w.rate);
   std::map<uint32_t, double> last;
   std::map<int, uint32_t> owner;
+  std::vector<double> nameless;
   double off = l.radio_off, busy = 0, first = 1e9, latest = -1e9;
   bool aimed = false;
-  auto hear = [&](const Bytes& f, double at, double seen, uint32_t by) {
+  auto hear = [&](const Bytes& f, double at, double seen, uint32_t by, int rssi = 0) {
     const uint32_t stamp = static_cast<uint32_t>(static_cast<int64_t>(at * 1000 + off));
     const uint32_t ms = l.from + static_cast<uint32_t>(seen);
     Given g{{}, l.mute ? 0 : static_cast<int>(roll(100)),
             l.mute ? 0 : static_cast<int>(roll(80)) - 40,
-            -30 - static_cast<int>(roll(60)), static_cast<int>(8 + roll(17)), at, by, 0};
+            rssi ? rssi : -30 - static_cast<int>(roll(60)), static_cast<int>(8 + roll(17)), at,
+            by, 0};
     if (g.rate == ALL_SPEEDS) g.rate = NOBODY;                // one that the driver cannot name
     int8_t iq[128]; make(static_cast<uint32_t>(given.size()), iq);
     carriers(g.iq, iq, true);
@@ -116,14 +126,16 @@ static Told play(const Life& l) {
     radio.frame(f[0] >> 2 & 3, {at_edge(f), ms, stamp, static_cast<uint16_t>(f.size()),
                                 static_cast<int8_t>(g.rssi), 6, static_cast<uint8_t>(g.rate)});
   };
-  hear(beacon(1, 0, 1), 0, .5, 1);
+  for (uint32_t ap = 1; ap <= 3; ap++) hear(beacon(ap, 0, 1), 0, .5, ap);
   for (double now = 1; now < l.seconds * 1000; now += 1) {    // milliseconds of our own clock
     const uint32_t ms = l.from + static_cast<uint32_t>(now);
     if (l.jumps_at > 0 && now >= l.jumps_at * 1000 && off == l.radio_off) off = -now * 1000 + 500;
     for (size_t k = 0; k < l.who.size(); k++) {
       while (next[k] + l.late_ms <= now) {                    // at most so late, mostly sooner
         const double at = next[k], way = chance() < .3 ? .05 : chance() * l.late_ms;
-        hear(data_frame(l.who[k].nr, 1, true), at, std::max(at + way, 1.), l.who[k].nr);
+        const Who& w = l.who[k];
+        hear(w.to ? control(13, w.to, 0, 0, 10) : data_frame(w.nr, 1, true), at,
+             std::max(at + way, 1.), w.nr, w.rssi);
         const double step = 1000 / l.who[k].rate;
         next[k] += chance() < l.who[k].even ? step + chance() - .5 : -log(1 - chance()) * step;
       }
@@ -180,8 +192,20 @@ static Told play(const Life& l) {
               r.rssi == std::to_string(g.rssi), "%s: gains, rate or strength of another frame",
               l.name);
         CHECK(++g.told == 1, "%s: a row was told twice", l.name);
-        CHECK(r.how == 't' && (r.line < 24 ? g.by == 1 : owner[r.line] == g.by),
-              "%s: line %d %c", l.name, r.line, r.how);
+        const auto who = std::find_if(l.who.begin(), l.who.end(),
+                                      [&](const Who& w) { return w.nr == g.by; });
+        if (who != l.who.end() && who->to) {                  // -1 is the access point 0
+          CHECK(r.how == 'n' && r.line < 0 && r.line >= -24 &&
+                same(radio.ap[-1 - r.line].v.head + 10, Mac(who->to).b),
+                "%s: line %d %c", l.name, r.line, r.how);
+          CHECK(g.rssi <= l.loudest, "%s: %d dBm", l.name, g.rssi);
+          nameless.push_back(now);
+          t.most = std::max<int>(t.most, std::count_if(nameless.begin(), nameless.end(),
+              [&](double at) { return at > now - 1000; }));
+        } else {
+          CHECK(r.how == 't' && (r.line < 24 ? g.by < 4 : owner[r.line] == g.by),
+                "%s: line %d %c", l.name, r.line, r.how);
+        }
         const double shift = r.at_ms - l.up_off - g.at_ms, age = now - g.at_ms;
         t.oldest = std::max(t.oldest, age);
         // The first second learns how far the clocks are apart.
@@ -323,6 +347,55 @@ static void the_old_program_comes_first() {
   CHECK(all_rows > 90 && all_rows < 125, "%.0f a second", all_rows);
 }
 
+// Receipts for an access point that nobody can name. While somebody with a name waits they get half
+// of the rows, else 150 a second. The board's own scores do not know of them.
+static void those_without_a_name() {
+  std::vector<Who> who = devices(4, 8);
+  who.push_back({500, 40, 0, 1});
+  who.push_back({501, 20, 0, 2});
+  Told t = play({"a quiet home and 60 nameless ones", who});
+  for (const Who& w : who)
+    if (!w.to) CHECK(t.from_beam[w.nr] >= t.samples[w.nr] - 4, "%d rows of %ld", t.from_beam[w.nr],
+                     t.samples[w.nr]);
+    else CHECK(t.rows[w.nr] >= .93 * std::count_if(given.begin(), given.end(), [&](const Given& g) {
+      return g.by == w.nr; }) - 4, "%d of %u", t.rows[w.nr], w.nr);
+  CHECK(t.samples[1] <= 1, "%ld samples of the access point itself", t.samples[1]);
+
+  who = devices(40, 20);
+  who.push_back({500, 300, 0, 1});
+  t = play({"40 devices and 300 nameless ones", who});
+  double named = 0;
+  for (uint32_t d = 100; d < 140; d++) named += a_second(t, d);
+  const double half = a_second(t, 500);
+  CHECK(half > 80 && half < named * 1.05 && named < half * 1.2, "%.1f and %.1f a second", named,
+        half);
+  who.pop_back();
+  shares(t, who, 1.6, "40 devices beside the nameless ones");
+
+  who = devices(20, 20);
+  for (uint32_t k = 0; k < 3; k++) who.push_back({300 + k, 100, 1});
+  who.push_back({500, 100, 0, 1});
+  t = play({"three beams, 20 others, 100 nameless", who, {20, 21, 22}, 10});
+  double beams = 0, others = 0;
+  for (const Who& w : who) if (w.nr < 500) (w.nr < 300 ? others : beams) += t.from_beam[w.nr];
+  CHECK(a_second(t, 500) > 75 && a_second(t, 500) < 101, "%.1f a second", a_second(t, 500));
+  CHECK(beams > others * 2 && others > 5 * 18, "%.0f of the beams, %.0f others", beams, others);
+
+  t = play({"only nameless ones", {{100, 1}, {500, 400, 0, 1}}});
+  CHECK(a_second(t, 500) > 140 && t.most <= 165, "%.1f a second, once %d", a_second(t, 500),
+        t.most);
+  CHECK(a_second(t, 500) <= 151);
+  who = {{100, 1}, {500, 700, 0, 2}, {501, 9, 0, 1}, {502, 9, 0, 3}};
+  t = play({"a busy neighbour's receipts beside ours", who});
+  CHECK(a_second(t, 501) > 7 && a_second(t, 502) > 7, "%.1f and %.1f a second", a_second(t, 501),
+        a_second(t, 502));
+
+  Life l{"the Pi's own ones are too strong", {{100, 9}, {500, 100, 0, 1, -20}, {501, 30, 0, 1, -41}}};
+  l.loudest = -41;
+  t = play(l);
+  CHECK(!t.rows.count(500) && a_second(t, 501) > 26, "%.1f a second", a_second(t, 501));
+}
+
 // By hand: on the usual line nothing waits, a new owner does not get the waves of the one before
 // him, and a wave of somebody whose number was not told yet does not go out.
 static void by_hand() {
@@ -388,6 +461,7 @@ int main() {
   two_clocks_one_moment();
   what_the_chip_does_not_say();
   the_old_program_comes_first();
+  those_without_a_name();
   by_hand();
   return verdict("raw");
 }

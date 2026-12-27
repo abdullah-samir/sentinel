@@ -275,14 +275,15 @@ class Who:
 class Raw:
     """The waves exactly as the chip measured them, nothing divided and nothing rounded. How the
     board knew the sender: "t" by its own address, "r" an access point's receipt, "d" a device's
-    receipt.
+    receipt. "n": a receipt that it could not name; the number is that of the access point which
+    got it, below 0: -1 is number 0, -2 is number 1. Whose these are: ``signals/whose.py``.
 
     The 104 bytes are 52 pairs of signed numbers, of the carriers -26 to -1 and then 1 to 26: first
     the imaginary part and then the real one, as the chip gives them. The two gains are what the
     receiver had set for this frame, in steps of the chip's own. The rate says how the frame was
     sent: 0 to 15 the chip's number of an old speed, 16 to 23 the eight of 802.11n; a sender may
     use another power for each. None: not known."""
-    # (tenths of a ms before ``uptime_ms`` by the clock of the radio, number, "t"/"r"/"d", dBm,
+    # (tenths of a ms before ``uptime_ms`` by the clock of the radio, number, "t"/"r"/"d"/"n", dBm,
     #  gain of the amplifier, gain of the transform, rate, 104 bytes)
     rows: Tuple[Tuple[int, int, str, Optional[int], Optional[int], Optional[int], Optional[int],
                       bytes], ...] = ()
@@ -293,7 +294,8 @@ class Raw:
 class Shapes:
     """The waves for those who want only the shape: the strengths of 52 carriers, one byte each,
     their mean is 80. An addition of today sends them raw; then the shapes are made here, exactly
-    as the board made them before, and ``raw`` holds what they were made of."""
+    as the board made them before, and ``raw`` holds what they were made of. Waves without a name
+    are only in ``raw``."""
     # (ms before ``uptime_ms``, number, "t"/"r"/"d", dBm, 52 bytes)
     rows: Tuple[Tuple[int, int, str, Optional[int], bytes], ...] = ()
     uptime_ms: int = 0
@@ -483,13 +485,15 @@ def _raw(f: dict) -> Shapes:
         if not isinstance(row, list) or len(row) not in (7, 8):
             continue
         ago, number, how, rssi, agc, fft, *rate, iq = row
-        ago, number, iq = whole(ago, 0, 600_000), whole(number, 0, 255), _bytes(iq, 2 * CARRIERS)
+        ago, iq = whole(ago, 0, 600_000), _bytes(iq, 2 * CARRIERS)
+        number = whole(number, -256, -1) if how == "n" else whole(number, 0, 255)
         if ago is not None and number is not None and iq is not None:
-            rows.append((ago, number, _how(how), strength(rssi), whole(agc, 0, 255),
+            rows.append((ago, number, "n" if number < 0 else _how(how), strength(rssi), whole(agc, 0, 255),
                          whole(fft, -128, 127), whole(rate[0], 0, 23) if rate else None, iq))
     up = _n(f, "up")
     return Shapes(tuple((ago // 10, number, how, rssi, shape_of(iq))
-                        for ago, number, how, rssi, *_, iq in rows), up, Raw(tuple(rows), up))
+                        for ago, number, how, rssi, *_, iq in rows if number >= 0), up,
+                  Raw(tuple(rows), up))
 
 
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
@@ -509,11 +513,12 @@ def parse(frame: Any) -> Optional[Line]:
 # the commands
 # --------------------------------------------------------------------------- #
 _NUMBERS = frozenset(str(n) for n in range(LINES_MAX))
+_STRENGTHS = frozenset(str(-n) for n in range(1, 128))
 
 
 def command(verb: str, arg: str = "", mac: str = "") -> str:
     """The console line for the addition: ``command("track", mac)``, ``command("motion", "on",
-    bssid)``. ``ValueError`` for anything that is not in the list, so nothing else can ever be
+    bssid)``, ``command("waves", "on", "-40")``. ``ValueError`` for anything that is not in the list, so nothing else can ever be
     sent through here."""
     if verb in ("on", "off", "status", "proof", "quick") and not arg and not mac:
         return f"guard {verb}"
@@ -521,6 +526,8 @@ def command(verb: str, arg: str = "", mac: str = "") -> str:
         return f"guard motion {arg} {address(mac)}".rstrip()
     if verb == "waves" and arg in ("on", "off") and not mac:
         return f"guard waves {arg}"
+    if verb == "waves" and arg == "on" and mac in _STRENGTHS:
+        return f"guard waves on {mac}"                 # no nameless receipt above so many dBm
     if verb == "beam" and not mac and _beam(arg):
         return f"guard beam {arg}"                     # more samples of these numbers, for 5 s
     if verb == "own" and not mac and address(arg):

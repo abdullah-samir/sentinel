@@ -140,7 +140,8 @@ def _waves() -> List[bytes]:
     on, off, fast, slow, rest = typed("guard waves on", "guard waves off", "guard fast",
                                       "guard slow", "rest 2000")
     return [on, ON, *typed(OWN), on, b"play %d\n" % len(ASKED), *talk, rest, fast, fast, rest,
-            *talk, on, fast, rest, *typed(MOTION, "guard quick"), fast, *talk, off, on, fast, rest, *talk,
+            *talk, *typed("guard waves on -40"), fast, rest, *typed(MOTION, "guard quick"), fast,
+            *talk, off, on, fast, rest, *talk,
             *typed("guard motion off"), fast, rest, slow, *talk, WAIT, on,
             *typed("rest 21000", "guard status"), on, OFF, ON, OFF]
 

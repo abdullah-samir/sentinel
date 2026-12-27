@@ -89,6 +89,11 @@ class Channel {
       return;
     }
     if (what < .38) { ask(x, a, control(10, a, x, 0xC001, 16), 1, 9, 13); return; }
+    if (what < .39) {                   // access point 3 is a repeater of number 1, with one
+      const bool up = chance() < .5;    // address for both sides
+      ask(up ? 3 : 1, up ? 1 : 3, data_frame(3, 1, up, true, 300), 2, some_speed(), 13);
+      return;
+    }
     if (what < .41) {                   // looks at another access point, which answers
       const uint32_t other = air_.roam ? 1 + roll(POINTS_HERE) : a;
       ask(x, other, mgmt(11, other, x, other, ++nr_ & 4095, 6), 0, 11, 13);
@@ -145,7 +150,7 @@ class Channel {
   int nr_ = 0;
 };
 
-struct Score { long waves = 0, right = 0, strays = 0, devices = 0, answered = 0; };
+struct Score { long waves = 0, right = 0, strays = 0, devices = 0, answered = 0, nameless = 0; };
 static uint32_t read_samples, first_ms;
 static bool may_stray;
 
@@ -156,6 +161,15 @@ static void look(Score& s) {
     CHECK(crowd.ready[read_samples % READY].copy(got));
     uint32_t by;
     memcpy(&by, got.iq, 4);
+    if ((got.group & 3) == NAMELESS) {                        // whose it is for must be right, ...
+      s.nameless++;
+      CHECK(got.line < POINTS && same(radio.ap[got.line].v.head + 10,
+                                      reinterpret_cast<const uint8_t*>(got.iq + 4)),
+            "a receipt for somebody else stands at access point %d", got.line);
+      CHECK(by >= device_nr(0) || (by == 1 && same(radio.ap[got.line].v.head + 10, Mac(3).b)) ||
+            (by == 3 && same(radio.ap[got.line].v.head + 10, Mac(1).b)), "of %u for %d", by, got.line);
+      continue;
+    }
     const uint8_t* named = got.line < POINTS ? radio.ap[got.line].v.head + 10
                                              : radio.st[got.line - POINTS].v.mac;
     const bool right = same(named, Mac(by).b);
@@ -183,6 +197,7 @@ static Score listen(const Air& a, double seconds) {
   std::vector<OnAir> batch;
   struct { double at, answered_at; } last = {};
   double taken = 0;
+  uint32_t last_ms[POINTS] = {};
   auto stamp = [&](const OnAir& f) {
     const double late = (a.ends ? air_of(f) + (f.flags & GROUPED ? 300 : 0) : 0) +
                         (f.speed >= OLD_SPEEDS && !a.ends ? a.off : 0) + roll(2);
@@ -202,6 +217,7 @@ static Score listen(const Air& a, double seconds) {
         if (f.speed < 8) continue;                            // slow frames have none
         int8_t iq[128] = {};
         memcpy(iq + 76, &f.by, 4);
+        memcpy(iq + 80, &f.frame[4], 6);                      // and to whom
         crowd.wave(stamp(f), -60, iq, 128, true);
         s.waves++;
         // A receipt whose question we have heard, and it came just before: that one must be named.
@@ -219,9 +235,20 @@ static Score listen(const Air& a, double seconds) {
         const uint32_t ms = static_cast<uint32_t>(f.at / 1000) + first_ms;
         const uint8_t* b = at_edge(f.frame);
         radio.budget_ms = ms - 1;
+        const Crowd::Tally was = crowd.tally;
+        const long nameless = s.nameless;
         radio.frame(f.kind, {b, ms, us, static_cast<uint16_t>(f.frame.size()), -60, 6, f.speed,
                              f.flags});
         look(s);
+        // ... and it comes exactly when the board has no name for an ACK that an access point gets
+        // (one in a millisecond for each of them).
+        const int to = f.kind == 1 && f.frame[0] >> 4 == 13 ? radio.point_of(&f.frame[4]) : -1;
+        const Crowd::Tally& is = crowd.tally;
+        const bool open = to >= 0 && is.met > was.met && is.answers == was.answers &&
+                          is.bonds == was.bonds && (!last_ms[to] || last_ms[to] != ms);
+        CHECK(s.nameless - nameless == open, "%ld nameless ones for a receipt that has %s name",
+              s.nameless - nameless, open ? "no" : "a");
+        if (open) last_ms[to] = ms;
       }
     }
     taken = channel.now;
@@ -258,9 +285,11 @@ struct Try {
     radio.frame(kind, {at_edge(f), ms, us, static_cast<uint16_t>(f.size()), -60, 6, speed, flags});
     at_ = end;
     said = nullptr;
+    open_ = -1;
     if (crowd.samples != before) {
       Sample s;
       CHECK(crowd.ready[before % READY].copy(s));
+      if ((s.group & 3) == NAMELESS) { open_ = s.line; return; }
       memcpy(who_, s.line < POINTS ? radio.ap[s.line].v.head + 10 : radio.st[s.line - POINTS].v.mac,
              6);
       said = who_;
@@ -268,10 +297,15 @@ struct Try {
   }
   bool nobody() const { return !said; }
   bool is(uint32_t n) const { return said && same(said, Mac(n).b); }
+  // A receipt for this access point (0: for none) goes out without a name.
+  bool open(uint32_t ap) const {
+    return !said && (ap ? open_ >= 0 && same(radio.ap[open_].v.head + 10, Mac(ap).b) : open_ < 0);
+  }
   const uint8_t* said = nullptr;
  private:
   bool ends_;
   double at_ = 1000;
+  int open_ = -1;
   uint32_t ms_ = 0;
   uint8_t who_[6];
 };
@@ -295,7 +329,17 @@ static void by_hand(bool ends) {
     Try t(ends);                                              // the frame before was not heard
     t.hear(1, ack(100), 9, 900); CHECK(t.is(1), "the bond is enough for an access point");
     t.hear(1, ack(1), 9, 900); CHECK(t.nobody(), "nobody knows whose this is");
+    CHECK(t.open(1), "but for whom it is");
     t.hear(1, cts(100), 9, 900); CHECK(t.nobody(), "somebody may reserve the way for himself");
+    CHECK(t.open(0));
+    t.hear(1, cts(1), 9, 900); CHECK(t.open(0), "an access point may do that, too");
+    t.hear(1, ack(777), 9, 900); CHECK(t.open(0), "a receipt for somebody without a number");
+  }
+  {
+    Try t(ends);                                              // 2 is a repeater of 1
+    t.hear(2, data_frame(2, 1, true), 13, 300);
+    t.hear(1, ack(2), 9, 16); CHECK(t.is(1), "it has just asked for it");
+    t.hear(1, ack(2), 9, 900); CHECK(t.open(2), "or one of its own devices has sent it");
   }
   {
     Try t(ends);                                              // the receipt got lost
@@ -312,6 +356,7 @@ static void by_hand(bool ends) {
     t.hear(1, ack(1), 9, 16); CHECK(t.nobody());
     t.hear(2, down, 9, 300);
     t.hear(1, ack(2), 9, 16); CHECK(t.nobody(), "a receipt for somebody else");
+    CHECK(t.open(2));
     t.hear(2, down, 9, 300);
     t.hear(1, cts(1), 9, 16); CHECK(t.nobody(), "a receipt of another kind");
   }
@@ -330,7 +375,7 @@ static void by_hand(bool ends) {
   {
     Try t(ends);                                              // to one who has no number
     t.hear(2, data_frame(555, 1, false, true, 300), 9, 300);
-    t.hear(1, ack(1), 9, 16); CHECK(t.nobody());
+    t.hear(1, ack(1), 9, 16); CHECK(t.nobody() && t.open(0), "it is known who that was");
     t.hear(0, mgmt(11, 7, 100, 7, 1, 6), 11, 300);            // looks at an unknown access point
     t.hear(1, ack(100), 9, 16); CHECK(t.nobody(), "it was not its own access point");
     t.hear(0, mgmt(11, 2, 100, 2, 1, 6), 11, 300);
@@ -385,9 +430,10 @@ int main() {
     const Score s = listen(a, 120);
     const Crowd::Tally& t = crowd.tally;
     printf("  %-31s%7ld waves, %6u met, %5u receipts, %5u by the frame before (of %ld), %5u by "
-           "the bond; kept %5ld, %5ld of devices, %ld strays\n", a.name, s.waves, t.met, t.receipts,
-           t.answers, s.answered, t.bonds, s.right, s.devices, s.strays);
-    CHECK(s.right > 1000 && s.devices > 20, "%s: hardly anybody is named", a.name);
+           "the bond; kept %5ld, %5ld of devices, %ld strays, %ld without a name\n", a.name, s.waves, t.met, t.receipts,
+           t.answers, s.answered, t.bonds, s.right, s.devices, s.strays, s.nameless);
+    CHECK(s.right > 1000 && s.devices > 20 && s.nameless > 20, "%s: hardly anybody is named",
+          a.name);
     CHECK(s.strays * 50 <= s.right, "%s: too many strays", a.name);
     CHECK(t.answers <= s.answered && (a.thrown > 0 || t.answers * 100ll >= s.answered * 98ll),
           "%s: %u of %ld", a.name, t.answers, s.answered);

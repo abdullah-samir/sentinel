@@ -36,6 +36,19 @@ def test_a_row_without_the_rate_is_read_as_well():
         (123, 3, "d", -78, 41, -7, None, IQ),)
 
 
+def test_a_receipt_without_a_name_stands_only_in_raw():
+    said = parse(line([5, -1, "n", -70, 41, -7, 9, TEXT], [9, 3, "d", -78, 41, -7, 9, TEXT],
+                      [7, -24, "n", None, None, None, None, TEXT]))
+    assert [row[1:4] for row in said.raw.rows] == [(-1, "n", -70), (3, "d", -78), (-24, "n", None)]
+    assert said.rows == ((0, 3, "d", -78, shape_of(IQ)),)
+
+
+@pytest.mark.parametrize("row", [[1, -1, "t"], [1, 3, "n"], [1, 0, "n"], [1, -300, "n"],
+                                 [1, None, "n"], [1, "-1", "n"], [1, True, "n"]])
+def test_nor_is_there_one_without_its_access_point(row):
+    assert parse(line([*row, -70, 41, -7, 9, TEXT])).raw.rows == ()
+
+
 def test_whoever_reads_shapes_reads_them_as_before():
     said = parse(line([123, 3, "d", -78, 41, -7, 9, TEXT],
                       [9, 0, "r", None, None, None, None, TEXT]))
@@ -97,6 +110,14 @@ def test_odd_values_inside_a_good_row_are_left_out():
 def test_a_flood_of_rows_is_cut():
     said = parse(line(*[[1, 1, "t", -55, 1, 1, TEXT]] * 5000))
     assert len(said.raw.rows) == protocol.LINES_MAX
+
+
+def test_a_limit_for_the_receipts_without_a_name():
+    assert protocol.command("waves", "on", "-40") == "guard waves on -40"
+    assert protocol.is_command("guard waves on -40") and protocol.is_command("guard waves on")
+    for wrong in ("0", "-0", "40", "-128", "-4 0", "x", "-040"):
+        assert not protocol.is_command(f"guard waves on {wrong}")
+    assert not protocol.is_command("guard waves off -40")
 
 
 def test_more_samples_can_be_asked_for_and_nothing_beside_it():
