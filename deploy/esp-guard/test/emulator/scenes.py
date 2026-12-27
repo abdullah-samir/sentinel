@@ -93,10 +93,11 @@ def _warm() -> List[bytes]:
     """The old program reads the temperature of the chip with the system's own driver, which exists
     only once: after the addition has done so (before it: scene "everything"), while it is off,
     while it is on, at the same moments. What it reads must be what it reads alone, and the
-    addition must say the same degrees."""
+    addition must say the same degrees. Below 70: from there on it takes a fall by more than 14
+    degrees within seconds, which no chip knows, for another range of the sensor."""
     later = typed("rest 5200")                       # it reads at most once in five seconds
     out = [*later, *typed("guard status")]
-    for heat in (53, 71, 34):
+    for heat in (53, 69, 34):
         out += [*typed(f"heat {heat}", "warm"), *later, *typed("guard status", "warm"),
                 b"warm\nguard status\nwarm\n" * 3, ON, FLOOD, *typed("warm"), *later,
                 b"guard status\nwarm\n" * 3, WAIT, OFF]
