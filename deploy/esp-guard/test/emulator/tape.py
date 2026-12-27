@@ -7,6 +7,7 @@ documentation, the others say themselves that they are made up.
 """
 from __future__ import annotations
 
+import base64
 import random
 import struct
 from collections import Counter, defaultdict
@@ -37,12 +38,19 @@ class Frame:
     broken: int = 0                # the chip says: do not trust these bytes
     group: bool = False            # sent in a group
     shape: Optional[int] = None    # carries wave data of this shape
+    speed: Optional[int] = None    # the driver's number, 802.11n from 16 on (None: a usual one)
+    late_us: int = 0               # its stamp is so much later than its beginning
+    spoilt: bool = False           # its wave comes damaged
+    by: str = ""                   # who really sent it: only for the truth
 
     def pack(self) -> bytes:
         size = max(self.length, len(self.data))
-        flags = (1 if self.group else 0) | (2 if self.shape is not None else 0)
-        head = struct.pack("<IHBbBBBBHH", self.gap_us, min(size + 4, 4095), self.kind, self.rssi,
-                           self.channel, self.broken, flags, self.shape or 0, len(self.data), 0)
+        flags = ((1 if self.group else 0) | (2 if self.shape is not None else 0)
+                 | (4 if self.spoilt else 0))
+        speed = self.speed if self.speed is not None else 11 if self.shape is not None else 0
+        head = struct.pack("<IHBbBBBBHHB3x", self.gap_us, min(size + 4, 4095), self.kind,
+                           self.rssi, self.channel, self.broken, flags, self.shape or 0,
+                           len(self.data), self.late_us, speed)
         return head + self.data + b"\0" * (-len(self.data) % 4)
 
 
@@ -233,6 +241,146 @@ def home(seconds: float = 40.0, seed: int = 7, kicks: bool = True,
             out.append(replace(f, gap_us=gap))
             last = at
     return out
+
+
+# --------------------------------------------------------------------------- #
+# the waves of everybody
+# --------------------------------------------------------------------------- #
+# Half megabits a second, by the driver's number: the old speeds with waves, then 802.11n.
+_OLD = {8: 96, 9: 48, 10: 24, 11: 12, 12: 108, 13: 72, 14: 36, 15: 18}
+_NEW = (13, 26, 39, 52, 78, 104, 117, 130)
+SENDERS = (ROUTER, PI, CAMERA, LAPTOP, LAMP, PHONE, NEIGHBOUR, STRANGER, UPSTAIRS)
+MOVES = 4                          # shapes of each sender: somebody moves beside him
+
+
+def time_on_air(f: Frame) -> int:
+    """Microseconds, from the standard's own words: a head, then whole symbols of 4 (22 bits more
+    than the frame has); a frame of 1 Mbit/s: 192, then 8 for each byte."""
+    size = max(f.length, len(f.data)) + 4
+    speed = f.speed or 0
+    if speed < 8:
+        return 192 + 8 * size
+    bits, head = (_NEW[speed - 16] * 2, 36) if speed >= 16 else (_OLD[speed] * 2, 20)
+    return head + 4 * -(-(22 + 8 * size) // bits)
+
+
+def everybody(seconds: float = 30.0, seed: int = 21, asked: float = 45, ends: bool = False,
+              moving: Sequence[str] = (), unread: float = 0.1) -> List[Frame]:
+    """The Pi asks every device of the own network in turn, ``asked`` times a second in all, and a
+    neighbour lives his own life on the same channel. Between the frames lie the pauses that the
+    rules of Wi-Fi ask for: a receipt begins 16 microseconds after its frame. What router and Pi say
+    to each other is too fast for the board, of the rest it misses the share ``unread``. Every wave
+    has the shape of the one who really sent it. ``ends``: the chip stamps a frame at its end."""
+    chance = random.Random(seed)
+    points = {p.mac: replace(p) for p in POINTS}
+    devices = [d for d in DEVICES if d.mac not in (PI, STRANGER)]
+    out: List[Frame] = []
+    now = last = 1000.0
+    number = 0
+
+    def send(by: str, frame: Frame, speed: int, pause: float, read: bool = True) -> None:
+        nonlocal now, last
+        now += pause
+        wave = speed >= 8
+        base = SENDERS.index(by) * MOVES
+        shape = base + (chance.randrange(MOVES) if by in moving else 0)
+        strength = {m.mac: m.rssi for m in (*POINTS, *DEVICES)}[by]
+        f = replace(frame, speed=speed, by=by, shape=shape if wave else None,
+                    rssi=strength + chance.randrange(-1, 2))
+        air = time_on_air(f)
+        if read and chance.random() >= unread:
+            out.append(replace(f, gap_us=max(1, round(now) - round(last)),
+                               late_us=air if ends else 0))
+            last = now
+        now += air
+
+    def talk(by: str, to: str, ap: str, size: int, speed: int, read: bool = True) -> None:
+        """One frame of data and its receipt, or up to three times when the receipt gets lost."""
+        nonlocal number
+        number += 1
+        for k in range(3):
+            send(by, data(by, to, ap, number, LOCKED | (RETRY if k else 0), size), speed,
+                 28 + 9 * chance.randrange(16) if not k else 73 + 9 * chance.randrange(32), read)
+            if chance.random() >= .05:
+                send(to if by == ap else ap, ack(by), 9, 16)
+                return
+
+    def speak() -> int:
+        return chance.choice((9, 11, 13, 19, 23))
+
+    due = [(p.clock_us // 102_400 + 1) * 102_400 - p.clock_us for p in points.values()]
+    question = stranger = 0.0
+    turn = 0
+    while now < seconds * 1e6:
+        for k, p in enumerate(points.values()):
+            if now >= due[k]:
+                p.number += 1
+                send(p.mac, beacon(p.mac, p.name, p.number, p.clock_us + due[k], channel=p.channel,
+                                   locked=p.locked), 0, 28)
+                due[k] += 102_400
+        if now >= question:
+            question += 1e6 / asked
+            device = devices[turn % len(devices)]
+            turn += 1
+            talk(PI, device.mac, ROUTER, 90, 23, read=False)
+            talk(ROUTER, device.mac, ROUTER, 90, speak())
+            talk(device.mac, PI, ROUTER, 90, speak())
+            talk(ROUTER, PI, ROUTER, 90, 23, read=False)
+        if now >= stranger:
+            stranger += 1e6 / 12
+            talk(NEIGHBOUR, STRANGER, NEIGHBOUR, chance.choice((60, 1400)), speak())
+        now += 200
+    return out
+
+
+def wave_told(shape: int, unrest: int) -> bytes:
+    """What the board must say of a wave with this shape, byte for byte: the carriers -26 to -1 and
+    1 to 26. As ``air.cpp`` and ``lines.cpp`` make them, ``unrest`` is 0 or 1. The chip gives 64
+    carriers, 0 to 31 and then -32 to -1, and the first two of them are spoilt: so carrier 2
+    stands in the place of carrier 1, too."""
+    out = bytearray()
+    for i in (*range(38, 64), 2, *range(2, 27)):
+        bend = ((i if i < 32 else i - 64) + 32 + shape * 3) % 64
+        size = 40 + (bend if bend < 32 else 64 - bend) + unrest
+        pair = ((size, 0), (-size, 0), (0, size), (0, -size))[(i + shape) & 3]
+        out += bytes(n & 255 for n in pair)
+    return bytes(out)
+
+
+def gains(shape: int) -> List[int]:
+    """The two gains that came with it: another shape, other gains."""
+    return [20 + shape, 5 - shape]
+
+
+_SHAPE_OF = {wave_told(shape, unrest): shape
+             for shape in range(len(SENDERS) * MOVES) for unrest in (0, 1)}
+
+
+def misnamed(lines: Iterable[dict]) -> List[str]:
+    """What is wrong with the lines about the waves of everybody: a number that was used before it
+    was told, a wave under the number of somebody else, an address of a stranger."""
+    who: Dict[int, list] = {}
+    bad: List[str] = []
+    for line in lines:
+        for row in line["l"] if line["t"] == "guard_who" else ():
+            who[row[0]] = row
+            stranger = row[1] and row[1] not in SENDERS
+            if stranger or (row[1] in (STRANGER, "") and (row[3] or row[0] == row[2])):
+                bad.append(f"{row} says something wrong")
+        for row in line["l"] if line["t"] == "guard_lines" else ():
+            if row[0] not in who:
+                bad.append(f"the number {row[0]} is used before it was told")
+        for row in line["w"] if line["t"] == "guard_raw" else ():
+            shape = _SHAPE_OF.get(base64.b64decode(row[7]))
+            if shape is None or row[4:6] != gains(shape):
+                bad.append(f"not what the chip has given: {row}")
+                continue
+            named, by = who.get(row[1], [0, "", None, 0]), SENDERS[shape // MOVES]
+            if named[1] != ("" if by == STRANGER else by):
+                bad.append(f"a wave of {by} stands at {named}")
+            if (row[2] == "r") > (named[0] == named[2]) or (row[2] == "d" and named[0] == named[2]):
+                bad.append(f"{row[2]!r} at {named}")
+    return bad
 
 
 def hostile(count: int, seed: int = 11) -> List[Frame]:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import math
 from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple, Union
 
@@ -21,6 +22,7 @@ from core.oui import mac_key
 DLT_RAW = 105                      # what core.deauth.judge calls a frame without a radio header
 STATIONS_MAX, POINTS_MAX, FRAMES_MAX = 64, 16, 64
 LINES_MAX, CARRIERS = 256, 52      # devices whose waves are measured, numbers in one shape
+BEAMS_MAX = 3                      # lines that get more samples than the others
 _FRAME_BYTES = 64                  # the addition sends the first 26 to 38 bytes of a frame
 
 VERSION = 1                        # of these lines; an addition with another one is not used
@@ -225,6 +227,13 @@ class Motion:
 
 
 @dataclass(frozen=True)
+class Speed:
+    """The speed of the serial line from now on; ``core.radio.cable`` minds it."""
+    baud: int
+    uptime_ms: int = 0
+
+
+@dataclass(frozen=True)
 class Wave:
     """One device's waves in the last second, by the number that the board gave it."""
     number: int
@@ -263,15 +272,36 @@ class Who:
 
 
 @dataclass(frozen=True)
-class Shapes:
-    """The waves themselves: the strengths of 52 carriers, one byte each. How the board knew the
-    sender: "t" by its own address, "r" an access point's receipt, "d" a device's receipt."""
-    # (ms before ``uptime_ms``, number, "t"/"r"/"d", dBm, 52 bytes)
-    rows: Tuple[Tuple[int, int, str, Optional[int], bytes], ...] = ()
+class Raw:
+    """The waves exactly as the chip measured them, nothing divided and nothing rounded. How the
+    board knew the sender: "t" by its own address, "r" an access point's receipt, "d" a device's
+    receipt.
+
+    The 104 bytes are 52 pairs of signed numbers, of the carriers -26 to -1 and then 1 to 26: first
+    the imaginary part and then the real one, as the chip gives them. The two gains are what the
+    receiver had set for this frame, in steps of the chip's own. The rate says how the frame was
+    sent: 0 to 15 the chip's number of an old speed, 16 to 23 the eight of 802.11n; a sender may
+    use another power for each. None: not known."""
+    # (tenths of a ms before ``uptime_ms`` by the clock of the radio, number, "t"/"r"/"d", dBm,
+    #  gain of the amplifier, gain of the transform, rate, 104 bytes)
+    rows: Tuple[Tuple[int, int, str, Optional[int], Optional[int], Optional[int], Optional[int],
+                      bytes], ...] = ()
     uptime_ms: int = 0
 
 
-Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion, Waves, Who, Shapes]
+@dataclass(frozen=True)
+class Shapes:
+    """The waves for those who want only the shape: the strengths of 52 carriers, one byte each,
+    their mean is 80. An addition of today sends them raw; then the shapes are made here, exactly
+    as the board made them before, and ``raw`` holds what they were made of."""
+    # (ms before ``uptime_ms``, number, "t"/"r"/"d", dBm, 52 bytes)
+    rows: Tuple[Tuple[int, int, str, Optional[int], bytes], ...] = ()
+    uptime_ms: int = 0
+    raw: Optional[Raw] = None
+
+
+Line = Union[Status, Roster, Count, Live, Beacons, Proof, Track, Motion, Speed, Waves, Who,
+             Shapes]
 
 
 def _n(frame: dict, key: str) -> int:
@@ -383,6 +413,11 @@ def _motion(f: dict) -> Optional[Motion]:
                                              _n(f, "up"))
 
 
+def _speed(f: dict) -> Optional[Speed]:
+    baud = whole(f.get("baud"), 9600, 5_000_000)
+    return Speed(baud, _n(f, "up")) if baud else None
+
+
 def _lists(value: Any, length: int, limit: int = LINES_MAX) -> List[list]:
     return [v for v in value[:limit] if isinstance(v, list) and len(v) == length] \
         if isinstance(value, list) else []
@@ -403,24 +438,64 @@ def _who(f: dict) -> Who:
     return Who(tuple(r for r in rows if r.number is not None))
 
 
+def _bytes(value: Any, many: int) -> Optional[bytes]:
+    """So many bytes out of a text in base64, else None."""
+    try:
+        out = base64.b64decode(value, validate=True) if isinstance(value, str) else b""
+    except (binascii.Error, ValueError):
+        return None
+    return out if len(out) == many else None
+
+
+def _how(value: Any) -> str:
+    return value if value in ("t", "r", "d") else ""
+
+
 def _shapes(f: dict) -> Shapes:
     rows = []
-    for ago, number, how, rssi, raw in _lists(f.get("w"), 5):
-        ago, number = whole(ago, 0, 60_000), whole(number, 0, 255)
-        try:
-            shape = base64.b64decode(raw, validate=True) if isinstance(raw, str) else b""
-        except (binascii.Error, ValueError):
-            continue
-        if ago is not None and number is not None and len(shape) == CARRIERS:
-            rows.append((ago, number, how if how in ("t", "r", "d") else "", strength(rssi),
-                         shape))
+    for ago, number, how, rssi, shape in _lists(f.get("w"), 5):
+        ago, number, shape = whole(ago, 0, 60_000), whole(number, 0, 255), _bytes(shape, CARRIERS)
+        if ago is not None and number is not None and shape is not None:
+            rows.append((ago, number, _how(how), strength(rssi), shape))
     return Shapes(tuple(rows), _n(f, "up"))
+
+
+_SQUARES = tuple((b - 256 if b > 127 else b) ** 2 for b in range(256))
+
+
+def shape_of(iq: bytes) -> bytes:
+    """The strength of each carrier divided by the mean of all, 80 = 1.0: that takes out distance,
+    gain and power. In whole numbers and step by step as ``shape_of`` on the board."""
+    v = [_SQUARES[b] for b in iq]
+    a = [math.isqrt(x + y << 16) if x + y < 32768 else 46341         # in 1/256
+         for x, y in zip(v[::2], v[1::2])]
+    total = sum(a)
+    if not total:
+        return bytes(CARRIERS)
+    half = total // 2
+    return bytes([min((n * (CARRIERS * 80) + half) // total, 255) for n in a])
+
+
+def _raw(f: dict) -> Shapes:
+    """With the rate in each row, or without it as in the first plan."""
+    rows, said = [], f.get("w")
+    for row in said[:LINES_MAX] if isinstance(said, list) else ():
+        if not isinstance(row, list) or len(row) not in (7, 8):
+            continue
+        ago, number, how, rssi, agc, fft, *rate, iq = row
+        ago, number, iq = whole(ago, 0, 600_000), whole(number, 0, 255), _bytes(iq, 2 * CARRIERS)
+        if ago is not None and number is not None and iq is not None:
+            rows.append((ago, number, _how(how), strength(rssi), whole(agc, 0, 255),
+                         whole(fft, -128, 127), whole(rate[0], 0, 23) if rate else None, iq))
+    up = _n(f, "up")
+    return Shapes(tuple((ago // 10, number, how, rssi, shape_of(iq))
+                        for ago, number, how, rssi, *_, iq in rows), up, Raw(tuple(rows), up))
 
 
 KINDS = {"guard_status": _status, "wifi_roster": _roster, "guard_count": _count,
          "guard_live": _live, "guard_beacons": _beacons, "guard_proof": _proof,
-         "guard_track": _track, "guard_motion": _motion,
-         "guard_lines": _waves, "guard_who": _who, "guard_shape": _shapes}
+         "guard_track": _track, "guard_motion": _motion, "guard_line": _speed,
+         "guard_lines": _waves, "guard_who": _who, "guard_shape": _shapes, "guard_raw": _raw}
 
 
 def parse(frame: Any) -> Optional[Line]:
@@ -433,6 +508,9 @@ def parse(frame: Any) -> Optional[Line]:
 # --------------------------------------------------------------------------- #
 # the commands
 # --------------------------------------------------------------------------- #
+_NUMBERS = frozenset(str(n) for n in range(LINES_MAX))
+
+
 def command(verb: str, arg: str = "", mac: str = "") -> str:
     """The console line for the addition: ``command("track", mac)``, ``command("motion", "on",
     bssid)``. ``ValueError`` for anything that is not in the list, so nothing else can ever be
@@ -443,11 +521,20 @@ def command(verb: str, arg: str = "", mac: str = "") -> str:
         return f"guard motion {arg} {address(mac)}".rstrip()
     if verb == "waves" and arg in ("on", "off") and not mac:
         return f"guard waves {arg}"
+    if verb == "beam" and not mac and _beam(arg):
+        return f"guard beam {arg}"                     # more samples of these numbers, for 5 s
     if verb == "own" and not mac and address(arg):
         return f"guard own {address(arg)}"             # an access point of the own network
     if verb == "track" and not mac and (arg == "off" or address(arg)):
         return f"guard track {arg if arg == 'off' else address(arg)}"
     raise ValueError(f"no such command of the addition: {verb!r} {arg!r}")
+
+
+def _beam(arg: str) -> bool:
+    """One to three different numbers of lines with a comma between them."""
+    numbers = arg.split(",")
+    return len(numbers) <= BEAMS_MAX and len(set(numbers)) == len(numbers) and \
+        all(n in _NUMBERS for n in numbers)
 
 
 def is_command(line: Any) -> bool:

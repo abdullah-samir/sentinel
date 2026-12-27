@@ -26,6 +26,11 @@ from chip import MEMORY, NO_BRAKE, Chip
 LINE_OF_FLASH = 32
 FLASH = ((0x3C000000, 0x3E000000), (0x42000000, 0x44000000))      # as data, as code
 START = "on_frame"
+OURS = re.compile(r"Radio::|Crowd::|Stopwatch::"
+                  r"|::(on_frame|on_wave|look|same|device|carriers)\(")
+SHORT = re.compile(r".*?(\w+)\(.*")
+BY_WAVE = ("carriers", "wave", "waves_in", "find", "key", "same", "took")   # what on_wave calls
+WAVES = (f"guard own {air.ROUTER}".encode(), b"guard waves on")
 _PIECE = re.compile(r"^Trace \d+: \S+ \[[0-9a-f]+/([0-9a-f]+)/", re.M)
 _CODE = re.compile(r"^0x([0-9a-f]+):\s+(\S.*)$", re.M)
 # It says a piece, then sees that an interrupt comes first, and says the piece once more later.
@@ -65,15 +70,16 @@ def _ours(elf: Path) -> List[Tuple[int, int, str]]:
     out = []
     for row in tool("nm", "-SC", "--defined-only", elf).splitlines():
         found = re.match(r"([0-9a-f]{8}) ([0-9a-f]{8}) [tTwW] (.*)", row)
-        if found and re.search(r"Radio::|Stopwatch::|::(on_frame|look|same|device)\(", found[3]):
+        if found and OURS.search(found[3]):
             start = int(found[1], 16)
             out.append((start, start + int(found[2], 16), found[3]))
     return sorted(out)
 
 
-def of(folder: Path, frames: Sequence[air.Frame], warm: int = 200) -> Ways:
+def of(folder: Path, frames: Sequence[air.Frame], warm: int = 200,
+       ask: Sequence[bytes] = ()) -> Ways:
     """Play these frames to the program in ``folder``. The first ``warm`` ones do not count: in
-    them the tables are filled."""
+    them the tables are filled. ``ask``: commands before that."""
     places = _ours(folder / "firmware.elf")
     entry = next(start for start, _, name in places if f"::{START}(" in name)
     ranges = ",".join(f"{a:#x}..{b - 1:#x}" for a, b, _ in places)
@@ -84,17 +90,24 @@ def of(folder: Path, frames: Sequence[air.Frame], warm: int = 200) -> Ways:
                            str(log))) as chip:
             chip.boot().turn(1)
             chip.ask(b"guard on", b'"on":true')
+            for command in ask:
+                chip.ask(command, b'"t":"guard_status"')
             chip.ask(b"play %d" % len(frames), b'"play"')
             chip.ask(b"wait", b'"wait","arg"', 200)
         text = _NOT_YET.sub("", log.read_text(errors="replace"))
-    pieces, ways, now = _pieces(text), [], None
-    for found in _PIECE.finditer(text):
+    pieces, ways = _pieces(text), []
+    inside = ""                            # the callback that runs; "": something of our task,
+    for found in _PIECE.finditer(text):    # which uses a few of the same functions
         at = int(found[1], 16)
+        name = next((SHORT.sub(r"\1", n) for a, b, n in places if a <= at < b), "")
         if at == entry:
-            now = []
-            ways.append(now)
-        if now is not None:
-            now.append(at)
+            ways.append([])
+        inside = (name if name in (START, "look", "on_wave") else
+                  "" if inside == "on_wave" and name not in BY_WAVE else inside)
+        if inside and ways:
+            ways[-1].append(at)
+        if name == START and at != entry:
+            inside = ""                    # it goes back to the driver, or calls look() now
     ran: Set[int] = set()
     numbers = []
     for way in ways[warm:]:
@@ -129,3 +142,9 @@ def usual(frames: int = 600) -> Dict[str, List[air.Frame]]:
                         air.cts(d.mac, 400, gap_us=2000),
                         air.block_ack(d.mac, d.ap, rssi=d.rssi, gap_us=2000))[k % 3])
     return {"beacons": beacons, "data": data, "control": control}
+
+
+def with_waves(frames: int = 1000) -> List[air.Frame]:
+    """For ``of(..., ask=WAVES)``: a channel on which nearly every frame brings a wave. What the
+    callback for a wave does counts for the frame before it."""
+    return air.everybody(10)[:frames]

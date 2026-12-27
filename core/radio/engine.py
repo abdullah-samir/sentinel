@@ -369,7 +369,8 @@ def _name(name: str) -> str:
 
 class Engine:
     """``bridge``: has ``send_guard(line) -> bool``, ``ask(command, done) -> bool`` and
-    ``port_state() -> (open, why)``, as ``dashboard.esp_bridge.EspBridge``."""
+    ``port_state() -> (open, why)``, as ``dashboard.esp_bridge.EspBridge``. One that has
+    ``want_fast(wanted, starts)`` too can make the cable faster."""
 
     def __init__(self, config, bridge=None, *, clock: Callable[[], float] = time.time,
                  mono: Callable[[], float] = time.monotonic,
@@ -577,6 +578,7 @@ class Engine:
 
     def close(self) -> None:
         self.pinger.end()
+        self._want_fast(False)                         # nobody would say it any more
         if self._begun:                                # else there is nothing to write yet, and
             for p in self.parts.values():              # what was written before must stay
                 self._run(p, "stop")
@@ -727,6 +729,8 @@ class Engine:
         """The quick lines go on while a part wants them. And while the addition is off it
         says nothing but its status: that is how the temperature stays known."""
         said = self.board.addition
+        self._want_fast(bool(self._quick) and self.scan is None and self.board.talking
+                        and said is not None and said.on and not said.trial)
         if said is None or said.trial or not self.board.talking:
             self._due["quick"] = 0.0
         elif said.on:
@@ -737,6 +741,12 @@ class Engine:
                 self._due["temp"], self.board.temp_at + TEMP_EVERY):
             self._due["temp"] = mono + TEMP_EVERY
             self.send(protocol.command("status"))
+
+    def _want_fast(self, wanted: bool) -> None:
+        """The cable is the brake of every picture that moves. The bridge does the rest."""
+        say = getattr(self.bridge, "want_fast", None)
+        if say is not None:
+            self._guard(say, wanted, self.board.restarts)
 
     def _name_own(self) -> None:
         """Tell the addition which access points are ours: they never lose their place in its

@@ -13,6 +13,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_crc.h"
+#include "hal/uart_ll.h"
 #include "air.h"
 #include "radio.h"
 
@@ -191,6 +192,49 @@ void stacks() {                       // how much of its stack each task has nev
   unlock();
 }
 
+// The speed of the line, seen from outside once a millisecond: every change, how many bytes were
+// still in the chip's queue then, and after how long somebody spoke again (0: nobody has yet). It is
+// reckoned from the chip's divider, with the first one as 115200. On a busy Pi this task may look
+// late, so a change counts from the look before it; and a look that falls into the middle of a
+// change, half old and half new, is taken again.
+struct Change { uint32_t ms, baud, left, silent; bool mine; } changes[40];
+volatile int changed;
+volatile bool myChange;               // the stand-in itself sets the speed now
+void speedWatch(void*) {
+  auto divider = [] {
+    return (UART0.clkdiv.clkdiv << 4 | UART0.clkdiv.clkdiv_frag) * (UART0.clk_conf.sclk_div_num + 1);
+  };
+  const uint32_t first = divider() * 115200 / 16;
+  uint32_t was = 0, is = 0, before = millis();
+  for (;; vTaskDelay(1), was = is) {
+    uint32_t seen = divider();
+    for (uint32_t again; (again = divider()) != seen; seen = again) {}
+    is = first / seen * 16;
+    const uint32_t left = UART_LL_FIFO_DEF_LEN - uart_ll_get_txfifo_len(&UART0);
+    const uint32_t now = millis();
+    if (was && is != was && changed < 40) {
+      changes[changed] = {before, is, left, 0, myChange};
+      changed = changed + 1;
+    } else if (changed && left && !changes[changed - 1].silent) {
+      changes[changed - 1].silent = now - changes[changed - 1].ms;
+    }
+    before = now;
+  }
+}
+void speeds() {
+  Voice& out = *answerOut;
+  lock();
+  out.print("{\"t\":\"x\",\"speeds\":[");
+  for (int i = 0; i < changed; i++) {
+    const Change& c = changes[i];
+    out.printf("%s[%lu,%lu,%lu,", i ? "," : "", (unsigned long)c.ms, (unsigned long)c.baud,
+        (unsigned long)c.left);
+    out.printf("%lu,%d]", (unsigned long)c.silent, c.mine);
+  }
+  out.printf("],\"clock\":%u}", (unsigned)UART0.clk_conf.sclk_sel); out.end();
+  unlock();
+}
+
 void say(const char* kind, const char* name, int number) {
   Voice& out = *answerOut;
   lock();
@@ -239,14 +283,31 @@ void answer(char* line) {
   else if (c == "busy") { delay(a); say("ack", "busy", a); }   // reads nothing in this time
   else if (c == "end") sums();
   else if (c == "stacks") stacks();
+  else if (c == "watch") {            // from now on it notes every change of the line's speed
+    xTaskCreatePinnedToCore(speedWatch, "watch", 3072, nullptr, 5, nullptr, 1);
+    say("ack", "watch", 0);
+  } else if (c == "speeds") speeds();
+  else if (c == "baud") {             // the old program sets the speed itself
+    lock();
+    Serial0.flush();
+    myChange = true;
+    Serial0.updateBaudRate(a);
+    delay(3);
+    myChange = false;
+    unlock();
+    say("ack", "baud", a);
+  }
   else if (c == "restart") ESP.restart();
   else if (c == "crash") *reinterpret_cast<volatile int*>(4) = a;
   else if (c == "port") {             // the console's line is closed and opened again
     lock();
     Serial0.flush();
+    myChange = true;
     Serial0.end();
     delay(a);
     Serial0.begin(115200);
+    delay(3);
+    myChange = false;
     unlock();
     say("ack", "port", a);
   } else {

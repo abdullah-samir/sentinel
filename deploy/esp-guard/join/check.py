@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MEMORY_MOST = 10240         # bytes of fixed memory that the addition may take: half of it is the
+MEMORY_MOST = 11776         # bytes of fixed memory that the addition may take: half of it is the
 #                             code that has to lie in the internal memory
 JOINT_STACK_MOST = 64       # bytes that lie under the old program's own call
 CALLBACK_STACK_MOST = 350   # bytes on the deepest way through our part inside the Wi-Fi task
@@ -54,7 +54,7 @@ NEVER = re.compile(
     r"|\w*printf\w*|puts|putchar|fputs|fwrite|write|esp_log\w*|ets_\w*"
     r"|vTaskDelete|abort|exit|esp_restart\w*|esp_deep_sleep\w*"
     r"|esp_wifi_(?!get_)\w*|esp_now_\w*|esp_netif_\w*|esp_event_\w*|lwip_\w*"
-    r"|uart_(?!is_|get_)\w*|spi_\w*|gpio_\w*"
+    r"|uart_(?!is_|get_|(?:wait_tx_done|set_baudrate)$)\w*|spi_\w*|gpio_\w*"
     r"|nvs_\w*|esp_partition_(write|erase)\w*|esp_flash_\w*"
     r"|esp_ota_(begin|write|end|abort|set_boot|mark_app_invalid)\w*")
 LTO = "the project uses link time optimisation, with it calls can pass our joints without a trace"

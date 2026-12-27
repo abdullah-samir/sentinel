@@ -34,7 +34,8 @@ OWN_WAY = b'"t":"guard_'
 ALREADY = "already without the addition"
 # Commands of the stand-in that take their time, and the end of their answers.
 SLOW = {b"wait": b'"cmd":"wait","arg":0}', b"rest": b'"cmd":"rest","arg":0}', b"scan": b"]}]}",
-        b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"'}
+        b"search": b"]}]}", b"stacks": b'"task":""', b"busy": b'"cmd":"busy"',
+        b"port": b'"cmd":"port"', b"baud": b'"cmd":"baud"', b"speeds": b'"clock":'}
 
 
 @dataclass(frozen=True)
@@ -349,9 +350,78 @@ def judge_ours(scene: Scene, run: Run) -> List[str]:
         bad.append(f"it says {sorted(said)} degrees, it was {sorted(heats)}")
     if any(s.get("slow", 0) > s.get("looked", 0) for s in status):
         bad.append("more slow frames than frames")
+    if b"guard waves on" in scene.text:
+        bad += judge_waves(lines, any(f.by for f in scene.frames), scene.slow > 1)
     missing = set(scene.brings) - {line["t"] for line in lines}
     if missing:
         bad.append(f"no line of the kind {sorted(missing)}")
+    if b"speeds\n" in scene.text:
+        bad += judge_speed([line["baud"] for line in lines if line["t"] == "guard_line"], run)
+    return bad
+
+
+def judge_waves(lines: List[dict], known: bool, steady: bool) -> List[str]:
+    """The lines about everybody's waves. ``known``: the recording says who really sent each one.
+    ``steady``: the clock counts instructions (:func:`calm`). By the other one a very busy Pi makes
+    the board so slow that it has no time for the raw waves, which come last of all: then nothing is
+    said about their number."""
+    if not known:
+        return []
+    bad = air.misnamed(lines)[:5]
+    speed = USUAL
+    for line in lines:
+        speed = line.get("baud", speed)
+        if line["t"] == "guard_raw" and speed == USUAL:
+            return bad + ["a raw wave was told on the usual line"]
+    how = [line["how"] for line in lines if "how" in line]
+    if not how or max(h[4] for h in how) < 50:
+        bad.append(f"hardly any receipt was known by the frame before it: {how}")
+    raw = sum(len(line["w"]) for line in lines if line["t"] == "guard_raw")
+    if steady and raw < 200:
+        bad.append("hardly any raw wave was told")
+    status = [line for line in lines if line["t"] == "guard_status"]
+    if not any(s["waves"] for s in status) or status[-1]["waves"]:
+        bad.append("it does not say when it measures everybody's waves")
+    free = [s["free"] for s in status if s["on"] and not s["waves"]]
+    if free and max(free) - free[-1] > 20000:                 # it takes 42 KB while it measures
+        bad.append(f"the memory for the waves did not come back: {free}")
+    return bad
+
+
+USUAL, SILENT_MS = 115200, 22              # it is silent for 25, seen once a millisecond
+
+
+def judge_speed(said: List[int], run: Run) -> List[str]:
+    """The changes of the line's speed, as the stand-in has seen them from outside. The emulator
+    forgets which clock the line uses (the driver writes 3 for 40 MHz and reads 1 for 80), so the
+    driver reckons with the wrong one: fast is 230,400 there. The usual speed must be what it was,
+    bit for bit."""
+    told = [json.loads(text) for text in
+            re.findall(rb'\{"t":"x","speeds":(\[[^\n]*\]),"clock":1\}', run.out)]
+    if len(told) != 6:
+        return [f"the speeds were told {len(told)} times, not six times"]
+    seen = told[-1]
+    is_fast = lambda baud: abs(baud - 2 * USUAL) < USUAL / 50            # noqa: E731
+    usual = max((c[1] for c in seen if abs(c[1] - USUAL) < USUAL / 50), default=0)
+    ours = [c for c in seen if not c[4]]
+    bad: List[str] = []
+    if sum(is_fast(c[1]) for c in ours) < 6:
+        bad.append(f"the line became fast only {sum(is_fast(c[1]) for c in ours)} times")
+    if not all(is_fast(c[1]) or c[1] == usual for c in ours):
+        bad.append(f"another speed than the two: {[c[1] for c in ours]}")
+    if left := [c[2] for c in ours if c[2]]:
+        bad.append(f"the speed changed while bytes were still under way: {left}")
+    if short := [c[3] for c in ours if 0 < c[3] < SILENT_MS]:
+        bad.append(f"after a change somebody spoke already after {short} ms")
+    # Those that ended by themselves: nobody was heard at the new speed (three times), nobody asked again.
+    *unheard, unasked = (after[len(before):] for before, after in zip(told, told[1:5]))
+    for there, about, until in (*((t, 1500, 7000) for t in unheard), (unasked, 10000, 15000)):
+        if there == [] and about == 1500 and any(unheard):
+            continue                               # "not now", but another time it was
+        if len(there) != 2 or not about - 100 <= there[1][0] - there[0][0] < until:
+            bad.append(f"it did not go back by itself after {about} ms: {there}")
+    if seen[-1][1] != usual or said[-1:] != [USUAL]:
+        bad.append(f"in the end the line is not as fast as before: {seen[-1:]}, {said[-3:]}")
     return bad
 
 

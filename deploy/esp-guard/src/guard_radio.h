@@ -55,6 +55,18 @@ constexpr int BURST = 5;                      // so many disconnect frames withi
 constexpr uint32_t BURST_MS = 10000;          // ... this time: something is going on
 constexpr uint8_t PER_MS = 8;                 // frames looked at in one millisecond
 constexpr uint32_t JUMP_US = 20000;           // a clock that is off by more is another clock
+// The waves of everybody, only with `guard waves on`: a line for each settled place.
+constexpr int LINES = POINTS + STATIONS;      // its number: access points first, then devices
+constexpr uint8_t NOBODY = 255;
+constexpr int EARLY = 12;                     // waves whose frame has not come yet: the driver ...
+                                              // ... hands over 8 frames at once at most
+constexpr int READY = 32;                     // samples waiting for our task
+constexpr uint32_t STEP_MS = 30;              // between two samples of a line, of each of two sorts
+constexpr int BEAMS = 3;                      // so many lines may have more samples, ...
+constexpr uint32_t BEAM_STEP_MS = 8;          // ... with this between two of them: a hundred a
+                                              // second come through also when they are not even
+constexpr int32_t ANSWER_FROM_US = -40, ANSWER_UNTIL_US = 75;     // see Crowd::answers()
+constexpr int8_t SURE = 4, MOST_VOTES = 8;    // of the votes about the time stamps
 
 GUARD_TINY void fence() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
@@ -106,7 +118,16 @@ struct Rx {                    // what the callback knows of one frame
   uint16_t len;                // without the check sum at the end
   int8_t rssi;
   uint8_t ch;
+  uint8_t speed = 255;         // number in SPEEDS
+  uint8_t flags = 0;
 };
+enum : uint8_t { GROUPED = 1, SHORT_GUARD = 2 };   // sent with others in one piece; 0.4 us of guard
+
+// Half megabits a second: by the driver's number for the old speeds, then the eight of 802.11n with
+// 20 MHz. 0: not known (more could not be received here).
+constexpr int OLD_SPEEDS = 16, ALL_SPEEDS = 24;
+constexpr uint8_t SPEEDS[ALL_SPEEDS] = {2, 4, 11, 22, 0, 4, 11, 22, 96, 48, 24, 12, 108, 72, 36, 18,
+                                        13, 26, 39, 52, 78, 104, 117, 130};
 
 // Both kinds of records begin in the same way and have the address in the same place, so that one
 // piece of code can look after both tables (struct Place).
@@ -174,6 +195,22 @@ struct Wave {                  // one wave sample, raw
   uint8_t pad[3];
   int8_t iq[2 * CARRIERS];
 };
+
+struct Sample {                // one wave sample of somebody whose number is known, raw
+  uint32_t ms;                 // when its frame was handed to us, ...
+  uint32_t us;                 // ... and the radio's own time stamp
+  uint16_t group;              // the lowest two bits: how it was recognised (enum below)
+  uint8_t line, gen;           // the number, and which owner of that place it was
+  int8_t rssi, fft;            // the two gains that the receiver had set for this frame
+  uint8_t agc;
+  uint8_t rate;                // of the frame, as SPEEDS counts; with MORE it is only here because
+                               // more was asked for (Crowd::aim)
+  int8_t iq[2 * CARRIERS];
+};
+// BY_NAME: the frame names its sender. FROM_POINT, FROM_DEVICE: a receipt, which names only its
+// receiver. All receipts are sent in the same way, so they are one group.
+enum : uint8_t { BY_NAME = 0, FROM_POINT = 1, FROM_DEVICE = 2 };
+enum : uint8_t { MORE = 0x80 };                // in Sample::rate
 
 struct Counts {                // they only ever grow, nav_max apart
   uint32_t seen, shed, bad;    // frames that came; of them skipped by the brake, unreadable
@@ -262,6 +299,133 @@ constexpr uint32_t complete(uint32_t filter, uint32_t ctrl) {
          (filter & F_DATA || (filter & F_MPDU && filter & F_AMPDU) ? 4u : 0u);
 }
 
+// The strengths of the carriers -26..-1 and 1..26 out of the driver's 64 pairs, which come in the
+// order 0..31, -32..-1.
+GUARD_FAST inline void carriers(int8_t* to, const int8_t* iq, bool first_word_invalid) {
+  memcpy(to, iq + 2 * 38, CARRIERS);
+  memcpy(to + CARRIERS, iq + 2, CARRIERS);
+  if (first_word_invalid) memcpy(to + CARRIERS, iq + 4, 2);   // 0 and 1 are spoilt then
+}
+
+// The waves of everybody: the part of the Wi-Fi task. Exists only while they are asked for.
+//
+// The driver hands over the wave of a frame before the frame itself, and for all frames that it
+// found waiting at once the waves of all come before the first frame (read in the library:
+// wdevProcessRxSucDataAll calls the one and only puts the other into its queue). So a wave waits
+// here until its frame comes, which has the same time stamp; then it is known whose it is.
+struct Crowd {
+  struct Early {
+    uint32_t us;
+    int8_t rssi, fft;
+    uint8_t agc, waits;
+    int8_t iq[2 * CARRIERS];
+  };
+  struct Before {              // the last frame that was looked at
+    uint32_t us, air;          // its time stamp; how long it was on the air, 0: not known
+    uint8_t answer;            // the kind of receipt that it asks for, 0: none
+    uint8_t by[6], to[6];
+  };
+  // What only the real board can show: how it goes, for the one who looks into it.
+  struct Tally {
+    uint32_t waves, broken;    // waves that came; of them from frames with a damaged end
+    uint32_t met;              // waves whose frame came after them
+    uint32_t receipts;         // of these: receipts, ...
+    uint32_t answers, bonds;   // ... known by the frame before, known by the device's access point
+    uint32_t named;            // waves of somebody who has a number
+  } tally;
+  volatile uint32_t samples;   // put into `ready` so far
+  Before before;
+  uint8_t next, pad;
+  uint8_t speeds[ALL_SPEEDS];  // a copy: the constants lie in the flash
+  uint8_t beam[LINES];         // 1 to BEAMS: more samples of this line; written by our task
+  uint32_t last_ms[2][LINES];  // the last sample of each line: receipts, others
+  uint32_t beam_ms[2][BEAMS + 1];                             // the same with those in between
+  Early early[EARLY];
+  Slot<Sample> ready[READY];
+
+  void begin(uint32_t now) {   // our task, before the callback knows of it
+    memset(static_cast<void*>(this), 0, sizeof(*this));
+    memcpy(speeds, SPEEDS, sizeof(speeds));
+    for (auto& sort : last_ms) for (uint32_t& ms : sort) ms = now - STEP_MS;
+  }
+  // Our task, at any time: these lines, and no others, may have more samples.
+  void aim(const uint8_t* line, int many) {
+    memset(beam, 0, sizeof(beam));
+    for (int k = 0; k < many && k < BEAMS; k++)
+      if (line[k] < LINES) beam[line[k]] = static_cast<uint8_t>(k + 1);
+  }
+  GUARD_FAST void wave(uint32_t us, int8_t rssi, const int8_t* iq, int bytes, bool spoilt_first,
+                       uint8_t agc = 0, int8_t fft = 0) {
+    if (bytes < 128) return;
+    tally.waves++;
+    Early& e = here(early[next]);
+    next = static_cast<uint8_t>(next + 1 == EARLY ? 0 : next + 1);
+    e.us = us;
+    e.rssi = rssi;
+    e.agc = agc;
+    e.fft = fft;
+    e.waits = 1;
+    carriers(e.iq, iq, spoilt_first);
+  }
+  GUARD_FAST Early* of(uint32_t us) {
+    for (Early& e : early) if (e.us == us && e.waits) { e.waits = 0; return &e; }
+    return nullptr;
+  }
+  // How long a frame was on the air, in microseconds.
+  GUARD_FAST uint32_t air(const Rx& r) const {
+    const uint32_t speed = r.speed < ALL_SPEEDS && !(r.flags & GROUPED) ? speeds[r.speed] : 0;
+    if (!speed) return 0;
+    const uint32_t bits = (r.len + 4u) * 8;
+    if (r.speed < 8) return (r.speed < 4 ? 192 : 96) + (2 * bits + speed - 1) / speed;
+    const uint32_t us = 4 * ((22 + bits + 2 * speed - 1) / (2 * speed));      // whole symbols
+    return r.speed < OLD_SPEEDS ? 20 + us : 36 + us - (r.flags & SHORT_GUARD ? us / 10 : 0);
+  }
+  // Is this time stamp that of the receipt which the frame before has asked for? It begins 16 us
+  // after the end of that frame. If nobody answers, the next receipt for the same sender can come
+  // 100 us after it at the earliest: he waits for a while, sends again, and that is answered.
+  // `stamps`: what was learned about the time stamps, see learn().
+  GUARD_FAST bool answers(uint32_t us, int stamps) const {
+    const uint32_t lead = stamps > 0 ? before.air : 0;
+    const int32_t late = static_cast<int32_t>(us - before.us - lead);
+    return (stamps <= -SURE || (stamps >= SURE && lead)) && late >= ANSWER_FROM_US &&
+           late <= ANSWER_UNTIL_US;
+  }
+  // Is a frame stamped at its beginning or at its end? The driver's papers do not say it, and it
+  // decides when a receipt is due. So the frames themselves tell it, because two that we could read
+  // were never on the air at once: with stamps of the beginning the next one cannot come before
+  // the last one was over, with stamps of the end not sooner than it takes itself. One slow beacon
+  // beside any other frame is a vote; 250 us are left over for whatever a stamp may be off.
+  GUARD_FAST void learn(uint32_t us, uint32_t its_air, int8_t& stamps) const {
+    const uint32_t gap = us - before.us + 250;
+    if (gap < before.air && stamps > -MOST_VOTES) stamps--;
+    if (gap < its_air && stamps < MOST_VOTES) stamps++;
+  }
+  GUARD_FAST void take(const Early& e, int line, uint8_t gen, uint32_t group, const Rx& r) {
+    tally.named++;
+    const uint32_t ms = r.ms;
+    const int sort = (group & 3) == BY_NAME, ray = beam[line];
+    uint32_t& last = last_ms[sort][line];
+    const bool more = ms - last < STEP_MS;
+    if (more && (!ray || ms - beam_ms[sort][ray] < BEAM_STEP_MS)) return;
+    if (!more) last = ms;
+    beam_ms[sort][ray] = ms;                  // [0] belongs to all the others, nobody reads it
+    Slot<Sample>& s = here(ready[samples % READY]);
+    s.open();
+    s.v.ms = ms;
+    s.v.us = e.us;
+    s.v.group = static_cast<uint16_t>(group);
+    s.v.line = static_cast<uint8_t>(line);
+    s.v.gen = gen;
+    s.v.rssi = e.rssi;
+    s.v.agc = e.agc;
+    s.v.fft = e.fft;
+    s.v.rate = static_cast<uint8_t>((r.speed & ~MORE) | (more ? MORE : 0));
+    memcpy(s.v.iq, e.iq, sizeof(s.v.iq));
+    s.close();
+    samples = samples + 1;
+  }
+};
+
 class Radio {
  public:
   // --- written by the Wi-Fi task only ---
@@ -276,7 +440,9 @@ class Radio {
   volatile uint32_t bursts;                   // grows with every kept frame of a burst
   volatile uint32_t waves;
   uint32_t wave_ms;
+  int8_t stamps;                              // above 0: of a frame's beginning, below: of its end
   // --- set by our task while the callback stands aside ---
+  Crowd* crowd;                               // the waves of everybody, or null
   Follow follow;
   uint8_t wave_on, wave_from[6];
   uint8_t owns, own[OWNS][6];                 // the own access points, named by the Pi
@@ -309,18 +475,22 @@ class Radio {
     at_ms = r.ms;
     ch = r.ch;
     if (!(c.seen & 15)) forget_one(r.ms);
-    if (budget_ms != r.ms) { budget_ms = r.ms; budget = PER_MS; }
+    if (budget_ms != r.ms) { budget_ms = r.ms; budget = crowd ? 2 * PER_MS : PER_MS; }
     if (!budget) { c.shed++; return; }
     budget--;
     const uint8_t* b = r.b;
     if (r.len < 10 || kind > 2 || (b[0] & 15) != kind << 2) { c.bad++; return; }
     const int sub = b[0] >> 4;
-    if (kind == 1) { control(sub, r); return; }
-    if (r.len < 24 || !device(b + 10)) { c.bad++; return; }
-    c.bytes += r.len + 4u;
-    if (b[1] & 0x08) c.retry++;
-    followed(b + 10, r);
-    if (kind == 0) management(sub, r); else data(sub, r);
+    if (kind == 1) {
+      control(sub, r);
+    } else {
+      if (r.len < 24 || !device(b + 10)) { c.bad++; return; }
+      c.bytes += r.len + 4u;
+      if (b[1] & 0x08) c.retry++;
+      followed(b + 10, r);
+      if (kind == 0) management(sub, r); else data(sub, r);
+    }
+    if (crowd) whose(kind, sub, r);           // now everybody in it has his place
   }
 
   // One wave sample. h: the frame, sig: its length with check sum; iq: 64 pairs in the order
@@ -347,9 +517,7 @@ class Radio {
     s.v.rssi = rssi;
     s.v.group = key(h + 4) * 2654435761u ^
                 static_cast<uint32_t>(mode << 6 | type << 4 | (type == 2 ? 0 : sub));
-    memcpy(s.v.iq, iq + 2 * 38, CARRIERS);                    // -26..-1
-    memcpy(s.v.iq + CARRIERS, iq + 2, CARRIERS);              // 1..26
-    if (first_word_invalid) memcpy(s.v.iq + CARRIERS, iq + 4, 2);   // 0 and 1 are spoilt then
+    carriers(s.v.iq, iq, first_word_invalid);
     s.close();
     waves = waves + 1;
   }
@@ -757,6 +925,73 @@ class Radio {
     c.nav_us += dur - rest;
     nav_end = us + dur;
   }
+
+  // ---- the waves of everybody ----
+  // The number of an address, NOBODY for one without a settled place.
+  GUARD_TINY int number_of(const uint8_t* m) {
+    int i = find(points, m);
+    if (i >= 0) return i < POINTS ? i : NOBODY;
+    i = find(stations, m);
+    return i >= 0 && i < STATIONS ? POINTS + i : NOBODY;
+  }
+  // Who has sent this receipt, null: nobody knows. It names only its receiver `to`. When the frame
+  // before came from him and asked for one, and this is it by the time, the receiver of that frame
+  // has sent it, whoever he is. Else a device's receipts come from its access point (the frame
+  // before may have been too fast to be read here); but not when the device has just talked to
+  // somebody else.
+  GUARD_TINY const uint8_t* sender_of(int sub, const uint8_t* to, uint32_t us) {
+    Crowd& w = here(*crowd);
+    const bool his = w.before.answer == sub && same(w.before.by, to);
+    if (his && w.answers(us, stamps)) { w.tally.answers++; return w.before.to; }
+    const int i = sub == 13 ? find(stations, to) : -1;
+    if (i < 0) return nullptr;
+    const Station& s = here(st[i].v);
+    if (!(s.flags & BONDED) || (his && !same(w.before.to, s.bssid))) return nullptr;
+    w.tally.bonds++;
+    return s.bssid;
+  }
+  // Does it ask its receiver for a receipt, and for which one? ACK 13, CTS 12.
+  GUARD_FAST static uint8_t asks(int kind, int sub, const Rx& r) {
+    const uint8_t* b = r.b;
+    if (!device(b + 4)) return 0;             // a group: nobody answers
+    if (kind == 1) return sub == 11 ? 12 : sub == 10 ? 13 : 0;                // RTS, PS-Poll
+    if (kind == 0) return sub == 14 ? 0 : 13;
+    if (r.flags & GROUPED) return 0;          // answered by a receipt that names its sender
+    const int at = (b[1] & 3) == 3 ? 30 : 24;                 // where the word about quality lies
+    return (sub & 8) && (r.len < at + 2 || b[at] & 0x60) ? 0 : 13;
+  }
+  // The frame `r` came: whose was the wave that came before it, and what may follow? A function of
+  // its own: its stack must not lie below everything else that frame() does.
+  __attribute__((noinline)) GUARD_FAST void whose(int kind, int sub, const Rx& r) {
+    Crowd& w = here(*crowd);
+    const uint8_t* b = r.b;
+    const bool receipt = kind == 1 && (sub == 12 || sub == 13);
+    const bool names = kind != 1 || (sub >= 8 && sub <= 11 && r.len >= 16);
+    const uint32_t air = w.air(r);
+    w.learn(r.us, air, stamps);
+    uint8_t by[6];                            // its sender, else nothing that anybody looks at
+    memcpy(by, b + (names ? 10 : 4), 6);
+    by[0] &= 0xFE;                            // see control()
+    if (const Crowd::Early* e = w.of(r.us)) {
+      w.tally.met++;
+      if (receipt) w.tally.receipts++;
+      const uint8_t* m = receipt ? sender_of(sub, b + 4, r.us) : names ? by : nullptr;
+      const int i = m ? number_of(m) : NOBODY;
+      if (i != NOBODY) {
+        const uint32_t how = !receipt ? BY_NAME : i < POINTS ? FROM_POINT : FROM_DEVICE;
+        const uint32_t sort = static_cast<uint32_t>(r.speed >= OLD_SPEEDS) << 6 |
+                              static_cast<uint32_t>(kind << 4 | (kind == 2 ? 0 : sub));
+        const uint32_t group = (key(b + 4) ^ sort) * 2654435761u >> 16;
+        w.take(*e, i, i < POINTS ? ap[i].v.gen : st[i - POINTS].v.gen,
+               receipt ? how : group & ~3u, r);
+      }
+    }
+    w.before.us = r.us;
+    w.before.air = air;
+    w.before.answer = names ? asks(kind, sub, r) : 0;
+    memcpy(w.before.by, by, 6);
+    memcpy(w.before.to, b + 4, 6);
+  }
   GUARD_FAST void control(int sub, const Rx& r) {
     const uint8_t* b = r.b;
     if (sub == 13) return;                    // ACK: names nobody who sent it
@@ -838,7 +1073,8 @@ inline int left_out(Radio& r) {
 }
 
 static_assert(sizeof(Station) == 40 && sizeof(Point) == 120 && sizeof(Kept) == 44 &&
-              sizeof(Wave) == 116, "the tables have the size that the design counts with");
+              sizeof(Wave) == 116 && sizeof(Sample) == 120,
+              "the tables have the size that the design counts with");
 static_assert(sizeof(Radio) <= 13312, "13 KB for everything that is heard");
 
 }  // namespace
