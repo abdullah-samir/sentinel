@@ -284,7 +284,7 @@ def test_what_was_long_ago_does_not_come_back_by_chance():
 
 
 def test_a_first_idea_can_be_taken_back():
-    """A pump, just switched on together with the radar, may look like a person in a first window."""
+    """A pump that begins together with the radar may look like a person in the first window."""
     air = Air(33, 260).body(lambda t: .5 * np.sin(2 * np.pi * .26 * t), 3.0, 4.0)
     still = S.Still()
     listen({"d1": air}, 60, still=still)

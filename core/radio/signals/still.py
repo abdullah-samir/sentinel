@@ -45,7 +45,7 @@ import numpy as np
 
 from core.radio.signals.front import CHANNELS, Stream, gone_ways
 from core.radio.signals.mind import Breath, Movement
-from core.radio.signals.rows import CARRIERS, NUMBER
+from core.radio.signals.rows import NUMBER
 
 HZ = 4                                     # values a second are enough for breath
 WINDOW_S, SHORT_S = 64.0, 40.0             # one look; the shortest one, at the beginning

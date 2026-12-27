@@ -21,6 +21,11 @@ Noise is new in every wave; when somebody moves, neighbours in time go together 
 al. 2019). So who walks about from the beginning, without a pause, is not taken for noise, and is
 found by this alone after ten seconds to half a minute.
 
+**Few waves, many waves.** Most lines of a real place have one to four waves a second. That is too
+seldom to tell a breath from a movement by its pace, so there a breath is what is always there. With
+thirty a second somebody who only sits there would show, too: what is little more than usual counts
+as a movement only as far as neighbours in time go together more than his do (:func:`beyond`).
+
 **A machine** does the same again and again: what the line shows now, it showed one period ago, and
 ten periods ago. No person does that, not even a sleeping one. Its lines are measured by what the
 machine usually does, so that somebody who moves besides it is still seen.
@@ -47,7 +52,7 @@ import numpy as np
 
 from core.radio.signals.front import CHANNELS, GONE, Stream, gone_ways
 from core.radio.signals.mind import Movement, Moving
-from core.radio.signals.rows import CARRIERS, NUMBER
+from core.radio.signals.rows import NUMBER
 
 LIGHT, APART_HZ, WAVE = 299_792_458.0, 312_500.0, .123
 WAYS = np.arange(-20.0, 61.0, 4.0)         # metres: ways over a body beside the still ones
@@ -620,7 +625,8 @@ class Movers:
         line.usual.add(s.now, middle)
         slow = three[1] is None
         # Only what is clearly more than the noise can be a machine or have a speed.
-        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.two, slow), middle.a, middle.b)
+        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.two, slow), middle.a,
+                       middle.b)
         memory = Memory.of(s) if clear > SPEED_SURE else None
         line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
