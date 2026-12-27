@@ -1,6 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """The dashboard's side of the radio features (``core/radio``): it runs their engine beside
-the serial bridge, and shows them on the page ``/radio``.
+the serial bridge, and shows them on the page ``/radio``. The movement radar has a page of its own,
+``/radar`` (``templates/radar.html``, ``static/js/radar/``), and only a short card on that one.
 
 A feature brings its own section: ``templates/radio/<key>.html``, and if it needs them
 ``static/js/radio/<key>.js`` and ``static/css/radio/<key>.css``; a large one may have more
@@ -29,6 +30,9 @@ log = logging.getLogger("sentinel.dashboard.radio")
 _HERE = Path(__file__).parent
 ARGS_MAX = 8000                            # bytes of a request's arguments
 QUICK = 0.1                                # seconds between two looks while a picture moves
+# The scripts of the page /radar, in the order in which they are loaded.
+RADAR = ("draw", "scene", "ground", "round", "disc", "waves", "show", "time", "inside", "list", "choose",
+         "guide", "phone", "radar")
 NOT_RUNNING = "The radio features are switched off (SENTINEL_RADIO=0)."
 
 
@@ -75,16 +79,21 @@ def snapshot(engine: Optional[Engine], readonly: bool = False) -> dict:
             **{k: live[k] for k in ("at", "board", "slot", "titles")}}
 
 
+def view_of(live: dict, key: str) -> dict:
+    """What a feature shows now, also when it does not run."""
+    return live["parts"].get(key) or complete(
+        {"state": "unavailable", "why": live["why"] or "It has not started yet.",
+         "headline": "Not running", "level": "none"}, live["at"])
+
+
 def sections(live: dict) -> List[dict]:
     """The features that have a section on the page, in order, each with its present view."""
     out = []
     for key in KEYS:
         if not (_HERE / "templates" / "radio" / f"{key}.html").is_file():
             continue
-        view = live["parts"].get(key) or complete(
-            {"state": "unavailable", "why": live["why"] or "It has not started yet.",
-             "headline": "Not running", "level": "none"}, live["at"])
-        out.append({"key": key, "title": live["titles"].get(key, key.capitalize()), "v": view,
+        out.append({"key": key, "title": live["titles"].get(key, key.capitalize()),
+                    "v": view_of(live, key),
                     "about": ABOUT.get(key), "js": scripts(key),
                     "css": (_HERE / "static" / "css" / "radio" / f"{key}.css").is_file()})
     return out
@@ -134,10 +143,11 @@ class _Pulses:
 
 
 async def stream(engine: Optional[Engine], look: Sequence[str],
-                 readonly: bool = False) -> AsyncIterator[str]:
+                 readonly: bool = False, only: str = "") -> AsyncIterator[str]:
     """Server-sent events: ``live`` whenever something has changed, first with everything and
     then only with the features that differ; ``pulse`` with the quick values of the features
-    in ``look`` (those that are on the screen), see :class:`_Pulses`."""
+    in ``look`` (those that are on the screen), see :class:`_Pulses`. ``only``: a page that shows
+    one feature hears nothing of the others."""
     look = [k for k in look if k in KEYS and not (readonly and k == "motion")]
     turn = beat = -1
     looked = told = -math.inf
@@ -157,7 +167,8 @@ async def stream(engine: Optional[Engine], look: Sequence[str],
         if engine.turn != turn or mono - told >= 10:   # at least every ten seconds, so that the
             turn, told = engine.turn, mono             # page knows it is still connected
             now = snapshot(engine, readonly)
-            new = {k: v for k, v in now["parts"].items() if _shown(v) != sent.get(k)}
+            new = {k: v for k, v in now["parts"].items()
+                   if (not only or k == only) and _shown(v) != sent.get(k)}
             sent.update({k: _shown(v) for k, v in new.items()})
             yield sse("live", {**now, "parts": new})
         if engine.beat != beat:

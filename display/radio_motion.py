@@ -35,7 +35,9 @@ WORDS = {"begins": ("Listening", "a few seconds", "It answers soon."),
          "much": ("Movement", "much", "Your hand counts too."),
          "unsure": ("Cannot tell", "no clear answer yet", "It goes on by itself."),
          "disturbed": ("Disturbed", "cannot tell now", "It goes on by itself."),
-         "paused": ("Paused", "a scan is running", "It goes on by itself.")}
+         "paused": ("Paused", "a scan is running", "It goes on by itself."),
+         "part": ("Quiet", "on {n} lines", "Moved {t} ago."),
+         "nothing": ("No line left", "nothing to watch", "Choose at least one.")}
 READING = ("Reading", "", "It goes on by itself.")
 NEVER = "none noticed yet"                     # nothing has moved since it was switched on
 LONG_S, NOT_TRUE = 600, "Not true? Begin anew."
@@ -62,6 +64,7 @@ ROUND = {"ready": ("Get ready", "box at your chest"), "first": ("Turn right", "f
          "second": ("Turn back", "just as slowly"), "done": ("Done", ""),
          "failed": ("Not clear", "")}
 ENDS = ("done", "failed")
+RINGS = {1: "near", 2: "middle", 3: "far"}
 
 # The rows: what is asked for, title, line below it, the word after "hold OK", icon.
 ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
@@ -117,6 +120,8 @@ class MotionPanel(RadioPart):
             [_word(str(v.get("headline", ""))), *self.trouble(v)]
         if v.get("can"):
             out += _rows(m, self._row(m, "on"))
+        elif v.get("returns") is True:          # it would go on by itself
+            out += _rows(m, self._row(m, "off"))
         if v.get("hint"):
             out.append(parts.text("hint", str(v["hint"])))
         if v.get("state") != "not_installed":
@@ -128,15 +133,21 @@ class MotionPanel(RadioPart):
     def _running(self, now: str, v: dict, m: Model, pulse: dict) -> List[Block]:
         """Every block keeps its name and its height, whatever the answer is: the hand at the box
         changes it while a row is being held."""
-        moves = bool(pulse) and now == "moving"
+        moves, watch = bool(pulse) and now == "moving", _watch(v)
+        nothing = bool(watch.get("none")) and now in ("begins", "still", "unsure")
+        part = now == "still" and bool(watch.get("quiet"))     # not the whole place is watched
         much = "much" if pulse.get("much") is True else "little"
         disturbed = str(v.get("disturbed") or "") if now == "unsure" else ""
         breath = _breath(pulse) if now == "still" else None
         word, small, note = WORDS["disturbed" if disturbed else much if moves else
-                                  "breath" if breath else now] if pulse else READING
+                                  "nothing" if nothing else "breath" if breath else
+                                  "part" if part else now] if pulse else READING
         ago = number(pulse.get("moved"))
-        small = NEVER if pulse and now == "still" and ago is None and not breath else \
-            small.format(t=_lasted(ago or 0), r=round(breath or 0))
+        if part and pulse:
+            note = "None noticed yet." if ago is None else note.format(t=_lasted(ago))
+        small = NEVER if pulse and now == "still" and ago is None and not (
+            breath or part or nothing) else \
+            small.format(t=_lasted(ago or 0), r=round(breath or 0), n=_how_many(watch))
         if moves and pulse.get("speed") in SPEED:
             small += f", {SPEED[pulse['speed']]}"
         if now == "paused" and pulse:           # by a scan, or the box is carried
@@ -152,15 +163,18 @@ class MotionPanel(RadioPart):
             series_h = _sixty(v.get("hour"), 100)
             picture, note = _curve(series_h, True, self._turn), _hour_in_words(series_h)
         busy = "It is paused" if now == "paused" else ""
-        where = _breathes(v) if breath else str(v.get("where") or "") if moves else ""
+        where = _breathes(v, _sure(pulse, "still")) if breath else str(v.get("where") or "") if moves else ""
         if number(v.get("least"), 0) > 1 and v.get("many"):
             where = f"{v['many']}."
+        if now == "still" and pulse and not (breath or where):      # how well it would notice a walk
+            where = f"{_would_show(pulse)} {_helping(v)}".strip()
         said = str(_test(v).get("say") or "")
         hint = disturbed or str(v.get("hint") or "")
-        return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None),
+        return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None,
+                      sure=_sure(pulse, "word") if moves else ""),
                 picture, parts.text("note", note),
                 _where(disturbed or where or _helping(v)),
-                *_rows(m, self._row(m, "look", busy=busy),
+                *_rows(m, self._lines(m, watch), self._row(m, "look", busy=busy),
                        self._row(m, "test", busy=busy, sub=_next(v)),
                        self._row(m, "anew", busy=busy), self._row(m, "off")),
                 *([parts.text("tested", said)] if said else []),
@@ -210,6 +224,18 @@ class MotionPanel(RadioPart):
     def _close(self, app) -> None:
         self._read = True
 
+    def _lines(self, m: Model, watch: dict) -> Block:
+        """Which lines count. OK goes to the next: all, near, near and middle, and those that were
+        chosen on the page. Choosing one by one needs a larger screen."""
+        rings, on, of = watch.get("rings"), number(watch.get("on"), 0), number(watch.get("of"), 0)
+        named = [n for n in rings if n in RINGS] if isinstance(rings, list) else []
+        which = f"chosen ({number(watch.get('chosen'), 0):.0f})" if watch.get("only") is True else \
+            "all" if len(named) == len(RINGS) else "+".join(RINGS[n] for n in named) or "none"
+        asked = m.job and m.job.what == "radio watch"
+        return parts.row("lines", "Lines", value=which, ok="next",
+                         sub="One moment" if asked else f"{on:.0f} of {of:.0f} watched",
+                         on_ok=lambda app: self.ask(app, "watch", next=True))
+
     def _row(self, m: Model, name: str, busy: str = "", sub: str = "") -> Block:
         """``busy``: why it cannot be used now. ``sub``: another line below the title."""
         verb, title, usual, ok, icon = ROWS[name]
@@ -256,6 +282,17 @@ def _test(v: dict) -> dict:
     return v["test"] if isinstance(v.get("test"), dict) else {}
 
 
+def _watch(v: dict) -> dict:
+    """Which lines count."""
+    return v["watch"] if isinstance(v.get("watch"), dict) else {}
+
+
+def _how_many(watch: dict) -> str:
+    """"3", or "2 of 3" when one of them was not measured."""
+    found = [int(x) for x in str(watch.get("quiet") or "").split() if x.isdigit()]
+    return " of ".join(map(str, found[:2])) or "one of the"
+
+
 def _next(v: dict) -> str:
     """The step that "Test it" begins with now, "" before the first one."""
     step = TEST.get(str(_test(v).get("next")), "")
@@ -269,11 +306,25 @@ def _breath(pulse: dict) -> Optional[float]:
         and isinstance(still[0], dict) else None
 
 
-def _breathes(v: dict) -> str:
+def _breathes(v: dict, sure: str) -> str:
     still = v.get("still")
     near = still[0].get("near") if isinstance(still, list) and still \
         and isinstance(still[0], dict) else ""
-    return f"Near the line to {near}." if near else ""
+    return " ".join(([f"Near the line to {near}."] if near else [])
+                    + ([f"{sure} sure."] if sure else []))
+
+
+def _sure(pulse: dict, what: str) -> str:
+    """How sure it is of the large word, "" where nothing is known of that."""
+    said = pulse.get("sure") if isinstance(pulse.get("sure"), dict) else {}
+    percent = number(said.get(what))
+    return f"{percent:.0f} %" if percent is not None and 50 <= percent <= 99 else ""
+
+
+def _would_show(pulse: dict) -> str:
+    """For quiet: how often somebody who walks near these lines would be noticed."""
+    tenths = _sure(pulse, "word")
+    return f"{tenths[0]} of 10 walks would show." if tenths else ""
 
 
 def _helping(v: dict) -> str:
@@ -288,12 +339,15 @@ def _where(words: str) -> Block:
 
 
 def _word(word: str, small: str = "", *, room: bool = False, bright: bool = False,
-          level: Optional[float] = -1.0) -> Block:
+          level: Optional[float] = -1.0, sure: str = "") -> Block:
     """The one thing to know, as large as it fits; a long one takes two lines. ``room``: keep the
     room for ``small`` also without it. ``bright``: filled with green. ``level``: how much moves, as
-    a bar with a mark at the limit (0.4); None: not measured, below 0: no bar."""
+    a bar with a mark at the limit (0.4); None: not measured, below 0: no bar. ``sure``: in percent,
+    behind the small line when there is room for it: the word stays as large as it was."""
     barred = level is None or level >= 0
     size = size_for(word, w.INNER, "title", (20, 18, 17, 16, 15, 14))
+    if text_width(f"{small}  {sure}", "strong", 11) > w.INNER:
+        sure = ""
     lines: Sequence[str] = (word,)
     if text_width(word, "title", size) > w.INNER:
         size = 16
@@ -313,6 +367,9 @@ def _word(word: str, small: str = "", *, room: bool = False, bright: bool = Fals
                 colour=BG if bright else INK)
         c.text(x0 + w.PAD, y1 - 7, small, width=w.INNER, face="strong",
                colour=BG if bright else DIM)
+        if sure:
+            c.text(x0 + w.PAD, y1 - 7, sure, width=w.INNER, face="strong",
+                   colour=BG if bright else DIM, align="right")
     return Block("word", 28 + step * (len(lines) - 1) + (15 if small or room else 0)
                  + (5 if barred else 0), paint)
 

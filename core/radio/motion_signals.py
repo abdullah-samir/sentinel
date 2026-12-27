@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from core.radio import protocol
 from core.radio.motion_lines import EDGE, Heard, Line, Lines
@@ -25,8 +25,12 @@ from core.radio.motion_ask import Answer
 from core.radio.signals.pipe import Row
 from core.radio.signals.worker import Worker
 
-ENOUGH, LEARNED = 10.0, .9                 # waves a second, share of its noise that is known: from
-#                                            there on the chain is surer of a line than the score
+# Waves a second, and the share of its noise that is known: from there on the chain is surer of a
+# line than the board's score. Tried on 27 December 2026 with 1.4, 2, 3, 4, 6 and 10: five quiet
+# pieces of our own board said movement in 8, 8, 10, 17, 36 and 52 of 100 seconds. Who walked was
+# seen as often with 1.4 as with 3. From 6 on he was seen more often on weak lines of sister chips
+# (98 instead of 81 of 100), but there a quiet room moved up to twice as often, too.
+ENOUGH, LEARNED = 1.4, .9
 SCALE = .084                               # a wave that changes by so much of itself: three limits
 DB_FROM, DB_EACH = -60.0, 50 / 99          # what its 0 to 99 for "how much" mean (movers.py)
 BREATH_S = 64                              # seconds of calm that a breath is looked for in
@@ -62,6 +66,11 @@ class Signals:
         self._asked, self._until = "", 0.0
         self._lags: Deque[Tuple[float, float]] = deque()           # when, Pi's clock less board's
         self._nameless = -1e9                                      # when such a wave came last
+
+    def chosen(self, lines: Lines) -> None:
+        """Somebody has chosen other lines: tell the process now, and do not wait for its answer."""
+        self._due = -1e9
+        self.said = _without(self.said, {k for k, x in lines.all.items() if not x.watched})
 
     # --- on and off ---------------------------------------------------------------------
     def begin(self) -> None:
@@ -117,15 +126,17 @@ class Signals:
 
     def _tell(self, lines: Lines) -> None:
         """Who is a line: everybody who stands somewhere. A phone that is carried changes its own
-        waves all the time, so it is none."""
+        waves all the time, so it is none. And whom nobody watches: he stays known, so that his
+        waves are not taken for those of somebody else, but he counts for nothing."""
         who = {k: {"kind": x.kind, "point": x.point, "at": x.at} for k, x in lines.all.items()
-               if x.counts and not x.by_look}
+               if x.stands and not x.by_look}
         news: Dict[str, Optional[Mapping[str, Any]]] = {
             k: v for k, v in who.items() if self._who.get(k) != v}
         news.update({k: None for k in self._who if k not in who})
         self._who = who
         if news:
             self.worker.who(news)
+        self.worker.aside(k for k, x in lines.all.items() if not x.watched)
 
     # --- answers out ----------------------------------------------------------------------
     def turn(self, lines: Lines, at: float, listens: bool) -> None:
@@ -139,7 +150,8 @@ class Signals:
             self._asked = ""
             self.worker.inside("")
         self.worker.turn()
-        self.said = (self.worker.answer() or {}) if listens and self.raw else {}
+        said = (self.worker.answer() or {}) if listens and self.raw else {}
+        self.said = _without(said, {k for k, x in lines.all.items() if not x.watched})
         lines.by_look((self.said.get("whose") or {}).get("others") or {}, at)
         all_ = self.said.get("lines") or {}
         for key, line in lines.all.items():
@@ -155,6 +167,19 @@ class Signals:
     def moving(self) -> bool:
         """Is it sure that something moves? False says nothing: it may only know too little."""
         return bool((self.said.get("movers") or {}).get("least"))
+
+    @property
+    def evidence(self) -> float:
+        """How unlikely it is that noise alone looks like this: 7 is 1 in 10 million."""
+        return (self.said.get("movers") or {}).get("evidence") or 0.0
+
+    def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:
+        """Waves a second, share of its noise that is known, and how small a change it shows (0 to
+        1), of each line that counts."""
+        all_ = self.said.get("lines") or {}
+        return [(x["rate"], x["learned"], x["good"]) for k, x in all_.items()
+                if k in lines and lines[k].counts and lines[k].share is not None
+                and not x["machine"]]
 
     @property
     def least(self) -> int:
@@ -223,11 +248,40 @@ class Signals:
 
     def shown(self) -> Optional[Dict[str, list]]:
         """All lines in short: how much moves (0 to 99), how sure (0 to 100), speed, machine (0 or
-        1), waves a second."""
+        1), waves a second, waves in all so far."""
         lines = self.said.get("lines")
         return None if lines is None else {
-            k: [x["move"], round(100 * x["sure"]), x["speed"], int(x["machine"]), round(x["rate"])]
-            for k, x in lines.items()}
+            k: [x["move"], round(100 * x["sure"]), x["speed"], int(x["machine"]), round(x["rate"]),
+                x.get("heard", 0)] for k, x in lines.items()}
+
+    @property
+    def prints(self) -> Dict[str, str]:
+        """What the waves of each line look like when nothing moves, as 52 letters."""
+        return self.said.get("prints") or {}
+
+    @property
+    def owners(self) -> Optional[Dict[str, Any]]:
+        """Of the waves without a name: how many in a hundred were given to a device, how many
+        devices have a name by their picture and how many have none. None: the board sends none."""
+        w = self.said.get("whose")
+        return w and {"kept": round(100 * w["kept"]), "named": len(w["named"]),
+                      "others": len(w["others"])}
+
+
+def _without(said: Dict[str, Any], out: Set[str]) -> Dict[str, Any]:
+    """An answer from the moment before somebody chose still speaks of lines that do not count any
+    more. The still pictures stay: they are how a device looks, not what happens there."""
+    if out.isdisjoint(said.get("lines") or ()):
+        return said
+    movers = said.get("movers") or {}
+    groups = [g for g in ([k for k in g if k not in out] for g in movers.get("groups") or ()) if g]
+    still = [{**b, "lines": keys} for b in said.get("still") or ()
+             if (keys := [k for k in b["lines"] if k not in out])]
+    moves = min(movers.get("least") or 0, len(groups))
+    return {**said, "lines": {k: x for k, x in said["lines"].items() if k not in out},
+            "movers": {**movers, "groups": groups, "least": moves}, "still": still,
+            "least": min(said.get("least") or 0, moves + len(still)),
+            "ask": [w for w in said.get("ask") or () if w["line"] not in out]}
 
 
 def _heard(x: Optional[Mapping[str, Any]]) -> Optional[Heard]:

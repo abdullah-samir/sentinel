@@ -5,6 +5,8 @@ Everybody of the network that the box is on is asked, as far as the pings go rou
 ``motion_ask.py`` says how many there are). A line needs about four a second. Are there more
 devices than that, the strongest and calmest lines in different directions come first, and the
 others wait: one of them after the other is tried for some seconds, so that a better one gets in.
+Who is not watched (``motion_watch.py``) is not asked: his pings go to the others. When that depends
+on how strong he is and nobody knows it yet, he gets one a second for a short time.
 
 A device that the board hears but no scan has ever seen has no address that could be asked. Then
 the box asks round its own network, two addresses a second, and reads in the kernel's own table who
@@ -31,6 +33,7 @@ PER_PING = 2                               # waves of the router for each ping t
 TRY_S, REST_S = 20.0, 120.0                # a line that brings nothing after so long rests so long
 WORTH_IT = 3.0                             # samples a second
 TURN_S = 5.0                               # so long one of the waiting ones is tried
+LOOK = 1.0                                 # pings to a device of which only the strength is wanted
 BESIDE = 20                                # degrees: two lines so close say nearly the same
 ARP = Path("/proc/net/arp")
 AGAIN_S = 600.0                            # seconds until the network is asked through again
@@ -42,6 +45,7 @@ class Turns:
     def __init__(self) -> None:
         self._since: Dict[str, float] = {}         # since when it has had full pings
         self._rests: Dict[str, float] = {}         # ... and brought nothing: none until then
+        self._looked: Dict[str, float] = {}        # since when somebody's strength is wanted
         self.waits = 0                             # so many wait for their turn
         self.asked: List[str] = []
 
@@ -54,13 +58,16 @@ class Turns:
         that the signal chain wants to see more closely, and with how many waves a second.
         ``wide``: every wave is used, so all lines get as many as the pace allows."""
         router = lines.get(ROUTER)
-        ask = [x for x in lines.values() if x.key != ROUTER and x.on and x.ip and may_ask(x.ip)]
+        ask = [x for x in lines.values() if x.key != ROUTER and x.watched and x.ip
+               and may_ask(x.ip)]
         phones = [x for x in ask if x.kind == "phone"]
         fixed = [x for x in ask if x.kind != "phone"]
-        if router is not None and not (router.ip and may_ask(router.ip)):
+        if router is not None and not (router.watched and router.ip and may_ask(router.ip)):
             router = None
         left = pace - (ROUTER_AMONG if router else 0)
         wishes = {x.key: min(PHONE, PHONES_MAX * pace / len(phones)) for x in phones}
+        wishes.update({x.key: LOOK for x in lines.values() if x.waits and x.on and x.ip
+                       and x.key != ROUTER and self._may_look(x.key, at) and may_ask(x.ip)})
         left -= sum(wishes.values())
         room = max(1, int(left // full))
         here = {x.key for x in fixed}
@@ -92,6 +99,12 @@ class Turns:
                                  min(wants.get(ROUTER, 0) / PER_PING, WANTED_MAX * pace))
         self.asked = sorted(wishes, key=lambda k: (angles.get(k, 0.0), k))
         return [(k, lines[k].ip, wishes[k]) for k in self.asked]
+
+    def _may_look(self, key: str, at: float) -> bool:
+        since = self._looked.setdefault(key, at)
+        if at - since > TRY_S + REST_S:
+            self._looked[key] = since = at
+        return at - since < TRY_S
 
     def _chosen(self, fixed: List[Line], room: int, at: float, angles: Mapping[str, float]
                 ) -> List[Line]:

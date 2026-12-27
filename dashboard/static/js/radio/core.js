@@ -1,5 +1,5 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
-   The Radio page: what all features share. A feature registers itself:
+   The pages Radio and Radar: what all features share. A feature registers itself:
 
      Radio.part("find", {
        init:  function (el, view) {},     once; el = its <section>, view = what it shows now
@@ -61,7 +61,7 @@
 
   /* --- what is shown for every feature --------------------------------------- */
   function level(dot, name) { if (dot) dot.className = "r-dot lv-" + name; }
-  function showBoard() {
+  function showBoard() {                         /* the page Radar has no line about the board */
     var b = live.board || {}, on = live.running;
     level(document.getElementById("rb-dot"), on && b.talking ? "good" : "warn");
     text(document.getElementById("rb-title"), !on ? "Not running" : b.talking ?
@@ -144,7 +144,8 @@
   function connect() {
     if (source) source.close();
     wanted = looking(); quick = {};              /* a new connection begins with everything */
-    source = new EventSource("/api/radio/stream?look=" + encodeURIComponent(wanted));
+    source = new EventSource("/api/radio/stream?look=" + encodeURIComponent(wanted) +
+                             (board.dataset.only ? "&only=" + board.dataset.only : ""));
     source.addEventListener("live", function (e) { retry = 1000; show(JSON.parse(e.data)); });
     source.addEventListener("pulse", function (e) {
       var all = JSON.parse(e.data);

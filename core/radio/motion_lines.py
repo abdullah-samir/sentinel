@@ -32,6 +32,9 @@ SHOWN_S = 3.0                              # so long silent, and its line is "no
 TOP = 3.0                                  # a share of 1 is three times the limit
 EDGE = 1 / TOP                             # ... so this share is the limit
 NEAR, FAR, SLACK = -55, -72, 2             # dBm: the three rings, and how firmly one stays in his
+FIRM_S = 10                                # so many seconds in another ring before the choice of
+#                                            lines follows
+LATELY_S = 10                              # measured in one of so many seconds: it is measured
 STEADY_S = 180                             # seconds of strength that tell standing from carried
 STEADY, UNSTEADY = 6, 12                   # dB between its weak and its strong tenth in that time
 LYING, CARRIED = 5, 9                      # the same in ten seconds: it lies still, is carried
@@ -65,11 +68,14 @@ class Line:
     at: str = ""                           # the key of the access point that it is connected to
     by_look: bool = False                  # known only by the picture of its receipts (whose.py)
     laptop: bool = False                   # a computer: nobody walks about with it in his hand
-    on: bool = True                        # switched off by hand: neither asked nor counted
+    on: bool = True                        # False: left out by hand
+    chosen: bool = True                    # by the rings or one by one (motion_watch)
+    waits: bool = False                    # ... which cannot be said before it has a ring
     heard: float = 0.0
     got: Deque[int] = field(default_factory=lambda: deque(maxlen=12))      # samples, 3 s
     share: Optional[float] = None          # now
     ring: Optional[int] = None             # 1 near, 2 middle, 3 far
+    lies: Optional[int] = None             # the same, but it follows only after FIRM_S
     rssi: Optional[int] = None             # the middle of the last ten seconds
     seconds: maths.Seconds = field(default_factory=lambda: maths.Seconds(maths.LINE_ENOUGH))
     fit: maths.Fit = field(default_factory=maths.Fit)
@@ -79,7 +85,12 @@ class Line:
     strengths: Deque[int] = field(default_factory=lambda: deque(maxlen=STEADY_S))
     gain: float = 1.0                      # by its most sensitive carriers (motion_shape)
     chain: Optional[Heard] = None       # what the signal chain says
+    simple: bool = True                    # may the board's score help out? (settings.radar_simple)
     _score: Optional[float] = None         # the share by the board's score alone
+    _other: int = 0                        # seconds in another ring than ``lies``
+    _dbm: List[int] = field(default_factory=list)          # of this second, also when it has too few
+    #                                        waves for a score
+    _last: Deque[Optional[int]] = field(default_factory=lambda: deque(maxlen=20))     # seconds
 
     @property
     def samples(self) -> float:
@@ -98,10 +109,24 @@ class Line:
         return self.values[-1] if self.values else None
 
     @property
+    def watched(self) -> bool:
+        """Nobody is asked and nothing is said of a device that is not."""
+        return self.on and self.chosen
+
+    @property
+    def stands(self) -> bool:
+        """Who is carried about changes his own waves, so he says nothing about the place."""
+        return self.kind != "phone" and self.steady() is not False
+
+    @property
     def counts(self) -> bool:
-        """Does it say something about the place? Not when it is itself carried about, and not
-        when it was switched off."""
-        return self.on and self.kind != "phone" and self.steady() is not False
+        """Does it say something about the place, and does somebody want to know it?"""
+        return self.watched and self.stands
+
+    @property
+    def lately(self) -> bool:
+        """Was it measured just now? A second that is missing changes nothing."""
+        return any(v is not None for v in list(self.values)[-LATELY_S:])
 
     def steady(self) -> Optional[bool]:
         """Has it kept its strength for minutes? None: not known, or between the two."""
@@ -125,6 +150,7 @@ class Line:
         self.got.append(wave.samples)
         if wave.samples:
             self.heard = at
+            self._dbm += [wave.rssi] if wave.rssi is not None else []
         enough = self.samples >= maths.LINE_ENOUGH and (
             wave.score > 0 or self.samples >= maths.BOARD_MIN)
         score = min(1000, round(wave.score * self.gain))
@@ -139,8 +165,11 @@ class Line:
     def _both(self, share: Optional[float]) -> Optional[float]:
         """The board's score and the signal chain. Where the chain knows the line it decides: it
         needs no limit that was learned, and a fan is no movement for it. Where it gets too few
-        waves for that, whichever of the two sees more."""
+        waves for that, whichever of the two sees more; or, unless the owner wants that help, the
+        line says nothing until the chain knows it."""
         said = self.chain
+        if not self.simple:
+            return said.share if said and (said.share or said.knows) else None
         if said is None:
             return share
         if said.share:
@@ -152,8 +181,9 @@ class Line:
         """The share that the cloud is made of: by the board's score, except beside a machine.
         Whether something moves the chain knows better, but where, it does not: in invented rooms
         with walls that throw the waves back its clouds lay no better, and one person was two of
-        them more often (in 54 of 100 seconds, by the score in 24)."""
-        beside = self.chain is not None and self.chain.machine
+        them more often (in 54 of 100 seconds, by the score in 24). Still, where the score is not
+        wanted it does not draw either."""
+        beside = not self.simple or self.chain is not None and self.chain.machine
         return self.share if beside or self._score is None else self._score
 
     def silent(self) -> None:
@@ -164,13 +194,27 @@ class Line:
         level = None if level is None else TOP * level
         self.values.append(level)
         moving = self.judge.second(level, 1.0)
-        self.hour.second(None if level is None or moving is None else moving and level > 1)
+        self.hour.second(None if level is None or moving is None or not self.watched else
+                         moving and level > 1)
         self.fit.second(value, rssi)
         if rssi is not None:
             self.strengths.append(rssi)
-            last = sorted(list(self.strengths)[-10:])
+        elif self._dbm:
+            rssi = sorted(self._dbm)[len(self._dbm) // 2]
+        self._dbm = []
+        self._last.append(rssi)
+        if rssi is not None:
+            last = sorted([x for x in self._last if x is not None][-10:])
             self.rssi = last[len(last) // 2]
             self._to_ring(self.rssi)
+        self._settle()
+
+    def _settle(self) -> None:
+        """One more second in its ring. A device at the edge of a ring that somebody has switched
+        off must not come and go."""
+        self._other = 0 if self.ring in (None, self.lies) else self._other + 1
+        if self.lies is None or self._other >= FIRM_S:
+            self.lies, self._other = self.ring, 0
 
     def _to_ring(self, rssi: int) -> None:
         """A device at the edge of two rings must not jump to and fro."""
@@ -181,6 +225,9 @@ class Line:
             edge = NEAR if 1 in (ring, self.ring) else FAR
             if abs(rssi - edge) >= SLACK or abs(ring - self.ring) == 2:
                 self.ring = ring
+
+
+Takes = Callable[[Line], Optional[bool]]   # does it count? None: not known before it has a ring
 
 
 class Rows:
@@ -230,12 +277,35 @@ class Lines:
         self.all: Dict[str, Line] = {}
         self.rows = Rows()
         self.many = False                  # does the board tell the lines of everybody?
-        self.off: set = set()              # idents that somebody has switched off
+        self.off: set = set()              # idents that somebody has left out by hand
+        self.takes: Takes = lambda x: True                         # the choice of lines
         self.own: Optional[int] = None     # the number of the box itself
+        self.simple = True                 # for all lines: ``Line.simple``
         self._maker = maker                # who made a device that no scan has seen
         self._by_number: Dict[int, str] = {}
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
         self._count = {"d": 0, "p": 0, "n": 0}                 # keys that were given out
+
+    # --- who counts ---------------------------------------------------------------
+    def choose(self, takes: Takes, off: set) -> None:
+        """Somebody has chosen: from now on, and for all who come later. Where a device lies now
+        counts at once."""
+        self.takes, self.off = takes, off
+        for x in self.all.values():
+            x.lies, x._other = x.ring, 0
+            if x.kind != "light":                              # nobody can find it again
+                x.on = x.ident not in off
+        self.follow()
+
+    def follow(self) -> None:
+        """A device has come nearer, or its strength is known now."""
+        for x in self.all.values():
+            x.simple = self.simple
+            self._take(x)
+
+    def _take(self, x: Line) -> None:
+        said = self.takes(x)
+        x.chosen, x.waits = said is True, said is None
 
     # --- who is there -----------------------------------------------------------
     def router(self, at: float, name: str, ip: str, rssi: Optional[int] = None) -> Line:
@@ -245,6 +315,7 @@ class Lines:
         line.name, line.ip = name, ip
         if line.rssi is None and rssi is not None:
             line._to_ring(rssi)
+            self._take(line)
         return line
 
     def moved_on(self, bssid: str) -> None:
@@ -297,7 +368,9 @@ class Lines:
         if line is None:
             phone = not row.ap and self._carried(d, row.mac, None)
             line = self._new("p" if phone else "d", ident, at)
-            line.kind, line.on = "phone" if phone else "fixed", ident not in self.off
+            line.kind = "phone" if phone else "fixed"
+            line.on = ident not in self.off
+            self._take(line)
             line.name = self._name(row, d, names, phone, int(line.key[1:]))
         elif d is not None and not (d.kind == "phone" and not d.named):
             line.name = d.name
@@ -319,6 +392,7 @@ class Lines:
         if line is None or line.kind != "light":
             line = self._new("n", "", at)
             line.kind, line.ident = "light", line.key
+            self._take(line)
         line.point = row.ap
         line.name = names.get(row.mac, "") if row.ap and row.mac else ""
         line.name = line.name or f"Light {line.key[1:]}"
@@ -326,13 +400,15 @@ class Lines:
 
     def _router(self, at: float) -> Line:
         line = self.all[ROUTER] = Line(ROUTER, self.bssid.lower(), at, kind="router", point=True,
-                                       heard=at)
+                                       heard=at, simple=self.simple)
+        line.on = line.ident not in self.off
+        self._take(line)
         return line
 
     def _new(self, letter: str, ident: str, at: float) -> Line:
         self._count[letter] += 1
         key = f"{letter}{self._count[letter]}"
-        line = self.all[key] = Line(key, ident, at, heard=at)
+        line = self.all[key] = Line(key, ident, at, heard=at, simple=self.simple)
         return line
 
     @staticmethod
@@ -368,11 +444,13 @@ class Lines:
             line = self.all.get(key)
             if line is None:
                 line = self.all[key] = Line(key, key, at, name="A device", kind="light",
-                                            by_look=True)
+                                            by_look=True, simple=self.simple)
             line.heard, dbm = at, what.get("dbm")
             if dbm is not None:
                 line.rssi = dbm
                 line._to_ring(dbm)
+            if line.lies is None:                              # it is new
+                self._take(line)
 
     def leave(self, at: float) -> List[str]:
         gone = [k for k, x in self.all.items() if at - x.heard > LEAVE_S and k != ROUTER]
@@ -427,8 +505,9 @@ class Lines:
         return [(line, second, value) for second, value, _ in seconds]
 
     def note(self, at: float) -> None:
-        """One more row for the picture."""
-        self.rows.add({k: x.share for k, x in self.all.items() if x.on}, at)
+        """One more row for the picture. Of the lines that count only: a phone that is carried
+        changes his own waves, and the page would say that a line trembles there."""
+        self.rows.add({k: x.share for k, x in self.all.items() if x.counts}, at)
 
     # --- what they say about the place ----------------------------------------------
     def telling(self) -> List[Line]:

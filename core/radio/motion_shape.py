@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from statistics import median
-from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Container, Deque, Dict, List, Optional, Sequence, Tuple
 
 from core.radio.flow import Flow
 from core.radio.protocol import CARRIERS
@@ -120,12 +120,14 @@ class Shapes:
         part = math.sqrt(max(0.0, sum(energy[i] for i in best) / THIRD))
         return min(MOST, max(LEAST, (part + FLOOR) / (whole + FLOOR)))
 
-    def choose(self, router: str) -> None:
-        """Once a second: the picture shows the router's waves, or else those that come most."""
-        whose = router if self._came.get(router) else \
-            max(self._came, key=lambda k: self._came[k], default=self._whose)
+    def choose(self, router: str, among: Container[str]) -> None:
+        """Once a second: the picture shows the router's waves, or else those that come most, of
+        the lines that are watched."""
+        came = {k: n for k, n in self._came.items() if k in among}
+        old = self._whose if self._whose in among else ""
+        whose = router if came.get(router) else max(came, key=lambda k: came[k], default=old)
         self._came = {}
-        if whose and whose != self._whose and self._quiet(self._whose, whose):
+        if whose != self._whose and (not old or self._quiet(old, whose)):
             self._whose = whose
 
     def _quiet(self, old: str, new: str) -> bool:

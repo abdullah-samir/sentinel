@@ -8,7 +8,8 @@ import random
 from dataclasses import replace
 from typing import List, Optional
 
-from core.radio.motion_words import DISTURBED, ENDED, HINTS, PAUSED, RUNNING, TEST
+from core.radio.motion_words import (CHOOSE_ONE, DISTURBED, ENDED, HINTS, PAUSED, RUNNING, TEST,
+                                     watching)
 from display.model import Job, Model, RadioNow
 from display.pages import Layout
 from display.radio_motion import MotionSheet
@@ -87,7 +88,14 @@ def running(now: str, why: str = "", **more) -> dict:
     return _view(state, headline, reason, level, **{
         "now": now, "pinging": now != "paused",
         "hour": past(), "fitted": True, "map": {"points": PLACE_OF_ALL}, "looked": True,
-        "found": 9, "using": 6, "where": WHERE if now == "moving" else "", **more})
+        "watch": watch([1, 2, 3], 8), "found": 9, "using": 6, "where": WHERE if now == "moving" else "", **more})
+
+
+def watch(rings: List[int], on: int, chosen: int = 0, only: bool = False, quiet: str = "",
+          none: str = "") -> dict:
+    """The choice of lines, of the 8 that there are."""
+    return {"rings": rings, "only": only, "every": not only and len(rings) == 3, "chosen": chosen,
+            "on": on, "of": 8, "hand": 0, "none": none, "say": watching(on, 8), "quiet": quiet}
 
 
 def _at(key: str, name: str, kind: str, angle: float, far: float, used: bool = True) -> dict:
@@ -103,6 +111,12 @@ PLACE_OF_ALL = [_at("router", "Router", "router", 34, .66), _at("d1", "lamp", "f
                 _at("n1", "Light 1", "light", 12, .95, False),
                 _at("n2", "Light 2", "light", 262, .95, False)]
 WHERE = "Behind the box, to the right, towards plug."
+
+
+def only(many: int) -> dict:
+    """The same place, but only the first ones count."""
+    return {"points": [{**p, "watched": i < many, "used": p["used"] and i < many}
+                       for i, p in enumerate(PLACE_OF_ALL)]}
 
 
 def waves(kind: str) -> dict:
@@ -142,7 +156,9 @@ def pulse(now: str, lasts: int = 0, moved: Optional[int] = None, much: bool = Fa
     return {"now": now, "lasts": lasts, "much": much, "moved": moved,
             "series": curve(kind or now), "waves": None if now == "paused" else waves(
                 "little" if moves and not much else now), "beam": None if now == "paused" else "d3",
-            "clouds": [cloud] if moves else [], "trail": [], "moves": []}
+            "clouds": [cloud] if moves else [], "trail": [], "moves": [],
+            "sure": {"word": (95 if much else 80) if moves else 70 if now == "still" else None,
+                     "still": 70 if now == "still" else None}}
 
 
 def turns(step: str, angle: float = 0.0, left: int = 0, say: str = "") -> tuple:
@@ -183,6 +199,15 @@ STATES = {
         "step": "choose", "what": "", "next": "walk", "total": [16, 20], "say": "Right in 10 of 10 in "
         "the empty room, in 6 of 10 while somebody kept still.",
         "done": [["alone", 10, 10], ["still", 6, 10]]}), pulse("still", 40, 60)),
+    "part": (running("still", watch=watch([1, 2], 6, quiet="Quiet on the 6 lines you watch"),
+                     map=only(6), found=8, using=6),
+             pulse("still", 40, 200)),
+    "chosen": (running("still", watch=watch([1, 2, 3], 3, chosen=3, only=True,
+                                            quiet="Quiet on 2 of the 3 lines you watch"),
+                       map=only(3), found=8, using=2),
+               pulse("still", 4, kind="begun")),
+    "nothing": (running("unsure", watch=watch([], 0, none=CHOOSE_ONE), map=only(0), found=8,
+                        using=0), pulse("unsure", 9)),
     "unsure": (running("unsure"), pulse("unsure", 9, 40)),
     "paused": (running("paused", "scan"),
                pulse("paused", 24, 90)),

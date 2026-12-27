@@ -54,7 +54,7 @@ def warmth(live: Any) -> Optional[dict]:
 
 
 def _link(key: str) -> str:
-    return f"/radio#radio-{key}"
+    return "/radar" if key == "motion" else f"/radio#radio-{key}"
 
 
 def _line(value: Any, limit: int = 300) -> str:

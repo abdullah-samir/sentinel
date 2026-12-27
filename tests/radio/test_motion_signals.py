@@ -341,7 +341,11 @@ def test_other_makers_give_the_same_lines_clouds_breaths_and_words(tmp_path):
         text = json.dumps([still["still_say"], still["many"], v["where"], v["many"], v["turning_say"]])
         for name in sorted(names, key=len, reverse=True):
             text = text.replace(name, names[name])
-        said.append((text, p["clouds"], p["waves"], p["chain"], [s["rate"] for s in p["still"]]))
+        lab.ask("motion", "watch", rings=[1])
+        lab.run(2)
+        few = [q["key"] for q in view(lab)["map"]["points"] if q["watched"]]
+        assert 0 < len(few) < len(names) + 1
+        said.append((text, p["clouds"], p["waves"], p["chain"], [s["rate"] for s in p["still"]], few))
     assert said[0] == said[1] and "Somebody keeps still" in said[0][0]
 
 

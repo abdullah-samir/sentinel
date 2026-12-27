@@ -45,7 +45,7 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import KEYS, NAMES, air_record, doors_words, link, notices, places
+from core.radio import KEYS, NAMES, air_record, doors_words, link, motion_sure, notices, places
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
@@ -1699,6 +1699,17 @@ def create_app(core_config: Optional[Config] = None,
                       warmth=radio_shown.warmth(live),
                       sections=radio_mod.sections(live))
 
+    @app.get("/radar")
+    def radar_page(request: Request):
+        """The movement radar, with the whole window for itself."""
+        if not current_user(request):
+            return login_redirect()
+        live = radio_now()
+        live["parts"] = {k: v for k, v in live["parts"].items() if k == "motion"}
+        return render("radar.html", request, nav_active="radar", live=live, about=ABOUT["motion"],
+                      exact=motion_sure, curve=motion_sure.CURVE,
+                      v=radio_mod.view_of(live, "motion"), scripts=radio_mod.RADAR)
+
     @app.get("/api/radio")
     def radio_api(request: Request):
         if not current_user(request):
@@ -1784,7 +1795,8 @@ def create_app(core_config: Optional[Config] = None,
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         look = request.query_params.get("look", "")[:200].split(",")
         return StreamingResponse(_relay(
-            request, radio_mod.stream(app.state.radio, look, dash_config.readonly)),
+            request, radio_mod.stream(app.state.radio, look, dash_config.readonly,
+                                      request.query_params.get("only", "")[:20])),
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -1808,12 +1820,12 @@ def create_app(core_config: Optional[Config] = None,
         if not isinstance(args, dict):
             return JSONResponse({"ok": False, "words": "That request was damaged."},
                                 status_code=400)
-        quick = key == "motion" and verb == "heading"      # a phone in a hand, twice a second
-        if quick:                              # whose phone it is says the connection, not the page
+        quiet = key == "motion" and verb in ("heading", "inside", "past")      # by itself, often
+        if quiet and verb == "heading":        # whose phone it is says the connection, not the page
             args["ip"] = "" if request.scope.get(FORWARDED) else _address(request)
         said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,
                                        f"dashboard {user}")
-        if not quick:
+        if not quiet:
             log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
         return JSONResponse({"ok": said.ok, "words": said.words, "data": said.data})
 

@@ -150,7 +150,7 @@
       words = JSON.parse(f.top.dataset.words).guide;
       [f.look, f.look2].forEach(function (b) { b.disabled = false; b.addEventListener("click", function () { set("round"); }); });
       f.teach.disabled = false; f.teach.addEventListener("click", function () { set("teach"); });
-      f.test.disabled = false; f.test.addEventListener("click", function () { set("test"); });
+      R.each([f.test, f["exact-test"]].filter(Boolean), function (b) { b.disabled = false; b.addEventListener("click", function () { set("test"); }); });
       f["guide-end"].addEventListener("click", close);
       f["guide-go"].addEventListener("click", function () { ask("round"); });
       f["numbers-more"].addEventListener("click", function () { most = 6; draw(); });

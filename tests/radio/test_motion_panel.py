@@ -25,7 +25,7 @@ from tests.radio.helpers import Lab
 CLOCK = preview.CLOCK
 CALM = re.compile(r"quiet|noticed|moved|misses who|nothing in", re.I)
 FORBIDDEN = re.compile(
-    r"\b(nobody|no one|intruders?|safe|all clear|secure|detect\w*|37|41)\b|[%!]|"
+    r"\b(nobody|no one|intruders?|safe|all clear|secure|detect\w*|37|41)\b|(?<![5-9]\d )%|!|"
     r"(?<!not the shape of a )\bpersons?\b", re.I)
 PICTURES = radio_motion.PICTURES
 
@@ -78,7 +78,7 @@ def test_every_state_fits_on_the_screen(state):
         s = sheet(m, CLOCK, show=show)
         assert not wrong(s.draw(m, CLOCK, 0.0))
         assert not [x for b in s.blocks(m, CLOCK) for x in wrong(b)]
-        assert Layout(s.blocks(m, CLOCK)).height < 700
+        assert Layout(s.blocks(m, CLOCK)).height < 730
 
 
 @pytest.mark.parametrize("state", ["off", "begins", "moving", "fault"])
@@ -234,6 +234,16 @@ def test_it_says_where_and_how_many_help_and_what_would_give_more():
     assert "Behind the box, to the right, towards plug." in words(shown("moving"))
     assert "6 of 9 devices help." in words(shown("still"))
     assert "Every other device on this Wi-Fi that is switched on helps." in words(shown("one-line"))
+
+
+def test_it_says_how_sure_it_is_only_where_that_is_known():
+    assert "95 %" in words(shown("moving")) and "80 %" in words(shown("little"))
+    assert "7 of 10 walks would show. 6 of 9 devices help." in words(shown("still"))
+    assert "70 % sure." in words(shown("breath")) and "would show" not in words(shown("breath"))
+    view, quick = STATES["moving"]
+    for odd in (None, 7, {"word": None}, {"word": "x"}, {"word": 100}, {"word": 12}, {"word": True}):
+        said = words(model(fakes.MODEL, view, {**quick, "sure": odd}))
+        assert "%" not in said and "Movement much" in said, odd
 
 
 def test_it_says_how_much_and_when_something_moved_last():
@@ -393,6 +403,48 @@ def test_nothing_jumps_while_the_answer_changes():
                   "still-reading"):
         for show in PICTURES:
             assert names_and_heights(shown(state), show) == names_and_heights(shown("still"), show)
+
+
+# --------------------------------------------------------------------------- #
+# which lines count
+# --------------------------------------------------------------------------- #
+def test_quiet_is_said_of_the_lines_that_are_watched_and_never_of_the_whole_place():
+    assert words(shown("part")).startswith("Quiet on 6 lines  Moved 3 min ago.")
+    assert words(shown("chosen")).startswith("Quiet on 2 of 3 lines  None noticed yet.")
+    assert words(shown("nothing")).startswith("No line left nothing to watch  Choose at least one.")
+    assert "Quiet" not in words(shown("nothing"))
+    for state in ("part", "chosen", "nothing"):
+        assert names_and_heights(shown(state), "sonar") == names_and_heights(shown("still"), "sonar")
+
+
+def test_the_row_says_which_lines_count():
+    row = {"still": "Lines all 8 of 8 watched", "part": "Lines near+middle 6 of 8 watched",
+           "chosen": "Lines chosen (3) 3 of 8 watched", "nothing": "Lines none 0 of 8 watched"}
+    for state, said in row.items():
+        block = next(b for b in blocks(shown(state)) if b.name == "lines")
+        assert texts(block) == said
+        assert block.ok == "next" and not block.hold
+    for odd in (None, [], {}, {"rings": "x", "on": "3", "of": None, "only": 1, "chosen": [], "none": 4,
+                               "quiet": 7}):
+        m = model(fakes.MODEL, running("still", watch=odd), pulse("still", 9))
+        assert not [x for b in blocks(m) for x in wrong(b)]
+
+
+def test_ok_goes_to_the_next_choice_and_a_read_only_panel_has_no_such_row(panel):
+    shows(panel, "still")
+    to(panel, "lines")
+    panel.tap("ok")
+    assert "One moment" in on_screen(panel)
+    panel.finish_jobs()
+    assert panel.asked == [("motion", "watch", {"next": True}, "panel")]
+    assert "lines" not in [b.name for b in blocks(shown("still", readonly=True))]
+
+
+def test_who_is_not_watched_is_not_on_the_small_sonar():
+    view = running("still", map={"points": [
+        {"key": k, "kind": "fixed", "x": .4, "y": .4, "on": True, **more}
+        for k, more in (("a", {}), ("b", {"watched": False}), ("c", {"on": False}))]})
+    assert [(p["key"], p["at"]) for p in sonar.points(view)] == [("a", 0)]
 
 
 class Asked(list):

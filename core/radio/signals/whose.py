@@ -36,7 +36,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Container, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -585,6 +585,7 @@ class Whose:
         self.who: Mapping[str, Mapping[str, Any]] = {}             # what the lines are
         self.seen: List[Tuple[float, str]] = []                    # by their looks alone
         self.gone: Set[str] = set()                                # keys that nobody has any more
+        self.aside: Container[str] = ()                            # lines that nobody watches
         self.exact = LEVEL
         self.kept = self.lost = 0.0                                # of the last some hundred
         self.loudest: Optional[int] = None                         # of others than the Pi, dBm
@@ -734,6 +735,9 @@ class Whose:
                 other = self._first(k, by_rows)
                 if other:
                     taken.append((by_rows[0][0], k, other))
+                elif k.key in self.aside:
+                    continue                                       # nobody asks him any more, so his
+                #                                                    moments prove nothing
                 elif len(k.times) >= PINGS / 4 and names.asked.get(k.key, 0) > PINGS / 4 and max(
                         [o for o, d, _ in by_rows if d == k.key], default=0.0) < LOST_NAME:
                     taken.append((0.0, k, ""))
@@ -774,7 +778,8 @@ class Whose:
         odds = self._by_rows(p, k)
         name = self._first(k, odds)
         if not name and before and not before.startswith("x") and (
-                before not in self.names.asked or odds and odds[0][1] == before):
+                before not in self.names.asked or before in self.aside
+                or odds and odds[0][1] == before):
             name = before
         if name:
             k.key, k.named = name, not name.startswith("x")

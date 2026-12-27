@@ -275,6 +275,18 @@ def test_who_was_switched_off_stays_off_after_a_restart(lab):
     assert is_off(lab, "off") and asked(lab).count(MEASURE) == 1
 
 
+def test_who_does_not_want_it_back_after_the_break_leaves_it_off(lab):
+    on(lab, 60)
+    lab.board.csi = False
+    lab.board.restart()
+    lab.run(40)
+    assert view(lab)["returns"] and not view(lab)["can"]
+    assert lab.ask("motion", "off").ok and not view(lab)["returns"]
+    lab.board.csi = True
+    lab.run(60)
+    assert is_off(lab, "off") and asked(lab).count(MEASURE) == 1
+
+
 def test_after_six_restarts_in_twelve_hours_it_rests(tmp_path):
     for name, between, rests in (("close", motion.REST_S / 8, True), ("far", motion.REST_S / 4, False)):
         lab = lab_(tmp_path / name)
@@ -286,6 +298,7 @@ def test_after_six_restarts_in_twelve_hours_it_rests(tmp_path):
             lab.run(6)
         assert (view(lab)["headline"] == "Not today") is rests
         if rests:
+            assert "goes on by itself" in view(lab)["why"] and view(lab)["returns"]
             assert not lab.ask("motion", "on").ok and not view(lab)["can"]
             lab.steady += motion.REST_S
             lab.run(40)
