@@ -456,6 +456,7 @@ struct Status {
   const uint8_t* track;                       // or null
   const char *why, *boot;                     // or null
   const Handed* handed;                       // or null
+  uint32_t rest;                              // seconds until waves are allowed again after a crash
 };
 
 inline int write_status(char* out, const Status& s) {
@@ -479,6 +480,7 @@ inline int write_status(char* out, const Status& s) {
   t.put("wide", s.wide);
   if (s.why && *s.why) t.word("why", s.why);
   if (s.boot && *s.boot) t.word("boot", s.boot);
+  if (s.rest) t.put("rest", s.rest);
   t.put("late", s.late);
   if (s.on && s.cycles) {
     t.put("cb", (s.took.longest + s.cycles - 1) / s.cycles);

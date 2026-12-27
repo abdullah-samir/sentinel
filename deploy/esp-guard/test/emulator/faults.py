@@ -82,6 +82,9 @@ FAULTS = (
                           "  int r = __real_uart_read_bytes(uart, to, n, wait);\n"
                           "  if (r == 1 && ++k % 400 == 0)\n"
                           "    r = __real_uart_read_bytes(uart, to, n, wait);\n")),
+    Fault("data frames all the time while waves are measured", HOST + "trace",
+          (("guard_radio.h", "  return since_ms < LEARN_FIRST_MS || since_ms % LEARN_EVERY_MS < LEARN_MS;\n",
+            "  return since_ms >= 0;\n"),)),
     Fault("the overwritten word of the chip is not put back", HOST + "trace",
           (("guard_talk.h", "    M::put(word, good);\n", ""),)),
     Fault("a table that Wi-Fi has given back is put back", HOST + "trace",

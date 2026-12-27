@@ -74,6 +74,9 @@ def test_it_runs_as_long_as_the_radar_and_gets_the_waves_of_all_who_stand_somewh
     assert lab.signals.begun == 3 and lab.signals.state == "on", "a new place is learned anew"
     lab.board.restart()
     lab.run(60)
+    assert view(lab)["now"] != "off" and lab.signals.state != "off"     # both go on by themselves
+    lab.ask("motion", "off")
+    lab.run(5)
     assert view(lab)["now"] == "off" and lab.signals.state == "off"
 
 

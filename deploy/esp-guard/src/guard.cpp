@@ -364,6 +364,7 @@ volatile bool standing;                       // our callback stands in the driv
 volatile bool look_soon;                      // the old program has registered its callback anew
 volatile uint32_t telling;                    // so many are telling the driver something now
 volatile bool waves;                          // acknowledgements are wanted too
+volatile bool learning = true;                // data frames are taken, too (see learns())
 
 // Changes some of these words in one piece: both cores and the Wi-Fi task use them. Only plain
 // words inside, never a call.
@@ -380,7 +381,7 @@ void set_narrow(uint32_t why) { at_once([=] { narrow = narrow | why; }); }
 void end_narrow(uint32_t why) { at_once([=] { narrow = narrow & ~why; }); }
 
 bool wide() { return on && !away && !narrow; }
-uint32_t filter_now() { return wide() ? widened(old_filter) : old_filter; }
+uint32_t filter_now() { return wide() ? widened(old_filter, !waves || learning) : old_filter; }
 uint32_t ctrl_now() { return wide() ? widened_ctrl(old_filter, old_ctrl, waves) : old_ctrl; }
 
 void remember_filter(uint32_t mask) {
@@ -608,6 +609,8 @@ struct Fuse { uint32_t note, strikes, sum; };
 RTC_NOINIT_ATTR Fuse fuse;
 
 uint32_t fuse_sum() { return ~((fuse.note * 2654435761u) ^ (fuse.strikes * 40503u) ^ 0x47554152u); }
+// Waves are refused for a while after a crash.
+bool resting() { return fuse.strikes && uptime() < rest_after(fuse.strikes); }
 __attribute__((noinline)) void note(uint32_t what) {
   fuse.note = what;
   fuse.sum = fuse_sum();
@@ -826,7 +829,7 @@ void begin_report() {
 void switch_on(uint32_t now) {
   refused = nullptr;
   if (told_off) { told_off = false; told = &trace.life[(trace.turn - 1) & 1]; }   // now the Pi listens
-  if (fuse.strikes >= 2) { refused = "crashed"; return; }
+  if (fuse.strikes >= 4) { refused = "crashed"; return; }        // until it has run for an hour
   if (!room) {
     if (heap_caps_get_free_size(INSIDE_8BIT) >= FREE_TO_START &&
         heap_caps_get_largest_free_block(INSIDE_8BIT) >= PIECE_TO_START)
@@ -909,7 +912,7 @@ void obey(const Command& c, uint32_t now) {
     case Verb::OWN: if (on && c.named) quietly([&] { room->radio.name_own(c.mac); }); break;
     case Verb::MOTION: {
       if (!on || !c.named || their_waves || !waves_possible) break;
-      refused = fuse.strikes ? "crashed" : nullptr;
+      refused = resting() ? "crashed" : nullptr;
       if (refused) break;
       Radio& radio = room->radio;
       if (radio.wave_on && same(radio.wave_from, c.mac)) break;
@@ -924,7 +927,7 @@ void obey(const Command& c, uint32_t now) {
       break;
     case Verb::WAVES:
       if (!on || their_waves || !waves_possible) break;
-      refused = fuse.strikes ? "crashed" : nullptr;
+      refused = resting() ? "crashed" : nullptr;
       if (refused) break;
       hall_ms = now;
       if (hall) { hall->all.loudest = c.loudest; break; }   // only for longer
@@ -1018,6 +1021,18 @@ void look_after_the_flood(uint32_t now) {
   known = flood;
 }
 
+// Data frames only now and then while waves are measured.
+void look_after_the_data(uint32_t now) {
+  static uint32_t began;
+  static bool were;
+  if (waves && !were) began = now;
+  were = waves;
+  const bool now_too = !waves || learns(now - began);
+  if (now_too == learning) return;
+  at_once([=] { learning = now_too; });
+  if (standing) set_filters();
+}
+
 // Everything that has to happen without a command.
 void housekeeping(uint32_t now) {
   if (fuse.strikes && uptime() >= HOUR_MS) { fuse.strikes = 0; note(fuse.note); }
@@ -1034,6 +1049,7 @@ void housekeeping(uint32_t now) {
     if (standing) set_filters();
   }
   look_after_the_hall(now);
+  look_after_the_data(now);
   look_after_the_flood(now);
   look_after_the_memory(now);
   look_after_the_driver(now);
@@ -1050,7 +1066,7 @@ uint32_t looks() {                            // changes when something changed 
   const bool motion = on && room->radio.wave_on && waves_set;
   return (on ? 1u : 0u) | (motion ? 2u : 0u) | (wide() ? 4u : 0u) | (trial ? 8u : 0u) |
          (on && hearing ? 16u : 0u) | (on && room->radio.follow.on ? 32u : 0u) |
-         (their_waves || !waves_possible || fuse.strikes ? 64u : 0u) |
+         (their_waves || !waves_possible || resting() ? 64u : 0u) |
          (hall && waves_set ? 128u : 0u) | narrow << 8;
 }
 uint32_t looked;                              // ... when the last status went out
@@ -1067,7 +1083,8 @@ int build_status(uint32_t now) {
   s.on = on;
   s.trial = trial;
   s.up = uptime();
-  s.csi = !their_waves && waves_possible && !fuse.strikes;
+  s.csi = !their_waves && waves_possible && !resting();
+  if (resting()) s.rest = static_cast<uint32_t>((rest_after(fuse.strikes) - uptime()) / 1000) + 1;
   s.wide = wide() && withheld;
   s.seen = seen_before + (room ? room->radio.c.seen - room->radio.c.shed : 0);
   s.lost = lost_before + (room ? room->radio.c.shed : 0);

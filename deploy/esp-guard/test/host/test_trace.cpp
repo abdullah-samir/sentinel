@@ -142,6 +142,18 @@ int main() {
     h.look<Fake>(WORD);
     CHECK(Fake::m[WORD] == bad && h.mended == 1, "%x", bad);
   }
+  // data frames beside the waves: only to learn who talks to whom
+  static_assert(widened(F_MGMT) == (F_MGMT | F_CTRL | F_DATA) && widened(F_MGMT, false) == (F_MGMT | F_CTRL) &&
+                widened(F_MGMT | F_DATA, false) == (F_MGMT | F_CTRL | F_DATA), "what the old one wants it gets");
+  uint32_t with = 0, most = 0, run = 0;
+  for (uint32_t ms = 0; ms < 3600000; ms += 100) {
+    with += learns(ms);
+    run = learns(ms) ? run + 1 : 0;
+    if (run > most) most = run;
+  }
+  CHECK(learns(0) && learns(9900) && !learns(10000) && learns(120000) && !learns(123000), "%u", with);
+  CHECK(with * 100 / 36000 == 2 && most == 100, "%u of 36000, %u", with, most);
+  CHECK(!rest_after(0) && rest_after(1) == 60000 && rest_after(9) == 3600000, "%u", rest_after(2));
   Handed full = {1, 2, 4294967295u, 4294967295u, 4294967295u, {1, 2, 3, 4294967295u}};
   Status now = {};
   now.on = now.trial = now.wide = now.motion = now.csi = now.waves = true;
@@ -157,6 +169,7 @@ int main() {
   now.why = "crashed";
   now.boot = "watchdog";
   now.handed = &full;
+  now.rest = 3600;
   const int n = write_status(out, now);
   CHECK(n > 0 && n <= LINE_LONGEST && out[n - 1] == '\n' && strstr(out, "\"mended\":[4294967295,"),
         "%d", n);
