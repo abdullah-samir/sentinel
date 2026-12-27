@@ -229,12 +229,12 @@ struct Port {                                 // what say() needs, for our own l
     xSemaphoreGive(lock);
   }
   bool may() {                                // from true on until give() every old writer waits
+    mark(Step::WRITES);                       // nothing between the claim and the write itself
     claim(true);
     if (ours && !ready()) claim(false);       // asked now, when nobody can take the driver away
     return ours;
   }
   int write(const char* s, int n) {
-    mark(Step::WRITES);
     return __real_uart_write_bytes(UART_NUM_0, s, static_cast<size_t>(n));
   }
   // The three for turn_line(). The driver may say that all is out while something still waits in a
