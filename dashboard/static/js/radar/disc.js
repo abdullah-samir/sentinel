@@ -114,16 +114,16 @@
       g.globalAlpha = alpha; g.drawImage(c, x - side / 2, y - side / 2, side, side);
     }
     function device(p) {
-      var foot = ground.spot(p.x, p.y, 0), top = ground.spot(p.x, p.y, high(p)), x = top[0], y = top[1], r = radius(p) * (.72 + .28 * top[2]), rgb = D.rgbOf(p.kind), alpha = p.here * (p.used || p.kind === "router" || !p.on ? 1 : .42);
+      var foot = ground.spot(p.x, p.y, 0), top = ground.spot(p.x, p.y, high(p)), x = top[0], y = top[1], r = radius(p) * (.72 + .28 * top[2]), rgb = D.rgbOf(p.kind), alpha = p.here * (p.kind === "phone" && scene.back !== null ? .3 : p.used || p.kind === "router" || !p.on ? 1 : .42);
       var core = p.print && p.kind !== "light" ? .24 * r : r;
       if (p.here < .98 && (scene.faint || scene.picks)) faint(p, x, y, 1 - p.here);
       p.spot = [x, y, p.here > .5 ? r : 6];
       if (p.here < .02) { tick(p, x, y, 6); return; }
-      if (p.path.length > 1) {                   /* the way of a phone in the last ten seconds */
+      if (p.path.length > 1 && scene.back === null) {                   /* the way of a phone in the last ten seconds */
         g.globalAlpha = .6 * p.here; g.strokeStyle = D.css(D.PHONE); g.lineWidth = 1.6; g.setLineDash([2, 5]); g.beginPath();
         p.path.forEach(function (a, i) { ground.at(a[0], a[1], 0); g[i ? "lineTo" : "moveTo"](ground.P[0], ground.P[1]); }); g.lineTo(foot[0], foot[1]); g.stroke(); g.setLineDash([]);
       }
-      if (p.doubt) {                             /* somewhere in this circle */
+      if (p.doubt && scene.back === null) {                             /* somewhere in this circle */
         g.globalAlpha = .55 * p.here; g.lineWidth = 1; g.strokeStyle = D.css(D.PHONE); g.fillStyle = D.css(D.PHONE, .15);
         if (p.anywhere) { ground.ring(g, 0, 0, 0, p.doubt); g.setLineDash([3, 6]); g.stroke(); g.setLineDash([]); } else { ground.ring(g, p.x, p.y, 0, p.doubt); g.fill(); g.stroke(); }
       }
@@ -131,7 +131,7 @@
         g.globalAlpha = .4 * ground.tilt * alpha; g.lineWidth = 1; g.strokeStyle = D.css(rgb); g.beginPath(); g.moveTo(foot[0], foot[1]); g.lineTo(x, y); g.stroke(); g.fillStyle = g.strokeStyle; g.fillRect(foot[0] - 1.5, foot[1] - 1, 3, 2);
       }
       if (p.glow > .2) D.shine(g, D.MOVES, x, y, Math.max(16, 2.5 * r), .75 * p.glow);
-      else if (p.carried) D.shine(g, rgb, x, y, Math.max(20, 2.2 * r), .55);
+      else if (p.carried && scene.back === null) D.shine(g, rgb, x, y, Math.max(20, 2.2 * r), .55);
       if (p.beam > 0) D.shine(g, D.BOX, x, y, Math.max(12, 1.9 * r), .32 * p.beam);
       if (p.kind !== "light") { g.globalAlpha = .82 * p.here; g.fillStyle = "#0a1322"; g.beginPath(); g.arc(x, y, p.print ? 1.03 * r : r + 3, 0, ALL); g.fill(); }
       if (p.print && p.kind !== "light") { wreath(p, x, y, r, rgb, alpha * (1 - .85 * Math.min(1, p.glow))); if (p.glow > .06) wreath(p, x, y, r, D.MOVES, p.here * Math.min(1, 1.3 * p.glow)); }
@@ -155,7 +155,7 @@
     }
     function box() {                             /* its light is as strong as many waves arrive */
       var many = Math.min(1, scene.rate / 160), c = ground.spot(0, 0, .05 * ground.tilt), a = .062, b = .042, z = .085, floor, low, top;
-      fade.box += (many - fade.box) * .04;
+      if (scene.back === null) fade.box += (many - fade.box) * .04;
       D.shine(g, D.BOX, c[0], c[1], (.13 + .1 * fade.box) * R, .4 + .4 * fade.box);
       if (ground.tilt < .98) {
         g.globalAlpha = 1 - ground.tilt; g.fillStyle = D.css(D.BOX); g.beginPath(); g.arc(c[0], c[1], 7.5, 0, ALL); g.fill();

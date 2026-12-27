@@ -46,6 +46,7 @@ class Past:
         self._events: Deque[_Event] = deque(maxlen=EVENTS)
         self._rows: Deque[Tuple[str, Dict[str, str], tuple]] = deque(maxlen=KEPT)
         self._last: Optional[int] = None
+        self.map = 0                       # so many times the devices stood elsewhere on the picture
 
     def second(self, at: int, now: str, much: bool, shares: Mapping[str, Optional[float]],
                clouds: Sequence[Mapping[str, float]] = (), speed: Optional[str] = None,
@@ -77,6 +78,20 @@ class Past:
         """From now on other lines count: what moves then is told apart from what moved before."""
         if self._events:
             self._events[-1].over = True
+
+    def moved(self) -> None:
+        """The devices stand elsewhere on the picture from now on. Which lines trembled is still
+        true, but a cloud of before would lie at a wrong place."""
+        self.map += 1
+        self._rows = deque(((state, shares, ([], *more[1:]) if more else ())
+                            for state, shares, more in self._rows), maxlen=KEPT)
+
+    def elsewhere(self) -> None:
+        """Another network, so another place: what was before says nothing of these devices."""
+        self.map += 1
+        self._rows.clear()
+        self._events.clear()
+        self._last = None
 
     def events(self) -> List[Dict[str, Any]]:
         """What happened, the newest first: how many seconds ago it began, how long it lasted, the

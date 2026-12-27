@@ -17,7 +17,8 @@ It needs no preparation and no certain network: a person switches it on, and wha
 joins by itself. What would give more is said in one sentence, the ``hint``. It stays on until it is
 switched off; a scan or a walk with the box only pauses it. After a restart of the board it goes on
 by itself as soon as the board allows it (the chip's own Wi-Fi falls now and then while waves are
-measured), but not after the sixth one in twelve hours. Else it never starts by itself.
+measured), but only after half a day when that was the sixth one in twelve hours. Else it never
+starts by itself.
 Everything of a run is in memory only, and no event is raised. Only the examples of "Teach" are
 kept, as numbers without a time, and which lines somebody has chosen.
 """
@@ -277,6 +278,7 @@ class MotionPart(Part):
         if line is None or where is None:
             return Answer(False, NOT_NOW)
         self.directions.hand[line.ident] = where
+        self.run.past.moved()
         return Answer(True, f"{line.name} stands there now.")
 
     def _do_round(self, _args: dict) -> Answer:
@@ -424,8 +426,10 @@ class MotionPart(Part):
             return self._no_waves(board.addition)
         if len(self.crashes) == CRASHES and mono - self.crashes[-1] < REST_S \
                 and self.crashes[-1] - self.crashes[0] < REST_S:
+            then = "It rests for half a day, then it goes on by itself." \
+                if self.reason == "restarted" else "Try it again tomorrow."
             return self.short("unavailable", "The sensor board restarted again and again while the "
-                              "radar was on. Try it again tomorrow.", "Not today", "none")
+                              "radar was on. " + then, "Not today", "none")
         return None
 
     def _ready(self) -> bool:
@@ -527,6 +531,7 @@ class MotionPart(Part):
             self.signals.worker.turn()                 # until its process has gone
             if self.reason == "restarted" and not self._in_the_way():
                 log.warning("movement radar: the sensor board restarted, the radar goes on")
+                self.directions = self.directions.without_strangers()
                 self._begin()                          # nobody has switched it off
         self._measure(mono)
 
@@ -572,6 +577,7 @@ class MotionPart(Part):
                                           if k in all_}, looked=True)
             self.north, run.was_moved, run.beside = turn.north, False, Together()
             run.dots.forget()
+            run.past.moved()
             log.info("movement radar: %d of %d directions are sure", len(turn.sure), turn.of)
         elif turn.ended is not None and run.at - turn.ended > SHOWN_S:
             run.round = None
@@ -612,7 +618,9 @@ class MotionPart(Part):
         self.asker.end()
         self.directions, run.beside, self.north = Directions(), Together(), None
         run.dots.forget()
+        run.past.elsewhere()
         for x in run.lines.all.values():
+            x.hour = maths.Hour()
             if x.key != ROUTER:
                 x.ip = ""
 
@@ -682,9 +690,10 @@ class MotionPart(Part):
         run.was_moved = run.was_moved or self.directions.any
         self.directions, run.beside, self.north = Directions(), Together(), None
         run.dots.forget()
+        run.past.moved()
         self.trial.forget()
         for x in run.lines.all.values():
-            x.fit = maths.Fit()
+            x.fit, x.hour = maths.Fit(), maths.Hour()  # its way through the room is another one
             x.strengths.clear()
         if self.teacher.taught:
             self.teacher.forget()
@@ -761,7 +770,7 @@ class MotionPart(Part):
         lines, moves = run.lines.all, run.now == "moving"
         still = self.signals.breaths(lines) if run.now in ("moving", "still") else []
         run.past.second(int(run.at), run.now, run.judge.much,
-                        {k: x.share for k, x in lines.items() if x.watched},
+                        {k: x.share for k, x in lines.items() if x.counts},
                         [c.shown() for c in run.sky.now] if moves else (),
                         self.signals.speed if moves else None, [b.keys[0] for b in still])
 
@@ -959,10 +968,10 @@ class MotionPart(Part):
                "people": None, "carried": None, "round": None, "teach": None, "exam": None,
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
                "speed": None, "signals": None, "test": None, "watch": None,
-                "sure": None, "sure_say": ""}
+               "sure": None, "sure_say": "", "returns": False}
         if run:
             return self._running(run, own, to)
-        way = self._in_the_way()
+        way, own["returns"] = self._in_the_way(), self.reason == "restarted"
         if way:
             own["hint"] = self._hint() if way["state"] == "not_installed" and self._ready() else ""
             return {**way, **own, "ended": True}
@@ -1001,7 +1010,8 @@ class MotionPart(Part):
         pinging = self.asker.busy or bool(self.box.pinging(self.key))
         own.update(
             now=run.now, hour=_hour(run.hour), pinging=pinging, hint=self._hint(),
-            fitted=any(x.fit.known for x in telling), map={"points": self._points(run)},
+            fitted=any(x.fit.known for x in telling),
+            map={"points": self._points(run), "n": run.past.map},
             looked=self._facing(run), lines=run.shown,
             beside=not self._facing(run) and run.beside.told,
             found=len(lines.all), using=len(telling), waits=run.turns.waits if pinging else 0,

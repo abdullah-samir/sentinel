@@ -36,7 +36,7 @@ window.RadarScene = (function () {
   }
 
   return function () {
-    var past = D.past(), byKey = {}, spare = {}, was = 0, fresh = false, chain = null, trailed = 0, counted = "";
+    var past = D.past(), byKey = {}, spare = {}, was = 0, fresh = false, chain = null, trailed = 0, counted = "", shown = null;
     /* `points` are the devices that count; `all` has also those that nobody watches: with `faint` the
        disc shows them, too, and while somebody chooses lines, `picks` has the chosen ones */
     var me = { all: [], points: [], picks: null, faint: true, clouds: [], trail: [], lights: [], looked: false, beside: false, head: 0, past: past, flight: FLIGHT,
@@ -160,19 +160,23 @@ window.RadarScene = (function () {
       was = t; me.now = t; me.head = past.head(t);
       me.all.forEach(function (p) {
         D.pull(p, "here", p.on ? 1 : 0, gone, 420);                    /* who does not count any more fades away */
-        if (!p.held) { D.pull(p, "x", p.goal[0], gone, 700); D.pull(p, "y", p.goal[1], gone, 700); }
+        /* where a phone was then nobody has kept: it waits where it is */
+        if (!p.held && !(me.back !== null && p.kind === "phone")) { D.pull(p, "x", p.goal[0], gone, 700); D.pull(p, "y", p.goal[1], gone, 700); }
         p.share = !p.on ? null : me.back !== null ? me.tape.share(p.key, me.back) : !fresh ? null : past.known() ? past.at(me.head, p.at) : p.key in spare ? spare[p.key] : null;
         D.pull(p, "glow", p.share || 0, gone, 220);
         D.pull(p, "near_", p.asked && me.back === null ? 1 : 0, gone, 600);
         D.pull(p, "swell", swell(p, t), gone, 200);
         p.beam = me.back === null ? Math.max(0, 1 - (t - p.lit) / LIT) : 0;
       });
+      var before = shown === null || me.back === null ? me.back : shown;
+      shown = me.back;
       if (me.round) me.round.angle += turned(me.round.angle, me.round.goal) * (1 - Math.exp(-gone / 200));
       me.clouds.forEach(function (c) {
         ["x", "y", "rx", "ry"].forEach(function (k) { D.pull(c, k, c.goal[k], gone, 900); });
         c.turn += within(((c.goal.turn - c.turn) % Math.PI + 1.5 * Math.PI) % Math.PI - Math.PI / 2, 2) * (1 - Math.exp(-gone / 700));
         D.pull(c, "heat", c.goal.heat, gone, c.goal.heat > c.heat ? 450 : 1300);          /* it comes quickly and dissolves slowly */
-        c.flown += gone > 500 ? 0 : gone / 1000 * c.heat;          /* its fog drifts as fast as it is hot */
+        /* its fog drifts as fast as it is hot; while a moment of before is shown, only as far as that goes on */
+        c.flown += c.heat * (me.back !== null ? within(me.back - before, 1) : gone > 500 ? 0 : gone / 1000);
       });
       while (me.clouds.length && me.clouds[me.clouds.length - 1].heat < .01 && !me.clouds[me.clouds.length - 1].goal.heat) me.clouds.pop();
       if (t - trailed > EACH) {

@@ -129,7 +129,7 @@
     g.strokeStyle = D.css(D.MOVES); g.lineWidth = 2.4; g.lineJoin = "round"; g.stroke();
     if (e !== null) { g.beginPath(); g.arc(x(e), n === null ? high : y(n), 6, 0, 7); g.fillStyle = n === null ? D.MUTED : "#fff"; g.fill(); g.lineWidth = 2; g.strokeStyle = D.css(n === null ? D.BOX : D.MOVES); g.stroke(); }
     foot(p, words.noise, words.clear);
-    R.text(f["calc-n7"], n === null ? words.quiet : words.percent.replace("{n}", Math.round(n)));
+    R.text(f["calc-n7"], n === null ? quick.now === "moving" ? words.simple : words.quiet : words.percent.replace("{n}", Math.round(n)));
   }
   function above(x) { x = num(x); return round(x === null ? x : Math.max(0, x)); }              /* calmer than usual is calm */
   function numbers() {

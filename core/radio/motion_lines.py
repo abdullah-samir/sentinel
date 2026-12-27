@@ -498,8 +498,9 @@ class Lines:
         return [(line, second, value) for second, value, _ in seconds]
 
     def note(self, at: float) -> None:
-        """One more row for the picture."""
-        self.rows.add({k: x.share for k, x in self.all.items() if x.watched}, at)
+        """One more row for the picture. Of the lines that count only: a phone that is carried
+        changes his own waves, and the page would say that a line trembles there."""
+        self.rows.add({k: x.share for k, x in self.all.items() if x.counts}, at)
 
     # --- what they say about the place ----------------------------------------------
     def telling(self) -> List[Line]:

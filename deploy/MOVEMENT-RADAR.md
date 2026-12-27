@@ -29,7 +29,9 @@ network. On the panel the row *Lines* goes from all to near, near and middle, an
 **Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
 
 It stays on until you switch it off. A scan, *Find it* and the *Reach test* only pause it. It never
-starts by itself, and a restart of the board ends it.
+starts by itself, with one exception: when the board restarts while it is on, it has a break of a minute
+(ten minutes and an hour when that happens again) and goes on, unless you press *Leave it off*. After the
+sixth restart in twelve hours it rests for half a day.
 
 ## What it knows, and from what
 
@@ -94,7 +96,7 @@ Movement is seen after half a second to five seconds, a breath after one to two 
 long is left.
 
 **What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
-found in 10 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
+found in 2 to 5 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
 moment on at which it is switched on, on lines with few waves: it takes him for noise until he pauses. So
 keep still for the first half minute. A fan that has just begun can count as movement for two minutes, and
 a pump for a breath. One who keeps still while somebody walks in the same
@@ -161,19 +163,19 @@ The same table stands on the page, under *How exact is it?*:
 
 | It says | How often it is right | How that was tried | What makes it wrong |
 |---|---|---|---|
-| Quiet now | your board: In four quiet recordings the raw waves said movement in 0, 0.6, 3.6 and 7.9 of 100 seconds. | This box by night and early in the morning, 41 minutes in all. It was not written down who was up. | Somebody who got up or turned in bed may be in these numbers. On lines with few waves the board's simple measure counts, too, and it is less exact: in a replay of the same nights it said movement in 32 to 77 of 100 seconds. |
-| Movement now | other boards with this chip: Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 seconds. While he only sat, movement was never said. In empty rooms it was said in 0.4 of 100 looks. | 10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, 1.2 hours, some of them with two sister chips. | Who walks from the first second on is taken for noise. A line with less than about two waves a second sees little. |
+| Quiet now | your board: In quiet recordings it said movement in 2 to 17 of 100 seconds, by the raw waves alone in 0 to 8. | This box by night and early in the morning, about an hour in all, cut in two ways and played again. It was not written down who was up. | Somebody who got up or turned in bed may be in these numbers. While it still learns the noise of a line, or gets too few waves of it, the board's simple measure counts, and it is less exact: in the first minutes empty rooms moved in 28 of 100 seconds. |
+| Movement now | other boards with this chip: Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 seconds. While he only sat, the raw waves never said movement, in empty rooms in 0.4 of 100 looks. | 10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, 1.2 hours, some of them with two sister chips. | Who walks from the first second on is taken for noise. With only 1.5 to 2 waves a second a line saw him in 83 to 87 of 100 seconds, weak ones much less. |
 | How sure, for movement | other boards with this chip: Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 such seconds. | 16 recordings in three rooms that were kept apart when the curve was made. They hold only the strength of the waves, which is half of what this box uses. | Somebody who shifts on his chair counts as not walking. Movement that only the simple measure shows has no percentage. |
 | How often a walk would show, for quiet | other boards with this chip: On lines that hear very clearly 100 of 100 walks showed, on the others 57. | 21 recordings that were kept apart, one line each. 7 of them were clear ones, all with a sister chip. | On a weak line it can be every walk or none, that depends on the place. Your own test says how it is here. |
 | Where | simulated only: The green fog lay on his side of the box in 63 of 100 looks. By chance it would be 33. | 12 invented rooms with 8 devices and one who walks. | Walls throw the waves back, so lines on the other side tremble, too. Which lines tremble is measured, the fog is only a hint. |
 | At least 2 | simulated only: Never said of one alone in the last check. One who walks while another one sits: found in 10 of 12 places, there for 3 to 37 of 100 seconds. | Invented rooms. | Two who walk look like one. Before the last check a fan was once taken for a second one. |
-| Somebody keeps still | other boards with this chip: 10 of 31 who sat there were found, the others not. In empty rooms it was never said, and never in 67 quiet minutes on this box. | 31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty rooms, 1.2 hours. Some of them with two sister chips. | Most are missed. A pump that swings slowly, or a resting pet, can look the same. |
+| Somebody keeps still | other boards with this chip: 2 to 5 of 31 who sat there were found, the others not. In empty rooms it was never said, and never in 67 quiet minutes on this box. | 31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty rooms, 1.2 hours. Some of them with two sister chips. | Most are missed, and small differences in the waves decide who is found. A pump that swings slowly, or a resting pet, can look the same. |
 | Breaths a minute | other boards with this chip: The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in the other 9. | Somebody breathed to a metronome, 6 to 20 times a minute, 2 minutes each. | Below 6 breaths a minute nothing is said. A machine that swings slowly has a rate, too. |
 | Slowly, walking, quickly | simulated only: Slowly was right in 85 of 100 looks, walking in 86, quickly in 56. | Invented people at 0.3, 1.1 and 2.3 metres a second, 12 lines each. | It needs a line with 50 waves a second, else it says nothing. |
 | Something turns steadily | simulated only: A fan that starts counted as movement in 15 of 100 looks, for up to 2 minutes. Then it is known. It was never a breath. | 8 invented fans and 8 pumps in invented rooms. | A weak fan far from the lines is often not recognised. |
 | Whose a wave is | your board: 4 of 1,000 waves were given to another device. | 5 minutes on this box, with names that the board knew and kept to itself. Three pairs that are most likely one device each are not counted. | While somebody walks beside a device: up to 43 of 1,000, in recordings of others that were mixed to one place. |
 
-It is blind while a scan runs, and for up to an hour after the sensor board has restarted while it was on. With one line only it sees who walks near that one way. It never knows who it is.
+It is blind while a scan runs, and after the sensor board has restarted while it was on: a minute the first time, longer when that happens again within an hour. With one line only it sees who walks near that one way. It never knows who it is.
 
 ## What is proven
 

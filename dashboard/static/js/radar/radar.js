@@ -128,7 +128,7 @@
     if (p && !wordsOf(v.disturbed) && has(["begins", "still", "unsure"], p.now) && wordsOf(watch().none)) now = "nothing";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
-    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs);
+    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.stay, !runs && v.returns === true); show(f.tell, can); show(f.acts, runs);
     show(f.calc, runs && !!v.signals && has(["learns", "on"], v.signals.state)); show(f.rest, !runs); el.classList.toggle("is-off", !runs); R.text(f["off-word"], !can && wordsOf(v.headline) ? v.headline : words.rest);
     var place = !runs && typeof v.place === "string" ? v.place : "";
     show(f.without, place); R.text(f.place, place);

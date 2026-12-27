@@ -120,6 +120,8 @@ class MotionPanel(RadioPart):
             [_word(str(v.get("headline", ""))), *self.trouble(v)]
         if v.get("can"):
             out += _rows(m, self._row(m, "on"))
+        elif v.get("returns") is True:          # it would go on by itself
+            out += _rows(m, self._row(m, "off"))
         if v.get("hint"):
             out.append(parts.text("hint", str(v["hint"])))
         if v.get("state") != "not_installed":

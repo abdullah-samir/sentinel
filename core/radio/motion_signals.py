@@ -25,8 +25,12 @@ from core.radio.motion_ask import Answer
 from core.radio.signals.pipe import Row
 from core.radio.signals.worker import Worker
 
-ENOUGH, LEARNED = 1.4, .9                  # waves a second, share of its noise that is known: from
-#                                            there on the chain is surer of a line than the score
+# Waves a second, and the share of its noise that is known: from there on the chain is surer of a
+# line than the board's score. Tried on 27 December 2026 with 1.4, 2, 3, 4, 6 and 10: five quiet
+# pieces of our own board said movement in 8, 8, 10, 17, 36 and 52 of 100 seconds. Who walked was
+# seen as often with 1.4 as with 3. From 6 on he was seen more often on weak lines of sister chips
+# (98 instead of 81 of 100), but there a quiet room moved up to twice as often, too.
+ENOUGH, LEARNED = 1.4, .9
 SCALE = .084                               # a wave that changes by so much of itself: three limits
 DB_FROM, DB_EACH = -60.0, 50 / 99          # what its 0 to 99 for "how much" mean (movers.py)
 BREATH_S = 64                              # seconds of calm that a breath is looked for in

@@ -26,7 +26,8 @@
     if (stage.fit(size[0], size[1]) || at !== name()) { at = name(); p.place(); }
     scene.step(t); p.draw(t);
   }
-  function wanted() { return seen && (runs() || touched > performance.now()); }
+  /* Paused, nothing is measured: once it has come to rest it is drawn no more, until something happens */
+  function wanted() { return seen && (runs() && !(live && live.now === "paused" && !busy()) || touched > performance.now()); }
   function busy() { return scene.lively() || !!drag || touched > performance.now() || !!(made.disc && made.disc.ground.moving) || scene.lights.length > 0 && !D.still(); }
   function touch() { touched = performance.now() + 1500; wake(); }                    /* somebody does something: draw it, also when it is off */
   function resized() {

@@ -12,7 +12,7 @@
   var STATES = { still: "s", moving: "m", begins: "b", unsure: "u", paused: "p" }, LETTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   if (!R || !D) return;
   /* tape: seconds, the newest last; `first`: the number of the oldest one; `back`: the moment that is shown, null: now */
-  var el, f = {}, words, v = {}, quick = null, tape = [], first = 0, born = 0, back = null, plays = false, asked = false, events = [], moved = false, was = 0, g, held = false, listed = "", told = "";
+  var el, f = {}, words, v = {}, quick = null, tape = [], first = 0, born = 0, back = null, plays = false, asked = false, events = [], moved = false, was = 0, g, held = false, listed = "", told = "", map = null;
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function runs() { return RUNS.indexOf(v.now) >= 0; }
@@ -31,8 +31,10 @@
       String(r[1] || "").split("").forEach(function (c, i) { var n = LETTERS.indexOf(c); if (n >= 0 && i < keys.length) shares[keys[i]] = n / 61; });
       return { s: String(r[0] || "-"), v: shares, c: list(r[2]), quick: r[3] || null, still: list(r[4]).length > 0, top: most(shares) };
     });
+    var moment = back === null ? null : born + 1000 * back;
     born = 1000 * (now - tape.length + 1); first = 0; was = now;
     known(data.events);
+    if (moment !== null) go((moment - born) / 1000);                    /* whoever looks back goes on seeing the same moment */
   }
   function known(list_) { events = list(list_).filter(function (e) { return e && typeof e.ago === "number" && typeof e.lasts === "number"; }).map(function (e) { return { at: Date.now() - 1000 * e.ago, e: e }; }); happened(); }
   function fetchAll() {
@@ -42,8 +44,10 @@
   function second() {                            /* one more, from what the page has heard */
     var now = Math.floor(Date.now() / 1000), row, shares = {}, scene = window.RadarNow && window.RadarNow.scene;
     if (!runs() || document.hidden || !quick) return;
-    if (!asked || was && now - was > 5) { was = now; fetchAll(); return; }
+    if (!asked || was && (now - was > 5 || now < was)) { was = now; fetchAll(); return; }
     if (now === was || !scene) return;
+    /* A browser's second is a little too long, so now and then one is left out: it stays a hole, else all times would be wrong after some hours */
+    for (; tape.length && now - was > 1; was++) tape.push({ s: "-", v: {}, c: [], top: null });
     was = now;
     row = quick.waves && list(quick.waves.rows)[0];
     scene.all.forEach(function (p) { var x = Array.isArray(row) ? row[p.at] : null; if (p.on && typeof x === "number") shares[p.key] = Math.max(0, Math.min(1, x)); });
@@ -162,7 +166,8 @@
     view: function (view) {
       if (!el) return;
       v = view;
-      if (!runs()) { tape = []; events = []; asked = false; was = 0; if (back !== null) go(null); }
+      if (runs() && v.map && v.map.n !== map) { if (map !== null) { asked = false; go(null); } map = v.map.n; }             /* the devices stand elsewhere now: the box has cleared what is not true there */
+      if (!runs()) { map = null; tape = []; events = []; asked = false; was = 0; if (back !== null) go(null); }
       f.past.hidden = !runs(); f.what.hidden = !runs(); happened(); draw();
       if (told !== v.now) { told = v.now; says(); }
     },

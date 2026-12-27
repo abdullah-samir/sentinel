@@ -163,23 +163,23 @@ PROOF = {"board": "your board", "others": "other boards with this chip",
          "simulated": "simulated only"}
 KNOWN: Tuple[Known, ...] = (
     Known("Quiet now",
-          "In four quiet recordings the raw waves said movement in 0, 0.6, 3.6 and 7.9 of 100 "
-          "seconds.",
-          "This box by night and early in the morning, 41 minutes in all. It was not written "
-          "down who was up.",
-          "Somebody who got up or turned in bed may be in these numbers. On lines with few "
-          "waves the board's simple measure counts, too, and it is less exact: in a replay of "
-          "the same nights it said movement in 32 to 77 of 100 seconds.",
-          "board", "done/check6.md, 27 Dec 2026"),
+          "In quiet recordings it said movement in 2 to 17 of 100 seconds, by the raw waves alone "
+          "in 0 to 8.",
+          "This box by night and early in the morning, about an hour in all, cut in two ways and "
+          "played again. It was not written down who was up.",
+          "Somebody who got up or turned in bed may be in these numbers. While it still learns "
+          "the noise of a line, or gets too few waves of it, the board's simple measure counts, "
+          "and it is less exact: in the first minutes empty rooms moved in 28 of 100 seconds.",
+          "board", "done/sure.md and done/check7.md, 27 Dec 2026"),
     Known("Movement now",
           "Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 "
-          "seconds. While he only sat, movement was never said. In empty rooms it was said in "
-          "0.4 of 100 looks.",
+          "seconds. While he only sat, the raw waves never said movement, in empty rooms in 0.4 of "
+          "100 looks.",
           "10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, "
           "1.2 hours, some of them with two sister chips.",
-          "Who walks from the first second on is taken for noise. A line with less than about "
-          "two waves a second sees little.",
-          "others", "done/check6.md, 27 Dec 2026"),
+          "Who walks from the first second on is taken for noise. With only 1.5 to "
+          "2 waves a second a line saw him in 83 to 87 of 100 seconds, weak ones much less.",
+          "others", "done/check6.md and done/check7.md, 27 Dec 2026"),
     Known("How sure, for movement",
           "Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 "
           "of 100 such seconds.",
@@ -210,12 +210,13 @@ KNOWN: Tuple[Known, ...] = (
           "one.",
           "simulated", "done/movers.md and done/check6.md, 27 Dec 2026"),
     Known("Somebody keeps still",
-          "10 of 31 who sat there were found, the others not. In empty rooms it was never said,"
+          "2 to 5 of 31 who sat there were found, the others not. In empty rooms it was never said,"
           " and never in 67 quiet minutes on this box.",
           "31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty "
           "rooms, 1.2 hours. Some of them with two sister chips.",
-          "Most are missed. A pump that swings slowly, or a resting pet, can look the same.",
-          "others", "done/tune.md, 27 Dec 2026"),
+          "Most are missed, and small differences in the waves decide who is found. A pump that "
+          "swings slowly, or a resting pet, can look the same.",
+          "others", "done/tune.md and done/check7.md, 27 Dec 2026"),
     Known("Breaths a minute",
           "The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in"
           " the other 9.",
@@ -243,8 +244,8 @@ KNOWN: Tuple[Known, ...] = (
           "board", "sessions/README.md and done/whose.md, 27 Dec 2026"),
 )
 # What it cannot do at all, below the table.
-CANNOT = ("It is blind while a scan runs, and for up to an hour after the sensor board has "
-          "restarted while it was on. With one line only it sees who walks near that one way. It "
-          "never knows who it is.")
+CANNOT = ("It is blind while a scan runs, and after the sensor board has restarted while it was on: "
+          "a minute the first time, longer when that happens again within an hour. With one line "
+          "only it sees who walks near that one way. It never knows who it is.")
 
 __all__ = ["CANNOT", "CURVE", "KNOWN", "Known", "PROOF", "Sure", "of_walks", "step_of", "with_own"]

@@ -113,3 +113,39 @@ def test_the_real_chain_counts_its_waves_and_draws_them():
     assert said["lines"]["d1"]["heard"] == 89 * 5
     drawn = said["prints"]["d1"]
     assert len(drawn) == 52 and sorted((min(drawn), max(drawn))) == [min(drawn), "z"]
+
+
+def test_when_the_devices_stand_elsewhere_only_the_clouds_of_before_go():
+    past = Past()
+    cloud = {"x": .5, "y": 0, "rx": .1, "ry": .1, "turn": 0, "heat": 1}
+    for at in range(3):
+        past.second(at, "moving", True, {"a": 1.0}, [cloud], "walk")
+    past.moved()
+    said = past.shown(["a"])
+    assert past.map == 1 and said["rows"] == [["M", "z", [], "walk", []]] * 3
+    assert len(said["events"]) == 1
+    past.elsewhere()
+    assert past.map == 2 and past.shown(["a"]) == {"keys": ["a"], "rows": [], "events": []}
+
+
+def test_a_device_that_is_put_elsewhere_makes_the_picture_a_new_one(tmp_path):
+    lab = sw.world(tmp_path, "flat")
+    lab.ask("motion", "on")
+    lab.run(20)
+    before = lab.view("motion")["map"]["n"]
+    key = next(p["key"] for p in lab.view("motion")["map"]["points"] if p["kind"] == "fixed")
+    assert lab.ask("motion", "put", key=key, x=.5, y=.5).ok
+    lab.run(2)
+    assert lab.view("motion")["map"]["n"] == before + 1
+
+
+def test_a_phone_is_no_line_that_trembles(tmp_path):
+    lab = sw.world(tmp_path, "flat", phones=2)
+    lab.ask("motion", "on")
+    lab.run(30)
+    sw.people(lab, 1, "flat", phones=True)
+    keys = [p["key"] for p in lab.view("motion")["map"]["points"]]
+    phones = [i for i, p in enumerate(lab.view("motion")["map"]["points"]) if p["kind"] == "phone"]
+    rows = [p["waves"]["rows"][0] for p in lab.watch("motion", 30)]
+    assert phones and all(row[i] is None for row in rows for i in phones if len(row) == len(keys))
+    assert any(v and v > 1 / 3 for row in rows for v in row)

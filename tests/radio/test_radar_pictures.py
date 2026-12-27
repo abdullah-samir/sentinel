@@ -281,3 +281,15 @@ def test_who_chooses_can_point_at_everybody_and_sees_a_tick():
       s.scene.picks = { lamp: true }; clear(); s.go();
       return [before, [0, 1, 2].map(k => key(at(k))), count.arc - rings];""")
     assert out == [[None, "tv", None], ["lamp", "tv", None], 1], "who was left out by hand stays out"
+
+
+def test_a_moment_of_before_stands_still_until_it_goes_on():
+    """While somebody looks back at one second, its fog must not drift, and a phone that walks now does
+    not walk there."""
+    out = drawn("""
+      const s = place("sonar", { map: { points: [point("p", .8, 0, { kind: "phone" })] } }), out = [], fog = () => Math.round(1000 * s.scene.clouds[0].flown), run = n => { for (let i = 0; i < n; i++) s.go(); };
+      s.pulse({ clouds: [D.cloud] }); run(60); const live = fog(); run(30); out.push(fog() > live);
+      s.scene.tape = { share: () => .8 }; s.scene.back = 70; s.scene.fogs([D.cloud]); run(1); const at = fog(), x = s.scene.points[0].x;
+      s.pulse({ moves: [["p", -.5, .5, .1]] }); run(60); out.push(fog() - at, s.scene.points[0].x === x);
+      s.scene.back = 70.5; run(1); out.push(fog() > at); s.scene.back = null; run(90); out.push(Math.round(10 * s.scene.points[0].x)); return out;""", cloud=CLOUD)
+    assert out == [True, 0, True, True, -5]
