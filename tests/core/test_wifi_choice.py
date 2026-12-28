@@ -45,7 +45,7 @@ def test_what_the_box_is_on_and_what_is_in_reach(box):
     seen = b.view()
     assert (seen["ok"], seen["iface"], seen["busy"], seen["blocked"]) == (True, "wlan0", "", "")
     assert seen["now"] == {"ssid": "Home", "uuid": b.uuid("Home"), "signal": 60}
-    assert seen["looked_at"] == round(EPOCH + b.nm.t) and seen["change"] is None
+    assert seen["looked_at"] == int(EPOCH + b.nm.t) and seen["change"] is None
     assert [(n["ssid"], n["signal"], n["security"], n["open"], n["saved"], n["now"], n["login"])
             for n in seen["networks"]] == [
         ("Work", 80, "WPA2 WPA3", False, b.uuid("Work"), False, False),
@@ -67,6 +67,14 @@ def test_asking_never_scans_and_an_old_list_is_not_shown_as_now(box):
     assert b.names() == ["Home"] and b.view()["looked_at"] and b.nm.scans == scans
     b.svc.wifi._clock = lambda: EPOCH - 5000                            # the clock was wrong
     assert b.names() == ["Home"]
+
+
+def test_the_list_is_there_at_once_after_the_look(box):
+    b = box()
+    for part_of_a_second in (0.1, 0.5, 0.9):
+        b.svc.wifi._clock = lambda: EPOCH + part_of_a_second            # it does not go on
+        b.look()
+        assert len(b.names()) == 3
 
 
 def test_the_boxs_own_hotspots_and_unusable_names_are_left_out(box, monkeypatch):

@@ -1,0 +1,20 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   The card "Wi-Fi network" of the page Interfaces. js/wifi-card.js fills it from GET /api/wifi:
+   the answer can take some seconds, and the page does not wait for it. #}
+<div class="panel wifi" id="wifi" data-csrf="{{ csrf_token }}" data-readonly="{{ '1' if readonly }}" data-hotspot="{{ hotspot }}">
+  <div class="wifi-top">
+    <h2>Wi-Fi network</h2>
+    <span class="muted" data-looked></span>
+    {% if not readonly %}
+    <button class="btn sm" type="button" data-look disabled>Look again</button>
+    <button class="btn sm" type="button" data-other disabled>Another network</button>
+    {% endif %}
+  </div>
+  <p class="wifi-now" data-now>Asking the box<noscript>: this needs JavaScript</noscript>.</p>
+  <div data-why class="banner warn" hidden></div>
+  <div data-change role="status" class="wifi-change" hidden></div>
+  <form data-form class="wifi-form" autocomplete="off" hidden></form>
+  <ul data-list class="wifi-list"></ul>
+  <button class="btn sm" type="button" data-all hidden></button>
+  {% if readonly %}<p class="muted wifi-note">Read-only mode: the network cannot be changed here.</p>{% endif %}
+</div>

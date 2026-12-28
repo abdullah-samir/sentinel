@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Interfaces{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/wifi-card.css?v={{ asset_v }}">{% endblock %}
 {% block content %}
 <h1>Network interfaces</h1>
 
 {% if notice %}
 <div class="banner {{ 'err' if notice_err else '' }}">{{ notice }}</div>
 {% endif %}
+
+{% include "_wifi_card.html" %}
 
 <div class="banner">
   Live view of network interfaces and monitor-mode reservations. The table below
@@ -218,4 +221,5 @@
   setInterval(refresh, 5000);
 })();
 </script>
+<script src="/static/js/wifi-card.js?v={{ asset_v }}" defer></script>
 {% endblock %}

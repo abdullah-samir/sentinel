@@ -292,7 +292,7 @@ class WifiChoice:
             if found and row["name"] == AP_CON_NAME:
                 pstate.set_networks(self.config, found)
             with self._lock:
-                self._networks, self._looked_at = found, round(self._clock())
+                self._networks, self._looked_at = found, int(self._clock())      # never ahead
                 self._save()
         finally:
             if hotspot and not self.monitor.restore_ap():

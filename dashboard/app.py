@@ -92,6 +92,7 @@ from dashboard import topology_data, updates_view
 from core import provisioning as prov_mod
 from core import provisioning_net as prov_net
 from core import mgmt_ap as mgmt_mod
+from core import wifi_choice
 from reporting import risk, report_engine
 
 _EVENT_TOPICS = ("run.start", "step.start", "step.done", "step.skip",
@@ -1831,7 +1832,9 @@ def create_app(core_config: Optional[Config] = None,
 
     # --- interfaces (read-only live panel + mode-assignment control) ------
     def _render_interfaces(request: Request, notice=None, notice_err=False):
+        mgmt = mgmt_mod.load_mgmt_ap(core_config)
         return render("interfaces.html", request, nav_active="interfaces",
+                      hotspot=mgmt["mgmt_ap_ssid"] if mgmt["mgmt_ap_enabled"] else "",
                       panel=interfaces_mod.interfaces_panel(core_config, iface_registry),
                       iface_choices=interfaces_mod.monitor_interface_choices(
                           core_config, iface_registry),
@@ -1843,6 +1846,40 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return login_redirect()
         return _render_interfaces(request)
+
+    @app.get("/api/wifi")
+    def api_wifi(request: Request):
+        """The box's Wi-Fi network, those in reach and how the last change went. Never scans."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        # "clock": a phone's own clock may be wrong, and the page says how long ago things were
+        return JSONResponse({**wifi_choice.state(), "clock": round(time.time())},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/wifi/{verb}")
+    async def api_wifi_ask(request: Request, verb: str):
+        """Look for networks, or connect the box to one. The root service does it."""
+        user = current_user(request)
+        if not user:
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if dash_config.readonly:
+            return JSONResponse({"ok": False, "error": "This dashboard is read-only."},
+                                status_code=403)
+        form = await _parse_form(request)
+        if not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            return JSONResponse({"ok": False, "error": "Reload the page and try again."},
+                                status_code=403)
+        if verb == "look":
+            said = await asyncio.to_thread(wifi_choice.look)
+        elif verb == "use":
+            said = await asyncio.to_thread(
+                wifi_choice.use, form.get("uuid", ""), ssid=form.get("ssid", ""),
+                password=form.get("password", ""), hidden=ticked(form, "hidden"),
+                stay=ticked(form, "stay"))
+        else:
+            return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+        log.info("wifi user=%s %s ok=%s", user, verb, said["ok"])
+        return JSONResponse(said)
 
     @app.post("/interfaces/mode")
     async def interfaces_set_mode(request: Request):
