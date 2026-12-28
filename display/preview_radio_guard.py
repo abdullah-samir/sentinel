@@ -20,8 +20,8 @@ NOW = 1773497240.0                          # display.preview.NOW: 14 March 2026
 MINUTE, HOUR = 60.0, 3600.0
 BOARD = {"open": True, "talking": True, "why": "", "channel": 6, "addition": True, "fault": ""}
 UNPLUGGED = {**BOARD, "open": False, "talking": False, "why": NO_BOARD}
-FAULT = ("The board restarts when the radio addition is switched on, so it stays off. The "
-         "board's other functions go on as before.")
+FAULT = ("The board has too little free memory for the radio addition now. The box tries again "
+         "every minute.")
 NOT_RUNNING = "The dashboard is not running, and the radio features run in it."
 
 

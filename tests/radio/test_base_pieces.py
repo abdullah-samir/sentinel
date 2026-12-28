@@ -587,17 +587,6 @@ def test_the_board_is_told_which_access_points_are_ours_one_command_at_a_time(tm
     assert lab.board.commands[2:] == ["guard proof", "guard status"]
 
 
-def test_a_radar_that_makes_the_board_restart_is_blamed_alone(tmp_path):
-    lab, blamed = Lab(tmp_path, Listener, addition=True).run(5), []
-    lab.engine.parts["guard"].blamed = blamed.append
-    for _ in range(4):
-        lab.engine.parts["guard"].box.board.send(protocol.command("motion", "on", sim.ROUTER))
-        lab.run(5)
-        lab.board.restart()
-        lab.run(10)
-    assert len(blamed) == 4 and not lab.engine.board.fault and lab.board.on
-
-
 def test_a_program_on_trial_is_left_alone(tmp_path):
     lab = Lab(tmp_path, Listener).run(2)
     lab.board.say(t="guard_status", v=1, on=False, trial=True, up=lab.board.uptime)

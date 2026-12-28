@@ -112,80 +112,79 @@ def test_after_a_restart_the_board_has_to_report_itself_again(tmp_path):
     assert "guard" not in lab.board.commands[-1] or lab.board.commands[-1].startswith("guard own")
 
 
-def test_an_addition_that_makes_the_board_restart_stays_off(tmp_path):
+def test_an_addition_that_makes_the_board_restart_is_switched_on_again_and_again(tmp_path):
+    """... after five seconds, ten, and at last after half a minute; never not at all."""
     lab = Lab(tmp_path, Listener, addition=True)
-    lab.board.crashes = True
-    lab.run(300)
-    assert lab.board.commands.count("guard on") == 3 and not lab.board.on
-    assert "restarts" in lab.view("guard")["why"]
+    lab.board.crashes = True                 # 20 s after it goes on
+    lab.run(600)
+    ons = lab.board.commands.count("guard on")
+    assert 600 / 55 - 1 < ons < 600 / 22 and lab.engine.board.restarts == ons - lab.board.on
+    assert not lab.engine.board.fault
     lab.board.crashes = False
-    lab.restart_engine()                     # also a new start of the dashboard changes nothing
-    lab.run(7 * 3600, step=30)
-    assert not lab.board.on
-    lab.engine.parts["guard"].box.try_again()                    # but a person can
     lab.run(40)
     assert lab.board.on and lab.view("guard")["state"] == "ok"
 
 
-def test_an_addition_that_makes_the_board_lose_frames_stays_off(tmp_path):
+def test_a_board_that_was_blocked_for_good_by_an_older_version_is_free_again(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    old = files.folder(lab.config) / "fault.json"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    files.write_json(old, {"why": "The board restarts, so it stays off.", "at": 1.0})
+    lab.run(5)
+    assert lab.board.on and not old.exists()
+
+
+def test_an_addition_beside_which_the_board_loses_frames_stays_on(tmp_path, caplog):
     lab = Lab(tmp_path, Listener, addition=True).run(30)
     lab.board.dropped = 5
     lab.run(30)
-    assert lab.board.on
+    assert "loses frames" not in caplog.text
     lab.board.dropped = 60
-    lab.run(30)
-    assert not lab.board.on and "loses frames" in lab.view("guard")["why"]
-
-
-def test_a_part_that_fails_is_told_to_calm_down(tmp_path):
-    lab, calls = Lab(tmp_path, Broken), []
-    lab.engine.parts["jam"].calm = lambda: calls.append(1)
-    lab.run(30)
-    assert calls == [1]
-
-
-def test_who_may_get_a_ping(tmp_path):
-    lab = Lab(tmp_path, Listener).run(1)
-    box = lab.engine.parts["guard"].box
-    assert box.may_ask("192.0.2.30") == (True, "")
-    for wrong in ("198.51.100.7", "192.0.2.255", "", None, "lamp"):
-        ok, why = box.may_ask(wrong)
-        assert not ok and why
-    lab.scan = {"workflow": "quick_recon"}
-    lab.run(1)
-    assert not box.may_ask("192.0.2.30")[0]
-
-
-def test_a_restart_counts_once_whichever_line_tells_it(tmp_path):
-    lab = Lab(tmp_path, Listener, addition=True).run(20)
-    for _ in range(2):
-        lab.run(100, step=1)                 # long after it was switched on: not its fault
-        lab.board.restart()
-        lab.run(12)
-        assert lab.engine.board.addition.on
-    assert lab.engine.board.restarts == 2
-    lab.run(100, step=1)
-    lab.board.began, lab.board.seen = lab.board.now, 0         # it does not say "boot"
-    lab.run(40)
-    assert lab.engine.board.restarts == 3 and lab.engine.board.addition.on
-
-
-def test_an_addition_that_says_why_it_cannot_run_is_not_asked_again(tmp_path):
-    lab = Lab(tmp_path, Listener, addition=True)
-    lab.board._guard = lambda words: lab.board.say(t="guard_status", v=1, on=False, why="memory",
-                                                   up=lab.board.uptime)
     lab.run(120)
+    assert lab.board.on and lab.board.commands.count("guard on") == 1
+    assert caplog.text.count("loses frames") == 1
+
+
+def test_without_memory_it_is_tried_again_every_minute(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True)
+    really, lab.board._guard = lab.board._guard, lambda words: lab.board.say(
+        t="guard_status", v=1, on=False, why="memory", up=lab.board.uptime)
+    lab.run(30)
     assert lab.board.commands == ["guard on"] and "memory" in lab.view("guard")["why"]
+    lab.run(200)
+    assert lab.board.commands.count("guard on") == 4
+    lab.board._guard = really
+    lab.run(70)
+    assert lab.board.on and lab.view("guard")["state"] == "ok"
 
 
-def test_after_crashes_it_says_when_another_try_makes_sense(tmp_path):
-    lab = Lab(tmp_path, Listener, addition=True)
-    lab.board._guard = lambda words: lab.board.say(t="guard_status", v=1, on=False, why="crashed",
-                                                   up=lab.board.uptime)
-    lab.run(120)
-    why = lab.view("guard")["why"]
-    assert lab.board.commands == ["guard on"]
-    assert why.endswith("wait an hour or pull the board's cable for a moment.")
+def test_after_four_falls_the_reset_line_ends_the_boards_refusal(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(5)
+    lab.board.falls = 3
+    lab.board.fall()
+    assert lab.board.refuses
+    lab.run(12)
+    assert lab.board.on and lab.resets == 1 and lab.board.boot == "power"
+
+
+def test_a_reset_line_that_does_not_reach_the_board_is_not_pressed_all_the_time(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(5)
+    pressed, lab.wired = [], False
+    lab.engine.bridge.reset_board = lambda: pressed.append(lab.steady) or True
+    lab.board.falls = 3
+    lab.board.fall()
+    lab.run(3000, step=1)
+    assert 40 <= len(pressed) <= 51 and not lab.board.on      # once a minute ...
+    assert lab.board.commands.count("guard on") <= 55
+    lab.run(720, step=1)
+    assert lab.board.on                                        # ... and after its hour it goes on
+
+
+def test_what_the_board_says_about_its_fall_is_written_down(tmp_path, caplog):
+    lab = Lab(tmp_path, Listener, addition=True).run(5)
+    lab.board.say(t="guard_trace", v=1, step="made up")
+    lab.run(1)
+    assert "where the board fell" in caplog.text and "made up" in caplog.text
 
 
 def test_frames_that_the_board_had_lost_before_are_not_blamed_on_the_addition(tmp_path):

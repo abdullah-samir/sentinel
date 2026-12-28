@@ -241,7 +241,7 @@ def test_what_somebody_waits_for_does_not_wait_for_the_next_turn(tmp_path):
     assert not any(t.name == "radio" for t in threading.enumerate() if t.is_alive())
 
 
-def test_a_restart_that_a_quick_turn_sees_still_counts_as_the_additions_fault(tmp_path):
+def test_after_a_restart_that_a_quick_turn_sees_the_addition_goes_on_again(tmp_path):
     lab = Lab(tmp_path, Waiting, addition=True).run(5)
     for _ in range(3):
         assert lab.board.on
@@ -249,8 +249,8 @@ def test_a_restart_that_a_quick_turn_sees_still_counts_as_the_additions_fault(tm
         for _at, frame in lab.board.until(lab.board.now + .01):
             lab.engine.feed(frame)
         lab.engine.glance()
-        lab.run(12)
-    assert "restarts" in lab.engine.board.fault and not lab.board.on
+        lab.run(25)
+    assert not lab.engine.board.fault and lab.board.on
 
 
 def test_a_connection_that_a_quick_turn_sees_first_is_not_forgotten(tmp_path):

@@ -13,6 +13,6 @@
 <div class="r-acts">
   <a class="btn primary" href="/radar">Open the radar</a>
   <button type="button" class="btn" data-mc="on"{{ " hidden" if runs or v.can is not true }} disabled>Switch on</button>
-  <button type="button" class="btn" data-mc="off"{{ " hidden" if not runs and v.returns is not true }} disabled>Switch off</button>
+  <button type="button" class="btn" data-mc="off"{{ " hidden" if not runs }} disabled>Switch off</button>
 </div>
 {% endif %}

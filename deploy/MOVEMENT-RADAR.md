@@ -28,10 +28,13 @@ network. On the panel the row *Lines* goes from all to near, near and middle, an
 
 **Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
 
-It stays on until you switch it off. A scan, *Find it* and the *Reach test* only pause it. It never
-starts by itself, with one exception: when the board restarts while it is on, it has a break of a minute
-(ten minutes and an hour when that happens again) and goes on, unless you press *Leave it off*. After the
-sixth restart in twelve hours it rests for half a day.
+It stays on until you switch it off, and it never starts by itself. A scan, *Find it* and the *Reach
+test* only pause it, and so does a restart of the sensor board. While the board measures waves, the chip's
+own Wi-Fi falls now and then; why is not known. The radar then goes on within seconds and keeps what it
+has learned about each line, however often that happens; only what needs a minute of waves, like a breath,
+begins anew. After such a fall the addition on the board would refuse to measure for a minute, ten minutes
+or an hour. The box ends that by pressing the board's reset over the cable, the same way as a tool that
+writes a program to it.
 
 ## What it knows, and from what
 
@@ -186,7 +189,7 @@ The same table stands on the page, under *How exact is it?*:
 | Something turns steadily | simulated only: A fan that starts counted as movement in 15 of 100 looks, for up to 2 minutes. Then it is known. It was never a breath. | 8 invented fans and 8 pumps in invented rooms. | A weak fan far from the lines is often not recognised. |
 | Whose a wave is | your board: 4 of 1,000 waves were given to another device. | 5 minutes on this box, with names that the board knew and kept to itself. Three pairs that are most likely one device each are not counted. | While somebody walks beside a device: up to 43 of 1,000, in recordings of others that were mixed to one place. |
 
-It is blind while a scan runs, and after the sensor board has restarted while it was on: a minute the first time, longer when that happens again within an hour. With one line only it sees who walks near that one way. It never knows who it is.
+It is blind while a scan runs, and for some seconds when the sensor board restarts by itself, which happens now and then while it measures. With one line only it sees who walks near that one way. It never knows who it is.
 
 ## What is proven
 

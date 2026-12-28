@@ -23,14 +23,12 @@ IN_THE_WAY = {
     "waiting": ("waiting", "Waiting", "The box has just started. Try it again in a minute."),
     "no-csi": ("unavailable", "No wave data",
                "The radar needs a radio addition that can measure waves."),
-    "twice": ("unavailable", "Not today", "The sensor board restarted twice while the radar was "
-              "on. Try it again tomorrow."),
     "no-board": ("unavailable", "No sensor board", "Plug the sensor board into a USB port of the "
                  "Pi. It starts by itself then."),
     "silent": ("unavailable", "The board is silent", "The sensor board says nothing. Unplug it "
                "and plug it in again."),
-    "fault": ("unavailable", "Addition switched off", "The board restarts when the radio addition "
-              "is switched on, so it stays off. The board's other functions go on as before."),
+    "fault": ("unavailable", "Addition switched off", "The board has too little free memory for the "
+              "radio addition now. The box tries again every minute."),
     "version": ("not_installed", "Another version", "The radio addition on the board belongs to "
                 "another version of Sentinel. Install it again."),
     "missing": ("not_installed", "Addition not installed",

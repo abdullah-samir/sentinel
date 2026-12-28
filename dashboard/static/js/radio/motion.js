@@ -23,7 +23,7 @@
       var runs = RUNS.indexOf(v.now) >= 0;
       if (f.readonly) { R.text(f.readonly, runs ? words.on : words.off); return; }
       R.text(f.say, runs ? words.runs : words.off);
-      f.on.hidden = runs || v.can !== true; f.off.hidden = !runs && v.returns !== true;
+      f.on.hidden = runs || v.can !== true; f.off.hidden = !runs;
     }
   });
 })();

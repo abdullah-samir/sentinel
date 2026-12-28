@@ -567,7 +567,7 @@ def test_a_read_only_page_stays_silent_whatever_arrives(section):
       const el = load(D.page), out = [];
       for (const v of D.views) { live(v); pulse(D.pulse); out.push(el.tree()); }
       return out;""", page=section(AGAIN["off"], readonly=True)[1], pulse=pulse("moving", 5),
-                     views=[RUNS["moving"], AGAIN["overload"], view("ok", now="on"), {}])
+                     views=[RUNS["moving"], AGAIN["broken"], view("ok", now="on"), {}])
     for part, on in zip(out, (True, False, True, False)):
         [said] = find(part, mo="readonly")
         assert text(said).startswith("The radar is on." if on else "The radar is off.")
@@ -1035,18 +1035,3 @@ def test_the_page_hears_only_of_the_radar():
             await s.aclose()
     assert set(asyncio.run(first("motion"))["parts"]) == {"motion"}
     assert set(asyncio.run(first(""))["parts"]) == {"motion", "guard"}
-
-
-@needs_node
-def test_who_does_not_want_it_back_after_a_break_can_leave_it_off(section):
-    """After a restart of the board it goes on by itself, also when the page shows no other button."""
-    base = next(iter(NO_BUTTON.values()))
-    pages = {back: section({**base, "now": "off", "can": False, "returns": back}) for back in (True, False)}
-    for back, (part, _, _) in pages.items():
-        assert ("Leave it off" in buttons(part)) is back and "Switch on" not in buttons(part)
-    out = in_browser("""
-      const el = load(D.page), b = el.querySelector('[data-mo="stay"]'), out = [b.hidden];
-      live({ ...D.view, returns: true }); out.push(b.hidden, b.disabled); b.click(); out.push(asked.slice(-1)[0][0]);
-      live({ ...D.view, returns: false }); out.push(b.hidden); live(D.still); out.push(b.hidden); return out;""",
-                     page=pages[False][1], view={**base, "now": "off", "can": False}, still=RUNS["still"])
-    assert out == [True, False, False, "/api/radio/motion/off", True, True]

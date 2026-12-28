@@ -28,8 +28,6 @@ JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar
 # Why it is off: headline, why. "{to}" is "your router" or "your access point".
 ENDED = {
     "off": ("Switched off", "It is off until you switch it on."),
-    "restarted": ("Goes on soon", "The sensor board restarted. The radar goes on by itself."),
-    "overload": ("Switched off", "The sensor board could not keep up. Try it again later."),
     "broken": ("Switched off", "Something went wrong, so the radar is off."),
 }
 # What is shown while it runs: state, headline, why, level.
@@ -45,6 +43,8 @@ PAUSED = {
     "scan": ("Paused by a scan", "The radar goes on by itself when the scan has ended."),
     "board": ("The board is silent", "The radar goes on by itself when the sensor board speaks "
               "again."),
+    "restart": ("The board restarted", "The radar goes on by itself in a few seconds and keeps what it "
+                "has learned about each line."),
     "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by "
                 "itself afterwards."),
 }

@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 
-from core.radio import files, history, protocol, settings
+from core.radio import files, history, settings
 from core.radio import motion_math as maths, motion_words as words
 from core.radio import part_motion as motion
 from core.radio.motion_map import Directions
@@ -252,19 +252,82 @@ def test_whom_the_settings_leave_alone_never_gets_a_ping(tmp_path):
 # --------------------------------------------------------------------------- #
 # every way out, and every pause
 # --------------------------------------------------------------------------- #
-def test_after_a_restart_of_the_board_it_goes_on_by_itself(lab):
-    """... at once when the board allows it, and after its break when it does not."""
-    on(lab, 60)
-    lab.board.restart()
-    lab.run(40)
-    assert now(lab) in ("begins", "still") and asked(lab).count(MEASURE) == 2
-    lab.board.csi = False                                     # the break after the next one
-    lab.board.restart()
-    lab.run(60)
-    assert part(lab).run is None and not pings(lab.run(30)) and view(lab)["state"] != "ok"
-    lab.board.csi = True
-    lab.run(40)
+def test_after_a_restart_of_the_board_it_goes_on_and_knows_its_lines(fitted):
+    before = {k: x.fit.limit for k, x in part(fitted).run.lines.all.items() if x.kind != "light"}
+    run = part(fitted).run
+    fitted.board.silent = True                                # it takes a moment to begin
+    fitted.board.restart()
+    fitted.board.silent = False
+    fitted.board.say(t="boot", sensor="simulated")
+    fitted.board._due["status"] = fitted.board.now + 3
+    fitted.run(1.5)
+    assert now(fitted) == "paused" and view(fitted)["headline"] == "The board restarted"
+    fitted.run(9)
+    assert now(fitted) in ("begins", "still") and part(fitted).run is run and view(fitted)["fitted"]
+    fitted.run(20)
+    assert now(fitted) == "still" and pings(fitted)
+    after = {k: x.fit.limit for k, x in run.lines.all.items() if x.kind != "light"}
+    assert set(after) == set(before) and all(abs(after[k] - before[k]) < before[k] for k in before)
+
+
+def test_when_the_board_refuses_after_a_fall_it_is_started_again_over_the_cable(fitted):
+    """On 28 December 2026 it had fallen three times by half past five, and stayed off all day."""
+    run = part(fitted).run
+    for n in range(1, 8):
+        fitted.board.fall()
+        fitted.run(2)
+        assert now(fitted) == "paused" and view(fitted)["headline"] == "The board restarted"
+        fitted.run(60)
+        assert now(fitted) == "still" and fitted.resets == n
+    assert part(fitted).run is run and not fitted.engine.board.fault
+
+
+def test_falls_that_follow_each_other_closely_do_not_end_it_either(fitted):
+    seen = []
+    for _ in range(12):
+        fitted.board.fall()
+        fitted.run(5)
+        seen.append(now(fitted))
+    assert set(seen) <= {"paused", "begins", "unsure", "still"}
+    fitted.run(100)
+    assert now(fitted) == "still" and not fitted.engine.board.fault
+
+
+def test_without_a_reset_line_it_goes_on_when_the_boards_rest_is_over(fitted):
+    fitted.wired = False
+    fitted.board.fall()
+    fitted.run(50)
+    assert now(fitted) == "paused"
+    fitted.run(50)
+    assert now(fitted) in ("begins", "still")
+
+
+def test_it_can_be_switched_on_while_the_board_refuses(lab):
+    lab.ask("motion", "on")
+    lab.run(5)
+    lab.ask("motion", "off")
+    lab.engine.parts["motion"].box.need_addition("motion", True)
+    lab.run(5)
+    lab.board.fall()
+    lab.run(1)
+    assert lab.board.rests and view(lab)["can"] and lab.ask("motion", "on").ok
+    lab.run(1)
+    assert view(lab)["headline"] == "The board restarted"
+    lab.run(20)
     assert now(lab) in ("begins", "still")
+
+
+def test_strangers_get_new_numbers_after_a_restart_and_nobody_is_mixed_up(tmp_path):
+    lab = on(lab_(tmp_path), 60)
+    names = {k: x.name for k, x in part(lab).run.lines.all.items() if x.kind != "light"}
+    lab.board.restart()
+    lab.board.numbers = {"02:00:00:00:99:99": 0, sim.LAMP: 1}  # it met others first this time
+    lab.air.radios["02:00:00:00:99:99"] = sim.Radio("02:00:00:00:99:99", -80, bssid=sim.NEIGHBOUR)
+    lab.run(30)
+    lines = part(lab).run.lines
+    assert {k: x.name for k, x in lines.all.items() if x.kind != "light"} == names
+    numbers = [x.number for x in lines.all.values() if x.number is not None]
+    assert len(numbers) == len(set(numbers)) and lines.with_number(1).name == "lamp"
 
 
 def test_who_was_switched_off_stays_off_after_a_restart(lab):
@@ -273,36 +336,6 @@ def test_who_was_switched_off_stays_off_after_a_restart(lab):
     lab.board.restart()
     lab.run(60)
     assert is_off(lab, "off") and asked(lab).count(MEASURE) == 1
-
-
-def test_who_does_not_want_it_back_after_the_break_leaves_it_off(lab):
-    on(lab, 60)
-    lab.board.csi = False
-    lab.board.restart()
-    lab.run(40)
-    assert view(lab)["returns"] and not view(lab)["can"]
-    assert lab.ask("motion", "off").ok and not view(lab)["returns"]
-    lab.board.csi = True
-    lab.run(60)
-    assert is_off(lab, "off") and asked(lab).count(MEASURE) == 1
-
-
-def test_after_six_restarts_in_twelve_hours_it_rests(tmp_path):
-    for name, between, rests in (("close", motion.REST_S / 8, True), ("far", motion.REST_S / 4, False)):
-        lab = lab_(tmp_path / name)
-        on(lab, 30)
-        for _ in range(motion.CRASHES):
-            lab.board.restart()
-            lab.run(40)
-            lab.steady += between
-            lab.run(6)
-        assert (view(lab)["headline"] == "Not today") is rests
-        if rests:
-            assert "goes on by itself" in view(lab)["why"] and view(lab)["returns"]
-            assert not lab.ask("motion", "on").ok and not view(lab)["can"]
-            lab.steady += motion.REST_S
-            lab.run(40)
-            assert part(lab).run is not None                  # and then it goes on
 
 
 def test_a_silent_board_is_a_pause_and_never_calm(fitted):
@@ -373,15 +406,12 @@ def test_a_box_that_is_carried_is_a_pause(tmp_path, others):
     assert now(lab) == "still" and pings(lab)
 
 
-def test_a_board_that_loses_frames_gets_rid_of_the_radar_first(tmp_path):
+def test_when_the_board_loses_frames_the_pings_become_fewer_and_the_radar_goes_on(tmp_path):
     lab = on(lab_(tmp_path / "loses"))
     for _ in range(7):
         lab.board.dropped += 2
         lab.run(5)
-    assert is_off(lab, "overload") and not lab.engine.board.fault
-    assert part(lab).asker.pace.now < 45                      # and the pings became fewer before
-    lab = on(lab_(tmp_path / "old", dropped=400), 90)         # lost long before the radar
-    assert now(lab) == "still"
+    assert part(lab).asker.pace.now < 45 and now(lab) != "off"
 
 
 def test_frames_that_the_addition_skips_in_a_bunch_are_no_reason_to_stop(fitted):
@@ -393,7 +423,7 @@ def test_frames_that_the_addition_skips_in_a_bunch_are_no_reason_to_stop(fitted)
         assert now(fitted) == "still"
 
 
-def test_an_addition_that_misses_every_fifth_frame_for_a_minute_gets_rid_of_the_radar(fitted):
+def test_an_addition_that_misses_every_fifth_frame_for_a_minute_costs_pings_and_no_more(fitted):
     def half_a_minute(seen, skipped):
         fitted.board.seen += seen
         fitted.board.skipped += skipped
@@ -402,10 +432,11 @@ def test_an_addition_that_misses_every_fifth_frame_for_a_minute_gets_rid_of_the_
     half_a_minute(4000, 1500)                                 # once: a big download next door
     half_a_minute(4000, 10)
     assert now(fitted) == "still"
+    before = part(fitted).asker.pace.now
     half_a_minute(4000, 1500)
     half_a_minute(4000, 1500)
-    fitted.run(1)
-    assert is_off(fitted, "overload")
+    fitted.run(20)
+    assert now(fitted) == "still" and part(fitted).asker.pace.now < before
 
 
 def test_who_walks_about_from_the_first_second_on_never_becomes_calm(tmp_path):
@@ -483,25 +514,6 @@ def test_an_addition_that_measures_no_waves_is_told(lab):
            "unavailable")
 
 
-@pytest.mark.parametrize("boot, minutes, headline", [
-    ("watchdog", 10, "Break until "), ("crash", 59, "Break until "), ("power", 10, "No wave data"),
-    ("watchdog", 61, "No wave data")])
-def test_a_break_after_a_crash_is_told_with_its_end(lab, boot, minutes, headline):
-    """On 26 December the page said after a restart that the addition cannot measure waves."""
-    said = protocol.parse({"t": "guard_status", "v": 1, "on": False, "csi": False, "boot": boot,
-                           "up": minutes * 60000})
-    now = part(lab)._no_waves(said)
-    assert now["headline"].startswith(headline) and now["state"] == "unavailable"
-    if headline == "Break until ":
-        until = time.strftime("%H:%M", time.localtime(lab.engine.now() + 3659 - minutes * 60))
-        assert until in now["headline"] and until in now["why"]
-        assert "switch it on again" in now["why"]
-        part(lab).reason = "restarted"
-        short = part(lab)._no_waves(replace(said, rest=60))
-        until = time.strftime("%H:%M", time.localtime(lab.engine.now() + 119))
-        assert until in short["headline"] and "goes on by itself" in short["why"]
-
-
 def test_it_waits_until_the_network_and_the_address_book_are_read(tmp_path):
     for what in ("home", "known"):
         lab = lab_(tmp_path / what)
@@ -525,7 +537,6 @@ def test_todays_firmware_gets_no_command_and_the_place_is_checked(tmp_path):
 @pytest.mark.parametrize("change", [
     lambda lab: setattr(lab, "plugged", False),
     lambda lab: setattr(lab.board, "silent", True),
-    lambda lab: setattr(lab.engine.board, "fault", "The board restarts, so it stays off."),
     lambda lab: lab.engine.feed({"t": "guard_status", "v": 2, "on": True}),
 ])
 def test_a_missing_board_or_addition_is_told_in_the_words_of_the_base(tmp_path, change):

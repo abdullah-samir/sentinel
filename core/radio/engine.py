@@ -19,11 +19,16 @@ The board gets only two kinds of command from here: ``status`` and the listening
 ``scan <n>``, through the same check and one at a time like those of a scan
 (``core.esp_link``), and the commands of the
 addition, and those only after it has reported itself on this very connection. The engine alone
-switches the addition on and off, because several parts need it. Should the board restart again
-and again when it is switched on, it stays off: what the board did before comes first.
+switches the addition on and off, because several parts need it.
+
+A board that restarts by itself stops nothing: the addition is switched on again, at once or, when
+restarts follow each other closely, after half a minute at most. After a fall the addition would
+refuse to measure waves for up to an hour, or until a power cut. The reset line of the cable is as
+good as one, so the engine uses it (:meth:`Engine.wake_board`).
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
@@ -69,9 +74,13 @@ QUICK_EVERY = 8.0                          # its quick lines end by themselves a
 TEMP_EVERY = 35.0                          # it reports itself every 30 s; else it is asked
 TEMP_HOLDS = 90.0                          # so long its last word about the temperature counts
 OWN_MAX = 4                                # own access points that the addition remembers
-FAULT_WITHIN = 90.0                        # a restart so soon after that is its fault ...
-FAULTS = 3                                 # ... and after three it stays off
-DROPS, DROPS_WITHIN = 20, 600.0            # as many lost frames after switching on: also harm
+SOON = 90.0                                # restarts that follow so soon after switching on ...
+WAIT_MOST = 30.0                           # ... let it wait longer each time, but no longer than this
+TELLS = 3.0                                # switched on after a fall, the addition says in this
+#                                            time where it fell; the reset wipes that out
+RESET_EVERY, RESET_HELPS = 60.0, 10.0      # between two uses of the reset line; when it has helped
+NO_ROOM = 60.0                             # too little memory: the next try
+DROPS, DROPS_WITHIN = 20, 600.0            # as many lost frames after switching on: worth a note
 PASSES_MAX = 12                            # of one sweep: a lost answer blocks the board's
 #                                            queue, and a scan waits only 15 s for it
 CARRIED = 600.0                            # after a walk with the box, until all is as before
@@ -100,7 +109,6 @@ class Board:
         self.dropped: Optional[int] = None             # frames that the old firmware lost; None:
         #                                                it has not said since it was connected
         self._uptime: Optional[int] = None             # the board's, by its latest line
-        self.waves = False                             # did it measure waves when it restarted?
         self.temp_at: Optional[float] = None           # steady: when it said how warm it is
         self._temp: Optional[int] = None
         self._hot: Optional[float] = None              # epoch: since when it is too hot
@@ -158,7 +166,6 @@ class Board:
         self._radios.feed(f)
         self.last = self._engine.mono()
         if self._restarted(f):
-            self.waves = bool(self.addition and (self.addition.motion or self.addition.waves))
             self.addition, self.since = None, self.last    # it is off again, if it is there
             self.restarts += 1
         if f.get("t") == "heartbeat":
@@ -306,8 +313,13 @@ class Box:
         return self._e.look_at_link(done)
 
     def try_again(self) -> None:
-        """A person wants the addition on although it has made the board restart."""
+        """A person wants the addition on now, although it has just said that it cannot."""
         self._e.forgive()
+
+    def wake_board(self) -> None:
+        """The board has fallen, and the addition refuses waves for a while. Say it again as long
+        as that is so: the engine ends it over the cable."""
+        self._e.wake_board()
 
     # memory
     def load(self, name: str, default: Any = None) -> Any:
@@ -422,12 +434,13 @@ class Engine:
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
         self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
                      "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0,
-                     "quick": 0.0, "temp": 0.0}
+                     "quick": 0.0, "temp": 0.0, "reset": 0.0}
         self._settings_mark: Optional[int] = -1
         self._complained: Dict[str, float] = {}
         self._needs: set = set()                       # the parts that need the addition
         self._switched: Optional[float] = None         # when it was last told to go on
-        self._faults = 0                               # restarts that followed at once
+        self._soon = 0                                 # restarts that followed at once
+        self._ours = False                             # the next one is our own reset
         self._dropped: Optional[int] = None            # frames lost when it was switched on
         self._allowed: List[str] = []                  # networks that may get a ping
         self._may: Tuple[Optional[list], Optional[HostFilter]] = (None, None)      # for them
@@ -567,6 +580,8 @@ class Engine:
     def _hand_out(self, at: float, frame: dict, mono: float) -> None:
         self.said = protocol.parse(frame)
         self.board.frame(frame)
+        if frame.get("t") == "guard_trace":            # once after a fall: why it falls is not known
+            log.warning("radio: where the board fell: %.600s", json.dumps(frame, default=str))
         if isinstance(self.said, protocol.Roster):
             self._guard(self.presence.feed, self.said, mono)
         elif isinstance(self.said, protocol.Proof) and self.said.part == self.said.of - 1:
@@ -599,9 +614,7 @@ class Engine:
                     files.unlink(Path(entry.path))
         except OSError:
             pass
-        fault = files.read_json(self._fault_path())
-        if isinstance(fault, dict) and isinstance(fault.get("why"), str):
-            self.board.fault = fault["why"]
+        files.unlink(files.folder(self.config) / "fault.json")     # of versions that gave up for good
         for p in self.parts.values():
             self._run(p, "start")
 
@@ -656,42 +669,43 @@ class Engine:
         if needed:
             self._due["switch"] = 0.0
 
-    def _fault_path(self) -> Path:
-        return files.folder(self.config) / "fault.json"
-
     def forgive(self) -> None:
-        self.board.fault, self._faults = "", 0
-        files.unlink(self._fault_path())
+        self.board.fault, self._soon = "", 0
         self._due["switch"] = 0.0
 
-    def _blame(self, why: str, then: str = "") -> None:
-        """The addition harms what the board did before: leave it off until a person wants it
-        on again, also after a restart of the dashboard."""
-        self.board.fault = (f"{why}, so it stays off. The board's other functions go on as "
-                            f"before.{then}")
-        log.error("radio: %s", self.board.fault)
-        self._guard(files.write_json, self._fault_path(), {"why": self.board.fault,
-                                                           "at": self.now()})
+    def wake_board(self) -> None:
+        """Press the board's reset over the cable: then the addition takes its last fall for a power
+        cut. Not before it has told where it fell, not while its two small radios work for
+        somebody, and not again and again when it does not help."""
+        mono = self.mono()
+        if self._switched is None or mono - self._switched < TELLS or mono < self._due["reset"] \
+                or self.scan is not None or self.board.resting is False:
+            return
+        self._due["reset"] = mono + RESET_EVERY
+        reset = getattr(self.bridge, "reset_board", None)
+        self._ours = reset is not None and bool(self._guard(reset))
+        if self._ours:
+            log.info("radio: the board was started again over the cable, so that it goes on at once")
 
     def _switch(self, mono: float, restarted: bool) -> None:
         """Have the addition on when somebody needs it, and only then."""
         board, ago = self.board, mono - (self._switched or 0.0)
-        if restarted and board.waves:                  # not the addition as such: its radar
-            restarted, board.waves, self._switched = False, False, None
-            for p in self.parts.values():
-                self._run(p, "blamed", "The board restarted while it measured waves.")
-        if self._dropped is None:                      # what it had lost before is not our fault
+        if self._dropped is None:                      # what it had lost before is not our doing
             self._dropped = board.dropped
-        if self._switched is not None and not board.fault:
-            if restarted and ago < FAULT_WITHIN:
-                self._faults, self._switched = self._faults + 1, None
-                if self._faults >= FAULTS:
-                    self._blame("The board restarts when the radio addition is switched on")
-            elif restarted or ago > DROPS_WITHIN:
-                self._faults, self._switched = 0, None
-            elif board.dropped is not None and board.dropped - self._dropped > DROPS:
-                self._switched = None
-                self._blame("The board loses frames when the radio addition is switched on")
+        if self._switched is not None:
+            if restarted:
+                if self._ours:
+                    self._due["reset"], self._due["switch"] = mono + RESET_HELPS, mono
+                else:
+                    self._soon = self._soon + 1 if ago < SOON else 0
+                    self._due["switch"] = mono + min(WAIT_MOST, SWITCH_EVERY * max(0, self._soon - 1))
+                self._switched, self._ours = None, False
+            elif ago <= DROPS_WITHIN and None not in (board.dropped, self._dropped) \
+                    and board.dropped - self._dropped > DROPS:
+                self._dropped = board.dropped
+                self.complain("the board loses frames while the radio addition is on")
+        if board.fault and mono >= self._due["switch"]:
+            board.fault = ""                           # the next try
         said = board.addition
         wanted = (self.settings.guard or bool(self._needs)) and not board.fault
         if said is None or said.trial:
@@ -703,14 +717,16 @@ class Engine:
                     self._due["keep"] = mono + KEEP_ON
                     self.send(protocol.command("status"))
             return
-        if wanted and said.why in ("memory", "crashed") and self._switched is not None:
-            self._switched = None                      # it has just refused, and says why
+        if wanted and self._switched is not None:      # it has just refused, and says why
             if said.why == "memory":
-                self._blame("The board has too little memory for the radio addition")
-            else:                                      # it refuses for an hour, or until a power cut
-                self._blame("The radio addition stopped with an error",
-                            " To try again, wait an hour or pull the board's cable for a moment.")
-            return
+                self._switched, self._due["switch"] = None, mono + NO_ROOM
+                board.fault = ("The board has too little free memory for the radio addition now. "
+                               "The box tries again every minute.")
+                log.warning("radio: %s", board.fault)
+                return
+            if said.why == "crashed":
+                self.wake_board()
+                self._due["switch"] = max(self._due["switch"], self._switched + NO_ROOM)
         if mono < self._due["switch"]:
             return
         self._due["switch"] = mono + SWITCH_EVERY

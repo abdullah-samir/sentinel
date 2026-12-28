@@ -302,7 +302,7 @@ def test_the_quick_values_say_the_word_before_the_view_does():
 
 
 def test_quick_values_that_are_left_over_cannot_bring_an_answer_back():
-    for state in ("off", "ended-restarted", "missing", "not-running", "error"):
+    for state in ("off", "ended-broken", "missing", "not-running", "error"):
         m = model(fakes.MODEL, STATES[state][0], pulse("still", 60))
         assert words(m) == words(shown(state))
 
@@ -616,7 +616,7 @@ def test_the_screen_stays_on_only_while_it_runs(panel):
         shows(panel, state)
         panel.wait(300)
         assert panel.app.asleep is False, state
-    shows(panel, "ended-restarted")
+    shows(panel, "ended-broken")
     panel.wait(120)
     assert panel.app.asleep is True
 

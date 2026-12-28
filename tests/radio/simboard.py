@@ -245,6 +245,8 @@ class SimBoard:
         self.resting = True
         self.silent = False                    # it hangs: no line comes any more
         self.crashes = False                   # it restarts 20 s after the addition goes on
+        self.boot, self.falls = "power", 0     # why it began last; falls while the addition was on
+        self.rests_until = 0.0                 # so long after a fall it refuses waves
         self.csi = True                        # it can measure the shape of the waves ...
         self.everybody = True                  # ... of everybody: the newer addition
         self.dropped = 0                       # what the heartbeat says of it
@@ -293,8 +295,17 @@ class SimBoard:
         if not self.silent:
             self._out.append((self.now, frame))
 
+    def fall(self) -> None:
+        """Its Wi-Fi falls. The addition counts that, as on the real board: it refuses waves for a
+        minute, ten minutes, an hour, and after the fourth time everything."""
+        falls = self.falls + 1 if self.on else self.falls
+        self.restart()
+        self.boot, self.falls = "watchdog", falls
+        self.rests_until = self.now + (0, 60, 600, 3600)[min(falls, 3)]
+
     def restart(self) -> None:
         """Somebody pressed its button, or the supply dipped."""
+        self.boot, self.falls, self.rests_until = "power", 0, 0.0
         self.began, self.seen, self.alarms = self.now, 0, 0
         if self.fast_until is not None:
             self._out.append((self.now, {"speed": USUAL}))
@@ -480,8 +491,18 @@ class SimBoard:
     def _status(self) -> None:
         self.say(t="guard_status", v=1, on=self.on, ch=self.channel, up=self.uptime,
                  seen=self.seen, lost=self.skipped, track=self.track, motion=bool(self.motion),
-                 csi=self.csi, free=151_000, **self._warm(),
+                 csi=self.csi and not self.rests, free=151_000, boot=self.boot, **self._warm(),
+                 **({"rest": round(self.rests_until - self.now)} if self.rests else {}),
+                 **({"why": "crashed"} if self.refuses else {}),
                  **({"waves": self.now < self.waves_until} if self.everybody else {}))
+
+    @property
+    def rests(self) -> bool:
+        return self.now < self.rests_until
+
+    @property
+    def refuses(self) -> bool:
+        return self.falls >= 4 and self.rests
 
     def _speed(self, fast: bool) -> None:
         """``{"speed": ...}`` is no line: from there on the board has this speed, and it is silent
@@ -615,7 +636,7 @@ class SimBoard:
     def _guard(self, words: List[str]) -> None:
         what, arg, mac = (words + ["", "", ""])[:3]
         if what in ("on", "off"):
-            self.on, self.on_at = what == "on", self.now
+            self.on, self.on_at = what == "on" and not self.refuses, self.now
             if not self.on:
                 self.track, self.motion, self.quick_until, self.waves_until = "", "", 0.0, 0.0
         elif what == "quick" and self.on:
@@ -635,6 +656,8 @@ class SimBoard:
             self.own = [*self.own, arg][-4:]
         elif what == "track" and self.on:
             self.track = "" if arg == "off" else arg
+        elif what in ("motion", "waves") and self.rests:
+            pass
         elif what == "motion" and self.on:
             self.motion = (mac or ROUTER) if arg == "on" else ""
         elif what == "waves" and self.on and self.everybody:

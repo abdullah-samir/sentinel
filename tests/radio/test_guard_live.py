@@ -176,9 +176,9 @@ def test_another_version_a_fault_and_a_trial_stay_basic(tmp_path):
     lab.board.say(t="guard_status", v=1, on=False, trial=True)
     v = lab.run(5).view("guard")
     assert v["mode"] == "basic" and v["why"] == "The radio addition is being switched on."
-    lab.engine.board.fault = "The board restarts, so it stays off."
+    lab.engine.board.fault, lab.engine._due["switch"] = "No room.", lab.steady + 60
     v = lab.run(5).view("guard")
-    assert v["mode"] == "basic" and v["why"] == "The board restarts, so it stays off."
+    assert v["mode"] == "basic" and v["why"] == "No room."
     assert lab.ask("guard", "on").ok and lab.engine.board.fault == ""
 
 

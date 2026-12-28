@@ -173,6 +173,12 @@ class _Bridge:
             self.lab.board.command(line)
         return self.lab.plugged
 
+    def reset_board(self) -> bool:
+        if self.lab.plugged and self.lab.wired:
+            self.lab.resets += 1
+            self.lab.board.restart()
+        return self.lab.plugged
+
     def ask(self, command: str, done: Callable) -> bool:
         if not self.lab.plugged or self.lab.board.silent:
             return False
@@ -198,6 +204,7 @@ class Lab:
         self.board = sim.SimBoard(self.air, addition=addition, now=START)
         self.plugged = True                    # is the board connected? ...
         self.port_why = NO_BOARD               # ... and if not, what the bridge says
+        self.wired, self.resets = True, 0      # does the cable reach the board's reset? how often used
         self.adapter = "wlan8"                 # the free USB adapter, "" for none
         run = {"id": "run-1", "at": START - 3600, "end": START - 3000}
         self.known = Known(tuple(devices()), run, run, ready=True)

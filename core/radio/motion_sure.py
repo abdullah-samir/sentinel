@@ -244,8 +244,8 @@ KNOWN: Tuple[Known, ...] = (
           "board", "sessions/README.md and done/whose.md, 27 Dec 2026"),
 )
 # What it cannot do at all, below the table.
-CANNOT = ("It is blind while a scan runs, and after the sensor board has restarted while it was on: "
-          "a minute the first time, longer when that happens again within an hour. With one line "
-          "only it sees who walks near that one way. It never knows who it is.")
+CANNOT = ("It is blind while a scan runs, and for some seconds when the sensor board restarts by "
+          "itself, which happens now and then while it measures. With one line only it sees who walks "
+          "near that one way. It never knows who it is.")
 
 __all__ = ["CANNOT", "CURVE", "KNOWN", "Known", "PROOF", "Sure", "of_walks", "step_of", "with_own"]

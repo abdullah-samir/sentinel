@@ -57,6 +57,7 @@ _REST_OF_LINE = 0.005      # a line comes in crumbs: 58 bytes in this time, not 
 _BUFFER_MAX = 65536        # bytes without a newline: line noise, not a frame
 _CHANGING = 0.004          # between two looks at the line while its speed changes
 _SLOW_DOWN_IN = 0.8        # so long somebody who wants the port waits for the usual speed
+_RESET = 0.12              # seconds: so long the board's reset is pressed
 
 OFF = "The ESP bridge is switched off. Switch it on in the dashboard: page ESP."
 
@@ -383,6 +384,27 @@ class EspBridge:
         with self._lock:
             self._cable.want = wanted
             self._cable.begun_again(starts)
+
+    def reset_board(self) -> bool:
+        """Press the board's reset over the cable, as flashing tools do: RTS holds it down, and with
+        DTR at rest its own program starts. For the board that is like a power cut. It begins at the
+        usual speed."""
+        with self._lock:
+            ser = self._serial
+            if ser is None:
+                return False
+            try:
+                ser.dtr, ser.rts = False, True
+                time.sleep(_RESET)
+                ser.rts = False
+                if self._cable.speed != USUAL:
+                    self._set_speed(USUAL)
+            except Exception as e:  # noqa: BLE001 — unplugged, or a port without these wires
+                log.debug("esp_bridge: reset failed: %s", e)
+                return False
+            self._cable.open()
+            self._buffer = b""
+        return True
 
     def ask(self, command: str, done: Callable[[bool, str, Optional[dict]], None]) -> bool:
         """One passive question; see ``LinkPublisher.ask``."""

@@ -330,6 +330,32 @@ def test_a_dashboard_that_was_killed_finds_the_board_again(tmp_path, busy):
         assert e.read_since(from_ + 1) > 15
 
 
+def test_the_reset_is_pressed_over_the_cable_also_while_the_line_is_fast(tmp_path):
+    """RTS alone holds the board's reset down. With DTR as well nothing happens, and DTR alone would
+    start its loader instead of its program."""
+    e = Evening(tmp_path).look()
+    e.run(2, e.fast)
+    wires, port = [], e.port
+
+    class Wired(type(port)):
+        def __setattr__(self, name, value):
+            object.__setattr__(self, name, value)
+            if name in ("dtr", "rts"):
+                wires.append((name, value))
+                if wires[-2:] == [("dtr", False), ("rts", True)]:
+                    e.board.restart()
+    port.__class__ = Wired
+    e.board.on = True
+    before = e.board.began
+    assert e.bridge.reset_board() and e.board.began > before
+    assert wires == [("dtr", False), ("rts", True), ("rts", False)]
+    e.looks = False
+    e.run(8)
+    assert e.usual() and any(f["t"] == "heartbeat" for t, f in e.lines if t > e.now - 6)
+    e.bridge._serial = None
+    assert not e.bridge.reset_board()
+
+
 def test_a_board_that_restarts_while_the_line_is_fast(tmp_path):
     e = Evening(tmp_path)
     for n in range(3):

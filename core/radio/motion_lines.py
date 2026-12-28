@@ -327,6 +327,16 @@ class Lines:
         self._by_number = {n: k for n, k in self._by_number.items() if k in self.all}
         self._rows_of.clear()
 
+    def numbers_anew(self) -> None:
+        """The board has begun again and gives out new numbers. Who has an address is found again by
+        it, with all that is known of him; a stranger has none, so he comes back as somebody new."""
+        self.all = {k: x for k, x in self.all.items() if x.kind != "light"}
+        for x in self.all.values():
+            x.number = None
+        self._by_number.clear()
+        self._rows_of.clear()
+        self.own = None
+
     def who(self, said: protocol.Who, book: Known, home: Home, names: Mapping[str, str],
             at: float) -> None:
         """The board says who has which number. ``names``: of the networks, by the address of

@@ -183,7 +183,6 @@
       <li>Walk through the room: it says "Movement now", and the lines near you tremble.</li>
     </ol>
     <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
-    <button type="button" class="btn" data-do="off" data-mo="stay"{{ " hidden" if runs or v.returns is not true }} disabled>Leave it off</button>
     <p class="mo-say" data-mo="tell"{{ " hidden" if not can }}>Tell the people there that it is on. It stays on until you switch it off.</p>
     <p class="mo-say" data-mo="without"{{ " hidden" if not place }}><a href="/radio#radio-find">Find it</a> and <a href="/radio#radio-reach">Reach test</a> work without it. <span data-mo="place">{{ place }}</span></p>
     <p class="mo-hint" data-mo="hint-off"{{ " hidden" if runs or not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string and not runs }}</p>

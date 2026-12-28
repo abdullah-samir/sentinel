@@ -378,9 +378,9 @@ def test_an_answer_without_a_new_view_does_not_leave_the_row_busy(rig, asked):
     assert "Turn on" in written(rig) and not rig.app.overlay.part.asked
 
 
-def test_an_addition_that_was_left_off_can_be_tried_again(rig, asked):
+def test_an_addition_without_room_can_be_tried_again_at_once(rig, asked):
     open_guard(rig, STATES["basic-fault"], BOARDS["basic-fault"])
-    assert "other functions" not in drawn(state("basic-fault"))         # its first sentence only
+    assert "every minute" not in drawn(state("basic-fault"))            # its first sentence only
     press(rig, "again")
     assert "Turning on" in written(rig)
     rig.finish_jobs()

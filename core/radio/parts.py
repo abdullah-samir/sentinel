@@ -85,10 +85,6 @@ class Part:
         """This part has just raised and is left alone for a minute: end what it had going
         (pings, a tracked address, a borrowed adapter)."""
 
-    def blamed(self, why: str) -> None:
-        """The board has restarted while it measured waves for the movement radar (the one
-        part that asks more of it than listening). Do not simply ask for it again."""
-
     def stop(self) -> None:
         """The engine ends: store what must not be lost. Quick."""
 

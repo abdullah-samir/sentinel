@@ -94,6 +94,11 @@ class Status:
     boot: str = ""                         # why the board started last: "power", "watchdog" ...
     rest: Optional[int] = None             # seconds for which it refuses waves after a crash
 
+    @property
+    def fallen(self) -> bool:
+        """Does it refuse waves now, only because the board has fallen?"""
+        return not self.csi and self.boot in ("crash", "watchdog")
+
 
 @dataclass(frozen=True)
 class Station:

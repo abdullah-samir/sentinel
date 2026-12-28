@@ -15,10 +15,9 @@ and with ``motion_watch`` he chooses which lines count.
 
 It needs no preparation and no certain network: a person switches it on, and whatever can be heard
 joins by itself. What would give more is said in one sentence, the ``hint``. It stays on until it is
-switched off; a scan or a walk with the box only pauses it. After a restart of the board it goes on
-by itself as soon as the board allows it (the chip's own Wi-Fi falls now and then while waves are
-measured), but only after half a day when that was the sixth one in twelve hours. Else it never
-starts by itself.
+switched off; a scan or a walk with the box only pauses it, and so does a restart of the board (the
+chip's own Wi-Fi falls now and then while waves are measured): some seconds later it goes on with
+what it knows of each line. It never starts by itself.
 Everything of a run is in memory only, and no event is raised. Only the examples of "Teach" are
 kept, as numbers without a time, and which lines somebody has chosen.
 """
@@ -59,13 +58,10 @@ log = logging.getLogger("sentinel.radio")
 
 BEGINS_S = 10                              # so long it may listen before it says "cannot tell"
 RATE = 20                                  # pings a second to the router when it is asked alone
-HARM = 10                                  # frames that the board's own program lost meanwhile
 # The addition skips frames that come in one bunch, which costs nobody anything: on the real board
 # one of 900. At this share the pings become fewer. Only when it misses the second one, in two
 # reports (a minute) on end, it cannot keep up.
 SKIPS, MISSED, MISSED_OF, MISSED_TIMES = .05, .10, 200, 2
-CRASHES, REST_S = 6, 12 * 3600.0           # restarts of the board, then no more for half a day
-BREAK_S = 3600.0                           # so long an older addition refuses waves after one
 REPAIR_S = 8.0                             # the board answers a command within 3 s
 LEASE_S = 7.0                              # its lines about everybody end after 20 s
 TRIES = 4                                  # so often it is asked for them in vain
@@ -82,9 +78,7 @@ TAUGHT = "motion-teach"                    # the file of the examples
 class _Run:
     """From "on" to "off". Times are steady seconds."""
     began: float
-    restarts: int                                      # of the board, when it began ...
-    dropped: Optional[int]                             # ... and what it had lost by then, None:
-    #                                                    it has not said yet
+    restarts: int                                      # of the board, as far as it has seen them
     said: protocol.Status                              # the addition's report that was judged last
     at: float                                          # of the newest line or turn
     since: float                                       # when ``now`` became so
@@ -119,6 +113,7 @@ class _Run:
     found: float = -1e9                                # when the network was last asked through
     shown: List[dict] = field(default_factory=list)    # the view's lines
     due: Dict[str, float] = field(default_factory=dict)
+    back: bool = False                                 # the board has begun again and measures nothing yet
 
     def is_due(self, what: str, mono: float, every: float) -> bool:
         if mono < self.due.get(what, 0.0):
@@ -138,7 +133,6 @@ class MotionPart(Part):
     def start(self) -> None:
         self.run: Optional[_Run] = None
         self.reason = "off"                            # a key of ENDED
-        self.crashes: Deque[float] = deque(maxlen=CRASHES)
         self._asked = ""                               # whose waves the board was told to measure
         self._asked_at, self._repaired = self.box.mono(), False
         self._waves_on = False                         # ... and everybody's
@@ -193,8 +187,8 @@ class MotionPart(Part):
         lines.simple = self.box.settings.radar_simple
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
-        self.run = _Run(mono, board.restarts, board.dropped, board.addition, at=mono, since=mono,
-                        listens=mono, lines=lines, ear=SecondEar(self.box.mono))
+        self.run = _Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
+                        lines=lines, ear=SecondEar(self.box.mono))
         self._follow_link(self.run)
         self.signals.begin()
         self.box.need_addition(self.key, True)
@@ -416,21 +410,6 @@ class MotionPart(Part):
         return self.run.lines.all.get(key) if self.run and isinstance(key, str) else None
 
     # --- can it be switched on? ---------------------------------------------------
-    def _no_waves(self, addition) -> dict:
-        """After a crash with waves the addition refuses them for a while and says how long (an older
-        one until the board has run for an hour): that is a break with an end, and not an addition
-        that cannot do it."""
-        left = BREAK_S - addition.uptime_ms / 1000 if addition.rest is None else addition.rest
-        if addition.boot in ("crash", "watchdog") and left > 0:
-            until = time.strftime("%H:%M", time.localtime(self.box.now() + left + 59))
-            then = "it goes on by itself" if self.reason == "restarted" else \
-                "you can switch it on again"
-            return self.short("unavailable", "The sensor board restarted by itself while the radar "
-                              "was measuring. As a protection the radar has a break until "
-                              f"{until}, then {then}.", f"Break until {until}", "none")
-        return self.short("unavailable", "The radar needs a radio addition that can measure "
-                          "waves.", "No wave data", "none")
-
     def _in_the_way(self) -> Optional[dict]:
         """A view that says why it cannot be switched on now, None when it can. The place and the
         network are never in the way: they only decide how much can be heard."""
@@ -441,15 +420,16 @@ class MotionPart(Part):
         if board.addition.trial or not self._ready():
             return self.short("waiting", "The box has just started. Try it again in a minute.",
                               "Waiting", "none")
-        if not board.addition.csi:
-            return self._no_waves(board.addition)
-        if len(self.crashes) == CRASHES and mono - self.crashes[-1] < REST_S \
-                and self.crashes[-1] - self.crashes[0] < REST_S:
-            then = "It rests for half a day, then it goes on by itself." \
-                if self.reason == "restarted" else "Try it again tomorrow."
-            return self.short("unavailable", "The sensor board restarted again and again while the "
-                              "radar was on. " + then, "Not today", "none")
+        if not board.addition.csi and not self._fallen():
+            return self.short("unavailable", "The radar needs a radio addition that can measure "
+                              "waves.", "No wave data", "none")
         return None
+
+    def _fallen(self) -> bool:
+        """Does the addition refuse waves now, only because the board has fallen? Then the engine
+        starts the board again, and it can."""
+        said = self.box.board.addition
+        return said is not None and said.fallen
 
     def _ready(self) -> bool:
         return self.box.home().ready and self.box.known().ready
@@ -496,8 +476,8 @@ class MotionPart(Part):
         """Why it cannot listen now, a key of PAUSED, "" when it can."""
         if self.box.scanning():
             return "scan"
-        if self.missing(addition=True):
-            return "board"
+        if self.missing(addition=True) or self._fallen():
+            return "restart" if self.run and self.run.back and self.box.board.talking else "board"
         return "carried" if self._carried() else ""
 
     # --- while it runs ----------------------------------------------------------
@@ -541,17 +521,10 @@ class MotionPart(Part):
         if run:
             self._time(run, now)
             run.lines.until(run.at)
-            why = self._over(run, mono)
-            if why:
-                self._end(why)
-            else:
-                self._go_on(run, mono)
+            self._look_at_board(run)
+            self._go_on(run, mono)
         else:
             self.signals.worker.turn()                 # until its process has gone
-            if self.reason == "restarted" and not self._in_the_way():
-                log.warning("movement radar: the sensor board restarted, the radar goes on")
-                self.directions = self.directions.without_strangers()
-                self._begin()                          # nobody has switched it off
         self._measure(mono)
 
     def _go_on(self, run: _Run, mono: float) -> None:
@@ -725,19 +698,28 @@ class MotionPart(Part):
             return words.JAMMED
         return words.DISTURBED if run.air.disturbed(run.at) else ""
 
-    def _over(self, run: _Run, mono: float) -> str:
-        """The key of the reason why this run has to end now, "" while it may go on."""
+    def _look_at_board(self, run: _Run) -> None:
+        """Nothing about the board ends the radar. When it has begun again, all goes on with what is
+        known of the lines; when it cannot keep up, there are fewer pings."""
         board = self.box.board
         if board.restarts != run.restarts:
-            self.crashes.append(mono)
-            return "restarted"
+            run.restarts, run.back = board.restarts, True
+            run.asked = run.missed = 0
+            run.due.pop("waves", None)
+            run.lines.numbers_anew()
+            self.directions = self.directions.without_strangers()
+            self._asked, self._waves_on = "", False
+            log.warning("movement radar: the sensor board restarted, the radar goes on")
         if self.missing(addition=True):
-            run.dropped = None                         # it counts anew when it is back
-            return ""
-        if run.dropped is None:
-            run.dropped = board.dropped                # what was lost before is not our doing
-        dropped = 0 if run.dropped is None else board.dropped - run.dropped
-        return "overload" if dropped >= HARM or self._misses(run) >= MISSED_TIMES else ""
+            return
+        if self._fallen():
+            run.back = True
+            self.box.wake_board()
+            return
+        if run.back and self._waves_on:
+            run.back = False
+        if self._misses(run) >= MISSED_TIMES:
+            run.skips = True
 
     def _misses(self, run: _Run) -> int:
         """In how many reports on end has the addition missed too many frames?"""
@@ -988,11 +970,11 @@ class MotionPart(Part):
                "people": None, "carried": None, "round": None, "teach": None, "exam": None,
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
                "speed": None, "signals": None, "test": None, "watch": None,
-               "sure": None, "sure_say": "", "returns": False,
+               "sure": None, "sure_say": "",
                "simple": self.box.settings.radar_simple}
         if run:
             return self._running(run, own, to)
-        way, own["returns"] = self._in_the_way(), self.reason == "restarted"
+        way = self._in_the_way()
         if way:
             own["hint"] = self._hint() if way["state"] == "not_installed" and self._ready() else ""
             return {**way, **own, "ended": True}

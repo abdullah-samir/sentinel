@@ -420,7 +420,7 @@ def test_the_link_measures_only_the_access_point_it_is_connected_to(make):
 def test_when_the_board_cannot_the_adapter_does(make, trouble):
     lab = make(addition=True)
     if trouble == "fault":
-        lab.engine.board.fault = "It restarts."
+        lab.engine.board.fault, lab.engine._due["switch"] = "No room.", lab.steady + 60
     elif trouble == "trial":
         lab.engine.board.addition = replace(lab.engine.board.addition, trial=True)
     elif trouble == "taken":
@@ -930,7 +930,7 @@ def test_a_board_that_falls_silent_ends_it(make):
 
     ask(lab, "start", key=LAPTOP)
     listen(lab, 3, -50)
-    lab.engine.board.fault = "It restarts."
+    lab.engine.board.fault, lab.engine._due["switch"] = "No room.", lab.steady + 60
     lab.watch("find", 1)
     assert lab.view("find")["ended"]["why"] == find_words.FAULT
 
@@ -989,7 +989,7 @@ def test_what_it_says_when_nobody_searches(make):
     nothing = ("unavailable", "warn", "Nothing can listen now")
     assert look(home=replace(lab.home, link=None)) == nothing
     assert part_of(lab).view(lab.time)["why"] == find_words.NO_ADDITION
-    lab.engine.board.fault = "It restarts."
+    lab.engine.board.fault, lab.engine._due["switch"] = "No room.", lab.steady + 60
     assert look() == nothing
     assert part_of(lab).view(lab.time)["why"] == find_words.BOARD_FAULT
     lab.engine.board.fault, lab.engine.board.last = "", None
