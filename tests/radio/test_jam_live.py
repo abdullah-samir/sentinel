@@ -1143,8 +1143,8 @@ def test_what_is_missing_is_said_in_one_sentence(tmp_path):
     assert lab.run(20, 1).view("jam")["not_measured"] == W.ADDITION_OFF
     settings.save(lab.config, guard=True)
     lab.run(20, 1)
-    lab.engine.board.fault = "The board restarts, so it stays off."
-    assert lab.run(2, 1).view("jam")["not_measured"] == "The board restarts, so it stays off."
+    lab.engine.board.fault, lab.engine._due["switch"] = "No room.", lab.steady + 60
+    assert lab.run(2, 1).view("jam")["not_measured"] == "No room."
     far = [{**ROW, "own": None}] * 24
     lab = Lab(tmp_path / "far", JamPart, addition=True)
     lab.air.radios[sim.ROUTER].rssi = -94

@@ -445,7 +445,7 @@ def _scanning(lab):
 
 
 def _fault(lab):
-    lab.engine.board.fault = "It restarts"
+    lab.engine.board.fault, lab.engine._due["switch"] = "No room.", lab.steady + 60
     return "fault"
 
 
