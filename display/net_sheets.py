@@ -1,17 +1,19 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """How the internet is, in the same words on the page Network, on System and on the idle screen,
-and what Network says and opens about "Restart network" and about dropouts."""
+and what Network says and opens about "Restart network" and about dropouts. The Wi-Fi network is
+chosen in display/wifi_sheets.py."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from display import actions_pi, parts
 from display import widgets as w
 from display.actions import Answer
 from display.dropouts import MOST, SHORTEST_S
 from display.gfx import CYAN, DIM, INK, MUTED, OK, WARN, Canvas, Colour, choose
-from display.model import Dropout, Model
+from display.model import Dropout, Job, Model
 from display.overlays import Message
 from display.pages import Block, Clock, Look
 from display.pi_sheets import BROKE, card, updating
@@ -89,6 +91,11 @@ def working(m: Model) -> bool:
     return bool(m.repair.step) or m.job is not None and m.job.what == "network"
 
 
+def changing(m: Model) -> bool:
+    """Does the Pi go over to another Wi-Fi network, whoever has asked for it?"""
+    return m.wifi.changing or m.job is not None and m.job.what == "wifi"
+
+
 def state(m: Model) -> Tuple[str, Colour]:
     """In one word."""
     if offline(m):
@@ -98,7 +105,7 @@ def state(m: Model) -> Tuple[str, Colour]:
 
 def alert(m: Model) -> Tuple[str, Colour]:
     """What somebody should see from afar, "" for nothing."""
-    if working(m):
+    if working(m) or changing(m):
         return "Reconnecting", CYAN
     return (SHORT.get(lacks(m), SHORT["internet"]), WARN) if offline(m) else ("", MUTED)
 
@@ -106,7 +113,7 @@ def alert(m: Model) -> Tuple[str, Colour]:
 def since(m: Model, now: datetime) -> str:
     """"since 14:02" while a dropout lasts, but not beside "Reconnecting", which began later. The
     first seconds of one do not count as one."""
-    last = m.dropouts[0] if m.dropouts and not working(m) else None
+    last = m.dropouts[0] if m.dropouts and not (working(m) or changing(m)) else None
     if last is None or last.seconds is not None:
         return ""
     return choose((f"since {moment(last.since, now)}",
@@ -168,28 +175,38 @@ def progress(m: Model, clock: Clock) -> Block:
     steps = [s for s in STEPS if not (r.cable and s == "driver")]
     steps += ["hotspot"] if r.step == "hotspot" else []
 
+    def mark(step: str) -> str:
+        return "now" if begun and step == r.step else "" if not begun or step not in r.tried \
+            else "yes" if step == r.helped else "no"
+    # In the place of the row that was held, and as that: so it stays in view.
+    return replace(steps_card(
+        "restart", "Restarting", [(STEPS.get(s, "Hotspot returns"), mark(s)) for s in steps],
+        clock.t - r.since if begun else None), on_ok=lambda app: None)
+
+
+def steps_card(name: str, title: str, steps: Sequence[Tuple[str, str]],
+               passed: Optional[float]) -> Block:
+    """What is being done to the network: ``(words, "now", "yes", "no" or "")`` for each step, and
+    the seconds since the start, None when that is not known."""
     def paint(c: Canvas, box, look: Look) -> None:
         back = w.card(c, box)
         x, base, right = box[0] + 21, box[1] + 14, box[2] - w.PAD
-        used = c.text(box[0] + w.PAD, base, "Restarting", width=62, face="strong", colour=CYAN)
-        passed = max(0, int(clock.t - r.since))
-        if passed < 600:                    # after that, the time needs their place
+        used = c.text(box[0] + w.PAD, base, title, width=62, face="strong", colour=CYAN)
+        s = max(0, int(passed or 0))
+        if s < 600:                         # after that, the time needs their place
             w.dots(c, box[0] + w.PAD + used + 3, base - 6, look.t, back)
-        c.text(right - 32, base, f"{passed // 60}:{passed % 60:02d}" if begun else "", width=32,
-               face="strong", align="right")
-        for step in steps:
+        c.text(right - 32, base, f"{s // 60}:{s % 60:02d}" if passed is not None else "",
+               width=32, face="strong", align="right")
+        for words, how in steps:
             base += 14
-            at_work = begun and step == r.step
-            over = begun and step in r.tried and not at_work
-            if over:
-                w.icon(c, "check" if step == r.helped else "cross", box[0] + 6, base - 8,
-                       OK if step == r.helped else MUTED, back, size=9)
-            elif at_work:
+            if how in ("yes", "no"):
+                w.icon(c, "check" if how == "yes" else "cross", box[0] + 6, base - 8,
+                       OK if how == "yes" else MUTED, back, size=9)
+            elif how:
                 w.arrow(c, box[0] + 8, base - 7, "right", CYAN, size=7)
-            c.text(x, base, STEPS.get(step, "Hotspot returns"), width=right - x, size=10,
-                   colour=INK if at_work else DIM if over else MUTED)
-    # In the place of the row that was held, and as that: so it stays in view.
-    return Block("restart", 21 + 14 * len(steps), paint, on_ok=lambda app: None)
+            c.text(x, base, words, width=right - x, size=10,
+                   colour={"now": INK, "": MUTED}.get(how, DIM))
+    return Block(name, 21 + 14 * len(steps), paint)
 
 
 def _hotspot(m: Model) -> bool:
@@ -211,7 +228,8 @@ def _phones(m: Model) -> List[Block]:
 def _hold(m: Model, start) -> Block:
     return parts.hold("restart", "Restart", icon="again", colour=WARN if offline(m) else CYAN,
                       sub="network + hotspot" if _hotspot(m) else "the network", ok="restart",
-                      busy=m.job.busy if m.job else "", on_ok=start,
+                      busy=m.job.busy if m.job else Job("wifi", 0).busy if changing(m) else "",
+                      on_ok=start,
                       # a scan or an update that begins under the finger needs the question
                       about=f"{m.running.began if m.running else ''} {updating(m)}")
 

@@ -30,8 +30,9 @@ The pages, in this order:
   and the rows *Services* (above the graphs while one is down), *Screen* (when it goes dark, and
   whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or off*. An alarm
   of the radio features stands above all of it, and OK opens the feature (see below).
-* **Network**: the internet with *Restart* and *Dropouts* (see below), the *Reach test*, the Wi-Fi's
-  signal, the addresses and every interface. The dead spots of a walk with the box are no dropouts.
+* **Network**: the internet with *Restart* and *Dropouts*, another *Wi-Fi* network (both are
+  described below), the *Reach test*, the Wi-Fi's signal, the addresses and every interface. The dead
+  spots of a walk with the box are no dropouts.
 * **Scan**: the five goals of the dashboard's scan page, *More scans* with every other workflow,
   and the last scan. OK opens the sheet of a scan; its first row starts it: OK, then hold OK. The
   other rows change one thing each, and only those are there that do something for this scan:
@@ -121,6 +122,17 @@ only when the Wi-Fi driver hangs. At the end the screen lights up and says what 
 to do. *Dropouts* counts the times without internet: the number today, the last three, and with OK
 the last twenty with what was missing.
 
+**Another Wi-Fi network.** The row *Wi-Fi* on the page Network says which one the Pi is connected to.
+OK opens the saved networks that are in reach, the strongest first, with a tick on the present one;
+each time it is opened, the Pi listens anew. OK on another one asks once more, and holding OK there
+connects the Pi to it. The list then shows how it goes: the network, whether there is internet behind
+it, or the way back. When the new network does not work (a wrong password, no address, no internet),
+the Pi goes back to the one before by itself. At the end the screen lights up, and the list says how
+it went, or a message when the list is not open any more. A change that was begun in the dashboard is
+shown in the same way, without the message. A network that is not saved needs its password: that is on
+the dashboard's page Interfaces. While a scan runs nothing can be changed, and the list says so. It all
+needs the provisioning service, but not its switch: *Provisioning* may be off.
+
 **The graphs.** On the page Live each graph shows the last two minutes. OK opens one large, with the
 highest, average and lowest value, and for the processor with each core. There OK changes the length
 of time: 2 minutes, 10 minutes, 1 hour, 6 hours, 24 hours. The line is the average of each column,
@@ -200,6 +212,11 @@ Only `display/actions.py` and `display/actions_pi.py` change anything outside th
   a question comes first, because both use the network. The rule is
   `deploy/polkit/52-sentinel-panel-network.rules`: only this unit, only its start, and only while it
   is installed. A network that is saved is never changed by it.
+* **Another Wi-Fi network.** The provisioning service is asked over its local socket to connect to one
+  saved network, and it does the rest, also the way back. The panel never hears a password and changes
+  no saved network. The hold agrees to this one network: when the Pi joins another one meanwhile, or a
+  scan or an update of the data begins, nothing happens. Meanwhile no scan starts from the panel, and
+  *Restart* waits.
 * **The end of a scan.** While one runs, whoever started it, holding OK for 1.5 s asks it to
   stop, as the dashboard's Stop button and `sentinel stop` do. The panel says "Stopping" until
   the tool that is running lets go; what the scan has found by then is kept.
@@ -227,11 +244,11 @@ most, and always as a whole. What cannot be written is tried again. The Pi has n
 so when the time comes late from the internet, the times that were noted before are put right. To
 begin a record anew, stop the panel, delete the file and start the panel again.
 
-* **Dropouts.** What is over within 20 seconds is none, nor is a *Restart*, nor the first two
-  minutes after the start of the Pi. While one lasts, its length is noted every five minutes. All of
-  this comes from what the panel reads anyway, with one exception: while the router answers but the
-  internet does not, the panel opens a connection to two public addresses and looks up two names,
-  once a minute at most. Nothing else can tell "no internet" from "no names".
+* **Dropouts.** What is over within 20 seconds is none, nor is a *Restart* or a change to another Wi-Fi
+  network, nor the first two minutes after the start of the Pi. While one lasts, its length is noted
+  every five minutes. All of this comes from what the panel reads anyway, with one exception: while the
+  router answers but the internet does not, the panel opens a connection to two public addresses and
+  looks up two names, once a minute at most. Nothing else can tell "no internet" from "no names".
 * **Power supply.** Low voltage is looked for every two seconds, as often as the kernel does, and
   the other three once a minute or so. Only what happens while the panel runs is counted, and what
   the firmware noticed before counts once.
@@ -310,6 +327,7 @@ file `preview_<name>.py` and look at it.
 | `graphs.py` | the graphs: their cards, and one of them large |
 | `sonar.py` | the small sonar of the movement radar: lines, dots, the cloud, and the mark of Look round |
 | `net_sheets.py` | the internet: its row and its words, Restart network, the list of dropouts |
+| `wifi_sheets.py` | another Wi-Fi network: its row, the saved ones in reach, the question, how it goes |
 | `supply.py` | the power supply: its row, its sheet and its words |
 | `scan_setup.py` | putting a scan together |
 | `pi_sheets.py` | links, data, tools, services, the screen, about, restart or off |

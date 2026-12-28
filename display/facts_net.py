@@ -145,14 +145,18 @@ def read_dropouts(facts: Facts) -> dict:
     if record is None:
         record = facts.cache["dropouts"] = Record(facts.config, t, now)
     lacks = missing(facts)
-    if facts.cache.setdefault("lacked", lacks) != lacks:    # the pages show what these say, too
+    wifi = facts.values("wifi").get("wifi")
+    changed = facts.cache.setdefault("lacked", lacks) != lacks
+    if changed:                                 # the pages show what these say, too
         facts.cache["lacked"] = lacks
         facts.soon("network")
         facts.soon("links")
+    if changed or wifi and wifi.changing:       # does somebody choose another network just now?
+        facts.soon("wifi")
     repair = facts.values("repair").get("repair")
     radio = facts.values("radio").get("radio")      # on a walk with the box there are dead spots
     record.look(lacks, facts.clock(), now, expected=bool(
-        repair and repair.step or radio and radio.carried))
+        repair and repair.step or radio and radio.carried or wifi and wifi.changing))
     return {"fault": lacks, "dropouts": record.shown()}
 
 
