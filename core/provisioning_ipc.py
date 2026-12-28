@@ -4,8 +4,9 @@
 The unprivileged portal NEVER runs nmcli and never writes under /etc/NetworkManager.
 It forwards strictly-validated requests ``{action, ssid?, password?, hidden?}`` to the
 root provisioning service over a local Unix socket; the root service is the only thing
-that touches the network. This module is the wire protocol + validation shared by both
-sides:
+that touches the network. The dashboard and the front panel use the same socket to choose
+the Wi-Fi (``wifi``, ``wifi_look``, ``wifi_use``: see :mod:`core.wifi_choice`). This module
+is the wire protocol + validation shared by all sides:
 
   - validate_request(): the ONE gate — rejects anything that isn't a known action with
     well-formed, control-char-free fields. The handler only ever sees validated data.
@@ -23,6 +24,7 @@ import grp
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import threading
@@ -33,10 +35,29 @@ log = logging.getLogger("sentinel.provisioning.ipc")
 # root service ⇄ portal; the directory is RuntimeDirectory= of the service's unit
 DEFAULT_SOCKET_PATH = "/run/sentinel/provisioning.sock"
 
-ACTIONS = frozenset({"status", "rescan", "join", "ping"})
+ACTIONS = frozenset({"status", "rescan", "join", "ping", "wifi", "wifi_look", "wifi_use"})
+UNKNOWN_ACTION = "unknown or missing action"    # also what an older service says
 MAX_SSID = 32            # 802.11 SSID max, in BYTES
 MAX_PSK = 63            # WPA2 PSK max
 _MAX_LINE = 8192        # a request line is tiny; cap to avoid unbounded reads
+_MAX_ANSWER = 262144    # an answer can list every network of a crowded place
+_UUID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
+
+# what is wrong with a name or a password: for the portal's join, and for wifi_use, whose
+# errors a person reads as they are
+_WRONG = {
+    "ssid": ("ssid must be a string of 1–32 bytes",
+             "The name of a Wi-Fi network has 1 to 32 characters (fewer with accents or "
+             "non-Latin letters)."),
+    "ssid_ctrl": ("ssid contains control characters",
+                  "The name of the network contains characters that cannot be used."),
+    "long": ("password must be a string of at most 63 chars",
+             "A Wi-Fi password has at most 63 characters."),
+    "short": ("password must be at least 8 chars (or empty for an open network)",
+              "A Wi-Fi password has at least 8 characters. Leave it empty for an open network."),
+    "password_ctrl": ("password contains control characters",
+                      "The password contains characters that cannot be used."),
+}
 
 
 def _has_ctrl(s: str) -> bool:
@@ -51,34 +72,55 @@ def _utf8_len(s: str) -> int:
         return -1
 
 
+def _network(obj: dict) -> tuple[str, dict]:
+    """(what is wrong: a key of ``_WRONG`` or "", the checked name and password)."""
+    ssid = obj.get("ssid")
+    if not isinstance(ssid, str) or not (1 <= _utf8_len(ssid) <= MAX_SSID):
+        return "ssid", {}
+    if _has_ctrl(ssid):
+        return "ssid_ctrl", {}
+    pw = obj.get("password", "")
+    if pw is None:
+        pw = ""
+    if not isinstance(pw, str) or len(pw) > MAX_PSK:
+        return "long", {}
+    if pw and len(pw) < 8:
+        return "short", {}
+    if _has_ctrl(pw):
+        return "password_ctrl", {}
+    return "", {"ssid": ssid, "password": pw, "hidden": bool(obj.get("hidden", False))}
+
+
+def _wifi_use(obj: dict) -> tuple[str, dict]:
+    """(error, clean fields): a saved network by its UUID, or another one by its name."""
+    uuid, stay = obj.get("uuid") or "", {"stay": obj.get("stay") is True}
+    if uuid:
+        if not isinstance(uuid, str) or not _UUID.fullmatch(uuid):
+            return "That is not a saved network.", {}
+        if obj.get("ssid") or obj.get("password"):
+            return "Name a saved network or a new one, not both.", {}
+        return "", {"uuid": uuid, **stay}
+    wrong, fields = _network(obj)
+    if not wrong and not 0 <= _utf8_len(fields["password"]) <= MAX_PSK:
+        wrong = "long"                             # NetworkManager counts bytes
+    return (_WRONG[wrong][1], {}) if wrong else ("", {**fields, **stay})
+
+
 def validate_request(obj: Any) -> tuple[bool, str, dict]:
     """(ok, error, clean). ``clean`` contains ONLY whitelisted, type-checked,
     control-char-free fields for the known action. Never raises."""
     if not isinstance(obj, dict):
         return False, "request must be a JSON object", {}
     action = obj.get("action")
-    if action not in ACTIONS:
-        return False, "unknown or missing action", {}
-    clean: dict = {"action": action}
+    if not isinstance(action, str) or action not in ACTIONS:
+        return False, UNKNOWN_ACTION, {}
+    error, fields = "", {}
     if action == "join":
-        ssid = obj.get("ssid")
-        if not isinstance(ssid, str) or not (1 <= _utf8_len(ssid) <= MAX_SSID):
-            return False, "ssid must be a string of 1–32 bytes", {}
-        if _has_ctrl(ssid):
-            return False, "ssid contains control characters", {}
-        pw = obj.get("password", "")
-        if pw is None:
-            pw = ""
-        if not isinstance(pw, str) or len(pw) > MAX_PSK:
-            return False, "password must be a string of at most 63 chars", {}
-        if pw and len(pw) < 8:
-            return False, "password must be at least 8 chars (or empty for an open network)", {}
-        if _has_ctrl(pw):
-            return False, "password contains control characters", {}
-        clean["ssid"] = ssid
-        clean["password"] = pw
-        clean["hidden"] = bool(obj.get("hidden", False))
-    return True, "", clean
+        wrong, fields = _network(obj)
+        error = _WRONG[wrong][0] if wrong else ""
+    elif action == "wifi_use":
+        error, fields = _wifi_use(obj)
+    return (False, error, {}) if error else (True, "", {"action": action, **fields})
 
 
 def safe_for_log(req: dict) -> dict:
@@ -93,7 +135,7 @@ def encode_message(obj: dict) -> bytes:
     return (json.dumps(obj) + "\n").encode("utf-8")
 
 
-def _read_line(conn: socket.socket, timeout: float) -> Optional[bytes]:
+def _read_line(conn: socket.socket, timeout: float, most: int = _MAX_LINE) -> Optional[bytes]:
     conn.settimeout(timeout)
     buf = bytearray()
     while b"\n" not in buf:
@@ -104,7 +146,7 @@ def _read_line(conn: socket.socket, timeout: float) -> Optional[bytes]:
         if not chunk:
             break
         buf.extend(chunk)
-        if len(buf) > _MAX_LINE:
+        if len(buf) > most:
             return None
     if not buf:
         return None
@@ -121,7 +163,7 @@ def send_request(socket_path: str, req: dict, *, timeout: float = 35.0) -> dict:
             c.settimeout(timeout)
             c.connect(socket_path)
             c.sendall(encode_message(req))
-            line = _read_line(c, timeout)
+            line = _read_line(c, timeout, _MAX_ANSWER)
     except OSError as e:
         return {"ok": False, "error": f"provisioning service unavailable: {e}"}
     if not line:
@@ -217,7 +259,9 @@ def _handle_one(conn: socket.socket, handler: Callable[[dict], dict],
     if not ok:
         _send(conn, {"ok": False, "error": err})
         return
-    log.info("provisioning IPC request: %s", safe_for_log(clean))
+    # a page that is open asks for "wifi" every few seconds
+    log.log(logging.DEBUG if clean["action"] == "wifi" else logging.INFO,
+            "provisioning IPC request: %s", safe_for_log(clean))
     try:
         resp = handler(clean)
     except Exception as e:  # noqa: BLE001 — a handler fault must not crash the loop

@@ -183,3 +183,69 @@ def test_ssid_is_measured_in_bytes():
         return IPC.validate_request({"action": "join", "ssid": ssid, "password": ""})[0]
     assert ok("é" * 16) and not ok("é" * 17)                    # 32 and 34 bytes
     assert ok(" John's iPhone ") and not ok("\ud800")
+
+
+# ── choosing the Wi-Fi from the dashboard or the panel ─────────────────────────
+def _use(**fields):
+    return IPC.validate_request({"action": "wifi_use", **fields})
+
+
+def test_wifi_requests_carry_only_what_is_known():
+    for action in ("wifi", "wifi_look"):
+        assert IPC.validate_request({"action": action, "ssid": "x"}) == (
+            True, "", {"action": action})
+    assert _use(uuid="u-home", iface="wlan9")[2] == {
+        "action": "wifi_use", "uuid": "u-home", "stay": False}
+    assert _use(ssid="Cafe", password="plum-tea-otter", hidden=True, stay=True)[2] == {
+        "action": "wifi_use", "ssid": "Cafe", "password": "plum-tea-otter", "hidden": True,
+        "stay": True}
+    assert _use(ssid="Open")[2]["password"] == ""
+
+
+def test_names_and_passwords_are_passed_on_exactly():
+    for name in ('Joe\'s "Bar": 5\\6', "café ☕", "شبكة", " two ends ", "-dash", "--ask", "$(id)"):
+        ok, error, clean = _use(ssid=name, password="-secret word\\: \"x\"")
+        assert (ok, clean["ssid"], clean["password"]) == (
+            True, name, "-secret word\\: \"x\""), error
+
+
+def test_wifi_use_says_in_a_sentence_what_is_wrong():
+    for fields in ({}, {"ssid": ""}, {"ssid": 5}, {"ssid": "x" * 33}, {"ssid": "é" * 17},
+                   {"ssid": "\ud800"}, {"ssid": "a\nb"}, {"ssid": "ok", "password": "short"},
+                   {"ssid": "ok", "password": "x" * 64}, {"ssid": "ok", "password": "é" * 40},
+                   {"ssid": "ok", "password": "pass\x00word"}, {"ssid": "ok", "password": 12345678},
+                   {"ssid": "ok", "password": "\ud800" * 9},
+                   {"uuid": "u home"}, {"uuid": "-u"}, {"uuid": "../x"}, {"uuid": ["u"]},
+                   {"uuid": "u" * 65}, {"uuid": "u\n"},
+                   {"uuid": "u-home", "ssid": "Home"}, {"uuid": "u-home", "password": "x" * 9}):
+        ok, error, clean = _use(**fields)
+        assert not ok and clean == {}, fields
+        assert error[0].isupper() and error[-1] == "." and "x" * 9 not in error
+    for action in (["wifi"], {"wifi": 1}, None):                  # must not raise either
+        assert IPC.validate_request({"action": action})[1] == IPC.UNKNOWN_ACTION
+
+
+def test_the_answer_may_be_long_and_the_request_may_not(tmp_path):
+    """Sixty networks with non-Latin names are more than 8 KB."""
+    networks = [{"ssid": "شبكة" * 4, "signal": 50, "saved": "u" * 36} for _ in range(120)]
+    sp, stop, seen = str(tmp_path / "prov.sock"), threading.Event(), []
+    t = _run_server(sp, lambda r: seen.append(r) or {"networks": networks}, stop)
+    try:
+        assert IPC.send_request(sp, {"action": "wifi"}, timeout=5)["networks"] == networks
+        assert not IPC.send_request(sp, {"action": "ping", "x": "y" * 9000}, timeout=5)["ok"]
+        assert len(seen) == 1
+    finally:
+        stop.set(); t.join(timeout=3)
+
+
+def test_no_password_in_the_log(tmp_path, caplog):
+    sp, stop = str(tmp_path / "prov.sock"), threading.Event()
+    with caplog.at_level("DEBUG"):
+        t = _run_server(sp, lambda r: {}, stop)
+        IPC.send_request(sp, {"action": "wifi_use", "ssid": "Cafe",
+                              "password": "plum-tea-otter"}, timeout=5)
+        IPC.send_request(sp, {"action": "wifi"}, timeout=5)
+        stop.set(); t.join(timeout=3)
+    assert "Cafe" in caplog.text and "plum-tea-otter" not in caplog.text
+    assert [r.levelname for r in caplog.records if "IPC request" in r.message] == [
+        "INFO", "DEBUG"]                                          # asked every few seconds
