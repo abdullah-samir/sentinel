@@ -168,3 +168,71 @@ def test_the_page_says_beforehand_what_will_happen():
     for words in ("away for up to a minute", "goes back to", "public address",
                   "management hotspot", "front panel", "has no internet"):
         assert words in code
+
+
+# ── the page, the panel and the real service together ──────────────────────────
+def test_the_page_and_the_panel_with_the_real_service(tmp_path, monkeypatch):
+    """A change that the page asks for is seen on the panel, and the other way round."""
+    from core import provisioning as P
+    from core.config import Config
+    from core.provisioning_backend import JoinResult, MockBackend
+    from core.provisioning_service import ProvisioningService
+    from display import actions_pi, facts_wifi
+    from display.facts import Facts
+    monkeypatch.setattr(wifi_choice.iface_mod, "wifi_adapters", lambda: {"wlan0": {"usb": False}})
+    be = MockBackend(client_links={"wlan0": "u-home"}, route="wlan0", saved=[
+        {"uuid": f"u-{n.lower()}", "ssid": n, "hidden": False, "key": "wpa-psk"}
+        for n in ("Home", "Work")], scan_networks=[
+        {"ssid": n, "signal": s, "security": "WPA2", "in_use": n == "Home"}
+        for n, s in (("Home", 70), ("Work", 50), ("Cafe", 40))])
+    svc = ProvisioningService(Config(root=tmp_path / "box"), backend=be,
+                              settings_fn=lambda: dict(P.DEFAULTS))
+    svc.wifi._sleep = lambda s: None
+    sock = tmp_path / "p.sock"
+    t = threading.Thread(target=svc.run, args=(str(sock),), kwargs={"poll_interval": 0.05})
+    t.start()
+    try:
+        monkeypatch.setenv("SENTINEL_PROV_SOCKET", str(sock))
+        for _ in range(500):
+            if wifi_choice.state()["ok"]:
+                break
+            threading.Event().wait(0.01)
+        c = client(tmp_path, monkeypatch)
+        facts = Facts(c.cfg, sources=facts_wifi.SOURCES)
+
+        def panel():
+            facts.refresh("wifi")
+            return facts.model().wifi
+
+        def page(number=0):
+            for _ in range(500):
+                seen = c.get("/api/wifi").json()
+                if not seen["busy"] and (seen["change"] or {"id": 0})["id"] == number:
+                    return seen
+                threading.Event().wait(0.01)
+            raise AssertionError("no outcome")
+
+        def use(**fields):
+            return c.post("/api/wifi/use", data={"csrf": c.csrf, **fields}).json()
+
+        assert c.post("/api/wifi/look", data={"csrf": c.csrf}).json()["state"] == "looking"
+        assert [(n["ssid"], n["saved"]) for n in page()["networks"]] == [
+            ("Home", "u-home"), ("Work", "u-work"), ("Cafe", "")]
+        assert [n.name for n in panel().networks] == ["Home", "Work"]
+
+        assert use(uuid="u-work")["id"] == 1 and page(1)["change"]["result"] == "ok"
+        assert (panel().name, panel().change.ok, panel().change.number) == ("Work", True, 1)
+
+        be.join_results = [JoinResult(rc=4, reason="no", why="password")]
+        assert use(ssid="Cafe", password="plum-tea-otter")["id"] == 2
+        assert page(2)["change"]["result"] == "password" and not panel().change.ok
+        assert panel().name == "Work" and "plum-tea-otter" not in "".join(
+            p.read_text() for p in (tmp_path / "box").rglob("*.json"))
+
+        assert actions_pi.use_wifi("u-home", panel, wait_s=20, every_s=.02).ok
+        seen = page(3)
+        assert seen["now"]["ssid"] == "Home" and seen["change"]["result"] == "ok"
+        assert "not saved" in use(uuid="u-none")["error"]
+    finally:
+        svc.stop()
+        t.join(10)

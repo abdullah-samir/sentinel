@@ -100,6 +100,8 @@ class WifiBackend(net.NmcliBackend):
         except (OSError, subprocess.SubprocessError) as e:
             return JoinResult(rc=1, reason=f"cannot run nmcli ({type(e).__name__})")
         said = (out.stderr or out.stdout or "").strip().splitlines()
+        # below its error nmcli prints a hint where to read more
+        said = [ln for ln in said if ln.startswith("Error:")] or said
         return self._explain(JoinResult(rc=out.returncode, reason=said[-1] if said else ""),
                              ifname)
 

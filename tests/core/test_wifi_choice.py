@@ -251,6 +251,24 @@ def test_internet_that_takes_a_moment_counts(box):
     assert b.use(b.uuid("Work"))["result"] == "ok"
 
 
+def test_one_lost_answer_does_not_mean_there_was_no_internet_before(box):
+    """Else the box would stay on a network without internet, and be out of reach from afar."""
+    b = box({"Home": Wifi(), "Work": Wifi(wan=NEVER)})
+    real, asked = b.be.probe, []
+    b.be.probe = lambda ifn="": bool(asked.append(ifn) or len(asked) > 1 and real(ifn))
+    change = b.use(b.uuid("Work"))
+    assert (change["result"], change["back"]) == ("internet", True) and b.on() == "Home"
+
+
+def test_a_saved_network_without_internet_and_nothing_to_go_back_to(box):
+    b = box({"Dead": Wifi(wan=NEVER)}, saved=["Dead"], cable=Wifi())
+    b.nm.dev["wlan0"] = ""
+    b.nm.profiles[b.uuid("Dead")]["auto"] = False
+    change = b.use(b.uuid("Dead"))
+    assert (change["result"], change["back"]) == ("internet", None)
+    assert b.on() == "Dead" and "still on Dead" in change["words"]
+
+
 def test_going_back_fails(box):
     b = box({"Home": Wifi(), "Cafe": Wifi(wan=NEVER)}, saved=["Home"])
     real = b.be.join
@@ -528,6 +546,17 @@ def test_looking_with_the_setup_hotspot_on_the_adapter(setup_hotspot):
     assert b.look()["ok"] and set(b.names()) == {"Cafe", "New"} and b.nm.hotspot() == "wlan0"
 
 
+def test_a_look_that_is_refused_late_leaves_the_monitor_as_it_was(setup_hotspot, monkeypatch):
+    """The hotspot is not on loan then: a later link on its adapter is not to be cut for it."""
+    b = setup_hotspot({"Cafe": Wifi()})
+    assert b.svc.handle({"action": "wifi_look"})["ok"]
+    real = b.be.wifi_devices
+    b.be.wifi_devices = lambda: None
+    b.work()
+    b.be.wifi_devices = real
+    assert b.nm.hotspot() == "wlan0" and b.svc.monitor._lent == ""
+
+
 # ── cut off in the middle ──────────────────────────────────────────────────────
 class PowerCut(BaseException):
     pass
@@ -594,6 +623,20 @@ def test_a_damaged_state_file_is_an_empty_one(box):
         W.state_file(b.cfg).write_text(text)
         b.start()
         assert b.view()["looked_at"] is None and b.look()["ok"]
+
+
+@pytest.mark.parametrize("change", [5, "x", [1], {}, {"state": "trying"}, {"id": "1", "state": 3}])
+def test_a_damaged_change_does_not_stop_the_service(box, tmp_path, change):
+    """It would not start again, and with it the setup hotspot would be gone."""
+    b = box()
+    W.state_file(b.cfg).parent.mkdir(parents=True, exist_ok=True)
+    W.state_file(b.cfg).write_text(json.dumps(
+        {"looked_at": None, "networks": [], "change": change, "notes": {}}))
+    b.start()
+    b.svc._spawn = lambda fn, *a: fn(*a)
+    b.svc.stop()
+    b.svc.run(socket_path=str(tmp_path / "p.sock"))
+    assert b.view()["change"] is None and b.use(b.uuid("Work"))["result"] == "ok"
 
 
 def test_the_outcome_can_be_read_after_a_restart(box):

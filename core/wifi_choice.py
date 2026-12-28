@@ -131,6 +131,10 @@ class WifiChoice:
             kept = json.loads(state_file(config).read_text(encoding="utf-8"))
             self._looked_at, self._networks = kept["looked_at"], list(kept["networks"])
             self._change, self._notes = kept["change"], dict(kept["notes"])
+            if self._change is not None and not (
+                    type(self._change["id"]) is int and isinstance(self._change["state"], str)
+                    and {"to", "from", "since", "at", "words"} <= set(self._change)):
+                raise ValueError("not a change")
         except (OSError, ValueError, LookupError, TypeError):
             self._looked_at, self._networks, self._change, self._notes = None, [], None, {}
 
@@ -281,11 +285,11 @@ class WifiChoice:
     def look(self) -> None:
         """Look for networks. A link stays up meanwhile; the setup hotspot makes way if it is on
         this adapter, as it does for the setup page."""
-        row, why = self._adapter()
-        if why:
-            return
         hotspot = self.monitor.ap_active
         try:
+            row, why = self._adapter()
+            if why:
+                return
             if row["name"] == AP_CON_NAME:
                 self.backend.ap_down()
             found = self.backend.scan(row["ifname"])
@@ -360,7 +364,7 @@ class WifiChoice:
                 "ifname": ifname, "mac": iface_mod.stable_mac(ifname), "old": old,
                 "uuid": want["uuid"], "before": sorted(before),
                 "internet": not want.get("stay") and (
-                    here or (self.backend.probe(ifname) if old else self.backend.probe()))}
+                    here or self._online(ifname if old else ""))}
             with self._lock:
                 self._save()                     # before anything is touched, for recover()
             try:
@@ -387,6 +391,14 @@ class WifiChoice:
         finally:
             if ifname:
                 self._release(ifname)
+
+    def _online(self, ifname: str) -> bool:
+        """Is there internet before the change? One lost answer does not mean that there is
+        none: the box would then stay on a new network without internet, out of reach."""
+        if self.backend.probe(ifname):
+            return True
+        self._sleep(2)
+        return self.backend.probe(ifname)
 
     def _join(self, want: dict, ifname: str, here: bool) -> tuple[str, str]:
         """(result, words) of the attempt itself."""
@@ -446,7 +458,10 @@ class WifiChoice:
         if stayed:
             return None, f"The box stayed on {name}."
         if not old:
-            return None, ""
+            row = self._row(ifname)              # a saved network stays: better than none
+            on = row.get("uuid") and row["uuid"] == self._notes["uuid"] \
+                and row["state"].startswith("connected")
+            return None, f"The box is still on {self._change['to']}." if on else ""
         self._say("returning", f"Going back to {name}.")
         timeout = max(30, int(self._settings_fn().get("join_timeout", 30)))
         for attempt in range(RETURN_TRIES):

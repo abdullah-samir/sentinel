@@ -17,6 +17,8 @@ from tests.core.test_provisioning_scenarios import NEVER, PSK, FakeNm, Net
 
 EPOCH = 1_790_000_000           # the time of day when a story begins
 SECRETS = "Error: Connection activation failed: Secrets were required, but not provided."
+# nmcli says this below the error of "connection up"
+HINT = "Hint: use 'journalctl -xe NM_CONNECTION=u-1 + NM_DEVICE=wlan0' to get more details."
 
 
 @dataclass
@@ -51,7 +53,8 @@ class WifiNm(FakeNm):
         self.said = ""
         out = super().nmcli(args, timeout)
         if out.returncode and self.said:
-            out.stderr = f"Warning: something else.\n{self.said}\n"
+            hint = "" if "connect" in args else HINT + "\n"
+            out.stderr = f"Warning: something else.\n{self.said}\n{hint}"
         return out
 
     def settle(self):
