@@ -54,6 +54,7 @@ def old(pi):                                                             # noqa:
     pi.git("add", *ours)
     pi.git("commit", "-q", "--amend", "-m", "never pushed")
     _write(pi.repo / "data" / "state" / "updates" / "lists" / "Packages", "of today")
+    _write(pi.repo / "data" / "state" / "wifi_choice.json", "{}")
     _write(pi.repo / "data" / "logs" / "claude.log", "key sk-ant-" + "x1Y2" * 8)
     _write(pi.repo / "2026-01-31-120000-a-talk.txt", "TALK-WITH-CLAUDE")
     _write(pi.repo / "data" / "logs" / "shell.log", f"git push https://{TOKEN}@github.com/x")
@@ -137,7 +138,7 @@ def test_the_small_backup_has_what_nobody_can_download(old):
 
     # what is downloaded or compiled again, and what belongs to a package
     for gone in ("/tools/", "vuln.sqlite", "local-bin/cloudflared", "main.o", "mana.o",
-                 "50-packaged", "/state/updates/"):
+                 "50-packaged", "/state/updates/", "wifi_choice"):
         assert not [f for f in have if gone in f"/{f}" and not f.startswith("tunnel/")], gone
     # sign-ins, and what is nobody else's business
     text = "".join((top / f).read_text(errors="replace") for f in have if (top / f).is_file()

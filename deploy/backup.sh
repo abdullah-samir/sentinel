@@ -291,6 +291,7 @@ fi
 
 # ---------------------------------------------------------------------------- #
 sect "git-ignored files: run history, secrets, settings, state"
+SKIP="$SKIP|^data/state/wifi_choice\.json\$"          # which networks are in reach right now
 if [ "$FEEDS" -eq 0 ]; then
   SKIP="$SKIP|^data/state/(vuln\.sqlite|suricata-rules/|nuclei-templates|makers\.txt$|updates/)"
   left "the CVE, IDS and template data (sentinel feeds --update downloads it)"
