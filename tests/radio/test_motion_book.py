@@ -89,6 +89,32 @@ def test_rubbish_between_the_lines_disturbs_nobody(box):
     assert got["sum"]["measured"] == 60 and got["events"] == []
 
 
+@pytest.mark.parametrize("change", [
+    lambda raw: raw.replace(b'"s":60', b'"s":999'),               # more than it has
+    lambda raw: raw.replace(b'"s":60', b'"s":-60'),
+    lambda raw: raw[:raw.index(b'"sum"')] + b'"x":1}',
+    lambda raw: raw.replace(b'"sum":{', b'"sum":[{')])
+def test_a_wrong_sum_is_never_believed(box, change):
+    """The sums at the end of a line save the unpacking; they decide nothing."""
+    note(box, NOON, rows(60))
+    path = book.days(box)[0][1]
+    raw = path.read_bytes()
+    assert b'"s":60' in raw and book.overview(box, NOON, NOON + 120, 2)["slots"] == "s-"
+    path.write_bytes(change(raw))
+    assert book.overview(box, NOON, NOON + 120, 2)["slots"] in ("s-", "--")
+    n = book.collect(box, NOON, NOON + 120)["parts"]
+    assert sum(len(x["rows"]) for x in n) in (0, 60)
+
+
+def test_two_lines_that_ran_into_each_other_are_no_seconds(box):
+    note(box, NOON, rows(120))
+    path = book.days(box)[0][1]
+    first, second = [x for x in path.read_bytes().splitlines() if b'"rows"' in x]
+    path.write_bytes(first[:120] + second + b"\n")
+    assert book.overview(box, NOON, NOON + 120, 2)["slots"] == "--"
+    assert not book.noted(box, NOON, NOON + 120)
+
+
 def put(box, at, seconds):
     """A line that the box itself would never write."""
     line = book.rows_line(int(at), "a1b2c3", ["router", "d1", "d2", "d3"], [])

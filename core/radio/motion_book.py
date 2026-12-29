@@ -69,8 +69,11 @@ _DAY_FILE = re.compile(r"day-([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl")
 _RUN = re.compile(r"[0-9a-f]{6}")
 _KEY = re.compile(r"[a-z]{1,10}[0-9]{0,8}")
 _LETTERS = re.compile(r"[0-9A-Za-z-]*")
-# How every line of ours begins; enough to pass over the minutes that nobody asks for.
+# How a line of seconds begins and ends. Nearly all lines are such ones, and for most questions
+# these two pieces are enough: a week is read four times as fast without the rest.
 _ROWS = re.compile(rb'\{"k":"rows","at":([0-9]{1,10}),"run":"[0-9a-f]{6}","n":([0-9]{1,3}),')
+_SUM = re.compile(rb'"sum":\{"s":([0-9]{1,3}),"m":([0-9]{1,3}),"M":([0-9]{1,3}),"p":([0-9]{1,3}),'
+                  rb'"o":([0-9]{1,3})\}(?:,"(?:g|was)":[0-9.]{1,20})*\}')
 _ADDRESS = re.compile(r"(?:[0-9A-Fa-f]{2}:){2,}[0-9A-Fa-f]{2}|(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}"
                       r"|(?<![0-9A-Za-z])[0-9A-Fa-f]{12}(?![0-9A-Za-z])"
                       r"|(?<![0-9])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
@@ -348,7 +351,8 @@ class _Noted:
     offs: List[dict] = field(default_factory=list)
     maps: Dict[str, List[Tuple[float, List[dict]]]] = field(default_factory=dict)      # by run
     events: List[dict] = field(default_factory=list)   # the oldest first
-    rows: List[dict] = field(default_factory=list)     # lines that are still packed, in order
+    # The lines of seconds in their order, still packed: first second, how many, the line.
+    rows: List[Tuple[int, int, bytes]] = field(default_factory=list)
 
     def points(self, run: str, at: float) -> List[dict]:
         """The devices as they stood then; before the first picture as on that one."""
@@ -357,11 +361,13 @@ class _Noted:
             return []
         return maps[max(0, bisect_right([m[0] for m in maps], at) - 1)][1]
 
-    def seconds(self) -> Iterator[Tuple[dict, List[str], List[list]]]:
-        """``(line, its keys, its rows)``, one after the other, checked."""
-        for line in self.rows:
-            keys = _keys(line.get("keys"))
-            yield line, keys, _sound(_unpacked(line), keys)
+    def seconds(self) -> Iterator[Tuple[str, int, List[str], List[list]]]:
+        """``(run, first second, keys, rows)`` of one line after the other, checked."""
+        for at, n, raw in self.rows:
+            line = _parse(raw)
+            if line:
+                keys = _keys(line.get("keys"))
+                yield line["run"], at, keys, _sound(_unpacked(line)[:n], keys)
 
 
 def _noted(config, start: float, end: float, rows: bool = True) -> _Noted:
@@ -374,18 +380,17 @@ def _noted(config, start: float, end: float, rows: bool = True) -> _Noted:
             continue                                   # then, and a picture may be of then
         for raw in _raw(path):
             head = _ROWS.match(raw)
-            if head and (not rows or int(head[1]) >= end or int(head[1]) + int(head[2]) <= start):
+            if head:
+                at, n = int(head[1]), int(head[2])
+                if rows and n <= _ROWS_MAX and at < min(end, _LATEST) and at + n > start:
+                    out.rows.append((at, n, raw))
                 continue
             got = _parse(raw)
             at = _time(got.get("at")) if got else None
             if at is None:
                 continue
             kind, run = got["k"], got["run"]
-            if kind == "rows":
-                n = whole(got.get("n"), 1, _ROWS_MAX)
-                if rows and n and at < end and at + n > start:
-                    out.rows.append({**got, "at": int(at), "n": n})
-            elif kind == "event":
+            if kind == "event":
                 event = _event(got)
                 if event:
                     events[run, at] = {**event, "run": run}
@@ -400,8 +405,9 @@ def _noted(config, start: float, end: float, rows: bool = True) -> _Noted:
                 out.offs.append({"at": at, "run": run, "why": why if why in WHYS else ""})
     for maps in out.maps.values():
         maps.sort(key=lambda m: m[0])
-    for some in (out.ons, out.offs, out.rows):
-        some.sort(key=lambda x: x["at"])
+    out.ons.sort(key=lambda x: x["at"])
+    out.offs.sort(key=lambda x: x["at"])
+    out.rows.sort(key=lambda x: x[0])
     out.events = sorted((e for e in events.values() if e["at"] < end
                          and e["at"] + e["lasts"] > start), key=lambda e: e["at"])
     return out
@@ -456,7 +462,7 @@ def _unpacked(line: Mapping[str, Any]) -> List[Any]:
         rows = json.loads(zlib.decompressobj().decompress(packed, _ROWS_BYTES))
     except (TypeError, ValueError, binascii.Error, zlib.error, RecursionError):
         return []
-    return rows[:line["n"]] if isinstance(rows, list) else []
+    return rows if isinstance(rows, list) else []
 
 
 def _state(row: Any) -> str:
@@ -501,9 +507,8 @@ def noted(config, start: float, end: float) -> bool:
         for raw in reversed(_raw(path)):
             head = _ROWS.match(raw)
             if head and int(head[1]) < end and int(head[1]) + int(head[2]) > start:
-                got = _parse(raw)
-                n = _sums(got) if got else None
-                if n and n["s"] + n["m"] + n[MUCH]:
+                n = _sums(raw)
+                if n and n[0] + n[1] + n[2]:
                     return True
     return False
 
@@ -525,12 +530,12 @@ def kept(config) -> Dict[str, Any]:
             "bytes": sum(size for *_, size in there)}
 
 
-def _sums(line: Mapping[str, Any]) -> Optional[Dict[str, int]]:
-    """How many seconds of a line had which state. ``o``: not judged."""
-    got = line.get("sum")
-    n = {k: whole(got.get(k), 0, _ROWS_MAX) for k in ("s", "m", MUCH, "p", "o")} \
-        if isinstance(got, dict) else {}
-    return n if n and None not in n.values() else None
+def _sums(raw: bytes) -> Optional[Tuple[int, ...]]:
+    """How many seconds of a line were still, moving, moving much, paused, and not judged. None
+    when the line is not whole, or when that is not as many as it has."""
+    head, n = _ROWS.match(raw), _SUM.fullmatch(raw, max(0, raw.rfind(b'"sum"')))
+    sums = tuple(map(int, n.groups())) if n and raw.count(b'"k":') == 1 else ()
+    return sums if head and sums and sum(sums) == int(head[2]) else None
 
 
 # --------------------------------------------------------------------------- looking back
@@ -543,20 +548,17 @@ def overview(config, start: float, end: float, slots: int) -> Dict[str, Any]:
     wide = (end - start) / slots
     count = [[0, 0, 0, 0] for _ in range(slots)]       # still, moving, much, not judged
     done = start
-    for line in _noted(config, start, end).rows:
-        a, b = max(line["at"], done), min(line["at"] + line["n"], end)
+    for at, n, raw in _noted(config, start, end).rows:
+        a, b = max(at, done), min(at + n, end)
         if a >= b:
             continue
         done = b
-        here, n = int((a - start) / wide), _sums(line)
-        if n and b - a == line["n"] and int((b - 1 - start) / wide) == here:
-            slot = count[here]
-            slot[0] += n["s"]
-            slot[1] += n["m"]
-            slot[2] += n[MUCH]
-            slot[3] += n["p"] + n["o"]
+        here, sums = int((a - start) / wide), _sums(raw)
+        if sums and b - a == n and int((b - 1 - start) / wide) == here:
+            for i, value in enumerate((*sums[:3], sums[3] + sums[4])):
+                count[here][i] += value
             continue
-        states = "".join(map(_state, _unpacked(line)))[a - line["at"]:b - line["at"]]
+        states = "".join(map(_state, _unpacked(_parse(raw) or {})))[a - at:b - at]
         while states:
             here = int((a - start) / wide)
             size = max(1, math.ceil(start + (here + 1) * wide - a))
@@ -613,21 +615,20 @@ def recent(config, net: str, now: float) -> Dict[str, Any]:
     got = _noted(config, now - KEPT, now + 1)
     day = _noted(config, now - DAY, now + 1, rows=False)
     here = {on["run"] for on in day.ons if net and on["net"] == net}
-    got.rows = [line for line in got.rows if line["run"] in here]
-    lines = list(got.seconds())
+    lines = [line for line in got.seconds() if line[0] in here]
     events_ = [e for e in day.events if e["run"] in here][-EVENTS:]
     keys = _OneKeys(day.maps)
-    for line, its, _ in reversed(lines):               # the newest run keeps its keys
+    for run, _, its, _ in reversed(lines):             # the newest run keeps its keys
         for key in its:
-            keys.of(line["run"], key)
+            keys.of(run, key)
     rows: List[Tuple[int, list]] = []
-    for line, its, seconds in lines:
-        names = [keys.of(line["run"], k) for k in its]
-        for at, row in enumerate(seconds, line["at"]):
+    for run, first, its, seconds in lines:
+        names = [keys.of(run, k) for k in its]
+        for at, row in enumerate(seconds, first):
             if at < now - KEPT or rows and at <= rows[-1][0]:
                 continue
             told = dict(zip(names, row[1]))
-            more = row[2:4] + [[keys.of(line["run"], k) for k in row[4]]] if len(row) > 2 else []
+            more = row[2:4] + [[keys.of(run, k) for k in row[4]]] if len(row) > 2 else []
             rows.append((at, [row[0], "".join(told.get(k, HOLE) for k in keys.all).rstrip(HOLE),
                               *more]))
     out = [{**{k: e[k] for k in ("at", "lasts", "much", "speed")},
@@ -668,18 +669,17 @@ def collect(config, start: float, end: float) -> Dict[str, Any]:
     parts: List[Dict[str, Any]] = []
     holes: List[Tuple[int, int, bool]] = []            # from, to, did another run begin?
     done, run = start, ""
-    for line, keys, rows in got.seconds():
-        cuts = [line["at"], *(math.ceil(at) for at, _ in got.maps.get(line["run"], ())
-                              if line["at"] < at < line["at"] + len(rows)), line["at"] + len(rows)]
+    for its, first, keys, rows in got.seconds():
+        cuts = [first, *(math.ceil(at) for at, _ in got.maps.get(its, ())
+                         if first < at < first + len(rows)), first + len(rows)]
         for a, b in zip(cuts, cuts[1:]):
             a, b = max(a, done), min(b, end)
             if a >= b:
                 continue
             if run and a - done > GAP:
-                holes.append((done, a, line["run"] != run))
-            _join(parts, a, keys, _public(got.points(line["run"], a)),
-                  rows[a - line["at"]:b - line["at"]])
-            done, run = b, line["run"]
+                holes.append((done, a, its != run))
+            _join(parts, a, keys, _public(got.points(its, a)), rows[a - first:b - first])
+            done, run = b, its
     wifi = [on["wifi"] for on in got.ons if on["at"] < end and on["wifi"]]
     return {"v": VERSION, "id": "", "name": "", "from": start, "to": end, "made": 0,
             "zone": time.localtime(start).tm_gmtoff, "wifi": wifi[-1] if wifi else "",
