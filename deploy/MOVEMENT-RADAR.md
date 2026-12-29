@@ -32,8 +32,8 @@ It stays on until you switch it off, and it never starts by itself. A scan, *Fin
 test* only pause it, and so does a restart of the sensor board. While the board measures waves, the chip's
 own Wi-Fi falls now and then; why is not known. The radar then goes on by itself, however often that
 happens: it listens again after some seconds and learns the lines anew, as after switching on, which
-takes about half a minute more. (Measured on 29 December 2026 with the real board: 8 seconds until it
-measured again, 40 until it answered.) After such a fall the addition on the board would refuse to measure
+takes about half a minute more. (Measured on 29 December 2026 with the real board: 7 and 8 seconds until
+it measured again, 26 and 40 until it answered.) After such a fall the addition on the board would refuse to measure
 for a minute, ten minutes or an hour. The box ends that by pressing the board's reset over the cable, the
 same way as a tool that writes a program to it.
 
