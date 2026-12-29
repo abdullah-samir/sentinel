@@ -247,9 +247,7 @@ def _shift(config, run: str, by: List[int]) -> None:
             return None
         if any((got["k"], at, g) in moved for g in range(done + 1, len(by) + 1)):
             return day_of(later), None
-        head = {"k": got["k"], "at": later}
-        return day_of(later), files.dumps({**head, **{k: v for k, v in got.items() if k not in head},
-                                           "g": len(by), "was": at})
+        return day_of(later), files.dumps({**got, "at": later, "g": len(by), "was": at})
     whole_new: Dict[str, List[bytes]] = {}             # what each day has in the end ...
     first: Dict[str, List[bytes]] = {}                 # ... and before the old lines go
     for day, lines in there.items():
@@ -816,7 +814,8 @@ def _about(config, id_: str) -> Dict[str, Any]:
     start = int(made if start is None else start)
     end = _time(got.get("to"))
     return {"name": protocol.text(got.get("name"), NAME_MAX), "from": start,
-            "to": max(start, int(start if end is None else end)), "made": _time(got.get("made")) or made,
+            "to": max(start, int(start if end is None else end)),
+            "made": _time(got.get("made")) or made,
             **{k: whole(got.get(k), 0, 10 ** 6) or 0 for k in ("events", "measured", "moving")}}
 
 
