@@ -123,7 +123,7 @@ def test_the_headline(config):
     v = view.view(config, BOOK)
     assert v["level"] == "bad" and v["headline"].endswith(
         "Hall lamp tried to sign in at the false FTP login")
-    running(config, since=NOW)
+    running(config, since=time.time())
     assert view.view(config)["headline"] == "It has begun to listen"
 
 

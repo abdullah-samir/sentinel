@@ -122,6 +122,18 @@ TYPE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "fix": "Check whether the second access point is yours (a repeater or mesh node). If "
                "not, locate it, warn users, and use WPA3 or 802.1X with certificate checks.",
         "risk": "A copy of your network name can lure clients and capture their traffic."},
+    # --- what the Tripwire (core/tripwire) reports; each case brings its own advice.
+    "tripwire_login": {
+        "fix": "Find out whose device it is and who used it. If nobody can explain it, take it "
+               "off the Wi-Fi, then update it or set it back to how it was when new.",
+        "risk": "Somebody at this device, or a program on it, wanted to get into another one."},
+    "tripwire_search": {
+        "fix": "If it was you, or an app you use, say so on the page Tripwire. If not, look at "
+               "the device, and scan it.",
+        "risk": "Whoever has just got into a network first looks for what else is there."},
+    "tripwire_touch": {
+        "fix": "Nothing to do if it stays with one touch.",
+        "risk": "Nothing in a home needs a false door, but a single touch is often a mistake."},
     # --- what the radio features (core/radio) report. The radio guard brings its own advice.
     "radio_new_device": {
         "fix": "Compare the address with the labels of your devices. If nobody knows it, change "

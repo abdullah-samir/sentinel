@@ -75,7 +75,8 @@ _EVENT_MODULES = frozenset({"blue.ids_monitor", "blue.passive_intel",
                             # the radio features: what was on the air at that time
                             "blue.radio_guard", "blue.roll_call", "blue.side_doors",
                             "blue.ear_check", "blue.jam_check", "blue.reach_test",
-                            "ml.air_recogniser"})
+                            "ml.air_recogniser",
+                            "blue.tripwire"})             # what devices did at that time
 _PASSIVE_SOURCES = frozenset({"passive_intel", "ids_monitor", "kismet", "capture"})
 _RECON = "red.recon_nmap"
 _MATCHER = "blue.vuln_match"

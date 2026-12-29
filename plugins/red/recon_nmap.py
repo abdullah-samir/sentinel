@@ -74,6 +74,7 @@ from core.oui import is_small_device, maker_for
 from core.radio import link
 from core.registry import register
 from core.schema import Severity, run_networks
+from core.tripwire.view import own_doors
 
 log = logging.getLogger("sentinel.red.recon_nmap")
 
@@ -4094,7 +4095,10 @@ class ReconNmap(Module):
         vulns: List[tuple] = []                # (script, port, proto, output) with a verdict
         undone: List[tuple] = []               # vulnerability checks that could not look
         responsive_port = False
-        seen: set = set()                      # (proto, port) already ingested
+        # The false doors of the Tripwire are no services of this box: they count as seen.
+        ip, doors = own_doors(ctx.config)
+        false = doors if host == ip else {}
+        seen: set = {("tcp", port) for port in false}      # (proto, port) already ingested
 
         def _heard(sid: str, output, port: Optional[int] = None, proto: str = "tcp") -> None:
             out = str(output or "")
@@ -4158,7 +4162,7 @@ class ReconNmap(Module):
 
         # host-level NSE scripts (e.g. smb-os-discovery, nbstat) when scripts ran
         for hs in (data.get("hostscript") or []):
-            if isinstance(hs, dict) and hs.get("id"):
+            if isinstance(hs, dict) and hs.get("id") and not false:
                 _heard(hs["id"], hs.get("output", ""))
 
         responded = (responsive_port or there or bool(hostname) or bool(os_guess)
