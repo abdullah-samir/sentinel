@@ -4,7 +4,7 @@
 A case is a plain dict, as it is stored and shown::
 
     {"id", "mac", "ip", "first", "last",      who, and from when to when (time of day)
-     "level": 1 | 2 | 3,                      see level()
+     "level": 1 | 2 | 3, "rose",              see level(), and when it became that
      "doors": {door: {"n", "spoke", "name", "password", "with"}},
      "asked": {"n", "s"}, "ports": {"n", "s"},  addresses of the network, ports of this box
      "steps": [{"at", "last", "do", "door", "n", "s"}],
@@ -70,6 +70,7 @@ def clean(data: Any) -> Optional[dict]:
         return None
     out = _new(data["id"], first, _ip(data.get("ip")), mac_key(data.get("mac")))
     out["last"] = max(first, last)
+    out["rose"] = min(out["last"], max(first, number(data.get("rose"), first)))
     for key, d in data["doors"].items() if isinstance(data.get("doors"), dict) else ():
         if key in DOORS and isinstance(d, dict):
             out["doors"][key] = {"n": _count(d.get("n")), **{k: d.get(k) is True for k in (
@@ -102,6 +103,7 @@ def _ip(value: Any) -> str:
 
 def _new(id_: str, wall: float, ip: str, mac: str) -> dict:
     return {"id": id_, "mac": mac, "ip": ip, "first": wall, "last": wall, "level": NOTE,
+            "rose": wall,
             "doors": {}, "asked": None, "ports": None, "steps": [],
             "usual": False, "test": False, "crowd": 0, "over": False}
 
@@ -243,13 +245,17 @@ class Book:
     def _note(self, case: dict, t: float, wall: float) -> None:
         self._t[case["id"]] = t
         case["last"] = max(wall, case["last"])
-        case["level"] = level(case)
+        was, case["level"] = case["level"], level(case)
+        if case["level"] > was:
+            case["rose"] = wall
         self._changed[case["id"]] = case
 
     # --- for the service ------------------------------------------------------
     def tick(self, t: float) -> None:
-        """What has been quiet for long enough is over."""
-        for id_ in [i for i, at in self._t.items() if t - at > limits.GAP]:
+        """What has been quiet for long enough is over, and so is what has gone on for a day:
+        whoever never stops is a new case each day."""
+        for id_ in [i for i, at in self._t.items() if t - at > limits.GAP or
+                    self.open[i]["last"] - self.open[i]["first"] > limits.DAY]:
             case = self.open.pop(id_)
             del self._t[id_]
             case["over"] = True
@@ -273,8 +279,8 @@ class Book:
     def shift(self, by: float) -> None:
         """The clock was set while cases go on: their times move with it."""
         for case in self.open.values():
-            case["first"] += by
-            case["last"] += by
+            for key in ("first", "last", "rose"):
+                case[key] += by
             for s in case["steps"]:
                 s["at"] += by
                 s["last"] += by

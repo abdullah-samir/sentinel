@@ -253,11 +253,12 @@ def run_alerts(ctx) -> None:
 
 
 def send_event(cfg, title: str, detail: str, items: List[dict],
-               only: Iterable[str] = ("webhook", "email")) -> Dict[str, str]:
+               only: Iterable[str] = ("webhook", "email"),
+               workflow: str = "radio") -> Dict[str, str]:
     """Send one message that belongs to no run, on every channel that is set up (of ``only``).
     ``{channel: ""}``, or why it failed, in words without a secret. ``items`` as in the message
     of a run: kind, severity, target, title. Never raises."""
-    payload = {"source": "sentinel", "run_id": "", "workflow": "radio", "target": "", "grade": "",
+    payload = {"source": "sentinel", "run_id": "", "workflow": workflow, "target": "", "grade": "",
                "alert_count": len(items), "conditions": sorted({i["kind"] for i in items}),
                "items": items}
     out: Dict[str, str] = {}
