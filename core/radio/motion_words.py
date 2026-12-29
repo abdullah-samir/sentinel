@@ -44,7 +44,7 @@ PAUSED = {
     "board": ("The board is silent", "The radar goes on by itself when the sensor board speaks "
               "again."),
     "restart": ("The board restarted", "The radar goes on by itself. It listens again in some seconds, "
-                "and about 20 seconds later it answers."),
+                "and about half a minute later it answers."),
     "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by "
                 "itself afterwards."),
 }

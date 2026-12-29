@@ -17,7 +17,8 @@ It needs no preparation and no certain network: a person switches it on, and wha
 joins by itself. What would give more is said in one sentence, the ``hint``. It stays on until it is
 switched off; a scan or a walk with the box only pauses it, and so does a restart of the board (the
 chip's own Wi-Fi falls now and then while waves are measured): some seconds later it listens
-again, and as after switching on it learns the lines for about 20 seconds. It never starts by itself.
+again, and as after switching on it learns the lines for about half a minute. It never starts by
+itself.
 Everything of a run is in memory only, and no event is raised. Only the examples of "Teach" are
 kept, as numbers without a time, and which lines somebody has chosen.
 """
@@ -476,8 +477,9 @@ class MotionPart(Part):
         """Why it cannot listen now, a key of PAUSED, "" when it can."""
         if self.box.scanning():
             return "scan"
-        if self.missing(addition=True) or self._fallen():
-            return "restart" if self.run and self.run.back and self.box.board.talking else "board"
+        back, board = self.run is not None and self.run.back, self.box.board
+        if self.missing(addition=True) or self._fallen() or back and not board.addition.on:
+            return "restart" if back and board.talking else "board"
         return "carried" if self._carried() else ""
 
     # --- while it runs ----------------------------------------------------------

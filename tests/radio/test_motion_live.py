@@ -270,6 +270,18 @@ def test_after_a_restart_of_the_board_it_goes_on_and_knows_its_lines(fitted):
     assert set(after) == set(before) and all(abs(after[k] - before[k]) < before[k] for k in before)
 
 
+def test_until_it_measures_again_it_says_that_the_board_restarted(fitted):
+    """The addition speaks first after a restart, so nothing seems to be missing."""
+    board = fitted.board
+    board.on, board.began, board.motion = False, board.now, ""
+    board._due.update(status=board.now + 30, heartbeat=board.now + 5, alarm=board.now + 5)
+    board._status()
+    fitted.run(1)
+    assert (now(fitted), view(fitted)["headline"]) == ("paused", "The board restarted")
+    fitted.run(9)
+    assert now(fitted) in ("begins", "unsure", "still") and part(fitted).run.back is False
+
+
 def test_when_the_board_refuses_after_a_fall_it_is_started_again_over_the_cable(fitted):
     """On 28 December 2026 it had fallen three times by half past five, and stayed off all day."""
     run = part(fitted).run
