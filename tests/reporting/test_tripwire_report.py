@@ -24,7 +24,7 @@ def test_a_case_stands_in_the_report_and_is_escaped():
     assert "<b>camera" not in html
     for said in ("21 cases since", "tried to sign in at the false camera page",
                  "It tries to get in", "20 more are not shown here", "192.0.2.77",
-                 "2 more cases of what you have called all right"):
+                 "Not listed: 2 cases that you have called all right"):
         assert said in html and said in text
 
 

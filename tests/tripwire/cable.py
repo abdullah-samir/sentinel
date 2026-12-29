@@ -64,7 +64,7 @@ async def main(root: str) -> dict:
     real = socket.create_server((BOX, 9100))            # a real service of the box
     service = Service(config)
     task = asyncio.create_task(service.run())
-    while "open" not in service.doors.state.values():
+    while list(service.doors.state.values()).count("open") < 5:
         await asyncio.sleep(.05)
     out["doors"], out["why"] = dict(service.doors.state), service._ear_why
 

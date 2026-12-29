@@ -14,7 +14,7 @@ Group=sentinel
 WorkingDirectory=/home/sentinel/sentinel
 # No EnvironmentFile: the one of the dashboard holds secrets, and this needs none of them.
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStartPre=+/usr/bin/install -d -o sentinel -g sentinel /home/sentinel/sentinel/data/state/tripwire
+ExecStartPre=+/usr/bin/setpriv --reuid=sentinel --regid=sentinel --clear-groups /usr/bin/mkdir -p /home/sentinel/sentinel/data/state/tripwire
 ExecStart=/home/sentinel/sentinel/venv/bin/python -m core.tripwire
 Restart=on-failure
 RestartSec=5

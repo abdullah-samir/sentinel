@@ -72,7 +72,8 @@ def did(case: dict) -> str:
     searched = "searched the network" if asked and not case["usual"] else \
         "looked at the doors of this box" if ports else ""
     if typed:
-        return (f"{searched} and then " if searched else "") + f"tried to sign in at {_doors(typed)}"
+        return (f"{searched} and then " if searched else "") + \
+            f"tried to sign in at {_doors(typed)}"
     if searched and spoke:
         return f"{searched} and then tried {_doors(spoke)}"
     if asked and (not case["usual"] or not doors):
@@ -150,27 +151,28 @@ def means(case: dict, router: bool = False) -> str:
         return ("Somebody floods the box with invented addresses, or a program has gone wild. The "
                 "single visitors are not listed.")
     if any(d["name"] or d["password"] for d in doors):
-        out = ("Somebody at this device, or a program on it, wanted to get in. What was typed is not "
-               "kept. If you, or a guest, did it out of curiosity, nothing has happened: there is "
-               "nothing behind the door. If nobody did it, a harmful program may be on the device.")
+        out = ("Somebody at this device, or a program on it, wanted to get in. What was typed is "
+               "not kept. If you, or a guest, did it out of curiosity, nothing has happened: there "
+               "is nothing behind the door. If nobody did it, a harmful program may be on the "
+               "device.")
     elif case["level"] == TRIES:
         out = ("First a search, then a look behind a door: scan programs work like this, some apps "
                "that look for devices, and harmful programs that spread by themselves.")
     elif case["usual"] and not case["doors"]:
-        out = ("It asked for more addresses than most devices do. This is its first day here, so it "
-               "is not known yet whether it always does so. Routers and smart home hubs do.")
+        out = ("It asked for more addresses than most devices do. This is its first day here, so "
+               "it is not known yet whether it always does so. Routers and smart home hubs do.")
     elif case["asked"]:
-        out = ("It looked for all devices of the network. Apps that find printers, lamps and TVs do "
-               "so, and smart home hubs. Somebody who has just got into a network does it too.")
+        out = ("It looked for all devices of the network. Apps that find printers, lamps and TVs "
+               "do so, and smart home hubs. Somebody who has just got into a network does it too.")
         if router:
-            out += (" This one is your router: it asks for every device by itself, above all after a "
-                    "restart.")
+            out += (" This one is your router: it asks for every device by itself, above all after "
+                    "a restart.")
     elif case["level"] == SEARCHES:
         out = ("It tried which services this box offers. Scan programs do so, and some apps that "
                "look for devices.")
     else:
-        out = ("Nothing in a home needs this door. A single touch is often a mistake, or an app that "
-               "looks for devices, so it is only noted.")
+        out = ("Nothing in a home needs this door. A single touch is often a mistake, or an app "
+               "that looks for devices, so it is only noted.")
     if any(d["with"] == "nmap" for d in doors):
         out += " It calls itself Nmap, a well-known scan program."
     return out
@@ -188,8 +190,9 @@ def todo(case: dict, known: bool) -> List[str]:
         out = [whose, "If nobody can explain it, look at the device's page, and scan the device."]
     else:
         out = ["Find out whose device it is. The list of devices in your router can help."]
-    return out + ["If it stays unexplained, take it off the Wi-Fi: block it in the router, or change "
-                  "the Wi-Fi password. Then update it, or set it back to how it was when new."]
+    return out + ["If it stays unexplained, take it off the Wi-Fi: block it in the router, or "
+                  "change the Wi-Fi password. Then update it, or set it back to how it was "
+                  "when new."]
 
 
 def allowed(what: str) -> str:

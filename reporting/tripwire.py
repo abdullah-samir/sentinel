@@ -11,8 +11,8 @@ from core.radio.files import number
 from core.tripwire import words
 
 COLUMNS = ["When", "Device", "What it did", "How serious"]
-NOT_ALL = ("It hears only what reaches this box. A quiet attack on one other device, or one through "
-           "the internet, stays unheard, and no case is no proof that nobody was there.")
+NOT_ALL = ("It hears only what reaches this box. A quiet attack on one other device, or one "
+           "through the internet, stays unheard, and no case is no proof that nobody was there.")
 
 
 def view(run: dict) -> Optional[dict]:
@@ -37,7 +37,7 @@ def view(run: dict) -> Optional[dict]:
         "columns": COLUMNS if rows else [], "rows": [_row(c) for c in rows],
         "more": max(0, total - len(rows)),
         "notes": [n for n in (
-            f"{words.many(expected, 'more case')} of what you have called all right."
+            f"Not listed: {words.many(expected, 'case')} that you have called all right."
             if expected else "", NOT_ALL) if n]}
 
 
