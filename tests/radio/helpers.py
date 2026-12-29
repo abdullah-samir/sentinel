@@ -179,6 +179,9 @@ class _Bridge:
             self.lab.board.restart()
         return self.lab.plugged
 
+    def silent_for(self) -> float:
+        return self.lab.steady - self.lab.heard if self.lab.plugged else 0.0
+
     def ask(self, command: str, done: Callable) -> bool:
         if not self.lab.plugged or self.lab.board.silent:
             return False
@@ -196,7 +199,7 @@ class Lab:
         """``parts``: the features to run, all of them when none is named. ``simple``: may the
         board's simple score help the radar out? Most invented places have no raw waves."""
         self.time = START
-        self.steady = 100.0                    # the clock that nobody sets
+        self.steady = self.heard = 100.0       # the clock that nobody sets; when a line came last
         self.config = config or Config(root=root)
         if simple and (not parts or any(p.key == "motion" for p in parts)):
             settings.save(self.config, radar_simple=True)
@@ -268,13 +271,14 @@ class Lab:
         lines = self.board.until(self.board.now + passed, passed)
         for _at, frame in lines if self.plugged else ():
             self.engine.feed(frame)
+            self.heard = until
         due = [q for q in self.questions if q[0] <= until + 1e-9]
         self.questions = [q for q in self.questions if q not in due]
         for at, command, done, frame in due:
             if frame is None and not self.board.silent:        # the board has done it ...
                 self.board.command(command)
-                (_at, frame), = self.board.until(self.board.now)
-                if command.startswith("scan"):                 # ... and now its line travels
+                frame = next((f for _at, f in self.board.until(self.board.now)), None)
+                if frame and command.startswith("scan"):       # ... and now its line travels
                     size = len(json.dumps(frame, separators=(",", ":"))) + self.board.ballast
                     at += .006 + size / sim.LINE               # as measured on the real board
                     self.questions.append((at, command, done, frame))

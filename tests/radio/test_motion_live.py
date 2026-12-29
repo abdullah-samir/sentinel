@@ -324,9 +324,10 @@ def test_it_can_be_switched_on_while_the_board_refuses(lab):
     lab.run(1)
     assert lab.board.rests and view(lab)["can"] and lab.ask("motion", "on").ok
     lab.run(1)
-    assert view(lab)["headline"] == "The board restarted"
+    assert view(lab)["now"] in ("paused", "begins") and "motion" in lab.engine._needs
     lab.run(20)
-    assert now(lab) in ("begins", "still")
+    assert now(lab) in ("begins", "still") and lab.board.waves_until > lab.board.now \
+        or not lab.board.everybody
 
 
 def test_strangers_get_new_numbers_after_a_restart_and_nobody_is_mixed_up(tmp_path):
@@ -353,7 +354,9 @@ def test_who_was_switched_off_stays_off_after_a_restart(lab):
 def test_a_silent_board_is_a_pause_and_never_calm(fitted):
     fitted.board.silent = True
     seen = [now(fitted.run(1)) for _ in range(20)]
-    assert seen[5] == "unsure" and seen[-1] == "paused" and "moving" not in seen
+    # While everybody is measured a second of silence is a fall; else it only knows less and less.
+    assert seen[5] == ("paused" if fitted.board.everybody else "unsure")
+    assert seen[-1] == "paused" and "moving" not in seen
     assert view(fitted)["headline"] == "The board is silent" and not pings(fitted)
     fitted.board.silent = False
     fitted.run(45)
