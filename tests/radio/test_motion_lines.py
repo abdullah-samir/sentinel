@@ -88,7 +88,7 @@ def test_who_is_silent_for_ten_minutes_leaves_but_never_the_router():
     gone = all_.leave(LEAVE_S + 1)
     assert len(gone) == 1 and {x.name for x in all_.all.values()} == {"Router", "laptop"}
     all_.who(Who((Sender(1, LAMP, 0, True),)), BOOK, HOME, {}, LEAVE_S + 2)
-    assert all_.with_number(1).name == "lamp" and all_.with_number(1).key not in gone
+    assert all_.with_number(1).name == "lamp" and [all_.with_number(1).key] == gone, "it is him"
 
 
 def test_what_is_carried_about_is_a_dot_and_what_keeps_its_strength_a_line():

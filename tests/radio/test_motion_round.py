@@ -182,14 +182,14 @@ def test_it_goes_on_by_itself_afterwards(flat):
 
 
 def test_it_can_be_stopped_and_what_was_known_is_kept(flat):
-    before = dict(flat.engine.parts["motion"].directions.angles)
+    before = dict(flat.engine.parts["motion"].place.directions.angles)
     assert flat.ask("motion", "round").ok
     flat.run(20)
     assert flat.view("motion")["headline"] == "Look round"
     assert flat.ask("motion", "round_stop").ok
     flat.run(1)
     assert flat.view("motion")["round"]["step"] == "failed"
-    assert flat.engine.parts["motion"].directions.angles == before
+    assert flat.engine.parts["motion"].place.directions.angles == before
     flat.run(125)
     assert flat.view("motion")["round"] is None
 

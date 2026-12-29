@@ -160,17 +160,16 @@ measured spots count.
 
 ### Movement radar
 
-An experiment. A moving body changes the shape of the radio waves from the devices around. The board measures
-that for everybody on its channel: every device is a line from the box, and where lines tremble, something
-moves. Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over
-whose lines. It stays on until you switch it off; a scan pauses it, and after a restart it goes on by itself
-with what it had learned. The newest addition also finds who keeps still, by his breath, and hears receipts
-without a name: the Pi knows each sender by his pattern. You choose which lines count: the rings Near, Middle
-and Far (strength, not metres), or single devices. The page looks back up to seven days, saves the time span
-that you choose, and plays it again.
+An experiment. A moving body changes the radio waves from the devices around, and the board measures that
+for everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
+Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
+lines. It stays on until you switch it off; a scan pauses it, and after a restart it goes on by itself with
+all that it had learned. With the newest addition it also finds who keeps still, by his breath. You choose
+which lines count: Near, Middle and Far (strength, not metres), or single devices. The page looks back up to
+seven days, saves the time span that you choose, and plays it again.
 
-It is no alarm system. A cloud is where waves change, not a person. Two who walk look like one, a pet counts
-too, and who keeps still is found only now and then. Tell people that it is on.
+It is no alarm system. A cloud is where waves change, not a person: two who walk look like one, a pet counts
+too, who keeps still is found only now and then. Tell people that it is on. More:
 [`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
 
 ## How warm the board is
@@ -237,11 +236,9 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `ears.json` | how strong each ear usually hears, the last checks | no |
 | `jam.json` | what is usual at each place, disturbances | no |
 | `reach.json` | the last 20 walks | no |
-| `motion-teach.json`, `motion-watch.json`, `motion-place.json` | the examples of the radar's *Teach*; which lines it watches; where the devices stand around the box | yes |
-| `motion-records.json` | how long the radar's days are kept | yes |
-| `radar/` | the radar's days, and in `saved/` the time spans that you saved | no |
-| `learned/` | what the radar has learned about the waves of your devices | no |
-| `motion-on.json` | whether the radar goes on after a restart | no |
+| `motion-teach.json`, `motion-watch.json`, `motion-place.json`, `motion-records.json` | the examples of the radar's *Teach*; which lines it watches; where the devices stand around the box; how long its days are kept | yes |
+| `radar/`, `moving.json` | the radar's days, and in `saved/` the time spans that you saved; a note while days get the right time, after the clock was wrong | no |
+| `learned/`, `motion-on.json` | what the radar has learned about the waves of your devices; whether it goes on after a restart | no |
 | `points.json` | the access points of your own network | no |
 | `notices.json` | which messages wait or were sent | no |
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
@@ -255,24 +252,19 @@ in 6 hours, who belongs here in a day. A model of your own is `data/models/air.j
 - Only devices of your own network are listed by name. Of strangers there are only numbers.
 - An unknown device on your Wi-Fi is shown with its address, so that you can compare it. No contents
   are recorded, and no password is tried.
-- The movement radar notes for every second whether something moved and which lines of your own devices
-  were disturbed. That stays on the card of the box for 7 days, or as long as you choose on its page
-  (nothing, 1, 7 or 30 days), and what you save stays until you delete it. Nothing of strangers and
-  nobody's breath is written down. A read-only dashboard shows only whether it is on.
+- The movement radar notes each second whether something moved and which lines of your own devices were
+  disturbed. That stays for 7 days, or as you choose on its page (nothing, 1, 7 or 30), and what you save
+  until you delete it. Nothing of strangers and nobody's breath. A read-only dashboard shows only on or off.
 - Whoever can sign in to the dashboard sees who is on your Wi-Fi now and where your devices stand.
 
 ## Not proven
 
-Everything that needs the radio addition has met a simulated board and, since 26 December 2026, the
-real one, but no whole day has passed yet. No real attack and no real disturbance has been heard by
-these features. The times of the steps in a scan are estimates.
-
-The quick picture ran on the real board for some minutes, ten looks a second, without a lost frame or
-a late heartbeat; the chip said 45 °C. An hour of it has not been measured, nor how exact that number
-is. The closer look has only met an invented oven, and the study of recordings only invented air:
-there it found nothing false in some hundred ordinary evenings. The USB adapter has not yet counted
-the air time of real frames; by the source of its driver, big downloads count up to a sixth too much.
-Look at these on the first evenings:
+Everything that needs the radio addition runs on the real board since 26 December 2026, but no real attack
+and no real disturbance has been heard yet. The times of the steps in a scan are estimates. The quick
+picture ran there for some minutes, ten looks a second, without a lost frame; the chip said 45 °C. An hour
+of it has not been measured, nor how exact that number is. The closer look and the study of recordings have
+only met invented air. The USB adapter has not yet counted the air time of real frames: by the source of its
+driver, big downloads count up to a sixth too much. Look at these on the first evenings:
 
 - [ ] `radio_check` ends in about a minute, and nothing in its report sounds like an alarm.
 - [ ] The guard counts its hours, and the board does not restart more often than before.
