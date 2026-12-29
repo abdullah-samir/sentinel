@@ -45,7 +45,8 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import KEYS, NAMES, air_record, doors_words, link, motion_sure, notices, places
+from core.radio import (KEYS, NAMES, air_record, doors_words, link, motion_book, motion_sure,
+                        notices, places)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
@@ -67,6 +68,7 @@ from dashboard.auth import (
     open_old_session, open_session, read_device_token, read_terminal_token, verify_password,
 )
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
+from dashboard import radar_record
 from dashboard import radio as radio_mod
 from dashboard import radio_recording
 from dashboard import radio_shown
@@ -1790,6 +1792,84 @@ def create_app(core_config: Optional[Config] = None,
             "Cache-Control": "no-store",
             "Content-Disposition": f'{how}; filename="{name}"'})
 
+    # --- what the movement radar has noted (dashboard/radar_record.py) ------
+    # A read-only dashboard is often on a wall: it tells nobody whether something moved at home.
+    # Sync routes, as above: a week or a long record takes a worker some hundred milliseconds.
+    def _radar_refused(request: Request) -> Optional[Response]:
+        api = request.url.path.startswith("/api/")
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401) if api \
+                else login_redirect()
+        if dash_config.readonly:
+            words = "A read-only dashboard does not show what the movement radar has noted."
+            return JSONResponse({"error": words}, status_code=403) if api \
+                else error_page(request, 403, "Not shown here", words)
+        return None
+
+    def _no_record(request: Request) -> HTMLResponse:
+        return error_page(request, 404, "No such record", "It is not there (any more). All that "
+                          "there are stand on the page Radar, below the picture.")
+
+    def _as_file(body, file: str, name: str) -> StreamingResponse:
+        return StreamingResponse(body, media_type=radar_record.TYPES[file], headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/radar/log")
+    def radar_log(request: Request):
+        refused = _radar_refused(request)
+        if refused:
+            return refused
+        span = radar_record.span(request.query_params)
+        if span is None:
+            return JSONResponse({"error": "from and to: seconds, at most 31 days"},
+                                status_code=400)
+        return _packed(request, JSONResponse(
+            radar_record.log(core_config, *span, request.query_params.get("slots"))))
+
+    @app.get("/radar/log/events.csv")
+    def radar_log_events(request: Request):
+        refused = _radar_refused(request)
+        if refused:
+            return refused
+        span = radar_record.span(request.query_params)
+        if span is None:
+            return error_page(request, 400, "No such time",
+                              "Choose a beginning and an end, at most 31 days apart.")
+        return _as_file(radar_record.happened(core_config, *span), "events.csv",
+                        radar_record.file_name(span[0], "events.csv"))
+
+    @app.get("/radar/record/{rec_id}")
+    def radar_record_page(rec_id: str, request: Request):
+        refused = _radar_refused(request)
+        if refused:
+            return refused
+        about = motion_book.shown(core_config, rec_id)
+        if about is None:
+            return _no_record(request)
+        return render("radar_record.html", request, nav_active="radar", about=about)
+
+    @app.get("/api/radar/record/{rec_id}")
+    def radar_record_api(rec_id: str, request: Request):
+        refused = _radar_refused(request)
+        if refused:
+            return refused
+        part = radar_record.hour(core_config, rec_id, request.query_params.get("from"))
+        if part is None:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return _packed(request, JSONResponse(part))
+
+    @app.get("/radar/record/{rec_id}/{file}")
+    def radar_record_download(rec_id: str, file: str, request: Request):
+        refused = _radar_refused(request)
+        if refused:
+            return refused
+        rec = motion_book.load(core_config, rec_id) if file in radar_record.TYPES else None
+        if rec is None:
+            return _no_record(request)
+        return _as_file(radar_record.download(rec, file), file,
+                        radar_record.file_name(rec["from"], file, rec["zone"]))
+
     @app.get("/api/radio/stream")
     async def radio_stream(request: Request):
         if not current_user(request):
@@ -1821,7 +1901,8 @@ def create_app(core_config: Optional[Config] = None,
         if not isinstance(args, dict):
             return JSONResponse({"ok": False, "words": "That request was damaged."},
                                 status_code=400)
-        quiet = key == "motion" and verb in ("heading", "inside", "past")      # by itself, often
+        quiet = key == "motion" and verb in ("heading", "inside", "past",      # by itself, often
+                                             "record_flush")
         if quiet and verb == "heading":        # whose phone it is says the connection, not the page
             args["ip"] = "" if request.scope.get(FORWARDED) else _address(request)
         said = await asyncio.to_thread(radio_mod.ask, app.state.radio, key, verb, args,
