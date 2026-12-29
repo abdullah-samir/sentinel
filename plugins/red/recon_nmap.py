@@ -1403,6 +1403,7 @@ _SMALL_DEVICE_MAX_PORTS = 10000   # a longer range is not swept on microcontroll
 _MAX_SOLO_RETRIES = 6         # hosts re-swept alone after running out of time in a group
 _MAX_SERVICE_PORTS = 300      # more open ports than this = a tarpit / SYN proxy, not services
 _TARPIT_SAMPLE = 100          # how many of its ports the service pass still looks at
+_STATED_PORTS = 64            # of so many named ports per host the record says how they were
 _MAX_CUSTOM_UDP = 1000        # a wider operator UDP list is replaced by the top-N (and said)
 _ASSUMED_SWEEP_PPS = 500      # planning rate for a sweep with no higher --min-rate
 # nmap's own T0, T1 and T2 keep ONE probe under way for a whole group, with 5 minutes, 15 s
@@ -2529,6 +2530,8 @@ class ReconNmap(Module):
             timed("udp", t)
             if udp:
                 udp_m = _MergedScan(udp, self._extras)
+        self._note_not_open(tot, candidates, plan, remembered,
+                            (sweeps if tcp_present else []) + ((udp or []) if udp_m else []))
 
         # --- record -------------------------------------------------------
         for host in candidates:
@@ -2580,6 +2583,27 @@ class ReconNmap(Module):
                 tot["zero_tcp"] += 1
         self._checkpoint(ctx)
         return True
+
+    def _note_not_open(self, tot: dict, hosts: List[str], plan: dict,
+                       remembered: Dict[str, List[int]], scanners: List) -> None:
+        """Say of the ports that somebody asks about by name how they were not open: "closed"
+        is an answer (nothing runs there), "filtered" is silence. They are the ports of a
+        short list of the operator's, and those that were open on this host before."""
+        from core.portsets import expand
+        spec = plan["ports"][1] if plan["ports"][0] == "custom" else ""
+        listed = [(port, proto) for proto, part in zip(("tcp", "udp"), _split_port_spec(spec))
+                  if 0 < _custom_port_count(part) <= _STATED_PORTS
+                  for port in expand(part)]
+        for host in hosts:
+            extras = [x for x in (self._extras(sc).hosts.get(host) for sc in scanners) if x]
+            wanted = [*listed, *((p, "tcp") for p in list(remembered.get(host) or ()))]
+            states = {}
+            for port, proto in dict.fromkeys(wanted[:_STATED_PORTS]):
+                said = {x.state_of(port, proto) for x in extras} - {""}
+                if said and "open" not in said:
+                    states[f"{port}/{proto}"] = "closed" if "closed" in said else "filtered"
+            if states:
+                tot.setdefault("not_open", {})[host] = states
 
     def _proven_by_name(self, ctx, side) -> List[str]:
         """Hosts of a raw target that answered the name queries: recorded as alive."""
@@ -3989,6 +4013,8 @@ class ReconNmap(Module):
                               if "-sU" in (plan.get("techniques") or [])
                               and len(plan["techniques"]) > 1 else ""),
                 "no_port_answer": sorted(set(tot.get("unanswered") or []), key=_ip_sort_key),
+                # {address: {"23/tcp": "closed" | "filtered"}}, see _note_not_open
+                "not_open": dict(tot.get("not_open") or {}),
                 "service_detail_failed": sorted(
                     {h for e in self._stage_errors if e["stage"] == "services"
                      for h in e["hosts"]}, key=_ip_sort_key),
