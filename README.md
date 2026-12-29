@@ -13,6 +13,9 @@ checked.
 
 All pictures show an invented home network.
 
+**New here?** [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) explains the whole
+project in plain English (24 pages).
+
 **Contents:** [What it can do](#what-it-can-do) · [Pictures](#pictures) ·
 [How it works](#how-it-works) · [Quick start](#quick-start) ·
 [Presets and depths](#presets-and-depths) · [Modules](#modules) ·
@@ -388,7 +391,7 @@ own: [`deploy/README.md`](deploy/README.md#wi-fi-monitor-adapter-redwifi_scan).
 | `display/` | the front panel |
 | `esp32/` | the firmware of the ESP32-S3 sensor, a passive detector of wireless attacks |
 | `deploy/` | services, settings, backup, notes on the scan engine and the radio features, the kit that brings the radio addition onto the board |
-| `docs/` | command line, settings, pictures |
+| `docs/` | the project explained (PDF), command line, settings, pictures |
 | `tests/` | the tests |
 
 `data/` and `captures/` appear at the first run. They hold results, downloads and settings, and
