@@ -30,9 +30,9 @@ network. On the panel the row *Lines* goes from all to near, near and middle, an
 
 It stays on until you switch it off, and it never starts by itself. A scan, *Find it* and the *Reach
 test* only pause it, and so does a restart of the sensor board. While the board measures waves, the chip's
-own Wi-Fi falls now and then; why is not known. The radar then goes on within seconds and keeps what it
-has learned about each line, however often that happens; only what needs a minute of waves, like a breath,
-begins anew. After such a fall the addition on the board would refuse to measure for a minute, ten minutes
+own Wi-Fi falls now and then; why is not known. The radar then goes on by itself, however often that
+happens: it listens again after some seconds and learns the lines anew, as after switching on, which
+takes about 20 seconds more. After such a fall the addition on the board would refuse to measure for a minute, ten minutes
 or an hour. The box ends that by pressing the board's reset over the cable, the same way as a tool that
 writes a program to it.
 

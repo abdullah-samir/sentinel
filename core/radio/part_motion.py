@@ -16,8 +16,8 @@ and with ``motion_watch`` he chooses which lines count.
 It needs no preparation and no certain network: a person switches it on, and whatever can be heard
 joins by itself. What would give more is said in one sentence, the ``hint``. It stays on until it is
 switched off; a scan or a walk with the box only pauses it, and so does a restart of the board (the
-chip's own Wi-Fi falls now and then while waves are measured): some seconds later it goes on with
-what it knows of each line. It never starts by itself.
+chip's own Wi-Fi falls now and then while waves are measured): some seconds later it listens
+again, and as after switching on it learns the lines for about 20 seconds. It never starts by itself.
 Everything of a run is in memory only, and no event is raised. Only the examples of "Teach" are
 kept, as numbers without a time, and which lines somebody has chosen.
 """

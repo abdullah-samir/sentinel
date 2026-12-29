@@ -285,7 +285,7 @@ def test_quick_lines_come_while_a_part_wants_them(tmp_path):
     lab.run(1)
     assert _quicks(lab) == 5
     lab.board.restart()                        # the addition is new: it has to hear it again
-    lab.run(3)
+    lab.run(7)
     assert _quicks(lab) == 6
     box.quick("guard", False)
     lab.run(40)

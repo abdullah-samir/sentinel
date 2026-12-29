@@ -102,14 +102,25 @@ def test_it_is_on_while_the_setting_or_a_part_needs_it(tmp_path):
 
 def test_after_a_restart_the_board_has_to_report_itself_again(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(40)
-    lab.board.has_addition = False           # somebody has put the old firmware back
+    sent = len(lab.board.commands)
+    lab.plugged = False                      # somebody puts the old firmware back
+    lab.run(5)
+    lab.board.has_addition, lab.plugged = False, True
     lab.board.restart()
     lab.run(1)
     assert lab.engine.board.addition is None
     assert lab.view("guard")["state"] == "waiting"
     lab.run(60)
     assert lab.view("guard")["state"] == "not_installed"
-    assert "guard" not in lab.board.commands[-1] or lab.board.commands[-1].startswith("guard own")
+    assert not [c for c in lab.board.commands[sent:] if c.startswith("guard")]
+
+
+def test_an_addition_that_stays_silent_after_a_restart_is_asked_three_times(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(40)
+    sent, lab.board.has_addition = len(lab.board.commands), False
+    lab.board.restart()
+    lab.run(200)
+    assert lab.board.commands[sent:] == ["guard status"] * 3
 
 
 def test_an_addition_that_makes_the_board_restart_is_switched_on_again_and_again(tmp_path):
@@ -158,12 +169,35 @@ def test_without_memory_it_is_tried_again_every_minute(tmp_path):
     assert lab.board.on and lab.view("guard")["state"] == "ok"
 
 
+def _start_as_the_real_board(lab, lost=False):
+    """Measured on 29 December 2026: the addition speaks 0.6 s after a reset, the board's own program
+    3.7 s after it, and the addition's next line comes half a minute later."""
+    board = lab.board
+    board.on, board.began, board.boot = False, board.now, "power"
+    board._due.update(status=board.now + 30, heartbeat=board.now + 5, alarm=board.now + 5)
+    lab.run(.5, .1)
+    if not lost:
+        board._status()
+    lab.run(3, .1)
+    board.say(t="boot", sensor="simulated")
+
+
+@pytest.mark.parametrize("lost", (False, True))
+def test_a_restart_counts_once_and_the_addition_goes_on_within_seconds(tmp_path, lost):
+    lab = Lab(tmp_path, Listener, addition=True).run(40)
+    before, sent = lab.engine.board.restarts, len(lab.board.commands)
+    _start_as_the_real_board(lab, lost)
+    lab.run(9)
+    assert lab.engine.board.restarts == before + 1 and lab.board.on
+    assert lab.board.commands[sent:][:-1] == ["guard status"] * lost + ["guard on"]
+
+
 def test_after_four_falls_the_reset_line_ends_the_boards_refusal(tmp_path):
     lab = Lab(tmp_path, Listener, addition=True).run(5)
     lab.board.falls = 3
     lab.board.fall()
     assert lab.board.refuses
-    lab.run(12)
+    lab.run(20)
     assert lab.board.on and lab.resets == 1 and lab.board.boot == "power"
 
 

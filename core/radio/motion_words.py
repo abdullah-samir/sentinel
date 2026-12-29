@@ -43,8 +43,8 @@ PAUSED = {
     "scan": ("Paused by a scan", "The radar goes on by itself when the scan has ended."),
     "board": ("The board is silent", "The radar goes on by itself when the sensor board speaks "
               "again."),
-    "restart": ("The board restarted", "The radar goes on by itself in a few seconds and keeps what it "
-                "has learned about each line."),
+    "restart": ("The board restarted", "The radar goes on by itself. It listens again in some seconds, "
+                "and about 20 seconds later it answers."),
     "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by "
                 "itself afterwards."),
 }

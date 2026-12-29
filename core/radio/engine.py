@@ -79,6 +79,9 @@ WAIT_MOST = 30.0                           # ... let it wait longer each time, b
 TELLS = 3.0                                # switched on after a fall, the addition says in this
 #                                            time where it fell; the reset wipes that out
 RESET_EVERY, RESET_HELPS = 60.0, 10.0      # between two uses of the reset line; when it has helped
+SETTLES, BEGINS_MS = 5.0, 10_000           # so long its own program needs to begin after a restart
+ASKS = 3                                   # so often an addition that was there is asked again,
+#                                            when what it says at its start got lost
 NO_ROOM = 60.0                             # too little memory: the next try
 DROPS, DROPS_WITHIN = 20, 600.0            # as many lost frames after switching on: worth a note
 PASSES_MAX = 12                            # of one sweep: a lost answer blocks the board's
@@ -109,6 +112,7 @@ class Board:
         self.dropped: Optional[int] = None             # frames that the old firmware lost; None:
         #                                                it has not said since it was connected
         self._uptime: Optional[int] = None             # the board's, by its latest line
+        self._booted = True                            # its own program has spoken since it began
         self.temp_at: Optional[float] = None           # steady: when it said how warm it is
         self._temp: Optional[int] = None
         self._hot: Optional[float] = None              # epoch: since when it is too hot
@@ -159,6 +163,7 @@ class Board:
             self._radios, self.addition, self.last = esp_link.RadioWatch(), None, None
             self.other_version, self.since = False, self._engine.mono() if open_ else None
             self._uptime = self.temp_at = self._hot = None
+            self._booted, self._engine.lost_asks = True, 0     # it may have another program now
             self._beats.clear()
         self.open, self.why = open_, "" if open_ else why
 
@@ -167,6 +172,7 @@ class Board:
         self.last = self._engine.mono()
         if self._restarted(f):
             self.addition, self.since = None, self.last    # it is off again, if it is there
+            self._booted = f.get("t") == "boot"
             self.restarts += 1
         if f.get("t") == "heartbeat":
             self.channel = protocol.channel(f.get("channel")) or self.channel
@@ -201,6 +207,9 @@ class Board:
         if up is None:
             return False
         before = self._uptime
+        if boot and not self._booted and before is not None and before < BEGINS_MS:
+            self._booted = True
+            return False                               # the addition spoke first: the same start
         if before is not None and not boot and 0 < before - up <= ROUND:
             return False                               # one round comes in several lines, all with
         self._uptime = up                              # the same time, and others in between
@@ -432,7 +441,7 @@ class Engine:
         self._lent: List[threading.Thread] = []        # jobs with a borrowed adapter
         self._failing: Dict[str, float] = {}           # part -> when it is tried again
         self._looks: Dict[str, float] = {}             # part -> until when it is watched
-        self._due = {"publish": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
+        self._due = {"publish": 0.0, "ask": 0.0, "beat": 0.0, "facts": 0.0, "slow": 0.0, "forget": 0.0,
                      "switch": 0.0, "scan": 0.0, "track": 0.0, "pulse": 0.0, "keep": 0.0,
                      "quick": 0.0, "temp": 0.0, "reset": 0.0}
         self._settings_mark: Optional[int] = -1
@@ -441,6 +450,7 @@ class Engine:
         self._switched: Optional[float] = None         # when it was last told to go on
         self._soon = 0                                 # restarts that followed at once
         self._ours = False                             # the next one is our own reset
+        self.lost_asks = 0                                 # while the addition is lost
         self._dropped: Optional[int] = None            # frames lost when it was switched on
         self._allowed: List[str] = []                  # networks that may get a ping
         self._may: Tuple[Optional[list], Optional[HostFilter]] = (None, None)      # for them
@@ -695,10 +705,10 @@ class Engine:
         if self._switched is not None:
             if restarted:
                 if self._ours:
-                    self._due["reset"], self._due["switch"] = mono + RESET_HELPS, mono
+                    self._due["reset"], self._due["switch"] = mono + RESET_HELPS, mono + SETTLES
                 else:
                     self._soon = self._soon + 1 if ago < SOON else 0
-                    self._due["switch"] = mono + min(WAIT_MOST, SWITCH_EVERY * max(0, self._soon - 1))
+                    self._due["switch"] = mono + min(WAIT_MOST, SETTLES * max(1, self._soon))
                 self._switched, self._ours = None, False
             elif ago <= DROPS_WITHIN and None not in (board.dropped, self._dropped) \
                     and board.dropped - self._dropped > DROPS:
@@ -708,7 +718,15 @@ class Engine:
             board.fault = ""                           # the next try
         said = board.addition
         wanted = (self.settings.guard or bool(self._needs)) and not board.fault
-        if said is None or said.trial:
+        if said is None:
+            if self.lost_asks and wanted and board.talking and not board.other_version \
+                    and self.bridge is not None \
+                    and mono >= max(self._due["ask"], (board.since or 0.0) + SETTLES):
+                self.lost_asks, self._due["ask"] = self.lost_asks - 1, mono + SETTLES
+                self._guard(self.bridge.send_guard, protocol.command("status"))
+            return
+        self.lost_asks = ASKS
+        if said.trial:
             return
         if said.on == wanted:
             if wanted:
