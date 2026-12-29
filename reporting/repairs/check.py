@@ -12,13 +12,17 @@ engine with all its locks and limits.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
+from core import hostdisc
 from core.device_match import clean_mac
 from reporting.repairs import decisions
 from reporting.repairs.cases import CHECK, Case, Device, Story, port_text
 from reporting.repairs.proof import UNSEEN, Answer, Port
+
+log = logging.getLogger("sentinel.repairs")
 
 REPAIRED, STILL, UNPROVEN, BACK, UNCHECKED, RUNNING = (
     "repaired", "still_there", "not_proven", "came_back", "not_checked", "running")
@@ -57,6 +61,19 @@ class Verdict(NamedTuple):
     run_id: str = ""
     gone: int = 0                          # faults of this thing to do that are proven gone
     left: int = 0
+
+
+def neighbours() -> Dict[str, str]:
+    """Which hardware address the system has noted for each network address. It only reads the
+    table that is there; nothing is sent. Never raises."""
+    try:
+        backend = hostdisc.default_backend()
+        return {ip: mac for net in backend.local_networks()
+                for ip, mac, state in backend.neigh_show(net.iface)
+                if mac and str(state).upper() not in ("FAILED", "INCOMPLETE")}
+    except Exception as e:  # noqa: BLE001 — the last known address is used then
+        log.debug("the table of neighbours cannot be read: %s", e)
+        return {}
 
 
 def address(device: Device, neighbours: Mapping[str, str] = {}) -> Tuple[str, str]:
@@ -177,6 +194,3 @@ def _reason(case: Case, result) -> Answer:
     return min(given, key=lambda a: _REASONS.index(a.why) if a.why in _REASONS else 99,
                default=Answer("", "not_checked"))
 
-
-def checked_places(case: Case) -> List[str]:
-    return sorted({port_text(p.held.port) for i in case.open for p in i.places.values()} - {""})

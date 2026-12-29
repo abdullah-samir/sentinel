@@ -184,6 +184,8 @@ class Story:
     left_out: Counter                                    # reason -> findings of the last scan
     newest: Optional[Moment]                             # the last ordinary scan
     runs: int = 0
+    # Which thing to do a finding belongs to: run_id -> finding_id -> case id
+    filed: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
     @property
     def cases(self) -> List[Case]:
@@ -292,6 +294,7 @@ class _Replay:
         self.runs: List[_Run] = []
         self.devices: Dict[str, Device] = {}
         self.checks: Dict[Tuple[str, str], CheckResult] = {}
+        self.filed: Dict[str, Dict[str, str]] = {}
         for run in sorted(runs, key=lambda r: (moment(r.get("started_at")),
                                                str(r.get("run_id") or ""))):
             self._read(run)
@@ -433,8 +436,10 @@ class _Replay:
         """Renew or open what this run reports."""
         fresh: Dict[tuple, Dict[str, Place]] = {}
         notes: List[tuple] = []
+        filed = self.filed.setdefault(now.run_id, {})
         for action, subject, sign, f, program in found:
             where = (action.id, subject)
+            filed[str(f.get("finding_id") or "")] = case_id(device.key, *where)
             if is_conclusion(f):
                 notes.append((action, subject, sign, f, program))
                 continue
@@ -601,7 +606,7 @@ def build(runs: Sequence[dict], rules: Optional[Rules] = None) -> Story:
     for d in devices.values():
         d.state = _whereabouts(d, replay.runs, end)
     return Story(devices, replay.checks, left, last_scan.moment if last_scan else None,
-                 len(replay.runs))
+                 len(replay.runs), replay.filed)
 
 
 def load(config) -> Story:

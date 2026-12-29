@@ -90,6 +90,7 @@ from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
 from dashboard import overview as overview_mod
+from dashboard import repairs as repairs_mod
 from dashboard import topology_data, updates_view
 from core import provisioning as prov_mod
 from core import provisioning_net as prov_net
@@ -2182,6 +2183,15 @@ def create_app(core_config: Optional[Config] = None,
             sess.close()
             log.warning("TERMINAL session CLOSE user=%s ip=%s", user, client_ip)
 
+    # --- repairs ----------------------------------------------------------
+    repairs = repairs_mod.register(app, core_config, repairs_mod.Around(
+        readonly=lambda: dash_config.readonly, user=current_user, login=login_redirect,
+        render=render, form=_parse_form,
+        form_ok=lambda request, form: csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")),
+        refuse=lambda *a: error_page(*a), active=active_run, resolve=resolve_target,
+        begin=_begin_run, scan=lambda workflow, target, run_config, *rest: _scan(
+            workflow, target, run_config, run_state, *rest)))
+
     # --- assets inventory -------------------------------------------------
     def known_here(inv: dict) -> dict:
         """What no scan can tell: which addresses are the appliance's own, and what the
@@ -2262,7 +2272,7 @@ def create_app(core_config: Optional[Config] = None,
                       written=doors_words.day(dev["place_at"]) if dev.get("place_at") else "",
                       about=radio_shown.about(live, dev, dev.get("place", "")),
                       can_find=str(dev.get("key", "")).lower() in radio_shown.findable(live),
-                      **shown)
+                      repairs=repairs.on_device(host["key"]), **shown)
 
     # --- schedule ---------------------------------------------------------
     @app.get("/schedule")

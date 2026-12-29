@@ -27,7 +27,7 @@
 #   listen_only      why no check can be made on demand, for what can only be overheard
 
 leave_out:
-  - reason: "are news of something that happened (an alarm, an odd message, a disturbed radio), not a setting that can be repaired"
+  - reason: "news of something that happened (an alarm, an odd message, a disturbed radio), not a setting that can be repaired"
     match:
       - {module: [blue.ids_monitor, blue.passive_intel, blue.kismet_monitor, blue.esp_sensor,
                   blue.radio_guard, blue.roll_call, blue.ear_check, blue.jam_check,
