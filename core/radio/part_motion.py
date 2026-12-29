@@ -42,8 +42,9 @@ from core.radio.motion_lines import EDGE, ROUTER, TOP as TOP_SHARE, Line, Lines
 from core.radio.motion_map import (MOVED_DB, Directions, Moved, Spot, Together, angle_of, places,
                                    point)
 from core.radio.motion_move import Dots
-from core.radio.motion_past import Past
+from core.radio.motion_past import MUCH, STATES, Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
+from core.radio.motion_record import Records
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
 from core.radio.motion_signals import Signals
@@ -73,6 +74,7 @@ TURN_RATE = 1.5                            # pings a second for each while someb
 SURELY = 1.05                              # limits: movement, but nobody knows how much
 BEAM_S = 4.0                               # the board holds a beam for 5 s
 TAUGHT = "motion-teach"                    # the file of the examples
+SCENE = ("key", "name", "kind", "x", "y", "known", "ring")     # what the card has of a device
 
 
 @dataclass
@@ -88,6 +90,7 @@ class _Run:
     link: Tuple[str, Optional[int]] = ("", None)       # the access point and channel of the box
     now: str = "begins"
     second: int = -1                                   # the last one that was judged as a whole
+    noted: int = -1                                    # ... and that was noted for who looks back
     judge: maths.Judge = field(default_factory=maths.Judge)
     hour: maths.Hour = field(default_factory=maths.Hour)
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
@@ -150,9 +153,13 @@ class MotionPart(Part):
         self._stood: Dict[str, int] = {}               # how strong all arrived when it was last on
         self._router = ""                              # of the network that the box was on last
         self._seen_at: Dict[str, str] = {}             # address -> who had it, by the kernel
+        self.records = Records(self.box)               # what it notes on the card
+        self.records.start()
 
     # --- asked by a person ----------------------------------------------------
     def act(self, verb: str, args: dict, by: str) -> Answer:
+        if verb.startswith("record_"):
+            return self.records.act(verb, args, by)
         do = getattr(self, f"_do_{verb}", None)
         return do(args) if do is not None else super().act(verb, args, by)
 
@@ -263,6 +270,7 @@ class MotionPart(Part):
         self.teacher.lesson = None
         self.trial.forget()
         run.past.cut()
+        self.records.cut()
         self.signals.chosen(run.lines)
         for what in ("plan", "lines", "beam"):
             run.due.pop(what, None)
@@ -528,6 +536,7 @@ class MotionPart(Part):
         else:
             self.signals.worker.turn()                 # until its process has gone
         self._measure(mono)
+        self.records.tick(now)
 
     def _go_on(self, run: _Run, mono: float) -> None:
         paused = self._pause()
@@ -770,13 +779,25 @@ class MotionPart(Part):
                         len(signals.breaths(run.lines.all)), self._least(run), self.trial.results)
 
     def _remember(self, run: _Run) -> None:
-        """This second, for who looks back."""
+        """This second, for who looks back: ten minutes in memory, days on the card. There nothing is
+        noted of the devices of other networks."""
+        if int(run.at) <= run.noted:
+            return
+        run.noted = int(run.at)
         lines, moves = run.lines.all, run.now == "moving"
         still = self.signals.breaths(lines) if run.now in ("moving", "still") else []
-        run.past.second(int(run.at), run.now, run.judge.much,
-                        {k: x.share for k, x in lines.items() if x.counts},
-                        [c.shown() for c in run.sky.now] if moves else (),
-                        self.signals.speed if moves else None, [b.keys[0] for b in still])
+        shares = {k: x.share for k, x in lines.items() if x.counts}
+        clouds = [c.shown() for c in run.sky.now] if moves else []
+        speed, kept = self.signals.speed if moves else None, [b.keys[0] for b in still]
+        run.past.second(run.noted, run.now, run.judge.much, shares, clouds, speed, kept)
+        ours = {k for k, x in lines.items() if x.kind != "light"}
+        self.records.second(self.box.now() - (self.box.mono() - run.noted),
+                            MUCH if moves and run.judge.much else STATES[run.now],
+                            {k: v for k, v in shares.items() if k in ours}, clouds, speed,
+                            [k for k in kept if k in ours])
+        if run.is_due("scene", self.box.mono(), LINES_S):
+            self.records.scene([{**{n: p[n] for n in SCENE}, "id": lines[p["key"]].ident}
+                                for p in self._points(run) if p["key"] in ours])
 
     def _end(self, reason: str) -> None:
         if self.run:
@@ -973,7 +994,8 @@ class MotionPart(Part):
                "many": "", "still": [], "still_say": "", "turning": [], "turning_say": "",
                "speed": None, "signals": None, "test": None, "watch": None,
                "sure": None, "sure_say": "",
-               "simple": self.box.settings.radar_simple}
+               "simple": self.box.settings.radar_simple, "records": self.records.view(now),
+               "kept": {"say": ""}, "falls": {"n": 0, "last": None, "measured": None, "say": ""}}
         if run:
             return self._running(run, own, to)
         way = self._in_the_way()
