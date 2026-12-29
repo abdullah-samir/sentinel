@@ -4,11 +4,11 @@
 Not a test of the suite (that one starts no nmap). It makes a network of its own that has only
 localhost, so nothing leaves the machine, and removes everything when it ends:
 
-    python tests/repairs/prove_on_localhost.py
+    python tests/repairs/prove_on_localhost.py [web|telnet]
 
-Two stories, the ones of deploy/REPAIRS.md: a web server that says it is nginx 1.18.0 and is
-"updated", and a Telnet service that is closed. Each is also checked while the "device" is
-silent, which must never count as a repair."""
+Two stories of about three minutes each. "web" is the one of deploy/REPAIRS.md: a server says
+that it is nginx 1.18.0, and is "updated". "telnet": a Telnet service is closed. Each is also
+checked while the "device" is silent, which must never count as a repair."""
 from __future__ import annotations
 
 import os
@@ -115,54 +115,66 @@ class House:
         return text
 
 
-def main() -> int:
-    from reporting.repairs import check
+def web() -> None:
     house = House(Path(tempfile.mkdtemp(prefix="repairs-")))
     neighbour = serve(WEB.format("1.28.0", 8088))      # something else that answers there
-    print("1. A web server that says it is nginx 1.18.0")
-    web = serve(WEB.format("1.18.0", 8080))
+    print("A web server that says it is nginx 1.18.0")
+    server = serve(WEB.format("1.18.0", 8080))
     house.scan("8080,8088")
     assert house.thing("update"), "the scan did not find the old version"
     print("   nothing was done:")
     assert "Still there" in house.check("update")
-    stop(web)
-    web = serve(WEB.format("1.28.0", 8080))
+    asleep(house, "update")
+    stop(server)
+    server = serve(WEB.format("1.28.0", 8080))
     print("   updated to 1.28.0:")
     assert "Repaired, proven" in house.check("update")
+    end(house, server, neighbour)
 
-    print("2. Telnet")
-    telnet = serve(TELNET)
-    house.scan("2323,8080,8088")
+
+def telnet() -> None:
+    from reporting.repairs import cases, check
+    house = House(Path(tempfile.mkdtemp(prefix="repairs-")))
+    neighbour = serve(WEB.format("1.28.0", 8088))
+    print("Telnet")
+    server = serve(TELNET)
+    house.scan("2323,8088")
     assert house.thing("telnet"), "the scan did not recognise Telnet"
-    silent(True)
-    print("   the device is asleep:")
-    said = house.check("telnet")
-    assert "Not proven" in said and "did not answer" in said
-    silent(False)
-    stop(telnet)
+    asleep(house, "telnet")
+    stop(server)
     print("   switched off:")
     assert "Repaired, proven" in house.check("telnet")
-    telnet = serve(TELNET)
+    server = serve(TELNET)
     print("   switched on again:")
-    house.scan("2323,8080,8088")
-    case = house.thing("telnet")
-    from reporting.repairs import cases
-    assert check.verdict(case, cases.load(house.config)).value == check.BACK
+    house.scan("2323,8088")
+    assert check.verdict(house.thing("telnet"), cases.load(house.config)).value == check.BACK
     print("          it came back")
-    for service in (telnet, web, neighbour):
+    end(house, server, neighbour)
+
+
+def asleep(house: House, action: str) -> None:
+    silent(True)
+    print("   the device is asleep:")
+    said = house.check(action)
+    assert "Not proven" in said and "did not answer" in said
+    silent(False)
+
+
+def end(house: House, *services: subprocess.Popen) -> None:
+    for service in services:
         stop(service)
     shutil.rmtree(house.config.root)
     print("all as it has to be")
-    return 0
 
 
 if __name__ == "__main__":
     if os.environ.get("REPAIRS_ALONE") != "1":
         os.execvpe("unshare", ["unshare", "-rn", "sh", "-c", 'ip link set lo up && exec "$@"',
-                               "sh", sys.executable, __file__],
+                               "sh", sys.executable, __file__, *sys.argv[1:]],
                    {**os.environ, "REPAIRS_ALONE": "1"})
     try:
-        sys.exit(main())
+        for story in sys.argv[1:] or ("web", "telnet"):
+            {"web": web, "telnet": telnet}[story]()
     finally:
         for process in _open:
             process.kill()
