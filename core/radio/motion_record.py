@@ -45,7 +45,9 @@ SURE_S, AGAIN_S = 2, 60                    # when an event is written first, and
 MEMORY_S = 3600                            # what was not written waits so long
 TIDY_S, AFTER_CLOCK_S = 6 * 3600.0, 3600.0
 CLOCK_STEP = 5.0                           # the engine says nothing of smaller steps of the clock
-MOVED, MAP_S = .05, 60                     # less is not moved; a map for places alone, so seldom
+MOVED = .05                                # less is not moved
+MAP_S, MANY_S, MANY = 600, 60, 1 / 3       # a map for places alone, so seldom; sooner when so many
+#                                            stand elsewhere, as after "Look round"
 PLAN = (60, book.LONGEST)                  # seconds
 WAITING = 3                                # so many saves at once
 STEP, CALM_STEP = 3, 7                     # letters, see _noted
@@ -230,9 +232,10 @@ class Records:
             return [(p["key"], p["id"], p["name"]) for p in points]
         if who(new) != who(old):
             return True
-        return at - self._mapped >= MAP_S and any(
-            any(a[k] != b[k] for k in ("known", "ring", "kind"))
-            or max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) >= MOVED for a, b in zip(new, old))
+        moved = sum(any(a[k] != b[k] for k in ("known", "ring", "kind"))
+                    or max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) >= MOVED
+                    for a, b in zip(new, old))
+        return moved > 0 and at - self._mapped >= (MANY_S if moved >= MANY * len(new) else MAP_S)
 
     @_quietly
     def cut(self) -> None:

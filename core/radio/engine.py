@@ -22,7 +22,8 @@ addition, and those only after it has reported itself on this very connection. T
 switches the addition on and off, because several parts need it.
 
 A board that restarts by itself stops nothing: the addition is switched on again, at once or, when
-restarts follow each other closely, after half a minute at most.
+restarts follow each other closely, after half a minute at most. While somebody has waves measured it is
+always at once: he watches, and the reading has to go on.
 
 While waves are measured the chip's own Wi-Fi falls now and then. Left alone, the board then hangs for
 9 to 15 seconds until its watchdog ends that, and the addition refuses to measure waves for a minute,
@@ -125,6 +126,7 @@ class Board:
         self._booted = True                            # its own program has spoken since it began
         self._pressed: Optional[float] = None          # steady: when its reset was pressed last
         self._waves: Optional[float] = None            # steady: when it said that it measures waves
+        self.cut_off = False                           # it measured waves when it began again
         self.temp_at: Optional[float] = None           # steady: when it said how warm it is
         self._temp: Optional[int] = None
         self._hot: Optional[float] = None              # epoch: since when it is too hot
@@ -215,6 +217,7 @@ class Board:
         self._booted = False
 
     def _begins(self, at: float) -> None:
+        self.cut_off = self.lively
         self.addition, self.since, self._waves = None, at, None        # it is off again, if it is there
         self.restarts += 1
 
@@ -762,7 +765,9 @@ class Engine:
         if self._dropped is None:                      # what it had lost before is not our doing
             self._dropped = board.dropped
         if self._switched is not None:
-            if restarted and not self._ours:
+            if restarted and board.cut_off:
+                self._ours = True                      # somebody watches: as quick as after our reset
+            elif restarted and not self._ours:
                 self._soon = self._soon + 1 if ago < SOON else 0
                 self._due["switch"] = mono + min(WAIT_MOST, SETTLES * max(1, self._soon))
                 self._switched = None

@@ -253,9 +253,17 @@ def test_the_picture_is_noted_only_when_it_has_changed(radar):
     assert [p["points"][2]["name"] for p in radar.all()["parts"]] == ["camera", "door camera"]
 
 
-def test_places_that_change_all_the_time_are_noted_once_a_minute(radar):
-    for i in range(300):
+def test_a_place_that_changes_all_the_time_is_noted_every_ten_minutes(radar):
+    for i in range(1900):
         radar.scene[1]["x"] = (i % 7) / 10
+        radar.run(1)
+    assert len(radar.lines("map")) == 4
+
+
+def test_when_many_stand_elsewhere_it_is_noted_within_a_minute(radar):
+    for i in range(300):
+        for p in radar.scene[1:]:
+            p["x"] = (i % 7) / 10
         radar.run(1)
     assert 4 <= len(radar.lines("map")) <= 6
 

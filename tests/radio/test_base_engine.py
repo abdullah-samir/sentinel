@@ -219,7 +219,10 @@ class Waver(Listener):
 
     def tick(self, now):
         super().tick(now)
-        said = self.box.board.addition
+        said, n = self.box.board.addition, self.box.board.restarts
+        if n != getattr(self, "restarts", n):
+            self.due = 0.0
+        self.restarts = n
         if said and said.on and self.box.mono() >= getattr(self, "due", 0.0):
             self.due = self.box.mono() + 7
             self.box.board.send(protocol.command("waves", "on"))
@@ -262,6 +265,17 @@ def test_falls_at_every_moment_cost_six_seconds_each(tmp_path):
         lab.board.hang(9 + n % 6)
         lab.run(6.25)
         assert measures(lab) and lab.resets == lab.engine.board.restarts == n + 1, n
+
+
+def test_a_board_that_restarts_by_itself_goes_on_at_once_however_often(tmp_path):
+    """Without a moment of silence there is nothing to press, and no reason to wait longer each time."""
+    lab = waver(tmp_path)
+    for n in range(20):
+        lab.run(.25 + n * .5 % 7)
+        assert measures(lab), n
+        lab.board.restart()
+        lab.run(6.25)
+        assert measures(lab) and lab.engine.board.restarts == n + 1 and lab.resets == 0, n
 
 
 def test_silence_is_no_fall_while_nobody_measures_waves(tmp_path):
