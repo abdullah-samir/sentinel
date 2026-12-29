@@ -240,7 +240,7 @@ def test_the_answer_may_be_long_and_the_request_may_not(tmp_path):
 
 def test_no_password_in_the_log(tmp_path, caplog):
     sp, stop = str(tmp_path / "prov.sock"), threading.Event()
-    with caplog.at_level("DEBUG"):
+    with caplog.at_level("DEBUG", logger=IPC.log.name):
         t = _run_server(sp, lambda r: {}, stop)
         IPC.send_request(sp, {"action": "wifi_use", "ssid": "Cafe",
                               "password": "plum-tea-otter"}, timeout=5)

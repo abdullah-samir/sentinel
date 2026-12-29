@@ -745,10 +745,10 @@ def test_the_board_restarts_in_the_middle(make):
     ask(lab, "start", key=CAMERA)
     lab.watch("find", 8)
     lab.board.restart()
-    lab.board._due["status"] = lab.board.now + 20           # it takes its time to come back
-    said = lab.watch("find", 15)[-1]
-    assert (said["word"], said["say"]) == ("Quiet", "Board restarted")
-    assert lab.watch("find", 15)[-1]["word"] in WORDS and lab.board.track == sim.CAMERA
+    lab.board._due["status"] = lab.board.now + 20           # its report gets lost, so it is asked
+    said = [(p["word"], p["say"]) for p in lab.watch("find", 8)]
+    assert ("Quiet", "Board restarted") in said
+    assert lab.watch("find", 4)[-1]["word"] in WORDS and lab.board.track == sim.CAMERA
 
 
 def test_the_pi_loses_its_wifi_on_the_way(make):
