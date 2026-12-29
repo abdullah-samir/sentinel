@@ -24,12 +24,13 @@
     return own.map(function (e) { return Object.assign({}, e, { lines: e.lines.map(function (k) { return names[k]; }).filter(Boolean) }); })
       .concat(older.filter(function (e) { return e.at < first - SAME; }));
   }
+  function goes(e) { return e.on && v.now === "moving"; }          /* the box waits some seconds before it calls a movement over */
   function savedAs(e) { return list(records().saved).filter(function (r) { return r && r.from <= e.at + 1 && r.to >= e.at + e.lasts - 1; })[0] || null; }
 
   function row(e) {
     var li = R.make("li"), go = R.make("button", "rd-event"), is = savedAs(e), keep;
     go.type = "button"; go.appendChild(R.make("b", "", L.clock(e.at, true)));
-    go.appendChild(R.make("span", "", [e.on ? words.goes : L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
+    go.appendChild(R.make("span", "", [goes(e) ? words.goes : L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
     go.addEventListener("click", function () {
       if (window.RadarTime && window.RadarTime.holds(e.at)) window.RadarTime.watch(e.at);
       else if (window.RadarSpan) window.RadarSpan.choose(e.at - 60, e.at + e.lasts + 60);
@@ -45,7 +46,7 @@
   }
   function draw() {
     if (!el) return;
-    var on = runs() || some(), them = on ? all() : [], now = JSON.stringify([them.map(function (e) { return [Math.round(e.at / SAME), e.on, e.lasts, e.lines, (savedAs(e) || {}).id]; }), L.day(L.now())]), date = L.now();
+    var on = runs() || some(), them = on ? all() : [], now = JSON.stringify([them.map(function (e) { return [Math.round(e.at / SAME), goes(e), e.lasts, e.lines, (savedAs(e) || {}).id]; }), L.day(L.now())]), date = L.now();
     show(f.what, on);
     show(f["events-none"], !them.length); if (!them.length) R.text(f["events-none"], waits ? words.reading : words["none_" + far]);
     show(f["events-more"], more && them.length); show(f["events-earlier"], on && some() && far < FAR.length);

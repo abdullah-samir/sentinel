@@ -80,6 +80,8 @@
               "days": ["Nothing", "1 day", "7 days", "30 days"], "kept": "The last {d}", "kept_none": "Nothing", "room": "{b} now", "empty": "Nothing has been noted yet.", "oldest": "The oldest is from {t}. All of it takes {b}.",
               "less": "Keep only {d}? Everything older will be deleted.", "less_none": "Keep nothing? All that the box has noted by itself will be deleted.", "forget_sure": "Really delete all of it?",
               "note": "What it notices stands on the card of this box for {d}: for every second whether something moved, which lines were disturbed, and that somebody kept still near one. Then it is deleted.",
+              "none": "None yet. Press \"Save a time span\" above, choose the time, and it stays here until you delete it.",
+              "none_off": "None yet. When the radar has been on, you can save a time span of what it noticed.",
               "note_none": "What it notices is only in memory now: the last ten minutes, and what happened. Only what you save stays on the card of this box."},
   "calc": {"strength": "strength", "phase": "phase", "limit": "limit", "minute": "1 min ago", "now": "now", "later": "later", "breaths": "a minute", "lines": "one bar for each line", "waves": "waves a second",
            "known": "{n} % of its noise is known", "of": "{a}, limit {b}", "step": "about {n} m a second", "other": "Another network", "asks": "The next values come at once",
@@ -335,7 +337,7 @@
   <h2 id="rd-records-h">Saved records</h2>
   <p class="r-why" data-mo="saved-failed" hidden></p>
   <p class="mo-say" data-mo="saved-busy" role="status" hidden>One is being saved now.</p>
-  <p class="mo-say" data-mo="saved-none">None yet. Press "Save a time span" above, choose the time, and it stays here until you delete it.</p>
+  <p class="mo-say" data-mo="saved-none">{{ words.records.none if runs or (v.records is mapping and v.records.since is number) else words.records.none_off }}</p>
   <ul class="rd-saved" data-mo="saved-list"></ul>
 </section>
 <details class="rd-lane" data-mo="kept-lane" hidden>

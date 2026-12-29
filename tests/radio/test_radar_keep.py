@@ -164,9 +164,10 @@ def test_while_the_radar_is_off_the_last_day_stands_there(page):
 def test_where_nothing_was_ever_noted_there_is_no_strip(page):
     out = page("""
       const el = open(D.view); await box();
-      return ["past", "what", "records", "saved-none", "kept-lane"].map(n => seen_(el, n)).concat(asked.length);""",
+      return ["past", "what", "records", "saved-none", "kept-lane"].map(n => seen_(el, n)).concat(asked.length, mo(el, "saved-none").textContent);""",
                view={**OFF, "records": kept(since=None)})
-    assert out == [False, False, True, True, True, 0]
+    assert out[:-1] == [False, False, True, True, True, 0]
+    assert "Save a time span" not in out[-1], "that button is not there yet"
 
 
 def test_a_box_that_does_not_answer_is_said_and_asked_again_after_a_minute(page):
@@ -298,6 +299,15 @@ def test_what_happened_goes_on_from_memory_to_the_card_and_nothing_stands_there_
     verb, args = out[5][0].split(" ", 1)
     assert verb == "record_save" and json.loads(args) == {"from": NOW - 40060, "to": NOW - 39910, "name": ""}
     assert out[6] is False
+
+
+def test_a_movement_goes_on_only_while_something_moves(page):
+    out = page("""
+      const el = open(D.moving), lines = () => mo(el, "events").children.map(li => li.textContent);
+      el.dispatchEvent(new CustomEvent("happened", { detail: [{ ...event(20), on: true }] }));
+      say(D.moving); const out = [lines()]; say(D.still); out.push(lines()); return out;""",
+               moving=running("moving", records=kept()), still=running("still", records=kept()))
+    assert "goes on" in out[0][0] and "goes on" not in out[1][0] and "30 s" in out[1][0]
 
 
 def test_the_empty_list_says_for_how_long_it_is_empty(page):

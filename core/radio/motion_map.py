@@ -26,6 +26,8 @@ OUTSIDE = 1.0
 TOLD_FROM = 6                              # so often restless, and its neighbours mean something
 ORDER_EVERY = 30.0                         # seconds between two looks at the order
 RING_MAX = 24                              # so many are put in order, the others follow
+PLACES_MAX = 60                            # of a file
+AWAY_S = 600.0                             # so long the place of somebody who has left stays free
 MOVED_DB, MOVED_S = 10, 60                 # the box was moved: so far off, for so long
 
 
@@ -95,15 +97,16 @@ class Together:
     def __init__(self) -> None:
         self._alone: Dict[str, float] = {}
         self._both: Dict[Tuple[str, str], float] = {}
-        self.order: List[str] = []
+        self.order: List[str] = []                     # round the picture, also who has just left
+        self._heard: Dict[str, float] = {}             # when he was there last
         self._due = -1e9
 
     def written(self) -> Dict[str, Any]:
-        """For the card. A light has another key the next time, so it is left out."""
+        """For the card. A light has another key the next time, so only its place is kept: ""."""
         return {"alone": {k: n for k, n in self._alone.items() if not is_stranger(k)},
                 "both": [[a, b, n] for (a, b), n in self._both.items()
                          if not is_stranger(a) and not is_stranger(b)],
-                "order": [k for k in self.order if not is_stranger(k)]}
+                "order": ["" if is_stranger(k) else k for k in self.order]}
 
     @classmethod
     def read(cls, said: Any) -> "Together":
@@ -117,7 +120,8 @@ class Together:
             if isinstance(row, list) and len(row) == 3 and files.number(row[2], 0) > 0 \
                     and all(isinstance(k, str) and k in out._alone for k in row[:2]):
                 out._both[min(row[:2]), max(row[:2])] = float(row[2])
-        out.order = [k for k in order if isinstance(k, str)] if isinstance(order, list) else []
+        order = [k for k in order if isinstance(k, str)] if isinstance(order, list) else []
+        out.order = list(dict.fromkeys(k or f"x-{i}" for i, k in enumerate(order[:PLACES_MAX])))
         return out
 
     def second(self, restless: Sequence[str]) -> None:
@@ -142,11 +146,20 @@ class Together:
         return any(self.near(a, b) for a, b in zip(self.order, self.order[1:]))
 
     def around(self, keys: Sequence[str], rooms: Mapping[str, str], at: float) -> List[str]:
-        """These keys in an order round the picture. It changes seldom, and only when the new one
-        is clearly better: a picture that rearranges itself all the time tells nothing."""
-        here = set(keys)
-        kept = [k for k in self.order if k in here]
-        self.order = kept + [k for k in keys if k not in set(kept)]
+        """An order round the picture with all these keys in it. A picture that rearranges itself all
+        the time tells nothing. So whoever has left keeps his place for some minutes, a light that is
+        new takes that of one that has left (each restart of the board makes all of them new), and the
+        order changes only when another one is clearly better."""
+        self._heard.update(dict.fromkeys(keys, at))
+        self.order = [k for k in self.order if at - self._heard.setdefault(k, at) < AWAY_S]
+        here, known = set(keys), set(self.order)
+        free = [i for i, k in enumerate(self.order) if is_stranger(k) and k not in here]
+        for k in keys:
+            if k not in known and is_stranger(k) and free:
+                self.order[free.pop(0)] = k
+            elif k not in known:
+                self.order.append(k)
+        self._heard = {k: self._heard[k] for k in self.order}
         if at >= self._due:
             self._due = at + ORDER_EVERY
             better = self._improved(self.order[:RING_MAX], rooms) + self.order[RING_MAX:]
@@ -200,10 +213,11 @@ def places(lines: Sequence[Line], shown: Directions, together: Together, at: flo
             out[x.key] = Spot(*where, True)
     order = together.around([x.key for x in unknown], {x.key: x.room for x in unknown if x.room},
                             at)
-    ring = {x.key: x.ring for x in unknown}
+    ring, known = {x.key: x.ring for x in unknown}, bool(out) and shown.any
     for i, key in enumerate(order):
-        radius = OUTSIDE if out and shown.any else RADIUS.get(ring[key] or 3, .92)
-        out[key] = Spot(*spot(360 * i / len(order), radius), False)
+        if key in ring:                                # else he has left: his place is empty
+            radius = OUTSIDE if known else RADIUS.get(ring[key] or 3, .92)
+            out[key] = Spot(*spot(360 * i / len(order), radius), False)
     return out
 
 

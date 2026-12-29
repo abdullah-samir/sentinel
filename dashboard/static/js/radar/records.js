@@ -109,6 +109,7 @@
       show(f.records, r); show(f["kept-lane"], r);
       if (!r) return;
       draw(); settings();
+      R.text(f["saved-none"], v.now !== "off" || typeof r.since === "number" ? words.none : words.none_off);   /* as strip.js shows that button */
       show(f["saved-busy"], r.busy === true); R.text(f["saved-failed"], wordsOf(r.failed)); show(f["saved-failed"], wordsOf(r.failed));
     }
   });

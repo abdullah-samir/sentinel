@@ -60,7 +60,7 @@ def filled():
     here.north, here.stood = 120.5, {"a": -61}
     for _ in range(8):
         here.beside.second(["d2", "router", "n4"])
-    here.beside.order = ["d2", "n4", "router"]
+    here.beside.around(["d2", "n4", "router"], {}, 0.0)
     return places
 
 
@@ -71,7 +71,7 @@ def test_a_place_comes_back_from_its_file_and_strangers_are_not_in_it():
     here = places.enter(HOME)
     assert here.keys == {"a": "d2", "b": "p1"} and here.north == 120.5 and here.stood == {"a": -61}
     assert here.directions == Directions({"a": 33.3}, {"b": (.5, -.25)}, True)
-    assert here.beside.near("d2", "router") == 1 and here.beside.order == ["d2", "router"]
+    assert here.beside.near("d2", "router") == 1 and here.beside.order == ["d2", "x-1", "router"]
     assert places.written() == raw
 
 
