@@ -31,8 +31,8 @@ _HERE = Path(__file__).parent
 ARGS_MAX = 8000                            # bytes of a request's arguments
 QUICK = 0.1                                # seconds between two looks while a picture moves
 # The scripts of the page /radar, in the order in which they are loaded.
-RADAR = ("draw", "scene", "ground", "round", "disc", "waves", "show", "time", "inside", "list", "choose",
-         "guide", "phone", "radar")
+RADAR = ("draw", "scene", "ground", "round", "disc", "waves", "log", "show", "time", "strip", "span",
+         "happened", "inside", "list", "choose", "guide", "phone", "records", "radar")
 NOT_RUNNING = "The radio features are switched off (SENTINEL_RADIO=0)."
 
 

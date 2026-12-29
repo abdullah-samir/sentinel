@@ -333,7 +333,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 # As much of a browser as core.js and motion.js use. `written`: elements that were written to.
 BROWSER = r"""
-let written = [], streams = [], asked = [], every = [], clock = 1e12, reply = null, active = null;
+let written = [], streams = [], asked = [], every = [], later = [], clock = 1e12, reply = null, active = null;
 class Node {
   constructor(tag, attrs = {}, kids = [], up = null) {
     Object.assign(this, { tag, attrs: { ...attrs }, on: {}, up, dataset: {}, style: {} });
@@ -396,7 +396,7 @@ for (const flag of ["hidden", "disabled"]) Object.defineProperty(Node.prototype,
   } });
 let document, window, body, seen, sensors, phone = null;              // phone: what a window on a phone has besides
 function load(tree) {
-  const page = new Node(...tree); streams = []; asked = []; every = []; seen = {};
+  const page = new Node(...tree); streams = []; asked = []; every = []; later = []; seen = {};
   body = active = page.querySelector("body");
   document = { hidden: false, body, get activeElement() { return active; },
     addEventListener: (w, fn) => { (seen[w] = seen[w] || []).push(fn); },
@@ -409,12 +409,12 @@ function load(tree) {
     console: { error: (...a) => { throw a[1]; } } };
   const EventSource = class { constructor() { this.on = {}; streams.push(this); }
     addEventListener(w, fn) { this.on[w] = fn; } close() {} };
-  const fetch = (url, how) => new Promise(done => { asked.push([url, how.body.get("args")]);
-    reply = a => done({ status: 200, json: () => Promise.resolve(a) }); });
+  const fetch = (url, how) => new Promise(done => { asked.push([url, how.body ? how.body.get("args") : null]);
+    reply = (a, status = 200) => done({ status, json: () => Promise.resolve(a) }); });
   const NOW = class extends Date { static now() { return clock; } };
   const run = src => new Function("document", "window", "EventSource", "fetch", "setInterval",
     "setTimeout", "clearTimeout", "location", "Date", src)(document, window, EventSource, fetch,
-    fn => every.push(fn), () => 0, () => {}, {}, NOW);
+    fn => every.push(fn), fn => later.push(fn), n => { delete later[n - 1]; }, {}, NOW);
   ALL.forEach(run);
   return document.getElementById("radar");
 }
@@ -431,13 +431,13 @@ const tile = el => ["word", "small"].map(n => mo(el, n).textContent)
 """
 
 
-def in_browser(scenario, **data):
-    """Run the page's scripts in node: what ``scenario`` returns."""
+def in_browser(scenario, files=(), **data):
+    """Run the page's scripts in node (``files``: others): what ``scenario`` returns."""
     js = BROWSER + ("const D = JSON.parse(require('fs').readFileSync(0)), { ALL } = D;\n"
                     "(async () => {" + scenario + "})().then(r => console.log(JSON.stringify(r)));")
     # In the order of the page. There is no canvas here, so the pictures leave the rest alone.
     sources = [(STATIC / "js" / file).read_text(encoding="utf-8") for file in
-               ("radio/core.js", "radio/air_draw.js", *(f"radar/{name}.js" for name in RADAR))]
+               files or ("radio/core.js", "radio/air_draw.js", *(f"radar/{name}.js" for name in RADAR))]
     r = subprocess.run(["node", "-e", js], input=json.dumps({"ALL": sources, **data}), text=True,
                        capture_output=True, timeout=60, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-2000:]
@@ -594,7 +594,8 @@ def test_odd_and_hostile_data_do_not_stop_the_script(section):
 
 def test_the_scripts_write_no_html():
     files = sorted((STATIC / "js" / "radar").glob("*.js"))
-    assert {f.stem for f in files} == set(RADAR) and scripts("motion") == ["motion.js"]
+    replay = {"feed", "player"}                               # only on the page of a saved record
+    assert {f.stem for f in files} == {*RADAR, *replay} and scripts("motion") == ["motion.js"]
     for name in (*files, STATIC / "js" / "radio" / "motion.js"):
         source = name.read_text(encoding="utf-8")
         assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|eval\(", source), name

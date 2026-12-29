@@ -1,6 +1,7 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    The page Radar (templates/radar.html): its words, the facts beside the picture and the buttons. The
-   picture is in show.js and what it names, looking back in time.js, "How it calculates" in inside.js, the
+   picture is in show.js and what it names, looking back ten minutes in time.js and longer in strip.js, saving a time
+   span in span.js, "What happened" in happened.js, the saved records in records.js, "How it calculates" in inside.js, the
    lists in list.js, which lines count in choose.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
    Each of them works without the others.
 
