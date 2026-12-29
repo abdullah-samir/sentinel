@@ -20,7 +20,7 @@ from core.enrichment import (ALL_CATEGORIES, NSE_CATEGORY_CHOICES, PROFILES,
                              profile_wants_wide_ports, resolve_options, step_switched_off)
 from core.gating import offensive_gate_ok
 from core.scope import parse_scope
-from core.workflows import depth_for, load_workflows
+from core.workflows import depth_for, load_workflows, steps_for
 from dashboard.manage import safe_path, valid_run_id
 
 log = logging.getLogger("sentinel.dashboard.launcher")
@@ -323,7 +323,8 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "ids_interface", "ids_pcap", "ids_scope",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface", "wifi_own_networks",
                 "esp_listen_seconds", "esp_scan_sweeps", "esp_search_sweeps",
-                "esp_lookback_seconds", "kismet_duration_seconds")
+                "esp_lookback_seconds", "kismet_duration_seconds",
+                "pd_enabled")             # (no field of the form: a check after a repair)
 
 # Booleans offered as Default / On / Off (see _DEFAULT_ON_OFF).
 _DEFAULT_ON_KEYS = ("nmap_discovery_memory", "nmap_discovery_passive", "nmap_identity",
@@ -347,8 +348,7 @@ def option_spec(module: str, key: str) -> dict:
 
 
 def _steps(config, workflow: str) -> List[str]:
-    wf = load_workflows(config).get(workflow)
-    return wf.get("steps", []) if isinstance(wf, dict) else []
+    return steps_for(config, workflow)
 
 
 def follow_ups(config, workflow: str) -> List[str]:

@@ -27,6 +27,7 @@ COMPUTERS, NETWORK, PERSONAL, ANY = "computers", "network", "personal", "any"
 # its owner updates it like any other small device: in its app.
 _SORTS = {"appliance": COMPUTERS, "computer": COMPUTERS, "server": COMPUTERS,
           "router": NETWORK, "access_point": NETWORK, "switch": NETWORK, "phone": PERSONAL}
+_UDP = {69, 137, 161}                      # the services of the table that talk UDP
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)     # the same, ten times as fast
 _PER = ("device", "software", "finding")
 _FIELDS = ("type", "module", "detail", "sign", "tag")
@@ -68,6 +69,11 @@ class Action:
     otherwise: Tuple[str, ...]
     also_ports: Tuple[int, ...] = ()
     listen_only: str = ""
+
+    @property
+    def usual_ports(self) -> Tuple[Tuple[int, str], ...]:
+        """``also_ports`` with their protocol."""
+        return tuple((p, "udp" if p in _UDP else "tcp") for p in self.also_ports)
 
     def steps(self, kind: str) -> Tuple[str, ...]:
         """What to do on this kind of device."""
@@ -205,7 +211,7 @@ def parse(data: Any) -> Rules:
     same: Dict[str, str] = {}
     for names in software.get("same") or ():
         names = _texts(names, "software, same")
-        if len(names) < 2 or set(names) & set(same) or not all(":" in n for n in names):
+        if not len(names) == len(set(names)) > 1 or set(names) & set(same) or not all(":" in n for n in names):
             _fail("software, same", f"needs lists of maker:product, each name once: {names}")
         same.update({n: names[0] for n in names})
     words = software.get("words") or {}

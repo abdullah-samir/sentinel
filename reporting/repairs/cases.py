@@ -466,7 +466,7 @@ class _Replay:
             known.reports.append(f)
             return
         places[port_text(port)] = Place(Held(f, look, port, program, action=action.id,
-                                             also_ports=action.also_ports), [f])
+                                             usual_ports=action.usual_ports), [f])
 
     @staticmethod
     def _renew(case: Case, sign: tuple, places: Dict[str, Place], now: Moment) -> None:

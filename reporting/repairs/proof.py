@@ -116,7 +116,7 @@ class Held:
     program: str = ""                      # "maker:product" of the software it is about
     wanders: bool = False                  # its service was seen to change its port
     action: str = ""
-    also_ports: Tuple[int, ...] = ()
+    usual_ports: Tuple[Port, ...] = ()     # where such a service usually is
     quiet: List[float] = field(default_factory=list)      # when scans did not find it
 
     @property
@@ -155,7 +155,7 @@ def _ask(held: Held, now: Look, elsewhere: bool) -> Answer:
     here = now.open.get(held.port)
     if here is None:
         return _not_open(held, now, elsewhere)
-    if module == "red.recon_nmap":
+    if f.get("type") == "open_service":
         return _other_service(held, now, here)
     if module in ("blue.vuln_match", "red.cve_verify"):
         return _other_version(held, now, here)
@@ -188,7 +188,7 @@ def _not_open(held: Held, now: Look, elsewhere: bool = False) -> Answer:
 def _same_program_at(held: Held, now: Look) -> List[int]:
     """Other ports where the same program answers, in a version that is not known to be
     another one. (Recon looks at every open port itself, so what it says needs no help.)"""
-    if held.finding.get("module") == "red.recon_nmap":
+    if held.finding.get("type") == "open_service":
         return []
     then = held.seen.open.get(held.port) or {}
     product = str(then.get("product") or "").lower()
@@ -248,7 +248,7 @@ def _by_module(held: Held, now: Look) -> Answer:
 def _overheard(held: Held, now: Look) -> Answer:
     """A password was heard on the way to this device. That none is heard proves nothing;
     but the service that took it can be closed."""
-    ports = [(p, "udp" if p in (69, 161) else "tcp") for p in held.also_ports]
+    ports = held.usual_ports
     if not ports or held.action in now.found:
         return Answer(UNSEEN)
     answers = [Answer(UNPROVEN, "overheard") if port in now.open else

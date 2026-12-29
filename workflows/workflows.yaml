@@ -171,3 +171,14 @@ radio_check:
   description: "Only listens, about a minute: what the sensor board heard, how well it hears, what sends on 2.4 GHz."
   steps: [blue.radio_guard, blue.esp_sensor, blue.reach_test, blue.ear_check,
           ml.air_recogniser, blue.jam_check]
+
+# Check after a repair: only one device, only the ports a thing to do is about, and of these
+# steps only the ones whose findings are concerned (reporting/repairs/check.py). Hidden: the
+# page Repairs and `sentinel repairs check` start it, no list offers it, and its runs are
+# never "the latest scan" of the network.
+recheck:
+  description: "Checks one device again after a repair, and only what the repair was about."
+  profile: paranoid                     # has every kind of check, so each can be switched off
+  hidden: true
+  steps: [red.recon_nmap, red.detect, red.nse_enum, blue.vuln_match, red.cve_verify,
+          red.pd_scan]
