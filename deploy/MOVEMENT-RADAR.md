@@ -83,8 +83,8 @@ Nobody teaches it, and no number in it was made for one home:
    a device confirms that it got something. It does not say who sent it. But a device that stands still has
    a pattern of its own in the waves, like a fingerprint, and a strength of its own. So receipts that are
    alike are put together. The name comes from the pings: the receipt just before the answer of a device is
-   its own. In doubt a wave is thrown away. What gets no name is shown as *A device*. These patterns are in
-   memory only. When a device or something beside it is moved, its pattern is learned anew.
+   its own. In doubt a wave is thrown away. What gets no name is shown as *A device*. When a device or
+   something beside it is moved, its pattern is learned anew.
 2. **Clean.** Gain, phase and delay of the receiver are taken out of each wave, by comparing it with the
    still picture of the same line. The picture follows slowly. When the room has become another one, it
    is learned anew.
@@ -95,6 +95,11 @@ Nobody teaches it, and no number in it was made for one home:
 5. **Breath.** The spectrum of the last 64 seconds, each rate against its neighbours, all lines together,
    followed for longer than one look. The limit is set for less than one false breath a day in pure noise.
 6. **It watches itself.** Where rare things come too often in calm hours, that line counts for less.
+7. **It keeps what it has learned.** The pattern, the still picture and the noise of each device of your
+   network are written to the card after two minutes, then every 20 minutes and at the end
+   (`data/state/radio/learned/`, a file of less than a megabyte for each network, the last 12 networks).
+   After a restart a line goes on with them at once when it still looks the same, else it is learned
+   anew. *Begin anew* throws them away.
 
 Movement is seen after half a second to five seconds, a breath after one to two minutes. The page says how
 long is left.
