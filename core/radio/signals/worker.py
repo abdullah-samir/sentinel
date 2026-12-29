@@ -6,7 +6,7 @@ Everything here is called by the thread that reads the board, so nothing here ev
 pipe does not take at once is kept, and when too much is kept, the newest waves are left out. If
 the process dies it is started again, three times at most and each time later; the radar goes on as
 without it. When this program ends, in whatever way, the pipe is closed, and with that the other
-one ends.
+one ends, after it has written down what it has learned.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ AGAIN = (2.0, 10.0, 60.0)                  # seconds until it is started again: 
 OLD_S = 3.0                                # an answer older than that is none
 HANGS_S = 30.0                             # waves came for so long, but no answer: it hangs
 LASTS_S = 3600.0                           # who has run for so long may fall three times again
-END_S = 3.0                                # so long it may take to end by itself
+END_S = 20.0                               # so long it may take to end by itself: a card is slow
 NO_NUMPY = 3                               # its exit code when it cannot work here at all
 
 
@@ -48,6 +48,7 @@ class Worker:
         self._who: Dict[str, Any] = {}
         self._inside = ""
         self._aside: List[str] = []
+        self._keep: Optional[Dict[str, Any]] = None        # where it keeps what it learns
         self._answer: Optional[Dict[str, Any]] = None
         self._came = 0.0
         self.lost = 0                                      # waves that were left out
@@ -62,6 +63,23 @@ class Worker:
     def end(self) -> None:
         self._on, self._who, self._inside, self._aside = False, {}, "", []
         self._leave()
+
+    def keep(self, place: Optional[Mapping[str, Any]]) -> None:
+        """Where what it learns is kept: ``{"file": .., "net": ..}``, see ``shelf.py``. With "fresh": what is
+        there counts no more, and neither does what it knows now. None: nowhere. It outlasts "off"."""
+        place = None if place is None else dict(place)
+        if place == self._keep:
+            return
+        self._keep = place
+        if self._proc is not None:
+            self._out += pack_say({"keep": self._place()})
+            self._write()
+
+    def _place(self) -> Optional[Dict[str, Any]]:
+        """As it is told now: "fresh" once and not again when the process has to be started again."""
+        told, self._keep = self._keep, self._keep and {k: v for k, v in self._keep.items()
+                                                       if k != "fresh"}
+        return told
 
     @property
     def state(self) -> str:
@@ -105,9 +123,10 @@ class Worker:
             log.warning("radar: its arithmetic cannot be started: %s", e)
             return self._again(now)
         self._proc, self._ran, self._fed = proc, now, None
-        self._out = bytearray(pack_say({"who": self._who, "inside": self._inside,
-                                        "aside": self._aside}))
-        self._in = b""
+        first = {"who": self._who, "inside": self._inside, "aside": self._aside}
+        if self._keep is not None:
+            first["keep"] = self._place()
+        self._out, self._in = bytearray(pack_say(first)), b""
 
     def _fell(self, why: str, now: float) -> None:
         log.warning("radar: its arithmetic %s", why)

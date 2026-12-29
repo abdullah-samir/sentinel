@@ -380,6 +380,55 @@ def test_real_arithmetic_finds_a_walk_at_once_and_nothing_before_it(tmp_path):
     assert max(least or 0 for _, _, least in seen) == 1, "one person is never two"
 
 
+def test_a_restart_of_the_board_is_only_a_pause_for_what_was_learned(tmp_path):
+    """The room has not changed, so nothing is learned anew and nothing moves; who walks is seen as
+    soon as the board measures again."""
+    somebody = simwaves.Walker(way=((1.0, 3.0), (4.2, 2.0)), begin=1e9)        # nobody yet
+    lab = physics(tmp_path, somebody)
+    lab.board.slow = True
+    lab.run(50)
+    v = view(lab)
+    assert v["now"] == "still" and v["signals"]["learned"] == 100
+    begun, seen = lab.signals.begun, []
+    lab.board.hang()                                       # after it the board's clock begins at 0
+    for _ in range(18):
+        lab.run(.5)
+        seen.append(view(lab)["now"])
+    assert "paused" in seen and "moving" not in seen and seen[-1] == "still", seen
+    assert view(lab)["signals"]["learned"] == 100, "it knows everything that it knew"
+    lab.board.hang()
+    lab.run(2)
+    somebody.begin, somebody.end = 6.0, 40.0               # seconds of the board's new clock
+    seen = []
+    while lab.board.uptime < 12_000:
+        lab.run(.5)
+        seen.append((lab.board.uptime / 1000, view(lab)["now"]))
+    assert next(t for t, now in seen if now == "moving") < 9, seen
+    assert lab.signals.begun == begun and lab.resets == 2
+
+
+def test_the_clock_of_the_waves_goes_on_whatever_the_board_and_the_pi_do(tmp_path):
+    """Restarts, one after the other, a Pi that reads late, a board whose numbers begin again: the
+    waves come in order, and the time between them is the true one."""
+    lab = Lab(tmp_path, MotionPart, addition=True).run(8)
+    lab.board._listen = lambda passed: None
+    lab.board.slow = True
+    lab.ask("motion", "on")
+    lab.run(20)
+    signals = lab.engine.parts["motion"].signals
+    off, last = [lab.steady - lab.signals.rows[-1].t], 0.0
+    for wait in (6, 20, 2, 5.2, 40):                       # after the short ones it has said no wave
+        last = lab.signals.rows[-1].t
+        lab.board.restart()
+        lab.run(wait)
+        if lab.signals.rows[-1].t > last:
+            off.append(lab.steady - lab.signals.rows[-1].t)
+    t = [r.t for r in lab.signals.rows]
+    assert len(off) == 3 and max(abs(a - off[0]) for a in off) < .3, off
+    assert all(b > a - .3 for a, b in zip(t, t[1:])) and lab.board.uptime < 45_000
+    assert t[-1] > 80 and signals._ahead > 40
+
+
 def test_real_arithmetic_finds_who_keeps_still_by_his_breath(tmp_path):
     lab = physics(tmp_path, simwaves.Sitter(at=(2.6, 1.4), rate=15, deep=.009, fidget=0))
     rates = []

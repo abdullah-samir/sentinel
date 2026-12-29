@@ -49,11 +49,12 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, replace
-from typing import Deque, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
 from core.radio.signals.rows import CARRIERS, NUMBER, Row, waves
+from core.radio.signals.shelf import BOARD, ODD, Shelf, Thing
 
 CHANNELS = 2 * CARRIERS                    # strength and phase of each carrier
 GONE = 3                                   # directions in which nothing is left: phase, delay and
@@ -86,12 +87,16 @@ BLOCK_S, BLOCK_N = 4.0, 12                 # it is looked at in pieces of so man
 MEMORY = 6000                              # waves that the noise remembers
 SPOILT, SPOILT_OF = 3.0, 60                # times the roughness that four of five of the last
 #                                            waves stay below
+KNOWN = 3                                  # pieces that a noise from the shelf counts at first
+SEEN_MOST = 50                             # ... and times a gain was seen: it may be another board
 ALONE_S = 60.0                             # so long unused, and a second picture is forgotten
 GONE_S = 600.0                             # so long silent, and a line is forgotten
 
 _ONE = np.flatnonzero(np.diff(NUMBER) == 1)    # carriers whose right neighbour is the next one
 _MIDST = np.flatnonzero(NUMBER[2:] - NUMBER[:-2] == 2) + 1     # ... and who has two such ones
 _K2 = NUMBER * NUMBER
+_HALF = np.triu_indices(CHANNELS)              # a covariance is the same on both sides
+SECOND = " 2"                                  # behind the name of a thing: of the second picture
 
 
 # --- 1. the gain ------------------------------------------------------------------------
@@ -136,6 +141,16 @@ class Gains:
             for state, sign in ((agc[j], 1), (agc[j - 1], -1)):
                 self._seen[state] += 1
                 self._fault[state] += sign * much * max(.004, 1 / (1 + self._seen[state]))
+
+    def put_by(self) -> Optional[Thing]:
+        states = np.flatnonzero(self._seen)
+        return {"states": states, "seen": self._seen[states], "fault": self._fault[states]} \
+            if len(states) else None
+
+    def go_on(self, was: Thing) -> None:
+        states = was["states"].astype(int)
+        self._fault[states] = was["fault"]
+        self._seen[states] = np.minimum(was["seen"], SEEN_MOST)
 
 
 # --- 2. phase and delay -----------------------------------------------------------------
@@ -305,6 +320,19 @@ class Noise:
         self._blocks.clear()
         self._young.clear()
 
+    def put_by(self) -> Thing:
+        return {"sum": self._sum[_HALF], "n": self.n, "each": self.each, "sized": self._sized,
+                "over": self._over}
+
+    def go_on(self, was: Thing, at: float) -> None:
+        """What is louder than it used to be is no calm, until minutes have shown that it stays."""
+        half = np.zeros_like(self._sum)
+        half[_HALF] = was["sum"]
+        self._sum = half + np.triu(half, 1).T
+        self.n, self.each, self._sized = was["n"], was["each"], was["sized"]
+        self._over, self._used, self._begun = was["over"], (self.n, self.each), at
+        self._blocks.extend([(at, self.each)] * KNOWN)
+
     @property
     def news(self) -> bool:
         """Does it know so much more than when the streams were made white that they should be
@@ -445,6 +473,41 @@ class _Line:
         still = picture(y, np.ones(len(y)))
         self._rough(rough(fit(y, still) - still) if len(y) > 2 else rough(y))
         self._renew(still)
+
+    def put_by(self) -> Optional[Thing]:
+        """What is worth keeping of it. None: too little is known yet."""
+        if not self.noise.each or self.noise.n < CHANNELS:
+            return None
+        return {"still": self.still, "rough": np.array(self.rough, np.float32),
+                "above": self.above, **self.noise.put_by()}
+
+    def go_on(self, was: Thing, second: Optional[Thing], t: float, y: np.ndarray) -> bool:
+        """Where it stopped, if the first waves look as the last ones did. False: they do not, so
+        something was moved meanwhile: :meth:`begin`. When they look a little different, the pictures
+        are made anew from the first seconds."""
+        self._take_up(was, t)
+        strange = misfit(fit(y, self.still), self.still) - self.heat
+        if second is not None:
+            twin = self.twin = _Line(self.line, self.how)
+            twin.second = True
+            twin._take_up(second, t)
+            strange = np.minimum(strange, misfit(fit(y, twin.still), twin.still) - twin.heat)
+        off = float(np.median(strange))
+        if off <= AWAY:
+            for x in (self, self.twin) if off > self.heat else ():
+                if x is not None:
+                    x.next = t + LEARN_AT[1]
+            return True
+        self.twin = None
+        self.noise.forget()
+        return False
+
+    def _take_up(self, was: Thing, t: float) -> None:
+        self.noise.go_on(was, t)
+        self.rough, self.above = was["rough"].tolist(), was["above"]
+        self._rough(np.zeros(0))
+        self.begun, self.next, self.looked = t - LEARN_AT[-1], t + LEARN_S, t
+        self._renew(was["still"].astype(np.complex64))
 
     def _rough(self, much: np.ndarray) -> None:
         self.rough = (self.rough + much.tolist())[-SPOILT_OF:]
@@ -671,9 +734,12 @@ def kind(row: Row) -> str:
 
 
 class Front:
-    """All lines."""
+    """All lines. ``ident`` says who a line is, "" when nobody finds him again: what was learned of
+    him lies on the ``shelf`` by that name (see ``shelf.py``)."""
 
-    def __init__(self) -> None:
+    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
+        self.shelf, self.ident = Shelf(), ident
+        self.knew: Set[str] = set()        # lines that went on where they had stopped
         self.gains = Gains()
         self._lines: Dict[Tuple[str, str], _Line] = {}
         self._shown: Dict[str, str] = {}                           # which kind of frame of a line
@@ -732,9 +798,49 @@ class Front:
         """This line and kind of frame, or a new one: also when the board's clock began again."""
         line = self._lines.get(key)
         if line is None or len(line.t) and t[-1] < line.t[-1] - 5:
-            line = self._lines[key] = _Line(*key)
-            line.begin(float(t[0]), y)
+            who, what = self.ident(key[0]), f"line {key[1]}"
+            was, line = self.shelf.of(who, what), _Line(*key)
+            try:
+                known = was is not None and line.go_on(was, self.shelf.of(who, what + SECOND),
+                                                       float(t[0]), y)
+            except ODD:
+                known, line = False, _Line(*key)
+                self.shelf.drop(who, what)
+            if known:
+                self.knew.add(key[0])
+            else:
+                line.begin(float(t[0]), y)
+            self._lines[key] = line
         return line
+
+    def load(self, shelf: Shelf) -> None:
+        """Who has begun a moment ago and lies on it begins once more, with that."""
+        self.shelf, was = shelf, shelf.of(BOARD, "gains")
+        for key in [k for k, x in self._lines.items() if x.put_by() is None
+                    and shelf.of(self.ident(k[0]), f"line {k[1]}")]:
+            del self._lines[key]
+        try:
+            if was is not None:
+                self.gains.go_on(was)
+        except ODD:
+            self.gains = Gains()
+
+    def put_by(self) -> None:
+        """All that is known now goes on the shelf."""
+        self.shelf.put(BOARD, "gains", self.gains.put_by())
+        for key in list(self._lines):
+            self._put_by(key)
+
+    def _put_by(self, key: Tuple[str, str]) -> None:
+        line, who, what = self._lines[key], self.ident(key[0]), f"line {key[1]}"
+        thing = line.put_by()
+        if not who or thing is None:
+            return
+        self.shelf.put(who, what, thing)
+        second = line.twin.put_by() if line.twin is not None else None
+        if second is None:
+            self.shelf.drop(who, what + SECOND)
+        self.shelf.put(who, what + SECOND, second)
 
     def forget(self, line: str) -> None:
         for key in [k for k in self._lines if k[0] == line]:
@@ -749,6 +855,7 @@ class Front:
             newest = max((x.t[-1] for x in (line, line.twin) if x is not None and len(x.t)),
                          default=line.begun)
             if now - newest > GONE_S:
+                self._put_by((name, how))
                 del self._lines[name, how]
             else:
                 kinds.setdefault(name, {})[how] = line.stream(now)

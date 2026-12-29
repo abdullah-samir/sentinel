@@ -17,13 +17,14 @@ import logging
 import math
 from collections import Counter, deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from core.radio.signals.front import GONE, Front, Stream
 from core.radio.signals.letters import letters
 from core.radio.signals.rows import Row
+from core.radio.signals.shelf import ODD, Shelf, Thing
 from core.radio.signals.whose import NAMELESS, PI, Whose
 
 log = logging.getLogger("sentinel.radio")
@@ -96,6 +97,16 @@ class Watch:
         last = sorted(self._now)
         self._pieces.append((last[int(.9 * PIECE)], last[int(.99 * PIECE)]))
         self._now = []
+        self._work_out()
+
+    def put_by(self) -> Optional[Thing]:
+        return {"pieces": np.array(self._pieces, np.float32)} if self._pieces else None
+
+    def go_on(self, was: Thing) -> None:
+        self._pieces.extend((a, b) for a, b in was["pieces"].astype(float).tolist())
+        self._work_out()
+
+    def _work_out(self) -> None:
         if len(self._pieces) < PIECES_MIN:
             return
         # Somebody may have been there for most of the hour. The calmest third was calm if any was.
@@ -142,7 +153,8 @@ def goes_on(s: Stream, hz: float, seconds: float) -> float:
 
 # --- one answer -------------------------------------------------------------------------
 class Mind:
-    def __init__(self) -> None:
+    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
+        self.shelf, self.ident = Shelf(), ident                    # as in front.py
         self.watches: Dict[str, Watch] = {}
         self.aside: FrozenSet[str] = frozenset()                   # see Chain
         self._moved: Dict[str, float] = {}                         # when each line moved last
@@ -183,12 +195,13 @@ class Mind:
         """What a line says that is restless in calm times, too, counts only when it is far more
         than that."""
         for key in [k for k in self.watches if k not in streams and k not in self.aside]:
+            self._put_by(key)
             del self.watches[key]
         lines, doubted = dict(said.lines), set()
         for key, m in said.lines.items():
             if key not in streams or not streams[key].rate:
                 continue
-            watch = self.watches.setdefault(key, Watch())
+            watch = self.watches.get(key) or self._watch(key)
             if not m.machine:
                 watch.add(m.chance)
             fair = watch.fair(m.chance)
@@ -200,6 +213,28 @@ class Mind:
         groups = [g for g in ([k for k in g if k not in doubted] for g in said.groups) if g]
         return Movement(lines, min(said.least, len(groups)), said.sure if groups else 0.0, groups,
                         said.chance if groups else 1.0)
+
+    def _watch(self, key: str) -> Watch:
+        watch = self.watches[key] = Watch()
+        was = self.shelf.of(self.ident(key), "watch")
+        try:
+            if was is not None:
+                watch.go_on(was)
+        except ODD:
+            watch = self.watches[key] = Watch()
+        return watch
+
+    def load(self, shelf: Shelf) -> None:
+        self.shelf = shelf
+        for key in [k for k, x in self.watches.items() if x.put_by() is None]:
+            del self.watches[key]
+
+    def put_by(self) -> None:
+        for key in self.watches:
+            self._put_by(key)
+
+    def _put_by(self, key: str) -> None:
+        self.shelf.put(self.ident(key), "watch", self.watches[key].put_by())
 
     def _least(self, now: float, streams: Mapping[str, Stream], movement: Movement,
                breaths: Sequence[Breath]) -> Tuple[int, str]:
@@ -323,26 +358,58 @@ class Chain:
         self.asked = ""                    # the line of which somebody wants to see the inside
         self.aside: FrozenSet[str] = frozenset()   # lines that nobody watches: known, but silent
         self._told: set = set()
+        self.shelf = Shelf()               # what was learned of each device, see shelf.py
         self._begin()
 
     def _begin(self) -> None:
-        """Nothing is known yet: at first, and when the board's clock begins again. All that was
-        remembered has moments of the old clock, which would lie in the future for hours."""
+        """At first, and when the clock begins again. All that is remembered has moments of the old
+        clock, which would lie in the future for hours; only what is on the shelf has none."""
         self._now = -1e9
-        self.front, self.mind, self.whose = Front(), Mind(), Whose()
-        self.movers, self.still = _part("movers", "Movers"), _part("still", "Still")
+        self.front, self.mind, self.whose = Front(self.ident), Mind(self.ident), Whose(self.ident)
+        self.movers = _part("movers", "Movers", self.ident)
+        self.still = _part("still", "Still")
         self.heard: Counter = Counter()    # waves of each line, since it was there
         self.prints: Dict[str, str] = {}
         self._printed = -1e9
+        self.load(self.shelf)
+
+    # --- what outlasts the run --------------------------------------------------------------
+    def ident(self, key: str) -> str:
+        """Who is this line? "": somebody whom nobody finds again."""
+        who = (self.lines.get(key) or {}).get("id")
+        return who if isinstance(who, str) else ""
+
+    def _keepers(self) -> List[Any]:
+        return [x for x in (self.front, self.mind, self.whose, self.movers) if x is not None]
+
+    def load(self, shelf: Shelf) -> None:
+        """What was learned before: each device goes on with it as soon as it is heard."""
+        self.shelf = shelf
+        for x in self._keepers():
+            x.load(shelf)
+
+    def put_by(self) -> Shelf:
+        for x in self._keepers():
+            x.put_by()
+        return self.shelf
+
+    @property
+    def knew(self) -> int:
+        """So many devices went on where they had stopped."""
+        return len(self.front.knew)
 
     def who(self, who: Any) -> None:
         """What the lines are; None instead: it is gone."""
+        if isinstance(who, dict) and any(self.ident(key) for key, what in who.items()
+                                         if not isinstance(what, dict)):
+            self.put_by()                  # as long as it is known who that was
         for key, what in who.items() if isinstance(who, dict) else ():
             if isinstance(what, dict):
                 self.lines[key] = what
             else:
                 self.lines.pop(key, None)
                 self.front.forget(key)
+        self.whose.news = True
 
     def pings(self, said: Mapping[str, Any]) -> None:
         """The answers of the devices that were asked, for the names."""
@@ -403,10 +470,10 @@ class Chain:
             return otherwise
 
 
-def _part(file: str, name: str) -> Any:
+def _part(file: str, name: str, *more: Any) -> Any:
     """``movers`` and ``still``: None when it is not there or does not work."""
     try:
-        return getattr(importlib.import_module(f"core.radio.signals.{file}"), name)()
+        return getattr(importlib.import_module(f"core.radio.signals.{file}"), name)(*more)
     except Exception as e:                                         # noqa: BLE001
         log.warning("radar: the part %s cannot be used: %s", file, e)
         return None

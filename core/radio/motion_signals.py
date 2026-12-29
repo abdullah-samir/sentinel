@@ -10,8 +10,9 @@ Without it everything is as before. It is silent when the board sends no raw wav
 addition, the slow cable), when numpy is missing, and when its process has fallen too often. An
 answer that is older than three seconds is none.
 
-Nobody has to teach it anything. What it says of a person's breath is only the last minute, in
-memory, and gone when the radar is switched off.
+Nobody has to teach it anything, and it does not learn a place twice: what it knows of the devices of
+the own network is kept on the card (``core/radio/signals/shelf.py``). What it says of a person's
+breath is only the last minute, in memory, and gone when the radar is switched off.
 """
 from __future__ import annotations
 
@@ -64,7 +65,10 @@ class Signals:
         self._first: Optional[float] = None        # since when raw waves come without a pause
         self._last = -1e9
         self._asked, self._until = "", 0.0
-        self._lags: Deque[Tuple[float, float]] = deque()           # when, Pi's clock less board's
+        # One clock for the process: that of the board, and it goes on when the board begins again.
+        self._ahead = 0.0                                          # so much it is before the board's
+        self._up, self._starts = -1.0, 0                           # the board's last word, its starts
+        self._lags: Deque[Tuple[float, float]] = deque()           # when, Pi's clock less that one
         self._nameless = -1e9                                      # when such a wave came last
 
     def chosen(self, lines: Lines) -> None:
@@ -73,31 +77,36 @@ class Signals:
         self.said = _without(self.said, {k for k, x in lines.all.items() if not x.watched})
 
     # --- on and off ---------------------------------------------------------------------
-    def begin(self) -> None:
+    def begin(self, place: Optional[Mapping[str, str]], fresh: bool = False) -> None:
+        """``place``: where what it learns is kept, see :meth:`enter`; ``fresh``: the box stands
+        somewhere else, so nothing of what is there holds any more."""
         self._forget()
+        self.worker.keep({**place, "fresh": True} if place and fresh else place)
         self.worker.begin()
+
+    def enter(self, place: Optional[Mapping[str, str]]) -> None:
+        """The box is in this network now: ``{"file": .., "net": ..}``, None: nobody knows in which."""
+        self.worker.keep(place)
 
     def end(self) -> None:
         self.worker.end()
         self._forget()
 
     # --- waves in -------------------------------------------------------------------------
-    def hear(self, raw: protocol.Raw, lines: Lines, at: float, mono: float) -> None:
-        """A line of the board with raw waves. ``mono``: now, by the clock of the pings."""
-        rows = []
+    def hear(self, raw: protocol.Raw, lines: Lines, at: float, mono: float, starts: int = 0) -> None:
+        """A line of the board with raw waves. ``mono``: now, by the clock of the pings; ``starts``:
+        how often the board has begun again."""
+        rows, up = [], self._goes_on(raw.uptime_ms / 1000, mono, starts)
         for ago, number, how, rssi, agc, fft, rate, iq in raw.rows:
             key = PI if number == lines.own and self._unnamed else ""
             line = None if key else lines.with_number(-1 - number if number < 0 else number)
             if line is not None and line.key in self._who:
                 key = line.key
             if key and how:
-                rows.append(Row(raw.uptime_ms / 1000 - ago / 10_000, key, how, rssi, agc, fft, iq,
-                                rate))
+                rows.append(Row(up - ago / 10_000, key, how, rssi, agc, fft, iq, rate))
             if number < 0:
                 self._nameless = at
-        lag = mono - raw.uptime_ms / 1000
-        if self._lags and abs(lag - self._lags[-1][1]) > 1.0:      # the board began anew
-            self._lags.clear()
+        lag = mono - up
         while self._lags and (self._lags[-1][1] >= lag):           # the least one stays in front
             self._lags.pop()
         self._lags.append((mono, lag))
@@ -107,6 +116,17 @@ class Signals:
             self._first = at
         self._last = at
         self.worker.feed(rows)
+
+    def _goes_on(self, up: float, mono: float, starts: int) -> float:
+        """The moment ``up`` of the board on the clock that goes on. A board that has begun again
+        begins with 0, but nothing in the room has changed: measured on 29 December 2026, the picture
+        of every device after three resets was as much like the one before as two halves of the same
+        minute are. So all that was learned stays, and for the process it was only a pause."""
+        if self._lags and (starts != self._starts or up < self._up - 1.0):
+            self._ahead = mono - up - self._lags[0][1]
+            self._lags.clear()
+        self._up, self._starts = up, starts
+        return up + self._ahead
 
     @property
     def raw(self) -> bool:
@@ -127,9 +147,11 @@ class Signals:
     def _tell(self, lines: Lines) -> None:
         """Who is a line: everybody who stands somewhere. A phone that is carried changes its own
         waves all the time, so it is none. And whom nobody watches: he stays known, so that his
-        waves are not taken for those of somebody else, but he counts for nothing."""
-        who = {k: {"kind": x.kind, "point": x.point, "at": x.at} for k, x in lines.all.items()
-               if x.stands and not x.by_look}
+        waves are not taken for those of somebody else, but he counts for nothing. ``id``: by what he
+        is found again in the next run; of other networks nobody is."""
+        who = {k: {"kind": x.kind, "point": x.point, "at": x.at,
+                   "id": "" if x.kind == "light" else x.ident}
+               for k, x in lines.all.items() if x.stands and not x.by_look}
         news: Dict[str, Optional[Mapping[str, Any]]] = {
             k: v for k, v in who.items() if self._who.get(k) != v}
         news.update({k: None for k in self._who if k not in who})
@@ -234,6 +256,12 @@ class Signals:
             "learns" if left or not self.said else "on"
         return {"state": name, "breath_in": left if name == "learns" else None,
                 "learned": round(100 * (self.said.get("learned") or 0))}
+
+    @property
+    def kept(self) -> Dict[str, Any]:
+        """``knew``: so many devices went on where they had stopped before; ``here``: is anything kept
+        at all; ``saved``: seconds since it was written to the card, None: not yet."""
+        return self.said.get("kept") or {"knew": 0, "here": False, "saved": None}
 
     # --- how it calculates, for a page that shows it ------------------------------------------------
     def look_inside(self, key: str, at: float) -> None:

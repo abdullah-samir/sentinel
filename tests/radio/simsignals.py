@@ -32,6 +32,9 @@ class SimWorker:
         self.chain: Any = None             # the real one, see ``real``
         self._said: Optional[dict] = None
         self._due = 0.0
+        self._newest = self._came = 0.0    # as in signals/__main__.py
+        self.place: Optional[dict] = None  # where it keeps what it learns
+        self.places: List[Optional[dict]] = []             # ... each time that this was told
 
     def begin(self) -> None:
         self.state, self.begun, self.since = "on", self.begun + 1, self.lab.steady
@@ -40,17 +43,24 @@ class SimWorker:
     def end(self) -> None:
         self.state, self.asked, self._said = "off", "", None
 
+    def keep(self, place) -> None:
+        self.place = place
+        self.places.append(place)
+
     def turn(self) -> None:
         if self.state != "on" or self.lab.steady < self._due:
             return
         self._due = self.lab.steady + .5
         if self.chain is None:
             self._said = self.says(self.lab) if callable(self.says) else self.says
-        elif self.rows:
-            self.chain.asked, self.chain.aside = self.asked, frozenset(self.out)
-            now = self.lab.board.uptime / 1000
-            self._said = self.chain.look(sorted(self.rows, key=lambda r: r.t), now)
-            self.rows = []
+        else:
+            if self.rows:
+                self._newest, self._came = max(r.t for r in self.rows), self.lab.steady
+            if self._came:
+                self.chain.asked, self.chain.aside = self.asked, frozenset(self.out)
+                now = self._newest + self.lab.steady - self._came
+                self._said = self.chain.look(sorted(self.rows, key=lambda r: r.t), now)
+                self.rows = []
         if self.chain is None:
             self.rows = self.rows[-500:]
 
