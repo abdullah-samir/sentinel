@@ -153,7 +153,7 @@ def test_that_is_all_right(config):
     v = view.view(config, BOOK)
     assert not v["cases"] and len(v["fine"]) == 1 and not v["new"] and not view.alarms(config)
     assert v["headline"].startswith("Nobody has touched it")
-    assert v["expected"][0]["may"] == [{"key": "search", "text": "searching the network"}]
+    assert v["expected"][0]["may"] == [{"key": "search", "text": "search the network"}]
     running(config, case(asked=254, doors=["ftp"], typed=True))
     assert len(view.alarms(config)) == 1                # that was not meant
     settings.expect(config, LAMP, "all", "", NOW)
@@ -223,8 +223,8 @@ def teller(tmp_path, monkeypatch, sent):
     config = Config(root=tmp_path, alert_enabled=True)
     monkeypatch.setattr(notices.notify, "channels", lambda cfg: ["webhook", "email"])
     monkeypatch.setattr(notices.known, "known", lambda cfg: BOOK)
-    clock = [NOW]
-    t = notices.Teller(config, clock=lambda: clock[0], send=lambda cfg, title, detail, items, **k:
+    clock = [0.0]                                       # so many seconds from now
+    t = notices.Teller(config, clock=lambda: time.time() + clock[0], send=lambda cfg, title, detail, items, **k:
                        sent.append((title, detail, items, k)) or t.answer)
     t.answer, t.clock = {}, clock
     return t
@@ -239,11 +239,12 @@ def test_a_message_once_and_again_when_it_gets_worse(teller, sent):
     assert sent[0][0].endswith("Hall lamp asked for 254 addresses in 8 seconds")
     assert sent[0][3]["workflow"] == "tripwire" and sent[0][2][0]["severity"] == "medium"
     assert "192.0.2" not in str(sent) and LAMP not in str(sent)
-    assert notices.names(config) == {"aaaa": "Hall lamp"}
+    assert view.names(config) == {"aaaa": "Hall lamp"}
+    assert view.news(config)[0]["title"] == "Hall lamp asked for 254 addresses in 8 seconds"
     running(config, case(asked=254, doors=["ftp"], typed=True, ago=1))
     teller.turn()
     assert len(sent) == 4 and sent[-1][2][0]["severity"] == "high"
-    again = notices.Teller(config, clock=lambda: NOW, send=teller._send)     # a restart
+    again = notices.Teller(config, send=teller._send)     # a restart
     again.turn()
     assert len(sent) == 4
 
@@ -280,7 +281,7 @@ def test_what_could_not_be_sent_is_tried_again(teller, sent):
     teller.turn()
     assert len(sent) == n                               # not at once
     teller.clock[0] += 31
-    running(teller.config, case(asked=254), at=NOW + 31)
+    running(teller.config, case(asked=254), at=time.time() + 31)
     teller.answer = {}
     teller.turn()
     assert len(sent) == n + 2

@@ -91,6 +91,8 @@ from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
 from dashboard import overview as overview_mod
 from dashboard import topology_data, updates_view
+from dashboard import tripwire as tripwire_mod
+from core.tripwire.notices import Teller as TripwireTeller
 from core import provisioning as prov_mod
 from core import provisioning_net as prov_net
 from core import mgmt_ap as mgmt_mod
@@ -239,6 +241,8 @@ def create_app(core_config: Optional[Config] = None,
             sender = notices.Sender(core_config)      # messages about an attack, if wanted
             app.state.radio.on_event.append(sender.told)
             sender.start()
+        teller = TripwireTeller(core_config)      # names and messages for the Tripwire's alarms
+        teller.start()
         try:
             yield
         finally:
@@ -252,6 +256,7 @@ def create_app(core_config: Optional[Config] = None,
                 sched.stop()
             if sender is not None:
                 sender.stop()
+            teller.stop()
             if app.state.radio is not None:
                 app.state.radio.stop()
             if bridge is not None:
@@ -441,6 +446,11 @@ def create_app(core_config: Optional[Config] = None,
         except Exception:  # noqa: BLE001
             return 0
 
+    def _alarm(tripwire: bool = True) -> Optional[dict]:
+        """The bar on every page: the radio's alarm, else that of the Tripwire."""
+        found = radio_shown.alarm(radio_now(), time.time()) if app.state.radio is not None else None
+        return found or (tripwire_mod.alarm(core_config) if tripwire else None)
+
     def render(name: str, request: Request, **ctx) -> HTMLResponse:
         tok = request.cookies.get(CSRF_COOKIE) or new_csrf_token()
         # The global live-scan indicator (in base.html) needs the active run on
@@ -448,9 +458,9 @@ def create_app(core_config: Optional[Config] = None,
         ctx.setdefault("active", active_run())
         user = current_user(request)
         ctx.setdefault("nav_alerts", _nav_alerts() if user else 0)
-        if user and app.state.radio is not None:
+        if user and (app.state.radio is not None or tripwire_mod.is_on(core_config)):
             ctx.setdefault("radio_bar", True)
-            ctx.setdefault("radio_alarm", radio_shown.alarm(radio_now(), time.time()))
+            ctx.setdefault("radio_alarm", _alarm(tripwire=ctx.get("nav_active") != "tripwire"))
         # What a pressed Stop did (the redirect of a browser without JavaScript).
         ctx.setdefault("stopped", request.query_params.get("stopped"))
         html = env.get_template(name).render(csrf_token=tok, readonly=dash_config.readonly,
@@ -787,7 +797,7 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse({"active": active_run(), "runs": _runs_signature(),
-                             "radio": radio_shown.alarm(radio_now(), time.time())},
+                             "radio": _alarm()},
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/modules")
@@ -1910,6 +1920,56 @@ def create_app(core_config: Optional[Config] = None,
         if not quiet:
             log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
         return JSONResponse({"ok": said.ok, "words": said.words, "data": said.data})
+
+    # --- the Tripwire (dashboard/tripwire.py, core/tripwire) ----------------
+    def _tripwire(request: Request, name: str, said: Optional[dict] = None):
+        resp = render(name, request, nav_active="tripwire", v=tripwire_mod.page(core_config),
+                      said=said)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/tripwire")
+    def tripwire_page(request: Request):
+        return _tripwire(request, "tripwire.html") if current_user(request) else login_redirect()
+
+    @app.get("/api/tripwire/page")
+    def tripwire_part(request: Request):
+        """What changes on the page, as HTML: its script puts it in place of what it shows."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return _tripwire(request, "_tripwire.html")
+
+    @app.get("/api/tripwire/news")
+    async def tripwire_news(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+        async def frames():
+            async for mark in tripwire_mod.news(core_config):
+                yield sse("news", mark) if mark else ": here\n\n"
+        return StreamingResponse(_relay(request, frames()), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/tripwire/{verb}")
+    async def tripwire_ask(request: Request, verb: str):
+        """A button. The page's script asks for JSON; a browser without JavaScript gets the page."""
+        user, as_json = current_user(request), "json" in request.headers.get("accept", "")
+        if not user:
+            return JSONResponse({"error": "unauthorized"}, status_code=401) if as_json \
+                else login_redirect()
+        form, code = await _parse_form(request), 200
+        if dash_config.readonly:
+            said, code = {"ok": False, "words": "This dashboard is read-only."}, 403
+        elif not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            said, code = {"ok": False, "words": "Reload the page and try again."}, 403
+        else:
+            said = await asyncio.to_thread(tripwire_mod.ask, core_config, verb, form)
+            log.info("tripwire user=%s %s ok=%s", user, verb[:20], said["ok"])
+        if as_json:
+            return JSONResponse(said, status_code=code)
+        resp = await asyncio.to_thread(_tripwire, request, "tripwire.html", said)
+        resp.status_code = code
+        return resp
 
     # --- interfaces (read-only live panel + mode-assignment control) ------
     def _render_interfaces(request: Request, notice=None, notice_err=False):

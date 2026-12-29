@@ -121,6 +121,32 @@ def alarms(config, at: Optional[float] = None, now: Optional[Live] = None) -> Li
     return sorted(found, key=lambda c: (-c["level"], -c["last"]))
 
 
+def names_path(config) -> Path:
+    return shelf.live_dir(config) / "names.json"
+
+
+def names(config) -> Dict[str, str]:
+    """case -> name of the visitor, for the alarms: the dashboard has looked them up
+    (:mod:`core.tripwire.notices`), and the front panel has no address book."""
+    data = files.read_json(names_path(config))
+    return {str(k): v for k, v in data.items() if isinstance(v, str)} \
+        if isinstance(data, dict) else {}
+
+
+def news(config, at: Optional[float] = None) -> List[dict]:
+    """The alarms for the bar on every page and for the front panel, the worst first:
+    ``id, title, name, level, last, rose``. Cheap: no address book is read."""
+    at = time.time() if at is None else at
+    found = alarms(config, at)
+    known = names(config) if found else {}
+    out = []
+    for c in found:
+        name = known.get(c["id"]) or who(config, None, c["ip"], c["mac"])["name"]
+        out.append({"id": c["id"], "title": words.title(c, name), "name": name,
+                    "level": c["level"], "last": c["last"], "rose": c["rose"]})
+    return out
+
+
 # --------------------------------------------------------------------------- for the page
 def _shown(case: dict, chosen: settings.Settings, config, book: Any, at: float) -> dict:
     visitor = who(config, book, case["ip"], case["mac"])
@@ -140,7 +166,15 @@ def _shown(case: dict, chosen: settings.Settings, config, book: Any, at: float) 
             "means": words.means(case, visitor["router"]),
             "todo": words.todo(case, visitor["known"]),
             "new": is_alarm(case, chosen, at),
-            "can": bool(case["mac"]) and not case["test"] and not case["crowd"]}
+            "may": [{"key": w, "text": words.allowed(w)} for w in _may(case)]}
+
+
+def _may(case: dict) -> List[str]:
+    """What the owner can call all right about this case: what it did, or everything."""
+    if not case["mac"] or case["test"] or case["crowd"]:
+        return []
+    did = sorted(cases.does(case), key=lambda w: (w != settings.SEARCH, w))
+    return [*(did if len(did) <= 3 else ()), settings.ALL]
 
 
 def _suggestions(found: List[dict], chosen: settings.Settings, config, book: Any,

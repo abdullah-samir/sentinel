@@ -193,9 +193,9 @@ def todo(case: dict, known: bool) -> List[str]:
 
 
 def allowed(what: str) -> str:
-    """What the owner has said is all right."""
-    return {"all": "everything", "search": "searching the network"}.get(what) or \
-        DOORS[what].called
+    """What the owner has said is all right, after "it may"."""
+    return {"all": "do anything", "search": "search the network"}.get(what) or \
+        f"open {DOORS[what].called}"
 
 
 def hole(h: dict, now: float) -> str:

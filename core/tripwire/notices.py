@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core import notify
 from core.radio import files, known
 from core.radio.files import number
-from core.tripwire import limits, settings, shelf, view, words
+from core.tripwire import limits, settings, view, words
 from core.tripwire.who import who
 
 log = logging.getLogger("sentinel.tripwire.notices")
@@ -30,10 +30,6 @@ LAST = "This is the last message for today. If more happens, the page Tripwire s
 
 def path(config) -> Path:
     return settings.folder(config) / "told.json"
-
-
-def names_path(config) -> Path:
-    return shelf.live_dir(config) / "names.json"
 
 
 def clean(data: Any) -> dict:
@@ -146,12 +142,6 @@ class Teller:
     def _name(self, people: Dict[str, dict]) -> None:
         """For the front panel, which has no address book."""
         try:
-            files.write_json(names_path(self.config), {i: p["name"] for i, p in people.items()})
+            files.write_json(view.names_path(self.config), {i: p["name"] for i, p in people.items()})
         except OSError:
             pass                                # the service has just ended
-
-
-def names(config) -> Dict[str, str]:
-    data = files.read_json(names_path(config))
-    return {str(k): v for k, v in data.items() if isinstance(v, str)} \
-        if isinstance(data, dict) else {}

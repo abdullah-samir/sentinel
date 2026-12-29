@@ -1,0 +1,16 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   The Tripwire: false doors on the box, and who touched them. What can change stands in
+   _tripwire.html; js/tripwire.js puts a new one in its place as soon as something happens.
+   Every button is a small form, so the page works without JavaScript as well. #}
+{% extends "base.html" %}
+{% block title %}Tripwire{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/tripwire.css?v={{ asset_v }}">{% endblock %}
+{% block content %}
+<h1>Tripwire</h1>
+<p class="tw-lead">False doors that nobody in a home needs. Whoever searches your network, or tries
+  to get in somewhere, touches them sooner or later, and then you know.</p>
+<div id="tw">{% include "_tripwire.html" %}</div>
+<p class="muted tw-lost" id="tw-lost" role="status" hidden>The page has lost its connection to the box
+  and is trying again. What it shows may be old.</p>
+<script src="/static/js/tripwire.js?v={{ asset_v }}" defer></script>
+{% endblock %}
