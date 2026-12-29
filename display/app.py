@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
 from core.hardware.base import ButtonEvent
-from display import actions, idle, overlays, prefs, sheets
+from display import actions, idle, overlays, prefs, sheets, tripwire
 from display.facts import Facts
 from display.keys import Keys, load_mapping, save_mapping
 from display.model import Job, Model, Outcome, Plan, Prefs, Request, Scan
@@ -101,6 +101,7 @@ class App:
         self._outcome_scan: Optional[Scan] = None      # the last scan when it was new
         self._known: Dict[str, Optional[bool]] = {}     # the switches as last seen
         self._ran = ""                      # the scan that was running when last looked at
+        self.trips = None                   # the alarms of the Tripwire then (display/tripwire.py)
         self._asked: Optional[Request] = None           # what the plan is being made for
         self._logged: set = set()
         self._dirty = True                  # something else must be on the screen, at once ...
@@ -174,6 +175,7 @@ class App:
         if ran and not self._ran and self.asleep and self.prefs.wake:
             self.light_up()
             self.show_page("results")
+        tripwire.look_up(self, m)
         if self.overlay is not None:
             self.overlay.news(self)
 

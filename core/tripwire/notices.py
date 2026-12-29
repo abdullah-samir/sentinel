@@ -141,7 +141,10 @@ class Teller:
 
     def _name(self, people: Dict[str, dict]) -> None:
         """For the front panel, which has no address book."""
+        names = {i: p["name"] for i, p in people.items()}
+        if names == view.names(self.config):
+            return
         try:
-            files.write_json(view.names_path(self.config), {i: p["name"] for i, p in people.items()})
+            files.write_json(view.names_path(self.config), names)
         except OSError:
             pass                                # the service has just ended

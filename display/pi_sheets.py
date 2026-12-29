@@ -280,11 +280,11 @@ class ScreenSheet(Sheet):
                                          "Without a press." if s else "Uses more battery.")
                                         for s in SLEEPS], app.prefs.sleep_s,
                           lambda app, s: app.set_prefs(sleep_s=s)))),
-            parts.row("wake", "After a scan", icon="radar", ok="change",
+            parts.row("wake", "After a scan or alarm", icon="radar", ok="change",
                       sub="lights up" if m.prefs.wake else "stays dark", sub_colour=INK,
                       on_ok=lambda app: app.open(Choice(
-                          "After a scan", [
-                              (True, "Light up", "The dark screen shows the results."),
+                          "After a scan or alarm", [
+                              (True, "Light up", "The dark screen shows it."),
                               (False, "Stay dark", "Until a button is pressed.")],
                           app.prefs.wake, lambda app, wake: app.set_prefs(wake=wake)))),
             parts.text("white", "All white? Hold LEFT to go to System, then hold it once more: "

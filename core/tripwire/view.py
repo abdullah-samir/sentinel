@@ -54,7 +54,8 @@ def live(config, at: Optional[float] = None) -> Live:
 def sign(config) -> tuple:
     """Changes whenever there is something new to show."""
     out = []
-    for path in (shelf.live_dir(config) / "live.json", settings.path(config)):
+    for path in (shelf.live_dir(config) / "live.json", settings.path(config),
+                 names_path(config)):
         try:
             st = os.stat(path)
             out.append((st.st_ino, st.st_mtime_ns))
