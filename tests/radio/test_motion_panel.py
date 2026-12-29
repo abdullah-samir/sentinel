@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from core.config import Config
-from core.radio.motion_words import DISTURBED, ENDED
+from core.radio.motion_words import DISTURBED
 from core.radio.part_motion import MotionPart
 from core.radio.parts import Answer, complete
 from display import preview, preview_radio_motion as made_up, radio_motion, radio_parts, sonar
@@ -207,7 +207,7 @@ def test_odd_values_never_cost_the_picture(odd):
 
 @pytest.mark.parametrize("to", ["your router", "your access point"])
 def test_the_reason_and_the_row_that_helps_are_on_the_first_screen(to):
-    for view in (made_up.off(to=to), *(made_up.ended(key, to=to) for key in ENDED)):
+    for view in (made_up.off(to=to), made_up.returns(to=to), made_up.returns(True, to=to)):
         m = model(fakes.MODEL, view)
         s = sheet(m, CLOCK)
         assert not wrong(s.draw(m, CLOCK, 0.0))
@@ -302,7 +302,7 @@ def test_the_quick_values_say_the_word_before_the_view_does():
 
 
 def test_quick_values_that_are_left_over_cannot_bring_an_answer_back():
-    for state in ("off", "ended-broken", "missing", "not-running", "error"):
+    for state in ("off", "returns", "returns-broken", "missing", "not-running", "error"):
         m = model(fakes.MODEL, STATES[state][0], pulse("still", 60))
         assert words(m) == words(shown(state))
 
@@ -616,7 +616,7 @@ def test_the_screen_stays_on_only_while_it_runs(panel):
         shows(panel, state)
         panel.wait(300)
         assert panel.app.asleep is False, state
-    shows(panel, "ended-broken")
+    shows(panel, "returns")
     panel.wait(120)
     assert panel.app.asleep is True
 

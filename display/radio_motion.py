@@ -73,7 +73,7 @@ ROWS = {"on": ("on", "Switch on", "till you stop it", "on", "power"),
         "end": ("test_stop", "Stop", "forgets this step", "stop", "stop"),
         "stop": ("round_stop", "Stop", "keeps what was known", "stop", "stop"),
         "anew": ("anew", "Begin anew", "after moving it", "anew", "again"),
-        "off": ("off", "Switch off", "deletes the curve", "off", "power")}
+        "off": ("off", "Switch off", "the records stay", "off", "power")}
 
 
 @radio_part
@@ -118,10 +118,9 @@ class MotionPanel(RadioPart):
         """``new``: nothing is wrong, so it says what the radar is. Else: why it is off."""
         out = [parts.text("what", INTRO)] if new else \
             [_word(str(v.get("headline", ""))), *self.trouble(v)]
-        if v.get("can"):
-            out += _rows(m, self._row(m, "on"))
-        elif v.get("returns") is True:          # it would go on by itself
-            out += _rows(m, self._row(m, "off"))
+        offers = ["on"] * bool(v.get("can")) + ["off"] * (v.get("returns") is True)  # by itself
+        if offers:
+            out += _rows(m, *(self._row(m, key) for key in offers))
         if v.get("hint"):
             out.append(parts.text("hint", str(v["hint"])))
         if v.get("state") != "not_installed":

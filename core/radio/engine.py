@@ -22,9 +22,14 @@ addition, and those only after it has reported itself on this very connection. T
 switches the addition on and off, because several parts need it.
 
 A board that restarts by itself stops nothing: the addition is switched on again, at once or, when
-restarts follow each other closely, after half a minute at most. After a fall the addition would
-refuse to measure waves for up to an hour, or until a power cut. The reset line of the cable is as
-good as one, so the engine uses it (:meth:`Engine.wake_board`).
+restarts follow each other closely, after half a minute at most.
+
+While waves are measured the chip's own Wi-Fi falls now and then. Left alone, the board then hangs for
+9 to 15 seconds until its watchdog ends that, and the addition refuses to measure waves for a minute,
+later for up to an hour, or until a power cut. The reset line of the cable is as good as one. A board
+that measures waves says something many times a second, so a second of silence is a fall
+(:meth:`Engine._mind_silence`): its reset is pressed at once, and some four seconds later it measures
+again.
 """
 from __future__ import annotations
 
@@ -67,7 +72,8 @@ RETRY = 60.0                               # a part that has failed is left alon
 WAITING_MAX = 4000                         # lines; more than a minute of a busy board
 JOBS_MAX = 6
 SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
-ROUND = 15_000                             # ms: so much older a line may be than the last one
+ROUND, JUST = 15_000, 1_500                # ms: so much older a line may be than the last one; and
+NOW = frozenset({"guard_status", "guard_trace"})       # one of these, which tell their own moment
 KEEP_ON = 300.0                            # without a command for 15 minutes it goes off
 ANSWER_IN = 3.0                            # its status follows every command of the addition
 QUICK_EVERY = 8.0                          # its quick lines end by themselves after 20 s
@@ -76,9 +82,13 @@ TEMP_HOLDS = 90.0                          # so long its last word about the tem
 OWN_MAX = 4                                # own access points that the addition remembers
 SOON = 90.0                                # restarts that follow so soon after switching on ...
 WAIT_MOST = 30.0                           # ... let it wait longer each time, but no longer than this
-TELLS = 3.0                                # switched on after a fall, the addition says in this
-#                                            time where it fell; the reset wipes that out
-RESET_EVERY, RESET_HELPS = 60.0, 10.0      # between two uses of the reset line; when it has helped
+# Measured on 29 December 2026: with waves on and both small radios at work the board was never silent
+# for longer than 0.05 s. After its reset the addition speaks in 1 s and measures again in 4.6 s.
+SILENT, HUNG = 1.2, 0.5                    # seconds of silence that are a fall; so much of them
+#                                            counts at most for one turn: the Pi may have hung itself
+LIVELY = 15.0                              # so long after it has said that it measures waves
+AGAIN_IN = (10.0, 20.0, 60.0)              # the next use of the reset line, when the last was in vain
+EAGER, HURRY = 8.0, 0.4                    # so long after it "on" is said again and again, so often
 SETTLES, BEGINS_MS = 5.0, 10_000           # so long its own program needs to begin after a restart
 ASKS = 3                                   # so often an addition that was there is asked again,
 #                                            when what it says at its start got lost
@@ -113,6 +123,8 @@ class Board:
         #                                                it has not said since it was connected
         self._uptime: Optional[int] = None             # the board's, by its latest line
         self._booted = True                            # its own program has spoken since it began
+        self._pressed: Optional[float] = None          # steady: when its reset was pressed last
+        self._waves: Optional[float] = None            # steady: when it said that it measures waves
         self.temp_at: Optional[float] = None           # steady: when it said how warm it is
         self._temp: Optional[int] = None
         self._hot: Optional[float] = None              # epoch: since when it is too hot
@@ -132,6 +144,11 @@ class Board:
     def resting(self) -> Optional[bool]:
         """Are its two nRF24 radios at rest? None: it has not said yet."""
         return self._radios.idle
+
+    @property
+    def lively(self) -> bool:
+        """Does it measure waves now? Then it says something many times a second."""
+        return self._waves is not None and self._engine.mono() - self._waves < LIVELY
 
     @property
     def temp(self) -> Optional[int]:
@@ -162,7 +179,7 @@ class Board:
         if open_ != self.open:
             self._radios, self.addition, self.last = esp_link.RadioWatch(), None, None
             self.other_version, self.since = False, self._engine.mono() if open_ else None
-            self._uptime = self.temp_at = self._hot = None
+            self._uptime = self.temp_at = self._hot = self._pressed = self._waves = None
             self._booted, self._engine.lost_asks = True, 0     # it may have another program now
             self._beats.clear()
         self.open, self.why = open_, "" if open_ else why
@@ -171,9 +188,8 @@ class Board:
         self._radios.feed(f)
         self.last = self._engine.mono()
         if self._restarted(f):
-            self.addition, self.since = None, self.last    # it is off again, if it is there
+            self._begins(self.last)
             self._booted = f.get("t") == "boot"
-            self.restarts += 1
         if f.get("t") == "heartbeat":
             self.channel = protocol.channel(f.get("channel")) or self.channel
             self.dropped = protocol.whole(f.get("dropped")) or 0
@@ -189,7 +205,25 @@ class Board:
             self.other_version = said.version != protocol.VERSION
             self.addition = None if self.other_version else said
             self.channel = said.channel or self.channel
+            self._waves = self.last if said.on and said.waves else None
             self._engine.answered()
+
+    def pressed(self) -> None:
+        """Its reset was pressed just now: it begins again, whichever line tells of it first."""
+        self._pressed, self._uptime = self._engine.mono(), 0
+        self._begins(self._pressed)
+        self._booted = False
+
+    def _begins(self, at: float) -> None:
+        self.addition, self.since, self._waves = None, at, None        # it is off again, if it is there
+        self.restarts += 1
+
+    def of_before(self, f: dict) -> bool:
+        """Is this a line of before its reset, which was still on its way? Only in the first second:
+        later such a line means that the reset does not reach the board."""
+        up = protocol.whole(f.get("uptime_ms", f.get("up")))
+        gone = None if self._pressed is None else self._engine.mono() - self._pressed
+        return None not in (up, gone) and gone < 1 and up > 1000 * gone + 2000
 
     def _beat(self, f: dict) -> None:
         up, seen = protocol.whole(f.get("uptime_ms")), protocol.whole(f.get("frames_seen"))
@@ -210,7 +244,8 @@ class Board:
         if boot and not self._booted and before is not None and before < BEGINS_MS:
             self._booted = True
             return False                               # the addition spoke first: the same start
-        if before is not None and not boot and 0 < before - up <= ROUND:
+        if before is not None and not boot \
+                and 0 < before - up <= (JUST if f.get("t") in NOW else ROUND):
             return False                               # one round comes in several lines, all with
         self._uptime = up                              # the same time, and others in between
         if before is None:
@@ -450,6 +485,9 @@ class Engine:
         self._switched: Optional[float] = None         # when it was last told to go on
         self._soon = 0                                 # restarts that followed at once
         self._ours = False                             # the next one is our own reset
+        self._eager = 0.0                              # until then "on" is said again and again
+        self._silent = self._turned = 0.0              # so long nothing has come; the last turn
+        self._vain = 0                                 # uses of the reset line that did not help
         self.lost_asks = 0                                 # while the addition is lost
         self._dropped: Optional[int] = None            # frames lost when it was switched on
         self._allowed: List[str] = []                  # networks that may get a ping
@@ -548,6 +586,7 @@ class Engine:
         if not self._begun:
             self._begin(now)
         self._take(now, mono)
+        self._mind_silence(mono)
         restarts, self._restarts = self._restarts, self.board.restarts
         self._switch(mono, self._restarts > restarts)
         self._follow(mono)
@@ -588,6 +627,8 @@ class Engine:
             self._guard(done, result, error)
 
     def _hand_out(self, at: float, frame: dict, mono: float) -> None:
+        if self.board.of_before(frame):
+            return
         self.said = protocol.parse(frame)
         self.board.frame(frame)
         if frame.get("t") == "guard_trace":            # once after a fall: why it falls is not known
@@ -683,19 +724,37 @@ class Engine:
         self.board.fault, self._soon = "", 0
         self._due["switch"] = 0.0
 
-    def wake_board(self) -> None:
-        """Press the board's reset over the cable: then the addition takes its last fall for a power
-        cut. Not before it has told where it fell, not while its two small radios work for
-        somebody, and not again and again when it does not help."""
-        mono = self.mono()
-        if self._switched is None or mono - self._switched < TELLS or mono < self._due["reset"] \
-                or self.scan is not None or self.board.resting is False:
-            return
-        self._due["reset"] = mono + RESET_EVERY
-        reset = getattr(self.bridge, "reset_board", None)
-        self._ours = reset is not None and bool(self._guard(reset))
-        if self._ours:
-            log.info("radio: the board was started again over the cable, so that it goes on at once")
+    def _mind_silence(self, mono: float) -> None:
+        """A board that measures waves and falls silent has fallen: it would hang until its watchdog
+        ends that, and refuse waves afterwards. Nobody waits for it. Only silence of the board counts,
+        not a line that the cable garbles while it changes its speed, nor a Pi that was too busy to
+        read (``EspBridge.silent_for``)."""
+        passed, self._turned = min(HUNG, mono - self._turned), mono
+        silent_for = getattr(self.bridge, "silent_for", None)
+        quiet = self._guard(silent_for) if silent_for is not None and self.board.lively else None
+        self._silent = min(self._silent + passed, quiet) if quiet else 0.0
+        if self._silent >= SILENT and self.wake_board():
+            self._silent = 0.0
+
+    def wake_board(self) -> bool:
+        """Press the board's reset over the cable, which it takes for a power cut: after a fall it
+        measures waves again at once. Not while its two small radios work for somebody, and not again
+        and again when it does not help."""
+        mono, reset = self.mono(), getattr(self.bridge, "reset_board", None)
+        if reset is None or mono < self._due["reset"] or self.scan is not None \
+                or self.board.resting is False:
+            return False
+        self._due["reset"] = mono + AGAIN_IN[min(self._vain, len(AGAIN_IN) - 1)]
+        self._vain += 1                                # until it measures waves again
+        if not self._guard(reset):
+            return False
+        self._ours = True
+        self._waiting.clear()
+        self._commands.clear()
+        self._answer_by = 0.0
+        self.board.pressed()
+        log.info("radio: the board was started again over the cable, so that it goes on at once")
+        return True
 
     def _switch(self, mono: float, restarted: bool) -> None:
         """Have the addition on when somebody needs it, and only then."""
@@ -703,17 +762,19 @@ class Engine:
         if self._dropped is None:                      # what it had lost before is not our doing
             self._dropped = board.dropped
         if self._switched is not None:
-            if restarted:
-                if self._ours:
-                    self._due["reset"], self._due["switch"] = mono + RESET_HELPS, mono + SETTLES
-                else:
-                    self._soon = self._soon + 1 if ago < SOON else 0
-                    self._due["switch"] = mono + min(WAIT_MOST, SETTLES * max(1, self._soon))
-                self._switched, self._ours = None, False
+            if restarted and not self._ours:
+                self._soon = self._soon + 1 if ago < SOON else 0
+                self._due["switch"] = mono + min(WAIT_MOST, SETTLES * max(1, self._soon))
+                self._switched = None
             elif ago <= DROPS_WITHIN and None not in (board.dropped, self._dropped) \
                     and board.dropped - self._dropped > DROPS:
                 self._dropped = board.dropped
                 self.complain("the board loses frames while the radio addition is on")
+        if self._ours:                                 # what is said from now on it hears as soon as
+            self._ours, self._switched = False, None   # its own program has begun
+            self._due["switch"], self._eager = mono, mono + EAGER
+        if board.lively:
+            self._vain, self._due["reset"] = 0, 0.0    # the last reset has helped
         if board.fault and mono >= self._due["switch"]:
             board.fault = ""                           # the next try
         said = board.addition
@@ -747,7 +808,7 @@ class Engine:
                 self._due["switch"] = max(self._due["switch"], self._switched + NO_ROOM)
         if mono < self._due["switch"]:
             return
-        self._due["switch"] = mono + SWITCH_EVERY
+        self._due["switch"] = mono + (HURRY if mono < self._eager else SWITCH_EVERY)
         self._due["track"], self._own_sent = 0.0, ()
         self._due["keep"] = mono + KEEP_ON
         self.send(protocol.command("on" if wanted else "off"))
@@ -994,7 +1055,7 @@ class Engine:
             self._commands.clear()                     # it was for another connection
             return
         line = self._commands.popleft()
-        self._answer_by = mono + ANSWER_IN
+        self._answer_by = mono + (HURRY if mono < self._eager else ANSWER_IN)
         if line == protocol.command("proof"):
             self._quiet_line = mono + 1.5              # no sweep beside it: 11 KB a second
         self._guard(self.bridge.send_guard, line)

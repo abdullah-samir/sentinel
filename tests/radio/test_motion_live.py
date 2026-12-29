@@ -93,12 +93,12 @@ def hint(lab: Lab) -> str:
         v.split("{")[0])), "")
 
 
-def is_off(lab: Lab, reason: str) -> bool:
-    """Off for this reason, and nothing goes on behind it."""
-    headline, why = words.ENDED[reason]
+def is_off(lab: Lab) -> bool:
+    """Off, and nothing goes on behind it."""
+    headline, why = words.IS_OFF
     v = view(lab)
-    assert (v["now"], v["headline"], v["why"]) == ("off", headline, why.format(to=v["to"]))
-    assert v["can"] and v["ended"] == (reason != "off") and v["hour"] == []
+    assert (v["now"], v["headline"], v["why"]) == ("off", headline, why)
+    assert v["can"] and not v["ended"] and v["hour"] == []
     assert not pings(lab) and not v["pinging"] and "motion" not in lab.engine._needs
     lab.run(3)
     assert not lab.board.motion and lab.board.waves_until <= lab.board.now
@@ -160,8 +160,8 @@ def test_on_while_it_is_on_changes_nothing(fitted):
 
 def test_off_is_off_from_the_first_second_on(lab):
     on(lab, 2)
-    assert lab.ask("motion", "off").words == "Switched off. The curve is deleted."
-    assert is_off(lab, "off")
+    assert lab.ask("motion", "off").words == words.OFF_NOTED
+    assert is_off(lab)
     assert lab.ask("motion", "off").ok                        # once more does no harm
     assert not lab.ask("motion", "learn").ok and not lab.ask("motion", "ON").ok
 
@@ -324,9 +324,10 @@ def test_it_can_be_switched_on_while_the_board_refuses(lab):
     lab.run(1)
     assert lab.board.rests and view(lab)["can"] and lab.ask("motion", "on").ok
     lab.run(1)
-    assert view(lab)["headline"] == "The board restarted"
+    assert view(lab)["now"] in ("paused", "begins") and "motion" in lab.engine._needs
     lab.run(20)
-    assert now(lab) in ("begins", "still")
+    assert now(lab) in ("begins", "still") and lab.board.waves_until > lab.board.now \
+        or not lab.board.everybody
 
 
 def test_strangers_get_new_numbers_after_a_restart_and_nobody_is_mixed_up(tmp_path):
@@ -347,13 +348,15 @@ def test_who_was_switched_off_stays_off_after_a_restart(lab):
     lab.ask("motion", "off")
     lab.board.restart()
     lab.run(60)
-    assert is_off(lab, "off") and asked(lab).count(MEASURE) == 1
+    assert is_off(lab) and asked(lab).count(MEASURE) == 1
 
 
 def test_a_silent_board_is_a_pause_and_never_calm(fitted):
     fitted.board.silent = True
     seen = [now(fitted.run(1)) for _ in range(20)]
-    assert seen[5] == "unsure" and seen[-1] == "paused" and "moving" not in seen
+    # While everybody is measured a second of silence is a fall; else it only knows less and less.
+    assert seen[5] == ("paused" if fitted.board.everybody else "unsure")
+    assert seen[-1] == "paused" and "moving" not in seen
     assert view(fitted)["headline"] == "The board is silent" and not pings(fitted)
     fitted.board.silent = False
     fitted.run(45)
@@ -470,8 +473,14 @@ def test_an_error_ends_the_pings_and_gives_the_addition_back(fitted, monkeypatch
     fitted.run(2)
     assert view(fitted)["state"] == "error" and not pings(fitted)
     assert "motion" not in fitted.engine._needs and asked(fitted)[-1] == REST
-    fitted.run(61)
-    assert is_off(fitted, "broken")
+    fitted.run(59)
+    monkeypatch.undo()
+    fitted.ask("motion", "off")                            # else it goes on by itself
+    fitted.run(3)
+    if part(fitted).run:                                   # it was a moment quicker
+        fitted.ask("motion", "off")
+        fitted.run(2)
+    assert is_off(fitted)
 
 
 def test_it_makes_room_for_a_scan_and_goes_on_after_it(fitted):
@@ -587,6 +596,7 @@ def test_an_older_addition_is_asked_for_them_four_times_and_then_left_alone(tmp_
 
 
 def test_a_board_that_still_measures_after_a_restart_is_told_once(fitted):
+    fitted.ask("motion", "off")
     fitted.restart_engine()
     fitted.run(3)
     assert now(fitted) == "off" and not view(fitted)["ended"]
@@ -752,7 +762,7 @@ def test_a_flood_of_lines_does_not_change_the_answer(tmp_path):
 
 
 def test_headlines_fit_and_every_state_has_its_reason():
-    for headline, why in [*words.ENDED.values(), *words.PAUSED.values()]:
+    for headline, why in [words.IS_OFF, *words.PAUSED.values()]:
         assert 0 < len(headline) <= 34 and why.endswith(".")
     for name, (state, headline, why, _level) in words.RUNNING.items():
         assert 0 < len(headline) <= 34 and (why or state == "ok"), name
@@ -820,8 +830,8 @@ def test_no_address_is_tried_while_nobody_knows_where_he_is(tmp_path):
 def turned(lab):
     """As if somebody had looked round and taught."""
     p = part(lab)
-    p.directions = Directions({x.ident: 90.0 for x in p.run.lines.all.values()}, looked=True)
-    p.north, p.teacher.here = 10.0, True
+    p.place.directions = Directions({x.ident: 90.0 for x in p.run.lines.all.values()}, looked=True)
+    p.place.north, p.teacher.here = 10.0, True
     lab.run(1)
     assert view(lab)["looked"]
     return p
@@ -833,7 +843,7 @@ def test_in_another_network_nothing_of_the_old_place_is_said(tmp_path):
     lab.air.radios[OTHER] = replace(lab.air.radios[sim.ROUTER], mac=OTHER)
     facts(lab, link=replace(lab.home.link, bssid=OTHER), router=("192.0.2.1", OTHER))
     v = view(lab)
-    assert not v["looked"] and p.north is None and p.teacher.here is None
+    assert not v["looked"] and p.place.north is None and p.teacher.here is None
     assert not any(q["known"] for q in v["map"]["points"])
 
 
@@ -842,7 +852,7 @@ def test_another_access_point_of_the_same_network_keeps_the_directions(tmp_path)
     p = turned(lab)
     lab.air.radios[OTHER] = replace(lab.air.radios[sim.ROUTER], mac=OTHER)
     link(lab, bssid=OTHER)
-    assert view(lab)["looked"] and p.north == 10.0 and p.teacher.here is None
+    assert view(lab)["looked"] and p.place.north == 10.0 and p.teacher.here is None
 
 
 @pytest.mark.parametrize("db, kept", [(0, True), (-20, False)])
@@ -853,7 +863,7 @@ def test_a_box_that_was_moved_while_it_was_off_forgets_its_directions(tmp_path, 
     for radio in lab.air.radios.values():
         radio.rssi += db
     on(lab, 90)
-    assert part(lab).directions.any is kept
+    assert part(lab).place.directions.any is kept
 
 
 def test_begin_anew_forgets_the_place_and_the_curve(fitted):

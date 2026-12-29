@@ -89,9 +89,13 @@ def dumps(value: Any) -> bytes:
 
 
 def write_json(path: Path, value: Any, *, durable: bool = False) -> None:
+    """Replace the file in one step; see :func:`write_raw`."""
+    write_raw(path, dumps(value), durable=durable)
+
+
+def write_raw(path: Path, raw: bytes, *, durable: bool = False) -> None:
     """Replace the file in one step. ``durable``: it is on the card before this returns.
     Raises ``OSError`` when it could not be written; the old file is then still there."""
-    raw = dumps(value)
     if durable:
         make_folder(path.parent)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp")

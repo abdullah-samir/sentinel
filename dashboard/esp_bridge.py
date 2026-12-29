@@ -112,6 +112,7 @@ class EspBridge:
         self._listeners: List[Tuple] = []     # (loop, queue)
         self._taps: List[Callable[[dict], None]] = []   # see add_tap
         self._lent_to = ""                    # a program that needs the port for a while
+        self._heard = clock()                 # when the board's last byte came
         self._connected = False               # for disconnect/reconnect transition logs
         self._why = OFF                       # ... and why it is not
         # What scans read, and where they ask. Writes nothing until the port opens or
@@ -185,6 +186,7 @@ class EspBridge:
         with self._lock:
             self._serial = ser
             self._buffer = b""
+            self._heard = self._clock()
             self._cable.open()
         try:
             claim_serial(self._port, label="dashboard ESP bridge", config=self._config)
@@ -248,6 +250,7 @@ class EspBridge:
 
     def _feed(self, data: bytes) -> None:
         """Accumulate bytes, split complete lines on b'\\n', keep the remainder."""
+        self._heard = self._clock()
         self._buffer += data
         while b"\n" in self._buffer:
             raw, self._buffer = self._buffer.split(b"\n", 1)
@@ -404,7 +407,20 @@ class EspBridge:
                 return False
             self._cable.open()
             self._buffer = b""
+            self._heard = self._clock()
         return True
+
+    def silent_for(self) -> float:
+        """For so many seconds not one byte has come from the board. 0 as long as something waits to be
+        read, while the line changes its speed, and without a port: then nobody can know."""
+        with self._lock:
+            if self._serial is None or self._cable.holding:
+                return 0.0
+            try:
+                waits = self._serial.in_waiting
+            except Exception:  # noqa: BLE001 — closed, or a backend without it
+                return 0.0
+            return 0.0 if waits else max(0.0, self._clock() - self._heard)
 
     def ask(self, command: str, done: Callable[[bool, str, Optional[dict]], None]) -> bool:
         """One passive question; see ``LinkPublisher.ask``."""

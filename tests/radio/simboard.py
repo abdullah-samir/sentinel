@@ -244,6 +244,9 @@ class SimBoard:
         self.seen = self.alarms = 0
         self.resting = True
         self.silent = False                    # it hangs: no line comes any more
+        self.hangs_until: Optional[float] = None       # ... until its watchdog restarts it
+        self.slow = False                      # it needs as long to begin as the real one
+        self.begins: Optional[float] = None    # then its own program does
         self.crashes = False                   # it restarts 20 s after the addition goes on
         self.boot, self.falls = "power", 0     # why it began last; falls while the addition was on
         self.rests_until = 0.0                 # so long after a fall it refuses waves
@@ -292,7 +295,7 @@ class SimBoard:
         return round((self.now - self.began) * 1000)
 
     def say(self, **frame) -> None:
-        if not self.silent:
+        if not self.silent and self.hangs_until is None:
             self._out.append((self.now, frame))
 
     def fall(self) -> None:
@@ -303,15 +306,23 @@ class SimBoard:
         self.boot, self.falls = "watchdog", falls
         self.rests_until = self.now + (0, 60, 600, 3600)[min(falls, 3)]
 
+    def hang(self, seconds: float = 12.0) -> None:
+        """Its Wi-Fi falls, as it really goes: nothing comes any more and nothing is heard, until
+        after 9 to 15 seconds its watchdog restarts it."""
+        self.hangs_until = self.now + seconds
+
     def restart(self) -> None:
         """Somebody pressed its button, or the supply dipped."""
+        self.hangs_until = None
         self.boot, self.falls, self.rests_until = "power", 0, 0.0
         self.began, self.seen, self.alarms = self.now, 0, 0
         if self.fast_until is not None:
             self._out.append((self.now, {"speed": USUAL}))
         self._reset_addition()
-        self.say(t="boot", sensor="simulated")
-        self._due["status"] = self.now + 1
+        self.begins = self.now + 3.8 if self.slow else None
+        if self.begins is None:
+            self.say(t="boot", sensor="simulated")
+        self._due["status"] = self.now + (.6 if self.slow else 1)
 
     def until(self, now: float, step: float = .1) -> List[Tuple[float, dict]]:
         """Let time pass up to ``now``, ``step`` seconds at a time: no kind of line comes more
@@ -320,12 +331,29 @@ class SimBoard:
             passed = min(step, now - self.now)
             self.now += passed
             self.air.place.go(passed)
+            if self.hangs_until is not None:
+                if self.now >= self.hangs_until:
+                    self.fall()
+                continue
+            if self.begins is not None and not self._has_begun():
+                continue
             self._listen(passed)
             self._talk()
             if self.crashes and self.on and self.now - self.on_at > 20:
                 self.restart()
         out, self._out = self._out, []
         return out
+
+    def _has_begun(self) -> bool:
+        """Its own program begins 3.8 s after a restart, and hears nothing before. The addition has
+        spoken long before that, once."""
+        if self.has_addition and self._every("status", 30):
+            self._status()
+        if self.now < self.begins:
+            return False
+        self.begins = None
+        self.say(t="boot", sensor="simulated")
+        return True
 
     def _chance(self, expected: float) -> int:
         whole = int(expected)
@@ -620,6 +648,8 @@ class SimBoard:
 
     def command(self, line: str) -> None:
         self.commands.append(line)
+        if self.hangs_until is not None or self.begins is not None:
+            return
         words = line.split()
         verb = words[0] if words else ""
         if verb == "guard" and self.has_addition:

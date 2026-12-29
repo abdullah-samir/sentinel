@@ -1,13 +1,15 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """The last ten minutes of the movement radar, second by second, for whoever opens its page now and
-wants to look back, and a list of what happened since it was switched on. In memory only: it begins
-empty with every run and goes with it.
+wants to look back, and a list of what happened. This is the part in memory. What outlasts a restart
+is on the card (``motion_record.py``), and what is there of the last ten minutes comes back here
+when the radar goes on (:meth:`Past.restore`).
 
 A second is written as short as possible, because the page asks for all of them at once: one letter
 for the state, one letter for how disturbed each line was (0 to 61, "-": not measured), and only
 when there was one the cloud, the speed and the lines of who kept still."""
 from __future__ import annotations
 
+import math
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -25,7 +27,7 @@ def letter(share: Optional[float]) -> str:
 
 
 @dataclass
-class _Event:
+class Event:
     """One stretch of movement, from its first to its last second."""
     began: int
     last: int
@@ -41,9 +43,49 @@ class _Event:
                 "lines": [k for k, _ in self.lines.most_common(LINES)]}
 
 
+class Events:
+    """What happened: seconds of movement that belong together. Seconds may be of any clock, as long as
+    it is always the same one."""
+
+    def __init__(self, joined: int = JOINED_S, most: int = EVENTS) -> None:
+        self._all: Deque[Event] = deque(maxlen=most)
+        self._joined = joined
+
+    @property
+    def newest(self) -> Optional[Event]:
+        return self._all[-1] if self._all else None
+
+    def second(self, at: int, much: bool, shares: Mapping[str, Optional[float]],
+               speed: Optional[str]) -> None:
+        """Something moved in the second ``at``."""
+        event = self.newest
+        if event is None or event.over or at - event.last > self._joined:
+            event = Event(at, at)
+            self._all.append(event)
+        event.last, event.much = at, event.much or much
+        event.speeds.update([speed] if speed else [])
+        event.lines.update({k: v for k, v in shares.items() if v is not None and v > TREMBLES})
+
+    def cut(self) -> None:
+        """What moves from now on is told apart from what moved before."""
+        if self._all:
+            self._all[-1].over = True
+
+    def add(self, event: Event) -> None:
+        """One of before a restart; the oldest first."""
+        self._all.append(event)
+
+    def follow(self, later: "Events") -> None:
+        self._all.extend(later._all)
+
+    def shown(self, now: int) -> List[Dict[str, Any]]:
+        """The newest first."""
+        return [e.shown(now) for e in reversed(self._all)]
+
+
 class Past:
     def __init__(self) -> None:
-        self._events: Deque[_Event] = deque(maxlen=EVENTS)
+        self._events = Events()
         self._rows: Deque[Tuple[str, Dict[str, str], tuple]] = deque(maxlen=KEPT)
         self._last: Optional[int] = None
         self.map = 0                       # so many times the devices stood elsewhere on the picture
@@ -52,32 +94,28 @@ class Past:
                clouds: Sequence[Mapping[str, float]] = (), speed: Optional[str] = None,
                still: Sequence[str] = ()) -> None:
         """What was shown in the second ``at``. One that nobody told stays a hole."""
-        if self._last is not None and at <= self._last:
+        if not self._reach(at):
             return
-        for _ in range(min(KEPT, at - self._last - 1) if self._last is not None else 0):
-            self._rows.append((HOLE, {}, ()))
-        self._last = at
         if now == "moving":
-            self._moves(at, much, shares, speed)
+            self._events.second(at, much, shares, speed)
         state = MUCH if now == "moving" and much else STATES.get(now, HOLE)
         spots = [[round(c[k], 2) for k in ("x", "y", "rx", "ry", "turn", "heat")] for c in clouds]
         more: tuple = (spots, speed, list(still)) if spots or speed or still else ()
         self._rows.append((state, {k: letter(v) for k, v in shares.items() if v is not None},
                            more))
 
-    def _moves(self, at: int, much: bool, shares: Mapping[str, Optional[float]],
-               speed: Optional[str]) -> None:
-        if not self._events or self._events[-1].over or at - self._events[-1].last > JOINED_S:
-            self._events.append(_Event(at, at))
-        event = self._events[-1]
-        event.last, event.much = at, event.much or much
-        event.speeds.update([speed] if speed else [])
-        event.lines.update({k: v for k, v in shares.items() if v is not None and v > TREMBLES})
+    def _reach(self, at: int) -> bool:
+        """The next row is that of the second ``at``: is that a new one?"""
+        if self._last is not None and at <= self._last:
+            return False
+        for _ in range(min(KEPT, at - self._last - 1) if self._last is not None else 0):
+            self._rows.append((HOLE, {}, ()))
+        self._last = at
+        return True
 
     def cut(self) -> None:
         """From now on other lines count: what moves then is told apart from what moved before."""
-        if self._events:
-            self._events[-1].over = True
+        self._events.cut()
 
     def moved(self) -> None:
         """The devices stand elsewhere on the picture from now on. Which lines trembled is still
@@ -90,13 +128,38 @@ class Past:
         """Another network, so another place: what was before says nothing of these devices."""
         self.map += 1
         self._rows.clear()
-        self._events.clear()
+        self._events = Events()
         self._last = None
+
+    def restore(self, keys: Sequence[str], rows: Sequence[Tuple[int, Sequence[Any]]],
+                events: Sequence[Mapping[str, Any]]) -> None:
+        """What the card still knows of before a restart, the oldest first. ``rows``: the second and
+        what :meth:`shown` had said of it, with a letter for each of ``keys``. ``events``: ``at``,
+        ``lasts``, ``much``, ``speed`` and ``lines``. What has come since stays behind it. Where the
+        devices stood then nobody knows for certain, so no cloud comes back."""
+        since, last, happened = list(self._rows), self._last, self._events
+        began = math.inf if last is None else last - len(since) + 1
+        self._rows.clear()
+        self._last, self._events = None, Events()
+        for e in (e for e in events if e["at"] < began):
+            at, lasts = int(e["at"]), max(1, int(e["lasts"]))
+            lines = Counter({k: n for n, k in enumerate(reversed(list(e["lines"])), 1)})
+            self._events.add(Event(at, at + lasts - 1, bool(e["much"]), True,
+                                   Counter([e["speed"]] if e["speed"] else []), lines))
+        for at, (state, letters, *more) in rows:
+            if at < began and self._reach(at):
+                told = {k: c for k, c in zip(keys, letters) if c != HOLE}
+                self._rows.append((state, told, ([], *more[1:]) if more else ()))
+        if since:
+            self._reach(int(began))
+            self._rows.extend(since)
+            self._last = last
+            self._events.follow(happened)
 
     def events(self) -> List[Dict[str, Any]]:
         """What happened, the newest first: how many seconds ago it began, how long it lasted, the
         lines that trembled most, and the speed that was told most often."""
-        return [e.shown(self._last or 0) for e in reversed(self._events)]
+        return self._events.shown(self._last or 0)
 
     def shown(self, order: Sequence[str]) -> Dict[str, Any]:
         """``order``: the lines that are there now; those that have left stand behind them. A row
@@ -113,4 +176,4 @@ class Past:
         return {"keys": keys, "rows": rows, "events": self.events()}
 
 
-__all__ = ["KEPT", "LETTERS", "Past", "letter"]
+__all__ = ["Event", "Events", "KEPT", "LETTERS", "Past", "letter"]

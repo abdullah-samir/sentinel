@@ -1,6 +1,7 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    The page Radar (templates/radar.html): its words, the facts beside the picture and the buttons. The
-   picture is in show.js and what it names, looking back in time.js, "How it calculates" in inside.js, the
+   picture is in show.js and what it names, looking back ten minutes in time.js and longer in strip.js, saving a time
+   span in span.js, "What happened" in happened.js, the saved records in records.js, "How it calculates" in inside.js, the
    lists in list.js, which lines count in choose.js, "Look round", "Teach" and "Test it" in guide.js, a phone's compass in phone.js.
    Each of them works without the others.
 
@@ -123,13 +124,13 @@
     if (quick && Date.now() - told > 450 && has(RUNS, v.now)) { told = Date.now(); sure(quick); breath(still); ring(quick, still && !wordsOf(v.disturbed) ? "breath" : quick.now); }
     if (!changed && drawn[1] === is) return;
     drawn = [v, is];
-    var runs = has(RUNS, v.now), can = !runs && v.can === true, p = runs ? quick : null;
+    var runs = has(RUNS, v.now), can = !runs && v.can === true, waits = !runs && v.returns === true, p = runs ? quick : null;
     var now = !p ? "reading" : p.now === "unsure" && wordsOf(v.disturbed) ? "disturbed" : p.now !== "moving" ? still && !wordsOf(v.disturbed) ? "breath" : p.now : p.much === true ? "much" : "little";
     if (p && !wordsOf(v.disturbed) && has(["begins", "still", "unsure"], p.now) && wordsOf(watch().none)) now = "nothing";
     var held = document.activeElement;
     var to = v.to === "your access point" ? v.to : "your router";
-    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can); show(f.on, can); show(f.tell, can); show(f.acts, runs);
-    show(f.calc, runs && !!v.signals && has(["learns", "on"], v.signals.state)); show(f.rest, !runs); el.classList.toggle("is-off", !runs); R.text(f["off-word"], !can && wordsOf(v.headline) ? v.headline : words.rest);
+    show(f.lead, !runs); show(f.misses, runs); show(f.steps, can && !waits); show(f.on, can); show(f.stay, waits); show(f.tell, can); show(f.acts, runs);
+    show(f.calc, runs && !!v.signals && has(["learns", "on"], v.signals.state)); show(f.rest, !runs); el.classList.toggle("is-off", !runs); R.text(f["off-word"], (!can || waits) && wordsOf(v.headline) ? v.headline : words.rest);
     var place = !runs && typeof v.place === "string" ? v.place : "";
     show(f.without, place); R.text(f.place, place);
 

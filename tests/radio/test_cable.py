@@ -356,6 +356,36 @@ def test_the_reset_is_pressed_over_the_cable_also_while_the_line_is_fast(tmp_pat
     assert not e.bridge.reset_board()
 
 
+def test_how_long_the_board_has_been_silent(tmp_path):
+    """Only silence of the board counts: not what waits to be read, not a change of the speed, and
+    nothing without a port. The radar takes a second of it for a fall."""
+    e = Evening(tmp_path).look()
+    longest = 0.0
+    for _ in range(600):                       # also over the change to the fast speed and back
+        e.run(.01)
+        longest = max(longest, e.bridge.silent_for())
+    assert e.fast() and longest < .3
+    e.looks = False
+    for _ in range(600):
+        e.run(.01)
+        longest = max(longest, e.bridge.silent_for())
+    assert e.usual() and longest < .3
+    e.board.silent, from_ = True, e.now
+    e.run(4)
+    assert 3.5 < e.bridge.silent_for() <= 4.1 + .1 and e.now - from_ > 3.9
+    e.frozen = e.now + 3                       # this side is too busy to read: that is no silence
+    e.board.silent = False
+    e.run(1)
+    assert e.port.in_waiting and e.bridge.silent_for() == 0
+    e.run(3)
+    assert e.bridge.silent_for() < .3
+    e.board.silent = True
+    e.run(3)
+    assert e.bridge.silent_for() > 2 and e.bridge.reset_board() and e.bridge.silent_for() < .2
+    e.bridge._serial = None
+    assert e.bridge.silent_for() == 0
+
+
 def test_a_board_that_restarts_while_the_line_is_fast(tmp_path):
     e = Evening(tmp_path)
     for n in range(3):

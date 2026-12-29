@@ -1,0 +1,90 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   A saved record of the movement radar, to be watched again (core/radio/motion_book.py). The picture is the one
+   of the page Radar and drawn by the same scripts: js/radar/feed.js stands there for the connection to the box, and
+   js/radar/player.js feeds them with the seconds of the record. What nobody may do here is left out: no button of
+   this page changes the radar.
+
+   `about` is what the list of the saved records has of this one. Times are written by the script, in the time
+   zone of the browser. #}
+{% extends "base.html" %}
+{% block title %}{{ about.name or "Saved record" }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/css/radio.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/css/radar.css?v={{ asset_v }}">
+{% endblock %}
+{% block content %}
+{% set words = {
+  "speed": {"slow": "slowly", "walk": "walking", "quick": "quickly"},
+  "caption": {"sonar": "The same picture as on the page Radar, at the moment that is marked below. A line that trembles was disturbed: something moved near it. The green fog is a hint around such lines, not a place and not a person. Where a phone was then is not known, so it is shown faintly.",
+              "room": "The same place, seen from the side. Drag to turn it. Where a line was disturbed, it trembles and the floor below it rises."},
+  "look": {"sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side"},
+  "stage": {"reading": "", "paused": "", "restart": "", "silent": "", "begins": ""},
+  "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network"},
+  "ring": {"1": "near", "2": "middle", "3": "far"},
+  "device": {"none": "Not measured at this moment.", "disturbed": "Something moved near its line.", "calm": "Its line was calm.", "carried": "", "unknown": "Its direction was not known.", "rate": "", "rate_1": ""},
+  "replay": {"reading": "Reading", "lost": "The box does not answer", "broken": "This record cannot be read", "gap": "Nothing was noted", "paused": "Paused", "unknown": "Not known", "moved": "Movement", "much": "Much movement",
+             "quiet": "Quiet", "kept": "Somebody kept still", "trembled": "Near the line to {to}.", "more": " and {n} more", "near": "near the line to {to}", "play": "Play", "stop": "Stop",
+             "event": "1 movement", "events": "{n} movements", "whole": "measured all the time", "part": "measured {n} % of the time"}} %}
+<section class="radar rd-replay" id="replay" aria-label="Saved record of the radar" data-id="{{ about.id }}" data-name="{{ about.name }}" data-from="{{ about.from }}" data-to="{{ about.to }}"
+  data-events="{{ about.events }}" data-measured="{{ about.measured }}">
+<div class="rd-head">
+  <p class="rd-way"><a href="/radar">Back to the radar</a></p>
+  <h1 data-mo="name">{{ about.name or "Saved record" }}</h1>
+  <p class="mo-lead" data-mo="about"></p>
+</div>
+<noscript><p class="r-why">The picture needs JavaScript. The downloads below work without it.</p></noscript>
+<div class="rd-view" data-mo="view">
+  <div class="rd-picture" data-mo="pictures" hidden>
+    <div class="rd-stage" data-mo="stage">
+      <canvas data-mo="canvas" role="img" aria-label=""></canvas>
+      <div class="rd-tabs" data-mo="tabs" role="group" aria-label="Which picture">
+        <button type="button" class="rd-tab" data-tab="sonar" aria-pressed="true">Sonar</button><button type="button" class="rd-tab" data-tab="room" aria-pressed="false">Room</button>
+      </div>
+      <div class="rd-tools"><button type="button" class="rd-tab" data-mo="large" hidden>Large</button></div>
+      <span class="mo-chip" data-mo="chip" hidden></span>
+      <div class="mo-card" data-mo="card" hidden>
+        <canvas data-mo="card-print" aria-hidden="true" hidden></canvas>
+        <div><b data-mo="card-name"></b><span data-mo="card-about"></span></div>
+        <p><button type="button" class="btn sm" data-mo="card-close">Close</button></p>
+      </div>
+    </div>
+  </div>
+  <div class="rd-side" data-mo="top" data-words='{{ words | tojson }}'>
+    <div class="mo-tile" data-mo="tile">
+      <b class="r-big" data-mo="word">Reading</b><span class="mo-small" data-mo="when"></span><span class="mo-say" data-mo="lines"></span>
+    </div>
+  </div>
+  <div class="rd-what" data-mo="what">
+    <div class="rd-what-head"><h2>What happened</h2></div>
+    <p class="mo-say" data-mo="events-none" hidden>No movement was noted in this time.</p>
+    <ol class="rd-events" data-mo="events"></ol>
+  </div>
+  <div class="rd-time" data-mo="past">
+    <div class="rd-play">
+      <button type="button" class="btn primary" data-mo="play" aria-pressed="false" disabled>Play</button>
+      <span class="rd-far" data-mo="speeds" role="group" aria-label="How fast">
+        {%- for n, said in ((1, "as it was"), (10, "ten times as fast"), (60, "a minute in one second")) %}<button type="button" class="rd-tab" data-speed="{{ n }}" aria-pressed="false" aria-label="{{ n }}x, {{ said }}">{{ n }}x</button>{% endfor -%}
+      </span>
+      <b data-mo="clock" aria-hidden="true"></b>
+    </div>
+    <div class="rd-strip"><canvas data-mo="tape" role="slider" tabindex="0" aria-label="The moment that is shown" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas></div>
+    <p class="mo-ends"><span data-mo="from"></span><span class="mo-above">Drag to a moment</span><span class="rd-back" data-mo="to"></span></p>
+  </div>
+</div>
+<div class="rd-legend">
+  <p class="mo-key" data-mo="key" hidden>
+    <span><i class="k-box"></i>this box</span><span><i class="k-moves"></i>movement</span><span><i class="k-router"></i>access point</span><span><i class="k-fixed"></i>device</span><span><i class="k-phone"></i>phone</span><span><i class="k-open"></i>direction not known</span><span><i class="k-gap"></i>nothing was noted</span>
+  </p>
+  <p class="mo-say mo-caption" data-mo="caption"></p>
+</div>
+<p class="rd-files"><span>Download:</span>
+  <a href="/radar/record/{{ about.id }}/events.csv" download>movements (CSV)</a>
+  <a href="/radar/record/{{ about.id }}/seconds.csv" download>every second (CSV)</a>
+  <a href="/radar/record/{{ about.id }}/record.json" download>everything (JSON)</a></p>
+<p class="r-note">An experiment, not an alarm system. The record has the names of the devices of this network, but no addresses, nothing about other networks and no breath, only that somebody kept still near a line. It stays on the card of this box until somebody deletes it on the page Radar.</p>
+</section>
+{# In the order in which they need each other; feed.js first, instead of js/radio/core.js. #}
+<script src="/static/js/radio/air_draw.js?v={{ asset_v }}" defer></script>
+{% for name in ("draw", "scene", "ground", "round", "disc", "feed", "log", "show", "player") %}<script src="/static/js/radar/{{ name }}.js?v={{ asset_v }}" defer></script>
+{% endfor %}
+{% endblock %}

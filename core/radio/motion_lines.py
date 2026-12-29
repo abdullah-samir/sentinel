@@ -270,9 +270,11 @@ class Rows:
 
 
 class Lines:
-    """Everybody who is heard now. In memory only; it begins empty with every run."""
+    """Everybody who is heard now; it begins empty with every run. ``keys``: who had which key before.
+    Whoever is heard again gets his back, and who is new is noted there."""
 
-    def __init__(self, bssid: str = "", maker: Callable[[str], str] = lambda mac: "") -> None:
+    def __init__(self, bssid: str = "", maker: Callable[[str], str] = lambda mac: "",
+                 keys: Optional[Dict[str, str]] = None) -> None:
         self.bssid = bssid                 # whose line is the router's
         self.all: Dict[str, Line] = {}
         self.rows = Rows()
@@ -281,6 +283,7 @@ class Lines:
         self.takes: Takes = lambda x: True                         # the choice of lines
         self.own: Optional[int] = None     # the number of the box itself
         self.simple = True                 # for all lines: ``Line.simple``
+        self.keys = {} if keys is None else keys
         self._maker = maker                # who made a device that no scan has seen
         self._by_number: Dict[int, str] = {}
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
@@ -416,10 +419,25 @@ class Lines:
         return line
 
     def _new(self, letter: str, ident: str, at: float) -> Line:
-        self._count[letter] += 1
-        key = f"{letter}{self._count[letter]}"
+        key = self.keep(ident, letter) if ident else self._unused(letter)
         line = self.all[key] = Line(key, ident, at, heard=at, simple=self.simple)
         return line
+
+    def keep(self, ident: str, letter: str, wish: str = "") -> str:
+        """The key of this device: his old one, else ``wish`` if nobody has it, else a new one."""
+        key, taken = self.keys.pop(ident, ""), {*self.keys.values(), *self.all}
+        if key[:1] != letter or key in taken:
+            key = wish if wish[:1] == letter and wish not in taken else self._unused(letter)
+        self.keys[ident] = key                         # the one that came last is the last one
+        return key
+
+    def _unused(self, letter: str) -> str:
+        taken = {*self.keys.values(), *self.all}
+        while True:
+            self._count[letter] += 1
+            key = f"{letter}{self._count[letter]}"
+            if key not in taken:
+                return key
 
     @staticmethod
     def _carried(d: Optional[Device], mac: str, steady: Optional[bool]) -> bool:

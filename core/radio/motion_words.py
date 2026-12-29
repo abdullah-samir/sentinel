@@ -3,6 +3,7 @@
 the waves change, not a person, and who keeps still is found only now and then, by his breath."""
 from __future__ import annotations
 
+import math
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from core.radio.motion_cloud import Cloud
@@ -12,6 +13,9 @@ from core.radio.motion_people import Exam, Lesson, School
 from core.radio.motion_test import Trial
 
 STARTED = "Switched on."
+OFF = "Switched off."
+OFF_NOTED = "Switched off. What was noted stays in the records."
+GOES_ON = "Goes on soon"
 ALREADY = "It is on already."
 SCAN = "It begins when the scan has ended."
 NOT_NOW = "That device is not there now."
@@ -25,11 +29,7 @@ DISTURBED_WORD = "Disturbed"
 DISTURBED = "Strong signals fill the band, from a microwave oven for example. Until they stop, " \
             "the radar cannot tell."
 JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar cannot tell."
-# Why it is off: headline, why. "{to}" is "your router" or "your access point".
-ENDED = {
-    "off": ("Switched off", "It is off until you switch it on."),
-    "broken": ("Switched off", "Something went wrong, so the radar is off."),
-}
+IS_OFF = ("Switched off", "It is off until you switch it on.")
 # What is shown while it runs: state, headline, why, level.
 RUNNING = {
     "begins": ("waiting", "Listening", "The first answer comes in a few seconds.", "none"),
@@ -43,8 +43,8 @@ PAUSED = {
     "scan": ("Paused by a scan", "The radar goes on by itself when the scan has ended."),
     "board": ("The board is silent", "The radar goes on by itself when the sensor board speaks "
               "again."),
-    "restart": ("The board restarted", "The radar goes on by itself. It listens again in some seconds, "
-                "and about half a minute later it answers."),
+    "restart": ("The board restarted", "Back in a few seconds. The radar still knows all that it "
+                "has learned."),
     "carried": ("The box is carried", "Find it or Reach test is running. The radar goes on by "
                 "itself afterwards."),
 }
@@ -74,6 +74,30 @@ HINTS = {
 }
 _SIDES = ("in front of the box", "in front, to the right", "to the right", "behind, to the right",
           "behind the box", "behind, to the left", "to the left", "in front, to the left")
+
+
+def goes_on_in(seconds: float, broken: bool) -> str:
+    """It was on when the program or the box ended, or when something went wrong (``broken``)."""
+    n = math.ceil(seconds / 60)
+    why = "Something went wrong" if broken else "It started again"
+    return "It was on before, so it goes on in a moment." if not n else \
+        f"{why} several times, so it waits {n} more minute{'s' * (n != 1)}."
+
+
+def falls(n: int, share: int) -> str:
+    """How well the radar gets on with a board that restarts."""
+    return f"The board restarted {'once' if n == 1 else f'{n} times'} in the last hour. The radar " \
+           f"listened {share} % of that time."
+
+
+def kept(knew: int, here: bool, saved: Optional[int]) -> str:
+    """Of what the signal chain has learned about the devices."""
+    if knew:
+        return f"It still knew {knew} device{'s' * (knew != 1)}, so nothing had to be learned again."
+    if not here:
+        return ""
+    return "What it has learned here is saved." if saved is not None else \
+        "What it learns here is saved after two minutes."
 
 
 def lesson(now: Lesson) -> str:
@@ -130,11 +154,18 @@ SPEED = {"slow": "slowly", "walk": "walking", "quick": "quickly"}
 SIGNALS = {
     "none": "",
     "learns": "Movement is seen already. Somebody who keeps still can be found by his breath after "
-              "a calm minute: {n} s more.",
+              "a calm minute{more}.",
     "on": "",
     "waits": "The part that listens for breath has stopped. It starts again by itself.",
     "cannot": "The part that listens for breath does not run on this box. The rest works without "
               "it."}
+
+
+def signals(state: str, breath_in: Optional[int]) -> str:
+    """``breath_in``: so many seconds until a breath can be heard; after a restart that is over."""
+    return SIGNALS[state].format(more=f": {breath_in} s more" if breath_in else "")
+
+
 NO_BREATH = "No breathing found near the lines. Somebody may still be there."
 NO_BREATH_WATCHED = "No breathing found near the lines you watch. Somebody may still be there."
 

@@ -314,10 +314,13 @@ grep -zEv "$SKIP" "$STAGE/all-ignored.list" > "$STAGE/ignored.list" || true
 if [ "$SMALL" -eq 1 ]; then
   mv "$STAGE/ignored.list" "$STAGE/both.list"
   { grep -zEv '^data/state/(radio|esp_link)/' "$STAGE/both.list" || true
-    grep -zE '^data/state/radio/(settings\.json$|places\.json$|motion-(watch|teach)\.json$|air/)' "$STAGE/both.list" || true
+    grep -zE '^data/state/radio/(settings\.json$|places\.json$|motion-(watch|teach|place|records)\.json$|air/)' "$STAGE/both.list" || true
   } > "$STAGE/ignored.list"
   if [ -e "$REPO/data/state/radio" ]; then
-    left "what the radio features noted by themselves (new devices, attacks, walks, hours)"
+    left "what the radio features noted by themselves (new devices, attacks, walks, hours, the radar's days)"
+  fi
+  if [ -e "$REPO/data/state/radio/radar/saved" ]; then
+    left "the records you saved of the radar (a full backup has them)"
   fi
   if [ -e "$REPO/data/state/esp_link" ]; then left "the raw lines of the sensor board"; fi
 fi

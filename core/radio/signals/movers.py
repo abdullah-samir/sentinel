@@ -46,13 +46,14 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from core.radio.signals.front import CHANNELS, GONE, Stream, gone_ways
 from core.radio.signals.mind import Movement, Moving
 from core.radio.signals.rows import NUMBER
+from core.radio.signals.shelf import ODD, Shelf, Thing
 
 LIGHT, APART_HZ, WAVE = 299_792_458.0, 312_500.0, .123
 WAYS = np.arange(-20.0, 61.0, 4.0)         # metres: ways over a body beside the still ones
@@ -304,6 +305,25 @@ class Usual:
         self._blocks.append((now, x.ratio, x.a, alike, x.pairs))
         while self._blocks and not 0 <= now - self._blocks[0][0] < USUAL_S:
             self._blocks.popleft()
+        self._work_out()
+
+    def put_by(self) -> Optional[Thing]:
+        """Its blocks, their moments counted back from the last one."""
+        if len(self._blocks) < USUAL_FROM:
+            return None
+        blocks = np.array(self._blocks)
+        blocks[:, 0] -= blocks[-1, 0]
+        return {"blocks": blocks.astype(np.float32)}
+
+    def go_on(self, was: Thing, now: float) -> None:
+        """As if there had been no pause."""
+        blocks = was["blocks"].astype(float).reshape(-1, 5)
+        self._blocks.extend((now - BLOCK_S + min(t, 0.0), ratio, max(1, int(a)), alike, pairs)
+                            for t, ratio, a, alike, pairs in blocks.tolist())
+        self._work_out()
+        self.on_and_on = 0.0                                       # that was then
+
+    def _work_out(self) -> None:
         n, all_ = len(self._blocks), list(self._blocks)
         if n < USUAL_FROM:
             return
@@ -553,6 +573,11 @@ def twice(streams: Mapping[str, Stream]) -> Dict[str, Stream]:
     return out
 
 
+def _thing(key: str, how: str) -> str:
+    """How its things are called on the shelf."""
+    return f"usual {how}" + " 2" * key.endswith(TWICE)
+
+
 def both(a: Moving, b: Moving) -> Moving:
     """The two looks at one line. What moves in the room shows in both, a wave at the wrong picture
     in one. That noise alone passes a chance twice at the same time has the square of it."""
@@ -566,7 +591,8 @@ def both(a: Moving, b: Moving) -> Moving:
 class Movers:
     """Two looks a second at all lines."""
 
-    def __init__(self) -> None:
+    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
+        self.shelf, self.ident = Shelf(), ident                    # as in front.py
         self._lines: Dict[str, _Line] = {}
         self._moving, self._sure = False, 0.0
         self._calm_since: Optional[float] = None
@@ -575,16 +601,46 @@ class Movers:
     def look(self, now: float, streams: Mapping[str, Stream], who: Mapping[str, Any]) -> Movement:
         streams = twice(streams)
         for key in [k for k in self._lines if k not in streams]:
+            self._put_by(key)
             del self._lines[key]
         seen = {}
         for key, s in streams.items():
-            line = self._lines.setdefault(key, _Line())
-            if s.how != line.how or not 0 <= now - line.slow_at < 60:      # another kind of frame
-                line = self._lines[key] = _Line(eye=line.eye, how=s.how, slow_at=now - SLOW_EVERY)
+            line = self._lines.get(key)
+            if line is None or s.how != line.how \
+                    or not 0 <= now - line.slow_at < 60:           # another kind of frame, a pause
+                line = self._begin(key, s.how, now)
             if s.rate:
                 seen[key] = line.eye.see(s, now - line.slow_at >= SLOW_EVERY)
                 seen[key].two = s.other is not None or key.endswith(TWICE)
         return self.judge(now, seen)
+
+    def _begin(self, key: str, how: str, now: float) -> _Line:
+        """A line that is new, or was away: what is usual for it may be known."""
+        old = self._lines.get(key)
+        if old is not None:
+            self._put_by(key)
+        line = self._lines[key] = _Line(eye=old.eye if old else Eye(), how=how,
+                                        slow_at=now - SLOW_EVERY)
+        was = self.shelf.of(self.ident(key.split(TWICE)[0]), _thing(key, how))
+        try:
+            if was is not None:
+                line.usual.go_on(was, now)
+        except ODD:
+            line.usual = Usual()
+        return line
+
+    def load(self, shelf: Shelf) -> None:
+        self.shelf = shelf
+        for key in [k for k, x in self._lines.items() if x.usual.put_by() is None]:
+            del self._lines[key]
+
+    def put_by(self) -> None:
+        for key in self._lines:
+            self._put_by(key)
+
+    def _put_by(self, key: str) -> None:
+        line = self._lines[key]
+        self.shelf.put(self.ident(key.split(TWICE)[0]), _thing(key, line.how), line.usual.put_by())
 
     def judge(self, now: float, seen: Mapping[str, Seen]) -> Movement:
         out, middle, known = Movement(), [], set()

@@ -1,6 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Where the devices stand in the picture, over whom something moves, and in how many places. The
 rule that matters most: no cloud in calm air, and no left or right that nobody has shown."""
+import json
 import math
 import random
 
@@ -9,7 +10,8 @@ import pytest
 from core.radio import motion_map as map_
 from core.radio.motion_cloud import Ray, Sky
 from core.radio.motion_lines import Line
-from core.radio.motion_map import Directions, Moved, Together, angle_of, apart, places, spot
+from core.radio.motion_map import (AWAY_S, Directions, Moved, Together, angle_of, apart, places,
+                                   spot)
 
 
 def line(key, rssi=-60, **more):
@@ -145,6 +147,25 @@ def test_lines_that_are_restless_together_come_to_stand_together():
         assert apart(angle_of(*where[a][:2]), angle_of(*where[b][:2])) == pytest.approx(45, abs=1)
     assert beside.told
     assert places(lines, Directions(), beside, 41.0) == where  # and the picture rests
+
+
+def test_nobody_moves_on_the_picture_when_others_come_and_go():
+    beside, ours = Together(), [line(k) for k in ("router", "d1", "p1")]
+    before = places(ours + [line("n1"), line("x4")], Directions(), beside, 0.0)
+    alone = places([ours[0], ours[2]], Directions(), beside, 1.0)             # the board restarts
+    assert alone == {k: before[k] for k in ("router", "p1")}
+    after = places(ours + [line("n1"), line("x7")], Directions(), beside, 9.0)
+    assert after == {**{k: before[k] for k in ("router", "d1", "p1", "n1")}, "x7": before["x4"]}
+    # and the same after a restart of the program, when all lights are new
+    again = Together.read(json.loads(json.dumps(beside.written())))
+    assert "n1" not in json.dumps(beside.written())
+    late = places(ours + [line("x9"), line("n2")], Directions(), again, 5000.0)
+    assert {k: late[k] for k in ("router", "d1", "p1")} == {k: before[k] for k in ("router", "d1", "p1")}
+    assert {late["x9"], late["n2"]} == {before["n1"], before["x4"]}
+    # who does not come back gives his place up
+    places(ours[:2], Directions(), again, 5001.0)
+    last = places(ours[:2], Directions(), again, 5001.0 + AWAY_S)
+    assert apart(angle_of(*last["router"][:2]), angle_of(*last["d1"][:2])) == pytest.approx(180, abs=1)
 
 
 def test_devices_of_one_room_stand_together_from_the_beginning():

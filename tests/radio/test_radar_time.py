@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-TIME = Path(__file__).resolve().parents[2] / "dashboard" / "static" / "js" / "radar" / "time.js"
+JS = Path(__file__).resolve().parents[2] / "dashboard" / "static" / "js" / "radar"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 PAGE = r"""
 let now = 1.8e12, second = null, part = null, answer = null, asked = 0;
 const nothing = () => {}, el = name => ({ name, dataset: { mo: name }, hidden: false, children: [], clientWidth: 0, textContent: "",
   classList: { toggle: nothing }, addEventListener(what, f) { this["on" + what] = f; }, setAttribute(k, v) { this[k] = v; }, getAttribute(k) { return this[k]; },
-  getBoundingClientRect: () => ({ left: 0, width: 600 }), setPointerCapture: nothing, appendChild: nothing, getContext: () => ({}) });
+  getBoundingClientRect: () => ({ left: 0, width: 600 }), setPointerCapture: nothing, dispatchEvent: nothing, appendChild: nothing, getContext: () => ({}) });
 const f = {}, section = el("section"); section.querySelectorAll = () => ["time", "play", "now", "then", "then-word", "then-when", "then-lines", "tile", "top", "past", "what", "events", "events-none"].map(n => f[n] = el(n));
 const window = { requestAnimationFrame: nothing, RadarDraw: { LIMIT: 1 / 3, still: () => true }, Radio: {
   each: (a, g) => Array.from(a).forEach(g), text: (e, t) => { e.textContent = t; }, clear: nothing, make: () => el("made"), part: (_, p) => { part = p; },
@@ -25,7 +25,7 @@ const window = { requestAnimationFrame: nothing, RadarDraw: { LIMIT: 1 / 3, stil
 const scene = { all: [{ key: "a", at: 0, on: true, name: "Lamp" }], fogs(c) { this.now = c; } }; window.RadarNow = { scene, wake: nothing };
 const words = { speed: {}, past: { live: "now", ago: "ago", quiet: "Quiet", moved: "Movement", unknown: "Not known", paused: "Paused", kept: "", trembled: "{to}" } };
 class Clock extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }
-const start = () => { new Function("window", "document", "Date", "setInterval", D)(window, { hidden: false }, Clock, g => { second = g; });
+const start = () => { D.forEach(src => new Function("window", "document", "Date", "setInterval", src)(window, { hidden: false }, Clock, g => { second = g; }));
   const all = section.querySelectorAll(); section.querySelectorAll = () => all; f.top.dataset.words = JSON.stringify(words); part.init(section); };
 const view = n => part.view({ now: "still", map: { points: [], n } }), pulse = x => part.pulse({ now: "still", waves: { rows: [[x]] } });
 const tick = (ms, x = 0) => { now += ms; pulse(x); second(); };
@@ -37,7 +37,8 @@ const look = ago => f.time.onpointerdown({ pointerId: 1, clientX: 600 - ago }), 
 def told(scenario: str):
     js = "const D = JSON.parse(require('fs').readFileSync(0));\n" + PAGE + \
         "console.log(JSON.stringify((() => {" + scenario + "})()));"
-    r = subprocess.run(["node", "-e", js], input=json.dumps(TIME.read_text(encoding="utf-8")),
+    r = subprocess.run(["node", "-e", js], input=json.dumps(
+        [(JS / name).read_text(encoding="utf-8") for name in ("log.js", "time.js")]),
                        env={"TZ": "UTC", "PATH": "/usr/bin:/bin:/usr/local/bin"}, text=True,
                        capture_output=True, timeout=60, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-1500:]

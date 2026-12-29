@@ -8,6 +8,10 @@
    script; without it the word, the facts and the last hour are there. A read-only dashboard is for
    showing to others: it says on or off, never whether something moves at home.
 
+   What it notices stands on the box's card: how far to look back, saving a time span, the saved records and how long
+   everything is kept come from the script (strip.js, span.js, happened.js, records.js), because times are told
+   in the time zone of the browser. A saved record has a page of its own (radar_record.html).
+
    js/radio/core.js brings the connection, as on the page Radio; it needs the elements radio-board,
    radio-live, radio-said and one section with data-part. #}
 {% extends "base.html" %}
@@ -47,7 +51,7 @@
               "hour": "One strip for each device, one column for each minute. The higher it is, the longer something moved near this line."},
   "look": {"sonar": "A disc with the box in the middle and the devices around it", "room": "The same devices on a floor, seen from the side",
            "waves": "The measured waves, flowing downwards", "hour": ""},
-  "stage": {"reading": "Reading", "paused": "Paused", "begins": "Listening. It fits itself to this place."},
+  "stage": {"reading": "Reading", "paused": "Paused", "restart": "Back in a few seconds", "silent": "Waiting for the sensor board", "begins": "Listening. It fits itself to this place."},
   "kind": {"router": "Access point", "fixed": "Device that stands still", "phone": "Phone, tablet or laptop", "light": "Sender of another network"},
   "ring": {"1": "near", "2": "middle", "3": "far"},
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
@@ -59,7 +63,26 @@
            "learns": "It knows {n} % of the noise here", "waves": "{n} waves a second",
            "percent": "{n} %", "moving_": "estimated", "still_": "of walks would show, estimated"},
   "past": {"play": "Play", "pause": "Pause", "ago": "ago", "live": "now", "moved": "Movement", "quiet": "Quiet", "kept": "Somebody kept still", "unknown": "Not known", "paused": "Paused",
-           "none": "The last ten minutes will stand here", "goes": "goes on", "trembled": "Near the line to {to}.", "more": " and {n} more", "near": "near the line to {to}"},
+           "none": "The last ten minutes will stand here", "trembled": "Near the line to {to}.", "more": " and {n} more"},
+  "strip": {"reading": "Reading", "lost": "The box did not answer. It is tried again.", "nothing": "Nothing was noted in this time.", "never": "Nothing has been noted yet.",
+            "off": "The box keeps nothing by itself now. Below you can change that.", "hint": "Tap a movement, or drag to choose a time span.",
+            "event": "1 movement", "events": "{n} movements", "events_more": "more than {n} movements", "measured": "measured for {t}",
+            "moved": "movement", "quiet": "quiet", "paused": "paused or not clear", "gap": "nothing was noted", "goes": "goes on", "near": "near the line to {to}",
+            "full": "A record can have 24 hours at most", "typed": "Type a day and a time in both fields.", "order": "The end must come after the beginning.", "future": "That time has not come yet.",
+            "saving": "It is being saved.", "saved": "It is saved.",
+            "plan": "Everything is being saved until {until}, {left} more.", "plan_name": "\"{name}\" is being saved until {until}, {left} more."},
+  "happened": {"goes": "goes on", "near": "near the line to {to}", "save": "Save", "watch": "Watch", "reading": "Reading", "lost": "The box did not answer. Try again.",
+               "none_0": "No movement so far.", "none_1": "No movement was noted in the last 24 hours.", "none_2": "No movement was noted in the last 7 days.",
+               "earlier": ["Earlier: last 24 hours", "Earlier: last 7 days"]},
+  "records": {"watch": "Watch it again", "rename": "Rename", "remove": "Delete", "sure": "Really delete it?", "ok": "Save the name", "cancel": "Cancel", "name": "Name of the record",
+              "event": "1 movement", "events": "{n} movements", "whole": "measured all the time", "part": "measured {n} % of the time",
+              "files": "Download:", "events_csv": "movements (CSV)", "seconds_csv": "seconds (CSV)", "record_json": "all (JSON)",
+              "days": ["Nothing", "1 day", "7 days", "30 days"], "kept": "The last {d}", "kept_none": "Nothing", "room": "{b} now", "empty": "Nothing has been noted yet.", "oldest": "The oldest is from {t}. All of it takes {b}.",
+              "less": "Keep only {d}? Everything older will be deleted.", "less_none": "Keep nothing? All that the box has noted by itself will be deleted.", "forget_sure": "Really delete all of it?",
+              "note": "What it notices stands on the card of this box for {d}: for every second whether something moved, which lines were disturbed, and that somebody kept still near one. Then it is deleted.",
+              "none": "None yet. Press \"Save a time span\" above, choose the time, and it stays here until you delete it.",
+              "none_off": "None yet. When the radar has been on, you can save a time span of what it noticed.",
+              "note_none": "What it notices is only in memory now: the last ten minutes, and what happened. Only what you save stays on the card of this box."},
   "calc": {"strength": "strength", "phase": "phase", "limit": "limit", "minute": "1 min ago", "now": "now", "later": "later", "breaths": "a minute", "lines": "one bar for each line", "waves": "waves a second",
            "known": "{n} % of its noise is known", "of": "{a}, limit {b}", "step": "about {n} m a second", "other": "Another network", "asks": "The next values come at once",
            "learns": "It still learns the noise of this line", "few": "Only while something moves,|and on a line with many waves", "slow": "It needs about a minute of this line",
@@ -101,6 +124,7 @@
 {% set w = v.watch if runs and v.watch is mapping else {} %}
 {% set shown = "disturbed" if now == "unsure" and v.disturbed is string and v.disturbed else "nothing" if now in ("begins", "still", "unsure") and w.none is string and w.none else now %}
 {% set can = not runs and v.can is true %}
+{% set waits = not runs and v.returns is true %}
 {% set place = v.place if not runs and v.place is string else "" %}
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
 {% macro count(x) %}{{ x if x is integer and x is not boolean and 0 <= x < 10000 else 0 }}{% endmacro %}
@@ -175,14 +199,15 @@
 
   {# --- off, or a reason why it cannot be on ------------------------------------------------ #}
   <div class="rd-off" data-mo="rest"{{ " hidden" if runs }}>
-    <b class="r-big" data-mo="off-word">{{ v.headline if can is false and v.headline else words.rest }}</b>
+    <b class="r-big" data-mo="off-word">{{ v.headline if (can is false or waits) and v.headline else words.rest }}</b>
     <p class="r-why" data-why{{ " hidden" if not v.why }}>{{ v.why }}</p>
-    <ol class="mo-steps" data-mo="steps"{{ " hidden" if not can }}>
+    <ol class="mo-steps" data-mo="steps"{{ " hidden" if not can or waits }}>
       <li>Put the box where it is to stay.</li>
       <li>Press the button. Every device around joins by itself, nothing has to be prepared.</li>
       <li>Walk through the room: it says "Movement now", and the lines near you tremble.</li>
     </ol>
     <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
+    <button type="button" class="btn" data-do="off" data-mo="stay"{{ " hidden" if not waits }} disabled>Leave it off</button>
     <p class="mo-say" data-mo="tell"{{ " hidden" if not can }}>Tell the people there that it is on. It stays on until you switch it off.</p>
     <p class="mo-say" data-mo="without"{{ " hidden" if not place }}><a href="/radio#radio-find">Find it</a> and <a href="/radio#radio-reach">Reach test</a> work without it. <span data-mo="place">{{ place }}</span></p>
     <p class="mo-hint" data-mo="hint-off"{{ " hidden" if runs or not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string and not runs }}</p>
@@ -241,18 +266,57 @@
     <p class="mo-say" data-mo="chain"{{ " hidden" if not (v.signals is mapping and v.signals.say) }}>{{ v.signals.say if v.signals is mapping }}</p>
     <p class="mo-hint" data-mo="hint"{{ " hidden" if not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string }}</p>
     <p class="mo-turn" data-mo="unturned" hidden><span data-mo="unturned-words"></span> <button type="button" class="btn sm" data-mo="look2">Look round</button></p>
-    <div class="rd-what" data-mo="what" hidden>
-      <h2>What happened</h2>
-      <p class="mo-say" data-mo="events-none">No movement since it was switched on.</p>
-      <ol class="rd-events" data-mo="events"></ol>
-    </div>
     </div>
   </div>
 
-  {# --- the last ten minutes (js/radar/time.js) ----------------------------------------------- #}
+  {# --- what happened (js/radar/happened.js) -------------------------------------------------- #}
+  <div class="rd-what" data-mo="what" hidden>
+    <div class="rd-what-head"><h2>What happened</h2><button type="button" class="btn sm" data-mo="events-earlier" hidden>Earlier</button></div>
+    <p class="mo-say" data-mo="events-none">No movement so far.</p>
+    <ol class="rd-events" data-mo="events" tabindex="-1"></ol>
+    <p class="mo-say" data-mo="events-more" hidden>Only the newest 200 stand here.</p>
+  </div>
+
+  {# --- the time before now: ten minutes (js/radar/time.js), more of it (strip.js), a part of it (span.js) --- #}
   <div class="rd-time" data-mo="past" hidden>
-    <canvas data-mo="time" role="slider" tabindex="0" aria-label="Look back at the last ten minutes" aria-valuemin="-600" aria-valuemax="0" aria-valuenow="0"></canvas>
-    <p class="mo-ends"><span>10 min ago</span><span class="mo-above">Drag to look back</span><span class="rd-back"><button type="button" class="btn sm" data-mo="play" hidden>Play</button> <button type="button" class="btn sm primary" data-mo="now" hidden>Back to now</button><i>now</i></span></p>
+    <div class="rd-ranges">
+      <span class="rd-far" data-mo="ranges" role="group" aria-label="How far to look back">
+        {%- for s, name in ((600, "10 min"), (3600, "1 h"), (21600, "6 h"), (86400, "24 h"), (604800, "7 days")) %}<button type="button" class="rd-tab" data-range="{{ s }}" aria-pressed="false">{{ name }}</button>{% endfor -%}
+      </span>
+      <button type="button" class="btn" data-mo="save-open" aria-controls="rd-save">Save a time span</button>
+    </div>
+    <div class="rd-plan" data-mo="plan" hidden><i aria-hidden="true"></i><b data-mo="plan-words"></b>
+      <span><button type="button" class="btn sm primary" data-mo="plan-save">Stop and save</button> <button type="button" class="btn sm" data-mo="plan-drop">Stop without saving</button></span></div>
+    <p class="rd-done" data-mo="save-done" role="status" hidden><span data-mo="done-words"></span> <a class="btn sm" data-mo="done-go" hidden>Watch it again</a></p>
+    <div class="rd-strip" data-mo="strip">
+      <canvas data-mo="time" role="slider" tabindex="0" aria-label="Look back at the last ten minutes" aria-valuemin="-600" aria-valuemax="0" aria-valuenow="0"></canvas>
+      <canvas data-mo="log" role="img" aria-label="" hidden></canvas>
+      <p data-mo="log-say" hidden></p>
+      <div class="rd-mark" data-mo="mark" hidden><i data-mo="mark-in" hidden></i><b data-mo="mark-from" role="slider" tabindex="0" aria-label="Beginning of the time span" aria-valuenow="0" hidden></b><b data-mo="mark-to" role="slider" tabindex="0" aria-label="End of the time span" aria-valuenow="0" hidden></b></div>
+    </div>
+    <p class="mo-ends" data-mo="ends"><span>10 min ago</span><span class="mo-above">Drag to look back</span><span class="rd-back"><button type="button" class="btn sm" data-mo="play" hidden>Play</button> <button type="button" class="btn sm primary" data-mo="now" hidden>Back to now</button><i>now</i></span></p>
+    <p class="mo-ends rd-log-ends" data-mo="log-ends" hidden><button type="button" class="btn sm" data-mo="earlier">Earlier</button><span class="mo-above" data-mo="log-read">Tap a movement, or drag to choose a time span.</span><button type="button" class="btn sm" data-mo="later">Later</button></p>
+    <form class="rd-save" id="rd-save" data-mo="save" aria-labelledby="rd-save-h" hidden>
+      <div class="rd-save-a">
+        <h2 id="rd-save-h">Which time?</h2>
+        <p class="rd-chips" data-mo="lasts" role="group" aria-label="Until now">
+          {%- for s, name in ((600, "Last 10 min"), (3600, "Last hour"), ("today", "Today")) %}<button type="button" class="rd-chip" data-last="{{ s }}" aria-pressed="false">{{ name }}</button>{% endfor -%}
+        </p>
+        <p class="mo-say">Or drag over the strip above.</p>
+        <p class="rd-from-to"><label>From <input type="datetime-local" data-mo="span-from"></label><label>To <input type="datetime-local" data-mo="span-to"></label></p>
+        <p class="rd-in" aria-live="polite"><b data-mo="span-long"></b> <span data-mo="span-when"></span> <span data-mo="span-say"></span></p>
+      </div>
+      <div class="rd-save-b">
+        <p class="rd-name"><label for="rd-name">Name, if you like</label><input id="rd-name" type="text" maxlength="40" autocomplete="off" data-mo="save-name"></p>
+        <p class="r-acts"><button type="submit" class="btn primary" data-mo="save-go">Save</button><button type="button" class="btn" data-mo="save-close">Close</button></p>
+        <div class="rd-next" data-mo="next"><h2>Or from now on</h2>
+          <p class="rd-chips" data-mo="nexts" role="group" aria-label="From now on">
+            {%- for s, name in ((600, "10 min"), (1800, "30 min"), (3600, "1 h"), (10800, "3 h")) %}<button type="button" class="rd-chip" data-next="{{ s }}">{{ name }}</button>{% endfor -%}
+          </p>
+          <p class="mo-say">It is saved by itself at the end, also when the box restarts in between.</p></div>
+        <p class="mo-say" data-mo="next-off" hidden>To save what comes from now on, switch the radar on first.</p>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -267,6 +331,28 @@
   <p class="mo-say" data-mo="fitted"{{ " hidden" if not runs }}>{{ words.fitted if v.fitted is true else words.rough }}</p>
 </div>
 {% if runs or can %}<noscript><p class="mo-say">The buttons and the pictures need JavaScript.</p></noscript>{% endif %}
+
+{# --- the saved records, and how long everything is kept (js/radar/records.js) ----------------- #}
+<section class="rd-records" data-mo="records" aria-labelledby="rd-records-h" hidden>
+  <h2 id="rd-records-h">Saved records</h2>
+  <p class="r-why" data-mo="saved-failed" hidden></p>
+  <p class="mo-say" data-mo="saved-busy" role="status" hidden>One is being saved now.</p>
+  <p class="mo-say" data-mo="saved-none">{{ words.records.none if runs or (v.records is mapping and v.records.since is number) else words.records.none_off }}</p>
+  <ul class="rd-saved" data-mo="saved-list"></ul>
+</section>
+<details class="rd-lane" data-mo="kept-lane" hidden>
+  <summary>What the box keeps by itself<span data-mo="kept-now"></span></summary>
+  <p class="mo-say">So long everything stays on its card, and you can look back at it and save parts of it. Saved records stay until you delete them.</p>
+  <p class="rd-chips" data-mo="keep-days" role="group" aria-label="How long everything is kept">
+    {%- for d, name in ((0, "Nothing"), (1, "1 day"), (7, "7 days"), (30, "30 days")) %}<button type="button" class="rd-chip" data-days="{{ d }}" aria-pressed="false">{{ name }}</button>{% endfor -%}
+  </p>
+  <p class="rd-sure-less" data-mo="keep-sure" role="alert" hidden><span data-mo="keep-words"></span> <button type="button" class="btn sm danger" data-mo="keep-go">Delete the older ones</button> <button type="button" class="btn sm" data-mo="keep-no">Cancel</button></p>
+  <p class="rd-room"><span data-mo="kept-room"></span> <button type="button" class="btn sm" data-mo="kept-forget" hidden>Delete all of it</button></p>
+</details>
+
+{# --- what it has learned stays, and how often the sensor board restarted: two sentences of the box ---- #}
+{% set kept = v.kept.say if v.kept is mapping and v.kept.say is string else "" %}{% set falls = v.falls.say if v.falls is mapping and v.falls.say is string else "" %}
+<div class="rd-state"><p data-mo="kept"{{ " hidden" if not kept }}>{{ kept }}</p><p data-mo="falls"{{ " hidden" if not falls }}>{{ falls }}</p></div>
 
 {# --- how it calculates (js/radar/inside.js): nothing is sent while this is closed -------------- #}
 {% macro step(n, title, words) %}<li><h3><i>{{ n }}</i>{{ title }}</h3><canvas data-mo="calc-{{ n }}" aria-hidden="true"></canvas><b class="rd-n" data-mo="calc-n{{ n }}"></b><p>{{ words }}</p></li>{% endmacro %}
@@ -352,7 +438,9 @@
 </details>
 {% if not readonly %}
 <p class="r-note"><span data-mo="misses"{{ " hidden" if not runs }}>An experiment: who keeps still is found only now and then, by his breath. Two who walk look like one. </span>Not an alarm system. It shows which lines are disturbed, not who is there. Pets count, a fan may until it is known, and so can neighbours behind a wall.</p>
-<p class="r-note">While it is on, the box sends small pings to the devices around it and listens to what they answer; during scans it pauses. The pictures are only in memory, and switching it off deletes them. No breath is stored.</p>
+<p class="r-note">While it is on, the box sends small pings to the devices around it and listens to what they answer; during scans it pauses. <span data-mo="note-kept">
+  {%- set days = {0: "", 1: "1 day", 7: "7 days", 30: "30 days"}.get(v.records.days if v.records is mapping and v.records.days is integer else 0, "") %}
+  {{- words.records.note | replace("{d}", days) if days else words.records.note_none }}</span> No breath is stored, and nothing about the devices of other networks. Saved records stay until you delete them.</p>
 {% endif %}
 </section>
 <div id="radio-board" data-csrf="{{ csrf_token }}" data-readonly="{{ 'yes' if readonly }}" data-only="motion" hidden></div>

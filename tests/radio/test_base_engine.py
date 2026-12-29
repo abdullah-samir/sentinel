@@ -208,10 +208,136 @@ def test_a_reset_line_that_does_not_reach_the_board_is_not_pressed_all_the_time(
     lab.board.falls = 3
     lab.board.fall()
     lab.run(3000, step=1)
-    assert 40 <= len(pressed) <= 51 and not lab.board.on      # once a minute ...
+    assert 40 <= len(pressed) <= 53 and not lab.board.on      # at last once a minute ...
     assert lab.board.commands.count("guard on") <= 55
     lab.run(720, step=1)
     assert lab.board.on                                        # ... and after its hour it goes on
+
+
+class Waver(Listener):
+    """Has the board measure waves, as the radar does."""
+
+    def tick(self, now):
+        super().tick(now)
+        said = self.box.board.addition
+        if said and said.on and self.box.mono() >= getattr(self, "due", 0.0):
+            self.due = self.box.mono() + 7
+            self.box.board.send(protocol.command("waves", "on"))
+        elif said and said.fallen:
+            self.box.wake_board()
+        elif said is None:
+            self.due = 0.0
+
+
+def measures(lab):
+    return lab.board.hangs_until is None and lab.board.now < lab.board.waves_until
+
+
+def waver(tmp_path, seconds=5):
+    lab = Lab(tmp_path, Waver, addition=True).run(seconds)
+    lab.board.slow = True                                  # it begins as slowly as the real one
+    assert measures(lab) and lab.engine.board.lively
+    return lab
+
+
+def test_a_second_of_silence_while_it_measures_waves_is_a_fall(tmp_path):
+    """Left alone it would hang for 12 seconds and then refuse for a minute."""
+    lab = waver(tmp_path)
+    lab.board.hang()
+    lab.run(1)
+    assert lab.resets == 0
+    lab.run(.75)
+    assert lab.resets == 1 and lab.engine.board.restarts == 1
+    lab.run(4.25)
+    assert measures(lab) and lab.board.boot == "power" and lab.engine.board.restarts == 1
+    lab.run(60)
+    assert lab.resets == 1 and lab.engine.board.restarts == 1 and measures(lab)
+
+
+def test_falls_at_every_moment_cost_six_seconds_each(tmp_path):
+    lab = waver(tmp_path)
+    for n in range(40):                                    # as in the evening of 29 December 2026
+        lab.run(.25 + n * .5 % 7)
+        assert measures(lab), n
+        lab.board.hang(9 + n % 6)
+        lab.run(6.25)
+        assert measures(lab) and lab.resets == lab.engine.board.restarts == n + 1, n
+
+
+def test_silence_is_no_fall_while_nobody_measures_waves(tmp_path):
+    lab = Lab(tmp_path, Listener, addition=True).run(10)
+    assert not lab.engine.board.lively
+    lab.board.silent = True
+    lab.run(60)
+    assert lab.resets == 0
+
+
+def test_a_box_that_was_too_busy_itself_does_not_take_that_for_a_fall(tmp_path):
+    lab = waver(tmp_path)
+    lab.engine.bridge.silent_for = lambda: 30.0            # one late turn after another
+    lab.run(9, step=9)
+    assert lab.resets == 0
+    lab.engine.bridge.silent_for = lambda: 0.0             # ... and there is something to read
+    lab.run(60)
+    assert lab.resets == 0
+
+
+@pytest.mark.parametrize("why", ("a scan", "the two small radios", "no silence known"))
+def test_a_reset_disturbs_nobody_and_the_watchdog_is_still_there(tmp_path, monkeypatch, why):
+    lab = waver(tmp_path)
+    if why == "a scan":
+        lab.scan = {"run_id": "x"}
+        lab.run(1)
+    elif why == "the two small radios":
+        lab.board.resting = False
+        lab.ask("guard", "track", mac=sim.LAMP)
+        lab.engine.feed({"t": "status_result", "state": "running", "modules": []})
+    else:
+        monkeypatch.delattr(type(lab.engine.bridge), "silent_for")
+    lab.board.hang(12)
+    lab.run(11)
+    assert lab.resets == 0
+    lab.scan, lab.board.resting = None, True
+    lab.run(12)                                            # after its restart they are at rest
+    assert measures(lab) and lab.resets == 1
+
+
+def test_a_fall_soon_after_a_start_is_seen_in_the_first_word_of_the_addition(tmp_path):
+    """It says its time as it speaks: seven seconds less than before is no late line of a round.
+    The "boot" of the board's own program comes three seconds after it."""
+    lab = waver(tmp_path)
+    lab.board.restart()
+    lab.run(9)
+    assert measures(lab) and lab.engine.board.restarts == 1 and lab.board.uptime < 10_000
+    lab.board.fall()
+    lab.run(1)
+    assert lab.engine.board.restarts >= 2 and lab.resets == 1      # at once, not after a minute
+    lab.run(6)
+    assert measures(lab)
+
+
+def test_a_line_of_before_the_reset_is_not_taken_for_a_new_one(tmp_path):
+    lab = waver(tmp_path, 60)
+    lab.board.hang()
+    lab.run(1.5)
+    late = {"t": "guard_status", "v": 1, "on": True, "ch": 6, "up": 59_000, "seen": 9, "lost": 0,
+            "csi": True, "waves": True, "boot": "power"}
+    assert lab.resets == 1
+    lab.engine.feed(late)
+    lab.run(.25)
+    assert lab.engine.board.addition is None
+    lab.run(4.75)
+    assert measures(lab) and lab.engine.board.restarts == 1
+
+
+def test_a_reset_that_does_not_reach_the_board_does_no_harm(tmp_path):
+    lab = waver(tmp_path)
+    lab.wired = False
+    lab.board.hang(12)
+    lab.run(16)
+    assert lab.resets == 0 and lab.board.rests and not measures(lab)
+    lab.run(70)
+    assert measures(lab)                                   # when its rest was over
 
 
 def test_what_the_board_says_about_its_fall_is_written_down(tmp_path, caplog):

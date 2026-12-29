@@ -36,12 +36,14 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Container, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import (Any, Callable, Container, Deque, Dict, Iterable, List, Mapping, Optional,
+                    Sequence, Set, Tuple)
 
 import numpy as np
 
 from core.radio.signals.front import fit, picture, rough
 from core.radio.signals.rows import CARRIERS, NUMBER, Row, waves
+from core.radio.signals.shelf import ODD, Shelf, Thing
 
 NAMELESS, PI = "n", "pi"                   # the kind of these rows; the key of the box itself
 DOUBT, DOUBT_MOVED = .002, .0005           # chance of all others together: more is thrown away;
@@ -67,6 +69,8 @@ SURE_NAME, LOST_NAME, OTHER = 14.0, 3.0, 5  # log of the odds: 1 in a million; t
 BOTH = "&"                                 # ... together with the picture that has the name
 PINGS, NAMES_S = 100, 1.0                  # answers of a device that count; looked at so often
 FEW = .25                                  # of its answers at least so many must show the picture
+COPIES, TRIED_S = 24, 180.0                # a picture from the shelf counts like so many waves at
+#                                            first, and goes when none has come in so long
 
 _NS = 2 * math.pi * .3125e6 * 1e-9
 _ways = np.exp(-1j * _NS * np.outer(np.arange(-60, 241, 20), NUMBER))
@@ -197,6 +201,25 @@ class Look:
         question, so another one is only less likely, the less the more was heard."""
         much = np.log((self.speeds + .5) / (self.speeds.sum() + .5 * KINDS))
         return np.where(rates < 0, 0.0, much[rates])
+
+    def put_by(self) -> Optional[Thing]:
+        """What makes it known again. None: it was hardly seen."""
+        if not self.named or len(self.much) < BORN:
+            return None
+        return {"still": self.still, "noise": self.noise, "exact": self.exact, "how": self.how,
+                "sizes": self.sizes, "speeds": self.speeds, "rate": self.rate, "idle": self.idle}
+
+    @classmethod
+    def again(cls, id_: str, key: str, was: Thing, now: float) -> "Look":
+        """One from the shelf. It has its name until the questions say otherwise."""
+        still = was["still"].astype(np.complex64)
+        look = cls(id_, key, still, float(was["noise"]), now, named=True, how=str(was["how"]),
+                   exact=float(was["exact"]), rate=float(was["rate"]), idle=float(was["idle"]),
+                   last=now - SILENT_S + TRIED_S, taught=now,
+                   sizes=was["sizes"].astype(float).reshape(len(SIZES)),
+                   speeds=was["speeds"].astype(float).reshape(SPEEDS))
+        look.y.extend((now - KEEP_S / COPIES * n, still) for n in range(COPIES, 0, -1))
+        return look
 
     def learn(self, now: float) -> None:
         """The picture anew from its last waves, soon at first and then every few seconds."""
@@ -578,7 +601,10 @@ class Point:
 class Whose:
     """Rows in, rows with an owner out."""
 
-    def __init__(self) -> None:
+    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
+        self.shelf, self.ident = Shelf(), ident                    # as in front.py
+        self.news = False                  # somebody has come, or the shelf: see recall()
+        self._recalled: Set[Tuple[str, str]] = set()
         self.names = Names()
         self.points: Dict[str, Point] = {}
         self.known: Dict[str, Look] = {}                           # named by the board
@@ -635,6 +661,7 @@ class Whose:
             self._told = bool(np.mean(told) > .5)
             self.points, self.known, self.names.hits = {}, {}, {}  # another scale: begin again
             self.exact = LEVEL if self._told else LEVEL_DBM
+            self._recalled, self.news = set(), True
         if self._told:
             less = np.array([-(r.agc + r.fft / 4) if ok else -200.0 for r, ok in zip(rows, told)])
         else:
@@ -644,6 +671,8 @@ class Whose:
 
     def _owners(self, rows: List[Row], now: float, believed: bool) -> List[Row]:
         y, out = self._true(rows, believed), []
+        if self.news:
+            self._recall(now)
         for i, r in enumerate(rows):
             if r.how != NAMELESS:
                 self._learn(r, y[i])
@@ -670,6 +699,55 @@ class Whose:
                 else:
                     look.waits.append(r)
         return out
+
+    # --- what outlasts the run -----------------------------------------------------------------
+    def load(self, shelf: Shelf) -> None:
+        self.shelf, self.news = shelf, True
+
+    def _recall(self, now: float) -> None:
+        """The pictures of those who are there now, from the shelf: each one once."""
+        self.news = False
+        keys = {self.ident(key): key for key in self.who}
+        keys.pop("", None)
+        for who, what in self.shelf.all("look"):
+            _, at, *_ = [*what.split(" "), ""]
+            key, point = PI if who == PI else keys.get(who), keys.get(at)
+            if key is None or at and point is None or (who, what) in self._recalled:
+                continue
+            self._recalled.add((who, what))
+            try:
+                was = self.shelf.of(who, what)
+                if was["told"] is not self._told:
+                    continue
+                look = Look.again(self.next_id() if at else f"={key}", key, was, now)
+            except ODD:
+                continue
+            if at:
+                there = self.points.setdefault(point, Point(self, point)).looks
+                if self.may_be(key, point) and sum(k.key == key for k in there) < STATES:
+                    there.append(look)
+            elif key not in self.known:
+                look.born = -1.0                                   # it can be used
+                self.known[key] = look
+
+    def put_by(self) -> None:
+        """The best pictures of everybody who has a name that lasts."""
+        for p in self.points.values():
+            at = self.ident(p.key)
+            by: Dict[str, List[Look]] = {}
+            for k in p.looks if at else ():
+                by.setdefault(PI if k.key == PI else self.ident(k.key), []).append(k)
+            for who, some in by.items():
+                some = sorted(some, key=lambda k: -k.rate)
+                things = [x for x in (k.put_by() for k in some) if x is not None][:STATES]
+                for n in range(STATES if who and things else 0):
+                    self.shelf.drop(who, f"look {at} {n}")
+                    if n < len(things):
+                        self.shelf.put(who, f"look {at} {n}", {**things[n], "told": self._told})
+        for key, k in self.known.items():
+            thing = k.put_by() if k.born < 0 else None
+            self.shelf.put(PI if key == PI else self.ident(key), "look",
+                           None if thing is None else {**thing, "told": self._told})
 
     def _learn(self, r: Row, y: np.ndarray) -> None:
         """A receipt that the board has named itself."""

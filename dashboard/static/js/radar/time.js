@@ -1,48 +1,47 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    Looking back on the page Radar: a strip of the last ten minutes, one column for each second, as high as
    the most disturbed line was. Drag it, and the picture above shows that moment; it can be played on from
-   there. Beside it stands what happened since the radar was switched on; a tap leads there.
+   there. Longer ago is in strip.js, the list of what happened in happened.js.
 
-   The box remembers these ten minutes in its memory only. It is asked for them once, when the page opens or
-   has been away; after that the page goes on by itself with what it hears anyway. */
+   The box is asked for these ten minutes once, when the page opens or has been away; after that the page
+   goes on by itself with what it hears anyway. */
 (function () {
   "use strict";
-  var R = window.Radio, D = window.RadarDraw;
+  var R = window.Radio, D = window.RadarDraw, L = window.RadarLog;
   var KEPT = 600, FAST = 10, RUNS = ["begins", "still", "moving", "unsure", "paused"];      /* seconds; how much quicker it plays */
-  var STATES = { still: "s", moving: "m", begins: "b", unsure: "u", paused: "p" }, LETTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-  if (!R || !D) return;
+  var STATES = { still: "s", moving: "m", begins: "b", unsure: "u", paused: "p" };
+  if (!R || !D || !L) return;
   /* tape: seconds, the newest last; `first`: the number of the oldest one; `back`: the moment that is shown, null: now */
-  var el, f = {}, words, v = {}, quick = null, tape = [], first = 0, born = 0, back = null, plays = false, asked = false, events = [], moved = false, was = 0, g, held = false, listed = "", told = "", map = null;
+  var el, f = {}, words, v = {}, quick = null, tape = [], first = 0, born = 0, back = null, plays = false, asked = false, moved = false, was = 0, g, held = null, told = "", map = null;
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function runs() { return RUNS.indexOf(v.now) >= 0; }
   function last() { return first + tape.length - 1; }
   function at(n) { return new Date(born + 1000 * n); }                       /* when a second was */
   function clock(n) { return at(n).toLocaleTimeString("en-GB"); }
-  function lasted(s) { return s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h"; }
   function most(shares) { var m = null, k; for (k in shares) if (m === null || shares[k] > m) m = shares[k]; return m; }
 
   /* --- the tape --------------------------------------------------------------------------------------- */
   function take(data) {                          /* the box's own ten minutes: [state, letters, clouds, speed, who kept still] */
-    var keys = list(data.keys), rows = list(data.rows).slice(-KEPT), now = Math.floor(Date.now() / 1000);
-    tape = rows.map(function (r) {
-      var shares = {};
-      if (!Array.isArray(r)) return { s: "-", v: shares, c: [], top: null };
-      String(r[1] || "").split("").forEach(function (c, i) { var n = LETTERS.indexOf(c); if (n >= 0 && i < keys.length) shares[keys[i]] = n / 61; });
-      return { s: String(r[0] || "-"), v: shares, c: list(r[2]), quick: r[3] || null, still: list(r[4]).length > 0, top: most(shares) };
-    });
+    var keys = list(data.keys), rows = list(data.rows).slice(-KEPT), now = Math.floor(L.now());
+    tape = rows.map(function (r) { return L.row(r, keys); });
     var moment = back === null ? null : born + 1000 * back;
     born = 1000 * (now - tape.length + 1); first = 0; was = now;
     known(data.events);
     if (moment !== null) go((moment - born) / 1000);                    /* whoever looks back goes on seeing the same moment */
   }
-  function known(list_) { events = list(list_).filter(function (e) { return e && typeof e.ago === "number" && typeof e.lasts === "number"; }).map(function (e) { return { at: Date.now() - 1000 * e.ago, e: e }; }); happened(); }
+  /* What happened, for the list; `at` by the box's clock */
+  function known(all) {
+    var now = L.now();
+    el.dispatchEvent(new CustomEvent("happened", { detail: list(all).filter(function (e) { return e && typeof e.ago === "number" && typeof e.lasts === "number"; })
+      .map(function (e) { return { at: now - e.ago, lasts: e.lasts, on: e.on === true, much: e.much === true, speed: L.quick(e.speed), lines: list(e.lines) }; }) }));
+  }
   function fetchAll() {
     asked = true;
     R.ask("motion", "past", {}, true).then(function (a) { if (a.ok && a.data && a.data.rows) { take(a.data); draw(); } });
   }
   function second() {                            /* one more, from what the page has heard */
-    var now = Math.floor(Date.now() / 1000), row, shares = {}, scene = window.RadarNow && window.RadarNow.scene;
+    var now = Math.floor(L.now()), row, shares = {}, scene = window.RadarNow && window.RadarNow.scene;
     if (!runs() || document.hidden || !quick) return;
     if (!asked || was && (now - was > 5 || now < was)) { was = now; fetchAll(); return; }
     if (now === was || !scene) return;
@@ -82,7 +81,7 @@
     [f.then, f.now].forEach(function (e) { e.hidden = !there; });
     f.tile.hidden = there; f.play.hidden = !runs() || !there;
     R.text(f.play, plays ? words.pause : words.play);
-    var text = there ? clock(Math.round(back)) + ", " + lasted(Math.round(last() - back)) + " " + words.ago : words.live;
+    var text = there ? clock(Math.round(back)) + ", " + L.lasted(last() - back) + " " + words.ago : words.live;
     if (f.time.getAttribute("aria-valuetext") !== text) { f.time.setAttribute("aria-valuetext", text); f.time.setAttribute("aria-valuenow", String(there ? Math.round(back - last()) : 0)); }
     if (!there) return;
     R.text(f["then-word"], !row || row.s === "-" || row.s === "b" || row.s === "u" ? words.unknown : row.s === "p" ? words.paused : moves ? words.moved : row.still ? words.kept : words.quiet);
@@ -132,23 +131,9 @@
     e.preventDefault();
   }
 
-  /* --- what happened ------------------------------------------------------------------------------------------- */
-  function happened() {
-    var names = {}, now;
-    list(v.map && v.map.points).forEach(function (p) { if (p) names[p.key] = String(p.name || ""); });
-    now = JSON.stringify([events.map(function (e) { return [Math.round(e.at / 3000), e.e]; }), names]);
-    if (now === listed) return;
-    listed = now; R.clear(f.events); f["events-none"].hidden = events.length > 0;
-    events.forEach(function (x) {
-      var e = x.e, li = R.make("li"), b = R.make("button", "rd-event"), when = new Date(x.at).toLocaleTimeString("en-GB"), at_ = (x.at - born) / 1000;
-      var to = list(e.lines).map(function (k) { return names[k]; }).filter(Boolean).slice(0, 2).join(", ");
-      b.type = "button"; b.disabled = at_ < first || !tape.length;
-      b.appendChild(R.make("b", "", when));
-      b.appendChild(R.make("span", "", [e.on ? words.goes : lasted(e.lasts), words.speed[e.speed] || "", to ? words.near.replace("{to}", to) : ""].filter(Boolean).join(", ")));
-      b.addEventListener("click", function () { go(Math.max(first, at_ - 1)); if (back !== null && !plays && !D.still()) play(); });
-      li.appendChild(b); f.events.appendChild(li);
-    });
-  }
+  /* For the list of what happened: is a moment (seconds, by the box's clock) still on this strip, and: show it */
+  function holds(when) { return runs() && tape.length > 0 && when - born / 1000 >= first; }
+  function watch(when) { go(Math.max(first, when - born / 1000 - 1)); if (back !== null && !plays && !D.still()) play(); }
 
   R.part("motion", {
     init: function (section) {
@@ -156,21 +141,28 @@
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.time || !f.time.getContext) { el = null; return; }
       words = JSON.parse(f.top.dataset.words).past; words.speed = JSON.parse(f.top.dataset.words).speed;
-      f.time.addEventListener("pointerdown", function (e) { held = true; plays = false; try { f.time.setPointerCapture(e.pointerId); } catch (x) { /* gone */ } go(moment(e)); });
-      f.time.addEventListener("pointermove", function (e) { if (held) go(moment(e)); });
-      ["pointerup", "pointercancel"].forEach(function (n) { f.time.addEventListener(n, function () { held = false; }); });
+      /* A finger may also want to move the page: so its press shows a moment only when it lets go, or goes sidewards */
+      f.time.addEventListener("pointerdown", function (e) {
+        held = { x: e.clientX, far: e.pointerType !== "touch" }; plays = false;
+        try { f.time.setPointerCapture(e.pointerId); } catch (x) { /* gone */ }
+        if (held.far) go(moment(e));
+      });
+      f.time.addEventListener("pointermove", function (e) { if (held && (held.far = held.far || Math.abs(e.clientX - held.x) > 6)) go(moment(e)); });
+      f.time.addEventListener("pointerup", function (e) { if (held && !held.far) go(moment(e)); held = null; });
+      f.time.addEventListener("pointercancel", function () { held = null; });
       f.time.addEventListener("keydown", key); f.play.addEventListener("click", play); f.now.addEventListener("click", function () { go(null); });
       if (window.ResizeObserver) new window.ResizeObserver(draw).observe(f.time);
       setInterval(second, 1000);
+      window.RadarTime = { holds: holds, watch: watch, now: function () { if (back !== null) go(null); } };
     },
     view: function (view) {
       if (!el) return;
       v = view;
       if (runs() && v.map && v.map.n !== map) { if (map !== null) { asked = false; go(null); } map = v.map.n; }             /* the devices stand elsewhere now: the box has cleared what is not true there */
-      if (!runs()) { map = null; tape = []; events = []; asked = false; was = 0; if (back !== null) go(null); }
-      f.past.hidden = !runs(); f.what.hidden = !runs(); happened(); draw();
+      if (!runs()) { map = null; tape = []; asked = false; was = 0; if (back !== null) go(null); if (told && told !== v.now) known([]); }
+      draw();
       if (told !== v.now) { told = v.now; says(); }
     },
-    pulse: function (p) { if (!el) return; quick = p && RUNS.indexOf(p.now) >= 0 ? p : null; if (quick && !asked) { was = Math.floor(Date.now() / 1000); fetchAll(); } }
+    pulse: function (p) { if (!el) return; quick = p && RUNS.indexOf(p.now) >= 0 ? p : null; if (quick && !asked) { was = Math.floor(L.now()); fetchAll(); } }
   });
 })();
