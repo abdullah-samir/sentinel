@@ -16,7 +16,7 @@ from core.radio import files
 from core.radio.files import number
 from core.state import owner_alive
 from core.tripwire import cases, limits, settings, shelf, words
-from core.tripwire.cases import NOTE, SEARCHES
+from core.tripwire.cases import SEARCHES
 from core.tripwire.table import DOORS
 from core.tripwire.who import who
 
@@ -83,15 +83,17 @@ def _stored(config) -> List[dict]:
         return _shelves[key][1]
 
 
+def fresh(now: Live) -> List[dict]:
+    """The newest cases, as the service has them in memory."""
+    rows = now.now.get("cases")
+    return [c for row in (rows if isinstance(rows, list) else ()) if (c := cases.clean(row))]
+
+
 def all_cases(config, now: Live, at: float) -> List[dict]:
     """Every case of the last 30 days, the newest first. What the service has in memory is
     newer than the card."""
     found = {c["id"]: c for c in _stored(config)}
-    fresh = now.now.get("cases")
-    for row in fresh if isinstance(fresh, list) else ():
-        case = cases.clean(row)
-        if case is not None:
-            found[case["id"]] = case
+    found.update((c["id"], c) for c in fresh(now))
     return sorted((c for c in found.values() if at - c["last"] < limits.KEEP_DAYS * limits.DAY),
                   key=lambda c: (c["last"], c["id"]), reverse=True)
 
@@ -232,7 +234,3 @@ def own_doors(config) -> Tuple[str, Dict[int, str]]:
     states = now.now.get("doors") if isinstance(now.now.get("doors"), dict) else {}
     return str(home.get("ip") or ""), {
         DOORS[k].port: DOORS[k].title for k, s in states.items() if s == "open" and k in DOORS}
-
-
-__all__ = ["Live", "NOTE", "alarms", "all_cases", "find_case", "headline", "is_alarm",
-           "is_expected", "live", "own_doors", "sign", "view"]

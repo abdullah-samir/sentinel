@@ -12,6 +12,7 @@ Subcommands:
   sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
   sentinel tools [--check] [--update NAME|all]   the installed tools, their versions and updates
   sentinel radio [FEATURE] [VERB]             what the radio features hear; switch one on or off
+  sentinel tripwire [on|off|cases|test]       the false doors, and who touched them
   sentinel analyze <pcap> | wifi-check | dashboard | dashboard-setpass
 
 A run started here is the same run the dashboard would start: `deploy/sentinel.env`
@@ -537,6 +538,19 @@ def cmd_radio(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# subcommand: tripwire
+# --------------------------------------------------------------------------
+def cmd_tripwire(args) -> int:
+    """The false doors. Exit status: 0 nothing to do, 1 a case nobody has seen yet, 2 it does
+    not listen, or something went wrong."""
+    from core.tripwire import shell
+
+    shown = shell.do(_config(), args.verb)
+    print(json.dumps(shown.data, indent=2, default=str) if args.json else "\n".join(shown.lines))
+    return shown.status
+
+
+# --------------------------------------------------------------------------
 # subcommands: dashboard (thin dispatch into the dashboard package)
 # --------------------------------------------------------------------------
 def cmd_vuln_sync(args) -> int:
@@ -995,6 +1009,15 @@ def build_parser() -> argparse.ArgumentParser:
                                              "motion on|off")
     pra.add_argument("--json", action="store_true", help="the same as JSON")
     pra.set_defaults(func=cmd_radio)
+
+    ptw = sub.add_parser("tripwire", help="the false doors: who touched them; switch them on or off",
+                         description="Exit status: 0 nothing to do, 1 a case nobody has seen "
+                                     "yet, 2 it does not listen.")
+    ptw.add_argument("verb", nargs="?", default="status",
+                     choices=("status", "cases", "on", "off", "test"),
+                     help="test: the box touches its own doors, to see that all of it works")
+    ptw.add_argument("--json", action="store_true", help="the same as JSON")
+    ptw.set_defaults(func=cmd_tripwire)
 
     pv = sub.add_parser("vuln-sync",
                         help="build/refresh the local CVE cache (ONLINE, out-of-band; "

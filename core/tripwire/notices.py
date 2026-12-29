@@ -116,29 +116,32 @@ class Teller:
             return
         if self._state is None:
             self._state = clean(files.read_json(path(self.config)))
-        for way in ways:
-            self._tell(way, due(self._state, way, alarms, now),
-                       {i: p["plain"] for i, p in people.items()}, now)
+        plain = {i: p["plain"] for i, p in people.items()}
+        said = [self._tell(way, due(self._state, way, alarms, now), plain, now) for way in ways]
+        if all(said):
+            self._tries = 0
+        else:
+            self._wait_until = now + RETRY[min(self._tries, len(RETRY) - 1)]
+            self._tries, self._waiting = self._tries + 1, True
 
-    def _tell(self, way: str, cases: List[dict], names: Dict[str, str], now: float) -> None:
+    def _tell(self, way: str, cases: List[dict], names: Dict[str, str], now: float) -> bool:
+        """False: it did not arrive."""
         if not cases:
-            return
+            return True
         sent = self._state["sent"][way]
         title, detail, items = message(cases, names, now, len(sent) == limits.MESSAGES_DAY - 1)
         why = self._send(self.config, title, detail, items, only=(way,),
                          workflow="tripwire").get(way, "")
         log.info("tripwire message by %s: %s", way, why or "sent")
         if why:
-            self._wait_until = now + RETRY[min(self._tries, len(RETRY) - 1)]
-            self._tries, self._waiting = self._tries + 1, True
-            return
-        self._tries = 0
+            return False
         sent.append(now)
         self._state["told"][way].update({c["id"]: [c["level"], now] for c in cases})
         try:
             files.write_json(path(self.config), self._state, durable=True)
         except OSError as e:
             log.warning("what was told could not be stored: %s", e)
+        return True
 
     def _name(self, people: Dict[str, dict]) -> None:
         """For the front panel, which has no address book."""

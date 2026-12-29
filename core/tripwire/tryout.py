@@ -11,10 +11,9 @@ from __future__ import annotations
 import logging
 import socket
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from core.radio import files
-from core.radio.files import number
 from core.tripwire import shelf, view, words
 from core.tripwire.table import DOORS
 
@@ -49,15 +48,11 @@ def _wait(true: Callable[[], Any]) -> Any:
     return None
 
 
-def _case(config, doors: List[str], began: float) -> Optional[Tuple[dict, float]]:
-    """The case of this test as soon as every door is in it, and the time of day then."""
-    now = view.live(config)
-    for case in now.now.get("cases") or ():
-        if isinstance(case, dict) and case.get("test") is True and \
-                number(case.get("last"), 0.0) >= began and set(doors) <= set(case["doors"]) \
-                and ("camera" not in doors or case["doors"]["camera"]["password"]):
-            return case, time.monotonic()
-    return None
+def _tests(config) -> Dict[str, Tuple[int, str]]:
+    """How often each door was touched by a test, and in which case: {door: (n, id)}. The
+    camera page counts from its login, which comes last."""
+    return {door: (d["n"], case["id"]) for case in view.fresh(view.live(config)) if case["test"]
+            for door, d in case["doors"].items() if door != "camera" or d["password"]}
 
 
 def run(config) -> Dict[str, Any]:
@@ -73,19 +68,24 @@ def run(config) -> Dict[str, Any]:
     links: List[dict] = []
     try:
         files.write_json(note, {"until": time.monotonic() + 30})
-        began, t = time.time() - 1, time.monotonic()
+        before, t = _tests(config), time.monotonic()
         wrong = {k: why for k in open_ if (why := _touch(ip, k))}
         links.append({"what": "The false doors open", "ok": not wrong, "words": " ".join(
             f"{DOORS[k].title}: {why}" for k, why in wrong.items())
             or f"{words.many(len(open_), 'door')} answered."})
         touched, t_end = [k for k in open_ if k not in wrong], time.monotonic()
-        found = _wait(lambda: _case(config, touched, began)) if touched else None
-        links.append({"what": "The box notices it", "ok": bool(found),
-                      "words": f"After {max(0.0, found[1] - t_end):.1f} s." if found else
+
+        def noticed() -> str:
+            """The case, as soon as every door that was touched is in it."""
+            new = {k: v[1] for k, v in _tests(config).items() if v != before.get(k)}
+            return new[touched[0]] if new.keys() >= set(touched) else ""
+        case, took = _wait(noticed) if touched else "", time.monotonic() - t_end
+        links.append({"what": "The box notices it", "ok": bool(case),
+                      "words": f"After {took:.1f} s." if case else
                       "No case appeared. Restart its service: sudo systemctl restart "
                       f"{view.UNIT}"})
-        if found:
-            kept = _wait(lambda: any(c["id"] == found[0]["id"] for c in shelf.stored(config, 2)))
+        if case:
+            kept = _wait(lambda: any(c["id"] == case for c in shelf.stored(config, 2)))
             links.append({"what": "The case is kept", "ok": bool(kept), "words":
                           "It is on the card, marked as a test." if kept else
                           "It cannot be stored. The disk may be full."})

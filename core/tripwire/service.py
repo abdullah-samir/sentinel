@@ -66,10 +66,12 @@ class Service:
         self._recent: "OrderedDict[str, dict]" = OrderedDict()
         self._kept: Dict[str, Tuple[float, int]] = {}   # case -> when stored, with which level
         self._due: Dict[str, dict] = {}                 # cases that are to be stored
-        self.trouble = ""                               # why nothing can be stored
+        self.trouble = ""                               # why nothing can be stored ...
+        self._no_store = 0.0                            # ... and when it is tried again
         self._offset = clock() - steady()
         self._next = {"network": 0.0, "again": 0.0, "ports": 0.0, "usual": 0.0, "prune": 0.0}
         self._told, self._news = -1e9, True             # when live.json was written; is it old?
+        self._mute = False                              # it could not be written
         self._wake, self._end = asyncio.Event(), False
         self._go_on()
 
@@ -301,19 +303,22 @@ class Service:
                 self.book.go_on(case, t, wall)
 
     def _store(self, t: float, all_: bool = False) -> None:
+        if t < self._no_store and not all_:
+            return
         for id_, case in list(self._due.items()):
             at, level = self._kept.get(id_, (-1e9, 0))
             if not (all_ or case["over"] or case["level"] > level or t - at >= KEEP_EVERY):
                 continue
             try:
                 shelf.add(self.config, case)
-                self.trouble = ""
-            except OSError as e:
+            except OSError as e:                        # until then they are in memory only
                 if not self.trouble:
                     log.error("a case cannot be stored: %s", e.strerror)
+                self._news = self._news or not self.trouble
                 self.trouble = f"Cases cannot be stored: {e.strerror or 'the card fails'}."
-                self._kept[id_] = (t, 0)                # again later; until then in memory only
-                continue
+                self._no_store = t + KEEP_EVERY
+                return
+            self._news, self.trouble = self._news or bool(self.trouble), ""
             del self._due[id_]
             self._kept[id_] = (t, case["level"])
             if case["over"]:
@@ -351,8 +356,11 @@ class Service:
             files.write_json(shelf.live_dir(self.config) / "live.json", {
                 "at": wall, "pid": os.getpid(), "boot": boot_id(),
                 "root": str(self.config.root), **self._state(wall)})
+            self._mute = False
         except OSError as e:
-            log.error("live.json cannot be written: %s", e.strerror)
+            if not self._mute:
+                log.error("live.json cannot be written: %s", e.strerror)
+            self._mute = True
 
 
 async def serve(config) -> None:
