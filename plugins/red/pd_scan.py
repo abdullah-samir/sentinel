@@ -51,6 +51,7 @@ from core.schema import Severity
 from core.projectdiscovery import (STOPPED, TIMED_OUT, ToolRun, find_tool, load_jsonl,
                                     parse_httpx, parse_nuclei, parse_tlsx, request_rate, run_tool,
                                     templates_dir, templates_present)
+from core.tripwire.view import own_doors
 
 log = logging.getLogger("sentinel.red.pd_scan")
 
@@ -288,7 +289,8 @@ class PdScan(Module):
 
     def _naabu_targets(self, ctx, found: List[Service], stop) -> List[Service]:
         extra: List[Service] = []
-        seen = {(s.host, s.port) for s in found}
+        own, doors = own_doors(ctx.config)      # the Tripwire's: no services of this box
+        seen = {(s.host, s.port) for s in found} | {(own, port) for port in doors}
         for host in sorted({s.host for s in found}):
             if stop():
                 break

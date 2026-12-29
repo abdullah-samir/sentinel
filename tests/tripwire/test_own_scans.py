@@ -2,6 +2,7 @@
 """The box's own scans do not take its false doors for services of this box."""
 from core.tripwire import settings, view
 from plugins.blue.capture_tshark import CaptureTshark
+from plugins.red import pd_scan
 from plugins.red.recon_nmap import ReconNmap
 from tests.blue import test_capture_tshark as recorded
 from tests.red.test_recon_nmap import FakeHost, FakeScanner, make_ctx
@@ -34,6 +35,16 @@ def test_a_scan_of_the_box_itself_leaves_them_out(tmp_path):
     assert not own["scripts"] and not any("8080" in str(f) for f in own["pending"])
     other = ReconNmap()._collect(ctx, scanner, "192.0.2.11", base)
     assert 8080 in other["open_ports"] and other["scripts"]
+
+
+def test_nor_does_the_quick_port_search_of_the_web_scan(tmp_path, monkeypatch):
+    monkeypatch.setattr(pd_scan, "run_naabu", lambda host, config, should_stop: [8080, 8000])
+    ctx = make_ctx(tmp_path, target=BOX)
+    running(ctx.config)
+    found = [pd_scan.make_service(BOX, 80), pd_scan.make_service("192.0.2.11", 80)]
+    more = pd_scan.PdScan()._naabu_targets(ctx, found, lambda: False)
+    assert {(s.host, s.port) for s in more} == {
+        (BOX, 8000), ("192.0.2.11", 8000), ("192.0.2.11", 8080)}
 
 
 def test_a_sign_in_at_a_false_door_is_no_password_in_the_open(tmp_path):
