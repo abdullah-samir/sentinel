@@ -274,6 +274,7 @@ def test_until_it_measures_again_it_says_that_the_board_restarted(fitted):
     """The addition speaks first after a restart, so nothing seems to be missing."""
     board = fitted.board
     board.on, board.began, board.motion = False, board.now, ""
+    board.begins = board.now + 3.8                             # so long its own program hears nothing
     board._due.update(status=board.now + 30, heartbeat=board.now + 5, alarm=board.now + 5)
     board._status()
     fitted.run(1)
@@ -284,7 +285,7 @@ def test_until_it_measures_again_it_says_that_the_board_restarted(fitted):
 
 def test_when_the_board_refuses_after_a_fall_it_is_started_again_over_the_cable(fitted):
     """On 28 December 2026 it had fallen three times by half past five, and stayed off all day."""
-    run = part(fitted).run
+    run, fitted.board.slow = part(fitted).run, True
     for n in range(1, 8):
         fitted.board.fall()
         fitted.run(2)
