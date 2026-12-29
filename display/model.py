@@ -259,6 +259,15 @@ class RadioNote:
 
 
 @dataclass(frozen=True)
+class FirstThing:
+    """One of the first things to do after a scan (the page Repairs of the dashboard)."""
+    title: str
+    where: str = ""
+    effect: str = ""                            # "Ends 4 findings. This device goes from D to B."
+    severity: str = "medium"
+
+
+@dataclass(frozen=True)
 class Report:
     """What one scan has found."""
     run_id: str = ""
@@ -272,6 +281,7 @@ class Report:
     changes: Changes = Changes()
     air: int = 0                                # findings about other people's Wi-Fi
     radio: Tuple[RadioNote, ...] = ()           # what needs a look first
+    repairs: Tuple[FirstThing, ...] = ()            # the best first, three at most
 
 
 @dataclass(frozen=True)

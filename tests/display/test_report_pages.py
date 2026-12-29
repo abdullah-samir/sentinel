@@ -12,8 +12,8 @@ from display import report_sheets as S
 from display import scan_setup
 from display.facts_report import ON_CLIENTS
 from display.gfx import WIDTH, Canvas
-from display.model import (Change, Changes, Device, Issue, Model, Port, RadioNote, Report,
-                           Running, Scan)
+from display.model import (Change, Changes, Device, FirstThing, Issue, Model, Port, RadioNote,
+                           Report, Running, Scan)
 from display.page_changes import ROWS, compared
 from display.pages import Clock, Layout, Look, View, compose, discover
 from display.preview_alarms import DOOR, LAMP, ROUTER, door, with_radio
@@ -44,7 +44,8 @@ def _much(words: str, n: int) -> Report:
                                               "back") for _ in range(12)), "", (words,) * 2)
     return Report("x", "w", words, Scan(words, words, NOW, 99999, 88888, "F", dict.fromkeys(
         ("critical", "high", "medium", "low", "info"), 123456), "stopped", words), 10**9, issues,
-        99999, devices, changes, 99999)
+        99999, devices, changes, 99999,
+        repairs=(FirstThing(words, words, words, "critical"),) * 3)
 
 
 def _model(r: Report, **more) -> Model:
@@ -98,7 +99,8 @@ def test_pages_with_any_data(page, name):
 def _sheets(r: Report):
     done = S.ReportSheet()
     done.show(r)
-    return [S.ReportSheet(), done, S.DevicesSheet(r), *(S.IssueSheet(i, r) for i in r.issues[:2]),
+    return [S.ReportSheet(), done, S.DevicesSheet(r), S.RepairsSheet(r),
+            *(S.IssueSheet(i, r) for i in r.issues[:2]),
             *(S.IssueSheet(i, None, True) for i in r.issues[:1]),
             *(S.DeviceSheet(d, r) for d in (*r.devices[:2], *r.devices[-1:]))]
 
@@ -137,6 +139,14 @@ def test_results_say_the_grade_the_counts_and_the_worst_first():
     text = said("results", _model(replace(USUAL, more=12)))
     assert "Worth a look" in text and "3 need attention" in text and "12 more" in text
     assert text.index("Critical") < text.index("High") < text.index("Medium") < text.index("Low")
+
+
+def test_what_to_do_first():
+    r = replace(USUAL, repairs=(FirstThing("Switch off Telnet", "tvbox", "Ends 2 findings."),))
+    assert "What to do first Switch off Telnet" in said("results", _model(r))
+    assert "What to do first" not in said("results", _model(USUAL))
+    sheet = words(S.RepairsSheet(r).blocks(_model(r), CLOCK))
+    assert "1. Switch off Telnet" in sheet and "tvbox" in sheet and "Ends 2 findings." in sheet
 
 
 @pytest.mark.parametrize("status, reason, expected", [
