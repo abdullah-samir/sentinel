@@ -1184,8 +1184,8 @@ class MotionPart(Part):
                     "near": words.named(lines.all[b.keys[0]])} for b in breaths],
             still_say=self._still_say(run, breaths, chain, lines),
             turning=turning, turning_say=words.turns([lines.all[k] for k in turning]),
-            speed=speed, watch=watch, signals={**chain, "say": words.SIGNALS[chain["state"]].format(
-                n=chain["breath_in"])}, test=self._test(run),
+            speed=speed, watch=watch, signals={**chain, "say": words.signals(
+                chain["state"], chain["breath_in"])}, test=self._test(run),
             people=self._people(run), round=run.round.view() if run.round else None,
             teach=self._lessons(run, phones), exam=self._exam(), sure=dict(run.sure.said),
             sure_say=run.sure.say, falls=self._falls(run),

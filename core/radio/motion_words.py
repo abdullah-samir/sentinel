@@ -154,11 +154,18 @@ SPEED = {"slow": "slowly", "walk": "walking", "quick": "quickly"}
 SIGNALS = {
     "none": "",
     "learns": "Movement is seen already. Somebody who keeps still can be found by his breath after "
-              "a calm minute: {n} s more.",
+              "a calm minute{more}.",
     "on": "",
     "waits": "The part that listens for breath has stopped. It starts again by itself.",
     "cannot": "The part that listens for breath does not run on this box. The rest works without "
               "it."}
+
+
+def signals(state: str, breath_in: Optional[int]) -> str:
+    """``breath_in``: so many seconds until a breath can be heard; after a restart that is over."""
+    return SIGNALS[state].format(more=f": {breath_in} s more" if breath_in else "")
+
+
 NO_BREATH = "No breathing found near the lines. Somebody may still be there."
 NO_BREATH_WATCHED = "No breathing found near the lines you watch. Somebody may still be there."
 

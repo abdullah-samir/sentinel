@@ -132,7 +132,9 @@ def test_while_it_learns_it_says_what_it_can_do_and_what_comes_when(tmp_path):
     lab.run(30)
     s = view(lab)["signals"]
     assert s["state"] == "learns" and 25 < s["breath_in"] < 50
-    assert s["say"] == words.SIGNALS["learns"].format(n=s["breath_in"])
+    assert s["say"] == words.signals("learns", s["breath_in"])
+    assert s["say"].endswith(f'minute: {s["breath_in"]} s more.')
+    assert words.signals("learns", 0).endswith("a calm minute."), "no zero seconds"
     lab.run(50)
     s = view(lab)["signals"]
     assert s == {"state": "on", "breath_in": None, "learned": 100, "say": ""}
