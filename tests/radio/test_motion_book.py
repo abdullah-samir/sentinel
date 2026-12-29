@@ -414,6 +414,17 @@ def test_a_new_name_and_the_end_of_it(box, rec):
     assert book.saved(box) == [] and book.load(box, id_) is None
 
 
+def test_the_record_that_was_read_last_is_not_read_again(box, rec, monkeypatch):
+    id_, contents, _ = rec
+    assert book.load(box, id_)["parts"] == contents["parts"]
+    reads, real = [], book._opened
+    monkeypatch.setattr(book, "_opened", lambda path: (reads.append(path), real(path))[1])
+    book.rename(box, id_, "Hall")
+    assert book.load(box, id_)["name"] == "Hall" and reads == []
+    book.save(box, id_, {**contents, "wifi": "other"})          # another file of the same name
+    assert book.load(box, id_)["wifi"] == "other" and len(reads) == 1
+
+
 @pytest.mark.parametrize("id_", ["../../../settings", "20261229-121000-4f3a/..", "", None, 5,
                                  "20261229-121000-4F3A", "20261229-121000-4f3a\n", "a" * 300])
 def test_an_id_never_leads_somewhere_else(box, rec, id_):

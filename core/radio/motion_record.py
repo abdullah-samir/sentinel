@@ -29,7 +29,7 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence
 
 from core.radio import motion_book as book, protocol
 from core.radio.files import number
-from core.radio.motion_past import HOLE, JOINED_S, LETTERS, LINES, MUCH, TREMBLES, Events, letter
+from core.radio.motion_past import HOLE, JOINED_S, LETTERS, LINES, MUCH, TREMBLES, Events
 from core.radio.parts import Answer
 from core.radio.protocol import whole
 
@@ -48,7 +48,7 @@ CLOCK_STEP = 5.0                           # the engine says nothing of smaller 
 MOVED, MAP_S = .05, 60                     # less is not moved; a map for places alone, so seldom
 PLAN = (60, book.LONGEST)                  # seconds
 WAITING = 3                                # so many saves at once
-COARSE = 4                                 # letters
+STEP, CALM_STEP = 3, 7                     # letters, see _noted
 
 DAMAGED = "That request was damaged."
 SAVING = "It is being saved."
@@ -94,10 +94,12 @@ def _quietly(fn: Callable) -> Callable:
 
 
 def _noted(share: float) -> str:
-    """As :func:`letter`, but what does not even tremble in steps of 4: that is only noise, and
-    noise takes most of the room."""
-    return letter(share) if share > TREMBLES else LETTERS[round(61 * max(0.0, share) / COARSE)
-                                                          * COARSE]
+    """How disturbed a line was, in steps of 5 %, and where it does not even tremble in steps of 11:
+    that is only noise, and noise takes most of the room on the card."""
+    top = len(LETTERS) - 1
+    n = top * min(1.0, max(0.0, share))
+    calm = CALM_STEP * round(n / CALM_STEP)
+    return LETTERS[calm if share <= TREMBLES else max(22, top - STEP * round((top - n) / STEP))]
 
 
 class Records:
@@ -220,16 +222,16 @@ class Records:
         self._put({"k": "map", "at": at, "run": self._run, "points": new})
 
     def _differs(self, new: List[Dict[str, Any]], at: int) -> bool:
-        """Is it worth a line? Who is there and what he is called, always; where he stands only
-        now and then, because on some days that changes all the time."""
+        """Is it worth a line? Who is there and what he is called, always; where he stands and
+        whether he is carried only now and then: on some days that changes all the time."""
         old = self._points
 
         def who(points: List[Dict[str, Any]]) -> list:
-            return [(p["key"], p["id"], p["name"], p["kind"]) for p in points]
+            return [(p["key"], p["id"], p["name"]) for p in points]
         if who(new) != who(old):
             return True
         return at - self._mapped >= MAP_S and any(
-            a["known"] != b["known"] or a["ring"] != b["ring"]
+            any(a[k] != b[k] for k in ("known", "ring", "kind"))
             or max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) >= MOVED for a, b in zip(new, old))
 
     @_quietly

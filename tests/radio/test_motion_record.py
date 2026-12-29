@@ -6,14 +6,18 @@ from __future__ import annotations
 import builtins
 import json
 import os
+import random
 import time
 
 import pytest
 
 from core.radio import files, motion_book as book, motion_record
-from core.radio.motion_past import Past
+from core.radio.motion_lines import EDGE
+from core.radio.motion_past import LETTERS, TREMBLES, Past
 from core.radio.motion_record import Records
+from tests.radio.helpers import sim
 from tests.radio.radar_noted import IDS, NAMES, NET, NOON, Box, points, text
+from tests.radio.test_motion_live import lab_, on, part
 
 KEYS = ("router", "d1", "d2", "d3")
 MIDNIGHT = time.mktime((2026, 12, 30, 0, 0, 0, 0, 0, -1))
@@ -36,12 +40,13 @@ class Radar:
         self.records = Records(self.box)
         self.records.start()
         self.records.stumbled = Loud()                  # a test must not pass over a mistake
-        self.scene, self.on = points(), False
+        self.scene, self.on, self.begun = points(), False, []
         if on:
             self.switch_on()
 
     def switch_on(self):
         self.records.begin(NET, "Lab-WiFi")
+        self.begun.append(self.records._run)
         self.on, self.n = True, 0
 
     def off(self, why="off"):
@@ -162,9 +167,18 @@ def test_a_power_cut_costs_a_minute_at_most(radar):
 def test_a_second_comes_back_as_it_was_shown(radar):
     radar.run(5).run(1, "M", still=["d2"]).run(1, "u").run(1, "p", shares={}).off()
     rows = radar.all()["parts"][0]["rows"]
-    assert rows[1] == ["s", "8888"]                         # .1 is 6 of 61, in steps of 4: noise
-    assert rows[5] == ["M", "8n8n", [[.12, -.4, .2, .1, 33, .8]], "walk", ["d2"]]
+    assert rows[1] == ["s", "7777"] and rows[5] \
+        == ["M", "7n7n", [[.12, -.4, .2, .1, 33, .8]], "walk", ["d2"]]
     assert [r[0] for r in rows] == list("sssssMup")
+
+
+def test_a_share_is_noted_in_steps_that_change_nothing_that_counts():
+    shares = [i / 1000 for i in range(1001)]
+    noted = [LETTERS.index(motion_record._noted(s)) / 61 for s in shares]
+    assert noted[0] == 0 and noted[-1] == 1 and noted == sorted(noted)
+    assert all(abs(n - s) < (.03 if s > TREMBLES else .06) for n, s in zip(noted, shares))
+    assert all(n >= EDGE for n, s in zip(noted, shares) if s >= 1.05 * EDGE)    # still disturbed
+    assert motion_record._noted(-3) == "0" and motion_record._noted(7) == "z"
 
 
 @pytest.mark.parametrize("off", [0, .0001, .4999, .5, .9999])
@@ -269,6 +283,27 @@ def test_nothing_of_devices_of_other_networks_is_ever_written(radar):
     assert radar.lines("event")[-1]["lines"] == ["d1"]
 
 
+def test_the_whole_radar_writes_nothing_of_the_neighbours(tmp_path):
+    """The real part and its engine in an invented place, with strangers around."""
+    lab = on(lab_(tmp_path))
+    records = part(lab).records
+    records.begin(sim.ROUTER.lower(), "Lab-WiFi")           # whoever has begun it already
+    lab.run(80)
+    lines = part(lab).run.lines.all
+    strangers = {k for k, x in lines.items() if x.kind == "light"}
+    lab.ask("motion", "record_save", **{"from": lab.time - 60, "to": lab.time, "name": "x"})
+    records.end("off")
+    lab.run(2)
+    line, = lab.view("motion")["records"]["saved"]
+    assert strangers and line["measured"] > 30
+    said = text(lab.config) + b"".join(book.pieces(book.load(lab.config, line["id"]))).decode()
+    known = {d.mac.lower() for d in lab.known.devices}
+    others = {m.lower() for m in lab.air.radios} - known - {sim.ROUTER.lower()}
+    assert others and not any(x in said.lower() for x in (*others, "light"))
+    keys = {k for x in map(json.loads, text(lab.config).splitlines()) for k in x.get("keys", ())}
+    assert keys == set(lines) - strangers
+
+
 # --------------------------------------------------------------------------- the clock is set
 @pytest.mark.parametrize("steps", [(9000,), (9000, -9000), (-7200.4,), (86400 * 30 + .3, -50.2)])
 def test_the_clock_jumps_while_the_radar_runs(radar, steps):
@@ -361,6 +396,71 @@ def test_a_mistake_in_here_does_not_reach_the_radar(tmp_path, monkeypatch, caplo
     assert caplog.text.count("notes failed in second") == 1
 
 
+# --------------------------------------------------------------------------- everything at once
+@pytest.mark.parametrize("seed", range(8))
+def test_whatever_comes_together_no_second_is_lost_or_told_twice(tmp_path, monkeypatch, seed):
+    """Slow workers, a card that is full now and then, a clock that is set, a radar that goes off and
+    on, saves and readers, in any order. Then all that was shown is there, at its time."""
+    luck, real, full = random.Random(seed), os.write, [False]
+
+    def write(fd, raw):
+        if full[0]:
+            raise OSError(28, "No space left on device")
+        return real(fd, raw)
+    monkeypatch.setattr(book.os, "write", write)
+    radar = Radar(tmp_path, NOON + luck.random())
+    shown, run = [], 0                                      # [run, its second, state]
+    steps = {0: 0}                                          # what the clock was set by in a run
+    for _ in range(150):
+        what = luck.choice(("run", "run", "run", "clock", "off", "hold", "free", "save", "flush",
+                            "full", "room", "cut"))
+        if what == "run":
+            state, n = luck.choice("sssmMpu"), luck.choice((1, 3, 20, 70))
+            first = radar.box.time + 1
+            radar.run(n, state)
+            if radar.on:
+                shown += [[run, int(first - steps[run]) + i, state] for i in range(n)]
+        elif what == "clock":
+            by = luck.choice((-7000, 100, 90_000, 9))
+            if any(x["run"] != radar.records._run for x in radar.records._lines):
+                by = 100                    # what a run before could not write waits for an hour
+            radar.set_clock(by)
+            steps[run] += by if radar.on else 0
+        elif what == "off":
+            if radar.on:
+                radar.off(luck.choice(("off", "broken")))
+            else:
+                run += 1
+                steps[run] = 0
+                radar.switch_on()
+        elif what in ("hold", "free"):
+            radar.box.hold = {"motion-records", "motion-notes"} if what == "hold" else set()
+            for name in ("motion-records", "motion-notes"):
+                if what == "free":
+                    radar.box.release(name)
+        elif what in ("full", "room"):
+            full[0] = what == "full"
+        elif what == "save":
+            radar.ask("save", **{"from": radar.box.time - 300, "to": radar.box.time})
+        elif what == "flush":
+            radar.ask("flush")
+        else:
+            radar.records.cut()
+    full[0], radar.box.hold = False, set()
+    for _ in range(9):
+        radar.box.release("motion-records")
+        radar.box.release("motion-notes")
+        radar.run(1)
+        shown += [[run, int(radar.box.time - steps[run]), "s"]] if radar.on else []
+    radar.off() if radar.on else radar.run(70)
+    for _ in range(9):
+        radar.run(1)
+    there = sorted([radar.begun.index(x["run"]), x["at"] + i, row[0]] for x in radar.lines("rows")
+                   for i, row in enumerate(book._unpacked(x)) if row[0] != "-")
+    wanted = sorted([r, at + steps[r], state] for r, at, state in shown)
+    assert len(there) == len(wanted) > 100 and there == wanted
+
+
 # --------------------------------------------------------------------------- after a restart
 def test_a_radar_that_goes_on_knows_the_last_ten_minutes(tmp_path):
     first = Radar(tmp_path).run(700).run(30, "m").run(20).off("stop")
@@ -371,7 +471,7 @@ def test_a_radar_that_goes_on_knows_the_last_ten_minutes(tmp_path):
     past = Past()
     past.restore(got["keys"], got["rows"], got["events"])
     shown = past.shown(got["keys"])
-    assert shown["rows"][-1] == ["s", "8888"] and shown["events"][0]["lasts"] == 30
+    assert shown["rows"][-1] == ["s", "7777"] and shown["events"][0]["lasts"] == 30
     assert later.records.recent("02:00:00:00:00:99", later.box.time) == {}
 
 

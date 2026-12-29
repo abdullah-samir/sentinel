@@ -32,6 +32,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 import zlib
@@ -112,13 +113,17 @@ def days(config) -> List[Tuple[str, Path, int]]:
     """``(day, file, bytes)``, the oldest first."""
     out = []
     try:
-        with os.scandir(folder(config)) as there:
-            for e in there:
-                name = _DAY_FILE.fullmatch(e.name)
-                if name and e.is_file(follow_symlinks=False):
-                    out.append((name[1], Path(e.path), e.stat().st_size))
+        names = os.listdir(folder(config))
     except OSError:
-        pass
+        return []
+    for name in names:
+        day, path = _DAY_FILE.fullmatch(name), folder(config) / name
+        try:
+            st = os.lstat(path) if day else None
+        except OSError:                                # deleted a moment ago
+            continue
+        if st and stat.S_ISREG(st.st_mode):
+            out.append((day[1], path, st.st_size))
     return sorted(out)
 
 
@@ -352,6 +357,12 @@ class _Noted:
             return []
         return maps[max(0, bisect_right([m[0] for m in maps], at) - 1)][1]
 
+    def seconds(self) -> Iterator[Tuple[dict, List[str], List[list]]]:
+        """``(line, its keys, its rows)``, one after the other, checked."""
+        for line in self.rows:
+            keys = _keys(line.get("keys"))
+            yield line, keys, _sound(_unpacked(line), keys)
+
 
 def _noted(config, start: float, end: float, rows: bool = True) -> _Noted:
     """``rows`` False: without the seconds, which are nearly all of a file."""
@@ -373,7 +384,7 @@ def _noted(config, start: float, end: float, rows: bool = True) -> _Noted:
             if kind == "rows":
                 n = whole(got.get("n"), 1, _ROWS_MAX)
                 if rows and n and at < end and at + n > start:
-                    out.rows.append({**got, "at": int(at), "n": n, "keys": _keys(got.get("keys"))})
+                    out.rows.append({**got, "at": int(at), "n": n})
             elif kind == "event":
                 event = _event(got)
                 if event:
@@ -602,16 +613,17 @@ def recent(config, net: str, now: float) -> Dict[str, Any]:
     got = _noted(config, now - KEPT, now + 1)
     day = _noted(config, now - DAY, now + 1, rows=False)
     here = {on["run"] for on in day.ons if net and on["net"] == net}
-    lines = [line for line in got.rows if line["run"] in here]
+    got.rows = [line for line in got.rows if line["run"] in here]
+    lines = list(got.seconds())
     events_ = [e for e in day.events if e["run"] in here][-EVENTS:]
     keys = _OneKeys(day.maps)
-    for line in reversed(lines):                       # the newest run keeps its keys
-        for key in line["keys"]:
+    for line, its, _ in reversed(lines):               # the newest run keeps its keys
+        for key in its:
             keys.of(line["run"], key)
     rows: List[Tuple[int, list]] = []
-    for line in lines:
-        names = [keys.of(line["run"], k) for k in line["keys"]]
-        for at, row in enumerate(_sound(_unpacked(line), line["keys"]), line["at"]):
+    for line, its, seconds in lines:
+        names = [keys.of(line["run"], k) for k in its]
+        for at, row in enumerate(seconds, line["at"]):
             if at < now - KEPT or rows and at <= rows[-1][0]:
                 continue
             told = dict(zip(names, row[1]))
@@ -656,8 +668,7 @@ def collect(config, start: float, end: float) -> Dict[str, Any]:
     parts: List[Dict[str, Any]] = []
     holes: List[Tuple[int, int, bool]] = []            # from, to, did another run begin?
     done, run = start, ""
-    for line in got.rows:
-        rows = _sound(_unpacked(line), line["keys"])
+    for line, keys, rows in got.seconds():
         cuts = [line["at"], *(math.ceil(at) for at, _ in got.maps.get(line["run"], ())
                               if line["at"] < at < line["at"] + len(rows)), line["at"] + len(rows)]
         for a, b in zip(cuts, cuts[1:]):
@@ -666,7 +677,7 @@ def collect(config, start: float, end: float) -> Dict[str, Any]:
                 continue
             if run and a - done > GAP:
                 holes.append((done, a, line["run"] != run))
-            _join(parts, a, line["keys"], _public(got.points(line["run"], a)),
+            _join(parts, a, keys, _public(got.points(line["run"], a)),
                   rows[a - line["at"]:b - line["at"]])
             done, run = b, line["run"]
     wifi = [on["wifi"] for on in got.ons if on["at"] < end and on["wifi"]]
@@ -839,15 +850,29 @@ def delete(config, id_: Any) -> bool:
     return gone
 
 
+_last: Tuple[Any, Optional[Dict[str, Any]]] = (None, None)     # a file as it was, its contents
+_loading = threading.Lock()
+
+
 def load(config, id_: Any) -> Optional[Dict[str, Any]]:
     """The contents of a record, checked from end to end, with the name it has now. None when there
-    is none, or when it cannot be read."""
+    is none, or when it cannot be read. Do not change them: the one that was read last stays in
+    memory, because its page asks for one hour after the other and a day takes a second to read."""
+    global _last
     if not valid_id(id_):
         return None
-    out = checked(_opened(_file(config, id_, "json.gz")), id_)
-    if out is not None:
-        out["name"] = _about(config, id_)["name"]
-    return out
+    path = _file(config, id_, "json.gz")
+    with _loading:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        mark = (path, st.st_ino, st.st_size, st.st_mtime_ns)
+        if _last[0] != mark:
+            _last = (None, None)                       # never two of them at once
+            _last = (mark, checked(_opened(path), id_))
+        got = _last[1]
+    return got and {**got, "name": _about(config, id_)["name"]}
 
 
 def _opened(path: Path) -> Any:
