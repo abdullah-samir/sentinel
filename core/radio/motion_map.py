@@ -37,7 +37,7 @@ class Spot(NamedTuple):
 
 @dataclass
 class Directions:
-    """What somebody has shown. In memory only, and gone when the box is moved."""
+    """What somebody has shown. Gone when the box is moved."""
     angles: Dict[str, float] = field(default_factory=dict)       # by Line.ident
     hand: Dict[str, Tuple[float, float]] = field(default_factory=dict)
     looked: bool = False                   # somebody has turned round with the box
@@ -96,7 +96,29 @@ class Together:
         self._alone: Dict[str, float] = {}
         self._both: Dict[Tuple[str, str], float] = {}
         self.order: List[str] = []
-        self._due = 0.0
+        self._due = -1e9
+
+    def written(self) -> Dict[str, Any]:
+        """For the card. A light has another key the next time, so it is left out."""
+        return {"alone": {k: n for k, n in self._alone.items() if not is_stranger(k)},
+                "both": [[a, b, n] for (a, b), n in self._both.items()
+                         if not is_stranger(a) and not is_stranger(b)],
+                "order": [k for k in self.order if not is_stranger(k)]}
+
+    @classmethod
+    def read(cls, said: Any) -> "Together":
+        """Whatever the file held; what makes no sense is left out."""
+        out, said = cls(), said if isinstance(said, dict) else {}
+        alone, both, order = (said.get(k) for k in ("alone", "both", "order"))
+        for k, n in alone.items() if isinstance(alone, dict) else ():
+            if files.number(n, 0) > 0:
+                out._alone[k] = float(n)
+        for row in both if isinstance(both, list) else ():
+            if isinstance(row, list) and len(row) == 3 and files.number(row[2], 0) > 0 \
+                    and all(isinstance(k, str) and k in out._alone for k in row[:2]):
+                out._both[min(row[:2]), max(row[:2])] = float(row[2])
+        out.order = [k for k in order if isinstance(k, str)] if isinstance(order, list) else []
+        return out
 
     def second(self, restless: Sequence[str]) -> None:
         for i, a in enumerate(restless):

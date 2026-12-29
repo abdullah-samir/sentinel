@@ -8,8 +8,8 @@ import random
 from dataclasses import replace
 from typing import List, Optional
 
-from core.radio.motion_words import (CHOOSE_ONE, DISTURBED, ENDED, HINTS, PAUSED, RUNNING, TEST,
-                                     watching)
+from core.radio.motion_words import (CHOOSE_ONE, DISTURBED, GOES_ON, HINTS, IS_OFF, PAUSED,
+                                     RUNNING, TEST, goes_on_in, watching)
 from display.model import Job, Model, RadioNow
 from display.pages import Layout
 from display.radio_motion import MotionSheet
@@ -57,12 +57,12 @@ def _view(state: str, headline: str, why: str, level: str = "none", to: str = "y
 
 
 def off(**more) -> dict:
-    return _view("off", *ENDED["off"], **{"can": True, **more})
+    return _view("off", *IS_OFF, **{"can": True, **more})
 
 
-def ended(key: str, **more) -> dict:
-    """Off for another reason than a person's wish; it can be switched on again."""
-    return _view("off", *ENDED[key], "none" if key == "ended" else "warn", can=True, ended=True,
+def returns(broken: bool = False, **more) -> dict:
+    """The box has started again, or something went wrong: it waits, and goes on by itself."""
+    return _view("waiting", GOES_ON, goes_on_in(290, broken), can=True, ended=True, returns=True,
                  **more)
 
 
@@ -221,7 +221,7 @@ STATES = {
     "round-second": turns("second", 230, 26),
     "round-done": turns("done", say="4 of 6 devices have a direction now."),
     "round-failed": turns("failed", say="The two turns did not agree. Turn more slowly."),
-    **{f"ended-{key}": (ended(key), {}) for key in ENDED if key != "off"},
+    "returns": (returns(), {}), "returns-broken": (returns(True), {}),
     **{key: (in_the_way(key), {}) for key in IN_THE_WAY},
     "missing-and-more": (in_the_way("missing", place=ALSO), {}),
     **{key: (failed(key), {}) for key in FAILED},

@@ -122,6 +122,7 @@
 {% set w = v.watch if runs and v.watch is mapping else {} %}
 {% set shown = "disturbed" if now == "unsure" and v.disturbed is string and v.disturbed else "nothing" if now in ("begins", "still", "unsure") and w.none is string and w.none else now %}
 {% set can = not runs and v.can is true %}
+{% set waits = not runs and v.returns is true %}
 {% set place = v.place if not runs and v.place is string else "" %}
 {% set to = "your access point" if v.to == "your access point" else "your router" %}
 {% macro count(x) %}{{ x if x is integer and x is not boolean and 0 <= x < 10000 else 0 }}{% endmacro %}
@@ -196,14 +197,15 @@
 
   {# --- off, or a reason why it cannot be on ------------------------------------------------ #}
   <div class="rd-off" data-mo="rest"{{ " hidden" if runs }}>
-    <b class="r-big" data-mo="off-word">{{ v.headline if can is false and v.headline else words.rest }}</b>
+    <b class="r-big" data-mo="off-word">{{ v.headline if (can is false or waits) and v.headline else words.rest }}</b>
     <p class="r-why" data-why{{ " hidden" if not v.why }}>{{ v.why }}</p>
-    <ol class="mo-steps" data-mo="steps"{{ " hidden" if not can }}>
+    <ol class="mo-steps" data-mo="steps"{{ " hidden" if not can or waits }}>
       <li>Put the box where it is to stay.</li>
       <li>Press the button. Every device around joins by itself, nothing has to be prepared.</li>
       <li>Walk through the room: it says "Movement now", and the lines near you tremble.</li>
     </ol>
     <button type="button" class="btn primary" data-do="on" data-mo="on"{{ " hidden" if not can }} disabled>Switch on</button>
+    <button type="button" class="btn" data-do="off" data-mo="stay"{{ " hidden" if not waits }} disabled>Leave it off</button>
     <p class="mo-say" data-mo="tell"{{ " hidden" if not can }}>Tell the people there that it is on. It stays on until you switch it off.</p>
     <p class="mo-say" data-mo="without"{{ " hidden" if not place }}><a href="/radio#radio-find">Find it</a> and <a href="/radio#radio-reach">Reach test</a> work without it. <span data-mo="place">{{ place }}</span></p>
     <p class="mo-hint" data-mo="hint-off"{{ " hidden" if runs or not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string and not runs }}</p>

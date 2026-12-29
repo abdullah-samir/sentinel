@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from core.radio.motion_words import ENDED, PAUSED, RUNNING, watching
+from core.radio.motion_words import GOES_ON, IS_OFF, PAUSED, RUNNING, goes_on_in, watching
 from core.radio.parts import complete
 from dashboard.radio import RADAR, scripts
 from tests.radio.helpers import Lab
@@ -66,10 +66,12 @@ def running(now, **more):
                    "many": "At least 1: one moves, 1 phone seems to be carried", **more})
 
 
-def off(reason):
-    headline, why = ENDED[reason]
-    return view("off", headline, why.format(to="your router"),
-                "none" if reason in ("off", "ended") else "warn", can=True, ended=reason != "off")
+def off():
+    return view("off", *IS_OFF, can=True)
+
+
+def returns(broken=False):
+    return view("waiting", GOES_ON, goes_on_in(290, broken), can=True, ended=True, returns=True)
 
 
 def blocked(state, headline, why, **more):
@@ -92,7 +94,8 @@ RUNS["chosen"] = running("still", watch=watch(on=2, only=True, chosen=2, hand=1,
 RUNS["none left"] = {**running("unsure", watch=watch((), 0, none="Choose at least one.")), "headline": "No line is left", "why": "Choose at least one."}
 RUNS["without one"] = running("still", watch=watch(on=3, hand=1, quiet="Quiet on the 3 lines you watch"))
 RUNS["disturbed"] = running("unsure", disturbed="Something loud is on the air, perhaps a microwave oven.")
-AGAIN = {reason: off(reason) for reason in ENDED}
+WAITS = {"returns": returns(), "broken": returns(True)}                 # it goes on by itself
+AGAIN = {"off": off(), **WAITS}
 NO_BUTTON = {
     "missing": blocked("not_installed", "Addition not installed", MISSING, place=FITS),
     "missing, cable": blocked("not_installed", "Addition not installed", MISSING,
@@ -201,7 +204,7 @@ def test_every_state_is_told_without_a_script(section):
         assert (LEAD in words) == (name not in RUNS) and "Not an alarm system." in words, name
         assert "who keeps still is found only now and then, by his breath." in words.lower(), name
         assert v["why"] in words and "None" not in words and "{" not in words, name
-        assert (STEP in words) == (name in AGAIN), name
+        assert (STEP in words) == (name == "off") and (GOES_ON in words) == (name in WAITS), name
         assert ("How it calculates" in words) == (name == "breath"), "only with the signal chain"
         assert ("Reach test work without it. " in words) == name.startswith("missing"), name
         assert v.get("place", "") in words
@@ -214,7 +217,8 @@ def test_every_state_is_told_without_a_script(section):
 
 
 def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
-    wanted = {**{n: {"Switch on": True} for n in AGAIN}, **{n: {} for n in NO_BUTTON},
+    wanted = {"off": {"Switch on": True}, **{n: {"Switch on": True, "Leave it off": True} for n in WAITS},
+              **{n: {} for n in NO_BUTTON},
               **{n: {"Look round": True, "Teach": True, "Test it": True, "Begin anew": True, "Switch off": True,
                       "Use the old simple measure as a backup: off": True,
                       **{b: True for b in ("Near", "Middle", "Far", "Choose lines")},
@@ -703,7 +707,7 @@ def test_lines_are_chosen_one_by_one_with_a_tick_in_the_picture_or_in_the_list(s
       v.map.points[1].picked = v.map.points[0].picked = true; live(structuredClone(v)); at("choose").click(); out.push(go());        // the ones of the last time
       at("pick-end").click(); out.push(at("pickbar").hidden, asked.length);
       at("choose").click(); live(D.off); out.push(at("pickbar").hidden, at("choice").hidden);
-      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=off("off"))
+      return out;""", page=section(RUNS["still"])[1], view=RUNS["still"], off=off())
     assert out[:3] == [False, ["Watch only these (0)", True], True]
     assert out[3] == [["Router", "Choose", False], ["lamp", "Choose", False], ["Phone 1", "Choose", False], ["Light 1", "", False]]
     assert out[4] == ["Watch only these (2)", False]
@@ -976,7 +980,8 @@ def test_the_page_radio_has_only_a_card_that_leads_here(site):  # noqa: F811
         part, page = card(v)
         assert "/static/css/radio/motion.css" in page, "it hides what is hidden"
         assert 'href="/radar"' in page and "js/radar/" not in page and "canvas" not in str(part), name
-        assert set(buttons(part)) == ({"Switch off"} if name in RUNS else {"Switch on"} if name in AGAIN else set()), name
+        assert set(buttons(part)) == {*["Switch on"] * (name in AGAIN),
+                                      *["Switch off"] * (name in {**RUNS, **WAITS})}, name
         assert "It is on." in text(part) if name in RUNS else "The radar is off." in text(part), name
         assert "Movement now" not in text(part), "a card is only as new as the page"
         part, _ = card(v, readonly=True)
