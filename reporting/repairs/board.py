@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from core import device_names
+from core.identity import clean_text
 from core.schema import SEVERITY_RANK
 from reporting.repairs import check, decisions, whatif, words
 from reporting.repairs.cases import Case, Device, Period, Story
@@ -116,7 +117,7 @@ def names_of(config, story: Story) -> Dict[str, str]:
 
 
 def called(device: Device, names: Mapping[str, str]) -> str:
-    return names.get(device.key.lower()) or device.title
+    return names.get(device.key.lower()) or clean_text(device.title, 60)
 
 
 def entry(case: Case, story: Story, data: dict, names: Mapping[str, str], rules: Rules,
