@@ -27,17 +27,20 @@ window.RadarLog = (function () {
   function day(at) { return new Date(1000 * at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); }
   function sameDay(a, b) { return new Date(1000 * a).toDateString() === new Date(1000 * b).toDateString(); }
   function when(at, seconds) { return (sameDay(at, now()) ? "" : day(at) + ", ") + clock(at, seconds); }
-  function span(from, to, seconds) { return when(from, seconds) + " to " + (sameDay(from, to) ? clock(to, seconds) : when(to, seconds)); }
+  function span(from, to, seconds) { return when(from, seconds) + " to " + (sameDay(from, to) ? clock(to, seconds) : sameDay(to, now()) ? "today, " + clock(to, seconds) : when(to, seconds)); }
   function lasted(s) {
     s = Math.max(0, Math.round(s));
     var m = Math.round(s / 60), h = Math.floor(m / 60);
     return s < 90 ? s + " s" : m < 60 ? m + " min" : h < 48 ? h + " h" + (m % 60 ? " " + m % 60 + " min" : "") : Math.round(s / 86400) + " days";
   }
 
+  function fill(text, values) { return text.replace(/\{(\w+)\}/g, function (_, name) { return name in values ? values[name] : ""; }); }             /* a name may have a "$" in it */
+  function quick(x) { return ["slow", "walk", "quick"].indexOf(x) >= 0 ? x : ""; }
+
   /* --- one second, as the box writes it: [state, a letter for each line, clouds, speed, who kept still] ------ */
   function row(r, keys) {
     var shares = {}, top = null, all, i, n;
-    if (!Array.isArray(r)) return { s: "-", v: shares, c: [], quick: null, still: false, top: null };
+    if (!Array.isArray(r)) return { s: "-", v: shares, c: [], quick: "", still: false, top: null };
     all = typeof r[1] === "string" ? r[1] : "";
     for (i = 0; i < all.length && i < keys.length; i++) {
       n = LETTERS.indexOf(all[i]) / 61;
@@ -45,12 +48,12 @@ window.RadarLog = (function () {
       shares[keys[i]] = n;
       if (top === null || n > top) top = n;
     }
-    return { s: String(r[0] || "-"), v: shares, c: list(r[2]), quick: r[3] || null, still: list(r[4]).length > 0, top: top };
+    return { s: String(r[0] || "-"), v: shares, c: list(r[2]), quick: quick(r[3]), still: list(r[4]).length > 0, top: top };
   }
 
   /* --- asking for a longer time -------------------------------------------------------------------------- */
   function event(e) {
-    return e && number(e.at) !== null && number(e.lasts) !== null ? { at: e.at, lasts: Math.max(1, e.lasts), much: e.much === true, speed: String(e.speed || ""),
+    return e && number(e.at) !== null && number(e.lasts) !== null ? { at: e.at, lasts: Math.max(1, e.lasts), much: e.much === true, speed: quick(e.speed),
       lines: list(e.lines).filter(function (n) { return typeof n === "string" && n; }), on: e.on === true } : null;
   }
   function events(all) { return list(all).slice(0, 5000).map(event).filter(Boolean); }
@@ -114,6 +117,6 @@ window.RadarLog = (function () {
   function letter(log, at) { return log && at >= log.from && at < log.to ? log.slots[Math.floor((at - log.from) / (log.to - log.from) * log.slots.length)] || "-" : "-"; }
 
   if (R && R.part) R.part("motion", { view: function (_, all) { if (all) hear(all.at); } });
-  return { now: now, clock: clock, day: day, sameDay: sameDay, when: when, span: span, lasted: lasted, row: row, events: events, ask: ask, checked: checked, measured: measured,
+  return { now: now, clock: clock, day: day, sameDay: sameDay, when: when, span: span, lasted: lasted, fill: fill, quick: quick, row: row, events: events, ask: ask, checked: checked, measured: measured,
            sheet: sheet, paint: paint, ticks: ticks, letter: letter, FOOT: FOOT };
 })();

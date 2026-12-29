@@ -343,7 +343,7 @@
     {%- for d, name in ((0, "Nothing"), (1, "1 day"), (7, "7 days"), (30, "30 days")) %}<button type="button" class="rd-chip" data-days="{{ d }}" aria-pressed="false">{{ name }}</button>{% endfor -%}
   </p>
   <p class="rd-sure-less" data-mo="keep-sure" role="alert" hidden><span data-mo="keep-words"></span> <button type="button" class="btn sm danger" data-mo="keep-go">Delete the older ones</button> <button type="button" class="btn sm" data-mo="keep-no">Cancel</button></p>
-  <p class="rd-room"><span data-mo="kept-room"></span> <button type="button" class="btn sm" data-mo="forget" hidden>Delete all of it</button></p>
+  <p class="rd-room"><span data-mo="kept-room"></span> <button type="button" class="btn sm" data-mo="kept-forget" hidden>Delete all of it</button></p>
 </details>
 
 {# --- what it has learned stays, and how often the sensor board restarted: two sentences of the box ---- #}

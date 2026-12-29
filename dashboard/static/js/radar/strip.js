@@ -84,7 +84,7 @@
     return best;
   }
   function about(e) {
-    return [L.when(e.at, true), e.on ? words.goes : L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? words.near.replace("{to}", e.lines.slice(0, 2).join(", ")) : ""].filter(Boolean).join(", ");
+    return [L.when(e.at, true), e.on ? words.goes : L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ");
   }
   function read(at) {                            /* null: nobody points any more */
     var e = at === null ? null : near(at), c = L.letter(log, at === null ? 0 : at), n = "abcdefghi".indexOf(c.toLowerCase()) + 1;

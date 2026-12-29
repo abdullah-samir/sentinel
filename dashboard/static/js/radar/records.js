@@ -13,8 +13,8 @@
   function wordsOf(x) { return typeof x === "string" ? x : ""; }
   function number(x) { return typeof x === "number" && isFinite(x) ? x : 0; }
   function records() { return v.records && typeof v.records === "object" ? v.records : null; }
-  function saved() { var r = records(); return (r && Array.isArray(r.saved) ? r.saved : []).filter(function (x) { return x && typeof x.id === "string"; }); }
-  function room(bytes) { return bytes < 1e6 ? Math.max(1, Math.round(number(bytes) / 1000)) + " KB" : (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + " MB"; }
+  function saved() { var r = records(); return (r && Array.isArray(r.saved) ? r.saved : []).filter(function (x) { return x && typeof x.id === "string" && number(x.from) > 0 && number(x.to) > x.from; }); }
+  function room(bytes) { bytes = number(bytes); return bytes < 1e6 ? Math.max(1, Math.round(bytes / 1000)) + " KB" : (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + " MB"; }
   function twice(button, sure, act) {
     var calm = button.textContent, armed = null;
     function rest() { clearTimeout(armed); armed = null; R.text(button, calm); button.classList.toggle("danger", false); }
@@ -71,14 +71,14 @@
   }
 
   /* --- how long everything is kept ------------------------------------------------------------------------------ */
-  function days(n) { return words.days[[0, 1, 7, 30].indexOf(n)] || ""; }
+  function days(n) { return words.days[[0, 1, 7, 30].indexOf(n)] || String(number(n)); }
   function keep(n) { wish = null; R.ask("motion", "record_keep", { days: n }).then(settings); settings(); }
   function settings() {
     var r = records(), n = r ? r.days : 0, old = r && typeof r.since === "number" ? r.since : null;
     R.text(f["kept-now"], (n ? words.kept.replace("{d}", days(n)) : words.kept_none) + (old !== null ? ", " + words.room.replace("{b}", room(r.bytes)) : ""));
     R.each(f["keep-days"].children, function (b) { var is = String(Number(b.dataset.days) === n); if (b.getAttribute("aria-pressed") !== is) b.setAttribute("aria-pressed", is); });
     R.text(f["kept-room"], old === null ? words.empty : words.oldest.replace("{t}", L.when(old)).replace("{b}", room(r.bytes)));
-    show(f.forget, old !== null); show(f["keep-sure"], wish !== null);
+    show(f["kept-forget"], old !== null); show(f["keep-sure"], wish !== null);
     if (wish !== null) R.text(f["keep-words"], (wish ? words.less.replace("{d}", days(wish)) : words.less_none));
     R.text(f["note-kept"], n ? words.note.replace("{d}", days(n)) : words.note_none);
   }
@@ -99,7 +99,7 @@
       R.each(f["keep-days"].children, function (b) { b.addEventListener("click", function () { pressed(b); }); });
       f["keep-go"].addEventListener("click", function () { if (wish !== null) keep(wish); });
       f["keep-no"].addEventListener("click", function () { wish = null; settings(); });
-      twice(f.forget, words.forget_sure, function () { R.ask("motion", "record_forget"); });
+      twice(f["kept-forget"], words.forget_sure, function () { R.ask("motion", "record_forget"); });
     },
     view: function (view) {
       if (!el) return;

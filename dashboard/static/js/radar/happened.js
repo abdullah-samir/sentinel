@@ -29,7 +29,7 @@
   function row(e) {
     var li = R.make("li"), go = R.make("button", "rd-event"), is = savedAs(e), keep;
     go.type = "button"; go.appendChild(R.make("b", "", L.clock(e.at, true)));
-    go.appendChild(R.make("span", "", [e.on ? words.goes : L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? words.near.replace("{to}", e.lines.slice(0, 2).join(", ")) : ""].filter(Boolean).join(", ")));
+    go.appendChild(R.make("span", "", [e.on ? words.goes : L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
     go.addEventListener("click", function () {
       if (window.RadarTime && window.RadarTime.holds(e.at)) window.RadarTime.watch(e.at);
       else if (window.RadarSpan) window.RadarSpan.choose(e.at - 60, e.at + e.lasts + 60);

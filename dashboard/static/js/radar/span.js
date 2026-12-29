@@ -168,7 +168,7 @@
   function planned() {
     var p = records().plan, on = !!p && typeof p.to === "number", left = on ? Math.max(0, p.to - L.now()) : 0;
     show(f.plan, on); show(f.next, !on && runs()); show(f["next-off"], !on && !runs());
-    if (on) R.text(f["plan-words"], words[p.name ? "plan_name" : "plan"].replace("{until}", L.when(p.to)).replace("{left}", L.lasted(left < 90 ? left : 60 * Math.ceil(left / 60))).replace("{name}", String(p.name || "")));
+    if (on) R.text(f["plan-words"], L.fill(words[p.name ? "plan_name" : "plan"], { until: L.when(p.to), left: L.lasted(left < 90 ? left : 60 * Math.ceil(left / 60)), name: String(p.name || "") }));
   }
   function stop(button, args) { button.disabled = true; R.ask("motion", "record_cancel", args).then(function (a) { button.disabled = false; if (a.ok && a.data.id) { saving = String(a.data.id); done(); } }); }
 

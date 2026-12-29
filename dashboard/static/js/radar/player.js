@@ -99,7 +99,7 @@
     keys = r && moves ? Object.keys(r.v).filter(function (key) { return r.v[key] > D.LIMIT && names[key]; }).sort(function (a, b) { return r.v[b] - r.v[a]; }) : [];
     R.text(f.word, broken && !r ? words.broken : failed && !r ? words.lost : r === undefined ? words.reading : !r || r.s === "-" ? words.gap : now === "paused" ? words.paused : now === "unsure" ? words.unknown : moves ? r.s === "M" ? words.much : words.moved : r.still ? words.kept : words.quiet);
     f.tile.classList.toggle("is-moving", moves);
-    R.text(f.lines, keys.length ? words.trembled.replace("{to}", keys.slice(0, 3).map(function (key) { return names[key]; }).join(", ") + (keys.length > 3 ? words.more.replace("{n}", keys.length - 3) : "")) + (words.speed[r.quick] ? " " + words.speed[r.quick] : "") : "");
+    R.text(f.lines, keys.length ? L.fill(words.trembled, { to: keys.slice(0, 3).map(function (key) { return names[key]; }).join(", ") + (keys.length > 3 ? L.fill(words.more, { n: keys.length - 3 }) : "") + (words.speed[r.quick] ? ", " + words.speed[r.quick] : "") }) : "");
     if (!total) return;
     var at = L.sameDay(start, start + total) ? L.clock(start + n, true) : L.day(start + n) + ", " + L.clock(start + n, true);
     R.text(f.when, L.day(start + n) + ", " + L.clock(start + n, true)); R.text(f.clock, at);
@@ -161,7 +161,7 @@
     events.forEach(function (e) {
       var li = R.make("li"), b = R.make("button", "rd-event");
       b.type = "button"; b.appendChild(R.make("b", "", L.clock(e.at, true)));
-      b.appendChild(R.make("span", "", [L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? words.near.replace("{to}", e.lines.slice(0, 2).join(", ")) : ""].filter(Boolean).join(", ")));
+      b.appendChild(R.make("span", "", [L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
       b.addEventListener("click", function () { go(e.at - start - 2); if (!plays) play(); });
       li.appendChild(b); f.events.appendChild(li);
     });
