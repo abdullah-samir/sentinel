@@ -40,7 +40,7 @@ from core.device_kinds import (GROUPS, KINDS, called, describe, group_of, in_sen
 from core.radio import places, record
 from core.radio.protocol import whole
 from core.schema import (NO_TIME, SEVERITY_RANK, coerce_severity, host_assets, id_moment,
-                         run_end, run_order, valid_run_id, workflow_title)
+                         is_recheck, run_end, run_order, valid_run_id, workflow_title)
 from dashboard.state import is_running
 from reporting import risk
 from reporting.topology import known_facts
@@ -1083,6 +1083,8 @@ def _choose(files: List[tuple], results: Path, ref: str,
         path = Path(results) / f"{ref}.json"
         key = _stat_key(path) if valid_run_id(ref) else None
         return ((path, key), "", "") if key else (None, "", "missing")
+    # The answer to a repair is about one device. It is no map of the network.
+    files = [f for f in files if not is_recheck(_files.head(*f))]
     if not files:
         return None, "", "none"
     # A scan that has only just started, or one that only listened to radio, must not

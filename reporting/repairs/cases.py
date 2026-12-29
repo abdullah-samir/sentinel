@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -27,7 +28,7 @@ from core.baseline import RunRecord, _is_kev, _rows, _service_of, _signature, _t
 from core.device_kinds import called, certainty, describe, judge, short_name
 from core.device_match import (SELF, Sighting, assign, clean_ip, clean_mac, main_address_first)
 from core.findings import finding_class, is_chain_finding
-from core.schema import SEVERITY_RANK, moment
+from core.schema import RECHECK, SEVERITY_RANK, moment
 from reporting import history, risk
 from reporting.repairs.proof import GONE, Answer, Held, Look, Port, ask
 from reporting.repairs.rules import OTHER, Action, Rules, is_conclusion, load as load_rules
@@ -35,7 +36,7 @@ from reporting.repairs.rules import updates_by_itself
 
 log = logging.getLogger("sentinel.repairs")
 
-CHECK = "recheck"                          # the workflow of a check after a repair
+CHECK = RECHECK
 OLD_DAYS = 14                              # not seen for so long: the device is history
 # One defect, told by two modules.
 _SAME_CHECK = {"tls-expired": "tls-cert-expired"}
@@ -186,6 +187,7 @@ class Story:
     runs: int = 0
     # Which thing to do a finding belongs to: run_id -> finding_id -> case id
     filed: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    moments: List[Moment] = field(default_factory=list)                 # the oldest run first
 
     @property
     def cases(self) -> List[Case]:
@@ -588,10 +590,11 @@ def _whereabouts(d: Device, runs: List[_Run], newest: float) -> str:
     return "here"
 
 
-def build(runs: Sequence[dict], rules: Optional[Rules] = None) -> Story:
-    """The story of all things to do from these runs (any order; none is changed)."""
-    rules = rules or load_rules()
-    for gone in _RECORDS.keys() - {str(r.get("run_id")) for r in runs}:
+def build(runs: Iterable[dict], rules: Optional[Rules] = None, keep: bool = False) -> Story:
+    """The story of all things to do from these runs (any order; none is changed). `keep`: this
+    is only a look at some of them, so what is remembered about the others stays."""
+    runs, rules = list(runs), rules or load_rules()
+    for gone in () if keep else _RECORDS.keys() - {str(r.get("run_id")) for r in runs}:
         _RECORDS.pop(gone, None)
     replay = _Replay(runs, rules)
     replay.play()
@@ -606,8 +609,25 @@ def build(runs: Sequence[dict], rules: Optional[Rules] = None) -> Story:
     for d in devices.values():
         d.state = _whereabouts(d, replay.runs, end)
     return Story(devices, replay.checks, left, last_scan.moment if last_scan else None,
-                 len(replay.runs), replay.filed)
+                 len(replay.runs), replay.filed, [r.moment for r in replay.runs])
 
 
-def load(config) -> Story:
-    return build(history.load_all_runs(config))
+_told: Dict[str, Tuple[tuple, Story]] = {}      # results folder -> (its files, the story)
+_telling = threading.Lock()
+
+
+def load(config, running: str = "") -> Story:
+    """The story of all stored runs, told anew only when one of them has changed. `running`:
+    the run that is going on now; it saves its result again and again, and what it found counts
+    when it has ended. Read the story, never change it."""
+    folder = str(config.results_dir)
+    with _telling:
+        files = tuple((path.name, stamp) for path, stamp in history._files(config)
+                      if path.stem != running or not running)
+        known = _told.get(folder)
+        if known is None or known[0] != files:
+            known = (files, build(r for r in history.load_all_runs(config)
+                                  if not running or r.get("run_id") != running))
+            _told.clear()                             # one appliance has one folder
+            _told[folder] = known
+        return known[1]

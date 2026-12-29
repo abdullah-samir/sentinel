@@ -10,7 +10,6 @@ scan, so that a check goes through the same door as every other scan.
 from __future__ import annotations
 
 import logging
-import threading
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from fastapi import BackgroundTasks, FastAPI, Request
@@ -19,7 +18,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from core import orchestrator
 from core.device_kinds import describe
-from dashboard import manage
 from reporting.repairs import board as board_mod
 from reporting.repairs import cases, check, decisions, whatif, words
 from reporting.repairs.board import Board, Entry
@@ -52,24 +50,16 @@ class Around(NamedTuple):
 
 
 class Known:
-    """The story of the stored scans, read again only when one of them has changed."""
+    """What the stored scans say about repairs, for all pages that ask."""
 
     def __init__(self, config, active: Callable[[], Optional[dict]]) -> None:
         self._config, self._active = config, active
-        self._lock = threading.Lock()
-        self._mark: Optional[str] = None
-        self._story: Optional[cases.Story] = None
 
     def running(self) -> str:
         return str((self._active() or {}).get("result_id") or "")
 
     def story(self) -> cases.Story:
-        with self._lock:
-            # A scan that is still going on saves its result again and again.
-            mark = manage.results_signature(self._config, skip=self.running())
-            if self._story is None or mark != self._mark:
-                self._story, self._mark = cases.load(self._config), mark
-            return self._story
+        return cases.load(self._config, self.running())
 
     def board(self) -> Board:
         story = self.story()

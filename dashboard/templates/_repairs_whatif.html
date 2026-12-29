@@ -6,7 +6,7 @@
 {% set n = what.ids|length %}
 <div class="rp-grades">
   <div class="rp-net">
-    <span class="rp-from">{{ grade(what.before.network) }}<span>now<small>{{ points(what.before.total) }} on all devices together</small></span></span>
+    <span class="rp-from">{{ grade(what.before.network) }}<span>now<small>{{ points(what.before.total) }}</small></span></span>
     {% if n %}<span class="rp-to" aria-hidden="true">&rarr;</span>
     <span class="rp-from">{{ grade(what.after.network) }}<span>with the {{ n ~ ' things' if n > 1 else 'one thing' }} you ticked<small>{{ points(what.after.total) }}</small></span></span>{% endif %}
   </div>
@@ -16,6 +16,6 @@
   {% if what.before.network.letter == what.after.network.letter and what.before.network.letter != 'A' and what.worst %}
   <p class="rp-hint">The network has the letter of its worst device, so it stays at {{ what.after.network.letter }} as long as one device does.</p>{% endif %}
   {% else %}
-  <p class="rp-hint">Tick what you would repair, and see here at once what it changes. Fewer points are better.</p>
+  <p class="rp-hint">Tick what you would repair, and see here at once what it changes. The points are those of all devices together; fewer are better.</p>
   {% endif %}
 </div>

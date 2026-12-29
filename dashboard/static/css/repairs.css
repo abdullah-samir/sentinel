@@ -48,6 +48,7 @@
 .rp-verdict.lv-ok{border-left-color:var(--ok)}.rp-verdict.lv-warn{border-left-color:var(--warn)}
 .rp-verdict.lv-bad{border-left-color:var(--danger)}.rp-verdict.lv-run{border-left-color:var(--cyan)}
 .rp-verdict,.rp-verdict p{color:var(--ink)}.rp-verdict p.muted,.rp-verdict .muted{color:var(--ink-dim)}
+.rp-verdict h2{text-transform:none;letter-spacing:0}
 .rp-verdict .pill{font-size:13.5px;padding:5px 13px}
 .rp-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0 0}
 .rp-act .muted{flex:1 1 240px}
@@ -70,8 +71,8 @@
   .rp-state,.rp.is-small .rp-state{flex:1 0 100%;flex-direction:row;align-items:center;justify-content:space-between;padding-left:42px}
   .rp-same>.rps{padding-left:0}
   .rp-net .gbadge{font-size:17px;padding:3px 11px}
-  .rp-net{gap:6px 10px}.rp-from{gap:8px;font-size:13px}
-  .rp-whatif .rp-hint{font-size:12px;margin-top:7px}
+  .rp-net{gap:6px 18px}.rp-to,.rp-whatif .rp-dev~.rp-hint,.rp-bar h2{display:none}
+  .rp-whatif{padding:12px 14px}.rp-from{gap:8px;font-size:13px}
   .rp-dev{max-height:62px;margin-top:8px;gap:3px 14px;font-size:12.5px}
   .rp-leave{grid-template-columns:1fr}.rp-leave .btn{grid-column:1}
   .rp-found li{flex-direction:column}

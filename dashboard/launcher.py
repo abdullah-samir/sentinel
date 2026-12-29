@@ -324,7 +324,7 @@ _CONFIG_KEYS = ("nmap_pn", "nmap_timeout", "nmap_broad_timeout_floor",
                 "wifi_scan_seconds", "wifi_scan_channel", "wifi_iface", "wifi_own_networks",
                 "esp_listen_seconds", "esp_scan_sweeps", "esp_search_sweeps",
                 "esp_lookback_seconds", "kismet_duration_seconds",
-                "pd_enabled")             # (no field of the form: a check after a repair)
+                "pd_enabled", "baseline_enabled")    # (both: only for a check after a repair)
 
 # Booleans offered as Default / On / Off (see _DEFAULT_ON_OFF).
 _DEFAULT_ON_KEYS = ("nmap_discovery_memory", "nmap_discovery_passive", "nmap_identity",

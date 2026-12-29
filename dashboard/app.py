@@ -49,7 +49,8 @@ from core.radio import (KEYS, NAMES, air_record, doors_words, link, motion_book,
                         notices, places)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
-from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
+from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
+                         workflow_title)
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
@@ -436,8 +437,7 @@ def create_app(core_config: Optional[Config] = None,
         """High+critical count of the newest run, for the nav badge. Never raises;
         0 means the badge is absent."""
         try:
-            rows = run_rows()
-            by_sev = rows[0]["by_severity"] if rows else {}
+            by_sev = next((r["by_severity"] for r in run_rows() if not is_recheck(r)), {})
             return int(by_sev.get("critical", 0)) + int(by_sev.get("high", 0))
         except Exception:  # noqa: BLE001
             return 0
@@ -726,7 +726,7 @@ def create_app(core_config: Optional[Config] = None,
 
     def _present_state(base_rows: list) -> Optional[dict]:
         """What stands above the scans on the overview (None before the first scan)."""
-        if not base_rows:
+        if all(map(is_recheck, base_rows)):
             return None
         inv = assets_mod.inventory(core_config, assets_cache)
         return overview_mod.page(asset_view.page(inv, **known_here(inv)), inv["hosts"], base_rows)
@@ -832,7 +832,7 @@ def create_app(core_config: Optional[Config] = None,
                       facts=run_facts(run), pdf_problem=pdf_problem,
                       active=active, running=is_running(run, active),
                       not_saved=run_state.not_saved.get(run_id),
-                      can_rerun=(not dash_config.readonly
+                      can_rerun=(not dash_config.readonly and not is_recheck(run)
                                  and launcher.load_launch(core_config, run_id) is not None),
                       meta={
             "workflow": run.get("workflow", ""), "target": run.get("target", ""),
@@ -848,6 +848,7 @@ def create_app(core_config: Optional[Config] = None,
             context = report_engine.report_context(run_id, core_config)
         except FileNotFoundError:
             return HTMLResponse("Run not found", status_code=404)
+        context["repair_of"] = repairs.of_run(context["run"])
         return HTMLResponse(report_engine.render_html(context))
 
     # The report's HTML is labelled as a file, not as a page: download managers take a

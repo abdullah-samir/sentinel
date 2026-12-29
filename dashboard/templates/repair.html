@@ -5,6 +5,7 @@
 {% block head %}<link rel="stylesheet" href="/static/css/assets.css?v={{ asset_v }}"><link rel="stylesheet" href="/static/css/repairs.css?v={{ asset_v }}">
 {% if running %}<noscript><meta http-equiv="refresh" content="10"></noscript>{% endif %}{% endblock %}
 {% macro when(ts) %}<time datetime="{{ ts }}">{{ ts }}</time>{% endmacro %}
+{% macro grade(g) %}<span class="gbadge" style="background:{{ grade_color[g.letter] }}">{{ g.letter }}</span>{% endmacro %}
 {% macro proven(rows) %}
 <div class="table-wrap"><table class="stacktable rp-proof">
   <thead><tr><th>Before</th><th>Now</th><th>Why that is a proof</th></tr></thead>
@@ -50,7 +51,9 @@
 {% if case.open %}
 <section class="panel about"><h2>What it brings</h2>
   <p>{{ e.ends }} {{ e.moves }}</p>
-  <p class="muted">The grades: {{ e.before.letter }} with {{ e.before.points }} point{{ '' if e.before.points == 1 else 's' }} now, {{ e.after.letter }} with {{ e.after.points }} without this.</p>
+  <div class="rp-net"><span class="rp-from">{{ grade(e.before) }}<span>now<small>{{ e.before.points }} point{{ '' if e.before.points == 1 else 's' }}</small></span></span>
+    <span class="rp-to" aria-hidden="true">&rarr;</span>
+    <span class="rp-from">{{ grade(e.after) }}<span>without this<small>{{ e.after.points }} point{{ '' if e.after.points == 1 else 's' }}</small></span></span></div>
 </section>
 {% endif %}
 <section class="panel about"><h2>How to do it</h2>

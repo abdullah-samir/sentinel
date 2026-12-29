@@ -1,6 +1,6 @@
 {# One host card. `h` comes from report_engine._host_view. Closed at first: the line that
    opens it says how many findings of each severity are inside. #}
-{% import '_macros.html.j2' as m %}
+{% import '_macros.html.j2' as m with context %}
 {% set severities = h.main_findings | map(attribute='severity') | unique | list %}
 <section class="host" data-host="{{ h.target }}"
          data-search="{{ h.target }} {% for n in h.names %}{{ n.name }} {% endfor %}{{ h.device_type }} {{ h.device.text }} {% if h.place %}{{ h.place }} {% endif %}{{ h.vendor }} {{ h.mac }} {{ h.os_guess }} {% for p in h.port_rows %}{{ p.port }}/{{ p.proto }} {{ p.service }} {{ p.version }} {% endfor %}">

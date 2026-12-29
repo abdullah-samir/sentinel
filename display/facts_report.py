@@ -25,8 +25,8 @@ from core.device_match import clean_mac, same_mac
 from core.findings import finding_class, finding_tags, is_about_this_network
 from core.radio import KEYS, protocol, record
 from core.radio.words import needs_look
-from core.schema import (SEVERITY_RANK, coerce_severity, host_assets, is_up, run_networks,
-                         valid_run_id)
+from core.schema import (SEVERITY_RANK, coerce_severity, host_assets, is_recheck, is_up,
+                         run_networks, valid_run_id)
 from core.vantage import own_addresses
 from dashboard.asset_view import service_word
 from display.facts import Facts, Source, _count, _runs, _time, summary
@@ -605,6 +605,8 @@ def read_report(facts: Facts) -> dict:
 def _read(path: Path, config, names: Dict[str, str]) -> Tuple[Optional[Report], bool]:
     try:
         run = parse_result(path.read_text(encoding="utf-8"))
+        if is_recheck(run):                        # one device and a few ports
+            return None, False
         return build(run, config, names), _searched(run)
     except Exception as e:  # noqa: BLE001 - one damaged file must not cost all the others
         log.error("the result %s cannot be shown (%s)", path.name, type(e).__name__)

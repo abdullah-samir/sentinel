@@ -146,6 +146,7 @@ def plan(case: Case, device: Device, *, root: bool, neighbours: Mapping[str, str
         "nmap_version": "on", "nmap_os": "off", "nmap_preset": "", "nmap_top_ports": 0,
         "nmap_all_ports": every, "nmap_port_spec": "" if every else _spec(ports),
         "nmap_scan_type": ("syn,udp" if udp else ""), "pd_enabled": pd, "alert_enabled": False,
+        "baseline_enabled": False,
         "repair": case.id}
     parts = ["", *needs, *(["every port"] if every else []), *(["udp"] if udp else []),
              *(["pd"] if pd else [])]
