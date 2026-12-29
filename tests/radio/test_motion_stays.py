@@ -331,7 +331,8 @@ def test_a_short_restart_of_the_board_changes_no_answer(tmp_path):
         said.append(now(lab))
     assert "paused" in said and said[-1] == "still"
     after = said[len(said) - said[::-1].index("paused"):]
-    assert set(after) <= {"still"}, "it knows at once that it is quiet"
+    listens = after.count("begins")
+    assert set(after[listens:]) == {"still"} and listens <= 8, "the first second it measures is enough"
 
 
 def test_after_a_long_silence_it_finds_out_anew(tmp_path):

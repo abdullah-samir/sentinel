@@ -207,6 +207,27 @@ def test_a_short_hole_keeps_the_answer_and_a_longer_one_ends_it(before, answer):
     assert answers(judge, [None, 10, 10, 90, 90]) == [None] * 5
 
 
+@pytest.mark.parametrize("before, answer", [([30] * 3, True), ([10] * 10, False), ([], None)])
+def test_after_a_restart_of_the_board_the_first_measured_second_brings_the_answer_back(before, answer):
+    judge = Judge()
+    answers(judge, before)
+    for _ in range(3):                                         # one restart after another
+        judge.again()
+        assert judge.moving is None and answers(judge, [None] * 9) == [None] * 9
+    assert answers(judge, [30 if answer else 10]) == [answer]
+    assert answers(judge, [None] * 3)[-1] is None              # from now on a hole is a hole
+
+
+def test_after_a_restart_what_is_measured_counts_and_not_the_old_answer():
+    judge = Judge()
+    answers(judge, [30] * 5)
+    judge.again()
+    assert answers(judge, [None, None, 10, 10, 10, 10, 10]) == [None] * 2 + [True] * 4 + [False]
+    judge.again()
+    judge.sees()                                               # the signal chain is sure
+    assert answers(judge, [None, 30]) == [True] * 2
+
+
 @pytest.mark.parametrize("seconds", [[None, None, 10], [None, None, 90], [90, 90, None]])
 def test_an_answer_does_not_live_on_among_regular_holes(seconds):
     judge = Judge()

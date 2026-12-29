@@ -134,14 +134,25 @@ class Judge:
     def __init__(self) -> None:
         self.moving: Optional[bool] = None
         self._last: Deque[Optional[float]] = deque(maxlen=NONE_OF)     # in limits
+        self._waits, self._held = False, None          # since again(); the answer before it
+
+    def again(self) -> None:
+        """The board has begun again. Until something is measured nothing is said, and the seconds
+        until then break nothing: the first one that is measured goes on with the answer of before."""
+        if not self._waits:
+            self._held = self.moving
+        self.moving, self._waits = None, True
 
     def second(self, value: Optional[float], limit: float, at_once: bool = True
                ) -> Optional[bool]:
         """The answer after one more second. ``at_once``: may one second far above the limit be
         enough? Not where many lines are judged together, which one crash on the air spoils all
         at once."""
-        if value is None and not self._last:
-            return None                                    # it has not begun yet
+        if value is None and (self._waits or not self._last):
+            return self.moving                             # it has not begun yet
+        if self._waits:
+            self._waits = False
+            self.moving = self._held if self.moving is None else self.moving
         self._last.append(None if value is None else value / limit)
         if sum(x is None for x in self._last) >= NONE_S:
             self.moving = None

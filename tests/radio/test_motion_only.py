@@ -51,6 +51,24 @@ def test_the_board_alone_never_says_movement(tmp_path):
     assert view(lab)["headline"].startswith("Still learning, ") and view(lab)["simple"] is False
 
 
+def test_lines_that_are_known_but_get_too_few_waves_are_not_called_unknown(tmp_path):
+    lab = lab_(tmp_path, answer({k: line(rate=.5) for k in KEYS})).run(5)
+    assert (view(lab)["now"], view(lab)["headline"]) == ("begins", "Listening")
+    assert "learning" not in view(lab.run(30))["headline"] and view(lab)["now"] == "unsure"
+
+
+def test_the_answer_is_back_with_the_first_second_that_is_measured_after_a_restart(tmp_path):
+    lab = lab_(tmp_path, answer({k: line() for k in KEYS})).run(60)
+    lab.board.slow = True
+    for _ in range(4):
+        lab.board.restart()
+        lab.signals.says = answer({k: line(rate=.5) for k in KEYS})        # the waves come slowly
+        lab.run(8)
+        assert view(lab)["now"] == "begins"
+        lab.signals.says = answer({k: line() for k in KEYS})
+        assert view(lab.run(2))["now"] == "still"
+
+
 def test_it_is_quiet_when_the_lines_are_known_and_moves_when_the_chain_says_so(tmp_path):
     lab = lab_(tmp_path, answer({k: line() for k in KEYS})).run(60)
     assert view(lab)["now"] == "still"
