@@ -9,6 +9,7 @@ for the state, one letter for how disturbed each line was (0 to 61, "-": not mea
 when there was one the cloud, the speed and the lines of who kept still."""
 from __future__ import annotations
 
+import math
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -74,6 +75,9 @@ class Events:
         """One of before a restart; the oldest first."""
         self._all.append(event)
 
+    def follow(self, later: "Events") -> None:
+        self._all.extend(later._all)
+
     def shown(self, now: int) -> List[Dict[str, Any]]:
         """The newest first."""
         return [e.shown(now) for e in reversed(self._all)]
@@ -90,11 +94,8 @@ class Past:
                clouds: Sequence[Mapping[str, float]] = (), speed: Optional[str] = None,
                still: Sequence[str] = ()) -> None:
         """What was shown in the second ``at``. One that nobody told stays a hole."""
-        if self._last is not None and at <= self._last:
+        if not self._reach(at):
             return
-        for _ in range(min(KEPT, at - self._last - 1) if self._last is not None else 0):
-            self._rows.append((HOLE, {}, ()))
-        self._last = at
         if now == "moving":
             self._events.second(at, much, shares, speed)
         state = MUCH if now == "moving" and much else STATES.get(now, HOLE)
@@ -102,6 +103,15 @@ class Past:
         more: tuple = (spots, speed, list(still)) if spots or speed or still else ()
         self._rows.append((state, {k: letter(v) for k, v in shares.items() if v is not None},
                            more))
+
+    def _reach(self, at: int) -> bool:
+        """The next row is that of the second ``at``: is that a new one?"""
+        if self._last is not None and at <= self._last:
+            return False
+        for _ in range(min(KEPT, at - self._last - 1) if self._last is not None else 0):
+            self._rows.append((HOLE, {}, ()))
+        self._last = at
+        return True
 
     def cut(self) -> None:
         """From now on other lines count: what moves then is told apart from what moved before."""
@@ -125,23 +135,26 @@ class Past:
                 events: Sequence[Mapping[str, Any]]) -> None:
         """What the card still knows of before a restart, the oldest first. ``rows``: the second and
         what :meth:`shown` had said of it, with a letter for each of ``keys``. ``events``: ``at``,
-        ``lasts``, ``much``, ``speed`` and ``lines``. Only for one that is still empty. Where the devices
-        stood then nobody knows for certain, so no cloud comes back."""
-        if self._last is not None:
-            return
-        for e in events:
-            began, lasts = int(e["at"]), max(1, int(e["lasts"]))
+        ``lasts``, ``much``, ``speed`` and ``lines``. What has come since stays behind it. Where the
+        devices stood then nobody knows for certain, so no cloud comes back."""
+        since, last, happened = list(self._rows), self._last, self._events
+        began = math.inf if last is None else last - len(since) + 1
+        self._rows.clear()
+        self._last, self._events = None, Events()
+        for e in (e for e in events if e["at"] < began):
+            at, lasts = int(e["at"]), max(1, int(e["lasts"]))
             lines = Counter({k: n for n, k in enumerate(reversed(list(e["lines"])), 1)})
-            self._events.add(Event(began, began + lasts - 1, bool(e["much"]), True,
+            self._events.add(Event(at, at + lasts - 1, bool(e["much"]), True,
                                    Counter([e["speed"]] if e["speed"] else []), lines))
         for at, (state, letters, *more) in rows:
-            if self._last is not None and at <= self._last:
-                continue
-            for _ in range(min(KEPT, at - self._last - 1) if self._last is not None else 0):
-                self._rows.append((HOLE, {}, ()))
-            self._last = at
-            told = {k: c for k, c in zip(keys, letters) if c != HOLE}
-            self._rows.append((state, told, ([], *more[1:]) if more else ()))
+            if at < began and self._reach(at):
+                told = {k: c for k, c in zip(keys, letters) if c != HOLE}
+                self._rows.append((state, told, ([], *more[1:]) if more else ()))
+        if since:
+            self._reach(int(began))
+            self._rows.extend(since)
+            self._last = last
+            self._events.follow(happened)
 
     def events(self) -> List[Dict[str, Any]]:
         """What happened, the newest first: how many seconds ago it began, how long it lasted, the

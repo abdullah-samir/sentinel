@@ -127,6 +127,7 @@ class _Run:
     shown: List[dict] = field(default_factory=list)    # the view's lines
     due: Dict[str, float] = field(default_factory=dict)
     back: bool = False                                 # the board has begun again and measures nothing yet
+    stood: Dict[str, int] = field(default_factory=dict)            # ``Place.stood``, until compared
     falls: Deque[float] = field(default_factory=lambda: deque(maxlen=1000))        # restarts of it
     heard: Deque[bool] = field(default_factory=lambda: deque(maxlen=3600))         # each second: did
     #                                                    it listen, or was it paused?
@@ -234,7 +235,7 @@ class MotionPart(Part):
         self.watch.now.without_strangers()
         lines.choose(self.watch.now.takes, self.watch.now.off)
         self.run = _Run(mono, board.restarts, board.addition, at=mono, since=mono, listens=mono,
-                        lines=lines, ear=SecondEar(self.box.mono))
+                        lines=lines, ear=SecondEar(self.box.mono), stood=self.place.stood)
         self._follow_link(self.run)
         self.signals.begin(self._learned(), fresh)
         self._note(self.run)
@@ -614,7 +615,11 @@ class MotionPart(Part):
         self._ask_beam(run, mono)
         self._ask_helpers(run, mono, paused)
         if run.is_due("place", mono, PLACE_S):
-            self._keep_place(slowly=not run.is_due("slowly", mono, SLOWLY_S))
+            slowly = not run.is_due("slowly", mono, SLOWLY_S)
+            if not run.stood and not (slowly and self.place.stood):
+                self._stands_so(run)                   # a power cut does not wait for the end
+                slowly = False
+            self._keep_place(slowly)
         if self.wish.tries and mono - run.began > LASTED_S:
             self._want(True)                           # this time it lasts
 
@@ -672,7 +677,7 @@ class MotionPart(Part):
         """What is known of the place in this network."""
         if self.places.net:
             self._keep_place()
-        run.lines.keys = self.places.enter(router).keys
+        run.lines.keys, run.stood = self.places.enter(router).keys, self.place.stood
         for x in run.lines.all.values():               # who is there already keeps his key
             if x.kind != "light" and x.key != ROUTER:
                 run.lines.keys[x.ident] = x.key
@@ -767,12 +772,12 @@ class MotionPart(Part):
     def _moved_while_off(self, run: _Run) -> bool:
         """Directions outlive "off". When most arrive quite differently now than before it, the box
         was put somewhere else meanwhile."""
-        stood = self.place.stood
+        stood = run.stood
         both = [abs(x.fit.rssi - stood[x.ident]) for x in run.lines.all.values()
                 if x.ident in stood and x.kind != "phone" and x.fit.rssi is not None]
         if not both or len(both) < min(2, len(stood)):
             return False                               # not enough of them are known yet
-        self.place.stood = {}
+        run.stood = {}
         return self.place.directions.any and 2 * sum(d >= MOVED_DB for d in both) >= len(both)
 
     def _teach(self, run: _Run, telling: List[Line]) -> None:

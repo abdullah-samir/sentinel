@@ -173,6 +173,27 @@ def test_after_a_restart_it_goes_on_by_itself_and_everything_is_where_it_was(tmp
     assert 18 <= gap <= (95 if power else 40)              # while it was away nothing was noted
 
 
+def test_the_last_ten_minutes_come_back_before_what_has_come_meanwhile(tmp_path):
+    """Reading the card takes a moment, and the radar does not wait for it."""
+    lab = on(lab_(tmp_path), 40)
+    lab.air.scene("movement")
+    lab.run(10)
+    lab.air.scene("still")
+    lab.run(70)
+    before = lab.ask("motion", "past").data
+    lab.hold.add("motion-past")
+    again(lab, run=12)
+    alone = lab.ask("motion", "past").data
+    assert not alone["events"] and 8 <= len(alone["rows"]) <= 13
+    lab.finish("motion-past")
+    lab.run(1)
+    past = lab.ask("motion", "past").data
+    states = "".join(row[0] for row in past["rows"])
+    assert states[-8:].strip("s") == "" and past["events"][0]["lines"] == before["events"][0]["lines"]
+    assert abs(past["events"][0]["ago"] - before["events"][0]["ago"] - 33) <= 3
+    assert len(past["rows"]) > 130
+
+
 def test_who_switched_it_off_finds_it_off_after_a_restart(tmp_path):
     lab = on(lab_(tmp_path), 20)
     assert stored(lab, WISH)["on"] is True
@@ -180,6 +201,16 @@ def test_who_switched_it_off_finds_it_off_after_a_restart(tmp_path):
     again(lab)
     assert now(lab) == "off" and view(lab)["headline"] == "Switched off"
     assert stored(lab, WISH) == {"on": False, "tries": 0}
+
+
+def test_a_box_that_was_carried_while_it_had_no_power_forgets_its_directions(tmp_path):
+    lab = on(lab_(tmp_path), 60)
+    lab.ask("motion", "put", key=key(lab, LAMP), x=.5, y=.5)
+    lab.run(270, step=1)                                       # nothing says goodbye
+    for radio in lab.air.radios.values():
+        radio.rssi -= 20
+    again(lab, power=True, run=90)
+    assert not part(lab).place.directions.any and view(lab)["hint"].startswith("The box was moved")
 
 
 def test_a_box_that_was_never_switched_on_stays_off(tmp_path):
