@@ -1,0 +1,39 @@
+/* Sentinel - the card "Wi-Fi network". Colours, radii and motion come from sentinel.css. */
+.wifi{scroll-margin-top:66px} .wifi [hidden]{display:none!important}
+.wifi-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.wifi-top h2{margin:0;flex:1 1 auto} .wifi-top .muted{font-size:12px}
+.wifi-now{margin:0 0 12px;font-size:15px} .wifi-now b{font-weight:600}
+.wifi bdi{white-space:pre-wrap;overflow-wrap:anywhere}
+.wifi-note{font-size:12px;margin:12px 0 0}
+
+.wifi-list{list-style:none;margin:0;padding:0}
+.wifi-list li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;min-height:52px;padding:8px 0;border-top:1px solid var(--hairline)}
+.wifi-list .name{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:14px}
+.wifi-list .name bdi{font-weight:600;min-width:0}
+.wifi-list .kind{font-size:12px;color:var(--muted)}
+.wifi-list .pill{padding:1px 9px;font-size:11.5px} .wifi-list .pill.on{color:var(--ok);border-color:#1f5a4a}
+.wifi .btn.sm{min-height:34px} .wifi [data-all]{margin-top:8px}
+.bars{display:inline-flex;gap:2px;align-items:flex-end;width:22px;height:16px;flex:none}
+.bars i{flex:1;border-radius:1px;background:var(--surface-4)} .bars i.on{background:var(--cyan)}
+.bars i:nth-child(1){height:25%} .bars i:nth-child(2){height:50%} .bars i:nth-child(3){height:75%} .bars i:nth-child(4){height:100%}
+
+.wifi-form{flex:1 1 100%;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--bg-2);padding:14px;margin:4px 0 10px}
+.wifi-form h3{margin:0 0 10px;font:500 15px var(--font-display)}
+.wifi-form p{margin:0 0 10px;font-size:13px;color:var(--ink-dim);max-width:72ch}
+.wifi-form .field{display:block;margin-bottom:10px} .wifi-form .field span{display:block;margin-bottom:4px}
+.wifi-form .field input{width:min(340px,100%);font-size:16px}
+.wifi-form .tick{display:flex;gap:9px;align-items:center;margin-bottom:10px;width:fit-content;min-height:24px}
+.wifi-form .tick input{flex:none}
+.wifi-form .acts{display:flex;flex-wrap:wrap;gap:8px} .wifi-form .bad{color:#ffb0b8}
+.wifi-form .btn{min-height:40px}
+
+.wifi-change{border:1px solid var(--border);border-left:3px solid var(--cyan);border-radius:var(--r-sm);padding:11px 14px;margin:0 0 12px;font-size:14px}
+.wifi-change.ok{border-left-color:var(--ok)} .wifi-change.warn{border-left-color:var(--warn)} .wifi-change.bad{border-left-color:var(--danger)}
+.wifi-change p{margin:4px 0 0;color:var(--ink-dim)} .wifi-change ul{margin:6px 0 0;padding-left:20px;color:var(--ink-dim)}
+.wifi-change .muted{font-size:12px;margin-left:8px}
+.wifi-change .turn{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--cyan);margin-right:9px;animation:pulse 1.4s infinite}
+@media (prefers-reduced-motion:reduce){.wifi-change .turn{animation:none}}
+@media (max-width:560px){
+  .wifi-top h2{flex-basis:100%} .wifi-top .muted{flex:1 1 100%}
+  .wifi .btn.sm{min-height:40px}
+}

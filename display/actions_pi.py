@@ -1,11 +1,12 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """What the panel can change about the Pi itself: refresh the data that scans rely on, restart
-the dashboard, restart the Pi or switch it off. Each call blocks, so the panel makes it from a
-worker thread.
+the dashboard, restart the Pi or switch it off, choose another Wi-Fi network. Each call blocks, so
+the panel makes it from a worker thread.
 
-The last three need a permission that the panel's user does not have by itself:
+A restart, and switching off, need a permission that the panel's user does not have by itself:
 deploy/polkit/50-sentinel-panel.rules. Without it the system refuses, and this says so. The same
-goes for the restart of the network, which has a rule of its own.
+goes for the restart of the network, which has a rule of its own. The Wi-Fi network is changed by
+the provisioning service, which is asked over its socket.
 """
 from __future__ import annotations
 
@@ -15,11 +16,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Callable
 
-from core import updates
+from core import updates, wifi_choice
 from display.actions import Answer
 from display.facts import DASHBOARD_UNIT
 from display.facts_pi import FEEDS
+from display.model import Wifi
 
 log = logging.getLogger("sentinel.panel.actions")
 
@@ -31,6 +34,11 @@ RULES = "deploy/polkit/ 50-sentinel-panel.rules"        # the space: a place to 
 NETWORK_RULES = "deploy/polkit/ 52-sentinel-panel- network.rules"
 NETWORK_UNIT = "sentinel-network-restart.service"
 ANSWERS_SOON = "The dashboard answers again in a few seconds."
+WIFI_ASK_S = 8.0                                # until the service has taken the order
+WIFI_WAIT_S = 300.0                             # ... and until it is done, or back again
+WIFI_LOST_S = 15.0                              # it runs, but knows nothing of this change
+WIFI_UNKNOWN = "The service did not say how it went. The page Network shows what the box is " \
+               "connected to."
 
 
 # --------------------------------------------------------------------------- #
@@ -111,6 +119,45 @@ def restart_network() -> Answer:
     nothing. How it went is in its own record (display/facts_net.py)."""
     return _command(["systemctl", "--no-ask-password", "start", NETWORK_UNIT],
                     "restart of the network", NETWORK_WAIT_S, NETWORK_RULES)
+
+
+# --------------------------------------------------------------------------- #
+# the Wi-Fi network
+# --------------------------------------------------------------------------- #
+def _taken(what: str, said: dict) -> Answer:
+    """Has the service taken the order? If not, it says why, in a sentence for a person."""
+    if said["ok"] is True:
+        return Answer(True)
+    log.warning("%s was refused: %s", what, str(said["error"])[:300])
+    return Answer(False, (str(said["error"]),))
+
+
+def look_for_wifi() -> Answer:
+    """Have the service listen which networks are in reach. It changes nothing, and what it
+    hears comes with the data of the page (display/facts_wifi.py)."""
+    return _taken("a look for Wi-Fi networks", wifi_choice.look(timeout=WIFI_ASK_S))
+
+
+def use_wifi(uuid: str, see: Callable[[], Wifi], *, wait_s: float = WIFI_WAIT_S,
+             every_s: float = 1.0) -> Answer:
+    """Have the service connect the Pi to this saved network, and wait until that is over: it
+    works, or the Pi is back where it was. How it went is in what the service says of it, which
+    ``see`` reads anew. The answer is a no when nothing was begun, or when nobody can tell."""
+    said = wifi_choice.use(uuid, timeout=WIFI_ASK_S)
+    answer = _taken("a change of the Wi-Fi network", said)
+    if not answer.ok:
+        return answer
+    log.info("change of the Wi-Fi network from the panel")
+    known = start = time.monotonic()
+    while time.monotonic() - start < wait_s and time.monotonic() - known < WIFI_LOST_S:
+        now = see()
+        if now.change is not None and now.change.number == said.get("id") and not now.changing:
+            return Answer(True)
+        if now.changing or now.state != "ok":           # the service may be away for a moment
+            known = time.monotonic()
+        time.sleep(every_s)
+    log.warning("nobody said how the change of the Wi-Fi network went")
+    return Answer(False, (WIFI_UNKNOWN,))
 
 
 def power(what: str, *, read_s: float = READ_S) -> Answer:

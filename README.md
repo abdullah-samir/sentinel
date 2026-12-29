@@ -41,6 +41,9 @@ All pictures show an invented home network.
 - **Run by itself:** a dashboard with live view, schedules, list of devices and network map; a front
   panel with a small screen; hotspots to reach it without a network; alerts by webhook or e-mail
   (off by default)
+- **Change its Wi-Fi:** the page Interfaces lists the networks in reach and connects the Pi to
+  another one; when that one does not work, the Pi goes back by itself. Tried with stand-ins only,
+  not on the radio yet.
 - **Stay up to date:** vulnerability data, IDS rules and templates can refresh themselves once a
   day; the Health page shows the version of every tool and updates most of them
 

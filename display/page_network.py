@@ -1,12 +1,12 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Network: is there internet, through what, what to do when it is gone, when that was the case,
-and what every network interface is doing."""
+"""Network: is there internet, through what, what to do when it is gone, another Wi-Fi network, when
+the internet was gone, and what every network interface is doing."""
 from __future__ import annotations
 
 from typing import List, Optional
 
 from dashboard.provisioning_discovery import PROV_UNIT
-from display import net_sheets, parts, radio_parts
+from display import net_sheets, parts, radio_parts, wifi_sheets
 from display import widgets as w
 from display.gfx import DIM, Canvas, choose, size_for, text_width
 from display.model import Link, Model
@@ -44,6 +44,8 @@ class NetworkPage(Page):
         how, why = net_sheets.outcome(m, clock), _why(m)
         if net_sheets.working(m):
             out.insert(0, net_sheets.progress(m, clock))
+        elif net_sheets.changing(m):
+            out.insert(0, wifi_sheets.progress(m, clock))
         else:
             if how is not None:
                 out.append(net_sheets.result(how))
@@ -52,7 +54,7 @@ class NetworkPage(Page):
             if net_sheets.offline(m) and self._disturbed(m, up):
                 out.append(parts.warning("disturbed", "The radio is disturbed. Restart cannot help "
                                          "while it lasts; a cable can."))
-            out += net_sheets.restart_rows(m)
+            out += [*net_sheets.restart_rows(m), wifi_sheets.row(m)]
         out += net_sheets.dropout_rows(m, clock) + radio_parts.card("reach", m)
         # the page has no ``source``: whatever cannot be read, Restart is here
         if "links" in m.failed:
@@ -75,7 +77,7 @@ class NetworkPage(Page):
         return any(a.kind == "jam" for a in m.radio.alarms) and not (up and up.kind == "Cable")
 
     def moving(self, m: Model) -> float:
-        return 4.0 if net_sheets.working(m) else 0.0
+        return 4.0 if net_sheets.working(m) or net_sheets.changing(m) else 0.0
 
     @staticmethod
     def _link(i: int, link: Link) -> Block:

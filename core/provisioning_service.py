@@ -5,7 +5,9 @@ Runs as root (systemd ``sentinel-provisioning.service``). It owns the only thing
 touch the network: the monitor loop (:class:`ProvisioningMonitor`) and the IPC handler
 that the unprivileged portal calls. The portal forwards only validated
 ``{action, ssid, password, hidden}`` over the Unix socket; this service dispatches them,
-and refuses to act on any of them while the master switch is off.
+and refuses to act on any of them while the master switch is off. The dashboard and the front
+panel use the same socket to choose the Wi-Fi by hand (:mod:`core.wifi_choice`); that works
+whatever the switch says, because no hotspot comes of it.
 
 Because the single radio drops the AP during a join/rescan (which would kill the
 portal's HTTP connection), those actions are FIRE-AND-FORGET: the handler ACKs
@@ -31,10 +33,13 @@ from core import provisioning_net as net
 from core import provisioning_state as pstate
 from core.provisioning_join import attempt_join
 from core.provisioning_monitor import ProvisioningMonitor
+from core.wifi_choice import WifiChoice
+from core.wifi_nmcli import WifiBackend
 
 log = logging.getLogger("sentinel.provisioning.service")
 
 STOP_WAIT_SECONDS = 45.0        # below TimeoutStopSec= of the unit
+BUSY = {"join": "changing", "wifi_use": "changing", "rescan": "looking", "wifi_look": "looking"}
 
 
 def _thread_spawn(fn: Callable, *args) -> None:
@@ -54,13 +59,15 @@ class ProvisioningService:
                  now_fn: Callable[[], float] = time.monotonic):
         self.config = config
         self.settings_fn = settings_fn or (lambda: prov.load_provisioning(config))
-        self.backend = backend or net.NmcliBackend(self.settings_fn, config)
+        self.backend = backend or WifiBackend(self.settings_fn, config)
         self.monitor = ProvisioningMonitor(
             self.backend, config, settings_fn=self.settings_fn, registry=registry,
             now_fn=now_fn, captive_dns_path=captive_dns_path)
         self._join_fn = join_fn
         self._spawn = spawn_fn
-        self._radio = threading.Lock()         # held by the one join/rescan running
+        self.wifi = WifiChoice(self.backend, config, self.monitor, self.settings_fn, registry)
+        self._radio = threading.Lock()         # held by the one join/rescan/look/change running
+        self._busy = ""                        # which of BUSY that is
         self._stop = threading.Event()
 
     # ── IPC handler (req is ALREADY validated by provisioning_ipc.serve) ───────
@@ -73,6 +80,10 @@ class ProvisioningService:
                     "phase": pstate.get_phase(self.config),
                     "result": pstate.get_last_result(self.config),
                     "networks": pstate.get_networks(self.config).get("networks", [])}
+        if action == "wifi":
+            return self.wifi.view(self._busy)
+        if action in ("wifi_look", "wifi_use"):
+            return self._wifi(req)
         if action not in ("join", "rescan"):
             return {"ok": False, "error": "unhandled action"}
         # While the master switch is off this service touches nothing, whoever asks.
@@ -83,8 +94,32 @@ class ProvisioningService:
                                           "wait a moment and try again"}
         job = (self._do_rescan,) if action == "rescan" else (
             self._do_join, req["ssid"], req.get("password", ""), bool(req.get("hidden")))
+        self._busy = BUSY[action]
         self._spawn(self._work, *job)          # releases the radio when done
         return {"ok": True, "state": "attempting" if action == "join" else "rescanning"}
+
+    def _wifi(self, req: dict) -> dict:
+        """Look for networks, or change to one. The answer comes before the work."""
+        if not self._radio.acquire(blocking=False):
+            return {"ok": False, "error": "The box is still busy with its Wi-Fi. Wait a moment "
+                                          "and try again."}
+        answer, job, error = {"ok": True, "state": "looking"}, (self.wifi.look,), "internal error"
+        try:
+            if req["action"] == "wifi_look":
+                error = self.wifi.refusal()
+            else:
+                error, want = self.wifi.prepare(req)
+                job = (self.wifi.change, want)
+        finally:
+            if error:
+                self._radio.release()
+        if error:
+            return {"ok": False, "error": error}
+        self._busy = BUSY[req["action"]]
+        if self._busy == "changing":
+            answer = {"ok": True, "state": "changing", "id": self.wifi.change_id}
+        self._spawn(self._work, *job)
+        return answer
 
     # ── workers (coordinate with the monitor over the shared radio) ────────────
     def _work(self, fn: Callable, *args) -> None:
@@ -93,8 +128,9 @@ class ProvisioningService:
             try:
                 fn(*args)
             finally:
-                self.monitor.resume()
+                self.monitor.resume(changed=fn != self.wifi.look)
         finally:
+            self._busy = ""
             self._radio.release()
 
     def _in_use(self, settings: dict) -> str:
@@ -145,12 +181,18 @@ class ProvisioningService:
         mon_thread = threading.Thread(
             target=self.monitor.run, args=(self._stop,),
             kwargs={"poll_interval": poll_interval}, daemon=True)
+        if self.wifi.unfinished and self._radio.acquire(blocking=False):
+            self._busy = "changing"
+            self._spawn(self._work, self.wifi.recover)
         mon_thread.start()
         try:
             ipc.serve(socket_path, self.handle, stop_event=self._stop, group=socket_group)
         finally:
             self._stop.set()
-            mon_thread.join(timeout=STOP_WAIT_SECONDS)     # it takes the AP down
+            until = time.monotonic() + STOP_WAIT_SECONDS
+            if self.wifi.unfinished and self._radio.acquire(timeout=STOP_WAIT_SECONDS):
+                self._radio.release()          # a change has come to its end, or gone back
+            mon_thread.join(timeout=max(1.0, until - time.monotonic()))    # it takes the AP down
 
     def stop(self) -> None:
         self._stop.set()

@@ -593,6 +593,29 @@ way, the AP is refused, not permitted.)
 the whole way (internet gone, hotspot up, a phone joins, the Pi is on the new network) has not
 been tried there. Do that with Ethernet or a monitor attached; it is not in the test suite.
 
+### Choose the Wi-Fi network
+
+The dashboard's page **Interfaces** (card *Wi-Fi network*) and the panel's page Network connect the
+Pi to another network, also while it is connected to one. The same root service does it
+(`core/wifi_choice.py`), so `sentinel-provisioning` has to run; the switch *Provisioning* may be
+off. After an update of the code, restart the service or the Pi once: until then both say so.
+
+- It uses the adapter that has the Pi's Wi-Fi link, else the built-in one. A cable, another link and
+  the management hotspot stay as they are; a set-up hotspot on that adapter makes way.
+- A wrong password, no address or no internet (a page to sign in on counts as none): the Pi goes back
+  to the network before. *Keep this network also when it has no internet* prevents only the last one,
+  and it does not apply when the Pi had no internet before either.
+- A saved network is never changed or deleted. A new one stays saved only when it worked.
+- Not while a scan runs, and no scan gets the adapter during a change.
+- After a power cut in the middle, the service finishes the change when it starts: it keeps the new
+  network if that one works, else it goes back.
+- Networks that ask for a user name are listed, but can only be chosen when they are saved already.
+- The list and the last outcome are in `data/state/wifi_choice.json`, never a password. The set-up
+  page of the hotspot, which anybody nearby may reach, cannot ask for any of this.
+
+If the Pi does not come back: join the management hotspot, look at the panel, or plug in a cable.
+This has not been tried on the radio yet. Try it the first time with one of these at hand.
+
 ## Always-on management hotspot (Phase P2) — SHIPS DISABLED
 
 A second, independent Wi-Fi feature: a persistent WPA2 hotspot on a **dedicated USB

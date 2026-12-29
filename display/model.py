@@ -398,6 +398,49 @@ class Dropout:
 
 
 @dataclass(frozen=True)
+class SavedWifi:
+    """A Wi-Fi network that is saved on the Pi and in reach now."""
+    uuid: str                                   # of its profile: what the service knows it by
+    name: str = ""
+    signal: Optional[int] = None                # 0 to 100, as NetworkManager counts
+    now: bool = False                           # the Pi is connected to it
+
+
+@dataclass(frozen=True)
+class WifiChange:
+    """The change to another Wi-Fi network that goes on, or the last one. The times are
+    time.monotonic()."""
+    number: int = 0
+    to: str = ""
+    before: str = ""                            # the network it left, "" when there was none
+    step: str = ""                              # "trying", "checking", "returning"; "" = over
+    since: float = 0.0
+    ended: Optional[float] = None
+    ok: bool = False
+    back: Optional[bool] = None                 # is it back on ``before``? None = no need
+    words: str = ""                             # how it went, in the service's own words
+
+
+@dataclass(frozen=True)
+class Wifi:
+    """What the provisioning service says about the Pi's own Wi-Fi (display/facts_wifi.py)."""
+    state: str = ""                             # "ok"; "no" = no answer, ``blocked`` says why;
+    #                                             "" = it was not asked yet
+    name: str = ""                              # the network the Pi is connected to
+    uuid: str = ""
+    networks: Tuple[SavedWifi, ...] = ()        # the strongest first
+    looked: Optional[datetime] = None           # when it last listened for networks
+    looking: bool = False
+    busy: bool = False                          # it changes the network, whoever asked for it
+    blocked: str = ""                           # why it cannot be changed now, a sentence
+    change: Optional[WifiChange] = None
+
+    @property
+    def changing(self) -> bool:
+        return self.busy or bool(self.change and self.change.step)
+
+
+@dataclass(frozen=True)
 class Service:
     unit: str
     title: str
@@ -545,7 +588,8 @@ class Job:
         return {"provisioning": "Busy: Provisioning", "mgmt": "Busy: Hotspot",
                 "scan": "Busy: starting a scan", "stop": "Busy: stopping a scan",
                 "update": "Busy: updating data", "restart": "Busy: restarting",
-                "power": "Busy: shutting down", "network": "Busy: network"}.get(
+                "power": "Busy: shutting down", "network": "Busy: network",
+                "wifi": "Busy: Wi-Fi"}.get(
                     self.what, "Busy")
 
 
@@ -589,6 +633,7 @@ class Model:
     #                                                     nobody knows
     repair: Repair = Repair()
     dropouts: Tuple[Dropout, ...] = ()                  # the newest first
+    wifi: Wifi = Wifi()
     services: Tuple[Service, ...] = ()
     feeds: Tuple[Feed, ...] = ()
     updating: Optional[datetime] = None                 # since when somebody refreshes them

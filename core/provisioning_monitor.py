@@ -112,11 +112,12 @@ class ProvisioningMonitor:
             if self.ap_active:
                 self._lend()
 
-    def resume(self) -> None:
+    def resume(self, changed: bool = True) -> None:
+        """``changed``: the job may have changed what the Pi is connected to."""
         with self._lock:
             self._paused = False
-            # a join/rescan just changed reality; re-arm the hysteresis timers
-            self._offline_since = self._online_since = None
+            if changed:                        # re-arm the hysteresis timers
+                self._offline_since = self._online_since = None
             self._told = None
 
     def set_ap_active(self, active: bool, reserved_iface: Optional[str] = None) -> None:

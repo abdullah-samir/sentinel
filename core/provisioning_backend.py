@@ -23,6 +23,7 @@ class JoinResult:
     rc: int                       # 0 == nmcli connect succeeded (associated)
     reason: str = ""              # human reason on failure
     profile: str = ""             # the NM profile name nmcli used/created
+    why: str = ""                 # what went wrong: password | gone | address, "" when unclear
 
 
 class NetworkBackend(ABC):
@@ -107,6 +108,39 @@ class NetworkBackend(ABC):
         disconnected before."""
         return False
 
+    # ── choosing the Wi-Fi by hand (core.wifi_choice) ──────────────────────────
+    def wifi_devices(self) -> Optional[list]:
+        """``[{"ifname", "state", "uuid", "name"}]`` of the Wi-Fi adapters, with
+        NetworkManager's word for the state and the connection each has or is getting, also a
+        hotspot. None when NetworkManager does not say."""
+        return []
+
+    def saved_wifi(self, ifname: str) -> Optional[list]:
+        """``[{"uuid", "ssid", "hidden", "key"}]``: every saved Wi-Fi network that ``ifname``
+        may join, the one used last first. ``key``: its kind of key, "" for an open network.
+        None when NetworkManager does not say."""
+        return []
+
+    def profiles(self) -> Optional[set]:
+        """The UUIDs of all saved connections; None when NetworkManager does not say."""
+        return set()
+
+    def forget(self, uuid: str) -> bool:
+        """Delete one saved connection. Callers delete ONLY what they have just created."""
+        return False
+
+    def heard(self, ifname: str) -> list:
+        """As :meth:`scan`, but only what is known already. Never scans."""
+        return []
+
+    def activate(self, uuid: str, ifname: str, timeout: int) -> JoinResult:
+        """Join a saved network and wait until it is up, link and address."""
+        return JoinResult(rc=1, reason="not supported")
+
+    def has_address(self, ifname: str) -> bool:
+        """Has the adapter an address that other devices can reach? True when unsure."""
+        return True
+
     def ap_clients(self, ifname: str) -> int:
         """How many devices are connected to the hotspot on ``ifname``. 0 when there is no way
         to tell, but 1 when there was no answer in time: nobody is thrown off for that."""
@@ -189,6 +223,10 @@ class MockBackend(NetworkBackend):
       - ``open_connections`` : map ifname -> set of connections to the internet.
       - ``sign_in_page`` / ``ssh_on`` / ``spare`` / ``known`` / ``clients`` / ``route`` /
         ``idle`` : the answers of the other optional questions.
+      - ``wifi`` : the Wi-Fi adapters, None for a NetworkManager that is silent. Their state
+        follows from ``client_links`` and from the AP on ``ap_on``.
+      - ``saved`` : what saved_wifi() returns; activate() gives the next of
+        ``activate_results`` (default: it works) and then puts the adapter on that network.
     """
     full: bool = True
     probe_ok: bool = True
@@ -214,6 +252,11 @@ class MockBackend(NetworkBackend):
     clients: int = 0
     route: str = ""
     idle: list = field(default_factory=list)
+    wifi: Optional[list] = field(default_factory=lambda: ["wlan0"])
+    saved: list = field(default_factory=list)
+    activate_results: list = field(default_factory=list)
+    address: bool = True
+    ap_on: str = ""
 
     def _log(self, name, *args):
         self.calls.append((name, *args))
@@ -279,6 +322,39 @@ class MockBackend(NetworkBackend):
         self._log("connect", uuid, ifname)
         return True
 
+    def wifi_devices(self) -> Optional[list]:
+        if self.wifi is None:
+            return None
+        return [{"ifname": i, "uuid": self.client_links.get(i, ""),
+                 "name": "sentinel-ap" if self.ap_active and i == self.ap_on else "",
+                 "state": "connected" if self.client_links.get(i)
+                 or self.ap_active and i == self.ap_on else "disconnected"} for i in self.wifi]
+
+    def saved_wifi(self, ifname: str) -> Optional[list]:
+        return None if self.wifi is None else [dict(n) for n in self.saved]
+
+    def profiles(self) -> Optional[set]:
+        return None if self.wifi is None else {n["uuid"] for n in self.saved}
+
+    def forget(self, uuid: str) -> bool:
+        self._log("forget", uuid)
+        self.saved = [n for n in self.saved if n["uuid"] != uuid]
+        self.client_links = {i: u for i, u in self.client_links.items() if u != uuid}
+        return True
+
+    def heard(self, ifname: str) -> list:
+        return list(self.scan_networks)
+
+    def activate(self, uuid: str, ifname: str, timeout: int) -> JoinResult:
+        self._log("activate", uuid, ifname, timeout)
+        res = self.activate_results.pop(0) if self.activate_results else JoinResult(rc=0)
+        if res.rc == 0:
+            self.client_links[ifname] = uuid
+        return res
+
+    def has_address(self, ifname: str) -> bool:
+        return self.address
+
     def ap_clients(self, ifname: str) -> int:
         return self.clients
 
@@ -298,7 +374,7 @@ class MockBackend(NetworkBackend):
         self._log("ap_up", settings.get("ap_ifname"))
         ok = self.ap_up_ok and settings.get("ap_ifname") not in self.ap_up_bad
         if ok:
-            self.ap_active = True
+            self.ap_active, self.ap_on = True, settings.get("ap_ifname")
         return ok
 
     def ap_down(self) -> bool:

@@ -111,6 +111,21 @@ def test_join_forwards_to_ipc_and_shows_switching(tmp_path):
                      "password": "hunter2secret", "hidden": True}]
 
 
+def test_the_setup_page_only_ever_joins_and_rescans(tmp_path):
+    """Anybody on the setup hotspot can reach it. The requests that change the network of a box
+    that is connected are for the dashboard and the front panel."""
+    sent = []
+    c, _ = _client(_cfg(tmp_path), sent)
+    more = {"action": "wifi_use", "uuid": "0a1b2c3d-1111-2222-3333-444455556666", "stay": "1"}
+    c.post("/join", data={"ssid": "Example Wi-Fi", "password": "plum-tea-otter", **more})
+    c.post("/rescan", data=more)
+    for path in ("/api/wifi", "/api/wifi/use", "/api/wifi/look", "/wifi_use", "/wifi"):
+        c.get(path, params=more, follow_redirects=False)
+        c.post(path, data=more, follow_redirects=False)
+    assert sent == [{"action": "join", "ssid": "Example Wi-Fi", "password": "plum-tea-otter",
+                     "hidden": False}, {"action": "rescan"}]
+
+
 def test_join_empty_ssid_redirects(tmp_path):
     cfg = _cfg(tmp_path)
     sent = []
