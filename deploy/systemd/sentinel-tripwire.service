@@ -1,0 +1,70 @@
+[Unit]
+# The Tripwire (deploy/TRIPWIRE.md): it listens for devices that search the network, and keeps
+# a few false doors open. Strangers talk to this program, so it is a service of its own with
+# hardly any rights: it sees its own code, the network, and one folder that it may write to.
+# While the switch on the page Tripwire is off it holds nothing open and only waits.
+Description=Sentinel Tripwire (who searches the network, and false doors)
+Documentation=file:/home/sentinel/sentinel/deploy/TRIPWIRE.md
+After=network.target
+
+[Service]
+Type=simple
+User=sentinel
+Group=sentinel
+WorkingDirectory=/home/sentinel/sentinel
+# No EnvironmentFile: the one of the dashboard holds secrets, and this needs none of them.
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=+/usr/bin/install -d -o sentinel -g sentinel /home/sentinel/sentinel/data/state/tripwire
+ExecStart=/home/sentinel/sentinel/venv/bin/python -m core.tripwire
+Restart=on-failure
+RestartSec=5
+# In memory: what is so at this moment, for the page and the front panel.
+RuntimeDirectory=sentinel-tripwire
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+
+# Ports below 1024, and hearing questions that are meant for everybody. Nothing else.
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_PACKET
+# It can talk to a home network only, never to the internet.
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16
+
+# Of the home folder it sees its code and its own notes: no results, no settings, no secrets.
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/sentinel/sentinel/core /home/sentinel/sentinel/venv
+BindPaths=/home/sentinel/sentinel/data/state/tripwire
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# Scans and the dashboard come first. Measured: 29 MB, and half a percent of one core at rest.
+Nice=5
+CPUWeight=50
+CPUQuota=40%
+MemoryMax=96M
+TasksMax=16
+LimitNOFILE=512
+
+[Install]
+WantedBy=multi-user.target

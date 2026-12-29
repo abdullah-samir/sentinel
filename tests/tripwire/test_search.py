@@ -1,9 +1,12 @@
 """Who searches? Invented sequences of questions, as devices of a home and scan programs ask
 them. deploy/TRIPWIRE.md shows the same table. Nothing here was recorded in a real home."""
+from pathlib import Path
+
 import pytest
 
 from core.tripwire import limits
 from core.tripwire.search import Search, Usual
+from core.tripwire.table import DOORS
 
 M, H, D = limits.MINUTE, limits.HOUR, limits.DAY
 
@@ -47,6 +50,18 @@ def run(sequence, router=False, **how):
 def test_which_sequences_are_a_search(name):
     sequence, router, wanted = SEQUENCES[name]
     assert bool(run(sequence, router)) == wanted
+
+
+def test_the_document_says_the_same():
+    text = (Path(__file__).parents[2] / "deploy" / "TRIPWIRE.md").read_text(encoding="utf-8")
+    for name, (_sequence, _router, wanted) in SEQUENCES.items():
+        assert f"| {name} | {'yes' if wanted else 'no'} |" in text
+    for (_within, any_), (_same, most) in zip(limits.ASKED, limits.ASKED_MOST):
+        assert f"| {any_} | {most} |" in text
+    for door in DOORS.values():
+        assert f"| {door.title} | {door.port} | " in text
+        row = text.split(f"| {door.title} |")[1].split("\n")[0]
+        assert row.endswith("| on |" if door.first else "| off |")
 
 
 def test_it_is_noticed_early_and_counted_from_its_beginning():
