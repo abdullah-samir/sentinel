@@ -419,14 +419,14 @@ def test_the_clock_of_the_waves_goes_on_whatever_the_board_and_the_pi_do(tmp_pat
     lab.run(20)
     signals = lab.engine.parts["motion"].signals
     off, last = [lab.steady - lab.signals.rows[-1].t], 0.0
-    for wait in (6, 20, 2, 5.2, 40):                       # after the short ones it has said no wave
+    for wait in (6, 20, 2, 3.9, 40):                       # after the short ones it has said no wave
         last = lab.signals.rows[-1].t
         lab.board.restart()
         lab.run(wait)
         if lab.signals.rows[-1].t > last:
             off.append(lab.steady - lab.signals.rows[-1].t)
     t = [r.t for r in lab.signals.rows]
-    assert len(off) == 3 and max(abs(a - off[0]) for a in off) < .3, off
+    assert len(off) == 4 and max(abs(a - off[0]) for a in off) < .3, off
     assert all(b > a - .3 for a, b in zip(t, t[1:])) and lab.board.uptime < 45_000
     assert t[-1] > 80 and signals._ahead > 40
 

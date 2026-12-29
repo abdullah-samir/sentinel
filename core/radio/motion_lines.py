@@ -336,6 +336,7 @@ class Lines:
         self.all = {k: x for k, x in self.all.items() if x.kind != "light"}
         for x in self.all.values():
             x.number = None
+            x.judge.again()
         self._by_number.clear()
         self._rows_of.clear()
         self.own = None

@@ -203,6 +203,13 @@ class Signals:
                 if k in lines and lines[k].counts and lines[k].share is not None
                 and not x["machine"]]
 
+    def learns(self, lines: Mapping[str, Line]) -> Optional[int]:
+        """In percent, while no line that counts is known well enough. None: that is not what is
+        missing, only waves."""
+        known = [x["learned"] for k, x in (self.said.get("lines") or {}).items()
+                 if k in lines and lines[k].counts and not x["machine"]]
+        return round(100 * max(known)) if known and max(known) < LEARNED else None
+
     @property
     def least(self) -> int:
         """So many people at least, by movement and breath together."""

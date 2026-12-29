@@ -105,6 +105,7 @@ class _Run:
     hour: maths.Hour = field(default_factory=maths.Hour)
     curve: Deque[Optional[float]] = field(default_factory=lambda: deque(maxlen=60))
     moved: Optional[float] = None                      # the last second with movement
+    told: float = -1e9                                 # ... and the last one that was measured
     past: Past = field(default_factory=Past)
     sure: Sure = field(default_factory=Sure)
     sky: Sky = field(default_factory=Sky)
@@ -754,6 +755,7 @@ class MotionPart(Part):
             if self.signals.moving:
                 level = max(level or 0.0, SURELY)
         moving = run.judge.second(level, 1.0, at_once=len(telling) < 3)
+        run.told = run.told if level is None else run.at
         # "Movement" stays for some calm seconds: the hour counts only those above the limit.
         moves = moving and level is not None and level > 1
         run.hour.second(None if level is None or moving is None else moves)
@@ -830,6 +832,10 @@ class MotionPart(Part):
             run.asked = run.missed = 0
             run.due.pop("waves", None)
             run.lines.numbers_anew()
+            if run.at - run.told <= SHORT_S:
+                run.judge.again()
+            else:
+                run.judge = maths.Judge()
             self.place.directions = self.place.directions.without_strangers()
             self._asked, self._waves_on = "", False
             log.warning("movement radar: the sensor board restarted after %.0f s, the radar goes on",
@@ -1206,9 +1212,9 @@ class MotionPart(Part):
         state = chain["state"]
         if state == "cannot" or run.now == "unsure" and state in words.NO_CHAIN:
             return (*words.NO_CHAIN[state], "warn")
-        if state in ("learns", "on") and any(
-                x.counts and x.chain and not x.chain.knows for x in run.lines.all.values()):
-            return words.LEARNING[0].format(n=min(99, chain["learned"])), words.LEARNING[1], "none"
+        learned = self.signals.learns(run.lines.all)
+        if state in ("learns", "on") and learned is not None:
+            return words.LEARNING[0].format(n=learned), words.LEARNING[1], "none"
         return headline, why, level
 
     def _least(self, run: _Run) -> int:
