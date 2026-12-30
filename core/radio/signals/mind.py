@@ -69,6 +69,7 @@ class Movement:
     sure: float = 0.0
     groups: List[List[str]] = field(default_factory=list)      # which lines belong to whom
     chance: float = 1.0                    # by which chance noise alone looks like all of this
+    board: Optional[float] = None          # ... like the lines of the board; None: there are no others
 
 
 @dataclass
@@ -118,6 +119,11 @@ class Watch:
     def fair(self, chance: float) -> float:
         """The chance as it is here."""
         return chance ** self.keeps
+
+
+def _evidence(by_chance: float) -> float:
+    """The number of zeros of it."""
+    return round(-math.log10(max(by_chance, 1e-99)), 1)
 
 
 def goes_on(s: Stream, hz: float, seconds: float) -> float:
@@ -187,7 +193,9 @@ class Mind:
                            "swing": [round(x, 3) for x in b.swing]} for b in breaths],
                 "movers": {"least": movement.least, "sure": round(movement.sure, 2),
                            "groups": movement.groups,
-                           "evidence": round(-math.log10(max(movement.chance, 1e-99)), 1)},
+                           "evidence": _evidence(movement.chance),
+                           **({} if movement.board is None else
+                              {"board": _evidence(movement.board)})},
                 "least": least, "why": why, "ask": self._ask(now, streams, movement, maybe),
                 "learned": round(max(learned, default=0.0), 2)}
 
@@ -211,8 +219,11 @@ class Mind:
         if not doubted:
             return said
         groups = [g for g in ([k for k in g if k not in doubted] for g in said.groups) if g]
+        board = said.board
+        if board is not None and not any(streams[k].wave == WAVE for g in groups for k in g):
+            board = 1.0
         return Movement(lines, min(said.least, len(groups)), said.sure if groups else 0.0, groups,
-                        said.chance if groups else 1.0)
+                        said.chance if groups else 1.0, board)
 
     def _watch(self, key: str) -> Watch:
         watch = self.watches[key] = Watch()

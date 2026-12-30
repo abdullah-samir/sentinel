@@ -51,7 +51,8 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence,
+                    Tuple)
 
 import numpy as np
 
@@ -621,6 +622,13 @@ def both(a: Moving, b: Moving) -> Moving:
                   less.speed or more.speed, a.machine or b.machine, a.period or b.period)
 
 
+def _by_chance(lines: Iterable[Moving], middle: Sequence[float]) -> float:
+    """How likely noise alone looks like this: one of the lines by itself, or all together."""
+    alone = min((m.chance for m in lines), default=1.0) * max(1, len(middle))
+    whole = chance(sum(middle) / math.sqrt(len(middle))) if middle else 1.0
+    return min(1.0, 2 * min(alone, whole))
+
+
 class Movers:
     """Two looks a second at all lines."""
 
@@ -679,7 +687,7 @@ class Movers:
         self.shelf.put(self.ident(key.split(TWICE)[0]), _thing(key, line.how), line.usual.put_by())
 
     def judge(self, now: float, seen: Mapping[str, Seen]) -> Movement:
-        out, middle, known = Movement(), [], set()
+        out, middle, known, board = Movement(), [], set(), []
         all_ = list(seen.values())
         for (key, s), *three in zip(seen.items(), *(looks(all_, x) for x in LOOKS)):
             line = self._lines.setdefault(key, _Line())
@@ -693,12 +701,14 @@ class Movers:
                 out.lines[name] = said
                 known.add(name)
                 middle.append(z)
-        alone = min((m.chance for m in out.lines.values()), default=1.0) * max(1, len(middle))
+                board += [z] if s.wave == WAVE else []
         self.whole = len(middle), sum(middle) / math.sqrt(len(middle)) if middle else 0.0
-        whole = chance(self.whole[1]) if middle else 1.0
-        by_chance = min(1.0, 2 * min(alone, whole))
+        by_chance = _by_chance(out.lines.values(), middle)
         self._decide(now, by_chance)
         out.chance = by_chance
+        if len(board) < len(middle):
+            out.board = _by_chance([out.lines[k] for k, s in seen.items() if k in out.lines
+                                    and s.wave == WAVE], board)
         if self._moving:
             self._sure = max(self._sure * .8, 1 - by_chance)
             out.least, out.sure = 1, self._sure
