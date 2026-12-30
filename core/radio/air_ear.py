@@ -4,7 +4,9 @@
 The two small radios of the board see that a channel is busy, not who it is. The adapter hears
 the frames themselves; from the first bytes of each (``core/ear.py``) come its sender, its length
 and its speed, and so its time on the air. Two things use that: *a closer look*, which a person
-starts beside the live picture, for five minutes at most, and a recording that wants it.
+starts beside the live picture, for five minutes at most, and a recording that wants it. The
+closer look works on 5 GHz as well, for an adapter that hears that channel: also with the stick
+that listens there all day, which is lent for it and goes back to its work afterwards.
 
 Devices of the own network are counted by name. All others are one number: their addresses are
 compared and forgotten, and of their access points only how many there are is kept.
@@ -21,6 +23,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
+from core import bands
 from core import ear                       # called as ear.tap: the tests put another one there
 from core.radio import adapter, air_words, protocol
 from core.radio.adapter import NoAdapter
@@ -48,6 +51,13 @@ def free_adapter(config, key: str) -> Tuple[bool, str]:
     """Could an adapter listen now, and if not, why? Runs programs: a job for a worker."""
     found = adapter.free(config, key)
     return found.ok, found.why
+
+
+def free_both(config, key: str, far: Optional[int]) -> Tuple[Tuple[bool, str],
+                                                             Optional[Tuple[bool, str]]]:
+    """The same for 2.4 GHz and for this channel on 5 GHz, None without one."""
+    found = adapter.free(config, key, (far,)) if far else None
+    return free_adapter(config, key), found and (found.ok, found.why)
 
 
 class Heard:
@@ -191,6 +201,7 @@ class Near:
     def __init__(self, box, key: str) -> None:
         self.box, self.key = box, key
         self.free: Optional[Tuple[bool, str]] = None   # None: not looked yet
+        self.free_far: Optional[Tuple[bool, str]] = None    # on the own channel on 5 GHz
         self._free_due = 0.0
         self._look: Optional[_Look] = None
         self._beside: Optional[Beside] = None
@@ -200,14 +211,17 @@ class Near:
 
     # --- a person ----------------------------------------------------------------
     def begin(self, channel: Any) -> Answer:
-        if type(channel) is not int or not 1 <= channel <= 13:
-            return Answer(False, air_words.NO_CHANNEL)
+        if not bands.valid(channel) or channel == 14:
+            return Answer(False, air_words.NO_SUCH)
         if self.box.scanning():
             return Answer(False, air_words.NEAR["scan"])
         if self._beside and self._beside.channel != channel:
             return Answer(False, air_words.near_recording(self._beside.channel))
-        if self.free and not self.free[0]:
-            return Answer(False, self.free[1])
+        # for another channel on 5 GHz nobody has looked yet: the adapter itself tells it then
+        free = self.free if bands.band(channel) == "2.4" else \
+            self.free_far if channel == self._far() else None
+        if free and not free[0]:
+            return Answer(False, free[1])
         if self._look is None or self._look.channel != channel:
             self._look = _Look(channel, self.box.now(), self.box.mono() + LONGEST)
             self._look.flow.begin(self.box.mono())
@@ -224,6 +238,10 @@ class Near:
             if why:
                 self._said = (self.box.mono() + TOLD, why)
             self._let_go()
+
+    def _far(self) -> Optional[int]:
+        """The channel of the own network on 5 GHz."""
+        return next(iter(self.box.home().channels("5")), None)
 
     @property
     def looking(self) -> bool:
@@ -258,13 +276,14 @@ class Near:
         elif self._look and mono >= self._look.until:
             self.end(air_words.NEAR["long"])
         if watched and mono >= self._free_due and not self.box.scanning() and self.box.job(
-                "air-adapter", partial(free_adapter, self.box.config, self.key), self._looked):
+                "air-adapter", partial(free_both, self.box.config, self.key, self._far()),
+                self._looked):
             self._free_due = mono + FREE_EVERY
         self._hand_out(mono)
         self._keep(mono)
 
     def _looked(self, result: Any, error: Optional[Exception]) -> None:
-        self.free = None if error else result
+        self.free, self.free_far = (None, None) if error else result
 
     def _wanted(self) -> Optional[int]:
         if self._beside and not self._beside.why:
@@ -311,7 +330,11 @@ class Near:
         if heard.over:                                 # as it was meant to be; the next turn
             return                                     # begins again on another channel
         if isinstance(error, NoAdapter):
-            self.free, self._free_due = (False, str(error)), self.box.mono() + FREE_EVERY
+            self._free_due = self.box.mono() + FREE_EVERY
+            if bands.band(heard.channel) == "2.4":
+                self.free = False, str(error)
+            elif heard.channel == self._far():
+                self.free_far = False, str(error)
             self._fail(str(error))
         elif error is not None:
             log.warning("radio: the live picture cannot listen with the adapter: %s", error)
@@ -345,9 +368,10 @@ class Near:
     def view(self, now: float) -> Dict[str, Any]:
         mono = self.box.mono()
         until, why = self._said
-        free, blocked = self.free or (False, "")
+        (free, blocked), (far, none) = self.free or (False, ""), self.free_far or (False, "")
         return {"closer": self._shown(mono) if self._look else None,
-                "adapter": {"free": free, "why": why if mono < until else blocked}}
+                "adapter": {"free": free, "why": why if mono < until else blocked},
+                "far": {"channel": self._far(), "free": far, "why": none}}
 
     def _shown(self, mono: float) -> Dict[str, Any]:
         """The shares of the last ten seconds."""

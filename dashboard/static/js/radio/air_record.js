@@ -32,24 +32,37 @@
   function chosen() { return W.channelOf(W.read(W.remembered("show")), channel()) > 0; }
   function adapter() { return now.adapter && typeof now.adapter === "object" ? now.adapter : { free: false, why: "" }; }
 
+  /* the own network on 5 GHz: the pictures end at 2.4 GHz, an adapter that hears it does not */
+  function far() {
+    var f = now.far && typeof now.far === "object" ? now.far : {}, ch = D.count(f.channel);
+    return { channel: ch !== null && ch > 14 ? ch : 0, free: f.free === true, why: typeof f.why === "string" ? f.why : "" };
+  }
+  function named(ch) { return ch > 14 ? ch + " (5\u00a0GHz)" : String(ch); }
+
   /* --- the closer look ---------------------------------------------------------------- */
   function closer() { return now.closer && typeof now.closer === "object" ? now.closer : null; }
   function flow() { return closer() && quick && D.isFlow(quick.closer) ? quick.closer : null; }
   function value(i) { return function (row) { return Array.isArray(row) ? D.count(row[i]) : null; }; }
   function paintCloser() {
-    var c = closer(), ch = c ? c.channel : channel(), can = adapter();
-    show(at.closer, !!c || chosen());
+    var c = closer(), can = adapter(), five = far(), one = chosen();
+    var ch = c ? c.channel : one || !five.free ? channel() : five.channel;
+    show(at.closer, !!c || one || five.free && !!five.channel);
     if (at.closer.hidden) return;
-    R.text(at.on, ch ? "Wi-Fi channel " + ch : "this channel");
+    R.text(at.on, ch ? "Wi-Fi channel " + named(ch) : "this channel");
     if (at.closerstart) {
-      R.text(at.closerstart, ch ? "Listen closely on channel " + ch : "Listen closely");
-      show(at.closerstart, !c); show(at.closerstop, !!c);
+      R.text(at.closerstart, ch ? "Listen closely on channel " + named(ch) : "Listen closely");
+      show(at.closerstart, !c && one); show(at.closerstop, !!c);
       at.closerstart.disabled = busy || !can.free || !ch;
+      R.text(at.closerfar, "Listen closely on channel " + named(five.channel));
+      show(at.closerfar, !c && !!five.channel);
+      at.closerfar.disabled = busy || !five.free;
       R.text(at.closerleft, c && D.count(c.left) !== null ? clock(c.left) + " left" : "");
     }
     /* why it is not possible, or why the last one ended */
     R.text(at.closerwhy, can.why || (can.free || R.readonly ? "" : "The box is looking whether the adapter can be used."));
     show(at.closerwhy, !c && !!at.closerwhy.textContent);
+    R.text(at.closerfarwhy, five.channel && !five.free ? five.why : "");
+    show(at.closerfarwhy, !c && !!at.closerfarwhy.textContent && at.closerfarwhy.textContent !== at.closerwhy.textContent);
     show(at.closernow, !!c);
     if (!c) return;
     paintWho(c);
@@ -203,6 +216,7 @@
       R.each(at.list.querySelectorAll("li"), function (li) { at.list.removeChild(li); });
       if (!at.begin) return;
       at.closerstart.addEventListener("click", function () { ask("closer", { channel: channel() }); });
+      at.closerfar.addEventListener("click", function () { ask("closer", { channel: far().channel }); });
       at.closerstop.addEventListener("click", function () { ask("closer_stop", {}); });
       at.quick.addEventListener("click", function () {
         if (now.recording) ask("record_stop", {}); else ask("record", { minutes: 1, adapter: false, channel: null, name: "" });
