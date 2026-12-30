@@ -440,6 +440,27 @@ def test_ok_goes_to_the_next_choice_and_a_read_only_panel_has_no_such_row(panel)
     assert "lines" not in [b.name for b in blocks(shown("still", readonly=True))]
 
 
+def two_bands() -> dict:
+    return {"of": "both", "five": {"there": True}, "lines": {"2.4": 6, "5": 3}}
+
+
+def test_the_row_for_the_bands_is_only_there_with_an_ear_for_5_ghz(panel):
+    def row(**more):
+        view = running("still", bands={**two_bands(), **more})
+        m = model(fakes.MODEL, view, pulse("still", 9))
+        assert not [x for b in blocks(m) for x in wrong(b)]
+        return [texts(b) for b in blocks(m) if b.name == "bands"]
+    assert row() == ["Bands both 6 on 2.4, 3 on 5"] and row(of="5") == ["Bands 5 GHz 6 on 2.4, 3 on 5"]
+    assert row(five={"there": False}) == row(five=7) == []
+    assert row(of=[], lines="x") == ["Bands 0 on 2.4, 0 on 5"]
+    shows(panel, "bands")
+    to(panel, "bands")
+    panel.tap("ok")
+    assert "One moment" in on_screen(panel)
+    panel.finish_jobs()
+    assert panel.asked == [("motion", "bands", {"next": True}, "panel")]
+
+
 def test_who_is_not_watched_is_not_on_the_small_sonar():
     view = running("still", map={"points": [
         {"key": k, "kind": "fixed", "x": .4, "y": .4, "on": True, **more}

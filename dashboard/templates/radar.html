@@ -57,6 +57,7 @@
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
              "carried": "It seems to be carried.", "unknown": "Its direction is not known.",
              "rate": "{n} waves a second.", "rate_1": "About one wave a second."},
+  "bands": {"line": "1 line on {b}", "lines": "{n} lines on {b}", "name": {"2.4": "2.4 GHz", "5": "5 GHz"}},
   "choice": {"hand": "{n} left out by hand.", "only": "Watch only these ({n})", "hide": "Hide the others", "show": "Show the others"},
   "rest": "The radar is off", "exact": "Not done yet.",
   "sure": {"moving": "{n} of {of} lines tremble", "together": "Only all {of} lines together show it, none by itself", "still": "All {of} lines are calm", "one": "The only line is calm", "none": "No line is measured now",
@@ -89,7 +90,7 @@
            "percent": "{n} %, estimated", "quiet": "No movement, so no percentage for it", "simple": "Only the simple measure of the board shows it, so no percentage", "says": "from here on: movement", "noise": "like noise", "clear": "not like noise at all"},
   "unturned": "The rings are true, the directions are not known yet.",
   "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
-  "list": {"kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network"},
+  "list": {"band": {"2.4": "2.4 GHz", "5": "5 GHz"}, "kind": {"router": "access point", "fixed": "stands still", "phone": "phone, tablet or laptop", "light": "Another network"},
            "ring": {"1": "near", "2": "middle", "3": "far"},
            "device": {"off": "left out", "out": "not watched", "waits": "waits for its turn", "carried": "being carried"},
            "devices": "All devices ({n})", "off": "Leave out", "use": "Use again", "pick": "Choose", "picked": "Chosen", "more": " and {n} more",
@@ -160,12 +161,17 @@
 
 <div class="rd-view" data-mo="view">
   {# --- which lines count (js/radar/choose.js) ---------------------------------------------- #}
+  {% set b = v.bands if v.bands is mapping else {} %}{% set five = b.five if b.five is mapping else {} %}{% set on = b.lines if b.lines is mapping else {} %}
   {% set hand = count(w.hand) | int %}{% set part = count(w.on) | int < count(w.of) | int %}
   <div class="rd-choice{{ ' is-part' if part }}{{ ' is-only' if w.only is true }}" data-mo="choice"{{ " hidden" if not w }}>
     <span class="rd-rings" data-mo="rings" role="group" aria-label="Which rings are watched">
       {%- for name in ("Near", "Middle", "Far") %}<button type="button" class="rd-tab" data-ring="{{ loop.index }}" aria-pressed="{{ "true" if w.only is not true and w.rings is sequence and loop.index in w.rings else "false" }}" disabled>{{ name }}</button>{% endfor -%}
     </span>
     <button type="button" class="btn sm" data-mo="choose" aria-pressed="false" disabled>Choose lines</button>
+    {# which bands count: only where there is an ear for 5 GHz, or one was chosen (also choose.js) #}
+    <span class="rd-rings rd-bands" data-mo="bands" role="group" aria-label="Which bands count"{{ " hidden" if not (five.there is true or b.of in ("2.4", "5")) }}>
+      {%- for of, name in (("both", "Both"), ("2.4", "2.4 GHz"), ("5", "5 GHz")) %}<button type="button" class="rd-tab" data-band="{{ of }}" aria-pressed="{{ "true" if b.of == of else "false" }}" disabled>{{ name }}</button>{% endfor -%}
+    </span>
     <p class="rd-watching"><b data-mo="watching" aria-live="polite">{{ w.say if w.say is string }}</b> <span>Near and far are strength, not metres.</span></p>
     <span class="rd-hand" data-mo="hand"{{ " hidden" if not hand }}><span data-mo="hand-words">{{ words.choice.hand | replace("{n}", hand) if hand }}</span> <button type="button" class="btn sm" data-mo="hand-go" disabled>Use them again</button></span>
     <button type="button" class="btn sm" data-mo="others"{{ " hidden" if not part }} disabled>{{ words.choice.hide }}</button>
@@ -257,6 +263,9 @@
       <dt data-mo="sure-name" hidden>How sure</dt><dd data-mo="sure" hidden></dd>
       <dt data-mo="still-name"{{ " hidden" if not (v.still_say is string and v.still_say) }}>Keeps still</dt><dd data-mo="still"{{ " hidden" if not (v.still_say is string and v.still_say) }}>{{ v.still_say if v.still_say is string }}</dd>
       <dt data-mo="breath-name" hidden>Breathing</dt><dd data-mo="breath" hidden><svg class="rd-breath" viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="The measured swing of the last 20 seconds"><path data-mo="swing"/></svg></dd>
+      <dt data-mo="bands-name"{{ " hidden" if not on }}>Bands</dt><dd data-mo="bands-say"{{ " hidden" if not on }}>
+        {%- set told = [] %}{% for k, name in words.bands.name.items() if count(on[k]) | int %}{% set _ = told.append((words.bands.line if on[k] == 1 else words.bands.lines) | replace("{n}", on[k]) | replace("{b}", name)) %}{% endfor %}
+        {{- told | join(", ") }}{{ "." if told }}{% for x in (five.say, b.say) if x is string and x %} {{ x }}{% endfor %}</dd>
       <dt>Who helps</dt><dd><span data-mo="who">
         {%- set found, using, waits = count(v.found) | int, count(v.using) | int, count(v.waits) | int %}
         {%- if found %}{{ words.who_1 if found == 1 else words.who | replace("{using}", using) | replace("{found}", found) }}{{ words.who_wait | replace("{n}", waits) if waits }}{% else %}{{ words.who_none | replace("{to}", to) }}{% endif %}</span>
@@ -322,7 +331,7 @@
 
 <div class="rd-legend">
   <p class="mo-key" data-mo="key" hidden>
-      <span><i class="k-box"></i>this box</span><span><i class="k-moves"></i>movement</span><span><i class="k-router"></i>access point</span><span><i class="k-fixed"></i>device</span><span><i class="k-phone"></i>phone</span><span><i class="k-open"></i>direction not known</span><span><i class="k-light"></i>another network</span>
+      <span><i class="k-box"></i>this box</span><span><i class="k-moves"></i>movement</span><span><i class="k-router"></i>access point</span><span><i class="k-fixed"></i>device</span><span><i class="k-phone"></i>phone</span><span><i class="k-open"></i>direction not known</span><span><i class="k-light"></i>another network</span><span data-mo="key-five" hidden><i class="k-five"></i>line on 5 GHz</span>
     <span data-mo="key-hot" hidden><i class="k-hot"></i>busy in the last hour</span>
     </p>
   <p class="mo-say mo-caption" data-mo="caption"></p>
@@ -360,7 +369,7 @@
   <summary>How it calculates<span>The signal processing of one line, live</span></summary>
   <p class="rd-line"><label for="calc-line">The line to</label> <select id="calc-line" data-mo="calc-line"></select><span>Everything here is measured at this moment.</span></p>
   <ol class="rd-steps">
-    {{ step(1, "What the board measures", "A Wi-Fi channel is 52 narrow slices. Each row is one wave: how strong every slice arrives, and where in its swing it is. The phase looks wild, because the clocks of two radios are never the same.") }}
+    {{ step(1, "What is measured", "A Wi-Fi channel is 52 narrow slices. Each row is one wave: how strong every slice arrives, and where in its swing it is. The phase looks wild, because the clocks of two radios are never the same.") }}
     {{ step(2, "Cleaned", "The same waves without the changes that the radios themselves make, compared with the quiet room. Dark: as always. Blue and orange: less and more than usual.") }}
     {{ step(3, "Against its own noise", "How much the last seconds changed, counted in the noise of this very line. The box learns that noise here, all by itself. Above the dashed limit it is movement.") }}
     {{ step(4, "Alike in time", "Noise forgets at once, a body moves smoothly: so two waves shortly after each other are alike. The quicker this curve falls, the quicker the movement.") }}
@@ -383,6 +392,7 @@
 <details class="rd-lane" data-mo="exact" id="exact">
   <summary>How exact is it?<span>What is known about each thing it says, and how that was tried</span></summary>
   <p class="mo-say rd-marks">{% for k in ("board", "others", "simulated") %}<span class="rd-proof is-{{ k }}">{{ proof[k] }}</span> {{ {"board": "tried on this box", "others": "recordings that others made with the same radio chip", "simulated": "tried with invented rooms and people, so it may be worse here"}[k] }}{{ ". " if loop.last else "; " }}{% endfor %}</p>
+  <p class="mo-say">{{ exact.MEASURED_ON }}</p>
   <table class="rd-exact">
     <thead><tr><th>It says</th><th>How often it is right</th><th>How that was tried</th><th>What makes it wrong</th></tr></thead>
     <tbody>

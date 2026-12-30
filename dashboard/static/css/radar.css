@@ -16,7 +16,7 @@
 .rd-view>*{min-width:0} .rd-choice{grid-area:1/1/2/3} .rd-picture{grid-area:2/1/4/2} .rd-side{grid-area:2/2;display:flex;flex-direction:column;gap:16px} .rd-what{grid-area:3/2/5/3} .rd-time{grid-area:4/1}
 /* which lines count */
 .rd-choice{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:42px} .rd-choice .btn{flex:none} .rd-choice [data-mo=choose][aria-pressed=true]{border-color:var(--cyan);color:var(--cyan-2)}
-.rd-rings{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:var(--surface-1);border:1px solid var(--border)} .rd-rings .rd-tab[aria-pressed=false]{color:var(--muted);text-decoration:line-through} .is-only .rd-rings .rd-tab{text-decoration:none!important}
+.rd-rings{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-pill);background:var(--surface-1);border:1px solid var(--border)} .rd-rings:not(.rd-bands) .rd-tab[aria-pressed=false]{color:var(--muted);text-decoration:line-through} .is-only .rd-rings .rd-tab{text-decoration:none!important}
 .rd-watching{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;margin:0 auto 0 4px;font-size:12.5px;color:var(--muted)} .rd-watching b{font-size:14px;font-weight:600;color:var(--ink-dim);font-variant-numeric:tabular-nums} .is-part .rd-watching b{color:var(--cyan-2)}
 @media (min-width:701px){.rd-choice:has(.rd-hand:not([hidden])) .rd-watching span{display:none}}
 .rd-hand{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-dim)}
@@ -113,7 +113,7 @@
 .mo-key{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;font-size:12.5px;color:var(--ink-dim)} .mo-key span{display:inline-flex;align-items:center;gap:7px}
 .mo-key i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ink-dim)} .mo-key .k-box{background:var(--cyan)} .mo-key .k-moves{width:14px;height:14px;background:radial-gradient(circle,var(--moves),transparent 70%)}
 .mo-key .k-router{border-radius:1px;background:var(--warn);transform:rotate(45deg)} .mo-key .k-phone{width:7px;height:12px;border-radius:1px;background:var(--violet)} .mo-key .k-light{width:4px;height:4px} .mo-key .k-hot{width:14px;height:14px;background:radial-gradient(circle,#FB923C,transparent 72%)}
-.mo-key .k-gap{width:12px;height:12px;border-radius:2px;background:rgb(49,66,95)} .mo-key .k-open{background:none;border:1.6px solid var(--ink-dim)}
+.mo-key .k-five{width:20px;height:0;border-radius:0;background:none;border-top:2px dashed var(--ink-dim)} .mo-key .k-gap{width:12px;height:12px;border-radius:2px;background:rgb(49,66,95)} .mo-key .k-open{background:none;border:1.6px solid var(--ink-dim)}
 .mo-which{display:inline-flex;flex-wrap:wrap;gap:6px;margin-top:6px} .rd-legend .mo-say{font-size:13px;color:var(--muted)}
 
 /* --- large, for a projector: the picture and the word ------------------------------------------------------ */

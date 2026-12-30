@@ -94,6 +94,20 @@ RUNS["chosen"] = running("still", watch=watch(on=2, only=True, chosen=2, hand=1,
 RUNS["none left"] = {**running("unsure", watch=watch((), 0, none="Choose at least one.")), "headline": "No line is left", "why": "Choose at least one."}
 RUNS["without one"] = running("still", watch=watch(on=3, hand=1, quiet="Quiet on the 3 lines you watch"))
 RUNS["disturbed"] = running("unsure", disturbed="Something loud is on the air, perhaps a microwave oven.")
+HEARS = "On 5 GHz it listens on channel 36: 30 measurements a second."
+
+
+def bands(of="both", low=3, high=1, there=True, say="", hears=HEARS):
+    """How many lines each band has, and how the ear for 5 GHz is."""
+    five = {"there": there, "state": "on" if there else "waits", "channel": 36, "a_second": 30, "say": hears}
+    return {"of": of, "say": say, "five": five, "lines": {"2.4": low, "5": high}, "measured": {}}
+
+
+FIVE = [{**p, "band": "5" if p["key"] == "d1" else "2.4"} for p in POINTS]
+RUNS["both bands"] = running("still", bands=bands(), map={"points": FIVE})
+RUNS["only 5 GHz"] = running("moving", bands=bands("5", 0, 1), map={"points": FIVE[1:2]})
+RUNS["2.4 GHz disturbed"] = running("still", bands=bands(say="2.4 GHz is disturbed now, so only the lines on 5 GHz count."))
+RUNS["no ear for 5 GHz"] = running("still", bands=bands(low=4, high=0, there=False, hears="Measuring on 5 GHz is not installed."))
 WAITS = {"returns": returns(), "broken": returns(True)}                 # it goes on by itself
 AGAIN = {"off": off(), **WAITS}
 NO_BUTTON = {
@@ -223,7 +237,8 @@ def test_the_buttons_of_each_state_are_grey_until_the_script_runs(section):
                       "Use the old simple measure as a backup: off": True,
                       **{b: True for b in ("Near", "Middle", "Far", "Choose lines")},
                       **({"Hide the others": True} if RUNS[n]["watch"]["on"] < 4 else {}), **({"Use them again": True} if RUNS[n]["watch"]["hand"] else {}),
-                      **({} if RUNS[n]["watch"]["every"] else {"All lines again": True})}
+                      **({} if RUNS[n]["watch"]["every"] else {"All lines again": True}),
+                      **({b: True for b in ("Both", "2.4 GHz", "5 GHz")} if "bands" in RUNS[n] and RUNS[n]["bands"]["five"]["there"] else {})}
                  for n in RUNS}}
     assert {name: buttons(section(v)[0]) for name, v in VIEWS.items()} == wanted
 
@@ -679,6 +694,32 @@ def test_the_three_switches_ask_for_the_rings_and_say_how_many_lines_count(secti
                        "hand": "1 left out by hand."}, "the rings say nothing while single lines are chosen"
     assert out[11:14] == ['{"rings":[1],"only":[]}', '{"hand":[]}', "Show the others"]
     assert out[14:] == [["No line is left", "nothing is watched now", False], "No line is watched now.", "Choose at least one."]
+
+
+def test_the_page_says_how_many_lines_each_band_has_and_how_5_ghz_is_heard(section):
+    def says(name):
+        page = section(RUNS[name])[0]
+        [said], [switch] = find(page, mo="bands-say"), find(page, mo="bands")
+        return None if "hidden" in said[1] else " ".join(text(said).split()), "hidden" not in switch[1]
+    assert says("both bands") == ("3 lines on 2.4 GHz, 1 line on 5 GHz. " + HEARS, True)
+    assert says("only 5 GHz") == ("1 line on 5 GHz. " + HEARS, True)
+    assert says("2.4 GHz disturbed")[0].endswith("so only the lines on 5 GHz count.")
+    assert says("no ear for 5 GHz") == ("4 lines on 2.4 GHz. Measuring on 5 GHz is not installed.", False)
+    assert says("still") == (None, False), "an older answer of the box"
+
+
+@needs_node
+def test_the_switch_for_the_bands_and_every_line_says_its_band_in_words(section):
+    out = in_browser(BAR + """
+      const on = () => at("bands").hidden ? null : at("bands").children.map(b => b.attrs["aria-pressed"] === "true" ? 1 : 0).join("");
+      live(D.none); out.push(on()); live(D.both); out.push(on()); at("list").open = true; at("list").send("toggle");
+      out.push(at("devices").children.map(li => li.children[1].textContent));
+      const five = at("bands").children[2]; five.click(); out.push(asked.at(-1), five.disabled); reply({ ok: true, words: "" }); await settle(); out.push(five.disabled);
+      live(D.only); out.push(on()); return out;""", page=section(RUNS["still"])[1],
+                     none=RUNS["no ear for 5 GHz"], both=RUNS["both bands"], only=RUNS["only 5 GHz"])
+    assert out[:2] == [None, "100"] and out[4:] == [True, False, "001"]
+    assert out[2][0].startswith("access point, middle, 2.4 GHz") and out[2][1].startswith("stands still, middle, 5 GHz")
+    assert out[3] == ["/api/radio/motion/bands", '{"of":"5"}']
 
 
 @needs_node

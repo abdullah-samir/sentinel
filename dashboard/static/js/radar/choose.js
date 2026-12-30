@@ -1,13 +1,13 @@
 /* Sentinel - © 2026 Abdullah Samir. All rights reserved.
    Which lines the page Radar watches: the switches Near, Middle and Far above the picture, "Choose
-   lines", and what stands there while not all count. The box keeps the choice; here it is only shown and
+   lines", which bands count, and what stands there while not all count. The box keeps the choice; here it is only shown and
    asked for. While somebody chooses, a tap on a device in the picture (show.js) or in the list (list.js)
    arrives here as "pick", and both hear of every change as "choosing". */
 (function () {
   "use strict";
   var R = window.Radio, RUNS = ["begins", "still", "moving", "unsure", "paused"], FAINT = "sentinel_radar_faint";
   if (!R) return;
-  var el, f = {}, words, v = {}, picks = null, faint = true;           /* picks: {key: true}, null: nobody chooses now */
+  var el, f = {}, words, bandWords, v = {}, picks = null, faint = true;           /* picks: {key: true}, null: nobody chooses now */
 
   function show(e, yes) { if (e.hidden === !!yes) e.hidden = !yes; }
   function count(x) { return typeof x === "number" && x % 1 === 0 && x > 0 && x < 10000 ? x : 0; }
@@ -15,6 +15,18 @@
   function there() {                             /* who can be chosen: not who was left out by hand */
     var all = v.map && Array.isArray(v.map.points) ? v.map.points : [];
     return all.filter(function (p) { return p && typeof p === "object" && p.on !== false; });
+  }
+  /* How many lines each band has, how the ear for 5 GHz is, and the switch where there is such an ear */
+  function bands() {
+    var b = v.bands && typeof v.bands === "object" ? v.bands : {}, five = b.five || {}, on = b.lines || {}, told, B = bandWords;
+    told = ["2.4", "5"].filter(function (k) { return count(on[k]); }).map(function (k) { return (on[k] === 1 ? B.line : B.lines).replace("{n}", on[k]).replace("{b}", B.name[k]); });
+    told = [told.length ? told.join(", ") + "." : "", five.say, b.say].filter(function (x) { return typeof x === "string" && x; }).join(" ");
+    show(f["bands-name"], told && watch()); show(f["bands-say"], told && watch()); R.text(f["bands-say"], told);
+    show(f.bands, five.there === true || b.of === "2.4" || b.of === "5");
+    R.each(f.bands.children, function (x) {
+      var is = String(x.dataset.band === b.of);
+      if (x.getAttribute("aria-pressed") !== is) x.setAttribute("aria-pressed", is);
+    });
   }
   function chosen() { return there().map(function (p) { return String(p.key); }).filter(function (k) { return picks && picks[k]; }); }
 
@@ -24,6 +36,7 @@
       f.simple.setAttribute("aria-pressed", String(v.simple)); R.text(f["simple-is"], v.simple ? "on" : "off");
     }
     show(f.choice, w); show(f.pickbar, w && picks); show(f["simple-row"], RUNS.indexOf(v.now) >= 0);
+    bands();
     if (!w) return;
     part = count(w.on) < count(w.of);
     R.each(f.rings.children, function (b) {
@@ -62,10 +75,14 @@
       el = section;
       R.each(el.querySelectorAll("[data-mo]"), function (e) { f[e.dataset.mo] = e; });
       if (!f.choice) { el = null; return; }
-      words = JSON.parse(f.top.dataset.words).choice;
+      words = JSON.parse(f.top.dataset.words); bandWords = words.bands; words = words.choice;
       try { faint = localStorage.getItem(FAINT) !== "0"; } catch (e) { /* then they are shown */ }
       R.each([f.choose, f.others, f.all, f["hand-go"]], function (b) { b.disabled = false; });
       R.each(f.rings.children, function (b) { b.disabled = false; b.addEventListener("click", function () { ring(b); }); });
+      R.each(f.bands.children, function (b) {
+        b.disabled = false;
+        b.addEventListener("click", function () { b.disabled = true; R.ask("motion", "bands", { of: b.dataset.band }).then(function () { b.disabled = false; }); });
+      });
       f.choose.addEventListener("click", function () { if (picks) end(); else begin(); });
       f.all.addEventListener("click", function () { ask(f.all, { rings: [1, 2, 3], only: [] }); });
       f["hand-go"].addEventListener("click", function () { ask(f["hand-go"], { hand: [] }); });

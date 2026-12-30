@@ -165,13 +165,14 @@ ABOUT: Dict[str, About] = {
         "Shows where something moves around the box, by the radio waves of all devices near it. It "
         "is an experiment.",
         "Waves reach the box directly and over walls and people. When somebody moves, this mix changes. "
-        "The board measures that for every device on its channel, and where lines become restless, "
-        "something moves. A chest that breathes bends them, too, a little: so somebody who keeps still "
-        "can be found. The Pi asks the devices for small answers, so that they speak often enough. "
-        "Every limit comes from the noise measured here. No camera, no microphone.",
+        "The board measures that for every device on its channel, the Pi's own Wi-Fi on 5 GHz where "
+        "that is installed. Where lines become restless, something moves. Breathing bends them a "
+        "little, too: so who keeps still can be found. The Pi asks the devices for small answers, so "
+        "that they speak often enough. Every limit comes from the noise here. No camera, no microphone.",
         ("ESP32-S3 board with the big antenna, which measures the waves",
          f"{ADDITION}; the newer one hears all devices, the older one only the router",
-         "Pi's own Wi-Fi on 2.4 GHz, to ask the devices",
+         "Pi's own Wi-Fi, to ask the devices, or to measure on 5 GHz while another adapter has the "
+         "connection",
          "USB Wi-Fi adapter when it is free, as a second opinion",
          "Two nRF24L01+ radios, which tell a microwave oven from a movement",
          "A phone with this page open, for its compass and steps"),
@@ -181,7 +182,8 @@ ABOUT: Dict[str, About] = {
          "picture knows left and right.",
          "Watch only a part of the place if you want: switch Near, Middle or Far off, or press "
          "\"Choose lines\" and tap the devices. One that does not count is neither asked nor shown as "
-         "movement, and its pings go to the others.",
+         "movement, and its pings go to the others. With an ear for 5 GHz there is a switch for the "
+         "bands, too: both, or one of them.",
          "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
          "beside a line for one to two minutes: perhaps it finds your breath.",
          "Press \"Test it\" to see how often it is right here: the box says what to do, a minute or "
@@ -192,6 +194,7 @@ ABOUT: Dict[str, About] = {
          "Tell the people there that it is on. It stays on until you switch it off."),
         "The cloud is where waves change, not a person, and whoever walks is often on another side of "
         "the box. Who keeps still is found only now and then, and two who walk look like one. A "
-        "pet counts too, and a fan until it is known. It is no alarm system.",
+        "pet counts too, and a fan until it is known. How often it is right was measured on 2.4 GHz "
+        "only, for 5 GHz there are no figures yet. It is no alarm system.",
         ""),
 }
