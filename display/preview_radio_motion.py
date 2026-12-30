@@ -171,6 +171,12 @@ def turns(step: str, angle: float = 0.0, left: int = 0, say: str = "") -> tuple:
             {**pulse("still", 40, 200), "round": quick})
 
 
+def rooms(walk: Optional[dict] = None) -> dict:
+    """Somebody has walked through the rooms (``walk``: he does it now)."""
+    said = "Rooms: right in 31 of 45 looks, by chance 15."
+    return {"proof": {"ok": True, "short": said}, "walk": walk}
+
+
 BREATH = [{"key": "d1", "keys": ["d1"], "rate": 14.6, "sure": .97, "swing": [0.0] * 80}]
 
 # name: the view and the quick values. The tests go through all of them.
@@ -197,6 +203,9 @@ STATES = {
         "step": "choose", "what": "", "next": "walk", "total": [16, 20], "say": "Right in 10 of 10 in "
         "the empty room, in 6 of 10 while somebody kept still.",
         "done": [["alone", 10, 10], ["still", 6, 10]]}), pulse("still", 40, 60)),
+    "room": (running("moving", where="Kitchen, likely, or Living room.", rooms=rooms()),
+             pulse("moving", 12, 0, True)),
+    "walk": (running("moving", rooms=rooms({"in": "Kitchen"})), pulse("moving", 12, 0, True)),
     "part": (running("still", watch=watch([1, 2], 6, quiet="Quiet on the 6 lines you watch"),
                      map=only(6), found=8, using=6),
              pulse("still", 40, 200)),

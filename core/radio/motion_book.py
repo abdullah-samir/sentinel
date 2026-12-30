@@ -54,7 +54,7 @@ VERSION = 1
 MOST = 50                                  # stretches that are kept
 DAY = 86_400
 LONGEST = DAY                              # seconds of one
-NAME_MAX = 40                              # letters
+NAME_MAX, ROOM_MAX = 40, 40                # letters
 UNPACKED_MAX = 40_000_000                  # bytes; a day in which something always moves has 13
 GAP = 5                                    # so many seconds without a word are still the same part
 SHARES = 9                                 # steps of "how much of the time something moved"
@@ -453,7 +453,7 @@ def _event(got: Mapping[str, Any]) -> Optional[dict]:
     return {"at": at, "lasts": lasts, "much": got.get("much") is True,
             "speed": got.get("speed") if got.get("speed") in SPEEDS else None,
             "lines": _keys(lines[:LINES] if isinstance(lines, list) else None),
-            "on": got.get("on") is True}
+            "room": protocol.text(got.get("room"), ROOM_MAX), "on": got.get("on") is True}
 
 
 def _unpacked(line: Mapping[str, Any]) -> List[Any]:
@@ -591,7 +591,7 @@ def _named(noted_: _Noted, event: dict) -> Dict[str, Any]:
     lines = [k for k in event["lines"] if k in points]
     return {"at": event["at"], "lasts": event["lasts"], "much": event["much"],
             "speed": event["speed"], "lines": [points[k]["name"] for k in lines],
-            "on": event["on"], "keys": lines}
+            "room": event["room"], "on": event["on"], "keys": lines}
 
 
 def events(config, start: float, end: float, now: Optional[float] = None) -> List[Dict[str, Any]]:
@@ -632,7 +632,7 @@ def recent(config, net: str, now: float) -> Dict[str, Any]:
             more = row[2:4] + [[keys.of(run, k) for k in row[4]]] if len(row) > 2 else []
             rows.append((at, [row[0], "".join(told.get(k, HOLE) for k in keys.all).rstrip(HOLE),
                               *more]))
-    out = [{**{k: e[k] for k in ("at", "lasts", "much", "speed")},
+    out = [{**{k: e[k] for k in ("at", "lasts", "much", "speed", "room")},
             "lines": [keys.of(e["run"], k) for k in e["lines"]]} for e in events_]
     return {"rows": rows, "keys": keys.all, "events": out, "ids": keys.ids} if rows or out else {}
 

@@ -36,7 +36,8 @@ HELP = ("Times are seconds since 1 January 1970 (UTC); zone: seconds east of it.
         "began, u cannot tell, p paused, - nothing noted. Letters: for each of `keys` how "
         "disturbed that line was, 0 to 9, A to Z, a to z for 0 to 1, - not measured. Clouds: "
         "where it moved, [x, y, rx, ry, turn, heat] with the box at 0, 0. Still: lines near which "
-        "somebody kept still. points: the devices on the picture.")
+        "somebody kept still. points: the devices on the picture. room, of an event: the one that "
+        "was named for most of it, else empty.")
 
 
 def span(query: Mapping[str, str]) -> Optional[Tuple[float, float]]:
@@ -111,11 +112,11 @@ def _table(rows: Iterable[List[Any]]) -> Iterator[str]:
 
 def events_table(events: Iterable[Mapping[str, Any]], zone: Optional[int] = None) -> Iterator[str]:
     def rows() -> Iterator[List[Any]]:
-        yield ["Began", "Ended", "Seconds", "How strong", "Speed", "Devices"]
+        yield ["Began", "Ended", "Seconds", "How strong", "Speed", "Room, likely", "Devices"]
         for e in events:
             yield [_clock(e["at"], zone), _clock(e["at"] + e["lasts"], zone), e["lasts"],
                    "much" if e["much"] else "a little", _SPEED.get(e["speed"], ""),
-                   ", ".join(e["lines"])]
+                   e["room"], ", ".join(e["lines"])]
     return _table(rows())
 
 

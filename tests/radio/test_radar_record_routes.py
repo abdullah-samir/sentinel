@@ -82,7 +82,7 @@ def test_the_strip_with_what_happened(web):
         "from": NOON, "to": NOON + 600, "slot": 60, "since": NOON, "until": NOON + 600,
         "slots": "sessssssss", "more": False}
     assert got["events"] == [{"at": NOON + 60, "lasts": 30, "much": True, "speed": "walk",
-                              "lines": ["lamp", "router"], "on": False}]
+                              "lines": ["lamp", "router"], "room": "", "on": False}]
 
 
 def test_the_newest_events_first_and_not_all_of_them(web):
@@ -173,8 +173,8 @@ def test_every_download_has_a_plain_name_and_is_kept_by_nobody(web):
 def test_the_list_of_what_happened_as_a_spreadsheet(web):
     for path in (LIST, f"{PAGE}/events.csv"):
         assert table(web.get(path)) == [
-            ["Began", "Ended", "Seconds", "How strong", "Speed", "Devices"],
-            [local(NOON + 60), local(NOON + 90), "30", "much", "walking", "lamp, router"]]
+            ["Began", "Ended", "Seconds", "How strong", "Speed", "Room, likely", "Devices"],
+            [local(NOON + 60), local(NOON + 90), "30", "much", "walking", "", "lamp, router"]]
 
 
 def test_the_seconds_as_a_spreadsheet(web):

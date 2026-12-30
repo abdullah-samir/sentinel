@@ -81,6 +81,16 @@ def test_a_line_on_5_ghz_is_dashed_and_its_name_says_so():
     assert out[1][0] == out[0][0] + 1
 
 
+def test_only_the_devices_of_the_named_room_are_ringed_and_nobody_when_none_is_named():
+    out = drawn("""
+      const at = now => { const v = { map: { points: [point("d1", .8, 0), point("d2", 0, .8, { room: "Kitchen" }), point("p1", 0, -.8, { kind: "phone", room: null })] }, rooms: { now } };
+        const s = place("sonar", v); s.pulse({ waves: steady(100, [0, 0, 0]) }); s.go(); clear(); s.go(); return [s.scene.points.map(p => p.home), count.arc]; };
+      return [at(null), at({ room: "Kitchen", keys: ["d2"] }), at({ room: "Kitchen", keys: ["d1", "d2"] }), at({ room: "Attic", keys: [] }), at({ keys: 7 }), at("Kitchen")];""")
+    none = [[False] * 3, out[0][1]]
+    assert out[0] == none == out[3] == out[4] == out[5]
+    assert out[1] == [[False, True, False], none[1] + 1] and out[2] == [[True, True, False], none[1] + 2]
+
+
 def test_a_line_carries_its_own_last_three_seconds_from_the_box_outwards():
     out = drawn("""
       less = true;                                   // then the newest row is at the edge at once

@@ -12,6 +12,7 @@ from core.radio.motion_cloud import Ray, Sky
 from core.radio.motion_lines import Line
 from core.radio.motion_map import (AWAY_S, Directions, Moved, Together, angle_of, apart, places,
                                    spot)
+from core.radio.motion_place import Places
 
 
 def line(key, rssi=-60, **more):
@@ -172,6 +173,23 @@ def test_devices_of_one_room_stand_together_from_the_beginning():
     lines = [line(f"d{i}", room="Kitchen" if i in (0, 3) else "") for i in range(6)]
     where = places(lines, Directions(), Together(), 40.0)
     assert apart(angle_of(*where["d0"][:2]), angle_of(*where["d3"][:2])) == pytest.approx(60, abs=1)
+
+
+def test_the_room_of_the_box_belongs_to_the_place_and_not_to_the_next_one():
+    known = Places()
+    known.enter("Lab-WiFi").room = "Kitchen"
+    stored = json.loads(json.dumps(known.written()))
+    assert Places(stored).enter("Lab-WiFi").room == "Kitchen"
+    back = Places(stored)
+    assert back.enter("Other").room == "" and back.enter("Lab-WiFi").room == "", "it was carried"
+    known.now.moved()
+    assert known.now.room == ""
+    for odd in (7, None, ["Kitchen"], {"a": 1}):
+        stored["nets"]["Lab-WiFi"]["room"] = odd
+        assert Places(stored).enter("Lab-WiFi").room == ""
+    stored["nets"]["Lab-WiFi"]["room"] = " x\n" + "x" * 500
+    said = Places(stored).enter("Lab-WiFi").room
+    assert len(said) <= 80 and "\n" not in said
 
 
 def test_the_box_was_moved_when_many_strengths_change_for_a_minute():

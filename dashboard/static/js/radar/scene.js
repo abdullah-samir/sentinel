@@ -44,7 +44,7 @@ window.RadarScene = (function () {
 
     me.view = function (v) {
       v = v || {};
-      var known = {};
+      var known = {}, room = record(record(v.rooms).now);
       me.looked = v.looked === true; me.beside = v.beside === true;
       spare = {}; me.warm = {};
       list(v.lines).forEach(function (l) {
@@ -62,7 +62,8 @@ window.RadarScene = (function () {
         q.known = p.known === true || p.known === undefined && (p.how === "round" || p.how === "hand");
         q.kind = KINDS.indexOf(p.kind) < 0 ? "fixed" : p.kind;
         q.five = p.band === "5"; q.ring = ringOf(p); q.used = p.used !== false; q.hand = p.on === false; q.on = !q.hand && p.watched !== false;
-        q.carried = p.carried === true; q.near = String(p.near || "");
+        q.carried = p.carried === true; q.near = String(p.near || ""); q.room = typeof p.room === "string" ? p.room : null;
+        q.home = list(room.keys).indexOf(p.key) >= 0;                /* it stands in the room that is named now */
         known[key] = q;
         return q;
       }).filter(function (q) { return q; });

@@ -9,7 +9,7 @@
   if (!R || !D) return;
   var ASK = 6000, ROWS = 46, SLICES = 52, KEPT = 120, HALF = 500;       /* the box answers for 10 s; rows of the waterfalls; half minutes of the curve */
   var LOW = [10, 19, 33], OVER = [251, 146, 60], VIOLET = [167, 139, 250];
-  var el, f = {}, words, steps = [], v = {}, quick = {}, drawn = "", now = null, line = "", chosen = false, seen = true, asked = -1e9, wait = [], due = 0, curve = [], falls = {}, ticking = false, all = [];
+  var el, f = {}, words, steps = [], v = {}, quick = {}, drawn = "", now = null, line = "", chosen = false, seen = true, asked = -1e9, wait = [], due = 0, curve = [], falls = {}, ticking = false, all = [], told = -1e9;
 
   function list(x) { return Array.isArray(x) ? x : []; }
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -131,6 +131,22 @@
     foot(p, words.noise, words.clear);
     R.text(f["calc-n7"], n === null ? quick.now === "moving" ? words.simple : words.quiet : words.percent.replace("{n}", Math.round(n)));
   }
+  /* How loud the line is beside what is usual on it, and what that says of the rooms, all lines together */
+  function rooms() {
+    var p = paper("calc-8"), r = quick.rooms || {}, line_ = list((r.lines || {})[line]), now_ = num(line_[0]), usual = num(line_[1]), d = quick.doubt, names, high;
+    R.text(f["calc-n8"], (now_ === null ? words.no_shift : (usual === null ? words.shift : words.shift_usual).replace("{n}", round(now_)).replace("{u}", round(usual)).replace("{d}", round(Math.abs(now_ - usual))).replace("{side}", words[now_ < usual ? "below" : "above"])) +
+      (d && d.now === true ? " " + words[d.on === true ? "doubted" : "doubtful"] : ""));
+    if (!p) return;
+    names = Object.keys(r.chances || {}).sort(function (a, b) { return r.chances[b] - r.chances[a]; }).slice(0, 12);
+    if (!names.length) { empty(p, words.no_rooms); return; }
+    high = Math.min(24, p.H / names.length);
+    names.forEach(function (name, i) {
+      var x = Math.max(0, Math.min(1, num(r.chances[name]) || 0)), y = i * high;
+      p.g.fillStyle = D.DIM; p.g.textAlign = "left"; p.g.fillText(name.length > 16 ? name.slice(0, 15) + "\u2026" : name, 4, y + high / 2 + 4);
+      p.g.fillStyle = i ? "#2c6076" : D.css(D.MOVES); p.g.fillRect(112, y + 4, Math.max(1, (p.W - 158) * x), high - 8);
+      p.g.fillStyle = D.DIM; p.g.fillText(Math.round(100 * x) + " %", 120 + (p.W - 158) * x, y + high / 2 + 4);
+    });
+  }
   function above(x) { x = num(x); return round(x === null ? x : Math.max(0, x)); }              /* calmer than usual is calm */
   function numbers() {
     var e = now.energy || {}, a = now.alike || {}, r = now.rhythm || {}, t = now.together || {}, most = list(r.all).reduce(function (m, x) { return Math.max(m, num(x) || 0); }, 0);
@@ -194,7 +210,7 @@
     pulse: function (p) {
       var x = p && p.inside, i, a, b;
       if (!el || !wanted()) return;
-      if (p && steps.length) { quick = p; percent(); }
+      if (p && steps.length) { quick = p; percent(); if (performance.now() - told > 450) { told = performance.now(); rooms(); } }
       if (!x || x === now || x.line !== line) return;
       now = x; a = list(x.measured); b = list(x.clean);
       for (i = Math.max(a.length, b.length) - 1; i >= 0; i--) wait.push([a[i], b[i]]);
