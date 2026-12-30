@@ -474,8 +474,10 @@ class Chip:
 def second_ear(seed: int = 0, shake: float = .055) -> Chip:
     """The box's own Wi-Fi chip on 5 GHz. In the one public recording of such a chip (566 frames of
     one sender, see ``tests/fixtures/radio/measure``) a frame began up to 7 samples off, its carriers
-    did .055 of the strength together, new in every frame, and .022 each for themselves. Nobody
-    knows how much of that is the chip and how much its sender: ``shake`` .006 is the board's."""
+    did .055 of the strength together, new in every frame, and .022 each for themselves. That was
+    mostly its sender: the chip of our own Pi (30 December 2026, four minutes) had .006 in all for a
+    router's calls, once its two antennas were told apart, and .0095 for a device's receipts, as
+    calm as the board. So this is a bad case; ``shake`` .006 is the usual one."""
     return Chip(told=False, each=.022, shake=shake, halves=0.0, delay=3.5, level=80.0, ripple=0.0,
                 seed=seed, wave=FIVE)
 
