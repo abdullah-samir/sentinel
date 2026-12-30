@@ -142,7 +142,8 @@ def test_an_attack_is_told_once(box, monkeypatch):
     rec = guard_run.since_last(box, NOW)
     assert [a["first"] for a in rec["attacks"]] == [round(NOW - 1.1 * HOUR), NOW - 2 * HOUR]
     assert rec["attacks"][0] == {"source": OWN, "first": round(NOW - 1.1 * HOUR),
-                                 "last": round(NOW - .9 * HOUR), "signs": ["Another strength."], "band": "2.4"}
+                                 "last": round(NOW - .9 * HOUR), "signs": ["Another strength."],
+                                 "band": "2.4"}
     assert rec["attacks"][1]["source"] == "" and rec["attacks"][1]["signs"] == ["a" * 160, "b"]
     assert (rec["headline"], rec["level"]) == ("2 attacks on your Wi-Fi", "bad")
     running(monkeypatch, guard=VIEW)                             # nobody judges now, but did then

@@ -250,7 +250,7 @@ def test_a_few_disconnect_messages_are_no_burst_and_a_long_one_is_told_every_ten
     assert 5 <= sum(isinstance(line, protocol.Proof) for line in h.said) <= 7
 
 
-# --------------------------------------------------------------------------- somebody floods the air
+# -------------------------------------------------------------------------- somebody floods the air
 def test_in_a_flood_of_invented_addresses_the_own_ones_keep_their_place():
     h = Heard(known=(sim.LAMP,))
     n = [0]

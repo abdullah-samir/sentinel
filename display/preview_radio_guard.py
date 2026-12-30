@@ -160,7 +160,8 @@ STATES: Dict[str, dict] = {
                       heard_day=None, gaps=[], channel=None, alarms_day=None, far=far(),
                       not_heard=words.not_heard(("5",))),
 }
-BOARDS = {"no-board": UNPLUGGED, "only-5ghz": UNPLUGGED, "basic-fault": {**BOARD, "addition": True, "fault": FAULT},
+BOARDS = {"no-board": UNPLUGGED, "only-5ghz": UNPLUGGED,
+          "basic-fault": {**BOARD, "addition": True, "fault": FAULT},
           "silent": {**BOARD, "talking": False},
           "no-link": {**UNPLUGGED, "why": "The ESP bridge is switched off."}}
 # As the engine and its client show it when the feature itself cannot say anything.

@@ -55,7 +55,8 @@ def test_the_router_on_5_ghz_is_a_calm_row_too(tmp_path):
     assert (v["router"]["verdict"], v["router"]["source"]) == ("own", HIGH)
     assert ["Proof", "stick"] in v["router"]["facts"]
     assert v["far"] == {"on": True, "channel": 36, "learning": False,
-                        "heard_s": v["far"]["heard_s"], "words": "5 GHz is watched too, on channel 36."}
+                        "heard_s": v["far"]["heard_s"],
+                        "words": "5 GHz is watched too, on channel 36."}
     assert v["far"]["heard_s"] >= 60 and v["limits"].startswith("On channels 6 and 36 only.")
 
 

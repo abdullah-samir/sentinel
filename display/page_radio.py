@@ -28,7 +28,8 @@ class RadioPage(Page):
             return [parts.warning("off", r.why)] if r.why else [parts.waiting()]
         far, said = r.far.get("on"), str(r.far.get("said") or "")
         ear = [parts.text("far", said, **({"sign": "check", "colour": OK} if far else {}))]
-        out = [_board(r.board), *(ear if far else []), *self._look(r), *(f.row(r.part(f.key), m) for f in self.features),
+        out = [_board(r.board), *(ear if far else []), *self._look(r),
+               *(f.row(r.part(f.key), m) for f in self.features),
                *(ear if said and not far else [])]
         if scan_setup.preset_for(m, "radio_check") is None:
             return out

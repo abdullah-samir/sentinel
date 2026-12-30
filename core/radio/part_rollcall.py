@@ -3,9 +3,10 @@
 the own Wi-Fi since then.
 
 With the addition on the board, or a stick that listens on 5 GHz, the list follows the air all
-day. Without them the part shows what the scan itself has heard. It asks nobody: outside a scan there is no scope, so there is
-nobody whom it may ask. It keeps no file and tells no history: a diary of who was at home is
-nobody's business. What must survive a restart is in the scan's own record.
+day. Without them the part shows what the scan itself has heard. It asks nobody: outside a scan
+there is no scope, so there is nobody whom it may ask. It keeps no file and tells no history: a
+diary of who was at home is nobody's business. What must survive a restart is in the scan's own
+record.
 
 The comparison is in ``rollcall_match.py``, the words are in ``rollcall_words.py``. Here is only
 when to compare: once a minute at most, and only when something is new.
