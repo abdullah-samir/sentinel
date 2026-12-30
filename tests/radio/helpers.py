@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Type
 
-from core import airodump, ear
+from core import airodump, bands, ear
 from core.config import Config
 from core.radio import known as known_, settings
 from core.radio.engine import Engine, NoAdapter
@@ -46,7 +46,7 @@ def home(channel: int = 6, signal: int = -53) -> Home:
     point = Point(sim.ROUTER, sim.OWN_NAME, channel)
     return Home({sim.ROUTER: point}, frozenset({sim.OWN_NAME}), ("192.0.2.1", sim.ROUTER),
                 frozenset({sim.PI}),
-                Link("wlan9", sim.ROUTER, sim.OWN_NAME, channel, 2407 + 5 * channel, signal, True),
+                Link("wlan9", sim.ROUTER, sim.OWN_NAME, channel, bands.mhz(channel), signal, True),
                 True)
 
 

@@ -265,7 +265,7 @@ class FindPart(Part):
 
     def _begin_on(self, channel: Optional[int]) -> Optional[int]:
         link = self.box.home().link
-        return channel or (link.channel if link else None) or next(
+        return channel or (link.low if link else None) or next(
             iter(self._list.own_channels()), None)
 
     def _deaf(self) -> Tuple[str, str]:
@@ -490,9 +490,9 @@ class FindPart(Part):
             if point and point.channel == s.channel:
                 s.proven = True
                 s.led.discard(s.channel)
-            elif point and point.channel and point.channel not in s.led:
-                s.led.add(point.channel)
-                self._tune(s, point.channel, mono)
+            elif point and point.low and point.low not in s.led:
+                s.led.add(point.low)
+                self._tune(s, point.low, mono)
                 return
         if heard:
             s.sign = mono

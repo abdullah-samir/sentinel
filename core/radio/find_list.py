@@ -114,7 +114,7 @@ class FindList:
         if d.kind not in ROUTERS:
             return d.mac
         own = self._points(d)
-        return min(own, key=lambda p: (p.channel is None, not p.linked)).bssid if own else ""
+        return min(own, key=lambda p: (p.low is None, not p.linked)).bssid if own else ""
 
     def linked_radio(self, d: known.Device) -> bool:
         """Is the Pi connected to a radio of this router, whichever?"""
@@ -132,16 +132,16 @@ class FindList:
         return own
 
     def channel(self, d: known.Device) -> Optional[int]:
-        """That of its access point. Never what a scan noted beside the device: there stands
-        the channel on which a receiver happened to be."""
+        """That of its access point, None when that is not known or on 5 GHz. Never what a scan
+        noted beside the device: there stands the channel on which a receiver happened to be."""
         seen = self._box.presence.seen.get(d.mac)
         ap = self.radio(d) if d.kind in ROUTERS else seen.bssid if seen and seen.bssid \
             else d.air.ap if d.air else ""
         point = self._box.home().points.get(ap)
-        return point.channel if point else None
+        return point.low if point else None
 
     def own_channels(self) -> List[int]:
-        return sorted({p.channel for p in self._box.home().points.values() if p.channel})
+        return sorted(self._box.home().channels("2.4"))
 
     def door(self, key: str) -> Tuple[str, Optional[int]]:
         """(address, channel) of the hotspot that this device has surely opened itself, as Side

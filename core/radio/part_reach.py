@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import Deque, List, Optional, Sequence, Tuple
 
+from core import bands
 from core.radio import protocol
 from core.radio import reach_words as words
 from core.radio.adapter import NoAdapter
@@ -122,7 +123,7 @@ class ReachPart(Part):
         if why:
             return Answer(False, why)
         points, now = self._own_points(home), self.box.now()
-        channels = {protocol.channel(c) for c in (home.link.channel, *(p.channel for p in points))}
+        channels = {home.link.low, *(p.low for p in points)}        # the test hears 2.4 GHz
         self._test = {
             "id": self._next, "outside": outside, "began": now, "end": None, "touched": now,
             "network": home.link.ssid, "router": home.router[1],
@@ -474,12 +475,11 @@ class ReachPart(Part):
         home = self.box.home()
         link, point = home.link, home.points.get(reading.bssid)
         if link is None or link.bssid != reading.bssid:            # it is up to 30 s old
-            if point is not None and point.channel is None:        # as those at 5 GHz
-                return False, True
-            return reading.bssid in self._test["points"], False
+            ours = reading.bssid in self._test["points"]
+            high = bands.band(frequency=reading.mhz) in ("5", "6") or bool(point and point.high)
+            return (False, True) if high and (ours or point is not None) else (ours, False)
         ours = link.bssid in self._test["points"] or link.ssid == self._test["network"]
-        high = (link.mhz or 0) > 3000
-        return ours and not high, ours and high
+        return ours and not link.high, ours and link.high
 
     # --- outside: the big antenna of the board ------------------------------------
     def _have_board_follow(self) -> None:

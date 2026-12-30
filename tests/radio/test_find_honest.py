@@ -134,8 +134,8 @@ FIVE = "00:00:5E:00:53:05"
 def linked_on_five(lab):
     assert same_device(FIVE, sim.ROUTER, router=True)
     lab.home = lab.engine.home = replace(
-        lab.home, link=replace(lab.home.link, bssid=FIVE, channel=None),
-        points={FIVE: Point(FIVE, sim.OWN_NAME, None, "linked"),
+        lab.home, link=replace(lab.home.link, bssid=FIVE, channel=36, mhz=5180),
+        points={FIVE: Point(FIVE, sim.OWN_NAME, 36, "linked"),
                 sim.ROUTER: Point(sim.ROUTER, sim.OWN_NAME, 6, "router")})
 
 

@@ -338,10 +338,10 @@ def _seconds(value: Any) -> float:
 
 
 def _channels(home: known.Home, points: Collection[str]) -> List[int]:
-    """Where the own access points send, the one of the Pi's own connection first."""
-    own = sorted((p for p in home.points.values() if p.bssid in points and p.channel),
+    """Where the own access points send on 2.4 GHz, the one of the Pi's own connection first."""
+    own = sorted((p for p in home.points.values() if p.bssid in points and p.low),
                  key=lambda p: not p.linked)
-    return list(dict.fromkeys(p.channel for p in own))[:LAP_CHANNELS]
+    return list(dict.fromkeys(p.low for p in own))[:LAP_CHANNELS]
 
 
 def _called(row: Dict[str, Any]) -> str:

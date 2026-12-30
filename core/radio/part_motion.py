@@ -489,8 +489,8 @@ class MotionPart(Part):
         """The one thing that would give more, "" when nothing is missing."""
         box, link, on, run = self.box, self.box.home().link, self.box.board.channel, self.run
         name = "none" if link is None else "cable" if not link.uplink else \
-            "five" if link.channel is None else \
-            "channel" if on and link.channel != on else \
+            "five" if link.high else \
+            "channel" if on and link.channel and link.channel != on else \
             "scope" if not box.scanning() and not box.may_ask(box.home().router[0])[0] else ""
         if on is None:
             return ""                                  # the board has not said where it listens
@@ -654,8 +654,8 @@ class MotionPart(Part):
         another one, and everything else goes on."""
         home = self.box.home()
         link = home.link
-        here = (link.bssid, link.channel) if link and link.channel \
-            and self.box.board.channel in (None, link.channel) else ("", None)
+        here = (link.bssid, link.low) if link and link.low \
+            and self.box.board.channel in (None, link.low) else ("", None)
         if here != run.link:
             run.link = here
             run.lines.moved_on(here[0])

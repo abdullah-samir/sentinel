@@ -212,11 +212,11 @@ class RollcallPart(Part):
                 b in seen and seen[b].channel == ear and mono - seen[b].last <= CALLS_S
                 for b in self._points):
             return None
-        own = sorted(points[b].channel for b in self._points if points[b].channel)
+        own = sorted(points[b].low for b in self._points if points[b].low)
         if ear in own or (not own and self.box.presence.at is None):
             return None
         link = self._home.link
-        return words.other_channel(ear, (link and link.channel) or (own[0] if own else None))
+        return words.other_channel(ear, (link and link.low) or (own[0] if own else None))
 
     # --- comparing --------------------------------------------------------------------------
     def view(self, now: float) -> dict:

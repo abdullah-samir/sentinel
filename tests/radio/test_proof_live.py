@@ -742,8 +742,8 @@ def test_what_is_in_the_way_is_said(tmp_path):
     v = lab.view("proof")
     assert (v["state"], v["headline"]) == ("waiting", "Wrong channel: Wi-Fi 11, board 6")
     assert v["limits"] == ""
-    five = Link("wlan9", sim.ROUTER, sim.OWN_NAME, None, 5180, -50, True)
-    lab.home = replace(home, link=five, points={sim.ROUTER: Point(sim.ROUTER, sim.OWN_NAME)})
+    five = Link("wlan9", sim.ROUTER, sim.OWN_NAME, 36, 5180, -50, True)
+    lab.home = replace(home, link=five, points={sim.ROUTER: Point(sim.ROUTER, sim.OWN_NAME, 36)})
     lab.engine.presence.forget()
     lab.engine._due["facts"] = 0
     lab.run(3)
