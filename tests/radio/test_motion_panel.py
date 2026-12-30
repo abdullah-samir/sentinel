@@ -452,6 +452,7 @@ def test_the_row_for_the_bands_is_only_there_with_an_ear_for_5_ghz(panel):
         return [texts(b) for b in blocks(m) if b.name == "bands"]
     assert row() == ["Bands both 6 on 2.4, 3 on 5"] and row(of="5") == ["Bands 5 GHz 6 on 2.4, 3 on 5"]
     assert row(five={"there": False}) == row(five=7) == []
+    assert row(of="5", five={"there": False}), "else nobody could choose the other band again"
     assert row(of=[], lines="x") == ["Bands 0 on 2.4, 0 on 5"]
     shows(panel, "bands")
     to(panel, "bands")

@@ -106,8 +106,8 @@ class Sure:
     def second(self, now: str, lines: Sequence[Sequence[float]], breaths: int, least: int,
                trials: Trials, five: bool = False) -> None:
         """One second is over. ``now``: "moving", "still", or anything else: nothing is said.
-        ``five``: lines of 5 GHz say something, too. No recording tells how often they are right,
-        so what only they show has no percentage; ``lines`` and ``breaths`` are without them."""
+        ``five``: only lines of 5 GHz say something. No recording tells how often they are right, so
+        there is no percentage; ``lines`` and ``breaths`` are without them."""
         self._last.append((self._most, self._sees))
         self._most, self._sees = 0.0, False
         begins, self.now = now != self.now, now
@@ -120,7 +120,7 @@ class Sure:
             word = self._quiet(begins, with_own(percent, trials, "still")) if many else None
             these = f"these {many} lines" if many > 1 else "this one line"
             say.append(f"A walk near {these} would show in about {word // 10} of 10 cases, "
-                       "estimated." if word else NO_FIVE if five else NO_LINE)
+                       "estimated." if word else FIVE_ALONE if five else NO_LINE)
             if breaths:                    # beside a movement it was only tried in invented rooms
                 still = with_own(BREATH, trials, "breath")
                 say.append(f"That somebody keeps still: about {still} %.")
@@ -148,6 +148,7 @@ class Sure:
 
 NO_PERCENT = "Only the simple measure of the board shows it, so there is no percentage."
 NO_FIVE = "Only lines on 5 GHz show it. How often they are right has not been measured yet."
+FIVE_ALONE = "Only lines on 5 GHz count now. How often they are right has not been measured yet."
 NO_LINE = "It still learns the noise here, so it cannot say how sure that is."
 
 

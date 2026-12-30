@@ -971,8 +971,8 @@ class MotionPart(Part):
         sure.hear(signals.evidence if signals.said else None, signals.shows)
         if run.is_due("sure", self.box.mono(), 1.0) or now != sure.now:    # never beside another word
             low = [b for b in signals.breaths(all_) if any(all_[k].band == "2.4" for k in b.keys)]
-            five = signals.moving and not signals.shows if now == "moving" else any(
-                x.band == "5" and x.counts and x.share is not None for x in all_.values())
+            count = {x.band for x in all_.values() if x.counts and x.share is not None}
+            five = signals.moving and not signals.shows if now == "moving" else count == {"5"}
             sure.second(now, signals.seen_by(all_), len(low), self._least(run),
                         self.trial.results, five)
 

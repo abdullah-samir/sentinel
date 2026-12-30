@@ -240,7 +240,7 @@ class MotionPanel(RadioPart):
         """Which bands count, where there is an ear for 5 GHz. OK goes to the next choice."""
         bands = v["bands"] if isinstance(v.get("bands"), dict) else {}
         five, on = (bands[k] if isinstance(bands.get(k), dict) else {} for k in ("five", "lines"))
-        if five.get("there") is not True:
+        if five.get("there") is not True and bands.get("of") not in ("2.4", "5"):   # as on the page
             return []
         asked = m.job and m.job.what == "radio bands"
         return [parts.row("bands", "Bands", value=BANDS.get(str(bands.get("of")), ""), ok="next",

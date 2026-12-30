@@ -9,7 +9,7 @@ from core import airsearch
 from core.radio import motion_words as words, settings
 from core.radio.known import Link
 from core.radio.measure import NOT_THERE
-from core.radio.motion_sure import NO_FIVE
+from core.radio.motion_sure import FIVE_ALONE, NO_FIVE
 from core.radio.part_motion import MotionPart
 from tests.radio import simboard as sim, simwaves
 from tests.radio.helpers import Lab
@@ -274,6 +274,19 @@ def test_nobody_has_measured_how_often_5_ghz_is_right_so_it_has_no_percentage(la
     lab.signals.says = moves
     lab.run(4)
     assert view(lab)["sure"]["word"], "the board's line shows it, too"
+
+
+def test_when_nothing_moves_it_names_5_ghz_only_when_nothing_else_counts(lab):
+    lab.run(5)
+    assert view(lab)["now"] == "still" and "5 GHz" not in view(lab)["sure_say"]
+    board = {k: line(learned=.1) for k, x in lines(lab).items() if x.band == "2.4"}
+    lab.signals.says = lambda lab: calm(lab, **board)          # the board's lines still learn
+    lab.run(5)
+    assert "5 GHz" not in view(lab)["sure_say"]
+    lab.ask("motion", "bands", of="5")
+    lab.run(20)
+    v = view(lab)
+    assert v["now"] == "still" and v["sure"]["word"] is None and v["sure_say"] == FIVE_ALONE
 
 
 # --- the real arithmetic ----------------------------------------------------------------------------------
