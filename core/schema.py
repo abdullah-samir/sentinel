@@ -125,7 +125,7 @@ def id_moment(run_id: Any) -> float:
     return moment("{}-{}-{}T{}:{}".format(*m.groups())) if m else NO_TIME
 
 
-_SPELLED ={"wifi": "Wi-Fi", "esp": "ESP", "ids": "IDS", "recheck": "check after a repair"}
+_SPELLED = {"wifi": "Wi-Fi", "esp": "ESP", "ids": "IDS", "recheck": "check after a repair"}
 
 
 RECHECK = "recheck"                        # the workflow of a check after a repair

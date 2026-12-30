@@ -304,7 +304,26 @@ def test_a_check_does_not_pass_for_the_last_scan(site):
     assert re.search(tile, before).group() == re.search(tile, now).group()
     assert f'/run/{HOME["run_id"]}"' in site.get("/").text
     assert HOME["run_id"] in site.get("/api/topology").text
+    choice = f'value="{result["run_id"]}"'                            # no map of the network
+    assert choice not in site.get("/topology").text
+    assert choice in site.get(f"/topology?run={result['run_id']}").text
     assert "/scan?rerun" not in site.get(f"/run/{result['run_id']}").text
+
+
+def test_damaged_runs_leave_the_pages_up(site):
+    odd = scan(60, host(ports={80: WEB}))
+    odd["stats"]["network"] = 5
+    for n, run in enumerate([
+            odd, dict(HOME, started_at=""), dict(HOME, started_at=None, finished_at=7),
+            dict(HOME, stats=[]), dict(HOME, findings={"a": 1}, assets="x"),
+            dict(HOME, findings=[None, 5, {"tags": 3, "target": ["x"], "severity": {}}]),
+            dict(HOME, assets=[None, {"ip": 5, "ports": [None, {"port": "x"}], "mac": []}]),
+            dict(recheck(90, host(ports={80: WEB})), stats=None)]):
+        site.save(dict(run, run_id=f"20260301T0{n}0000_full_audit"))
+    (site.config.results_dir / "20260301T230000_full_audit.json").write_text("[1, 2")
+    entry = site.id("telnet")
+    for path in ("/repairs", f"/repairs/{entry}", "/", "/assets", f"/run/{HOME['run_id']}/report"):
+        assert site.get(path).status_code == 200, path
 
 
 def test_the_report_says_what_was_repaired_since(site):

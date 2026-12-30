@@ -1149,10 +1149,11 @@ def with_keys(data: dict, devices: Iterable[dict], given: Dict[str, str],
 
 def choices(rows: Iterable[dict], chosen: str = "", most: int = 50) -> List[dict]:
     """The newest scans for the list on the page, from the run summaries, as printable text.
-    A ``chosen`` one that is older gets an entry of its own."""
+    A ``chosen`` one that is older gets an entry of its own, and so does a check after a repair,
+    which is no map of the network."""
     out = []
     for r in rows:
-        if r.get("run_id") and (len(out) < most or r["run_id"] == chosen):
+        if r.get("run_id") and (len(out) < most and not is_recheck(r) or r["run_id"] == chosen):
             out.append({"run_id": _text(r["run_id"], 200), "started_at": _text(r.get("started_at"), 40),
                         "name": _text(r.get("name") or workflow_title(r.get("workflow")), 80),
                         "target": _text(r.get("target"), 80), "devices": r.get("devices_up", r.get("hosts_up")) or 0})
