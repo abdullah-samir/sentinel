@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from core import device_names
 from core.device_kinds import ROUTERS, called, describe, maker
 from core.oui import is_private_mac, mac_key, maker_for
 from core.radio.protocol import text
@@ -32,6 +33,11 @@ def who(config, book: Optional[Any], ip: str, mac: str) -> dict:
                     maker(device.vendor)))),
                 "router": device.kind in ROUTERS}
     made, hint = maker(maker_for(mac, config)) if mac else "", ""
+    given = device_names.load(config).get(mac.lower(), "") if mac else ""
+    if given:                            # such as an extra ear of the radar, from its first day
+        return {"name": given, "plain": given, "key": "", "known": True, "about": made,
+                "hint": "No saved scan has met it, but it has this name on the box.",
+                "router": False}
     if mac and is_private_mac(mac):
         name = CHANGING
         hint = ("Phones and computers make up such an address for each network, some a new one "

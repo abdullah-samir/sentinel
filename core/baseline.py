@@ -45,7 +45,7 @@ from itertools import islice
 from typing import (Callable, Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional,
                     Sequence, Set, Tuple)
 
-from core import device_match, vantage
+from core import device_match, device_names, vantage
 from core.enrichment import recorded_parts_off
 from core.findings import finding_class as _class
 from core.findings import is_about_this_network
@@ -1748,7 +1748,7 @@ def run_baseline(ctx) -> None:
     _save_summary(ctx, summary)
 
     out = _Writer(ctx.store)
-    _write_hosts(out, summary, present_hosts(current), current)
+    _write_hosts(out, summary, present_hosts(current), current, device_names.load(cfg))
     _write_services(out, summary)
     _write_findings(out, summary)
     _write_not_checked(out, summary, str(current.get("target") or ""))
@@ -1780,14 +1780,18 @@ def _about(asset: dict) -> str:
                      if asset.get(k))
 
 
-def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict], run: dict) -> None:
+def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict], run: dict,
+                 names: Dict[str, str] = {}) -> None:
+    """``names``: what the owner calls a device, or Sentinel one of its own, by its key."""
+    def given(ip: str) -> str:
+        return names.get(device_names.key_of(ip, hosts.get(ip, {})), "")
     radio, heard = _dict(run.get("stats")).get("radio"), _first_heard(run)
     ports = _by_host(s["new_services"])
     also = {main: f" It also had the address {second} during this run."
             for second, main in s["second_addresses"].items()}
     for ip in s["new_hosts"]:
         about, first = _about(hosts.get(ip, {})), heard.get(_mac(hosts.get(ip, {}).get("mac")))
-        out.add("change_new_host", ip, f"New host since last run: {ip}",
+        out.add("change_new_host", ip, f"New host since last run: {_host_label(ip, given(ip))}",
                 "This host was not present in the previous comparable run."
                 + (f" {about}." if about else "")
                 + (f" Its radio was first heard {_on_day(first)}." if first else "")
@@ -1796,7 +1800,7 @@ def _write_hosts(out: _Writer, s: dict, hosts: Dict[str, dict], run: dict) -> No
                 ["new-host"])
     for h in s["returned_hosts"]:
         a = hosts.get(h["host"], {})
-        name = str(a.get("hostname") or a.get("vendor") or "")
+        name = given(h["host"]) or str(a.get("hostname") or a.get("vendor") or "")
         out.add("change_host_returned", h["host"],
                 f"Host is back: {_host_label(h['host'], name)}",
                 "The previous scan of this kind did not see it. The last scan of this kind that "
