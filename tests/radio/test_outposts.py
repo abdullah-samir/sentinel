@@ -286,6 +286,16 @@ def test_in_another_network_there_is_no_ear(flat):
     assert book.load(flat.config).ear("b")                 # it is still in the book
 
 
+def test_a_router_whose_address_the_kernel_has_forgotten(flat):
+    """An entry in the kernel's list of neighbours runs out now and then."""
+    flat.run(10)
+    flat.net = flat.net._replace(router="")
+    flat.run(20)
+    assert flat.ear().state == "on" and flat.ears["b"].starts == 1
+    flat.receiver()                                        # but nobody guesses at the beginning
+    assert not flat.outposts.there
+
+
 def test_a_router_that_was_replaced_keeps_its_ears(flat):
     """The Wi-Fi has the same name and password, or the ears would not be in it."""
     flat.run(5)
@@ -474,6 +484,28 @@ def test_a_port_that_is_taken_is_said_and_tried_again(wire, monkeypatch):
     wire.out.want(WHO)
     assert _until(lambda: wire.out.take(), ear)
     ear.close()
+
+
+def test_the_thread_ends_with_the_last_ear_and_begins_with_the_next(wire):
+    for letter in "bc":
+        book.forget(wire.config, letter)
+    for e in book.load(wire.config).gone:
+        book.told(wire.config, e.id, True)
+    wire.out.look()
+    assert _until(lambda: not _threads())
+    for n in range(5, 25):                                 # also in the moment in which it ends
+        ear = book.add(wire.config, key_of(n), "Hall", mac="02:00:00:00:0C:01", network=ROUTER)
+        wire.out.look()
+        assert _threads()
+        book.drop(wire.config, ear.letter)
+        wire.out.look()
+    assert _until(lambda: not _threads())
+    with pytest.raises(OSError):                           # and no port stays open
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("127.0.0.1", wire.port))
+            for _ in range(10):
+                s.send(b"x")
+                time.sleep(.01)
 
 
 def test_the_filter_lets_only_our_ears_through():

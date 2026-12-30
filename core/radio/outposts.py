@@ -103,7 +103,7 @@ class Ear(NamedTuple):
 
 class Net(NamedTuple):
     """Where the box is."""
-    router: str                            # its hardware address
+    router: str                            # its hardware address, "" while the kernel has none
     iface: str
     lan: ipaddress.IPv4Network
     wifi: str = ""                         # what the Wi-Fi is called, "" over a cable
@@ -112,8 +112,7 @@ class Net(NamedTuple):
 def around() -> Optional[Net]:
     """The box's own network, None while it is in none. Reads the kernel's files."""
     home, _why = home_.find()
-    mac = router()[1] if home else ""
-    return Net(mac, home.iface, home.net) if home and mac else None
+    return Net(router()[1], home.iface, home.net) if home else None
 
 
 def wifi_name() -> str:
@@ -374,8 +373,8 @@ class Outposts:
         with self._lock:
             if self._threads and not self._end and self._thread is None and self._someone():
                 self._wake = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-                self._thread = threading.Thread(target=self._loop, name="radio-outposts",
-                                                daemon=True)
+                self._thread = threading.Thread(target=self._loop, args=(self._wake,),
+                                                name="radio-outposts", daemon=True)
                 self._thread.start()
         self._stir()
 
@@ -387,10 +386,10 @@ class Outposts:
             thread.join(3)
 
     def _stir(self) -> None:
-        wake = self._wake
-        if wake is not None:
+        with self._lock:
             try:
-                os.write(wake[1], b"x")
+                if self._wake is not None:
+                    os.write(self._wake[1], b"x")
             except OSError:                                    # full: it wakes anyway
                 pass
 
@@ -408,6 +407,8 @@ class Outposts:
             if mark != self._mark:
                 self._mark, self._book = mark, book_.load(self._config)
             net, was = self._around() if self._someone() else None, self._net
+            if net is not None and not net.router:             # the kernel forgets it now and then
+                net = was if was is not None and was[1:3] == net[1:3] else None
             if net is not None and was is not None and net[:3] == was[:3]:
                 net = was                                      # its name was asked for already
             elif net is not None and not any(e.network == net.router for e in self._all()):
@@ -431,7 +432,16 @@ class Outposts:
         return [*self._book.ears, *self._book.gone]
 
     # --- the thread ---------------------------------------------------------------------------
-    def _loop(self) -> None:
+    def _over(self, wake: Tuple[int, int]) -> None:
+        """This thread ends. Whoever sets up the next ear from now on starts another one."""
+        with self._lock:
+            if self._wake is wake:
+                self._send = lambda *_: None
+                self._wake = self._thread = None
+                for fd in wake:
+                    os.close(fd)
+
+    def _loop(self, wake: Tuple[int, int]) -> None:
         sock: Optional[socket.socket] = None
         bound: Any = None                                      # (interface, the ears) of the port
         again = -1e9
@@ -440,6 +450,7 @@ class Outposts:
                 try:
                     with self._lock:
                         if not self._someone():
+                            self._over(wake)
                             break
                         net, ids = self._net, tuple(sorted(self._talks))
                     wanted = (net.iface, net.lan, ids) if net and ids else None
@@ -447,7 +458,7 @@ class Outposts:
                         sock, bound = self._port_for(sock, bound, wanted), wanted
                         if wanted and sock is None:
                             bound, again = None, self._mono() + AGAIN_S
-                    self._turn(sock)
+                    self._turn(sock, wake[0])
                 except Exception:                              # noqa: BLE001 - it must go on
                     log.exception("the extra ears of the radar")
                     if sock is not None:
@@ -455,13 +466,9 @@ class Outposts:
                     sock, bound, again = None, None, self._mono() + AGAIN_S
                     time.sleep(TURN_S)
         finally:
+            self._over(wake)
             if sock is not None:
                 sock.close()
-            with self._lock:
-                self._send = lambda *_: None
-                wake, self._wake, self._thread = self._wake, None, None
-            for fd in wake or ():
-                os.close(fd)
 
     def _port_for(self, sock: Optional[socket.socket], bound: Any, wanted: Any
                   ) -> Optional[socket.socket]:
@@ -491,9 +498,8 @@ class Outposts:
         self._send = send
         return sock
 
-    def _turn(self, sock: Optional[socket.socket]) -> None:
+    def _turn(self, sock: Optional[socket.socket], wake: int) -> None:
         """Wait a moment, take what has come, and say what is due."""
-        wake = self._wake[0]
         ready = select.select([wake] if sock is None else [sock, wake], [], [], TURN_S)[0]
         if wake in ready:
             try:
