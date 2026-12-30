@@ -11,6 +11,7 @@ import pytest
 
 from core.radio import motion_words as words, protocol, settings
 from core.radio.motion_lines import EDGE
+from core.radio.motion_rooms import Level
 from core.radio.motion_test import BEFORE, PIECE, PIECES, STEPS, Said, Trial
 from core.radio.part_motion import MotionPart
 from core.radio.signals.worker import Worker
@@ -231,6 +232,41 @@ def test_the_lines_that_it_wants_get_more_pings_and_a_beam(lab):
     assert after["d1"] > 2 * before["d1"] and sum(after.values()) <= 201
     assert all(r >= 4 for k, r in after.items() if not k.startswith("p"))
     assert pulse(lab)["asks"] == {"d1": 90, "d2": 30}
+
+
+def shifted(now=-20.0, usual=-25.0, **more):
+    """A line of an answer that also tells its shift."""
+    return line(80, .99, shift={"now": now, "floor": -40.0, "usual": usual, "spread": 4.0,
+                                "loud": -18.0}, **more)
+
+
+def test_the_chain_is_asked_for_the_shifts_and_learns_only_while_it_listens(lab):
+    assert lab.signals.wanted == {"shift", "learns"}
+    signals, lines = lab.engine.parts["motion"].signals, lab.engine.parts["motion"].run.lines
+    signals.turn(lines, lab.steady, True, learns=False)            # the air is disturbed
+    assert lab.signals.wanted == {"shift"}
+    signals.turn(lines, lab.steady, False)                         # somebody turns round with it
+    assert lab.signals.wanted == {"shift"}
+
+
+def test_the_levels_are_those_of_everybody_who_stands_somewhere_and_counts(lab):
+    part = lab.engine.parts["motion"]
+    assert part.signals.levels(part.run.lines.all) == {} == part.signals.shifts()
+    assert part.signals.doubt == {"now": False, "on": False, "loud": 0}
+    lab.signals.says = {**answer({"router": shifted(), "d1": shifted(-30.0, None),
+                                  "d2": shifted(machine=True), "d3": line(),
+                                  "d99": shifted()}), "doubt": {"now": True, "on": False, "loud": 7}}
+    lab.run(1)
+    lines = part.run.lines.all
+    got = part.signals.levels(lines)
+    assert set(got) == {lines["router"].ident, lines["d1"].ident}
+    assert got[lines["router"].ident] == Level(-20.0, -40.0, -25.0, 4.0)
+    assert got[lines["d1"].ident].usual is None and part.signals.doubt["loud"] == 7
+    assert set(part.signals.shifts()) == {"router", "d1", "d2", "d99"}
+    lines["d1"].kind = "phone"                                     # it is carried
+    assert set(part.signals.levels(lines)) == {lines["router"].ident}
+    lines["d1"].kind, lines["d1"].band = "fixed", "5"              # there it has another pattern
+    assert set(part.signals.levels(lines)) == {lines["router"].ident, f"5 {lines['d1'].ident}"}
 
 
 def test_who_is_to_be_left_alone_gets_no_ping_however_much_it_is_wanted(lab):

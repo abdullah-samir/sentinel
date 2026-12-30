@@ -48,6 +48,7 @@ class Worker:
         self._who: Dict[str, Any] = {}
         self._inside = ""
         self._aside: List[str] = []
+        self._more: List[str] = []
         self._keep: Optional[Dict[str, Any]] = None        # where it keeps what it learns
         self._answer: Optional[Dict[str, Any]] = None
         self._came = 0.0
@@ -61,7 +62,7 @@ class Worker:
             self.turn()
 
     def end(self) -> None:
-        self._on, self._who, self._inside, self._aside = False, {}, "", []
+        self._on, self._who, self._inside, self._aside, self._more = False, {}, "", [], []
         self._leave()
 
     def keep(self, place: Optional[Mapping[str, Any]]) -> None:
@@ -124,6 +125,8 @@ class Worker:
             return self._again(now)
         self._proc, self._ran, self._fed = proc, now, None
         first = {"who": self._who, "inside": self._inside, "aside": self._aside}
+        if self._more:
+            first["more"] = self._more
         if self._keep is not None:
             first["keep"] = self._place()
         self._out, self._in = bytearray(pack_say(first)), b""
@@ -186,6 +189,15 @@ class Worker:
             self._aside = keys
             if self._proc is not None:
                 self._out += pack_say({"aside": keys})
+                self._write()
+
+    def more(self, what: Iterable[str]) -> None:
+        """What else it shall say from now on: see ``Chain.more`` in ``mind.py``."""
+        what = sorted(what)
+        if what != self._more:
+            self._more = what
+            if self._proc is not None:
+                self._out += pack_say({"more": what})
                 self._write()
 
     def answered(self, pings: Iterable[Sequence[Any]], lag: float, to: float) -> None:

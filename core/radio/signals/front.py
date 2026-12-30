@@ -382,6 +382,11 @@ class Stream:
     #                                        picture. The same line, the same moments, but another
     #                                        look at what moves: never mix the two
     wave: float = WAVE                     # metres: the same step shows more on a shorter wave
+    a: Optional[np.ndarray] = None         # len(t) x 52: the waves of ``x`` before they were made
+    #                                        white, each fitted to the still picture
+    most: float = math.inf                 # rougher than that a wave is spoilt
+    anew: Optional[float] = None           # when its picture was learned from nothing; None: it
+    #                                        went on with the one from the shelf
 
     def slow(self, seconds: float = SLOW_S) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(t, x, n)``: eight a second, evenly. ``n`` waves are in each, 0 marks a gap (x is 0
@@ -465,12 +470,14 @@ class _Line:
         self.heat = self.clear = 0.0
         self.breaks: List[float] = []
         self.good = self.spoilt = 0.0                              # waves, of the last ones
+        self.anew: Optional[float] = None                          # see Stream
         self.twin: Optional[_Line] = None                          # the second picture ...
         self.second = False                                        # ... is this one
 
     # --- waves in -----------------------------------------------------------------------
     def begin(self, t: float, y: np.ndarray) -> None:
         self.begun, self.next, self.looked = t, t + LEARN_AT[0], t
+        self.anew = t
         still = picture(y, np.ones(len(y)))
         self._rough(rough(fit(y, still) - still) if len(y) > 2 else rough(y))
         self._renew(still)
@@ -605,7 +612,7 @@ class _Line:
         new = self.t >= self.away
         if np.count_nonzero(new) >= AWAY_N:
             self._broke(self.away)
-            self.twin = None
+            self.twin, self.anew = None, float(t[-1])
             self.away, self.begun = 0.0, float(t[-1]) - AWAY_S
             self.noise.forget()
             self._renew(picture(self.a[new], np.ones(np.count_nonzero(new))))
@@ -726,7 +733,8 @@ class _Line:
         return Stream(self.line, self.how, now, self.t[begin:], self.x[begin:], rate,
                       self.spoilt / max(1.0, self.good + self.spoilt), round(learned, 3),
                       round(seen, 1), min(1.0, max(0.0, (-seen - 20) / 40)) if rate else 0.0,
-                      tuple(self.breaks), self.still, self.back, self.slow, wave=wave)
+                      tuple(self.breaks), self.still, self.back, self.slow, wave=wave,
+                      a=self.a[begin:], most=self.most, anew=self.anew)
 
 
 def kind(row: Row) -> str:

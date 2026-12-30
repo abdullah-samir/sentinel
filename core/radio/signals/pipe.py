@@ -18,6 +18,7 @@ CARRIERS = 52
 IQ_BYTES = 2 * CARRIERS
 KEY_MAX = 8                                # letters in the key of a line
 SAY_MAX = 60_000                           # bytes of one JSON object
+SHIFT, DOUBT, LEARNS = "shift", "doubt", "learns"          # what may be asked for, see Chain.more
 
 _MARK, _ROW, _SAY = 0xA5, 1, 2
 _HEAD = struct.Struct("<BBH")
@@ -106,4 +107,5 @@ def _said(body: bytes) -> Optional[Dict[str, Any]]:
     return said if isinstance(said, dict) else None
 
 
-__all__ = ["CARRIERS", "IQ_BYTES", "KEY_MAX", "Reader", "Row", "pack", "pack_say"]
+__all__ = ["CARRIERS", "DOUBT", "IQ_BYTES", "KEY_MAX", "LEARNS", "Reader", "Row", "SHIFT", "pack",
+           "pack_say"]

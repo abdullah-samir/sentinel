@@ -37,6 +37,8 @@ from core.radio import files
 from core.radio.motion_map import is_stranger
 
 BOX = "box"                                # the ear that there is always
+FIVE = "5 "                                # before the ident of a device that is heard on 5 GHz now:
+#                                            the same device, but there it teaches another pattern
 STAY_S = 8.0                               # somebody stays about so long in a room at least
 LOOK_S = 2.0                               # seconds between two looks that say something new: each
 #                                            is made of the waves of the last 2.5
@@ -382,9 +384,10 @@ class Rooms:
                ) -> None:
         """``moves``: does the radar say movement now? ``lines``: every fixed device and the router
         that counts, by ``Line.ident``; ``rooms``: where they stand, "" or left out: not given."""
-        lines = {k: x for k, x in lines.items() if k and not is_stranger(k)}
+        lines = {k: x for k, x in lines.items() if k and not is_stranger(k.removeprefix(FIVE))}
         for k, x in lines.items():
-            self._homes[k], self._hears[k] = clean(rooms.get(k, "")), x.ear
+            room = rooms.get(k) or rooms.get(k.removeprefix(FIVE)) or ""
+            self._homes[k], self._hears[k] = clean(room), x.ear
         self._renew()
         much = {k: v for k, x in lines.items() if files.number(v := x.much) is not None}
         if moves and len(much) > 1:
@@ -562,7 +565,8 @@ def _read(rows: Any) -> List[Look]:
                 type(n) is int and 0 <= n < 1_000_000 for n in row[:2])
                 and clean(row[2]) and isinstance(row[3], dict) and len(row[3]) <= LINES_MAX):
             continue
-        much = {k: float(v) for k, v in row[3].items() if 0 < len(k) <= 64 and not is_stranger(k)
+        much = {k: float(v) for k, v in row[3].items()
+                if 0 < len(k) <= 64 and not is_stranger(k.removeprefix(FIVE))
                 and files.number(v) is not None and DB_MIN <= v <= DB_MAX}
         if len(much) > 1:
             out.append(Look(row[0], row[1], clean(row[2]), much))
@@ -570,5 +574,5 @@ def _read(rows: Any) -> List[Look]:
     return sorted(out, key=lambda x: (x.round, x.visit)) if len(names) <= 4 * ROOMS_MAX else []
 
 
-__all__ = ["BOX", "Guess", "Level", "Look", "Model", "Places", "Proof", "Rooms", "VISITS",
+__all__ = ["BOX", "FIVE", "Guess", "Level", "Look", "Model", "Places", "Proof", "Rooms", "VISITS",
            "VISITS_MIN", "examine"]
