@@ -118,6 +118,12 @@ kept: one in another network takes their place. A walk that is going on is lost 
 Phones and laptops never count: whoever carries one would teach where the phone is. In *What happened* and in
 the table for a spreadsheet a movement has its room when one was named for more than half of it.
 
+**A doubt that is only told.** Whoever walks through the home makes some line nearly as loud as walking usually
+does there. When not a single one is, step 8 of *How it calculates* says so. The movement counts all the same.
+In a recording that others made of one empty room this doubt took away nearly all false movement: 37 and 65 of
+100 seconds became 1. But of real walks it took up to 8 of 100 looks with four boards, and up to 30 with one
+line alone. Up to 1 was allowed, so it is switched off.
+
 ## How it calibrates itself
 
 The part that listens to the raw waves (`core/radio/signals/`) is a process of its own. It starts and ends

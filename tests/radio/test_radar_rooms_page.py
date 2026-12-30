@@ -207,7 +207,7 @@ def test_how_it_calculates_has_the_line_beside_its_usual_and_a_doubt_that_only_c
                      page=section(view)[1], still=running("still"), view=view)
     assert out[0] == "router" and out[1] == "-26.0 decibels, 10.0 above the usual -36.0"
     assert out[2] == "-41.5 decibels, 5.5 below the usual -36.0 " \
-        "All lines are far below their usual. That is only counted."
+        "All lines are far below their usual. That is only told: the movement counts."
     assert out[3] == "-41.5 decibels. What is usual here is not known yet " \
         "All lines are far below their usual: this movement is doubted."
     assert out[4] == out[5] == "Too few waves of this line just now"
