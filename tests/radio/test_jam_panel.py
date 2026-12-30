@@ -159,6 +159,9 @@ def test_5_ghz_has_its_card_and_only_where_somebody_listens():
     for name in (n for n in VIEWS if n.startswith("far-") and n != "far-last"):
         assert squeezed(f"On 5 GHz: {VIEWS[name]['far']['headline']}") in said(JamPanel, name), name
     assert squeezed("not its cause") in said(JamPanel, "far-nothing")
+    v = VIEWS["far-unclear"]
+    headed = names({**v, "far": {**v["far"], "headed": True}})
+    assert "far" not in headed and "far todo" in headed        # the first card says it already
     assert squeezed("Nothing was heard on 5 GHz") in said(JamPanel, "far-last")
 
 

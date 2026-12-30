@@ -92,6 +92,8 @@ def _far(far: dict) -> List[Block]:
     """What the stick for 5 GHz has noticed: a card, and one with what was measured."""
     out = [card("far", f"On 5 GHz: {far.get('headline')}", str(far.get("why") or ""),
                 title_colour=WARN if far.get("level") in ("warn", "bad") else INK)]
+    if far.get("headed"):
+        out = []                                      # the first card of the sheet says it
     if far.get("todo"):
         out.append(parts.text("far todo", str(far["todo"][0])))
     elif _signs(far):

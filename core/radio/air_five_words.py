@@ -9,6 +9,8 @@ from core import bands
 from core.radio.air_five import WIDTHS, piece
 from core.radio.air_words import HEADLINE_MAX
 
+NB = "\u00a0"                              # no line break between a number and its sign
+
 ABOUT = ("Each column is a channel. The higher it is, the more of the time somebody was sending "
          "there. It is as wide as what was sent: up to 160 MHz fill eight channels.")
 AT_LEAST = "Always read \"at least\": what the adapter cannot read is not counted."
@@ -45,7 +47,7 @@ NOTHING_HEARD = "Not saved: the adapter has heard nothing meanwhile."
 def percent(share: float) -> str:
     """"at least" is said beside it, so nothing is rounded up."""
     whole = int(100 * share + 1e-6)
-    return f"{whole} %" if whole else "less than 1 %" if share > 0 else "0 %"
+    return (f"{whole}" if whole else "under 1" if share > 0 else "0") + NB + "%"
 
 
 def span(channels: Sequence[int]) -> str:

@@ -39,7 +39,7 @@
 {% set far_signs = far.signs or [] %}
 {% set far_todo = far.todo or [] %}
 <div class="jam-far" data-jam="far"{{ ' hidden' if not far }}>
-  <p class="jam-head"><span class="r-dot lv-{{ far.level or 'none' }}" data-jam="fardot" aria-hidden="true"></span><span><b>On 5 GHz: <span data-jam="farhead">{{ far.headline or '' }}</span></b> <span data-jam="farwhy">{{ far.why or '' }}</span></span></p>
+  <p class="jam-head" data-jam="farline"{{ ' hidden' if far.headed }}><span class="r-dot lv-{{ far.level or 'none' }}" data-jam="fardot" aria-hidden="true"></span><span><b>On 5 GHz: <span data-jam="farhead">{{ far.headline or '' }}</span></b> <span data-jam="farwhy">{{ far.why or '' }}</span></span></p>
   <ul class="jam-todo" data-jam="fartodo"{{ ' hidden' if not far_todo }}>{% for t in far_todo %}<li>{{ t }}</li>{% endfor %}</ul>
   <details class="jam-fold" data-jam="farhears"{{ ' hidden' if not far_signs }}><summary>What the stick hears: <span data-jam="farsummary">{{ far.summary or '' }}</span></summary>
     <ul class="r-list jam-signs" data-jam="farsigns">{% for s in far_signs %}<li><b>{{ s.name or '' }}</b><span class="pill{{ ' jam-odd' if s.bad }}"{{ ' hidden' if not s.word }}>{{ s.word or '' }}</span><span>{{ about(s) }}</span></li>{% endfor %}</ul>

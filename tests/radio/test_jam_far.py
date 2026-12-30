@@ -116,6 +116,7 @@ def test_a_silence_is_told_without_a_cause_and_sends_no_message():
     assert box.far["verdict"] == "unclear" and box.far["level"] == "warn"
     assert "No radio here can measure strong signals on 5 GHz" in " ".join(box.far["todo"])
     assert box.view()["headline"] == "On 5 GHz: Nothing heard, reason unclear"
+    assert box.far["headed"]                              # so nobody says it a second time
     assert box.view()["verdict"] in (None, "clear") and box.kinds == []
     began = box.far["since"]
     box.hear5 = (80, .96, .9, .02)

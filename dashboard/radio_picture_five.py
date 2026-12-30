@@ -69,8 +69,7 @@ def draw(rec: Dict[str, Any], sentence: str = "", head: Optional[Tuple[str, str]
         if busy > 0:
             pen.rectangle((x, top + y + 2, x + max(1, 150 * busy / most), top + y + ROW - 5),
                           fill=look.full)
-        write(x + 162, top + y + ROW / 2, percent(busy).replace("less than", "under"), 17,
-              anchor="lm")
+        write(x + 162, top + y + ROW / 2, percent(busy), 17, anchor="lm")
     if not places:
         write(LEFT, top + 20, "Nothing was heard.")
     each = next((s for s in (1, 2, 5, 10, 15, 30, 60, 120) if s / end * wide >= 90), 300)

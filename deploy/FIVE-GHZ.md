@@ -67,7 +67,7 @@ listen*, the driver does not allow it. In both cases return it.
   to know your network: it is the one the Pi is connected to. An access point that only has the same name is
   not taken for yours; the Wi-Fi alarms ask, and *It is mine* answers.
 - **The first 24 hours it learns.** Who is on 5 GHz in this time is not reported as new, and nothing there is
-  an alarm yet. What was learned on 2.4 GHz stays as it is. The Jamming alarm learns for 6 hours.
+  an alarm yet. What was learned on 2.4 GHz stays as it is.
 - **Live picture of the air.** Choose *5 GHz* above the picture and press *Show 5 GHz*: a column for each
   channel, as wide as it was used and as high as the share of the time in use.
 - **Scans** take the stick when they begin and give it back at their end. The report says on which bands the

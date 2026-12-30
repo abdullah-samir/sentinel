@@ -58,6 +58,7 @@
   function viewFar(f, there) {
     var signs = f.signs || [], todo = f.todo || [];
     show(at.far, there); show(at.only24, !there); show(at.both, there);
+    show(at.farline, !f.headed);
     cls(at.fardot, "r-dot lv-" + (f.level || "none"));
     R.text(at.farhead, f.headline);
     R.text(at.farwhy, f.why);

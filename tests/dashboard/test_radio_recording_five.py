@@ -73,7 +73,7 @@ def test_the_bars_have_their_layers(web):
     bars = rr.study(kept["study"], 36)["bars"]
     by = {r["channel"]: r for r in bars["rows"]}
     assert len(by) == 25 and by[44]["layers"][0]["tone"] == 2                  # 80 MHz first
-    assert by[52]["layers"] == [] and by[52]["words"] == "0 %"
+    assert by[52]["layers"] == [] and by[52]["words"] == "0\u00a0%"
     assert by[100]["more"] or by[104]["more"]                    # sent in a way it cannot read
 
 

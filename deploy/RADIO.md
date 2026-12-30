@@ -145,9 +145,9 @@ It learns in 6 hours what is usual at this place. Later, when Wi-Fi falls silent
 that can be measured at the same time. Only silence together with strong signals is an alarm. If the
 cause is not clear, it says so.
 
-It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is done on purpose. A
-microwave oven can look the same. On 5 GHz it learns anew, again for 6 hours, and notices only a silence: no
-radio here can measure strong signals there, so the cause stays unknown and nothing is called an alarm.
+It can tell that something disturbs the Wi-Fi, not what or who, and not whether it is on purpose. A microwave
+oven can look the same. On 5 GHz it tells nothing on the first day, and later only of a silence: no radio here
+can measure strong signals there, so the cause stays unknown and nothing is called an alarm.
 
 ### Reach test
 

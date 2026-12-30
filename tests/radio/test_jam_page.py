@@ -234,6 +234,9 @@ def test_5_ghz_is_told_beside_it_and_only_where_somebody_listens(section):
         assert f"On 5 GHz: {v['far']['headline']}" in words and v["far"]["why"] in words, name
         assert "It watches 2.4 GHz only" not in words, name
         assert all(t in words for t in v["far"]["todo"]), name
+        assert "hidden" not in place(part, "farline")[1]
+    part, _, _ = section(view("unclear", far=far("unclear", headed=True)))     # the head says it
+    assert "hidden" in place(part, "farline")[1] and "hidden" not in place(part, "fartodo")[1]
     part, _, page = section(VIEWS["far hostile"])
     assert "<img src=x" not in page
     assert "Today 09:10, for 4 min. Nothing was heard on 5 GHz." in text(

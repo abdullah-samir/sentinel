@@ -50,4 +50,5 @@
 
 @media (max-width:900px){.rec-two{grid-template-columns:minmax(0,1fr);gap:0}}
 @media (max-width:820px){.rec .btn,.rec-at{min-height:44px} .rec-part{scroll-margin-top:calc(66px + env(safe-area-inset-top))}}
+@media (max-width:600px){.rec-five th:last-child,.rec-five td:last-child{display:none} .rec-five tbody th{white-space:normal} .rec-five td:nth-child(3){padding-right:0} .five-who td:last-child{white-space:normal}}
 @media (max-width:480px){.rec-said .rec-line{font-size:19px} .rec-files .btn{width:100%;margin:0 0 6px} .rec-table .wide{width:36%} .rec-keys .btn{flex:1 1 44px;padding:9px 6px} .rec-keys .btn:last-child{flex-basis:100%}}

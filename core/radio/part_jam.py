@@ -333,6 +333,7 @@ class JamPart(Part):
         if far and far["verdict"] and not spell and head["level"] in ("none", "good", "note"):
             head = {**head, **{k: far[k] for k in ("state", "level", "why")},
                     "headline": far_words.ALONE.format(headline=far["headline"])}
+            far = {**far, "headed": True}            # its own headline would only say it again
         return {
             "far": far, "verdict": verdict, "since": spell["from"] if spell else None,
             "channel": channel, "own_channel": own, "can_look": not self._refusal(),
