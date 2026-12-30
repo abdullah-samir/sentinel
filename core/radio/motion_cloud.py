@@ -12,6 +12,10 @@ It is the place of the *restless lines*, not of a person. There is none while no
 Two clouds: when restless lines lie far apart with calm ones on both ways between them, one cloud
 cannot explain them. A movement can do that for a moment by the way the waves run, so it counts
 only when it was so in 3 of the last 5 seconds, and only between directions that are known.
+
+Tried on 30 December 2026 and left out: the shift of each line beside its own usual (``shift.py``) in
+place of its share. In the 12 invented rooms where its scale was chosen the cloud lay more often on the
+side of whoever walked, in 6 others it did not.
 """
 from __future__ import annotations
 
