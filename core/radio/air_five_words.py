@@ -19,8 +19,8 @@ ONLY_WIFI = ("On 5 GHz the picture comes from Wi-Fi frames only. The two small r
 NOT_LOOKED = "It is not known yet whether an adapter for 5 GHz is there."
 AWAY = "Meanwhile nobody keeps watch on 5 GHz: the adapter does this instead."
 MORE = "More than that"
-MORE_LONG = ("More was sent there than the adapter can read: devices confirmed frames that it did "
-             "not hear.")
+MORE_LONG = ("\"More than that\" stands where devices confirmed frames that the adapter could not "
+             "read.")
 NOTHING = "Nothing was heard on any channel yet."
 FIRST = "The first round over all channels takes about ten seconds."
 

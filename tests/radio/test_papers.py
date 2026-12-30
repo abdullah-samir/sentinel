@@ -92,6 +92,11 @@ def test_no_sentence_asks_for_a_certain_socket():
     assert not re.search(r"black|blue", " ".join(air_five_words.ENDED.values()))
 
 
+def test_what_is_only_explained_does_not_sound_like_a_finding():
+    from core.radio.air_five_words import MORE, MORE_LONG
+    assert MORE_LONG.startswith(f'"{MORE}" stands where')
+
+
 def test_the_guide_for_5_ghz_names_every_feature_and_what_cannot_be():
     table = FIVE.split("## What works on 5 GHz", 1)[1].split("## What stays", 1)[0]
     for key in KEYS:
