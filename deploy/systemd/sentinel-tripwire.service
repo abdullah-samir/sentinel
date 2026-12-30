@@ -36,7 +36,9 @@ IPAddressAllow=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16
 ProtectSystem=strict
 ProtectHome=tmpfs
 BindReadOnlyPaths=/home/sentinel/sentinel/core /home/sentinel/sentinel/venv
-BindPaths=/home/sentinel/sentinel/data/state/tripwire
+# With a "-", because these folders are looked for before the line ExecStartPre too, and at the very
+# first start it is that line which makes this one.
+BindPaths=-/home/sentinel/sentinel/data/state/tripwire
 PrivateTmp=yes
 PrivateDevices=yes
 PrivateMounts=yes

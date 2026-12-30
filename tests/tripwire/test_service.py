@@ -5,8 +5,10 @@ import asyncio
 import dataclasses
 import ipaddress
 import json
+import re
 import socket
 import time
+from pathlib import Path
 
 import pytest
 
@@ -332,3 +334,10 @@ def test_what_it_shows_is_json_without_anything_of_a_visitor(config, ports, runn
                 "at", "pid", "boot", "root", "on", "why", "home", "doors", "ears", "askers",
                 "trouble", "since", "learning", "cases"}
     run(go())
+
+
+def test_the_unit_makes_its_own_folder_at_the_very_first_start():
+    """systemd looks for the folders of BindPaths before ExecStartPre has made them, too."""
+    unit = (Path(__file__).parents[2] / "deploy/systemd/sentinel-tripwire.service").read_text()
+    (folder,) = re.findall(r"^ExecStartPre=.*/mkdir -p (\S+)$", unit, re.M)
+    assert f"\nBindPaths=-{folder}\n" in unit
