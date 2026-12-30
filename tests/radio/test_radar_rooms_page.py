@@ -193,6 +193,26 @@ def test_teach_offers_people_and_rooms_side_by_side(section):
     assert out == [True, False, False, True, True, False, 0]
 
 
+@needs_node
+def test_how_it_calculates_has_the_line_beside_its_usual_and_a_doubt_that_only_counts(section):
+    view = running("moving", signals={"state": "on", "say": ""})
+    out = in_browser("""Object.defineProperty(Node.prototype, "getContext", { get() {     // only the steps have a canvas here
+        return (this.dataset.mo || "").startsWith("calc") ? () => ({}) : undefined; } });""" + PAGE + """
+      live(D.view); at("calc").open = true; at("calc").send("toggle");
+      const say = (lines, doubt) => { let t = Date.now(); while (Date.now() - t < 500);
+        pulse({ now: "moving", rooms: { in: null, lines, chances: {} }, doubt }); out.push(at("calc-n8").textContent); };
+      const key = at("calc-line").value; out.push(key);
+      say({ [key]: [-26, -36] }, { now: false, on: false }); say({ [key]: [-41.5, -36] }, { now: true, on: false });
+      say({ [key]: [-41.5, null] }, { now: true, on: true }); say({}, null); say({ [key]: ["x", {}] }, 7); return out;""",
+                     page=section(view)[1], still=running("still"), view=view)
+    assert out[0] == "router" and out[1] == "-26.0 decibels, 10.0 above the usual -36.0"
+    assert out[2] == "-41.5 decibels, 5.5 below the usual -36.0 " \
+        "All lines are far below their usual. That is only counted."
+    assert out[3] == "-41.5 decibels. What is usual here is not known yet " \
+        "All lines are far below their usual: this movement is doubted."
+    assert out[4] == out[5] == "Too few waves of this line just now"
+
+
 # --------------------------------------------------------------------------- #
 # in which room a device stands
 # --------------------------------------------------------------------------- #

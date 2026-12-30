@@ -97,26 +97,26 @@ list; it belongs to the place, and is forgotten when the box is moved. Both help
 
 **The walk.** Leave the box where it is and take a phone with this page along. Choose your rooms (2 to 12),
 press *Begin*, and tap each room when you go in. Walk about there as usual for half a minute. Three visits of
-each room are wanted, two are the least. *Take back* undoes a tap by mistake. A scan, a restart of the board
-or *Pause* only ends the visit: tap the room that you are in, and it goes on. The screen may lock and the page
-may be loaded again. When the phone's Wi-Fi is weak, a tap is sent again for up to 15 seconds and counts from
-the moment of the touch. After five minutes without a tap nothing more is learned from that visit, and after
-half an hour the walk ends by itself. *Stop* leaves everything as it was before.
+each room are wanted, two are the least. *Take back* undoes a tap by mistake. A scan, a restart of the board or
+*Pause* only ends the visit: tap the room that you are in, and it goes on. The screen may lock and the page may
+be loaded again. When the phone's Wi-Fi is weak, a tap is sent again for up to 15 seconds and counts from the
+moment of the touch. After five minutes without a tap nothing more is learned from that visit, and after half an
+hour the walk ends by itself. *Stop* leaves everything as it was before.
 
-**The examination.** Every visit is judged by a model that knows nothing of the whole round it belongs to.
-You see in how many looks it was right, and beside it how often it would be right to name always the same
-room. A look is two seconds. Only when it is right in 7 of 10 looks in which it is sure, and clearly better than always
+**The examination.** Every visit is judged by a model that knows nothing of the whole round it belongs to. You
+see in how many looks it was right, and beside it how often it would be right to name always the same room. A
+look is two seconds. Only when it is right in 7 of 10 looks in which it is sure, and clearly better than always
 the same room, does it name one afterwards: "Kitchen, likely". Then the devices of that room have a green ring
 in the picture, and a second room is told when it is close. When it is not sure enough it says "Not sure which
-room". When the examination is not passed it never names one, and says that the box alone cannot tell your
-rooms apart. That will happen often: one box hears the home from one place only.
+room". When the examination is not passed it never names one, and says that the box alone cannot tell your rooms
+apart. That will happen often: one box hears the home from one place only.
 
-**What it is worth.** The examples count for this place of the box, this choice of lines and this network. When the
-box is moved they are thrown away, and the page says so. After a new start they wait until the devices arrive
-as strong as they did on the walk. A second walk adds to the first. Only the walks of one network are kept: one
-in another network takes their place. A walk that is going on is lost when the dashboard starts anew. Phones and laptops never count: whoever
-carries one would teach where the phone is. In *What happened* and in the table for a spreadsheet a movement
-has its room when one was named for more than half of it.
+**What it is worth.** The examples count for this place of the box, this choice of lines and this network. When
+the box is moved they are thrown away, and the page says so. After a new start they wait until the devices
+arrive as strong as they did on the walk. A second walk adds to the first. Only the walks of one network are
+kept: one in another network takes their place. A walk that is going on is lost when the dashboard starts anew.
+Phones and laptops never count: whoever carries one would teach where the phone is. In *What happened* and in
+the table for a spreadsheet a movement has its room when one was named for more than half of it.
 
 ## How it calibrates itself
 
