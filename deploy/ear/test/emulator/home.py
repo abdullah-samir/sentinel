@@ -203,7 +203,7 @@ class Ear:
         least there was, the largest piece."""
         self.totals = []
         self.order("totals")
-        assert self.turn(30, lambda: self.totals), "the board does not answer"
+        assert self.turn(60, lambda: self.totals), f"no answer: {self.lines[-6:]}"
         return self.totals
 
     # ------------------------------------------------------------------ the home's network

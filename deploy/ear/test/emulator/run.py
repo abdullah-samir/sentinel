@@ -23,8 +23,10 @@ from home import (BOOK_AT, EAR, EAR_IP, ROUTER_IP, Box, Ear, chip, flash, invent
                   recording, settings, udp)
 
 OUT = Path(os.environ.get("EAR_BENCH") or Path.home() / ".cache/ear-bench")
-#: The programs: the ear's own, and the next ones that the box could send.
-KINDS = {"one": [], "two": ["-DEAR_PROGRAM=2", "-DEAR_TRIAL_MS=40000"]}
+#: The programs: the ear's own, the next one that the box could send, and one for which few frames
+#: are too many already, because the emulator never comes near the real limit.
+KINDS = {"one": [], "two": ["-DEAR_PROGRAM=2", "-DEAR_TRIAL_MS=40000"],
+         "soon": ["-DEAR_FLOOD=40"]}
 DOGS = [f"-Wl,--wrap=esp_task_wdt_impl_timer_{what}" for what in ("feed", "reconfigure")]
 SCENES: Dict[str, Callable[[], None]] = {}
 
@@ -58,8 +60,8 @@ FRAMES = recording()
 TAPE = invented.tape.tape(FRAMES)
 
 
-def board(sector: bytes = b"") -> Ear:
-    return Ear(bytes(flash(OUT / "one", sector or settings(), TAPE)), Box())
+def board(sector: bytes = b"", name: str = "one") -> Ear:
+    return Ear(bytes(flash(OUT / name, sector or settings(), TAPE)), Box())
 
 
 def board_with_two() -> Ear:
@@ -325,6 +327,36 @@ def forget() -> None:
         assert b"an invented one" not in after and bytes(range(32)) not in after
         say("no trace of the password or the key in the whole flash")
         ear.start()
+
+
+@scene
+def too_many_frames() -> None:
+    """It takes only what it needs to stay, for ten seconds, and tries again: it neither falls nor
+    leaves the network, and when it is calm again it measures as before."""
+    with board(name="soon") as ear:
+        def on(line: dict) -> None:
+            if line["say"].startswith("began"):
+                ear.order("rate 20")
+        ear.on_line = on
+        ear.talks()
+
+        def waves_a_second(seconds: float) -> float:
+            n = len(ear.waves)
+            ear.turn(seconds)
+            return sum(len(g.says.waves) for g in ear.waves[n:]) / seconds
+
+        before, played = waves_a_second(20), ear.counts()[0]
+        ear.order("rate 1000")
+        ear.turn(3)
+        flood = waves_a_second(40)
+        played = (ear.counts()[0] - played) / 43
+        ear.order("rate 20")
+        ear.turn(15)
+        after = waves_a_second(20)
+        say(f"calm {before:.1f} waves/s, with {played:.0f} frames/s {flood:.1f}, calm again "
+            f"{after:.1f}")
+        assert restarts(ear) == ["power"], ear.lines
+        assert flood < played / 10 and after > before / 2
 
 
 def _junk(ear: Ear, chance) -> None:

@@ -160,7 +160,7 @@ bool receive(const AirFrame& f) {     // the chip has a frame: filter, copy, int
 void wifi_task(void*) {
   for (int64_t woke = esp_timer_get_time();;) {
     bool late = false;
-    while (plays && !late && esp_timer_get_time() >= due) {
+    while (plays && !late && esp_timer_get_time() >= due && esp_timer_get_time() - woke < 5000) {
       if ((late = !receive(*next))) break;
       air_us += next->gap_us;
       const uint32_t gap = next->gap_us;

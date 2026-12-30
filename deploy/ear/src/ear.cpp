@@ -86,7 +86,10 @@ constexpr int OUR_CORE = 1, OUR_PRIORITY = 5;                 // Wi-Fi has core 
 constexpr uint32_t STACK = 8192, TURN_MS = 4, AT_ONCE = 8;
 constexpr uint32_t HANGS_MS = 4000, LAST_NET_MS = 8000;       // the two watchdogs
 constexpr uint32_t CHECK_MS = 5000;                           // is the driver set as we want it?
-constexpr uint32_t FLOOD_PER_S = 8000, FLOOD_REST_MS = 10000;
+#ifndef EAR_FLOOD                             // less only in a test
+#define EAR_FLOOD 8000
+#endif
+constexpr uint32_t FLOOD_PER_S = EAR_FLOOD, FLOOD_REST_MS = 10000;
 constexpr uint32_t CONNECTS_MS = 30000, ADDRESS_MS = 45000;   // so long at most, else once more
 constexpr uint32_t ASIDE_MS = 1000;
 
