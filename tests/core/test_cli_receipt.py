@@ -83,14 +83,16 @@ def test_without_a_witness_the_trial_says_so(box, capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("rec, said", [
-    (record(), "  receipt:  200 packets to 2 devices; nothing left the network it was allowed in\n"),
+    (record(), "  receipt:  200 packets to 2 devices; nothing left the network it was allowed "
+               "in\n"),
     ({"state": "none", "why": "The kernel refuses"}, "  receipt:  none. The kernel refuses.\n"),
     (None, "")])
 def test_the_end_of_a_scan_has_one_line(tmp_path, monkeypatch, capsys, rec, said):
     done = RunResult(ID, "quick_recon", "192.0.2.0/24", utcnow_iso(), finished_at=utcnow_iso())
     done.stats.update({"receipt": rec} if rec else {})
     config = Config(root=tmp_path)
-    monkeypatch.setattr("core.orchestrator.run_workflow", lambda *a, **k: Store(done, tmp_path / "r.json"))
+    monkeypatch.setattr("core.orchestrator.run_workflow",
+                        lambda *a, **k: Store(done, tmp_path / "r.json"))
     assert cli._scan(SimpleNamespace(workflow="quick_recon", i_am_authorized=False), config,
                      "192.0.2.0/24", None, lambda: False) == 0
     out = capsys.readouterr().out

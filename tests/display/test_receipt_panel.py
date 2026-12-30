@@ -81,7 +81,7 @@ def test_the_row_and_its_sheet(receipt):
     check(opened[0].draw(m, CLOCK, 0.0))
     names = [b.name for b in _all(r, m, CLOCK)]
     assert names[0] == "lead" and names[-1] == "origin"
-    assert ("places" in names) == (receipt is OUT) and ("silent" in names) == (receipt is CALM)
+    assert ("place0" in names) == (receipt is OUT) and ("silent0" in names) == (receipt is CALM)
     assert "receipt" not in [b.name for b in PAGES["results"].blocks(replace(
         MODEL, report=report(MODEL.scan)), CLOCK)]
 
@@ -98,15 +98,15 @@ def test_what_the_file_of_a_scan_says(config):
     calm = shown(record(lookups=3))
     assert calm.line[0] == "0 left the network" and not calm.look and not calm.notes
     out = shown(record(outside=[place(1231)]))
-    assert out.look and out.line[1] == "1,231 went outside" and out.places == (
-        ("198.51.100.23", "1,231"),)
+    assert out.look and out.line[1] == "1,231 outside" and out.places == (
+        "1,231 to 198.51.100.23",)
     part = shown(record(state="partly", why="It stopped."))
     assert part.line[0] == "only a part is counted" and "It stopped." in part.notes[0]
     assert shown(record(0)).line == ("nothing was sent",)
     assert shown(record(lost=4)).line[0] == "look at the count"
     rec = record()
     rec["devices"][0]["silent"] = SILENT
-    assert shown(rec).silent == (("lamp", "95 seconds"),)
+    assert shown(rec).silent == ("lamp: 95 seconds",)
     hostile = record(outside=[place(3, address=BAD)], cards=[{"iface": BAD, "counted": 1,
                                                               "card": 99999}])
     check(Text("x", lambda m, clock: _all(report(MODEL.scan, receipt=shown(hostile)), m, clock))

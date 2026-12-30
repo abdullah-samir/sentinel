@@ -15,20 +15,21 @@ CALM = Receipt(
     ("0 left the network",), False, (),
     (("Packets", "167,830"), ("Devices", "18"), ("Fastest second", "406"),
      ("Left the network", "0"), ("Questions for names", "180")), (),
-    (("camera", "95 seconds"), ("shelf-lamp-upstairs-left", "8 min")))
+    ("shelf-lamp-upstairs-left: 8 min", "camera: 95 seconds"))
 OUT = replace(
-    CALM, lead="This scan sent 11,207,018 packets, nearly all of them to 250 devices. 1,231 packets "
-    "left the network it was allowed in, to 2 addresses.",
-    line=("1,231 left the network", "1,231 went outside"), look=True,
+    CALM, lead="This scan sent 11,207,018 packets, nearly all of them to 250 devices. 1,231 "
+    "packets left the network it was allowed in, to 2 addresses.",
+    line=("1,231 left the network", "1,231 outside"), look=True,
     numbers=(("Packets", "11,207,018"), ("Devices", "250"), ("Fastest second", "1,204"),
              ("Left the network", "1,231"), ("Questions for names", "12,345")),
-    places=(("198.51.100.23", "1,227"), ("2001:db8:85a3::8a2e:370:7334", "4")), silent=())
+    places=("1,227 to 198.51.100.23", "4 to 2001:db8:85a3::8a2e:370:7334"), silent=())
 PARTLY = replace(
     CALM, lead="This receipt covers only a part of the scan. In that part it sent 144,375 packets, "
     "nearly all of them to 18 devices, and nothing left the network it was allowed in.", look=True,
-    line=("only a part is counted", "a part only"), notes=("The witness counted 8 min of 13 min 32 s.",), silent=())
-NONE = Receipt("This scan has no receipt of what it sent. The witness is not installed on this box.",
-               ("none was written", "none"))
+    line=("only a part is counted", "a part only"),
+    notes=("The witness counted 8 min of 13 min 32 s.",), silent=())
+NONE = Receipt("This scan has no receipt of what it sent. The witness is not installed on this "
+               "box.", ("none was written", "none"))
 
 
 def add(show, over) -> None:

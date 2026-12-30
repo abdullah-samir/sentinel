@@ -65,10 +65,10 @@ def _all(r: Report, m: Model, clock: Clock) -> List[Block]:
         out.append(parts.pairs("numbers", sent.numbers))
     if sent.places:
         out += [parts.heading("places-title", "Where they went"),
-                parts.pairs("places", sent.places)]
+                *(parts.text(f"place{i}", said) for i, said in enumerate(sent.places))]
     if sent.silent:
         out += [parts.heading("silent-title", "Fell silent while asked"),
-                parts.pairs("silent", sent.silent),
+                *(parts.text(f"silent{i}", said) for i, said in enumerate(sent.silent)),
                 parts.text("silent-why", "This does not show why. Perhaps it went to sleep, or it "
                                          "protects itself.")]
     return out + [origin("origin", r.scan, clock)]

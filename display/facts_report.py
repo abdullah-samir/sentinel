@@ -571,10 +571,14 @@ def _receipt(run: dict, who: Who) -> Optional[Receipt]:
     if r.state == NO_RECEIPT:
         return Receipt(sent.lead(r), ("none was written", "none"))
     n = r.outside
-    line = (f"{n:,} left the network", f"{n:,} went outside", f"{few(n)} went outside") \
-        if n or r.packets and not sent.needs_look(r) else ("only a part is counted", "a part only") \
-        if r.state == PARTLY else ("look at the count",) if r.packets \
-        else ("nothing was sent",)
+    if not n and r.state == PARTLY:
+        line = "only a part is counted", "a part only"
+    elif not r.packets:
+        line = ("nothing was sent",)
+    elif not n and sent.needs_look(r):
+        line = ("look at the count",)
+    else:
+        line = f"{n:,} left the network", f"{n:,} outside", f"{few(n)} outside"
     numbers = [("Packets", f"{r.packets:,}"), ("Devices", f"{r.asked:,}"),
                ("Fastest second", f"{r.busiest:,}"), ("Left the network", f"{n:,}"),
                ("Questions for names", f"{r.lookups:,}")]
@@ -582,8 +586,8 @@ def _receipt(run: dict, who: Who) -> Optional[Receipt]:
         sent.lead(r), line, sent.needs_look(r),
         tuple(filter(None, (sent.part(r), sent.lost(r), *(
             said for said, bad in sent.cards(r) if bad)))), tuple(numbers),
-        tuple((p.address, f"{p.packets:,}") for p in r.places[:NOTED]),
-        tuple((who.called(d.ip), sent.length(d.silent.seconds)) for d in r.silent[:NOTED]))
+        tuple(f"{p.packets:,} to {p.address}" for p in r.places[:NOTED]),
+        tuple(f"{who.called(d.ip)}: {sent.length(d.silent.seconds)}" for d in r.silent[:NOTED]))
 
 
 def _radio(run: dict) -> Tuple[RadioNote, ...]:

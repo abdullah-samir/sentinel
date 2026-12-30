@@ -283,8 +283,8 @@ class Receipt:
     look: bool = False                          # something in it needs a look
     notes: Tuple[str, ...] = ()                 # what it does not cover, and why
     numbers: Tuple[Tuple[str, str], ...] = ()
-    places: Tuple[Tuple[str, str], ...] = ()    # (address outside, packets)
-    silent: Tuple[Tuple[str, str], ...] = ()    # (device that fell silent, for how long)
+    places: Tuple[str, ...] = ()                # "27 to 198.51.100.23", an address outside
+    silent: Tuple[str, ...] = ()                # "camera: 95 seconds"
 
 
 @dataclass(frozen=True)
