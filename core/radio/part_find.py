@@ -30,7 +30,6 @@ from core.radio import adapter, find_words as words, places, protocol
 from core.radio.find_list import FindList, names
 from core.radio.find_math import NEAR, WORD_S, Meter, Reading
 from core.radio.parts import Answer, Part, part
-from core.state import LOAN, get_interface_registry
 
 log = logging.getLogger("sentinel.radio")
 
@@ -71,15 +70,9 @@ def ip_now(mac: str, noted: str, table: Sequence[Dict[str, str]]) -> Tuple[str, 
 
 
 def _free_adapter(config) -> Tuple[bool, str]:
-    """Could a USB adapter listen now? If not, who has it ("" = there is none)."""
-    registry = get_interface_registry(config)
-    held = registry.reservations()
-    usable = adapter.choose(config)[0]
-    busy = [i for i in usable if held.get(i, {}).get("alive")
-            and held[i].get("run_id") != f"{LOAN}{FindPart.key}"]
-    if len(busy) < len(usable):
-        return True, ""
-    return False, registry.holder_label(busy[0]) if busy else ""
+    """Could an adapter listen now? If not, who has it ("" = there is none)."""
+    found = adapter.free(config, FindPart.key)
+    return found.ok, found.holder
 
 
 @dataclass

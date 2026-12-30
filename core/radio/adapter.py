@@ -1,7 +1,8 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""Lends the free USB Wi-Fi adapter to a radio feature, as an ear only.
+"""Lends a free Wi-Fi adapter to a radio feature, as an ear only.
 
-It is claimed like for a scan, put into monitor mode, and put back whatever happens. Three
+Which one can listen on the wanted channel is asked in ``core.adapters``, never by its name. It
+is claimed like for a scan, put into monitor mode, and put back whatever happens. Three
 things it must never do: take the adapter that carries the Pi's own connection (also while
 that connection is lost: the adapter is trying to come back), keep it from a scan, or leave it
 in monitor mode, where nobody finds it any more. After a crash :func:`put_back_strays` repairs
@@ -13,11 +14,10 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Callable, List, Tuple
+from typing import Any, Callable, List, NamedTuple, Optional, Sequence, Tuple
 
-from core.provisioning_iface import wifi_adapters
-from core.radio import known
-from core.state import LOAN, default_route_iface, get_interface_registry, self_link_reason
+from core import adapters, bands
+from core.state import LOAN, get_interface_registry
 
 log = logging.getLogger("sentinel.radio")
 
@@ -26,7 +26,12 @@ _MONITOR = "803"                           # /sys/class/net/<name>/type in monit
 
 
 class NoAdapter(RuntimeError):
-    """There is no USB Wi-Fi adapter that may be used now; the text says why."""
+    """There is no Wi-Fi adapter that may be used now; the text says why. ``band``: "2.4" or "5"
+    when it was wanted for a channel there, else ""."""
+
+    def __init__(self, why: str = "", band: str = "") -> None:
+        super().__init__(why)
+        self.band = band
 
 
 def _root(*args: str) -> Tuple[int, str]:
@@ -45,31 +50,53 @@ def _set_mode(iface: str, mode: str) -> Tuple[int, str]:
     return result
 
 
-def choose(config) -> Tuple[List[str], str]:
-    """The USB adapters that may be borrowed, and why there is none."""
-    out, why = [], "There is no second USB Wi-Fi adapter."
-    way, mine = default_route_iface(), known.uplink_mac(config)
-    joined = {link.iface for link in known.links()}        # also one beside a cable
-    for iface, about in wifi_adapters().items():
-        if not about["usb"]:
-            continue
-        if iface in joined or self_link_reason(iface) \
-                or (not way and mine and about["mac"].upper() == mine):
-            why = "The USB Wi-Fi adapter carries the Pi's own connection."
-            continue
-        if not way and not mine:
-            why = "The Pi has no connection now, and its adapter must stay free for that."
-            continue
-        out.append(iface)
-    return out, why
+def _listening(iface: str) -> bool:
+    try:
+        return (SYS_NET / iface / "type").read_text(encoding="ascii").strip() == _MONITOR
+    except (OSError, ValueError):
+        return False
 
 
-def borrow(config, key: str, title: str, work: Callable[[str], Any]) -> Any:
-    """``work(interface)`` with a free adapter in monitor mode. ``NoAdapter`` when there is
-    none, else whatever ``work`` returns or raises."""
+def choose(config, channels: Sequence[int] = ()) -> Tuple[List[str], str]:
+    """The adapters that may be borrowed to listen on all of these channels, also those that
+    somebody has at the moment, the best one first; and why there is none. One that listens for
+    somebody who has not said so (a person at the command line) is left alone."""
+    usable, why = adapters.pick(config, "listen", channels, in_use=True)
+    held = get_interface_registry(config).reservations()
+    out = [i for i in usable if held.get(i, {}).get("alive") or not _listening(i)]
+    return out, why if out or not usable else "The USB Wi-Fi adapter is listening already."
+
+
+class Free(NamedTuple):
+    ok: bool
+    holder: str = ""                       # who has it
+    why: str = ""                          # a sentence, when it is not free
+
+
+def free(config, key: str, channels: Sequence[int] = ()) -> Free:
+    """Could an adapter listen on these channels now? What this feature has itself counts as
+    free: it is on its way back. Runs programs: a job for a worker."""
+    usable, why = choose(config, channels) if channels else choose(config)
+    registry = get_interface_registry(config)
+    held = registry.reservations()
+    busy = [i for i in usable if held.get(i, {}).get("alive")
+            and held[i].get("run_id") != f"{LOAN}{key}"]
+    if len(busy) < len(usable):
+        return Free(True)
+    if not busy:
+        return Free(False, "", why)
+    holder = registry.holder_label(busy[0])
+    return Free(False, holder, f"The USB Wi-Fi adapter is in use: {holder}.")
+
+
+def borrow(config, key: str, title: str, work: Callable[[str], Any],
+           channel: Optional[int] = None) -> Any:
+    """``work(interface)`` with a free adapter in monitor mode, and on this channel when one is
+    given. One that is in use, or that cannot be switched, is passed over for the next one.
+    ``NoAdapter`` when none is left, else whatever ``work`` returns or raises."""
     registry, run_id = get_interface_registry(config), f"{LOAN}{key}"
-    free, why = choose(config)
-    for iface in free:
+    usable, why = choose(config, (channel,)) if channel else choose(config)
+    for iface in usable:
         got, busy = registry.claim(iface, run_id, mode="monitor", label=title)
         if not got:
             why = f"The USB Wi-Fi adapter is in use: {busy}."
@@ -77,21 +104,31 @@ def borrow(config, key: str, title: str, work: Callable[[str], Any]) -> Any:
         try:
             code, said = _set_mode(iface, "monitor")
             if code:
-                raise NoAdapter("The USB Wi-Fi adapter could not be switched to listening"
-                                + (f" ({said[:120]})." if said else "."))
-            return work(iface)
+                why = "The USB Wi-Fi adapter could not be switched to listening" \
+                    + (f" ({said[:120]})." if said else ".")
+            elif channel and not tune(iface, channel):
+                why = f"The USB Wi-Fi adapter cannot listen on channel {channel}."
+            else:
+                return work(iface)
+            log.warning("radio: %s is passed over: %s", iface, why)
         finally:
             code, said = _set_mode(iface, "managed")
             if code:
                 log.error("radio: %s could not be put back: %s", iface, said)
             registry.release(iface, run_id)
-    raise NoAdapter(why)
+    raise NoAdapter(why, bands.band(channel) or "")
 
 
-def tune(iface: str, channel: int) -> bool:
-    """Put a borrowed adapter on one channel. ``core.airodump.listen`` does it by itself,
-    ``core.airodump.follow`` does not."""
-    return _root("iw", "dev", iface, "set", "channel", str(int(channel)))[0] == 0
+def tune(iface: str, channel: int, width: int = 20) -> bool:
+    """Put a borrowed adapter on one channel; False when it did not go there.
+    ``core.airodump.listen`` does it by itself, ``core.ear.tap`` does not. ``width`` (MHz): what
+    is sent wider than the ear listens is only heard in part, beacons are always 20."""
+    mhz = bands.mhz(channel)
+    middle = bands.block(channel, width) if width in (40, 80) else None
+    if mhz is None or (width != 20 and middle is None):
+        return False
+    wide = [str(width), str(middle)] if middle else []
+    return _root("iw", "dev", iface, "set", "freq", str(mhz), *wide)[0] == 0
 
 
 def wanted_back(config) -> bool:
@@ -108,14 +145,11 @@ def put_back_strays(config) -> List[str]:
         run_id = str(held.get("run_id") or "")
         if not run_id.startswith(LOAN) or (held["alive"] and held.get("pid") != os.getpid()):
             continue
-        try:
-            stray = (SYS_NET / iface / "type").read_text(encoding="ascii").strip() == _MONITOR
-        except OSError:
-            stray = False
-        if stray and _set_mode(iface, "managed")[0] == 0:
+        if _listening(iface) and _set_mode(iface, "managed")[0] == 0:
             out.append(iface)
         registry.release(iface, run_id)
     return out
 
 
-__all__ = ["NoAdapter", "borrow", "choose", "put_back_strays", "tune", "wanted_back"]
+__all__ = ["Free", "NoAdapter", "borrow", "choose", "free", "put_back_strays", "tune",
+           "wanted_back"]

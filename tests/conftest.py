@@ -102,6 +102,13 @@ def _no_processes_of_the_machine(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_wifi_adapters_of_this_machine(monkeypatch):
+    """Which ones are plugged in here, and what they can do, is not for a test to depend on.
+    ``tests/core/iw_world.py`` has invented ones."""
+    monkeypatch.setattr("core.adapters.SYS_NET", Path("/proc/none"))
+
+
+@pytest.fixture(autouse=True)
 def _no_update_of_this_machine(monkeypatch):
     """Whether this machine can update its tools as root, or does so just now, is not for a
     test to depend on either."""

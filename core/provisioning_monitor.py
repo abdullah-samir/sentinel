@@ -37,7 +37,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from core import provisioning as prov
+from core import adapters, provisioning as prov
 from core import provisioning_iface as iface_mod
 from core import provisioning_net as net
 from core import provisioning_state as pstate
@@ -352,7 +352,7 @@ class ProvisioningMonitor:
         else:
             result, why = self._raise_on(chosen, settings, scan)
         if result != "ap_raised":
-            for spare in self.backend.spare_ap_ifaces():
+            for spare in adapters.hotspot_order(self.backend.spare_ap_ifaces()):
                 if spare == chosen or (spare != self._lent
                                        and self.backend.client_link_reason(spare)):
                     continue

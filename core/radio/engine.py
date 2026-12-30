@@ -1190,12 +1190,7 @@ class Engine:
 
     def _borrow(self, key: str, work: Callable[[str], Any], channel: Optional[int]) -> Any:
         title = self.parts[key].title if key in self.parts else "Radio"
-
-        def on_channel(iface: str) -> Any:
-            if channel and not adapter.tune(iface, channel):
-                raise NoAdapter(f"The USB Wi-Fi adapter cannot listen on channel {channel}.")
-            return work(iface)
-        return adapter.borrow(self.config, key, title, on_channel)
+        return adapter.borrow(self.config, key, title, work, channel)
 
 
 def is_flow(value: Any) -> bool:
