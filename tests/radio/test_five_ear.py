@@ -121,6 +121,16 @@ def test_without_an_adapter_for_5_ghz_one_sentence_says_what_is_missing(lab):
     assert lab.ask("air", "record", minutes=1, band="5").words == adapters.NO_EAR["5"]
 
 
+def test_until_it_has_looked_it_says_that_it_does_not_know(lab):
+    """A button that does nothing needs a reason beside it."""
+    part = lab.engine.parts["air"].five
+    part._looked(None, OSError("the kernel does not answer"))
+    v = part.view()
+    assert (v["why"], v["missing"], v["free"]) == (air_five_words.NOT_LOOKED, "", False)
+    part._looked(("", ""), None)
+    assert part.view()["free"] and part.view()["why"] == ""
+
+
 def test_it_starts_again_after_it_was_stopped(lab):
     lab.ask("air", "five")
     lab.five.run(12)

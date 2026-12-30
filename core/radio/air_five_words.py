@@ -16,6 +16,7 @@ ABOUT = ("Each column is a channel. The higher it is, the more of the time someb
 AT_LEAST = "Always read \"at least\": what the adapter cannot read is not counted."
 ONLY_WIFI = ("On 5 GHz the picture comes from Wi-Fi frames only. The two small radios of the board "
              "hear 2.4 GHz, so other senders do not show here.")
+NOT_LOOKED = "It is not known yet whether an adapter for 5 GHz is there."
 AWAY = "Meanwhile nobody keeps watch on 5 GHz: the adapter does this instead."
 MORE = "More than that"
 MORE_LONG = ("More was sent there than the adapter can read: devices confirmed frames that it did "
@@ -108,5 +109,5 @@ def no_channel(channel: Any) -> str:
 
 
 __all__ = ["ABOUT", "AT_LEAST", "AWAY", "CUT_SHORT", "ENDED", "FIRST", "MORE", "MORE_LONG",
-           "NOTHING", "NOTHING_HEARD", "ONLY_WIFI", "SCANNING", "headline", "network", "percent",
-           "pieces", "said", "span"]
+           "NOTHING", "NOTHING_HEARD", "NOT_LOOKED", "ONLY_WIFI", "SCANNING", "headline",
+           "network", "percent", "pieces", "said", "span"]

@@ -179,7 +179,7 @@ class Five:
     # --- what is shown -------------------------------------------------------------
     def view(self) -> Dict[str, Any]:
         mono, (until, why) = self.box.mono(), self._said
-        missing, busy = self._there or ("", "")
+        missing, busy = self._there or ("", air_five_words.NOT_LOOKED)
         free = self._there is not None and not missing and not busy
         return {"active": self.active, "missing": missing, "free": free or self.active,
                 "why": why if mono < until else "" if self.active else busy,
