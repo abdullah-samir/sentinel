@@ -251,8 +251,13 @@ def heaps(a: np.ndarray, still: np.ndarray) -> Optional[np.ndarray]:
 def rough(change: np.ndarray) -> np.ndarray:
     """How rough each wave's change is over the carriers: the variance that noise alone, new on
     each carrier, would have on a carrier's strength and on its phase."""
+    return bend(change)[1]
+
+
+def bend(change: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """How much each carrier leaves the line of its neighbours, and :func:`rough` of that."""
     bent = change[:, _MIDST - 1] - 2 * change[:, _MIDST] + change[:, _MIDST + 1]
-    return np.mean(bent.real ** 2 + bent.imag ** 2, axis=1) / 12
+    return bent, np.mean(bent.real ** 2 + bent.imag ** 2, axis=1) / 12
 
 
 # --- 5. the noise -----------------------------------------------------------------------

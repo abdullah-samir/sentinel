@@ -22,6 +22,11 @@ clear even a curtain behind the wall is that. Whoever walks through the home mak
 loud as walking usually does. When not a single one is, the movement is doubted (:meth:`Shift.doubts`).
 It needs to know the loud seconds first, and when it is not sure, it does not doubt.
 
+**It is only told, not used** (``DOUBTS`` in ``motion_signals.py``). In the empty room of that one
+recording it takes away nearly all false movement: 37 and 65 of 100 seconds become 1, and the walk
+stays. But on 30 December 2026 it also doubted real walks. Four boards that heard the same walk three
+times lost up to 8 of 100 looks at it, and with one line alone up to 30. At most 1 was allowed.
+
 Both memories outlast the run (``shelf.py``) and count in days. They go when the picture of a line had
 to be learned from nothing: then the room, the device or the box is not where it was. Nothing of them
 is a time of day or says who was there. Phones have none: they are carried.
@@ -34,7 +39,7 @@ from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Tuple
 
 import numpy as np
 
-from core.radio.signals.front import Stream, rough
+from core.radio.signals.front import Stream, bend
 from core.radio.signals.rows import CARRIERS
 from core.radio.signals.shelf import BOARD, ODD, Shelf, Thing
 
@@ -47,11 +52,14 @@ LOW, STEP, BINS = -70.0, .5, 180           # dB of the counted steps, from -70 t
 USUAL_MIN, USUAL_MOST = 20, 20_000         # seconds: until it says something; from there on the old
 #                                            ones fade. Somebody walks an hour or two a day, so that
 #                                            is most of a week
+USUAL_EACH = 30                            # seconds after which it is worked out again at the latest
 
 LOUD = 100                                 # seconds that are remembered as the loudest
 LOUD_AGE = 7 * 86_400                      # so many seconds of listening one of them counts
 LOUD_KNOWN = 50                            # of them a line must have been heard in
 BELOW = 5.0                                # dB below its usual: nobody walks near this line
+LINES_MIN = 3                              # that can judge. One line alone is as loud as somebody is
+#                                            near to it
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,12 @@ class Now:
         return self.shift > self.floor + UNDER + SHOWS
 
 
+def _power(x: np.ndarray) -> float:
+    """The sum of all squares."""
+    x = x.ravel()
+    return float(np.vdot(x, x).real)
+
+
 def shift(s: Stream) -> Optional[Now]:
     """All change within the window. Of a sender with two pictures both count, each around its own
     middle. None: too few waves."""
@@ -78,13 +92,16 @@ def shift(s: Stream) -> Optional[Now]:
     for one in (s, s.other):
         if one is None or one.a is None:
             continue
-        a = one.a[one.t > one.now - WINDOW_S]
-        a = a[rough(a - one.still) < one.most]
+        a = one.a[int(np.searchsorted(one.t, one.now - WINDOW_S, "right")):]
+        bent, uneven = bend(a - one.still)
+        good = uneven < one.most
+        if not good.all():
+            a, bent = a[good], bent[good]
         if len(a) < 2:
             continue
-        d = a - a.mean(axis=0)
-        size += float(np.sum(d.real ** 2 + d.imag ** 2)) / CARRIERS
-        noise += 2 * float(np.sum(rough(d)))
+        d, bent = a - a.mean(axis=0), bent - bent.mean(axis=0)
+        size += _power(d) / CARRIERS
+        noise += _power(bent) / (6 * bent.shape[1])                # 2 * rough(d), all waves together
         whole += len(a) * float(np.mean(np.abs(one.still) ** 2))
         waves, free = waves + len(a), free + len(a) - 1
     if waves < WAVES_MIN or whole <= 0:
@@ -101,6 +118,7 @@ class Usual:
     def __init__(self) -> None:
         self._counts = np.zeros(BINS, np.float32)
         self.seconds = 0.0
+        self._old = 0                      # seconds since the middle was worked out
         self.middle: Optional[float] = None
         self.spread: Optional[float] = None
 
@@ -110,9 +128,12 @@ class Usual:
         if self.seconds > USUAL_MOST:
             self._counts *= USUAL_MOST / self.seconds
             self.seconds = USUAL_MOST
-        self._work_out()
+        self._old += 1
+        if self._old * 20 >= self.seconds or self._old >= USUAL_EACH:              # else it is the same
+            self._work_out()
 
     def _work_out(self) -> None:
+        self._old = 0
         if self.seconds < USUAL_MIN:
             return
         at = LOW + STEP * (np.arange(BINS) + .5)
@@ -322,15 +343,17 @@ class Shift:
             ("spread", line.usual.spread), ("loud", self.loudest.usual.get(key)))}
 
     def doubts(self, on: Iterable[str], machines: Iterable[str] = ()) -> bool:
-        """Is a movement ``on`` these lines too faint for anybody who walks? Only when every line on
-        which it was seen can be judged, and no line at all is nearly as loud as usual."""
-        usual, machines = self.loudest.usual, set(machines)
-        if not self.loudest.known or any(k not in self.now or k not in usual
-                                         for k in on if k not in machines):
-            return False
+        """Is a movement ``on`` these lines too faint for anybody who walks? A line can judge that
+        when it clearly shows something in the loudest seconds. All on which the movement was seen
+        must be able to, and some more, and none may be nearly as loud as usual. A line that cannot
+        judge speaks against the doubt as soon as it shows anything itself."""
+        machines, usual = set(machines), self.loudest.usual
         told = {k: x for k, x in self.now.items() if k not in machines}
-        return bool(told) and not any(x.much > usual[k] - BELOW if k in usual else x.shows
-                                      for k, x in told.items())
+        judges = {k for k, x in told.items() if usual.get(k, LOW) > x.floor + UNDER + SHOWS}
+        return self.loudest.known and len(judges) >= LINES_MIN \
+            and all(k in judges for k in on if k not in machines) \
+            and not any(x.much > usual[k] - BELOW if k in judges else x.shows
+                        for k, x in told.items())
 
     # --- what outlasts the run --------------------------------------------------------------
     def load(self, shelf: Shelf) -> None:
