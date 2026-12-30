@@ -4,8 +4,9 @@
 **The place** (``motion-place.json``, an entry for each network, because the box is portable): which
 device had which key, so that "Device 3" is the same one tomorrow and the days on the card stay
 readable; where somebody has shown that the devices stand; how often two lines were restless
-together, which makes them neighbours on the picture; and how strong each one arrived, by which a
-box that was put somewhere else meanwhile gives itself away. Of other networks there is nothing.
+together, which makes them neighbours on the picture; in which room the box stands, if somebody has
+said so; and how strong each one arrived, by which a box that was put somewhere else meanwhile gives
+itself away. Of other networks there is nothing.
 
 **The wish** (``motion-on.json``): somebody has switched the radar on. Then it goes on by itself when
 the program or the whole box has started again, until somebody switches it off.
@@ -18,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional
 
+from core import device_names
 from core.radio.files import number
 from core.radio.motion_map import Directions, Together, is_stranger, point
 
@@ -38,11 +40,12 @@ class Place:
     north: Optional[float] = None          # the compass angle of the box's front
     beside: Together = field(default_factory=Together)
     stood: Dict[str, int] = field(default_factory=dict)    # dBm of all when it was last on
+    room: str = ""                         # where the box stands, in the owner's word
 
     def moved(self) -> None:
         """The box stands somewhere else now: only who is who still holds."""
         self.directions, self.north = Directions(), None
-        self.beside, self.stood = Together(), {}
+        self.beside, self.stood, self.room = Together(), {}, ""
 
 
 class Places:
@@ -80,7 +83,7 @@ def _written(p: Place) -> Dict[str, Any]:
     return {"keys": dict(list(p.keys.items())[-KEYS_MAX:]), "north": p.north, "looked": d.looked,
             "angles": {k: round(a, 1) for k, a in d.angles.items()},
             "hand": {k: list(xy) for k, xy in d.hand.items()},
-            "beside": p.beside.written(), "stood": p.stood}
+            "beside": p.beside.written(), "stood": p.stood, "room": p.room}
 
 
 def _read(said: Mapping[str, Any]) -> Place:
@@ -92,10 +95,11 @@ def _read(said: Mapping[str, Any]) -> Place:
     angles = {k: float(a) % 360 for k, a in _table(said, "angles") if number(a) is not None}
     hand = {k: where for k, xy in _table(said, "hand")
             if isinstance(xy, list) and len(xy) == 2 and (where := point(*xy))}
-    north = number(said.get("north"))
+    north, room = number(said.get("north")), said.get("room")
     return Place(keys, Directions(angles, hand, said.get("looked") is True and bool(angles)),
                  None if north is None else north % 360, Together.read(said.get("beside")),
-                 {k: s for k, s in _table(said, "stood") if type(s) is int and -127 <= s < 0})
+                 {k: s for k, s in _table(said, "stood") if type(s) is int and -127 <= s < 0},
+                 device_names.clean(room) if isinstance(room, str) else "")
 
 
 def _table(said: Mapping[str, Any], name: str) -> list:

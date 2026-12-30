@@ -9,7 +9,8 @@ from typing import Dict, Mapping, Optional, Sequence, Tuple
 from core.radio.motion_cloud import Cloud
 from core.radio.motion_lines import ROUTER, Line
 from core.radio.motion_map import Spot, angle_of, apart
-from core.radio.motion_people import Exam, Lesson, School
+from core.radio.motion_people import Lesson, School
+from core.radio.motion_rooms import Guess, Proof
 from core.radio.motion_test import Trial
 
 STARTED = "Switched on."
@@ -21,7 +22,7 @@ SCAN = "It begins when the scan has ended."
 NOT_NOW = "That device is not there now."
 FIRST_ON = "Switch the radar on first, and wait until no scan runs."
 NO_TEST = "There is no such step of the test."
-NO_LESSON = "Choose a number of people from 0 to 9, or give the room a name."
+NO_LESSON = "Choose a number of people from 0 to 9."
 SHORT = "Too little was heard or moved in that minute, so it does not count. Try it again."
 FORGOTTEN = "The examples are deleted."
 TURNS = "Look round"
@@ -122,9 +123,7 @@ def kept(knew: int, here: bool, saved: Optional[int]) -> str:
 
 def lesson(now: Lesson) -> str:
     """What to do in this minute."""
-    if now.what == "rooms":
-        do = f"One person walks about in: {now.label}."
-    elif now.label == 0:
+    if now.label == 0:
         do = "Everybody leaves, or keeps still."
     else:
         do = "One person walks about." if now.label == 1 else f"{now.label} people walk about."
@@ -137,8 +136,7 @@ def next_lesson(school: School) -> str:
                "any more. Teach it again."
     missing = sorted(school.rounds[0].keys() - school.rounds[1].keys())
     if len(school.rounds[0]) < 2:
-        return "Now the same with another number." if school.what == "people" else \
-            "Now another room."
+        return "Now the same with another number."
     if missing:
         return f"Add one more, or begin the second round, the examination, with: {missing[0]}."
     return exam(school)
@@ -153,8 +151,7 @@ def exam(school: School) -> str:
         return next_lesson(school)
     if said.ok:
         return f"Passed: {said.words}."
-    worst = f"{said.worst} people" if school.what == "people" and said.worst != 1 else \
-        "1 person" if school.what == "people" else str(said.worst)
+    worst = "1 person" if said.worst == 1 else f"{said.worst} people"
     return f"Not passed: too often wrong with {worst}. So nothing is said about it here. Other " \
            "places for the box may be better."
 
@@ -165,8 +162,79 @@ def people(n: int, most: bool) -> str:
         f"About {n} {'person' if n == 1 else 'people'} moving"
 
 
-def in_room(room: str, said: Exam) -> str:
-    return f"In: {room} ({said.words})."
+# --- which room --------------------------------------------------------------------------------
+WALK_INVITE = "Walk through your rooms once, and it can tell which one."
+WALK_MOVED = "The box was moved, so the walk through your rooms does not count any more. Walk " \
+             "through them once again."
+WALK_OTHER_LINES = "It names no room now: the walk was made with other lines than those you watch."
+WALK_FIRST = "Stop the walk through the rooms first."
+NO_SUCH_ROOM = "That room is not part of this walk."
+NOT_BACK = "There is nothing to take back."
+WAIT_PAUSED = "The radar is paused. Tap the room again when it goes on."
+NO_ROOM_THERE = "Only a device that stands somewhere has a room."
+WALK_NO_LINES = "It needs at least two devices that stand somewhere and are heard now."
+NO_WALK = "No walk is going on."
+WALK_FORGOTTEN = "What it learned on the walks is forgotten. The rooms of the devices stay."
+UNSURE = "Not sure which room."
+CLOSE = .25                                # the second room is told from here on
+
+
+def stands_in(name: str, room: str) -> str:
+    return f"{name}: {room}." if room else f"{name} has no room now."
+
+
+def close(guess: Optional[Guess]) -> str:
+    """The second likely room when it is nearly as likely, else ""."""
+    return guess.second if guess and guess.second_sure >= CLOSE else ""
+
+
+def likely(guess: Guess) -> str:
+    other = close(guess)
+    return f"{guess.room}, likely, or {other}." if other else f"{guess.room}, likely."
+
+
+def walk(here: str, waits: bool, paused: bool, enough: bool, missed: str) -> str:
+    """What to do now. ``here``: the room that was tapped; ``waits``: a visit was ended by a pause;
+    ``missed``: the last visit was in this room, and too little was noticed there."""
+    if paused:
+        return "The radar is paused. When it goes on, tap the room that you are in."
+    if missed:
+        return f"Too little was noticed in {missed}. Walk about there a little longer."
+    if waits and not here:
+        return "Paused. Tap the room that you are in, and it goes on."
+    if not here:
+        return "Tap the room that you are in."
+    return "That is enough. Three visits of each room are better." if enough else \
+        "Walk about as usual. Tap the room when you go in."
+
+
+def often(share: float) -> str:
+    """How much of the time, in words. Never more than it was."""
+    return next(said for least, said in (
+        (.9, "nearly always"), (.7, "about three quarters of the time"),
+        (.45, "about half of the time"), (.29, "about a third of the time"),
+        (.2, "about a quarter of the time"), (0, "only now and then")) if share >= least)
+
+
+def proved(proof: Proof) -> Tuple[str, str]:
+    """What came of the walk, beside chance, and what follows from it."""
+    said = f"Right in {proof.right} of {proof.of} looks. Always saying {proof.always_room} would " \
+           f"be right in {proof.always}."
+    if proof.limit is None:
+        return said, "The box alone cannot tell your rooms apart. It goes on showing what is near."
+    return said, f"From now on it names a room when it is sure, {often(proof.speaks / proof.of)}."
+
+
+def when_sure(proof: Proof) -> str:
+    return "" if proof.limit is None else \
+        f"When it was sure enough to name a room, it was right in {proof.speaks_right} of " \
+        f"{proof.speaks} looks."
+
+
+def proved_short(proof: Proof) -> str:
+    """For the panel."""
+    return f"Rooms: right in {proof.right} of {proof.of} looks, by chance {proof.always}." + (
+        "" if proof.limit is not None else " Too little, so it names none.")
 
 
 # --- what the signal chain hears -------------------------------------------------------------

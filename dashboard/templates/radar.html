@@ -57,6 +57,7 @@
   "device": {"none": "Not measured now.", "disturbed": "Something moves near its line now.", "calm": "Its line is calm now.",
              "carried": "It seems to be carried.", "unknown": "Its direction is not known.",
              "rate": "{n} waves a second.", "rate_1": "About one wave a second."},
+  "room": "Which room?",
   "bands": {"line": "1 line on {b}", "lines": "{n} lines on {b}", "name": {"2.4": "2.4 GHz", "5": "5 GHz"}},
   "choice": {"hand": "{n} left out by hand.", "only": "Watch only these ({n})", "hide": "Hide the others", "show": "Show the others"},
   "rest": "The radar is off", "exact": "Not done yet.",
@@ -72,7 +73,7 @@
             "full": "A record can have 24 hours at most", "typed": "Type a day and a time in both fields.", "order": "The end must come after the beginning.", "future": "That time has not come yet.",
             "saving": "It is being saved.", "saved": "It is saved.",
             "plan": "Everything is being saved until {until}, {left} more.", "plan_name": "\"{name}\" is being saved until {until}, {left} more."},
-  "happened": {"goes": "goes on", "near": "near the line to {to}", "save": "Save", "watch": "Watch", "reading": "Reading", "lost": "The box did not answer. Try again.",
+  "happened": {"goes": "goes on", "room": "{room}, likely", "near": "near the line to {to}", "save": "Save", "watch": "Watch", "reading": "Reading", "lost": "The box did not answer. Try again.",
                "none_0": "No movement so far.", "none_1": "No movement was noted in the last 24 hours.", "none_2": "No movement was noted in the last 7 days.",
                "earlier": ["Earlier: last 24 hours", "Earlier: last 7 days"]},
   "records": {"watch": "Watch it again", "rename": "Rename", "remove": "Delete", "sure": "Really delete it?", "ok": "Save the name", "cancel": "Cancel", "name": "Name of the record",
@@ -87,6 +88,9 @@
   "calc": {"strength": "strength", "phase": "phase", "limit": "limit", "minute": "1 min ago", "now": "now", "later": "later", "breaths": "a minute", "lines": "one bar for each line", "waves": "waves a second",
            "known": "{n} % of its noise is known", "of": "{a}, limit {b}", "step": "about {n} m a second", "other": "Another network", "asks": "The next values come at once",
            "learns": "It still learns the noise of this line", "few": "Only while something moves,|and on a line with many waves", "slow": "It needs about a minute of this line",
+           "shift": "{n} dB. What is usual here is not known yet", "shift_usual": "{n} dB, usual while something moves: {u} dB", "no_shift": "Too few waves of this line just now",
+           "doubted": "All lines are far below their usual: this movement is doubted.", "doubtful": "All lines are far below their usual. That is only counted.",
+           "no_rooms": "Only while something moves,|and after a walk through your rooms",
            "percent": "{n} %, estimated", "quiet": "No movement, so no percentage for it", "simple": "Only the simple measure of the board shows it, so no percentage", "says": "from here on: movement", "noise": "like noise", "clear": "not like noise at all"},
   "unturned": "The rings are true, the directions are not known yet.",
   "beside": "The directions are not known yet. Devices stand beside each other because they were disturbed together.",
@@ -95,24 +99,30 @@
            "device": {"off": "left out", "out": "not watched", "waits": "waits for its turn", "carried": "being carried"},
            "devices": "All devices ({n})", "off": "Leave out", "use": "Use again", "pick": "Choose", "picked": "Chosen", "more": " and {n} more",
            "strip": "movement in {m} of {of} minutes", "calm": "all lines calm", "gap": "not measured",
-           "pointing": "Point at a minute to read it."},
+           "pointing": "Point at a minute to read it.", "room": "Which room?"},
   "guide": {"close": "Close", "stop": "Stop",
             "round": {"title": {"begin": "Look round", "ready": "Get ready", "first": "Turn to the right", "second": "Now turn back", "done": "Done", "failed": "That did not work"},
                       "ready": "Hold the box at your chest, its screen towards you.", "first": "Turn slowly with the mark, once round.", "second": "Back the same way, just as slowly.",
                       "go": "Begin", "again": "Once more"},
-            "teach": {"title": "Teach it this place", "room": "Room", "people": ["Empty room", "1 person", "2 people", "3 people"],
+            "teach": {"title": "Teach it this place", "people": ["Empty room", "1 person", "2 people", "3 people"],
                       "choose": "How many people are in the room now, you included? Press the number, then all walk about for one minute. Every number twice. For 0, press it and leave the room.",
-                      "choose_rooms": "Stand in a room, write its name and walk about there for one minute. Every room twice.",
                       "walk": "Walk about as you usually do.", "never": "not yet", "once": "once", "both": "twice",
                       "phones": "By the phones that are carried: {n}.",
                       "noexam": "It says a number only after it has passed a test with your second round.",
-                      "noexam_rooms": "It names a room only after it has passed a test with your second round.",
                       "sure": "Forget all examples of this place?"},
             "test": {"title": "Test it", "ready": "Get into place", "run": "Now it counts",
                      "choose": "One step after the other. The box says what to do and compares it with what it found. Nothing is learned from it.",
                      "steps": {"alone": "Empty room", "still": "Keep still", "walk": "Walk", "two": "Two people"},
                      "takes": {"alone": "80 s", "still": "2 min", "walk": "70 s", "two": "2 min 15 s"},
                      "right": "right in {r} of {n}", "total": "Together: right in {r} of {n} tests here."}},
+  "rooms": {"title": {"choose": "Walk through your rooms", "run": "Where are you?", "result": "What the walk has shown"},
+            "say": "Take this phone with you and leave the box where it is. Go through all rooms, half a minute in each, and all of them three times. Tap each room when you go in.",
+            "gave_up": "The last walk ended by itself: no room was tapped for half an hour. You can begin again.",
+            "few": "Choose at least two rooms.", "many": "Twelve rooms at most.", "chosen": "{n} rooms chosen", "go": "Begin", "again": "Walk once more",
+            "inside": "you are here", "visit": "{n} visit", "visits": "{n} visits", "each": "{r} of {n}",
+            "waits": "The box has not heard that yet. It is sent again.", "lost": "The box did not hear your last tap. Tap the room again.",
+            "sure_stop": "Stop without a result? The visits so far are lost.", "sure_forget": "Forget what the walks have taught? The rooms of the devices stay.",
+            "box": "The box", "where_box": "In which room is this box?", "where": "In which room is {name}?", "no_room": "Which room?", "untested": "Not tested in your home yet."},
   "phone": {"helps": "This phone helps: it tells the box which way it faces and how many steps you make.",
             "touch": "Touch the radar once, and this phone helps with its compass and your steps.",
             "denied": "This phone does not share its compass. The radar works without it.",
@@ -193,7 +203,7 @@
       <div class="mo-card" data-mo="card" hidden>
         <canvas data-mo="card-print" aria-hidden="true"></canvas>
         <div><b data-mo="card-name"></b><span data-mo="card-about"></span> <span data-mo="card-rate"></span>
-          <span data-mo="card-look">The wreath is how its waves look when nothing moves. No other device has the same: by it the box knows whose a wave is.</span><span class="mo-drag" data-mo="card-drag">Not there? Drag it to where it stands.</span></div>
+          <button type="button" class="rd-at" data-mo="card-room" hidden></button> <span data-mo="card-look">The wreath is how its waves look when nothing moves. No other device has the same: by it the box knows whose a wave is.</span><span class="mo-drag" data-mo="card-drag">Not there? Drag it to where it stands.</span></div>
         <p><button type="button" class="btn sm" data-mo="card-calc">How it calculates</button><button type="button" class="btn sm" data-mo="card-off">Leave out</button><button type="button" class="btn sm" data-mo="card-close">Close</button></p>
       </div>
       <div class="rd-tips" data-mo="tips" hidden>
@@ -240,17 +250,41 @@
     <p class="mo-guide-say" data-mo="guide-say" aria-live="polite"></p>
     <div class="mo-clock" data-mo="clock" hidden><b data-mo="left"></b> <span>seconds left</span><i><i data-mo="gone"></i></i></div>
     <div class="mo-teach" data-mo="teach-box" hidden>
-      <div class="air-chips" data-mo="teach-what"><button type="button" class="air-chip-b" data-what="people" aria-pressed="true">People</button><button type="button" class="air-chip-b" data-what="rooms" aria-pressed="false">Rooms</button></div>
+      <div class="air-chips"><button type="button" class="air-chip-b" aria-pressed="true">People</button><button type="button" class="air-chip-b" data-mo="teach-rooms" aria-pressed="false">Rooms</button></div>
       <div class="mo-nums" data-mo="numbers"><button type="button" class="mo-num more" data-mo="numbers-more">More</button></div>
       <p class="mo-say" data-mo="phones"></p>
-      <form class="mo-rooms" data-mo="rooms" hidden><input type="text" maxlength="24" autocomplete="off" aria-label="Name of the room" placeholder="Kitchen" data-mo="room"><button type="submit" class="btn" data-mo="room-go">Start</button><span class="mo-say" data-mo="rooms-done"></span></form>
       <p class="mo-exam" data-mo="exam"></p>
       <button type="button" class="btn sm" data-mo="forget" hidden>Forget all examples</button>
     </div>
     <div class="mo-teach" data-mo="test-box" hidden><div class="mo-nums mo-tries" data-mo="tries"></div><p class="mo-exam" data-mo="test-total"></p></div>
     <div class="r-acts"><button type="button" class="btn primary" data-mo="guide-go">Begin</button><button type="button" class="btn" data-mo="guide-end">Close</button></div>
   </div>
-
+    {# --- the walk through the rooms, on a phone over the whole screen (js/radar/rooms.js) --- #}
+  <div class="mo-guide rd-walk" data-mo="walk" tabindex="-1" role="group" aria-label="Walk through the rooms" hidden>
+    <h3 data-mo="walk-title"></h3>
+    <p class="mo-guide-say" data-mo="walk-say" aria-live="polite"></p>
+    <p class="rd-walk-lost" data-mo="walk-lost" role="alert" hidden></p>
+    <div class="mo-teach" data-mo="walk-choose" hidden>
+      <div class="air-chips"><button type="button" class="air-chip-b" data-mo="walk-people" aria-pressed="false">People</button><button type="button" class="air-chip-b" aria-pressed="true">Rooms</button></div>
+      <p class="rd-chips" data-mo="walk-rooms" role="group" aria-label="Which rooms"></p>
+      <form class="mo-rooms" data-mo="walk-own"><input type="text" maxlength="40" autocomplete="off" aria-label="Another room" placeholder="Another room" data-mo="walk-name"><button type="submit" class="btn">Add</button></form>
+      <p class="mo-say">This box stands in: <button type="button" class="rd-at" data-mo="walk-where"><span data-mo="walk-box"></span></button> It helps to know that.</p>
+      <p class="mo-exam" data-mo="walk-count" aria-live="polite"></p>
+    </div>
+    <div class="rd-doors" data-mo="walk-doors" role="group" aria-label="The rooms" hidden></div>
+    <div class="mo-teach" data-mo="walk-result" hidden>
+      <p class="rd-walk-right" data-mo="walk-right"></p><p class="rd-walk-then" data-mo="walk-then"></p><p class="mo-say" data-mo="walk-sure"></p>
+      <ul class="rd-each" data-mo="walk-each" aria-label="How often it was right in each room"></ul>
+      <p class="mo-say">A look is two seconds of a visit. Each one was judged by what the other rounds of the walk had taught, never by its own.</p>
+    </div>
+    <div class="r-acts"><button type="button" class="btn primary" data-mo="walk-go">Begin</button><button type="button" class="btn" data-mo="walk-back">Take back</button><button type="button" class="btn" data-mo="walk-pause">Pause</button><button type="button" class="btn" data-mo="walk-done">Done</button><button type="button" class="btn" data-mo="walk-stop">Stop</button><button type="button" class="btn" data-mo="walk-forget">Forget the walks</button><button type="button" class="btn" data-mo="walk-close">Close</button></div>
+  </div>
+  <div class="rd-roomer" data-mo="roomer" tabindex="-1" role="dialog" aria-labelledby="rd-roomer-h" hidden>
+    <h3 id="rd-roomer-h" data-mo="roomer-title"></h3>
+    <p class="rd-chips" data-mo="roomer-chips"></p>
+    <form class="mo-rooms" data-mo="roomer-own"><input type="text" maxlength="40" autocomplete="off" aria-label="Another room" placeholder="Another room" data-mo="roomer-name"><button type="submit" class="btn">Save</button></form>
+    <p class="r-acts"><button type="button" class="btn" data-mo="roomer-none">No room</button><button type="button" class="btn" data-mo="roomer-close">Close</button></p>
+  </div>
 
     <div class="mo-side" data-mo="side">
     <p class="mo-say" data-mo="why"{{ " hidden" if not (runs and v.why is string and v.why) }}>{{ v.why if runs and v.why is string }}</p>
@@ -274,6 +308,8 @@
     <p class="mo-say" data-mo="turning"{{ " hidden" if not (v.turning_say is string and v.turning_say) }}>{{ v.turning_say if v.turning_say is string }}</p>
     <p class="mo-say" data-mo="chain"{{ " hidden" if not (v.signals is mapping and v.signals.say) }}>{{ v.signals.say if v.signals is mapping }}</p>
     <p class="mo-hint" data-mo="hint"{{ " hidden" if not (v.hint is string and v.hint) }}>{{ v.hint if v.hint is string }}</p>
+    {% set rooms = v.rooms if v.rooms is mapping else {} %}{% set ask = rooms.say if runs and rooms.say is string else "" %}
+    <p class="mo-turn" data-mo="walk-invite"{{ " hidden" if not ask }}><span data-mo="walk-ask">{{ ask }}</span> <button type="button" class="btn sm" data-mo="walk-open" disabled>Walk through the rooms</button></p>
     <p class="mo-turn" data-mo="unturned" hidden><span data-mo="unturned-words"></span> <button type="button" class="btn sm" data-mo="look2">Look round</button></p>
     </div>
   </div>
@@ -332,6 +368,7 @@
 <div class="rd-legend">
   <p class="mo-key" data-mo="key" hidden>
       <span><i class="k-box"></i>this box</span><span><i class="k-moves"></i>movement</span><span><i class="k-router"></i>access point</span><span><i class="k-fixed"></i>device</span><span><i class="k-phone"></i>phone</span><span><i class="k-open"></i>direction not known</span><span><i class="k-light"></i>another network</span><span data-mo="key-five" hidden><i class="k-five"></i>line on 5 GHz</span>
+    <span data-mo="key-room" hidden><i class="k-room"></i>in the named room</span>
     <span data-mo="key-hot" hidden><i class="k-hot"></i>busy in the last hour</span>
     </p>
   <p class="mo-say mo-caption" data-mo="caption"></p>
@@ -376,6 +413,7 @@
     {{ step(5, "The rhythm", "Does something swing slowly and evenly, as a chest does? All lines are searched at every rate. Only a peak above the limit is called a breath.") }}
     {{ step(6, "All lines together", "When several lines change together, that is no chance. The word above is made of the surest line and of all of them together.") }}
     <li class="rd-last"><h3><i>7</i>From evidence to percent</h3><canvas data-mo="calc-7" aria-hidden="true"></canvas><div><b class="rd-n" data-mo="calc-n7"></b><p>The same evidence was there in recordings, in which somebody noted when they walked. The curve says in how many of 100 such seconds they really did. The dot is now. <a href="#exact" data-mo="exact-go">How exact is it?</a></p></div></li>
+    <li class="rd-last"><h3><i>8</i>Which room</h3><canvas data-mo="calc-8" aria-hidden="true"></canvas><div><b class="rd-n" data-mo="calc-n8"></b><p>All that changed on this line within 2.5 seconds, beside what is usual on it. The pattern of all lines together is compared with what every room did on your walk. The bars are the chances of the rooms.</p></div></li>
   </ol>
   <p class="rd-so">So it says now: <b data-mo="calc-word"></b></p>
 </details>
@@ -401,6 +439,12 @@
         <td>"Test it": the box says what to do, a minute or two for each step. Nothing tells more about this place.
           <button type="button" class="btn sm" data-mo="exact-test"{{ " hidden" if not runs }} disabled>Test it</button></td>
         <td>Another place for the box, or other furniture: then test it again.</td></tr>
+      {% set shown_ = (v.rooms if v.rooms is mapping else {}).proof %}
+      <tr class="is-own"><th scope="row">Which room, in this place</th>
+        <td><span class="rd-proof is-here">your own walk</span> <span data-mo="exact-rooms">
+          {%- if shown_ is mapping and shown_.say is string %}{{ shown_.say }} {{ shown_.sure or shown_.then }}{% else %}{{ words.rooms.untested }}{% endif %}</span></td>
+        <td>Every visit of your walk is judged by what the other rounds had taught. Beside it stands how often it would be right to name always the same room.</td>
+        <td>Another place for the box, moved furniture, more than one who walks.</td></tr>
 {% for x in exact.KNOWN %}
       <tr><th scope="row">{{ x.says }}</th><td><span class="rd-proof is-{{ x.proof }}">{{ proof[x.proof] }}</span> {{ x.right }}</td><td>{{ x.tried }}</td><td>{{ x.wrong }}</td></tr>
 {% endfor %}
@@ -431,6 +475,7 @@
 
 <details class="rd-lane mo-list" data-mo="list"{{ " hidden" if not runs }}>
   <summary data-mo="list-title">All devices</summary>
+  <p class="mo-say rd-box" data-mo="box-line"{{ " hidden" if not runs }}>This box stands in: <button type="button" class="rd-at" data-mo="box-room" disabled>{{ (v.rooms.box if v.rooms is mapping and v.rooms.box is string else "") or words.rooms.no_room }}</button></p>
   <ul class="mo-devices" data-mo="devices"></ul>
 </details>
 {% endif %}

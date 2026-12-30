@@ -50,6 +50,7 @@ TEST = {"alone": "Leave the room", "still": "Keep still", "walk": "Walk about", 
 FITTED = {True: "Fitted to this place.", False: "Rough so far."}
 WITHOUT = "Find it and Reach test work without it."
 READONLY = "This panel is set to read-only."
+WALKING = "Somebody walks through the rooms with a phone. Leave the box where it is."
 SMALL_PRINT = (
     ("limits", "It shows which lines are disturbed, not who is there. Who keeps still is found only "
      "now and then, by their breath."),
@@ -168,7 +169,7 @@ class MotionPanel(RadioPart):
             where = f"{v['many']}."
         if now == "still" and pulse and not (breath or where):      # how well it would notice a walk
             where = f"{_would_show(pulse)} {_helping(v)}".strip()
-        said = str(_test(v).get("say") or "")
+        said, rooms = str(_test(v).get("say") or ""), _tested_rooms(v)
         hint = disturbed or str(v.get("hint") or "")
         return [_word(word, small, room=True, bright=moves, level=series[-1] if pulse else None,
                       sure=_sure(pulse, "word") if moves else ""),
@@ -178,6 +179,7 @@ class MotionPanel(RadioPart):
                        self._row(m, "test", busy=busy, sub=_next(v)),
                        self._row(m, "anew", busy=busy), self._row(m, "off")),
                 *([parts.text("tested", said)] if said else []),
+                *([parts.text("rooms", rooms)] if rooms else []),
                 *[parts.text(name, str(v[name])) for name in ("turning_say",) if v.get(name)],
                 *([parts.text("hint", hint)] if hint else []),
                 parts.text("fitted", FITTED[v.get("fitted") is True]),
@@ -292,6 +294,14 @@ def _step(v: dict) -> str:
 
 def _test(v: dict) -> dict:
     return v["test"] if isinstance(v.get("test"), dict) else {}
+
+
+def _tested_rooms(v: dict) -> str:
+    """What a walk through the rooms has shown. It is done with a phone: the box must stay where it
+    is, so there is no walk here."""
+    rooms = v["rooms"] if isinstance(v.get("rooms"), dict) else {}
+    proof = rooms["proof"] if isinstance(rooms.get("proof"), dict) else {}
+    return WALKING if rooms.get("walk") else str(proof.get("short") or "")
 
 
 def _watch(v: dict) -> dict:

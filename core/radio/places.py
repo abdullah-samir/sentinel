@@ -48,6 +48,15 @@ def places(config) -> Dict[str, dict]:
     return out
 
 
+def room_of(place: str) -> str:
+    """"Kitchen, on a shelf" is in the "Kitchen"; "" when a place says only the spot."""
+    said = [p.strip() for p in str(place or "").split(",") if p.strip()]
+    ready = {r.casefold(): r for r in ROOMS}
+    spots = {s.casefold() for s in SPOTS}
+    return next((ready[p.casefold()] for p in said if p.casefold() in ready), "") \
+        or next((p for p in said if p.casefold() not in spots), "")
+
+
 def set_place(config, key: str, place: str, now: float = 0.0) -> str:
     """Write down where a device is; "" forgets it. Returns the text as stored.
     ``ValueError`` for no device, ``OSError`` when it could not be saved."""

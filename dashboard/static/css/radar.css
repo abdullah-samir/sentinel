@@ -167,7 +167,7 @@
 .mo-guide h3{margin:0 0 8px;font:700 24px/1.15 var(--font-display)} .mo-guide-say{margin:10px 0 0;font-size:16px;line-height:1.45} .mo-guide-say:empty{display:none}
 .mo-guide .r-acts{margin-top:16px} .mo-clock{margin-top:14px;color:var(--ink-dim);font-size:15px} .mo-clock b{font:700 64px/1 var(--font-display);color:var(--cyan-2);font-variant-numeric:tabular-nums}
 .mo-clock>i{display:block;height:8px;margin-top:10px;border-radius:4px;overflow:hidden;background:var(--surface-4)} .mo-clock i i{display:block;height:100%;width:0;background:var(--cyan);transition:width .4s linear}
-[data-guide=round] .mo-side,[data-guide=teach] .mo-side,[data-guide=round] .mo-tile{display:none}
+[data-guide=round] .mo-side,[data-guide=teach] .mo-side,[data-guide=walk] .mo-side,[data-guide=round] .mo-tile{display:none}
 .mo-teach{display:grid;gap:12px;margin-top:14px} .mo-teach .btn{justify-self:start}
 .mo-nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .mo-num{display:grid;justify-items:center;gap:5px;min-height:86px;padding:9px 4px;font:inherit;color:var(--ink);background:var(--surface-3);border:1px solid var(--border-strong);border-radius:var(--r);cursor:pointer}
@@ -180,6 +180,22 @@
 /* "Test it": words instead of numbers */
 .mo-tries .mo-num{min-height:62px;align-content:center} .mo-tries .mo-num b{font-size:15px;line-height:1.2}
 @media (max-width:560px){.mo-tries{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* --- which room: the walk with the taps; on a phone it takes the whole screen, and nothing scrolls while somebody walks --- */
+.rd-at{min-height:30px;padding:2px 12px;border:1px solid var(--border-strong);border-radius:var(--r-pill);background:var(--surface-3);color:var(--ink);font:600 12.5px var(--font-sans);cursor:pointer} .rd-at:hover,.rd-at:focus-visible{border-color:var(--cyan);outline:none} .rd-at.is-none{border-style:dashed;background:none;color:var(--ink-dim);font-weight:400}
+.mo-dev-about .rd-at{margin-left:8px} .mo-dev-about .rd-at.is-none{margin-left:8px} .rd-box{margin:12px 0 4px}
+.rd-walk .rd-chips,.rd-roomer .rd-chips{max-height:none} .rd-walk-right{margin:0;font-size:16px;line-height:1.45} .rd-walk-then{margin:0;font-size:16px;font-weight:600;line-height:1.45}
+.rd-walk-lost{margin:10px 0 0;padding:8px 12px;border-left:3px solid var(--warn);background:var(--surface-3);font-size:14px}
+.rd-each{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 20px;font-size:13.5px} .rd-each li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--hairline)} .rd-each b{font-variant-numeric:tabular-nums}
+.rd-doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(74px,1fr);gap:8px;margin-top:14px}
+.rd-door{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;padding:6px;border:1px solid var(--border-strong);border-radius:var(--r);background:var(--surface-3);color:var(--ink);font:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.rd-door b{max-width:100%;font:700 18px/1.15 var(--font-display);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere} .rd-door small{font-size:12px;line-height:1;color:var(--ink-dim)} .rd-door small:empty{display:none}
+.rd-door:focus-visible{outline:2px solid var(--cyan);outline-offset:2px} .rd-door.is-in{border-color:var(--moves);background:rgba(74,222,128,.16);box-shadow:inset 0 0 0 1px var(--moves)} .rd-door.is-in small{color:var(--moves)} .mo-dots i.now{border-color:var(--moves);animation:rd-now 1.4s ease-in-out infinite} @keyframes rd-now{50%{background:var(--moves)}}
+.rd-roomer{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:78;width:min(560px,100vw);max-height:86dvh;overflow:auto;overscroll-behavior:contain;padding:18px 20px max(18px,env(safe-area-inset-bottom));border:1px solid var(--cyan-600);border-bottom:0;border-radius:var(--r-lg) var(--r-lg) 0 0;background:var(--surface-2);box-shadow:0 0 0 100vmax rgba(5,8,13,.62),var(--shadow-2)} .rd-roomer:focus{outline:none}
+.rd-roomer h3{margin:0 0 14px;font:700 20px/1.2 var(--font-display);overflow-wrap:anywhere} .rd-roomer .mo-rooms{margin-top:14px} .rd-roomer .r-acts{margin:16px 0 0} .mo-key .k-room{border:2px solid var(--moves);border-radius:50%;background:none}
+@media (max-width:700px){.rd-walk{position:fixed;inset:0;z-index:76;overflow:auto;overscroll-behavior:contain;padding:max(16px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));border:0;border-radius:0}
+  .rd-walk.is-run{display:flex;flex-direction:column;height:100dvh;overflow:hidden} .rd-walk.is-run h3{margin:0;font-size:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .rd-walk.is-run .mo-guide-say{margin-top:4px;min-height:44px;font-size:15px} .rd-walk.is-run .rd-doors{flex:1 1 0;min-height:0;margin-top:8px;grid-auto-rows:minmax(0,1fr)}
+  .rd-walk.is-run .r-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px} .rd-walk .r-acts .btn{min-height:46px;justify-content:center} .rd-roomer .btn,.rd-walk .mo-rooms .btn{min-height:42px} .rd-at{min-height:36px}
+  html:has(.rd-walk:not([hidden])),html:has(.rd-roomer:not([hidden])){overflow:hidden}}
 .rd-simple{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:14px 0 18px} .rd-simple p{flex:1 1 320px;margin:0;font-size:14px;color:var(--ink-dim)} .rd-simple .btn[aria-pressed="true"]{border-color:currentColor;font-weight:600}
 /* --- a saved record, played again (radar_record.html) ------------------------------------------------------ */
 .rd-way{flex:1 1 100%;margin:0;font-size:13.5px} .rd-way a{display:inline-block;padding:4px 0} .rd-replay .rd-head{gap:0 18px} .rd-replay .rd-head h1{overflow-wrap:anywhere} .rd-replay{--high:clamp(400px,calc(100vh - 330px),1100px)}
