@@ -216,12 +216,18 @@ def heard(config, letter: str, now: float, network: str = "") -> None:
         _set(config, letter, heard=ear.heard or now, network=network)
 
 
-def drop(config, letter: str) -> None:
-    """Its set-up has failed: nothing of it is on the board."""
+def drop(config, letter: str, before: Optional[Ear] = None) -> None:
+    """Its set-up has failed: nothing of it is on the board. ``before``: what the same board was
+    until then, if it was an ear already."""
     was = load(config).ear(letter)
     if was is not None:
-        _change(config, lambda b: replace(b, ears=tuple(e for e in b.ears if e.letter != letter)))
-        _uncall(config, was)
+        book = _change(config, lambda b: replace(b, ears=tuple(
+            before if e.letter == letter else e for e in b.ears
+            if before or e.letter != letter)))
+        if before:
+            _call(config, before, book, was)
+        else:
+            _uncall(config, was)
 
 
 def forget(config, letter: str, now: float = 0.0) -> str:

@@ -1,0 +1,23 @@
+[Unit]
+# An extra ear for the movement radar (deploy/ear/README.md): the dashboard knocks here when the
+# owner wants to set one up. Nothing runs otherwise.
+Description=Sentinel ear kit (sets up an extra ear of the radar), the way in
+Documentation=file:/home/sentinel/sentinel/deploy/ear/README.md
+
+[Socket]
+ListenStream=/run/sentinel-ear-kit.sock
+# Only root and whoever belongs to the group sentinel may ask.
+SocketUser=root
+SocketGroup=sentinel
+SocketMode=0660
+# One process for each set-up. The second place is there to say that the first one is taken.
+Accept=yes
+MaxConnections=2
+# Somebody who knocks without end is slowed down, and the way in stays open (as with
+# sentinel-witness.socket).
+TriggerLimitIntervalSec=0
+PollLimitIntervalSec=2s
+PollLimitBurst=5
+
+[Install]
+WantedBy=sockets.target

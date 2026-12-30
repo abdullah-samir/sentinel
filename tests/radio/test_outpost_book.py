@@ -151,6 +151,14 @@ def test_a_set_up_that_failed_leaves_nothing(config):
     assert book.load(config).ears == book.load(config).gone == () and names(config) == ({}, {})
 
 
+def test_a_set_up_that_failed_leaves_an_older_ear_as_it_was(config):
+    was = add(config)
+    book.add(config, key_of(9), "Office", mac=MAC, network=ROUTER)
+    book.drop(config, "b", was)
+    assert book.load(config).ears == (was,)
+    assert names(config) == ({MAC.lower(): "Radar ear, Kitchen"}, {MAC.lower(): "Kitchen"})
+
+
 def test_the_marks_of_the_sensor_board_are_kept(config):
     book.sensor_is(config, {"usb": "1-1.2", "kind": "1a86:55d3", "serial": "5A", "more": "no"})
     book.sensor_is(config, {})

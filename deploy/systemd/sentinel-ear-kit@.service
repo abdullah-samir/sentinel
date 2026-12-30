@@ -1,0 +1,62 @@
+[Unit]
+# An extra ear for the movement radar (deploy/ear/README.md): waits until a new board is plugged in,
+# and writes the program and the settings on it. It is started by sentinel-ear-kit.socket, once for
+# each set-up, and ends with it.
+Description=Sentinel ear kit (sets up an extra ear of the radar)
+Documentation=file:/home/sentinel/sentinel/deploy/ear/README.md
+CollectMode=inactive-or-failed
+# The two kinds of serial ports have to be known to the kernel before this starts: the list of
+# devices below is made then, and a kind that is not known yet would stay forbidden.
+Wants=modprobe@cdc_acm.service modprobe@usbserial.service
+After=modprobe@cdc_acm.service modprobe@usbserial.service
+
+[Service]
+Type=simple
+# Only root may ask NetworkManager for the saved password. Of root's other rights it has two.
+User=root
+# A copy that belongs to root. NEVER point this at the one in the Sentinel folder: whoever can
+# write there would be root. It gets no settings and no arguments; the dashboard is on file 3.
+ExecStart=/usr/local/libexec/sentinel-ear-kit
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=10
+
+# These two only to see whether another program has the port of the new board open.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+NoNewPrivileges=yes
+# It opens no connection of its own. NETLINK is there for iw, which knows the country.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+
+# Serial ports on the USB, and nothing else in /dev.
+DevicePolicy=closed
+DeviceAllow=char-ttyACM rw
+DeviceAllow=char-ttyUSB rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateMounts=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+Nice=5
+CPUQuota=100%
+LimitDATA=256M
+LimitNOFILE=128
+LimitCORE=0
+TasksMax=16
