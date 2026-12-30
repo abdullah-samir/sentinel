@@ -12,7 +12,8 @@ times a second, and asks nobody. An empty answer means "not heard", never "not t
 An adapter that searches is claimed for these seconds as any other work claims it, and given back
 at once when a scan asks for it. When somebody
 else searches with it at that moment (NetworkManager does so now and then), what the kernel heard in
-the last half minute is taken instead.
+the last half minute is taken instead. Then only the channels on which something was heard count as
+searched: where the other search has been, nobody tells.
 """
 from __future__ import annotations
 
@@ -22,7 +23,8 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import (AbstractSet, Callable, Dict, List, NamedTuple, Optional, Sequence, Set,
+                    Tuple)
 from uuid import uuid4
 
 from core import adapters, airodump, bands
@@ -148,15 +150,15 @@ def _root(*args: str) -> Tuple[int, str]:
 
 class _Part(NamedTuple):
     """What one adapter has heard, on which channels it was, and why not on the others."""
-    heard: List[Found] = []
-    done: Set[int] = set()
+    heard: Sequence[Found] = ()
+    done: AbstractSet[int] = frozenset()
     why: str = ""
 
 
 def _look(iface: str, channels: Sequence[int], stopping: Callable[[], bool],
           sleep: Callable[[float], None]) -> _Part:
     """Search on these channels, a dozen at a time."""
-    heard, done, woken = [], set(), False
+    heard, done, woken, why = [], set(), False, ""
     try:
         for start in range(0, len(channels), AT_ONCE):
             part = channels[start:start + AT_ONCE]
@@ -171,14 +173,18 @@ def _look(iface: str, channels: Sequence[int], stopping: Callable[[], bool],
                     sleep(PAUSE)
                 else:
                     break
-            if code and _BUSY in said:
+            others = bool(code) and _BUSY in said
+            if others:
                 code, said = _root("iw", "dev", iface, "scan", "dump")
             if code:
                 log.info("search with %s: %s", iface, said[:200])
                 return _Part(heard, done, re.sub(r"\s+", " ", said)[:80].strip(" ."))
-            heard += [f for f in parse(said) if f.ago <= FRESH]
-            done.update(part)
-        return _Part(heard, done)
+            # The answer has everything that the kernel still knows, also from other channels.
+            fresh = [f for f in parse(said) if f.ago <= FRESH and f.channel in part]
+            heard += fresh
+            done.update({f.channel for f in fresh} if others else part)
+            why = "another search is running" if others else why
+        return _Part(heard, done, why)
     finally:
         if woken:
             _root("ip", "link", "set", iface, "down")

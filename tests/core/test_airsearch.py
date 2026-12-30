@@ -210,9 +210,23 @@ def test_while_somebody_else_searches_it_waits_then_takes_what_was_heard(air, co
     assert search(config, [100], sleep=air.sleep).rows and air.slept == 1
     air.answers, air.asked = [busy] * airsearch.TRIES, []
     got = search(config, [100], sleep=air.sleep)
-    assert air.asked[-1][-2:] == ("scan", "dump") and HIGH in {f.bssid for f in got.rows}
+    assert air.asked[-1][-2:] == ("scan", "dump")
+    assert [f.bssid for f in got.rows] == [HIGH], "only what was asked for"
+    assert got.channels == (100,) and got.why == ""
     air.answers = [(0, bss(HIGH, 100, ago=31_000) + bss(NEXT, 100, ago=2_000))]
     assert [f.bssid for f in search(config, [100]).rows] == [NEXT], "that one is old"
+
+
+def test_the_search_of_somebody_else_proves_no_silence(air, config):
+    """Nobody tells where the other one has searched."""
+    busy = (240, "command failed: Device or resource busy (-16)")
+    air.answers = [busy] * airsearch.TRIES
+    got = search(config, [36, 100], sleep=air.sleep)
+    assert got.channels == (100,), "on 36 nothing was heard, and nobody knows why"
+    assert got.why == "The built-in Wi-Fi chip could not search (another search is running)."
+    air.points, air.answers = [], [busy] * airsearch.TRIES
+    got = search(config, [36, 100], sleep=air.sleep)
+    assert (got.rows, got.channels, got.bands) == ((), (), ()) and got.why
 
 
 def test_an_adapter_that_is_asleep_is_woken_and_put_back(air, config):
