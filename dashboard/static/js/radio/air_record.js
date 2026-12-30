@@ -45,25 +45,20 @@
   function flow() { return closer() && quick && D.isFlow(quick.closer) ? quick.closer : null; }
   function value(i) { return function (row) { return Array.isArray(row) ? D.count(row[i]) : null; }; }
   function paintCloser() {
-    var c = closer(), can = adapter(), five = far(), one = chosen();
-    var ch = c ? c.channel : one || !five.free ? channel() : five.channel;
-    show(at.closer, !!c || one || five.free && !!five.channel);
+    var c = closer(), can = adapter(), own = far(), high = five();
+    var ch = c ? c.channel : high ? own.channel : channel();
+    show(at.closer, !!c || (high ? own.free && !!own.channel : chosen()));
     if (at.closer.hidden) return;
     R.text(at.on, ch ? "Wi-Fi channel " + named(ch) : "this channel");
     if (at.closerstart) {
       R.text(at.closerstart, ch ? "Listen closely on channel " + named(ch) : "Listen closely");
-      show(at.closerstart, !c && one); show(at.closerstop, !!c);
-      at.closerstart.disabled = busy || !can.free || !ch;
-      R.text(at.closerfar, "Listen closely on channel " + named(five.channel));
-      show(at.closerfar, !c && !!five.channel);
-      at.closerfar.disabled = busy || !five.free;
+      show(at.closerstart, !c); show(at.closerstop, !!c);
+      at.closerstart.disabled = busy || !ch || !(high ? own : can).free;
       R.text(at.closerleft, c && D.count(c.left) !== null ? clock(c.left) + " left" : "");
     }
     /* why it is not possible, or why the last one ended */
-    R.text(at.closerwhy, can.why || (can.free || R.readonly ? "" : "The box is looking whether the adapter can be used."));
+    R.text(at.closerwhy, high ? "" : can.why || (can.free || R.readonly ? "" : "The box is looking whether the adapter can be used."));
     show(at.closerwhy, !c && !!at.closerwhy.textContent);
-    R.text(at.closerfarwhy, five.channel && !five.free ? five.why : "");
-    show(at.closerfarwhy, !c && !!at.closerfarwhy.textContent && at.closerfarwhy.textContent !== at.closerwhy.textContent);
     show(at.closernow, !!c);
     if (!c) return;
     paintWho(c);
@@ -217,8 +212,7 @@
       W.changed(paint);
       R.each(at.list.querySelectorAll("li"), function (li) { at.list.removeChild(li); });
       if (!at.begin) return;
-      at.closerstart.addEventListener("click", function () { ask("closer", { channel: channel() }); });
-      at.closerfar.addEventListener("click", function () { ask("closer", { channel: far().channel }); });
+      at.closerstart.addEventListener("click", function () { ask("closer", { channel: five() ? far().channel : channel() }); });
       at.closerstop.addEventListener("click", function () { ask("closer_stop", {}); });
       at.quick.addEventListener("click", function () {
         if (now.recording) ask("record_stop", {}); else ask("record", { minutes: 1, adapter: false, channel: null, name: "" });

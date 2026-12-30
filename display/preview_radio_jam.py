@@ -113,7 +113,18 @@ def far(name: str, **more) -> dict:
                     "todo": list(F.TODO.get(name, ())), **more}}
 
 
-VIEWS |= {f"far-{name}": view("nothing", **FINE, **signs(), **far(name)) for name in F.STATES}
+def both(name: str) -> dict:
+    """The two bands as the engine puts them together: when only 5 GHz has something to tell, it
+    comes first."""
+    v = view("nothing", **FINE, **signs(), **far(name))
+    if name in F.WHAT:
+        high = v["far"]
+        v |= {k: high[k] for k in ("state", "level", "why")}
+        v["headline"], high["headed"] = F.ALONE.format(headline=high["headline"]), True
+    return v
+
+
+VIEWS |= {f"far-{name}": both(name) for name in F.STATES}
 VIEWS |= {
     "far-last": view("nothing", **FINE, **signs(FULL), **far("nothing", last=F.LAST.format(
         at=FILL["day"], what=F.WHAT["unclear"], took=FILL["took"]))),

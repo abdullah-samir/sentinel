@@ -7,7 +7,8 @@ NB = "\u00a0"
 
 NO_ENERGY = ("No radio here can measure strong signals on 5 GHz. So a silence is told, but not "
              "what caused it.")
-# name: (state, level, headline, why)
+# name: (state, level, headline, why). With "On 5 GHz: " before it, a headline has to fit on two
+# lines of the panel's page Radio.
 STATES = {
     "none": ("unavailable", "none", "Not watched", "{ear}"),
     "away": ("waiting", "none", "Paused", "{ear}"),
@@ -24,8 +25,8 @@ STATES = {
     "partly": ("ok", "note", "Partly disturbed",
                "Many of your router's calls on channel {ch} are lost."),
     "router_off": ("ok", "warn", "Your router is silent", "since {at}"),
-    "reserved": ("ok", "warn", "Something keeps the Wi-Fi waiting", "since {at}"),
-    "unclear": ("ok", "warn", "Nothing heard, reason unclear", "since {at}"),
+    "reserved": ("ok", "warn", "Wi-Fi is kept waiting", "since {at}"),
+    "unclear": ("ok", "warn", "Nothing heard, unclear why", "since {at}"),
     "again": ("ok", "warn", "Wi-Fi is heard again",
               "Something was wrong from {at} on. It counts as over after a good minute."),
 }

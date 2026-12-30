@@ -181,20 +181,21 @@ def test_the_closer_look_is_offered_for_a_wifi_channel_only(page):  # noqa: F811
 
 
 @needs_node
-def test_the_own_channel_on_5_ghz_has_its_button(page):  # noqa: F811
+def test_the_tab_for_5_ghz_offers_its_own_channel(page):  # noqa: F811
+    """On each tab the button is for that band; what runs is shown on both."""
     out = browse(page(air()), AT + """
-        const said = [], look = () => said.push([rec("closer").gone(), rec("on").words(), rec("closerstart").gone(), rec("closerfar").gone(), rec("closerfar").words(), rec("closerfar").disabled, rec("closerfarwhy").words()]);
-        send(D.none); look(); named("11").click(); look(); named("Bluetooth").click();
-        send(D.can); look(); rec("closerfar").click(); await settle(); said.push(asked.at(-1)); send(D.runs); look(); return said;""",
+        const said = [], look = () => said.push([rec("closer").gone(), rec("on").words(), rec("closerstart").gone(), rec("closerstart").words(), rec("closerstart").disabled, rec("closerwhy").words()]);
+        send(D.can); look(); named("5 GHz").click(); look(); rec("closerstart").click(); await settle(); said.push(asked.at(-1));
+        send(D.runs); look(); named("2.4 GHz").click(); look(); send(D.none); named("5 GHz").click(); look(); return said;""",
         none=air(far={"channel": 36, "free": False, "why": NO_EAR["5"]}),
-        can=air(far={"channel": 36, "free": True, "why": ""}),
+        can=air(far={"channel": 36, "free": True, "why": ""}, adapter={"free": False, "why": "In use."}),
         runs=air(far={"channel": 36, "free": True, "why": ""}, closer={**CLOSER, "channel": 36}))
-    listen = "Listen closely on channel 36 (5 GHz)"
-    assert out[0][0] is True, "without a stick nothing is in the way"
-    assert out[1] == [False, "Wi-Fi channel 11", False, False, listen, True, NO_EAR["5"]]
-    assert out[2] == [False, "Wi-Fi channel 36 (5 GHz)", True, False, listen, False, ""]
-    assert out[3] == ["closer", {"channel": 36}]
-    assert out[4][:4] == [False, "Wi-Fi channel 36 (5 GHz)", True, True]
+    assert out[0][0] is True, "no channel of 2.4 GHz is chosen"
+    assert out[1] == [False, "Wi-Fi channel 36 (5 GHz)", False,
+                      "Listen closely on channel 36 (5 GHz)", False, ""]
+    assert out[2] == ["closer", {"channel": 36}]
+    assert out[3][:3] == out[4][:3] == [False, "Wi-Fi channel 36 (5 GHz)", True]
+    assert out[5][0] is True, "without a stick nothing is in the way"
 
 
 @needs_node
