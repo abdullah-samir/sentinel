@@ -595,6 +595,10 @@ def test_the_bands_come_from_the_service(config, service):
     got = read(config).model().wifi.networks
     assert [(n.name, n.bands, n.way) for n in got] == [
         (HOME, ("2.4", "5"), ""), (LAB, ("5",), CHIP), (HALL, (), "")]
+    # where nobody hears 5 GHz the band goes without saying
+    service.answers["wifi"] = {**FULL, "networks": [
+        network(HOME, 78, "u1", now=True, bands={"2.4": 78}, iface="")]}
+    assert [n.bands for n in read(config).model().wifi.networks] == [()]
 
 
 def test_a_network_that_only_the_other_adapter_hears():

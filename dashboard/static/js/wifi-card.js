@@ -232,8 +232,10 @@
     return b;
   }
 
-  /* On which bands it is heard. Two bands: with the strength of each. An older service says nothing. */
+  /* On which bands it is heard. Two bands: with the strength of each. Where nothing is heard on
+     5 GHz the band goes without saying, and an older service says nothing. */
   function onBands(n) {
+    if (!last.networks.some(function (o) { return o.bands && "5" in o.bands; })) return [];
     var on = Object.keys(n.bands || {}).sort();
     return on.map(function (b) {
       return el("span", "pill band", b + " GHz" + (on.length > 1 ? " " + n.bands[b] + "%" : ""));
