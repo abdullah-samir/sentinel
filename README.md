@@ -41,6 +41,10 @@ project in plain English (24 pages).
 - **Report:** a grade per device and for the whole network, the worst risks first, attack chains
   that join the evidence of several modules, what changed since the last comparable scan, and what
   was skipped or cut short; as a web page, PDF or Markdown
+- **Repair, and prove it:** the page [Repairs](deploy/REPAIRS.md) turns hundreds of findings into a
+  short list of things to do, the best first, and shows which grade the network would have without
+  them. After a repair, one press scans that device again and says whether it worked, with before
+  and after side by side. A device that only sleeps or does not answer never counts as repaired.
 - **Run by itself:** a dashboard with live view, schedules, list of devices and network map; a front
   panel with a small screen; hotspots to reach it without a network; alerts by webhook or e-mail
   (off by default)
@@ -188,12 +192,12 @@ workflow without one runs at `SENTINEL_PROFILE`, or at `standard`.
 |---|---|---|
 | `quick_recon` | quick | recon |
 | `web_audit` | standard | recon, detect |
-| `vuln_audit` | deep | recon, radio guard, roll call, detect, CVE match |
+| `vuln_audit` | deep | recon, Tripwire, radio guard, roll call, detect, CVE match |
 | `asset_discovery` | — | recon, ProjectDiscovery |
 | `deep_assessment` | paranoid | recon |
-| `full_audit` | paranoid | recon, radio guard, Wi-Fi, capture, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
-| `full_spectrum` | max | Zeek, Suricata, recon, radio guard, vendors, detect, nmap scripts, virtual hosts, CVE match, CVE tests, Kismet, Wi-Fi, capture, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
-| `watch` | standard | radio guard, Zeek, Suricata, capture, jamming check |
+| `full_audit` | paranoid | recon, Tripwire, radio guard, Wi-Fi, capture, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
+| `full_spectrum` | max | Zeek, Suricata, recon, Tripwire, radio guard, vendors, detect, nmap scripts, virtual hosts, CVE match, CVE tests, Kismet, Wi-Fi, capture, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
+| `watch` | standard | Tripwire, radio guard, Zeek, Suricata, capture, jamming check |
 | `wireless_survey` | standard | radio guard, Kismet, Wi-Fi, ESP sensor, reach test, ear check, air recogniser, jamming check, roll call, side doors |
 | `roll_call` | quick | Kismet, Wi-Fi, recon, roll call |
 | `radio_check` | — | radio guard, ESP sensor, reach test, ear check, air recogniser, jamming check |
@@ -223,6 +227,7 @@ right now, and what it is missing.
 | `blue.ids_monitor` | Suricata alerts, as a listener, never inline | suricata, `sentinel ids-update` |
 | `blue.kismet_monitor` | Access points and devices seen by Kismet (listens only) | kismet, monitor adapter |
 | `blue.esp_sensor` | Wi-Fi attacks and 2.4 GHz occupancy from the ESP32-S3 | the ESP sensor |
+| `blue.tripwire` | Who searched the network or tried a false door of the box since the last scan | the Tripwire switched on |
 | `blue.radio_guard` | What the board heard since the last scan: hours, new devices, attacks | the ESP sensor, the dashboard's service |
 | `blue.roll_call` | Compares who answered with who was heard on your Wi-Fi, and asks the silent ones once more | something that hears Wi-Fi: Kismet, the monitor adapter or the ESP sensor |
 | `blue.ear_check` | How many of your router's calls each radio heard, and so what its silence is worth | the ESP sensor, Kismet or Wi-Fi |
@@ -238,12 +243,14 @@ sentinel run <workflow> [--target CIDR] [--profile max]     # no target: the net
 sentinel stop                                               # end the scan that is running
 sentinel modules | workflows
 sentinel report <run_id|latest> [--pdf] [--md]              # or --history for the list
+sentinel repairs [check ID]                                 # what to repair first; did it work?
 sentinel analyze <file.pcap>                                # offline
 sentinel wifi-check                                         # the monitor-mode adapter
 sentinel feeds [--update]                                   # age of the downloaded data
 sentinel vuln-sync | ids-update | pd-update | oui-update    # refresh one of them
 sentinel tools [--check] [--update NAME|all]                # versions of the tools, and updates
 sentinel radio [FEATURE] [VERB]                             # what the radio features hear
+sentinel tripwire [status|cases|on|off|test]                # who searched the network, or tried a false door
 sentinel dashboard | dashboard-setpass
 ```
 
