@@ -59,6 +59,26 @@
   </p>
 </div>
 
+<div class="panel" id="wifi-adapters">
+  <h2>What each Wi-Fi adapter can do</h2>
+  <p class="muted" id="ad-missing" style="margin:0 0 12px"{% if not panel.missing %} hidden{% endif %}>{{ panel.missing }}</p>
+  <div class="table-wrap">
+  <table class="stacktable">
+    <thead><tr><th>Adapter</th><th>What it can do</th><th>Now</th></tr></thead>
+    <tbody id="ad-body">
+    {% for a in panel.adapters %}
+      <tr>
+        <td data-label="Adapter"><span><span class="mono">{{ a.iface }}</span> <span class="muted">{{ a.kind }}</span></span></td>
+        <td data-label="What it can do" style="white-space:normal">{{ a.words }}</td>
+        <td data-label="Now" style="white-space:normal"{% if a.free %} class="muted"{% endif %}>{{ a.now }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="empty" id="ad-none"{% if panel.adapters %} hidden{% endif %}>No Wi-Fi adapter found.</div>
+</div>
+
 <div class="panel">
   <h2>Set interface mode</h2>
   {% if readonly %}
@@ -204,6 +224,36 @@
     return tr;
   }
 
+  // What each Wi-Fi adapter can do: one that is plugged in or pulled out shows up by itself.
+  function cell(label, text, cls) {
+    var e = td(cls, label);
+    e.style.whiteSpace = "normal";
+    e.textContent = text;
+    return e;
+  }
+  function renderAdapters(data) {
+    var list = document.getElementById("ad-body"), rows = data.adapters || [];
+    var frag = document.createDocumentFragment();
+    rows.forEach(function (a) {
+      var tr = document.createElement("tr"), first = td(null, "Adapter");
+      var who = document.createElement("span");            // keeps the two together on a phone
+      var name = document.createElement("span"), kind = document.createElement("span");
+      name.className = "mono"; name.textContent = a.iface;
+      kind.className = "muted"; kind.textContent = a.kind;
+      who.appendChild(name); who.appendChild(document.createTextNode(" ")); who.appendChild(kind);
+      first.appendChild(who); tr.appendChild(first);
+      tr.appendChild(cell("What it can do", a.words));
+      tr.appendChild(cell("Now", a.now, a.free ? "muted" : ""));
+      frag.appendChild(tr);
+    });
+    list.textContent = "";
+    list.appendChild(frag);
+    document.getElementById("ad-none").hidden = rows.length > 0;
+    var missing = document.getElementById("ad-missing");
+    missing.textContent = data.missing || "";
+    missing.hidden = !data.missing;
+  }
+
   function refresh() {
     fetch("/api/interfaces", { headers: { "Accept": "application/json" } })
       .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
@@ -214,6 +264,7 @@
         body.innerHTML = "";
         body.appendChild(frag);
         if (countEl) countEl.textContent = rows.length;
+        renderAdapters(data);
         if (updatedEl) updatedEl.textContent = "updated " + new Date().toLocaleTimeString();
       })
       .catch(function () { if (updatedEl) updatedEl.textContent = "live (refresh paused)"; });
