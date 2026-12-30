@@ -12,7 +12,8 @@ names below it: a name that comes must never scroll the picture away.
 
 Below the names: the part of the band to look at (the same looks, only larger, nothing changes on
 the board), and "Record a minute". The box studies a recording by itself, and what it has found
-stands here afterwards. The last row leads to 5 GHz, a picture of another kind (radio_air_five). Looking at it closely, longer ones and downloads are the dashboard's.
+stands here afterwards. Looking at it closely, longer ones and downloads are the dashboard's. The
+last row leads to 5 GHz, a picture of another kind (``radio_air_five.py``).
 
 Rows and names come from the engine, a row as text with one letter for each MHz. What nobody
 listened to is hatched, what was listened to without hearing anything strong is dark. The two

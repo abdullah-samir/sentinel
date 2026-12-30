@@ -84,7 +84,7 @@ def said(columns: Sequence[Any], own: Sequence[int]) -> str:
     """Two sentences about the last half minute: where the most is, and the own channel."""
     there = pieces(columns)
     if not there or all(busy < .01 for _, busy in there):
-        return NOTHING if not there else "Hardly anything was sent on 5 GHz in the last half minute."
+        return "Hardly anything was sent on 5 GHz in the last half minute." if there else NOTHING
     channels, busy = there[0]
     out = f"Most was sent on {span(channels)}: at least {percent(busy)} of the time."
     if set(own) & set(channels):

@@ -182,7 +182,8 @@ class Shelf:
         return {"recordings": self.items, "recording": None if tape is None else {
             "id": tape.id, "since": round(tape.at, 1), "seconds": round(mono - tape.begun),
             "until": None if tape.until is None else round(tape.until),
-            "band": tape.band, "adapter": tape.channel is not None, "channel": tape.channel, "by": tape.by}}
+            "band": tape.band, "adapter": tape.channel is not None,
+            "channel": tape.channel, "by": tape.by}}
 
 
 def _all(config) -> List[Dict[str, Any]]:

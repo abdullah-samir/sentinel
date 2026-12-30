@@ -88,7 +88,8 @@ def _who(got: Any) -> List[Dict[str, Any]]:
     rows = [{"name": name, "share": share, "words": words.percent(share),
              "where": f"{channel}" + (f", {wide} MHz" if wide else "")}
             for x in base._rows(got, 50)
-            if (name := text(x.get("name"), 60)) and (share := base._part(x.get("share"))) is not None
+            if (name := text(x.get("name"), 60))
+            and (share := base._part(x.get("share"))) is not None
             and bands.band(channel := whole(x.get("channel"))) == "5"
             and (wide := whole(x.get("width"))) in (None, *WIDTHS)]
     rows = [r for r in rows if r["share"] >= .01] or rows[:5]      # the rest is only a long list
@@ -114,8 +115,9 @@ def everything(rec: Dict[str, Any], found: Any) -> bytes:
     return files.dumps({"about": {
         "visits": "One visit of the adapter to a channel: [milliseconds from the start, channel, "
                   "how many milliseconds it took, number of the round, microseconds in use by "
-                  "frames of [20, 40, 80, 160] MHz, frames, unreadable ones, answers to frames that "
-                  "were not heard, how many such frames, [[sender, frames, microseconds, widest]]].",
+                  "frames of [20, 40, 80, 160] MHz, frames, unreadable ones, answers to frames "
+                  "that were not heard, how many such frames, [[sender, frames, microseconds, "
+                  "widest]]].",
         "senders": "The own devices and access points. All others are one sender without a name.",
         "networks": "[channel, own names, how many others, how wide]"},
         "recording": rec, "study": found})
