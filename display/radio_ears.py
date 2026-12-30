@@ -387,8 +387,10 @@ def _small_print(ears: Sequence[dict]) -> List[Block]:
     out = []
     for e in ears:
         words, silent = str(e.get("words") or ""), _of_100(e) is None
-        words = words if e.get("about") or silent and e.get("key") == "far" else words.partition(". ")[2] \
-            if e.get("key") in ("board", "far") else ""
-        if words and (not silent or e.get("key") == "far"):
+        if silent and e.get("key") != "far":
+            continue
+        if not silent and not e.get("about"):
+            words = words.partition(". ")[2] if e.get("key") in ("board", "far") else ""
+        if words:
             out.append(below(f"about-{e.get('key')}", _name(e, ()), parts.text("", words)))
     return out

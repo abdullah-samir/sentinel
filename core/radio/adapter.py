@@ -165,5 +165,5 @@ def put_back_strays(config) -> List[str]:
     return out
 
 
-__all__ = ["Free", "NoAdapter", "STANDING", "borrow", "choose", "free", "has", "put_back_strays", "tune",
-           "wanted", "wanted_back"]
+__all__ = ["Free", "NoAdapter", "STANDING", "borrow", "choose", "free", "has", "put_back_strays",
+           "tune", "wanted", "wanted_back"]

@@ -178,8 +178,8 @@ class EarCheck(Module):
                    "away from metal, " + ("" if far else "see that the antenna's plug is tight, ")
                    + "and scan again."
                    + ("" if PROVEN else " This way of counting is new and not proven yet."),
-            evidence=f"ear={board['key']} channel={on} heard={board['heard']} wanted={board['wanted']} "
-                     f"seconds={board['seconds']} signal={board['signal']}",
+            evidence=f"ear={board['key']} channel={on} heard={board['heard']} "
+                     f"wanted={board['wanted']} seconds={board['seconds']} signal={board['signal']}",
             tags=record.tags(ctx.store, KEY, "coverage", f"ear:{board['key']}"))
 
     def _skip(self, ctx, reason: str) -> None:

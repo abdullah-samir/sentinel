@@ -123,4 +123,5 @@ def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = No
                             "each": {b: round(had[b] + more.get(b, 0.0), 1) for b in had}})
 
 
-__all__ = ["LISTENED", "NONE", "SEARCHED", "each", "heard", "missing", "note", "of", "told", "visited"]
+__all__ = ["LISTENED", "NONE", "SEARCHED", "each", "heard", "missing", "note", "of", "told",
+           "visited"]

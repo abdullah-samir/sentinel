@@ -160,7 +160,9 @@ def _nobody(config, held: listening.Held) -> str:
                 "monitor mode — run deploy/wifi-monitor-setup.sh "
                 "(and reboot if it says to), then `sentinel wifi-check`")
     why = held.missing.get("2.4") or next(iter(held.missing.values()), "")
-    return why if held.failed or " in use" in why else f"{why.rstrip('.')} (run `sentinel wifi-check`)"
+    if held.failed or " in use" in why:
+        return why
+    return f"{why.rstrip('.')} (run `sentinel wifi-check`)"
 
 
 def _check(iface: str, **how) -> Tuple[bool, str]:
