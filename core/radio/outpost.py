@@ -119,8 +119,8 @@ class Listed(NamedTuple):
 
 
 class Rate(NamedTuple):
-    """What it should do now. The box repeats it every five seconds. An ear that has not heard it for
-    30 seconds sends no waves any more, only how it is."""
+    """What it should do now. The box repeats it every five seconds. An ear that has not heard it
+    for 30 seconds sends no waves any more, only how it is."""
     on: bool
     most: int                              # waves a second, all together
     step: int                              # milliseconds between two waves of one line, at least
