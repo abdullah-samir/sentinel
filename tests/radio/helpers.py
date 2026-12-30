@@ -25,6 +25,7 @@ from core.radio.link import Reading
 from core.radio.motion_ask import Pace
 from core.radio.parts import NO_BOARD, Answer, Part
 from tests.radio import simboard as sim
+from tests.radio.simfive import SimMeasurer
 from tests.radio.simsignals import SimWorker
 
 START = 1_800_000_000.0                    # a moment on a round ten minutes
@@ -220,6 +221,7 @@ class Lab:
         self.hold: set = set()                 # jobs that stay open ("adapter find") ...
         self.held: Dict[str, tuple] = {}       # ... until finish() runs them
         self.signals = SimWorker(self)         # the radar's signal chain
+        self.five = SimMeasurer(self)          # ... and its ear for 5 GHz, which is not installed
         self.engine = self._engine(parts)
 
     def _engine(self, parts) -> LabEngine:
@@ -231,6 +233,7 @@ class Lab:
         if "motion" in engine.parts:
             engine.parts["motion"].make_asker = lambda _mono: SimAsker(self)
             engine.parts["motion"].make_worker = lambda mono: self.signals
+            engine.parts["motion"].make_measurer = lambda mono, chip: self.five
             engine.parts["motion"].neighbours = lambda: dict(self.table)
         engine._allowed = ["192.0.2.0/24"]
         return engine

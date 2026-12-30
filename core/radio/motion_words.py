@@ -28,6 +28,7 @@ TURNS = "Look round"
 DISTURBED_WORD = "Disturbed"
 DISTURBED = "Strong signals fill the band, from a microwave oven for example. Until they stop, " \
             "the radar cannot tell."
+LOW_DISTURBED = "2.4 GHz is disturbed now, so only the lines on 5 GHz count."
 JAMMED = "The jamming alarm has found a disturbance. Until it is over, the radar cannot tell."
 IS_OFF = ("Switched off", "It is off until you switch it on.")
 # What is shown while it runs: state, headline, why, level.
@@ -74,6 +75,25 @@ HINTS = {
 }
 _SIDES = ("in front of the box", "in front, to the right", "to the right", "behind, to the right",
           "behind the box", "behind, to the left", "to the left", "in front, to the left")
+
+
+# The two ears: the sensor board on 2.4 GHz, the Pi's own Wi-Fi chip on 5 GHz.
+BANDS = {"both": "Both bands count now.", "2.4": "Only 2.4 GHz counts now.",
+         "5": "Only 5 GHz counts now."}
+NO_BAND = "There is no such band."
+FIVE_STARTS = "The ear for 5 GHz starts. That takes some seconds."
+FIVE_SEARCHES = "The built-in Wi-Fi looks for your network on 5 GHz."
+FIVE_WHERE = "Your network was not heard on 5 GHz yet. It is looked for again by itself."
+
+
+def five_hears(channel: int, a_second: int) -> str:
+    many = "1 measurement" if a_second == 1 else f"{a_second} measurements"
+    return f"On 5 GHz it listens on channel {channel}: {many} a second."
+
+
+def five_waits(why: str) -> str:
+    """``why``: a sentence of the program that has the chip."""
+    return f"{why} The ear for 5 GHz tries it again by itself."
 
 
 def goes_on_in(seconds: float, broken: bool) -> str:

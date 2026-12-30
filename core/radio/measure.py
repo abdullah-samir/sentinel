@@ -60,6 +60,7 @@ END_S = 120.0                              # so long the usual firmware may take
 DRIVER = "brcmfmac"                        # only the built-in chip has it
 
 NOT_THERE = "Measuring on 5 GHz is not installed."
+SILENT = "Nothing was heard"               # so begins what root's program says then
 BROKE_OFF = "The measuring on 5 GHz broke off."
 NO_CHIP = "The built-in Wi-Fi is not there."
 LENT = "Something else needs the built-in Wi-Fi now."
@@ -387,5 +388,5 @@ class Measurer:
                                        OLD_WAY if how == 1 else NEW_WAY, point, iq))
 
 
-__all__ = ["Chip", "Ear", "Measured", "Measurer", "NOT_THERE", "SOCKET", "middle_of", "own_piece",
-           "wave"]
+__all__ = ["Chip", "Ear", "Measured", "Measurer", "NOT_THERE", "SILENT", "SOCKET", "middle_of",
+           "own_piece", "wave"]

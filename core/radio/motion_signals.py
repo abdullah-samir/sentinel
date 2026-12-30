@@ -30,6 +30,7 @@ from core.radio import protocol
 from core.radio.measure import Measured
 from core.radio.motion_lines import EDGE, Heard, Line, Lines
 from core.radio.motion_ask import Answer
+from core.radio.motion_sure import CURVE
 from core.radio.signals.pipe import Row
 from core.radio.signals.worker import Worker
 
@@ -195,7 +196,7 @@ class Signals:
         self._who = who
         if news:
             self.worker.who(news)
-        self.worker.aside(_name(k, x.band) for k, x in lines.all.items() if not x.watched)
+        self.worker.aside(_name(k, x.band) for k, x in lines.all.items() if _out(x))
 
     # --- answers out ----------------------------------------------------------------------
     def turn(self, lines: Lines, at: float, listens: bool) -> None:
@@ -210,7 +211,7 @@ class Signals:
             self.worker.inside("")
         self.worker.turn()
         said = _keys((self.worker.answer() or {}) if listens and self.raw else {})
-        self.said = _without(said, {k for k, x in lines.all.items() if not x.watched})
+        self.said = _without(said, {k for k, x in lines.all.items() if _out(x)})
         lines.by_look((self.said.get("whose") or {}).get("others") or {}, at)
         all_ = self.said.get("lines") or {}
         for key, line in lines.all.items():
@@ -229,16 +230,24 @@ class Signals:
 
     @property
     def evidence(self) -> float:
-        """How unlikely it is that noise alone looks like this: 7 is 1 in 10 million."""
-        return (self.said.get("movers") or {}).get("evidence") or 0.0
+        """How unlikely it is that noise alone looks like this: 7 is 1 in 10 million. Of the
+        lines on 2.4 GHz only: what it means in percent is known of no others."""
+        movers = self.said.get("movers") or {}
+        return movers.get("board", movers.get("evidence")) or 0.0
+
+    @property
+    def shows(self) -> bool:
+        """Do the lines on 2.4 GHz show the movement by themselves?"""
+        return self.moving and (self.said["movers"].get("board") is None
+                                or self.evidence >= CURVE[0][0])
 
     def seen_by(self, lines: Mapping[str, Line]) -> List[Tuple[float, float, float]]:
         """Waves a second, share of its noise that is known, and how small a change it shows (0 to
-        1), of each line that counts."""
+        1), of each line on 2.4 GHz that counts."""
         all_ = self.said.get("lines") or {}
         return [(x["rate"], x["learned"], x["good"]) for k, x in all_.items()
                 if k in lines and lines[k].counts and lines[k].share is not None
-                and not x["machine"]]
+                and lines[k].band == "2.4" and not x["machine"]]
 
     def learns(self, lines: Mapping[str, Line]) -> Optional[int]:
         """In percent, while no line that counts is known well enough. None: that is not what is
@@ -339,6 +348,11 @@ class Signals:
         w = self.said.get("whose")
         return w and {"kept": round(100 * w["kept"]), "named": len(w["named"]),
                       "others": len(w["others"])}
+
+
+def _out(x: Line) -> bool:
+    """Does it count for nothing now, by choice or because its band is disturbed?"""
+    return x.deaf or not x.watched
 
 
 def _name(key: str, band: str) -> str:

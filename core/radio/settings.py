@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, Tuple
 
+from core.bands import BANDS
 from core.oui import mac_key
 from core.radio import files
 
@@ -31,6 +32,8 @@ class Settings:
     # The movement radar: may the board's simple score help out where the signal processing cannot
     # judge a line yet? That brings more false movement.
     radar_simple: bool = False
+    # ... and which of its ears count: "both", "2.4" (the sensor board) or "5" (the Pi's own chip)
+    radar_bands: str = "both"
     # What the owner has answered to "is this access point yours?": addresses
     mine: Tuple[str, ...] = ()
     not_mine: Tuple[str, ...] = ()
@@ -52,6 +55,8 @@ def _is_ip(text: str) -> bool:
 def _valid(name: str, value: Any) -> bool:
     if name == "keep_days":
         return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 90
+    if name == "radar_bands":
+        return value in ("both", *BANDS)
     if name in ("mine", "not_mine"):
         return isinstance(value, (list, tuple)) and len(value) <= 64 and all(
             isinstance(v, str) and mac_key(v) == v for v in value)

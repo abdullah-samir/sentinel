@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.device_kinds import called
 from core.oui import is_private_mac
@@ -77,6 +77,7 @@ class Line:
     band: str = "2.4"                      # or "5": which of the two ears hears it
     by_look: bool = False                  # known only by the picture of its receipts (whose.py)
     laptop: bool = False                   # a computer: nobody walks about with it in his hand
+    deaf: bool = False                     # its band is disturbed now, and the other one is not
     on: bool = True                        # False: left out by hand
     chosen: bool = True                    # by the rings or one by one (motion_watch)
     waits: bool = False                    # ... which cannot be said before it has a ring
@@ -131,7 +132,7 @@ class Line:
     @property
     def counts(self) -> bool:
         """Does it say something about the place, and does somebody want to know it?"""
-        return self.watched and self.stands
+        return self.watched and self.stands and not self.deaf
 
     @property
     def lately(self) -> bool:
@@ -346,6 +347,17 @@ class Lines:
         said = self.takes(x)
         x.chosen, x.waits = said is True, said is None
 
+    # --- the two bands ------------------------------------------------------------
+    def only(self, band: str) -> None:
+        """Lines of the other band are gone at once; "both": all may stay."""
+        self.all = {k: x for k, x in self.all.items() if band in ("both", x.band)}
+        self._by_number = {n: k for n, k in self._by_number.items() if k in self.all}
+
+    def deafen(self, deaf: bool) -> None:
+        """2.4 GHz is disturbed, and the lines of 5 GHz go on without the others."""
+        for x in self.all.values():
+            x.deaf = deaf and x.band == "2.4"
+
     # --- who is there -----------------------------------------------------------
     def router(self, at: float, name: str, ip: str, rssi: Optional[int] = None) -> Line:
         line = self.all.get(ROUTER)
@@ -545,16 +557,19 @@ class Lines:
 
     # --- what the other ear hears, on 5 GHz ---------------------------------------
     def five(self, rows: Sequence[Measured], book: Known, home: Home, names: Mapping[str, str],
-             at: float) -> List[Tuple[str, Measured]]:
+             at: float, near: Container[str] = ()) -> List[Tuple[str, Measured]]:
         """The frames since the last time; to be called four times a second, also without any.
-        Gives each one with the key of its line."""
+        Gives each one with the key of its line. ``near``: who has answered the Pi on its network,
+        by the kernel; the address book does not know everybody."""
         out: List[Tuple[str, Measured]] = []
         dbm: Dict[str, List[int]] = {}
         for row in rows:
             key, asked = self._by_mac.get(row.mac, ("", -1e9))
             if key not in self.all or not 0 <= at - asked < AGAIN_S:
-                key = self._join_five(row, book, home, names, at)
+                old, key = key, self._join_five(row, book, home, names, at, near)
                 self._by_mac[row.mac] = key, at
+                if old != key and old in self.all and self.all[old].kind == "light":
+                    del self.all[old]                          # it is known by now
             if key:
                 out.append((key, row))
                 dbm.setdefault(key, []).append(row.dbm)
@@ -565,7 +580,7 @@ class Lines:
         return [(key, row) for key, row in out if self.all[key].band == "5"]
 
     def _join_five(self, row: Measured, book: Known, home: Home, names: Mapping[str, str],
-                   at: float) -> str:
+                   at: float, near: Container[str]) -> str:
         """Who sent it? "" for the box itself."""
         if row.mac in home.own:
             return ""
@@ -573,7 +588,7 @@ class Lines:
             return (self.all.get(ROUTER) or self._router(at)).key
         d = None if row.point else book.exact(row.mac)
         sender = protocol.Sender(-1, row.mac, -1 if row.point else None)
-        if d is None and not (row.point and home.is_own(row.mac)):
+        if d is None and not (home.is_own(row.mac) if row.point else row.mac in near):
             before = self.all.get(self._by_mac.get(row.mac, ("", 0.0))[0])
             return self._light(before, sender, names, at, "5")
         return self._own(sender, d, names, at, "5")
