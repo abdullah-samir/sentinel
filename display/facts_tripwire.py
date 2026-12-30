@@ -14,7 +14,6 @@ from core.tripwire.who import CHANGING, UNKNOWN
 from display.facts import Facts, Source
 from display.model import Trip, Tripwire
 
-LAST = 4                                    # cases on the sheet
 AGAIN_S = 10.0                              # read again without a new file: the service can end
 
 
@@ -31,8 +30,8 @@ def _read(config) -> Tripwire:
     if now.state == "off":
         return Tripwire("off")
     open_ = [DOORS[k].title for k, s in _doors(now) if s == "open"]
-    return Tripwire(now.state, now.why, tuple(open_), alarms=tuple(
-        _trip(a) for a in view.news(config)[:LAST]))
+    return Tripwire(now.state, now.why or " ".join(view.deaf(now)), tuple(open_),
+                    alarms=tuple(map(_trip, view.news(config))))
 
 
 def _doors(now: view.Live) -> Tuple[Tuple[str, str], ...]:

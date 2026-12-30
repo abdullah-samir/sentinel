@@ -60,7 +60,7 @@ def since_last(config, until: float, book: Optional[Any] = None) -> dict:
     heard = _heard(config, since, until)
     _ip, doors = view.own_doors(config)
     return {"since": since, "until": until, "on": now.settings.on, "listens": now.state == "on",
-            "heard_s": round(heard), "window_s": round(until - since),
+            "heard_s": round(heard), "window_s": round(until - since), "deaf": bool(view.deaf(now)),
             "doors": [doors[p] for p in sorted(doors)],
             "expected_n": len(met) - len(told_), "cases_n": len(told_),
             "by_level": {str(n): sum(c["level"] == n for c in told_) for n in words.LEVELS},

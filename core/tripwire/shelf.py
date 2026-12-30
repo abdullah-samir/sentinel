@@ -4,13 +4,16 @@ usual for each device, and from when to when it listened.
 
 Written when something happened, and every ten minutes one small mark "it still listens", so
 that after a power cut the page can say from when to when nobody was listening. A case that goes
-on is written again; of the lines with one ``id`` the last one counts.
+on is written again; of the lines with one ``id`` the last one counts. When a day's file is full,
+the others go, so no noisy case can push another one off the card.
 
 In memory (``/run``, gone with the service) lies ``live.json``: what is so at this moment.
 """
 from __future__ import annotations
 
+import os
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -18,11 +21,12 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from core.radio import files
 from core.radio.files import number
+from core.state import boot_id
 from core.tripwire import cases, limits, settings
 
 RUN = Path("/run/sentinel-tripwire")        # the unit makes it (RuntimeDirectory)
 SPANS = 500
-_DAY = re.compile(r"cases-(\d{8})(\.1)?\.jsonl")
+_DAY = re.compile(r"cases-\d{8}\.jsonl")
 OFF, NO_NET, STOPPED, UNKNOWN = "off", "network", "stopped", ""      # why it did not listen
 
 
@@ -44,36 +48,61 @@ def _file(config, wall: float) -> Path:
 
 def add(config, case: dict) -> None:
     """Keep the case as it is now. Raises ``OSError``."""
-    files.Log(_file(config, case["first"]), limits.DAY_BYTES // 2).add(case)
+    path = _file(config, case["first"])
+    try:
+        full = os.stat(path).st_size > limits.DAY_BYTES
+    except FileNotFoundError:
+        full = False
+    if full:
+        _tidy(path)
+    files.Log(path, sys.maxsize).add(case)
+
+
+def _tidy(path: Path) -> None:
+    """Only the last line of each case stays. Is that still more than half of what a day may
+    have, tests go first, then the least serious cases, and of those the oldest."""
+    kept, room = [], limits.DAY_BYTES // 2
+    for case in sorted(read_day(path), reverse=True,
+                       key=lambda c: (not c["test"], c["level"], c["last"])):
+        line = files.dumps(case) + b"\n"
+        room -= len(line)
+        if room < 0:
+            break
+        kept.append(line)
+    files.write_raw(path, b"".join(reversed(kept)), durable=True)
 
 
 def day_files(config) -> List[Path]:
     """The files of cases, the newest day first."""
     try:
-        found = [p for p in settings.folder(config).iterdir() if _DAY.fullmatch(p.name)]
+        return sorted((p for p in settings.folder(config).iterdir() if _DAY.fullmatch(p.name)),
+                      reverse=True)
     except OSError:
         return []
-    return sorted(found, key=lambda p: p.name[:14], reverse=True)
 
 
 def prune(config, wall: float) -> None:
     """Forget the days that are too old."""
-    oldest = _file(config, wall - limits.KEEP_DAYS * limits.DAY).name[:14]
+    oldest = _file(config, wall - limits.KEEP_DAYS * limits.DAY).name
     for path in day_files(config):
-        if path.name[:14] < oldest:
+        if path.name < oldest:
             files.unlink(path)
+
+
+def read_day(path: Path) -> List[dict]:
+    """The cases of one file, in no order."""
+    found: Dict[str, dict] = {}
+    for row in files.Log(path, 1).read():
+        case = cases.clean(row)
+        if case is not None:
+            found[case["id"]] = case
+    return list(found.values())
 
 
 def stored(config, days: Optional[int] = None) -> Iterator[dict]:
     """Every stored case, in no order. ``days``: only of the newest files."""
-    names = sorted({p.name[:14] for p in day_files(config)}, reverse=True)[:days]
-    for name in names:
-        found: Dict[str, dict] = {}
-        for row in files.Log(settings.folder(config) / f"{name}.jsonl", 1).read():
-            case = cases.clean(row)
-            if case is not None:
-                found[case["id"]] = case
-        yield from found.values()
+    for path in day_files(config)[:days]:
+        yield from read_day(path)
 
 
 def usual_path(config) -> Path:
@@ -81,53 +110,75 @@ def usual_path(config) -> Path:
 
 
 class Listened:
-    """From when to when it listened: rows of [from, to, why it ended]."""
+    """From when to when it listened: rows of [from, to, why it ended].
+
+    A Pi has no clock of its own. After a power cut it takes up the time of the cut, until the
+    internet knows better, some seconds later. So what this process has seen itself moves when
+    the clock is set, and what it found on the card does not: in between lies the hole."""
 
     def __init__(self, config) -> None:
         self._path = settings.folder(config) / "listened.json"
-        self.spans = read_spans(files.read_json(self._path))
+        data = files.read_json(self._path)
+        self._before = read_spans(data)     # as the card had it
+        self._own: List[list] = []          # by this process
+        #                                     Was only the service restarted, and not the box?
+        self.same_boot = isinstance(data, dict) and boot_id() != "" \
+            and data.get("boot") == boot_id()
         self.on = False
         self._saved = -1e9                  # steady
 
+    @property
+    def spans(self) -> List[list]:
+        out = [list(row) for row in self._before]
+        for row in self._own:
+            _join(out, row)
+        return out[-SPANS:]
+
     def begin(self, t: float, wall: float) -> None:
-        if self.on:
-            return
-        self.on = True
-        last = self.spans[-1] if self.spans else None
-        if last is not None and wall - last[1] <= limits.HOLE and last[2] != OFF:
-            last[1:] = [max(wall, last[1]), UNKNOWN]        # a restart is no hole
-        else:
-            self.spans.append([wall, wall, UNKNOWN])
-        self.save(t)
+        if not self.on:
+            self.on = True
+            _join(self._own, [wall, wall, UNKNOWN])
+            self.save(t)
 
     def go_on(self, t: float, wall: float) -> None:
         if self.on:
-            self.spans[-1][1] = max(wall, self.spans[-1][0])
+            self._own[-1][1] = max(wall, self._own[-1][0])
             if t - self._saved >= limits.ALIVE_EVERY:
                 self.save(t)
 
     def end(self, t: float, wall: float, why: str) -> None:
+        rows = self._own or self._before
         if self.on:
             self.on = False
-            self.spans[-1][1:] = [max(wall, self.spans[-1][0]), why]
+            rows[-1][1:] = [max(wall, rows[-1][0]), why]
             self.save(t)
-        elif self.spans and why == OFF and self.spans[-1][2] != OFF:
-            self.spans[-1][2] = OFF         # switched off while it was not listening anyway
+        elif rows and why == OFF and rows[-1][2] != OFF:
+            rows[-1][2] = OFF               # switched off while it was not listening anyway
             self.save(t)
 
     def shift(self, by: float) -> None:
-        if self.on:
-            self.spans[-1][0] += by
-            self.spans[-1][1] += by
+        """The clock was set."""
+        for row in self._own:
+            row[0] += by
+            row[1] += by
+        self._saved = -1e9                  # the card has it wrong
 
     def save(self, t: float) -> None:
         """Raises nothing: without it only the holes are known less exactly."""
         self._saved = t
-        self.spans = self.spans[-SPANS:]
+        del self._own[:-SPANS]
         try:
-            files.write_json(self._path, {"spans": self.spans}, durable=True)
+            files.write_json(self._path, {"boot": boot_id(), "spans": self.spans}, durable=True)
         except OSError:
             pass
+
+
+def _join(rows: List[list], new: list) -> None:
+    """A restart is no hole. Switched off is one, however short."""
+    if rows and new[0] - rows[-1][1] <= limits.HOLE and rows[-1][2] != OFF:
+        rows[-1][1:] = [max(new[1], rows[-1][0]), new[2]]
+    else:
+        rows.append(list(new))
 
 
 def read_spans(data: Any) -> List[list]:

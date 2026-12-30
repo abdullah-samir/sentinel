@@ -109,8 +109,22 @@ def test_an_alarm_stands_on_every_page_until_it_was_seen(web):
     alarm = web.get("/api/status").json()["radio"]
     assert alarm["href"] == "/tripwire" and alarm["look"] == "warn"
     assert " hidden>" in web.get("/tripwire").text.split('id="radio-alarm"')[1][:200]
-    assert press(web, "seen").json()["ok"]
+    seen = web.get("/tripwire").text.split('name="newest" value="')[1].split('"')[0]
+    shown.running(web.config, shown.case(asked=254), shown.case(
+        "bbbb", doors=["camera"], typed=True, ago=5))   # while the page was on its way
+    assert press(web, "seen", newest=seen).json()["ok"]
+    assert "tried to sign in" in web.get("/api/status").json()["radio"]["title"]
+    seen = web.get("/tripwire").text.split('name="newest" value="')[1].split('"')[0]
+    assert press(web, "seen", newest=seen).json()["ok"]
     assert web.get("/api/status").json()["radio"] is None
+
+
+@pytest.mark.parametrize("newest", [None, "", "x", "nan", "inf", "0", "-5"])
+def test_seen_without_saying_what_ends_no_alarm(web, newest):
+    shown.running(web.config, shown.case(asked=254))
+    said = press(web, "seen", **({} if newest is None else {"newest": newest})).json()
+    assert not said["ok"] and "Load it again" in said["words"]
+    assert web.get("/api/status").json()["radio"]
 
 
 def test_a_browser_without_javascript_gets_the_page(web):

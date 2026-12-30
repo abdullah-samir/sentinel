@@ -24,15 +24,19 @@ def view(run: dict) -> Optional[dict]:
         if isinstance(rec.get("cases"), list) else []
     total, expected = _count(rec.get("cases_n")), _count(rec.get("expected_n"))
     heard, window = number(rec.get("heard_s"), 0.0), max(1.0, number(rec["window_s"], 0.0))
+    deaf = rec.get("deaf") is True and heard > 0
     said = f"{words.many(total, 'case')} since {_at(rec.get('since'))}." if total else \
-        f"Since {_at(rec.get('since'))} nobody it could hear searched your network or touched a " \
-        "false door."
+        f"Since {_at(rec.get('since'))} nobody " \
+        + ("" if deaf else "it could hear searched your network or ") + "touched a false door."
     listened = "It did not listen in this time, so nothing is known about it." if not heard else \
         "It listened all the time." if heard > window * .99 else \
         f"It listened {words.length(heard)} of {words.length(window)}" \
         + (", so most of the time is unknown." if heard < window / 2 else ".")
+    if deaf:
+        listened += " But when this scan ran, it could not hear who searches the network: only " \
+                    "the false doors worked."
     return {
-        "warn": any(_count(c.get("level")) >= 2 for c in rows) or heard < window / 2,
+        "warn": any(_count(c.get("level")) >= 2 for c in rows) or heard < window / 2 or deaf,
         "lead": f"{said if total or heard > 0 else ''} {listened}".strip(),
         "columns": COLUMNS if rows else [], "rows": [_row(c) for c in rows],
         "more": max(0, total - len(rows)),

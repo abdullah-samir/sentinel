@@ -88,8 +88,15 @@ def _forget(config, form) -> str:
     return "Taken back. It is an alarm again."
 
 
-def _seen(config, _form) -> str:
-    settings.looked(config, time.time())
+def _seen(config, form) -> str:
+    """The alarms that the page showed. One that came while it was on its way stays one."""
+    try:
+        newest = float(form.get("newest", ""))
+    except ValueError:
+        newest = 0.0
+    if not 0 < newest < float("inf"):
+        raise ValueError("The page did not say which alarms it showed. Load it again.")
+    settings.looked(config, min(newest, time.time()))
     return "Seen. The cases stay in the list."
 
 

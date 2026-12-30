@@ -10,7 +10,7 @@ home hub ask for many), but never so far that a search of the whole network woul
 from __future__ import annotations
 
 from collections import OrderedDict
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from core.tripwire import limits
 
@@ -117,6 +117,7 @@ class Usual:
 
     def __init__(self, stored: Any = None) -> None:
         self.rows: Dict[str, dict] = {}
+        self._new: Set[str] = set()         # devices whose first day began in this process
         self.changed = False
         for mac, row in stored.items() if isinstance(stored, dict) else ():
             if isinstance(row, dict) and isinstance(row.get("since"), (int, float)) \
@@ -129,13 +130,31 @@ class Usual:
         row = self.rows.get(mac)
         if row is None or wall < row["since"] - limits.HOUR:        # the clock was set back
             if row is None and len(self.rows) >= limits.ASKERS:
-                oldest = min(self.rows, key=lambda m: self.rows[m]["last"])
-                del self.rows[oldest]
+                self._make_room(wall)
+            self._new.add(mac)
             self.rows[mac] = {"since": wall, "most": (row or {}).get("most") or [0, 0, 0],
                               "last": wall}
             self.changed = True
             return True
         return wall - row["since"] < limits.LEARN
+
+    def _make_room(self, wall: float) -> None:
+        """Whoever is still on its first day and asked for least goes first: a flood of invented
+        devices must not make it forget the real ones."""
+        def worth(mac: str) -> tuple:
+            row = self.rows[mac]
+            known = wall - row["since"] >= limits.LEARN
+            return known, 0 if known else sum(row["most"]), row["last"]
+        gone = min(self.rows, key=worth)
+        del self.rows[gone]
+        self._new.discard(gone)
+
+    def shift(self, by: float) -> None:
+        """The clock was set: a first day that began by the wrong one begins by the right one."""
+        for mac in self._new:
+            self.rows[mac]["since"] += by
+            self.rows[mac]["last"] += by
+            self.changed = True
 
     def of(self, mac: str) -> Optional[List[int]]:
         row = self.rows.get(mac)

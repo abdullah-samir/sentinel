@@ -78,6 +78,19 @@ def test_a_case_belongs_to_the_host_with_its_hardware_address(config):
     assert "asset:192.0.2.77" in ctx.store.findings()[0].tags
 
 
+def test_the_next_owner_of_an_address_is_not_blamed(config, rules):
+    """The visitor of three days ago had .20. Today another device has it, with a weakness."""
+    running(config, case(doors=["camera"], typed=True), case("bbbb", "", "192.0.2.31", asked=120))
+
+    def met(store):
+        store.add_asset("192.0.2.20", mac=PHONE, alive=True)
+        vuln(store, "kev")
+    ctx = run(config, prepare=met)
+    assert told(ctx)[1:] == [("tripwire_login", "high", LAMP), ("tripwire_search", "medium", "192.0.2.31")]
+    assert not any(t.startswith("asset:") for f in ctx.store.findings() for t in f.tags)
+    assert chains(ctx) == {}
+
+
 def test_only_what_no_scan_has_told_yet(config):
     running(config, case("aaaa", asked=120, ago=60))
     assert len(told(run(config))) == 1
@@ -131,6 +144,14 @@ def test_available_says_why_not(config):
     assert Tripwire().is_available(ctx) == (True, "")    # switched off after it happened
 
 
+def test_the_report_hears_that_it_was_deaf(config):
+    listened(config, (5 * HOUR, 0))
+    running(config)
+    assert run(config).store.annotation("tripwire")["deaf"] is False
+    running(config, ears={"ask": {"on": False, "why": "no right"}})
+    assert run(config).store.annotation("tripwire")["deaf"] is True
+
+
 def test_damaged_files_never_stop_a_scan(config, monkeypatch):
     folder = settings.folder(config)
     running(config, case(asked=120))
@@ -165,8 +186,11 @@ def vuln(store, *tags):
     ({"doors": ["camera"]}, ["kev"], False),             # one touch is not enough
     ({"asked": 120}, [], False)])                        # nor is any weakness
 def test_a_weak_device_that_searched_is_probably_taken_over(config, rules, what, tags, yes):
+    def met(store):
+        store.add_asset("192.0.2.20", mac=LAMP, alive=True)
+        vuln(store, *tags)
     running(config, case(**what))
-    found = chains(run(config, prepare=lambda s: vuln(s, *tags)))
+    found = chains(run(config, prepare=met))
     assert ("tripwire_search_from_weak_device" in found) is yes
     if yes:
         story = found["tripwire_search_from_weak_device"]

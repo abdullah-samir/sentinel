@@ -34,7 +34,7 @@ SOON = 0.05                                 # ... and after something has happen
 BEAT = 5.0                                  # live.json is written at least this often
 NETWORK_EVERY = 2.0
 AGAIN = 10.0                                # a door or an ear that failed is tried again
-KEEP_EVERY = 30.0                           # a case that goes on is stored this often at most
+NO_STORE = 30.0                             # ... and the card
 RECENT = 40                                 # cases in live.json
 STEP = 5.0                                  # seconds by which the clock on the wall jumps
 OWN_PORTS_EVERY = 10.0
@@ -62,7 +62,8 @@ class Service:
         self._ear_why = {"ask": "", "knock": ""}
         self._macs: "OrderedDict[str, str]" = OrderedDict()     # address -> hardware address
         self._askers: "OrderedDict[str, float]" = OrderedDict()  # who was heard asking, and when
-        self._own_macs, self._own_ports, self._router_mac = frozenset(), frozenset(), ""
+        self._own_macs, self._own_ports = frozenset(), frozenset()
+        self._router: Tuple[Any, str] = None, ""        # (where, its hardware address)
         self._recent: "OrderedDict[str, dict]" = OrderedDict()
         self._kept: Dict[str, Tuple[float, int]] = {}   # case -> when stored, with which level
         self._due: Dict[str, dict] = {}                 # cases that are to be stored
@@ -149,6 +150,7 @@ class Service:
             self._offset += by
             self.book.shift(by)
             self.listened.shift(by)
+            self.usual.shift(by)
         return t, wall
 
     # --- settings and network -------------------------------------------------
@@ -176,8 +178,10 @@ class Service:
             if self.home:
                 self._own_macs = frozenset(own_macs())
                 near = home_.neighbours(self.home.iface)
-                self._router_mac = near.get(self.home.router, "")
                 self._macs.update(near)
+                where, mac = (self.home.net, self.home.router), near.get(self.home.router, "")
+                if mac or where != self._router[0]:     # while it restarts, the kernel has none
+                    self._router = where, mac
         if was == self.home:
             return False
         if self.home:
@@ -238,16 +242,17 @@ class Service:
         if self.home is None or a.mac in self._own_macs or not self.home.has(a.target):
             return
         t, wall = self.now()
-        self._askers[a.mac] = wall
+        self._askers[a.mac] = t
         self._askers.move_to_end(a.mac)
         if len(self._askers) > limits.ASKERS:
             self._askers.popitem(last=False)
         # It may say any address. One of another network, or ours, says nothing about it.
         ip = a.ip if self.home.has(a.ip) and a.ip != self.home.ip else ""
-        learning = self.usual.learning(a.mac, wall)
+        learning, router = self.usual.learning(a.mac, wall), self._router[1]
         found, counts = self.asks.ask(
             a.mac, a.target, t, usual=None if learning else self.usual.of(a.mac),
-            router=a.mac == self._router_mac, learning=learning)
+            router=a.mac == router if router else ip != "" and ip == self.home.router,
+            learning=learning)
         self.usual.note(a.mac, counts, wall, learning)
         if found:
             self.book.asked(t, wall, ip, a.mac, found)
@@ -300,14 +305,15 @@ class Service:
         for case in sorted(shelf.stored(self.config, 2), key=lambda c: c["last"])[-RECENT:]:
             self._recent[case["id"]] = case
             if not case["over"]:
-                self.book.go_on(case, t, wall)
+                self.book.go_on(case, t, wall, self.listened.same_boot)
 
     def _store(self, t: float, all_: bool = False) -> None:
         if t < self._no_store and not all_:
             return
         for id_, case in list(self._due.items()):
             at, level = self._kept.get(id_, (-1e9, 0))
-            if not (all_ or case["over"] or case["level"] > level or t - at >= KEEP_EVERY):
+            if not (all_ or case["over"] or case["level"] > level
+                    or t - at >= limits.KEEP_EVERY):
                 continue
             try:
                 shelf.add(self.config, case)
@@ -316,7 +322,7 @@ class Service:
                     log.error("a case cannot be stored: %s", e.strerror)
                 self._news = self._news or not self.trouble
                 self.trouble = f"Cases cannot be stored: {e.strerror or 'the card fails'}."
-                self._no_store = t + KEEP_EVERY
+                self._no_store = t + NO_STORE
                 return
             self._news, self.trouble = self._news or bool(self.trouble), ""
             del self._due[id_]
@@ -332,8 +338,8 @@ class Service:
             except OSError:
                 self.usual.changed = True
 
-    def _state(self, wall: float) -> dict:
-        hour = [mac for mac, at in self._askers.items() if wall - at < limits.HOUR]
+    def _state(self, t: float, wall: float) -> dict:
+        hour = [mac for mac, at in self._askers.items() if t - at < limits.HOUR]
         return {
             "on": self.settings.on, "why": self.why,
             "home": {"ip": self.home.ip, "iface": self.home.iface, "net": str(self.home.net),
@@ -355,7 +361,7 @@ class Service:
         try:
             files.write_json(shelf.live_dir(self.config) / "live.json", {
                 "at": wall, "pid": os.getpid(), "boot": boot_id(),
-                "root": str(self.config.root), **self._state(wall)})
+                "root": str(self.config.root), **self._state(t, wall)})
             self._mute = False
         except OSError as e:
             if not self._mute:

@@ -83,15 +83,16 @@ def _mac(raw: bytes) -> str:
 
 
 def read_ask(frame: bytes) -> Optional[Asked]:
-    """Who asks for which address? None: it tells of itself, or tries whether an address is
-    free, as every device does that joins a network."""
+    """Who asks for which address? None: it only tells of itself. A question without a sender
+    counts too: a device that joins the network asks so whether one address is free, and some
+    search programs ask so for all of them."""
     if len(frame) < 42 or frame[12:20] != b"\x08\x06\0\x01\x08\0\x06\x04" \
             or frame[20:22] != b"\0\x01":
         return None
     mac, sender, target = _mac(frame[6:12]), frame[28:32], frame[38:42]
-    if not mac or sender == target or not any(sender):
+    if not mac or sender == target:
         return None
-    return Asked(mac, socket.inet_ntoa(sender), socket.inet_ntoa(target))
+    return Asked(mac, socket.inet_ntoa(sender) if any(sender) else "", socket.inet_ntoa(target))
 
 
 def read_knock(frame: bytes) -> Optional[Knock]:

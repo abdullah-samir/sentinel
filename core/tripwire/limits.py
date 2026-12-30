@@ -49,6 +49,7 @@ ASKERS = 512                # devices that are remembered at the same time
 # --- keeping -----------------------------------------------------------------------------------
 KEEP_DAYS = 30
 DAY_BYTES = 1_000_000       # cases of one day; a flood must not fill the card
+KEEP_EVERY = 120            # seconds: a case that goes on is stored again this often at most
 ALIVE_EVERY = 600           # seconds between two marks "it still listens" on the card
 HOLE = 120                  # a shorter pause (a restart, an update) is not called a hole
 

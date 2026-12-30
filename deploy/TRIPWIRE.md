@@ -101,8 +101,8 @@ so, and says nothing.
   three a day on each, and none about something older than half an hour. A name that a device has
   given itself is left out of it.
 
-*I have seen it* ends the alarm everywhere. If the same device then does something worse, it is an
-alarm again.
+*I have seen it* ends the alarms that you were shown, everywhere. If the same device then does
+something worse, it is an alarm again.
 
 ## That is all right
 
@@ -120,12 +120,18 @@ asks you whether that is its work.
 - Anything that happens through the internet, or behind another router.
 - On a Wi-Fi that keeps its devices apart (guest networks, "client isolation") hardly any question
   reaches the box, and nobody reaches the doors.
+- A search by IPv6 is not heard: such questions are asked in another way.
+- Some Wi-Fi repeaters give all devices behind them their own hardware address. For the Tripwire
+  these are then one device, and what you allow one of them holds for all.
 - Somebody very patient: less than 120 addresses in a day are not a search.
 - Whoever looks closely sees that the doors are false. Programs do not look closely.
 - Who it really was. An address can be borrowed: a single knock can carry the address of a device that
   sent nothing. A real visit at a door cannot. So a case says "this device", not "this person".
 - What happens in the first day after the switch is judged more mildly, because the box does not know
   the devices yet. Half a network at once is a search on the first day too.
+
+When it cannot hear the network at all, the page says so in place of "nobody has touched it", and so
+do the panel and the report.
 
 It blocks nobody and fights nobody. What to do stands beside each case: find out whose device it is,
 take it off the Wi-Fi, update it, change the password.
@@ -150,7 +156,8 @@ somebody really listened. It asks no device. It is in *full_audit*, *vuln_audit*
 *full_spectrum*. Two rules join it with other findings:
 
 - a device that searched **and** has a weakness that is known to be exploited is probably under
-  somebody else's control (critical);
+  somebody else's control (critical). This needs the device itself: a scan that meets it by its
+  hardware address, not another one that has its network address today;
 - a device that the radio guard has never met **and** that searched or touched a false door (high).
 
 The box's own scans do not take its false doors for open services of the box.
@@ -159,9 +166,14 @@ The box's own scans do not take its false doors for open services of the box.
 
 In `data/state/tripwire/`: `settings.json` (switches, what is all right), one file of cases for each
 day, `usual.json` (how many addresses each device asked for on its first day), `listened.json` (from
-when to when it listened) and `reported.json` (up to when a scan has told it). Cases are deleted after
-30 days, and a day keeps at most one megabyte. A small backup holds only `settings.json`; it names the
+when to when it listened), `reported.json` (up to when a scan has told it) and `told.json` (which messages
+went out). Cases are deleted after 30 days, and a day keeps at most one megabyte: when that is full,
+the oldest of the least serious cases go first. A small backup holds only `settings.json`; it names the
 devices that you have marked.
+
+After a power cut a Pi believes for some seconds that it is still the time of the cut. The Tripwire
+sets its own records right as soon as the clock is set, so the page still says from when to when
+nobody listened.
 
 What somebody typed is thrown away at once. It is in no file, no log and no message.
 
@@ -203,8 +215,8 @@ computers on one pretended cable:
 | 20,000 forged knocks at once | 31 cases, 0.6 s of one core |
 | Memory, and work at rest | 29 MB, half a percent of one core |
 
-The tests also cut the power in the middle of a case, fill the card, move the clock by a year and
-send broken messages to every door.
+The tests also cut the power in the middle of a case, start with the wrong clock afterwards, fill the
+card, move the clock by a year, restart the router and send broken messages to every door.
 
 **Not proven:** how often it is wrong in a real home. The limits are chosen, not measured there. Which
 of your devices search by themselves you will see in the first days, and can mark. How loudly the

@@ -20,6 +20,8 @@ QUIET = Tripwire("on", "", OPEN)
 STATES = {"quiet": QUIET, "off": Tripwire("off"),
           "waiting": Tripwire("waiting", "The box is in two networks at once, and it is not clear "
                               "which is yours."),
+          "deaf": replace(QUIET, why="The service may not listen to the network (its unit gives "
+                                     "it that right)."),
           "stopped": Tripwire("stopped", "Its service does not run. Start it on the box: sudo "
                               "systemctl enable --now sentinel-tripwire"),
           "tried": replace(QUIET, alarms=(TRIED,)), "searched": replace(QUIET, alarms=(SEARCHED,)),

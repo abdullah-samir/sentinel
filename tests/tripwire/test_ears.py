@@ -51,6 +51,12 @@ def test_a_search_is_heard_although_nobody_touched_the_box(heard):
     assert c["level"] == SEARCHES and not c["doors"]
 
 
+def test_a_search_that_does_not_say_its_address_is_heard_too(heard):
+    c = heard["nameless"]
+    assert (c["mac"], c["ip"], c["level"]) == ("02:00:00:00:00:21", "", SEARCHES)
+    assert c["asked"]["n"] == 254
+
+
 def test_closed_ports_are_counted_and_a_real_service_is_not(heard):
     assert heard["ports"]["ports"]["n"] == 5 and heard["ports"]["level"] == SEARCHES
 

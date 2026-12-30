@@ -266,10 +266,11 @@ class Book:
         out, self._changed = list(self._changed.values()), {}
         return out
 
-    def go_on(self, case: dict, t: float, wall: float) -> None:
-        """After a restart of the service: a case that was not over yet."""
+    def go_on(self, case: dict, t: float, wall: float, same_boot: bool = True) -> None:
+        """After a restart of the service: a case that was not over yet. When the whole box was
+        restarted it is over: until the clock is set nobody knows how long that took."""
         since = wall - case["last"]
-        if 0 <= since <= limits.GAP and len(self.open) < limits.OPEN_MOST:
+        if same_boot and 0 <= since <= limits.GAP and len(self.open) < limits.OPEN_MOST:
             self.open[case["id"]] = case
             self._t[case["id"]] = t - since
         else:

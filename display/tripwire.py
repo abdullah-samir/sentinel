@@ -3,7 +3,6 @@
 says whether it is on, and its sheet has the switch and "seen". The rest is on the dashboard."""
 from __future__ import annotations
 
-import time
 from datetime import datetime
 from typing import Callable, List
 
@@ -42,6 +41,8 @@ def row(m: Model) -> List[Block]:
     if m.tripwire.state not in STATES:
         return []
     word, tint = STATES[m.tripwire.state]
+    if m.tripwire.state == "on" and m.tripwire.why:
+        word, tint = "partly", WARN
     return [parts.row("tripwire", "Tripwire", icon="door", value=word, value_colour=tint,
                       on_ok=_open)]
 
@@ -72,8 +73,9 @@ class TripwireSheet(Sheet):
         if len(t.alarms) > MOST:
             out.append(parts.text("more", f"{len(t.alarms) - MOST} more on the dashboard."))
         if t.alarms and not m.readonly:
+            newest = max(trip.at for trip in t.alarms)  # none that comes while you press
             out.append(_hold(m, "seen", "I have seen it", "ends the alarm", "check", OK,
-                             lambda app: settings.looked(app.config, time.time())))
+                             lambda app: settings.looked(app.config, newest)))
         out.append(self._state(m))
         if m.readonly:
             return [*out, parts.text("readonly", READONLY_WORDS)]
@@ -87,6 +89,8 @@ class TripwireSheet(Sheet):
     @staticmethod
     def _state(m: Model) -> Block:
         t = m.tripwire
+        if t.state == "on" and t.why:
+            return parts.warning("state", f"A search is not heard. {t.why}")
         if t.state == "on":
             n = len(t.open)
             return parts.text("state", f"{n} false {'door' if n == 1 else 'doors'} open."

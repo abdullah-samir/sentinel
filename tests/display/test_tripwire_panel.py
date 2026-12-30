@@ -119,6 +119,41 @@ def test_seen_and_the_switch_write_the_owners_choice(config):
     assert settings.load(config).on
 
 
+def test_seen_on_the_panel_means_what_it_showed(config):
+    settings.switch(config, True)
+    rig = dark(config)
+    news(rig, "searched")
+    hold_ok(rig, "seen")
+    assert settings.load(config).seen == max(t.at for t in STATES["searched"].alarms)
+
+
+def test_a_new_search_behind_many_worse_alarms_lights_it_up_too(config):
+    many = [case(f"aa{i:02d}", f"02:00:00:00:01:{i:02d}", doors=["ftp"], typed=True, ago=600)
+            for i in range(9)]
+    running(config, *many)
+    seen = read_tripwire(Facts(config))["tripwire"]
+    assert len(seen.alarms) == 9
+    texts = [b.name for b in tripwire.TripwireSheet().blocks(replace(MODEL, tripwire=seen), CLOCK)]
+    assert len([n for n in texts if n.startswith("trip ")]) == tripwire.MOST and "more" in texts
+    rig = dark(config, replace(MODEL, tripwire=seen))
+    running(config, *many, case("bbbb", asked=254))
+    rig.facts.value = replace(MODEL, tripwire=read_tripwire(Facts(config))["tripwire"])
+    rig.app.news()
+    rig.app.step()
+    assert not rig.app.asleep
+
+
+def test_a_tripwire_that_cannot_hear_is_not_shown_as_well(config):
+    running(config, ears={"ask": {"on": False, "why": "It cannot listen: no right."}})
+    seen = read_tripwire(Facts(config))["tripwire"]
+    assert seen.state == "on" and "no right" in seen.why
+    m = replace(MODEL, tripwire=seen)
+    def row(model):
+        return compose(PAGES["system"], model, CLOCK, View(offset=125)).img.tobytes()
+    assert row(m) != row(with_tripwire(MODEL, "quiet"))
+    check(tripwire.TripwireSheet().draw(m, CLOCK, 0.0))
+
+
 def test_a_full_card_is_said(config, monkeypatch):
     def full(*_a, **_k):
         raise OSError(28, "No space left on device")

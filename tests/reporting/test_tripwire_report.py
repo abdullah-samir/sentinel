@@ -35,6 +35,9 @@ def test_silence_is_told_with_its_limits():
     assert "no proof" in calm["notes"][0]
     half = view(run(heard_s=600))
     assert half["warn"] and "most of the time is unknown" in half["lead"]
+    deaf = view(run(deaf=True))
+    assert deaf["warn"] and "nobody touched a false door" in deaf["lead"]
+    assert "could not hear who searches" in deaf["lead"] and "it could hear" not in deaf["lead"]
     none = view(run(heard_s=0))
     assert none["warn"] and none["lead"].startswith("It did not listen")
 

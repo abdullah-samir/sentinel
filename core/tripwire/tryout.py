@@ -95,13 +95,14 @@ def run(config) -> Dict[str, Any]:
                 "words": f"The test could not begin: {e.strerror or e}."}
     finally:
         files.unlink(note)
-    ears, heard = now.now.get("ears") or {}, now.now.get("askers") or 0
-    deaf = " ".join(str(e.get("why")) for e in ears.values() if not e.get("on"))
+    deaf, heard = " ".join(view.deaf(now)), now.now.get("askers") or 0
     links.append({
         "what": "It hears who searches the network", "ok": not deaf and heard > 0,
         "words": deaf or (f"{words.many(heard, 'device')} asked for others in the last hour."
                           if heard else "Nobody was heard yet. If this stays so for an hour, the "
                           "Wi-Fi keeps such questions from the box, and a search is not noticed.")})
     ok = all(link["ok"] for link in links[:3])
-    return {"ok": ok, "links": links,
-            "words": "The Tripwire works." if ok else "Something in the chain does not work."}
+    return {"ok": ok and not deaf, "links": links,
+            "words": "Something in the chain does not work." if not ok else
+            "The false doors work, but it does not hear who searches the network." if deaf else
+            "The Tripwire works."}

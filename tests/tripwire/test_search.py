@@ -121,6 +121,28 @@ def test_a_flood_of_invented_devices_stays_small():
     assert len(s._askers) == len(usual.rows) == limits.ASKERS
 
 
+def test_a_flood_of_invented_devices_does_not_make_it_forget_the_real_ones():
+    usual = Usual({f"known{i}": {"since": 1e9, "most": [30, 40, 50]} for i in range(20)})
+    at = 1e9 + 10 * D
+    usual.learning("hub", at)                           # a real one, on its first day
+    usual.note("hub", [18, 18, 18], at, True)
+    for i in range(3 * limits.ASKERS):
+        usual.learning(f"m{i}", at + 1 + i * .01)
+        usual.note(f"m{i}", [1, 1, 1], at + 1 + i * .01, True)
+    assert "hub" in usual.rows and all(f"known{i}" in usual.rows for i in range(20))
+    assert len(usual.rows) == limits.ASKERS and len(usual._new) <= limits.ASKERS
+
+
+def test_a_first_day_that_began_by_a_wrong_clock_is_a_whole_day():
+    """The box was in a drawer for a week. For some seconds it believes it is still that day."""
+    old = {"since": 1e9 - 30 * D, "most": [5, 5, 5], "last": 1e9}
+    usual = Usual({"lamp": dict(old)})
+    assert usual.learning("hub", 1e9 + 20) and not usual.learning("lamp", 1e9 + 20)
+    usual.shift(7 * D)
+    assert usual.learning("hub", 1e9 + 7 * D + 23 * H) and usual.rows["lamp"]["since"] == old["since"]
+    assert not usual.learning("hub", 1e9 + 8 * D + 21)
+
+
 def test_what_was_stored_is_read_with_care():
     good = {"since": 1e9, "most": [1, 2, 3]}
     u = Usual({"a": good, "b": {}, "c": 5, "d": {"since": "x", "most": [1, 2, 3]},

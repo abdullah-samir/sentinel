@@ -51,6 +51,14 @@ def live(config, at: Optional[float] = None) -> Live:
     return Live("on", "", data, chosen)
 
 
+def deaf(now: Live) -> List[str]:
+    """Why it does not hear everything, although it is on: the false doors work, but a search of
+    the network goes unnoticed. [] when it does."""
+    ears = now.now.get("ears") if now.state == "on" else None
+    why = [ears.get(k) for k in ("ask", "knock")] if isinstance(ears, dict) else []
+    return list(dict.fromkeys(str(e["why"]) for e in why if isinstance(e, dict) and e.get("why")))
+
+
 def sign(config) -> tuple:
     """Changes whenever there is something new to show."""
     out = []
@@ -65,23 +73,24 @@ def sign(config) -> tuple:
 
 
 # --------------------------------------------------------------------------- the cases
-_shelves: Dict[str, Tuple[tuple, List[dict]]] = {}
+_shelves: Dict[str, Dict[str, Tuple[tuple, List[dict]]]] = {}   # root -> day -> (sign, cases)
 _lock = threading.Lock()
 
 
 def _stored(config) -> List[dict]:
-    """The stored cases, read again only when a file has changed."""
-    def about(path: Path) -> Optional[tuple]:
-        try:
-            st = os.stat(path)
-            return path.name, st.st_mtime_ns, st.st_size
-        except OSError:
-            return None
-    key, now = str(config.root), tuple(map(about, shelf.day_files(config)))
+    """The stored cases. Only the file of a day that has changed is read again."""
     with _lock:
-        if key not in _shelves or _shelves[key][0] != now:
-            _shelves[key] = now, list(shelf.stored(config))
-        return _shelves[key][1]
+        had, now = _shelves.get(str(config.root), {}), {}
+        for path in shelf.day_files(config):
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            sign = st.st_ino, st.st_mtime_ns, st.st_size
+            known = had.get(path.name)
+            now[path.name] = known if known and known[0] == sign else (sign, shelf.read_day(path))
+        _shelves[str(config.root)] = now
+        return [case for _sign, those in now.values() for case in those]
 
 
 def fresh(now: Live) -> List[dict]:
@@ -207,6 +216,8 @@ def headline(now: Live, found: List[dict], at: float) -> Tuple[str, str]:
     real = [c for c in found if not c["expected"]]
     worst = max((c for c in real if c["new"]), key=lambda c: (c["level"], c["last"]),
                 default=None)
+    if worst is None and deaf(now):
+        return "The Tripwire does not hear everything", "warn"
     if worst is None and real and at - real[0]["last"] < limits.DAY:
         worst = real[0]
     if worst is not None:
@@ -233,17 +244,17 @@ def view(config, book: Any = None, at: Optional[float] = None) -> dict:
     spans = shelf.read_spans(files.read_json(settings.folder(config) / "listened.json"))
     old = at - limits.KEEP_DAYS * limits.DAY
     since = number(now.now.get("since")) if now.state == "on" else None
-    ears = now.now.get("ears") if isinstance(now.now.get("ears"), dict) else {}
     return {
         "state": now.state, "why": now.why, "on": chosen.on, "headline": title, "level": level,
         "at": at, "home": home, "doors": doors, "open": sum(d["state"] == "open" for d in doors),
-        "ears": [str(ears.get(k, {}).get("why") or "") for k in ("ask", "knock")]
-        if home else [], "askers": int(number(now.now.get("askers"), 0)),
+        "ears": deaf(now), "askers": int(number(now.now.get("askers"), 0)),
         "learning": int(number(now.now.get("learning"), 0)),
         "trouble": str(now.now.get("trouble") or ""),
         "since": words.moment(since, at) if since else "",
         "holes": [words.hole(h, at) for h in shelf.holes(spans, old)][::-1],
         "new": sum(c["new"] for c in found), "notify": chosen.notify,
+        # "I have seen it" means these, and none that comes while the page is on its way.
+        "newest": max((c["rose"] for c in raw if is_alarm(c, chosen, at)), default=0.0),
         "cases": [c for c in found if not c["expected"]],
         "fine": [c for c in found if c["expected"]],
         "suggest": _suggestions(raw, chosen, config, book, at),

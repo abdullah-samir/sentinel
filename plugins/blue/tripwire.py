@@ -6,8 +6,10 @@ sees minutes, the Tripwire the time between two scans, and this step puts it int
 the cases, and how long somebody really listened. It asks no device and sends nothing.
 
 A case belongs to a device by its hardware address. When this scan has met exactly one host
-with that address, the finding is about that host; otherwise about the address it had then. What
-the owner has called all right, and the box's own tests, are no findings.
+with that address, the finding is about that host, and only then can correlation join it with
+what else is known about the host. Otherwise it is about the address that the device had then, or,
+when another device has that today, about the hardware address. What the owner has called all
+right, and the box's own tests, are no findings.
 """
 from __future__ import annotations
 
@@ -62,10 +64,12 @@ class Tripwire(Module):
         if ctx.store.annotation("tripwire"):
             return                         # this run has told it already
         rec = scan.since_last(ctx.config, time.time(), known.known(ctx.config))
-        hosts = hosts_by_mac(ctx.store.assets())
+        hosts, here = hosts_by_mac(ctx.store.assets()), {a.ip for a in ctx.store.assets()}
         for case in rec["cases"]:
-            owners = hosts.get(case["mac"], ())
-            case["host"] = owners[0].ip if len(owners) == 1 else ""
+            owners = [a.ip for a in hosts.get(case["mac"], ())]
+            case["host"] = owners[0] if len(owners) == 1 else ""
+            other = case["mac"] and case["ip"] in here and case["ip"] not in owners
+            case["about"] = case["host"] or (not other and case["ip"]) or case["mac"]
         for level in TYPES:
             self._tell(ctx, rec, level)
         ctx.store.annotate("tripwire", rec)
@@ -83,7 +87,7 @@ class Tripwire(Module):
                 if rest > 0 else ""
             ctx.store.add_finding(
                 module=self.manifest.name, type=kind, severity=severity,
-                target=c["host"] or c["ip"] or c["mac"] or "(unknown)", title=c["title"],
+                target=c["about"] or "(unknown)", title=c["title"],
                 detail=f"{c['why']} {c['means']}{more}"
                        + (f"\nRemediation: {' '.join(c['todo'])}" if c["todo"] else ""),
                 evidence=_evidence(c), tags=_tags(c))

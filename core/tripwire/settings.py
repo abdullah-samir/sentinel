@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import Any, Dict, Iterator, Mapping, Tuple
 from core.oui import mac_key
 from core.radio import files
 from core.radio.protocol import text
-from core.state import make_folder
+from core.state import make_folder, to_folder_owner
 from core.tripwire.table import DOORS
 
 SEARCH, ALL = "search", "all"               # beside the doors: what a device may do
@@ -90,6 +91,7 @@ def _alone(config) -> Iterator[None]:
     fd = os.open(folder(config) / ".settings.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC
                  | os.O_NOFOLLOW, 0o600)
     try:
+        to_folder_owner(fd, folder(config))             # "sudo sentinel tripwire on" made it
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
@@ -119,8 +121,12 @@ def tell(config, on: bool) -> Settings:
 
 
 def looked(config, at: float) -> Settings:
-    """Somebody has seen the alarms up to this moment."""
-    return _change(config, lambda s: replace(s, seen=float(at)))
+    """Somebody has seen the alarms up to this moment: the newest one that was shown. A page that
+    was open for longer takes nothing back."""
+    def change(s: Settings) -> Settings:
+        ahead = s.seen > time.time() + 60               # the clock was set back since
+        return replace(s, seen=float(at) if ahead else max(float(at), s.seen))
+    return _change(config, change)
 
 
 def expect(config, mac: str, what: str, name: str, at: float) -> Settings:

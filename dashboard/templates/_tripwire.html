@@ -65,7 +65,7 @@
     {% if v.state == 'on' and not v.new %}<p class="muted">{{ v.silence }}</p>{% endif %}
   </div>
   <div class="tw-acts">
-    {% if v.new %}{{ act('seen', 'I have seen it', {}, 'primary') }}{% endif %}
+    {% if v.new %}{{ act('seen', 'I have seen it', {'newest': v.newest}, 'primary', keep='now') }}{% endif %}
     {% if v.on %}{{ act('switch', 'Switch off', {'on': '0'}, keep='on') }}{% else %}{{ act('switch', 'Switch on', {'on': '1'}, 'primary', keep='on') }}{% endif %}
   </div>
 </section>

@@ -113,6 +113,10 @@ def test_after_a_restart_it_goes_on_or_is_over(book):
     late = Book()
     late.go_on(cases.clean(stored), 0, W + limits.GAP + 1)
     assert only(late)["over"] and not late.open
+    booted = Book()                                     # the whole box was restarted
+    booted.go_on(cases.clean(stored), 0, W + 60, same_boot=False)
+    c = only(booted)
+    assert c["over"] and c["last"] == W and not booted.open
 
 
 def test_the_clock_is_set_while_a_case_goes_on(book):

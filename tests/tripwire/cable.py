@@ -80,13 +80,15 @@ async def main(root: str) -> dict:
         *(ask(20, f"192.0.2.{i}") for i in range(1, 10)),       # a phone asks for some
         *(ask(21, "192.0.2.21") for _ in range(30)),            # one tells of itself
         *(ask(22, f"192.0.2.{i}", 2) for i in range(1, 200)),   # answers, not questions
-        *(ask(23, f"192.0.2.{i}", 1, "0.0.0.0") for i in range(1, 200)),
+        *(ask(23, "192.0.2.23", 1, "0.0.0.0") for _ in range(3)),       # is it free?
         *(ask(23, f"198.51.100.{i}") for i in range(1, 200)),   # of another network
         *(tcp(24, 23, flags) for flags in (0x10, 0x12, 4, 1)),  # no beginning of anything
         *(tcp(24, port, to="192.0.2.99") for port in range(1, 50)),
         tcp(24, 9100), tcp(24, 80))
     out["quiet"] = list(quiet)
     out["search"] = (await send(*(ask(30, f"192.0.2.{i}") for i in range(1, 255)))).get("192.0.2.30")
+    out["nameless"] = (await send(*(ask(33, f"192.0.2.{i}", 1, "0.0.0.0") for i in range(1, 255))
+                                  )).get("")
     out["ports"] = (await send(*(tcp(31, p, more=4 * (p % 3)) for p in (80, 443, 22, 25, 110, 9100)))
                     ).get("192.0.2.31")
     out["knock"] = (await send(tcp(32, 23))).get("192.0.2.32")

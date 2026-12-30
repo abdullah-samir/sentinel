@@ -622,11 +622,11 @@ class Trip:
 
 @dataclass(frozen=True)
 class Tripwire:
-    """The false doors (core/tripwire). ``alarms``: those that nobody has seen yet, the worst
+    """The false doors (core/tripwire). ``alarms``: all that nobody has seen yet, the worst
     first."""
     state: str = ""                                     # "off", "on", "waiting" for a network,
     #                                                     "stopped"; "" = not known
-    why: str = ""
+    why: str = ""                                       # not, or "on" but deaf to a search
     open: Tuple[str, ...] = ()                          # the doors that stand open
     alarms: Tuple[Trip, ...] = ()
 

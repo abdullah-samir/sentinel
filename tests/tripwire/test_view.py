@@ -2,6 +2,7 @@
 the chain, and the command line."""
 import asyncio
 import json
+import os
 import time
 
 import pytest
@@ -44,7 +45,6 @@ def running(config, *found, on=True, **more):
     settings.switch(config, on)
     folder = shelf.live_dir(config)
     folder.mkdir(parents=True, exist_ok=True)
-    import os
     files.write_json(folder / "live.json", {
         "at": time.time(), "pid": os.getpid(), "boot": boot_id(), "root": str(config.root),
         "on": on, "home": {"ip": "192.0.2.10", "iface": "wlan0", "net": "192.0.2.0/24",
@@ -173,6 +173,62 @@ def test_an_alarm_that_was_seen_comes_back_only_when_it_gets_worse(config):
     assert view.alarms(config)
     settings.looked(config, NOW + 10 * limits.DAY)      # the clock was wrong then
     assert view.alarms(config)
+    settings.looked(config, NOW - 1)
+    assert settings.load(config).seen == NOW - 1 and not view.alarms(config)
+    settings.looked(config, NOW - 500)                  # a page that was open for longer
+    assert settings.load(config).seen == NOW - 1
+
+
+def test_seen_means_the_alarms_that_were_shown(config):
+    running(config, case(asked=254, ago=60))
+    shown = view.view(config)["newest"]
+    running(config, case(asked=254, ago=60), case("bbbb", PHONE, doors=["ftp"], typed=True, ago=30))
+    settings.looked(config, shown)                      # the button of the page before
+    assert [c["id"] for c in view.alarms(config)] == ["bbbb"]
+    settings.looked(config, view.view(config)["newest"])
+    assert not view.alarms(config) and view.view(config)["newest"] == 0
+
+
+def test_a_tripwire_that_cannot_hear_does_not_call_the_network_calm(config):
+    why = "The service may not listen to the network (its unit gives it that right)."
+    ears = {"ask": {"on": False, "why": why}, "knock": {"on": False, "why": why}}
+    running(config, ears=ears)
+    v = view.view(config)
+    assert (v["headline"], v["level"]) == ("The Tripwire does not hear everything", "warn")
+    assert v["ears"] == [why]                           # one reason, said once
+    assert why in " ".join(shell.do(config, "status").lines)
+    running(config, case(doors=["ftp"], typed=True), ears=ears)
+    assert "tried to sign in" in view.view(config)["headline"]          # an alarm goes first
+    settings.looked(config, NOW)
+    assert view.view(config)["level"] == "warn"
+    for broken in (None, [], {"ask": 5}, {"knock": {}}):
+        running(config, ears=broken)
+        assert view.view(config)["level"] == "good"
+
+
+def test_only_the_day_that_has_changed_is_read_again(config, monkeypatch):
+    settings.switch(config, True)
+    for days in range(20):
+        shelf.add(config, case(f"day-{days}", ago=days * limits.DAY + 60, asked=60))
+    read, real = [], shelf.read_day
+    monkeypatch.setattr(shelf, "read_day", lambda p: read.append(p.name) or real(p))
+    assert len(view.view(config)["cases"]) == 20 and len(read) == 20
+    shelf.add(config, case("today", ago=60, asked=60))
+    assert len(view.view(config)["cases"]) == 21 and len(read) == 21
+    files.unlink(shelf.day_files(config)[-1])
+    assert len(view.view(config)["cases"]) == 20 and len(read) == 21
+
+
+def test_what_root_has_switched_on_the_dashboard_can_switch_off(config, monkeypatch):
+    """"sudo sentinel tripwire on" makes the files, and the lock is one of them."""
+    given = []
+    settings.folder(config).mkdir(parents=True)
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setattr("os.fchown", lambda fd, *_owner: given.append(
+        os.readlink(f"/proc/self/fd/{fd}").rsplit("/", 1)[-1]))
+    settings.switch(config, True)
+    assert {p.name for p in settings.folder(config).iterdir()} == {".settings.lock", "settings.json"}
+    assert ".settings.lock" in given and any(g.startswith(".settings.json") for g in given)
 
 
 def test_the_page_asks_after_the_third_search_of_a_known_device(config):
@@ -293,12 +349,13 @@ def test_the_owners_test_goes_through_the_whole_chain(config, ports, running):
         async with running(("camera", "telnet", "shell")):
             for _ in range(2):                          # a second time in the same case
                 said = await asyncio.to_thread(tryout.run, config)
-                assert said["ok"], said
-                assert [x["ok"] for x in said["links"][:3]] == [True] * 3
+                assert [x["ok"] for x in said["links"][:3]] == [True] * 3, said
+                assert said["ok"] == ("works." in said["words"]) != ("does not hear" in said["words"])
             v = view.view(config)
             assert not v["cases"] and not v["new"] and v["fine"][0]["test"]
             assert v["fine"][0]["title"] == "Your test touched 3 false doors"
-            assert v["headline"].startswith(("It has begun", "Nobody"))
+            # A test has no right to hear the network, unless root runs it.
+            assert v["headline"].startswith(("It has begun", "Nobody", "The Tripwire does not hear"))
             settings.switch_door(config, "telnet", False)
         return await asyncio.to_thread(tryout.run, config)
     said = asyncio.run(asyncio.wait_for(go(), 60))

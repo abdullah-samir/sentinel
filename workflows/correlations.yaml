@@ -163,6 +163,8 @@ rules:
   # --- the Tripwire (blue.tripwire): a device that searched the network, or tried a false door.
   # Alone that can be an app. Beside a weakness that is used for break-ins it is the usual
   # picture of a device that somebody else already controls. A single touch does not count.
+  # The tag "asset" is there only when this scan has met the device by its hardware address:
+  # network addresses change hands, and the next owner of one must not be blamed.
   - id: tripwire_search_from_weak_device
     name: A device with a weakness that is being exploited searched the network
     join: host
@@ -177,7 +179,7 @@ rules:
       - select: finding
         module: blue.tripwire
         type: [tripwire_login, tripwire_search]
-        key: {host: target}
+        key: {host: "tag:asset"}
         reason: the device searched the network or tried a false door
       - select: finding
         type: vuln
