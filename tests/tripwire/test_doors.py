@@ -191,6 +191,8 @@ def test_whatever_somebody_sends_the_door_goes_on(door, running, caplog):
             assert box.service.doors.state[door] == "open"
             c = await box.visit(door)
             c.close()
+            await box.until(lambda: box.cases
+                            and box.cases[0]["doors"][door]["n"] == len(GARBAGE) + 1)
             assert len(box.cases) == 1                  # all of it is one story
     run(go())
     assert "failed" not in caplog.text

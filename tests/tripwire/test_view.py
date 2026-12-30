@@ -17,11 +17,19 @@ from core.tripwire.search import Found
 
 from .conftest import HOME
 
-NOW = time.time()
+NOW = time.time()                          # read again for every test, see this_moment
 LAMP, PHONE, NEW = "02:00:00:00:00:01", "02:00:00:00:00:02", "00:00:5E:00:53:07"
 BOOK = Known(devices=(
     Device(LAMP, LAMP, "192.0.2.20", "Hall lamp", "smart_home", named=True),
     Device("192.0.2.30", "", "192.0.2.30", "evil\x1b[31m<b>", "computer")))
+
+
+@pytest.fixture(autouse=True)
+def this_moment():
+    """A run of all tests reads this file long before it comes to it, and after half an hour an
+    alarm is too old for a message."""
+    global NOW
+    NOW = time.time()
 
 
 def case(id_="aaaa", mac=LAMP, ip="192.0.2.20", ago=60.0, asked=0, doors=(), typed=False,

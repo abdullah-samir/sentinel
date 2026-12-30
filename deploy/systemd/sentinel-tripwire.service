@@ -63,6 +63,9 @@ Nice=5
 CPUWeight=50
 CPUQuota=40%
 MemoryMax=96M
+# The kernel of Raspberry Pi OS is started without control of memory (cgroup_disable=memory), and
+# then the line above does nothing. This one holds everywhere: at most 96 MB of data of its own.
+LimitDATA=96M
 TasksMax=16
 LimitNOFILE=512
 

@@ -198,7 +198,7 @@ the page, and `journalctl -u sentinel-tripwire`.
 
 Limits against a flood: 32 visits at the same time and 6 from one address; 4 KB and 45 seconds for one
 visit; 500 heard messages a second, the rest is only sampled. More than 30 new visitors in an hour
-become one case, "many addresses". The service gets at most 40 % of one core and 96 MB.
+become one case, "many addresses". The service gets at most 40 % of one core and 96 MB of data.
 
 ## Measured, and not proven
 
@@ -214,6 +214,8 @@ computers on one pretended cable:
 | `nmap -sV` on the five doors, 131 seconds long | "It tries to get in"; nmap took them for vsftpd, a printer's Telnet, a camera stream |
 | 20,000 forged knocks at once | 31 cases, 0.6 s of one core |
 | Memory, and work at rest | 29 MB, half a percent of one core |
+| The service as systemd starts it, with all its limits | the five doors open; a search, 774 ports and a typed password became one case, "It tries to get in"; *Test it myself* worked |
+| 1,500 connections from one device within 5.5 seconds | it went on as before, with 19 MB of data |
 
 The tests also cut the power in the middle of a case, start with the wrong clock afterwards, fill the
 card, move the clock by a year, restart the router and send broken messages to every door.

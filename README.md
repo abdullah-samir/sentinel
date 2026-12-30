@@ -1,8 +1,9 @@
 # Sentinel
 
 Sentinel is a portable network-security assessment appliance built on a Raspberry Pi 4. It
-finds the devices on a network, checks them for weaknesses with established tools, and turns
-the results into one report, from a web dashboard, a shell or five buttons on its own case.
+finds the devices on a network, checks them for weaknesses with established tools, says what to
+repair first, and proves that a repair worked. You use it from a web dashboard, a shell or five
+buttons on its own case.
 
 It is a university project (Seminar and PBL, CSE 315). What it adds to the tools is the
 platform around them: modules that are found by themselves, workflows that are plain data,
@@ -14,16 +15,29 @@ checked.
 All pictures show an invented home network.
 
 **New here?** [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) explains the whole
-project in plain English (24 pages).
+project in plain English (26 pages).
 
-**Contents:** [What it can do](#what-it-can-do) · [Pictures](#pictures) ·
-[How it works](#how-it-works) · [Quick start](#quick-start) ·
+**Contents:** [Highlights](#highlights) · [What it can do](#what-it-can-do) ·
+[Pictures](#pictures) · [How it works](#how-it-works) · [Quick start](#quick-start) ·
 [Presets and depths](#presets-and-depths) · [Modules](#modules) ·
 [Command line](#command-line) · [Front panel](#front-panel) ·
 [Add your own module](#add-your-own-module) · [Hardware](#hardware) ·
-[Project layout](#project-layout) · [Tests](#tests) ·
+[Project layout](#project-layout) · [Guides](#guides) · [Tests](#tests) ·
 [Limits](#limits-and-what-has-not-been-verified) · [Authorized use](#authorized-use) ·
 [Authors and rights](#authors-and-rights)
+
+## Highlights
+
+<table>
+<tr>
+<td width="50%" valign="top"><b>Repairs: what to do first, and proof that it worked.</b> All findings become one list of things to do, the best first. After a repair, one press scans that device again and puts before and after side by side. A device that only sleeps never counts as repaired. <a href="deploy/REPAIRS.md">How it works</a><br><br><img src="docs/images/repairs.webp" alt="Repairs page with the grade of the network, what the best three repairs would change, and the list of things to do"></td>
+<td width="50%" valign="top"><b>Tripwire: see who searches your network.</b> It keeps a few false doors open that nobody at home needs. Whoever touches one, or goes through the addresses, appears within a second on the dashboard and lights up the front panel, as a short story with what to do. Off until you switch it on. <a href="deploy/TRIPWIRE.md">How it works</a><br><br><img src="docs/images/tripwire.webp" alt="Tripwire page with an alarm: a laptop searched the network and then tried to sign in at the false camera page"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>Movement radar: the Wi-Fi notices who walks by.</b> The sensor board measures how the waves of the devices around change when somebody walks between them. It calibrates itself, goes on by itself after a restart, and you can save any time span of the last seven days. An experiment. <a href="deploy/MOVEMENT-RADAR.md">How it works</a><br><br><img src="docs/images/radar.webp" alt="Radar page: the box in the middle, a line to every device, and a green cloud where lines are disturbed"></td>
+<td width="50%" valign="top"><b>One report with a grade.</b> The main reason and the totals come first, then the worst risks, attack chains that join the evidence of several modules, and every device. It also says what was skipped or cut short.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
+</tr>
+</table>
 
 ## What it can do
 
@@ -41,13 +55,12 @@ project in plain English (24 pages).
 - **Report:** a grade per device and for the whole network, the worst risks first, attack chains
   that join the evidence of several modules, what changed since the last comparable scan, and what
   was skipped or cut short; as a web page, PDF or Markdown
-- **Repair, and prove it:** the page [Repairs](deploy/REPAIRS.md) turns hundreds of findings into a
-  short list of things to do, the best first, and shows which grade the network would have without
-  them. After a repair, one press scans that device again and says whether it worked, with before
-  and after side by side. A device that only sleeps or does not answer never counts as repaired.
+- **Repair:** the open findings as a list of things to do, with the steps for each kind of device, the
+  grade that the network would have without them, and a check that proves a repair or says why not
+- **Warn:** a device that searches the network or tries a false door, new devices, attacks on the
+  Wi-Fi; on the dashboard, on the front panel, and by webhook or e-mail (off by default)
 - **Run by itself:** a dashboard with live view, schedules, list of devices and network map; a front
-  panel with a small screen; hotspots to reach it without a network; alerts by webhook or e-mail
-  (off by default)
+  panel with a small screen; hotspots to reach it without a network
 - **Change its Wi-Fi:** the page Interfaces lists the networks in reach and connects the Pi to
   another one; when that one does not work, the Pi goes back by itself. Tried with stand-ins only,
   not on the radio yet.
@@ -63,10 +76,10 @@ project in plain English (24 pages).
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Keep track of devices.</b> One row each, put together from every saved scan.<br><br><img src="docs/images/assets.webp" alt="Assets page with devices in groups"></td>
-<td width="50%" valign="top"><b>Read the report.</b> Grade, main reason and totals come first.<br><br><img src="docs/images/report-summary.webp" alt="Top of a report with the grade F and the number of findings"></td>
+<td width="50%" valign="top"><b>Open a host in the report.</b> Hosts start folded, and their findings are grouped by severity.<br><br><img src="docs/images/report-hosts.webp" alt="List of hosts in a report, one of them opened"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Open a host in it.</b> Hosts start folded, and their findings are grouped by severity.<br><br><img src="docs/images/report-hosts.webp" alt="List of hosts in a report, one of them opened"></td>
+<td width="50%" valign="top"><b>Look at one repair.</b> What was found before, what is there now, and why that is a proof.<br><br><img src="docs/images/repair-proven.webp" alt="Page of one repair with the verdict: Repaired, proven"></td>
 <td width="50%" valign="top"><b>Keep it up to date.</b> Every tool with its version, and a button where there is a newer one.<br><br><img src="docs/images/health.webp" alt="Health page with the installed and the newest version of each tool; two have an update"></td>
 </tr>
 </table>
@@ -89,6 +102,8 @@ The screens of the [front panel](#front-panel) are further down.
    comparison with the previous run lists what changed, and optional alerts go out.
 5. **Report.** Grades, prioritized exposures, and every module that was skipped, cut short or
    worked with old data.
+6. **Repair.** The open findings of all scans become things to do. *Check again* scans one device for
+   one fault, and only what the scan has seen counts as proof.
 
 Modules never call each other: they read what is there and write what they find. That is why
 one more module needs no change to the core. [`deploy/SCAN-ENGINE-V5.md`](deploy/SCAN-ENGINE-V5.md)
@@ -264,13 +279,13 @@ found by then is kept.
 ## Front panel
 
 <!-- PANEL -->
-![Twelve screens of the front panel: System, the live graphs, Network while its restart is being confirmed, the scans, setting one up, a running scan, Hotspot, Overview, Results, Devices, Changes and the idle screen](docs/images/panel.webp)
+![Twelve screens of the front panel: System, the live graphs, Radio, the scans, setting one up, a running scan, Hotspot, Overview, what to repair first, Results, Devices, and the idle screen after a break-in was tried](docs/images/panel.webp)
 
 A 1.8 inch screen and five buttons on the case do most of what the dashboard does. The pages, in
 their order:
 
 - **System**, where it starts: voltage drops and throttling, internet, small graphs of processor,
-  temperature and memory, load, disk and services; also restart and shut down
+  temperature and memory, load, disk, services and the Tripwire; also restart and shut down
 - **Network:** signal, addresses and interfaces, what is missing when the internet is gone, and when
   it was gone before. *Restart* brings the connection back without a restart of the Pi.
 - **Scan:** the five goals and every other workflow. Choose depth, network or device, ports, speed and
@@ -281,8 +296,8 @@ their order:
   shows one large, from the last two minutes to the last 24 hours.
 - **Radio:** the ten radio features, for example *Find it*, which leads you to a device, and the
   *Reach test* for a walk through the rooms
-- **Overview, Results, Devices, Changes:** grade, problems with what to do about them, each device
-  with its ports, and what is different from the scan before
+- **Overview, Results, Devices, Changes:** grade, the three best repairs, problems with what to do
+  about them, each device with its ports, and what is different from the scan before
 - **Wi-Fi, History, Planned:** networks and alarms, the last 15 scans, the schedule. Each can start
   its scan again.
 - **Data:** the age of the downloaded data and its update
@@ -290,7 +305,7 @@ their order:
 LEFT and RIGHT change the page, UP and DOWN move, OK opens; the first row on System is a menu of all
 pages. Whatever starts or changes something asks for OK to be held for a second and a half. After
 three minutes without a press the screen shows the time, the last grade and how the Pi is, with
-anything wrong in large letters. The panel is a service of its own: if it fails, scans and dashboard
+anything wrong in large letters. A new alarm of the Tripwire lights it up. The panel is a service of its own: if it fails, scans and dashboard
 go on, and the other way round.
 
 To see every page without the hardware:
@@ -390,10 +405,11 @@ own: [`deploy/README.md`](deploy/README.md#wi-fi-monitor-adapter-redwifi_scan).
 | Folder | What is in it |
 |---|---|
 | `core/` | module contract, registry, orchestrator, knowledge base, trigger engine, store, command line |
+| `core/radio/`, `core/tripwire/` | the radio features with the movement radar; the Tripwire, a service of its own |
 | `core/hardware/` | drivers of the panel. Modules only get stand-ins, so a scan cannot take its pins |
 | `plugins/red`, `plugins/blue`, `plugins/ml` | the modules |
-| `workflows/`, `detections/` | workflows, follow-up and correlation rules, TLS and HTTP checks, all as data |
-| `reporting/` | a run as HTML, PDF or Markdown |
+| `workflows/`, `detections/` | workflows, follow-up and correlation rules, repairs, TLS and HTTP checks, all as data |
+| `reporting/` | a run as HTML, PDF or Markdown; in `reporting/repairs/` the list of repairs and the proof |
 | `dashboard/` | the web dashboard (FastAPI) |
 | `display/` | the front panel |
 | `esp32/` | the firmware of the ESP32-S3 sensor, a passive detector of wireless attacks |
@@ -404,6 +420,20 @@ own: [`deploy/README.md`](deploy/README.md#wi-fi-monitor-adapter-redwifi_scan).
 `data/` and `captures/` appear at the first run. They hold results, downloads and settings, and
 are ignored by git. [`CLAUDE.md`](CLAUDE.md) is the original design brief.
 
+## Guides
+
+| Guide | What it is about |
+|---|---|
+| [`docs/Sentinel-explained.pdf`](docs/Sentinel-explained.pdf) | the whole project in plain English, 26 pages |
+| [`deploy/README.md`](deploy/README.md) | start with the Pi, reach it from elsewhere, front panel, hotspots, alerts, updates |
+| [`docs/command-line.md`](docs/command-line.md), [`docs/settings.md`](docs/settings.md) | every command and every setting |
+| [`display/README.md`](display/README.md) | the front panel, and how to add a page to it |
+| [`deploy/REPAIRS.md`](deploy/REPAIRS.md) | the list of repairs, the rules of proof, and how to show it in two minutes |
+| [`deploy/TRIPWIRE.md`](deploy/TRIPWIRE.md) | the false doors, the three levels, and what it cannot see |
+| [`deploy/RADIO.md`](deploy/RADIO.md), [`deploy/MOVEMENT-RADAR.md`](deploy/MOVEMENT-RADAR.md) | the ten radio features; the radar in detail, with everything that was measured |
+| [`deploy/SCAN-ENGINE-V5.md`](deploy/SCAN-ENGINE-V5.md) | the scan engine and the measurements behind it |
+| [`deploy/RESTORE.md`](deploy/RESTORE.md) | the backup, and a new Pi from it |
+
 ## Tests
 
 ```
@@ -411,7 +441,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display, radio
 ```
 
-There are about 16,000. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 19,250. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -428,8 +458,16 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
 - Whether an alarm was a real attack, whether something jams, and what is sending has been tried
   only with made-up signals.
 - *Find it* says nearer or farther, never a direction or a distance.
-- The *Movement radar* is an experiment: how often it is right has not been measured. A pet counts
-  too, who sits still is found only now and then, and two who walk look like one.
+- The *Movement radar* is an experiment. How often it is right was counted in recordings of others and
+  in simulations; in your rooms *Test it* measures it. A pet counts too, who sits still is found only
+  now and then, and two who walk look like one. While it measures, the sensor board restarts now and
+  then, often when a burst of traffic fills the channel; why its Wi-Fi falls is not known. The radar
+  goes on after 6 to 9 seconds.
+- The *Tripwire* hears only what reaches the box. A quiet attack on another device is not noticed, so
+  silence proves nothing. It was tried with real nmap scans in a private test network, not in a home.
+- *Repairs* compares what scans have seen. A new version number is no proof that the hole is closed, and
+  a repair that leaves the number as it was stays on the list. The check was tried on services of the
+  Pi itself, not on another device yet.
 - **Not tried on real hardware yet:** the two hotspots in their present form (their services run,
   but nobody has cut the internet to see the set-up hotspot come up and used it with a phone); the
   restart of the network from the panel, and updating a tool from the Health page, which have only

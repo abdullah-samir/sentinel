@@ -109,8 +109,11 @@ async def main(root: str) -> dict:
     out["gone"] = [service.why, sorted(set(service.doors.state.values())), len(service._ears)]
     subprocess.run("ip addr add 192.0.2.77/24 dev home0 && ip route add default via 192.0.2.1",
                    shell=True, check=True)
-    while not (service.home and service.doors.state["ftp"] == "open"):
+    end = asyncio.get_running_loop().time() + 10     # the ears open just after the doors
+    while not (service.home and service.doors.state["ftp"] == "open" and service._ears) \
+            and asyncio.get_running_loop().time() < end:
         await asyncio.sleep(.05)
+    await asyncio.sleep(.05)
     out["moved"] = [service.home.ip, len(service._ears)]
     service.stop()
     await task

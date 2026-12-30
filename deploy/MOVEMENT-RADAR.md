@@ -34,9 +34,16 @@ with what it had learned of each line. When that happens again and again it wait
 minutes before the next try, and says so. A scan, *Find it* and the *Reach test* only pause it.
 
 So does a restart of the sensor board. While the board measures waves, the chip's own Wi-Fi falls now and
-then; why is not known. The box takes 1.2 seconds of silence for such a fall and presses the board's reset
-over the cable, the same way as a tool that writes a program to it. Nothing is learned anew. Without that the
-board would hang for 9 to 15 seconds and then refuse to measure for a minute, ten minutes or an hour.
+then. The box takes 1.2 seconds of silence for such a fall and presses the board's reset over the cable, the
+same way as a tool that writes a program to it. Nothing is learned anew. Without that the board would hang for
+9 to 15 seconds and then refuse to measure for a minute, ten minutes or an hour.
+
+Why it falls is not known. One thing that sets it off is known: a burst of traffic. At the place of the first
+box one fills the channel every hour at the same minute, with up to 4,700 frames a second. In 13 such hours
+in which the radar measured (29 and 30 December 2026) the board fell 7 times within 5 seconds of that moment
+and twice more in the minute after it. While the radar was off it never fell then. Other falls came when
+little was going on. If yours falls again and again, look for what sends so much: an internet speed test, a
+backup, a camera.
 
 | Measured with the real board | 29 December 2026 | 30 December 2026 |
 |---|---|---|

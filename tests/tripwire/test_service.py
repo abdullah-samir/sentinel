@@ -95,7 +95,7 @@ def test_the_power_fails_in_the_middle_of_a_case(config, ports, running, monkeyp
         async with running(("telnet",)) as box:
             await touch(box)
             assert [c["id"] for c in box.cases] == [id_]
-            assert box.cases[0]["doors"]["telnet"]["n"] == 2
+            await box.until(lambda: box.cases[0]["doors"]["telnet"]["n"] == 2)
     run(after())
     assert stored(config)[id_]["doors"]["telnet"]["n"] == 2
 
