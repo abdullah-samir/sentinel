@@ -29,7 +29,7 @@ from reporting import receipt
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 _MAX_LOG = 300            # cap the retained console/event log
 _MAX_STEPS = 100
-_RECEIPT_FRESH = 5.0      # seconds; the witness reports every second one
+_RECEIPT_FRESH = 5.0      # seconds; the witness reports once a second
 
 # Event topics that become a console line (the rest only move counters).
 _LOGGED = ("log", "run.start", "step.start", "step.done", "step.skip",
@@ -340,7 +340,7 @@ class LiveRun:
 
     def on_event(self, topic: str, payload) -> None:
         data = payload if isinstance(payload, dict) else {"value": payload}
-        if topic == "receipt":             # every second second: no line, no other counter
+        if topic == "receipt":             # once a second: no line, no other counter
             sent = receipt.now(data)
             if sent is None:
                 return
