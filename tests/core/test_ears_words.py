@@ -134,6 +134,23 @@ def test_the_steps_of_a_run_say_where_they_were_and_the_better_word_stays():
     assert ears_words.of(run.stats["wifi"]) == run.stats["wifi"]["bands"]
 
 
+@pytest.mark.parametrize("low, high, words", [
+    ("listened", "listened", "This scan listened on 2.4 and 5\u00a0GHz."),
+    ("listened", "searched", "This scan listened on 2.4\u00a0GHz. 5\u00a0GHz was only searched for "
+     "networks, so devices there are not listed."),
+    ("listened", "none", "This scan listened on 2.4\u00a0GHz. Nobody listened on 5\u00a0GHz: what is "
+     "there is not in this list."),
+    ("none", "listened", "This scan listened on 5\u00a0GHz. Nobody listened on 2.4\u00a0GHz: what is "
+     "there is not in this list.")])
+def test_a_list_of_networks_says_what_it_cannot_know(low, high, words):
+    assert ears_words.told({"bands": {"2.4": low, "5": high}}) == words
+
+
+@pytest.mark.parametrize("record", [None, 5, {}, {"bands": "x"}])
+def test_a_run_from_before_5_ghz_is_reported_as_it_was(record):
+    assert ears_words.told(record) == ""
+
+
 @pytest.mark.parametrize("odd", [None, 5, {}, {"channels": "all"}, {"channels": {"5": "x"}},
                                  {"channels": {"2.4": [None, "6", 36, [1]], "5": None}}])
 def test_a_record_that_does_not_say_where_it_was(odd):

@@ -29,7 +29,7 @@ from jinja2 import Environment, FileSystemLoader, pass_eval_context
 from jinja2.filters import do_join
 from markupsafe import escape
 
-from core import device_names, vantage
+from core import device_names, ears_words, vantage
 from core.baseline import present_hosts
 from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner, wording
 from core.device_match import addresses_by_mac, device_count, same_mac
@@ -1259,8 +1259,9 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
                             hosts_up),
         "hosts": hosts,
         "scan_groups": scan_groups,
-        "wireless": _wireless_view(assets, [g for g in scan_groups if g["wireless"]
-                                            and g["module"] != _RF_MODULE], host_info),
+        "wireless": {**_wireless_view(assets, [g for g in scan_groups if g["wireless"]
+                                               and g["module"] != _RF_MODULE], host_info),
+                     "heard": ears_words.told(stats.get("wifi"))},
         "radio": radio, "radio_told": radio_told, "tripwire": tripwire_view(run),
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
                                        and g["module"] == _RF_MODULE],

@@ -86,6 +86,23 @@ def each(record: Optional[Mapping[str, Any]]) -> Dict[str, float]:
             for b in bands.BANDS}
 
 
+def told(record: Optional[Mapping[str, Any]]) -> str:
+    """For a list of networks: on which band this run has listened, and what the list cannot
+    know. "" for a run that did not write it down."""
+    if not isinstance(record, Mapping) or not isinstance(record.get("bands"), Mapping):
+        return ""
+    how = of(record)
+    on = [b for b in bands.BANDS if how[b] == LISTENED]
+    said = [f"This scan listened on {' and '.join(on)}\u00a0GHz."] if on else []
+    for b in bands.BANDS:
+        if how[b] == SEARCHED:
+            said.append(f"{b}\u00a0GHz was only searched for networks, so devices there are not "
+                        "listed.")
+        elif how[b] == NONE:
+            said.append(f"Nobody listened on {b}\u00a0GHz: what is there is not in this list.")
+    return " ".join(said)
+
+
 def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = None,
          each_s: Optional[Mapping[str, float]] = None) -> None:
     """A step of a run says where it has really been (LISTENED or SEARCHED), and for how long it
@@ -106,4 +123,4 @@ def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = No
                             "each": {b: round(had[b] + more.get(b, 0.0), 1) for b in had}})
 
 
-__all__ = ["LISTENED", "NONE", "SEARCHED", "each", "heard", "missing", "note", "of", "visited"]
+__all__ = ["LISTENED", "NONE", "SEARCHED", "each", "heard", "missing", "note", "of", "told", "visited"]

@@ -834,3 +834,16 @@ def test_module_registered_and_workflow_references_it(tmp_path):
     assert mods["red.wifi_scan"].manifest.offensive is False      # passive, not gated
     wfs = load_workflows(Config())
     assert "wifi_scan" in wfs and wfs["wifi_scan"]["steps"] == ["red.wifi_scan"]
+
+
+def test_the_command_says_who_listens_on_each_band(tmp_path, pi, monkeypatch, capsys):
+    from core import cli
+    monkeypatch.setattr(cli, "_config", lambda: Config(root=tmp_path, radio_enabled=False))
+    pi.plug("wlan1", STICK_24)
+    cli.cmd_wifi_check(None)
+    said = capsys.readouterr().out
+    assert "listens on 2.4 GHz: wlan1" in said
+    assert "listens on 5 GHz: 5 GHz is only searched for networks." in said
+    pi.plug("wlan2", NANO)
+    cli.cmd_wifi_check(None)
+    assert "listens on 5 GHz: wlan2" in capsys.readouterr().out

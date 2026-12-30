@@ -359,7 +359,7 @@ addresses outside the scanned network.
 {% if wireless.present %}
 ## Wi-Fi networks in range
 
-Only your own network counts for the grade.
+Only your own network counts for the grade.{{ (' ' ~ wireless.heard) if wireless.heard else '' }}
 
 {% if wireless.aps %}
 | Network | BSSID | Channel | Security | Signal | Scanned host |
