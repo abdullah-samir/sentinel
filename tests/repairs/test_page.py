@@ -87,7 +87,8 @@ def test_the_list_says_what_to_do_first_and_what_it_brings(site):
     assert "0 repaired and proven, 4 to do, 0 accepted" in text
     assert "Ends 2 findings, one of them is used by real attackers. This device goes from F" \
         in text
-    first, second = text.index("Update the software of this device"), text.index("Switch off Telnet")
+    first = text.index("Update the software of this device")
+    second = text.index("Switch off Telnet")
     assert first < second
     assert "Not on this list, because nobody can repair it" in text
 
