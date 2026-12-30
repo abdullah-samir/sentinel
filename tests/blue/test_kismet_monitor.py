@@ -19,6 +19,8 @@ from core.state import get_interface_registry
 from core.store import Store
 from plugins.blue import kismet_monitor as km
 from plugins.blue.kismet_monitor import KismetMonitor
+from tests.core.iw_world import CHIP, NANO, STICK_24, World
+from tests.red.test_wifi_scan import only
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "kismet" / "sample.kismet"
 REPO = Path(__file__).resolve().parents[2]
@@ -57,7 +59,6 @@ def test_is_available_skip_no_binary(tmp_path, monkeypatch):
 
 def test_is_available_skip_no_adapter(tmp_path, monkeypatch):
     monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
-    monkeypatch.setattr(km, "detect_adapter", lambda cfg: None)
     ctx, _, _ = _ctx(tmp_path, Config(root=tmp_path))
     ok, reason = KismetMonitor().is_available(ctx)
     assert ok is False and "adapter" in reason.lower()
@@ -65,7 +66,7 @@ def test_is_available_skip_no_adapter(tmp_path, monkeypatch):
 
 def test_wlan0_uplink_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
-    monkeypatch.setattr(km, "detect_adapter", lambda cfg: "wlan0")
+    monkeypatch.setattr(km.listening, "order", only("wlan0"))
     # wlan0 carries the default route -> interface_safety_check refuses it
     monkeypatch.setattr("core.state.default_route_iface", lambda: "wlan0")
     monkeypatch.setattr("core.state.ssh_iface", lambda: "")
@@ -151,7 +152,7 @@ def _live_cfg(tmp_path):
 
 def _mock_live(monkeypatch, *, run_cmd_calls):
     monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
-    monkeypatch.setattr(km, "detect_adapter", lambda cfg: "wlan1mon")
+    monkeypatch.setattr(km.listening, "order", only("wlan1mon"))
     monkeypatch.setattr(km, "interface_safety_check",
                         lambda iface, **_more: (True, ""))
 
@@ -220,6 +221,68 @@ def test_busy_adapter_no_leaked_claim(tmp_path, monkeypatch):
                for f in store.findings())
     # the other holder's claim is intact; ours never took hold
     assert reg.reservations()["wlan1mon"]["run_id"] == "someone-else"
+
+
+# --- both bands -----------------------------------------------------------------
+def _five(tmp_path, monkeypatch, *plugged, networks=(), kismet=None):
+    """A live run on an invented box. Returns (what Kismet was started with, the store)."""
+    pi, started = World(tmp_path, monkeypatch), []
+    pi.plug("wlan0", CHIP, linked=True)
+    for i, model in enumerate(plugged, 1):
+        pi.plug(f"wlan{i}", model)
+    monkeypatch.setattr(km, "which", lambda _p: "/usr/bin/kismet")
+    monkeypatch.setattr(km, "_run_cmd", lambda args, timeout=10: (0, ""))
+    monkeypatch.setattr("core.state.default_route_iface", lambda: "wlan0")
+    monkeypatch.setattr("core.state.ssh_iface", lambda: "")
+
+    def run(args, logdir, *, duration, should_stop=None):
+        started.append((args, duration))
+        (Path(logdir) / "out.kismet").write_text("")
+    monkeypatch.setattr(km, "_run_kismet", run)
+    monkeypatch.setattr(km, "parse_kismetdb", lambda *a, **k: KismetResult(
+        wifi_aps=[{"bssid": f"02:AA:00:00:00:{int(c):02X}", "ssid": "LabNet", "channel": c}
+                  for c in networks], clients=[]))
+    ctx, store, _ = _ctx(tmp_path, Config(root=tmp_path))
+    assert KismetMonitor().is_available(ctx)[0] is bool(plugged)
+    KismetMonitor().run(ctx)
+    assert get_interface_registry(ctx.config).reservations() == {}
+    return started, store
+
+
+def _sources(args):
+    return [args[i + 1] for i, word in enumerate(args) if word == "-c"]
+
+
+def test_the_stick_of_today_is_started_as_before(tmp_path, monkeypatch):
+    ((args, seconds),), store = _five(tmp_path, monkeypatch, STICK_24, networks=["6"])
+    assert _sources(args) == ["wlan1"] and seconds == 90
+    assert store.annotation("wifi")["bands"] == {"2.4": "listened", "5": "none"}
+
+
+def test_two_adapters_one_for_each_band(tmp_path, monkeypatch):
+    ((args, seconds),), store = _five(tmp_path, monkeypatch, STICK_24, NANO, networks=[6, "36"])
+    low, high = _sources(args)
+    assert low == "wlan1" and high.startswith('wlan2:channels="36,40,44,48,52,') and seconds == 90
+    said = store.annotation("wifi")
+    assert said["bands"] == {"2.4": "listened", "5": "listened"} and 149 in said["channels"]["5"]
+
+
+def test_one_adapter_takes_turns_and_twice_as_long(tmp_path, monkeypatch):
+    ((args, seconds),), store = _five(tmp_path, monkeypatch, NANO, networks=[36])
+    (source,) = _sources(args)
+    assert source.startswith('wlan1:channels="1,2,3,') and source.endswith(',161,165"')
+    assert seconds == 180 and store.annotation("wifi")["bands"]["2.4"] == "listened"
+
+
+def test_an_adapter_that_heard_nobody_proves_nothing(tmp_path, monkeypatch):
+    _started, store = _five(tmp_path, monkeypatch, STICK_24, NANO, networks=[6])
+    assert store.annotation("wifi")["bands"] == {"2.4": "listened", "5": "none"}
+
+
+def test_without_an_adapter_it_says_why(tmp_path, monkeypatch):
+    started, store = _five(tmp_path, monkeypatch)
+    assert started == [] and store.annotation("wifi") is None
+    assert "no second USB Wi-Fi adapter" in store.findings()[0].detail
 
 
 def test_kismet_corroborates_esp_deauth_chain():

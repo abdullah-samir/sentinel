@@ -1324,6 +1324,7 @@ def create_app(core_config: Optional[Config] = None,
                       option_groups=launcher.workflow_option_groups(core_config, workflow),
                       module_required=launcher.module_required(core_config, workflow),
                       iface_choices=iface_choices,
+                      wifi=launcher.wifi_view(core_config, workflow),
                       profiles=PROFILES, profile=sel_profile, enrichment=enrichment,
                       all_categories=sorted(ALL_CATEGORIES),
                       category_help=CATEGORY_HELP,
@@ -2448,11 +2449,13 @@ def create_app(core_config: Optional[Config] = None,
                            "nmap_top_ports": core_config.nmap_top_ports,
                            "nmap_timeout": core_config.nmap_timeout,
                            "wifi_iface": core_config.wifi_iface,
+                           "wifi_bands": core_config.wifi_bands,
                            "nmap_privileged": core_config.nmap_privileged,
                            "authorized_lab": core_config.authorized_lab},
                       pins={f: settings_mod.env_pinned(f)
                             for f in ("readonly", "nmap_timing", "nmap_top_ports",
-                                      "nmap_timeout", "wifi_iface", "nmap_privileged",
+                                      "nmap_timeout", "wifi_iface", "wifi_bands",
+                                      "nmap_privileged",
                                       "authorized_lab")},
                       info={"version": _version(), "modules": modules, "runs": runs,
                             "free_gb": round(free / 1e9, 1) if free >= 0 else "?"},
@@ -2547,8 +2550,9 @@ def create_app(core_config: Optional[Config] = None,
             if form.get(key) not in (None, ""):
                 changes[key] = form[key]
         # Default monitor interface ("" = auto-detect is a valid value).
-        if "wifi_iface" in form:
-            changes["wifi_iface"] = form["wifi_iface"]
+        for key in ("wifi_iface", "wifi_bands"):
+            if key in form:
+                changes[key] = form[key]
         # Target discovery: duration + mode toggle.
         if form.get("discovery_seconds") not in (None, ""):
             changes["discovery_seconds"] = form["discovery_seconds"]

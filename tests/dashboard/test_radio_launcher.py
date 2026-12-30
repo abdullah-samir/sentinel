@@ -58,7 +58,7 @@ def test_without_an_engine_the_launcher_says_nothing_about_radio(tmp_path, weak)
     assert "weak at this place" not in make_web(tmp_path).get("/scan?workflow=quick_recon").text
 
 
-@pytest.mark.parametrize("sent, kept", [("30", 30), ("0", None), ("abc", None), ("", None)])
+@pytest.mark.parametrize("sent, kept", [("30", 30), ("0", 0), ("abc", None), ("", 0)])
 def test_how_long_kismet_listens(tmp_path, sent, kept):
     web = make_web(tmp_path)
     try:
@@ -68,7 +68,7 @@ def test_how_long_kismet_listens(tmp_path, sent, kept):
         assert kept is None and sent                          # refused, as every other field
         return
     config = launcher.config_from_options(web.config, options)
-    assert config.kismet_duration_seconds == (kept or 90)
+    assert config.kismet_duration_seconds == kept          # 0: worked out when it runs
 
 
 # --- a borrowed adapter ------------------------------------------------------------------- #

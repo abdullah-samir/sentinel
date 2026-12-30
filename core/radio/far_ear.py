@@ -39,7 +39,7 @@ from core.state import LOAN_WAIT, boot_id
 
 log = logging.getLogger("sentinel.radio")
 
-BAND, KEY, TITLE = "5", "ear5", "Ear for 5 GHz"
+BAND, KEY, TITLE = "5", adapter.STANDING, "Ear for 5 GHz"
 ANY = 36                                   # every adapter for 5 GHz hears this channel
 LOOK_S, SETTLE_S = 2.0, 2.0                # between two looks at what is plugged in; after a change
 IDLE_S = 60.0                              # somebody has the stick, or the box has no connection
@@ -268,6 +268,14 @@ class Stay:
         if back is None or not (self.found or own):
             raise Nowhere("Your Wi-Fi was not heard on 5 GHz.")
         self._stand(back)
+
+
+def own_channels(box) -> Tuple[int, ...]:
+    """Where the own network is on 5 GHz, the surest first: where the stick has found it, then
+    what scans have noted. A router that its owner has marked as theirs has no channel there."""
+    now = box.ears()[BAND]
+    found = (now.channel,) if now.state == "on" and now.channel and not now.guess else ()
+    return tuple(dict.fromkeys((*found, *box.home().channels(BAND))))
 
 
 # --------------------------------------------------------------------------- #

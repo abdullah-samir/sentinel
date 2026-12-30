@@ -29,7 +29,7 @@ from jinja2 import Environment, FileSystemLoader, pass_eval_context
 from jinja2.filters import do_join
 from markupsafe import escape
 
-from core import device_names, vantage
+from core import device_names, ears_words, vantage
 from core.baseline import present_hosts
 from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner, wording
 from core.device_match import addresses_by_mac, device_count, same_mac
@@ -1259,8 +1259,9 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
                             hosts_up),
         "hosts": hosts,
         "scan_groups": scan_groups,
-        "wireless": _wireless_view(assets, [g for g in scan_groups if g["wireless"]
-                                            and g["module"] != _RF_MODULE], host_info),
+        "wireless": {**_wireless_view(assets, [g for g in scan_groups if g["wireless"]
+                                               and g["module"] != _RF_MODULE], host_info),
+                     "heard": ears_words.told(stats.get("wifi"))},
         "radio": radio, "radio_told": radio_told, "tripwire": tripwire_view(run),
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
                                        and g["module"] == _RF_MODULE],
@@ -1490,6 +1491,7 @@ _OPTION_LABELS = {
     "capture_iface": "Capture interface", "capture_filter": "Capture filter (BPF)",
     "capture_max_packets": "Capture max packets", "scope": "Authorized scope",
     "wifi_scan_seconds": "Wi-Fi scan seconds", "wifi_iface": "Wi-Fi interface",
+    "wifi_bands": "Wi-Fi bands (GHz)", "kismet_duration_seconds": "Kismet seconds",
 }
 
 
@@ -1512,6 +1514,8 @@ def _run_extras(run_id: str, config) -> dict:
                     v = ", ".join(str(x) for x in v)
                 if isinstance(v, bool):
                     v = "yes" if v else "no"
+                elif v == 0 and k in ("wifi_scan_seconds", "kismet_duration_seconds"):
+                    v = "automatic"
                 rows.append({"label": _OPTION_LABELS.get(k, k.replace("_", " ")), "value": str(v)})
             extras["launch_options"] = sorted(rows, key=lambda r: r["label"])
     except Exception:  # noqa: BLE001

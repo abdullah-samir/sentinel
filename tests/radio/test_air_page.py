@@ -54,6 +54,7 @@ def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, s
         "recording": None, "recordings": [], "closer": None, "adapter": {"free": True, "why": ""},
         "five": {"active": False, "missing": "", "free": False, "why": "", "left": 0, "own": [],
                  "headline": "", "looked": True},
+        "far": {"channel": None, "free": False, "why": ""},
         "stations": [], "example": None, "examples": [
             {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
             for k, n, h in air_words.EXAMPLES], "model": None, "note": "", "pace_note": "",

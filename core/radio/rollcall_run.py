@@ -8,11 +8,11 @@ cut short or damaged: what is not there is left out.
 from __future__ import annotations
 
 import ipaddress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import (Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence,
                     Set, Tuple)
 
-from core import vantage
+from core import bands, ears_words, vantage
 from core.device_match import main_address_first, same_mac
 from core.oui import mac_key
 from core.radio import protocol
@@ -28,7 +28,7 @@ EARS = {"airodump-ng": "adapter", "kismet": "kismet", "esp": "board"}
 STEPS = {"adapter": "red.wifi_scan", "kismet": "blue.kismet_monitor", "board": "blue.esp_sensor"}
 RECON = "red.recon_nmap"
 TOOK_MAX = 1e7             # seconds: a damaged file may say anything
-CHANNELS = 13              # over which the adapter hops in these steps
+CHANNELS = 13              # over which the adapter hopped in a run that does not say it
 WHOLE = 28                 # a target of at least this size, for a run that names no own network
 SEARCH_S = 100.0           # how long a search for hosts asks, for a run that does not say
 
@@ -44,6 +44,8 @@ class Lists:
     ears: Dict[str, Tuple[float, float]] = field(default_factory=dict)   # ear -> when it listened
     aired: Set[str] = field(default_factory=set)             # access points that were heard
     by: Set[str] = field(default_factory=set)                # the ears that heard anything
+    bands: Dict[str, str] = field(default_factory=lambda: ears_words.of(None))   # how, on each
+    each: Optional[Dict[str, float]] = None                  # band -> seconds on every channel
     nets: list = field(default_factory=list)                 # the networks it asked
     whole: bool = True                                       # ... are the whole own network
 
@@ -130,10 +132,18 @@ def _whole(run: Mapping) -> bool:
 
 def read_run(run: Mapping) -> Lists:
     out = Lists(nets=run_networks(run), whole=_whole(run))
+    wifi = _dict(run.get("stats")).get("wifi")
+    if isinstance(wifi, dict):
+        out.bands, out.each = ears_words.of(wifi), ears_words.each(wifi)
     _read_times(run, out)
     _read_hosts(run, out)
+    at: Dict[str, str] = {}                # access point -> its band
     for a in dicts(run.get("assets")):
-        _read_radio(a, out)
+        _read_radio(a, out, at)
+    # A device is on the band of its access point, which may come later in the list.
+    out.heard = [replace(h, band=at.get(h.bssid, h.band)) for h in out.heard]
+    if "board" in out.by:
+        out.bands["2.4"] = ears_words.LISTENED
     return out
 
 
@@ -167,7 +177,15 @@ def _read_hosts(run: Mapping, out: Lists) -> None:
             out.hosts.append(Host(out.taken[ip], ip, ip in answered))
 
 
-def _read_radio(a: Mapping, out: Lists) -> None:
+def _band(channel: Any) -> str:
+    """The band of a channel as it is saved, "2.4" when it is not known."""
+    try:
+        return bands.band(int(str(channel).split(",")[0])) or "2.4"
+    except ValueError:
+        return "2.4"
+
+
+def _read_radio(a: Mapping, out: Lists, at: Dict[str, str]) -> None:
     """What the ears noted on this asset. A device is either a host that is on the air as well,
     or an entry of its own."""
     extra, kind = _dict(a.get("extra")), a.get("kind")
@@ -184,6 +202,7 @@ def _read_radio(a: Mapping, out: Lists) -> None:
         if bssid:
             out.aired.add(bssid)
             out.by.add(by)
+            at[bssid] = _band(wifi.get("channel") or a.get("channel"))
         return
     else:
         return
@@ -192,18 +211,24 @@ def _read_radio(a: Mapping, out: Lists) -> None:
         dbm, (since, until) = _dbm(signal), out.ears.get(by, (0.0, 0.0))
         out.by.add(by)
         out.heard.append(Heard(mac_key(mac), mac_key(bssid), protocol.text(ssid), dbm, since,
-                               until, (by,), dbm is not None))
+                               until, (by,), dbm is not None,
+                               band=_band(wifi.get("channel") or a.get("channel"))))
 
 
-def listened(lists: Lists) -> Tuple[float, str]:
-    """How many seconds the ears of the run spent on the own channel, and which ear it was:
-    "board", "adapter", "both", or "" when nobody heard anything at all. The adapter's time is
-    calculated, because it hops over all channels. 0 seconds: this run does not say how long."""
+def listened(lists: Lists) -> Tuple[Dict[str, float], str]:
+    """How many seconds the ears of the run spent on an own channel of each band, and which ear
+    it was: "board", "adapter", "both", or "" when nobody heard anything at all. The adapters'
+    time is less than their steps took, because they hop over all channels. 0 seconds: this run
+    does not say how long."""
     board, adapter = "board" in lists.by, bool(lists.by - {"board"})
     took = {ear: until - since for ear, (since, until) in lists.ears.items()}
     alone = took.pop("board", 0.0)
-    return (alone if board else 0.0) + (sum(took.values()) / CHANNELS if adapter else 0.0), \
-        "both" if board and adapter else "board" if board else "adapter" if adapter else ""
+    each = dict(lists.each or {"2.4": sum(took.values()) / CHANNELS, "5": 0.0})
+    if not adapter:
+        each = dict.fromkeys(each, 0.0)
+    each["2.4"] += alone if board else 0.0
+    return each, "both" if board and adapter else "board" if board else \
+        "adapter" if adapter else ""
 
 
 # --------------------------------------------------------------------------- #
@@ -230,15 +255,17 @@ def from_table(table: Tuple[List[dict], List[dict]], seconds: float, bssids: Col
     later how fresh this is, and :func:`settle` will not call anybody "still here"."""
     points, clients = table
     since, out = at - seconds if at else 0.0, []
+    where = {mac_key(p.get("bssid")): _band(p.get("channel")) for p in points}
     for p in points:
         bssid = mac_key(p.get("bssid"))
         if bssid in bssids and (p.get("beacons") or _dbm(p.get("signal")) is not None):
             out.append(Heard(bssid, bssid, protocol.text(p.get("essid")), _dbm(p.get("signal")),
-                             since, at, ("adapter",)))
+                             since, at, ("adapter",), band=where[bssid]))
     for c in clients:
         mac, bssid, dbm = mac_key(c.get("mac")), mac_key(c.get("bssid")), _dbm(c.get("signal"))
         if mac and bssid in bssids:
-            out.append(Heard(mac, bssid, "", dbm, since, at, ("adapter",), dbm is not None))
+            out.append(Heard(mac, bssid, "", dbm, since, at, ("adapter",), dbm is not None,
+                             band=where.get(bssid, "2.4")))
     return out
 
 

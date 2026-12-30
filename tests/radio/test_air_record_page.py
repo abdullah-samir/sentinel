@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from core.adapters import NO_EAR
 from core.radio import air_words, part_air
 from tests.dashboard.test_topology_map import _Tree, needs_node
 from tests.radio.air_frames import play
@@ -177,6 +178,23 @@ def test_the_closer_look_is_offered_for_a_wifi_channel_only(page):  # noqa: F811
     assert out[0][0] is True and out[1] == [False, "Listen closely on channel 11", False, ""]
     assert out[2] == ["closer", {"channel": 11}] and out[3][0] is True
     assert out[4] == [False, "Listen closely on channel 6", True, why]
+
+
+@needs_node
+def test_the_own_channel_on_5_ghz_has_its_button(page):  # noqa: F811
+    out = browse(page(air()), AT + """
+        const said = [], look = () => said.push([rec("closer").gone(), rec("on").words(), rec("closerstart").gone(), rec("closerfar").gone(), rec("closerfar").words(), rec("closerfar").disabled, rec("closerfarwhy").words()]);
+        send(D.none); look(); named("11").click(); look(); named("Bluetooth").click();
+        send(D.can); look(); rec("closerfar").click(); await settle(); said.push(asked.at(-1)); send(D.runs); look(); return said;""",
+        none=air(far={"channel": 36, "free": False, "why": NO_EAR["5"]}),
+        can=air(far={"channel": 36, "free": True, "why": ""}),
+        runs=air(far={"channel": 36, "free": True, "why": ""}, closer={**CLOSER, "channel": 36}))
+    listen = "Listen closely on channel 36 (5 GHz)"
+    assert out[0][0] is True, "without a stick nothing is in the way"
+    assert out[1] == [False, "Wi-Fi channel 11", False, False, listen, True, NO_EAR["5"]]
+    assert out[2] == [False, "Wi-Fi channel 36 (5 GHz)", True, False, listen, False, ""]
+    assert out[3] == ["closer", {"channel": 36}]
+    assert out[4][:4] == [False, "Wi-Fi channel 36 (5 GHz)", True, True]
 
 
 @needs_node

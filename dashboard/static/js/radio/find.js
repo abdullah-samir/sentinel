@@ -13,7 +13,7 @@
                "Balcony"];                       /* the first of ROOMS in core/radio/places.py */
   var CHIPS = 8, ROWS = 8;
   var EARS = { board: " at the big antenna", adapter: " at the USB adapter",
-               link: " at the Pi's own Wi-Fi" };
+               link: " at the Pi's own Wi-Fi", search: " in a search for networks" };
 
   var v = {}, quick = null, lost = false;        /* the view, the quick values, "they stopped" */
   var starting = "", over = 0;                   /* the device just asked for; the search that ended here */
@@ -108,7 +108,8 @@
     R.text(f.say, (sentence(p.say) + " " + sentence(hint)).trim());
     f.say.className = "fi-say" + (p.say ? "" : " plain") + (p.mood ? " " + p.mood : "");
     R.text(f.ago, step < 0 ? "" : p.ago < 1.5 ? "heard just now" : "heard " + Math.round(p.ago) + " s ago");
-    R.text(f.dbm, p.rssi === null ? "" : p.rssi + " dBm" + (EARS[v.source] || "") + ".");
+    R.text(f.dbm, p.rssi === null ? "" : p.rssi + " dBm" + (EARS[v.source] || "") +
+           (v.band === "5" ? ", on 5 GHz." : "."));
     show(f.curve, p.ago !== null);
     if (!f.curve.hidden) curve(p.series || []);
   }

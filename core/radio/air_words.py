@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from core import bands
+
 HEADLINE_MAX = 34                          # letters; more does not fit on the panel
 LABELS_MAX = 8
 _SURE = {3: "sure", 2: "likely", 1: "maybe"}
@@ -296,6 +298,7 @@ def recording_already(seconds: int) -> str:
 
 # --------------------------------------------------------------------------- the USB adapter
 NO_CHANNEL = "Choose a Wi-Fi channel from 1 to 13."
+NO_SUCH = "Choose a Wi-Fi channel from 1 to 13, or one on 5 GHz."
 NEAR = {
     "scan": "The USB Wi-Fi adapter is in use: a scan is running.",
     "wanted": "Ended: somebody else needed the USB Wi-Fi adapter.",
@@ -308,7 +311,8 @@ NEAR = {
 
 
 def near_recording(channel: int) -> str:
-    return f"The USB Wi-Fi adapter listens on channel {channel} for the recording."
+    on = f"channel {channel}" if bands.band(channel) == "2.4" else bands.words(channel)
+    return f"The USB Wi-Fi adapter listens on {on} for the recording."
 
 
 def near_unknown(unknown: int, frames: int) -> str:

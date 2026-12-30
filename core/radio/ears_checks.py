@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from core import bands
 from core.radio import hearing, protocol
 from core.radio.adapter import NoAdapter
 from core.radio.beacons import Tally
@@ -204,7 +205,8 @@ def _whole(check: dict) -> dict:
             or check["best"] not in ("", "board", "adapter"):
         raise ValueError("not a check")
     return {"at": at, "rows": rows, "best": check["best"],
-            "channel": protocol.channel(check["channel"]), "seconds": seconds}
+            "channel": check["channel"] if bands.valid(check["channel"]) else None,
+            "seconds": seconds}
 
 
 def _cut(took: float, why: str = "") -> str:

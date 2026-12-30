@@ -141,7 +141,8 @@ def test_a_lamps_hotspot_on_5_ghz_is_found_by_the_search(scan, monkeypatch):  # 
     assert (checked["channels"], checked["seconds"], checked["networks"]) == ("all", 120, 4)
     wifi = s.store.annotation("wifi")
     assert wifi == {"bands": checked["bands"], "seconds": 120,
-                    "channels": {"2.4": list(bands.on("2.4")), "5": FIVE}}
+                    "channels": {"2.4": list(bands.on("2.4")), "5": FIVE},
+                    "each": {"2.4": round(120 / len(bands.on("2.4")), 1), "5": 0.0}}
     rows = {a.mac: a for a in s.store.assets() if a.kind == "wifi_ap"}
     assert rows[sim.NEIGHBOUR].extra == {"observed_by": "search", "network": "neighbour",
                                          "wps": "on"}

@@ -58,10 +58,15 @@
       {% if pins.nmap_timeout %}<span class="muted">(env-pinned)</span>{% endif %}</label>
     <label>Default Wi-Fi monitor interface
       <input type="text" name="wifi_iface" value="{{ cfg.wifi_iface }}" maxlength="32"
-             pattern="[A-Za-z0-9._:\-]*" placeholder="blank = auto-detect by chipset"
+             pattern="[A-Za-z0-9._:\-]*" placeholder="blank = automatic"
              {{ 'disabled' if pins.wifi_iface }}>
       {% if pins.wifi_iface %}<span class="muted">(env-pinned)</span>{% endif %}
-      <span class="muted" style="font-size:12px">Default adapter for Wi-Fi scans; blank auto-detects the RTL8188EUS USB adapter.</span></label>
+      <span class="muted" style="font-size:12px">Default adapter for Wi-Fi scans. Blank: chosen by what the adapters can do.</span></label>
+    <label>Default Wi-Fi bands
+      <select name="wifi_bands" {{ 'disabled' if pins.wifi_bands }}>
+        {% for value, words in [('', '2.4 and 5 GHz'), ('2.4', 'Only 2.4 GHz'), ('5', 'Only 5 GHz')] %}<option value="{{ value }}" {{ 'selected' if value == cfg.wifi_bands }}>{{ words }}</option>{% endfor %}
+      </select>{% if pins.wifi_bands %}<span class="muted"> (env-pinned)</span>{% endif %}
+      <span class="muted" style="font-size:12px">Where Wi-Fi scans listen. 5 GHz needs an adapter that can listen there; without one its networks are only searched for.</span></label>
     <label>Target discovery duration (s)
       <input type="number" name="discovery_seconds" value="{{ discovery.seconds }}" min="1" max="120">
       <span class="muted" style="font-size:12px">Default length of a "scan for targets" sweep (per-use override on the Scan page).</span></label>

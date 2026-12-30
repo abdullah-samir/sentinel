@@ -8,10 +8,12 @@
   <p class="air-about">It listens on <span data-rec="on">this channel</span> and says how many frames it hears, how much of the time they fill, and which of your devices sends them. It reads only the first bytes of a frame, never what is in it. It ends by itself after five minutes.</p>
   {% if not readonly %}<div class="r-acts">
     <button class="btn" type="button" data-rec="closerstart">Listen closely</button>
+    <button class="btn" type="button" data-rec="closerfar" hidden>Listen closely on 5&nbsp;GHz</button>
     <button class="btn" type="button" data-rec="closerstop" hidden>Stop listening closely</button>
     <span class="muted" data-rec="closerleft"></span>
   </div>{% endif %}
   <p class="r-note" data-rec="closerwhy" hidden></p>
+  <p class="r-note" data-rec="closerfarwhy" hidden></p>
   <div data-rec="closernow" hidden>
     <p class="air-now"><b class="r-big" data-rec="share"></b> <span>of the time in use</span></p>
     {{ graph('share', 'Share of the time in use', 'rec') }}

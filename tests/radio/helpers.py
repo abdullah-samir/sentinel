@@ -70,13 +70,14 @@ class LabEngine(Engine):
         return super().job(name, work, done)
 
     def _borrow(self, key: str, work: Callable, channel=None):
-        """The work runs at once and hears the simulated air."""
-        if not self.lab.adapter:
+        """The work runs at once and hears the simulated air. Only the stick hears 5 GHz."""
+        iface = self.lab.stick if bands.band(channel) == "5" else self.lab.adapter
+        if not iface:
             raise NoAdapter("There is no second USB Wi-Fi adapter.")
         real, self.lab.tuned = (airodump.listen, ear.tap), channel or self.lab.board.channel
         airodump.listen, ear.tap = self.lab.listen, self.lab.tap
         try:
-            return work(self.lab.adapter)
+            return work(iface)
         finally:
             airodump.listen, ear.tap = real
 

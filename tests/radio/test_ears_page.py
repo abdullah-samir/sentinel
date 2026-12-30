@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
+from core.adapters import NO_EAR
 from core.radio import hearing
+from core.radio.ears_view import UNPROVEN
 from core.radio.part_ears import EarsPart
 from tests.dashboard.test_topology_map import _Tree, needs_node
 from tests.dashboard.test_v5_dashboard import login, make_env
@@ -86,7 +88,22 @@ def _view(*ears, n=None, **more) -> dict:
 BOTH = _counted(.97, .81, best="board")
 SCANNING = {"short": "a scan is running", "words": "A scan is running. Check "
                                                    "again when it has ended."}
+FAR = _ear("far", "Stick for 5\u00a0GHz", state="ok", level="good", of100=92, value="", signal=-62,
+           small="−62 dBm", words=f"Hears well. {UNPROVEN}", heard=2696, wanted=2930, share=.92,
+           seconds=300, usual=-61, channel=36)
+NO_FAR = _ear("far", "Stick for 5\u00a0GHz", state="not_installed", small="no ear",
+              words=NO_EAR["5"], channel=None, at=None)
+
+
+def _five(far: dict, **more) -> dict:
+    v = _view(_board(97), SCAN, n=97, **more)
+    return {**v, "ears": [*v["ears"], far]}
+
+
 STATES = {
+    "five": _five(FAR),
+    "five badly": _five({**FAR, "of100": 31, "share": .31, "level": "warn"}, level="warn"),
+    "five missing": _five(NO_FAR),
     "well": _view(_board(97), SCAN, n=97, checks=[
         BOTH, _counted(None, .62, at=NOW - 2 * HOUR), _counted(1.0, .999, at=NOW - 3 * 86400)]),
     "badly": _view(_board(31, signal=-88), _adapter(81), n=31, why="Check the antenna's plug."),
@@ -192,6 +209,9 @@ def _words(html: str) -> str:
     ("silent", ["The board is silent", "Silent since 14:02", "81 of 100"]),
     ("busy radios", ["Not on Wi-Fi", "In use", "Asked when they rest.", "about 8 of 10"]),
     ("no router", ["Which Wi-Fi is yours?", "No number", "Sentinel does not know yet"]),
+    ("five", ["Stick for 5 GHz your router's channel there 92 of 100 Hears well. This count is "
+              "new and not proven yet. 2,696 of 2,930 calls in 5 min · −62 dBm, usually −61 dBm"]),
+    ("five missing", [f"Stick for 5 GHz your router's channel there No ear {NO_EAR['5']}"]),
 ])
 def test_the_present_state_is_there_without_javascript(web, name, said):
     words = _words(_section(_page(web, STATES[name])))
@@ -212,13 +232,14 @@ def test_what_the_reason_says_is_not_repeated_beside_the_ear(web):
                                      "connected USB adapter" in words
 
 
-def test_always_four_rows_in_the_same_order(web):
+def test_always_the_same_rows_and_the_stick_only_where_it_matters(web):
     for name, view in STATES.items():
         for ears in (view.get("ears"), (view.get("ears") or [])[2:]):
             html = _section(_page(web, {**view, "ears": ears} if ears else view))
             names = re.findall(r'<div class="ear-who"><b>([^<]*)', html)
             assert names == ["Big antenna", "USB adapter", "Pi&#39;s own Wi-Fi",
-                             "Small radios"], name
+                             "Small radios", "Stick for 5\u00a0GHz"], name
+            assert ("Stick for" in _words(html)) == name.startswith("five"), name
 
 
 def test_what_is_not_known_is_never_a_nought(web):
@@ -357,7 +378,7 @@ def test_the_script_says_the_same_as_the_page_in_every_state(web):
     for name, (words, bars) in zip(["well", *names], [out["first"], *out["seen"]]):
         html = _section(pages[name])
         assert _alike(words) == _alike(_words(html)), name
-        served = re.findall(r'data-level="([^"]*)">\s*<div class="ear-who">.*?valuenow="(\d+)" '
+        served = re.findall(r'data-level="([^"]*)"(?: hidden)?>\s*<div class="ear-who">.*?valuenow="(\d+)" '
                             r'aria-valuetext="([^"]*)"( hidden)?><i style="width:(\d+%)',
                             html, re.S)
         if STATES[name].get("ears") and name != "hostile":
