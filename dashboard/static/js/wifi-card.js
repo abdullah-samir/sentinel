@@ -190,7 +190,7 @@
     }
     stay = tick("Keep this network also when it has no internet");
     form.appendChild(add(el("p"), "This page may be away for up to a minute. If the new network does not work, the box ",
-      from ? n && n.with ? "stays on " : "goes back to " : "leaves it again", from ? name(from) : "", " by itself. On the new network it can have another address."));
+      from ? n && n.with ? "stays on " : "goes back to " : "leaves it again", from ? name(from) : "", from && n && n.with ? "" : " by itself", ". On the new network it can have another address."));
     var bad = el("p", "bad");
     bad.hidden = true;
     bad.setAttribute("role", "alert");

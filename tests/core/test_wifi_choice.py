@@ -738,7 +738,8 @@ def served(tmp_path, monkeypatch):
 def _outcome(sock, change_id):
     for _ in range(500):
         seen = W.state(sock)
-        if seen["change"]["id"] == change_id and seen["change"]["state"] == "done":
+        if seen["change"]["id"] == change_id and seen["change"]["state"] == "done" \
+                and not seen["busy"]:            # it takes the next request only then
             return seen
         threading.Event().wait(0.01)
     raise AssertionError("no outcome")
