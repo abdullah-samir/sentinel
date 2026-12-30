@@ -27,6 +27,7 @@ from core import bands
 from core import ear                       # called as ear.tap: the tests put another one there
 from core.radio import adapter, air_words, protocol
 from core.radio.adapter import NoAdapter
+from core.radio.far_ear import own_channels
 from core.radio.flow import MS, Flow, slot
 from core.radio.parts import Answer
 
@@ -241,7 +242,7 @@ class Near:
 
     def _far(self) -> Optional[int]:
         """The channel of the own network on 5 GHz."""
-        return next(iter(self.box.home().channels("5")), None)
+        return next(iter(own_channels(self.box)), None)
 
     @property
     def looking(self) -> bool:

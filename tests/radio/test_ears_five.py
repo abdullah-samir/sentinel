@@ -8,6 +8,7 @@ import pytest
 
 from core.adapters import NO_EAR
 from core.radio import ears_view as views, hearing, settings
+from core.radio.far_ear import own_channels
 from core.radio.known import Point
 from core.radio.part_ears import EarsPart
 from core.radio.parts import HEADLINE_MAX
@@ -184,6 +185,20 @@ def test_the_stick_speaks_when_the_big_antenna_has_no_number(tmp_path):
     settings.save(lab.config, guard=False)
     lab.run(70)
     assert far(lab)["small"] == "switched off" and lab.view("ears")["main"] is None
+
+
+def test_a_router_without_a_known_channel_is_counted_where_the_stick_found_it(tmp_path):
+    """Its owner has said "mine"; no scan has noted yet where it is."""
+    lab = lab_(tmp_path)
+    lab.home = lab.engine.home = replace(lab.home, points={
+        **lab.home.points, HIGH: Point(HIGH, sim.OWN_NAME, None, "marked")})
+    lab.run(120)
+    assert not lab.home.channels("5") and own_channels(lab.engine.parts["ears"].box) == (36,)
+    assert far(lab)["of100"] >= 95 and far(lab)["channel"] == 36
+    lab.home = lab.engine.home = replace(lab.home, link=None, points={
+        HIGH: Point(HIGH, sim.OWN_NAME, None, "marked")})
+    lab.run(90)
+    assert lab.view("ears")["main"] == "far" and lab.view("ears")["busy"] is None
 
 
 def test_every_headline_fits_on_the_panel():

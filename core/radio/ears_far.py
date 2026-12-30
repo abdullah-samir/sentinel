@@ -15,7 +15,7 @@ from core.radio import ears_view as views, hearing, protocol
 from core.radio.ears_checks import TWO_SENDERS
 from core.radio.ears_math import SILENT_S, Ear, Row, share, shown
 from core.radio.ears_usual import Usual, Weaker
-from core.radio.known import Point
+from core.radio.far_ear import own_channels
 
 BAND = "5"
 WINDOW, LINES_S = 300.0, 60.0              # as for the big antenna
@@ -39,7 +39,7 @@ class FarCount:
         self._box = box
         self.ear, self.usual = Ear(), Usual()
         self.weaker: Optional[Weaker] = None
-        self.main: Optional[Point] = None          # whose calls make the number
+        self.main = ""                             # whose calls make the number
         self.own: List[str] = []                   # the own ones on its channel
         self.channel: Optional[int] = None
         self._line: Optional[float] = None         # when the last line came
@@ -50,26 +50,28 @@ class FarCount:
     # --- what arrives -----------------------------------------------------------------
     def feed(self, said: protocol.Beacons, mono: float) -> None:
         self._line = mono
-        self._find_own(said.channel)
+        self._find_own(said)
         self.ear.feed(said, self.own, mono)
         self.usual.hear(said.points)
 
-    def _find_own(self, channel: Optional[int]) -> None:
+    def _find_own(self, said: protocol.Beacons) -> None:
+        """Those that are noted on this channel, and those that call here and are certainly ours:
+        a router moves, and one that its owner has marked as theirs has no channel yet."""
         home = self._box.home()
-        here = [p for p in home.points_on(BAND) if p.channel == channel
-                and p.bssid not in home.own]
-        main = here[0] if here else None
-        if (main and main.bssid) != (self.main and self.main.bssid):
+        here = [p.bssid for p in home.points_on(BAND) if p.channel == said.channel]
+        here += [p.bssid for p in said.points if home.tie(p.bssid) == "own"]
+        self.own = [b for b in dict.fromkeys(here) if b not in home.own][:OWN_MAX]
+        main = self.own[0] if self.own else ""
+        if main != self.main:
             self.weaker = None
-        self.main, self.channel = main, channel
-        self.own = [p.bssid for p in here][:OWN_MAX]
+        self.main, self.channel = main, said.channel
 
     def ten_minutes(self, carried: bool) -> None:
-        if self._row is None or self.main is None or carried:
+        if self._row is None or not self.main or carried:
             self.usual.skip()
             self.weaker = None
         else:
-            self.weaker = self.usual.close(self.main.bssid)
+            self.weaker = self.usual.close(self.main)
 
     # --- what is shown ------------------------------------------------------------------
     @property
@@ -94,11 +96,11 @@ class FarCount:
             if now.why == ONLY_SEARCHED[BAND]:
                 small = "only searched"
             return _Case(state, small, now.why), None
-        if self.main is None or self._line is None or mono - self._line >= LINES_S \
-                or self.main.channel != now.channel:
+        if not self.main or self._line is None or mono - self._line >= LINES_S \
+                or self.channel != now.channel:
             return _Case("waiting", "nothing to count" if now.why else "first minute",
                          now.why), None
-        bssid = self.main.bssid
+        bssid = self.main
         if self.ear.two_senders(bssid, mono):
             return _Case("ok", "two senders", TWO_SENDERS), None
         if self.ear.silent_s(bssid) >= SILENT_S:
@@ -109,7 +111,7 @@ class FarCount:
     def _shown(self, at) -> Optional[dict]:
         case, row = self._case, self._row
         if case is not None and case.state in ("not_installed", "off") \
-                and not self._box.home().channels(BAND):
+                and not own_channels(self._box):
             return None                                # no stick, and nothing there to hear
         if case is not None:
             return views.row("far", state=case.state, small=case.small, words=case.words,
@@ -120,7 +122,7 @@ class FarCount:
                          of100=hearing.of_100(heard), value="", small=views.dbm(row.signal),
                          words=f"{hearing.words(heard)}. {views.UNPROVEN}", heard=shown(row),
                          wanted=row.sent, share=round(heard, 3), seconds=round(row.seconds),
-                         signal=row.signal, usual=self.usual.each.get(self.main.bssid),
+                         signal=row.signal, usual=self.usual.each.get(self.main),
                          channel=self.channel, at=at(row.mono),
                          weaker=views.weaker(None if self._box.carried() else self.weaker))
 

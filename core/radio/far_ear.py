@@ -270,6 +270,14 @@ class Stay:
         self._stand(back)
 
 
+def own_channels(box) -> Tuple[int, ...]:
+    """Where the own network is on 5 GHz, the surest first: where the stick has found it, then
+    what scans have noted. A router that its owner has marked as theirs has no channel there."""
+    now = box.ears()[BAND]
+    found = (now.channel,) if now.state == "on" and now.channel and not now.guess else ()
+    return tuple(dict.fromkeys((*found, *box.home().channels(BAND))))
+
+
 # --------------------------------------------------------------------------- #
 # on the engine's thread
 # --------------------------------------------------------------------------- #

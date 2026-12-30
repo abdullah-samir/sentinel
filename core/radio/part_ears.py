@@ -251,7 +251,9 @@ class EarsPart(Part):
         compared. Only when the own network is not there, on 5 GHz, if an ear may hear it."""
         low = self._on_two()
         high = [] if low or self.box.ears()["5"].state == "none" else self.box.home().points_on("5")
-        return low or next((p for p in high if p.bssid not in self.box.home().own), None)
+        found = Point(self.far.main, "", self.far.channel, "router") if self.far.main else None
+        return low or next((p for p in high if p.bssid not in self.box.home().own),
+                           None if low or self.box.ears()["5"].state == "none" else found)
 
     def _on_two(self) -> Optional[Point]:
         home = self.box.home()
@@ -465,7 +467,7 @@ class EarsPart(Part):
                               self._less() if self.main and bssid == self.main.bssid else None)
                 for bssid in self.own]
         far = [self._counted(self.far.ear, bssid, self.far.channel, end, seconds,
-                             less if self.far.main and bssid == self.far.main.bssid else None)
+                             less if bssid == self.far.main else None)
                for bssid in self.far.own]
         known = [t for t in map(self.ear.since, self.own) if t is not None]
         return Answer(True, "", {"from": self._epoch(min(known)) if known else None,

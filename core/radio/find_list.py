@@ -14,6 +14,7 @@ from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 from core import bands, device_kinds, device_names
 from core.device_kinds import ROUTERS, same_device
 from core.radio import find_words as words, known, places, presence, protocol
+from core.radio.far_ear import own_channels
 
 MOST = 64
 ROSTER_S = 60.0                            # they come every 30 s
@@ -154,7 +155,7 @@ class FindList:
 
     def own_channels(self) -> List[int]:
         """Of both bands: a device may use either."""
-        return sorted(c for band in bands.BANDS for c in self._box.home().channels(band))
+        return sorted({*self._box.home().channels("2.4"), *own_channels(self._box)})
 
     def heard_on(self, d: known.Device) -> Set[str]:
         """The bands on which this device was heard lately, or by the scan that noted it."""
