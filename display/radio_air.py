@@ -12,7 +12,7 @@ names below it: a name that comes must never scroll the picture away.
 
 Below the names: the part of the band to look at (the same looks, only larger, nothing changes on
 the board), and "Record a minute". The box studies a recording by itself, and what it has found
-stands here afterwards. Looking at it closely, longer ones and downloads are the dashboard's.
+stands here afterwards. The last row leads to 5 GHz, a picture of another kind (radio_air_five). Looking at it closely, longer ones and downloads are the dashboard's.
 
 Rows and names come from the engine, a row as text with one letter for each MHz. What nobody
 listened to is hatched, what was listened to without hearing anything strong is dark. The two
@@ -31,7 +31,7 @@ from core.radio.air_rules import CHANNELS, centre
 from core.radio.air_watch import LETTERS, NOT_HEARD
 from core.radio.files import number
 from core.radio.parts import Answer
-from display import parts, radio_parts
+from display import parts, radio_air_five, radio_parts
 from display import widgets as w
 from display.gfx import (CARD, CYAN, DIM, INK, LINE, MUTED, WHITE, Canvas, Colour, Image,
                          ImageChops, mix, text_width)
@@ -424,6 +424,10 @@ class AirPanel(RadioPart):
                answered, look=True)
 
     def blocks(self, v: dict, m: Model, clock: Clock) -> List[Block]:
+        return [*self._low(v, m, clock), *radio_air_five.row(v)]
+
+    def _low(self, v: dict, m: Model, clock: Clock) -> List[Block]:
+        """2.4 GHz."""
         pulse, own = m.radio.pulse(self.key), _own_channel(v)
         seen = _rows(m.radio)
         if self._beginning(v, clock.t):
