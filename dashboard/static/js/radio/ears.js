@@ -54,7 +54,7 @@
     if (e.at && (e.by === "check" || e.by === "scan")) out.push(e.by + " " + since(e.at));
     if (e.at && e.key === "radios" && e.value && e.value !== "\u2013") out.push("asked " + since(e.at));
     if (isNumber(e.of100) && e.wanted && isNumber(e.heard)) {
-      out.push(thousands(e.heard) + " of " + thousands(e.wanted) + " calls" + (e.key !== "board" || !e.seconds ? "" :
+      out.push(thousands(e.heard) + " of " + thousands(e.wanted) + " calls" + ((e.key !== "board" && e.key !== "far") || !e.seconds ? "" :
         e.seconds < 120 ? " in " + Math.floor(e.seconds) + " s" : " in " + Math.floor(e.seconds / 60) + " min"));
     }
     if (isNumber(e.signal)) out.push(dbm(e.signal) + (isNumber(e.usual) ? ", usually " + dbm(e.usual) : ""));
@@ -68,6 +68,7 @@
   /* --- drawing ----------------------------------------------------------------- */
   function drawRow(key, li) {
     var e = find(view.ears, key) || {}, now = pulse && find(pulse.rows, key);
+    show(li, key !== "far" || !!e.key);              /* only where 5 GHz is anybody's business */
     if (now && isNumber(now.of100)) {              /* a check runs and has counted enough */
       e = { key: key, of100: now.of100, level: now.level, words: "In this check, so far.",
             heard: now.heard, wanted: now.wanted, signal: now.signal };

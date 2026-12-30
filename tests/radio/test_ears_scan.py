@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from core import findings, kismetdb, listening, orchestrator
+from core.adapters import NO_EAR, ONLY_SEARCHED
 from core.baseline import compute_changes
 from core.config import Config
 from core.kismetdb import parse_kismetdb
@@ -716,3 +718,92 @@ def test_no_word_promises_too_much(tmp_path, monkeypatch, at_home):
         told += [f.title + f.detail for f in ctx.store.findings()]
     for word in ("safe", "all clear", "OK", "%", "packet", "nRF24", "ESP"):
         assert not any(word in t for t in told), word
+
+
+# --------------------------------------------------------------------------- #
+# 5 GHz: the stick counted along, or the report says that nobody did
+# --------------------------------------------------------------------------- #
+def _both(place, channel=36):
+    """The router of the own network has a radio on 5 GHz too."""
+    place.home = replace(place.home, points={
+        **place.home.points, ROUTER_5: known.Point(ROUTER_5, sim.OWN_NAME, channel, "router")})
+
+
+def _with_far(monkeypatch, root, share, far, seconds=600):
+    ctx = _scan(monkeypatch, root, share, seconds)
+    rows = client.ask(None, "ears", "window").data["rows"]
+    high = {**rows[0], "bssid": ROUTER_5, "channel": 36, "share": far,
+            "heard": round(far * rows[0]["wanted"]), "signal": -60}
+    monkeypatch.setattr(client, "ask", lambda *a, **k: client.Answer(
+        True, "", {"rows": rows if share else [], "far": [high]}))
+    return ctx
+
+
+def test_the_stick_has_its_own_row(tmp_path, monkeypatch, at_home):
+    _both(at_home)
+    ctx = _with_far(monkeypatch, tmp_path, .97, .92)
+    said = _run(ctx)
+    row = _ears(said)["far"]
+    assert (row["channel"], row["share"], row["signal"]) == (36, .92, -60)
+    assert row["name"].startswith("Stick for 5") and said["headline"].startswith("Hears well: 97")
+    assert ctx.store.findings() == [] and ROUTER_5 not in json.dumps(said)
+
+
+def test_a_stick_that_missed_most_is_a_finding_of_its_own(tmp_path, monkeypatch, at_home):
+    _both(at_home)
+    ctx = _with_far(monkeypatch, tmp_path, .97, .3)
+    _run(ctx)
+    (f,) = ctx.store.findings()
+    assert f.title == "The stick for 5 GHz heard only 30 of 100 calls of your router"
+    assert "ear:far" in f.tags and f.evidence.startswith("ear=far channel=36")
+    assert "antenna's plug" not in f.detail, "a stick has none"
+
+
+def test_the_stick_speaks_when_nothing_counted_on_2_4_ghz(tmp_path, monkeypatch, at_home):
+    _both(at_home)
+    ctx = _with_far(monkeypatch, tmp_path, 0, .92)
+    said = _run(ctx)
+    assert said["headline"].startswith("On 5\u00a0GHz: hears well") and said["level"] == "good"
+
+
+@pytest.mark.parametrize("wifi, words", [
+    (None, NO_EAR["5"]),
+    ({"bands": {"2.4": "listened", "5": "searched"}}, ONLY_SEARCHED["5"]),
+    ({"bands": {"2.4": "listened", "5": "listened"}},
+     "Your router's calls were not counted there.")])
+def test_nobody_on_5_ghz_is_said_where_the_own_network_is(
+        tmp_path, monkeypatch, at_home, wifi, words):
+    World(tmp_path, monkeypatch).plug("wlan0", STICK_24)
+    _both(at_home)
+    ctx = _scan(monkeypatch, tmp_path, .97)
+    if wifi:
+        ctx.store.annotate("wifi", wifi)
+    row = _ears(_run(ctx))["far"]
+    assert (row["name"], row["words"], row["share"]) == ("5\u00a0GHz", words, None)
+    at_home.home = home()
+    assert "far" not in _ears(_run(_scan(monkeypatch, tmp_path, .97))), "as before 5 GHz"
+
+
+def test_kismets_adapter_on_5_ghz_has_a_row(tmp_path, monkeypatch, at_home):
+    _both(at_home)
+    ctx = _scan(monkeypatch, tmp_path, .97)
+    _kismet(ctx)
+    ctx.store.set("wifi.beacons", {**ctx.store.get("wifi.beacons"), ROUTER_5: {
+        "channel": 36, "heard": 40, "wanted": 70, "seconds": 7, "signal": -66, "about": True}})
+    ears = _ears(_run(ctx))
+    assert list(ears) == ["board", "adapter", "adapter5", "link"]
+    assert ears["adapter5"]["channel"] == 36 and ears["adapter5"]["about"]
+    assert ears["adapter"]["channel"] == 6 and "far" not in ears
+
+
+def test_the_report_shows_the_rows_of_5_ghz(tmp_path, monkeypatch, at_home):
+    _both(at_home)
+    ctx = _with_far(monkeypatch, tmp_path, .97, .92)
+    _run(ctx)
+    (block,) = sections(ctx.store.to_dict())
+    assert [r[0] for r in block["rows"]][1] == "Stick for 5\u00a0GHz"
+    assert block["rows"][1][1].startswith("92 of 100") and "channel 36" in block["rows"][1][2]
+    assert block["lead"].endswith("On 5\u00a0GHz the stick heard 92 of 100.")
+    ctx = _with_far(monkeypatch, tmp_path, .97, .2)
+    _run(ctx)
+    assert "may be missing" in sections(ctx.store.to_dict())[0]["lead"]

@@ -8,25 +8,28 @@ step works on what the others left behind and sends nothing:
   Big antenna         the engine in the dashboard counted along (``core/radio/part_ears.py``,
                       asked for exactly the time of this run). Without the engine or without
                       the addition to the board only its seconds and its channel are known.
-  USB adapter         Kismet's recording (scratch ``wifi.beacons``): some seconds, an estimate.
+  Stick for 5 GHz     the same engine counted along there. When nobody listened on 5 GHz, one
+                      sentence says so, but only where the own network is.
+  USB adapter         Kismet's recording (scratch ``wifi.beacons``): some seconds, an estimate,
+                      for each band that was recorded.
   Pi's own Wi-Fi      its strength now; its driver does not count.
   Small radios        do both answer, and may their sweeps (scratch ``rf.sweeps``) be believed?
 
 The result is ``stats["radio"]["ears"]``, also in the scratch space as ``radio.hearing``. It
-changes no finding of anybody. A finding of its own comes only when the big antenna, the one
-that watches for attacks, provably missed more than half.
+changes no finding of anybody. A finding of its own comes only when the big antenna or the stick,
+the two that watch for attacks, provably missed more than half.
 """
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
-from core import esp_link
+from core import adapters, ears_words, esp_link
 from core.module import Manifest, Module
 from core.radio import client, hearing, history, known, link, record
 from core.radio.ears_checks import TWO_SENDERS
 from core.radio.ears_math import TOO_MANY
-from core.radio.ears_view import NAMES, WEAKER
+from core.radio.ears_view import NAMES, UNPROVEN, WEAKER, on_five
 from core.radio.files import number
 from core.radio.part_ears import PROVEN
 from core.registry import register
@@ -36,6 +39,12 @@ KEY = "ears"
 FINDING_S = 300                 # so long the big antenna must have been counted for a finding
 BOTH_ANSWER = ("ok", "differ", "everywhere", "unclear")     # kinds of a sweep that both small
 #                                 radios made; the last three say themselves what it is worth
+
+
+class _Counted(NamedTuple):
+    """What the engine has counted of the own router: the big antenna, and the stick on 5 GHz."""
+    board: Optional[dict] = None
+    far: Optional[dict] = None
 
 
 def _now() -> float:
@@ -82,10 +91,16 @@ class EarCheck(Module):
         reading = link.read(home.link)
 
         counted = self._counted(ctx, since, until)
-        board = board_row(counted, rf)
-        point = _point(home, board, str((counted or {}).get("bssid") or ""))
-        ears = [board, adapter_row(store.get("wifi.beacons"), store.get("wifi.recorded"), since,
-                                   point, reading.connected and reading.bssid == point)]
+        board, far = board_row(counted.board, rf), counted_row("far", counted.far)
+        high = _point_on_five(home, counted.far)
+
+        def adapter(point: str) -> Optional[dict]:
+            return adapter_row(store.get("wifi.beacons"), store.get("wifi.recorded"), since,
+                               point, reading.connected and reading.bssid == point)
+        far_too = adapter(high)
+        ears = [board, far, adapter(_point(home, board, str((counted.board or {}).get("bssid")
+                                                            or ""))),
+                far_too and {**far_too, "key": "adapter5", "name": NAMES["adapter5"]}]
         if reading.connected and reading.signal is not None:
             ears.append(_row("link", signal=reading.signal,
                              words="Shows only the strength, it cannot count."))
@@ -100,22 +115,26 @@ class EarCheck(Module):
         if not ears:
             self._skip(ctx, "no radio of the box listened in this scan")
             return
+        if high and not far and not far_too:
+            ears.append(nobody_there(config, store.annotation("wifi")))
         store_record(store, ears, _why(board, bool(rf), live), since, until, before, sweep,
                      _listened(rf) if rf else None)
         self._tell(ctx, ears)
-        if board and self._deaf(config, board, since, live):
-            self._report(ctx, board)
+        for ear in (board, far):
+            if ear and self._deaf(config, ear, since, live):
+                self._report(ctx, ear)
 
     @staticmethod
-    def _counted(ctx, since: float, until: float) -> Optional[dict]:
-        """What the engine counted for the big antenna in this time, of the own router."""
+    def _counted(ctx, since: float, until: float) -> _Counted:
+        """What the engine counted in this time."""
         said = client.ask(ctx.config, KEY, "window", {"since": since, "until": until},
                           by=ctx.store.run.run_id, timeout=4)
-        rows = said.data.get("rows") if said.ok else None
         if not said.ok:
             ctx.log.info("ear_check: no count for the big antenna: %s", said.words)
-        return next((r for r in rows if isinstance(r, dict)), None) \
-            if isinstance(rows, list) else None
+            return _Counted()
+        return _Counted(*(next((r for r in rows if isinstance(r, dict)), None)
+                          if isinstance(rows := said.data.get(what), list) else None
+                          for what in ("rows", "far")))
 
     def _tell(self, ctx, ears: List[dict]) -> None:
         """One line for the log, and one on the page of the sensor board."""
@@ -144,22 +163,24 @@ class EarCheck(Module):
                 and not any(row["carried"] for row in history.diary(config, since)))
 
     def _report(self, ctx, board: dict) -> None:
-        n, on = hearing.of_100(board["share"]), board["channel"]
+        """``board``: the row of the ear, also that of the stick."""
+        n, on, far = hearing.of_100(board["share"]), board["channel"], board["key"] == "far"
         ctx.store.add_finding(
             module=self.manifest.name, type="radio_hearing", severity=Severity.LOW,
             target=board["name"],
-            title=f"The big antenna heard {f'only {n}' if n else 'none'} of 100 calls of your "
-                  "router",
+            title=f"The {'stick for 5 GHz' if far else 'big antenna'} heard "
+                  f"{f'only {n}' if n else 'none'} of 100 calls of your router",
             detail="Your router calls about ten times a second, so it can be counted how many "
                    f"calls should have arrived: {board['heard']:,} of {board['wanted']:,} did, "
                    f"on channel {on} in {hearing.span(board['seconds'])}. They are the easiest "
                    "messages to hear, so others were missed more often. What this ear did not "
                    "report may have happened all the same. Put the box nearer to the router and "
-                   "away from metal, see that the antenna's plug is tight, and scan again."
+                   "away from metal, " + ("" if far else "see that the antenna's plug is tight, ")
+                   + "and scan again."
                    + ("" if PROVEN else " This way of counting is new and not proven yet."),
-            evidence=f"ear=board channel={on} heard={board['heard']} wanted={board['wanted']} "
+            evidence=f"ear={board['key']} channel={on} heard={board['heard']} wanted={board['wanted']} "
                      f"seconds={board['seconds']} signal={board['signal']}",
-            tags=record.tags(ctx.store, KEY, "coverage", "ear:board"))
+            tags=record.tags(ctx.store, KEY, "coverage", f"ear:{board['key']}"))
 
     def _skip(self, ctx, reason: str) -> None:
         ctx.log.info("ear_check: skipped: %s", reason)
@@ -186,24 +207,46 @@ def _whole(value: Any) -> Optional[int]:
 def board_row(counted: Optional[dict], rf: Mapping[str, Any]) -> Optional[dict]:
     """The big antenna: ``counted`` by the engine, else how long it listened and where, as the
     sensor step noted it. None when it did not listen."""
-    counted = counted or {}
-    heard, wanted = _whole(counted.get("heard")), _whole(counted.get("wanted"))
-    if heard is not None and wanted:
-        share = counted.get("share")
-        n = hearing.of_100(share)
-        words = (TWO_SENDERS if n is None and heard > TOO_MANY * wanted + 3 else
-                 "Too short to say." if n is None else hearing.words(share) + "."
-                 + ("" if PROVEN else " This count is new and not proven yet."))
-        return _row("board", channel=_whole(counted.get("channel")),
-                    seconds=_whole(counted.get("seconds")) or 0, heard=heard, wanted=wanted,
-                    share=None if n is None else share, signal=_whole(counted.get("signal")),
-                    worst=counted.get("worst"), words=words,
-                    weaker=str(counted.get("weaker") or ""))
+    row = counted_row("board", counted)
+    if row:
+        return row
     channels, seconds = rf.get("wifi_channels_heard") or [], _listened(rf)
     if not seconds:
         return None
     return _row("board", channel=channels[0] if len(channels) == 1 else None,
                 seconds=seconds, words="Your router's calls were not counted.")
+
+
+def counted_row(key: str, counted: Optional[dict]) -> Optional[dict]:
+    """An ear that counted all the time, None when it has nothing."""
+    counted = counted or {}
+    heard, wanted = _whole(counted.get("heard")), _whole(counted.get("wanted"))
+    if heard is None or not wanted:
+        return None
+    share = counted.get("share")
+    n = hearing.of_100(share)
+    words = (TWO_SENDERS if n is None and heard > TOO_MANY * wanted + 3 else
+             "Too short to say." if n is None else hearing.words(share) + "."
+             + ("" if PROVEN else f" {UNPROVEN}"))
+    return _row(key, channel=_whole(counted.get("channel")),
+                seconds=_whole(counted.get("seconds")) or 0, heard=heard, wanted=wanted,
+                share=None if n is None else share, signal=_whole(counted.get("signal")),
+                worst=counted.get("worst"), words=words,
+                weaker=str(counted.get("weaker") or ""))
+
+
+def nobody_there(config, wifi: Any) -> dict:
+    """The own network is on 5 GHz, and nobody has counted there. ``wifi``: where this run has
+    listened (``stats["wifi"]``)."""
+    how = ears_words.of(wifi)["5"]
+    if how == ears_words.LISTENED:
+        words = "Your router's calls were not counted there."
+    elif how == ears_words.SEARCHED:
+        words = adapters.ONLY_SEARCHED["5"]
+    else:
+        words = ears_words.missing("listen", "5", config) or \
+            "Nobody listened on 5 GHz in this scan."
+    return _row("far", name="5\u00a0GHz", words=words)
 
 
 def _listened(rf: Mapping[str, Any]) -> int:
@@ -235,6 +278,12 @@ def _point(home: known.Home, board: Optional[dict], counted: str) -> str:
         home.main(home.link.channel) if home.link else None) or next(
         (p for p in home.points.values() if p.low and p.bssid not in home.own), None)
     return point.bssid if point else ""
+
+
+def _point_on_five(home: known.Home, counted: Optional[dict]) -> str:
+    """... on 5 GHz; "" when it is not known to be there."""
+    point = home.main(band="5") or next(iter(home.points_on("5")), None)
+    return str((counted or {}).get("bssid") or (point.bssid if point else ""))
 
 
 def _frames_a_second(rf: Mapping[str, Any]) -> Optional[float]:
@@ -298,6 +347,8 @@ def store_record(store, ears: List[dict], why: str, since: float, until: float,
             data["headline"] = WEAKER
         if data["level"] == "good" and (hearing.said(data) or (True,))[0] is not True:
             data["level"] = "note"                   # a hole, weaker, or only for a while
+    elif share.get("far") is not None:
+        data["headline"], data["level"] = on_five(share["far"]), hearing.level(share["far"])
     elif share.get("adapter") is not None:
         data["headline"] = f"USB adapter: {hearing.about(share['adapter'])}"
     record.put(store, KEY, data, until)
