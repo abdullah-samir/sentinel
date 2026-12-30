@@ -463,7 +463,7 @@ def test_a_program_of_root_comes_with_its_unit_and_its_rule(old, new):
 
 def test_every_program_and_rule_of_root_is_known_to_the_installer():
     """What deploy/ brings for root: each unit finds its program there, and each rule waits for
-    the unit that it speaks of."""
+    the unit that it speaks of. A unit without a rule has a socket: who may knock there says it."""
     units = {p.name: p.read_text() for p in (REPO / "deploy" / "systemd").glob("*.service")}
     started = {name: re.findall(r"(?m)^ExecStart=(/usr/local/libexec/\S+)", text)
                for name, text in units.items()}
@@ -473,9 +473,12 @@ def test_every_program_and_rule_of_root_is_known_to_the_installer():
     script = INSTALL.read_text(encoding="utf-8")
     waits = dict(re.findall(r"(?m)^ +(\d\d)-\*\) u=(\S+) ;;", script))
     rules = {p.name[:2]: p.read_text() for p in (REPO / "deploy" / "polkit").glob("*.rules")}
-    # The witness needs no rule: whoever may write to its socket starts it.
-    assert started.pop("sentinel-witness@.service") == ["/usr/local/libexec/sentinel-witness"]
-    assert set(rules) == {"50", *waits} and len(waits) == sum(map(len, started.values())) == 2
+    # What a socket starts needs no rule: whoever may write to the socket starts it.
+    sockets = {p.stem for p in (REPO / "deploy" / "systemd").glob("*.socket")}
+    knocked = {name for name, got in started.items() if got and name.split("@")[0] in sockets}
+    assert knocked == {"sentinel-measure@.service", "sentinel-witness@.service"}
+    assert set(rules) == {"50", *waits} and len(waits) == 2
+    assert {name for name, got in started.items() if got} == {*waits.values(), *knocked}
     for number, unit in waits.items():
         assert started[unit] and unit.split("@")[0].removesuffix(".service") in rules[number]
 

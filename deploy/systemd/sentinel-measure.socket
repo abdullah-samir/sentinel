@@ -1,0 +1,22 @@
+[Unit]
+# The movement radar on 5 GHz (deploy/measure/README.md): the radar knocks here when it wants the
+# Pi's own Wi-Fi chip to measure. Nothing runs, and the chip is as usual, while it does not.
+Description=Sentinel measure (the built-in Wi-Fi measures waves for the radar), the way in
+Documentation=file:/home/sentinel/sentinel/deploy/measure/README.md
+
+[Socket]
+ListenStream=/run/sentinel-measure.sock
+# Only root and whoever belongs to the group sentinel may ask.
+SocketUser=root
+SocketGroup=sentinel
+SocketMode=0660
+# One process for each connection. Only one of them gets the chip; the other is told so.
+Accept=yes
+MaxConnections=2
+# Somebody who knocks without end is slowed down, and the way in stays open for the next one.
+TriggerLimitIntervalSec=0
+PollLimitIntervalSec=2s
+PollLimitBurst=10
+
+[Install]
+WantedBy=sockets.target

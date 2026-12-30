@@ -160,17 +160,16 @@ at each spot if an adapter hears it. Only the measured spots count.
 
 ### Movement radar
 
-An experiment. A moving body changes the radio waves from the devices around, and the board measures that
-for everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
+An experiment. A moving body changes the radio waves from the devices around, and the board measures that for
+everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
 Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
-lines. It stays on until you switch it off; a scan pauses it, and after a restart it goes on by itself with
-all that it had learned. With the newest addition it also finds who keeps still, by their breath. You choose
-which lines count: Near, Middle and Far (strength, not metres), or single devices. The page looks back up to
-seven days, saves the time span that you choose, and plays it again.
+lines. It stays on until you switch it off, also after a restart; a scan pauses it. With the newest addition
+it also finds who keeps still, by their breath. You choose which lines count. With the
+[ear for 5 GHz](measure/README.md) the built-in Wi-Fi measures, too, and when one of the two fails the
+other goes on. The page looks back up to seven days, saves the time span that you choose, and plays it again.
 
 It is no alarm system. A cloud is where waves change, not a person: two who walk look like one, a pet counts
-too, who keeps still is found only now and then. Tell people that it is on. More:
-[`MOVEMENT-RADAR.md`](MOVEMENT-RADAR.md).
+too, who keeps still is found only now and then. Tell people. [More](MOVEMENT-RADAR.md).
 
 ## How warm the board is
 
@@ -191,6 +190,7 @@ These words mean the same everywhere in Sentinel:
 | its two small radios | notice strong signals on the whole 2.4 GHz band, but cannot read them |
 | the USB adapter | hears Wi-Fi on every 2.4 GHz channel, when no scan and no other feature uses it |
 | the stick for 5 GHz | the same on 5 GHz; day and night it stays on the channel of your own network there |
+| the built-in Wi-Fi | when it is free and the firmware for it is installed, it measures the waves on 5 GHz for the movement radar |
 | the box's own connection | the Wi-Fi link of the Pi: one strength, that of its access point |
 | calls (beacons) | what an access point sends about ten times a second |
 

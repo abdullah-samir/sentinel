@@ -210,7 +210,7 @@ class Records:
             return
         new = [{"key": p["key"], "id": p["id"], "name": protocol.text(p["name"], 60),
                 "kind": p["kind"], "x": round(p["x"], 2), "y": round(p["y"], 2),
-                "known": bool(p["known"]), "ring": p["ring"]}
+                "known": bool(p["known"]), "ring": p["ring"], "band": p["band"]}
                for p in points if p["kind"] != "light"]
         at = self._last[0] if self._last else int(self.box.now() - self._untold())
         if not self._differs(new, at):
@@ -229,7 +229,7 @@ class Records:
         old = self._points
 
         def who(points: List[Dict[str, Any]]) -> list:
-            return [(p["key"], p["id"], p["name"]) for p in points]
+            return [(p["key"], p["id"], p["name"], p["band"]) for p in points]
         if who(new) != who(old):
             return True
         moved = sum(any(a[k] != b[k] for k in ("known", "ring", "kind"))

@@ -436,6 +436,7 @@ def _points(value: Any) -> List[dict]:
         out[p["key"]] = {"key": p["key"], "name": _name(p.get("name")), "kind": p["kind"],
                          "x": x, "y": y, "known": p.get("known") is True,
                          "ring": whole(p.get("ring"), 1, 3) or 3,
+                         "band": "5" if p.get("band") == "5" else "2.4",     # old days: 2.4 only
                          "id": protocol.text(p.get("id"), 80)}
     return list(out.values())
 
