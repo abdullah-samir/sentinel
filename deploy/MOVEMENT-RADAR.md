@@ -28,14 +28,20 @@ network. On the panel the row *Lines* goes from all to near, near and middle, an
 
 **Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
 
-It stays on until you switch it off, and it never starts by itself. A scan, *Find it* and the *Reach
-test* only pause it, and so does a restart of the sensor board. While the board measures waves, the chip's
-own Wi-Fi falls now and then; why is not known. The radar then goes on by itself, however often that
-happens: it listens again after some seconds and learns the lines anew, as after switching on, which
-takes about half a minute more. (Measured on 29 December 2026 with the real board: 7 and 8 seconds until
-it measured again, 26 and 40 until it answered.) After such a fall the addition on the board would refuse to measure
-for a minute, ten minutes or an hour. The box ends that by pressing the board's reset over the cable, the
-same way as a tool that writes a program to it.
+It stays on until you switch it off. After a restart of the program or of the whole box, also after a
+power cut, it goes on by itself, with the same names, places and directions, with the last ten minutes, and
+with what it had learned of each line. When that happens again and again it waits for 5, 10 and at last 30
+minutes before the next try, and says so. A scan, *Find it* and the *Reach test* only pause it.
+
+So does a restart of the sensor board. While the board measures waves, the chip's own Wi-Fi falls now and
+then; why is not known. The box takes 1.2 seconds of silence for such a fall and presses the board's reset
+over the cable, the same way as a tool that writes a program to it. Nothing is learned anew. Without that the
+board would hang for 9 to 15 seconds and then refuse to measure for a minute, ten minutes or an hour.
+
+| Measured with the real board | 29 December 2026 | 30 December 2026 |
+|---|---|---|
+| After a fall it answers again in | 26 and 40 s | 6 to 9 s, in each of ten falls that followed each other closely |
+| After a restart of the program | stayed off | 24 and 38 s, all 20 own devices in their places |
 
 ## What it knows, and from what
 
