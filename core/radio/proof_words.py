@@ -13,7 +13,7 @@ draw. Times go in as steady seconds and come out as times of day (``Around.offse
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core import deauth
@@ -41,6 +41,8 @@ NOT_READY = "Reading which Wi-Fi is yours."
 WHICH = "The box does not know yet. Connect it to your Wi-Fi once, then it knows."
 ONLY_5_GHZ = ("The board hears only 2.4 GHz. Whether your router uses that too, and on which "
               "channel, is not known.")
+ONLY_5_HEARD = ("Your Wi-Fi is known on 5 GHz only, and is watched there. Whether your router uses "
+                "2.4 GHz too is not known.")
 NEEDS_ADDITION = ("Needs the radio addition on the board. Then alarms are checked day and "
                   "night, without a scan.")
 JUST_CONNECTED = "The board was just connected."
@@ -73,9 +75,18 @@ class Around:
     since: float = 0.0                     # when the listening began ...
     calm: float = 0.0                      # ... and when the last attack ended, if later
     not_mine: Collection[str] = ()         # access points of which the owner has said so
+    # The stick for 5 GHz: is it heard, its channel, and that of the own network there
+    far: Tuple[bool, Optional[int], Optional[int]] = (False, None, None)
 
     def epoch(self, at: float) -> int:
         return int(at + self.offset)
+
+    def of(self, band: str) -> "Around":
+        """The same for the ear of this band."""
+        if band != "5":
+            return self
+        talking, channel, own = self.far
+        return replace(self, talking=talking, channel=channel, own_channel=own)
 
 
 # --------------------------------------------------------------------------- #
@@ -216,19 +227,22 @@ _LATER = "WPA3 or PMF in the router: most devices then ignore this."
 
 def case(i: Incident, a: Around) -> dict:
     """The case as the screens show it."""
+    a = a.of(i.band)
     on = i.running(a.now) and a.talking
-    whose = a.whose(i.source) if i.source else YOUR_ROUTER
+    plain = a.whose(i.source) if i.source else YOUR_ROUTER
+    whose = f"{plain} on 5 GHz" if i.band == "5" else plain
     title, sheet, words, do = {DISCONNECT: _disconnect, SECOND: _second, AWAY: _gone,
                                NAMES: _names, DEVICES: _devices}[i.kind](i, a, on, whose)
     runs = on and i.kind == DISCONNECT and i.verdict == ATTACK
-    asks, rows = _asks(i, a, whose)
+    asks, rows = _asks(i, a, plain)
     # A scan makes the own router send such messages; it copies no router and forges nothing.
     notes = [A_SCAN] if i.scan and i.kind == DISCONNECT and i.verdict != ATTACK else []
     if i.lost:
         notes.append(f"We stopped hearing at {_short(i.last, a)}.")
     return {"id": i.id, "kind": i.kind, "verdict": i.verdict, "level": i.level, "on": on,
             "runs": runs, "first": a.epoch(i.first), "last": a.epoch(i.last), "count": i.count,
-            "source": i.source, "title": title, "when": "" if runs else _when(i, a, on),
+            "source": i.source, "band": i.band,
+            "title": title, "when": "" if runs else _when(i, a, on),
             "sheet": sheet, "words": words, "do": do, "asks": asks, "signs": rows,
             "facts": _facts(i, a, on), "notes": notes,
             "mine": i.source if i.kind == SECOND and not i.how and i.source not in a.not_mine
@@ -404,6 +418,8 @@ def _facts(i: Incident, a: Around, on: bool) -> List[List[str]]:
     first = _short(i.first, a)
     out = [["Since", first]] if i.ended is None else [
         ["Began", first], ["Lasted", lasted(i.last - i.first)]]
+    if i.band == "5":
+        out.append(["Band", "5 GHz"])
     if i.kind == DISCONNECT and i.verdict == ATTACK:
         out.append(["Sender", "unknown"])
     if i.kind == DEVICES and i.many <= 1 and a.device(i.source):
@@ -429,7 +445,7 @@ def _proof(checked: Optional[Tuple[float, float, int]], by: str, late: bool, a: 
     if not checked:
         return [["Proof", "asked too late" if late else "none"]]
     at = checked[1]
-    proof = f"scan, {_short(at, a)}" if by == "scan" else "board"
+    proof = f"scan, {_short(at, a)}" if by == "scan" else "stick" if by == "stick" else "board"
     day = stamp(at + a.offset, a.now + a.offset)
     when = _seconds(at + a.offset) if day[:1].isdigit() and ":" in day else day
     return [["Checked", f"{checked[2]} messages, {when}"], ["Proof", proof]]
@@ -471,7 +487,8 @@ def router(rows: Sequence[Any], checked: Optional[Incident], scan_at: Optional[f
     if checked is None and scan_at is not None:
         facts.append(["Proof", f"scan, {_short(scan_at, a)}"])
     else:
-        facts += _proof(checked.checked if checked else None, "board", late, a)
+        facts += _proof(checked.checked if checked else None, "stick" if checked
+                        and checked.band == "5" else "board", late, a)
     notes, name_of = [], a.device(most) if most else ""
     if name_of:
         notes.append(f"Most went to \"{name_of}\". Perhaps it has trouble staying connected: is "
@@ -564,8 +581,26 @@ def wrong_channel(own: int, board: Optional[int]) -> Dict[str, str]:
                    "an attack is not noticed."}
 
 
-def limits(channel: Optional[int]) -> str:
-    where = f"On channel {channel} only" if channel else "On one channel only"
+def far(ear: Any) -> str:
+    """What is watched on 5 GHz (``Ear`` of ``far_ear.py``), in a sentence."""
+    if not ear.on:
+        return ear.said
+    if not ear.learned:
+        return ("On 5 GHz it first listens for 24 hours. Until then what it finds there is a note "
+                "and no alarm.")
+    return f"5 GHz is watched too, on channel {ear.channel}." if ear.channel else \
+        "5 GHz is watched too."
+
+
+def only_5(why: str) -> str:
+    return f"{why} So only 5 GHz is watched."
+
+
+def limits(channel: Optional[int], far: Optional[int] = None) -> str:
+    """``far``: the channel on which the stick listens now."""
+    both = [str(c) for c in (channel, far) if c]
+    where = f"On channel{'s' if len(both) > 1 else ''} {' and '.join(both)} only" if both else \
+        "On one channel only"
     return f"{where}. A slow or careful attack can go unnoticed."
 
 
@@ -574,7 +609,8 @@ def limits(channel: Optional[int]) -> str:
 # --------------------------------------------------------------------------- #
 def event(i: Incident, a: Around) -> Tuple[str, str, str, str]:
     """(kind, level, title, detail) of the line in the history."""
-    whose = a.whose(i.source) if i.source else YOUR_ROUTER
+    whose = (a.whose(i.source) if i.source else YOUR_ROUTER) + (
+        " on 5 GHz" if i.band == "5" else "")
     if i.kind == DISCONNECT:
         why = reasons(i.judged, i.signs)
         return "attack", "bad", title(i), \
@@ -620,7 +656,8 @@ def view(cases: Sequence[dict], router_: Optional[dict], *, others: Mapping[str,
             "cleared": [{"id": i.id, "title": title(i), "level": i.level,
                          "when": f"{_short(i.first, a)}, {lasted(i.last - i.first)}"}
                         for i in cleared[:10]],
-            "today": dict(today), "limits": limits(a.channel) if state == "ok" else "",
+            "today": dict(today), "limits": limits(
+                a.channel, a.far[1] if a.far[0] else None) if state == "ok" else "",
             "can_clear": can_clear,
             "can_scan": any(c["verdict"] == UNCLEAR for c in unsure),
             "scanning": a.scanning}
@@ -632,5 +669,5 @@ def _size(c: Mapping[str, Any]) -> int:
                                              c["signs"]))
 
 
-__all__ = ["Around", "case", "event", "headline", "lasted", "limits", "number", "reasons",
+__all__ = ["Around", "case", "event", "far", "headline", "lasted", "limits", "number", "reasons",
            "router", "signs", "stamp", "title", "view"]

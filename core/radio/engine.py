@@ -375,6 +375,11 @@ class Box:
         later. False while the last one is still on its way."""
         return self._e.look_at_link(done)
 
+    def prove(self) -> None:
+        """Have the stick for 5 GHz hand over the messages of the last seconds (a ``Proof`` line).
+        It does so by itself when somebody sends many disconnect messages."""
+        self._e.far.prove()
+
     def try_again(self) -> None:
         """A person wants the addition on now, although it has just said that it cannot."""
         self._e.forgive()

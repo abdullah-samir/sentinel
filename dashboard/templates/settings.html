@@ -114,6 +114,7 @@
   <form method="post" action="/settings/radio#radio" style="display:flex;flex-direction:column;gap:14px;max-width:520px">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     {{ radio_switch('guard', radio.guard, 'Listen day and night', 'Who is on your Wi-Fi, new devices, attacks, and when the box could not hear. Off: the features that need it say so.') }}
+    {{ radio_switch('far_ear', radio.far_ear, 'Listen on 5 GHz too', 'With a USB stick for 5 GHz, from the moment it is plugged in. It gives way to a scan. Only while the box listens day and night.') }}
     {{ radio_switch('jam', radio.jam, 'Jamming alarm', 'Watches for something that stops the Wi-Fi around the box. At a new place it needs 6 hours to learn what is usual there.') }}
     {{ radio_switch('find_ping', radio.find_ping, 'Find it may ping the device it looks for', 'Ordinary pings, only while somebody looks and only in your own network. Without them a quiet device may not be heard.') }}
     {% set n = radio_messages.count %}

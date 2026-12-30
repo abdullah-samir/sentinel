@@ -44,6 +44,7 @@ class SimFar(FarEar):
         super().__init__(engine)
         self.lab, self.at = lab, lab.steady
         self._owed: Dict[str, float] = {}
+        self._forged = 1700
 
     # --- the job, without a thread
     def _start(self, mono: float) -> None:
@@ -98,9 +99,16 @@ class SimFar(FarEar):
                     r.number = (r.number + 1) % 4096
                     kind = data(r.mac, r.bssid or sim.EVERYBODY, r.number)
                     out.append((r, kind[:1] + b"\x41" + kind[2:]))
-        for mac, to, dbm, rate, _forged in air.kicks_on(channel):
+        for mac, to, dbm, rate, forged in air.kicks_on(channel):
             for _ in range(self._due_now(f"kick {mac} {to}", rate)):
-                out.append((sim.Radio(mac, dbm), sim._frame(0xC0, mac, to, 7, 0) + b"\x07\x00"))
+                # The access point goes on with its own count, somebody else has another one.
+                self._forged = (self._forged + 1) % 4096
+                r = air.radios.get(mac)
+                if r is not None and not forged:
+                    r.number = (r.number + 1) % 4096
+                number = self._forged if forged or r is None else r.number
+                out.append((sim.Radio(mac, dbm),
+                            sim._frame(0xC0, mac, to, number, 0) + b"\x07\x00"))
         for r, frame in out:
             packet = _header(channel, air.strength(r)) + frame
             stay.take(packet, self.at, len(packet), self.lab.time - self.lab.steady + self.at)

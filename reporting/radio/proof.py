@@ -19,7 +19,10 @@ COLUMNS = ["When", "What", "In the name of", "Alarms", "Does it fit your router?
 NOTES = ("An attack is only named when at least two signs do not fit your router.",
          "The board hears one channel from one place. A careful attacker can copy the numbers.",
          "This check was tried only with made-up messages, never with a real attack.")
-LIMITS, COMMON = NOTES[:2], NOTES[2:]      # the same in every report: together.py
+BOTH_EARS = ("The board hears one channel from one place, and so does the stick for 5 GHz. A "
+             "careful attacker can copy the numbers.")
+# The same in every report: together.py.
+LIMITS, COMMON = (*NOTES[:2], BOTH_EARS), NOTES[2:]
 WITH_ADDITION = ("Needs the radio addition on the board: then alarms are checked, also "
                  "between scans.")
 
@@ -34,7 +37,8 @@ def view(data: Mapping[str, Any], run: Mapping[str, Any], extra: Optional[dict] 
             "columns": COLUMNS if cases else [],
             "rows": [_row(c, until) for c in cases],
             "notes": [f"{_count(more, 'more case')} not listed here." if more else "",
-                      *_unchecked(data, rows), *NOTES,
+                      *_unchecked(data, rows), NOTES[0],
+                      BOTH_EARS if verdicts.far(data.get("far")) else NOTES[1], NOTES[2],
                       WITH_ADDITION if why == proof_words.NEEDS_ADDITION else why]}
 
 
@@ -118,6 +122,7 @@ def _gone(case: dict, until: float) -> str:
 def _quiet(data: Mapping[str, Any]) -> str:
     heard, channel = _listened(data)
     own = protocol.channel(data.get("own_channel"))
+    alone = _alone(data)
     if heard <= 0:
         return "Nothing can be said about attacks: the sensor board was not heard."
     if own and channel and own != channel:
@@ -131,12 +136,30 @@ def _quiet(data: Mapping[str, Any]) -> str:
     if devices:
         said += f" {devices:,} came in the name of your own devices. " \
             f"{'It was' if devices == 1 else 'They were'} not checked."
-    return f"{said} The board listened for {_long(heard)}" \
+    return f"{said} The {'stick for 5 GHz' if alone else 'board'} listened for {_long(heard)}" \
         f"{f', on channel {channel} only' if channel else ''}."
 
 
 def _listened(data: Mapping[str, Any]) -> Tuple[float, Optional[int]]:
-    return number(data.get("heard_s"), 0.0), protocol.channel(data.get("channel"))
+    """By the board, or on a box without one by the stick."""
+    alone = _alone(data)
+    return number(data.get("heard_s"), 0.0), alone["channel"] if alone else \
+        protocol.channel(data.get("channel"))
+
+
+def _alone(data: Mapping[str, Any]) -> Optional[dict]:
+    far = verdicts.far(data.get("far"))
+    return far if far and far["alone"] else None
+
+
+def _on_5(data: Mapping[str, Any]) -> str:
+    far = verdicts.far(data.get("far"))
+    if not far or far["alone"]:
+        return ""
+    if far["heard_s"] < 1:
+        return "not listened"
+    return _long(far["heard_s"]) + (f", on channel {far['channel']}" if far["channel"] else "") \
+        + (". It still learns, so nothing there was an alarm" if far["learning"] else "")
 
 
 def _whose(case: dict) -> str:
@@ -152,6 +175,7 @@ def _facts(data: Mapping[str, Any], rows: List[dict]) -> List[tuple]:
     twins = number(data.get("twins"), 0)
     return [("Listened", _long(heard) + (f", on channel {channel}" if channel else "")
              if heard > 0 else "not heard"),
+            ("On 5 GHz", _on_5(data)),
             ("Alarms", f"{sum(r['alarms'] for r in rows):,}"),
             ("Two of yours share a name", _count(twins, "alarm") if twins else ""),
             ("Checked", _checked(data, rows) if rows else ""),
@@ -200,6 +224,8 @@ def _row(case: dict, until: float) -> list:
     what = case["title"]
     if case["kind"] == "second" and case["source"]:
         what += f", address {case['source']}"
+    if case.get("band") == "5":
+        what += ", on 5 GHz"
     odd = [s["short"][:1].lower() + s["short"][1:] for s in case["signs"]
            if s.get("fits") is False]
     fits = "no: " + "; ".join(odd) if odd else \

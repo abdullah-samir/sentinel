@@ -98,6 +98,7 @@ class Lines:
         self.own: FrozenSet[bytes] = frozenset()       # the own access points
         self.known: FrozenSet[bytes] = frozenset()     # devices of the address book, and the box
         self.fast = False                              # does somebody watch?
+        self.wanted = False                            # somebody asks for a proof
         self.channel: Optional[int] = None
         self.frames = 0                                # since the start, never set back
         self.own_at = -1e9                             # when an own access point was heard last
@@ -426,6 +427,8 @@ class Lines:
         if at >= due["roster"]:
             due["roster"] = at + ROSTER_S
             self._say(self._who(at), at)
+        if self.wanted and at - self._proof_at >= PROOF_S:
+            self.wanted, self._proof_due = False, at
         if self._proof_due is not None and at >= self._proof_due:
             self._prove(at)
 

@@ -8,7 +8,9 @@ from dataclasses import replace
 from typing import Optional
 
 from core import deauth
+from core.adapters import NO_EAR
 from core.radio import proof_words as words
+from core.radio.far_ear import Ear
 from core.radio.proof_incidents import (ATTACK, AWAY, DEVICES, DISCONNECT, GONE, NAMES, SECOND,
                                         Incident, Sum)
 from display.model import Job, RadioNow, Running
@@ -133,6 +135,15 @@ def add(show, over) -> None:
     sheet("silent", view(own=router(**normal, a=silent), a=silent, hindrance=SILENT))
     sheet("silent-attack", view(attack(ago=250, ended=None), own=router(**normal, a=silent),
                                 a=silent, hindrance=SILENT))
+    high = replace(here, far=(True, 36, 36))
+    watched = {"on": True, "channel": 36, "learning": False, "heard_s": 50_000,
+               "words": words.far(Ear("5", True, 36, state="on", learned=True))}
+    sheet("5ghz", {**view(own=router(**normal), a=high), "far": watched}, at="end")
+    sheet("5ghz-learns", {**view(own=router(**normal), a=high), "far": {
+        **watched, "learning": True, "words": words.far(Ear("5", True, 36, state="on"))}}, at="end")
+    sheet("5ghz-gone", {**quiet, "far": {
+        **watched, "on": False, "channel": None,
+        "words": words.far(Ear("5", why=NO_EAR["5"], state="none"))}}, at="end")
     first = {k: several[k] for k in ("state", "why", "headline", "level", "at")}
     sheet("first-moment", first)
     sheet("fault", {**first, "state": "error", "headline": "Not working", "level": "warn",

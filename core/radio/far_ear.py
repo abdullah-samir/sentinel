@@ -34,7 +34,7 @@ from core.airsearch import Found
 from core.radio import adapter, files, known, protocol
 from core.radio.adapter import NoAdapter
 from core.radio.far_lines import Lines, raw_macs, words_of
-from core.radio.guard_rules import Listening, epoch, join
+from core.radio.guard_rules import LEARN_S, Listening, epoch, heard, join
 from core.state import LOAN_WAIT, boot_id
 
 log = logging.getLogger("sentinel.radio")
@@ -49,6 +49,7 @@ NOWHERE_S = (60.0, 300.0, 900.0)           # the own network was nowhere on 5 GH
 AFTER_S, BACK_S = 5.0, 900.0               # after a scan; while one runs that has wanted the stick
 SAVE_S = 600.0
 GAPS_SHOWN, GAPS_MAX = 64, 500
+SUM_S = 5.0                                # the gaps are put together again after so long
 START_S = 3.0                              # dumpcap has begun by then, also when nobody sends
 FOUND_MAX = 500                            # access points in one search
 VISIT_S = 0.3                              # on each channel: almost three calls of a router
@@ -75,6 +76,8 @@ class Ear:
     begun: Optional[float] = None          # epoch: when it listened for the first time ever
     guess: str = ""                        # an access point with our name that nobody has confirmed
     frames_s: Optional[int] = None
+    learned: bool = False                  # it has listened for 24 hours in all: before that
+    #                                        nothing on 5 GHz is an alarm
 
     @property
     def said(self) -> str:
@@ -313,6 +316,7 @@ class FarEar:
         self._unheard: Optional[float] = None          # steady: since when the own network is not
         self._stretch = 0                              # of all stays
         self._told: tuple = ()                         # what its list of known devices was made of
+        self._sum: Tuple[tuple, float, tuple, bool] = ((), 0.0, (), False)     # see _in_all
 
     # --- told by the engine --------------------------------------------------------
     def turn(self, mono: float) -> None:
@@ -517,8 +521,24 @@ class FarEar:
                         past.why or ("engine" if past.boot == boot_id() else "pi")})
         return join([*past.gaps, *out])
 
+    def prove(self) -> None:
+        """Hand over the messages of the last seconds: somebody wants to look at them."""
+        stay = self._stay
+        if stay is not None:
+            stay.lines.wanted = True
+
+    def _in_all(self, mono: float) -> Tuple[tuple, bool]:
+        """(the gaps to show, has it listened for a day in all?). Hundreds of gaps are some work
+        and everybody asks once a second, so this is put together every few seconds."""
+        key = self._state, self.listening, self._listening.why, self._begun()
+        if key != self._sum[0] or mono >= self._sum[1]:
+            gaps, begun, now = self.gaps(), self._begun(), self._e.now()
+            self._sum = key, mono + SUM_S, tuple(gaps[-GAPS_SHOWN:]), \
+                begun is not None and heard(gaps, begun, now)[0] >= LEARN_S
+        return self._sum[2:]
+
     def ear(self, gaps: bool = True) -> Ear:
-        """``gaps``: put them together too? That is some work."""
+        """``gaps``: put them together too?"""
         stay, e = self._stay, self._e
         state, why, guess = self._state, self._why, ""
         channel, stretch = None, self._stretch
@@ -527,10 +547,11 @@ class FarEar:
             state = "search" if stay.mode == "search" else "on"
             why = SEARCHES if state == "search" else IS_IT if guess else ""
         since = self._listening.since if not self._listening.why else None
+        shown, learned = self._in_all(e.mono()) if gaps else ((), False)
         return Ear(BAND, self.listening, channel, self.iface,
                    None if since is None else round(epoch(since, e.now(), e.mono()), 1),
-                   tuple(self.gaps()[-GAPS_SHOWN:]) if gaps else (), why, state, stretch, self._begun(), guess,
-                   self._listening.frames_s)
+                   shown, why, state, stretch, self._begun(), guess, self._listening.frames_s,
+                   learned)
 
     # --- memory -------------------------------------------------------------------------------
     def _save(self) -> None:
