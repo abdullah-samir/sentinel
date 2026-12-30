@@ -161,7 +161,7 @@
     events.forEach(function (e) {
       var li = R.make("li"), b = R.make("button", "rd-event");
       b.type = "button"; b.appendChild(R.make("b", "", L.clock(e.at, true)));
-      b.appendChild(R.make("span", "", [L.lasted(e.lasts), words.speed[e.speed] || "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
+      b.appendChild(R.make("span", "", [L.lasted(e.lasts), words.speed[e.speed] || "", e.room ? L.fill(words.room, { room: e.room }) : "", e.lines.length ? L.fill(words.near, { to: e.lines.slice(0, 2).join(", ") }) : ""].filter(Boolean).join(", ")));
       b.addEventListener("click", function () { go(e.at - start - 2); if (!plays) play(); });
       li.appendChild(b); f.events.appendChild(li);
     });

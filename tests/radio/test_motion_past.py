@@ -48,11 +48,26 @@ def test_what_happened_joins_what_belongs_together_and_names_the_lines_that_trem
     moving(past, [40], {"calm": .1})
     newest, first = past.events()
     assert first == {"ago": 30, "lasts": 10, "much": True, "on": False, "speed": "walk",
-                     "lines": ["a", "b", "c"]}
-    assert newest == {"ago": 0, "lasts": 1, "much": False, "on": True, "speed": None, "lines": []}
+                     "lines": ["a", "b", "c"], "room": ""}
+    assert newest == {"ago": 0, "lasts": 1, "much": False, "on": True, "speed": None, "lines": [],
+                      "room": ""}
     for n in range(100):
         moving(past, [100 + 10 * n], {})
     assert len(past.events()) == EVENTS
+
+
+def test_a_movement_has_its_room_when_one_was_named_for_most_of_it():
+    past = Past()
+    for first, rooms in ((0, ["", "", "Lab", "Lab", "Lab"]), (20, ["", "", "Lab", "Lab"]),
+                         (40, ["Lab", "Lab", "Hall", "Hall", "Hall", "Hall"]), (60, [])):
+        for at, room in enumerate(rooms, first):
+            past.second(at, "moving", False, {"a": .9}, room=room)
+    assert [e["room"] for e in past.events()] == ["Hall", "", "Lab"]
+    again = Past()                                                     # after a restart
+    again.restore(["a"], [], [{"at": 5, "lasts": 4, "much": False, "speed": None, "lines": ["a"],
+                               "room": "Lab"}, {"at": 30, "lasts": 4, "much": False,
+                                                "speed": None, "lines": ["a"]}])
+    assert [e["room"] for e in again.events()] == ["", "Lab"]
 
 
 def test_a_movement_does_not_go_on_when_other_lines_were_chosen():

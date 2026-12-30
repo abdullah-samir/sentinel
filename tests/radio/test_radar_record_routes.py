@@ -82,7 +82,7 @@ def test_the_strip_with_what_happened(web):
         "from": NOON, "to": NOON + 600, "slot": 60, "since": NOON, "until": NOON + 600,
         "slots": "sessssssss", "more": False}
     assert got["events"] == [{"at": NOON + 60, "lasts": 30, "much": True, "speed": "walk",
-                              "lines": ["lamp", "router"], "on": False}]
+                              "lines": ["lamp", "router"], "room": "", "on": False}]
 
 
 def test_the_newest_events_first_and_not_all_of_them(web):
