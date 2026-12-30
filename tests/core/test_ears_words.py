@@ -118,12 +118,19 @@ def test_the_steps_of_a_run_say_where_they_were_and_the_better_word_stays():
     run = Run()
     ears_words.note(run, [36, 40], ears_words.SEARCHED)
     assert run.stats["wifi"] == {"bands": {"2.4": "none", "5": "searched"}, "seconds": 0,
-                                 "channels": {"2.4": [], "5": [36, 40]}}
+                                 "channels": {"2.4": [], "5": [36, 40]},
+                                 "each": {"2.4": 0.0, "5": 0.0}}
     ears_words.note(run, [6, 1, 36, 5000], ears_words.LISTENED, 30)
     ears_words.note(run, [6, 149], ears_words.SEARCHED)
     ears_words.note(run, [11], ears_words.LISTENED, 60.4)
     assert run.stats["wifi"] == {"bands": {"2.4": "listened", "5": "listened"}, "seconds": 90,
-                                 "channels": {"2.4": [1, 6, 11], "5": [36, 40, 149]}}
+                                 "channels": {"2.4": [1, 6, 11], "5": [36, 40, 149]},
+                                 # 30 s over four channels (5000 is none, but was counted), 60 on one
+                                 "each": {"2.4": 67.9, "5": 7.5}}
+    assert ears_words.each(run.stats["wifi"]) == {"2.4": 67.9, "5": 7.5}
+    ears_words.note(run, [36], ears_words.LISTENED, 60, {"5": 2.5})
+    assert ears_words.each(run.stats["wifi"]) == {"2.4": 67.9, "5": 10.0}
+    assert ears_words.each({"each": {"5": "x"}}) == ears_words.each(None) == {"2.4": 0, "5": 0}
     assert ears_words.of(run.stats["wifi"]) == run.stats["wifi"]["bands"]
 
 
