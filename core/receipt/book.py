@@ -83,6 +83,7 @@ class Book:
         self.blind = list(line["blind"])
         asked: Counter = Counter()
         before = self.packets
+        full = bool(line["heard"].get("")) or any(not row[1] for row in line["sent"])
         for (address, kind, port, packets, size, card, group, program, for_scan,
              name) in line["sent"]:
             self._cards_counted[card] += packets
@@ -95,7 +96,7 @@ class Book:
         self._seconds[second] = self._seconds.get(second, 0) + self.packets - before
         if self._seconds[second] > self._seconds.get(self._top, 0):
             self._top = second
-        self._answers(second, asked, line["heard"])
+        self._answers(second, asked, line["heard"], full)
 
     def _scan_sent(self, address: str, kind: str, port: int, packets: int, size: int,
                    program: str, name: int, second: int) -> None:
@@ -154,7 +155,10 @@ class Book:
             if entry is not None:
                 entry.others += packets
 
-    def _answers(self, second: int, asked: Counter, heard: Dict[str, int]) -> None:
+    def _answers(self, second: int, asked: Counter, heard: Dict[str, int],
+                 full: bool) -> None:
+        """``full``: the table had no more room, so an answer may be there without its address.
+        A device that seems to say nothing in such a second did not fall silent."""
         for address in {*asked, *heard}:
             if self._places.of(address) != INSIDE:
                 continue
@@ -170,7 +174,7 @@ class Book:
                 entry.heard += came
                 entry.last_heard = second
                 entry.silence = entry.silence or Silence()
-            if entry.silence:
+            if entry.silence and (came or not full):
                 entry.silence.add(second, sent, came)
 
     def _span(self) -> range:

@@ -119,26 +119,24 @@ def test_a_line_that_cannot_be_read_ends_the_counting_not_the_scan(config, witne
     assert record["state"] == "partly" and record["verdict"] == "listened"
 
 
-def test_a_witness_that_is_slow_does_not_hold_the_scan(config, witness, monkeypatch):
+def test_a_witness_that_is_late_gives_no_receipt(config, witness, monkeypatch):
+    """What the scan has started before is not in its group: "nothing was sent" would be wrong."""
     monkeypatch.setattr(run_mod, "WAIT_BEGIN", .1)
-    witness.delay, witness.rows = 5, [sent(A)]
+    witness.delay, witness.rows = 5, [sent(A, group=5)]
     t = time.monotonic()
     r = begin(config)
     assert time.monotonic() - t < .5
-    time.sleep(.1)
     witness.go.set()                                        # now it is ready
-    assert soon(lambda: r._book and r._book.packets)
-    record = r.finish()
-    assert record["state"] == "partly" and "after the scan had begun" in record["why"]
-    assert record["total"]["packets"] == 1
+    assert soon(witness.ended.is_set) and soon(r._done.is_set)      # and was sent away
+    assert r.finish() == {"version": 1, "state": "none", "why": run_mod.TOO_LATE}
 
 
 def test_a_scan_that_is_over_before_the_witness_is_ready(config, witness, monkeypatch):
     monkeypatch.setattr(run_mod, "WAIT_BEGIN", .05)
     witness.delay = 5
-    r = begin(config)
-    threading.Timer(.1, witness.go.set).start()
-    assert r.finish() == {"version": 1, "state": "none", "why": run_mod.TOO_LATE}
+    t = time.monotonic()
+    assert begin(config).finish() == {"version": 1, "state": "none", "why": run_mod.TOO_LATE}
+    assert time.monotonic() - t < .5
 
 
 def test_a_witness_that_does_not_see_the_end(config, witness, monkeypatch):
@@ -191,6 +189,7 @@ def test_what_could_not_be_counted_is_said(config, witness):
     r._missed = 0
     record = r.finish()
     assert record["state"] == "partly" and "1,200 packets were counted without" in record["why"]
+    assert run_mod._packets(1) == "1 packet was"
 
 
 def test_the_clock_is_set_while_a_scan_runs(config, witness, monkeypatch):

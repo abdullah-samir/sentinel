@@ -51,10 +51,9 @@ SystemCallFilter=@system-service bpf
 SystemCallErrorNumber=EPERM
 UMask=0077
 
-# The scan comes first: the kernel does the counting, this only reads the sums once a second.
-Nice=5
-CPUWeight=50
-CPUQuota=50%
+# The kernel does the counting, this only reads the sums once a second. It is not slowed down (no
+# Nice, no smaller quota): the scan waits for it to be ready, and without it has no receipt.
+CPUQuota=100%
 LimitDATA=64M
 LimitNOFILE=128
 LimitCORE=0

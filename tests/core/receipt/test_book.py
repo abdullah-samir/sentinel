@@ -41,6 +41,16 @@ def record(book, **more):
     return r
 
 
+@pytest.mark.parametrize("full, silent", [(False, True), (True, False)])
+def test_when_the_table_was_full_nobody_fell_silent(full, silent):
+    book = new()
+    for second in range(100, 160):
+        book.add(line(second, sent(A, packets=3),
+                      heard={A: 3} if second < 105 else {"": 40} if full else {}))
+    (device,) = record(book)["devices"]
+    assert bool(device["silent"]) is silent
+
+
 def test_every_packet_has_its_place():
     book = new(routers=lambda: {"192.0.3.1"}, modules=[(100.0, "red.recon_nmap")])
     book.add(line(100, sent(A, packets=300), sent(A, "ping", 2, port=0, program="ping"),

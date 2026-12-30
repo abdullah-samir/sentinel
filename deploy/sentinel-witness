@@ -123,7 +123,7 @@ _JUMP, _CALL, _EXIT, _SWAP, _TABLE = 0x05, 0x85, 0x95, 0xdc, 0x18
 (TABLE_FIND, TABLE_SET, PROGRAM_NAME, READ_PACKET, SOCKET_NUMBER, GROUP_OF_PACKET, FULL_SOCKET,
  NOW) = 1, 2, 16, 26, 46, 79, 95, 125
 # What the kernel tells about a packet: where each field lies.
-P_PROTOCOL, P_CARD, P_WIRE_LENGTH, P_PIECES, P_SOCKET = 16, 40, 160, 164, 168
+P_PROTOCOL, P_CAME_FROM, P_CARD, P_WIRE_LENGTH, P_PIECES, P_SOCKET = 16, 36, 40, 160, 164, 168
 SOCKET_FAMILY = 4
 
 
@@ -485,8 +485,11 @@ def _who(p, tables, scan, top):
     p.jump_if(R0, "!=", R1, "whose")
 
     # A packet that no program sent: the kernel asks who has an address, or refuses a connection.
-    # It does so for the scan if the scan has just sent something there.
+    # It does so for the scan if the scan has just sent something there. But a packet that came in
+    # through a card is only passed on (somebody on the hotspot): that is never the scan's.
     p.label("the kernel")
+    p.load(WORD, R1, PACKET, P_CAME_FROM)
+    p.jump_if(R1, "!=", 0, "whose")
     p.table_call(TABLE_FIND, tables.asked, AT_KEY + ADDRESS)
     p.jump_if(R0, "==", 0, "whose")
     p.load(WORD, R1, R0, 0)

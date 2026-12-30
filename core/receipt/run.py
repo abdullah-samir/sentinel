@@ -8,7 +8,8 @@ the scan sends, and hands over one line of JSON a second.
 Two rules stand above everything else here. **It never harms a scan:** nothing raises, nothing
 waits longer than about a second, and without a witness the scan runs as it always did; then the
 record says why there are no numbers. And **it never says more than was counted:** a witness that
-came late or left early gives a receipt that says so.
+left early gives a receipt that says so. One that was not ready in time gives none: what the scan
+has started by then is outside of the group for good, and would count as somebody else's.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ MISSING = "The witness is not installed on this box."
 OFF = "The witness is switched off."
 FORBIDDEN = "The user of this scan may not ask the witness."
 SILENT = "The witness did not answer."
-TOO_LATE = "The scan was over before the witness was ready."
+TOO_LATE = "The witness was not ready in time, and the scan did not wait for it."
 STRANGE = "The witness is from another version of Sentinel. Install it again (deploy/RECEIPT.md)."
 ELSEWHERE = "The scan runs in a network of its own, where the witness does not see it."
 BROKEN = "The receipt could not be written."
@@ -89,7 +90,7 @@ class Receipt:
         self._step = ""
         self._asked = boot_clock()
         self._ended = 0.0                   # when the scan was over
-        self._late = 0.0                    # seconds of the scan before the witness was ready
+        self._late = False                  # the scan has gone on without the witness
         self._complete = False              # the witness has told everything
         self._missed = 0
         self._why = ""                      # why there are no numbers
@@ -119,6 +120,10 @@ class Receipt:
         threading.Thread(target=self._listen, args=(Places(scope, connected), external),
                          daemon=True, name="receipt").start()
         self._ready.wait(max(0.0, self._asked + WAIT_BEGIN - boot_clock()))
+        with self._lock:
+            self._late = not self._ready.is_set() and self._book is None
+        if self._late:
+            self._hang_up()
 
     def _on_event(self, topic: str, payload: Any) -> None:
         """Which module is at work: by the rule of the live page (``running_module`` in
@@ -148,6 +153,8 @@ class Receipt:
 
     def _hello(self, raw: bytes, places: Places, external: bool) -> str:
         """The first line. "" when it counts from now on, else why it does not."""
+        if self._late:
+            return TOO_LATE
         said = json.loads(raw) if raw else {"no": SILENT}
         if said.get("no"):
             return str(said["no"])[:200]
@@ -155,13 +162,12 @@ class Receipt:
             return STRANGE
         if said["network"] != os.readlink("/proc/self/ns/net"):
             return ELSEWHERE
-        start = float(said["ready"])
-        if self._ended:
-            return TOO_LATE
-        if start - self._asked > WAIT_BEGIN:
-            self._late = start - self._asked
-        self._book = Book(places, int(said["group"]), start, routers=routers, sender=Senders(),
-                          modules=self._modules, external=external)
+        book = Book(places, int(said["group"]), float(said["ready"]), routers=routers,
+                    sender=Senders(), modules=self._modules, external=external)
+        with self._lock:                    # either the scan has waited for this, or it has not
+            if self._late:
+                return TOO_LATE
+            self._book = book
         try:
             self._folder = _folder(self._config) if self._shown else None
         except OSError as e:
@@ -184,7 +190,7 @@ class Receipt:
     def _tell(self) -> None:
         """Once a second, for whoever watches: in this process, and in others."""
         now = {"run_id": self._run_id, "at": utcnow_iso(),
-               "state": "partly" if self._late else "ok", **self._book.now()}
+               "state": "ok", **self._book.now()}
         if self._folder is not None:
             try:
                 files.write_json(self._folder / FILE, {**now, "boot": boot_clock()})
@@ -221,7 +227,7 @@ class Receipt:
         if self._folder is not None:
             files.unlink(self._folder / FILE)
         if self._book is None:
-            return nothing(self._why)
+            return nothing(TOO_LATE if self._late else self._why)
         with self._lock:
             problems = self._problems()
             return self._book.record(time.time() - boot_clock(),
@@ -231,17 +237,15 @@ class Receipt:
     def _problems(self) -> List[str]:
         """What was not counted, in sentences."""
         said = []
-        if self._late:
-            said.append(f"The witness was ready {_long(self._late)} after the scan had begun, "
-                        "what was sent before was not counted.")
         if not self._complete:
             said.append(f"The witness stopped after {_long(max(1, self._book.counted_for()))}, "
                         "the rest was not counted.")
         if self._book.lost:
-            said.append(f"{self._book.lost:,} packets were counted without their address: there "
-                        "were too many different ones within a second.")
+            said.append(f"{_packets(self._book.lost)} counted without an address: there were too "
+                        "many different ones.")
         if self._missed:
-            said.append(f"{self._missed:,} packets could not be counted for anybody.")
+            said.append(f"{_packets(self._missed)} seen, but it is not known who sent "
+                        f"{'it' if self._missed == 1 else 'them'}.")
         if self._book.blind:
             said.append(f"Not counted: what left through {', '.join(self._book.blind)[:80]}.")
         return said
@@ -254,6 +258,10 @@ class Receipt:
                     end()
                 except OSError:
                     pass
+
+
+def _packets(n: int) -> str:
+    return f"{n:,} packet{' was' if n == 1 else 's were'}"
 
 
 def _long(seconds: float) -> str:

@@ -21,7 +21,7 @@ clean() {
   systemctl stop $U.socket ${U}few.socket 2>/dev/null; systemctl stop "$U@*" "${U}few@*" "rctrial-*" 2>/dev/null
   rm -f $UNITS/$U.socket "$UNITS/$U@.service" $UNITS/${U}few.socket "$UNITS/${U}few@.service"; systemctl daemon-reload
   [ -z "$SLEEP" ] || kill "$SLEEP" 2>/dev/null
-  ip netns del $BOX 2>/dev/null; ip netns del $GUEST 2>/dev/null
+  ip netns del $BOX 2>/dev/null; ip netns del $GUEST 2>/dev/null; ip netns del rcinner 2>/dev/null
   rm -rf $PLACE "$MEMORY" /run/$U.sock /run/${U}few.sock; true
 }
 trap clean EXIT; clean; set -e
@@ -55,7 +55,7 @@ systemctl daemon-reload; since=$(date '+%Y-%m-%d %H:%M:%S'); systemctl start $U.
 
 # --- the parts. Each is a service of its own in the network of the box, as the dashboard is one.
 set +e; failed=0
-for part in ${@:-rates who odd trouble groups cost run tryout six}; do
+for part in ${@:-start rates who odd trouble groups cost run tryout six}; do
   echo "=== $part"; case $part in run|tryout) user="User=$WHO";; *) user=User=root;; esac
   systemd-run --quiet --pipe --wait --collect --unit=rctrial-$part -p NetworkNamespacePath=/run/netns/$BOX \
     -p WorkingDirectory=$CODE -p $user -E PYTHONPATH=$CODE -E PYTHONDONTWRITEBYTECODE=1 -E SENTINEL_WITNESS_SOCKET=/run/$U.sock \

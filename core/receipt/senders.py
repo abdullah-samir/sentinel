@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict, Tuple
 
 GROUPS = Path("/sys/fs/cgroup")
-SYSTEM = ("system", "The system itself")
+SYSTEM = ("system", "The system itself, and what it passed on for others")
 GONE = ("gone", "Programs that have ended since")
 PERSON = ("person", "Somebody signed in on the box")
 

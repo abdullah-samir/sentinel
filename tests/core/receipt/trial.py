@@ -1,6 +1,7 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """The parts of trial.sh: scans in a closed network, and what their receipts have to say.
 
+    start    is the witness ready in time, also when the box has a lot to do?
     rates    nmap at 300, 3,000 and 12,000 packets a second, against the other end of the cable
     who      the scan's own packets, its threads, nmap through sudo, short programs, the kernel's
              packets for it; and others that send at the same time
@@ -122,6 +123,27 @@ def same(record: dict, other_end: int, what: str) -> None:
 
 
 # ------------------------------------------------------------------------------------------------
+def start() -> None:
+    for busy in (0, 4):
+        others = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(busy)]
+        waited, late = [], 0
+        for _ in range(12):
+            r = begin()
+            nmap("-sS", "-Pn", "-p", "1-50", "--max-retries", "0", "192.168.77.20")
+            record = r.finish()
+            waited.append(r.waited)
+            if record["state"] == "none":
+                late += 1
+            elif record["kinds"]["knock"] != 50:
+                check("a receipt that has all of nmap's packets", False, record["kinds"])
+        for p in others:
+            p.kill()
+            p.wait()
+        check(f"{busy} other programs at full speed: a whole receipt, or none", max(waited) < 1.5,
+              f"{12 - late} of 12 receipts; waited {min(waited):.2f} to {max(waited):.2f} s, "
+              f"in the middle {sorted(waited)[6]:.2f}")
+
+
 def rates() -> None:
     for rate in (300, 3000, 12000):
         before = got()
@@ -293,6 +315,29 @@ def odd() -> None:
     check("the rest is counted without an address, and it says so", record["state"] == "partly"
           and 0 < record["lost"] < 6000 and record["total"]["packets"] >= 6000,
           f"{record['lost']:,} without an address. {record['why']}")
+
+    # Somebody behind the box, as on its hotspot, talks to the device that is being scanned.
+    inner = ("ip", "netns", "exec", "rcinner")
+    for argv in (("ip", "netns", "add", "rcinner"),
+                 ("ip", "link", "add", "spot0", "type", "veth", "peer", "name", "eth0", "netns", "rcinner"),
+                 ("ip", "addr", "add", "192.168.79.1/24", "dev", "spot0"), ("ip", "link", "set", "spot0", "up"),
+                 (*inner, "ip", "addr", "add", "192.168.79.2/24", "dev", "eth0"),
+                 (*inner, "ip", "link", "set", "eth0", "up"),
+                 (*inner, "ip", "route", "add", "default", "via", "192.168.79.1"),
+                 ("sysctl", "-q", "-w", "net.ipv4.ip_forward=1")):
+        sh(*argv)
+    r = begin()
+    udp("192.168.77.20", 50)
+    before = got()
+    sh(*inner, sys.executable, "-c", "import socket\ns = socket.socket(2, 2)\n"
+       "for i in range(40): s.sendto(b'x', ('192.168.77.20', 9999))")
+    time.sleep(.2)
+    passed = got() - before
+    record = r.finish()
+    d = {x["ip"]: x for x in record["devices"]}["192.168.77.20"]
+    check("40 packets that the box only passed on are not the scan's", passed >= 40
+          and d["kinds"]["udp"] == 50 and d["others"] >= 40, (passed, d["kinds"], d["others"]))
+    sh("ip", "netns", "del", "rcinner")
 
     r = begin()
     time.sleep(1.2)

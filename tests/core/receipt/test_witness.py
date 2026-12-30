@@ -186,6 +186,13 @@ def test_what_the_kernel_sends_for_the_scan(kernel, later, its):
     assert kernel.rows()[1][8] == 0
 
 
+def test_what_the_box_only_passes_on_is_never_the_scans(kernel):
+    """Somebody on the hotspot talks to a device that is being scanned."""
+    kernel.asks(Packet(ip4(BOX, A, 6, tcp(80, 2)), 0x0800))
+    kernel.out(Packet(HEAD + ip4("192.0.3.9", A, 6, tcp(80, 2)), 0x0800, came_from=3))
+    assert kernel.rows()[0][8] == 0
+
+
 def test_a_refused_connection_after_nmap_knocked_through_a_packet_socket(kernel):
     kernel.out(scans(HEAD + ip4(BOX, A, 6, tcp(80, 2)), family=17))
     kernel.out(Packet(HEAD + ip4(BOX, A, 6, tcp(80, 4)), 0x0800, group=TOP))

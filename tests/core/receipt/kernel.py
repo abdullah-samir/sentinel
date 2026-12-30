@@ -27,9 +27,9 @@ class Packet:
     """What the kernel knows about a packet beside its bytes."""
 
     def __init__(self, data: bytes, protocol: int, *, card=2, pieces=0, group=0, cookie=0,
-                 family=None) -> None:
+                 family=None, came_from=0) -> None:
         self.data, self.group, self.cookie, self.family = data, group, cookie, family
-        self.fields = {16: socket.htons(protocol), 40: card, 160: len(data), 164: pieces}
+        self.fields = {16: socket.htons(protocol), 36: came_from, 40: card, 160: len(data), 164: pieces}
 
 
 class Machine:
