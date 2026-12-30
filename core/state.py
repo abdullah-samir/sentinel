@@ -465,9 +465,8 @@ def interface_safety_check(iface: str, run_id: Optional[str] = None,
     lent = _lent(reg, iface)
     if lent and lent_is_free:
         return (True, "")
-    if lent and wait > 0:
-        reg.want(iface)                    # the ear for 5 GHz goes on during a scan until then
     while lent and wait > 0:
+        reg.want(iface)                    # again and again: the next feature may have it by now
         sleep(0.5)
         wait -= 0.5
         lent = _lent(reg, iface)
