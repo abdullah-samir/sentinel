@@ -265,6 +265,15 @@ def test_a_chip_that_never_loads_is_given_up_and_put_back(pi):
     assert pi.as_before()
 
 
+def test_who_hangs_up_while_the_chip_fails_does_not_wait_for_all_the_tries(pi):
+    pi.trouble["firmware"] = 100
+    radar = Radar(pi)
+    radar.line.shutdown(socket.SHUT_WR)
+    radar.until("again")
+    radar.thread.join(10)
+    assert pi.did().count("modprobe brcmfmac") <= 2 and pi.as_before()
+
+
 def test_a_chip_that_needs_a_second_try_to_come_back_gets_it(pi):
     radar = Radar(pi)
     radar.until("ready")

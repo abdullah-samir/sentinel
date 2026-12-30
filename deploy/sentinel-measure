@@ -623,6 +623,8 @@ class Measuring:
             if tries > TRIES:
                 raise NoMeasuring(why)
             self.say({"again": tries, "why": why})
+            if select.select([self.line], [], [], 0)[0]:     # it has hung up meanwhile: a scan
+                return                                       # may be waiting for the chip
 
     def listen(self, took):
         try:
