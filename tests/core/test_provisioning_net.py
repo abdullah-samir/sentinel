@@ -74,6 +74,7 @@ def test_build_ap_profile_args_pins_everything():
     assert val("wifi-sec.key-mgmt") == "wpa-psk"
     assert val("wifi-sec.psk") == "a-strong-psk-123"      # arg, never shell-interpolated
     assert val("wifi-sec.pmf") == "disable"
+    assert "802-11-wireless.channel" not in m
     assert val("802-11-wireless.hidden") == "no"
     assert val("connection.autoconnect") == "no"
 

@@ -317,3 +317,38 @@ def test_moving_the_switch_on_the_page_moves_it(tmp_path, monkeypatch, on, was):
         form["mgmt_ap_enabled_was"] = was and _was(c.get("/settings").text)
     c.post("/settings/mgmt_ap", data=form)
     assert M.load_mgmt_ap(cfg)["mgmt_ap_enabled"] is on
+
+
+# ── the band ────────────────────────────────────────────────────────────────────
+def test_the_band_is_a_setting_with_2_4_ghz_as_it_ships(tmp_path, monkeypatch):
+    info = {"wlan1": {**IFACE_OK["wlan1"], "five": False}, "wlan2": {
+        **IFACE_OK["wlan1"], "five": True}}
+    monkeypatch.setattr(app_mod.interfaces_mod, "mgmt_ap_interface_choices",
+                        lambda *a, **k: [{"iface": n, "mac": "", "usb_path": "", "note": "",
+                                          "selectable": True, "five": i["five"]}
+                                         for n, i in info.items()])
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch, iface_info=info)
+    c = TestClient(app)
+    login(c)
+    page = c.get("/settings").text
+    assert '<option value="2.4" selected>' in page and "wlan2 can do 5 GHz now." in page
+    form = _valid_form(_csrf(c), mgmt_ap_band="5", mgmt_ap_enabled="1", mgmt_ap_enabled_was="0")
+    r = c.post("/settings/mgmt_ap", data=form, follow_redirects=False)
+    assert "msg=mgmtwarn" in r.headers["location"]
+    assert M.load_mgmt_ap(cfg)["mgmt_ap_band"] == "5"
+    page = c.get("/settings").text
+    assert '<option value="5" selected>' in page
+    assert "<b>wlan1 may not, so the hotspot is on 2.4 GHz.</b>" in page
+    r = c.post("/settings/mgmt_ap", data={**form, "mgmt_ap_ifname": "wlan2"},
+               follow_redirects=False)
+    assert "msg=mgmtsaved" in r.headers["location"]
+    assert "so the hotspot is on 2.4 GHz.</b>" not in c.get("/settings").text
+
+
+def test_an_older_page_without_the_band_keeps_it(tmp_path, monkeypatch):
+    cfg, app = make_env(tmp_path, monkeypatch=monkeypatch)
+    c = TestClient(app)
+    login(c)
+    c.post("/settings/mgmt_ap", data=_valid_form(_csrf(c), mgmt_ap_band="5"))
+    c.post("/settings/mgmt_ap", data=_valid_form(_csrf(c)))
+    assert M.load_mgmt_ap(cfg)["mgmt_ap_band"] == "5"

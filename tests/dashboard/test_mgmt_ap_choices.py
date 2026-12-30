@@ -93,3 +93,11 @@ def test_uplink_and_ssh_protected(host, monkeypatch):
     assert rows["wlan1"]["selectable"] is False and rows["wlan1"]["unsafe"] is True
     # wlan2 still fine
     assert rows["wlan2"]["selectable"] is True
+
+
+def test_each_says_whether_it_may_be_on_5_ghz_now(host):
+    info = {"wlan1": {"ap_capable": True, "five": False}, "wlan2": {
+        "ap_capable": True, "five": True}}
+    rows = _by(I.mgmt_ap_interface_choices(None, FakeReg(), iface_info=info))
+    assert {n: r["five"] for n, r in rows.items()} == {
+        "wlan0": False, "wlan1": False, "wlan2": True}

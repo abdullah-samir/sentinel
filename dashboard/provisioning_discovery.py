@@ -17,6 +17,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from core import adapters as adapters_mod
 from core import mgmt_ap as mgmt_mod
 from core import provisioning as prov_mod
 from core import provisioning_iface as iface_mod
@@ -52,6 +53,7 @@ def ap_capable_interfaces(config=None) -> dict:
     Wi-Fi device NM knows. Read-only. Reserved-reason combines the interface registry
     and the self-link guard (default-route / SSH) so the UI can warn before a risky
     pick. ``mac`` is the permanent one that a save pins the choice to ("" if unknown).
+    ``five``: it may open a hotspot on 5 GHz now.
     Empty dict on any failure."""
     info: dict = {}
     devs: list[tuple[str, str]] = []
@@ -89,7 +91,8 @@ def ap_capable_interfaces(config=None) -> dict:
         info[dev] = {"exists": True, "ap_capable": ap_capable,
                      "reserved_reason": reason, "state": state,
                      "mac": known.get("mac", ""), "driver": known.get("driver", ""),
-                     "usb": bool(known.get("usb")), "path": known.get("path", "")}
+                     "usb": bool(known.get("usb")), "path": known.get("path", ""),
+                     "five": adapters_mod.hotspot_channel(dev) > 0}
     return info
 
 

@@ -15,7 +15,7 @@
   'provwarn':'Provisioning settings saved (with a warning — see the interface note).',
   'provinvalid':'Provisioning settings invalid — not saved. Check the interface and the subnet, and use a password of 12–63 characters that is not only digits, a common word or a simple pattern.',
   'mgmtsaved':'Management hotspot settings saved.',
-  'mgmtwarn':'Management hotspot settings saved (with a warning — see the interface note).',
+  'mgmtwarn':'Management hotspot settings saved (with a warning — see the notes at the interface and the band).',
   'mgmtinvalid':'Management hotspot settings invalid — not saved. Check the dedicated interface and the subnet, and use a password of 12–63 characters that is not only digits, a common word or a simple pattern.',
   'mgmtforward':'Management hotspot settings not saved. sentinel-mgmt-proxy.socket did not listen on the new hotspot address, so the dashboard could not have been opened there. First ' ~ how_to_offer ~ '. Then change the address here again.',
   'termpwchanged':'Terminal password set.','badtermcurrent':'Current terminal password is incorrect.',
@@ -299,6 +299,16 @@
     {% if not mgmt_selectable %}
       <p class="muted" style="font-size:12px">No free AP-capable Wi-Fi adapter is available right now (every one is the uplink/SSH interface or busy). Plug in a spare USB dongle, or free the onboard chip, and reload.</p>
     {% endif %}
+
+    {% set five = mgmt_ifaces | selectattr('five') | map(attribute='iface') | list %}
+    <label>Band
+      <select name="mgmt_ap_band" {{ 'disabled' if moff }}>
+        <option value="2.4" {{ 'selected' if mgmt.mgmt_ap_band != '5' }}>2.4 GHz: every device finds it</option>
+        <option value="5" {{ 'selected' if mgmt.mgmt_ap_band == '5' }}>5 GHz: faster, but it reaches less far</option>
+      </select>
+      <span class="muted" style="font-size:12px">On 5 GHz it uses a channel from 36 to 48, which many countries allow only indoors. Devices without 5 GHz do not find it there. If it does not start on 5 GHz, it comes up on 2.4 GHz.
+        {% if five %}{{ five | join(' and ') }} can do 5 GHz now.{% else %}No adapter here may open a hotspot on 5 GHz now.{% endif %}
+        {% if mgmt.mgmt_ap_band == '5' and pick.mgmt and pick.mgmt not in five %}<b>{{ pick.mgmt }} may not, so the hotspot is on 2.4 GHz.</b>{% endif %}</span></label>
 
     <label>Hotspot name (SSID)
       <input type="text" name="mgmt_ap_ssid" value="{{ mgmt.mgmt_ap_ssid }}" maxlength="32" {{ 'disabled' if moff }}></label>
