@@ -240,6 +240,7 @@ Everything lasting is in `data/state/radio/`, readable only for the user of Sent
 | `radar/`, `moving.json` | the radar's days, and in `saved/` the time spans that you saved; a note while days get the right time, after the clock was wrong | no |
 | `learned/`, `motion-on.json` | what the radar has learned about the waves of your devices; whether it goes on after a restart | no |
 | `points.json` | the access points of your own network | no |
+| `outposts.json` | the extra ears of the radar: room, address, and the key of each | yes |
 | `notices.json` | which messages wait or were sent | no |
 | `events.jsonl`, `diary.jsonl` | what happened, and when the box really listened | no |
 | `fault.json` | why the radio addition was switched off | no |
