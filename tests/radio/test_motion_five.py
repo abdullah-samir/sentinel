@@ -13,8 +13,9 @@ from core.radio.motion_sure import NO_FIVE
 from core.radio.part_motion import MotionPart
 from tests.radio import simboard as sim, simwaves
 from tests.radio.helpers import Lab
-from tests.radio.simfive import CHANNEL, HIGH, Radio, both
+from tests.radio.simfive import CHANNEL, HIGH, Radio, SimMeasurer, both
 from tests.radio.simsignals import answer, line, real
+from tests.radio.test_motion_stays import again
 
 
 def lab_(root, *, there=True, **more) -> Lab:
@@ -199,6 +200,22 @@ def test_however_the_radar_ends_the_chip_goes_back(lab, end):
     part = lab.engine.parts["motion"]
     lab.ask("motion", "off") if end == "off" else getattr(part, end)()
     assert lab.five.wanted == [CHANNEL, None]
+
+
+@pytest.mark.parametrize("power", [False, True])
+def test_after_a_restart_of_the_program_or_the_box_both_ears_go_on(lab, power):
+    keys = {x.name: k for k, x in lines(lab).items() if x.band == "5"}
+    lab.run(90)
+    if power:
+        lab.five = SimMeasurer(lab)                          # nothing could say goodbye
+        lab.five.there, lab.five.radios[sim.CAMERA] = True, Radio(20, -60)
+    again(lab, power=power)
+    lab.signals.says = calm
+    lab.run(60)
+    v = view(lab)
+    assert v["now"] not in ("off", "paused") and lab.five.wanted[-1] == CHANNEL
+    assert {"camera", sim.OWN_NAME} <= on(lab, "5") and "lamp" in on(lab, "2.4")
+    assert {x.name: k for k, x in lines(lab).items() if x.band == "5"} == keys, "the same places"
 
 
 # --- which bands count ----------------------------------------------------------------------------------
