@@ -114,7 +114,7 @@ def _outside(r: Receipt, label: Callable[[str], str]) -> Optional[dict]:
     more = r.places_more
     return {"title": "What went somewhere else" if r.single else "What left the network",
             "rows": [_place(p, label) for p in r.places],
-            "more": f"{many(more, 'more address', 'more addresses')} "
+            "more": f"{many(more, 'more row', 'more rows')} "
                     f"{'is' if more == 1 else 'are'} not listed." if more else "",
             "note": words.EXTERNAL if any(p.allowed for p in r.places) else "",
             "warn": r.unexplained > 0}

@@ -21,9 +21,9 @@ NO_BLAME = ("That a device fell silent while it was asked does not show why. It 
             "sleep or out of range, it may protect itself against scans, or the Wi-Fi was bad for "
             "a moment.")
 OWN = "This is not part of the scan. It is listed so that nothing stays hidden."
-LOOKUPS = ("Questions for names (DNS) turn an address into a name and back. They go to the name "
-           "server of your network, which may ask others. Questions for the way to the router are "
-           "counted with them.")
+LOOKUPS = ("Questions for names (DNS) turn an address into a name and back. These went to a name "
+           "server outside the network that the scan was allowed in, perhaps on the internet. "
+           "Questions for the way to the router are counted with them.")
 EXTERNAL = ("Switched on for this scan: checks that ask other companies on the internet. What they "
             "have sent is marked in the column Why.")
 CLOSE = 50                                          # packets; or one in a hundred
@@ -63,8 +63,9 @@ def _sent(r: Receipt) -> str:
     """"167,830 packets, nearly all of them to 18 devices"."""
     said, asked = many(r.packets, "packet"), many(r.asked, "device")
     if not r.asked:
-        return f"{said} to {many(r.empty, 'address', 'addresses')}, and nobody answered" \
-            if r.empty else said
+        empty = f"{many(r.empty, 'address', 'addresses')} where nobody answered"
+        return said if not r.empty else f"{said} to {empty}" if r.to_empty >= r.packets else \
+            f"{said}, {r.to_empty:,} of them to {empty}"
     if r.to_devices >= r.packets:
         return f"{said} to {asked}"
     if r.to_devices >= .95 * r.packets:
@@ -76,8 +77,8 @@ def _left(r: Receipt) -> str:
     """Whether something left the network it was allowed in, or went to another device than the
     ones it was allowed to scan."""
     if r.verdict == "outside":
-        places = len(r.places) + r.places_more
-        to = f", to {many(places, 'address', 'addresses')}" if places else ""
+        to = f", to {'at least ' if r.places_more else ''}" \
+             f"{many(r.addresses, 'address', 'addresses')}" if r.places else ""
         said = f"{many(r.outside, 'packet')} went somewhere else{to}" if r.single else \
             f"{many(r.outside, 'packet')} left the network it was allowed in{to}"
         return said if r.unexplained else \
@@ -150,8 +151,9 @@ def cards(r: Receipt) -> List[Tuple[str, bool]]:
             out.append((f"{said} The two agree: they do not begin and end in the same moment.",
                         False))
         else:
-            out.append((f"{said} That is {apart:,} apart, more than it should be. This receipt "
-                        "may not hold everything.", True))
+            what = "This receipt may not hold everything." if own > ours else \
+                "Some of the packets may have been dropped before the card could send them."
+            out.append((f"{said} That is {apart:,} apart, more than it should be. {what}", True))
     return out
 
 

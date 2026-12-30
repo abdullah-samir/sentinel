@@ -113,6 +113,12 @@ class Receipt:
         return len(self.devices) + self.more
 
     @property
+    def addresses(self) -> int:
+        """How many different ones the rows of what lies outside have: an address has a row for
+        each port and program."""
+        return len({p.address for p in self.places})
+
+    @property
     def unexplained(self) -> int:
         """Packets outside that no option of the scan accounts for."""
         return max(0, self.outside - sum(p.packets for p in self.places if p.allowed))
