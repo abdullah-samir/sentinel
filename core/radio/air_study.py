@@ -9,7 +9,8 @@ low priority, so that ten minutes of air never hold up the board, the dashboard 
 
 The parts: how busy each place was (here), what was there from when to when (``air_names``), what
 changed (``air_changes``), what came back regularly (``air_repeats``), and who used the air, if the
-USB adapter listened as well. The words are in ``air_story``.
+USB adapter listened as well. The words are in ``air_story``. A recording of 5 GHz is another
+thing and has a study of its own (``air_five_study``).
 
 A study must rather say nothing than something that is not there. How often it errs was measured
 with invented air: ``tests/radio/test_air_study.py``.
@@ -26,7 +27,8 @@ from statistics import fmean, pvariance
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from core.radio import air_changes, air_names, air_range, air_record, air_repeats, air_story
+from core.radio import air_changes, air_five_study, air_names, air_range, air_record, \
+    air_repeats, air_story
 from core.radio.air_looks import Looks
 from core.radio.air_rules import OWN_MUCH
 
@@ -39,6 +41,8 @@ _REPO = Path(__file__).resolve().parents[2]
 
 
 def study(recording: Dict[str, Any]) -> Dict[str, Any]:
+    if recording.get("band") == "5":
+        return air_five_study.study(recording)
     looks = Looks(recording)
     names, full = air_names.timeline(recording, looks)
     repeats = [{"lo": 2400 + r.lo, "hi": 2400 + r.hi, "every_s": round(r.every, 2), "met": r.met,
@@ -136,7 +140,12 @@ def _air(air: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 # --------------------------------------------------------------------------- two recordings
 def compare(first: Dict[str, Any], second: Dict[str, Any]) -> Dict[str, Any]:
     """Before and after: where is it busier or calmer now? Two recordings of the same evening
-    are never alike, so only what differs far more than each differs in itself is ``clear``."""
+    are never alike, so only what differs far more than each differs in itself is ``clear``. Two of
+    different bands cannot be compared: ``ValueError``."""
+    if first.get("band", "2.4") != second.get("band", "2.4"):
+        raise ValueError("two bands")
+    if first.get("band") == "5":
+        return air_five_study.compare(first, second)
     a, b = Looks(first), Looks(second)
     both = [n for n in a.heard if n in b.heard]
 

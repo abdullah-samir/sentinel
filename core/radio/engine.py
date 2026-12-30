@@ -1261,7 +1261,8 @@ class Engine:
         return self.job(f"adapter {key}", lambda: self._borrow(key, work, channel), done)
 
     def _borrow(self, key: str, work: Callable[[str], Any], channel: Optional[int]) -> Any:
-        title = self.parts[key].title if key in self.parts else "Radio"
+        part = self.parts.get(key.partition("-")[0])   # "air-5": a second one for the same part
+        title = part.title if part else "Radio"
         try:
             return adapter.borrow(self.config, key, title, work, channel)
         except NoAdapter:

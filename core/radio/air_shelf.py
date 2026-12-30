@@ -13,9 +13,10 @@ import errno
 import logging
 import os
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
-from core.radio import air_record, air_study, air_words, protocol
+from core.radio import air_five_words, air_record, air_study, air_words, protocol
+from core.radio.air_five_record import Tape
 from core.radio.air_record import Recorder
 from core.radio.parts import Answer
 
@@ -29,7 +30,7 @@ FEWEST = 5                                 # looks that are worth keeping
 class Shelf:
     def __init__(self, box) -> None:
         self.box = box
-        self.tape: Optional[Recorder] = None           # what is being recorded now
+        self.tape: Union[Recorder, Tape, None] = None  # what is being recorded now
         self.items: List[Dict[str, Any]] = []          # the newest first
         self._read = False                             # is the list from the disk there?
         self._unsaved: Dict[str, dict] = {}            # id -> contents
@@ -42,7 +43,8 @@ class Shelf:
             return air_words.recording_already(self.tape.left(mono))
         if type(minutes) is not int or minutes not in MINUTES \
                 or not isinstance(args.get("adapter", False), bool) \
-                or not isinstance(args.get("name") or "", str):
+                or not isinstance(args.get("name") or "", str) \
+                or args.get("band", "2.4") not in ("2.4", "5"):
             return air_words.DAMAGED
         channel = args.get("channel")
         if channel is not None and (type(channel) is not int or not 1 <= channel <= 13):
@@ -55,13 +57,17 @@ class Shelf:
             return ""
         return air_words.NOT_SAVED["disk"] if disk.f_bavail * disk.f_frsize < ROOM else ""
 
-    def begin(self, args: dict, by: str, own_channel: Optional[int]) -> Recorder:
+    def begin(self, args: dict, by: str, own_channel: Optional[int]) -> Union[Recorder, Tape]:
         """:meth:`refuses` has found nothing against it."""
         now, mono, minutes = self.box.now(), self.box.mono(), args["minutes"]
-        channel = (args.get("channel") or own_channel) if args.get("adapter") else None
-        self.tape = Recorder(air_record.new_id(now), now, mono, most=60.0 * minutes or None,
-                             name=protocol.text(args.get("name"), air_record.NAME_MAX),
-                             own_channel=own_channel, by=protocol.text(by, 40), channel=channel)
+        common = {"most": 60.0 * minutes or None, "own_channel": own_channel,
+                  "name": protocol.text(args.get("name"), air_record.NAME_MAX),
+                  "by": protocol.text(by, 40)}
+        if args.get("band") == "5":
+            self.tape = Tape(air_record.new_id(now), now, mono, **common)
+        else:
+            channel = (args.get("channel") or own_channel) if args.get("adapter") else None
+            self.tape = Recorder(air_record.new_id(now), now, mono, channel=channel, **common)
         return self.tape
 
     def finish(self, note: str = "", air: Optional[dict] = None) -> None:
@@ -72,9 +78,11 @@ class Shelf:
         self.items = [{
             "id": tape.id, "name": tape.name, "at": contents["at"],
             "seconds": round(contents["seconds"]), "state": "studying", "line": "",
-            "level": "none", "adapter": air is not None, "bytes": 0}, *self.items]
+            "level": "none", "adapter": air is not None, "band": tape.band, "bytes": 0},
+            *self.items]
         if len(tape.rows) < FEWEST:
-            self._spoil(tape.id, " ".join(filter(None, (air_words.NOTHING_HEARD, note))))
+            nothing = (air_five_words if tape.band == "5" else air_words).NOTHING_HEARD
+            self._spoil(tape.id, " ".join(filter(None, (nothing, note))))
         else:
             self._unsaved[tape.id] = contents
 
@@ -174,7 +182,7 @@ class Shelf:
         return {"recordings": self.items, "recording": None if tape is None else {
             "id": tape.id, "since": round(tape.at, 1), "seconds": round(mono - tape.begun),
             "until": None if tape.until is None else round(tape.until),
-            "adapter": tape.channel is not None, "channel": tape.channel, "by": tape.by}}
+            "band": tape.band, "adapter": tape.channel is not None, "channel": tape.channel, "by": tape.by}}
 
 
 def _all(config) -> List[Dict[str, Any]]:
