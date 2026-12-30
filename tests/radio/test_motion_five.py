@@ -230,6 +230,7 @@ def test_the_switch(lab):
     lab.run(14)
     assert {x.band for x in lines(lab).values()} == {"5"} and view(lab)["now"] != "paused"
     assert not lab.board.waves_until > lab.board.now, "the board measures for nobody"
+    assert "Sensor board" not in view(lab)["helping"]
     assert settings.load(lab.config).radar_bands == "5"
     lab.ask("motion", "bands", of="both")
     lab.run(20)

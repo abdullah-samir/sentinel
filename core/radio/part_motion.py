@@ -1353,13 +1353,13 @@ class MotionPart(Part):
 
     def _helping(self, run: _Run, pinging: bool) -> List[str]:
         """Who helps now, in words that can stand on the page."""
-        book = self.box.known()
+        book, low = self.box.known(), run.bands != "5"             # these two hear 2.4 GHz only
         return [name for name, helps in (
-            ("Sensor board", not self.missing(addition=True)),
+            ("Sensor board", low and not self.missing(addition=True)),
             ("Pi's Wi-Fi", pinging),
             ("Built-in Wi-Fi on 5 GHz", self.five.hears),
             ("USB adapter", run.ear.helps),
-            ("Two small radios", run.at - run.air.looked < 90),
+            ("Two small radios", low and run.at - run.air.looked < 90),
             ("Address book", any(book.by_key(x.ident) for x in run.lines.all.values())),
             ("Phone compass", run.dots.helps(run.at))) if helps]
 

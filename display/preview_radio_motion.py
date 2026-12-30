@@ -201,7 +201,7 @@ STATES = {
                      map=only(6), found=8, using=6),
              pulse("still", 40, 200)),
     "bands": (running("still", bands={"of": "both", "five": {"there": True},
-                                      "lines": {"2.4": 6, "5": 3}}), pulse("still", 40, moved=95)),
+                                      "lines": {"2.4": 5, "5": 3}}), pulse("still", 40, moved=95)),
     "chosen": (running("still", watch=watch([1, 2, 3], 3, chosen=3, only=True,
                                             quiet="Quiet on 2 of the 3 lines you watch"),
                        map=only(3), found=8, using=2),
