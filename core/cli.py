@@ -8,6 +8,7 @@ Subcommands:
                           [--profile max]     how deep (default: as on the scan page)
   sentinel stop                               end the scan that is running, wherever it began
   sentinel report <run_id|latest>             render a report (HTML/PDF/Markdown)
+  sentinel repairs [check ID]                 what to repair first; prove that it worked
   sentinel feeds [--update]                   age of the CVE, IDS, template and maker data
   sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
   sentinel tools [--check] [--update NAME|all]   the installed tools, their versions and updates
@@ -322,7 +323,31 @@ def cmd_run(args) -> int:
     return 128 + ending.signals[0] if ending.signals else code
 
 
-def _scan(args, config: Config, target: str, options, should_stop) -> int:
+def cmd_repairs(args) -> int:
+    """What to repair first, or a check of one repair (exit status: dashboard/repairs_cli.py)."""
+    from dashboard import repairs_cli
+
+    config = _config()
+    if args.verb is None:
+        return repairs_cli.show(config, every=args.all)
+    if not args.id:
+        print("error: which one? `sentinel repairs` lists them with their ids", file=sys.stderr)
+        return 2
+
+    with _Ending(config) as ending:
+        def scan(run_config, workflow, target, options, run_id) -> int:
+            run = SimpleNamespace(workflow=workflow, i_am_authorized=False)
+            return _scan(run, run_config, target, options, ending.cause, run_id)
+        try:
+            code = repairs_cli.run_check(config, args.id, scan)
+        except KeyboardInterrupt:
+            if not ending.signals:
+                raise
+    return 128 + ending.signals[0] if ending.signals else code
+
+
+def _scan(args, config: Config, target: str, options, should_stop,
+          run_id: Optional[str] = None) -> int:
     """Run it in the appliance's one slot, and say how it ended."""
     from core import readiness
     from core.orchestrator import run_workflow
@@ -331,7 +356,8 @@ def _scan(args, config: Config, target: str, options, should_stop) -> int:
         with readiness.run_lock(config, args.workflow, target):
             store = run_workflow(args.workflow, target, config=config,
                                  authorized=args.i_am_authorized, options=options,
-                                 should_stop=should_stop)
+                                 should_stop=should_stop,
+                                 **({"run_id": run_id} if run_id else {}))
     except readiness.RunBusy as e:
         hint = ("" if e.holder.get("left_over") or e.holder.get("updating") else
                 "; wait for it to finish, or end it with `sentinel stop`")
@@ -999,6 +1025,15 @@ def build_parser() -> argparse.ArgumentParser:
     pwc = sub.add_parser("wifi-check",
                          help="verify the RTL8188EUS Wi-Fi monitor adapter + driver")
     pwc.set_defaults(func=cmd_wifi_check)
+
+    pre = sub.add_parser("repairs", help="what to repair first; prove that a repair worked",
+                         description="Exit status of the list: 0 nothing to do, 1 something to "
+                                     "do. Of a check: 0 repaired and proven, 1 still there, 2 "
+                                     "not proven, 3 another scan is running.")
+    pre.add_argument("verb", nargs="?", choices=["check"], help="check one of them again")
+    pre.add_argument("id", nargs="?", metavar="ID", help="its id, or the first letters of it")
+    pre.add_argument("--all", action="store_true", help="list the small things, too")
+    pre.set_defaults(func=cmd_repairs)
 
     pra = sub.add_parser("radio", help="what the radio features hear; switch one on or off",
                          description="Without a feature: one line for each. Exit status: 0 "

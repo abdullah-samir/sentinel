@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from typing import Dict, List
 
-from core.schema import SEVERITY_RANK
+from core.schema import SEVERITY_RANK, is_recheck
 
 GRADED = ("critical", "high", "medium", "low")   # an "info" line needs nothing done
 LOOK_ROWS = 5                                    # devices named on the page
@@ -91,6 +91,7 @@ def page(assets: dict, hosts: List[dict], runs: List[dict]) -> dict:
     findings = {h["key"]: h.get("findings") or [] for h in hosts}
     counts = _count(f for d in devices for f in findings.get(d["key"], ()))
     look = _look(devices, findings)
+    scans = [r for r in runs if not is_recheck(r)]
     return {
         "devices": assets["counts"],
         # The hosts of a scan are the others: say so, or the two numbers seem to disagree.
@@ -98,6 +99,7 @@ def page(assets: dict, hosts: List[dict], runs: List[dict]) -> dict:
         "open": counts,
         "open_total": sum(counts[s] for s in GRADED), "ring": _ring(counts),
         "look": look[:LOOK_ROWS], "look_more": max(0, len(look) - LOOK_ROWS),
-        "last": runs[0] if runs else None, "first_scan": runs[-1]["started_at"] if runs else "",
-        "scans": len(runs), "chart": _chart(runs),
+        "last": scans[0] if scans else None,
+        "first_scan": scans[-1]["started_at"] if scans else "",
+        "scans": len(scans), "chart": _chart(scans),
     }

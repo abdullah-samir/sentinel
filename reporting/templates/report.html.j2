@@ -139,7 +139,7 @@
   }
 </style>
 </head>
-{% import '_macros.html.j2' as m %}
+{% import '_macros.html.j2' as m with context %}
 <body>
 <div class="wrap">
 
@@ -210,6 +210,25 @@
 
   <section class="panel exec-summary">
     <h2>Executive summary</h2>
+    {% if repairs and repairs.first %}
+    <h3>What to do first</h3>
+    <ol class="exec-top">
+      {% for r in repairs.first %}
+      <li><span class="exec-label">{{ r.title }}</span> <span class="muted">· {{ r.on }}{% if r.ip != r.on %} <span class="mono">{{ r.ip }}</span>{% endif %}</span>
+        <div class="muted small">{{ r.ends }} {{ r.moves }}</div></li>
+      {% endfor %}
+    </ol>
+    {% if repairs.more %}<p class="muted small">{{ repairs.more }} more thing{{ '' if repairs.more == 1 else 's' }} to do. The page Repairs of the dashboard says how each is done and proves whether it worked.</p>{% endif %}
+    {% endif %}
+    {% if repairs and repairs.since %}
+    <h3>Repaired since then</h3>
+    <ul class="exec-top">
+      {% for r in repairs.since %}
+      <li><span class="exec-label">{{ r.title }}</span> <span class="muted">· {{ r.on }}</span>
+        <div class="muted small">Proven gone on {{ r.at }}: {{ r.proof.after }}.{% if r.back %} It came back on {{ r.back }}.{% endif %}</div></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     {% if exec_summary.top_risks %}
     <h3>Top risks</h3>
     <ol class="exec-top">

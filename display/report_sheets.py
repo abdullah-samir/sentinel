@@ -92,6 +92,10 @@ def results(r: Report, clock: Clock, *, past: bool = False) -> List[Block]:
         out.append(parts.row(
             "devices", _many(len(r.devices), "device"), icon="device", sub_colour=colour,
             sub=sub, on_ok=lambda app: app.open(DevicesSheet(r))))
+    if r.repairs:
+        out.append(parts.row(
+            "repairs", "What to do first", icon="check", sub=r.repairs[0].title,
+            on_ok=lambda app: app.open(RepairsSheet(r))))
     out += by_severity(r.issues, lambda i, issue: issue_row(f"issue{i}", issue, r))
     if r.more:
         out.append(parts.text("more", f"{r.more} more in the dashboard"))
@@ -489,6 +493,25 @@ class IssueSheet(Sheet):
 # --------------------------------------------------------------------------- #
 # a whole earlier scan
 # --------------------------------------------------------------------------- #
+class RepairsSheet(Sheet):
+    """The three best things to do. How each is done, and its check, are in the dashboard."""
+    title = "Do first"
+
+    def __init__(self, r: Report) -> None:
+        super().__init__()
+        self.report = r
+
+    def blocks(self, m: Model, clock: Clock) -> List[Block]:
+        out = []
+        for i, thing in enumerate(self.report.repairs):
+            out += [striped(f"repair{i}", f"{i + 1}. {thing.title}", thing.where,
+                            severity_colour(thing.severity)),
+                    parts.text(f"effect{i}", thing.effect)]
+        return out + [parts.text("how", "How it is done, and a check that proves it: page "
+                                        "Repairs of the dashboard."),
+                      origin("origin", self.report.scan, clock)]
+
+
 class ReportSheet(Sheet):
     title = "Earlier scan"
     moving = 4.0

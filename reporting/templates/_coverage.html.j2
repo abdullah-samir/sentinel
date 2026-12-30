@@ -1,6 +1,6 @@
 {# "Scan coverage": what this run looked at and what it did not, before any finding.
    `coverage` comes from reporting.provenance.build_coverage. #}
-{% import '_macros.html.j2' as m %}
+{% import '_macros.html.j2' as m with context %}
 <section class="panel sec" id="coverage">
   <h2>Scan coverage</h2>
   <p class="lead">{{ coverage.headline }}</p>

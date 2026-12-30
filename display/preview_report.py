@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import timedelta
 
-from display.model import Change, Changes, Device, Issue, Port, Report, Running
+from display.model import Change, Changes, Device, FirstThing, Issue, Port, Report, Running
 
 SSH = Issue(
     "4 vulnerabilities in Dropbear sshd", "high", "Garage camera", "192.0.2.40",
@@ -76,18 +76,29 @@ CHANGES = Changes(None, (
     notes=("Not checked again, so not known to be gone: 1 device, 7 ports.",))
 
 
+FIRST = (FirstThing("Update the software of this device", "Garage camera",
+                    "Ends 14 findings, one of them is used by real attackers. This device goes "
+                    "from F to C.", "critical"),
+         FirstThing("Switch off Telnet", "Printer", "Ends 1 finding. This device goes from D to B.",
+                    "high"),
+         FirstThing("Switch off the old file sharing (SMB 1)", "Office PC",
+                    "Ends 2 findings. This device stays at C, with 6 instead of 9 points.",
+                    "medium"))
+
+
 def report(scan, **more) -> Report:
     """A usual scan of a small network. ``scan``: its summary, as on Overview."""
     values = {"run_id": "2026-03-14_11-56_quick-scan_a1b2c3", "workflow": "quick_scan",
               "depth": "standard", "took": 754, "issues": (WAY_IN, SSH, TELNET, SHARE, HEADER, WPS),
-              "devices": DEVICES, "air": 4,
+              "devices": DEVICES, "air": 4, "repairs": FIRST,
               "changes": replace(CHANGES, before=scan.at and scan.at - timedelta(days=1))}
     return Report(scan=scan, **{**values, **more})
 
 
 def add(show, over) -> None:
     from display.preview import MODEL, NOW, SCAN
-    from display.report_sheets import DevicesSheet, DeviceSheet, IssueSheet, ReportSheet
+    from display.report_sheets import (DevicesSheet, DeviceSheet, IssueSheet, RepairsSheet,
+                                       ReportSheet)
     from display.sheets import Choice
 
     scan = replace(SCAN, devices=len(DEVICES), attention=3, grade="F",
@@ -104,21 +115,24 @@ def add(show, over) -> None:
     running = Running("Full audit", "192.0.2.0/24", NOW - timedelta(minutes=12))
     show("results-while-scanning", "results", replace(m, running=running))
     good = replace(scan, grade="A", attention=0, severities={"info": 12})
-    calm = report(good, issues=(), devices=(LIGHT, OWN), air=0, changes=Changes(NOW - timedelta(2)))
+    calm = report(good, issues=(), devices=(LIGHT, OWN), air=0, repairs=(),
+                  changes=Changes(NOW - timedelta(2)))
     show("results-all-good", "results", replace(m, report=calm, hosts=calm))
     show("results-all-good-b", "results", replace(m, report=calm, hosts=calm), offset=999)
     cut = report(replace(scan, status="stopped", reason="Stopped early: the disk is nearly full."))
     show("results-cut-short", "results", replace(m, report=cut))
     nothing = report(replace(scan, grade="–", devices=0, attention=0, severities={}, status="error",
                              reason="Nothing was scanned: the target is outside the allowed "
-                                    "scope."), issues=(), devices=(), air=0)
+                                    "scope."), issues=(), devices=(), air=0, repairs=())
     show("results-nothing-scanned", "results", replace(m, report=nothing))
     air = report(replace(scan, title="Wi-Fi survey", target="", grade="–", devices=0, attention=0,
                          severities={"low": 1, "info": 9}), issues=(WPS,), devices=(), depth="",
+                 repairs=(),
                  changes=Changes(NOW - timedelta(days=1)))
     show("results-wifi-survey", "results", replace(m, report=air))
     show("results-wifi-survey-b", "results", replace(m, report=air), offset=999)
 
+    over("repairs-first", lambda: RepairsSheet(r), m)
     show("devices", "devices", m)
     show("devices-b", "devices", m, offset=120)
     show("devices-c", "devices", m, offset=999)

@@ -28,7 +28,9 @@ from tests.dashboard.test_schedule_depth import _Form
 from tests.dashboard.test_v5_launcher import needs_node, run_page_script
 
 REPO = Path(__file__).resolve().parents[2]
-WORKFLOWS = yaml.safe_load((REPO / "workflows" / "workflows.yaml").read_text(encoding="utf-8"))
+WORKFLOWS = {name: flow for name, flow in yaml.safe_load(
+    (REPO / "workflows" / "workflows.yaml").read_text(encoding="utf-8")).items()
+    if not flow.get("hidden")}                  # those that the scan page offers
 NET = "192.0.2.0/24"
 PW = "correct-horse-battery-staple"
 OFF = "switched off for this run"

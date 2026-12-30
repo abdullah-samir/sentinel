@@ -17,7 +17,7 @@ from core.baseline import run_baseline
 from core.schema import RunResult
 from core.store import Store
 from display import facts_report as R
-from display.facts import Facts, summary
+from display.facts import Facts, read_scan, summary
 from display.model import Running
 
 CAMERA, PRINTER, PHONE = "192.0.2.40", "192.0.2.23", "192.0.2.52"
@@ -338,6 +338,21 @@ def test_a_scan_of_one_device_does_not_replace_the_list_of_all(config):
     put(config, stamped(13, "vuln-audit_dddddd", target=CAMERA, assets=a_run()["assets"][:1]))
     found = R.read_report(Facts(config))
     assert found["report"].run_id.endswith("dddddd") and len(found["hosts"].devices) == 2
+
+
+def test_a_check_after_a_repair_is_never_the_last_scan(config):
+    put(config, stamped(12))
+    put(config, stamped(13, "recheck_dddddd", workflow="recheck", target=CAMERA))
+    found = R.read_report(Facts(config))
+    assert found["report"].run_id.endswith("aaaaaa") and found["hosts"] is found["report"]
+    assert read_scan(Facts(config))["scan"].title == "Vulnerabilities"
+
+
+def test_the_first_things_to_do_are_named(config):
+    device_names.save(config, "02:00:00:00:00:23", "Printer")
+    repairs = build(config, a_run()).repairs
+    assert ("Switch off Telnet", "Printer") in [(r.title, r.where) for r in repairs]
+    assert len(repairs) == 2 and all(r.effect.startswith("Ends ") for r in repairs)
 
 
 def test_the_running_scan_is_left_alone(config):

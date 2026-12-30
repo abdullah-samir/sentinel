@@ -63,6 +63,22 @@ Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{{ ' · ' if not loop.la
 - **Verified CVEs:** {{ exec_summary.verified_count }}
 - **Chains:** {{ exec_summary.chain_count }}
 
+{% if repairs and repairs.first %}
+**What to do first:**
+
+{% for r in repairs.first %}
+{{ loop.index }}. {{ r.title | mdsan }}, {{ r.on | mdsan }}. {{ r.ends }} {{ r.moves }}
+{% endfor %}
+
+{% endif %}
+{% if repairs and repairs.since %}
+**Repaired since then:**
+
+{% for r in repairs.since %}
+- {{ r.title | mdsan }}, {{ r.on | mdsan }}. Proven gone on {{ r.at }}: {{ r.proof.after | mdsan }}.{{ (' It came back on ' ~ r.back ~ '.') if r.back else '' }}
+{% endfor %}
+
+{% endif %}
 {% if exec_summary.top_risks %}
 **Top risks:**
 

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ e.title }}{% endblock %}
+{% set running = e.verdict.value == 'running' %}
+{% block head %}<link rel="stylesheet" href="/static/css/assets.css?v={{ asset_v }}"><link rel="stylesheet" href="/static/css/repairs.css?v={{ asset_v }}">
+{% if running %}<noscript><meta http-equiv="refresh" content="10"></noscript>{% endif %}{% endblock %}
+{% macro when(ts) %}<time datetime="{{ ts }}">{{ ts }}</time>{% endmacro %}
+{% macro grade(g) %}<span class="gbadge" style="background:{{ grade_color[g.letter] }}">{{ g.letter }}</span>{% endmacro %}
+{% macro proven(rows) %}
+<div class="table-wrap"><table class="stacktable rp-proof">
+  <thead><tr><th>Before</th><th>Now</th><th>Why that is a proof</th></tr></thead>
+  <tbody>{% for c in rows[:40] %}<tr>
+    <td data-label="Before">{{ c.before }}{% if c.count > 1 %} <span class="muted">({{ c.count }} findings)</span>{% endif %}</td>
+    <td data-label="Now"><b>{{ c.after }}</b></td>
+    <td class="muted" data-label="Why that is a proof">{{ c.why }}</td></tr>{% endfor %}</tbody></table></div>
+{% endmacro %}
+
+{% block content %}
+<div class="assets-page repairs">
+<p style="margin:0 0 12px"><a href="/repairs">&larr; Repairs</a></p>
+{% if said %}<div class="banner" role="status">{{ said }}</div>{% endif %}
+<header class="one-head kind-{{ describe_kind(e.device.kind).group }}">
+  <span class="dev-ico" aria-hidden="true">{{ icon(describe_kind(e.device.kind).icon) }}</span>
+  <div><h1>{{ e.title }}</h1>
+    <p>{% if e.device.href %}<a href="{{ e.device.href }}">{{ e.on }}</a>{% else %}{{ e.on }}{% endif %}{% if e.device.ip and e.device.ip != e.on %} · <span class="mono">{{ e.device.ip }}</span>{% endif %}{% if e.device.state != 'here' %} · not there in the last scan{% endif %}</p></div>
+</header>
+
+<section class="panel rp-verdict lv-{{ e.level or 'none' }}" id="verdict"{% if running %} data-waiting="{{ e.id }}"{% endif %}>
+  <h2><span class="pill lv-{{ e.level or 'none' }}">{{ e.label }}</span></h2>
+  {% if running %}
+  <p role="status">{{ e.said }} It takes {{ words.about(plan.seconds) }}, and this page shows the answer by itself. <span class="muted" data-step></span></p>
+  {% else %}
+  <p>{{ e.said }}</p>
+  {% endif %}
+  {% if proof and not running %}{% if case.open %}<p class="muted">Proven gone so far:</p>{% endif %}{{ proven(proof) }}{% endif %}
+  {% if case.open and not running %}
+  {% if plan.why_not %}<p class="muted">{{ plan.why_not }}</p>
+  {% elif not readonly %}
+  <form method="post" action="/repairs/{{ e.id }}/check" class="rp-act"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <button class="btn primary" type="submit"{% if other %} disabled{% endif %}>{{ icon('refresh') }} Check again</button>
+    <span class="muted">{% if other %}Another scan is running. Only one runs at a time.{% else %}Scans only this device ({{ plan.target }}), {{ 'all its ports' if plan.every_port else (plan.ports|length ~ ' port' ~ ('' if plan.ports|length == 1 else 's')) }}. It takes {{ words.about(plan.seconds) }}.{% endif %}</span></form>
+  {% endif %}
+  {% endif %}
+  {% if case.open and case.action.listen_only and not readonly %}
+  <form method="post" action="/repairs/{{ e.id }}/{{ 'not-done' if e.done else 'done' }}" class="rp-act"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <button class="btn" type="submit">{{ 'It is not done' if e.done else 'I have done this' }}</button>
+    <span class="muted">{% if e.done %}You said on {{ words.day(e.done) }} that this is done.{% else %}Takes it from the list until it is reported again.{% endif %}</span></form>
+  {% endif %}
+</section>
+
+{% if case.open %}
+<section class="panel about"><h2>What it brings</h2>
+  <p>{{ e.ends }} {{ e.moves }}</p>
+  <div class="rp-net"><span class="rp-from">{{ grade(e.before) }}<span>now<small>{{ e.before.points }} point{{ '' if e.before.points == 1 else 's' }}</small></span></span>
+    <span class="rp-to" aria-hidden="true">&rarr;</span>
+    <span class="rp-from">{{ grade(e.after) }}<span>without this<small>{{ e.after.points }} point{{ '' if e.after.points == 1 else 's' }}</small></span></span></div>
+</section>
+{% endif %}
+<section class="panel about"><h2>How to do it</h2>
+  <p><b>What is wrong:</b> {{ case.action.wrong }}</p>
+  {% if case.open %}<ul class="rp-where">{% for line in words.where(case) %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+  <p><b>Who could use it:</b> {{ case.action.who }}</p>
+  <p><b>The device:</b> {{ words.known(e.device) }}</p>
+  <p><b>What to do:</b></p>
+  <ol class="rp-steps">{% for step in steps %}<li>{{ step }}</li>{% endfor %}</ol>
+  <p><b>If that is not possible:</b> {{ case.action.otherwise|join(' ') }}</p>
+</section>
+
+{% set rows = words.found(case) %}
+{% if rows %}
+<details class="panel fold"{% if rows|length < 4 %} open{% endif %}><summary>The finding{{ '' if rows|length == 1 else 's (' ~ rows|length ~ ')' }}</summary>
+  <ul class="rp-found">{% for f in rows[:100] %}<li><span class="risk risk-{{ f.severity }}">{{ f.severity|capitalize }}</span> <span>{{ f.title }}{% if f.kev %} <span class="pill lv-bad">used by real attackers</span>{% endif %}</span></li>{% endfor %}</ul>
+  {% if rows|length > 100 %}<p class="muted">{{ rows|length - 100 }} more are in the report.</p>{% endif %}
+  <p class="muted">From the scan of <a href="/run/{{ case.last.run_id }}">{{ when(case.last.at) }}</a>.</p></details>
+{% endif %}
+
+{% if case.open and not readonly and not e.done %}
+<section class="panel" id="leave"><h2>Leave it</h2>
+  {% if e.accepted %}<p>{{ e.left }} Your reason: {{ e.accepted.reason }}</p>
+  <form method="post" action="/repairs/{{ e.id }}/take-back" class="rp-act"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="btn sm" type="submit">Put back on the list</button></form>{% endif %}
+  {% if not e.accepted or e.accepted.state != 'on' %}
+  <p class="muted">Some things have to stay as they are for a while. Say why, and it leaves the list. It still counts in the grade.</p>
+  <form method="post" action="/repairs/{{ e.id }}/accept" class="rp-leave"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label for="why">Your reason</label>
+    <input id="why" name="reason" required maxlength="200" autocomplete="off" placeholder="for example: the old printer needs it">
+    <label for="days">For how long</label>
+    <select id="days" name="days">{% for d in days %}<option value="{{ d }}">{{ d }} days</option>{% endfor %}<option value="open">until I change it</option></select>
+    <button class="btn sm" type="submit">Leave it</button></form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="panel"><h2>History</h2>
+  <ul class="rp-life">
+    {% for p in case.periods|reverse %}
+    {% if p.until %}<li><span class="rp-dot is-ok" aria-hidden="true"></span><b>Proven gone</b> {{ when(p.until.at) }} <a href="/run/{{ p.until.run_id }}">report</a> <span class="muted">after {{ words.lasted(p.until.when - p.since.when) }}</span></li>{% endif %}
+    <li><span class="rp-dot is-bad" aria-hidden="true"></span><b>{{ 'Came back' if p.came_back else 'Found' }}</b> {{ when(p.since.at) }} <a href="/run/{{ p.since.run_id }}">report</a></li>
+    {% endfor %}
+  </ul>
+</section>
+</div>
+<script src="/static/js/repairs-page.js?v={{ asset_v }}"></script>
+{% endblock %}

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Repairs{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/assets.css?v={{ asset_v }}"><link rel="stylesheet" href="/static/css/repairs.css?v={{ asset_v }}">{% endblock %}
+
+{% macro when(ts) %}<time datetime="{{ ts }}">{{ ts }}</time>{% endmacro %}
+
+{# One thing to do. `tick`: it counts in "What if"; `same`: its title is the heading above. #}
+{% macro row(e, tick=true, same=false) %}
+<li class="rp kind-{{ describe_kind(e.device.kind).group }}{{ ' is-small' if same }}">
+  {% if tick %}<label class="rp-tick"><input type="checkbox" name="without" value="{{ e.id }}" form="what-if"{% if e.id in what.ids %} checked{% endif %}>
+    <span class="vh">What if: {{ e.title }}, {{ e.on }}</span></label>{% endif %}
+  <div class="rp-what">
+    <a class="rp-link" href="/repairs/{{ e.id }}">{{ e.on if same else e.title }}</a>
+    {% if not same %}<span class="rp-on">{{ icon(describe_kind(e.device.kind).icon) }} {{ e.on }}{% if e.on != e.device.ip and e.device.ip %} <span class="mono">{{ e.device.ip }}</span>{% endif %}</span>{% endif %}
+    <p>{% if not same or e.case.reports()|length > 1 %}{{ e.ends }} {% endif %}{{ e.moves }}</p>
+    {% if e.left %}<p class="rp-left">{{ e.left }}{% if e.accepted.reason %} Your reason: {{ e.accepted.reason }}{% endif %}</p>{% endif %}
+  </div>
+  <div class="rp-state"><span class="pill lv-{{ e.level or 'none' }}" title="{{ e.said }}">{{ e.label }}</span>
+    {% if not readonly and not e.case.action.listen_only and e.verdict.value != 'running' %}
+    <button class="btn sm" type="submit" form="act" formaction="/repairs/{{ e.id }}/check"{% if active %} disabled title="A scan is running. Only one runs at a time."{% endif %} aria-label="Check again: {{ e.title }}, {{ e.on }}">{{ icon('refresh') }} Check again</button>{% endif %}</div>
+</li>
+{% endmacro %}
+
+{% block content %}
+<div class="assets-page repairs">
+<h1>Repairs</h1>
+{% if not b.runs %}
+<div class="panel"><div class="empty-state">
+  <div class="es-ico">{{ icon('wrench', 'ic-lg') }}</div>
+  <h3>No scan yet</h3>
+  <p>After a scan this page says what to repair first, how it is done, and proves whether it worked.</p>
+  <a class="btn primary" href="/scan">{{ icon('scan') }} Start a scan</a></div></div>
+{% else %}
+<p class="lead"><b>{{ b.headline }}</b>. One entry is one thing to do, however many findings it ends. The best comes first.</p>
+<form id="act" method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}"></form>
+
+{% if b.todo or b.small %}
+<form id="what-if" class="panel rp-whatif" method="get" action="/repairs">
+  <div class="rp-bar"><h2>What if</h2>
+    <button class="btn sm" type="submit" name="best" value="1">Best three</button>
+    <button class="btn sm" type="submit" data-show>Show the grade</button>
+    <a class="btn sm" href="/repairs" data-none{% if not what.ids %} hidden{% endif %}>Untick all</a></div>
+  <div id="what-if-says" aria-live="polite">{% include "_repairs_whatif.html" %}</div>
+</form>
+{% endif %}
+
+<section class="panel"><h2>To do ({{ b.todo|length }})</h2>
+  {% if b.todo %}<ol class="rps">{% for e in b.todo %}{{ row(e) }}{% endfor %}</ol>
+  {% else %}<p>The scans have found nothing of medium or higher severity that has to be repaired. That says nothing about what they did not look at.</p>{% endif %}
+</section>
+
+{% if b.small %}
+<details class="panel fold"><summary>Small things ({{ b.small_count }})</summary>
+  <p class="muted">Low findings: worth doing when you are at the device anyway. They hardly change the grade.</p>
+  {% for title, entries in b.small %}
+  <details class="rp-same"><summary><span>{{ title }}</span> <span class="n">{{ entries|length }} device{{ '' if entries|length == 1 else 's' }}</span></summary>
+    <ul class="rps">{% for e in entries %}{{ row(e, same=true) }}{% endfor %}</ul></details>
+  {% endfor %}
+</details>
+{% endif %}
+{% if b.away %}
+<details class="panel fold"><summary>On devices that were not there in the last scan ({{ b.away|length }})</summary>
+  <p class="muted">They do not count in the grade above. When such a device is there again, the next scan puts its things back on the list.</p>
+  <ul class="rps">{% for e in b.away %}{{ row(e, tick=false) }}{% endfor %}</ul></details>
+{% endif %}
+{% if b.accepted or b.done %}
+<details class="panel fold"><summary>Left as it is ({{ (b.accepted + b.done)|length }})</summary>
+  <p class="muted">You decided this. It counts in the grade as before.</p>
+  <ul class="rps">{% for e in b.accepted + b.done %}
+    <li class="rp"><div class="rp-what"><a class="rp-link" href="/repairs/{{ e.id }}">{{ e.title }}</a> <span class="rp-on">{{ icon(describe_kind(e.device.kind).icon) }} {{ e.on }}</span>
+      <p>{% if e.done %}You said on {{ words.day(e.done) }} that this is done. No check can prove it.{% else %}{{ e.left }} Your reason: {{ e.accepted.reason }}{% endif %}</p></div>
+      {% if not readonly %}<div class="rp-state"><button class="btn sm" type="submit" form="act" formaction="/repairs/{{ e.id }}/{{ 'not-done' if e.done else 'take-back' }}" aria-label="Put back on the list: {{ e.title }}, {{ e.on }}">Put back on the list</button></div>{% endif %}</li>
+  {% endfor %}</ul></details>
+{% endif %}
+
+<section class="panel"><h2>Repaired ({{ b.repaired|length }})</h2>
+  {% if b.repaired %}
+  {% macro repaired(rows) %}{% for r in rows %}
+    <tr><td data-label="What"><a href="/repairs/{{ r.case.id }}">{{ r.title }}</a></td>
+      <td data-label="Device">{{ r.on }}</td>
+      <td data-label="Found">{{ when(r.period.since.at) }}</td>
+      <td data-label="Proven gone">{{ when(r.period.until.at) }}</td>
+      <td data-label="Open for">{{ r.lasted }}</td>
+      <td data-label="Since then">{% if r.returned %}<span class="pill lv-bad">Came back</span> {{ when(r.returned) }}{% else %}stayed away{% endif %}</td></tr>{% endfor %}{% endmacro %}
+  <div class="table-wrap"><table class="stacktable">
+    <thead><tr><th>What</th><th>Device</th><th>Found</th><th>Proven gone</th><th>Open for</th><th>Since then</th></tr></thead>
+    <tbody>{{ repaired(b.repaired[:10]) }}</tbody></table></div>
+  {% if b.repaired|length > 10 %}<details class="fold"><summary>{{ b.repaired|length - 10 }} earlier</summary>
+    <div class="table-wrap"><table class="stacktable"><tbody>{{ repaired(b.repaired[10:200]) }}</tbody></table></div></details>{% endif %}
+  {% else %}<p>No repair has been proven yet. After you have repaired something, press <b>Check again</b> beside it.</p>{% endif %}
+</section>
+
+{% if b.left_out %}<p class="muted rp-out">Not on this list, because nobody can repair it: {{ b.left_out|join('; ') }}. All of it is in the report of the last scan.</p>{% endif %}
+<script src="/static/js/repairs-page.js?v={{ asset_v }}"></script>
+{% endif %}
+</div>
+{% endblock %}
