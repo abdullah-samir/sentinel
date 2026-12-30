@@ -68,6 +68,8 @@ def begin(config, run_id: str, scope: Iterable[str], events=None, *,
     receipt = Receipt(config, run_id, events, shown)
     try:
         receipt._begin(list(scope), list(connected), external)
+        if receipt._book is None and events is not None:     # so that the live page can say it
+            events.publish("receipt", {"run_id": run_id, "at": utcnow_iso(), "state": "none"})
     except Exception as e:  # noqa: BLE001 — a receipt can't kill a run
         log.error("the receipt could not be begun: %s", e)
         receipt._hang_up()

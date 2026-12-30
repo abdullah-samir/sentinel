@@ -100,6 +100,8 @@ def test_what_the_file_of_a_scan_says(config):
     out = shown(record(outside=[place(1231)]))
     assert out.look and out.line[1] == "1,231 outside" and out.places == (
         "1,231 to 198.51.100.23",)
+    alone = build({**run(record(1, outside=[place(2)]), "192.0.2.10")}, config, {}).receipt
+    assert alone.line[0] == "2 went elsewhere" and ("Went elsewhere", "2") in alone.numbers
     part = shown(record(state="partly", why="It stopped."))
     assert part.line[0] == "only a part is counted" and "It stopped." in part.notes[0]
     assert shown(record(0)).line == ("nothing was sent",)

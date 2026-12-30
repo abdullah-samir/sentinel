@@ -87,6 +87,30 @@ def test_the_first_sentence_says_everything(rec, target, said):
     assert said in words.lead(read(run(rec, target)))
 
 
+def test_addresses_are_counted_not_rows():
+    """One address asked at three ports has three rows."""
+    rec = record(outside=[place(1, port=n) for n in (80, 81, 82)])
+    assert "3 packets left the network it was allowed in, to 1 address." in words.lead(read(run(rec)))
+    v = view(run({**rec, "outside_more": 7}))
+    assert "to at least 1 address." in v["lead"] and v["outside"]["more"].startswith("7 more rows")
+
+
+def test_what_nobody_answered_is_not_all_that_was_sent():
+    rec = record(0, empty={"addresses": 1, "packets": 3})
+    rec["total"].update(packets=103, to_empty=3, to_all=100)
+    assert "103 packets, 3 of them to 1 address where nobody answered" in words.lead(read(run(rec)))
+    rec["total"].update(packets=3, to_all=0)
+    assert "sent 3 packets to 1 address where nobody answered" in words.lead(read(run(rec)))
+
+
+@pytest.mark.parametrize("ours, own, said", [
+    (12000, 10000, "may have been dropped before the card"), (10000, 12000, "may not hold")])
+def test_a_card_that_says_something_else(ours, own, said):
+    (text, bad), = words.cards(read(run(record(cards=[
+        {"iface": "wlan0", "counted": ours, "card": own}]))))
+    assert bad and said in text
+
+
 def test_only_what_nobody_switched_on_needs_a_look():
     look = {name: view(run(rec))["warn"] for name, rec in {
         "calm": record(lookups=9), "asked for": record(outside=[place(4, "external_checks")]),

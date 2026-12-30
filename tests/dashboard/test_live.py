@@ -305,7 +305,7 @@ def test_the_live_page_has_the_strip(tmp_path):
     client = TestClient(app)
     login(client)
     page = client.get("/run/run-active-1/live").text
-    assert '<div id="sent"' in page and "left the network" in page
+    assert '<div id="sent"' in page and "went somewhere else" in page
     snap = json.loads(re.search(r'id="snap">(.*?)</script>', page, re.S).group(1))
     assert snap["receipt"]["outside"] == 31
 

@@ -77,6 +77,13 @@ def test_without_a_witness_the_scan_does_not_notice(config, tmp_path, monkeypatc
     assert not (tmp_path / "data").exists()
 
 
+def test_whoever_watches_is_told_that_nothing_is_counted(config):
+    events, said = EventBus(), []
+    events.subscribe("receipt", lambda _topic, data: said.append(data))
+    receipt.begin(config, "run-1", [], events)
+    assert [(d["run_id"], d["state"]) for d in said] == [("run-1", "none")]
+
+
 def test_a_witness_that_does_not_let_this_user_in(config, monkeypatch):
     class Closed(socket.socket):
         def connect(self, _path):

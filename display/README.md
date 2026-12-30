@@ -53,7 +53,7 @@ The pages, in this order:
   While a scan runs, whoever started it, the page shows its step, what was found so far, *Steps*,
   *Log* and *Stop scan*. A scan that ended early, or in which nothing could be scanned, is marked
   "cut short" or "failed", and the page says why. When the scan witness is installed, one line counts
-  along how many packets the scan has sent; it turns amber when one of them left the network. Before a scan the sheet also says when the Wi-Fi is
+  along how many packets the scan has sent; it turns amber when one of them went where the scan was not allowed to send. Before a scan the sheet also says when the Wi-Fi is
   weak at this place, and when a radio feature is at work that the scan stops or makes wait.
 * **Hotspot** and **Provisioning**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.

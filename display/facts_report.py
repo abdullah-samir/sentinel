@@ -578,9 +578,10 @@ def _receipt(run: dict, who: Who) -> Optional[Receipt]:
     elif not n and sent.needs_look(r):
         line = ("look at the count",)
     else:
-        line = f"{n:,} left the network", f"{n:,} outside", f"{few(n)} outside"
+        line = f"{n:,} went elsewhere" if r.single else f"{n:,} left the network", \
+            f"{n:,} outside", f"{few(n)} outside"
     numbers = [("Packets", f"{r.packets:,}"), ("Devices", f"{r.asked:,}"),
-               ("Fastest second", f"{r.busiest:,}"), ("Left the network", f"{n:,}"),
+               ("Fastest second", f"{r.busiest:,}"), ("Went elsewhere" if r.single else "Left the network", f"{n:,}"),
                ("Questions for names", f"{r.lookups:,}")]
     return Receipt(
         sent.lead(r), line, sent.needs_look(r),

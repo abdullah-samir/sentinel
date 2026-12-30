@@ -71,7 +71,7 @@
     <span><b id="s-devices">0</b>devices</span>
     <span><b id="s-now">—</b>this second</span>
     <span><b id="s-top">0</b>fastest second</span>
-    <span class="s-out"><b id="s-out">0</b>left the network</span>
+    <span class="s-out"><b id="s-out">0</b>went somewhere else</span>
     <p id="s-note" class="muted" hidden></p>
   </div>
   <div id="chain" class="muted"></div>
@@ -217,7 +217,7 @@
     box.classList.toggle('out',r.outside>0);
     var why=r.state==='none' ? 'What this scan sends is not counted: there is no witness on this box, or it does not work.'
       : [r.state==='partly' ? 'Only a part of this scan is counted.' : '',
-         r.outside ? 'The report names the addresses outside.' : '',
+         r.outside ? 'It was not allowed to send there, or checks on the internet are switched on. The report names the addresses.' : '',
          r.lookups ? 'Besides '+num(r.lookups)+(r.lookups===1?' question':' questions')+' for names.' : '']
         .filter(Boolean).join(' ');
     setText('s-note',why); document.getElementById('s-note').hidden=!why;

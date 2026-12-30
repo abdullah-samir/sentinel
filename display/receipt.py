@@ -18,8 +18,8 @@ ROOM = w.INNER - 24                             # below the title of a row with 
 
 def sending(m: Model) -> Tuple[List[Block], List[Block]]:
     """What stands above the row that stops the scan, and what below it. Above there is room for
-    one line, or that row would leave the screen: "83,412 sent, 212/s", but once something has left
-    the network, how much that is."""
+    one line, or that row would leave the screen: "83,412 sent, 212/s", but once something has gone
+    where the scan was not allowed to send, how much that is."""
     s = m.sending
     if s is None or not m.running:
         return [], []
@@ -28,8 +28,8 @@ def sending(m: Model) -> Tuple[List[Block], List[Block]]:
         f"{s.packets:,} sent, {_short(s.now)}/s", f"{_short(s.packets)} sent, {_short(s.now)}/s"))
     if not s.outside:
         return [sent], []
-    return [_line("sending-out", (f"{s.outside:,} left the network",
-                                  f"{_short(s.outside)} left the network"), WARN)], [sent]
+    return [_line("sending-out", (f"{s.outside:,} went elsewhere",
+                                  f"{_short(s.outside)} went elsewhere"), WARN)], [sent]
 
 
 def _line(name: str, says: Sequence[str], colour: Colour = DIM) -> Block:
