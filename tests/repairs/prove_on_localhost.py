@@ -31,7 +31,7 @@ TELNET = ("import socketserver as s; s.ThreadingTCPServer.allow_reuse_address=Tr
           "s.ThreadingTCPServer(('" + DEVICE + "',2323),type('T',(s.BaseRequestHandler,),"
           "{'handle':lambda t:(t.request.sendall(bytes([255,253,24,255,253,32,255,253,35,255,"
           "253,39])),t.request.recv(99))})).serve_forever()")
-_open = []
+_open, _folders = [], []
 
 
 def serve(code: str) -> subprocess.Popen:
@@ -73,12 +73,14 @@ def known_holes(path: Path) -> None:
 class House:
     """The dashboard with a home of its own, used as a person uses it."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self) -> None:
         from fastapi.testclient import TestClient
         from core.config import Config
         from dashboard.app import create_app
         from dashboard.auth import hash_password
         from dashboard.config import DashConfig
+        folder = Path(tempfile.mkdtemp(prefix="repairs-"))
+        _folders.append(folder)
         shutil.copytree(ROOT / "workflows", folder / "workflows")
         self.config = Config(root=folder, radio_enabled=False, nmap_pn=False)
         self.config.results_dir.mkdir(parents=True)
@@ -116,7 +118,7 @@ class House:
 
 
 def web() -> None:
-    house = House(Path(tempfile.mkdtemp(prefix="repairs-")))
+    house = House()
     neighbour = serve(WEB.format("1.28.0", 8088))      # something else that answers there
     print("A web server that says it is nginx 1.18.0")
     server = serve(WEB.format("1.18.0", 8080))
@@ -129,12 +131,12 @@ def web() -> None:
     server = serve(WEB.format("1.28.0", 8080))
     print("   updated to 1.28.0:")
     assert "Repaired, proven" in house.check("update")
-    end(house, server, neighbour)
+    end(server, neighbour)
 
 
 def telnet() -> None:
     from reporting.repairs import cases, check
-    house = House(Path(tempfile.mkdtemp(prefix="repairs-")))
+    house = House()
     neighbour = serve(WEB.format("1.28.0", 8088))
     print("Telnet")
     server = serve(TELNET)
@@ -149,7 +151,7 @@ def telnet() -> None:
     house.scan("2323,8088")
     assert check.verdict(house.thing("telnet"), cases.load(house.config)).value == check.BACK
     print("          it came back")
-    end(house, server, neighbour)
+    end(server, neighbour)
 
 
 def asleep(house: House, action: str) -> None:
@@ -160,10 +162,9 @@ def asleep(house: House, action: str) -> None:
     silent(False)
 
 
-def end(house: House, *services: subprocess.Popen) -> None:
+def end(*services: subprocess.Popen) -> None:
     for service in services:
         stop(service)
-    shutil.rmtree(house.config.root)
     print("all as it has to be")
 
 
@@ -178,3 +179,5 @@ if __name__ == "__main__":
     finally:
         for process in _open:
             process.kill()
+        for folder in _folders:
+            shutil.rmtree(folder, ignore_errors=True)
