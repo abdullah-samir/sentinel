@@ -495,7 +495,7 @@ def test_the_two_lists_of_a_run():
     assert [(h.mac, h.rssi, h.itself, h.ears) for h in lists.heard] == [
         (LAMP, -71, True, ("adapter",)), (PHONE, None, False, ("kismet",))]
     assert lists.heard[0].last == began + 1190 and lists.aired == {ROUTER}
-    assert from_run.listened(lists) == (10, "adapter")               # it hops over 13 channels
+    assert from_run.listened(lists) == ({"2.4": 10, "5": 0}, "adapter")               # it hops over 13 channels
     assert lists.covers("192.0.2.77") and not lists.covers("198.51.100.1")
     assert not lists.covers("") and Lists().covers("198.51.100.1")
 
@@ -530,7 +530,7 @@ def test_old_and_odd_runs():
               {"ip": LAMP, "kind": "wifi_client", "signal": "-60"}, steps=False)
     lists = from_run.read_run(old)
     assert [h.answered for h in lists.hosts] == [True, False]
-    assert lists.asked == [] and from_run.listened(lists) == (0, "adapter")
+    assert lists.asked == [] and from_run.listened(lists) == ({"2.4": 0, "5": 0}, "adapter")
     for broken in ({}, {"assets": [None, 5, {}, {"kind": "wifi_client"}, {"kind": "host"}]},
                    {"stats": [], "assets": None, "started_at": 7}, {"stats": {"steps": [3, {}]}},
                    {"stats": {"steps": 5}, "assets": 5, "started_at": "2027-01-15T08:00:00Z"},

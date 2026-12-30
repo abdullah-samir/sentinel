@@ -665,7 +665,8 @@ class WifiScan(Module):
         """Where this run has been, for whoever compares it with another one."""
         sure = [h for h in heard if h.listened]
         ears_words.note(ctx.store, [c for h in sure for c in h.post.channels],
-                        ears_words.LISTENED, max((h.seconds for h in sure), default=0.0))
+                        ears_words.LISTENED, max((h.seconds for h in sure), default=0.0),
+                        listening.each([(h.post, h.seconds) for h in sure]))
         ears_words.note(ctx.store, found.channels if found else (), ears_words.SEARCHED)
 
     # --- what the reader of the report has to know about the scan itself ---

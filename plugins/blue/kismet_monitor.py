@@ -205,7 +205,8 @@ class KismetMonitor(Module):
                 max_records=int(getattr(cfg, "kismet_max_records", 5000) or 5000))
             self._emit(ctx, result)
             if there := _heard_at(result, posts):
-                ears_words.note(ctx.store, there, ears_words.LISTENED, took)
+                ears_words.note(ctx.store, there, ears_words.LISTENED, took,
+                                listening.each([(p, took) for p in posts]))
 
     def _parse_only(self, ctx, kdb: Path) -> None:
         if not kdb.exists():

@@ -184,7 +184,8 @@ class RollcallPart(Part):
         return Answer(True, "", {
             "rows": [asdict(h) for h in self._heard(now, asked, since, ears)],
             "seconds": max(ear.listened_s(since, now) for ear in ears),
-            "more": any(ear.crowded for ear in ears), "bands": self._bands(since, now, ears)})
+            "more": any(ear.crowded for ear in ears), "bands": self._bands(since, now, ears),
+            "each": {ear.band: ear.listened_s(since, now) for ear in ears}})
 
     def _heard(self, now: float, asked: Times, since: float, ears: List[OnAir]) -> List[Heard]:
         return [h for h in all_heard(ears, now, self._macs, asked, since)
@@ -318,12 +319,13 @@ class RollcallPart(Part):
         if self.census.record:
             return self._up_to_date(self.census.record)
         lists = self.census.lists
-        seconds, by = listened(lists)
+        each, by = listened(lists)
         if not by or not self._points:
             return None
         return self._up_to_date(words.facts_of(
             call_of(ours(lists, self._points), lists, self._home, self._book), lists,
-            self._book, self._home, seconds=seconds, by=by, first=self._first(),
+            self._book, self._home, seconds=max(each.values()), by=by, first=self._first(),
+            bands=lists.bands,
             maker=lambda mac: self._makers.get(mac, "")))
 
     def _find_makers(self) -> None:

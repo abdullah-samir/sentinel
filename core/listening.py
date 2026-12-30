@@ -146,6 +146,16 @@ def seconds(config, module: str, posts: Optional[Sequence[Post]] = None) -> int:
                default=usual.low)
 
 
+def each(posts: Sequence[Tuple[Post, float]]) -> Dict[str, float]:
+    """For how long an ear was on every single channel of a band, when these posts have listened
+    for so many seconds."""
+    out: Dict[str, float] = {}
+    for post, took in posts:
+        for band in post.bands:
+            out[band] = max(out.get(band, 0.0), took / len(post.channels))
+    return out
+
+
 # --------------------------------------------------------------------------- #
 # doing it
 # --------------------------------------------------------------------------- #
@@ -207,4 +217,4 @@ def hold(config, channels: Sequence[int], *, module: str, run_id: str, label: st
 
 
 __all__ = ["AUTO", "CHOICES", "Held", "KISMET", "Post", "Times", "WIFI_SCAN", "chosen_bands",
-           "expected", "hold", "order", "pinned", "seconds", "wanted"]
+           "each", "expected", "hold", "order", "pinned", "seconds", "wanted"]

@@ -10,6 +10,9 @@ a later comparison knows what a silence means:
 * ``listened``: every frame there could be heard, from access points and from devices;
 * ``searched``: the networks were looked for, now and then; nothing is known about devices;
 * ``none``: nobody was there.
+
+``channels`` says on which ones that was, ``seconds`` how long, and ``each`` how long an ear was on
+every single channel of a band: one that hops over 13 hears a device there for a 13th of the time.
 """
 from __future__ import annotations
 
@@ -75,9 +78,19 @@ def visited(record: Optional[Mapping[str, Any]]) -> Dict[str, List[int]]:
             if isinstance(rows := said.get(b), list) else [] for b in bands.BANDS}
 
 
-def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = None) -> None:
+def each(record: Optional[Mapping[str, Any]]) -> Dict[str, float]:
+    """For how many seconds an ear was on every single channel of each band; 0: on none, or nobody
+    wrote it down."""
+    said = record.get("each") if isinstance(record, Mapping) else None
+    return {b: max(0.0, files.number(said.get(b), 0.0)) if isinstance(said, Mapping) else 0.0
+            for b in bands.BANDS}
+
+
+def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = None,
+         each_s: Optional[Mapping[str, float]] = None) -> None:
     """A step of a run says where it has really been (LISTENED or SEARCHED), and for how long it
-    listened: under ``stats["wifi"]``, added to what the steps before it have said there."""
+    listened: under ``stats["wifi"]``, added to what the steps before it have said there.
+    ``each_s``: how long on every single channel of a band; without it one ear did all of them."""
     before = store.annotation("wifi")
     states = of(before) if isinstance(before, Mapping) else dict.fromkeys(bands.BANDS, NONE)
     been, now = visited(before), bands.split(channels)
@@ -86,8 +99,11 @@ def note(store, channels: Sequence[int], how: str, seconds: Optional[float] = No
             states[band] = how if states[band] != LISTENED else LISTENED
             been[band] = sorted({*been[band], *now[band]})
     listened = files.number(before.get("seconds"), 0.0) if isinstance(before, Mapping) else 0.0
+    alone = {b: (seconds or 0.0) / len(channels) if now[b] else 0.0 for b in bands.BANDS}
+    more, had = alone if each_s is None else each_s, each(before)
     store.annotate("wifi", {"bands": states, "channels": been,
-                            "seconds": round(listened + (seconds or 0.0))})
+                            "seconds": round(listened + (seconds or 0.0)),
+                            "each": {b: round(had[b] + more.get(b, 0.0), 1) for b in had}})
 
 
-__all__ = ["LISTENED", "NONE", "SEARCHED", "heard", "missing", "note", "of", "visited"]
+__all__ = ["LISTENED", "NONE", "SEARCHED", "each", "heard", "missing", "note", "of", "visited"]
