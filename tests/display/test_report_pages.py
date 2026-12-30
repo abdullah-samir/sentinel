@@ -144,7 +144,7 @@ def test_results_say_the_grade_the_counts_and_the_worst_first():
 def test_what_to_do_first():
     r = replace(USUAL, repairs=(FirstThing("Switch off Telnet", "tvbox", "Ends 2 findings."),))
     assert "What to do first Switch off Telnet" in said("results", _model(r))
-    assert "What to do first" not in said("results", _model(USUAL))
+    assert "What to do first" not in said("results", _model(replace(USUAL, repairs=())))
     sheet = words(S.RepairsSheet(r).blocks(_model(r), CLOCK))
     assert "1. Switch off Telnet" in sheet and "tvbox" in sheet and "Ends 2 findings." in sheet
 

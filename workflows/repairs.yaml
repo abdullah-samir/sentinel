@@ -31,7 +31,7 @@ leave_out:
     match:
       - {module: [blue.ids_monitor, blue.passive_intel, blue.kismet_monitor, blue.esp_sensor,
                   blue.radio_guard, blue.roll_call, blue.ear_check, blue.jam_check,
-                  blue.reach_test, ml.air_recogniser]}
+                  blue.reach_test, blue.tripwire, ml.air_recogniser]}
       - {type: [arp_anomaly, suspicious_dns, rogue_device, scan_side_effect, "radio_*",
                 deauth_*, beacon_flood, evil_twin, wireless_alert, own_device_moved]}
 

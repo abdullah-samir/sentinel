@@ -92,6 +92,8 @@ written all the same.
 | Command | What it does |
 |---|---|
 | `sentinel modules` | The modules, and whether each can run here. `--category red`, `blue` or `ml` filters |
+| `sentinel repairs [--all]` | [What to repair first](../deploy/REPAIRS.md), with the id of each entry; `--all` also lists the small things. Ends with status 0 when nothing is to do, and 1 when something is |
+| `sentinel repairs check ID` | Scans that device again, only for that. Ends with status 0 when it is repaired and proven, 1 when it is still there, 2 when it is not proven, 3 when another scan is running |
 | `sentinel analyze FILE` | Examines a `.pcap` or `.pcapng` file, offline |
 | `sentinel wifi-check` | Looks at the Wi-Fi adapter for monitor mode, and its driver |
 | `sentinel dashboard` | Runs the dashboard here; `--host` and `--port` change 127.0.0.1 and 8000 |
