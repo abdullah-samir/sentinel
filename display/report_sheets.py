@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.radio import NAMES
-from display import facts_report, parts, radio_parts, scan_setup
+from display import facts_report, parts, radio_parts, receipt, scan_setup
 from display import widgets as w
 from display.gfx import (CARD, CYAN, DANGER, DIM, INK, MUTED, OK, WARN, Canvas, Colour, choose,
                          fit, grade_colour, mix, severity_colour, text_width, wrap)
@@ -104,7 +104,7 @@ def results(r: Report, clock: Clock, *, past: bool = False) -> List[Block]:
         out.append(parts.text("fine", "The devices were not checked for problems.", sign="eye")
                    if r.devices and s.grade not in MEANING else
                    parts.text("fine", "Nothing that needs attention.", sign="check", colour=OK))
-    return out + _radio(r) + _aside(r) + [_about(r, clock, past)]
+    return out + receipt.row(r) + _radio(r) + _aside(r) + [_about(r, clock, past)]
 
 
 def _radio(r: Report) -> List[Block]:

@@ -55,6 +55,9 @@ project in plain English (26 pages).
 - **Report:** a grade per device and for the whole network, the worst risks first, attack chains
   that join the evidence of several modules, what changed since the last comparable scan, and what
   was skipped or cut short; as a web page, PDF or Markdown
+- **Account for itself:** every report has a receipt of what the scan sent: how many packets, to which
+  devices, how fast, and whether one of them left the network. A small program inside the Linux kernel
+  counts them, not the scanner. [`deploy/RECEIPT.md`](deploy/RECEIPT.md) says how.
 - **Repair:** the open findings as a list of things to do, with the steps for each kind of device, the
   grade that the network would have without them, and a check that proves a repair or says why not
 - **Warn:** a device that searches the network or tries a false door, new devices, attacks on the
@@ -259,6 +262,7 @@ sentinel stop                                               # end the scan that 
 sentinel modules | workflows
 sentinel report <run_id|latest> [--pdf] [--md]              # or --history for the list
 sentinel repairs [check ID]                                 # what to repair first; did it work?
+sentinel receipt [run_id|test]                              # what a scan has sent, and whether it stayed inside
 sentinel analyze <file.pcap>                                # offline
 sentinel wifi-check                                         # the monitor-mode adapter
 sentinel feeds [--update]                                   # age of the downloaded data
@@ -441,7 +445,7 @@ pip install -e '.[dev]'
 python -m pytest tests/core      # or tests/red, blue, dashboard, reporting, display, radio
 ```
 
-There are about 19,250. They use synthetic data and stand-ins for every tool, network and pin, so
+There are about 19,500. They use synthetic data and stand-ins for every tool, network and pin, so
 they send nothing. Some compare this file with the code: modules, workflows, depths, commands.
 
 ## Limits and what has not been verified
@@ -465,6 +469,9 @@ they send nothing. Some compare this file with the code: modules, workflows, dep
   goes on after 6 to 9 seconds.
 - The *Tripwire* hears only what reaches the box. A quiet attack on another device is not noticed, so
   silence proves nothing. It was tried with real nmap scans in a private test network, not in a home.
+- The *Scan receipt* shows that a device fell silent while it was asked, not why. In a closed test
+  network it agreed with the other end of the cable to the last packet, up to 12,000 a second. Without
+  its program scans run as before, and the report says that there is no receipt.
 - *Repairs* compares what scans have seen. A new version number is no proof that the hole is closed, and
   a repair that leaves the number as it was stays on the list. The check was tried on services of the
   Pi itself, not on another device yet.

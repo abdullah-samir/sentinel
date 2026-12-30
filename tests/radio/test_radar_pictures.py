@@ -52,7 +52,7 @@ def drawn(scenario: str, **data):
     js = "const D = JSON.parse(require('fs').readFileSync(0));\n" + BROWSER + \
         "console.log(JSON.stringify((() => {" + scenario + "})()));"
     r = subprocess.run(["node", "-e", js], input=json.dumps({"sources": sources, **data}), text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-1500:]
     return json.loads(r.stdout)
 

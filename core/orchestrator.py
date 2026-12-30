@@ -26,6 +26,8 @@ What happened is saved with the run (all additive):
   stats["status"] / ["status_reason"]   complete | stopped | error, and why
   stats["steps"]                        one row per workflow step
   stats["chain"]                        what the enrichment chain ran and skipped
+  stats["receipt"]                      what the run sent, counted by an independent witness in
+                                        the kernel (core/receipt)
 """
 from __future__ import annotations
 
@@ -45,6 +47,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from core import readiness as _readiness
+from core import receipt as _receipt
 from core import registry
 from core.config import Config
 from core.context import RunContext
@@ -1224,6 +1227,8 @@ def _run_workflow(workflow: str, target: Optional[str], config: Config, authoriz
         kb.close()
         raise
 
+    witnessed: Optional[_receipt.Receipt] = None        # the scan receipt, once it has begun
+
     # --- the per-step record (stats["steps"]), one row per workflow step --------
     rows: List[Dict[str, Any]] = []
     run.stats["steps"] = rows
@@ -1245,6 +1250,8 @@ def _run_workflow(workflow: str, target: Optional[str], config: Config, authoriz
         for row in rows:
             if row["status"] == "running":        # the step the run died in
                 row.update(status="error", reason=reason[:300])
+        if witnessed is not None:                 # before the alert, which is not the scan's
+            run.stats["receipt"] = witnessed.finish()
         # These two decide which addresses belong to the network, so before counting hosts.
         if launch.target_ips:
             run.stats["target_ips"] = list(launch.target_ips)
@@ -1296,6 +1303,10 @@ def _run_workflow(workflow: str, target: Optional[str], config: Config, authoriz
         for note in chain.notes:
             log.warning("run %s: %s", run.run_id, note)
         total = len(planned)
+        # From here on a witness in the kernel counts what this thread sends, and all that it
+        # starts. It never raises, and waits for about a second at most.
+        witnessed = _receipt.begin(config, run.run_id, scope, events, connected=connected,
+                                   external="external" in (options.nse_categories or ()))
         events.publish("run.start", {"run_id": run.run_id, "workflow": workflow,
                                      "target": norm_target, "steps_total": total})
         _save(store)  # write an initial file immediately
@@ -1554,5 +1565,7 @@ def _run_workflow(workflow: str, target: Optional[str], config: Config, authoriz
                 log.error("run %s could not be finalized: %r", run.run_id, fe)
         raise
     finally:
+        if witnessed is not None:
+            witnessed.finish()                    # if it never got as far as the record
         hold.close()
         kb.close()
