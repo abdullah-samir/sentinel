@@ -48,6 +48,7 @@ def old(pi):                                                             # noqa:
             "deploy/systemd/sentinel-dashboard.service": "[Service]\n",
             "deploy/systemd/sentinel-panel.service": "[Service]\n",
             "deploy/systemd/sentinel-feeds.timer": "[Timer]\n",
+            "deploy/systemd/sentinel-tripwire.service": "[Service]\n",
             "deploy/polkit/50-panel.rules": "may restart\n"}
     for name, text in ours.items():
         _write(pi.repo / name, text)
@@ -180,6 +181,16 @@ def test_the_small_backup_has_what_a_person_told_the_radio_features(old):
     assert "what the radio features noted by themselves" in out
     assert "the recordings of the live picture" in out and "the records you saved" in out
     assert "the raw lines of the sensor board" in out and "sentinel-board (a copy" in out
+
+
+def test_the_small_backup_has_the_switches_of_the_tripwire_and_no_case(old):
+    folder = old.repo / "data" / "state" / "tripwire"
+    for name in ("settings.json", "cases-20270115.jsonl", "usual.json", "listened.json", "later.json"):
+        _write(folder / name, "{}")
+    _rc, said = old.backup("--small")
+    there = _unpack(old.archive(), old.tmp / "new") / "repo-ignored" / "data" / "state" / "tripwire"
+    assert [p.name for p in there.iterdir()] == ["settings.json"]
+    assert "the cases of the Tripwire" in said.split("Left out on purpose:")[1]
 
 
 def test_only_the_branch_that_is_checked_out(old):
@@ -753,7 +764,8 @@ def test_a_new_appliance_without_a_backup(old, new):
     assert "the dashboard has no password yet" in said and "restart sentinel-dash" not in new.called
     assert (new.repo / "deploy" / "sentinel.env").read_text() == "SENTINEL_DASH_READONLY=0\n"
     units = {p.name for p in (new.etc / "systemd" / "system").iterdir()}
-    assert units == {"sentinel-dashboard.service"}                 # the others are a decision
+    assert units == {"sentinel-dashboard.service", "sentinel-tripwire.service"}
+    assert "enable sentinel-tripwire.service" in new.called         # the others are a decision
 
 
 def _release(new, archive, size=None):

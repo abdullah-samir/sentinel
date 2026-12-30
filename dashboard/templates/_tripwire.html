@@ -1,0 +1,150 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved. #}
+{% from "_icons.html" import icon %}
+{% macro act(verb, label, fields={}, look='', keep='') %}
+<form method="post" action="/api/tripwire/{{ verb }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  {% for k, x in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ x }}">{% endfor %}
+  <button class="btn {{ look }}" type="submit" data-k="{{ verb }}-{{ keep or fields.values()|join('-') }}"{{ ' disabled' if readonly }}>{{ label }}</button>
+</form>
+{% endmacro %}
+{% macro story(c) %}
+<li class="tw-case lv-{{ c.look }}{{ ' fine' if c.expected }}" id="case-{{ c.id }}">
+<details data-k="{{ c.id }}">
+  <summary>
+    <i class="tw-dot" aria-hidden="true"></i>
+    <span class="tw-t">{{ c.at }}</span>
+    <span class="tw-what"><b>{{ c.title }}</b>
+      <span class="muted">{{ 'A test' if c.test else c.kind }}{{ ', all right' if c.expected and not c.test }}{{ ', going on now' if c.going_on }}</span></span>
+    {% if c.new %}<span class="pill tw-new">new</span>{% endif %}
+  </summary>
+  <div class="tw-body">
+    <p class="muted tw-who">{{ [c.who.about, c.ip, c.mac]|select|join(' · ') }}{% if c.who.hint %}<br>{{ c.who.hint }}{% endif %}</p>
+    <ol class="tw-line">
+      {% for l in c.lines %}<li><time>{{ l.at }}</time><span>{{ l.what }}{% if l.until %} <span class="muted">until {{ l.until }}</span>{% endif %}</span></li>{% endfor %}
+    </ol>
+    <h3>What it usually means</h3>
+    <p>{{ c.means }}</p>
+    {% if not c.test %}<p class="muted">{{ c.why }}</p>{% endif %}
+    {% if c.todo and not c.expected %}
+    <h3>What to do</h3>
+    <ul class="tw-todo">{% for t in c.todo %}<li>{{ t }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if not c.test and (c.who.key or c.ip) and not c.expected %}
+    <div class="tw-acts">
+      {% if c.who.key %}<a class="btn sm" href="/assets/{{ c.who.key|urlencode }}">{{ icon('server') }} The device's page</a>{% endif %}
+      {% if c.ip %}<a class="btn sm" href="/scan?workflow=vuln_audit&amp;target={{ c.ip|urlencode }}">{{ icon('shield-search') }} Scan it</a>{% endif %}
+    </div>
+    {% endif %}
+    {% if c.may and not c.expected %}
+    <h3>That is all right</h3>
+    <p class="muted">What you allow is still noted, but without an alarm.{% if not c.who.known %} It holds until the device changes its address.{% endif %}</p>
+    <div class="tw-acts">
+      {% for m in c.may %}{{ act('expect', 'It may ' ~ m.text, {'id': c.id, 'what': m.key}, 'sm') }}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</details>
+</li>
+{% endmacro %}
+
+{% if said %}
+<div class="banner {{ '' if said.ok else 'warn' }} tw-said" role="status">{{ said.words }}
+  {% if said.links %}<ul class="tw-links">{% for l in said.links %}<li class="{{ 'ok' if l.ok }}"><b>{{ l.what }}</b> {{ l.words }}</li>{% endfor %}</ul>{% endif %}</div>
+{% endif %}
+
+<section class="panel tw-head lv-{{ v.level }}" data-mark="{{ v.new }}">
+  <i class="tw-dot big" aria-hidden="true"></i>
+  <div class="tw-now">
+    <h2 aria-live="polite">{{ v.headline }}</h2>
+    {% if v.state == 'on' %}
+    <p>{{ v.open }} false {{ 'door' if v.open == 1 else 'doors' }} at <span class="mono">{{ v.home.ip }}</span>, listening since {{ v.since }}.
+      {% if v.learning %}First day for {{ v.learning }} {{ 'device' if v.learning == 1 else 'devices' }}: it still learns what is usual for them.{% endif %}</p>
+    {% elif v.state == 'off' %}
+    <p>Switched on, it opens {{ v.doors|selectattr('on')|list|length }} false doors on this box. There is nothing behind them. It stays on after a restart.</p>
+    {% else %}<p>{{ v.why }}</p>{% endif %}
+    {% if v.state == 'on' and not v.new %}<p class="muted">{{ v.silence }}</p>{% endif %}
+  </div>
+  <div class="tw-acts">
+    {% if v.new %}{{ act('seen', 'I have seen it', {'newest': v.newest}, 'primary', keep='now') }}{% endif %}
+    {% if v.on %}{{ act('switch', 'Switch off', {'on': '0'}, keep='on') }}{% else %}{{ act('switch', 'Switch on', {'on': '1'}, 'primary', keep='on') }}{% endif %}
+  </div>
+</section>
+{% for w in [v.trouble] + v.ears %}{% if w %}<div class="banner warn">{{ w }}</div>{% endif %}{% endfor %}
+
+{% for s in v.suggest %}
+<div class="banner tw-ask"><span><b>{{ s.name }}</b> has searched the network {{ s.n }} times in the last week and never tried a door. Is that its work?</span>
+  {{ act('expect', 'Yes, that is all right', {'id': s.id, 'what': 'search'}, 'sm') }}</div>
+{% endfor %}
+
+{% if v.cases or v.state != 'off' %}
+<section class="panel">
+  <h2>What happened</h2>
+  {% if v.cases %}
+  <ul class="tw-list">{% for c in v.cases[:30] %}{{ story(c) }}{% endfor %}</ul>
+  {% if v.cases|length > 30 %}
+  <details data-k="older" class="tw-more"><summary>{{ v.cases|length - 30 }} older ones</summary>
+    <ul class="tw-list">{% for c in v.cases[30:230] %}{{ story(c) }}{% endfor %}</ul></details>
+  {% endif %}
+  {% else %}<p class="muted">Nobody but you was here in the last 30 days, as far as it has listened.</p>{% endif %}
+  {% if v.fine %}
+  <details data-k="fine" class="tw-more"><summary>{{ v.fine|length }} that {{ 'is' if v.fine|length == 1 else 'are' }} all right, or a test</summary>
+    <ul class="tw-list">{% for c in v.fine[:100] %}{{ story(c) }}{% endfor %}</ul></details>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if v.state == 'on' and v.open %}
+<section class="panel" id="try">
+  <h2>Try it</h2>
+  {% set web = v.doors|selectattr('key', 'equalto', 'camera')|selectattr('state', 'equalto', 'open')|list %}
+  {% if web %}<p>Take a phone that is in the same Wi-Fi and open <a class="mono" href="http://{{ v.home.ip }}:{{ web[0].port }}/" rel="noreferrer">http://{{ v.home.ip }}:{{ web[0].port }}</a>.
+    You see the sign-in page of a camera. Type an invented name and password: nothing of it is kept, and a moment later the case stands above.</p>{% endif %}
+  <p>Or let the box touch its own doors, to see that every part works.</p>
+  <div class="tw-acts">{{ act('test', 'Test it myself') }}</div>
+</section>
+{% endif %}
+
+<section class="panel" id="doors">
+  <h2>The false doors</h2>
+  <ul class="tw-doors">
+    {% for d in v.doors %}
+    <li class="{{ 'on' if d.on }}">
+      <div><b>{{ d.title }}</b> <span class="muted">port {{ d.port }}</span>
+        {% if v.state == 'on' and d.on %}<span class="pill{{ ' open' if d.state == 'open' }}">{{ {'open': 'open', 'taken': 'port in use', 'failed': 'not open'}.get(d.state, 'opening') }}</span>{% endif %}
+        <p>{{ d.looks }} <span class="muted">{{ d.draws }}</span></p>
+        {% if d.why %}<p class="tw-warn">{{ d.why }}</p>{% endif %}</div>
+      {{ act('door', 'Switch off' if d.on else 'Switch on', {'key': d.key, 'on': '0' if d.on else '1'}, 'sm', keep=d.key) }}
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="muted">The first five look like one old camera with a recorder. Together with the others the box looks like what it is: a trap.</p>
+</section>
+
+{% if v.expected %}
+<section class="panel" id="expected">
+  <h2>What you called all right</h2>
+  <ul class="tw-doors">
+    {% for e in v.expected %}{% for m in e.may %}
+    <li><div><b>{{ e.name }}</b> <span class="muted">{{ e.mac }}</span><p>It may {{ m.text }}.</p></div>
+      {{ act('forget', 'Take it back', {'mac': e.mac, 'what': m.key}, 'sm') }}</li>
+    {% endfor %}{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="panel" id="about">
+  <h2>What it tells you, and what it cannot see</h2>
+  <ul class="tw-about">
+    <li>An alarm stands on every page of the dashboard and wakes the box's screen.
+      {% if v.ways %}{{ 'Messages go out by ' ~ v.ways|join(' and ') ~ ', three a day at most.' if v.notify else 'You have switched its messages off.' }}
+      {% else %}Messages to your phone or mailbox need <a href="/settings">alerts</a> to be set up.{% endif %}</li>
+    {% if v.state == 'on' %}<li>{% if v.askers %}In the last hour it heard {{ v.askers }} {{ 'device' if v.askers == 1 else 'devices' }} ask for others, so a search would be heard.{% else %}It has not heard any device ask for others yet. If that stays so, this Wi-Fi keeps its devices apart, and only the false doors can notice somebody.{% endif %}</li>{% endif %}
+    <li>It does not see an attack on another device that needs no search. Whoever looks closely knows that the doors are false.</li>
+    <li>Only that a name or a password was typed is kept, never what it was.</li>
+  </ul>
+  {% if v.ways %}<div class="tw-acts">{{ act('notify', 'Send no messages' if v.notify else 'Send messages', {'on': '0' if v.notify else '1'}, 'sm', keep='on') }}</div>{% endif %}
+  {% if v.holes %}
+  <details data-k="holes" class="tw-more"><summary>When it did not listen in the last 30 days</summary>
+    <ul class="tw-about">{% for h in v.holes[:40] %}<li>{{ h }}</li>{% endfor %}</ul></details>
+  {% endif %}
+</section>

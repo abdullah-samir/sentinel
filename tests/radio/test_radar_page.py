@@ -20,7 +20,7 @@ from tests.radio.test_base_shown import _Running, site  # noqa: F401 - site is a
 
 STATIC = Path(__file__).resolve().parents[2] / "dashboard" / "static"
 EVIL = "<img src=x onerror=alert(1)>\"'`</script>\u202e" + "W" * 90
-LEAD = "An experiment. Who keeps still is found only now and then, by his breath."
+LEAD = "An experiment. Who keeps still is found only now and then, by their breath."
 STEP = "Every device around joins by itself, nothing has to be prepared."
 HOUR = [None] * 4 + [0] * 10 + [30, 60, 100] + [None] * 8 + [0] * 30 + [5] * 5      # 48 measured
 HOUR_SAID = "Movement in 8 of the 48 minutes it measured. Not measured for 8 minutes."
@@ -202,7 +202,7 @@ def test_every_state_is_told_without_a_script(section):
         part, _, page = section(v)
         words = text(part)
         assert (LEAD in words) == (name not in RUNS) and "Not an alarm system." in words, name
-        assert "who keeps still is found only now and then, by his breath." in words.lower(), name
+        assert "who keeps still is found only now and then, by their breath." in words.lower(), name
         assert v["why"] in words and "None" not in words and "{" not in words, name
         assert (STEP in words) == (name == "off") and (GOES_ON in words) == (name in WAITS), name
         assert ("How it calculates" in words) == (name == "breath"), "only with the signal chain"

@@ -135,7 +135,9 @@ class VulnMatch(Module):
             ctx.store.set(_CHECKED_KEY, checked)
             ctx.store.set(_REPORTED_KEY, reported)
             count = {o: sum(1 for v in checked.values() if v == o) for o in _OUTCOMES}
-            self._annotate(ctx, dates, coverage, count)
+            self._annotate(ctx, dates, coverage, count, [
+                f"{host}:{port}/{proto}" for (host, port, proto), outcome in checked.items()
+                if outcome in ("no-version", "inconclusive")])
             if count["matched"] or count["no-match"] or count["inconclusive"]:
                 self._report_coverage(ctx, coverage, asof)
             elif count["no-version"] and not getattr(ctx, "trigger", None):
@@ -156,10 +158,11 @@ class VulnMatch(Module):
             ctx.store.set(_COVERAGE_KEY, cov)
         return cov
 
-    def _annotate(self, ctx, dates, cov, count) -> None:
+    def _annotate(self, ctx, dates, cov, count, not_matched) -> None:
         """Save what was checked against which data with the run, so a report can tell
         "nothing found" from "nothing could be checked". A service whose version settles
-        nothing counts as one without a (usable) version."""
+        nothing counts as one without a (usable) version; ``not_matched`` names both, so
+        that a CVE which is no longer reported there is not taken for a repaired one."""
         ctx.store.annotate("vuln_data", {
             "complete": cov["complete"], "reasons": cov["reasons"], "cves": cov["cves"],
             "years": year_ranges(cov["years"]),
@@ -168,7 +171,7 @@ class VulnMatch(Module):
             "as_of": dates, "services_matched": count["matched"],
             "services_without_match": count["no-match"],
             "services_without_version": count["no-version"] + count["inconclusive"],
-            "services_inconclusive": count["inconclusive"]})
+            "services_inconclusive": count["inconclusive"], "not_matched": not_matched})
 
     def _report_coverage(self, ctx, cov, asof) -> None:
         """ONE info finding when the cache has holes: an empty (or short) CVE list then

@@ -60,6 +60,8 @@ class HostExtra:
     hostnames: List[Tuple[str, str]] = field(default_factory=list)   # (name, type)
     ports: Dict[Tuple[str, int], PortExtra] = field(default_factory=dict)
     extraports: Dict[str, int] = field(default_factory=dict)         # state -> count
+    # (protocol, state, "1-22,24-100"): the ports behind those counts
+    summed_up: List[Tuple[str, str, str]] = field(default_factory=list)
     os_cpes: List[str] = field(default_factory=list)
     distance: Optional[int] = None
     uptime_s: Optional[int] = None
@@ -72,6 +74,24 @@ class HostExtra:
         if any(p.state in answers for p in self.ports.values()):
             return True
         return any(self.extraports.get(st, 0) > 0 for st in answers)
+
+    def state_of(self, port: int, proto: str = "tcp") -> str:
+        """How nmap found this port ("closed", "filtered", "open"...), also when it only
+        counted it with others; "" when it did not ask or does not say."""
+        listed = self.ports.get((proto, port))
+        if listed is not None and listed.state:
+            return listed.state
+        return next((state for p, state, ports in self.summed_up
+                     if p == proto and _in_ranges(port, ports)), "")
+
+
+def _in_ranges(port: int, text: str) -> bool:
+    """Is the port in "1-22,24,80-90"?"""
+    for part in text.split(","):
+        first, _, last = part.partition("-")
+        if first.isdigit() and int(first) <= port <= int(last if last.isdigit() else first):
+            return True
+    return False
 
 
 @dataclass
@@ -156,6 +176,8 @@ def _parse_host(host) -> Optional[HostExtra]:
             n = _int(ex.get("count")) or 0
             if state:
                 hx.extraports[state] = hx.extraports.get(state, 0) + n
+                hx.summed_up += [(why.get("proto") or "tcp", state, why.get("ports") or "")
+                                 for why in ex.findall("extrareasons") if why.get("ports")]
         for port in ports.findall("port"):
             pid = _int(port.get("portid"))
             if pid is None:

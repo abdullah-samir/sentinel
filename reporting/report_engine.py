@@ -35,14 +35,16 @@ from core.device_kinds import ROUTERS, is_specific, judge, kind_of, radio_owner,
 from core.device_match import addresses_by_mac, device_count, same_mac
 from core.radio.places import places as device_places
 from core.radio.record import heard as radio_heard, of as radio_records
-from core.schema import (SEVERITY_RANK, host_counts, id_moment, run_end, run_order, utcnow_iso,
-                         workflow_title)
+from core.schema import (SEVERITY_RANK, host_counts, id_moment, is_recheck, run_end, run_order,
+                         utcnow_iso, workflow_title)
 from core.vuln.match import EPSS_ATTRIBUTION, parse_vuln_finding
 from reporting import history, risk
+from reporting.repairs.report import part as repairs_part
 from reporting.provenance import (build_coverage, build_discovery, duration_text,
                                   method_label, reason_text)
 from reporting.radio import sections as radio_sections, together as radio_together
 from reporting.radio.find import day as written_down
+from reporting.tripwire import view as tripwire_view
 from reporting.remediation import remediation_for, split_remediation
 from reporting.topology import GUESSES, build_network_map, find_router, known_facts
 
@@ -1259,7 +1261,7 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
         "scan_groups": scan_groups,
         "wireless": _wireless_view(assets, [g for g in scan_groups if g["wireless"]
                                             and g["module"] != _RF_MODULE], host_info),
-        "radio": radio, "radio_told": radio_told,
+        "radio": radio, "radio_told": radio_told, "tripwire": tripwire_view(run),
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
                                        and g["module"] == _RF_MODULE],
                        [k for k in radio_blocks if k != "air" or records["air"].get("labels")]),
@@ -1444,6 +1446,8 @@ def _newest_run(config) -> dict:
         except UnreadableRun:
             damaged.append(path.stem)
             continue
+        if is_recheck(run):                        # "the latest" means a scan, not this
+            continue
         start = run_order(run)[0]
         for name in damaged + [p.stem for p in others if id_moment(p.stem) > start]:
             log.warning("%s is newer, but its result cannot be read", name)
@@ -1573,6 +1577,7 @@ def report_context(ref: str, config, runs: Optional[List[dict]] = None) -> dict:
                             own_names=device_names.load(config),
                             places=device_places(config))
     context.update(_run_extras(run["run_id"], config))
+    context["repairs"] = repairs_part(run, config)
     _captured(context)
     return context
 
@@ -1646,6 +1651,7 @@ def generate_index(config, limit: Optional[int] = None, regenerate: bool = True,
             # scan options) so the static <run_id>.html linked from the index is the
             # SAME full report the dashboard serves — not a stripped-down copy.
             ctx.update(_run_extras(run_id, config))
+            ctx["repairs"] = repairs_part(run, config)
             _captured(ctx)
             (reports / f"{run_id}.html").write_text(render_html(ctx), encoding="utf-8")
             if want_md:

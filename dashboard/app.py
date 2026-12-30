@@ -49,7 +49,8 @@ from core.radio import (KEYS, NAMES, air_record, doors_words, link, motion_book,
                         notices, places)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
-from core.schema import host_counts, make_run_id, moment, run_end, run_order, workflow_title
+from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
+                         workflow_title)
 from core.store import NotSaved
 from core.state import (get_interface_registry, interface_safety_check,
                         esp_bridge_effective_enabled, set_esp_bridge_override,
@@ -90,7 +91,10 @@ from dashboard import terminal as terminal_mod
 from dashboard import provisioning_discovery as prov_disc
 from dashboard import launcher, manage, settings as settings_mod
 from dashboard import overview as overview_mod
+from dashboard import repairs as repairs_mod
 from dashboard import topology_data, updates_view
+from dashboard import tripwire as tripwire_mod
+from core.tripwire.notices import Teller as TripwireTeller
 from core import provisioning as prov_mod
 from core import provisioning_net as prov_net
 from core import mgmt_ap as mgmt_mod
@@ -239,6 +243,8 @@ def create_app(core_config: Optional[Config] = None,
             sender = notices.Sender(core_config)      # messages about an attack, if wanted
             app.state.radio.on_event.append(sender.told)
             sender.start()
+        teller = TripwireTeller(core_config)      # names and messages for the Tripwire's alarms
+        teller.start()
         try:
             yield
         finally:
@@ -252,6 +258,7 @@ def create_app(core_config: Optional[Config] = None,
                 sched.stop()
             if sender is not None:
                 sender.stop()
+            teller.stop()
             if app.state.radio is not None:
                 app.state.radio.stop()
             if bridge is not None:
@@ -435,11 +442,15 @@ def create_app(core_config: Optional[Config] = None,
         """High+critical count of the newest run, for the nav badge. Never raises;
         0 means the badge is absent."""
         try:
-            rows = run_rows()
-            by_sev = rows[0]["by_severity"] if rows else {}
+            by_sev = next((r["by_severity"] for r in run_rows() if not is_recheck(r)), {})
             return int(by_sev.get("critical", 0)) + int(by_sev.get("high", 0))
         except Exception:  # noqa: BLE001
             return 0
+
+    def _alarm(tripwire: bool = True) -> Optional[dict]:
+        """The bar on every page: the radio's alarm, else that of the Tripwire."""
+        found = radio_shown.alarm(radio_now(), time.time()) if app.state.radio is not None else None
+        return found or (tripwire_mod.alarm(core_config) if tripwire else None)
 
     def render(name: str, request: Request, **ctx) -> HTMLResponse:
         tok = request.cookies.get(CSRF_COOKIE) or new_csrf_token()
@@ -448,9 +459,9 @@ def create_app(core_config: Optional[Config] = None,
         ctx.setdefault("active", active_run())
         user = current_user(request)
         ctx.setdefault("nav_alerts", _nav_alerts() if user else 0)
-        if user and app.state.radio is not None:
+        if user and (app.state.radio is not None or tripwire_mod.is_on(core_config)):
             ctx.setdefault("radio_bar", True)
-            ctx.setdefault("radio_alarm", radio_shown.alarm(radio_now(), time.time()))
+            ctx.setdefault("radio_alarm", _alarm(tripwire=ctx.get("nav_active") != "tripwire"))
         # What a pressed Stop did (the redirect of a browser without JavaScript).
         ctx.setdefault("stopped", request.query_params.get("stopped"))
         html = env.get_template(name).render(csrf_token=tok, readonly=dash_config.readonly,
@@ -725,7 +736,7 @@ def create_app(core_config: Optional[Config] = None,
 
     def _present_state(base_rows: list) -> Optional[dict]:
         """What stands above the scans on the overview (None before the first scan)."""
-        if not base_rows:
+        if all(map(is_recheck, base_rows)):
             return None
         inv = assets_mod.inventory(core_config, assets_cache)
         return overview_mod.page(asset_view.page(inv, **known_here(inv)), inv["hosts"], base_rows)
@@ -787,7 +798,7 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse({"active": active_run(), "runs": _runs_signature(),
-                             "radio": radio_shown.alarm(radio_now(), time.time())},
+                             "radio": _alarm()},
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/modules")
@@ -831,7 +842,7 @@ def create_app(core_config: Optional[Config] = None,
                       facts=run_facts(run), pdf_problem=pdf_problem,
                       active=active, running=is_running(run, active),
                       not_saved=run_state.not_saved.get(run_id),
-                      can_rerun=(not dash_config.readonly
+                      can_rerun=(not dash_config.readonly and not is_recheck(run)
                                  and launcher.load_launch(core_config, run_id) is not None),
                       meta={
             "workflow": run.get("workflow", ""), "target": run.get("target", ""),
@@ -847,6 +858,7 @@ def create_app(core_config: Optional[Config] = None,
             context = report_engine.report_context(run_id, core_config)
         except FileNotFoundError:
             return HTMLResponse("Run not found", status_code=404)
+        context["repair_of"] = repairs.of_run(context["run"])
         return HTMLResponse(report_engine.render_html(context))
 
     # The report's HTML is labelled as a file, not as a page: download managers take a
@@ -1911,6 +1923,56 @@ def create_app(core_config: Optional[Config] = None,
             log.info("radio user=%s %s %s ok=%s", user, key[:20], verb[:20], said.ok)
         return JSONResponse({"ok": said.ok, "words": said.words, "data": said.data})
 
+    # --- the Tripwire (dashboard/tripwire.py, core/tripwire) ----------------
+    def _tripwire(request: Request, name: str, said: Optional[dict] = None):
+        resp = render(name, request, nav_active="tripwire", v=tripwire_mod.page(core_config),
+                      said=said)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/tripwire")
+    def tripwire_page(request: Request):
+        return _tripwire(request, "tripwire.html") if current_user(request) else login_redirect()
+
+    @app.get("/api/tripwire/page")
+    def tripwire_part(request: Request):
+        """What changes on the page, as HTML: its script puts it in place of what it shows."""
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return _tripwire(request, "_tripwire.html")
+
+    @app.get("/api/tripwire/news")
+    async def tripwire_news(request: Request):
+        if not current_user(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+        async def frames():
+            async for mark in tripwire_mod.news(core_config):
+                yield sse("news", mark) if mark else ": here\n\n"
+        return StreamingResponse(_relay(request, frames()), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/tripwire/{verb}")
+    async def tripwire_ask(request: Request, verb: str):
+        """A button. The page's script asks for JSON; a browser without JavaScript gets the page."""
+        user, as_json = current_user(request), "json" in request.headers.get("accept", "")
+        if not user:
+            return JSONResponse({"error": "unauthorized"}, status_code=401) if as_json \
+                else login_redirect()
+        form, code = await _parse_form(request), 200
+        if dash_config.readonly:
+            said, code = {"ok": False, "words": "This dashboard is read-only."}, 403
+        elif not csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")):
+            said, code = {"ok": False, "words": "Reload the page and try again."}, 403
+        else:
+            said = await asyncio.to_thread(tripwire_mod.ask, core_config, verb, form)
+            log.info("tripwire user=%s %s ok=%s", user, verb[:20], said["ok"])
+        if as_json:
+            return JSONResponse(said, status_code=code)
+        resp = await asyncio.to_thread(_tripwire, request, "tripwire.html", said)
+        resp.status_code = code
+        return resp
+
     # --- interfaces (read-only live panel + mode-assignment control) ------
     def _render_interfaces(request: Request, notice=None, notice_err=False):
         mgmt = mgmt_mod.load_mgmt_ap(core_config)
@@ -2182,6 +2244,15 @@ def create_app(core_config: Optional[Config] = None,
             sess.close()
             log.warning("TERMINAL session CLOSE user=%s ip=%s", user, client_ip)
 
+    # --- repairs ----------------------------------------------------------
+    repairs = repairs_mod.register(app, core_config, repairs_mod.Around(
+        readonly=lambda: dash_config.readonly, user=current_user, login=login_redirect,
+        render=render, form=_parse_form,
+        form_ok=lambda request, form: csrf_ok(request.cookies.get(CSRF_COOKIE), form.get("csrf")),
+        refuse=lambda *a: error_page(*a), active=active_run, resolve=resolve_target,
+        begin=_begin_run, scan=lambda workflow, target, run_config, *rest: _scan(
+            workflow, target, run_config, run_state, *rest)))
+
     # --- assets inventory -------------------------------------------------
     def known_here(inv: dict) -> dict:
         """What no scan can tell: which addresses are the appliance's own, and what the
@@ -2262,7 +2333,7 @@ def create_app(core_config: Optional[Config] = None,
                       written=doors_words.day(dev["place_at"]) if dev.get("place_at") else "",
                       about=radio_shown.about(live, dev, dev.get("place", "")),
                       can_find=str(dev.get("key", "")).lower() in radio_shown.findable(live),
-                      **shown)
+                      repairs=repairs.on_device(host["key"]), **shown)
 
     # --- schedule ---------------------------------------------------------
     @app.get("/schedule")
@@ -2826,6 +2897,7 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
         except Exception as e:  # noqa: BLE001 — never fail a run over this
             log.warning("run %s: could not tidy up after it: %s", run_id, e)
         run_state.finish()
+    repairs_mod.prepare(run_config)
     return unsaved
 
 

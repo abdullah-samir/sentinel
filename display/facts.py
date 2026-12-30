@@ -38,7 +38,7 @@ from core.provisioning_net import default_route
 from core.provisioning_state import get_last_result
 from core.readiness import active_run
 from core.resources import read_resources
-from core.schema import workflow_title
+from core.schema import is_recheck, workflow_title
 from dashboard import provisioning_discovery as discovery
 from display.model import ABSENT, IN_USE, UP, Hotspot, Join, Model, Running, Scan, System
 from display.words import first_clause
@@ -282,7 +282,8 @@ def _last_scan(facts: "Facts", running_since: Optional[datetime]) -> Optional[Sc
         if key not in seen:
             try:
                 run = json.loads(path.read_bytes())
-                seen[key] = summary(run, bool(facts.config.correlate_risk_escalation))
+                seen[key] = None if is_recheck(run) else summary(
+                    run, bool(facts.config.correlate_risk_escalation))
             except (OSError, ValueError, TypeError, KeyError, AttributeError,
                     RecursionError) as e:
                 log.warning("a scan result cannot be read (%s): %s", type(e).__name__, path.name)

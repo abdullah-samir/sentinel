@@ -40,7 +40,7 @@ from core.device_kinds import (GROUPS, KINDS, called, describe, group_of, in_sen
 from core.radio import places, record
 from core.radio.protocol import whole
 from core.schema import (NO_TIME, SEVERITY_RANK, coerce_severity, host_assets, id_moment,
-                         run_end, run_order, valid_run_id, workflow_title)
+                         is_recheck, run_end, run_order, valid_run_id, workflow_title)
 from dashboard.state import is_running
 from reporting import risk
 from reporting.topology import known_facts
@@ -1083,6 +1083,8 @@ def _choose(files: List[tuple], results: Path, ref: str,
         path = Path(results) / f"{ref}.json"
         key = _stat_key(path) if valid_run_id(ref) else None
         return ((path, key), "", "") if key else (None, "", "missing")
+    # The answer to a repair is about one device. It is no map of the network.
+    files = [f for f in files if not is_recheck(_files.head(*f))]
     if not files:
         return None, "", "none"
     # A scan that has only just started, or one that only listened to radio, must not
@@ -1147,10 +1149,11 @@ def with_keys(data: dict, devices: Iterable[dict], given: Dict[str, str],
 
 def choices(rows: Iterable[dict], chosen: str = "", most: int = 50) -> List[dict]:
     """The newest scans for the list on the page, from the run summaries, as printable text.
-    A ``chosen`` one that is older gets an entry of its own."""
+    A ``chosen`` one that is older gets an entry of its own, and so does a check after a repair,
+    which is no map of the network."""
     out = []
     for r in rows:
-        if r.get("run_id") and (len(out) < most or r["run_id"] == chosen):
+        if r.get("run_id") and (len(out) < most and not is_recheck(r) or r["run_id"] == chosen):
             out.append({"run_id": _text(r["run_id"], 200), "started_at": _text(r.get("started_at"), 40),
                         "name": _text(r.get("name") or workflow_title(r.get("workflow")), 80),
                         "target": _text(r.get("target"), 80), "devices": r.get("devices_up", r.get("hosts_up")) or 0})

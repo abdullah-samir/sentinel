@@ -1,0 +1,507 @@
+# Sentinel: which finding belongs to which thing to do (page Repairs, `sentinel repairs`).
+#
+# One thing to do is one deed of a person: it may end many findings, and no two entries of the
+# list may ask for the same deed. The first rule that fits a finding decides, from top to
+# bottom: first `leave_out`, then `actions`. A finding of low severity or worse that no rule
+# knows gets the action `other`, so that a new module's findings are never lost.
+#
+# This file is checked when it is loaded (reporting/repairs/rules.py): an unknown key, a
+# missing text or a double id is an error, not a silent gap.
+#
+# A rule (all parts must fit; a list means any of them; * and ? as in file names):
+#   type, module     of the finding
+#   detail           how its text begins (recon says there what it found on a port)
+#   sign             its script, template or CVE, as core/baseline.py tells findings apart
+#   tag              one of its tags
+#   no_tag           a tag that it must not have
+#
+# An action:
+#   title            what to do; {software} is the outdated program
+#   per              what one entry is about: device, or software (one entry per program on
+#                    computers, where each is updated by itself; one per device elsewhere)
+#   wrong, who       what is wrong, and who could make use of it
+#   do               steps, by kind of device (core/device_kinds.py) or group of kinds;
+#                    `any` for all others
+#   otherwise        what to do when that is not possible
+#   also_ports       other usual ports of the same service: a check looks there too, so that
+#                    a service that only moved is not taken for a repaired one
+#   listen_only      why no check can be made on demand, for what can only be overheard
+
+leave_out:
+  - reason: "news of something that happened (an alarm, an odd message, a disturbed radio), not a setting that can be repaired"
+    match:
+      - {module: [blue.ids_monitor, blue.passive_intel, blue.kismet_monitor, blue.esp_sensor,
+                  blue.radio_guard, blue.roll_call, blue.ear_check, blue.jam_check,
+                  blue.reach_test, blue.tripwire, ml.air_recogniser]}
+      - {type: [arp_anomaly, suspicious_dns, rogue_device, scan_side_effect, "radio_*",
+                deauth_*, beacon_flood, evil_twin, wireless_alert, own_device_moved]}
+
+software:
+  # One program under several names in the CVE lists: one update ends both.
+  same:
+    - [libupnp_project:libupnp, pupnp_project:pupnp]
+    - [dropbear_ssh_project:dropbear_ssh, matt_johnston:dropbear_ssh_server]
+    - [f5:nginx, nginx:nginx, igor_sysoev:nginx]
+  # What a program is for, by the service that nmap recognised.
+  words:
+    http: the web server
+    https: the web server
+    http-alt: the web server
+    http-proxy: the web server
+    ssh: the remote login
+    ftp: the file transfer
+    telnet: the remote login
+    domain: the name service
+    upnp: the media sharing
+    microsoft-ds: the file sharing
+    netbios-ssn: the file sharing
+    mysql: the database
+    postgresql: the database
+    redis: the database
+    mongodb: the database
+    mqtt: the message server
+    smtp: the mail server
+    imap: the mail server
+    pop3: the mail server
+    vnc: the screen sharing
+    ms-wbt-server: the remote desktop
+    ipp: the print service
+  # Where such a service usually is as well. A check looks there too, so that a program that
+  # only moved is not taken for a repaired one (http stands for every web server).
+  ports:
+    http: [80, 443, 8000, 8080, 8443, 8888]
+    ssh: [22, 2222]
+
+actions:
+  - id: telnet
+    title: Switch off Telnet
+    per: device
+    match:
+      - {type: open_service, detail: "Telnet *"}
+      - {type: cleartext_cred, tag: telnet, no_tag: "login:outside"}
+    wrong: "Telnet lets somebody sign in to this device over the network, and it sends the password without encryption."
+    who: "Anybody who is in your network, or gets into it: a guest, or another device that was taken over. They can read the password when you sign in, or try passwords until one fits. Programs that search for open Telnet do this by themselves."
+    do:
+      network:
+        - Open the settings page of the device and switch Telnet off. If there is SSH, use that instead.
+        - Change the password of the device afterwards. It may have been read.
+      computers:
+        - Switch the Telnet service off, or remove the program that opened it.
+        - Use SSH if you need to sign in from another place.
+        - Change the password that was used with Telnet.
+      any:
+        - Look in the settings or the app of the device for Telnet or remote access, and switch it off.
+        - Install the newest software of the maker. Many makers have removed Telnet in an update.
+        - Change the password of the device if it lets you.
+    otherwise:
+      - Put the device into the guest Wi-Fi, so that it cannot reach your other devices.
+      - Think about replacing it. A device that cannot switch Telnet off gets no care from its maker.
+    also_ports: [23, 2323]
+
+  - id: remote_shell
+    title: Switch off the old remote commands (rlogin, rsh)
+    per: device
+    match:
+      - {type: open_service, detail: "Legacy r-service *"}
+    wrong: "These services are from a time before encryption. They run commands for somebody else and often trust an address alone."
+    who: "Anybody in your network. An address is easily borrowed."
+    do:
+      any:
+        - Switch off the services rlogin, rsh and rexec on this device.
+        - Use SSH if you need to run commands from another place.
+    otherwise:
+      - Allow only the one computer that needs it to reach these ports, in the firewall of the device.
+    also_ports: [512, 513, 514]
+
+  - id: ftp
+    title: Switch off FTP
+    per: device
+    match:
+      - {type: open_service, detail: "FTP *"}
+      - {type: cleartext_cred, tag: ftp, no_tag: "login:outside"}
+    wrong: "FTP hands out files over the network. It sends the password and the files without encryption."
+    who: "Anybody in your network can read along when you sign in. If FTP lets people in without a password, they can take the files at once."
+    do:
+      computers:
+        - Switch the FTP server off, or remove the program that started it.
+        - Use SFTP, which comes with SSH, or an ordinary file share instead.
+        - Change the password that was used with FTP.
+      any:
+        - Look in the settings of the device for FTP or file sharing, and switch FTP off.
+        - Change the password that was used with FTP, also in other places where you use the same one.
+    otherwise:
+      - Use for FTP a password that you use nowhere else, and allow no sign-in without one.
+      - Put the device into the guest Wi-Fi if nothing in your network needs its files.
+    also_ports: [21, 2121]
+
+  - id: smb1
+    title: Switch off the old file sharing (SMB version 1)
+    per: device
+    match:
+      - {type: open_service, detail: "SMBv1 *"}
+    wrong: "Version 1 of the Windows file sharing has faults that nobody repairs any more. Harmful programs spread over it by themselves."
+    who: "A computer in your network that was infected. Nobody has to do anything wrong on this device."
+    do:
+      computers:
+        - Install the updates of the system.
+        - Switch off "SMB 1.0/CIFS File Sharing Support" among the features of Windows. On other systems set the lowest version of the file sharing to 2.
+      any:
+        - Look in the settings of the device for the version of the file sharing (SMB), and set the lowest one to 2 or 3.
+        - Install the newest software of the maker.
+    otherwise:
+      - Switch the file sharing of this device off.
+      - Put the device into the guest Wi-Fi.
+    also_ports: [139, 445]
+
+  - id: file_sharing
+    title: Limit the file sharing
+    per: device
+    match:
+      - {type: open_service, detail: "SMB file sharing *"}
+    wrong: "This device offers files or printers to the network. That is a fault only if nobody needs it, or if somebody gets in without a password."
+    who: "Anybody in your network can try to sign in. A program that encrypts files for ransom looks for shares first."
+    do:
+      computers:
+        - Nobody opens files on this computer from another device? Switch the file and printer sharing off.
+        - "On Windows set the network to \"Public\": then the sharing is closed to other devices."
+        - "You need it? Share only the folders that are needed, with a password, and leave it: use \"Leave it\" below."
+      any:
+        - Look in the settings of the device for file sharing (SMB or Samba), and switch it off if nobody uses it.
+        - You need it? Allow no guests, set a password, and use "Leave it" below.
+    otherwise:
+      - Keep a copy of important files on a disk that is not always connected.
+    also_ports: [139, 445]
+
+  - id: remote_desktop
+    title: Switch off the remote desktop
+    per: device
+    match:
+      - {type: open_service, detail: "Remote Desktop *"}
+    wrong: "Somebody else in the network gets the sign-in screen of this computer. Weak passwords and missing updates are used to get in this way."
+    who: "Anybody in your network. If your router passes this port on, anybody on the internet."
+    do:
+      any:
+        - You do not use it? Switch off Remote Desktop in the settings of the computer.
+        - You use it? Give every account a long password, install the updates, and never open this port on the router.
+    otherwise:
+      - Allow only the one computer that needs it, in the firewall.
+    also_ports: [3389]
+
+  - id: screen_sharing
+    title: Switch off the screen sharing (VNC)
+    per: device
+    match:
+      - {type: open_service, detail: "VNC *"}
+    wrong: "Others in the network can ask to see and use the screen of this device. VNC often has a short password and no encryption."
+    who: "Anybody in your network who guesses the password or reads along."
+    do:
+      any:
+        - You do not use it? Switch off the screen sharing or remove the VNC program.
+        - You use it? Set a long password and let it answer only through an SSH connection.
+    otherwise:
+      - Allow only the one computer that needs it, in the firewall.
+    also_ports: [5900, 5901]
+
+  - id: remote_access
+    title: Remove the remote-access program
+    per: device
+    match:
+      - {type: open_service, detail: "Remote-access software *"}
+    wrong: "A program such as AnyDesk or TeamViewer runs here and waits. Whoever has its number and password controls the computer."
+    who: "People who call and pretend to be from a support line use such programs. Anybody in your network can see that it runs."
+    do:
+      any:
+        - You did not install it, or do not need it any more? Remove it.
+        - You need it? Set a password of its own, let every access be confirmed on the screen, and close it when you have finished.
+    otherwise:
+      - Set the program so that it does not start with the computer.
+
+  - id: database
+    title: Close the database to the network
+    per: device
+    match:
+      - {type: open_service, detail: "Database/cache *"}
+    wrong: "A database answers to everybody in the network. Usually only a program on the same computer needs it."
+    who: "Anybody in your network can try to read or delete the data. Some databases have no password when they are installed."
+    do:
+      any:
+        - Set the database so that it only answers on the computer itself (address 127.0.0.1), and restart it.
+        - Set a password for it.
+    otherwise:
+      - Allow only the computer that needs the database, in the firewall.
+    also_ports: [1433, 1521, 3306, 5432, 6379, 27017]
+
+  - id: mqtt
+    title: Give the message server (MQTT) a password
+    per: device
+    match:
+      - {type: open_service, detail: "MQTT *"}
+    wrong: "Smart devices send their messages through this server. It is often open to everybody, and the messages are not encrypted."
+    who: "Anybody in your network can read what the devices report, and switch them, if there is no password."
+    do:
+      any:
+        - Demand a user name and a password on the message server, and enter them in the devices.
+        - Use its encrypted port (8883) and close the open one (1883) when all devices can do that.
+        - Your devices cannot encrypt? With a password the greater part is done. Then use "Leave it" below, because the port stays open.
+    otherwise:
+      - Allow only your smart devices to reach it, in the firewall.
+    also_ports: [1883]
+
+  - id: snmp
+    title: Switch off the remote monitoring (SNMP)
+    per: device
+    match:
+      - {type: open_service, detail: "SNMP *"}
+      - {type: snmp_community, no_tag: "login:outside"}
+    wrong: "SNMP tells others about this device, and sometimes changes its settings. Its older versions send their password readable."
+    who: "Anybody in your network. The passwords from the factory are known: public and private."
+    do:
+      any:
+        - Look in the settings of the device for SNMP, and switch it off. At home nobody needs it.
+        - You need it? Use version 3 with a password.
+    otherwise:
+      - Change the names "public" and "private" to something that nobody guesses.
+    also_ports: [161]
+
+  - id: tftp
+    title: Switch off the simple file transfer (TFTP)
+    per: device
+    match:
+      - {type: open_service, detail: "TFTP *"}
+    wrong: "TFTP hands out files without asking who wants them."
+    who: "Anybody in your network. Settings of routers and phones, with passwords in them, have been read this way."
+    do:
+      any:
+        - Look in the settings of the device for TFTP, and switch it off.
+    otherwise:
+      - Allow only the devices that start with it, in the firewall.
+    also_ports: [69]
+
+  - id: ota
+    title: Protect the update over Wi-Fi with a password
+    per: device
+    match:
+      - {type: open_service, detail: "Over-the-air firmware *"}
+    wrong: "This small device takes new software over the network. Without a password it takes it from anybody."
+    who: "Somebody in your network who wants this device to do something else. That is rare, and they must already be inside."
+    do:
+      any:
+        - Set a password for the update over Wi-Fi in the program of the device (in ESPHome it stands under "ota").
+        - The port stays open with a password, and a scan cannot see the password. So use "Leave it" afterwards.
+    otherwise:
+      - Switch the update over Wi-Fi off, and use the cable for updates.
+    also_ports: [3232, 8266]
+
+  - id: name_lookup
+    title: Switch off the old name search (NetBIOS, LLMNR)
+    per: device
+    match:
+      - {type: open_service, detail: "Legacy name resolution *"}
+    wrong: "The computer shouts names into the network and believes whoever answers first."
+    who: "Somebody in your network can answer, and so get the computer to send its sign-in, in a form that can be tried out later."
+    do:
+      any:
+        - On Windows switch off "NetBIOS over TCP/IP" in the settings of the network adapter, and LLMNR in the group policy.
+        - Everything still works as before? Then it was not needed. Names are looked up by the router.
+    otherwise:
+      - "On Windows set the network to \"Public\": then the computer does not answer such calls."
+    also_ports: [137, 5355]
+
+  - id: clear_logins
+    title: Stop sending passwords without encryption
+    per: device
+    match:
+      - {type: [cleartext_cred, mail_cred, snmp_community]}
+    wrong: "A password of yours went through the network readable, while Sentinel was listening."
+    who: "Anybody who listens in your network or on the way to the server."
+    do:
+      any:
+        - Change this password now, also in other places where you use the same one.
+        - "Open the page with https:// in front. For mail choose \"SSL/TLS\" in the settings of the mail program."
+        - You sent files with FTP or signed in with Telnet? Use SFTP or SSH, if the other side offers it.
+    otherwise:
+      - Use a password there that you use nowhere else.
+    listen_only: "A password can only be heard at the moment when somebody uses it. That none was heard proves nothing, so there is no button to check it."
+
+  - id: update
+    title: Update {software}
+    per: software
+    match:
+      - {type: [vuln, vuln_confirmed, exploit_available]}
+      - {module: [red.nse_enum, red.recon_nmap, red.pd_scan], tag: "cve:*"}
+    wrong: "The version that runs here has known faults. They are described in public lists, and the maker has repaired them in a newer version."
+    who: "Anybody who reaches the device over the network. For known faults there are often finished programs that try them on every device they find."
+    do:
+      computers:
+        - Install the updates of the system, and restart the computer.
+        - The program did not come with the system? Then get the newest version from its maker.
+        - Nobody needs the program? Remove it. Then its faults are gone too.
+      personal:
+        - Install the newest update of the system. It stands in the settings of the device.
+      any:
+        - Open the app or the settings page of the device, and look for an update of its software (often called firmware).
+        - Switch on updates by themselves if there is such a setting.
+        - Start the device again after the update, so that the new version runs.
+    otherwise:
+      - The maker has no update? Switch the service off if the device can do without it.
+      - Put the device into the guest Wi-Fi, so that it cannot reach your other devices.
+      - Replace the device if its maker gives no updates any more.
+
+  - id: old_encryption
+    title: Switch off the old encryption
+    per: device
+    match:
+      - {type: [tls-deprecated-protocol, tls-weak-cipher, tls_deprecated_protocol, tls_weak_cipher]}
+    wrong: "The device still accepts an old kind of encryption that can be broken."
+    who: "Somebody between you and the device. It takes time and skill."
+    do:
+      computers:
+        - Set the web server so that it accepts only TLS 1.2 and newer.
+      any:
+        - Install the newest software of the maker. The encryption is part of it.
+        - Look in the settings for the lowest version of TLS, and set it to 1.2.
+    otherwise:
+      - Open the page of the device only at home, not over a network of others.
+
+  - id: ssh_settings
+    title: Switch off old encryption of the remote login (SSH)
+    per: device
+    match:
+      - {module: red.pd_scan, sign: "ssh-*"}
+    wrong: "The remote login still accepts old kinds of encryption. Current programs do not use them, but they can be asked for."
+    who: "Somebody between you and the device, with much time. This is a small thing."
+    do:
+      computers:
+        - Install the updates of the system. Newer versions of SSH do not offer the old kinds any more.
+        - Set the lists of ciphers, MACs and key exchanges in the settings of the SSH server to current ones.
+      any:
+        - Install the newest software of the maker. The encryption is part of it.
+        - Nobody signs in to this device? Switch SSH off.
+    otherwise:
+      - Leave it. Current programs choose the good encryption by themselves.
+
+  - id: certificate
+    title: Renew the certificate of the web page
+    per: device
+    match:
+      - {type: ["tls-cert-*", tls-self-signed, tls_expired, tls_self_signed, tls_untrusted, tls_mismatched, tls_revoked]}
+    wrong: "The certificate shows your browser that it talks to the right device. This one has run out, or the device wrote it for itself, so the browser cannot check it."
+    who: "Somebody in your network could pretend to be the device. You would see the same warning as always, and click it away."
+    do:
+      computers:
+        - Get a certificate from a public place such as Let's Encrypt if the page has a name of its own.
+        - It is only for you at home? Then make a new one, and tell your own browser to trust it.
+      any:
+        - Look in the settings of the device for "certificate", and let it make a new one.
+        - Devices for the home write their certificate themselves. That is usual. If it has not run out, use "Leave it" below.
+    otherwise:
+      - Open the page only at home, and never click a warning away in a network of others.
+
+  - id: hidden_files
+    title: Hide the internal files of the web page
+    per: device
+    match:
+      - {type: [http-git-head-exposed, http-apache-server-status]}
+    wrong: "The web server shows files or pages that are meant for its owner only."
+    who: "Anybody who opens the address. The files may contain the program and its passwords."
+    do:
+      any:
+        - Forbid the web server to hand out the folder .git and the page /server-status.
+        - Change passwords that stood in these files.
+    otherwise:
+      - Remove the folder .git from the web page. The page does not need it.
+
+  - id: web_headers
+    title: Let the web page send the protection headers
+    per: device
+    match:
+      - {type: "http-missing-*"}
+      - {module: red.pd_scan, sign: "http-missing-*"}
+    wrong: "The web page does not tell the browser to be careful, for example not to show it inside a foreign page. This is a small thing."
+    who: "Somebody who gets you to open a prepared page while you are signed in here."
+    do:
+      computers:
+        - Add the headers to the settings of the web server. The findings below name them.
+      any:
+        - Only the maker can add them. Install the newest software of the device.
+        - Sign out when you have finished with the page of the device.
+    otherwise:
+      - Leave it. On a device at home the danger is small.
+
+  - id: plain_web
+    title: Protect the web page of the device with encryption
+    per: device
+    match:
+      - {type: open_service, detail: ["Plaintext HTTP *", "admin panel *"]}
+    wrong: "The device has a web page without encryption. What you type there, a password for example, goes through the network readable."
+    who: "Somebody who listens in your network. They must already be inside."
+    do:
+      computers:
+        - Give the web server a certificate, and let it send visitors from http to https.
+        - Nobody needs the page? Switch the web server off.
+      any:
+        - Look in the settings of the device for "HTTPS" or "secure connection", and switch it on.
+        - Most small devices cannot do that. Then nobody has to act - use "Leave it" below.
+    otherwise:
+      - Use a password there that you use nowhere else.
+      - Switch the web page off if you use the device only through its app.
+    also_ports: [80, 8080]
+
+  - id: wifi_password
+    title: Protect your Wi-Fi with WPA2 or WPA3
+    per: device
+    match:
+      - {type: [wifi_open, open_wifi, wifi_wep]}
+    wrong: "Your Wi-Fi is open, or uses WEP, which anybody can break in minutes."
+    who: "Anybody nearby, from the street or the next flat. They are then inside your network."
+    do:
+      any:
+        - Open the settings page of the router, and choose WPA2 or WPA3 for the Wi-Fi.
+        - Set a new password of at least twelve characters. All devices have to be connected again.
+    otherwise:
+      - A very old device cannot do WPA2? Do not lower the protection of the whole Wi-Fi for it.
+    listen_only: "This is heard on the air and not asked for. The next Wi-Fi scan looks again, and its answer appears here by itself."
+
+  - id: wps
+    title: Switch off WPS
+    per: device
+    match:
+      - {type: wifi_wps}
+    wrong: "WPS connects a device by a button or by a number of eight digits. The number can be tried out."
+    who: "Somebody nearby with some hours of time."
+    do:
+      any:
+        - Open the settings page of the router, look for WPS, and switch it off.
+        - Connect new devices with the password or with the QR code of the router.
+    otherwise:
+      - If only the number (PIN) can be switched off, switch that off. The button is the smaller danger.
+    listen_only: "This is heard on the air and not asked for. The next Wi-Fi scan looks again, and its answer appears here by itself."
+
+  - id: side_door
+    title: Close the hotspot of this device
+    per: device
+    match:
+      - {type: own_device_hotspot}
+    wrong: "This device has opened a Wi-Fi of its own. Whoever joins it may get at the device, past your router."
+    who: "Anybody nearby."
+    do:
+      any:
+        - Smart devices do this when they cannot reach the Wi-Fi. Choose your Wi-Fi again in the app of the device.
+        - On a phone or computer switch off the sharing of the internet.
+    otherwise:
+      - Unplug the device and plug it in nearer to the router.
+    listen_only: "This is heard on the air and not asked for. The next look for hotspots shows whether it is gone."
+
+  - id: other
+    title: "Look into this: {finding}"
+    per: finding
+    match: []
+    wrong: "A check found something on this device that Sentinel has no plain words for. What it said stands below."
+    who: "That depends on what it is."
+    do:
+      any:
+        - Read what the check found, below.
+        - Install the newest software of the device or program that it names.
+        - Nobody needs the service? Switch it off.
+    otherwise:
+      - Put the device into the guest Wi-Fi if you are not sure.

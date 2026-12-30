@@ -65,6 +65,7 @@ from core.schema import Severity
 from core.scope import HostFilter, recording_boundary, sensor_filter
 from core.sensor import EngineRun, record_coverage, run_engine
 from core.state import hand_over
+from core.tripwire.view import own_doors
 
 # --- analysis thresholds / tables ----------------------------------------
 NX_BURST_THRESHOLD = 5            # NXDOMAIN responses to one host -> suspicious
@@ -466,6 +467,11 @@ class CaptureTshark(Module):
         # Which addresses may be named as hosts, resolved once for the whole analysis.
         hosts = sensor_filter(ctx)
         self._hosts, self._own_logins, self._logins = hosts, 0, {}
+        # Who signs in at a false door of the Tripwire is a case of its own, not a password
+        # that this network sends in the open.
+        ip, doors = own_doors(ctx.config)
+        self._not_these = f"not (ip.addr == {ip} and tcp.port in {{{','.join(map(str, doors))}}})" \
+            if doors else ""
 
         # Each check is independently guarded: a missing tshark field only skips
         # that one check (never crashes the analysis).
@@ -511,6 +517,7 @@ class CaptureTshark(Module):
         self._hosts: Optional[HostFilter] = None
         self._logins: Dict[tuple, Dict] = {}
         self._own_logins = 0
+        self._not_these = ""                           # a display filter
 
     def _is_own(self, ip: str) -> bool:
         return self._hosts is not None and self._hosts.problem(ip) == "own-address"
@@ -518,7 +525,8 @@ class CaptureTshark(Module):
     def _note_login(self, *, client: str, server: str, evidence: str, tags: List[str],
                     **finding) -> None:
         """Remember one cleartext login under the server that accepts it, or, when that
-        is somebody else's machine out on the internet, under the client that uses it."""
+        is somebody else's machine out on the internet, under the client that uses it (with
+        the tag ``login:outside``: no service of the client is at fault then)."""
         if client and self._is_own(client):
             self._own_logins += 1
             return
@@ -527,9 +535,9 @@ class CaptureTshark(Module):
             target = "(appliance)"
         if self._hosts is not None and self._hosts.problem(server) == "out-of-scope" \
                 and self._hosts(client):
-            target, text = client, f"{evidence} to {server}"
+            target, text, tags = client, f"{evidence} to {server}", [*tags, "login:outside"]
         entry = self._logins.setdefault(
-            (finding["type"], target or "(capture)", finding["title"]),
+            (finding["type"], target or "(capture)", finding["title"], "login:outside" in tags),
             {"finding": finding, "tags": tags, "seen": []})
         if text not in entry["seen"]:
             entry["seen"].append(text)
@@ -537,7 +545,7 @@ class CaptureTshark(Module):
     def _emit_logins(self, ctx) -> None:
         """One finding per server and protocol, naming every login: the exposure is the
         server's, and a second user of it must not disappear as a duplicate."""
-        for (_type, target, _title), e in self._logins.items():
+        for (_type, target, *_), e in self._logins.items():
             more = len(e["seen"]) - self._MAX_LOGINS_SHOWN
             ctx.store.add_finding(
                 module=self.manifest.name, target=target,
@@ -575,6 +583,9 @@ class CaptureTshark(Module):
             args.append("-2")
         args += ["-T", "fields", "-E", "separator=\t", "-E", "occurrence=a",
                  "-E", f"aggregator={aggregator}"]
+        display_filter = " and ".join(filter(None, (
+            f"({display_filter})" if display_filter and self._not_these else display_filter,
+            self._not_these)))
         if display_filter:
             args += ["-Y", display_filter]
         for f in fields:

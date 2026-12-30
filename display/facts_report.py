@@ -25,13 +25,15 @@ from core.device_match import clean_mac, same_mac
 from core.findings import finding_class, finding_tags, is_about_this_network
 from core.radio import KEYS, protocol, record
 from core.radio.words import needs_look
-from core.schema import (SEVERITY_RANK, coerce_severity, host_assets, is_up, run_networks,
-                         valid_run_id)
+from core.schema import (SEVERITY_RANK, coerce_severity, host_assets, is_recheck, is_up,
+                         run_networks, valid_run_id)
 from core.vantage import own_addresses
 from dashboard.asset_view import service_word
 from display.facts import Facts, Source, _count, _runs, _time, summary
-from display.model import Change, Changes, Device, Issue, Port, RadioNote, Report
+from display.model import (Change, Changes, Device, FirstThing, Issue, Port, RadioNote,
+                           Report)
 from reporting import risk
+from reporting.repairs import report as repairs
 from reporting.history import earlier_runs, parse_result
 from reporting.remediation import remediation_for, split_remediation
 from reporting.topology import GUESSES, find_router, known_facts
@@ -543,7 +545,18 @@ def build(run: dict, config, names: Dict[str, str], *, compare: bool = True) -> 
         tuple(lines[:ISSUES]), max(0, len(lines) - ISSUES),
         devices_of(run, who, risk.grade_run(run, enabled=escalate), issues), changes,
         sum(1 for f in _findings(run) if finding_class(f) == "wireless"
-            and not is_about_this_network(f) and not who.owner(f)), _radio(run))
+            and not is_about_this_network(f) and not who.owner(f)), _radio(run),
+        _repairs(run, config))
+
+
+def _repairs(run: dict, config) -> Tuple[FirstThing, ...]:
+    """The three best things to do after this scan; none when they cannot be worked out."""
+    try:
+        return tuple(FirstThing(r["title"], r["on"], f"{r['ends']} {r['moves']}", r["severity"])
+                     for r in repairs.first(run, config, 3)[0])
+    except Exception as e:  # noqa: BLE001 - the report is worth having without them
+        log.warning("the panel has no repairs of this scan (%s)", type(e).__name__)
+        return ()
 
 
 def _radio(run: dict) -> Tuple[RadioNote, ...]:
@@ -605,6 +618,8 @@ def read_report(facts: Facts) -> dict:
 def _read(path: Path, config, names: Dict[str, str]) -> Tuple[Optional[Report], bool]:
     try:
         run = parse_result(path.read_text(encoding="utf-8"))
+        if is_recheck(run):                        # one device and a few ports
+            return None, False
         return build(run, config, names), _searched(run)
     except Exception as e:  # noqa: BLE001 - one damaged file must not cost all the others
         log.error("the result %s cannot be shown (%s)", path.name, type(e).__name__)

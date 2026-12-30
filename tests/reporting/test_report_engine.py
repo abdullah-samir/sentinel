@@ -335,6 +335,9 @@ def test_latest_resolves_newest_run(tmp_path):
     os.utime(results / "a.json", (1000, 1000))
     os.utime(results / "b.json", (2000, 2000))
     assert eng.load_run("latest", cfg)["run_id"] == "b"
+    check = {**EMPTY, "run_id": "c", "workflow": "recheck"}      # one device, after a repair
+    (results / "c.json").write_text(json.dumps(check), encoding="utf-8")
+    assert eng.load_run("latest", cfg)["run_id"] == "b"
 
 
 def test_missing_run_raises(tmp_path):

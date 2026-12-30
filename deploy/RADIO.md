@@ -164,7 +164,7 @@ An experiment. A moving body changes the radio waves from the devices around, an
 for everybody on its channel: every device is a line from the box, and where lines tremble, something moves.
 Switch it on, on the page **Radar**, and walk about: within seconds it says *Movement now*, and over whose
 lines. It stays on until you switch it off; a scan pauses it, and after a restart it goes on by itself with
-all that it had learned. With the newest addition it also finds who keeps still, by his breath. You choose
+all that it had learned. With the newest addition it also finds who keeps still, by their breath. You choose
 which lines count: Near, Middle and Far (strength, not metres), or single devices. The page looks back up to
 seven days, saves the time span that you choose, and plays it again.
 

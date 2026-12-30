@@ -3,8 +3,11 @@ intrusive gate, per-host rate cap, per-run budget, and failure isolation.
 All network mocked via FakeTransport."""
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
+from core.baseline import _Gap, _gaps_in
 from core.config import Config
 from core.detect import runner as runner_mod
 from core.detect.match import Response
@@ -308,6 +311,27 @@ def test_a_dead_web_server_is_asked_once_not_once_per_path(tmp_path):
                       "10.0.0.5", 80, "http")
     assert len(fake.calls) == 1 and r.stats.skipped == 1
     assert [f.title for f in store.findings()] == ["Detection probe skipped (80/tcp)"]
+
+
+@pytest.mark.parametrize("status", [500, 503, 429])
+def test_an_error_of_the_server_is_no_answer_to_a_check(tmp_path, status):
+    """One that is starting or overloaded says nothing about its pages: a fault that is not
+    seen then must not pass for a repaired one."""
+    def page(path, code):
+        return {("http", "10.0.0.5", 80, path): Response("http", status=code)}
+    fake = FakeTransport({**page("/a", 200), **page("/b", status), **page("/c", status)})
+    store, r = _probe(tmp_path, fake, [_web("a", "/a"), _web("b", "/b"), _web("c", "/c")],
+                      "10.0.0.5", 80, "http")
+    assert [f.type for f in store.findings()] == ["a", "skipped"] and r.stats.skipped == 1
+    note = dataclasses.asdict(store.findings()[1])
+    assert f"HTTP {status}" in note["detail"] and note["evidence"] == "80/tcp not checked: b, c"
+    assert _gaps_in(note) == [_Gap("10.0.0.5", "80", frozenset({"b", "c"}))]
+
+
+def test_a_page_that_is_not_there_is_an_answer(tmp_path):
+    fake = FakeTransport(default=Response("http", status=404))
+    store, _ = _probe(tmp_path, fake, [_web("a", "/a")], "10.0.0.5", 80, "http")
+    assert store.findings() == []
 
 
 def test_a_template_naming_the_port_is_reason_to_ask(tmp_path):

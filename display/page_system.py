@@ -1,13 +1,13 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""System, the page the panel starts with: an alarm of the radio features, the way to all other
-pages, how the power supply, the internet and the Pi are doing, with three small graphs, the
+"""System, the page the panel starts with: an alarm of the Tripwire or of the radio features, the
+way to all other pages, how the power supply, the internet and the Pi are doing, with three small graphs, the
 services, the panel's own settings, what runs here, restart and shutdown, and where the Pi can be
 reached."""
 from __future__ import annotations
 
 from typing import List
 
-from display import alarms, graphs, net_sheets, parts, supply
+from display import alarms, graphs, net_sheets, parts, supply, tripwire
 from display.gfx import CYAN, INK, MUTED, OK, WARN
 from display.keys import stuck_words
 from display.model import Model, System
@@ -27,7 +27,7 @@ class SystemPage(Page):
         out = []
         if m.stuck:
             out.append(parts.warning("stuck", " ".join(stuck_words(m.stuck, m.keys))))
-        out += alarms.rows(m, clock)
+        out += [*tripwire.alarm_rows(m, clock), *alarms.rows(m, clock)]
         out += [parts.row("pages", "All pages", icon="list", on_ok=lambda app: app.open_menu()),
                 supply.row(m, clock.now), net_sheets.row(m, clock.now)]
         down = any(map(trouble, m.services))
@@ -41,6 +41,7 @@ class SystemPage(Page):
             out += [graphs.small(m), parts.pairs("health", self._health(s))]
         if not down:
             out.append(self._services(m))
+        out += tripwire.row(m)
         out.append(parts.row("screen", "Screen", icon="eye", value=SLEEP_WORDS.get(
             m.prefs.sleep_s, ""), on_ok=lambda app: app.open(ScreenSheet())))
         if m.buttons:

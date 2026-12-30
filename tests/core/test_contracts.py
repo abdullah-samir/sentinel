@@ -168,7 +168,7 @@ def test_readme_lists_the_steps_of_every_workflow():
              "radio guard": "blue.radio_guard", "roll call": "blue.roll_call",
              "ear check": "blue.ear_check", "side doors": "blue.side_doors",
              "jamming check": "blue.jam_check", "reach test": "blue.reach_test",
-             "air recogniser": "ml.air_recogniser"}
+             "air recogniser": "ml.air_recogniser", "Tripwire": "blue.tripwire"}
     actual = {name: wf["steps"] for name, wf in load_workflows(Config()).items()}
     for cell, _, listed in _rows("Workflows"):
         for name in re.findall(r"`(\w+)`", cell):

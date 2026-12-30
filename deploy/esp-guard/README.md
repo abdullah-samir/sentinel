@@ -34,7 +34,8 @@ The second try passed all eight minutes and stayed:
 | free memory, addition off / on | 162,644 / 141,616 bytes | 157,720 / 136,692 bytes | 65,536 at least |
 | your program's heartbeat beside ten lines a second | not tried | 1 thousandth of a second late | 1 second |
 
-Changed since then, and not yet on the real board:
+Changed since then, step by step. All of it is on the real board since the evening of 27 December, each
+step after a trial of its own:
 
 - While somebody looks at a picture that moves, the cable carries four times as much (460,800 baud
   instead of 115,200). Your program is not asked and not changed: its lines are the same, they only
@@ -77,10 +78,15 @@ Changed since then, and not yet on the real board:
   there is not known. Now each frame looks at that word first, and what stood there is put back.
   Then `guard_status` says `mended`: how often, and what was found there and beside it.
 
-**Still not proven:** whether the receipts really bring waves on this board and how many, and whether
-the two gains make sense there (`log.txt` says it after the trial), the change of the cable's speed (the faster speed itself is proven: the copy of
-the whole memory was made with it), weeks without a pause, a chip above 80 °C, and how exact its
-temperature is (it said 39 to 45 °C). That is why a new version goes there on trial again.
+The last trial measured all of it together: none of 53,609 frames took 40 millionths of a second or
+longer (2 to 3 on average, 30 at most), your program's heartbeat was at most one thousandth of a second
+late, the faster cable worked, and in ten seconds 867 waves came as the chip measured them, 259 of
+them receipts without a name.
+
+**Still not known:** why the chip's own Wi-Fi falls now and then while waves are measured. Sentinel
+notices it within 1.2 seconds and starts the board again (`deploy/MOVEMENT-RADAR.md`). **Not
+proven:** a chip above 80 °C, and how exact its temperature is (it said 28 to 45 °C). Every new version
+goes there on trial again.
 
 ## Before you start
 

@@ -125,7 +125,16 @@ def id_moment(run_id: Any) -> float:
     return moment("{}-{}-{}T{}:{}".format(*m.groups())) if m else NO_TIME
 
 
-_SPELLED ={"wifi": "Wi-Fi", "esp": "ESP", "ids": "IDS"}
+_SPELLED = {"wifi": "Wi-Fi", "esp": "ESP", "ids": "IDS", "recheck": "check after a repair"}
+
+
+RECHECK = "recheck"                        # the workflow of a check after a repair
+
+
+def is_recheck(run: Any) -> bool:
+    """A check after a repair asks one device for a few ports. It is a run like any other, but
+    it must not pass for the last scan of the network."""
+    return isinstance(run, dict) and run.get("workflow") == RECHECK
 
 
 def workflow_title(name: Any) -> str:

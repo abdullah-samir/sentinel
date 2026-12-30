@@ -111,6 +111,15 @@
         {% if versions %}<td data-label="Software and version">{{ s.version or "—" }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
   {% elif host.scan %}<p>No open port was found.</p>{% endif %}
 </section>
+{% if repairs|default(none) %}
+<section class="panel">
+  <h2>To do ({{ repairs|length }})</h2>
+  <ul class="devs">{% for e in repairs[:12] %}
+    <li style="padding:9px 0"><a class="dev-over" href="/repairs/{{ e.id }}"><b>{{ e.title }}</b></a> <span class="muted">{{ e.label }}</span>
+      <div class="dev-sub" style="font-size:13px">{{ e.ends }} {{ e.moves }}</div></li>{% endfor %}</ul>
+  <p class="muted" style="margin:6px 0 0;font-size:13px">Each one says how it is done, and a check proves it. All of them are on the page <a href="/repairs">Repairs</a>.</p>
+</section>
+{% endif %}
 {% set problems = host.findings|rejectattr('severity', 'equalto', 'info')|list %}
 {% set notes = host.findings|selectattr('severity', 'equalto', 'info')|list %}
 <section class="panel">

@@ -180,8 +180,8 @@ ABOUT: Dict[str, About] = {
          "Press \"Look round\" and turn with the box at your chest, once round and once back. Then the "
          "picture knows left and right.",
          "Watch only a part of the place if you want: switch Near, Middle or Far off, or press "
-         "\"Choose lines\" and tap the devices. Who does not count is neither asked nor shown as "
-         "movement, and his pings go to the others.",
+         "\"Choose lines\" and tap the devices. One that does not count is neither asked nor shown as "
+         "movement, and its pings go to the others.",
          "Walk through the room: a cloud appears over the lines that are disturbed. Then keep still "
          "beside a line for one to two minutes: perhaps it finds your breath.",
          "Press \"Test it\" to see how often it is right here: the box says what to do, a minute or "
@@ -190,8 +190,8 @@ ABOUT: Dict[str, About] = {
          "If you want numbers, press \"Teach\": one minute for each number of people, and all of it "
          "twice. The second round is an examination, and only what passes it is ever shown.",
          "Tell the people there that it is on. It stays on until you switch it off."),
-        "The cloud is where waves change, not a person, and it often lies on another side of the box "
-        "than he does. Who keeps still is found only now and then, and two who walk look like one. A "
+        "The cloud is where waves change, not a person, and whoever walks is often on another side of "
+        "the box. Who keeps still is found only now and then, and two who walk look like one. A "
         "pet counts too, and a fan until it is known. It is no alarm system.",
         ""),
 }

@@ -8,10 +8,12 @@ Subcommands:
                           [--profile max]     how deep (default: as on the scan page)
   sentinel stop                               end the scan that is running, wherever it began
   sentinel report <run_id|latest>             render a report (HTML/PDF/Markdown)
+  sentinel repairs [check ID]                 what to repair first; prove that it worked
   sentinel feeds [--update]                   age of the CVE, IDS, template and maker data
   sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
   sentinel tools [--check] [--update NAME|all]   the installed tools, their versions and updates
   sentinel radio [FEATURE] [VERB]             what the radio features hear; switch one on or off
+  sentinel tripwire [on|off|cases|test]       the false doors, and who touched them
   sentinel analyze <pcap> | wifi-check | dashboard | dashboard-setpass
 
 A run started here is the same run the dashboard would start: `deploy/sentinel.env`
@@ -44,7 +46,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from core import registry
 from core.config import Config, load_env_file
@@ -321,16 +323,43 @@ def cmd_run(args) -> int:
     return 128 + ending.signals[0] if ending.signals else code
 
 
-def _scan(args, config: Config, target: str, options, should_stop) -> int:
-    """Run it in the appliance's one slot, and say how it ended."""
+def cmd_repairs(args) -> int:
+    """What to repair first, or a check of one repair (exit status: dashboard/repairs_cli.py)."""
+    from dashboard import repairs_cli
+
+    config = _config()
+    if args.verb is None:
+        return repairs_cli.show(config, every=args.all)
+    if not args.id:
+        print("error: which one? `sentinel repairs` lists them with their ids", file=sys.stderr)
+        return 2
+
+    with _Ending(config) as ending:
+        def scan(run_config, workflow, target, options, run_id, started) -> int:
+            run = SimpleNamespace(workflow=workflow, i_am_authorized=False)
+            return _scan(run, run_config, target, options, ending.cause, run_id, started)
+        try:
+            code = repairs_cli.run_check(config, args.id, scan)
+        except KeyboardInterrupt:
+            if not ending.signals:
+                raise
+    return 128 + ending.signals[0] if ending.signals else code
+
+
+def _scan(args, config: Config, target: str, options, should_stop,
+          run_id: Optional[str] = None, started: Callable[[], None] = lambda: None) -> int:
+    """Run it in the appliance's one slot, and say how it ended. `started` is called when the
+    slot is taken."""
     from core import readiness
     from core.orchestrator import run_workflow
 
     try:
         with readiness.run_lock(config, args.workflow, target):
+            started()
             store = run_workflow(args.workflow, target, config=config,
                                  authorized=args.i_am_authorized, options=options,
-                                 should_stop=should_stop)
+                                 should_stop=should_stop,
+                                 **({"run_id": run_id} if run_id else {}))
     except readiness.RunBusy as e:
         hint = ("" if e.holder.get("left_over") or e.holder.get("updating") else
                 "; wait for it to finish, or end it with `sentinel stop`")
@@ -533,6 +562,19 @@ def cmd_radio(args) -> int:
         print(json.dumps(shown.data, indent=2, default=str))
     else:
         print("\n".join(shown.lines))
+    return shown.status
+
+
+# --------------------------------------------------------------------------
+# subcommand: tripwire
+# --------------------------------------------------------------------------
+def cmd_tripwire(args) -> int:
+    """The false doors. Exit status: 0 nothing to do, 1 a case nobody has seen yet, 2 it does
+    not listen, or something went wrong."""
+    from core.tripwire import shell
+
+    shown = shell.do(_config(), args.verb)
+    print(json.dumps(shown.data, indent=2, default=str) if args.json else "\n".join(shown.lines))
     return shown.status
 
 
@@ -986,6 +1028,15 @@ def build_parser() -> argparse.ArgumentParser:
                          help="verify the RTL8188EUS Wi-Fi monitor adapter + driver")
     pwc.set_defaults(func=cmd_wifi_check)
 
+    pre = sub.add_parser("repairs", help="what to repair first; prove that a repair worked",
+                         description="Exit status of the list: 0 nothing to do, 1 something to "
+                                     "do. Of a check: 0 repaired and proven, 1 still there, 2 "
+                                     "not proven, 3 another scan is running.")
+    pre.add_argument("verb", nargs="?", choices=["check"], help="check one of them again")
+    pre.add_argument("id", nargs="?", metavar="ID", help="its id, or the first letters of it")
+    pre.add_argument("--all", action="store_true", help="list the small things, too")
+    pre.set_defaults(func=cmd_repairs)
+
     pra = sub.add_parser("radio", help="what the radio features hear; switch one on or off",
                          description="Without a feature: one line for each. Exit status: 0 "
                                      "nothing to do, 1 something needs a look, 2 cannot tell.")
@@ -995,6 +1046,15 @@ def build_parser() -> argparse.ArgumentParser:
                                              "motion on|off")
     pra.add_argument("--json", action="store_true", help="the same as JSON")
     pra.set_defaults(func=cmd_radio)
+
+    ptw = sub.add_parser("tripwire", help="the false doors: who touched them; switch them on or off",
+                         description="Exit status: 0 nothing to do, 1 a case nobody has seen "
+                                     "yet, 2 it does not listen.")
+    ptw.add_argument("verb", nargs="?", default="status",
+                     choices=("status", "cases", "on", "off", "test"),
+                     help="test: the box touches its own doors, to see that all of it works")
+    ptw.add_argument("--json", action="store_true", help="the same as JSON")
+    ptw.set_defaults(func=cmd_tripwire)
 
     pv = sub.add_parser("vuln-sync",
                         help="build/refresh the local CVE cache (ONLINE, out-of-band; "

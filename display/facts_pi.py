@@ -292,6 +292,8 @@ SERVICES = (
     (MGMT_UNIT, "Hotspot", "The Wi-Fi network that brings a phone to the dashboard. "
      "Its program also runs while that network is off: see the page Hotspot."),
     ("sentinel-mgmt-proxy.socket", "Hotspot page", "Offers the dashboard on the hotspot."),
+    ("sentinel-tripwire.service", "Tripwire", "Listens for devices that search the network, and "
+     "keeps false doors. It runs, but only waits, while its switch is off."),
     ("cloudflared.service", "Web tunnel", "Makes the dashboard reachable from the internet, "
      "through Cloudflare."),
     ("sentinel-tunnel.service", "Second tunnel", "The same through ngrok."),

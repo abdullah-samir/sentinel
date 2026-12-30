@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
 """Movement radar: what it says. Plain words, and never more than was measured: a cloud is where
-the waves change, not a person, and who keeps still is found only now and then, by his breath."""
+the waves change, not a person, and who keeps still is found only now and then, by their breath."""
 from __future__ import annotations
 
 import math
@@ -153,7 +153,7 @@ def in_room(room: str, said: Exam) -> str:
 SPEED = {"slow": "slowly", "walk": "walking", "quick": "quickly"}
 SIGNALS = {
     "none": "",
-    "learns": "Movement is seen already. Somebody who keeps still can be found by his breath after "
+    "learns": "Movement is seen already. Somebody who keeps still can be found by their breath after "
               "a calm minute{more}.",
     "on": "",
     "waits": "The part that listens for breath has stopped. It starts again by itself.",
@@ -280,7 +280,7 @@ def named(x: Line) -> str:
 def direction(clouds: Sequence[Cloud], fixed: Mapping[str, Tuple[Line, Spot]]) -> str:
     """Which lines are disturbed most, in one sentence. Left and right only when somebody has turned
     round with the box. It is said of the lines and not of who moves: walls throw the waves back, so
-    in invented rooms the cloud lay on his side in only 54 to 63 of 100 seconds."""
+    in invented rooms the cloud lay on the side of whoever walked in only 54 to 63 of 100 seconds."""
     known: Dict[str, Tuple[Line, Spot]] = {k: v for k, v in fixed.items() if v[1].known}
     if not known:
         hot = sorted((v[0] for v in fixed.values() if v[0].share and v[0].share > 1 / 3),

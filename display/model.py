@@ -259,6 +259,15 @@ class RadioNote:
 
 
 @dataclass(frozen=True)
+class FirstThing:
+    """One of the first things to do after a scan (the page Repairs of the dashboard)."""
+    title: str
+    where: str = ""
+    effect: str = ""                            # "Ends 4 findings. This device goes from D to B."
+    severity: str = "medium"
+
+
+@dataclass(frozen=True)
 class Report:
     """What one scan has found."""
     run_id: str = ""
@@ -272,6 +281,7 @@ class Report:
     changes: Changes = Changes()
     air: int = 0                                # findings about other people's Wi-Fi
     radio: Tuple[RadioNote, ...] = ()           # what needs a look first
+    repairs: Tuple[FirstThing, ...] = ()            # the best first, three at most
 
 
 @dataclass(frozen=True)
@@ -601,10 +611,32 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class Trip:
+    """An alarm of the Tripwire: a device searched the network, or tried a false door."""
+    id: str
+    name: str                                           # of the device
+    title: str                                          # the name and what it did
+    level: int = 2                                      # 2: it searched; 3: it tried to get in
+    at: float = 0.0                                     # when it became that
+
+
+@dataclass(frozen=True)
+class Tripwire:
+    """The false doors (core/tripwire). ``alarms``: all that nobody has seen yet, the worst
+    first."""
+    state: str = ""                                     # "off", "on", "waiting" for a network,
+    #                                                     "stopped"; "" = not known
+    why: str = ""                                       # not, or "on" but deaf to a search
+    open: Tuple[str, ...] = ()                          # the doors that stand open
+    alarms: Tuple[Trip, ...] = ()
+
+
+@dataclass(frozen=True)
 class Prefs:
     """What the user has chosen for the panel itself (display/prefs.py)."""
     sleep_s: int = 180                                  # without a press; 0 = never
-    wake: bool = True                                   # light up when a scan has ended
+    wake: bool = True                                   # light up when a scan has ended, and
+    #                                                     for an alarm of the Tripwire
 
 
 @dataclass(frozen=True)
@@ -642,6 +674,7 @@ class Model:
     supply: Supply = Supply()                           # what is known beyond ``system.signs``
     live: Live = Live()                                 # only new while a graph is on the screen
     radio: RadioNow = RadioNow()
+    tripwire: Tripwire = Tripwire()
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now

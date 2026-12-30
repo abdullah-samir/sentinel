@@ -160,6 +160,58 @@ rules:
         bind: {mac: target}
         reason: a device that no scan knows
 
+  # --- the Tripwire (blue.tripwire): a device that searched the network, or tried a false door.
+  # Alone that can be an app. Beside a weakness that is used for break-ins it is the usual
+  # picture of a device that somebody else already controls. A single touch does not count.
+  # The tag "asset" is there only when this scan has met the device by its hardware address:
+  # network addresses change hands, and the next owner of one must not be blamed.
+  - id: tripwire_search_from_weak_device
+    name: A device with a weakness that is being exploited searched the network
+    join: host
+    severity: critical
+    target_from: host
+    narrative: >-
+      {host} has a weakness that is known to be used for break-ins: {cve}. And the same device
+      has searched your network or tried a false door. It is probably under somebody else's
+      control. Take it off the network first, then update it or set it back to how it was when
+      new.
+    clauses:
+      - select: finding
+        module: blue.tripwire
+        type: [tripwire_login, tripwire_search]
+        key: {host: "tag:asset"}
+        reason: the device searched the network or tried a false door
+      - select: finding
+        type: vuln
+        tags_all: [kev]
+        tags_none: [client-only]
+        key: {host: target}
+        bind: {cve: "tag:cve"}
+        reason: a weakness that is known to be exploited, on the same device
+
+  # Every kind of touch counts here: no app that a guest has open needs a false door, and a
+  # device that nobody knows is the one to ask about.
+  - id: tripwire_new_device
+    name: An unknown device on the Wi-Fi searched the network or touched a false door
+    join: mac
+    severity: high
+    target_from: mac
+    narrative: >-
+      The device {mac} is new on your Wi-Fi: no scan knows it. And it has already searched the
+      network or touched a false door. It can be a guest with a curious app. If nobody knows it,
+      change the Wi-Fi password: then it has to leave.
+    clauses:
+      - select: finding
+        module: blue.tripwire
+        type: [tripwire_login, tripwire_search, tripwire_touch]
+        key: {mac: "tag:mac"}
+        reason: the device searched the network or touched a false door
+      - select: finding
+        module: blue.radio_guard
+        type: radio_new_device
+        key: {mac: target}
+        reason: a device that no scan knows
+
   # The hotspot's own name is foreign text: it is left out of both stories on purpose.
   - id: door_opened_by_an_attack
     name: A device was pushed off the Wi-Fi and opened its own hotspot

@@ -323,6 +323,13 @@ if [ "$SMALL" -eq 1 ]; then
     left "the records you saved of the radar (a full backup has them)"
   fi
   if [ -e "$REPO/data/state/esp_link" ]; then left "the raw lines of the sensor board"; fi
+  # Of the Tripwire as well: what was switched, and who may do what. The cases tell what the
+  # devices of a home did.
+  mv "$STAGE/ignored.list" "$STAGE/both.list"
+  { grep -zEv '^data/state/tripwire/' "$STAGE/both.list" || true
+    grep -zE '^data/state/tripwire/settings\.json$' "$STAGE/both.list" || true
+  } > "$STAGE/ignored.list"
+  if [ -e "$REPO/data/state/tripwire" ]; then left "the cases of the Tripwire"; fi
 fi
 no_tokens "$STAGE/ignored.list"
 # Keep the BUILT firmware image (lives under the excluded .pio/ tree) so the ESP

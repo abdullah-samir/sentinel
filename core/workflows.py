@@ -26,6 +26,20 @@ def workflows_path(config) -> Path:
 
 
 def load_workflows(config) -> Dict[str, dict]:
+    """The workflows that a person can choose. One marked ``hidden`` is started by a page that
+    also knows what to give it (``recheck``: one device and a few ports), so no list offers
+    it; :func:`workflow` finds it by its name."""
+    return {name: wf for name, wf in _all_workflows(config).items()
+            if not (isinstance(wf, dict) and wf.get("hidden"))}
+
+
+def workflow(config, name: str) -> dict:
+    """One workflow by its name, a hidden one too; {} when there is none."""
+    wf = _all_workflows(config).get(name)
+    return wf if isinstance(wf, dict) else {}
+
+
+def _all_workflows(config) -> Dict[str, dict]:
     """Return the parsed workflows mapping. Empty dict if the file is missing
     or malformed (the caller reports a clean error). The file is read again only when it
     has changed: a dashboard page asks for it up to twenty times."""
@@ -69,23 +83,16 @@ def _for_config(config, workflows: Dict[str, dict]) -> Dict[str, dict]:
     return workflows
 
 
-def steps_for(config, workflow: str) -> List[str]:
-    """Return the ordered step list for `workflow`, or [] if undefined."""
-    wf = load_workflows(config).get(workflow)
-    if not wf or "steps" not in wf:
-        return []
-    steps = wf["steps"]
+def steps_for(config, name: str) -> List[str]:
+    """Return the ordered step list for the workflow `name`, or [] if undefined."""
+    steps = workflow(config, name).get("steps")
     return list(steps) if isinstance(steps, list) else []
 
 
-def profile_for(config, workflow: str) -> str:
+def profile_for(config, name: str) -> str:
     """Return the enrichment profile a workflow declares (v4), or "" if none.
     :func:`depth_for` is what a run gets."""
-    wf = load_workflows(config).get(workflow)
-    if not isinstance(wf, dict):
-        return ""
-    prof = wf.get("profile", "")
-    return str(prof) if prof else ""
+    return str(workflow(config, name).get("profile") or "")
 
 
 def depth_for(config, workflow: str, chosen: Optional[str] = None) -> str:

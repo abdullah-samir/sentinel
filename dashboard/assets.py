@@ -25,7 +25,7 @@ from core.baseline import RunRecord, finding_key, is_derived, open_services, res
 from core.device_kinds import certainty
 from core.device_match import (SELF, Sighting, assign, clean_ip, clean_mac,
                                main_address_first)
-from core.schema import SEVERITY_RANK, moment
+from core.schema import SEVERITY_RANK, moment, run_networks
 from reporting import history, risk
 from reporting.topology import known_facts
 
@@ -459,6 +459,13 @@ def _finish_other(row: dict, hosts_by_mac: Dict[str, dict]) -> dict:
     return row
 
 
+def _searched(run: dict, record: RunRecord) -> List[str]:
+    """The networks in which a run looked for hosts: its target. The scope it was declared to
+    stay within can be larger, and nobody searched the rest of that."""
+    aimed = run_networks({**run, "stats": {**_dict(run.get("stats")), "scope": []}})
+    return list(map(str, aimed or record.networks))
+
+
 def build(config) -> dict:
     """Every device of every saved run: ``{"hosts", "wireless", "sensors", "scans",
     "moved"}``. ``scans``: the runs that searched networks for hosts, newest first.
@@ -489,7 +496,7 @@ def build(config) -> dict:
             # does not mean the device was away.
             if scan.record.looked_for_hosts and scan.record.networks:
                 scans.append({"run_id": scan.run_id, "started_at": scan.started,
-                              "when": scan.when, "networks": list(map(str, scan.record.networks))})
+                              "when": scan.when, "networks": _searched(run, scan.record)})
             for asset in _list(run.get("assets")):
                 if isinstance(asset, dict) and asset.get("ip") \
                         and str(asset.get("kind") or "host") != "host":

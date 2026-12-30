@@ -173,19 +173,19 @@ KNOWN: Tuple[Known, ...] = (
           "board", "done/sure.md and done/check7.md, 27 Dec 2026"),
     Known("Movement now",
           "Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 "
-          "seconds. While he only sat, the raw waves never said movement, in empty rooms in 0.4 of "
+          "seconds. While they only sat, the raw waves never said movement, in empty rooms in 0.4 of "
           "100 looks.",
           "10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, "
           "1.2 hours, some of them with two sister chips.",
           "Who walks from the first second on is taken for noise. With only 1.5 to "
-          "2 waves a second a line saw him in 83 to 87 of 100 seconds, weak ones much less.",
+          "2 waves a second a line saw them in 83 to 87 of 100 seconds, weak ones much less.",
           "others", "done/check6.md and done/check7.md, 27 Dec 2026"),
     Known("How sure, for movement",
           "Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 "
           "of 100 such seconds.",
           "16 recordings in three rooms that were kept apart when the curve was made. They hold"
           " only the strength of the waves, which is half of what this box uses.",
-          "Somebody who shifts on his chair counts as not walking. Movement that only the "
+          "Somebody who only shifts on a chair counts as not walking. Movement that only the "
           "simple measure shows has no percentage.",
           "others", "done/sure.md, 27 Dec 2026"),
     Known("How often a walk would show, for quiet",
@@ -196,8 +196,8 @@ KNOWN: Tuple[Known, ...] = (
           "test says how it is here.",
           "others", "done/sure.md, 27 Dec 2026"),
     Known("Where",
-          "The green fog lay on his side of the box in 63 of 100 looks. By chance it would be "
-          "33.",
+          "The green fog lay on the side of whoever walked in 63 of 100 looks. By chance it would "
+          "be 33.",
           "12 invented rooms with 8 devices and one who walks.",
           "Walls throw the waves back, so lines on the other side tremble, too. Which lines "
           "tremble is measured, the fog is only a hint.",

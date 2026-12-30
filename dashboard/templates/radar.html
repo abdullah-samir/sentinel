@@ -132,7 +132,7 @@
 <section class="radar" id="radar" data-part="motion" aria-label="Movement radar">
 <div class="rd-head">
   <h1>Radar</h1>
-  <p class="mo-lead" data-mo="lead"{{ " hidden" if runs and not readonly }}>An experiment. Who keeps still is found only now and then, by his breath.</p>
+  <p class="mo-lead" data-mo="lead"{{ " hidden" if runs and not readonly }}>An experiment. Who keeps still is found only now and then, by their breath.</p>
 {% if readonly %}
 </div>
 <style>.radar > [data-why]{display:none}</style>
@@ -191,7 +191,7 @@
         <p><button type="button" class="btn sm" data-mo="card-calc">How it calculates</button><button type="button" class="btn sm" data-mo="card-off">Leave out</button><button type="button" class="btn sm" data-mo="card-close">Close</button></p>
       </div>
       <div class="rd-tips" data-mo="tips" hidden>
-        <ol><li>This is the box. It has no camera: it listens to radio waves.</li><li>Every light is a wave from a device around you.</li><li>Who moves disturbs the lines near him: they tremble and shine green.</li></ol>
+        <ol><li>This is the box. It has no camera: it listens to radio waves.</li><li>Every light is a wave from a device around you.</li><li>Who moves disturbs the lines nearby: they tremble and shine green.</li></ol>
         <button type="button" class="btn sm primary" data-mo="tips-go">Got it</button>
       </div>
     </div>
@@ -366,7 +366,7 @@
     {{ step(4, "Alike in time", "Noise forgets at once, a body moves smoothly: so two waves shortly after each other are alike. The quicker this curve falls, the quicker the movement.") }}
     {{ step(5, "The rhythm", "Does something swing slowly and evenly, as a chest does? All lines are searched at every rate. Only a peak above the limit is called a breath.") }}
     {{ step(6, "All lines together", "When several lines change together, that is no chance. The word above is made of the surest line and of all of them together.") }}
-    <li class="rd-last"><h3><i>7</i>From evidence to percent</h3><canvas data-mo="calc-7" aria-hidden="true"></canvas><div><b class="rd-n" data-mo="calc-n7"></b><p>The same evidence was there in recordings, in which somebody noted when he walked. The curve says in how many of 100 such seconds he really did. The dot is now. <a href="#exact" data-mo="exact-go">How exact is it?</a></p></div></li>
+    <li class="rd-last"><h3><i>7</i>From evidence to percent</h3><canvas data-mo="calc-7" aria-hidden="true"></canvas><div><b class="rd-n" data-mo="calc-n7"></b><p>The same evidence was there in recordings, in which somebody noted when they walked. The curve says in how many of 100 such seconds they really did. The dot is now. <a href="#exact" data-mo="exact-go">How exact is it?</a></p></div></li>
   </ol>
   <p class="rd-so">So it says now: <b data-mo="calc-word"></b></p>
 </details>
@@ -437,7 +437,7 @@
   </dl>
 </details>
 {% if not readonly %}
-<p class="r-note"><span data-mo="misses"{{ " hidden" if not runs }}>An experiment: who keeps still is found only now and then, by his breath. Two who walk look like one. </span>Not an alarm system. It shows which lines are disturbed, not who is there. Pets count, a fan may until it is known, and so can neighbours behind a wall.</p>
+<p class="r-note"><span data-mo="misses"{{ " hidden" if not runs }}>An experiment: who keeps still is found only now and then, by their breath. Two who walk look like one. </span>Not an alarm system. It shows which lines are disturbed, not who is there. Pets count, a fan may until it is known, and so can neighbours behind a wall.</p>
 <p class="r-note">While it is on, the box sends small pings to the devices around it and listens to what they answer; during scans it pauses. <span data-mo="note-kept">
   {%- set days = {0: "", 1: "1 day", 7: "7 days", 30: "30 days"}.get(v.records.days if v.records is mapping and v.records.days is integer else 0, "") %}
   {{- words.records.note | replace("{d}", days) if days else words.records.note_none }}</span> No breath is stored, and nothing about the devices of other networks. Saved records stay until you delete them.</p>

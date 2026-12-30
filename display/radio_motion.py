@@ -52,7 +52,7 @@ WITHOUT = "Find it and Reach test work without it."
 READONLY = "This panel is set to read-only."
 SMALL_PRINT = (
     ("limits", "It shows which lines are disturbed, not who is there. Who keeps still is found only "
-     "now and then, by his breath."),
+     "now and then, by their breath."),
     ("alarm", "An experiment, not an alarm system. A pet, a fan or a neighbour counts too."))
 PICTURES = ("sonar", "minute", "hour")          # OK on the picture goes to the next one
 PICTURE_IS = {"sonar": "The green cloud lies where the disturbed lines run. It is not the shape of a "

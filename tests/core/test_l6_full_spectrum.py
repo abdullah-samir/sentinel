@@ -99,8 +99,8 @@ def test_full_spectrum_includes_every_module():
     expected = {"red.recon_nmap", "red.detect", "red.nse_enum", "red.vhost_enum",
                 "blue.vuln_match", "red.cve_verify", "blue.device_enrich",
                 "blue.passive_intel", "blue.ids_monitor", "blue.kismet_monitor",
-                "blue.esp_sensor", "red.wifi_scan", "blue.capture_tshark", *STEPS}
-    assert set(steps) == expected and len(steps) == len(expected) == 20
+                "blue.esp_sensor", "red.wifi_scan", "blue.capture_tshark", "blue.tripwire", *STEPS}
+    assert set(steps) == expected and len(steps) == len(expected) == 21
     assert profile_for(cfg, "full_spectrum") == "max"
 
 

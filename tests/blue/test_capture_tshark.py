@@ -353,6 +353,7 @@ def test_who_a_login_is_filed_under(tmp_path):
     assert set(ev) == {"10.0.0.21", "10.0.0.7", "(appliance)"} and m._own_logins == 1
     assert ev["(appliance)"] == "user=d from 10.0.0.8"   # the appliance is not a scanned host
     assert ev["10.0.0.7"] == "user=b to 8.8.8.8"         # the server is not ours to fix
+    assert [f.target for f in ctx.store.findings() if "login:outside" in f.tags] == ["10.0.0.7"]
     assert "from 10.0.0.5" in ev["10.0.0.21"] and "and 2 more" in ev["10.0.0.21"]
 
 

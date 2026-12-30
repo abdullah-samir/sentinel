@@ -23,7 +23,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from core.detect.match import Response, evaluate_matchers, extract, select_templates
@@ -210,6 +210,7 @@ class DetectRunner:
             groups.setdefault(_request_key(t), []).append(t)
 
         silent = ""                         # a protocol this port stopped answering
+        unsure: Dict[int, List[str]] = {}   # an error of the server -> the templates it met
         for key, group in groups.items():
             if self.stats.budget_hit:
                 break
@@ -241,9 +242,16 @@ class DetectRunner:
                 try:
                     if evaluate_matchers(resp, t):
                         self._emit(store, host, port_i, t, resp, request)
+                    elif proto == "http" and (resp.status >= 500 or resp.status == 429):
+                        unsure.setdefault(resp.status, []).append(t.id)
                 except Exception as e:  # noqa: BLE001 — one template can't abort the run
                     if log:
                         log.debug("detect: template %s eval error: %s", t.id, e)
+        if unsure:
+            self._skip(store, host, port_i, "the server answered with an error ("
+                       + ", ".join(f"HTTP {status}" for status in sorted(unsure))
+                       + "), as one does that is starting or overloaded, so some checks prove "
+                       "nothing here", names=sorted(i for ids in unsure.values() for i in ids))
         return self.stats
 
     def _settle(self, host, port, scheme, store, log) -> Tuple[str, Optional[Response]]:
@@ -438,12 +446,15 @@ class DetectRunner:
             return False
         return False
 
-    def _skip(self, store, host, port, reason: str) -> None:
+    def _skip(self, store, host, port, reason: str, names: Sequence[str] = ()) -> None:
+        """Note what was not checked. ``names``: only these templates, not all of them."""
         self.stats.skipped += 1
         store.add_finding(module=self.module_name, type="skipped",
                           severity=Severity.INFO, target=host,
                           title="Detection probe skipped"
                                 + (f" ({port}/tcp)" if port else ""),
                           detail=f"skipped: {reason}",
-                          evidence=f"{port}/tcp" if port else "",
+                          evidence=" ".join(p for p in (
+                              f"{port}/tcp" if port else "",
+                              f"not checked: {', '.join(names)}" if names else "") if p),
                           tags=["detect", "skipped"])
