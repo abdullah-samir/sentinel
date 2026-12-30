@@ -5,6 +5,7 @@ the clock played by the test (``deploy/ear/test/host/talks.cpp``).
 from __future__ import annotations
 
 import hashlib
+import importlib
 import random
 import subprocess
 from collections import Counter
@@ -16,9 +17,9 @@ from core.radio import outpost
 from core.radio.outpost import GIVE, HELLO, STATE, WAVES
 from tests.radio.ear_board import compiled
 
-import air as invented  # noqa: E402  (deploy/ear/test, see ear_board.py)
-from box import Box, settings  # noqa: E402
-
+# Two files of deploy/ear/test, which ear_board.py makes findable: not packages of the project.
+invented, desk = importlib.import_module("air"), importlib.import_module("box")
+Box, settings = desk.Box, desk.settings
 HERE, EVERYBODY = "192.0.2.1:5599", "192.0.2.255:5599"
 
 

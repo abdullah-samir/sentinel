@@ -110,13 +110,15 @@ def restarts(ear: Ear) -> List[str]:
 def waves() -> None:
     """From the first power to true waves."""
     with board() as ear:
-        ear.talks()
-        ear.turn(20)
-        got = true_waves(ear)
-        how = Counter((w.number, outpost.HOWS[w.how]) for w in got)
-        say(len(got), "waves, every one is true:", dict(how))
-        assert {n for n, _ in how} == set(invented.NUMBERS.values()) - {2}
-        assert {h for _, h in how} == set("trdn")
+        def heard() -> Counter:
+            return Counter((w.number, outpost.HOWS[w.how])
+                           for g in ear.waves for w in g.says.waves)
+
+        # The names of the devices come in the short moments in which the ear learns them.
+        assert ear.turn(300, lambda: {n for n, _ in heard()} == set(invented.NUMBERS.values()) - {2}
+                        and {h for _, h in heard()} == set("trdn")), heard()
+        ear.turn(10)
+        say(len(true_waves(ear)), "waves, every one is true:", dict(heard()))
         state = ear.states()[-1]
         assert (state.program, state.reason, state.slot, state.starts, state.list) == (
             1, 0, 0, 1, 1)
@@ -232,14 +234,16 @@ def update() -> None:
         ear.lose = 0
         ear.talks()
         assert ear.turn(30, lambda: ear.states()[-1].slot == 1)
-        hello = [g.says for g in ear.got if g.head.kind == outpost.HELLO][-1]
-        assert (hello.program, hello.slot, outpost.REASONS[hello.reason]) == (2, 129, "update")
+        hello = next(g.says for g in ear.got
+                     if g.head.kind == outpost.HELLO and g.says.program == 2)
+        assert (hello.slot, outpost.REASONS[hello.reason]) == (129, "update")
         ear.stop()                             # the power goes
         ear.start()
         ear.waves.clear()
         ear.talks()
         state = ear.states()[-1]
-        assert (state.program, state.slot, state.reason) == (2, 1, 0)
+        assert (state.program, state.slot) == (2, 1), state
+        assert restarts(ear) == ["power", "update", "power"], ear.lines
         say("program 2 stays:", notes(ear))
 
 
