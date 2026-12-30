@@ -211,7 +211,8 @@ def parse(data: Any) -> Rules:
     same: Dict[str, str] = {}
     for names in software.get("same") or ():
         names = _texts(names, "software, same")
-        if not len(names) == len(set(names)) > 1 or set(names) & set(same) or not all(":" in n for n in names):
+        if not len(names) == len(set(names)) > 1 or set(names) & set(same) \
+                or not all(":" in n for n in names):
             _fail("software, same", f"needs lists of maker:product, each name once: {names}")
         same.update({n: names[0] for n in names})
     words = software.get("words") or {}

@@ -220,7 +220,8 @@ def known(device: Device) -> str:
     who, kind = maker(device.vendor), describe(device.kind)
     made = f" made by {who}" if who else ""
     if kind.key == "unknown":
-        said = f"The scans could not tell what kind of device this is{', only that it is' if made else ''}{made}."
+        made = f", only that it is{made}" if made else ""
+        said = f"The scans could not tell what kind of device this is{made}."
     else:
         said = f"The scans take this for a device of the kind “{in_sentence(kind.label)}”{made}."
     if sort_of(device.kind) == "computers":
