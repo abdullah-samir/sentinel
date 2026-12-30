@@ -8,7 +8,7 @@
 # own: what it got is what the receipt has to say. The live network cards, the live services and
 # the settings of this machine are not touched, and everything made here is taken away again.
 #
-#   sudo tests/core/receipt/trial.sh                 all parts, about three minutes
+#   sudo tests/core/receipt/trial.sh                 all parts, about four minutes
 #   sudo tests/core/receipt/trial.sh rates who       these parts (see trial.py)
 HERE=$(cd "$(dirname "$0")" && pwd); CODE=${CODE:-$(cd "$HERE/../../.." && pwd)}
 PYTHON=${PYTHON:-/home/sentinel/sentinel/venv/bin/python}; WHO=${SUDO_USER:-sentinel}
