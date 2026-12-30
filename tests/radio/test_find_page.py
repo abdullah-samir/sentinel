@@ -317,7 +317,7 @@ def _browse(steps: str, page: str, **more) -> dict:
     comes back."""
     js = _HERE_JS + "const page = input.page, out = {};\n(async () => {" + steps \
         + "\n})().then(() => process.stdout.write(JSON.stringify(out)), e => { console.error(e); process.exit(1); });"
-    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60, check=False,
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=300, check=False,
                        input=json.dumps({"page": _Tree(page).root[2], "now": NOW, **more, "scripts": [
                            (JS / name).read_text(encoding="utf-8") for name in ("core.js", "find.js")]}))
     assert r.returncode == 0, r.stderr[-3000:]

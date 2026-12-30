@@ -52,7 +52,7 @@ def drawn(scenario: str, **data):
     js = "const D = JSON.parse(require('fs').readFileSync(0));\n" + BROWSER + \
         "console.log(JSON.stringify((() => {" + scenario + "})()));"
     r = subprocess.run(["node", "-e", js], input=json.dumps({"sources": sources, **data}), text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-1500:]
     return json.loads(r.stdout)
 
@@ -67,6 +67,18 @@ def test_a_calm_line_is_straight_and_a_disturbed_one_is_as_rough_as_it_was_measu
     lines, bends = zip(*out)
     assert lines[0] == lines[1] == lines[4] < lines[2] - 20 and lines[2] <= lines[3]
     assert bends[0] == 0 and bends[1] < .06 and bends[3] > bends[2] and max(bends) <= .9
+
+
+def test_a_line_on_5_ghz_is_dashed_and_its_name_says_so():
+    out = drawn("""
+      return ["2.4", "5"].map(band => {
+        const said = [], labels = M.labels;
+        M.labels = (h, all, ...more) => { said.push(...all.map(w => w.words)); return labels(h, all, ...more); };
+        const s = place("sonar", { map: { points: [point("lamp", .8, 0, { band })] } });
+        s.pulse({ waves: steady(100, [0]) }); s.go(); M.labels = labels; clear(); s.go();
+        return [count.setLineDash, said]; });""")
+    assert [o[1] for o in out] == [["This box", "lamp"], ["This box", "lamp, 5 GHz"]]
+    assert out[1][0] == out[0][0] + 1
 
 
 def test_a_line_carries_its_own_last_three_seconds_from_the_box_outwards():

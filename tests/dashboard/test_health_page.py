@@ -47,7 +47,7 @@ def test_services():
     assert rows["Wi-Fi set-up hotspot"] == {"name": "Wi-Fi set-up hotspot", "level": "warn",
                                             "label": "on, but not installed", "notes": ["why"]}
     assert rows["Management hotspot"]["level"] == ""            # off on purpose: no problem
-    assert [r["label"] for r in health.services(None, {})] == ["running"] + ["unknown"] * 5
+    assert [r["label"] for r in health.services(None, {})] == ["running"] + ["unknown"] * 6
 
 
 @pytest.mark.parametrize("answer,public", [
@@ -79,14 +79,14 @@ def test_what_a_tunnel_means_in_words():
     assert "could not be read" in row[None]["notes"][0]
 
 
-@pytest.mark.parametrize("state,panel,updates", [
-    ({"installed": True, "active": True}, ("running", "ok"), ("on", "ok")),
-    ({"installed": True, "active": False}, ("installed, but not running", "warn"),
-     ("installed, but not running", "warn")),
-    ({"installed": False, "active": False}, ("not installed", ""), ("not installed", ""))])
-def test_the_panel_and_the_daily_update_are_listed(state, panel, updates):
-    rows = health.services(None, {}, {u: state for u in health.UNITS})[-2:]
-    assert [(r["label"], r["level"]) for r in rows] == [panel, updates]
+@pytest.mark.parametrize("state,said", [
+    ({"installed": True, "active": True}, [("running", "ok"), ("on", "ok"), ("ready", "ok")]),
+    ({"installed": True, "active": False}, [("installed, but not running", "warn")] * 3),
+    ({"installed": False, "active": False}, [("not installed", "")] * 3)])
+def test_the_panel_the_daily_update_and_the_witness_are_listed(state, said):
+    rows = health.services(None, {}, {u: state for u in health.UNITS})[-3:]
+    assert [r["name"] for r in rows] == ["Front panel", "Daily data update", "Scan witness"]
+    assert [(r["label"], r["level"]) for r in rows] == said
     assert all(bool(r["notes"]) != state["active"] for r in rows)
 
 

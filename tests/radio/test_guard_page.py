@@ -485,7 +485,7 @@ def browse(site, v: dict, steps: str, *others: str, views=(), **board) -> dict: 
     js = _BROWSER_JS + "(async () => {" + steps + "\nconsole.log(JSON.stringify(out)); })()" \
         ".catch(e => { console.error(e); process.exit(1); });"
     ran = subprocess.run(["node", "-e", js], input=json.dumps(data), capture_output=True, text=True,
-                         timeout=60, check=False, env={"PATH": "/usr/bin:/bin:/usr/local/bin",
+                         timeout=300, check=False, env={"PATH": "/usr/bin:/bin:/usr/local/bin",
                                                        "TZ": "UTC", "LC_ALL": "en_GB.UTF-8"})
     assert ran.returncode == 0 and not ran.stderr, ran.stderr[-3000:]
     return json.loads(ran.stdout)

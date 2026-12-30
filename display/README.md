@@ -52,7 +52,8 @@ The pages, in this order:
   until the panel restarts. *What it does* lists the steps and those that will be skipped, and why.
   While a scan runs, whoever started it, the page shows its step, what was found so far, *Steps*,
   *Log* and *Stop scan*. A scan that ended early, or in which nothing could be scanned, is marked
-  "cut short" or "failed", and the page says why. Before a scan the sheet also says when the Wi-Fi is
+  "cut short" or "failed", and the page says why. When the scan witness is installed, one line counts
+  along how many packets the scan has sent; it turns amber when one of them went where the scan was not allowed to send. Before a scan the sheet also says when the Wi-Fi is
   weak at this place, and when a radio feature is at work that the scan stops or makes wait.
 * **Hotspot** and **Provisioning**: the master switch, what it amounts to in words, the
   network's data, and a *Join code* that brings a phone onto it.
@@ -70,7 +71,8 @@ The pages, in this order:
   worst first. A target marks several findings that together make a way in, a bolt what is known
   to be used in attacks. OK opens a problem: what it means, what to do, and which devices have it,
   and for one about Wi-Fi the radio feature that knows more. The row *Radio* has what the radio
-  features noted during that scan.
+  features noted during that scan. *Scan receipt* says whether a packet of the scan left the network;
+  OK opens the numbers, and the devices that fell silent while they were asked.
 * **Devices**: what the last scan of a network found, devices with problems first; a grey stripe
   means not, or not fully, checked. The first row chooses all, those that need attention, or the
   new ones. OK opens a device: with its place, whether it is heard on the Wi-Fi now, its own hotspot
@@ -341,6 +343,7 @@ file `preview_<name>.py` and look at it.
 | `report_sheets.py` | a finding, a device, a whole scan |
 | `alarms.py` | an alarm of the radio features on the idle screen, System and Overview |
 | `tripwire.py` | the Tripwire: its alarm, its row, its sheet, and what lights up the dark screen |
+| `receipt.py` | what a scan has sent: the line of the running one, the row and the sheet with the results |
 | `radio_parts.py` | what the sheets of all radio features have in common, and their cards on other pages |
 | `radio_guard.py` | Radio guard: its state and the last 24 hours, who is heard now, new devices, gaps, on and off |
 | `radio_rollcall.py` | Roll call: who was heard on the Wi-Fi, but gave no answer to the last scan |

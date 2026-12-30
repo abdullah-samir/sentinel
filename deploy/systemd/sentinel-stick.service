@@ -1,0 +1,17 @@
+[Unit]
+Description=Sentinel: the driver of a Wi-Fi stick for 5 GHz
+Documentation=file:/home/sentinel/sentinel/deploy/FIVE-GHZ.md
+# udev starts it when something is plugged in that could be such a stick. At a start of the Pi it
+# waits until everything else is there, so that the box's own adapters are named first.
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/sentinel-stick
+TimeoutStartSec=120
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_MODULE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

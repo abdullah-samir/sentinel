@@ -192,6 +192,7 @@ def test_the_paper_has_the_same_table():
         assert f"| {row} |" in PAPER, row
     for _, percent in CURVE:
         assert f"{percent} of 100" in PAPER
+    assert sure.MEASURED_ON in PAPER and "2.4 GHz" in sure.MEASURED_ON
 
 
 def test_nobody_who_has_only_been_invented_gets_a_percentage():

@@ -86,7 +86,7 @@
       var key = String(p.key), r = rows[key] = rows[key] || row(p.key), ring = { near: 1, middle: 2, far: 3 }[p.ring] || p.ring;
       keep[key] = true; r.on = p.on !== false; r.at = i;
       R.text(r.name, nameOf(p));
-      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], p.near ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
+      R.text(r.about, [p.kind === "light" ? "" : words.kind[p.kind], words.ring[ring], words.band[p.band], p.near ? "near " + p.near : "", !r.on ? words.device.off : p.watched === false ? words.device.out : p.used === false ? words.device.waits : p.carried === true ? words.device.carried : ""]
         .filter(Boolean).join(", "));
       var look = "mo-dev k-" + (/^(router|phone|light)$/.test(p.kind) ? p.kind : "fixed") + (picks ? picks[key] && r.on ? " is-picked" : "" : r.on && p.watched !== false ? "" : " is-off");
       if (r.li.className !== look) r.li.className = look;

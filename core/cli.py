@@ -8,6 +8,7 @@ Subcommands:
                           [--profile max]     how deep (default: as on the scan page)
   sentinel stop                               end the scan that is running, wherever it began
   sentinel report <run_id|latest>             render a report (HTML/PDF/Markdown)
+  sentinel receipt [run_id|test]              what a scan has sent, and to whom
   sentinel repairs [check ID]                 what to repair first; prove that it worked
   sentinel feeds [--update]                   age of the CVE, IDS, template and maker data
   sentinel vuln-sync | ids-update | pd-update | oui-update   refresh one of them (online)
@@ -385,6 +386,11 @@ def _scan(args, config: Config, target: str, options, should_stop,
     from core.radio import shell
     for line in shell.of_run({"stats": run.stats}):
         print(f"  {line}")
+    from reporting.receipt import shell as receipt
+    sent = receipt.of_run({"stats": run.stats, "target": run.target, "started_at": run.started_at,
+                           "finished_at": run.finished_at})
+    if sent:
+        print(f"  {sent}")
     return 0
 
 
@@ -576,6 +582,38 @@ def cmd_tripwire(args) -> int:
     from core.tripwire import shell
 
     shown = shell.do(_config(), args.verb)
+    print(json.dumps(shown.data, indent=2, default=str) if args.json else "\n".join(shown.lines))
+    return shown.status
+
+
+# --------------------------------------------------------------------------
+# subcommand: receipt
+# --------------------------------------------------------------------------
+def cmd_receipt(args) -> int:
+    """What a scan has sent. Exit status: 0 nothing left the network it was allowed in, 1
+    something in it needs a look, 2 there is no receipt."""
+    from reporting.receipt import shell
+
+    config = _config()
+    if args.run == "test":
+        try:
+            from core.receipt import tryout
+        except ImportError:
+            print("error: this version of Sentinel has no witness to test", file=sys.stderr)
+            return shell.UNKNOWN
+        shown = shell.tried(tryout.run(config))
+    else:
+        from core import device_names
+        from reporting import report_engine
+        try:
+            run = report_engine.load_run(args.run, config)
+        except (FileNotFoundError, report_engine.UnreadableRun) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return shell.UNKNOWN
+        shown = shell.show(run, report_engine.module_label,
+                           shell.names_of(run, device_names.load(config)), args.all)
+        if not args.json:
+            print(f"Receipt of the scan {run['run_id']}")
     print(json.dumps(shown.data, indent=2, default=str) if args.json else "\n".join(shown.lines))
     return shown.status
 
@@ -1057,6 +1095,17 @@ def build_parser() -> argparse.ArgumentParser:
                      help="test: the box touches its own doors, to see that all of it works")
     ptw.add_argument("--json", action="store_true", help="the same as JSON")
     ptw.set_defaults(func=cmd_tripwire)
+
+    prc = sub.add_parser("receipt", help="what a scan has sent, to whom, and whether something "
+                                         "left the network",
+                         description="Exit status: 0 nothing left the network it was allowed in, "
+                                     "1 something needs a look, 2 there is no receipt.")
+    prc.add_argument("run", nargs="?", default="latest", metavar="RUN",
+                     help="a run_id (default: the latest); or `test`: the box sends a known number "
+                          "of packets, to see that all of them are counted")
+    prc.add_argument("--all", action="store_true", help="list every device")
+    prc.add_argument("--json", action="store_true", help="the record itself")
+    prc.set_defaults(func=cmd_receipt)
 
     pv = sub.add_parser("vuln-sync",
                         help="build/refresh the local CVE cache (ONLINE, out-of-band; "

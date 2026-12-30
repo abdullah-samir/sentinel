@@ -48,11 +48,12 @@
   }
   function halted() { return words.stage[/restart/i.test(v.headline) ? "restart" : /silent/i.test(v.headline) ? "silent" : "paused"]; }
   function lean() { var p = made.disc || name() === "disc" && picture(); if (p) p.lean(tab === "room" && !turning() ? 1 : 0); }
+  function fives() { return scene.points.some(function (p) { return p.five; }); }
   function below() {                             /* what stands under it */
-    var n = turning() ? "round" : tab, shapes = !!(n === "waves" && live && live.shape), now = [n, shapes, runs(), live && live.now, f.word.textContent, made.disc && made.disc.hot].join();
+    var n = turning() ? "round" : tab, shapes = !!(n === "waves" && live && live.shape), now = [n, shapes, fives(), runs(), live && live.now, f.word.textContent, made.disc && made.disc.hot].join();
     if (now === stood) return;                   /* a pulse comes ten times a second */
     stood = now;
-    show(f.key, runs() && (n === "sonar" || n === "room")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot);
+    show(f.key, runs() && (n === "sonar" || n === "room")); show(f.caption, runs()); show(f.hot, n === "sonar" || n === "room"); show(f["key-hot"], made.disc && made.disc.hot); show(f["key-five"], fives());
     R.text(f.caption, words.caption[n === "waves" && !shapes ? "lanes" : n]);
     f.stage.classList.toggle("is-old", runs() && (!live || paused()));
     var wait = !runs() || v.watch && v.watch.none ? "" : !live ? words.stage.reading : paused() ? halted() : live.now === "begins" ? words.stage.begins : "";
@@ -77,7 +78,7 @@
   function card() {
     var p = picked, now = p.share === null || p.share === undefined ? words.device.none : p.share > D.LIMIT ? words.device.disturbed : words.device.calm, c = f["card-print"], g, w;
     R.text(f["card-name"], p.name || words.kind.light);
-    R.text(f["card-about"], kindOf(p) + ". " + (p.carried ? words.device.carried : now) + (p.known || p.kind === "light" ? "" : " " + words.device.unknown));
+    R.text(f["card-about"], kindOf(p) + ", " + words.bands.name[p.five ? "5" : "2.4"] + ". " + (p.carried ? words.device.carried : now) + (p.known || p.kind === "light" ? "" : " " + words.device.unknown));
     R.text(f["card-rate"], p.rate ? (p.rate > 1 ? words.device.rate : words.device.rate_1).replace("{n}", Math.round(p.rate)) : "");
     show(c, p.print); show(f["card-look"], p.print); show(f["card-drag"], corrects());
     show(f["card-off"], p.kind !== "router"); show(f["card-calc"], p.used && !!p.print);

@@ -29,7 +29,8 @@ def points(names: Sequence[str] = NAMES, ids: Sequence[str] = IDS) -> List[Dict[
         id_ = ids[i] if i < len(ids) else f"02:00:00:00:01:{i:02x}"
         out.append({"key": f"d{i}" if i else "router", "id": id_, "name": name,
                     "kind": "router" if not i else "phone" if "phone" in name else "fixed",
-                    "x": round(.1 * i, 2), "y": .6, "known": i == 1, "ring": 2})
+                    "x": round(.1 * i, 2), "y": .6, "known": i == 1, "ring": 2,
+                    "band": "2.4"})
     return out
 
 

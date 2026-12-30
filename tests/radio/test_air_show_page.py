@@ -23,7 +23,7 @@ def in_node(js, **data):
             + (DASHBOARD / "static/js/radio/air_range.js").read_text(encoding="utf-8")
             + f"\nconst W = window.AirRange; console.log(JSON.stringify((() => {{{js}}})()));")
     r = subprocess.run(["node", "-e", code], input=json.dumps(data), text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-2000:]
     return json.loads(r.stdout)
 

@@ -5,6 +5,7 @@
    - A light that runs along a line is a radio wave that has arrived.
    - A line shows its own last three seconds: each measured value starts at the box and runs outwards,
      high when the line was disturbed and flat when it was calm.
+   - A line on 5 GHz is dashed, and its name says so.
    - The wreath around a device is how its waves look when nothing moves: by it the box knows it.
    - The green fog lies over the disturbed lines. It is a hint, not a place and not a person.
    - A device that nobody watches is only a faint sign, without a name and a line. It never moves. */
@@ -13,6 +14,7 @@
   var D = window.RadarDraw, Ground = window.RadarGround, Round = window.RadarRound;
   if (!D || !Ground || !Round) return;
   var ALL = 2 * Math.PI, BEND = .036, HIGH = .15;                       /* of the radius: a line at its roughest; a device above the floor */
+  var FIVE = [7, 5];                             /* a line on 5 GHz */
   var MANY = 30;                                 /* devices; with more of them only the important names */
 
   D.pictures.disc = function (stage, scene) {
@@ -86,7 +88,7 @@
       }
       if (glow > .2) { g.globalAlpha = .16 * glow * p.here; g.lineWidth = 10; g.strokeStyle = D.tone(glow); g.stroke(); g.globalAlpha = .3 * glow * p.here; g.lineWidth = 5; g.stroke(); }
       g.globalAlpha = p.here * (share === null ? .2 : Math.min(1, .34 + .3 * Math.min(1, p.rate / 14) + .5 * glow));
-      g.lineWidth = 1.1 + 1.3 * Math.max(0, glow - .2); g.strokeStyle = D.tone(glow < .1 ? .22 : glow); g.stroke();
+      g.lineWidth = 1.1 + 1.3 * Math.max(0, glow - .2); g.strokeStyle = D.tone(glow < .1 ? .22 : glow); if (p.five) g.setLineDash(FIVE); g.stroke(); g.setLineDash([]);
       for (i = 0; i < grains.length; i += 3) D.shine(g, D.MOVES, grains[i], grains[i + 1], (.035 + .05 * grains[i + 2]) * R, .2 * p.here * grains[i + 2]);
     }
     /* Every wave that was heard: a light that runs from its device to the box */
@@ -177,7 +179,7 @@
       toldAt = scene.now;
       var shown = scene.picks ? scene.all : scene.points;                    /* who chooses wants to read them all */
       var words = [ground.yaw, ground.flat, ground.tilt, shown.map(function (p) {
-        return p.key + p.name + p.kind + !!p.print + Math.round(40 * p.x) + "," + Math.round(40 * p.y) + (loud.indexOf(p) < 0 ? "" : "!") + (p === picked ? "?" : "") + p.carried;
+        return p.key + p.name + !!p.five + p.kind + !!p.print + Math.round(40 * p.x) + "," + Math.round(40 * p.y) + (loud.indexOf(p) < 0 ? "" : "!") + (p === picked ? "?" : "") + p.carried;
       })].join();
       if (names && words === told) return;
       told = words; names = names || stage.sheet();
@@ -186,7 +188,7 @@
       wanted = shown.filter(function (p) {
         return p.spot && (p.name && (few && (mine(p) || shown.length <= MANY) || p.kind === "router" || p.carried || loud.indexOf(p) >= 0) || p === picked);
       }).map(function (p) {
-        return { point: p, words: D.short(p.name || "Another network", small ? 14 : 22), x: p.spot[0], y: p.spot[1], gap: p.spot[2] + 6,
+        return { point: p, words: D.short(p.name || "Another network", small ? 14 : 22) + (p.five ? ", 5 GHz" : ""), x: p.spot[0], y: p.spot[1], gap: p.spot[2] + 6,
                  rank: p === picked ? 0 : p.kind === "router" ? 1 : p.kind === "phone" && p.carried ? 2 : loud.indexOf(p) >= 0 ? 3 : p.used ? 4 : 5 };
       }).sort(function (a, b) { return a.rank - b.rank || a.point.at - b.point.at; });
       wanted.unshift({ words: "This box", x: c[0], y: c[1], gap: 18 + 8 * ground.tilt });

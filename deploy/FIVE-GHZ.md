@@ -15,19 +15,22 @@ To listen there, plug in a USB stick for 5 GHz.*
 ## Which stick
 
 One is enough. What counts is the chip inside, because the driver for it has to be in the Pi's kernel and has
-to allow *listening* (monitor mode), not only surfing. These two chips fit, and the kernel of this box (6.18)
-brings their drivers along:
+to allow *listening* (monitor mode), not only surfing. The kernel of this box (6.18) brings the drivers of
+these chips along. The first row is the first choice: it has an outside antenna, and others have tested its
+chip on 5 GHz, too.
 
 | Chip | Driver | Sticks with it | What `lsusb` shows |
 |---|---|---|---|
-| RTL8811AU, RTL8821AU | `rtw88_8821au` | TP-Link Archer T2U Nano | `2357:011e` |
+| RTL8811CU | `rtw88_8821cu` | **Mercusys MU6H** (outside antenna) | `2c4e:0105` or `0bda:c811` |
+| RTL8812BU | `rtw88_8822bu` | Mercusys MA32H (two outside antennas) | `0bda:b812` or `2c4e:010a` |
+| | | Mercusys MA30H, version V2 (outside antenna) | `2c4e:0107` |
+| RTL8811AU, RTL8821AU | `rtw88_8821au` | D-Link DWA-172, version A1 (outside antenna) | `2001:3318` or `2001:3314` |
 | | | TP-Link Archer T2U Plus (outside antenna) | `2357:0120` |
-| | | D-Link DWA-172, version A1 (outside antenna) | `2001:3318` or `2001:3314` |
-| RTL8812BU | `rtw88_8822bu` | Mercusys MA30H, version V2 (outside antenna) | `2c4e:0107` |
-| | | Mercusys MA32H (two outside antennas) | `0bda:b812` or `2c4e:010a` |
+| | | TP-Link Archer T2U Nano | `2357:011e` |
 
-An outside antenna hears farther than one inside the stick. Makers change the chip and keep the name, so look
-at the version on the box, buy where you can return it, and compare the number of `lsusb` on the first day.
+An outside antenna hears farther than one inside the stick. Makers change the chip and keep the name, so buy
+where you can return it, and compare the number of `lsusb` on the first day. Some sticks show up as a disk
+(`0bda:1a2b`) for some seconds first.
 
 **Leave these alone.** Sticks with the chip MT7921 and the ALFA AWUS036ACM (MT7612U): since kernel 6.17 people
 report that they hear nothing when they listen. Wi-Fi 6 sticks: most need a newer kernel. Every stick whose
@@ -35,8 +38,8 @@ seller does not name the chip.
 
 ## Plug it in
 
-1. Use a **black** USB socket of the Pi (USB 2). A stick with the RTL8812BU was reported to hear nothing in a
-   blue one (USB 3), and USB 3 also disturbs 2.4 GHz.
+1. Use any free USB socket. A stick that could do USB 3 is told to stay with USB 2: as USB 3 those with the
+   RTL8812BU were reported to hear nothing, and USB 3 also disturbs 2.4 GHz.
 2. Give it some distance from the other sticks, with a short extension cable if you have one.
 3. That is all. Within some seconds the box begins to listen.
 
@@ -44,19 +47,19 @@ It is found by what it can do, not by its name or its socket. Pull it out, put i
 Pi: it goes on by itself, and the time in between is noted as a gap. If it vanishes now and then, it gets too
 little power: a USB hub with its own power supply helps.
 
+It is always called `wlan5` and gets its driver last, after the box's own adapters. So it cannot take the name
+of the adapter by which the box is connected, and the box stays within reach. Nor does it join your Wi-Fi. To
+use such a stick as an ordinary adapter instead, delete `/etc/modprobe.d/sentinel-stick.conf`,
+`/etc/systemd/network/70-sentinel-stick.link` and `/etc/NetworkManager/conf.d/sentinel-stick.conf`, and
+restart the Pi.
+
 ## Is it the right one?
 
 - `sentinel wifi-check` says who listens on 2.4 and who on 5 GHz.
 - The page **Interfaces** says in plain words what each adapter can do. The stick's line ends with *It is kept
   for that alone and never sends.*
 - `lsusb` shows the number from the table. `lsusb -t` shows its driver and its speed: `480M` is right.
-
-If it says `5000M`, the stick sits in a blue socket. Move it, or tell the driver to stay with USB 2:
-
-```
-echo "options rtw88_usb switch_usb_mode=N" | sudo tee /etc/modprobe.d/sentinel-5ghz.conf
-sudo reboot
-```
+- `systemctl status sentinel-stick` says which driver was loaded for it.
 
 If *Interfaces* does not show the stick at all, no driver here knows its number. If it is shown but *cannot
 listen*, the driver does not allow it. In both cases return it.
@@ -110,8 +113,9 @@ Some things cannot be done with a Wi-Fi stick, whatever it costs:
 ## Not proven
 
 No stick has been in this box yet. All of it was tested with an invented one: invented answers of the system,
-and real Wi-Fi frames written by a program. That the drivers of both chips can listen was read in reports of
-other people, not tried here, and those of the RTL8812BU do not name the band. Look at these on the first day:
+and real Wi-Fi frames written by a program. That the drivers can listen was read in reports of other people,
+not tried here. For the RTL8811CU and the RTL8811AU they name both bands, but the sticks were others with the
+same chip; those of the RTL8812BU speak of 2.4 GHz only. Look at these on the first day:
 
 - [ ] `sentinel wifi-check` names the stick for 5 GHz.
 - [ ] After a minute the page Radio names the channel that your router uses on 5 GHz.
@@ -124,10 +128,12 @@ other people, not tried here, and those of the RTL8812BU do not name the band. L
 
 ## For developers
 
-- `core/bands.py` knows the channels, `core/adapters.py` what each adapter can do (asked of the kernel, never
-  told by its name), `core/ears_words.py` the one sentence about what is missing.
+- `core/bands.py` knows the channels, `core/adapters.py` what each adapter can do (asked of the kernel,
+  never told by its name), `core/ears_words.py` the one sentence about what is missing.
 - `core/radio/far_ear.py` is the ear that listens day and night; `far_lines.py` turns what it hears into the
   lines that the features know from the board. `five_ear.py` with `air_five.py` measures the air time,
   `jam_far.py` the silence.
+- `deploy/sentinel-stick` loads the driver, `deploy/stick/` has the four settings around it (which drivers
+  wait, what starts it, the name, NetworkManager). A new kind of stick is one line in each.
 - `tests/core/iw_world.py` is an invented Pi in which a stick can be plugged in and pulled out, and
   `tests/radio/far_world.py` lets this stick hear real frames.

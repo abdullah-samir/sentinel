@@ -1,0 +1,23 @@
+[Unit]
+# The scan receipt (deploy/RECEIPT.md): a scan knocks here when it begins, and the witness counts
+# what it sends. Nothing runs while there is no scan.
+Description=Sentinel witness (counts the packets of a scan), the way in
+Documentation=file:/home/sentinel/sentinel/deploy/RECEIPT.md
+
+[Socket]
+ListenStream=/run/sentinel-witness.sock
+# Only root and whoever belongs to the group sentinel may ask.
+SocketUser=root
+SocketGroup=sentinel
+SocketMode=0660
+# One process for each scan. There is one scan at a time, and perhaps a test beside it.
+Accept=yes
+MaxConnections=4
+# Somebody who knocks without end is slowed down. The way in stays open for the next scan: with
+# the usual limit systemd would close it until somebody starts it again.
+TriggerLimitIntervalSec=0
+PollLimitIntervalSec=2s
+PollLimitBurst=10
+
+[Install]
+WantedBy=sockets.target

@@ -44,6 +44,7 @@ from reporting.provenance import (build_coverage, build_discovery, duration_text
                                   method_label, reason_text)
 from reporting.radio import sections as radio_sections, together as radio_together
 from reporting.radio.find import day as written_down
+from reporting.receipt import view as receipt_view
 from reporting.tripwire import view as tripwire_view
 from reporting.remediation import remediation_for, split_remediation
 from reporting.topology import GUESSES, build_network_map, find_router, known_facts
@@ -1263,6 +1264,8 @@ def build_context(run: dict, diff: Optional[dict] = None, *, risk_escalation: bo
                                                and g["module"] != _RF_MODULE], host_info),
                      "heard": ears_words.told(stats.get("wifi"))},
         "radio": radio, "radio_told": radio_told, "tripwire": tripwire_view(run),
+        "receipt": receipt_view(run, module_label, {
+            h["target"]: h["names"][0]["name"] for h in hosts if h["names"]}),
         "rf": _rf_view(stats, assets, [g for g in scan_groups if g["wireless"]
                                        and g["module"] == _RF_MODULE],
                        [k for k in radio_blocks if k != "air" or records["air"].get("labels")]),

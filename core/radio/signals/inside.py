@@ -60,7 +60,7 @@ def alike(line: Optional[movers._Line]) -> Optional[Dict[str, Any]]:
         return None
     memory = line.seen.memory
     speed = memory.speed()
-    return {"ms": 1000 * movers.LAG_S, "values": _numbers(memory.alike),
+    return {"ms": 1000 * memory.lag, "values": _numbers(memory.alike),
             "half": .5, "speed": None if speed is None else round(speed, 1)}
 
 

@@ -14,17 +14,22 @@ scanned, chosen or placed.
 
 What a device is, the address book says, or its made-up address, or its own strength over minutes:
 who keeps it stands somewhere, who does not is carried.
+
+On 5 GHz the Pi's own chip is the ear (``measure.py``). It knows addresses, no numbers, and has no
+score: only the signal chain says something of these lines. A device is one line, on the band on
+which it was heard last; an access point has an address, and so a line, for each band.
 """
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Container, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.device_kinds import called
 from core.oui import is_private_mac
 from core.radio import motion_math as maths, protocol
 from core.radio.known import Device, Home, Known
+from core.radio.measure import Measured
 
 ROUTER = "router"                          # the key of the line to the own access point
 LEAVE_S = 600.0                            # so long silent, and it is not shown any more
@@ -41,6 +46,9 @@ LYING, CARRIED = 5, 9                      # the same in ten seconds: it lies st
 WAVE_MS, WAVES_KEPT = 250, 240             # the flow of the shares: one minute
 CARRIED_KINDS = frozenset({"phone", "computer"})
 CALM = .7 * EDGE                           # a line that is known to be calm shows no more
+OTHER_S = 3.0                              # not heard on its band for so long, but on the other one
+AGAIN_S, SENDERS = 5.0, 400                # the address book is asked again who that is; so many
+#                                            addresses of 5 GHz are remembered
 
 
 @dataclass(frozen=True)
@@ -66,8 +74,10 @@ class Line:
     room: str = ""                         # where its owner says it stands
     point: bool = False                    # an access point: it answers no ping of ours
     at: str = ""                           # the key of the access point that it is connected to
+    band: str = "2.4"                      # or "5": which of the two ears hears it
     by_look: bool = False                  # known only by the picture of its receipts (whose.py)
     laptop: bool = False                   # a computer: nobody walks about with it in his hand
+    deaf: bool = False                     # its band is disturbed now, and the other one is not
     on: bool = True                        # False: left out by hand
     chosen: bool = True                    # by the rings or one by one (motion_watch)
     waits: bool = False                    # ... which cannot be said before it has a ring
@@ -86,6 +96,7 @@ class Line:
     gain: float = 1.0                      # by its most sensitive carriers (motion_shape)
     chain: Optional[Heard] = None       # what the signal chain says
     simple: bool = True                    # may the board's score help out? (settings.radar_simple)
+    _last_on: Dict[str, float] = field(default_factory=dict)       # when it was heard on each band
     _score: Optional[float] = None         # the share by the board's score alone
     _other: int = 0                        # seconds in another ring than ``lies``
     _dbm: List[int] = field(default_factory=list)          # of this second, also when it has too few
@@ -121,7 +132,7 @@ class Line:
     @property
     def counts(self) -> bool:
         """Does it say something about the place, and does somebody want to know it?"""
-        return self.watched and self.stands
+        return self.watched and self.stands and not self.deaf
 
     @property
     def lately(self) -> bool:
@@ -147,6 +158,10 @@ class Line:
 
     def take(self, wave: protocol.Wave, at: float) -> List[tuple]:
         """A new line of the board. Gives the seconds that have ended."""
+        if wave.samples:
+            self._on("2.4", at)
+        if self.band != "2.4":                                 # it was here once: silence
+            return self.seconds.until(at)
         self.got.append(wave.samples)
         if wave.samples:
             self.heard = at
@@ -157,6 +172,27 @@ class Line:
         self._score = min(1.0, score / self.fit.limit / TOP) if enough else None
         self.share = self._both(self._score)
         return self.seconds.line(at, score, wave.samples, wave.rssi)
+
+    def take_five(self, dbm: Sequence[int], at: float) -> None:
+        """What the other ear has heard of it since the last time, a quarter of a second ago."""
+        if dbm:
+            self._on("5", at)
+        if self.band == "5":
+            self.got.append(len(dbm))
+            self._dbm += dbm
+            self.heard = at if dbm else self.heard
+
+    def _on(self, band: str, at: float) -> None:
+        """A device that goes to the other band is the same one, at the same place. A few frames
+        there while it still speaks here are no move."""
+        self._last_on[band] = at
+        if band != self.band and at - self._last_on.get(self.band, -1e9) > OTHER_S:
+            self.band = band
+            self.got.clear()
+            self.strengths.clear()                             # another ear, another strength
+            self._dbm, self.rssi = [], None
+            self._last.clear()
+            self.silent()
 
     def hears(self, said: Optional[Heard]) -> None:
         self.chain = said
@@ -288,6 +324,7 @@ class Lines:
         self._by_number: Dict[int, str] = {}
         self._rows_of: Dict[int, protocol.Sender] = {}         # what the board said of it
         self._count = {"d": 0, "p": 0, "n": 0}                 # keys that were given out
+        self._by_mac: Dict[str, Tuple[str, float]] = {}        # on 5 GHz: key, when it was asked
 
     # --- who counts ---------------------------------------------------------------
     def choose(self, takes: Takes, off: set) -> None:
@@ -309,6 +346,17 @@ class Lines:
     def _take(self, x: Line) -> None:
         said = self.takes(x)
         x.chosen, x.waits = said is True, said is None
+
+    # --- the two bands ------------------------------------------------------------
+    def only(self, band: str) -> None:
+        """Lines of the other band are gone at once; "both": all may stay."""
+        self.all = {k: x for k, x in self.all.items() if band in ("both", x.band)}
+        self._by_number = {n: k for n, k in self._by_number.items() if k in self.all}
+
+    def deafen(self, deaf: bool) -> None:
+        """2.4 GHz is disturbed, and the lines of 5 GHz go on without the others."""
+        for x in self.all.values():
+            x.deaf = deaf and x.band == "2.4"
 
     # --- who is there -----------------------------------------------------------
     def router(self, at: float, name: str, ip: str, rssi: Optional[int] = None) -> Line:
@@ -333,10 +381,11 @@ class Lines:
     def numbers_anew(self) -> None:
         """The board has begun again and gives out new numbers. Who has an address is found again by
         it, with all that is known of him; a stranger has none, so he comes back as somebody new."""
-        self.all = {k: x for k, x in self.all.items() if x.kind != "light"}
+        self.all = {k: x for k, x in self.all.items() if x.kind != "light" or x.band == "5"}
         for x in self.all.values():
             x.number = None
-            x.judge.again()
+            if x.band != "5":                                  # that ear has heard no pause
+                x.judge.again()
         self._by_number.clear()
         self._rows_of.clear()
         self.own = None
@@ -376,13 +425,18 @@ class Lines:
             return (self.all.get(ROUTER) or self._router(at)).key
         if not row.mac or not self._ours(row, home):
             return self._stranger(row, names, at)
-        d = None if row.ap else book.exact(row.mac)
+        return self._own(row, None if row.ap else book.exact(row.mac), names, at)
+
+    def _own(self, row: protocol.Sender, d: Optional[Device], names: Mapping[str, str], at: float,
+             band: str = "2.4") -> str:
+        """The line of somebody of the own network, by whom the address book knows (``d``) or by
+        his address."""
         ident = d.key if d else row.mac.lower()
         line = next((x for x in self.all.values() if x.ident == ident), None)
         if line is None:
             phone = not row.ap and self._carried(d, row.mac, None)
             line = self._new("p" if phone else "d", ident, at)
-            line.kind = "phone" if phone else "fixed"
+            line.kind, line.band = "phone" if phone else "fixed", band
             line.on = ident not in self.off
             self._take(line)
             line.name = self._name(row, d, names, phone, int(line.key[1:]))
@@ -402,10 +456,14 @@ class Lines:
         return row.own or row.point is not None and self._by_number.get(row.point) == ROUTER
 
     def _stranger(self, row: protocol.Sender, names: Mapping[str, str], at: float) -> str:
-        line = self.all.get(self._by_number.get(row.number, ""))
+        return self._light(self.all.get(self._by_number.get(row.number, "")), row, names, at)
+
+    def _light(self, line: Optional[Line], row: protocol.Sender, names: Mapping[str, str],
+               at: float, band: str = "2.4") -> str:
+        """Somebody of another network. ``line``: his, as far as he was known before."""
         if line is None or line.kind != "light":
             line = self._new("n", "", at)
-            line.kind, line.ident = "light", line.key
+            line.kind, line.ident, line.band = "light", line.key, band
             self._take(line)
         line.point = row.ap
         line.name = names.get(row.mac, "") if row.ap and row.mac else ""
@@ -496,6 +554,44 @@ class Lines:
 
     def with_number(self, number: int) -> Optional[Line]:
         return self.all.get(self._by_number.get(number, ""))
+
+    # --- what the other ear hears, on 5 GHz ---------------------------------------
+    def five(self, rows: Sequence[Measured], book: Known, home: Home, names: Mapping[str, str],
+             at: float, near: Container[str] = ()) -> List[Tuple[str, Measured]]:
+        """The frames since the last time; to be called four times a second, also without any.
+        Gives each one with the key of its line. ``near``: who has answered the Pi on its network,
+        by the kernel; the address book does not know everybody."""
+        out: List[Tuple[str, Measured]] = []
+        dbm: Dict[str, List[int]] = {}
+        for row in rows:
+            key, asked = self._by_mac.get(row.mac, ("", -1e9))
+            if key not in self.all or not 0 <= at - asked < AGAIN_S:
+                old, key = key, self._join_five(row, book, home, names, at, near)
+                self._by_mac[row.mac] = key, at
+                if old != key and old in self.all and self.all[old].kind == "light":
+                    del self.all[old]                          # it is known by now
+            if key:
+                out.append((key, row))
+                dbm.setdefault(key, []).append(row.dbm)
+        for key, line in self.all.items():
+            line.take_five(dbm.get(key, ()), at)
+        if len(self._by_mac) > SENDERS:
+            self._by_mac = {mac: x for mac, x in self._by_mac.items() if x[0] in self.all}
+        return [(key, row) for key, row in out if self.all[key].band == "5"]
+
+    def _join_five(self, row: Measured, book: Known, home: Home, names: Mapping[str, str],
+                   at: float, near: Container[str]) -> str:
+        """Who sent it? "" for the box itself."""
+        if row.mac in home.own:
+            return ""
+        if row.mac == self.bssid:
+            return (self.all.get(ROUTER) or self._router(at)).key
+        d = None if row.point else book.exact(row.mac)
+        sender = protocol.Sender(-1, row.mac, -1 if row.point else None)
+        if d is None and not (home.is_own(row.mac) if row.point else row.mac in near):
+            before = self.all.get(self._by_mac.get(row.mac, ("", 0.0))[0])
+            return self._light(before, sender, names, at, "5")
+        return self._own(sender, d, names, at, "5")
 
     # --- what the board says ------------------------------------------------------
     def waves(self, said: protocol.Waves, at: float) -> List[Tuple[Line, int, Optional[float]]]:

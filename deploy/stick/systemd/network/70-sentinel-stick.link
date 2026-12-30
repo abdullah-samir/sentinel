@@ -1,0 +1,7 @@
+# Sentinel: a stick for 5 GHz is always called wlan5. So it cannot take the name of one of the box's
+# own adapters, also when all of them lose their power for a moment and come back together.
+[Match]
+Driver=rtw88_8821cu rtw88_8822bu rtw88_8821au rtw88_8812au rtw88_8814au rtw88_8822cu rtw89_8851bu rtw89_8852au rtw89_8852bu mt76x0u mt76x2u mt7921u
+
+[Link]
+Name=wlan5

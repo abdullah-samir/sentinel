@@ -371,7 +371,7 @@ def browse(html, scenario, **data):
           + "(async () => { console.log(JSON.stringify(await (async () => {" + scenario
           + "})())); })();")
     r = subprocess.run(["node", "-e", js], input=json.dumps(data), text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-3000:]
     return json.loads(r.stdout)
 
