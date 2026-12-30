@@ -194,6 +194,16 @@ def test_of_an_access_point_only_what_is_sent_the_old_way(helper, ear):
     assert {(x.mac[-1], x.rate, x.point) for x in got} == {("1", 11, True), ("2", 16, False)}
 
 
+def test_one_damaged_frame_does_not_make_a_phone_an_access_point():
+    """0x88, data, and 0x80, a call, differ in one bit, and the chip does not look for damage."""
+    senders, said = measure.Senders(), []
+    for n in range(4000):                                      # 40 s, a damaged one every 5 s
+        said.append(senders.know(sim.PHONE, 0x80 if n % 500 == 499 else 0x88, n * .01))
+    assert True not in said and said[-600:].count(False) > 450
+    assert [senders.know(sim.ROUTER, 0x80, 40 + n * .1) for n in range(6)][-2:] == [True, True]
+    assert senders.know(sim.ROUTER, 0x88, 50.0) is True        # and it stays one
+
+
 def test_an_address_that_came_only_once_is_nobody(helper, ear):
     ear.want(36)
     helper.answer()

@@ -52,6 +52,9 @@ CALL, ANSWER = 0x80, 0x50                  # first bytes of frames that only acc
 KEPT = 4000                                # measurements that wait for the radar: ten seconds
 BELIEVED, SENDERS = 5, 400                 # nobody checks a frame's address: a damaged one is not
 #                                            measured five times. So many are counted
+CALLS, CALLS_S, WAIT_S = 3, 3.0, .5        # so many calls, each so soon after the one before: an
+#                                            access point has ten a second. So long the next is
+#                                            waited for before the sender counts as a device
 SILENT_S = 150.0                           # nothing from the other side, not even a word: it hangs.
 #                                            To load a driver that hangs takes two minutes
 AGAIN_S = (20.0, 60.0, 300.0, 900.0)       # until it knocks again, longer every time
@@ -143,10 +146,12 @@ def messages(got: bytearray) -> Iterator[Tuple[bytes, bytes]]:
 
 class Senders:
     """Who was measured lately. The chip does not check whether a frame arrived whole, so an address
-    counts only when it has come some times; and only calls tell who is an access point."""
+    counts only when it has come some times; and only calls tell who is an access point. One call
+    says nothing: between the first byte of a phone's data and that of a call there is one bit."""
 
     def __init__(self) -> None:
-        self._seen: Dict[bytes, List[Any]] = {}                # address: times, last time, point?
+        self._seen: Dict[bytes, List[Any]] = {}                # address: times, last time, calls
+        #                                                        on end, when the last one came
 
     def know(self, mac: bytes, first: int, at: float) -> Optional[bool]:
         """Is it an access point? None: nobody that is believed yet."""
@@ -157,10 +162,13 @@ class Senders:
                               and at - v[1] < 60}
                 if len(self._seen) >= SENDERS:
                     return None
-            who = self._seen[mac] = [0, at, False]
+            who = self._seen[mac] = [0, at, 0, at]
         who[0], who[1] = who[0] + 1, at
-        who[2] = who[2] or first in (CALL, ANSWER)
-        return who[2] if who[0] >= BELIEVED else None
+        if first in (CALL, ANSWER) and who[2] < CALLS:         # once it is one it stays one
+            who[2], who[3] = who[2] + 1 if at - who[3] < CALLS_S else 1, at
+        if who[0] < BELIEVED or 0 < who[2] < CALLS and at - who[3] < WAIT_S:
+            return None                                        # perhaps the next call tells
+        return who[2] >= CALLS
 
 
 class Chip:
