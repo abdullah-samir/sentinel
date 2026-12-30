@@ -35,6 +35,8 @@ def main(root: Path, words: list) -> int:
         raise FileNotFoundError("stub_flasher_32s3.json")
     if "flash_id" in words:
         print("Manufacturer: c8\nDevice: 4018\nDetected flash size: " + board["flash"])
+        print("Flash type set in eFuse: " + ("octal (8 data lines)" if board["mood"] == "octal"
+                                             else "quad (4 data lines)"))
         return 0
     memory = root / f"flash-{board['name']}"
     flash = bytearray(memory.read_bytes()) if memory.exists() else bytearray(b"\0" * (4 << 20))

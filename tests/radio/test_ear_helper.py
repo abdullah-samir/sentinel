@@ -471,6 +471,7 @@ def test_with_the_sensor_switched_off_its_marks_still_count():
     (Board("new", ITSELF, "02:..", "ESP32-C3"), "This is an ESP32-C3."),
     (Board("new", flash="2MB"), "too small"),
     (Board("new", flash="512KB"), "too small"),
+    (Board("new", mood="octal"), "eight data lines"),
     (Board("new", mood="dumb"), "Hold down its button BOOT"),
     (Board("new", mood="locked"), "locked"),
 ], ids=lambda x: "" if isinstance(x, str) else f"{x.name}-{x.kind}-{x.chip}-{x.flash}-{x.mood}")

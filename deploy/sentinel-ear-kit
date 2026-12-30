@@ -532,6 +532,9 @@ def ask(thing, after="no_reset"):
     size = int(flash[1]) // (1 if flash[2] == "M" else 1024) if flash else 0
     if size < 4:
         return None, "The memory of this board is too small, or cannot be read. An ear needs 4 MB."
+    if re.search(r"^Flash type set in eFuse: octal", said, re.M):
+        return None, ("The memory of this board has eight data lines (a module such as WROOM-2). "
+                      "The program of the ears cannot start from it. Take another ESP32-S3.")
     return Chip(name[1], size, mac[1].upper()), ""
 
 
