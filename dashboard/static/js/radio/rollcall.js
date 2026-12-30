@@ -40,6 +40,7 @@
     }).join(" ").trim();
     return words.charAt(0).toUpperCase() + words.slice(1);
   }
+  function on5(one) { return one.band === "5" ? " on 5 GHz" : ""; }
   function neverFound(n, proven) {
     if (n <= 5) {
       return "No saved scan has found it. " + (proven ? "If it is not yours, change the Wi-Fi password." :
@@ -69,13 +70,13 @@
     }
     return unknown.list.map(function (one) {
       return row(cls, n === 1 ? "1 unknown device" : "Unknown device", why,
-                 (one.maker || "Maker not known") + ", ", one.mac, one.signal && one.signal + " signal");
+                 (one.maker || "Maker not known") + ", ", one.mac, one.signal && one.signal + " signal" + on5(one));
     });
   }
   function silentRow(one, live, mayAsk, mayFind) {
     var name = one.name || one.kind || one.mac, when = !live ? "in the scan" : one.now ? "now" : "earlier";
     var li = row("", name, one.why, one.ip && "last at ", one.ip,
-                 one.signal ? one.signal + " signal, " + when : "heard " + when);
+                 one.signal ? one.signal + " signal" + on5(one) + ", " + when : "heard" + on5(one) + " " + when);
     function act(tag, words) {
       var b = make(tag, "btn sm", words);
       b.setAttribute("aria-label", words + ": " + name);
@@ -121,6 +122,7 @@
       var li = make("li"), a = li.appendChild(make("a", "", one.name || one.key));
       a.href = "/assets/" + encodeURIComponent(one.key);
       a.setAttribute("data-id", one.key);
+      if (on5(one)) li.appendChild(document.createTextNode(on5(one)));
       return li;
     });
     if (n > list.length) rows.push(make("li", "", "and " + (n - list.length) + " more"));
@@ -182,7 +184,9 @@
 
     names("unheard", ok && known.unheard || [], v.unheard || 0);
     names("both-names", ok && known.both || [], v.both || 0);
-    Radio.text(at("unheard").querySelector("p span"), !v.only_spoken ? "" :
+    Radio.text(at("where"), "On " + (v.where || "a cable or 5\u00a0GHz") +
+      ", too far away, or quiet while the box listened.");
+    Radio.text(at("talks"), !v.only_spoken ? "" :
       v.unheard === 1 ? " Your router talks to it." : " Your router talks to " + v.only_spoken + " of them.");
     var said = at("unheard").hidden ? "" : v.unheard + " answered, but ";    /* the folded list says this one */
     var notes = (ok && v.notes || []).filter(function (note) { return !said || note.indexOf(said) !== 0; });

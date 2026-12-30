@@ -2624,8 +2624,10 @@ def create_app(core_config: Optional[Config] = None,
                     k: tuple(m for m in getattr(kept, k) if m != form["forget"])
                     for k in ("mine", "not_mine")})
                 return answer("radiosaved")
-            changes = {k: v for name in ("jam", "find_ping", "notify", "guard")
+            changes = {k: v for name in ("jam", "find_ping", "notify", "guard", "far_ear")
                        for k, v in moved_switch(form, name).items()}
+            if "far_ear_was" not in form:         # a page from before there was this switch
+                changes.pop("far_ear", None)
             hours = [form.get(k, "").strip() for k in ("quiet_from", "quiet_to")]
             changes["quiet_hours"] = "-".join(hours) if any(hours) else ""
             if not form.get("keep_days", "").isascii() or not form.get("keep_days", "").isdigit():

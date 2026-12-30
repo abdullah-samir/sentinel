@@ -24,7 +24,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Deque, Dict, List, Mapping, Optional, Set, Tuple
 
-from core import deauth
+from core import bands, deauth
 from core.radio import protocol
 from core.radio.files import number
 from core.radio.proof_passport import second_point
@@ -72,7 +72,7 @@ class Incident:
     channel: Optional[int] = None
     open: Optional[bool] = None            # an access point that wants no password
     how: str = ""                          # "" back restarted other many same_address
-    by: str = ""                           # who recorded the frames: "board" | "scan"
+    by: str = ""                           # who recorded the frames: "board" | "stick" | "scan"
     ended: Optional[float] = None
     seen: bool = False                     # cleared
     told: str = ""                         # the level of the event that is out
@@ -82,6 +82,7 @@ class Incident:
     tried: int = 0                         # proofs that decided nothing
     held: float = 0.0                      # it went on when the board fell silent, until then
     proved: float = -1e9                   # when the last frames came that did not fit
+    band: str = "2.4"                      # whose ear: "2.4" the board, "5" the stick
 
     def running(self, now: float) -> bool:
         if self.kind == AWAY:
@@ -215,11 +216,13 @@ class Ledger:
 # --------------------------------------------------------------------------- #
 class Book:
     """``tie(mac)`` as ``Home.tie``: "own", "through", "beside" or ""; ``mine(mac)``: is it a
-    device of the own network? ``names()``: what the own network is called."""
+    device of the own network? ``names()``: what the own network is called. ``where(mac)``: the
+    band of an own access point."""
 
     def __init__(self, tie: Callable[[str], str], mine: Callable[[str], bool],
-                 names: Callable[[], Collection[str]]) -> None:
-        self.tie, self.mine, self.names = tie, mine, names
+                 names: Callable[[], Collection[str]],
+                 where: Callable[[str], str] = lambda mac: "2.4") -> None:
+        self.tie, self.mine, self.names, self.where = tie, mine, names, where
         self.ledger = Ledger()
         self.cases: List[Incident] = []                # the newest last
         self.episodes: Dict[str, Incident] = {}        # own address -> its alarms now
@@ -228,21 +231,27 @@ class Book:
         self.rowless: Counter = Counter()              # own address -> proofs without a row
         self.receivers: Deque[Tuple[float, Dict[str, int]]] = deque(maxlen=40)
         self.next = 1
+        self.young: Collection[str] = ()               # bands on which nothing is learned yet:
+        #                                                what is found there is only a note
+        self._band = "2.4"                             # of what is being looked at now
         self.dirty = False                             # something is worth storing ...
         self.urgent = False                            # ... now
         self._over: Deque[Tuple[float, str]] = deque(maxlen=500)     # episodes: end, verdict
         self._recent: Dict[str, Deque[float]] = {}     # own address -> its last alarms
-        self._kick: Tuple[float, str] = (-1e9, "")     # the last alarm with an address
+        self._kick: Dict[str, Tuple[float, str]] = {}  # band -> the last alarm with an address
         self._standing: Dict[str, Set[str]] = {}       # own name -> own addresses with it
         self._more: Dict[str, float] = {}              # own name -> one more since when
-        self._crowd: Dict[str, Set[str]] = {}          # own name -> unknown addresses
+        # (band, own name) -> unknown addresses:
+        self._crowd: Dict[Tuple[str, str], Set[str]] = {}
         self._leaving: Dict[str, Deque[float]] = {}    # own device -> its last alarms
         self._loaded: Set[int] = set()                 # cases from before the last start
 
     # --- alarms -------------------------------------------------------------
-    def alarm(self, f: Mapping[str, Any], now: float, scan: bool = False) -> Optional[float]:
-        """One alarm of the board. When its frames should be looked at: the seconds that must
-        lie between two such looks; else None."""
+    def alarm(self, f: Mapping[str, Any], now: float, scan: bool = False, band: str = "2.4"
+              ) -> Optional[float]:
+        """One alarm of the board, or for 5 GHz what the stick heard. When its frames should be
+        looked at: the seconds that must lie between two such looks; else None."""
+        self._band = band
         kind, mac = f.get("type"), protocol.address(f.get("mac"))
         if kind == "deauth_flood_src" and mac:
             return self._disconnect(mac, now, scan)
@@ -250,15 +259,16 @@ class Book:
             return self._nameless(now, scan)
         if kind == "evil_twin":
             self._twin(mac, protocol.text(f.get("ssid")), f.get("evidence"),
-                       protocol.channel(f.get("channel")), now, scan)
+                       _channel(f.get("channel"), band), now, scan)
         elif kind in ("beacon_flood", "beacon_ssid_spam"):
             self._names(now, scan)
         return None
 
     def _disconnect(self, mac: str, now: float, scan: bool) -> Optional[float]:
-        self._kick = now, mac
+        self._kick[self._band] = now, mac
         for c in self.cases:               # the alarm without an address just before was this
-            if c.kind == DISCONNECT and not c.source and now - c.first <= JOIN:
+            if c.kind == DISCONNECT and not c.source and c.band == self._band \
+                    and now - c.first <= JOIN:
                 self.ledger.take_back("", now, c.count)
                 self.cases.remove(c)
                 break
@@ -282,7 +292,8 @@ class Book:
         if episode is None:
             while len(self.episodes) >= SOURCES:       # addresses beside ours can be invented
                 self._put_away(min(self.episodes, key=lambda m: self.episodes[m].last))
-            episode = self.episodes[mac] = Incident(0, DISCONNECT, mac, now, now, 0)
+            episode = self.episodes[mac] = Incident(0, DISCONNECT, mac, now, now, 0,
+                                                    band=self._band)
             self._recent[mac] = deque(maxlen=64)
         episode.count, episode.last = episode.count + 1, now
         self._recent[mac].append(now)
@@ -318,12 +329,13 @@ class Book:
                      and now - c.proved <= PAUSE), None)
 
     def _nameless(self, now: float, scan: bool) -> float:
-        at, mac = self._kick
+        at, mac = self._kick.get(self._band, (-1e9, ""))
         if now - at <= JOIN:               # the same frames, counted a second time by the board
             if mac in self.episodes:
                 self.episodes[mac].last = now
             return 10.0 if self.tie(mac) else 60.0
-        case = self._latest(lambda c: c.kind == DISCONNECT and not c.source, now)
+        case = self._latest(lambda c: c.kind == DISCONNECT and not c.source
+                            and c.band == self._band, now)
         if case is None:
             case = self._add(DISCONNECT, "", now, count=0)
         self.ledger.add("", now, in_case=True)
@@ -331,9 +343,10 @@ class Book:
         return 10.0 if case.tried < TRIES else 60.0
 
     def _names(self, now: float, scan: bool) -> None:
-        case = self._latest(lambda c: c.kind == NAMES, now)
+        case = self._latest(lambda c: c.kind == NAMES and c.band == self._band, now)
         if case is None:
-            self.cases = [c for c in self.cases if c.kind != NAMES or c.seen]
+            self.cases = [c for c in self.cases if c.kind != NAMES or c.seen
+                          or c.band != self._band]
             case = self._add(NAMES, "", now, count=0)
         self._touch(case, now, scan)
 
@@ -368,7 +381,7 @@ class Book:
             self.ledger.add("", now, TWINS)
         said = _BY.search(evidence) if isinstance(evidence, str) else None
         others = sum(max(1, c.many) for c in self.cases if c.kind == SECOND and c.source not in own
-                     and c.ssid == ssid and now - c.last <= AGAIN)
+                     and c.ssid == ssid and c.band == self._band and now - c.last <= AGAIN)
         if said is None or int(said[1]) <= max(2, len(own) + others):
             self._more.pop(ssid, None)
         elif now - self._more.setdefault(ssid, now) >= JOIN:
@@ -376,8 +389,9 @@ class Book:
 
     def _second(self, mac: str, ssid: str, channel: Optional[int], now: float, scan: bool
                 ) -> None:
+        # Of one band: an access point has an address on each, so two would count as four.
         mine = [c for c in self.cases if c.kind == SECOND and c.ssid == ssid
-                and c.how != "same_address"]
+                and c.band == self._band and c.how != "same_address"]
         case = next((c for c in mine if c.source == mac and not c.how), None)
         crowd = next((c for c in mine if c.how == "many" and now - c.last <= AGAIN), None)
         if case is None and mac:           # the one more has its address now
@@ -392,7 +406,7 @@ class Book:
             if many and crowd is None:     # so many at the same time
                 crowd = self._gather(near, ssid, now)
             if crowd is not None and (many or not tie):
-                known = self._crowd.setdefault(ssid, set())
+                known = self._crowd.setdefault((self._band, ssid), set())
                 if mac and len(known) < 200:
                     known.add(mac)
                 crowd.many = max(crowd.many, len(known))
@@ -407,11 +421,11 @@ class Book:
         """So many access points with one name: they become one case. One that is certainly
         wrong keeps its own."""
         calm = [c for c in cases if c.level != "bad"]
-        self._crowd[ssid] = {c.source for c in cases}
+        self._crowd[self._band, ssid] = {c.source for c in cases}
         crowd = self._add(SECOND, "", min((c.first for c in calm), default=now), ssid=ssid,
                           how="many", count=sum(c.count for c in calm))
         self.cases = [c for c in self.cases if all(c is not x for x in calm) and (
-            c is crowd or c.how != "many" or c.ssid != ssid)]
+            c is crowd or c.how != "many" or c.ssid != ssid or c.band != self._band)]
         return crowd
 
     def look(self, now: float, heard: Mapping[str, Any], own_open: Callable[[str], Optional[bool]]
@@ -419,6 +433,7 @@ class Book:
         """What the board's list of who is there (``box.presence.seen``) adds about the access
         points with the own name: is it still there, on which channel, without a password?"""
         for c in list(self.cases):
+            self._band = c.band
             if c.kind == SECOND and c.how == "many":
                 self._open_one(c, now, heard, own_open)
             if c.kind != SECOND or c.how or not c.source:
@@ -448,9 +463,10 @@ class Book:
         """One of many that wants no password, while ours does, is a case of its own."""
         if own_open(crowd.ssid) is not False or any(
                 c.kind == SECOND and c.ssid == crowd.ssid and c.level == "bad"
+                and c.band == crowd.band
                 for c in self.cases):
             return
-        for mac in self._crowd.get(crowd.ssid, ()):
+        for mac in self._crowd.get((crowd.band, crowd.ssid), ()):
             there = heard.get(mac)
             if there is not None and there.open and now - there.last <= PAUSE:
                 case = self._add(SECOND, mac, there.last, count=0, ssid=crowd.ssid, level="warn",
@@ -459,8 +475,9 @@ class Book:
                 return
 
     def same_address(self, bssid: str, ssid: str, signs: Collection[str], now: float,
-                     channel: Optional[int] = None) -> None:
+                     channel: Optional[int] = None, band: str = "2.4") -> None:
         """Two access points seem to use this own address at the same time."""
+        self._band = band
         case = next((c for c in self.cases if c.how == "same_address" and c.source == bssid),
                     None)
         if case is None:
@@ -476,12 +493,19 @@ class Book:
             self._judge(case, verdict, level)
 
     def _judge(self, case: Incident, verdict: str, level: str) -> None:
+        if self._too_early(case) and level in ("warn", "bad"):
+            verdict, level = UNCLEAR, "note"
         if (case.verdict, case.level) != (verdict, level):
             self.urgent = self.urgent or verdict == ATTACK
             case.verdict, case.level, self.dirty = verdict, level, True
 
+    def _too_early(self, case: Incident) -> bool:
+        """What is usual on that band is not learned yet. A scan judges by its own recording."""
+        return case.band in self.young and case.by != "scan"
+
     # --- the own access point is gone ----------------------------------------------
-    def gone(self, bssid: str, ssid: str, since: float, now: float) -> None:
+    def gone(self, bssid: str, ssid: str, since: float, now: float, band: str = "2.4") -> None:
+        self._band = band
         case = next((c for c in reversed(self.cases) if c.kind == AWAY and c.source == bssid
                      and (c.ended is None or now - c.ended <= AGAIN)), None)
         if case is None:
@@ -489,7 +513,8 @@ class Book:
         elif case.ended is None:
             return
         case.first = case.last = since
-        case.verdict, case.level, case.how = GONE, "warn", ""
+        case.verdict, case.how = GONE, ""
+        case.level = "note" if self._too_early(case) else "warn"
         case.told = "" if case.told == "back" else case.told      # that it is gone again is news
         self._on_again(case)
         self.dirty = True
@@ -514,16 +539,20 @@ class Book:
     # --- proofs -------------------------------------------------------------------
     def proof(self, verdicts: Mapping[str, deauth.Verdict], now: float, by: str = "board",
               late: Collection[str] = ()) -> None:
-        """What the judge said about one set of frames, ``first`` and ``last`` of each verdict
+        """What the judge said about one set of frames, ``by`` whom they were recorded: "board",
+        "stick" (on 5 GHz) or "scan". ``first`` and ``last`` of each verdict stand
         on the box's steady clock. Only what was sent in the name of an own access point is
         looked at; a harmless verdict counts only for alarms of the same seconds. ``late``:
         addresses of which the board had only older frames."""
+        self._band = "5" if by == "stick" else "2.4"
         for source in late:
             if source in self.episodes:
                 self.episodes[source].asked_too_late = self.episodes[source].checked is None
         for source, v in verdicts.items():
             if not self.tie(source):
                 continue
+            if by == "scan":
+                self._band = self.where(source)
             if v.odd_one:
                 self._strange(source, v, now, by)
             elif by == "scan":
@@ -535,13 +564,13 @@ class Book:
                 if source in self.episodes and v.frames >= 5 and v.one_row is not True:
                     self.rowless[source] += 1
                 self._undecided(source)
-        if by != "board":
+        if by == "scan":
             return
         for source, e in self.episodes.items():
-            if source not in verdicts and now - e.last <= JOIN:
+            if source not in verdicts and e.band == self._band and now - e.last <= JOIN:
                 self._undecided(source)
         for c in self.cases:
-            if c.kind == DISCONNECT and not c.source and c.running(now):
+            if c.kind == DISCONNECT and not c.source and c.band == self._band and c.running(now):
                 c.tried += 1
 
     def _undecided(self, source: str) -> None:
@@ -558,7 +587,8 @@ class Book:
             if strange is None:
                 return
             # From now on the alarms are its own again; else they would keep the case open.
-            e = self.episodes[source] = Incident(0, DISCONNECT, source, v.last, v.last, 0)
+            e = self.episodes[source] = Incident(0, DISCONNECT, source, v.last, v.last, 0,
+                                                 band=self._band)
             self._recent[source] = deque(maxlen=64)
         if v.last < e.first - JOIN or v.first > e.last + JOIN:
             e.asked_too_late = e.checked is None
@@ -567,7 +597,8 @@ class Book:
         e.verdict, e.level, e.asked_too_late = OWN, "good", False
         e.checked, e.judged = (v.first, v.last, v.compared), _numbers(v)
         self.sent_itself[source] = Incident(0, DISCONNECT, source, v.first, v.last,
-                                            verdict=OWN, checked=e.checked, judged=e.judged)
+                                            verdict=OWN, checked=e.checked, judged=e.judged,
+                                            band=self._band)
         while len(self.sent_itself) > SOURCES:
             del self.sent_itself[next(iter(self.sent_itself))]
         self.receivers.append((v.last, dict(list(v.receivers.items())[:8])))
@@ -600,10 +631,11 @@ class Book:
             del self.episodes[source]
             self._recent.pop(source, None)
         nameless = [c for c in self.cases if c.kind == DISCONNECT and not c.source
+                    and (c.band == self._band or by == "scan")
                     and since - JOIN <= c.last and c.first <= until + JOIN]
         case.count += sum(c.count for c in nameless)
         self.cases = [c for c in self.cases if all(c is not n for n in nameless)]
-        if by == "board":
+        if by != "scan":
             self.ledger.check(source, until, own=False)
         if until > case.last:
             case.first, case.last = min(case.first, since), until
@@ -620,7 +652,9 @@ class Book:
 
     # --- the list -------------------------------------------------------------------
     def _add(self, kind: str, source: str, first: float, **more: Any) -> Incident:
-        case = Incident(self.next, kind, source, first, first, **more)
+        case = Incident(self.next, kind, source, first, first, band=self._band, **more)
+        if self._too_early(case):
+            case.level = "note"
         self.next += 1
         self.cases.append(case)
         self.dirty = True
@@ -643,11 +677,11 @@ class Book:
             self.cases = [c for c in self.cases if all(c is not o for o in old)]
             self.dirty = True
 
-    def hold(self, now: float) -> None:
-        """The board is silent. That is no pause: what went on stays open for a quarter of an
-        hour, then nobody can say how it ended."""
+    def hold(self, now: float, band: str = "2.4") -> None:
+        """The board (or the stick) is silent. That is no pause: what went on stays open for a
+        quarter of an hour, then nobody can say how it ended."""
         for c in self.cases:
-            if c.kind != AWAY and c.running(now):
+            if c.kind != AWAY and c.band == band and c.running(now):
                 c.held, c.lost = (now, c.lost) if now - c.last <= AGAIN else (c.held, True)
 
     def listed(self, now: float) -> List[Incident]:
@@ -738,11 +772,16 @@ class Book:
 
 
 _PLAIN = ("id", "kind", "source", "count", "ssid", "verdict", "level", "asked_too_late", "apart",
-          "channel", "open", "how", "by", "seen", "told", "scan", "lost", "many", "tried")
+          "channel", "open", "how", "by", "seen", "told", "scan", "lost", "many", "tried", "band")
 _ONE_OF = {"kind": (DISCONNECT, SECOND, AWAY, NAMES, DEVICES), "verdict": (ATTACK, GONE, UNCLEAR),
-           "level": ("note", "warn", "bad"), "by": ("", "board", "scan"),
+           "level": ("note", "warn", "bad"), "by": ("", "board", "stick", "scan"),
            "how": ("", "back", "restarted", "other", "many", "same_address"),
            "told": ("", "warn", "bad", "back")}
+
+
+def _channel(value: Any, band: str) -> Optional[int]:
+    return protocol.channel(value) if band == "2.4" else \
+        value if bands.band(value) == band else None
 
 
 def _read(row: Mapping[str, Any], offset: float) -> Optional[Incident]:
@@ -754,6 +793,7 @@ def _read(row: Mapping[str, Any], offset: float) -> Optional[Incident]:
             or any(row.get(k) not in v for k, v in _ONE_OF.items() if k in ("kind", "verdict",
                                                                             "level")):
         return None
+    band = "5" if row.get("band") == "5" else "2.4"
     judged, checked, signs = row.get("judged"), row.get("checked"), row.get("signs")
     judged = judged if isinstance(judged, dict) else {}
     if not (isinstance(checked, list) and len(checked) == 3
@@ -771,7 +811,7 @@ def _read(row: Mapping[str, Any], offset: float) -> Optional[Incident]:
             "jam": protocol.text(judged.get("jam")),
             **{k: judged.get(k) is True for k in ("beside", "used", "copy", "rest")}}
         if judged else {},
-        channel=protocol.channel(row.get("channel")), ended=None if ended is None
+        channel=_channel(row.get("channel"), band), band=band, ended=None if ended is None
         else max(first, ended) - offset, many=whole(row.get("many"), 0, 10 ** 6) or 0,
         tried=whole(row.get("tried"), 0, 10 ** 6) or 0,
         open=row["open"] if isinstance(row.get("open"), bool) else None)

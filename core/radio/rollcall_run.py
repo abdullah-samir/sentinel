@@ -252,7 +252,8 @@ def from_rows(rows: Any) -> List[Heard]:
                 mac_key(r["mac"]), mac_key(r.get("bssid")), protocol.text(r.get("ssid")),
                 protocol.strength(r.get("rssi")), number(r.get("first"), 0.0),
                 number(r.get("last"), 0.0), tuple(map(str, ears)), r.get("itself") is True,
-                str(r.get("then") or UNKNOWN), number(r.get("quiet")), r.get("proven") is True))
+                str(r.get("then") or UNKNOWN), number(r.get("quiet")), r.get("proven") is True,
+                "5" if r.get("band") == "5" else "2.4"))
     return out
 
 

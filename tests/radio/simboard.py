@@ -94,6 +94,12 @@ class Air:
         return [r for r in self.radios.values() if r.on and r.channel == channel
                 and r.rssi + self.box_shift > -96]
 
+    def kicks_on(self, channel: int) -> List[Tuple[str, str, int, float, bool]]:
+        """The disconnect frames that are heard there: those in the name of an access point on
+        the other band are not."""
+        return [k for k in self.kicks if (k[0] in self.radios and self.radios[k[0]].channel > 14)
+                == (channel > 14)]
+
     def strength(self, r: Radio) -> int:
         return max(-99, min(-10, round(r.rssi + self.box_shift + self.random.gauss(0, 2))))
 
@@ -280,6 +286,7 @@ class SimBoard:
         self.numbers: Dict[str, int] = {}      # ... and what it calls them
         self.own: List[str] = []               # access points it was told are ours
         self.frames: Dict[str, int] = {}       # address -> frames since the last roster
+        self.was: Dict[str, tuple] = {}                # address -> channel and access point
         self.last: Dict[str, float] = {}
         self.beacons: Dict[str, List[int]] = {}    # BSSID -> [heard, sent]
         self.kicked = 0
@@ -379,7 +386,7 @@ class SimBoard:
                         or r.bssid in self.own:
                     self.frames[r.mac] = self.frames.get(r.mac, 0) + n
                     self.last[r.mac] = self.now
-        for _name, _to, _dbm, rate, _forged in air.kicks:
+        for _name, _to, _dbm, rate, _forged in air.kicks_on(self.channel):
             n = self._chance(rate * passed * left)
             self.kicked += n
             self.seen += n
@@ -585,12 +592,15 @@ class SimBoard:
             r = self.air.radios.get(mac)
             if r is None or self.now - at > 300:
                 continue
-            row = {"mac": mac, "ap": r.ap, "rssi": self.air.strength(r), "channel": r.channel,
+            if r.channel <= 14:
+                self.was[mac] = (r.channel, r.bssid)   # else it has gone to 5 GHz meanwhile
+            channel, bssid = self.was.get(mac, (r.channel, r.bssid))
+            row = {"mac": mac, "ap": r.ap, "rssi": self.air.strength(r), "channel": channel,
                    "n": self.frames.get(mac, 0), "ago": round(self.now - at)}
             if r.ap:
                 row.update(ssid=r.ssid, open=r.open)
-            elif r.bssid:
-                row.update(bssid=r.bssid, d=row["n"] * 9 // 10 if r.joined else 0,
+            elif bssid:
+                row.update(bssid=bssid, d=row["n"] * 9 // 10 if r.joined else 0,
                            to=row["n"] * 2 if r.joined else 6)
             rows.append(row)
         self.frames = {}
@@ -620,7 +630,7 @@ class SimBoard:
             if r.ap:
                 kept[0x80] += [(now - round(i * 102.4) - 9, self.air.strength(r), _frame(
                     0x80, r.mac, EVERYBODY, (r.number - 2 * i) % 4096, 12)) for i in range(32)]
-        for name, to, dbm, rate, forged in self.air.kicks:
+        for name, to, dbm, rate, forged in self.air.kicks_on(self.channel):
             r = self.air.radios.get(name)
             start = self.air.random.randrange(4096) if forged or r is None else r.number - 1
             for i in range(min(32, round(rate * 6))):

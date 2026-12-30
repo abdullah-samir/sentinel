@@ -694,3 +694,39 @@ def test_a_hostile_name_cannot_pass_for_an_address(scan, engine):
     (f,) = detections(scan(*[kick] * 9))
     assert re.search(r"mac=([0-9A-Fa-f:]{17})", f.evidence)[1] == OWN_AP
     assert f.evidence.count("mac=") == 1
+
+
+# --- the stick for 5 GHz ------------------------------------------------------------------------
+def told(**data) -> dict:
+    return block.view({"heard_s": 600, "channel": 6, "own_channel": 6, "level": "good",
+                       "until": NOW, **data}, {})
+
+
+def test_a_report_without_the_stick_says_what_it_always_said():
+    v = told()
+    assert "On 5 GHz" not in [k for k, value in v["facts"] if value]
+    assert block.NOTES[1] in v["notes"] and v["lead"].endswith(
+        "The board listened for 10 minutes, on channel 6 only.")
+
+
+def test_how_long_the_stick_listened_and_what_it_found():
+    v = told(far={"heard_s": 540, "channel": 36, "learning": False},
+              cases=[case("attack_now", band="5")])
+    assert dict(v["facts"])["On 5 GHz"] == "9 minutes, on channel 36"
+    assert v["rows"][0][1].endswith(", on 5 GHz") and block.BOTH_EARS in v["notes"]
+    v = told(far={"heard_s": 540, "channel": 36, "learning": True})
+    assert "It still learns" in dict(v["facts"])["On 5 GHz"]
+    assert dict(told(far={"heard_s": 0})["facts"])["On 5 GHz"] == "not listened"
+
+
+def test_a_box_with_the_stick_alone_does_not_speak_of_the_board():
+    v = told(channel=None, own_channel=None, far={"heard_s": 600, "channel": 36, "alone": True})
+    assert v["lead"].endswith("The stick for 5 GHz listened for 10 minutes, on channel 36 only.")
+    assert dict(v["facts"])["Listened"] == "10 minutes, on channel 36"
+
+
+def test_the_answer_of_the_engine_is_read_without_trust():
+    for odd in (None, 5, [], "x"):
+        assert verdicts.far(odd) is None
+    assert verdicts.far({"heard_s": "x", "channel": 37, "learning": 1}) == {
+        "heard_s": 0.0, "channel": None, "learning": False, "alone": False}

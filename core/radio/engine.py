@@ -11,6 +11,10 @@ What somebody waits for (the answer to a sweep, ``guard_live``, ``guard_track``)
 for the next full turn. It wakes the engine for a *quick turn* (:meth:`Engine.glance`): only what
 has arrived is handed out, and only the quick values are published.
 
+The board hears 2.4 GHz. For 5 GHz there is a second ear, a USB stick (``far_ear.py``). Its thread
+hands its lines to :meth:`Engine.feed_ear`, and a part gets them only when it says that it can tell
+the bands apart (``Part.ears``).
+
 A part never stops the others: what raises is logged, shown as "not working" and tried again
 after a minute. Slow work runs on threads of its own and comes back here when it is done, so
 the parts need no locks.
@@ -50,8 +54,9 @@ from core.radio import KEYS, adapter, files, heat, history, link, protocol, sett
 from core.radio.asking import Pinger
 from core.radio import known as known_
 from core.radio.adapter import NoAdapter
+from core.radio.far_ear import BAND as FAR, KEY as FAR_KEY, Ear, FarEar
 from core.radio.parts import NO_BOARD, Answer, Part, complete, discover
-from core.radio.presence import Presence
+from core.radio.presence import Both, Presence
 from core.radio.singles import Singles
 from core.readiness import active_run
 from core.scope import HostFilter, parse_scope, this_network
@@ -71,7 +76,8 @@ WATCHED = 15.0                             # how long "somebody looks" holds
 FACTS_EVERY = 30.0                         # the address book and the own network
 RETRY = 60.0                               # a part that has failed is left alone this long
 WAITING_MAX = 4000                         # lines; more than a minute of a busy board
-JOBS_MAX = 6
+FAR_MAX = 400                              # lines of the ear for 5 GHz
+JOBS_MAX = 7                               # one of them is the ear for 5 GHz, all day
 SWITCH_EVERY = 5.0                         # between two tries to switch the addition on
 ROUND, JUST = 15_000, 1_500                # ms: so much older a line may be than the last one; and
 NOW = frozenset({"guard_status", "guard_trace"})       # one of these, which tell their own moment
@@ -268,10 +274,10 @@ class Board:
 
 
 class Box:
-    """What the engine lends to the parts."""
+    """What the engine lends to the parts. ``bands``: whose lines the part gets."""
 
-    def __init__(self, engine: "Engine") -> None:
-        self._e = engine
+    def __init__(self, engine: "Engine", bands: Sequence[str] = ("2.4",)) -> None:
+        self._e, self._bands = engine, tuple(bands)
         self.config = engine.config
         self.board = engine.board
 
@@ -286,6 +292,15 @@ class Box:
     def said(self) -> Optional[protocol.Line]:
         """In ``frame``: this line, parsed, if it is one of the addition's."""
         return self._e.said
+
+    @property
+    def ear(self) -> str:
+        """In ``frame``: whose line it is, "2.4" (the board) or "5" (the stick)."""
+        return self._e.ear
+
+    def ears(self) -> Dict[str, Ear]:
+        """Both ears, by band: does it listen, on which channel, since when, and if not, why."""
+        return self._e.ears()
 
     # who and where
     @property
@@ -307,8 +322,9 @@ class Box:
 
     @property
     def presence(self) -> Presence:
-        """Who can be heard now, by the board's rosters."""
-        return self._e.presence
+        """Who can be heard now, by the lists of the ears whose lines this part gets."""
+        both = self._e.presence
+        return both if len(self._bands) > 1 else both.ears[self._bands[0]]
 
     def carried(self) -> bool:
         """Does somebody walk around with the box (Reach test, Find it), or did until ten
@@ -358,6 +374,11 @@ class Box:
         """A fresh reading of the Pi's own Wi-Fi connection: ``done(reading)`` a moment
         later. False while the last one is still on its way."""
         return self._e.look_at_link(done)
+
+    def prove(self) -> None:
+        """Have the stick for 5 GHz hand over the messages of the last seconds (a ``Proof`` line).
+        It does so by itself when somebody sends many disconnect messages."""
+        self._e.far.prove()
 
     def try_again(self) -> None:
         """A person wants the addition on now, although it has just said that it cannot."""
@@ -439,26 +460,28 @@ class Engine:
         self.config, self.bridge = config, bridge
         self.now, self.mono, self._threads = clock, mono, threads
         self.ended = threading.Event()
-        self.said: Optional[protocol.Line] = None      # the line that is being handed out
+        self.said: Optional[protocol.Line] = None      # the line that is being handed out ...
+        self.ear = "2.4"                               # ... and whose it is
         self.board = Board(self)
         self.settings = settings.load(config)
         self.known, self.home = known_.Known(), known_.Home()
         self.scan: Optional[dict] = None
         self.diary = history.DiaryWriter(config)
-        self.presence = Presence()
+        self.diary_far = history.DiaryWriter(config, FAR)
+        self.presence = Both()
         self.pinger = Pinger()
         self.carried = self.wanted_back = False
+        self.wanted: frozenset = frozenset()           # parts whose adapter somebody asks for
         self._carried_until = 0.0
         self._track: Tuple[str, str] = ("", "")        # who follows which address
         self._commands: Deque[str] = deque(maxlen=16)  # for the addition, one after the other
         self._answer_by = 0.0                          # ... the next one when it has answered
         self._own_sent: Tuple[str, ...] = ()           # access points it was told are ours
         self.on_event: List[Callable[[dict], None]] = []     # told of every event
-        box = Box(self)
         self.parts: Dict[str, Part] = {}
         for cls in (discover() if parts is None else parts):
             try:
-                self.parts[cls.key] = cls(box)
+                self.parts[cls.key] = cls(Box(self, cls.ears))
             except Exception:  # noqa: BLE001 - one broken part must not cost the others
                 log.exception("the radio feature %s cannot be made", cls.key)
         self.views: Dict[str, dict] = {}
@@ -468,6 +491,7 @@ class Engine:
         self.quick = False                             # do pictures move in the pulses now?
         self._live_raw = b""
         self._waiting: Deque[Tuple[float, dict]] = deque(maxlen=WAITING_MAX)
+        self._from_far: Deque[Tuple[float, protocol.Line]] = deque(maxlen=FAR_MAX)
         self._news = threading.Event()                 # something has come that cannot wait
         self._restarts = 0                             # of the board, as far as _switch knows
         self._quick: set = set()                       # the parts that want quick lines
@@ -502,6 +526,7 @@ class Engine:
         self._offset: Optional[float] = None           # the time of day against the steady clock
         self._told: Dict[str, List[float]] = {}        # part -> when its last events were
         self._folder: Optional[Path] = None
+        self.far = FarEar(self)                        # the ear for 5 GHz
         self._thread: Optional[threading.Thread] = None
         self._begun = False
 
@@ -515,6 +540,14 @@ class Engine:
             return
         self._waiting.append((self.now(), frame))
         if frame.get("t") in WAKING:
+            self._news.set()
+
+    def feed_ear(self, band: str, line: protocol.Line, at: float) -> None:
+        """A line of the other ear, from its own thread; ``at``: the time of day. Never waits."""
+        if band != FAR:
+            raise ValueError(f"no such ear: {band}")
+        self._from_far.append((at, line))
+        if isinstance(line, protocol.Live):
             self._news.set()
 
     def start(self) -> None:
@@ -597,6 +630,7 @@ class Engine:
         self.pinger.turn(mono)
         self._send_next()
         self._look_around(now, mono)
+        self._guard(self.far.turn, mono)
         while not self._asked.empty():
             key, verb, args, by, until, answer = self._asked.get()
             if mono <= until:                          # else nobody waits for it any more
@@ -621,9 +655,11 @@ class Engine:
             was = self.board.open
             self.board.port(*self.bridge.port_state())
             if was and not self.board.open:
-                self.presence.forget()
+                self.presence.forget("2.4")
         for _ in range(len(self._waiting)):
             self._hand_out(*self._waiting.popleft(), mono)
+        for _ in range(len(self._from_far)):
+            self._hand_out_far(*self._from_far.popleft(), mono)
         for _ in range(self._finished.qsize()):        # what these begin comes at the next turn
             name, done, result, error = self._finished.get()
             self._jobs.pop(name, None)
@@ -642,16 +678,42 @@ class Engine:
             self._quiet_line = 0.0                     # that was all of it: the line is free
         self._guard(self.diary.frame, frame, at)
         for p in self.parts.values():
-            self._run(p, "frame", frame, at)
+            if "2.4" in p.ears:
+                self._run(p, "frame", frame, at)
         self.said = None
+
+    def _hand_out_far(self, at: float, line: protocol.Line, mono: float) -> None:
+        """The same for a line of the ear for 5 GHz, but only for the parts that can tell."""
+        self.said, self.ear = line, FAR
+        self._guard(self.far.heard, line, mono)
+        if isinstance(line, protocol.Roster):
+            self._guard(self.presence.feed, line, mono, FAR)
+        elif isinstance(line, protocol.Count):
+            self._guard(self.diary_far.frame, {"t": "heartbeat", "channel": line.channel,
+                                               "frames_seen": self.far.frames}, at)
+        for p in self.parts.values():
+            if FAR in p.ears:
+                self._run(p, "frame", {"t": "far"}, at)
+        self.said, self.ear = None, "2.4"
+
+    def ears(self) -> Dict[str, Ear]:
+        board = self.board
+        on = board.talking and board.addition is not None and board.addition.on
+        since = None if board.since is None or not board.talking else round(
+            self.now() - (self.mono() - board.since), 1)
+        return {"2.4": Ear("2.4", on, board.channel, "", since, (), "" if on else
+                           board.why or board.fault, "on" if on else "none", board.restarts),
+                FAR: self.far.ear()}
 
     def close(self) -> None:
         self.pinger.end()
         self._want_fast(False)                         # nobody would say it any more
+        self._guard(self.far.close)
         if self._begun:                                # else there is nothing to write yet, and
             for p in self.parts.values():              # what was written before must stay
                 self._run(p, "stop")
             self._guard(self.diary.save)
+            self._guard(self.diary_far.save)
         if self._folder:
             files.unlink(self._folder / "live.json")
             files.unlink(self._folder / "pulse.json")
@@ -715,6 +777,7 @@ class Engine:
         if before is not None and abs(offset - before) > _CLOCK_STEP:
             log.info("radio: the clock was set by %+.0f s", offset - before)
             self.diary.clock_moved()
+            self.diary_far.clock_moved()
             for p in self.parts.values():
                 self._run(p, "clock_moved", offset - before)
 
@@ -825,6 +888,10 @@ class Engine:
             self._due["quick"] = 0.0
         (self._quick.add if wanted else self._quick.discard)(key)
 
+    def quick_on(self, band: str) -> bool:
+        """Does a part that hears this band want quick lines?"""
+        return any(band in self.parts[k].ears for k in self._quick if k in self.parts)
+
     def _keep_quick(self, mono: float) -> None:
         """The quick lines go on while a part wants them. And while the addition is off it
         says nothing but its status: that is how the temperature stays known."""
@@ -867,13 +934,16 @@ class Engine:
             self.scan = self._guard(self._running_scan)
             if self.scan is not None or not self.home.link:
                 self.pinger.end()
-            self.wanted_back = any(t.is_alive() for t in self._lent) \
-                and bool(self._guard(adapter.wanted_back, self.config))
+            self.wanted = (any(t.is_alive() for t in self._lent) and self._guard(
+                adapter.wanted, self.config)) or frozenset()
+            self.wanted_back = bool(self.wanted - {FAR_KEY})
         if mono >= self._due["slow"]:
             self._due["slow"] = mono + 2.0
             self._read_settings()
             self._see_watchers()
             self._guard(self.diary.turn, now)
+            if self.far.listening:                     # else a row each ten minutes says nothing
+                self._guard(self.diary_far.turn, now)
         if mono >= self._due["facts"] and self.job("facts", self._facts, self._have_facts):
             self._due["facts"] = mono + FACTS_EVERY
         if mono >= self._due["forget"]:
@@ -908,6 +978,7 @@ class Engine:
         if result:
             self.known, self.home = result
             self.diary.own_channels = frozenset(self.home.channels("2.4"))
+            self.diary_far.own_channels = frozenset(self.home.channels(FAR))
         elif error:
             self.complain(f"the address book cannot be read: {type(error).__name__}: {error}")
 
@@ -1038,6 +1109,7 @@ class Engine:
         """Everything that is shown, as in ``live.json``."""
         return {"v": 1, "at": round(self.now(), 2), "pid": os.getpid(), "boot": boot_id(),
                 "board": self.board.view(), "slot": self.diary.now(), "parts": self.views,
+                "far": self.far.ear(gaps=False).short(),
                 "carried": self.carried,
                 "titles": {p.key: p.title for p in self.parts.values()}}
 
@@ -1190,7 +1262,15 @@ class Engine:
 
     def _borrow(self, key: str, work: Callable[[str], Any], channel: Optional[int]) -> Any:
         title = self.parts[key].title if key in self.parts else "Radio"
-        return adapter.borrow(self.config, key, title, work, channel)
+        try:
+            return adapter.borrow(self.config, key, title, work, channel)
+        except NoAdapter:
+            if not self.far.give(key, title, channel):
+                raise
+        try:                                           # a person or a recording goes first
+            return adapter.borrow(self.config, key, title, work, channel)
+        finally:
+            self.far.back(key)
 
 
 def is_flow(value: Any) -> bool:

@@ -661,3 +661,46 @@ def test_with_todays_firmware_and_then_without_a_dashboard(lab, house):
     assert rec["live"] is False and [g["why"] for g in rec["gaps"]] == ["engine"]
     assert rec["window_s"] == pytest.approx(2 * HOUR, abs=5) and rec["heard_s"] < 60
     assert later["findings"] == []
+
+
+# --------------------------------------------------------------------------- #
+# the stick for 5 GHz
+# --------------------------------------------------------------------------- #
+FAR = {"begun": TEN - 2 * DAY, "channel": 36, "gaps": [
+    {"from": TEN - 5 * HOUR, "to": TEN - 4 * HOUR, "why": "no_stick", "words": ""}]}
+
+
+def test_what_was_heard_on_5_ghz_has_a_line_of_its_own(house):
+    house.kept.begun = TEN - 10 * HOUR
+    house.write({"far": FAR, "devices": [device(sim.LAMP, band="5"),
+                                         device(sim.CAMERA, "camera", band="2.4")]})
+    run = house.scan(TEN, [(LAMP_IP, sim.LAMP), ("192.0.2.40", sim.CAMERA)])
+    assert kept(run)["bands"] == {"2.4": "listened", "5": "listened"}
+    section, html, text = shown(run)
+    said = "9 h of 10 h (90%), channel 36, gaps: 1, 1 h: The stick for 5 GHz was not plugged in"
+    assert dict(section["facts"])["On 5 GHz"] == said
+    assert "On 5 GHz" in html and "On 5 GHz" in text
+    assert "Not heard: other channels" in html and "Not heard: 5 GHz" not in html
+    wifi = {a["ip"]: a["extra"]["wifi"] for a in run["assets"]}
+    assert (wifi[LAMP_IP]["channel"], wifi[LAMP_IP]["seen_by"]) == ("36", "the stick for 5 GHz")
+    assert (wifi["192.0.2.40"]["channel"], wifi["192.0.2.40"]["seen_by"]) == (
+        "6", "the sensor board")
+
+
+def test_with_the_stick_alone_the_report_does_not_speak_of_the_board(house):
+    house.kept.begun = None
+    house.write({"far": {**FAR, "gaps": []}, "channel": None, "devices_now": 2})
+    assert available(house.config) == (True, "")
+    section, html, _text = shown(house.scan(TEN))
+    assert "It has listened to your Wi-Fi for all 2 days" in section["lead"]
+    assert "sensor board" not in section["lead"] and "On 5 GHz" not in dict(section["facts"])
+    assert "Not heard: 2.4 GHz" in html
+
+
+def test_a_record_from_before_says_what_it_always_said(house):
+    house.write({})
+    run = house.scan(TEN)
+    for key in ("far", "bands"):
+        kept(run).pop(key)
+    section, html, _text = shown(run)
+    assert "On 5 GHz" not in dict(section["facts"]) and "Not heard: 5 GHz" in html

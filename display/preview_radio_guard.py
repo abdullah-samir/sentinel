@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Callable, Dict, Optional
 
+from core.adapters import NO_EAR
 from core.radio import guard_words as words
 from core.radio.parts import NO_BOARD, SILENT, Answer
 from core.radio.words import signal_word
@@ -79,6 +80,15 @@ def view(name: str = "listening", state: str = "ok", level: str = "good", *,
             "neighbours_now": 40, "more": False, "frames_s": None, "alarms_day": NONE, **more}
 
 
+def far(on: bool = True, **more) -> dict:
+    """The stick for 5 GHz, as ``core/radio/guard_far.shown`` tells it."""
+    return {"on": on, "state": "on" if on else "none", "channel": 36 if on else None,
+            "said": "The stick for 5 GHz listens on channel 36." if on else NO_EAR["5"],
+            "since": NOW - 2 * HOUR if on else None, "begun": NOW - 48 * HOUR, "heard_day": .97,
+            "gaps": [{**gap("scan", 9 * HOUR, 30 * MINUTE), "words": words.gap("scan", "5")}],
+            "learned_h": None, **more}
+
+
 def news(*new: dict, **more) -> dict:
     return view("new", level="note", said={"new": words.many(len(new), "new device")},
                 devices=[*new, *HOME], new_now=len(new), **more)
@@ -140,8 +150,17 @@ STATES: Dict[str, dict] = {
                      alarms_day=None, mode="basic", **DEAF),
     "which": view("which", "waiting", "note", since=None, net="", own_channel=None,
                   right_channel=None, **DEAF),
+    "5ghz": view(far=far(), not_heard=words.not_heard(("2.4", "5")), devices=[
+        {**CAMERA, "band": "5"}, LAMP, *QUIET]),
+    "5ghz-learns": view(level="note", why=words.STILL_LEARNS_5,
+                        far=far(learned_h=3, gaps=[], begun=NOW - 3 * HOUR, heard_day=1.0)),
+    "5ghz-gone": view(level="note", why=words.MISSED_5.format(why=NO_EAR["5"]), far=far(
+        False, gaps=[{**gap("no_stick", 3 * HOUR), "words": words.gap("no_stick", "5")}])),
+    "only-5ghz": view(level="note", why=words.ONLY_5.format(why=NO_BOARD), begun=None,
+                      heard_day=None, gaps=[], channel=None, alarms_day=None, far=far(),
+                      not_heard=words.not_heard(("5",))),
 }
-BOARDS = {"no-board": UNPLUGGED, "basic-fault": {**BOARD, "addition": True, "fault": FAULT},
+BOARDS = {"no-board": UNPLUGGED, "only-5ghz": UNPLUGGED, "basic-fault": {**BOARD, "addition": True, "fault": FAULT},
           "silent": {**BOARD, "talking": False},
           "no-link": {**UNPLUGGED, "why": "The ESP bridge is switched off."}}
 # As the engine and its client show it when the feature itself cannot say anything.
@@ -216,6 +235,9 @@ def add(show, over) -> None:
         over(f"guard-device-{name}", lambda d=d: guard.DeviceSheet(d["mac"]), m)
         if name == "long":
             over("guard-device-long-end", down(lambda: guard.DeviceSheet(EVIL[2]["mac"]), m), m)
+    for name in ("5ghz", "5ghz-learns", "5ghz-gone"):
+        over(f"guard-far-{name}", guard.FarSheet, model(STATES[name]))
+    over("guard-device-5ghz", lambda: guard.DeviceSheet(CAMERA["mac"]), model(STATES["5ghz"]))
     over("guard-device-gone", lambda: guard.DeviceSheet("gone"), model(view()))
 
     questions = {

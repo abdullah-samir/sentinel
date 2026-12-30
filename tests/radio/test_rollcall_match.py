@@ -707,7 +707,7 @@ def test_the_row_of_a_device():
                                         asked={LAMP, CAMERA})["missing"]
     assert lamp == {"mac": LAMP, "key": LAMP.lower(), "name": "lamp", "ip": "192.0.2.8",
                     "kind": "Smart-home device", "signal": "fair", "now": True, "guess": "rare",
-                    "short": "perhaps asleep", "scan": True,
+                    "short": "perhaps asleep", "scan": True, "band": "2.4",
                     "why": "It is heard rarely: it may be asleep. Wake it, then call again."}
     assert (camera["kind"], camera["guess"], camera["scan"], camera["now"]) == (
         "", "moved", False, False)
@@ -724,7 +724,8 @@ def test_who_answered_the_second_question_is_named():
                        back={LAMP: "192.0.2.8"})
     assert v["asked"] == {"n": 1, "left": 3, "back": [
         {"mac": LAMP, "key": LAMP.lower(), "name": "lamp", "ip": "192.0.2.8"}]}
-    assert v["names"]["both"] == [{"key": LAMP.lower(), "name": "lamp"}] and not v["missing"]
+    assert v["names"]["both"] == [{"key": LAMP.lower(), "name": "lamp", "band": "2.4"}]
+    assert not v["missing"]
 
 
 def test_a_stored_record_comes_back_as_it_was():

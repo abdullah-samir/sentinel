@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import dashboard
+from core.adapters import NO_EAR
 from core.radio import guard_words as words
 from core.radio.part_guard import GuardPart
 from display.radio_guard import KINDS
@@ -57,7 +58,17 @@ def view(state="ok", level="good", name="listening", values=None, **more) -> dic
             "begun": NOW - 30 * DAY, "gaps": [gap(5 * HOUR, 120), gap(11 * HOUR, 430, "engine")],
             "learned_h": None, "devices": [device(0x40), device(0x50, "Laptop", now=False)],
             "devices_now": 3, "hidden_now": 2, "new_now": 0, "crowd": False,
-            "neighbours_now": 40, "more": False, "frames_s": None, "alarms_day": FINE, **more}
+            "neighbours_now": 40, "more": False, "frames_s": None, "alarms_day": FINE,
+            "far": None, "not_heard": words.NOT_HEARD, **more}
+
+
+def far(on=True, **more) -> dict:
+    """The stick for 5 GHz, as ``guard_far.shown`` tells it."""
+    return {"on": on, "state": "on" if on else "none", "channel": 36 if on else None,
+            "said": "The stick for 5 GHz listens on channel 36." if on else NO_EAR["5"],
+            "since": NOW - 2 * HOUR if on else None, "begun": NOW - 2 * DAY, "heard_day": .97,
+            "gaps": [{**gap(9 * HOUR, 1800, "scan"), "words": words.gap("scan", "5")}],
+            "learned_h": None, **more}
 
 
 def deaf(name, level="warn", values=None, state="unavailable", **more) -> dict:
@@ -101,6 +112,20 @@ VIEWS = {
     "error": {"state": "error", "level": "warn", "at": NOW, "headline": "Not working",
               "why": "Something went wrong here."},
 }
+
+
+VIEWS.update({
+    "5 GHz too": view(far=far(), not_heard=words.not_heard(("2.4", "5")), devices=[
+        device(0x40, band="5"), device(0x50, "Laptop", now=False, band="2.4")]),
+    "5 GHz learns": view(level="note", why=words.STILL_LEARNS_5, far=far(
+        learned_h=3, gaps=[], begun=NOW - 3 * HOUR, heard_day=1.0)),
+    "5 GHz gone": view(level="note", why=words.MISSED_5.format(why=NO_EAR["5"]), far=far(
+        False, gaps=[{**gap(3 * HOUR, None), "words": words.gap("no_stick", "5")}])),
+    "only 5 GHz": view(level="note", why=words.ONLY_5.format(why="The reason."), begun=None,
+                       heard_day=None, gaps=[], channel=None, alarms_day=None, far=far(),
+                       not_heard=words.not_heard(("5",))),
+    "board gone, 5 GHz not": deaf("no_board", far=far(), channel=None),
+})
 
 
 def _known(*views: dict) -> list:
@@ -198,6 +223,18 @@ SAYS = {
     "unheard": ("Not heard for 2 h", "your Wi-Fi is not there now."),
     "never a board": ("No board", "The reason."),
     "error": ("Not working", "Something went wrong here."),
+    "5 GHz too": ("on channel 6, with the big antenna of the sensor board, and on channel 36 "
+                  "with the stick for 5 GHz.", "Last 24 hours on 2.4 GHz listened 99%",
+                  "Last 24 hours on 5 GHz listened 97%", "192.0.2.64 strong, 5 GHz",
+                  "On 5 GHz listening", "Gaps on 5 GHz 1, 30 min in all",
+                  "A scan used the stick.", "Not heard: other channels, cables"),
+    "5 GHz learns": ("On 5 GHz it still learns", "On 5 GHz 3 of 24 hours learned",
+                     "New devices none heard"),
+    "5 GHz gone": ("5 GHz is not heard any more. No ear for 5 GHz.", "Gaps on 5 GHz 1, 3 h in all",
+                   "ongoing The stick for 5 GHz was not plugged in."),
+    "only 5 GHz": ("The reason. So only 5 GHz is heard.", "on channel 36, with the stick for "
+                   "5 GHz.", "Last 24 hours on 5 GHz listened 97%", "Not heard: 2.4 GHz, other"),
+    "board gone, 5 GHz not": ("No board", "Last 24 hours on 5 GHz", "Gaps on 5 GHz"),
 }
 
 

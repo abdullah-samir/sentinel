@@ -31,6 +31,7 @@ from core.schema import NO_TIME, Severity, moment
 EACH_MAX = 5                               # findings of one type; the last one counts the rest
 DEAF_MAX = 3600                            # seconds; a shorter deafness is no finding
 EAR = "the sensor board"                   # as the report says it: "heard by the sensor board"
+EAR_5 = "the stick for 5 GHz"
 NOT_HEARD = "the sensor board was not heard: connect it, or switch on its bridge (ESP page)"
 
 
@@ -131,7 +132,8 @@ class RadioGuard(Module):
                 + (f" There {'was' if rest == 1 else 'were'} at least {rest} more, not listed "
                    "one by one." if rest > 0 else "")
                 + '\nRemediation: Switch on "protected management frames" (802.11w) in the '
-                  "router; use a cable or 5 GHz for what must not drop out.")
+                  "router; use a cable"
+                + (" or 5 GHz" if a.get("band") != "5" else "") + " for what must not drop out.")
             self._add(ctx, "radio_attack", Severity.HIGH, a["source"] or "own access point",
                       "Forged disconnect messages in the name of your access point", detail,
                       f"mac={a['source'] or '-'} first={iso_utc(a['first'])} "
@@ -174,7 +176,8 @@ def _available(config) -> Tuple[bool, str]:
         # Its file would tell of hours in which it may have failed. The next scan has them all.
         return False, f"the radio guard does not work at the moment: {part['why']}"
     # In its first minutes it has heard something and not written it down yet.
-    if guard_run.has_run(config) or live.fresh and part.get("begun"):
+    if guard_run.has_run(config) or live.fresh and (
+            part.get("begun") or (part.get("far") or {}).get("begun")):
         return True, ""
     return False, part["why"] or NOT_HEARD
 
@@ -193,9 +196,17 @@ def _mark_hosts(ctx, rec: dict, heard_now: Dict[str, dict], hosts: Dict[str, lis
         owners = hosts.get(mac, ())
         if len(owners) != 1 or owners[0].extra.get("wifi"):
             continue
-        wifi = {"role": "client", "ssid": rec["net"], "channel": _text(rec["channel"]),
-                "signal": _text(d.get("rssi")), "seen_by": EAR}
+        ear, channel = _heard_by(rec, d)
+        wifi = {"role": "client", "ssid": rec["net"], "channel": channel,
+                "signal": _text(d.get("rssi")), "seen_by": ear}
         ctx.store.add_asset(owners[0].ip, extra={"wifi": {k: v for k, v in wifi.items() if v}})
+
+
+def _heard_by(rec: dict, d: Optional[dict]) -> Tuple[str, str]:
+    """Which ear hears this device now, and on which channel."""
+    if d and d.get("band") == "5":
+        return EAR_5, _text((rec["far"] or {}).get("channel"))
+    return EAR, _text(rec["channel"])
 
 
 def _sort_new(ctx, rec: dict, hosts: Dict[str, list]) -> List[dict]:
@@ -223,10 +234,11 @@ def _add_station(ctx, rec: dict, n: dict, now: Optional[dict]) -> None:
     only if it is heard now."""
     if any(a.ip == n["mac"] for a in ctx.store.assets()):
         return                             # the USB adapter has heard it in this scan
+    ear, channel = _heard_by(rec, now)
     ctx.store.add_asset(
         ip=n["mac"], kind="wifi_client", mac=n["mac"], vendor=n["maker"],
         alive=now is not None, signal=_text((now or {}).get("rssi")), ssid=n["ssid"],
-        channel=_text(rec["channel"]), extra={"observed_by": EAR, "network": "own"})
+        channel=channel, extra={"observed_by": ear, "network": "own"})
 
 
 def _summary(rec: dict) -> str:

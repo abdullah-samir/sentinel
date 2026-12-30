@@ -317,17 +317,23 @@ class InterfaceRegistry:
             self._maybe_reload()
             reason = self._busy(iface, run_id)
             if reason:
-                held = self._res[iface]
-                if str(held.get("run_id") or "").startswith(LOAN) \
-                        and not run_id.startswith(LOAN) and not held.get("wanted"):
-                    # A radio feature gives it back at once to whoever is no radio feature.
-                    held["wanted"] = True
-                    self._save()
+                if not run_id.startswith(LOAN):
+                    self.want(iface)
                 return (False, reason)
             self._res[iface] = {"mode": mode, "run_id": run_id, "label": label,
                                 "pid": os.getpid(), "boot": boot_id(), "ts": utcnow_iso()}
             self._save()
             return (True, "")
+
+    def want(self, iface: str) -> None:
+        """Somebody who is no radio feature needs this adapter: a radio feature that has borrowed
+        it gives it back at once."""
+        with self._lock:
+            self._maybe_reload()
+            held = self._res.get(iface) or {}
+            if str(held.get("run_id") or "").startswith(LOAN) and not held.get("wanted"):
+                held["wanted"] = True
+                self._save()
 
     def holder_label(self, iface: str) -> str:
         """Friendly name of an interface's *alive* holder, or "" if free/dead.
@@ -422,7 +428,7 @@ def get_interface_registry(config=None, lock=None) -> InterfaceRegistry:
 # the central safety check (one reused function)
 # --------------------------------------------------------------------------- #
 # The radio features of the dashboard (core/radio) borrow a free adapter for a while, under a
-# name that begins like this. They see within seconds that a scan runs, and give it back.
+# name that begins like this. They give it back within seconds when somebody else wants it.
 LOAN = "radio-"
 LOAN_WAIT = 20.0                       # seconds; what a scan waits for that
 
@@ -459,6 +465,8 @@ def interface_safety_check(iface: str, run_id: Optional[str] = None,
     lent = _lent(reg, iface)
     if lent and lent_is_free:
         return (True, "")
+    if lent and wait > 0:
+        reg.want(iface)                    # the ear for 5 GHz goes on during a scan until then
     while lent and wait > 0:
         sleep(0.5)
         wait -= 0.5
