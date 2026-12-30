@@ -1,0 +1,938 @@
+#!/usr/bin/python3 -I
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The witness: it counts every packet that leaves this box, and says which of them a scan sent.
+
+The scan receipt (deploy/RECEIPT.md) is made of these numbers. They do not come from the
+program that scans. They come from the kernel, which sees every packet, whoever sent it.
+
+How it goes:
+
+1. A scan connects to the socket of this service and names the thread that is about to scan.
+2. That thread is put into a small control group of its own. Whatever it starts from then on is
+   born into the same group: helper threads, nmap through sudo, a program that lives a moment.
+   Every socket remembers the group of whoever made it, so the kernel can tell for every packet
+   whether the scan sent it or somebody else.
+3. Four small programs are loaded into the kernel. They look at packets and add up; none of
+   them can change a packet or hold it back:
+     receipt_out    at the way out of every network card: counts, by address, group and second
+     receipt_in     at the way in: counts what each address sent to us
+     receipt_name   when the scan makes a socket: notes the name of the program
+     receipt_asks   when the scan sends to an address: notes the address. The kernel then asks
+                    the network who has it, and that question belongs to the scan, too.
+4. Once a second the numbers of the seconds that are over go to the scan, as a line of JSON.
+5. When the scan hangs up, or dies, everything is taken away again. The programs hang on open
+   files of this process: if it dies itself, the kernel removes them. `sweep`, which systemd
+   calls after every end, removes a group that was left.
+
+One process of this file serves one scan. It runs as root, because loading a program into the
+kernel needs that. It reads one line from the other side, with one number in it, and takes no
+other orders. It has to be installed as a file that only root can change.
+
+There is no compiler on this box, so the four programs are put together here instruction by
+instruction. The class Program is the assembler; the part "The programs" reads from top to
+bottom like the program itself. The kernel checks each of them before it takes it: that it ends,
+that it reads only what it may, that it writes only to its own tables.
+"""
+
+import ctypes
+import errno
+import json
+import os
+import platform
+import select
+import signal
+import socket
+import struct
+import sys
+import time
+
+VERSION = 1
+GRACE = 0.05                      # so long after its end a second is certainly over, in seconds
+RECENTLY = 10                     # the kernel's packets to an address the scan asked so long ago
+                                  # are the scan's: it asks for an address three times, a second
+                                  # apart, and checks after five seconds that it is still there
+MANY = 32768                      # lines of a second that fit into the table: with more, the
+                                  # rest is counted without an address
+PATIENCE = 20                     # so long the scan may take to read a line, in seconds
+GROUPS = "/sys/fs/cgroup"
+CARDS = "/sys/class/net"
+PREFIX = "sentinel-scan-"         # the name of a scan's group, before the number of the witness
+
+
+# ---------------------------------------------------------------------------------------------
+# The system call bpf
+# ---------------------------------------------------------------------------------------------
+# Everything about these programs goes through one system call with a command and a block of
+# arguments. Python has no function for it, so it is called by its number.
+_libc = ctypes.CDLL(None, use_errno=True)
+_BPF = {"aarch64": 280, "x86_64": 321, "armv7l": 386, "armv6l": 386}
+_BLOCK = 152                                                # bytes; what is not set has to be 0
+
+MAP_CREATE, MAP_LOOKUP, PROG_LOAD, LINK_CREATE = 0, 1, 5, 28
+MAP_READ_MANY, MAP_DELETE_MANY = 24, 27
+HASH, ARRAY, LRU_HASH = 1, 2, 9                             # kinds of tables
+ON_CARD, ON_GROUP_PACKET, ON_GROUP_SOCKET = 3, 8, 9         # kinds of programs
+AT_GROUP_EGRESS, AT_SOCKET_CREATE, AT_CARD_IN, AT_CARD_OUT = 1, 2, 46, 47
+
+
+def bpf(command, arguments):
+    """The answer of the kernel, and the block with what it wrote into it. ``OSError`` when it
+    says no; that has the block, too."""
+    number = _BPF.get(platform.machine())
+    if number is None:
+        raise OSError(0, f"no number of the system call bpf for {platform.machine()}")
+    block = ctypes.create_string_buffer(arguments, _BLOCK)
+    answer = _libc.syscall(number, command, block, _BLOCK)
+    if answer < 0:
+        error = OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+        error.block = block.raw
+        raise error
+    return answer, block.raw
+
+
+def new_table(kind, key_size, value_size, entries, name):
+    return bpf(MAP_CREATE, struct.pack("=7I16s", kind, key_size, value_size, entries, 0, 0, 0,
+                                       name))[0]
+
+
+def attach(program, place, kind):
+    """Hang a loaded program on a group or on a card. It hangs there as long as the file that
+    this returns is open."""
+    return bpf(LINK_CREATE, struct.pack("=4I", program, place, kind, 0))[0]
+
+
+# ---------------------------------------------------------------------------------------------
+# The assembler
+# ---------------------------------------------------------------------------------------------
+class Register(int):
+    """One of the kernel program's eleven variables of 64 bits. A call puts its answer into R0
+    and forgets R1 to R5; R6 to R9 stay as they are."""
+
+
+R0, R1, R2, R3, R4, R5, R6, R7, R8, R9 = map(Register, range(10))
+FRAME = Register(10)              # the end of the 512 bytes of memory that a program has
+
+BYTE, HALF, WORD, LONG = 0x10, 0x08, 0x00, 0x18                       # 1, 2, 4 and 8 bytes
+_LOAD, _STORE, _STORE_NUMBER, _ADD_IN_PLACE = 0x61, 0x63, 0x62, 0xc3
+_MATHS = {"=": 0xb7, "+": 0x07, "&": 0x57, "<<": 0x67, "/": 0x37, "|": 0x47, "-": 0x17}
+_TESTS = {"==": 0x15, "!=": 0x55, ">": 0x65}            # ">" counts below zero, too
+_FROM_REGISTER = 0x08             # the other side is a register, not a number
+_JUMP, _CALL, _EXIT, _SWAP, _TABLE = 0x05, 0x85, 0x95, 0xdc, 0x18
+
+# Functions of the kernel that a program may call, by their numbers.
+(TABLE_FIND, TABLE_SET, PROGRAM_NAME, READ_PACKET, SOCKET_NUMBER, GROUP_OF_PACKET, FULL_SOCKET,
+ NOW) = 1, 2, 16, 26, 46, 79, 95, 125
+# What the kernel tells about a packet: where each field lies.
+P_PROTOCOL, P_CARD, P_WIRE_LENGTH, P_PIECES, P_SOCKET = 16, 40, 160, 164, 168
+SOCKET_FAMILY = 4
+
+
+class Program:
+    """A program for the kernel, written one instruction after the other."""
+
+    def __init__(self):
+        self.lines, self.labels, self.jumps = [], {}, []
+
+    def _line(self, code, to=0, source=0, offset=0, number=0):
+        self.lines.append([code, to, source, offset, number & 0xffffffff])
+
+    def do(self, register, sign, other):
+        """register = other, register += other, ..."""
+        if isinstance(other, Register):
+            self._line(_MATHS[sign] | _FROM_REGISTER, register, other)
+        else:
+            self._line(_MATHS[sign], register, number=other)
+
+    def number(self, register, value):
+        """register = a number of 64 bits (it takes two lines)."""
+        self._line(_TABLE, register, 0, 0, value)
+        self._line(0, number=value >> 32)
+
+    def load(self, size, register, base, offset):
+        self._line(_LOAD | size, register, base, offset)
+
+    def store(self, size, base, offset, value):
+        if isinstance(value, Register):
+            self._line(_STORE | size, base, value, offset)
+        else:
+            self._line(_STORE_NUMBER | size, base, 0, offset, value)
+
+    def add_in_place(self, base, offset, register):
+        """Add to 8 bytes of a table. No other processor can come in between."""
+        self._line(_ADD_IN_PLACE | LONG, base, register, offset)
+
+    def from_network(self, register):
+        """The two bytes of a port, from the order of the network to that of this machine."""
+        self._line(_SWAP, register, number=16)
+
+    def call(self, function):
+        self._line(_CALL, number=function)
+
+    def table_call(self, function, table, key, value=None, only_new=False):
+        """Look up, or set, what a table holds under the key at ``key`` in the memory."""
+        self._line(_TABLE, R1, 1, 0, table)
+        self._line(0)
+        self.do(R2, "=", FRAME)
+        self.do(R2, "+", key)
+        if value is not None:
+            self.do(R3, "=", FRAME)
+            self.do(R3, "+", value)
+            self.do(R4, "=", int(only_new))
+        self.call(function)
+
+    def label(self, name):
+        self.labels[name] = len(self.lines)
+
+    def jump(self, label):
+        self.jumps.append((len(self.lines), label))
+        self._line(_JUMP)
+
+    def jump_if(self, register, sign, other, label):
+        self.jumps.append((len(self.lines), label))
+        if isinstance(other, Register):
+            self._line(_TESTS[sign] | _FROM_REGISTER, register, other)
+        else:
+            self._line(_TESTS[sign], register, number=other)
+
+    def end(self, answer):
+        self.do(R0, "=", answer)
+        self._line(_EXIT)
+
+    def load_into_kernel(self, name, kind, place=0):
+        """The kernel checks the program and takes it. ``OSError`` with its reason when not."""
+        for at, label in self.jumps:
+            self.lines[at][3] = self.labels[label] - at - 1
+        code = b"".join(struct.pack("=BBhI", op, to | source << 4, offset, number)
+                        for op, to, source, offset, number in self.lines)
+        code = ctypes.create_string_buffer(code, len(code))
+        licence = ctypes.create_string_buffer(b"Proprietary")
+        said = ctypes.create_string_buffer(1 << 16)
+
+        def arguments(level):
+            return struct.pack("=2I2Q2IQ2I16s2I", kind, len(self.lines),
+                               ctypes.addressof(code), ctypes.addressof(licence), level,
+                               len(said) if level else 0,
+                               ctypes.addressof(said) if level else 0, 0, 0, name, 0, place)
+        try:
+            return bpf(PROG_LOAD, arguments(0))[0]
+        except OSError as error:
+            try:                                            # once more, with its explanation
+                return bpf(PROG_LOAD, arguments(1))[0]
+            except OSError:
+                why = said.value.decode("ascii", "replace").strip().splitlines()
+                raise OSError(error.errno, f"{name.decode()}: {error.strerror}: "
+                                           f"{' / '.join(why[-3:])}") from None
+
+
+# ---------------------------------------------------------------------------------------------
+# The tables
+# ---------------------------------------------------------------------------------------------
+# A line of the table of counts. What it is about:
+#   address 16 | program 16 | group 8 | second 4 | card 4 | kind 1 | marks 1 | nothing 2
+# and what was counted:
+#   packets 8 | bytes 8 | port 4 | more than one port 4
+# The port is not in the key: a search of 12,000 ports would otherwise take 12,000 lines a second.
+KEY, VALUE = struct.Struct("=16s16sQIIBB2x"), struct.Struct("=QQII")
+ADDRESS, PROGRAM, GROUP, SECOND, CARD, KIND, MARKS = 0, 16, 32, 40, 44, 48, 49
+PACKETS, BYTES, PORT, PORTS = 0, 8, 16, 20
+
+# Kinds of packets. 0 is a packet that was counted without details.
+NO_DETAILS, OTHER, WHO_HAS, PING, KNOCK, TCP, UDP = range(7)
+KIND_NAMES = ("", "other", "who_has", "ping", "knock", "tcp", "udp")
+# Marks.
+CAME_IN, FOR_THE_SCAN, ASKS_A_NAME = 1, 2, 4
+
+
+class Tables:
+    def __init__(self):
+        self.counts = new_table(HASH, KEY.size, VALUE.size, MANY, b"receipt_counts")
+        # When that is full: the same, without address, kind and program. Few lines, so that
+        # there is always room.
+        self.rest = new_table(HASH, KEY.size, VALUE.size, 4096, b"receipt_rest")
+        self.missed = new_table(ARRAY, 4, 8, 1, b"receipt_missed")          # not even there
+        self.names = new_table(LRU_HASH, 8, 16, 8192, b"receipt_names")     # socket -> program
+        self.asked = new_table(LRU_HASH, 16, 4, 16384, b"receipt_asked")    # address -> second
+
+
+# ---------------------------------------------------------------------------------------------
+# The programs
+# ---------------------------------------------------------------------------------------------
+ARP, IP4, IP6 = (socket.htons(n) for n in (0x0806, 0x0800, 0x86dd))
+IS_TCP, IS_UDP, IS_ICMP, IS_ICMP6 = 6, 17, 1, 58
+SYN, ACK = 0x02, 0x10
+PACKET_SOCKET = 17                # the family of sockets that send what they like (nmap's ARP)
+NAMES_PORT = 53
+NEXT = -1                         # the answer at a card: go on as if we were not here
+LET_IT_PASS = 1                   # the answer at a group
+
+# How the programs use their memory, seen from its end.
+AT_KEY = -56
+AT_VALUE = -80
+AT_PACKET = -112                  # a piece of the packet
+AT_NUMBER = -120
+# And what stays in which variable.
+PACKET, IS_KIND, HAS_PORT, HAS_MARKS = R6, R7, R8, R9
+
+
+def _begin(program):
+    """Keep the packet, and empty the memory: the kernel lets nobody read what was not written."""
+    program.do(PACKET, "=", R1)
+    for offset in range(AT_NUMBER, 0, 8):
+        program.store(LONG, FRAME, offset, 0)
+
+
+def _read(program, offset, size, to, otherwise, start=None):
+    """Copy ``size`` bytes of the packet into the memory. ``start`` is a variable that is added
+    to the offset. A packet that is too short goes on at ``otherwise``."""
+    program.do(R1, "=", PACKET)
+    program.do(R2, "=", offset if start is None else start)
+    if start is not None:
+        program.do(R2, "+", offset)
+    program.do(R3, "=", FRAME)
+    program.do(R3, "+", to)
+    program.do(R4, "=", size)
+    program.call(READ_PACKET)
+    program.jump_if(R0, "!=", 0, otherwise)
+
+
+def _put_ip4(program, offset):
+    """The IPv4 address at ``offset`` becomes the address of the key: ::ffff:a.b.c.d."""
+    program.load(WORD, R1, FRAME, offset)
+    program.store(WORD, FRAME, AT_KEY + ADDRESS + 12, R1)
+    program.store(HALF, FRAME, AT_KEY + ADDRESS + 10, 0xffff)
+
+
+def _second(program):
+    """The second since the start of this machine goes into the key. The clock on the wall can
+    be set while a scan runs; this one cannot."""
+    program.call(NOW)
+    program.do(R0, "/", 1_000_000_000)
+    program.store(WORD, FRAME, AT_KEY + SECOND, R0)
+
+
+def _add_up(program, tables):
+    """Add the packet to its line of the table. A big packet that the card will cut into pieces
+    counts as so many."""
+    packets, size = IS_KIND, HAS_MARKS                       # both are in the key by now
+    program.load(WORD, packets, PACKET, P_PIECES)
+    program.jump_if(packets, "!=", 0, "pieces are known")
+    program.do(packets, "=", 1)
+    program.label("pieces are known")
+    program.load(WORD, size, PACKET, P_WIRE_LENGTH)
+    program.store(WORD, FRAME, AT_VALUE + PORT, HAS_PORT)
+    for table in (tables.counts, tables.rest):
+        program.table_call(TABLE_FIND, table, AT_KEY)
+        program.jump_if(R0, "!=", 0, "add")
+        program.table_call(TABLE_SET, table, AT_KEY, AT_VALUE, only_new=True)
+        program.table_call(TABLE_FIND, table, AT_KEY)        # also if another one was faster
+        program.jump_if(R0, "!=", 0, "add")
+        if table == tables.counts:                           # full: once more without details
+            for offset in range(AT_KEY + ADDRESS, AT_KEY + GROUP, 8):
+                program.store(LONG, FRAME, offset, 0)
+            program.store(BYTE, FRAME, AT_KEY + KIND, NO_DETAILS)
+    program.store(WORD, FRAME, AT_NUMBER, 0)
+    program.table_call(TABLE_FIND, tables.missed, AT_NUMBER)
+    program.jump_if(R0, "==", 0, "done")
+    program.add_in_place(R0, 0, packets)
+    program.jump("done")
+
+    program.label("add")
+    program.add_in_place(R0, PACKETS, packets)
+    program.add_in_place(R0, BYTES, size)
+    program.load(WORD, R1, R0, PORT)
+    program.jump_if(R1, "==", HAS_PORT, "done")
+    program.store(WORD, R0, PORTS, 1)
+    program.label("done")
+
+
+def count_out(tables, head, scan, top):
+    """At the way out of a card. ``head``: the bytes before the IP packet, None for a card whose
+    packets we cannot read. ``scan``: the scan's group. ``top``: the group above all others."""
+    p = Program()
+    _begin(p)
+    p.do(IS_KIND, "=", OTHER)
+    p.do(HAS_PORT, "=", 0)
+    p.do(HAS_MARKS, "=", 0)
+    if head is not None:
+        _where_to(p, head)
+    p.label("known")
+    p.store(BYTE, FRAME, AT_KEY + KIND, IS_KIND)
+    p.load(WORD, R1, PACKET, P_CARD)
+    p.store(WORD, FRAME, AT_KEY + CARD, R1)
+    _second(p)
+    _who(p, tables, scan, top)
+    p.store(BYTE, FRAME, AT_KEY + MARKS, HAS_MARKS)
+    _add_up(p, tables)
+    p.end(NEXT)
+    return p.load_into_kernel(b"receipt_out", ON_CARD)
+
+
+def _where_to(p, head):
+    """The address, the kind and the port. Ends at the label "known"."""
+    start = R8                                               # until the port is known
+    p.load(WORD, R1, PACKET, P_PROTOCOL)
+    p.jump_if(R1, "==", ARP, "arp")
+    p.jump_if(R1, "==", IP4, "ip4")
+    p.jump_if(R1, "==", IP6, "ip6")
+    p.jump("known")
+
+    # "Who has 192.0.2.7?" The address is the one that is asked for.
+    p.label("arp")
+    _read(p, head + 6, 22, AT_PACKET + 2, "known")           # so that the address lies straight
+    _put_ip4(p, AT_PACKET + 2 + 18)
+    p.load(BYTE, R1, FRAME, AT_PACKET + 2 + 1)
+    p.jump_if(R1, "!=", 1, "known")                          # an answer, not a question
+    p.do(IS_KIND, "=", WHO_HAS)
+    p.jump("known")
+
+    p.label("ip4")
+    _read(p, head, 20, AT_PACKET, "known")
+    _put_ip4(p, AT_PACKET + 16)
+    p.load(BYTE, start, FRAME, AT_PACKET)                    # the length of the head, in words
+    p.do(start, "&", 15)
+    p.do(start, "<<", 2)
+    p.do(start, "+", head)
+    p.load(HALF, R1, FRAME, AT_PACKET + 6)                   # a later piece of a cut packet
+    p.from_network(R1)                                       # has no head of TCP or UDP
+    p.do(R1, "&", 0x1fff)
+    p.load(BYTE, R2, FRAME, AT_PACKET + 9)
+    p.jump_if(R1, "==", 0, "inside")
+    p.do(start, "=", 1 << 20)                                # so nothing is read from it
+    p.jump("inside")
+
+    p.label("ip6")
+    _read(p, head + 24, 16, AT_KEY + ADDRESS, "known")
+    _read(p, head + 6, 1, AT_PACKET, "known")
+    p.load(BYTE, R2, FRAME, AT_PACKET)
+    p.do(start, "=", head + 40)
+
+    p.label("inside")
+    p.jump_if(R2, "==", IS_TCP, "tcp")
+    p.jump_if(R2, "==", IS_UDP, "udp")
+    p.jump_if(R2, "==", IS_ICMP, "icmp")
+    p.jump_if(R2, "==", IS_ICMP6, "icmp6")
+    p.do(HAS_PORT, "=", 0)
+    p.jump("known")
+
+    p.label("icmp")
+    _read(p, 0, 1, AT_PACKET, "no port", start)
+    p.load(BYTE, R1, FRAME, AT_PACKET)
+    p.jump_if(R1, "!=", 8, "no port")
+    p.do(IS_KIND, "=", PING)
+    p.jump("no port")
+
+    p.label("icmp6")
+    _read(p, 0, 1, AT_PACKET, "no port", start)
+    p.load(BYTE, R1, FRAME, AT_PACKET)
+    p.jump_if(R1, "==", 135, "who has, in IPv6")
+    p.jump_if(R1, "!=", 128, "no port")
+    p.do(IS_KIND, "=", PING)
+    p.jump("no port")
+    p.label("who has, in IPv6")
+    _read(p, 8, 16, AT_PACKET, "no port", start)
+    for offset in (0, 8):
+        p.load(LONG, R1, FRAME, AT_PACKET + offset)
+        p.store(LONG, FRAME, AT_KEY + ADDRESS + offset, R1)
+    p.do(IS_KIND, "=", WHO_HAS)
+    p.jump("no port")
+
+    p.label("udp")
+    p.do(IS_KIND, "=", UDP)
+    _read(p, 0, 4, AT_PACKET, "no port", start)
+    p.jump("port")
+
+    # A knock is the first packet of a connection. A port scan is made of them.
+    p.label("tcp")
+    p.do(IS_KIND, "=", TCP)
+    _read(p, 0, 14, AT_PACKET, "no port", start)
+    p.load(BYTE, R1, FRAME, AT_PACKET + 13)
+    p.do(R1, "&", SYN | ACK)
+    p.jump_if(R1, "!=", SYN, "port")
+    p.do(IS_KIND, "=", KNOCK)
+
+    p.label("port")
+    p.load(HALF, HAS_PORT, FRAME, AT_PACKET + 2)
+    p.from_network(HAS_PORT)
+    p.jump_if(HAS_PORT, "!=", NAMES_PORT, "known")
+    p.do(HAS_MARKS, "=", ASKS_A_NAME)
+    p.jump("known")
+    p.label("no port")
+    p.do(HAS_PORT, "=", 0)
+
+
+def _who(p, tables, scan, top):
+    """Whose packet is it? For the scan's own also the name of the program."""
+    p.do(R1, "=", PACKET)
+    p.call(GROUP_OF_PACKET)
+    p.store(LONG, FRAME, AT_KEY + GROUP, R0)
+    p.number(R1, scan)
+    p.jump_if(R0, "==", R1, "the scan")
+    p.jump_if(R0, "==", 0, "the kernel")
+    p.number(R1, top)
+    p.jump_if(R0, "!=", R1, "whose")
+
+    # A packet that no program sent: the kernel asks who has an address, or refuses a connection.
+    # It does so for the scan if the scan has just sent something there.
+    p.label("the kernel")
+    p.table_call(TABLE_FIND, tables.asked, AT_KEY + ADDRESS)
+    p.jump_if(R0, "==", 0, "whose")
+    p.load(WORD, R1, R0, 0)
+    p.load(WORD, R2, FRAME, AT_KEY + SECOND)
+    p.do(R2, "-", R1)
+    p.jump_if(R2, ">", RECENTLY, "whose")
+    p.do(HAS_MARKS, "|", FOR_THE_SCAN)
+    p.jump("whose")
+
+    p.label("the scan")
+    p.do(R1, "=", PACKET)
+    p.call(SOCKET_NUMBER)
+    p.store(LONG, FRAME, AT_NUMBER, R0)
+    p.table_call(TABLE_FIND, tables.names, AT_NUMBER)
+    p.jump_if(R0, "==", 0, "no name")
+    for offset in (0, 8):
+        p.load(LONG, R1, R0, offset)
+        p.store(LONG, FRAME, AT_KEY + PROGRAM + offset, R1)
+    p.jump("whose")
+    # nmap asks for addresses through a packet socket. Nobody notes the name for these, but
+    # whoever sends through one is at work at this very moment.
+    p.label("no name")
+    p.load(LONG, R1, PACKET, P_SOCKET)
+    p.jump_if(R1, "==", 0, "whose")
+    p.call(FULL_SOCKET)
+    p.jump_if(R0, "==", 0, "whose")
+    p.load(WORD, R1, R0, SOCKET_FAMILY)
+    p.jump_if(R1, "!=", PACKET_SOCKET, "whose")
+    p.do(R1, "=", FRAME)
+    p.do(R1, "+", AT_KEY + PROGRAM)
+    p.do(R2, "=", 16)
+    p.call(PROGRAM_NAME)
+    p.table_call(TABLE_SET, tables.asked, AT_KEY + ADDRESS, AT_KEY + SECOND)
+    p.label("whose")
+
+
+def count_in(tables, head):
+    """At the way in: how much came from which address."""
+    p = Program()
+    _begin(p)
+    p.do(HAS_PORT, "=", 0)
+    p.load(WORD, R1, PACKET, P_PROTOCOL)
+    p.jump_if(R1, "==", IP4, "ip4")
+    p.jump_if(R1, "==", IP6, "ip6")
+    p.jump_if(R1, "!=", ARP, "nothing")
+    _read(p, head + 14, 4, AT_PACKET, "nothing")
+    _put_ip4(p, AT_PACKET)
+    p.jump("known")
+    p.label("ip4")
+    _read(p, head + 12, 4, AT_PACKET, "nothing")
+    _put_ip4(p, AT_PACKET)
+    p.jump("known")
+    p.label("ip6")
+    _read(p, head + 8, 16, AT_KEY + ADDRESS, "nothing")
+    p.label("known")
+    p.store(BYTE, FRAME, AT_KEY + MARKS, CAME_IN)
+    _second(p)
+    _add_up(p, tables)
+    p.label("nothing")
+    p.end(NEXT)
+    return p.load_into_kernel(b"receipt_in", ON_CARD)
+
+
+def note_name(tables):
+    """When the scan makes a socket: which program is it?"""
+    p = Program()
+    _begin(p)
+    p.do(R1, "=", PACKET)                                    # here it is the new socket
+    p.call(SOCKET_NUMBER)
+    p.store(LONG, FRAME, AT_NUMBER, R0)
+    p.do(R1, "=", FRAME)
+    p.do(R1, "+", AT_KEY + PROGRAM)
+    p.do(R2, "=", 16)
+    p.call(PROGRAM_NAME)
+    p.table_call(TABLE_SET, tables.names, AT_NUMBER, AT_KEY + PROGRAM)
+    p.end(LET_IT_PASS)
+    return p.load_into_kernel(b"receipt_name", ON_GROUP_SOCKET, AT_SOCKET_CREATE)
+
+
+def note_asked(tables):
+    """When the scan sends to an address. This is before the kernel has found out who has it:
+    a packet to an address that nobody has never gets as far as the card."""
+    p = Program()
+    _begin(p)
+    p.load(WORD, R1, PACKET, P_PROTOCOL)
+    p.jump_if(R1, "==", IP6, "ip6")
+    p.jump_if(R1, "!=", IP4, "done")
+    _read(p, 16, 4, AT_PACKET, "done")
+    _put_ip4(p, AT_PACKET)
+    p.jump("known")
+    p.label("ip6")
+    _read(p, 24, 16, AT_KEY + ADDRESS, "done")
+    p.label("known")
+    _second(p)
+    p.table_call(TABLE_SET, tables.asked, AT_KEY + ADDRESS, AT_KEY + SECOND)
+    p.label("done")
+    p.end(LET_IT_PASS)
+    return p.load_into_kernel(b"receipt_asks", ON_GROUP_PACKET, AT_GROUP_EGRESS)
+
+
+# ---------------------------------------------------------------------------------------------
+# Reading the tables
+# ---------------------------------------------------------------------------------------------
+class Reader:
+    """Takes the lines of the seconds that are over out of a table.
+
+    A line is read first and deleted afterwards, and only when its second is over: nobody adds
+    to it any more, so what was read is all of it."""
+
+    AT_ONCE = 8192
+
+    def __init__(self):
+        self.keys = ctypes.create_string_buffer(KEY.size * self.AT_ONCE)
+        self.values = ctypes.create_string_buffer(VALUE.size * self.AT_ONCE)
+        self.place = ctypes.create_string_buffer(8)
+
+    def _many(self, command, table, count, first=True, keys=None):
+        """(how many lines, whether that was the last of them)"""
+        place = ctypes.addressof(self.place)
+        block = struct.pack("=4Q2I2Q", 0 if first else place, place,
+                            ctypes.addressof(keys or self.keys), ctypes.addressof(self.values),
+                            count, table, 0, 0)
+        try:
+            return struct.unpack_from("=I", bpf(command, block)[1], 32)[0], False
+        except OSError as error:
+            if error.errno != errno.ENOENT:                  # ENOENT: there is no more
+                raise
+            return struct.unpack_from("=I", error.block, 32)[0], True
+
+    def take(self, table, before):
+        """The lines of all seconds before ``before``, as (key, value)."""
+        found, old, last, first = [], [], False, True
+        while not last:
+            count, last = self._many(MAP_READ_MANY, table, self.AT_ONCE, first)
+            first = False
+            keys = ctypes.string_at(self.keys, count * KEY.size)
+            values = ctypes.string_at(self.values, count * VALUE.size)
+            for i in range(count):
+                raw = keys[i * KEY.size:(i + 1) * KEY.size]
+                key = KEY.unpack(raw)
+                if key[3] < before:
+                    old.append(raw)
+                    found.append((key, VALUE.unpack_from(values, i * VALUE.size)))
+        for at in range(0, len(old), self.AT_ONCE):
+            part = b"".join(old[at:at + self.AT_ONCE])
+            self._many(MAP_DELETE_MANY, table, len(part) // KEY.size,
+                       keys=ctypes.create_string_buffer(part, len(part)))
+        return found
+
+
+def first_number(table):
+    """What a table of numbers holds in its first place."""
+    place, number = ctypes.c_uint32(0), ctypes.c_uint64(0)
+    bpf(MAP_LOOKUP, struct.pack("=2I3Q", table, 0, ctypes.addressof(place),
+                                ctypes.addressof(number), 0))
+    return number.value
+
+
+def address_text(raw):
+    if raw[:12] == b"\0" * 10 + b"\xff\xff":
+        return socket.inet_ntoa(raw[12:])
+    return socket.inet_ntop(socket.AF_INET6, raw) if any(raw) else ""
+
+
+# ---------------------------------------------------------------------------------------------
+# The group of the scan
+# ---------------------------------------------------------------------------------------------
+def _write(path, text):
+    with open(path, "w", encoding="ascii") as file:
+        file.write(text)
+
+
+class Group:
+    """A control group for threads, below the one that the scan's process is in. It has no limits
+    of its own; the processor time comes from the same share as before."""
+
+    def __init__(self, process, thread):
+        with open(f"/proc/{process}/task/{thread}/cgroup", encoding="utf-8") as file:
+            home = next(line[3:].rstrip("\n") for line in file if line.startswith("0::"))
+        if ".." in home.split("/"):
+            raise OSError(0, "the scan runs in a container")
+        self.home = GROUPS + home.rstrip("/")
+        self.path = f"{self.home}/{PREFIX}{os.getpid()}"
+        os.mkdir(self.path)
+        try:
+            _write(self.path + "/cgroup.type", "threaded")
+            self.number = os.stat(self.path).st_ino
+        except BaseException:
+            os.rmdir(self.path)
+            raise
+
+    def take_in(self, thread):
+        _write(self.path + "/cgroup.threads", str(thread))
+
+    def close(self):
+        give_back(self.path)
+
+
+def give_back(path):
+    """Whatever still runs in a scan's group goes back to where it came from, and the group
+    goes away. A program that starts others meanwhile is asked again."""
+    home, end = os.path.dirname(path), time.monotonic() + 3
+    while time.monotonic() < end:
+        try:
+            with open(path + "/cgroup.threads", encoding="ascii") as file:
+                threads = file.read().split()
+            for thread in threads:
+                try:
+                    _write(home + "/cgroup.threads", thread)
+                except ProcessLookupError:                   # it has just ended
+                    pass
+            os.rmdir(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:                                      # another one came in between
+            time.sleep(0.01)
+
+
+def sweep():
+    """Remove the groups of witnesses that are no more."""
+    for folder, below, _files in os.walk(GROUPS):
+        for name in [n for n in below if n.startswith(PREFIX)]:
+            try:
+                with open(f"/proc/{int(name[len(PREFIX):])}/comm", encoding="utf-8") as file:
+                    alive = file.read().startswith("sentinel-witnes")     # it is cut off there
+            except (OSError, ValueError):
+                alive = False
+            if not alive:
+                give_back(os.path.join(folder, name))
+
+
+# ---------------------------------------------------------------------------------------------
+# The cards
+# ---------------------------------------------------------------------------------------------
+ETHERNET, RAW_WIFI = 1, (801, 802, 803)           # what /sys/class/net/X/type says
+NO_HEAD = (65534, 512, 519, 768, 769, 776, 778)   # VPN and other tunnels: the IP packet comes first
+
+
+def _fact(name, what):
+    with open(f"{CARDS}/{name}/{what}", encoding="ascii") as file:
+        return file.read().strip()
+
+
+class Cards:
+    """Hangs the counting programs on every network card, also on one that appears later."""
+
+    def __init__(self, tables, scan):
+        self.tables, self.scan, self.top = tables, scan, os.stat(GROUPS).st_ino
+        self.programs = {}        # where the IP packet begins -> the two programs
+        self.hanging = {}         # (number, type) of a card -> what hangs on it
+        self.names = {}           # number of a card -> its name
+        self.first, self.last = {}, {}      # number of a card -> how much it had sent by its own
+        #                                     count, when we came and when we looked last
+        self.blind = set()        # names of cards that did not take the programs
+
+    def look(self):
+        """Once a second: hang on to what is new, let go of what is gone, and read what the
+        cards themselves have counted."""
+        there = set()
+        for name in os.listdir(CARDS):
+            try:
+                number, kind = int(_fact(name, "ifindex")), int(_fact(name, "type"))
+                # What stands on other cards (a bridge) passes everything on: counted there.
+                stands_on = any(f.startswith("lower_") for f in os.listdir(f"{CARDS}/{name}"))
+                sent = int(_fact(name, "statistics/tx_packets"))
+            except (OSError, ValueError):                    # it went away just now
+                continue
+            if name == "lo" or stands_on:
+                continue
+            there.add((number, kind))
+            self.names[number], self.last[number] = name, sent
+            self.first.setdefault(number, sent)
+            if (number, kind) not in self.hanging:
+                self._hang_on(number, kind)
+        for card in set(self.hanging) - there:
+            self._let_go(card)
+
+    def _hang_on(self, number, kind):
+        head = 14 if kind == ETHERNET else 0 if kind in NO_HEAD else None
+        links = self.hanging[(number, kind)] = []
+        try:
+            if head not in self.programs:
+                out = count_out(self.tables, head, self.scan, self.top)
+                self.programs[head] = (out, count_in(self.tables, head)
+                                       if head is not None else None)
+            out, came = self.programs[head]
+            links.append(attach(out, number, AT_CARD_OUT))
+            if came is not None:                 # not on one that hears everything in the air
+                links.append(attach(came, number, AT_CARD_IN))
+        except OSError as error:
+            if error.errno != errno.ENODEV:                  # not only gone again
+                print(f"{self.names[number]} is not counted: {error}", file=sys.stderr)
+                self.blind.add(self.names[number])
+
+    def _let_go(self, card):
+        for link in self.hanging.pop(card):
+            os.close(link)
+
+    def own_counts(self):
+        """What each card says it has sent since we came."""
+        counts = {}
+        for number, sent in self.last.items():
+            name = self.names[number]
+            counts[name] = counts.get(name, 0) + sent - self.first[number]
+        return counts
+
+    def close(self):
+        for card in list(self.hanging):
+            try:                                             # the moment before we leave
+                self.last[card[0]] = int(_fact(self.names[card[0]], "statistics/tx_packets"))
+            except (OSError, ValueError):
+                pass
+            self._let_go(card)
+
+
+# ---------------------------------------------------------------------------------------------
+# The conversation
+# ---------------------------------------------------------------------------------------------
+class NoReceipt(Exception):
+    """Why there is none, in words for the owner."""
+
+
+class Witness:
+    def __init__(self, line):
+        self.line, self.reader = line, Reader()
+        self.group = self.cards = self.tables = None
+        self.links = []
+
+    def say(self, what):
+        self.line.sendall(json.dumps(what, separators=(",", ":")).encode("ascii") + b"\n")
+
+    def asked_for(self):
+        """The process at the other end, as the kernel knows it, and the thread that it names.
+        Everything it says is checked: only a thread of that very process is accepted."""
+        process = struct.unpack("3i", self.line.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                           12))[0]
+        self.line.settimeout(2)
+        said = b""
+        while not said.endswith(b"\n"):
+            piece = self.line.recv(200 - len(said)) if len(said) < 200 else b""
+            if not piece:
+                raise NoReceipt("The question was not understood.")
+            said += piece
+        self.line.settimeout(PATIENCE)
+        try:
+            thread = json.loads(said)["thread"]
+        except (ValueError, TypeError, KeyError, RecursionError):
+            thread = None
+        if type(thread) is not int or not 0 < thread < 1 << 31 \
+                or not os.path.isdir(f"/proc/{process}/task/{thread}"):
+            raise NoReceipt("The question was not understood.")
+        return process, thread
+
+    def begin(self):
+        process, thread = self.asked_for()
+        try:
+            self.group = Group(process, thread)
+        except (OSError, StopIteration) as error:
+            print("no group for the scan:", error, file=sys.stderr)
+            raise NoReceipt("The scan's packets cannot be told apart from others here.") from None
+        try:
+            self.tables = Tables()
+            self._hang_on_the_group()
+            self.cards = Cards(self.tables, self.group.number)
+            self.cards.look()
+            if self.cards.blind:
+                raise OSError(0, "a card did not take them")
+        except OSError as error:
+            print("the kernel does not take the programs:", error, file=sys.stderr)
+            raise NoReceipt("The kernel of this system cannot count for a receipt.") from None
+        try:
+            self.group.take_in(thread)                       # last: from here on all is counted
+        except OSError as error:
+            print("the thread cannot go into the group:", error, file=sys.stderr)
+            raise NoReceipt("The scan's packets cannot be told apart from others here.") from None
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        self.told = int(now) - 1
+        self.say({"version": VERSION, "ready": round(now, 3), "group": self.group.number,
+                  "network": os.readlink("/proc/self/ns/net")})
+
+    def _hang_on_the_group(self):
+        folder = os.open(self.group.path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            self.links = [attach(note_name(self.tables), folder, AT_SOCKET_CREATE),
+                          attach(note_asked(self.tables), folder, AT_GROUP_EGRESS)]
+        finally:
+            os.close(folder)
+
+    def go_on(self):
+        """Until the other side hangs up. Whatever it still says is an end, too."""
+        while True:
+            now = time.clock_gettime(time.CLOCK_BOOTTIME)
+            if select.select([self.line], [], [], 1 - now % 1 + GRACE)[0]:
+                return
+            self.cards.look()
+            self.tell(int(time.clock_gettime(time.CLOCK_BOOTTIME) - GRACE))
+
+    def tell(self, now):
+        """One line for each second before ``now`` that has not been told yet."""
+        seconds = {}
+        for table in (self.tables.counts, self.tables.rest):
+            for key, value in self.reader.take(table, now):
+                self._add(seconds, key, value)
+        for second in sorted({*seconds, *range(self.told + 1, now)}):
+            sent, heard = seconds.get(second, ([], {}))
+            self.say({"second": second, "sent": sent, "heard": heard,
+                      "cards": self.cards.own_counts(), "blind": sorted(self.cards.blind)})
+        self.told = max(self.told, now - 1)
+
+    def _add(self, seconds, key, value):
+        address, program, group, second, card, kind, marks = key
+        packets, size, port, ports = value
+        sent, heard = seconds.setdefault(second, ([], {}))
+        address = address_text(address)
+        if marks & CAME_IN:
+            heard[address] = heard.get(address, 0) + packets
+        else:
+            sent.append([address, KIND_NAMES[kind], 0 if ports else port, packets, size,
+                         self.cards.names.get(card, ""), group,
+                         program.split(b"\0")[0].decode("utf-8", "replace"),
+                         int(bool(marks & FOR_THE_SCAN)), int(bool(marks & ASKS_A_NAME))])
+
+    def end(self):
+        """The rest of the numbers. First everything is taken off. Then nobody adds to them any
+        more, and the second that has just begun can be told, too."""
+        self.take_off()
+        self.tell(int(time.clock_gettime(time.CLOCK_BOOTTIME)) + 1)
+        self.say({"end": True, "missed": first_number(self.tables.missed)})
+
+    def take_off(self):
+        if self.group:
+            self.group.close()
+        if self.cards:
+            self.cards.close()
+        while self.links:
+            os.close(self.links.pop())
+
+
+def main():
+    if sys.argv[1:] == ["sweep"]:
+        return sweep()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    witness = Witness(socket.socket(fileno=3))               # systemd hands it over as file 3
+    try:
+        try:
+            witness.begin()
+        except NoReceipt as why:
+            witness.say({"version": VERSION, "no": str(why)})
+        else:
+            witness.go_on()
+            witness.end()
+    except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        pass                                                 # it is gone, or does not listen
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        witness.take_off()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

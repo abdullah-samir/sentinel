@@ -1,0 +1,61 @@
+[Unit]
+# The scan receipt (deploy/RECEIPT.md): counts, inside the kernel, what a scan sends. It is started
+# by sentinel-witness.socket, once for each scan, and ends with it.
+Description=Sentinel witness (counts the packets of a scan)
+Documentation=file:/home/sentinel/sentinel/deploy/RECEIPT.md
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+# Only root may load a program into the kernel. Of root's rights it has the four below.
+User=root
+# A copy that belongs to root. NEVER point this at the one in the Sentinel folder: whoever can
+# write there would be root. It gets no settings and no arguments; the scan is on file 3.
+ExecStart=/usr/local/libexec/sentinel-witness
+# However it ended: a group of a scan that is left is taken away. (What it had put into the kernel
+# goes with the process by itself.)
+ExecStopPost=/usr/local/libexec/sentinel-witness sweep
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=10
+
+# BPF: load the programs. PERFMON: these ask for the name of the running program. NET_ADMIN: hang
+# them on network cards and on a group. DAC_OVERRIDE: make the group below one that belongs to a
+# user (a scan from the command line).
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_NET_ADMIN CAP_DAC_OVERRIDE
+AmbientCapabilities=
+NoNewPrivileges=yes
+# It opens no connection of its own.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+
+ProtectSystem=strict
+# Not ProtectControlGroups: the group of the scan is made there.
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service bpf
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# The scan comes first: the kernel does the counting, this only reads the sums once a second.
+Nice=5
+CPUWeight=50
+CPUQuota=50%
+LimitDATA=64M
+LimitNOFILE=128
+LimitCORE=0
+TasksMax=4
