@@ -79,6 +79,18 @@ def test_lines_of_both_bands_are_looked_at_together_and_each_by_its_own_measure(
     assert None not in mixed
 
 
+@pytest.mark.parametrize("wave", [V.WAVE, FIVE])
+def test_a_sender_whose_waves_are_all_the_same_does_not_silence_the_others(wave):
+    r = np.random.default_rng(13)
+    good = [seen(r, 160) for _ in range(3)]
+    stuck = replace(seen(r, 160), wave=wave)
+    stuck.z[:] = 0
+    alone, mixed = V.looks(good, 2.5), V.looks([*good, stuck], 2.5)
+    assert mixed[3] is None and [x.ratio for x in mixed[:3]] == [x.ratio for x in alone]
+    said = V.Movers().judge(0.0, {"a": good[0], "b": good[1], "x": stuck})
+    assert {"a", "b"} <= set(said.lines)
+
+
 # --- the chain with two ears -----------------------------------------------------------------------
 def said_of(place, other, seconds, names, pings=()):
     """All that a chain says about the board's lines, with or without the other ear."""

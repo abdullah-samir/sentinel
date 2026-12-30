@@ -224,7 +224,7 @@ def _gather(t: np.ndarray, z: np.ndarray, quick: float
 
 
 def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int, quick: float
-           ) -> List[Look]:
+           ) -> List[Optional[Look]]:
     count, most = len(lines), max(size)
     t, w = np.zeros((count, most)), np.zeros((count, most, 1), np.float32)
     z, rest = np.zeros((count, most, WIDTH), np.float32), np.zeros(count)
@@ -269,8 +269,11 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int,
     both = y.transpose(0, 2, 1) @ y
     alike = np.einsum("ijk,ijk->i", y[:, 1:], y[:, :-1])
     pairs = np.count_nonzero(w[:, 1:, 0] * w[:, :-1, 0], axis=1) * WIDTH
-    made = []
+    made: List[Optional[Look]] = []
     for i, s in enumerate(lines):
+        if not w[i].any():                 # all its waves are the same, to the last digit: none is
+            made.append(None)              # wilder than the others, so all are out. It says nothing,
+            continue                       # and the other lines go on
         whole, free = float(both[i].trace()), int(n[i] - lows[i]) * WIDTH
         noise = max(rest[i], 1e-9)
         like = float(alike[i]) / max(whole / free, 1e-9) + float(less[i])
