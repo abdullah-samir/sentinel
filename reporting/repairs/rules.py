@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from fnmatch import fnmatchcase
-from functools import lru_cache
+from fnmatch import translate
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -40,21 +40,45 @@ class RepairRulesError(ValueError):
     """The table of the things to do is malformed; says where."""
 
 
+class _Said(dict):
+    """What the rules look at in a finding, each part worked out once."""
+
+    def __init__(self, f: dict) -> None:
+        super().__init__()
+        self.finding = f
+
+    def __missing__(self, name: str) -> List[str]:
+        if name in ("tag", "no_tag"):
+            values = [str(t) for t in self.finding.get("tags") or ()]
+        else:
+            values = [_signature(self.finding) if name == "sign"
+                      else str(self.finding.get(name) or "")]
+        self[name] = values
+        return values
+
+
 @dataclass(frozen=True)
 class Match:
     """One rule: every part that it has must fit."""
     parts: Tuple[Tuple[str, Tuple[str, ...]], ...]
 
-    def fits(self, f: dict) -> bool:
-        return all((name != "no_tag") == any(value in patterns or any(
-            fnmatchcase(value, p) for p in patterns if "*" in p or "?" in p)
-            for value in _values(f, name)) for name, patterns in self.parts)
+    @cached_property
+    def _tests(self) -> List[Tuple[str, bool, frozenset, Optional[re.Pattern]]]:
+        """(part, must it be there?, whole words, patterns)"""
+        out = []
+        for name, patterns in self.parts:
+            wild = [p for p in patterns if "*" in p or "?" in p]
+            out.append((name, name != "no_tag", frozenset(patterns),
+                        re.compile("|".join(map(translate, wild))) if wild else None))
+        return out
 
-
-def _values(f: dict, name: str) -> List[str]:
-    if name in ("tag", "no_tag"):
-        return [str(t) for t in f.get("tags") or ()]
-    return [_signature(f) if name == "sign" else str(f.get(name) or "")]
+    def fits(self, said: _Said, only: str = "") -> bool:
+        """`only`: look at this part alone, and at nothing when the rule does not have it."""
+        for name, wanted, words, wild in self._tests:
+            if (not only or name == only) and wanted != any(
+                    v in words or (wild and wild.match(v)) for v in said[name]):
+                return False
+        return True
 
 
 @dataclass(frozen=True)
@@ -89,28 +113,43 @@ class Rules:
     words: Dict[str, str] = field(hash=False)                   # service -> what it is for
     ports: Dict[str, Tuple[int, ...]] = field(hash=False)       # service -> where it usually is
 
+    @cached_property
+    def _by_type(self) -> Dict[str, Tuple[List[Match], List[Tuple[Match, Action]]]]:
+        return {}
+
+    def _for_type(self, said: _Said) -> Tuple[List[Match], List[Tuple[Match, Action]]]:
+        """The rules that can fit a finding of this type, of leave_out and of the actions. There
+        are few types and thousands of findings."""
+        kind, = said["type"]
+        if kind not in self._by_type:
+            self._by_type[kind] = (
+                [m for _reason, some in self.leave_out for m in some if m.fits(said, "type")],
+                [(m, a) for a in self.actions for m in a.match if m.fits(said, "type")])
+        return self._by_type[kind]
+
     def action(self, key: str) -> Action:
         return next(a for a in self.actions if a.id == key)
 
     def why_left_out(self, f: dict) -> str:
         """Why a finding is no thing to do; "" when it is one."""
-        kind = finding_class(f)
+        kind, said = finding_class(f), _Said(f)
         if kind in ("notice", "change"):
             return "notes"
         if is_chain_finding(f):
             return "conclusions"
         if kind == "wireless" and not any(
                 t == "own_network" or t.startswith(("asset:", "own_device:"))
-                for t in _values(f, "tag")):
+                for t in said["tag"]):
             return "neighbours"
-        if any(m.fits(f) for _reason, rules in self.leave_out for m in rules):
+        if any(m.fits(said) for m in self._for_type(said)[0]):
             return "events"
         # A hole that real attackers use may have no score yet, and "info" as its severity.
         return "" if SEVERITY_RANK.get(str(f.get("severity")).lower(), 0) or _is_kev(f) \
             else "notes"
 
     def action_for(self, f: dict) -> Action:
-        return next((a for a in self.actions if any(m.fits(f) for m in a.match)),
+        said = _Said(f)
+        return next((a for m, a in self._for_type(said)[1] if m.fits(said)),
                     self.action(OTHER))
 
     def usual_ports(self, services: Iterable[dict]) -> Tuple[Tuple[int, str], ...]:
