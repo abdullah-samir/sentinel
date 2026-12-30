@@ -142,7 +142,8 @@ def _search(ctx) -> Tuple[airsearch.Found, ...]:
     left = [c for b in bands.BANDS if state[b] == ears_words.NONE for c in bands.on(b)]
     if not left:
         return ()
-    found = airsearch.search(ctx.config, left, getattr(ctx, "should_stop", None) or (lambda: False))
+    found = airsearch.search(ctx.config, left, getattr(ctx, "should_stop", None) or (lambda: False),
+                             first=True)
     if not found.channels:
         ctx.log.info("side_doors: %s was not searched. %s",
                      " and ".join(f"{b} GHz" for b in bands.BANDS if state[b] == "none"), found.why)

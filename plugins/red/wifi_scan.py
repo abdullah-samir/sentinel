@@ -637,7 +637,8 @@ class WifiScan(Module):
             ctx.log.info("wifi_scan: nobody listens on %s GHz: %s", band, why)
         seconds = listening.seconds(ctx.config, self.manifest.name, held.posts)
         with ThreadPoolExecutor(len(held.posts) + 1, "wifi-scan") as pool:
-            looks = pool.submit(airsearch.search, ctx.config, left, _stop(ctx)) if left else None
+            looks = pool.submit(airsearch.search, ctx.config, left, _stop(ctx),
+                                first=True) if left else None
             ears_ = [pool.submit(self._listen, ctx, p, outdir / p.iface, seconds)
                      for p in held.posts]
             return [e.result() for e in ears_], looks.result() if looks else None

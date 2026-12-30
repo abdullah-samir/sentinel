@@ -113,7 +113,8 @@ class Air:
         self.asked, self.found, self.channels, self.why = [], found, channels, why
         monkeypatch.setattr(airsearch, "search", self.search)
 
-    def search(self, config, channels=(), stopping=lambda: False):
+    def search(self, config, channels=(), stopping=lambda: False, *, first=False):
+        assert first, "a scan goes before the radio features"
         self.asked.append(tuple(channels))
         been = tuple(c for c in self.channels if c in channels)
         return airsearch.Search(tuple(f for f in self.found if f.channel in been), "wlan2",

@@ -31,7 +31,7 @@ from core import adapters, airodump, bands
 from core.oui import mac_key
 from core.radio import known
 from core.schema import utcnow_iso
-from core.state import LOAN, get_interface_registry
+from core.state import LOAN, LOAN_WAIT, get_interface_registry
 
 log = logging.getLogger("sentinel.airsearch")
 
@@ -211,14 +211,35 @@ def _with(config, iface: str, name: str, channels: Sequence[int],
         why=f"The {name} could not search ({part.why}).")
 
 
+def _have_back(config, stopping: Callable[[], bool], sleep: Callable[[float], None]) -> None:
+    """A radio feature has an adapter that can search, mostly the Movement radar the built-in chip:
+    it is asked to give it back, and has some seconds for that. While the usual firmware is loaded
+    again the kernel does not know the adapter at all. The ear for 5 GHz goes on, it never
+    searches."""
+    registry, left = get_interface_registry(config), LOAN_WAIT
+    while left > 0 and not stopping():
+        there = adapters.abilities()
+        lent = [i for i, held in registry.reservations().items() if held.get("alive")
+                and str(held.get("run_id") or "").startswith(LOAN)
+                and (i not in there or there[i].search)]
+        if not lent:
+            return
+        for iface in lent:
+            registry.want(iface)
+        sleep(0.5)
+        left -= 0.5
+
+
 def search(config, channels: Sequence[int] = (), stopping: Callable[[], bool] = lambda: False,
-           *, sleep: Callable[[float], None] = time.sleep) -> Search:
+           *, sleep: Callable[[float], None] = time.sleep, first: bool = False) -> Search:
     """Look for networks on these channels, or on all that the free adapters here have. Takes
     about a tenth of a second for each channel, some seconds in all: nothing for a page or for the
-    engine's turn. Nothing raises.
+    engine's turn. Nothing raises. ``first``: a scan asks, and goes before the radio features.
 
     ``bands`` and ``channels`` of the answer say where it has searched, ``why`` what kept it from
     the rest. What it finds out about the own network is remembered (``known.learn``)."""
+    if first:
+        _have_back(config, stopping, sleep)
     there = adapters.abilities()
     wanted = {c for c in channels if bands.valid(c)} if channels else {
         c for b in bands.BANDS for c in bands.on(b)}
