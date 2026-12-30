@@ -67,33 +67,57 @@ def test_an_adapter_that_a_scan_has_is_left_alone(box):
     assert not any("wlan2" in a for a in b.nm.asked) and shown(b, "Fast") is None
 
 
+class Radar:
+    """It has the built-in chip, and NetworkManager leaves that alone for so long and some seconds
+    more."""
+
+    def __init__(self, b) -> None:
+        self.b, self.seconds = b, 0
+        rows, tick = b.be.wifi_devices, b.nm.tick
+
+        def sleep(seconds):
+            tick(seconds)
+            if b.registry.reservations().get("wlan2", {}).get("wanted"):
+                b.registry.release("wlan2", "radio-measure")
+            elif self.seconds:
+                self.seconds -= 1
+        b.svc.wifi._sleep = sleep
+        b.be.wifi_devices = lambda: [
+            {**r, "state": "unmanaged"} if r["ifname"] == "wlan2" and self.seconds else r
+            for r in rows()]
+
+    def measures(self) -> None:
+        self.seconds = 2
+        assert self.b.registry.claim("wlan2", "radio-measure", mode="monitor",
+                                     label="Movement radar")[0]
+
+
 def test_the_chip_that_the_radar_has_is_given_back_for_a_look_and_for_a_change(box):
-    """While the radar measures, NetworkManager leaves the chip alone, and some seconds longer."""
     b = box()
-    radar, held, rows, tick = "radio-measure", b.registry, b.be.wifi_devices, b.nm.tick
-    unmanaged = [0]
-
-    def radar_measures():
-        unmanaged[0] = 2
-        assert held.claim("wlan2", radar, mode="monitor", label="Movement radar")[0]
-
-    def sleep(seconds):
-        tick(seconds)
-        if held.reservations().get("wlan2", {}).get("wanted"):
-            held.release("wlan2", radar)
-        elif unmanaged[0]:
-            unmanaged[0] -= 1
-    b.svc.wifi._sleep = sleep
-    b.be.wifi_devices = lambda: [
-        {**r, "state": "unmanaged"} if r["ifname"] == "wlan2" and unmanaged[0] else r
-        for r in rows()]
-    radar_measures()
+    radar = Radar(b)
+    radar.measures()
     b.look()
-    assert shown(b, "Fast")["iface"] == "wlan2" and not unmanaged[0]
-    radar_measures()
+    assert shown(b, "Fast")["iface"] == "wlan2" and not radar.seconds
+    radar.measures()
     assert shown(b, "Fast"), "it can still be joined"
     change = b.use(ssid="Fast", password=PSK)
-    assert change["result"] == "ok" and b.on("wlan2") == "Fast" and not unmanaged[0]
+    assert change["result"] == "ok" and b.on("wlan2") == "Fast" and not radar.seconds
+
+
+def test_without_a_connection_the_radar_does_not_keep_the_box_from_a_new_one(box):
+    b = box()
+    b.nm._free("wlan0")
+    b.nm.resting.add("wlan0")
+    b.adapters["wlan0"]["usb"], b.adapters["wlan2"]["usb"] = True, False
+    radar = Radar(b)
+    radar.measures()
+    assert not b.view().get("why")
+    b.look()
+    assert shown(b, "Cafe") and shown(b, "Fast") and not radar.seconds
+    assert b.registry.claim("wlan2", "run-1")[0], "a look gives it back"
+    b.registry.release("wlan2", "run-1")
+    radar.measures()
+    assert b.use(ssid="Fast", password=PSK)["result"] == "ok" and b.on("wlan2") == "Fast"
 
 
 def test_what_nobody_can_join_any_more_is_not_offered(box):

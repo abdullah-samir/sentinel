@@ -184,6 +184,8 @@ class WifiChoice:
         adapters, why = iface_mod.wifi_adapters(), NO_ADAPTER
         for name in sorted([n for n, a in adapters.items() if not a.get("usb")] or adapters):
             row = next((r for r in rows if r["ifname"] == name), None)
+            if row is not None and self._lent(name):     # it is given back to whoever claims it
+                return row, ""
             if row is None or row["state"].startswith("unmanaged"):
                 why = f"NetworkManager does not manage the Wi-Fi adapter {name}."
             elif row["state"].startswith("unavailable"):
@@ -210,9 +212,9 @@ class WifiChoice:
         held = (self._reg.reservations().get(ifname) if self._reg is not None else None) or {}
         return bool(held.get("alive")) and str(held.get("run_id") or "").startswith(LOAN)
 
-    def _claim_other(self, ifname: str) -> str:
-        """The same for an adapter beside the present one, which may come from a radio feature:
-        then NetworkManager needs a moment to take it over again."""
+    def _claim_ready(self, ifname: str) -> str:
+        """The same for an adapter that may come from a radio feature: then NetworkManager needs a
+        moment to take it over again."""
         lent = self._lent(ifname)
         why = self._claim(ifname)
         for _ in range(READY_TRIES if lent and not why else 0):
@@ -351,9 +353,12 @@ class WifiChoice:
     def look(self) -> None:
         """Look for networks. A link stays up meanwhile; the setup hotspot makes way if it is on
         this adapter, as it does for the setup page."""
-        hotspot = self.monitor.ap_active
+        hotspot, lent = self.monitor.ap_active, ""
         try:
             row, why = self._adapter()
+            if not why and self._lent(row["ifname"]):
+                why = self._claim_ready(row["ifname"])
+                lent = "" if why else row["ifname"]
             if why:
                 return
             if row["name"] == AP_CON_NAME:
@@ -367,12 +372,14 @@ class WifiChoice:
                 self._networks, self._looked_at = found, int(self._clock())      # never ahead
                 self._save()
         finally:
+            if lent:
+                self._release(lent)
             if hotspot and not self.monitor.restore_ap():
                 log.error("no hotspot after looking for networks; the monitor keeps trying")
 
     def _look_with(self, other: str, only: set, found: list) -> list:
         """The same list with what another adapter hears on the bands that ``only`` it has."""
-        if self._claim_other(other):
+        if self._claim_ready(other):
             return found
         try:
             heard = self.backend.scan(other)
@@ -448,7 +455,7 @@ class WifiChoice:
                     why = f"The Wi-Fi adapter {want['iface']} is not free any more."
                 row = self._row(want["iface"])
             ifname = row.get("ifname", "")
-            why = why or (self._claim_other if beside else self._claim)(ifname)
+            why = why or self._claim_ready(ifname)
             before = self.backend.profiles() if not why else None
             if why or before is None:
                 self._done("error", None, f"{why or NM_SILENT} Nothing was changed.")
