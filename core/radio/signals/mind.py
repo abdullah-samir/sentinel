@@ -23,7 +23,7 @@ import numpy as np
 
 from core.radio.signals.front import GONE, Front, Stream
 from core.radio.signals.letters import letters
-from core.radio.signals.rows import Row
+from core.radio.signals.rows import WAVE, Row, length
 from core.radio.signals.shelf import ODD, Shelf, Thing
 from core.radio.signals.whose import NAMELESS, PI, Whose
 
@@ -351,10 +351,16 @@ class Mind:
 
 # --- all together -----------------------------------------------------------------------
 class Chain:
-    """Waves in, an answer out. A part that stumbles is left out for that look: the others go on."""
+    """Waves in, an answer out. A part that stumbles is left out for that look: the others go on.
+
+    A second ear may hear on 5 GHz. Its waves come with the names of their senders, are shorter
+    (:func:`~core.radio.signals.rows.length`) and look like none of the board's. So they are
+    never given to ``whose.py``, and go through the front by themselves: what is found on the
+    lines of the board is to the last digit what it is without them."""
 
     def __init__(self) -> None:
         self.lines: Dict[str, Dict[str, Any]] = {}
+        self.other: FrozenSet[str] = frozenset()   # those of the second ear
         self.asked = ""                    # the line of which somebody wants to see the inside
         self.aside: FrozenSet[str] = frozenset()   # lines that nobody watches: known, but silent
         self._told: set = set()
@@ -365,7 +371,8 @@ class Chain:
         """At first, and when the clock begins again. All that is remembered has moments of the old
         clock, which would lie in the future for hours; only what is on the shelf has none."""
         self._now = -1e9
-        self.front, self.mind, self.whose = Front(self.ident), Mind(self.ident), Whose(self.ident)
+        self.front = Front(self.ident, self.wave)
+        self.mind, self.whose = Mind(self.ident), Whose(self.ident)
         self.movers = _part("movers", "Movers", self.ident)
         self.still = _part("still", "Still")
         self.heard: Counter = Counter()    # waves of each line, since it was there
@@ -378,6 +385,10 @@ class Chain:
         """Who is this line? "": somebody whom nobody finds again."""
         who = (self.lines.get(key) or {}).get("id")
         return who if isinstance(who, str) else ""
+
+    def wave(self, key: str) -> float:
+        """How long the waves of this line are, in metres."""
+        return length(self.lines.get(key))
 
     def _keepers(self) -> List[Any]:
         return [x for x in (self.front, self.mind, self.whose, self.movers) if x is not None]
@@ -409,25 +420,34 @@ class Chain:
             else:
                 self.lines.pop(key, None)
                 self.front.forget(key)
+        self.other = frozenset(key for key in self.lines if self.wave(key) != WAVE)
         self.whose.news = True
 
     def pings(self, said: Mapping[str, Any]) -> None:
         """The answers of the devices that were asked, for the names."""
         if isinstance(said.get("asked"), list):
-            self._try("pings", None, self.whose.told, said["asked"], said.get("lag"),
-                      said.get("to"))
+            asked = [p for p in said["asked"] if p[0] not in self.other] if self.other \
+                else said["asked"]
+            self._try("pings", None, self.whose.told, asked, said.get("lag"), said.get("to"))
 
     def look(self, rows: Sequence[Row], now: float) -> Dict[str, Any]:
         if now < self._now - NEW_CLOCK_S:
             self._begin()
         self._now = now
         self.whose.who, self.whose.aside = self.lines, self.aside
+        named: List[Row] = []
+        if self.other:
+            self.whose.who = {k: v for k, v in self.lines.items() if k not in self.other}
+            named = [r for r in rows if r.line in self.other]
+            rows = [r for r in rows if r.line not in self.other]
         rows = self._try("whose", [r for r in rows if r.how != NAMELESS and r.line != PI],
                          self.whose.sort, rows, now, self.front.gains.believed)
         for key in self.whose.leave():
             self.front.forget(key)
-        self.heard.update(r.line for r in rows)
         self._try("front", None, self.front.add, rows)
+        self._try("front", None, self.front.add, named)
+        rows = [*rows, *named] if named else rows
+        self.heard.update(r.line for r in rows)
         known = self._try("front", {}, self.front.streams, now)
         streams, self.mind.aside = {k: s for k, s in known.items() if k not in self.aside}, self.aside
         movement = self._try("movers", Movement(), self.movers.look, now, streams, self.lines) \

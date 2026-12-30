@@ -1,0 +1,207 @@
+# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+"""The movement radar with two ears: the board on 2.4 GHz and the Pi's own chip on 5 GHz. What the
+board's lines say must be the same to the last digit, whether the second ear is there or not."""
+import math
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from core.radio import protocol
+from core.radio.known import Device, Home, Known
+from core.radio.measure import Measured
+from core.radio.motion_lines import AGAIN_S, OTHER_S, SENDERS, Lines
+from core.radio.motion_signals import _keys, _name
+from core.radio.signals import movers as V
+from core.radio.signals.mind import Chain
+from core.radio.signals.rows import WAVE, length
+from tests.radio import simwaves as sim
+from tests.radio.simsignals import line
+from tests.radio.test_signals_movers import seen, walk
+
+FIVE = sim.FIVE
+ROUTER, POINT_5, PI = "00:00:5E:00:53:01", "00:00:5E:00:53:02", "00:00:5E:00:53:10"
+LAMP, CAMERA, THEIRS = "00:00:5E:00:53:34", "00:00:5E:00:53:36", "00:00:5E:00:53:A1"
+HOME = Home(router=("192.0.2.1", ROUTER), own=frozenset({PI}), ready=True,
+            points={})
+BOOK = Known((Device(LAMP.lower(), LAMP, "192.0.2.52", "lamp", "smart_device", named=True),
+              Device(CAMERA.lower(), CAMERA, "192.0.2.54", "camera", "camera", named=True)),
+             ready=True)
+
+
+# --- the length of the wave belongs to the line ---------------------------------------------------
+@pytest.mark.parametrize("told", [
+    None, {}, {"wave": None}, {"wave": "0.05"}, {"wave": 1}, {"wave": math.nan}, {"wave": 0.0},
+    {"wave": -.05}, {"wave": 5.0}, [], "wave"])
+def test_who_tells_no_length_or_nonsense_is_a_line_of_the_board(told):
+    assert length(told) == WAVE
+
+
+def test_on_the_boards_band_nothing_is_multiplied():
+    assert length({"wave": FIVE}) == FIVE
+    assert V.quicker(WAVE) == 1.0 and 2.1 < V.quicker(FIVE) < 2.2
+
+
+def test_the_same_step_is_the_same_speed_on_both_bands():
+    """On a shorter wave everything goes by quicker by just that; the words must not."""
+    r = np.random.default_rng(11)
+    slow, quick = [], []
+    for metres, into in ((.3, slow), (1.1, quick)):
+        for _ in range(6):
+            s = replace(seen(r, 1300, move=walk(r, metres * V.quicker(FIVE))), wave=FIVE)
+            into.append(V.Memory.of(s).speed())
+    assert None not in slow + quick
+    assert np.median(slow) == pytest.approx(.3, rel=.35)
+    assert np.median(quick) == pytest.approx(1.1, rel=.35)
+
+
+def test_what_is_too_quick_for_the_chips_waves_gets_no_speed():
+    """They come at least 8 ms apart. In that time a slow step turns a wave a little, a quick one
+    any number of times: that must not be taken for a slow one."""
+    def speeds(metres):
+        for seed in range(8):
+            r, t = np.random.default_rng(seed), .0085 * np.arange(900)
+            way = walk(r, metres * V.quicker(FIVE))(t)
+            yield V.Memory.of(replace(seen(r, 900), t=t, now=t[-1], wave=FIVE,
+                                      z=way + r.standard_normal(way.shape))).speed()
+    assert np.median(list(speeds(.5))) == pytest.approx(.5, rel=.3)
+    assert list(speeds(4.0)).count(None) >= 7
+
+
+def test_lines_of_both_bands_are_looked_at_together_and_each_by_its_own_measure():
+    r = np.random.default_rng(13)
+    board = [seen(r, 160) for _ in range(4)]
+    chip = [replace(seen(r, 160), wave=FIVE) for _ in range(3)]
+    mixed = V.looks([board[0], chip[0], board[1], chip[1], chip[2], board[2], board[3]], 2.5)
+    apart = V.looks(board, 2.5)
+    for i, j in ((0, 0), (2, 1), (5, 2), (6, 3)):
+        assert mixed[i].ratio == apart[j].ratio and mixed[i].alike == apart[j].alike
+    assert None not in mixed
+
+
+# --- the chain with two ears -----------------------------------------------------------------------
+def said_of(place, other, seconds, names, pings=()):
+    """All that a chain says about the board's lines, with or without the other ear."""
+    chain, rows, i, out = Chain(), place.rows(seconds), 0, []
+    told = {k: {"kind": "fixed"} for k in place.devices}
+    if other is not None:
+        rows = sorted(rows + [r._replace(how="t", rate=11) for r in other.rows(seconds)],
+                      key=lambda r: r.t)
+        told.update({k: {"kind": "fixed", "wave": FIVE} for k in other.devices})
+    chain.who(told)
+    for now in np.arange(.5, seconds, .5):
+        j = i
+        while j < len(rows) and rows[j].t < now:
+            j += 1
+        said = chain.look(rows[i:j], float(now))
+        i = j
+        out.append((said, {k: v for k, v in said["lines"].items() if k in names}))
+    return out
+
+
+def test_the_boards_lines_say_the_same_with_and_without_the_second_ear():
+    somebody = sim.Walker(way=((1.0, 3.0), (4.2, 2.0)), begin=22)
+    two = sim.Place(sim.spread(3, seed=8), [somebody], seed=8)
+    five = sim.Place({f"D{i}": d for i, d in enumerate(sim.spread(2, seed=9).values())},
+                     [somebody], (1.15, 1.0, .8), seed=8, long=FIVE)
+    alone, both = (said_of(two, other, 34, two.devices) for other in (None, five))
+    assert [x for _, x in alone] == [x for _, x in both]
+    heard = both[-1][0]["lines"]
+    assert set(heard) == {*two.devices, *five.devices}
+    prints = [{k: p for k, p in said["prints"].items() if k in two.devices} for said, _ in both]
+    assert prints == [said["prints"] for said, _ in alone]
+    assert not any(said["movers"]["least"] for said, _ in both[:42])
+    assert max(said["least"] for said, _ in both) == 1, "one person is one on both bands"
+
+
+def test_the_second_ear_alone_finds_who_comes_in():
+    somebody = sim.Walker(way=((1.0, 3.0), (4.2, 2.0)), begin=45)
+    five = sim.Place({f"D{i}": replace(d, rate=20.0)
+                      for i, d in enumerate(sim.spread(4, seed=8).values())}, [somebody], seed=8,
+                     long=FIVE)
+    nobody = sim.Place({}, seed=8)
+    said = said_of(nobody, five, 60, five.devices)
+    moving = [bool(x["movers"]["least"]) for x, _ in said]
+    assert not any(moving[:89]) and sum(moving[92:]) > .7 * len(moving[92:])
+
+
+# --- who is on which band --------------------------------------------------------------------------
+def frame(mac, at=0.0, point=False, dbm=-60):
+    return Measured(at, mac, dbm, 11 if point else 16, point, b"\1" * 104)
+
+
+def lines(*rows):
+    out = Lines(ROUTER)
+    out.router(0.0, "Router", "192.0.2.1", -50)
+    out.who(protocol.Who(tuple(rows)), BOOK, HOME, {}, 0.0)
+    return out
+
+
+def named(all_, name):
+    return next(x for x in all_.all.values() if x.name == name)
+
+
+def test_who_is_heard_on_5_ghz_joins_with_the_name_from_the_address_book():
+    all_ = lines()
+    rows = [frame(LAMP), frame(POINT_5, point=True), frame(THEIRS, point=True), frame(PI)]
+    got = all_.five(rows, BOOK, HOME, {THEIRS: "Next door"}, 1.0)
+    lamp = named(all_, "lamp")
+    assert lamp.band == "5" and lamp.number is None and lamp.ip == "192.0.2.52"
+    assert named(all_, "Next door").kind == "light" and named(all_, "Next door").band == "5"
+    assert len(got) == 3 and PI not in [r.mac for _, r in got], "the box itself is no line"
+    assert all(THEIRS.lower() not in (x.key, x.ident) for x in all_.all.values())
+
+
+def test_a_device_goes_to_the_other_band_only_when_it_is_silent_on_the_old_one():
+    all_ = lines(protocol.Sender(1, LAMP, 0, True))
+    lamp, at = named(all_, "lamp"), 0.0
+    key = lamp.key
+
+    def quarter(board, chip):
+        nonlocal at
+        at += .25
+        all_.waves(protocol.Waves((protocol.Wave(1, 5, 5 if board else 0, -60),)), at)
+        return all_.five([frame(LAMP, at, dbm=-70)] * chip, BOOK, HOME, {}, at)
+    for _ in range(20):
+        assert quarter(True, 1) == [], "it still speaks here: a few frames there are no move"
+    assert lamp.band == "2.4"
+    moved = [bool(quarter(False, 3)) for _ in range(24)]
+    assert lamp.band == "5" and lamp.key == key and moved.index(True) == int(4 * OTHER_S)
+    assert lamp.samples > 5
+    for _ in range(int(4 * OTHER_S) + 2):
+        quarter(True, 0)
+    assert lamp.band == "2.4" and lamp.samples > 5
+
+
+def test_new_numbers_of_the_board_are_no_matter_for_who_is_on_5_ghz():
+    all_ = lines(protocol.Sender(1, CAMERA, 0, True))
+    for i in range(20):
+        all_.five([frame(LAMP, i / 4), frame(THEIRS, i / 4, True)], BOOK, HOME, {}, i / 4)
+    before = {k for k, x in all_.all.items() if x.band == "5"}
+    all_.numbers_anew()
+    assert len(before) == 2 and before <= set(all_.all)
+    assert named(all_, "lamp").samples > 0
+
+
+def test_a_thousand_strangers_are_no_flood():
+    all_ = lines()
+    for i in range(3 * SENDERS):
+        all_.five([frame(f"02:00:00:00:{i // 256:02X}:{i % 256:02X}")], BOOK, HOME, {}, i / 4)
+        all_.leave(i / 4)
+    assert len(all_._by_mac) <= 7 * SENDERS and AGAIN_S < 60
+
+
+# --- names in the process --------------------------------------------------------------------------
+def test_a_line_of_5_ghz_has_a_name_of_its_own_in_the_process_and_nowhere_else():
+    assert (_name("d12", "2.4"), _name("d12", "5"), _name("router", "5")) == ("d12", "D12", "ROUTER")
+    said = {"lines": {"d1": line(), "D12": line(80, .99)}, "prints": {"D12": "abc"},
+            "still": [{"rate": 15.0, "sure": .9, "lines": ["D12", "d1"], "swing": []}],
+            "movers": {"least": 1, "groups": [["D12"], ["d1"]]},
+            "ask": [{"line": "D12", "rate": 90}], "inside": {"line": "D12"}, "least": 1}
+    out = _keys(said)
+    assert set(out["lines"]) == {"d1", "d12"} and set(out["prints"]) == {"d12"}
+    assert out["still"][0]["lines"] == ["d12", "d1"] and out["ask"] == [{"line": "d12", "rate": 90}]
+    assert out["movers"]["groups"] == [["d12"], ["d1"]] and out["inside"]["line"] == "d12"
+    assert "D12" in said["lines"], "the answer itself is left as it was"
+    calm = {"lines": {"d1": line()}}
+    assert _keys(calm) is calm and _keys({}) == {}

@@ -9,13 +9,16 @@ import struct
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from core.config import Config
 from core.radio import measure
 from core.radio.measure import Ear, Measurer, middle_of, own_piece, wave
 from core.radio.signals import front, rows
+from core.state import get_interface_registry
 from tests.radio import simmeasure as sim
 
 HERE = Path(__file__).resolve().parents[1] / "fixtures/radio/measure"
@@ -92,6 +95,16 @@ def test_real_and_imaginary_part_are_not_mixed_up():
 
 
 # --- the conversation -------------------------------------------------------------------------------
+class Clock:
+    """The real one, which the test can put forward."""
+
+    def __init__(self):
+        self.at = 0.0
+
+    def __call__(self):
+        return time.monotonic() + self.at
+
+
 class Helper:
     """Root's helper as the reader sees it: a socket, and what the test makes it say."""
 
@@ -162,6 +175,8 @@ def test_it_measures(helper, ear):
     assert ear.ear == Ear("off")
     helper.line.settimeout(5)
     assert helper.line.recv(1) == b""                          # it has hung up: the chip goes back
+    assert ear._thread is not None                             # it waits until it is back
+    helper.close()
     assert until(lambda: ear._thread is None)
 
 
@@ -217,9 +232,86 @@ def test_another_channel_is_another_connection(helper, ear):
     until(lambda: ear.ear.state == "on")
     ear.want(149)
     assert ear.ear == Ear("starts", channel=149)
+    helper.close()                                             # the chip is back
     assert helper.answer() == {"channel": 149}
     ear.want(6)                                                # none on 5 GHz: like None
     assert ear.ear == Ear("off")
+
+
+# --- the chip is lent, not taken ----------------------------------------------------------------------
+@pytest.fixture
+def pi(tmp_path):
+    """A Pi with a stick and the built-in chip, and the list of who has which adapter."""
+    for name, driver in (("wlan0", "8188eu"), ("wlan1", "brcmfmac")):
+        (tmp_path / "drivers" / driver).mkdir(parents=True)
+        (tmp_path / "net" / name / "device").mkdir(parents=True)
+        (tmp_path / "net" / name / "device/driver").symlink_to(tmp_path / "drivers" / driver)
+    config = Config(root=tmp_path)
+    return SimpleNamespace(net=tmp_path / "net", config=config,
+                           list=get_interface_registry(config),
+                           chip=measure.Chip(config, net=tmp_path / "net"))
+
+
+@pytest.fixture
+def lent(helper, pi, monkeypatch):
+    monkeypatch.setattr(measure, "AGAIN_S", (.02, .05, 30.0))
+    one = Measurer(path=helper.path, chip=pi.chip)
+    yield one
+    one.want(None)
+
+
+def test_the_chip_is_in_the_list_until_the_usual_firmware_is_back(helper, pi, lent):
+    lent.want(36)
+    helper.answer()
+    assert pi.list.holder_label("wlan1") == "Movement radar"
+    assert pi.list.holder_label("wlan0") == ""
+    helper.say(ready=True, width=80)
+    assert until(lambda: lent.ear.state == "on")
+    lent.want(None)
+    helper.line.settimeout(5)
+    assert helper.line.recv(1) == b""                          # hung up ...
+    time.sleep(.1)
+    assert pi.list.holder_label("wlan1") == "Movement radar"   # ... but the driver still loads
+    helper.close()
+    assert until(lambda: not pi.list.holder_label("wlan1"))
+
+
+def test_a_scan_that_wants_the_chip_gets_it(helper, pi, lent, monkeypatch):
+    now = Clock()
+    lent._mono = now
+    lent.want(36)
+    helper.answer()
+    helper.say(ready=True, width=80)
+    assert until(lambda: lent.ear.state == "on")
+    assert not pi.list.claim("wlan1", "a-scan")[0]             # not at once, but it is noted
+    now.at += 2
+    helper.line.settimeout(5)
+    assert helper.line.recv(1) == b""
+    helper.close()
+    assert until(lambda: pi.list.claim("wlan1", "a-scan", label="Wi-Fi scan")[0])
+    assert until(lambda: "Wi-Fi scan" in lent.ear.why) and lent.ear.state == "waits"
+    pi.list.release("wlan1", "a-scan")
+    assert helper.answer() == {"channel": 36}                  # and it goes on afterwards
+
+
+def test_a_chip_that_somebody_has_is_not_asked_for(helper, pi, lent):
+    pi.list.claim("wlan1", "a-hotspot", label="Hotspot")
+    lent.want(36)
+    assert until(lambda: lent.ear.state == "waits") and "Hotspot" in lent.ear.why
+    helper.door.settimeout(.2)
+    with pytest.raises(TimeoutError):
+        helper.answer()
+
+
+def test_the_chip_may_have_another_name_afterwards_or_be_gone(pi):
+    assert pi.chip.take() == "" and not pi.chip.wanted()
+    (pi.net / "wlan1").rename(pi.net / "wlan2")
+    assert not pi.chip.wanted()
+    assert set(pi.list.reservations()) == {"wlan2"}
+    (pi.net / "wlan2/device/driver").unlink()                  # just now it is being loaded
+    assert not pi.chip.wanted() and set(pi.list.reservations()) == {"wlan2"}
+    pi.chip.give()
+    assert pi.chip.take() == measure.NO_CHIP and not pi.list.reservations()
 
 
 def test_without_the_helper_there_is_one_sentence(tmp_path, monkeypatch):
@@ -240,7 +332,8 @@ def test_nonsense_ends_the_connection_and_nothing_else(helper, ear, nonsense):
     ear.want(36)
     helper.answer()
     helper.line.sendall(nonsense)
-    assert until(lambda: ear.ear.state == "waits" or ear.ear.why)
+    assert until(lambda: ear.ear.state == "waits" and ear.ear.why)
+    helper.close()
     assert helper.answer() == {"channel": 36}
 
 

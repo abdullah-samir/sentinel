@@ -33,6 +33,11 @@ machine usually does, so that somebody who moves besides it is still seen.
 **Speed.** The quicker somebody walks, the sooner his waves forget what they were (:class:`Memory`;
 the idea of WiSpeed, Zhang et al. 2018). It needs 50 waves a second; with fewer nothing is said.
 
+**Both bands.** All frequencies here are written for the waves of 2.4 GHz. On 5 GHz a wave is less
+than half as long, so the same step turns it more than twice as far, and everything goes by
+quicker by just that (:func:`quicker`): what is a breath, what is too quick for anybody, and the
+time after which a walk has forgotten itself.
+
 **How many.** ``least`` is never more than one here, and that was measured, not guessed. One person
 disturbs many lines at once, some more, some less, and which ones changes as he walks, stops and
 uses his hands. It was tried what no single body should be able to do: one line falls from loud to
@@ -52,10 +57,10 @@ import numpy as np
 
 from core.radio.signals.front import CHANNELS, GONE, Stream, gone_ways
 from core.radio.signals.mind import Movement, Moving
-from core.radio.signals.rows import NUMBER
+from core.radio.signals.rows import NUMBER, WAVE
 from core.radio.signals.shelf import ODD, Shelf, Thing
 
-LIGHT, APART_HZ, WAVE = 299_792_458.0, 312_500.0, .123
+LIGHT, APART_HZ = 299_792_458.0, 312_500.0
 WAYS = np.arange(-20.0, 61.0, 4.0)         # metres: ways over a body beside the still ones
 USUAL_WAY = 15.0                           # ... each so many metres count a third
 WIDTH = 8                                  # directions in which a movement can lie
@@ -66,11 +71,17 @@ GATHER, FEWER = 40, 70                     # waves a second, waves: see looks()
 RINGS = .1                                 # a breath has quicker parts, too: never more than this
 FEW, SLOW_FEW, OF_SLOW = 5, 7, 3           # waves: with fewer nothing can be said; in the longest
 #                                            look; one of so many may go for what is slow
-FIRST_LEVEL, TWO_LEVEL = 12.0, 60.0        # see unknown()
+FIRST_LEVEL, TWO_LEVEL, CHIP_LEVEL = 12.0, 60.0, 150.0     # see unknown()
 CLEARLY, ALIKE_COUNTS = 2.0, 1.7           # see beyond()
 CRASH_EACH = 25                            # one of so many waves is left out, at least one
 ALONE = 4.0                                # times the louder one of its two neighbours: no wave
 #                                            counts for more
+
+
+def quicker(wave: float) -> float:
+    """So many times as quick as on 2.4 GHz does the same movement go by, on waves of this
+    length."""
+    return WAVE / wave
 
 
 # --- which directions ------------------------------------------------------------------
@@ -100,7 +111,8 @@ class Seen:
     size: np.ndarray                       # WIDTH x WIDTH: from here to shares of the whole wave
     learned: float = 1.0                   # how well its noise is known
     slow: Optional[Tuple[np.ndarray, np.ndarray]] = None   # (z, waves) of 8 slots a second
-    two: bool = False                      # has its sender two pictures?
+    first: float = FIRST_LEVEL             # see unknown()
+    wave: float = WAVE                     # metres
 
 
 class Eye:
@@ -124,7 +136,8 @@ class Eye:
         if slow:
             _, x, n = s.slow()
             long = (x @ self._turn).astype(float), n
-        return Seen(s.now, s.t, z, np.maximum(rest, 0), s.rate, self._size, s.learned, long)
+        return Seen(s.now, s.t, z, np.maximum(rest, 0), s.rate, self._size, s.learned, long,
+                    wave=s.wave)
 
 
 # --- chance ----------------------------------------------------------------------------
@@ -153,9 +166,18 @@ class Look:
 
 
 def looks(lines: Sequence[Seen], seconds: float) -> List[Optional[Look]]:
-    """All lines at once: one by one it would take five times as long."""
+    """All lines of a band at once: one by one it would take five times as long."""
     out: List[Optional[Look]] = [None] * len(lines)
-    low = int(2 * seconds * SLOWEST) + 1
+    for wave in dict.fromkeys(s.wave for s in lines):
+        mine = [i for i, s in enumerate(lines) if s.wave == wave]
+        for i, x in zip(mine, _of_wave([lines[i] for i in mine], seconds, quicker(wave))):
+            out[i] = x
+    return out
+
+
+def _of_wave(lines: Sequence[Seen], seconds: float, quick: float) -> List[Optional[Look]]:
+    out: List[Optional[Look]] = [None] * len(lines)
+    low = int(2 * seconds * SLOWEST * quick) + 1
     size = [int(np.count_nonzero(s.t > s.now - seconds)) for s in lines]
     # A line with few waves cannot tell slow from quick: less is taken out of it, and only the
     # longest look counts, where a breath is a part of what is usual.
@@ -164,7 +186,7 @@ def looks(lines: Sequence[Seen], seconds: float) -> List[Optional[Look]]:
     for group in ([i for i in good if size[i] <= FEWER], [i for i in good if size[i] > FEWER]):
         if group:
             for i, x in zip(group, _looks([lines[i] for i in group], [size[i] for i in group],
-                                          seconds, low)):
+                                          seconds, low, quick)):
                 out[i] = x
     return out
 
@@ -190,24 +212,26 @@ def look(s: Seen, seconds: float) -> Optional[Look]:
     return looks([s], seconds)[0]
 
 
-def _gather(t: np.ndarray, z: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _gather(t: np.ndarray, z: np.ndarray, quick: float
+            ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Many waves a second, put together to 33: what moves is not quicker, and the noise gets less.
     Times, sums, and how many."""
-    slot = np.floor(t * 2 * QUICKEST).astype(np.int64)
+    slot = np.floor(t * 2 * QUICKEST * quick).astype(np.int64)
     first = np.flatnonzero(np.r_[True, np.diff(slot) > 0])
     n = np.diff(np.r_[first, len(t)])
     return np.add.reduceat(t, first) / n, np.add.reduceat(z, first, axis=0), n
 
 
-def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int) -> List[Look]:
+def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int, quick: float
+           ) -> List[Look]:
     count, most = len(lines), max(size)
     t, w = np.zeros((count, most)), np.zeros((count, most, 1), np.float32)
     z, rest = np.zeros((count, most, WIDTH), np.float32), np.zeros(count)
     for i, (s, n) in enumerate(zip(lines, size)):
         at, some = s.t[-n:], s.z[-n:]
         rest[i] = float(s.rest[-n:].sum()) / (n * OTHERS)
-        if n > GATHER * seconds:
-            at, some, many = _gather(at, some)
+        if n > GATHER * quick * seconds:
+            at, some, many = _gather(at, some, quick)
             n = len(at)
             w[i, :n, 0] = np.sqrt(many)
             some = some / w[i, :n]
@@ -256,11 +280,12 @@ def _looks(lines: Sequence[Seen], size: Sequence[int], seconds: float, low: int)
     return made
 
 
-def unknown(learned: float, two: bool = False) -> float:
+def unknown(learned: float, first: float = FIRST_LEVEL) -> float:
     """So much louder than the others may the directions of movement be while the noise is not
     learned yet: what all carriers of a chip do together was up to 7.5 times in 18 recordings of
-    empty rooms by others, and up to 60 times when the sender has ``two`` pictures."""
-    return (TWO_LEVEL if two else FIRST_LEVEL) ** math.sqrt(max(0.0, 1 - learned))
+    empty rooms by others, and up to 60 times when the sender has two pictures. With the Pi's own
+    chip it was 25 to 37 times, but that is the only recording of one that there is."""
+    return first ** math.sqrt(max(0.0, 1 - learned))
 
 
 def _part(turn: np.ndarray, z: np.ndarray, many: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -340,17 +365,20 @@ class Usual:
         self.on_and_on = _together(last) if goes else 0.0
         self._moves = max(_together(last), _together(order[:(n + 1) // 2]), _together(all_) - 1) > 2
 
-    def level(self, machine: bool, learned: float, two: bool = False, slow: bool = False) -> float:
+    def level(self, machine: bool, learned: float, first: float = FIRST_LEVEL, slow: bool = False
+              ) -> float:
         """The noise in the directions of movement beside that in the others. ``slow``: a line with
         so few waves that a breath cannot be told from a movement, but by being there always."""
         if machine:
             return max(1.0, self._loudest)
         if self._low is None:
-            return unknown(learned, two)
+            return unknown(learned, first)
         if self._moves:                    # then he may have become a part of the noise
             return max(LEAST, min(1.0, self._low))
-        most = TWO_LEVEL if two and learned < 1 else FIRST_LEVEL if slow else MOST
-        return max(unknown(learned), min(self._low, most))
+        most = first if first > FIRST_LEVEL and learned < 1 else FIRST_LEVEL if slow else MOST
+        # Of the board's noise more is known than of the chip's: there ten seconds say enough.
+        least = unknown(learned, first if first == CHIP_LEVEL else FIRST_LEVEL)
+        return max(least, min(self._low, most))
 
 
 def _together(blocks: Sequence[Tuple[float, float, int, float, float]]) -> float:
@@ -461,7 +489,8 @@ class Machine:
 # --- speed -----------------------------------------------------------------------------
 SPEED_RATE, SPEED_S = 50.0, 3.0            # waves a second that it takes; seconds of one look
 SPEED_SURE = 8.0                           # sigmas of the movement itself
-LAG_S, LAGS = .005, 50                     # pairs of waves are sorted into lags of this length
+LAG_S, LAGS = .005, 50                     # pairs of waves are sorted into lags of this length,
+#                                            shorter ones for shorter waves
 SHORTEST = .016                            # seconds: the shortest lags
 HALF = .16                                 # wavelengths walked when the likeness has halved
 STAYS = .25                                # so alike long afterwards: it is not one movement
@@ -477,8 +506,9 @@ class Memory:
     come from all sides it would be .18 of it (the square of Bessel's J0 for the two
     halves of each way), in the invented rooms it was .13 to .17 from .3 to 1.8 m/s."""
 
-    def __init__(self, alike: np.ndarray) -> None:
+    def __init__(self, alike: np.ndarray, wave: float = WAVE) -> None:
         self.alike = alike                 # for each lag, 1 = the same; nan: no pairs
+        self.wave, self.lag = wave, LAG_S / quicker(wave)          # metres, seconds
 
     @classmethod
     def of(cls, s: Seen) -> Optional["Memory"]:
@@ -487,20 +517,21 @@ class Memory:
         if n < SPEED_RATE * SPEED_S:
             return None
         t, z = s.t[new], s.z[new]
-        z = z - _part(np.pi / SPEED_S * (t - t[0]), z, int(2 * SPEED_S * SLOWEST) + 1)[0]
+        quick = quicker(s.wave)
+        z = z - _part(np.pi / SPEED_S * (t - t[0]), z, int(2 * SPEED_S * SLOWEST * quick) + 1)[0]
         noise = float(s.rest[new].sum()) / (n * OTHERS) * WIDTH
         size = float(np.sum(z * z)) / n - noise
         if size < noise:
             return None
         much, many = np.zeros(LAGS), np.zeros(LAGS)
         for k in range(1, n):
-            lag = ((t[k:] - t[:-k]) / LAG_S).astype(int)
+            lag = ((t[k:] - t[:-k]) / (LAG_S / quick)).astype(int)
             near = lag < LAGS
             if not near.any():
                 break
             much += np.bincount(lag[near], np.einsum("ij,ij->i", z[k:], z[:-k])[near], LAGS)
             many += np.bincount(lag[near], minlength=LAGS)
-        return cls(np.where(many > 20, much / np.maximum(many, 1) / size, np.nan))
+        return cls(np.where(many > 20, much / np.maximum(many, 1) / size, np.nan), s.wave)
 
     @property
     def short(self) -> float:
@@ -514,16 +545,18 @@ class Memory:
             return None
         known = np.flatnonzero(np.isfinite(self.alike))
         r = self.alike[known]
+        if self.wave != WAVE and (not len(r) or r[0] < 2 * NO_MEMORY):
+            return None                    # its waves never come as close together as they must
         below = np.flatnonzero(r < .5)
         if not len(below):
-            return HALF * WAVE / (LAGS * LAG_S)
-        i, at = below[0], (known + .5) * LAG_S
+            return HALF * self.wave / (LAGS * self.lag)
+        i, at = below[0], (known + .5) * self.lag
         half = at[0] if i == 0 else \
             at[i - 1] + (r[i - 1] - .5) / (r[i - 1] - r[i]) * (at[i] - at[i - 1])
         late = r[(at > 3 * half) & (at < 8 * half)]
         if len(late) and late.mean() > STAYS:
             return None                    # something quick on top of something slow: a fan
-        return float(HALF * WAVE / half)
+        return float(HALF * self.wave / half)
 
 
 def word(speeds: Sequence[float]) -> Optional[str]:
@@ -611,7 +644,10 @@ class Movers:
                 line = self._begin(key, s.how, now)
             if s.rate:
                 seen[key] = line.eye.see(s, now - line.slow_at >= SLOW_EVERY)
-                seen[key].two = s.other is not None or key.endswith(TWICE)
+                if s.wave != WAVE:
+                    seen[key].first = CHIP_LEVEL
+                elif s.other is not None or key.endswith(TWICE):
+                    seen[key].first = TWO_LEVEL
         return self.judge(now, seen)
 
     def _begin(self, key: str, how: str, now: float) -> _Line:
@@ -682,12 +718,12 @@ class Movers:
         line.usual.add(s.now, middle)
         slow = three[1] is None
         # Only what is clearly more than the noise can be a machine or have a speed.
-        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.two, slow), middle.a,
+        clear = sigmas(middle.ratio / line.usual.level(False, s.learned, s.first, slow), middle.a,
                        middle.b)
         memory = Memory.of(s) if clear > SPEED_SURE else None
         line.machine.look(s, memory)
         machine = line.machine.runs(s.now)
-        level = line.usual.level(machine, s.learned, s.two, slow)
+        level = line.usual.level(machine, s.learned, s.first, slow)
         z = [beyond(x, level) if x else None for x in three]
         line.seen = _Seen(middle.ratio, level, list(z), memory)
         if z[1] is not None and z[1] < STILL_THERE:

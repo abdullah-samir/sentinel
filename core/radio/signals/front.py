@@ -53,7 +53,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
-from core.radio.signals.rows import CARRIERS, NUMBER, Row, waves
+from core.radio.signals.rows import CARRIERS, NUMBER, WAVE, Row, waves
 from core.radio.signals.shelf import BOARD, ODD, Shelf, Thing
 
 CHANNELS = 2 * CARRIERS                    # strength and phase of each carrier
@@ -381,6 +381,7 @@ class Stream:
     other: Optional["Stream"] = None       # of a sender with two antennas: the waves of its second
     #                                        picture. The same line, the same moments, but another
     #                                        look at what moves: never mix the two
+    wave: float = WAVE                     # metres: the same step shows more on a shorter wave
 
     def slow(self, seconds: float = SLOW_S) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(t, x, n)``: eight a second, evenly. ``n`` waves are in each, 0 marks a gap (x is 0
@@ -709,13 +710,13 @@ class _Line:
         self.x, self.slow.x[i] = self._channels(self.a), self._channels(a) * n
 
     # --- streams out --------------------------------------------------------------------
-    def stream(self, now: float) -> Stream:
+    def stream(self, now: float, wave: float = WAVE) -> Stream:
         """Of two pictures the one that had more waves when they were found, always the same one,
         and the other one beside it."""
-        one = self._stream(now)
-        return one if self.twin is None else replace(one, other=self.twin._stream(now))
+        one = self._stream(now, wave)
+        return one if self.twin is None else replace(one, other=self.twin._stream(now, wave))
 
-    def _stream(self, now: float) -> Stream:
+    def _stream(self, now: float, wave: float) -> Stream:
         begin = int(np.searchsorted(self.t, now - QUICK_S, "right"))
         rate = (len(self.t) - int(np.searchsorted(self.t, now - 3.0, "right"))) / 3.0
         # Half of it is how large the noise is, half in which directions.
@@ -725,7 +726,7 @@ class _Line:
         return Stream(self.line, self.how, now, self.t[begin:], self.x[begin:], rate,
                       self.spoilt / max(1.0, self.good + self.spoilt), round(learned, 3),
                       round(seen, 1), min(1.0, max(0.0, (-seen - 20) / 40)) if rate else 0.0,
-                      tuple(self.breaks), self.still, self.back, self.slow)
+                      tuple(self.breaks), self.still, self.back, self.slow, wave=wave)
 
 
 def kind(row: Row) -> str:
@@ -735,10 +736,12 @@ def kind(row: Row) -> str:
 
 class Front:
     """All lines. ``ident`` says who a line is, "" when nobody finds him again: what was learned of
-    him lies on the ``shelf`` by that name (see ``shelf.py``)."""
+    him lies on the ``shelf`` by that name (see ``shelf.py``). ``wave`` says how long its waves
+    are."""
 
-    def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
-        self.shelf, self.ident = Shelf(), ident
+    def __init__(self, ident: Callable[[str], str] = lambda key: "",
+                 wave: Callable[[str], float] = lambda key: WAVE) -> None:
+        self.shelf, self.ident, self.wave = Shelf(), ident, wave
         self.knew: Set[str] = set()        # lines that went on where they had stopped
         self.gains = Gains()
         self._lines: Dict[Tuple[str, str], _Line] = {}
@@ -858,7 +861,7 @@ class Front:
                 self._put_by((name, how))
                 del self._lines[name, how]
             else:
-                kinds.setdefault(name, {})[how] = line.stream(now)
+                kinds.setdefault(name, {})[how] = line.stream(now, self.wave(name))
         for name, some in kinds.items():
             most = max(some, key=lambda how: some[how].rate)
             old = some.get(self._shown.get(name, ""))

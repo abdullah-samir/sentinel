@@ -30,6 +30,7 @@ from core.radio.signals.rows import NUMBER, Row, raw
 LIGHT = 299_792_458.0
 HZ = 2.437e9                               # channel 6
 WAVE = LIGHT / HZ                          # 12.3 cm
+FIVE = LIGHT / 5.18e9                      # 5.8 cm: channel 36, what the box's own Wi-Fi chip hears
 APART_HZ = 312_500.0
 _K = np.array(NUMBER, float)
 _BIN = .4                                  # metres: ways are gathered in steps of this length
@@ -37,7 +38,7 @@ Point = Tuple[float, float, float]
 
 
 # --- ways -------------------------------------------------------------------------------
-def _taps(far: np.ndarray, strength: np.ndarray) -> np.ndarray:
+def _taps(far: np.ndarray, strength: np.ndarray, wave: float = WAVE) -> np.ndarray:
     """The sum of many ways on 52 carriers. ``far``, ``strength``: moments x ways. The length
     counts exactly for the carrier in the middle; over the 16 MHz of the channel it is gathered on
     a grid of 40 cm with the share of both neighbours, which is right to a thousandth."""
@@ -47,7 +48,7 @@ def _taps(far: np.ndarray, strength: np.ndarray) -> np.ndarray:
     part = x - low
     first = int(low.min())
     wide = int(low.max()) - first + 2
-    value = strength * np.exp(-2j * np.pi / WAVE * far)
+    value = strength * np.exp(-2j * np.pi / wave * far)
     index = (low - first) + wide * np.arange(n)[:, None]
     grid = np.zeros(n * wide, complex)
     for i, w in ((index, 1 - part), (index + 1, part)):
@@ -427,6 +428,7 @@ class Chip:
     shake: float = .006                    # share: what all carriers do together, new each frame
     mirror: float = .012                   # share of the carrier on the other side
     seed: int = 0
+    wave: float = WAVE                     # metres: a short one brings less strength
 
     def __post_init__(self) -> None:
         r = np.random.default_rng([self.seed, 77])
@@ -447,7 +449,7 @@ class Chip:
         """``h``: moments x carriers, 1 = one metre in free space. ``sent``: dBm of the sender.
         Gives the bytes, dBm, and the two gain bytes."""
         n = len(h)
-        h = h * WAVE / (4 * np.pi) * 10 ** (sent / 20)           # its square: milliwatts
+        h = h * self.wave / (4 * np.pi) * 10 ** (sent / 20)      # its square: milliwatts
         jitter = random.standard_normal((n, 3)).astype(np.float32) @ self._shake
         strong = np.sqrt(np.mean(np.abs(h) ** 2, axis=1, keepdims=True))
         h = h * (1 + self.shake / math.sqrt(3) * jitter)
@@ -467,6 +469,15 @@ class Chip:
         out = out + self._mirror * out.conj()[:, ::-1]
         return raw(out), np.rint(dbm + random.normal(0, .3, n)), agc, \
             fft - (24 * half if self.half_told else 0)
+
+
+def second_ear(seed: int = 0, shake: float = .055) -> Chip:
+    """The box's own Wi-Fi chip on 5 GHz. In the one public recording of such a chip (566 frames of
+    one sender, see ``tests/fixtures/radio/measure``) a frame began up to 7 samples off, its carriers
+    did .055 of the strength together, new in every frame, and .022 each for themselves. Nobody
+    knows how much of that is the chip and how much its sender: ``shake`` .006 is the board's."""
+    return Chip(told=False, each=.022, shake=shake, halves=0.0, delay=3.5, level=80.0, ripple=0.0,
+                seed=seed, wave=FIVE)
 
 
 # --- the place --------------------------------------------------------------------------
@@ -496,9 +507,11 @@ class Place:
     chip: Optional[Chip] = None
     bursts: float = 1 / 300                # a second: another frame on top of ours
     oven: Tuple[float, float] = (0.0, 0.0)     # a microwave oven runs from ... to ...
+    long: float = WAVE                     # metres of a wave; FIVE: what the second ear hears here
 
     def __post_init__(self) -> None:
-        self.chip = self.chip or Chip(seed=self.seed)
+        self.chip = self.chip or (Chip(seed=self.seed) if self.long == WAVE
+                                  else second_ear(self.seed))
         r = np.random.default_rng([self.seed, 5])
         size = np.array(self.room.size)
         self.things = r.uniform(.05, .95, (self.furniture, 3)) * size
@@ -559,7 +572,7 @@ class Place:
             a, b = self._over(part, tx, rx)
             far.append(a)
             strong.append(b)
-        out = out + _taps(np.concatenate(far, axis=1), np.concatenate(strong, axis=1))
+        out = out + _taps(np.concatenate(far, axis=1), np.concatenate(strong, axis=1), self.long)
         return out + device.clear * self._shadow(tx, rx, t)
 
     def _still(self, tx: np.ndarray, rx: np.ndarray, clear: float) -> np.ndarray:
@@ -578,7 +591,7 @@ class Place:
             far.append(d1 + d2)
             strong.append(math.sqrt(square / (4 * math.pi)) / (max(.3, d1) * d2)
                           * (1 if both else self.room.through))
-        return _taps(np.array([far]), np.array([strong]))[0]
+        return _taps(np.array([far]), np.array([strong]), self.long)[0]
 
     def _over(self, part: Part, tx: np.ndarray, rx: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """All ways over one piece of a body: straight, and with one wall before or behind it."""
@@ -625,12 +638,12 @@ class Place:
             if not between.any():
                 continue
             s = np.clip(s, .03, .97)
-            scale = np.sqrt(2 / (WAVE * d * s * (1 - s)))
+            scale = np.sqrt(2 / (self.long * d * s * (1 - s)))
             height = tx[2] + s * line[2]
             gone = behind(scale * (off - wide / 2), scale * (off + wide / 2)) \
                 * behind(scale * (low - height), scale * (high - height))
             loss = self.room.through if self.room.inside(tx) != self.room.inside(rx) else 1.0
-            way = _taps(np.full((1, 1), d), np.full((1, 1), loss / d))[0]
+            way = _taps(np.full((1, 1), d), np.full((1, 1), loss / d), self.long)[0]
             out -= (np.where(between, gone, 0)[:, None] * way).astype(np.complex64)
         return out
 

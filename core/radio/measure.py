@@ -19,20 +19,27 @@ whom it speaks to, and that would look like somebody who walks.
 
 The times are seconds of CLOCK_MONOTONIC, the clock of the pings; the kernel notes them when a
 frame comes, not when somebody gets round to it.
+
+While it measures the chip is lent, in the same list as every other adapter (:class:`Chip`). A scan
+that wants it gets it within seconds, and it counts as free only when root's program has said, by
+hanging up, that the usual firmware is back.
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 import socket
 import struct
 import threading
 import time
 from array import array
 from collections import deque
+from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from core import bands
+from core.state import LOAN, get_interface_registry
 
 log = logging.getLogger("sentinel.radio")
 
@@ -49,9 +56,13 @@ SILENT_S = 150.0                           # nothing from the other side, not ev
 #                                            To load a driver that hangs takes two minutes
 AGAIN_S = (20.0, 60.0, 300.0, 900.0)       # until it knocks again, longer every time
 GOOD_S = 60.0                              # it has measured for so long: the next time is the first
+END_S = 120.0                              # so long the usual firmware may take to come back
+DRIVER = "brcmfmac"                        # only the built-in chip has it
 
 NOT_THERE = "Measuring on 5 GHz is not installed."
 BROKE_OFF = "The measuring on 5 GHz broke off."
+NO_CHIP = "The built-in Wi-Fi is not there."
+LENT = "Something else needs the built-in Wi-Fi now."
 
 
 class Measured(NamedTuple):
@@ -151,11 +162,46 @@ class Senders:
         return who[2] if who[0] >= BELIEVED else None
 
 
+class Chip:
+    """The built-in chip in the list of adapters that somebody has (``core.state``)."""
+
+    def __init__(self, config: Any, label: str = "Movement radar",
+                 net: Path = Path("/sys/class/net")) -> None:
+        self._registry, self._label, self._net = get_interface_registry(config), label, net
+        self._run, self._name = f"{LOAN}measure", ""
+
+    def _there(self) -> str:
+        """What it is called now: names change with every start."""
+        return next((x.parts[-3] for x in sorted(self._net.glob("*/device/driver"))
+                     if x.resolve().name == DRIVER), "")
+
+    def take(self) -> str:
+        """"" when it is ours now, else why not."""
+        name = self._there()
+        if not name:
+            return NO_CHIP
+        got, busy = self._registry.claim(name, self._run, mode="monitor", label=self._label)
+        self._name = name if got else ""
+        return "" if got else f"The built-in Wi-Fi is in use: {busy}."
+
+    def wanted(self) -> bool:
+        """Does somebody ask for it who goes first?"""
+        name = self._there()
+        if name not in ("", self._name):                       # loaded again, it got another one
+            self.give()
+            return bool(self.take())
+        return bool(self._registry.reservations().get(self._name, {}).get("wanted"))
+
+    def give(self) -> None:
+        self._registry.release(self._name, self._run)
+
+
 class Measurer:
     """The thread. ``want`` and ``take`` are the radar's; both return at once."""
 
-    def __init__(self, mono: Callable[[], float] = time.monotonic, path: str = SOCKET) -> None:
-        self._mono, self._path = mono, path
+    def __init__(self, mono: Callable[[], float] = time.monotonic, path: str = SOCKET,
+                 chip: Optional[Chip] = None) -> None:
+        self._mono, self._path, self._chip = mono, path, chip
         self._lock = threading.Lock()
         self._change = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -190,6 +236,11 @@ class Measurer:
     def ear(self) -> Ear:
         return self._ear
 
+    @property
+    def there(self) -> bool:
+        """Is root's program installed? Nothing is said about the firmware."""
+        return os.path.exists(self._path)
+
     # --- the thread -------------------------------------------------------------------------
     def _loop(self) -> None:
         times = 0
@@ -201,20 +252,42 @@ class Measurer:
                     self._thread = None                        # the next wish starts another one
                     return
             began = self._mono()
-            try:
-                why = self._measure(channel)
-            except Exception:                                  # noqa: BLE001 - it must go on
-                log.exception("measuring on 5 GHz")
-                why = BROKE_OFF
+            why = busy = self._taken()
+            if not busy:
+                try:
+                    why = self._measure(channel)
+                except Exception:                              # noqa: BLE001 - it must go on
+                    log.exception("measuring on 5 GHz")
+                    why = BROKE_OFF
+                finally:
+                    self._give()
             if self._wanted != channel:
                 times = 0
                 continue
+            if busy or why == LENT:                            # its fault it is not
+                times = 0
             since = self._ear.since
             times = 0 if since is not None and self._mono() - max(began, since) > GOOD_S else times
             self._tell(channel, Ear("waits", why, channel))
             log.info("measuring on 5 GHz: %s", why)
             self._change.wait(AGAIN_S[min(times, len(AGAIN_S) - 1)])
             times += 1
+
+    def _taken(self) -> str:
+        if self._chip is None or not self.there:               # the second one says it itself
+            return ""
+        try:
+            return self._chip.take()
+        except Exception:                                      # noqa: BLE001
+            log.exception("the built-in Wi-Fi could not be claimed")
+            return LENT
+
+    def _give(self) -> None:
+        try:
+            if self._chip is not None:
+                self._chip.give()
+        except Exception:                                      # noqa: BLE001
+            log.exception("the built-in Wi-Fi could not be given back")
 
     def _tell(self, channel: int, ear: Ear) -> None:
         with self._lock:
@@ -235,11 +308,34 @@ class Measurer:
                 log.info("measuring on 5 GHz: %s", error)
                 return BROKE_OFF
             line.settimeout(.5)
-            return self._listen(line, channel)
+            why = self._listen(line, channel)
+            if why:
+                self._tell(channel, self._ear._replace(state="waits", why=why, a_second=0))
+            self._hang_up(line)
+            return why
+
+    def _hang_up(self, line: socket.socket) -> None:
+        """We say that it is enough, and wait until the other side has put the chip back."""
+        end = self._mono() + END_S
+        try:
+            line.shutdown(socket.SHUT_WR)
+            while self._mono() < end:
+                try:
+                    if not line.recv(1 << 16):
+                        return
+                except (socket.timeout, InterruptedError):
+                    pass
+        except OSError:                                        # it has gone already
+            pass
 
     def _listen(self, line: socket.socket, channel: int) -> str:
         got, senders, heard, piece = bytearray(), Senders(), self._mono(), None
+        looked = heard
         while self._wanted == channel:
+            if self._chip is not None and self._mono() - looked >= 1:
+                looked = self._mono()
+                if self._chip.wanted():
+                    return LENT
             try:
                 data = line.recv(1 << 16)
             except (socket.timeout, InterruptedError):
@@ -291,4 +387,5 @@ class Measurer:
                                        OLD_WAY if how == 1 else NEW_WAY, point, iq))
 
 
-__all__ = ["Ear", "Measured", "Measurer", "NOT_THERE", "SOCKET", "middle_of", "own_piece", "wave"]
+__all__ = ["Chip", "Ear", "Measured", "Measurer", "NOT_THERE", "SOCKET", "middle_of", "own_piece",
+           "wave"]
