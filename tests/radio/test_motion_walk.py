@@ -315,6 +315,20 @@ def test_the_walk_is_shown_while_it_goes_on(lab):
     assert lab.watch("motion", 1)[-1]["rooms"]["in"] is None
 
 
+def test_the_page_gets_how_loud_every_line_is_and_the_chances_of_the_rooms(known):
+    known.home_.he("Lab")
+    known.run(20)
+    said = known.watch("motion", 1)[-1]["rooms"]
+    points = known.view("motion")["map"]["points"]
+    assert set(said["lines"]) == {p["key"] for p in points if p["kind"] in ("router", "fixed")}
+    assert all(usual == -36 and -70 < now < 0 for now, usual in said["lines"].values())
+    assert set(said["chances"]) == set(ROOMS) and max(said["chances"], key=said["chances"].get) == "Lab"
+    assert abs(sum(said["chances"].values()) - 1) < .05
+    known.home_.he("")
+    known.run(15)
+    assert known.watch("motion", 1)[-1]["rooms"]["chances"] == {}, "nothing moves"
+
+
 def test_a_scan_only_ends_the_visit(lab):
     lab.home_.walks(1)
     lab.scan = {"id": 1}

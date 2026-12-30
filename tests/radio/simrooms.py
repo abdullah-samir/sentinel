@@ -25,7 +25,7 @@ class Home:
         self.room: str = ""
         self._rng, self._of = random.Random(seed), {}
         self.part = lab.engine.parts["motion"]
-        self.part.signals.levels = self.levels
+        self.part.signals.levels, self.part.signals.shifts = self.levels, self.shifts
         lab.signals.says = self.says
 
     def stands(self, ident: str) -> str:
@@ -52,6 +52,13 @@ class Home:
                 much = -40 + self.clear * here + self._rng.gauss(0, 2) if self.room else -58.0
                 out[x.ident] = Level(much, -60.0, -36.0, 4.0)
         return out
+
+    def shifts(self) -> Dict[str, dict]:
+        """The same by the names of the page, as the pulse has it."""
+        levels = self.levels(None)
+        return {key: {"now": x.shift, "floor": x.floor, "usual": x.usual, "spread": x.spread,
+                      "loud": None}
+                for key, line_ in self._heard().items() if (x := levels.get(line_.ident))}
 
     # --- as somebody does it on the page ------------------------------------------------------
     def goes(self, room: str, seconds: float = 8.0) -> None:
