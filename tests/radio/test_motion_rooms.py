@@ -434,3 +434,13 @@ def test_a_clock_that_jumps_begins_anew(taught, at):
     home.at = at
     home.stay("Bedroom", 1)
     assert max(home.rooms.chances.values()) < .9
+
+
+def test_a_device_that_goes_to_5_ghz_keeps_its_room_but_teaches_another_pattern(taught):
+    r = Rooms(taught)
+    for i in range(3):
+        lines = levels("Kitchen", random.Random(i))
+        lines["5 a"] = lines.pop("a")
+        r.second(5000.0 + i, True, lines, HOMES)
+    assert r.chances and r._homes["5 a"] == "Kitchen" == r._homes["a"]
+    assert "5 a" not in r._model.middle and r.written()["looks"] == taught["looks"]

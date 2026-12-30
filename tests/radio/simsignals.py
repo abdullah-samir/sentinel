@@ -29,6 +29,7 @@ class SimWorker:
         self.told: Dict[str, dict] = {}
         self.asked, self.begun, self.since = "", 0, 0.0
         self.out: set = set()              # lines that nobody watches
+        self.wanted: set = set()           # what else it shall say
         self.chain: Any = None             # the real one, see ``real``
         self._said: Optional[dict] = None
         self._due = 0.0
@@ -58,6 +59,7 @@ class SimWorker:
                 self._newest, self._came = max(r.t for r in self.rows), self.lab.steady
             if self._came:
                 self.chain.asked, self.chain.aside = self.asked, frozenset(self.out)
+                self.chain.more = frozenset(self.wanted)
                 now = self._newest + self.lab.steady - self._came
                 self._said = self.chain.look(sorted(self.rows, key=lambda r: r.t), now)
                 self.rows = []
@@ -75,6 +77,9 @@ class SimWorker:
 
     def aside(self, keys) -> None:
         self.out = set(keys)
+
+    def more(self, what) -> None:
+        self.wanted = set(what)
 
     def answered(self, pings, lag: float, to: float) -> None:
         self.pings += pings
