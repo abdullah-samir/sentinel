@@ -56,7 +56,7 @@ from core.radio.motion_past import MUCH, STATES, Past
 from core.radio.motion_people import AWAY, MINUTE, Second, Teacher
 from core.radio.motion_place import LASTED_S, PLACE, WISH, Place, Places, Wish
 from core.radio.motion_record import Records
-from core.radio.motion_rooms import Guess
+from core.radio.motion_rooms import FIVE, Guess
 from core.radio.motion_round import SHOWN_S, LookRound
 from core.radio.motion_shape import Shapes
 from core.radio.motion_signals import Signals
@@ -760,7 +760,8 @@ class MotionPart(Part):
         if self.walk.left_alone(run.at) and self._walked(run):
             self.walk.stop(gave_up=True)
         self.signals.answered(self.asker.told(), mono)
-        self.signals.turn(run.lines, run.at, not paused and not self._turning(run))
+        self.signals.turn(run.lines, run.at, not paused and not self._turning(run),
+                          learns=not self._disturbed(run))
         if int(run.at) > run.second:
             run.second = int(run.at)
             run.heard.append(not paused)
@@ -980,7 +981,8 @@ class MotionPart(Part):
         elif found:
             self.box.store(WALK, {})
         levels = self.signals.levels(run.lines.all)
-        self.walk.second(run.at, moves, levels, {k: self.homes.of(k) for k in levels},
+        self.walk.second(run.at, moves, levels,
+                         {k: self.homes.of(k.removeprefix(FIVE)) for k in levels},
                          self.place.room)
 
     def _room(self, run: _Run) -> Optional[Guess]:

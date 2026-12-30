@@ -113,7 +113,8 @@ rooms apart. That will happen often: one box hears the home from one place only.
 
 **What it is worth.** The examples count for this place of the box, this choice of lines and this network. When the
 box is moved they are thrown away, and the page says so. After a new start they wait until the devices arrive
-as strong as they did on the walk. A second walk adds to the first. Phones and laptops never count: whoever
+as strong as they did on the walk. A second walk adds to the first. Only the walks of one network are kept: one
+in another network takes their place. A walk that is going on is lost when the dashboard starts anew. Phones and laptops never count: whoever
 carries one would teach where the phone is. In *What happened* and in the table for a spreadsheet a movement
 has its room when one was named for more than half of it.
 
