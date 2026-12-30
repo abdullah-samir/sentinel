@@ -105,6 +105,7 @@ OLD_LIST = 600.0                # after so many seconds a look says nothing abou
 MOST = 80                       # networks in one answer
 ANSWER_FIRST = 1.5              # the answer has to reach the browser before the link goes
 RETURN_TRIES = 3
+READY_TRIES = 10                # seconds for NetworkManager to see an adapter that was lent
 WAKE_SECONDS = 60               # NetworkManager's time after a start to join something itself
 NM_SILENT = "NetworkManager does not answer."
 NO_ADAPTER = "The box has no Wi-Fi adapter that can join a network."
@@ -204,6 +205,22 @@ class WifiChoice:
             return ""
         return f"The Wi-Fi adapter {ifname} is in use by {held.get('label') or 'a scan'}."
 
+    def _lent(self, ifname: str) -> bool:
+        """Has a radio feature it? NetworkManager leaves it alone for so long."""
+        held = (self._reg.reservations().get(ifname) if self._reg is not None else None) or {}
+        return bool(held.get("alive")) and str(held.get("run_id") or "").startswith(LOAN)
+
+    def _claim_other(self, ifname: str) -> str:
+        """The same for an adapter beside the present one, which may come from a radio feature:
+        then NetworkManager needs a moment to take it over again."""
+        lent = self._lent(ifname)
+        why = self._claim(ifname)
+        for _ in range(READY_TRIES if lent and not why else 0):
+            if self._row(ifname).get("state", "").startswith("disconnected"):
+                break
+            self._sleep(1)
+        return why
+
     def _claim(self, ifname: str) -> str:
         """Nobody else gets the adapter from now on. Returns why that is not possible."""
         for _ in range(int(LOAN_WAIT)):
@@ -229,14 +246,16 @@ class WifiChoice:
 
     def _others(self, ifname: str) -> dict:
         """{name: the bands that only it has} of the free adapters that can look for networks
-        where ``ifname`` cannot. An ear for 5 GHz is never among them: a look sends."""
+        where ``ifname`` cannot. An ear for 5 GHz is never among them: a look sends. One that a
+        radio feature has is: it is given back to whoever claims it."""
         there, lacks, out = adapters.abilities(), self._lacks(ifname), {}
         if len(there) < 2 or not lacks:
             return out
         for r in self.backend.wifi_devices() or ():
             a = there.get(r["ifname"])
             if a and a.search and lacks.intersection(a.bands()) \
-                    and r["state"].startswith("disconnected") and not self._held(r["ifname"]):
+                    and (r["state"].startswith("disconnected") or self._lent(r["ifname"])) \
+                    and not self._held(r["ifname"]):
                 out[r["ifname"]] = lacks.intersection(a.bands())
         return out
 
@@ -353,7 +372,7 @@ class WifiChoice:
 
     def _look_with(self, other: str, only: set, found: list) -> list:
         """The same list with what another adapter hears on the bands that ``only`` it has."""
-        if self._claim(other):
+        if self._claim_other(other):
             return found
         try:
             heard = self.backend.scan(other)
@@ -429,7 +448,7 @@ class WifiChoice:
                     why = f"The Wi-Fi adapter {want['iface']} is not free any more."
                 row = self._row(want["iface"])
             ifname = row.get("ifname", "")
-            why = why or self._claim(ifname)
+            why = why or (self._claim_other if beside else self._claim)(ifname)
             before = self.backend.profiles() if not why else None
             if why or before is None:
                 self._done("error", None, f"{why or NM_SILENT} Nothing was changed.")

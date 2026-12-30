@@ -28,8 +28,7 @@ ENDED = {                                  # why it is over, when nobody has pre
     "long": "Ended after 15 minutes, so that the adapter keeps watch on 5 GHz again.",
     "scan": "Ended: a scan began and needs the adapter.",
     "wanted": "Ended: somebody else needed the USB Wi-Fi adapter.",
-    "deaf": "The USB Wi-Fi adapter hears nothing on 5 GHz. Unplug it and plug it in again, best "
-            "into a black USB port.",
+    "deaf": "The USB Wi-Fi adapter hears nothing on 5 GHz. Unplug it and plug it in again.",
     "back": "The USB Wi-Fi adapter is still in use. Try again in a moment.",
     "stopped": "",
 }

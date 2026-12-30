@@ -85,6 +85,13 @@ def test_the_guide_for_5_ghz_says_what_the_screens_say():
     assert ability_words(ear).endswith("It is kept for that alone and never sends.")
 
 
+def test_no_sentence_asks_for_a_certain_socket():
+    """Any one will do, since the driver is told to stay with USB 2."""
+    from core.radio import air_five_words
+    assert "Use any free USB socket" in FIVE
+    assert not re.search(r"black|blue", " ".join(air_five_words.ENDED.values()))
+
+
 def test_the_guide_for_5_ghz_names_every_feature_and_what_cannot_be():
     table = FIVE.split("## What works on 5 GHz", 1)[1].split("## What stays", 1)[0]
     for key in KEYS:

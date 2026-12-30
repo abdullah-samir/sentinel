@@ -67,6 +67,35 @@ def test_an_adapter_that_a_scan_has_is_left_alone(box):
     assert not any("wlan2" in a for a in b.nm.asked) and shown(b, "Fast") is None
 
 
+def test_the_chip_that_the_radar_has_is_given_back_for_a_look_and_for_a_change(box):
+    """While the radar measures, NetworkManager leaves the chip alone, and some seconds longer."""
+    b = box()
+    radar, held, rows, tick = "radio-measure", b.registry, b.be.wifi_devices, b.nm.tick
+    unmanaged = [0]
+
+    def radar_measures():
+        unmanaged[0] = 2
+        assert held.claim("wlan2", radar, mode="monitor", label="Movement radar")[0]
+
+    def sleep(seconds):
+        tick(seconds)
+        if held.reservations().get("wlan2", {}).get("wanted"):
+            held.release("wlan2", radar)
+        elif unmanaged[0]:
+            unmanaged[0] -= 1
+    b.svc.wifi._sleep = sleep
+    b.be.wifi_devices = lambda: [
+        {**r, "state": "unmanaged"} if r["ifname"] == "wlan2" and unmanaged[0] else r
+        for r in rows()]
+    radar_measures()
+    b.look()
+    assert shown(b, "Fast")["iface"] == "wlan2" and not unmanaged[0]
+    radar_measures()
+    assert shown(b, "Fast"), "it can still be joined"
+    change = b.use(ssid="Fast", password=PSK)
+    assert change["result"] == "ok" and b.on("wlan2") == "Fast" and not unmanaged[0]
+
+
 def test_what_nobody_can_join_any_more_is_not_offered(box):
     b = box()
     b.look()
