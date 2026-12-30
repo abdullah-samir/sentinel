@@ -21,9 +21,9 @@ how it works, what it does to your network, and what is proven. The short versio
 6. If you want numbers of people, press **Teach**: one minute for each number, and then all of it again.
 
 **Which lines count** you choose above the picture: switch *Near*, *Middle* or *Far* off (strength, not
-metres), or press *Choose lines*, tap devices and *Watch only these*. Everybody else is out at once: not
-asked, in no answer, only a faint sign in the picture; but he stays known, so nothing begins anew when he is
-back. Single lines beat the rings, and who was left out by hand stays out. The box keeps the choice for each
+metres), or press *Choose lines*, tap devices and *Watch only these*. Every other device is out at once: not
+asked, in no answer, only a faint sign in the picture. But it stays known, so nothing begins anew when it is
+back. Single lines beat the rings, and what was left out by hand stays out. The box keeps the choice for each
 network. On the panel the row *Lines* goes from all to near, near and middle, and the chosen ones.
 
 **Begin anew** forgets the directions and the curve: press it when you have put the box somewhere else.
@@ -112,10 +112,10 @@ long is left.
 
 **What it cannot see.** Most people who keep still: on one line of a stranger's recordings a breath was
 found in 2 to 5 of 31, and with few waves hardly ever. Two who walk: they look like one. Who walks from the
-moment on at which it is switched on, on lines with few waves: it takes him for noise until he pauses. So
+moment on at which it is switched on, on lines with few waves: it takes them for noise until they pause. So
 keep still for the first half minute. A fan that has just begun can count as movement for two minutes, and
 a pump for a breath. One who keeps still while somebody walks in the same
-room: the walk hides him; from the next room both were found in 10 of 12 invented places, for a part of
+room: the walk hides them; from the next room both were found in 10 of 12 invented places, for a part of
 the time. A cat at rest breathes, too. It says nothing about anybody's health.
 
 ## The pings
@@ -133,9 +133,9 @@ at even times the hum of a lamp would look like something slow. After every paus
   `data/state/radio/settings.json`: `"leave_alone": ["192.0.2.7", "02:00:00:00:00:01"]`.
 - When it hears a device of your network that no scan has found, it asks once through the 254 addresses
   around the router, two a second, to learn its address. Whom it must leave alone it leaves out, by both
-  addresses. If only his hardware address is in the settings and nobody knows where he is, it does not
+  addresses. If only its hardware address is in the settings and nobody knows where it is, it does not
   ask through at all. So write down both.
-- Who does not count by the choice of lines is not asked, and the others get his share, up to 20 a second
+- What does not count by the choice of lines is not asked, and the others get its share, up to 20 a second
   each (30 to 90 where the calculation wants more). Only when the rings decide and nobody knows yet how strong
   a device is, it gets one a second for at most 20 seconds, then a pause of two minutes.
 - Devices of other networks are only listened to.
@@ -170,9 +170,9 @@ by the score, too: in invented rooms it showed one person as two clouds less oft
 ## How sure, and how exact
 
 Beside the word stands a percentage. The signal chain knows how unlikely it is that noise alone looks like
-what it sees. That says nothing about somebody who only shifts on his chair, so it is not shown. Instead
+what it sees. That says nothing about somebody who only shifts on a chair, so it is not shown. Instead
 recordings were counted in which it was known when somebody walked: with evidence as strong as now, in how
-many of 100 such seconds did he really? Walking and not walking count as equally likely.
+many of 100 such seconds did they really? Walking and not walking count as equally likely.
 
 | Noise alone looks like this once in | Somebody really walked in |
 |---|---|
@@ -185,7 +185,7 @@ many of 100 such seconds did he really? Walking and not walking count as equally
 depends on how small a change each line shows, and only lines count that know their noise and get at least
 1.4 waves a second. It is the middle of the lines: who walks beside one may be far from the others.
 
-Who presses *Test it* gets his own result beside it, and it counts more: one step of the test weighs twice as
+Who presses *Test it* gets a result of their own beside it, and it counts more: one step of the test weighs twice as
 much as all recordings. Where, how quickly, at least 2 and *something turns steadily* have no
 percentage, because they were only tried with invented people. Nor has movement that only the simple
 measure of the board shows.
@@ -195,10 +195,10 @@ The same table stands on the page, under *How exact is it?*:
 | It says | How often it is right | How that was tried | What makes it wrong |
 |---|---|---|---|
 | Quiet now | your board: In quiet recordings it said movement in 3 to 8 of 100 seconds, with the old simple measure as a backup in 6 to 12. | This box by night and early in the morning, 15 minutes in three pieces, played again. It was not written down who was up. | Somebody who got up or turned in bed may be in these numbers. It says nothing until it knows the noise of a line: on this box for 17 to 28 seconds, in recordings of others for up to 91. |
-| Movement now | other boards with this chip: Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 seconds. While he only sat, the raw waves never said movement, in empty rooms in 0.4 of 100 looks. | 10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, 1.2 hours, some of them with two sister chips. | Who walks from the first second on is taken for noise. With only 1.5 to 2 waves a second a line saw him in 83 to 87 of 100 seconds, weak ones much less. |
-| How sure, for movement | other boards with this chip: Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 such seconds. | 16 recordings in three rooms that were kept apart when the curve was made. They hold only the strength of the waves, which is half of what this box uses. | Somebody who shifts on his chair counts as not walking. Movement that only the simple measure shows has no percentage. |
+| Movement now | other boards with this chip: Who walked was seen in 91 to 99 of 100 looks, for the first time after 0.5 to 3.8 seconds. While they only sat, the raw waves never said movement, in empty rooms in 0.4 of 100 looks. | 10 times somebody sat and then walked, with one line. 14 recordings of empty rooms, 1.2 hours, some of them with two sister chips. | Who walks from the first second on is taken for noise. With only 1.5 to 2 waves a second a line saw them in 83 to 87 of 100 seconds, weak ones much less. |
+| How sure, for movement | other boards with this chip: Where it said 65, 80, 92 and 95 of 100, somebody really walked in 79, 89, 91 and 98 of 100 such seconds. | 16 recordings in three rooms that were kept apart when the curve was made. They hold only the strength of the waves, which is half of what this box uses. | Somebody who only shifts on a chair counts as not walking. Movement that only the simple measure shows has no percentage. |
 | How often a walk would show, for quiet | other boards with this chip: On lines that hear very clearly 100 of 100 walks showed, on the others 57. | 21 recordings that were kept apart, one line each. 7 of them were clear ones, all with a sister chip. | On a weak line it can be every walk or none, that depends on the place. Your own test says how it is here. |
-| Where | simulated only: The green fog lay on his side of the box in 63 of 100 looks. By chance it would be 33. | 12 invented rooms with 8 devices and one who walks. | Walls throw the waves back, so lines on the other side tremble, too. Which lines tremble is measured, the fog is only a hint. |
+| Where | simulated only: The green fog lay on the side of whoever walked in 63 of 100 looks. By chance it would be 33. | 12 invented rooms with 8 devices and one who walks. | Walls throw the waves back, so lines on the other side tremble, too. Which lines tremble is measured, the fog is only a hint. |
 | At least 2 | simulated only: Never said of one alone in the last check. One who walks while another one sits: found in 10 of 12 places, there for 3 to 37 of 100 seconds. | Invented rooms. | Two who walk look like one. Before the last check a fan was once taken for a second one. |
 | Somebody keeps still | other boards with this chip: 2 to 5 of 31 who sat there were found, the others not. In empty rooms it was never said, and never in 67 quiet minutes on this box. | 31 recordings of somebody who sits, 3 minutes each, with one line. 14 of empty rooms, 1.2 hours. Some of them with two sister chips. | Most are missed, and small differences in the waves decide who is found. A pump that swings slowly, or a resting pet, can look the same. |
 | Breaths a minute | other boards with this chip: The right number was said in 7 of 16 recordings, a wrong one in none, and nothing in the other 9. | Somebody breathed to a metronome, 6 to 20 times a minute, 2 minutes each. | Below 6 breaths a minute nothing is said. A machine that swings slowly has a rate, too. |
@@ -217,9 +217,9 @@ It is blind while a scan runs, and for some seconds when the sensor board restar
   not how often they are right in your house.
 - **The cloud is weaker than it looks.** In simple invented rooms it lay on the side of a person in nearly
   every second. In rooms where walls throw the waves back, reckoned by physics (12 rooms, 8 devices with
-  known directions, one person), a cloud lay within 60 degrees of him in only 63 of 100 seconds, by
-  chance it would be 33. And he was two clouds in 24 of 100 seconds. So the page names the disturbed
-  lines, not his place, and does not count clouds.
+  known directions, one person), a cloud lay within 60 degrees of that person in only 63 of 100 seconds, by
+  chance it would be 33. And one person was two clouds in 24 of 100 seconds. So the page names the disturbed
+  lines, not a place, and does not count clouds.
 - In none of eight invented places the examination for 0, 1, 2 and 3 people was passed, for 0 and 1 in six
   of ten. That is what it is for.
 - **The raw waves, on our own board** (27 December 2026): 67 minutes by night and in the early morning. About
@@ -227,8 +227,8 @@ It is blind while a scan runs, and for some seconds when the sensor board restar
   is proven right or wrong. Of receipts whose sender the board knew but kept to itself, 93 of 100 got an
   owner. 6 of 100 of these went to another device: nearly all in three pairs that are probably one device
   under two addresses each.
-- **In recordings that others made** with the same chip, somebody sat there and then walked, 10 times. He
-  was seen in 91 to 99 of 100 looks, with 3 waves a second as with 12, and never while he only sat.
+- **In recordings that others made** with the same chip, somebody sat there and then walked, 10 times. They
+  were seen in 91 to 99 of 100 looks, with 3 waves a second as with 12, and never while they only sat.
 - **In invented rooms** a fan that started was movement in 15 of 100 looks and never a breath. "At least 2"
   was said of one person in 1 of 84 places.
 
@@ -244,7 +244,7 @@ board's lines are `guard_motion` (the router, every addition), `guard_who`, `gua
 `guard_shape` or, from the newest one, `guard_raw` (everybody; asked for with `guard waves on` for 20
 seconds at a time, and `guard beam` for more waves of up to three lines). `motion_signals.py` is the only
 file that talks to the process; `inside.py` there collects how it calculated on one line. What stays on
-the card has four files of its own: `motion_place.py` (who had which key, where he stands, and that
+the card has four files of its own: `motion_place.py` (who had which key, where each stands, and that
 somebody wants the radar on), `signals/shelf.py` (what the waves of each device look like; the process
 writes it), `motion_record.py` (the writer of the days) and `motion_book.py` (the files and how to read
 them). `GET /api/radar/log?from=...&to=...` gives a stretch of time, `POST /api/radio/motion/record_save`

@@ -386,7 +386,7 @@ actions:
     match:
       - {type: ["tls-cert-*", tls-self-signed, tls_expired, tls_self_signed, tls_untrusted, tls_mismatched, tls_revoked]}
     wrong: "The certificate shows your browser that it talks to the right device. This one has run out, or the device wrote it for itself, so the browser cannot check it."
-    who: "Somebody in your network could put himself in the place of the device. You would see the same warning as always, and click it away."
+    who: "Somebody in your network could pretend to be the device. You would see the same warning as always, and click it away."
     do:
       computers:
         - Get a certificate from a public place such as Let's Encrypt if the page has a name of its own.
