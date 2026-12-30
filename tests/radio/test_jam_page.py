@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from jinja2 import Environment, FileSystemLoader
 
 from core.config import Config
-from core.radio import jam_words as W
+from core.radio import jam_far_words as F, jam_words as W
 from core.radio.parts import complete
 from tests.radio.test_base_shown import _Running
 
@@ -92,6 +92,24 @@ VIEWS["hostile"] = {**{k: EVIL for k in ("headline", "why", "summary", "not_meas
                     "todo": [EVIL, EVIL], "last_alarm": {"text": EVIL}, "at": 5.0,
                     "signs": [{k: EVIL for k in ("key", "name", "word", "value", "text", "usual",
                                                  "about")} | {"bad": True}]}
+
+
+def far(name, **more):
+    """What the stick for 5 GHz has noticed, in this state of ``jam_far_words``."""
+    state, level, headline, why = F.STATES[name]
+    fill = {**FILL, "ch": 36, "at": "13:58", "ear": "No USB stick for 5 GHz is plugged in."}
+    signs = [] if state != "ok" else [sign("heard", 62, 30), sign("reserved", 3, 50)]
+    return {"state": state, "level": level, "headline": headline.format(**fill),
+            "why": why.format(**fill), "todo": list(F.TODO.get(name, ())), "signs": signs,
+            "summary": W.summary([s["word"] for s in signs]), "last": "", **more}
+
+
+VIEWS |= {f"far {name}": view("nothing", far=far(name)) for name in F.STATES}
+VIEWS["far last"] = view("strong", far=far("nothing", last=F.LAST.format(
+    at="Today 09:10", what=F.WHAT["unclear"], took="4 min")))
+VIEWS["far hostile"] = view("nothing", far={k: EVIL for k in (
+    "headline", "why", "summary", "last", "level")} | {"todo": [EVIL], "signs": [
+        {"name": EVIL, "word": EVIL, "text": EVIL, "usual": EVIL, "about": "", "bad": True}]})
 
 
 class _Jam(_Running):
@@ -189,11 +207,12 @@ def place(part, name):
 # --------------------------------------------------------------------------- #
 def test_every_state_is_told_without_a_script(section):
     for name, v in VIEWS.items():
-        if name == "hostile":
+        if "hostile" in name:
             continue
         part, _, _ = section(v)
         words = text(part)
-        assert words.count(v["headline"]) == 1 and words.count(v["why"]) == 1, name
+        both = (v.get("far") or {}).get("headline") == v["headline"]    # once for each band
+        assert words.count(v["headline"]) == 1 + both and words.count(v["why"]) == 1, name
         for sentence in v.get("todo") or []:
             assert sentence in words, name
         for s in v.get("signs") or []:
@@ -202,6 +221,23 @@ def test_every_state_is_told_without_a_script(section):
         assert ("Last alarm: Thu 22:10" in words) == bool(v.get("last_alarm")), name
         assert "None" not in words and "undefined" not in words
         assert not list(find(part, lambda n: n[0] == "button")), name       # it could do nothing
+
+
+def test_5_ghz_is_told_beside_it_and_only_where_somebody_listens(section):
+    part, _, _ = section(VIEWS["nothing"])
+    assert "5 GHz" in text(part) and "On 5 GHz" not in text(part)       # only that nobody does
+    assert "hidden" in place(part, "far")[1] and "hidden" in place(part, "both")[1]
+    for name in F.STATES:
+        v = VIEWS[f"far {name}"]
+        part, _, _ = section(v)
+        words = text(part)
+        assert f"On 5 GHz: {v['far']['headline']}" in words and v["far"]["why"] in words, name
+        assert "It watches 2.4 GHz only" not in words, name
+        assert all(t in words for t in v["far"]["todo"]), name
+    part, _, page = section(VIEWS["far hostile"])
+    assert "<img src=x" not in page
+    assert "Today 09:10, for 4 min. Nothing was heard on 5 GHz." in text(
+        section(VIEWS["far last"])[0])
 
 
 def test_an_alarm_is_framed_and_its_signs_are_open(section):

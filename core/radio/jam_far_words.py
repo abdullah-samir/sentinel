@@ -23,12 +23,13 @@ STATES = {
     "nothing": ("ok", "none", "Nothing noticed", "Channel {ch}, for {h}."),
     "partly": ("ok", "note", "Partly disturbed",
                "Many of your router's calls on channel {ch} are lost."),
-    "router_off": ("ok", "warn", "Your router is silent on 5 GHz", "since {at}"),
-    "reserved": ("ok", "warn", "Something keeps the 5 GHz Wi-Fi waiting", "since {at}"),
-    "unclear": ("ok", "warn", "Nothing heard on 5 GHz, reason unclear", "since {at}"),
-    "again": ("ok", "warn", "5 GHz is heard again",
+    "router_off": ("ok", "warn", "Your router is silent", "since {at}"),
+    "reserved": ("ok", "warn", "Something keeps the Wi-Fi waiting", "since {at}"),
+    "unclear": ("ok", "warn", "Nothing heard, reason unclear", "since {at}"),
+    "again": ("ok", "warn", "Wi-Fi is heard again",
               "Something was wrong from {at} on. It counts as over after a good minute."),
 }
+ALONE = "On 5 GHz: {headline}"              # where no other word says which band is meant
 WHAT = {"router_off": "Your router was silent", "unclear": "Nothing was heard",
         "reserved": "Something kept the Wi-Fi waiting", "strong": "Nothing was heard"}
 LAST = "{at}, for {took}. {what} on 5 GHz."
@@ -52,4 +53,4 @@ REPORT = {
     "nobody": "Nobody listened on 5 GHz during this scan.",
 }
 
-__all__ = ["LAST", "NO_ENERGY", "REPORT", "STATES", "TODO", "WHAT"]
+__all__ = ["ALONE", "LAST", "NO_ENERGY", "REPORT", "STATES", "TODO", "WHAT"]

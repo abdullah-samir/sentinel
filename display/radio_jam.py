@@ -51,8 +51,11 @@ class JamPanel(RadioPart):
             out.append(card("not measured", "Not measured", str(v["not_measured"])))
         if v.get("last_alarm"):
             out.append(card("last", "Last alarm", str(v["last_alarm"]["text"])))
+        far = v.get("far") or {}
+        if far:
+            out += _far(far)
         if signs and v.get("state") in ("ok", "learning"):
-            out.append(parts.text("limits", jam_words.LIMITS))
+            out.append(parts.text("limits", jam_words.LIMITS_BOTH if far else jam_words.LIMITS))
         return out
 
     def moving(self, v: dict, m: Model) -> float:
@@ -83,6 +86,19 @@ class Numbers(RadioPart):
             return [head(v)]
         return [*(_number(f"number {i}", s) for i, s in enumerate(signs)),
                 parts.text("usual", jam_words.USUAL_IS)]
+
+
+def _far(far: dict) -> List[Block]:
+    """What the stick for 5 GHz has noticed: a card, and one with what was measured."""
+    out = [card("far", f"On 5 GHz: {far.get('headline')}", str(far.get("why") or ""),
+                title_colour=WARN if far.get("level") in ("warn", "bad") else INK)]
+    if far.get("todo"):
+        out.append(parts.text("far todo", str(far["todo"][0])))
+    elif _signs(far):
+        out.append(parts.pairs("far signs", [_word(s) for s in _signs(far)]))
+    if far.get("last"):
+        out.append(card("far last", "Last on 5 GHz", str(far["last"])))
+    return out
 
 
 def _asking(m: Model) -> bool:

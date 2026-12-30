@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Deque, List, Optional, Tuple
 
+from core.radio import jam_far_words as far_words
 from core.radio import jam_book, jam_rules as rules, jam_signs, jam_words as W
 from core.radio.jam_band import BandEye
 from core.radio.jam_ear import Ear
@@ -330,7 +331,8 @@ class JamPart(Part):
         signs, far = self.signs if self.held in MEASURED else [], self.far.view(now)
         head = missing or self._head(name, now, own)
         if far and far["verdict"] and not spell and head["level"] in ("none", "good", "note"):
-            head = {**head, **{k: far[k] for k in ("state", "level", "headline", "why")}}
+            head = {**head, **{k: far[k] for k in ("state", "level", "why")},
+                    "headline": far_words.ALONE.format(headline=far["headline"])}
         return {
             "far": far, "verdict": verdict, "since": spell["from"] if spell else None,
             "channel": channel, "own_channel": own, "can_look": not self._refusal(),

@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Dict
 
-from core.radio import KEYS, jam_words as W
+from core.radio import KEYS, jam_far_words as F, jam_words as W
 from core.radio.client import NOT_RUNNING
 from core.radio.parts import NO_BOARD, SILENT
 from display.model import Job, RadioNow
@@ -101,7 +101,22 @@ VIEWS: Dict[str, dict] = {
     "blind": view("blind", **LOOK, **signs(strong=("usual", 95))),
     "off": view("off"),
 }
+
+
+def far(name: str, **more) -> dict:
+    """What the stick for 5 GHz has noticed."""
+    now, level, headline, why = F.STATES[name]
+    words = {**FILL, "ch": 36, "ear": "No USB stick for 5 GHz is plugged in."}
+    rows = signs(("heard", "router", "reserved"))["signs"] if now == "ok" else []
+    return {"far": {"state": now, "level": level, "headline": headline.format(**words),
+                    "why": why.format(**words), "signs": rows, "last": "",
+                    "todo": list(F.TODO.get(name, ())), **more}}
+
+
+VIEWS |= {f"far-{name}": view("nothing", **FINE, **signs(), **far(name)) for name in F.STATES}
 VIEWS |= {
+    "far-last": view("nothing", **FINE, **signs(FULL), **far("nothing", last=F.LAST.format(
+        at=FILL["day"], what=F.WHAT["unclear"], took=FILL["took"]))),
     "all-signs": view("nothing", **FINE, **signs(FULL), **LAST) | {"level": "good"},
     "energy-alone": view("nothing", **FINE, **signs(strong=("many", 78, False, W.ALONE)),
                          **ADDITION),

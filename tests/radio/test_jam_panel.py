@@ -144,7 +144,7 @@ FORBIDDEN = re.compile(r"\b(safe|clear|attack\w*|jammed|jammer|neighbours?|beaco
 def test_no_word_accuses_or_soothes(name):
     for part in (JamPanel, Numbers):
         for text, _ in shown(part, name):
-            assert not FORBIDDEN.search(text.replace("2.4 GHz", ""))
+            assert not FORBIDDEN.search(text.replace("2.4 GHz", "").replace("5 GHz", ""))
 
 
 def test_nothing_noticed_never_stands_alone():
@@ -152,6 +152,14 @@ def test_nothing_noticed_never_stands_alone():
     for name in ("nothing", "all-signs", "energy-alone", "only_box"):
         first, _ = shown(JamPanel, name)[0]
         assert "Channel 6" in first and "5 h" in first and "14:04" in first
+
+
+def test_5_ghz_has_its_card_and_only_where_somebody_listens():
+    assert "5GHz" not in said(JamPanel, "nothing").replace("5GHz.", "")
+    for name in (n for n in VIEWS if n.startswith("far-") and n != "far-last"):
+        assert squeezed(f"On 5 GHz: {VIEWS[name]['far']['headline']}") in said(JamPanel, name), name
+    assert squeezed("not its cause") in said(JamPanel, "far-nothing")
+    assert squeezed("Nothing was heard on 5 GHz") in said(JamPanel, "far-last")
 
 
 def test_its_row_on_the_page_radio():

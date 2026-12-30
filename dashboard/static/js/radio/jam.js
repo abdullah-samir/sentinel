@@ -55,6 +55,21 @@
     });
   }
 
+  function viewFar(f, there) {
+    var signs = f.signs || [], todo = f.todo || [];
+    show(at.far, there); show(at.only24, !there); show(at.both, there);
+    cls(at.fardot, "r-dot lv-" + (f.level || "none"));
+    R.text(at.farhead, f.headline);
+    R.text(at.farwhy, f.why);
+    show(at.fartodo, todo.length > 0);
+    rows(at.fartodo, todo, step, R.text);
+    show(at.farhears, signs.length > 0);
+    R.text(at.farsummary, f.summary);
+    rows(at.farsigns, signs, sign, writeSign);
+    show(at.farlast, !!f.last);
+    R.text(at.farlast, f.last);
+  }
+
   R.part("jam", {
     init: function (el) {
       R.each(el.querySelectorAll("[data-jam]"), function (place) { at[place.dataset.jam] = place; });
@@ -94,6 +109,7 @@
       show(at.last, !!last);
       R.text(at.last, last ? "Last alarm: " + last : "");
       show(at.limits, v.state === "ok" || learning);
+      viewFar(v.far || {}, !!v.far);
     }
   });
 })();

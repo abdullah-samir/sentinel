@@ -136,6 +136,9 @@ LAST_CUT = "{at}. {cause}. The end is not known."
 LIMITS = ("Only 2.4 GHz, and only where the box stands. It can tell that something disturbs, "
           "not what or who.")
 
+LIMITS_BOTH = ("Only where the box stands. It can tell that something disturbs, not what or who. On "
+               "5 GHz it notices a silence, not its cause.")
+
 ANSWERS = {
     "ok": "Looking. The result comes in about 15 seconds.",
     "already": "It is looking already.",

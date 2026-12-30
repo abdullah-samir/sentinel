@@ -115,7 +115,7 @@ def test_a_silence_is_told_without_a_cause_and_sends_no_message():
     box.run(60)
     assert box.far["verdict"] == "unclear" and box.far["level"] == "warn"
     assert "No radio here can measure strong signals on 5 GHz" in " ".join(box.far["todo"])
-    assert box.view()["headline"] == "Nothing heard on 5 GHz, reason unclear"
+    assert box.view()["headline"] == "On 5 GHz: Nothing heard, reason unclear"
     assert box.view()["verdict"] in (None, "clear") and box.kinds == []
     began = box.far["since"]
     box.hear5 = (80, .96, .9, .02)
@@ -130,7 +130,7 @@ def test_a_router_that_is_off_while_others_are_heard():
     box = QuickFar(far_book()).run(300)
     box.hear5 = (70, 0, .9, .02)
     box.run(60)
-    assert box.far["headline"] == "Your router is silent on 5 GHz"
+    assert box.far["headline"] == "Your router is silent"
 
 
 def test_reserved_air_is_found_here_too():
