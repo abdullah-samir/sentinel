@@ -208,6 +208,19 @@ def test_a_scan_gets_the_chip_and_afterwards_it_goes_on(lab):
     assert lab.five.wanted == [CHANNEL, None, CHANNEL] and "camera" in on(lab, "5")
 
 
+def test_a_box_that_has_lost_its_connection_gets_the_chip_back(lab):
+    home = lab.home
+    lab.home, lab.engine._due["facts"] = replace(home, router=("", ""), link=None), 0
+    lab.run(20)
+    assert lab.five.wanted == [CHANNEL], "only for a moment: nothing changes"
+    lab.run(40)
+    assert lab.five.wanted == [CHANNEL, None]
+    assert view(lab)["bands"]["five"]["say"] == words.FIVE_OFFLINE
+    lab.home, lab.engine._due["facts"] = home, 0
+    lab.run(30)
+    assert lab.five.wanted == [CHANNEL, None, CHANNEL] and "camera" in on(lab, "5")
+
+
 @pytest.mark.parametrize("end", ["off", "stop", "calm"])
 def test_however_the_radar_ends_the_chip_goes_back(lab, end):
     part = lab.engine.parts["motion"]

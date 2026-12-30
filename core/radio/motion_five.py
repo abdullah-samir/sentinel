@@ -23,6 +23,7 @@ from core.radio.measure import NOT_THERE, SILENT, Chip, Measured, Measurer
 log = logging.getLogger("sentinel.radio")
 
 SEARCH_S = 900.0                           # between two searches for the own channel
+OFFLINE_S = 30.0                           # so long without a connection: the chip may bring one
 STAYS_S = 60.0                             # two own access points on two channels: it follows the
 #                                            first one only when that one stays the first so long
 LATELY_S = 5.0                             # an ear that heard nothing for so long does not hear
@@ -32,14 +33,23 @@ class FiveEar:
     def __init__(self, box, make: Callable[..., Measurer]) -> None:
         self._box = box
         self._measurer = make(mono=box.mono, chip=Chip(box.config))
+        self._online = box.mono()              # when the box had a connection last
         self.channel: Optional[int] = None     # where it listens or tries to; None: not wanted
         self._heard = self._searched = -1e9
         self._first = 0.0                      # when its channel was the first one of the own last
         self._searching = False
 
+    def _offline(self) -> bool:
+        """No way out of the box: then the chip may be the only adapter that finds one."""
+        mono = self._box.mono()
+        if self._box.home().router[0]:
+            self._online = mono
+        return mono - self._online > OFFLINE_S
+
     # --- what it does -------------------------------------------------------------------------
     def turn(self, wanted: bool) -> List[Measured]:
         """What was measured since the last time. ``wanted``: does the radar run and may use it?"""
+        wanted = wanted and not self._offline()
         known = self._box.home().channels("5") if wanted and self._measurer.there else ()
         self.channel = self._choose(known)
         self._measurer.want(self.channel)
@@ -98,6 +108,8 @@ class FiveEar:
             return out
         if not there:
             return {**out, "state": "waits", "say": NOT_THERE}
+        if self._offline():
+            return {**out, "state": "waits", "say": words.FIVE_OFFLINE}
         if self.channel is None:
             return {**out, "state": "waits",
                     "say": words.FIVE_SEARCHES if self._searching else words.FIVE_WHERE}

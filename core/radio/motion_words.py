@@ -83,6 +83,7 @@ BANDS = {"both": "Both bands count now.", "2.4": "Only 2.4 GHz counts now.",
 NO_BAND = "There is no such band."
 FIVE_STARTS = "The ear for 5 GHz starts. That takes some seconds."
 FIVE_SEARCHES = "The built-in Wi-Fi looks for your network on 5 GHz."
+FIVE_OFFLINE = "The box has no connection, so its built-in Wi-Fi is left free to find one."
 FIVE_WHERE = "Your network was not heard on 5 GHz yet. It is looked for again by itself."
 
 
