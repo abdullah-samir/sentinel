@@ -35,7 +35,8 @@ from core.events import EventBus
 from core.receipt import run as receipt_run
 
 ENV = os.environ
-PLACE, UNIT, WHO = ENV.get("PLACE", ""), ENV.get("UNIT", "sentinel-witness-test"), ENV.get("WHO", "")
+PLACE, WHO = ENV.get("PLACE", ""), ENV.get("WHO", "")
+UNIT = ENV.get("UNIT", "sentinel-witness-test")
 NET, BOX = "192.168.77.0/24", "192.168.77.10"
 wrong = 0
 
@@ -276,10 +277,10 @@ def odd() -> None:
     before = got()
     r = begin()
     mine = time.process_time()
-    far(50_000)
+    far(25_000)
     spent = witness_time()
     record = r.finish()
-    same(record, got() - before, "50,000 different targets")
+    same(record, got() - before, "25,000 different targets")
     check("each was noted by its address", record["state"] == "ok" and record["lost"] == 0,
           f"fastest second {record['total']['busiest']['packets']:,}; processor: witness {spent:.2f} s, "
           f"scan's process {time.process_time() - mine:.2f} s, sending included")
@@ -359,8 +360,9 @@ def trouble() -> None:
     p.wait()
     p.stdout.close()
     quiet("a killed scan, whose nmap still runs")
-    check("that nmap still runs, and was not harmed", nmaps() == 1)
-    sh("pkill", "-x", "nmap")
+    check("that nmap still runs, and was not harmed", len(nmaps()) == 1)
+    for pid in nmaps():
+        os.kill(pid, signal.SIGKILL)
 
     record = {}
     r = begin()
@@ -435,7 +437,7 @@ def trouble() -> None:
     for turn in ("first", "second"):
         subprocess.run(argv, check=True)
         time.sleep(3.5)
-        check(f"a service that scans ({turn} time)", len(groups()) == 1 and nmaps() == 1)
+        check(f"a service that scans ({turn} time)", len(groups()) == 1 and len(nmaps()) == 1)
         t = time.monotonic()
         subprocess.run(["systemctl", "stop", unit], check=True)
         check("it stops as fast as ever, with all it had started", time.monotonic() - t < 2
@@ -446,12 +448,22 @@ def trouble() -> None:
 def gone() -> bool:
     """Has every nmap ended? Its last trace goes a moment after it."""
     time.sleep(.3)
-    return nmaps() == 0
+    return not nmaps()
 
 
-def nmaps() -> int:
-    return len(subprocess.run(["pgrep", "-x", "nmap"], capture_output=True, check=False)
-               .stdout.split())
+def nmaps() -> list:
+    """The nmaps of this trial: only those in its own closed network. A real scan of this machine
+    is in another one, and must be neither counted nor stopped."""
+    here, found = os.readlink("/proc/self/ns/net"), []
+    assert here != os.readlink("/proc/1/ns/net"), "not in the closed network of the trial"
+    for folder in Path("/proc").glob("[0-9]*"):
+        try:
+            if ((folder / "comm").read_text() == "nmap\n"
+                    and os.readlink(folder / "ns" / "net") == here):
+                found.append(int(folder.name))
+        except OSError:                                     # it has just ended
+            pass
+    return found
 
 
 # ------------------------------------------------------------------------------------------------

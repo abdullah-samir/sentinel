@@ -82,7 +82,8 @@ class Book:
         self.blind = list(line["blind"])
         asked: Counter = Counter()
         before = self.packets
-        for address, kind, port, packets, size, card, group, program, for_scan, name in line["sent"]:
+        for (address, kind, port, packets, size, card, group, program, for_scan,
+             name) in line["sent"]:
             self._cards_counted[card] += packets
             if group == self._group or for_scan:
                 self._scan_sent(address, kind, port, packets, size,
@@ -240,7 +241,8 @@ class Book:
                       "busiest": {"packets": most, "at": at(top) if most else "",
                                   "module": module.get(top, "") if most else ""}},
             "kinds": dict(self._kinds),
-            "programs": [{"name": n, "packets": p} for n, p in self._programs.most_common(PROGRAMS)],
+            "programs": [{"name": name, "packets": n}
+                         for name, n in self._programs.most_common(PROGRAMS)],
             "steps": self._steps(module),
             "devices": rows, "devices_more": len(devices) - len(rows),
             "empty": {"addresses": len(empty), "packets": sum(e.packets for e in empty)},

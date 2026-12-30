@@ -13,6 +13,8 @@
 HERE=$(cd "$(dirname "$0")" && pwd); CODE=${CODE:-$(cd "$HERE/../../.." && pwd)}
 PYTHON=${PYTHON:-/home/sentinel/sentinel/venv/bin/python}; WHO=${SUDO_USER:-sentinel}
 U=sentinel-witness-test; BOX=rcbox; GUEST=rcguest; PLACE=/var/lib/$U; UNITS=/run/systemd/system
+# The folder in memory that a run below $PLACE/root makes (core/radio/files.py names it so).
+MEMORY=/dev/shm/sentinel-radio-$(printf %s "$PLACE/root" | sha256sum | cut -c1-12)
 [ "$(id -u)" = 0 ] || { echo "this needs root"; exit 2; }
 
 clean() {
@@ -20,7 +22,7 @@ clean() {
   rm -f $UNITS/$U.socket "$UNITS/$U@.service" $UNITS/${U}few.socket "$UNITS/${U}few@.service"; systemctl daemon-reload
   [ -z "$SLEEP" ] || kill "$SLEEP" 2>/dev/null
   ip netns del $BOX 2>/dev/null; ip netns del $GUEST 2>/dev/null
-  rm -rf $PLACE /run/$U.sock /run/${U}few.sock; true
+  rm -rf $PLACE "$MEMORY" /run/$U.sock /run/${U}few.sock; true
 }
 trap clean EXIT; clean; set -e
 

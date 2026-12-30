@@ -233,7 +233,7 @@ class Receipt:
             said.append(f"The witness was ready {_long(self._late)} after the scan had begun, "
                         "what was sent before was not counted.")
         if not self._complete:
-            said.append(f"The witness stopped after {_long(self._book.counted_for())}, "
+            said.append(f"The witness stopped after {_long(max(1, self._book.counted_for()))}, "
                         "the rest was not counted.")
         if self._book.lost:
             said.append(f"{self._book.lost:,} packets were counted without their address: there "
