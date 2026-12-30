@@ -20,7 +20,7 @@ What makes a difference worth reporting:
   something is "first checked". What the previous run did not get to (a host that was
   asleep, a port scan that gave up) is held against the newest run before it that did, so
   a known exposure is not announced again after every run that missed it. A run without CVE
-  data did not look for CVEs.
+  data did not look for CVEs, and one without an ear for 5 GHz not for a network there.
 * **Hosts are IP hosts.** Wi-Fi stations and sensors come and go; they are never a
   "new host". A device is recognised by its MAC when its address changed.
 * **A finding is identified by what it is about** (:func:`finding_key`), including its
@@ -45,7 +45,7 @@ from itertools import islice
 from typing import (Callable, Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional,
                     Sequence, Set, Tuple)
 
-from core import device_match, vantage
+from core import bands, device_match, vantage
 from core.enrichment import recorded_parts_off
 from core.findings import finding_class as _class
 from core.findings import is_about_this_network
@@ -141,6 +141,13 @@ def _is_ip(text: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _channel(radio: dict) -> int:
+    """The Wi-Fi channel an asset was heard on, 0 when it is not recorded. Kismet writes the
+    width behind the number ("36HT80")."""
+    found = re.match(r"\d{1,3}(?!\d)", str(radio.get("channel") or "").strip())
+    return int(found.group()) if found else 0
 
 
 def _ip_order(value) -> tuple:
@@ -792,6 +799,8 @@ class RunRecord:
         """Did this run check what `f`, a finding of the run `seen_in`, is about? `ip` is
         where the device was in this run."""
         module, target = str(f.get("module", "")), str(f.get("target", ""))
+        if self._deaf_to(target, seen_in):
+            return False
         if f.get("type") in _SIDE_DOORS:
             # That it was not heard proves nothing. The device can: it is in the network again.
             device = _tag_value(f, "own_device:")
@@ -845,6 +854,31 @@ class RunRecord:
                 done = True
             return False if done and self._counted_only(f, ip, port) else done
         return False if done and unread and not self.reported(module, ip, port, True) else done
+
+    @cached_property
+    def bands_heard(self) -> Dict[str, List[int]]:
+        """The Wi-Fi bands this run has heard, with the channels it was on ([]: it does not say).
+        A run that says nothing about bands is from the time when only 2.4 GHz was heard."""
+        from core import ears_words                 # it needs core.radio.known, which needs this
+        said = self.stats.get("wifi")
+        been = ears_words.visited(said)
+        return {b: been[b] for b, how in ears_words.of(said).items() if how != ears_words.NONE}
+
+    def on_air(self, band: str) -> Set[str]:
+        """The networks that this run has heard there."""
+        return {who for who, a in self.others.items() if a.get("kind") == "wifi_ap"
+                and bands.band(_channel(a)) == band}
+
+    def _deaf_to(self, target: str, seen_in: "RunRecord") -> bool:
+        """Is `target` a network on a band that this run has not heard, or on a channel of 5 GHz
+        where it has not been? Then its silence says nothing, whichever way it is asked."""
+        who = target.lower()
+        channel = _channel(_dict(seen_in.others.get(who)))
+        band = bands.band(channel)
+        if band is None or who in self.others:
+            return False
+        been = self.bands_heard.get(band)
+        return been is None or (band == "5" and bool(been) and channel not in been)
 
     def still_on_air(self, f: dict) -> Optional[bool]:
         """Does this run's list of Wi-Fi networks show what `f` says about one of them? The
@@ -1474,6 +1508,13 @@ class Comparison:
                 _net_set(self.prev.networks) != _net_set(self.cur.networks):
             out.append("The two runs covered different networks; only addresses inside "
                        "both were compared.")
+        for deaf, run, which, so in (
+                (self.prev, self.cur, "The previous run", "a network there is not known to be new"),
+                (self.cur, self.prev, "This run", "a network that is missing there may still be "
+                                                  "there")):
+            if not self.nothing_before and "5" not in deaf.bands_heard \
+                    and deaf.on_air("2.4") and not deaf.on_air("5") and run.on_air("5"):
+                out.append(f"{which} did not hear 5 GHz, so {so}.")
         for run, which, so in (
                 (self.cur.run, "this run", "a missing device may only have been cut off"),
                 (self.prev.run, "the previous run",
