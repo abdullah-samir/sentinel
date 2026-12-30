@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
+from core import bands
 from core import provisioning_iface as iface_mod
 from core.provisioning_backend import JoinResult, NetworkBackend
 
@@ -57,12 +58,17 @@ def _split_terse(line: str) -> list:
     return fields
 
 
+SCAN_FIELDS = "SSID,SIGNAL,SECURITY,IN-USE,FREQ"
+
+
 def parse_wifi_scan(output: str) -> list:
-    """Parse `nmcli -t -f SSID,SIGNAL,SECURITY,IN-USE dev wifi list` into
-    ``[{ssid, signal, security, in_use}]``: drop empty/hidden SSIDs, de-dupe keeping
+    """Parse `nmcli -t -f SCAN_FIELDS dev wifi list` into
+    ``[{ssid, signal, security, in_use, bands}]``: drop empty/hidden SSIDs, de-dupe keeping
     the STRONGEST signal per SSID, sort strongest-first. Tolerant of short lines. An
-    SSID is kept exactly as announced: a space at its end belongs to the name."""
+    SSID is kept exactly as announced: a space at its end belongs to the name. ``bands``: the
+    strongest signal on each band where it was heard, {"2.4": 70, "5": 45}."""
     best: dict = {}
+    on: dict = {}
     for raw in (output or "").splitlines():
         if not raw.strip():
             continue
@@ -76,13 +82,19 @@ def parse_wifi_scan(output: str) -> list:
             signal = 0
         security = (f[2] if len(f) > 2 else "").strip()
         in_use = (f[3] == "*") if len(f) > 3 else False
+        mhz = (f[4] if len(f) > 4 else "").split(" ")[0]
+        band = bands.band(frequency=int(mhz)) if mhz.isdecimal() else None
+        if band:
+            there = on.setdefault(ssid, {})
+            there[band] = max(signal, there.get(band, 0))
         prev = best.get(ssid)
         if prev is None or signal > prev["signal"]:
             best[ssid] = {"ssid": ssid, "signal": signal,
                           "security": security or "--", "in_use": in_use}
         elif in_use:
             best[ssid]["in_use"] = True
-    return sorted(best.values(), key=lambda n: n["signal"], reverse=True)
+    return sorted(({**n, "bands": on.get(n["ssid"], {})} for n in best.values()),
+                  key=lambda n: n["signal"], reverse=True)
 
 
 def build_ap_profile_args(settings: dict, con_name: str = AP_CON_NAME) -> dict:
@@ -608,7 +620,7 @@ class NmcliBackend(NetworkBackend):
             if attempt:
                 self._sleep(2)
             nets = parse_wifi_scan("\n".join(self._ask(
-                ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "dev", "wifi", "list",
+                ["-t", "-f", SCAN_FIELDS, "dev", "wifi", "list",
                  "ifname", ifname, "--rescan", "yes"], timeout=30) or ())) or nets
             if any(n["ssid"] in want for n in nets) if want else nets:
                 break
