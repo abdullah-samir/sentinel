@@ -26,6 +26,9 @@
   }
   function stage() { return walk() ? "run" : wants !== "choose" && proof() ? "result" : "choose"; }
 
+  /* On a phone "Where" lies below the picture, so the room stands beside the word, too. */
+  function named() { return rooms().now && quick && quick.now === "moving" ? word(v.where) : ""; }
+
   /* --- chips with names of rooms: to choose some of them, or one ------------------------------------------ */
   function chips(into, names, pressed, press) {
     var is = JSON.stringify([names, names.map(pressed)]);
@@ -159,7 +162,7 @@
     if (!el) return;
     var s = stage(), r = rooms(), w = walk();
     show(f.walk, open && runs()); drawRoomer();
-    show(f.named, r.now && word(v.where) && quick && quick.now === "moving"); R.text(f.named, word(v.where));      /* on a phone "Where" lies below the picture */
+    show(f.named, proof() && proof().ok === true); R.text(f.named, named() || "\u00a0");      /* its line stays, so nothing jumps */
     show(f["walk-invite"], runs() && word(r.say) && !open); R.text(f["walk-ask"], word(r.say));
     R.text(f["box-room"], word(r.box) || words.no_room); show(f["box-line"], runs() && v.rooms);
     if (f["exact-rooms"]) R.text(f["exact-rooms"], proof() ? [proof().say, proof().sure || proof().then].filter(word).join(" ") : words.untested);
@@ -252,7 +255,7 @@
       if (!el) return;
       quick = p;
       if (mine && !tap && (p && p.rooms && p.rooms.in === mine.room || Date.now() > mine.until)) mine = null;
-      if (open && walk() || f.named.hidden !== !(rooms().now && p && p.now === "moving")) draw();
+      if (open && walk() || (f.named.textContent.trim() !== "") !== !!named()) draw();
     }
   });
 })();

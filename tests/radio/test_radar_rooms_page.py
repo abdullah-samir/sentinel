@@ -244,11 +244,11 @@ def test_every_device_that_stays_has_a_room_to_press_and_phones_have_none(sectio
 def test_a_phone_has_the_room_beside_the_word_and_never_after_the_movement(section):
     named = running("moving", where="Kitchen, likely.", rooms=rooms(say="", proof=PROOF, now={"room": "Kitchen", "second": "", "keys": ["d1"]}))
     out = in_browser(PAGE + """
-      const say = () => out.push(shown("named") && at("named").textContent);
+      const say = () => out.push(shown("named") && at("named").textContent.trim());
       live(D.named); say(); pulse({ now: "moving", lasts: 3 }); say(); pulse({ now: "still", moved: 1 }); say();
       pulse({ now: "moving", lasts: 1 }); say(); pulse(null); say(); live({ ...D.named, rooms: D.still.rooms, where: "Behind the box." }); say(); return out;""",
                      page=section(running("still"))[1], still=running("still"), named=named)
-    assert out == [False, "Kitchen, likely.", False, "Kitchen, likely.", False, False]
+    assert out == ["", "Kitchen, likely.", "", "Kitchen, likely.", "", False], "an empty line, so that nothing jumps"
 
 
 @needs_node

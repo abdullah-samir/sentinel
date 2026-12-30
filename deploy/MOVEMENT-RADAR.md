@@ -216,10 +216,11 @@ delete all of it at once. What you save yourself (up to 24 hours in one record) 
 it; the devices' addresses are not in a saved record, so you can give it to somebody.
 
 Never noted are the breath of somebody (only that somebody kept still), and anything about devices of
-other networks. Kept are also the examples of *Teach* and of the walk through the rooms, numbers without
-a time (*Forget* deletes them), the room of each device and of the box, which lines you chose, where the devices stand around the box, and how their waves usually look, all of
-it for your own network. A read-only dashboard shows only whether the radar is on. A pet or somebody
-behind the wall counts too. It is no alarm system.
+other networks. Kept are also the examples of *Teach* and of the walk through the rooms: numbers without a
+time, and when the walk ended (*Forget* deletes them). And the room of each device and of the box, which lines
+you chose, where the devices stand around the box, and how their waves usually look, all of it for your own
+network. A read-only dashboard shows only whether the radar is on. A pet or somebody behind the wall counts
+too. It is no alarm system.
 Tell the people there that it is on.
 
 
