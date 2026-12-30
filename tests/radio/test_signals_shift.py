@@ -136,6 +136,16 @@ def test_only_seconds_in_which_some_line_shows_something_count():
     assert shifts.told("b")["usual"] == pytest.approx(shifts.told("b")["floor"], abs=2)
 
 
+def test_it_reckons_once_a_second_and_forgets_at_once_who_is_not_there_any_more():
+    shifts = Shift()
+    shifts.look(5.0, lines(5, a=-20, b=-20), {})
+    before = shifts.now["a"]
+    shifts.look(5.5, lines(5.5, a=-10), {})
+    assert shifts.now == {"a": before}
+    shifts.look(6.0, lines(6, a=-10), {})
+    assert shifts.now["a"].shift > before.shift + 8
+
+
 def test_a_machine_teaches_nothing_and_nothing_is_learned_while_it_shall_not():
     shifts = Shift()
     for now in range(30):
@@ -158,7 +168,7 @@ def test_it_doubts_what_is_far_below_the_loudest_seconds_on_every_line():
     now = loud(shifts, 99, a=-15, b=-20, c=-20, d=-20)
     shifts.look(now, lines(now, **quiet), {}, learns=False)
     assert not shifts.doubts(["a"])                                # not a hundred yet
-    now = loud(shifts, 1, now, a=-15, b=-20, c=-20, d=-20)
+    now = loud(shifts, 1, now + 1, a=-15, b=-20, c=-20, d=-20)
     now = loud(shifts, 300, now, a=-33, b=-33, c=-33, d=-33)       # quiet days change nothing
     shifts.look(now, lines(now, **quiet), {})
     assert shifts.doubts(["a"]) and shifts.doubts(["a", "b"])

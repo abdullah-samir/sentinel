@@ -262,7 +262,7 @@ PLACE, DOUBT = "shift", "loud"             # how its things are called on the sh
 
 
 class Shift:
-    """Two looks a second at all lines, and one of them teaches. ``ident``: as in ``front.py``."""
+    """All lines, once a second. ``ident``: as in ``front.py``."""
 
     def __init__(self, ident: Callable[[str], str] = lambda key: "") -> None:
         self.shelf, self.ident = Shelf(), ident
@@ -281,10 +281,13 @@ class Shift:
             self.loudest.leave(key)
         for key, s in standing.items():
             self._same(key, s)
-        self.now = {k: x for k, s in standing.items() if s.rate and (x := shift(s)) is not None}
-        if int(now) == self._second or not learns:
+        if int(now) == self._second:       # the window is 2.5 s: once a second is enough
+            self.now = {k: x for k, x in self.now.items() if k in standing}
             return
         self._second = int(now)
+        self.now = {k: x for k, s in standing.items() if s.rate and (x := shift(s)) is not None}
+        if not learns:
+            return
         machines = set(machines)
         telling = {k: x for k, x in self.now.items() if k not in machines}
         if telling:
