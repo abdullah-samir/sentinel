@@ -369,7 +369,10 @@ def test_a_connection_at_5_ghz_does_not_pass_for_a_strength_at_2_4(tmp_path):
     lab = WalkLab(tmp_path, ReachPart).run(1)
     lab.adapter = ""
     points(lab, link=replace(lab.home.link, channel=36, mhz=5180))
-    assert spot(begin(lab), 8)["about"] == "connected at 5 GHz"
+    shown = spot(begin(lab), 8)
+    assert (shown["signal"], shown["strength"]) == (None, "")
+    assert (shown["about"], shown["five"]) == ("only at 5 GHz", "strong, -53 dBm")
+    assert running(lab)["note"] == reach_words.BY_LINK
 
 
 def test_an_adapter_that_cannot_listen_at_all_gives_way_to_the_connection(tmp_path):

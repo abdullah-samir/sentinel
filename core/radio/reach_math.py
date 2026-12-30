@@ -158,10 +158,14 @@ class Tuner:
 
     To the channels of the start comes one for each access point, the one it named last. A
     forged beacon can name any channel: kept for ever, a few of them would make a spot last for
-    most of a minute."""
+    most of a minute.
 
-    def __init__(self, plan: Sequence[int], since: float) -> None:
+    One tuner stays on one band. ``every``: all channels of it."""
+
+    def __init__(self, plan: Sequence[int], since: float,
+                 every: Sequence[int] = tuple(range(1, 14))) -> None:
         self._first, self._since, self._turn = set(plan), since, -1
+        self._every = tuple(every)
         self._named: Dict[str, int] = {}
         self.plan = tuple(sorted(self._first))
 
@@ -171,7 +175,7 @@ class Tuner:
         last = ear.last(now + 1)
         lost = now - self._since > 8 if last is None else \
             now - last[0] > (5 if last[1] >= NEAR else 8)
-        ring = self.plan if self.plan and (measuring or not lost) else tuple(range(1, 14))
+        ring = self.plan if self.plan and (measuring or not lost) else self._every
         self._turn += 1
         return ring[self._turn % len(ring)]
 
@@ -191,11 +195,12 @@ def _result(signal: Optional[int] = None, ap: str = "", why: str = "", more: int
     return {"signal": signal, "why": why, "ap": ap, "more": more, "open": open_}
 
 
-def by_adapter(ear: Ear, start: float, end: float) -> dict:
-    """One spot, from the adapter that listens. Ask right at its end."""
+def by_adapter(ear: Ear, start: float, end: float, share: float = 1.0) -> dict:
+    """One spot, from the adapter that listens. Ask right at its end. ``share``: how much of the
+    time was meant for this band."""
     heard, seconds, more = ear.window(start, end), ear.listened(start, end), ear.namesakes()
     best = next((h for h in heard if h.n >= ENOUGH), None)
-    if seconds < SPOT_S / 2 or best is None and seconds < 0.9 * SPOT_S:
+    if seconds < share * SPOT_S / 2 or best is None and seconds < 0.9 * share * SPOT_S:
         return _result(why="cut")
     if best is None and heard and heard[0].dbm < NEAR:
         best = heard[0]                    # one faint beacon proves that it can be heard here
