@@ -18,7 +18,7 @@ SINCE = 12
 def first(run: dict, config, most: int = FIRST) -> Tuple[List[Dict[str, Any]], int]:
     """The best things to do after this scan alone, and how many more there are."""
     rules = load_rules()
-    alone = cases.build([run], rules, keep=True)
+    alone = cases.build([run], rules, keep=True, escalate=cases.escalates(config))
     nothing: Dict[str, dict] = {"accepted": {}, "done": {}, "checks": {}}
     b = board.make(alone, nothing, board.names_of(config, alone), rules=rules)
     return [{"title": e.title, "on": e.on, "ip": e.device.ip, "ends": e.ends, "moves": e.moves,

@@ -45,17 +45,22 @@ Ordinary scans prove repairs too, by the same rules. *Check again* is only faste
 
 "Not found any more" is not enough. A device that sleeps is not repaired.
 
-1. **The device has answered** in the same scan, at this port or at another one.
+1. **The device has answered** in the same scan, at this port or at another one. A device with several
+   addresses is asked at the one where the fault was found.
 2. **It is the same device.** Its hardware address says so. Another device that has its address now
-   proves nothing.
+   proves nothing. Behind a router no scan learns the hardware address: there the name must be the
+   same, or another service of the device must answer as before.
 3. **A closed port refused the connection.** A port that gives no answer may be behind a firewall, or
    the answer was lost: that takes a second scan, at least ten minutes later, with the same result.
-4. **The service has not moved.** If the same program answers at another port, nothing is repaired. A
-   service that takes another port each time counts as gone only when all ports were asked.
+4. **The service has not moved.** If the same program answers at another port, nothing is repaired. For
+   that, *Check again* also asks the other usual ports of such a service, for a web server 80, 443,
+   8000, 8080, 8443 and 8888. A service that takes another port each time counts as gone only when all
+   ports were asked.
 5. **For known holes (CVE), the version has changed**, and the new one is not on the list. The page
-   shows both versions. If only the list changed, nothing was repaired.
+   shows both versions. If only the list changed, nothing was repaired. A version that the scan knows
+   only as a range ("3.X - 4.X") is not compared.
 6. **A check of its own** (an old encryption, a file that everybody can read) must have run again and
-   ended.
+   ended. A web server that answers with an error, as one does while it starts, was not checked.
 7. **The scan has ended.** One that was cut short proves nothing.
 
 ## What it cannot prove
@@ -68,6 +73,8 @@ Ordinary scans prove repairs too, by the same rules. *Check again* is only faste
   asked for. In the place of *Check again* there is a sentence that says why, and the button *I have
   done this*. That takes the entry off the list; the page never calls it a proof. Such an entry ends
   when a later scan hears that it is different, or when the service that took the password is closed.
+  A password that went to a server on the internet is an entry of its own, because no port of your
+  device has to do with it.
 - It repairs nothing itself, and changes nothing on any device.
 - It knows the usual steps for a kind of device, not your model.
 

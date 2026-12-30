@@ -52,6 +52,7 @@ from core.findings import is_about_this_network
 from core.radio.files import number
 from core.schema import (NO_TIME, SEVERITY_RANK, Severity, coerce_severity, host_assets, is_up,
                          run_bounds, run_networks, run_order, utcnow_iso)
+from core.vuln.version import is_vague
 
 log = logging.getLogger("sentinel.baseline")
 
@@ -464,7 +465,7 @@ class _Gap(NamedTuple):
     """Something a module says it did not check. An empty field means: all of them."""
     host: str = ""
     port: str = ""
-    names: FrozenSet[str] = frozenset()        # which scripts or CVEs
+    names: FrozenSet[str] = frozenset()        # which scripts, templates or CVEs
 
     def covers(self, host: str, port: str, names: FrozenSet[str]) -> bool:
         """`host` and `port` may be "" as well: then any of them will do."""
@@ -489,6 +490,8 @@ def _gaps_in(note: dict) -> List[_Gap]:
         names = frozenset(f"exploit_available {c.upper()}" for c in _CVE_RE.findall(evidence))
     elif title == "NSE vulnerability check not done":  # one script, named first
         names = frozenset(str(note.get("detail", "")).split()[:1])
+    elif "detect" in tags and "not checked: " in evidence:                # only these templates
+        names = frozenset(evidence.partition("not checked: ")[2].split(", "))
     elif ftype not in _GAP_TYPES and "skipped" not in tags \
             and not (ftype == "refused" and "orchestrator" in tags) \
             and (ftype != "module_status" or note.get("module") == _RECON      # see RunRecord
@@ -835,7 +838,8 @@ class RunRecord:
             return not unread
         done = self.module_checked(module, ip, port, names, seen_in)
         if module == _MATCHER and _cve_of(f) and record is not None:
-            if not any(record.get(k) for k in ("version", "cpe", "cpes")):
+            if not any(record.get(k) for k in ("version", "cpe", "cpes")) \
+                    or f"{ip}:{service[0]}/{service[1]}" in self._unmatched:
                 return False                  # nothing to match on
             if done is None and not self.steps and self.stats.get("vuln_data"):
                 done = True
@@ -895,6 +899,11 @@ class RunRecord:
                    and str(r.get("cve", "")).upper() == _cve_of(f)
                    and r.get("outcome") == "not-confirmed"
                    for r in _rows(_dict(self.stats.get("cve_verify")).get("results")))
+
+    @cached_property
+    def _unmatched(self) -> Set[str]:
+        """The services ("192.0.2.5:445/tcp") for which the CVE match had nothing to go by."""
+        return set(map(str, _list(_dict(self.stats.get("vuln_data")).get("not_matched"))))
 
     @property
     def known_cves(self) -> int:
@@ -1555,15 +1564,23 @@ def _service(ip: str, port: int, proto: str) -> dict:
     return rec
 
 
+def exact_version(service: dict) -> str:
+    """The version of a service; "" when the scan found out none, or only a range."""
+    version = str(service.get("version") or "").strip()
+    return "" if is_vague(version) else version
+
+
 def _version_change(before: dict, now: dict) -> Optional[Tuple[str, str]]:
     """(from, to) when the software or its version differs. A version one of the two scans
-    did not find out is a gap in that scan, not a change, and so is another way to write
+    did not find out is a gap in that scan, not a change, and neither is a range (nmap calls
+    the same Samba "4.6.2" on one day and "3.X - 4.X" on another) nor another way to write
     the same product (nmap's "Apache httpd" is "Apache" in the server's own header)."""
     def read(p):
-        return str(p.get("product") or "").strip(), str(p.get("version") or "").strip()
+        return str(p.get("product") or "").strip(), exact_version(p)
     (p1, v1), (p2, v2) = read(before), read(now)
-    if v1 and v2:
-        changed = v1 != v2
+    if v1 and v2:                              # ("2.4.1 (Unix)" only says more than "2.4.1")
+        changed = v1 != v2 and not f"{v1} ".startswith(f"{v2} ") \
+            and not f"{v2} ".startswith(f"{v1} ")
     else:
         a, b = p1.lower(), p2.lower()
         same_source = all(p.get("product_source") in (None, "", "nmap") for p in (before, now))

@@ -16,7 +16,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import yaml
 
-from core.baseline import _signature, is_derived
+from core.baseline import _is_kev, _signature, is_derived
+from core.detect.targets import classify
 from core.findings import finding_class, is_chain_finding
 from core.schema import SEVERITY_RANK
 
@@ -30,7 +31,7 @@ _SORTS = {"appliance": COMPUTERS, "computer": COMPUTERS, "server": COMPUTERS,
 _UDP = {69, 137, 161}                      # the services of the table that talk UDP
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)     # the same, ten times as fast
 _PER = ("device", "software", "finding")
-_FIELDS = ("type", "module", "detail", "sign", "tag")
+_FIELDS = ("type", "module", "detail", "sign", "tag", "no_tag")
 _KEYS = {"id", "title", "per", "match", "wrong", "who", "do", "otherwise", "also_ports",
          "listen_only"}
 
@@ -45,13 +46,13 @@ class Match:
     parts: Tuple[Tuple[str, Tuple[str, ...]], ...]
 
     def fits(self, f: dict) -> bool:
-        return all(any(value in patterns or any(fnmatchcase(value, p) for p in patterns
-                                                if "*" in p or "?" in p)
-                       for value in _values(f, name)) for name, patterns in self.parts)
+        return all((name != "no_tag") == any(value in patterns or any(
+            fnmatchcase(value, p) for p in patterns if "*" in p or "?" in p)
+            for value in _values(f, name)) for name, patterns in self.parts)
 
 
 def _values(f: dict, name: str) -> List[str]:
-    if name == "tag":
+    if name in ("tag", "no_tag"):
         return [str(t) for t in f.get("tags") or ()]
     return [_signature(f) if name == "sign" else str(f.get(name) or "")]
 
@@ -86,6 +87,7 @@ class Rules:
     leave_out: Tuple[Tuple[str, Tuple[Match, ...]], ...]        # (reason, rules)
     same: Dict[str, str] = field(hash=False)                    # program -> its first name
     words: Dict[str, str] = field(hash=False)                   # service -> what it is for
+    ports: Dict[str, Tuple[int, ...]] = field(hash=False)       # service -> where it usually is
 
     def action(self, key: str) -> Action:
         return next(a for a in self.actions if a.id == key)
@@ -103,11 +105,20 @@ class Rules:
             return "neighbours"
         if any(m.fits(f) for _reason, rules in self.leave_out for m in rules):
             return "events"
-        return "" if SEVERITY_RANK.get(str(f.get("severity")).lower(), 0) else "notes"
+        # A hole that real attackers use may have no score yet, and "info" as its severity.
+        return "" if SEVERITY_RANK.get(str(f.get("severity")).lower(), 0) or _is_kev(f) \
+            else "notes"
 
     def action_for(self, f: dict) -> Action:
         return next((a for a in self.actions if any(m.fits(f) for m in a.match)),
                     self.action(OTHER))
+
+    def usual_ports(self, services: Iterable[dict]) -> Tuple[Tuple[int, str], ...]:
+        """Where such services usually are as well. `services`: what recon said about them."""
+        kinds = dict.fromkeys("http" if classify(s.get("port"), s.get("service") or "",
+                                                 tunnel=s.get("tunnel") or "")[0]
+                              else str(s.get("service") or "") for s in services)
+        return tuple((p, "tcp") for kind in kinds for p in self.ports.get(kind, ()))
 
     def program(self, name: str) -> str:
         """"maker:product" of a CPE, under the one name that all its names stand for."""
@@ -163,7 +174,7 @@ def _matches(raw: Any, where: str, may_be_empty: bool = False) -> Tuple[Match, .
 def _ports(raw: Any, where: str) -> Tuple[int, ...]:
     ports = raw if isinstance(raw, list) else [raw]
     if not all(isinstance(p, int) and not isinstance(p, bool) and 0 < p < 65536 for p in ports):
-        _fail(where, "also_ports needs port numbers")
+        _fail(where, "needs port numbers")
     return tuple(ports)
 
 
@@ -187,7 +198,7 @@ def _action(raw: Any, seen: Iterable[str]) -> Action:
         match=_matches(raw.get("match"), where, may_be_empty=name == OTHER),
         do={k: _texts(v, f"{where}, do, {k}") for k, v in steps.items()},
         otherwise=_texts(raw.get("otherwise"), f"{where}, otherwise"),
-        also_ports=_ports(raw.get("also_ports") or [], where),
+        also_ports=_ports(raw.get("also_ports") or [], f"{where}, also_ports"),
         listen_only=_texts(raw["listen_only"], f"{where}, listen_only")[0]
         if "listen_only" in raw else "")
 
@@ -207,18 +218,20 @@ def parse(data: Any) -> Rules:
         _known(raw, ("reason", "match"), "leave_out")
         left.append((_texts(raw.get("reason"), "leave_out, reason")[0],
                      _matches(raw.get("match"), "leave_out")))
-    software = _known(data.get("software") or {}, ("same", "words"), "software")
+    software = _known(data.get("software") or {}, ("same", "words", "ports"), "software")
     same: Dict[str, str] = {}
     for names in software.get("same") or ():
         names = _texts(names, "software, same")
         if not len(names) == len(set(names)) > 1 or set(names) & set(same) or not all(":" in n for n in names):
             _fail("software, same", f"needs lists of maker:product, each name once: {names}")
         same.update({n: names[0] for n in names})
-    words = software.get("words") or {}
-    if not isinstance(words, dict):
-        _fail("software, words", "needs keys and values")
+    words, ports = (software.get(name) or {} for name in ("words", "ports"))
+    for name, value in (("words", words), ("ports", ports)):
+        if not isinstance(value, dict):
+            _fail(f"software, {name}", "needs keys and values")
     return Rules(actions=tuple(actions), leave_out=tuple(left), same=same,
-                 words={str(k): _texts(v, f"software, words, {k}")[0] for k, v in words.items()})
+                 words={str(k): _texts(v, f"software, words, {k}")[0] for k, v in words.items()},
+                 ports={str(k): _ports(v, f"software, ports, {k}") for k, v in ports.items()})
 
 
 @lru_cache(maxsize=4)

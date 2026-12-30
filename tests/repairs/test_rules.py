@@ -101,6 +101,7 @@ def _broken(change):
     (lambda d: d["actions"][1].update(id="telnet"), "an id of its own"),
     (lambda d: d["actions"].pop(), "the last action must be other"),
     (lambda d: d["software"]["same"].append(["a:b", "a:b"]), "each name once"),
+    (lambda d: d["software"]["ports"].update(http=["80"]), "software, ports, http: needs port"),
     (lambda d: d.update(more=1), "unknown: more"),
 ])
 def test_a_fault_in_the_table_is_an_error_that_names_the_place(change, says):

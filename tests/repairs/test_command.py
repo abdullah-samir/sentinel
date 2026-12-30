@@ -7,10 +7,11 @@ import json
 import pytest
 
 import core.orchestrator as orch
-from core import cli
+from core import cli, readiness
 from core.config import Config
 from core.store import Store
 from core.schema import RunResult
+from reporting.repairs import cases, decisions
 from tests.repairs.world import SSH, TELNET, TV, WEB, host, recheck, scan
 
 WAS = scan(0, host(ports={23: TELNET, 80: WEB}, hostname="tvbox\x1b[31m"))
@@ -68,6 +69,19 @@ def test_a_check(home, capsys, monkeypatch, answer, status, word):
     said = capsys.readouterr().out
     assert word in said and (seen["workflow"], seen["target"]) == ("recheck", TV)
     assert seen["config"].nmap_port_spec == "23,2323,80"
+
+
+def test_a_check_that_may_not_start_changes_nothing(home, capsys, monkeypatch):
+    def busy(*a, **k):
+        raise readiness.RunBusy({"workflow": "full_audit", "target": "192.0.2.0/24"})
+    _save(home, WAS)
+    before = recheck(60, host(ports={23: TELNET, 80: WEB}))
+    _save(home, before)
+    case = next(c for c in cases.load(home).cases if c.action.id == "telnet")
+    decisions.note_check(home, case, before["run_id"])
+    monkeypatch.setattr(readiness, "run_lock", busy)
+    assert _call("check", case.id) == 3 and "already running" in capsys.readouterr().err
+    assert decisions.load(home)["checks"][case.id]["run_id"] == before["run_id"]
 
 
 def test_what_cannot_be_checked(home, capsys):

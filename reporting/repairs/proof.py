@@ -7,28 +7,31 @@ module asks for more before it says so:
 
 * The device answered in that scan, and it is the same device. Another hardware address at
   its network address is another device, and none at all leaves it open.
+* A device with several network addresses answers at the one where the fault was found.
 * A closed port refused the connection. A port that gives no answer may be behind a
   firewall, or the answer was lost on the Wi-Fi: that takes a second scan with the same
   result.
 * A service that takes another port each time counts as gone only when every port was asked.
 * A CVE that was matched by the version is gone when the version changed. That the list of
-  CVEs changed repairs nothing.
+  CVEs changed repairs nothing, and a range ("3.X - 4.X") is no other version.
+* What several modules found, each of them has to miss.
 * What was only overheard (a password, a hotspot) ends when what it was heard of has ended.
 
 Pure. The answer always comes with a reason, which ``words`` turns into a sentence.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Any, Collection, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Collection, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from core.baseline import (EPHEMERAL_FROM, RunRecord, _EVENT_MODULES, _recognised, _service_of,
-                           _version_change, unusable_reason)
-from core.device_match import SELF, _own_names, _says_other, clean_mac
+                           _version_change, exact_version, unusable_reason)
+from core.device_match import SELF, _own_names, _says_other, clean_ip, clean_mac
 
 Port = Tuple[int, str]                     # (23, "tcp")
 GONE, QUIET, UNPROVEN, UNSEEN = "gone", "quiet", "unproven", "unseen"
+_WEAKEST = (UNPROVEN, UNSEEN, QUIET, GONE)      # of several answers, the first of these counts
 SECOND_LOOK = 600.0                        # seconds between two scans that count as two
 _WIFI = ("wifi_open", "open_wifi", "wifi_wep", "wifi_wps")
 
@@ -47,7 +50,7 @@ class Answer(NamedTuple):
 
 @dataclass
 class Look:
-    """One device in one scan: what may be concluded from it."""
+    """One device in one scan, at one of its addresses: what may be concluded from it."""
     record: RunRecord
     ip: str
     key: str                               # the device's lasting key (core.device_match)
@@ -56,6 +59,8 @@ class Look:
     number: int                            # of the run, counted from the oldest
     found: Collection[str] = field(default_factory=set)    # the actions it found something for
     programs: Dict[Port, str] = field(default_factory=dict)   # port -> "maker:product"
+    beside: Collection[str] = ()           # its other addresses in this scan
+    opened: Collection[Port] = ()          # all ports that a scan up to now found open on it
 
     @cached_property
     def asset(self) -> dict:
@@ -124,16 +129,46 @@ class Held:
         return self.wanders or (self.port is not None and self.port[0] >= EPHEMERAL_FROM)
 
 
-def ask(held: Held, now: Look, elsewhere: bool = False) -> Answer:
-    """What the scan `now`, which does not report the finding at this place, says about it.
-    `elsewhere`: it reports the same fault of the same device at another port."""
-    answer = _ask(held, now, elsewhere)
+def ask(held: Held, looks: Sequence[Look], elsewhere: bool = False,
+        reports: Sequence[dict] = ()) -> Answer:
+    """What a scan that does not report the finding at this place says about it. `looks`: the
+    device in that scan, at each of its addresses. `elsewhere`: the scan reports the same fault
+    of the same device at another place. `reports`: all that was said about the fault there."""
+    each: Dict[str, dict] = {}
+    for f in reports or [held.finding]:
+        each.setdefault(str(f.get("module")), f)
+    answers = [_at_its_address(replace(held, finding=f), looks, elsewhere) for f in each.values()]
+    # In another version of the program, what was found in the old one is history.
+    answer = next((a for a in answers if a.proven and a.why == "version"), None) or \
+        _weakest(answers)
     if answer.value != QUIET:
         return answer
-    earlier = [t for t in held.quiet if abs(now.when - t) >= SECOND_LOOK]
-    held.quiet.append(now.when)
-    return Answer(GONE, "quiet_twice", answer.facts) if earlier else \
-        Answer(UNPROVEN, answer.why, answer.facts)
+    when = looks[0].when
+    earlier = [t for t in held.quiet if SECOND_LOOK <= abs(when - t) < float("inf")]
+    held.quiet.append(when)
+    if not earlier:
+        return Answer(UNPROVEN, answer.why, answer.facts)
+    return Answer(GONE, "address_left" if answer.why == "address" else "quiet_twice", answer.facts)
+
+
+def _weakest(answers: Sequence[Answer]) -> Answer:
+    return min(answers, key=lambda a: _WEAKEST.index(a.value))
+
+
+def _at_its_address(held: Held, looks: Sequence[Look], elsewhere: bool) -> Answer:
+    """Ask where it was found. A device that has another address since is asked at that one.
+    An address that it had already beside the one of the finding knows nothing about it."""
+    if not clean_ip(held.finding.get("target")):              # about a radio
+        return _ask(held, looks[0], elsewhere)
+    there = [look for look in looks if look.ip == held.seen.ip] or \
+            [look for look in looks if look.ip not in held.seen.beside]
+    if there:
+        return _weakest([_ask(held, look, elsewhere) for look in there])
+    now, facts = looks[0], {"was": held.seen.ip}
+    if now.broken:
+        return Answer(UNPROVEN, "unfinished", {"reason": now.broken})
+    return Answer(QUIET if now.answered and now.record.searched(held.seen.ip) else UNPROVEN,
+                  "address", facts)
 
 
 def _ask(held: Held, now: Look, elsewhere: bool) -> Answer:
@@ -224,8 +259,10 @@ def _other_version(held: Held, now: Look, here: dict) -> Answer:
     if not change:
         if f.get("module") == "red.cve_verify" and facts["tested"]:
             return Answer(GONE, "tested_negative", facts)
-        if not here.get("version"):
+        if not exact_version(here):
             return Answer(UNPROVEN, "no_version", facts)
+        if not exact_version(then):
+            return Answer(UNPROVEN, "no_old_version", facts)
         ran = now.record.module_checked("blue.vuln_match", now.ip, str(held.port[0]))
         return Answer(UNPROVEN, "cve_data", facts) if ran else Answer(UNSEEN)
     matched = dict(f, module="blue.vuln_match", type="vuln")
@@ -247,9 +284,10 @@ def _by_module(held: Held, now: Look) -> Answer:
 
 def _overheard(held: Held, now: Look) -> Answer:
     """A password was heard on the way to this device. That none is heard proves nothing;
-    but the service that took it can be closed."""
+    but the service that took it can be closed. (Older scans filed a login to a server on the
+    internet under the device that signed in, and its own port says nothing about that one.)"""
     ports = held.usual_ports
-    if not ports or held.action in now.found:
+    if held.action in now.found or not set(ports) & set(now.opened):
         return Answer(UNSEEN)
     answers = [Answer(UNPROVEN, "overheard") if port in now.open else
                _not_open(Held(held.finding, held.seen, port), now) for port in ports]

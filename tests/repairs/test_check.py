@@ -51,6 +51,18 @@ def test_only_the_checks_that_found_something_run_again(found, needs, pd):
     assert plan.options["enabled_categories"] == needs and plan.options["pd_enabled"] is pd
 
 
+def test_the_other_usual_ports_of_such_a_service_are_asked_too():
+    """A server that only moved is not repaired, so the check looks where it may be now."""
+    def ports(service, port):
+        run = scan(0, host(ports={port: service}), found=[cve("CVE-2026-0001", port)])
+        return _plan(run, "update").options["nmap_port_spec"]
+    assert ports(WEB, 80) == ports(dict(WEB, service="http-proxy"), 80) \
+        == "80,443,8000,8080,8443,8888"
+    assert ports({"service": "http", "tunnel": "ssl"}, 9443) == "9443,80,443,8000,8080,8443,8888"
+    assert ports(SSH, 22) == "22,2222"
+    assert ports({"service": "rtsp", "product": "Lab rtspd", "version": "1"}, 554) == "554"
+
+
 def test_a_service_that_moves_needs_every_port():
     run = scan(0, host(ports={40001: MEDIA}), found=[cve("CVE-2026-0001", 40001,
                                                          program="lab:upnp:1.2")])

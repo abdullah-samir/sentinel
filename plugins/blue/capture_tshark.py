@@ -525,7 +525,8 @@ class CaptureTshark(Module):
     def _note_login(self, *, client: str, server: str, evidence: str, tags: List[str],
                     **finding) -> None:
         """Remember one cleartext login under the server that accepts it, or, when that
-        is somebody else's machine out on the internet, under the client that uses it."""
+        is somebody else's machine out on the internet, under the client that uses it (with
+        the tag ``login:outside``: no service of the client is at fault then)."""
         if client and self._is_own(client):
             self._own_logins += 1
             return
@@ -534,9 +535,9 @@ class CaptureTshark(Module):
             target = "(appliance)"
         if self._hosts is not None and self._hosts.problem(server) == "out-of-scope" \
                 and self._hosts(client):
-            target, text = client, f"{evidence} to {server}"
+            target, text, tags = client, f"{evidence} to {server}", [*tags, "login:outside"]
         entry = self._logins.setdefault(
-            (finding["type"], target or "(capture)", finding["title"]),
+            (finding["type"], target or "(capture)", finding["title"], "login:outside" in tags),
             {"finding": finding, "tags": tags, "seen": []})
         if text not in entry["seen"]:
             entry["seen"].append(text)
@@ -544,7 +545,7 @@ class CaptureTshark(Module):
     def _emit_logins(self, ctx) -> None:
         """One finding per server and protocol, naming every login: the exposure is the
         server's, and a second user of it must not disappear as a duplicate."""
-        for (_type, target, _title), e in self._logins.items():
+        for (_type, target, *_), e in self._logins.items():
             more = len(e["seen"]) - self._MAX_LOGINS_SHOWN
             ctx.store.add_finding(
                 module=self.manifest.name, target=target,

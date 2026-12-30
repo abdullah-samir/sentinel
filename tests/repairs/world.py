@@ -67,7 +67,8 @@ def check(name, port, target=TV, severity="low"):
 
 
 def scan(minutes, *hosts, found=(), workflow="full_audit", target="192.0.2.0/24",
-         ports="all 65535 ports", steps=FULL, not_open=None, finished=True, cves=1000, **recon):
+         ports="all 65535 ports", steps=FULL, not_open=None, finished=True, cves=1000,
+         vuln_data=None, **recon):
     """One stored run. `not_open`: {address: {"23/tcp": "closed" | "filtered"}}."""
     ips = [h["ip"] for h in hosts]
     findings = [f for h in hosts for f in services(h)] + list(found)
@@ -78,7 +79,7 @@ def scan(minutes, *hosts, found=(), workflow="full_audit", target="192.0.2.0/24"
         "steps": [{"module": m, "status": "ran"} for m in steps],
         "discovery": {"rounds": [{"n": 1}], "hosts": len(ips)},
         "network": {"gateway": "", "scanner_ips": ["192.0.2.2"], "lans": ["192.0.2.0/24"]},
-        "vuln_data": {"cves": cves, "complete": True},
+        "vuln_data": {"cves": cves, "complete": True, **(vuln_data or {})},
         "enrichment": {"profile": "deep", "enabled_categories": sorted(
             ("detect", "cve_match", "passive_feed", "nse", "cert_discovery", "dns_discovery",
              "vhost", "cve_verify", "device_enrich", "fixpoint_loop", "adaptive_depth")),

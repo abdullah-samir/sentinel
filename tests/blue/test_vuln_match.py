@@ -401,6 +401,7 @@ def test_a_version_too_short_to_tell_is_not_reported_as_clean(tmp_path, complete
     assert note["complete"] is True
     assert (note["services_matched"], note["services_without_match"],
             note["services_without_version"], note["services_inconclusive"]) == (0, 0, 1, 1)
+    assert note["not_matched"] == ["10.0.0.5:445/tcp"]
     assert [(f.type, f.title) for f in store.findings()] == [
         ("module_status", "2 CVE(s) could not be decided — Samba smbd 4 (445/tcp)")]
     f = store.findings()[0]

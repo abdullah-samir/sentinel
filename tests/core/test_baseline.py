@@ -722,6 +722,10 @@ def test_a_version_that_was_not_read_is_not_a_change():
     known = one(product="Apache", version="2.4.49")
     assert compute_changes(one(), known)["changed_versions"] == []
     assert compute_changes(one(product="Apache"), known)["changed_versions"] == []
+    # nor one that nmap was less sure about, or that only says more
+    for version in ("2.X - 3.X", "2.4.49 (Unix)"):
+        assert compute_changes(one(product="Apache", version=version), known)["changed_versions"] == []
+    assert len(compute_changes(one(product="Apache", version="2.4.4"), known)["changed_versions"]) == 1
     assert len(compute_changes(one(product="nginx"), known)["changed_versions"]) == 1
     # the same software by another name: nmap's own, and the one in the server's header
     nmap = one(product="Apache httpd", version="2.4.49")

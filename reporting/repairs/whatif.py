@@ -52,7 +52,8 @@ def grade(device: Device, without: Collection[str] = ()) -> Grade:
         if all(group & open_items.keys() for group in chain.groups)]
     findings = [_of_device(f, device) for f in findings]
     points = risk.score(risk.base_findings(findings))
-    letter, _why = risk.apply_overlay(risk.grade_for_score(points), findings)
+    letter, _why = risk.apply_overlay(risk.grade_for_score(points), findings,
+                                      enabled=device.escalate)
     return Grade(letter, points)
 
 

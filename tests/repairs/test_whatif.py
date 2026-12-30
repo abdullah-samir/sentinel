@@ -40,6 +40,33 @@ def test_the_grade_now_is_the_one_of_the_report():
         assert tuple(now.devices[d.key]) == (there["grade"], there["score"]), d.ip
 
 
+def test_a_device_with_nothing_but_an_alarm_counts_in_the_grade():
+    case = finding("blue.tripwire", "tripwire_search", PC, "high", "office searched the network")
+    run = scan(0, host(ports={80: WEB}), host(PC, PC_MAC, ports={22: SSH}), found=[case])
+    story, devices, _ = _story(run)
+    now = whatif.outcome(devices)
+    assert (now.network.letter, now.network.points) == (
+        risk.grade_run(run)["grade"], risk.grade_run(run)["score"])
+    assert [c.device for c in story.cases] == ["02:00:00:00:00:20"]       # and it is no thing to do
+
+
+def test_a_grade_without_the_extra_step_for_attack_chains():
+    run = scan(0, host(ports={80: WEB}), found=[cve("CVE-2026-0001", 80, severity="low",
+                                                    tags=["kev"])])
+    for escalate in (True, False):
+        story = cases.build([run], escalate=escalate)
+        assert whatif.outcome(story.devices.values()).network.letter \
+            == risk.grade_run(run, enabled=escalate)["grade"]
+
+
+def test_a_hole_that_is_used_but_has_no_score_yet_is_on_the_list():
+    run = scan(0, host(ports={443: {"service": "https"}}), found=[
+        cve("CVE-2026-0001", 443, severity="info", tags=["kev"])])
+    story, devices, _ = _story(run)
+    assert [(c.action.id, c.kev) for c in story.cases] == [("update", True)]
+    assert whatif.outcome(devices).network.letter == risk.grade_run(run)["grade"] == "D"
+
+
 def test_without_a_thing_to_do_it_is_the_grade_of_a_scan_without_its_findings():
     run = _home()
     _, devices, by = _story(run)

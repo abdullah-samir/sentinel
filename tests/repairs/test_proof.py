@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from reporting.repairs import cases, check
+from reporting.repairs import cases, check, rules, words
 from tests.repairs.world import (FTP, MEDIA, NEW_MAC, PC, PC_MAC, SSH, TELNET, TV, TV_MAC, WEB,
                                  check as fault, cve, finding, host, recheck, scan)
 
@@ -142,6 +142,9 @@ def test_an_update_that_ends_only_some_of_them():
 @pytest.mark.parametrize("second, why", [
     (_updated(WEB), "cve_data"),                                    # the list changed
     (_updated(dict(WEB, version="", cpe="")), "no_version"),
+    (_updated(dict(WEB, version="2.X - 3.X", cpe="")), "no_version"),       # nmap was less sure
+    (_updated(dict(WEB, version="2.4.1 (Unix)")), "cve_data"),              # it only says more
+    (_updated(NEWER, vuln_data={"not_matched": [f"{TV}:80/tcp"]}), "not_matched"),
     (_updated(NEWER, steps=["red.recon_nmap"]), "not_matched"),     # the CVE match did not run
     (_updated(NEWER, cves=10), "not_matched"),                      # with fewer CVEs than then
     (recheck(60, host(ports={8080: dict(WEB)}), asked="80,8080", closed=[80]), "moved"),
@@ -149,6 +152,25 @@ def test_an_update_that_ends_only_some_of_them():
 def test_what_is_no_update(second, why):
     said = _verdict([scan(0, WAS, found=CVES), second], "update")
     assert (said.value, said.why, said.gone) == ("not_proven", why, 0)
+
+
+def test_an_old_version_that_was_not_exact_cannot_be_compared():
+    was = scan(0, host(ports={80: dict(WEB, version="2.X - 3.X")}), found=CVES)
+    said = _verdict([was, _updated(NEWER)], "update")
+    assert (said.value, said.why) == ("not_proven", "no_old_version")
+
+
+def test_what_two_modules_found_both_have_to_miss():
+    script = finding("red.nse_enum", "nse_vuln", TV, "high", "lab-check says VULNERABLE (80/tcp)",
+                     evidence="nmap --script lab-check", tags=["cve:CVE-2026-0001", "port:80"])
+    for found in ([script, CVES[0]], [CVES[0], script]):
+        was = scan(0, WAS, found=found)
+        # the script is silent now, but it is the same version
+        said = _verdict([was, _updated(WEB)], "update")
+        assert (said.value, said.why) == ("not_proven", "cve_data")
+        # another version: what was found in the old one is history, whoever found it
+        assert _verdict([was, _updated(NEWER, steps=["red.recon_nmap", "blue.vuln_match"])],
+                        "update").value == "repaired"
 
 
 def test_a_service_on_another_port_every_time_is_one_lasting_problem():
@@ -188,6 +210,40 @@ def test_a_check_that_ran_again_and_found_nothing():
     assert (said.value, said.why) == ("not_proven", "not_checked")
 
 
+def test_a_server_that_answered_with_an_error_was_not_checked():
+    was = scan(0, WAS, found=[fault("http-missing-csp", 80), fault("http-git-head-exposed", 80)])
+    busy = finding("red.detect", "skipped", TV, "info", "Detection probe skipped (80/tcp)",
+                   evidence="80/tcp not checked: http-git-head-exposed", tags=["detect", "skipped"])
+    second = recheck(60, ONLY_WEB, asked="80", found=[busy])
+    said = _verdict([was, second], "hidden_files")
+    assert (said.value, said.why) == ("not_proven", "not_checked")
+    assert _verdict([was, second], "web_headers").value == "repaired"
+
+
+LOGIN = finding("blue.capture_tshark", "cleartext_cred", TV, "high", "FTP login",
+                tags=["ftp", "credentials"])
+
+
+def test_a_login_to_a_server_elsewhere_is_no_service_of_this_device():
+    outside = dict(LOGIN, tags=[*LOGIN["tags"], "login:outside"])
+    assert rules.load().action_for(outside).id == "clear_logins"
+    assert rules.load().action_for(LOGIN).id == "ftp"
+    # Older scans do not say it. The port was never open here, so closed proves nothing.
+    old = [scan(0, ONLY_WEB, found=[LOGIN]), scan(60, ONLY_WEB), scan(120, ONLY_WEB)]
+    assert _verdict(old, "ftp").value == "not_checked"
+    closed = recheck(180, ONLY_WEB, asked="21,2121,80", closed=[21, 2121])
+    assert _verdict([*old, closed], "ftp").value == "not_proven"
+
+
+def test_a_login_heard_without_a_port_scan_ends_with_its_service_too():
+    heard = scan(60, found=[LOGIN], steps=["blue.capture_tshark"], workflow="monitor")
+    heard["assets"] = [dict(ONLY_WEB, ports=[], open_ports=[])]
+    del heard["stats"]["recon"]
+    before = scan(0, host(ports={21: FTP, 80: WEB}))
+    closed = recheck(120, ONLY_WEB, asked="21,2121,80", closed=[21, 2121])
+    assert _verdict([before, heard, closed], "ftp").value == "repaired"
+
+
 def test_a_password_that_was_overheard_ends_with_its_service():
     login = finding("blue.capture_tshark", "cleartext_cred", TV, "high", "FTP login",
                     tags=["ftp", "credentials"])
@@ -216,6 +272,69 @@ def test_the_own_wifi_is_judged_by_what_is_heard():
     assert not case.open and case.periods[-1].answers[0][2].facts["now"] == "WPA2 CCMP"
 
 
+# --- a device with two addresses -------------------------------------------------------------
+SECOND = "192.0.2.21"
+
+
+def _two(first, second):
+    """The TV box at its address, and at a second one with the same hardware address."""
+    return host(ports=first), host(SECOND, ports=second)
+
+
+def test_a_fault_at_the_second_address_is_asked_there():
+    was = scan(0, *_two({80: WEB}, {80: WEB, 23: TELNET}))
+    story, case = _case([was])
+    device = story.devices[TV_MAC]
+    assert device.addresses == [TV, SECOND] and device.ip == TV
+    plan = check.plan(case, device, root=True)
+    assert plan.target == SECOND and plan.options["nmap_port_spec"] == "23,2323,80"
+    assert words.where(case) == ["Lab telnetd at port 23 of 192.0.2.21: 1 finding"]
+    # its first address knows nothing about it
+    first = recheck(60, ONLY_WEB, closed=[23, 2323])
+    said = _verdict([was, first])
+    assert (said.value, said.why) == ("not_proven", "address")
+    assert "found at 192.0.2.21" in words.why_not(said.why, said.facts)
+    assert _case([was, first])[0].devices[TV_MAC].ip == TV
+    second = recheck(120, host(SECOND, ports={80: WEB}), ip=SECOND, closed=[23, 2323])
+    assert _verdict([was, first, second]).value == "repaired"
+    # an ordinary scan of both proves it as well
+    both = scan(60, *_two({80: WEB}, {80: WEB}), not_open={SECOND: {"23/tcp": "closed"}})
+    assert _verdict([was, both]).value == "repaired"
+
+
+def test_the_same_fault_at_both_addresses_has_to_go_at_both():
+    was = scan(0, *_two({23: TELNET, 80: WEB}, {23: TELNET, 80: WEB}))
+    first = recheck(60, ONLY_WEB, closed=[23, 2323])
+    story, case = _case([was, first])
+    assert len(case.open) == 1 and len(case.open[0].places) == 1
+    assert check.plan(case, story.devices[TV_MAC], root=True).target == SECOND
+    second = recheck(120, host(SECOND, ports={80: WEB}), ip=SECOND, closed=[23, 2323])
+    said = _case([was, first, second])[1]
+    assert not said.open and {a.why for _i, _w, a in said.periods[-1].answers} == {"closed"}
+    # and as long as it is found again, nothing has come back
+    again = [was, dict(was, run_id="b", started_at=recheck(60)["started_at"])]
+    case = _case(again)[1]
+    assert len(case.open[0].places) == 2 and case.returns == 0 and len(case.periods) == 1
+
+
+def test_an_address_that_the_device_has_no_more_takes_two_scans():
+    was = scan(0, *_two({80: WEB}, {80: WEB, 23: TELNET}))
+    later = [scan(m, ONLY_WEB) for m in (60, 63, 120)]
+    assert _verdict([was, *later[:2]]).value == "not_checked"             # too soon after
+    story, case = _case([was, *later])
+    assert not case.open and case.periods[-1].answers[0][2].why == "address_left"
+    assert words.changes(case.periods[-1].answers)[0].after == "nothing at 192.0.2.21, in two scans"
+
+
+def test_a_new_address_of_the_device_is_the_same_place():
+    moved = host(PC, ports={23: TELNET, 80: WEB})
+    story, case = _case([scan(0, WAS), scan(60, moved)])
+    assert len(case.open[0].places) == 1 and case.returns == 0
+    assert check.plan(case, story.devices[TV_MAC], root=True).target == PC
+    gone = recheck(120, host(PC, ports={80: WEB}), ip=PC, closed=[23, 2323])
+    assert _verdict([scan(0, WAS), gone]).value == "repaired"
+
+
 # --- the life of it --------------------------------------------------------------------------
 def test_it_came_back_and_how_often():
     gone = [recheck(m, ONLY_WEB, closed=[23, 2323]) for m in (60, 180)]
@@ -240,6 +359,35 @@ def test_two_scans_of_two_devices_do_not_answer_for_each_other():
     pc = host(PC, PC_MAC, ports={23: TELNET, 80: WEB})
     runs = [scan(0, WAS, pc), scan(60, ONLY_WEB, pc, not_open={TV: {"23/tcp": "closed"}})]
     assert not _case(runs)[1].open and _case(runs, device=PC_MAC)[1].open
+
+
+def test_a_run_that_is_damaged_or_has_no_time_spoils_nothing():
+    odd = scan(30, WAS)
+    odd["stats"]["network"] = 5
+    timeless = dict(scan(0, WAS), started_at="", run_id="0")
+    runs = [timeless, odd, recheck(60, ONLY_WEB, closed=[23, 2323])]
+    story, case = _case(runs)
+    assert not case.open and words.lasted(case.periods[-1].until.when
+                                          - case.periods[-1].since.when) == "an unknown time"
+    assert words.day(case.periods[-1].since.at) == "an unknown day"
+    # two silent scans count as two only when both say when they were
+    silent = [recheck(m, ONLY_WEB, silent=[23]) for m in (60, 90)]
+    silent[0].update(started_at="")
+    assert _verdict([dict(timeless, run_id=""), *silent]).value == "not_proven"
+
+
+def test_what_the_table_says_is_worked_out_once_for_a_run(monkeypatch):
+    runs = [scan(0, WAS, found=CVES)]
+    table = rules.load()
+    cases.build(runs, table)
+    asked = []
+    known = rules.Rules.action_for
+    monkeypatch.setattr(rules.Rules, "action_for",
+                        lambda self, f: asked.append(f) or known(self, f))
+    story = cases.build(runs, table)
+    assert not asked and len(story.cases) == 3
+    runs.append(scan(60, WAS, found=CVES))
+    assert len(cases.build(runs, table).cases) == 3 and len(asked) == 4
 
 
 def test_a_scan_that_did_not_look_changes_nothing():

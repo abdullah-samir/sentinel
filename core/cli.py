@@ -46,7 +46,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from core import registry
 from core.config import Config, load_env_file
@@ -335,9 +335,9 @@ def cmd_repairs(args) -> int:
         return 2
 
     with _Ending(config) as ending:
-        def scan(run_config, workflow, target, options, run_id) -> int:
+        def scan(run_config, workflow, target, options, run_id, started) -> int:
             run = SimpleNamespace(workflow=workflow, i_am_authorized=False)
-            return _scan(run, run_config, target, options, ending.cause, run_id)
+            return _scan(run, run_config, target, options, ending.cause, run_id, started)
         try:
             code = repairs_cli.run_check(config, args.id, scan)
         except KeyboardInterrupt:
@@ -347,13 +347,15 @@ def cmd_repairs(args) -> int:
 
 
 def _scan(args, config: Config, target: str, options, should_stop,
-          run_id: Optional[str] = None) -> int:
-    """Run it in the appliance's one slot, and say how it ended."""
+          run_id: Optional[str] = None, started: Callable[[], None] = lambda: None) -> int:
+    """Run it in the appliance's one slot, and say how it ended. `started` is called when the
+    slot is taken."""
     from core import readiness
     from core.orchestrator import run_workflow
 
     try:
         with readiness.run_lock(config, args.workflow, target):
+            started()
             store = run_workflow(args.workflow, target, config=config,
                                  authorized=args.i_am_authorized, options=options,
                                  should_stop=should_stop,

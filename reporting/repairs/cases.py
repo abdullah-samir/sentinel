@@ -9,7 +9,8 @@ renews it; for one that does not, ``proof`` says whether the run proves it gone.
 What tells two faults apart is the device, the program or service or setting, and the CVE or
 the check. The port is only where it was seen: some services open another one after each
 restart, and one lasting fault must not look like a new one and a repaired one in every scan.
-A fault that is there on two ports at once has two places, and both must be proven gone.
+A fault that is there on two ports at once, or at two addresses of the device, has two places,
+and both must be proven gone.
 
 Nothing is stored: a deleted run takes its part of the story with it. Pure but for
 :func:`load`, which reads the runs.
@@ -21,6 +22,7 @@ import logging
 import threading
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from core import vantage
@@ -55,6 +57,7 @@ class Place:
     """Where an item was found, with everything the last run said about it there."""
     held: Held
     reports: List[dict]
+    since: int = -1                        # number of the run that found it there first
 
 
 @dataclass
@@ -84,7 +87,6 @@ class Period:
     """From the day something was found to the day it was proven gone."""
     since: Moment
     until: Optional[Moment] = None
-    items: int = 0
     answers: List[Tuple[Item, str, Answer]] = field(default_factory=list)
     came_back: bool = False                # it began with something that had been proven gone
 
@@ -151,8 +153,10 @@ class Device:
     cases: Dict[tuple, Case] = field(default_factory=dict)
     chains: Dict[str, Chain] = field(default_factory=dict)
     alarms: List[dict] = field(default_factory=list)   # of its last scan; nobody can repair them
-    looks: List[Look] = field(default_factory=list)
     old_keys: Set[str] = field(default_factory=set)
+    addresses: List[str] = field(default_factory=list)   # in its last ordinary scan, main one first
+    opened: Set[Port] = field(default_factory=set)       # ports that some scan found open on it
+    escalate: bool = True                  # do attack chains and used holes move its grade?
 
     @property
     def title(self) -> str:
@@ -200,6 +204,7 @@ class Story:
         return fits[0] if len(fits) == 1 else None
 
 
+@lru_cache(maxsize=4096)
 def case_id(device: str, action: str, subject: str) -> str:
     return hashlib.sha256("|".join((device, action, subject)).encode()).hexdigest()[:8]
 
@@ -211,29 +216,6 @@ def port_text(port: Optional[Port]) -> str:
 # --------------------------------------------------------------------------- #
 # one run
 # --------------------------------------------------------------------------- #
-@dataclass
-class _Run:
-    moment: Moment
-    record: RunRecord
-    check: bool
-    sightings: List[Sighting] = field(default_factory=list)
-    keys: Dict[str, str] = field(default_factory=dict)           # address -> device
-    programs: Dict[Tuple[str, Port], str] = field(default_factory=dict)
-    by_cve: Dict[Tuple[str, str], str] = field(default_factory=dict)     # (host, CVE) -> program
-
-
-_RECORDS: Dict[str, RunRecord] = {}         # the digests of the last replay, by run
-
-
-def _record(run: dict) -> RunRecord:
-    """The digest of a run. ``reporting.history`` gives out the same dict as long as the file
-    is the same, so after one more scan only that one has to be digested."""
-    known = _RECORDS.get(str(run.get("run_id")))
-    if known is None or known.run is not run:
-        known = _RECORDS[str(run.get("run_id"))] = RunRecord(run)
-    return known
-
-
 def _program(cpe: str, rules: Rules) -> str:
     """"cpe:/a:maker:product:1.2", "cpe:2.3:a:maker:product:1.2" or the tag's "maker:product"
     as "maker:product", under the one name that the table gives it."""
@@ -243,26 +225,102 @@ def _program(cpe: str, rules: Rules) -> str:
     return rules.program(":".join(names[:2])) if len(names) > 1 and names[1] else ""
 
 
-def _read_programs(run: _Run, rules: Rules) -> None:
-    for f in run.record.findings:
-        program = _program(_tag_value(f, "cpe:"), rules)
-        if program:
-            host = str(f.get("target"))
-            if _service_of(f):
-                run.programs[(host, _service_of(f))] = program
-            run.by_cve.setdefault((host, _tag_value(f, "cve:").upper()), program)
-    for s in run.sightings:
-        for port, rec in run.record.services(s.ip).items():
-            names = [_program(str(c), rules) for c in (*(rec.get("cpes") or ()),
-                                                       rec.get("cpe") or "")]
-            if any(names):
-                run.programs.setdefault((s.ip, port), next(n for n in names if n))
+class _Found(NamedTuple):
+    """A finding that asks for a deed, and what of it stays the same in every replay."""
+    finding: dict
+    action: Action
+    program: str
+    sign: tuple
+    port: Optional[Port]
+    ip: str                                # the address that it names
+    radio: bool                            # it is about a Wi-Fi, not about an address
+    note: bool                             # drawn from another finding (see is_conclusion)
 
 
-def _program_of(f: dict, run: _Run) -> str:
-    host = str(f.get("target"))
-    return (run.by_cve.get((host, _tag_value(f, "cve:").upper()), "") if _tag_value(f, "cve:")
-            else "") or run.programs.get((host, _service_of(f)), "")
+class _Digest:
+    """A run, read once: its record, and what the table says about its findings. That takes
+    most of the time of a replay, and stays the same as long as the file and the table do."""
+
+    def __init__(self, run: dict, rules: Rules) -> None:
+        self.run, self.rules, self.record = run, rules, RunRecord(run)
+
+    @cached_property
+    def programs(self) -> Dict[str, Dict[Port, str]]:
+        """address -> port -> "maker:product" of what answers there."""
+        out: Dict[str, Dict[Port, str]] = {}
+        for f in self.record.findings:
+            program = _program(_tag_value(f, "cpe:"), self.rules)
+            if program and _service_of(f):
+                out.setdefault(str(f.get("target")), {})[_service_of(f)] = program
+        for ip in self.record.hosts:
+            for port, rec in self.record.services(ip).items():
+                names = [_program(str(c), self.rules) for c in (*(rec.get("cpes") or ()),
+                                                                rec.get("cpe") or "")]
+                if any(names):
+                    out.setdefault(ip, {}).setdefault(port, next(n for n in names if n))
+        return out
+
+    @cached_property
+    def todo(self) -> List[_Found]:
+        """The findings that ask for a deed."""
+        by_cve: Dict[Tuple[str, str], str] = {}               # (host, CVE) -> program
+        for f in self.record.findings:
+            program = _program(_tag_value(f, "cpe:"), self.rules)
+            if program:
+                by_cve.setdefault((str(f.get("target")), _tag_value(f, "cve:").upper()), program)
+        out = []
+        for f in self.record.findings:
+            if not (SEVERITY_RANK.get(str(f.get("severity")).lower()) or _is_kev(f)) \
+                    or self.rules.why_left_out(f):
+                continue                                  # (most are notes: the quick test first)
+            host, cve = str(f.get("target")), _tag_value(f, "cve:").upper()
+            program = (by_cve.get((host, cve), "") if cve else "") \
+                or self.programs.get(host, {}).get(_service_of(f), "")
+            radio = finding_class(f) == "wireless"
+            if radio:
+                f = dict(f, _own_wifi=True)
+            action = self.rules.action_for(f)
+            out.append(_Found(f, action, program, _sign(action, f, program), _service_of(f),
+                              clean_ip(f.get("target")), radio, is_conclusion(f)))
+        return out
+
+    @cached_property
+    def conclusions(self) -> Tuple[List[dict], List[dict]]:
+        """Its attack chains and its alarms."""
+        chains: List[dict] = []
+        alarms: List[dict] = []
+        for f in self.record.findings:
+            if SEVERITY_RANK.get(str(f.get("severity")).lower()) and finding_class(f) == "security":
+                if is_chain_finding(f):
+                    chains.append(f)
+                elif self.rules.why_left_out(f) == "events":
+                    alarms.append(f)
+        return chains, alarms
+
+
+_DIGESTS: Dict[str, _Digest] = {}           # of the last replay, by run
+
+
+def _digest(run: dict, rules: Rules) -> _Digest:
+    """``reporting.history`` gives out the same dict as long as the file is the same, so after
+    one more scan only that one has to be read."""
+    known = _DIGESTS.get(str(run.get("run_id")))
+    if known is None or known.run is not run or known.rules is not rules:
+        known = _DIGESTS[str(run.get("run_id"))] = _Digest(run, rules)
+    return known
+
+
+@dataclass
+class _Run:
+    moment: Moment
+    digest: _Digest
+    check: bool
+    sightings: List[Sighting] = field(default_factory=list)
+    keys: Dict[str, str] = field(default_factory=dict)           # address -> device
+
+    @property
+    def record(self) -> RunRecord:
+        return self.digest.record
 
 
 def _sign(action: Action, f: dict, program: str) -> tuple:
@@ -278,12 +336,12 @@ def _sign(action: Action, f: dict, program: str) -> tuple:
             _signature(f) if not kind.startswith("tls-") else "")
 
 
-def _subject(action: Action, f: dict, program: str, kind: str) -> str:
-    if action.per == "software" and updates_by_itself(kind):
-        port = _service_of(f)
-        return program or (f"port {port_text(port)}" if port else "")
-    if action.per == "finding":
-        return "|".join(map(str, (f.get("module"), *_sign(action, f, program))))
+def _subject(found: _Found, kind: str) -> str:
+    """What the thing to do is about, where a device may have several of the kind."""
+    if found.action.per == "software" and updates_by_itself(kind):
+        return found.program or (f"port {port_text(found.port)}" if found.port else "")
+    if found.action.per == "finding":
+        return "|".join(map(str, (found.finding.get("module"), *found.sign)))
     return ""
 
 
@@ -301,21 +359,19 @@ class _Replay:
                                                str(r.get("run_id") or ""))):
             self._read(run)
         self._recognise()
-        for run in self.runs:
-            _read_programs(run, rules)
 
     def _read(self, run: dict) -> None:
         try:
             n = len(self.runs)
             when = moment(run.get("started_at"))
-            record = _record(run)
+            digest = _digest(run, self.rules)
             own = {clean_ip(ip) for ip in vantage.appliance_addresses([run])[0]}
             self.runs.append(_Run(
                 Moment(n, when, str(run.get("started_at") or ""), str(run.get("run_id") or "")),
-                record, run.get("workflow") == CHECK, [
+                digest, run.get("workflow") == CHECK, [
                     Sighting(n, when, clean_ip(ip), clean_mac(a.get("mac")),
                              clean_ip(ip) in own or vantage.is_loopback(ip), a)
-                    for ip, a in record.hosts.items()]))
+                    for ip, a in digest.record.hosts.items()]))
         except Exception as e:  # noqa: BLE001 — one odd file must not empty the page
             log.warning("repairs: skipping run %s (%s)", run.get("run_id"), e)
 
@@ -331,13 +387,22 @@ class _Replay:
                 device.old_keys.add(s.ip)
         for run in reversed(self.runs):                    # the newest news first
             for s in sorted(run.sightings, key=lambda s: main_address_first(s.ip, s.asset)):
-                self._describe(self.devices[run.keys[s.ip]], s, run)
+                try:
+                    self._describe(self.devices[run.keys[s.ip]], s, run)
+                except Exception as e:  # noqa: BLE001 — see _read
+                    log.warning("repairs: what run %s says about a device cannot be read (%s)",
+                                run.moment.run_id, e)
         for device in self.devices.values():
             self._settle_kind(device)
 
     def _describe(self, d: Device, s: Sighting, run: _Run) -> None:
         a = s.asset
         d.last, d.ip = d.last or run.moment, d.ip or s.ip
+        if not run.check and getattr(d, "_listed", run) is run:
+            d._listed = run
+            d.addresses.append(s.ip)
+            if d.ip in d.addresses:                        # (a check asks one of them)
+                d.ip = d.addresses[0]
         d.mac, d.vendor = d.mac or s.mac, d.vendor or str(a.get("vendor") or "")
         names = [a.get("hostname")] + [n.get("name") for n in _rows(
             ((a.get("extra") or {}).get("identity") or {}).get("names"))]
@@ -354,16 +419,18 @@ class _Replay:
     @staticmethod
     def _settle_kind(d: Device) -> None:
         typ, why, sure = getattr(d, "_type", None) or ("", "", "")
-        d.kind = judge(typ, d.vendor, d._ports, mac=d.mac, reasoning=why, confidence=sure,
-                       os_guess=d.system, is_self=d.key == SELF, is_gateway=d._gateway)[0]
+        d.kind = judge(typ, d.vendor, getattr(d, "_ports", None) or [], mac=d.mac, reasoning=why,
+                       confidence=sure, os_guess=d.system, is_self=d.key == SELF,
+                       is_gateway=getattr(d, "_gateway", False))[0]
         if d.key == SELF:
             d.name = "This appliance"
 
     # --- the findings of a run, by device ---------------------------------------------
-    def _owner_of(self, f: dict, run: _Run, wifi) -> str:
+    def _owner_of(self, found: _Found, run: _Run, wifi) -> str:
         """The key of the device that a finding is about; "" for nobody of ours."""
-        if finding_class(f) != "wireless":
-            return run.keys.get(clean_ip(f.get("target")), "")
+        if not found.radio:
+            return run.keys.get(found.ip, "")
+        f = found.finding
         mac = clean_mac(_tag_value(f, "own_device:"))
         if mac:
             return mac if mac in self.devices else ""
@@ -373,25 +440,19 @@ class _Replay:
             self.radios[radio] = host
         return host or self.radios.get(radio) or f"wifi:{radio}"
 
-    def _found(self, run: _Run) -> Dict[str, List[Tuple[Action, str, tuple, dict, str]]]:
-        """device key -> (action, subject, item key, finding, program) of this run."""
-        out: Dict[str, list] = {}
+    def _found(self, run: _Run) -> Dict[str, List[Tuple[str, _Found]]]:
+        """device key -> what this run found on it: (subject of the thing to do, finding)."""
+        out: Dict[str, List[Tuple[str, _Found]]] = {}
         wifi = risk.wifi_owner(run.record.run)
-        for f in run.record.findings:
-            if not SEVERITY_RANK.get(str(f.get("severity")).lower()) or self.rules.why_left_out(f):
-                continue                                  # (most are notes: the quick test first)
-            owner = self._owner_of(f, run, wifi)
+        for found in run.digest.todo:
+            owner = self._owner_of(found, run, wifi)
             if not owner:
                 continue
             if owner not in self.devices:
-                self.devices[owner] = Device(owner, name=_wifi_name(f), kind="access_point",
+                self.devices[owner] = Device(owner, name="Your Wi-Fi", kind="access_point",
                                              last=run.moment)
-            if finding_class(f) == "wireless":
-                f = dict(f, _own_wifi=True)
-            action, program = self.rules.action_for(f), _program_of(f, run)
-            out.setdefault(owner, []).append((
-                action, _subject(action, f, program, self.devices[owner].kind),
-                _sign(action, f, program), f, program))
+            out.setdefault(owner, []).append(
+                (_subject(found, self.devices[owner].kind), found))
         return out
 
     def play(self) -> None:
@@ -412,17 +473,24 @@ class _Replay:
             here = sorted(at.get(key, ()), key=lambda s: main_address_first(s.ip, s.asset))
             if not here and key not in found and not device.cases:
                 continue
-            look = Look(run.record, here[0].ip if here else "", key, here[0].mac if here else "",
-                        run.moment.when, run.moment.number,
-                        found={a.id for a, *_ in found.get(key, ())},
-                        programs={p: name for (ip, p), name in run.programs.items()
-                                  if here and ip == here[0].ip})
-            result = self._begin_check(run, device, look, bool(here)) if run.check else None
-            self._take_in(device, found.get(key, ()), look, run.moment, result)
-            self._ask_about(device, look, run.moment, result, bool(here))
+            looks = self._looks(run, device, here, {f.action.id for _s, f in found.get(key, ())})
+            result = self._begin_check(run, device, looks[0], bool(here)) if run.check else None
+            self._take_in(device, found.get(key, ()), looks, run.moment, result)
+            self._ask_about(device, looks, run.moment, result, bool(here))
             if here and not run.check:
                 device.alarms = alarms.get(key, [])
-                self._conclusions(device, run, look, concluded.get(key, ()))
+                self._conclusions(device, run, looks[0], concluded.get(key, ()))
+
+    @staticmethod
+    def _looks(run: _Run, device: Device, here: List[Sighting], found: Set[str]) -> List[Look]:
+        """The device in this run, at each of its addresses, the main one first."""
+        looks = [Look(run.record, ip, device.key, mac, run.moment.when, run.moment.number,
+                      found=found, programs=run.digest.programs.get(ip, {}),
+                      beside=[s.ip for s in here if s.ip != ip], opened=device.opened)
+                 for ip, mac in [(s.ip, s.mac) for s in here] or [("", "")]]
+        for look in looks:
+            device.opened |= look.open.keys()
+        return looks
 
     def _begin_check(self, run: _Run, device: Device, look: Look, seen: bool) -> CheckResult:
         target = clean_ip(run.record.run.get("target"))
@@ -433,53 +501,64 @@ class _Replay:
         self.checks[(run.moment.run_id, device.key)] = result
         return result
 
-    def _take_in(self, device: Device, found: Iterable[tuple], look: Look, now: Moment,
-                 result: Optional[CheckResult]) -> None:
+    def _take_in(self, device: Device, found: Iterable[Tuple[str, _Found]], looks: List[Look],
+                 now: Moment, result: Optional[CheckResult]) -> None:
         """Renew or open what this run reports."""
-        fresh: Dict[tuple, Dict[str, Place]] = {}
-        notes: List[tuple] = []
+        fresh: Dict[tuple, Dict[tuple, Place]] = {}
+        notes: Dict[tuple, List[_Found]] = {}
         filed = self.filed.setdefault(now.run_id, {})
-        for action, subject, sign, f, program in found:
-            where = (action.id, subject)
-            filed[str(f.get("finding_id") or "")] = case_id(device.key, *where)
-            if is_conclusion(f):
-                notes.append((action, subject, sign, f, program))
-                continue
-            self._place(fresh.setdefault((where, sign), {}), action, f, program, look)
-        for action, subject, sign, f, program in notes:
-            known = fresh.get(((action.id, subject), sign))
-            if known is None:                     # nothing else tells it: it stands for itself
-                self._place(fresh.setdefault(((action.id, subject), sign), {}), action, f,
-                            program, look)
+        for subject, f in found:
+            where = (f.action.id, subject)
+            filed[str(f.finding.get("finding_id") or "")] = case_id(device.key, *where)
+            if f.note:
+                notes.setdefault((where, f.sign), []).append(f)
+            else:
+                self._place(fresh.setdefault((where, f.sign), {}), f, looks)
+        for what in notes.keys() - fresh.keys():      # nothing else tells it: it stands for itself
+            for f in notes[what]:
+                self._place(fresh.setdefault(what, {}), f, looks)
         for (where, sign), places in fresh.items():
             case = device.cases.get(where)
-            action = next(iter(places.values())).held.action
             if case is None:
+                action = next(iter(places.values())).held.action
                 case = device.cases[where] = Case(
                     case_id(device.key, *where), device.key, self.rules.action(action), where[1],
                     old_ids=tuple(case_id(k, *where) for k in sorted(device.old_keys)))
             self._renew(case, sign, places, now)
-            case.items[sign].notes = [f for a, s, g, f, _p in notes if (a.id, s) == where
-                                      and g == sign and f not in case.items[sign].reports()]
+            item = case.items[sign]
+            told = item.reports() if (where, sign) in notes else ()
+            item.notes = [f.finding for f in notes.get((where, sign), ())
+                          if f.finding not in told]
             if result is not None:
                 result.found.add((where, sign))
 
     @staticmethod
-    def _place(places: Dict[str, Place], action: Action, f: dict, program: str,
-               look: Look) -> None:
-        port = _service_of(f)
-        known = places.get(port_text(port))
+    def _place(places: Dict[tuple, Place], f: _Found, looks: List[Look]) -> None:
+        """Put a finding where it belongs: at its port, at the address that it names."""
+        look = next((look for look in looks if look.ip == f.ip), looks[0])
+        known = places.get((f.port, look.ip))
         if known is not None:
-            known.reports.append(f)
+            known.reports.append(f.finding)
             return
-        places[port_text(port)] = Place(Held(f, look, port, program, action=action.id,
-                                             usual_ports=action.usual_ports), [f])
+        places[(f.port, look.ip)] = Place(Held(f.finding, look, f.port, f.program,
+                                               action=f.action.id,
+                                               usual_ports=f.action.usual_ports), [f.finding])
 
     @staticmethod
-    def _renew(case: Case, sign: tuple, places: Dict[str, Place], now: Moment) -> None:
+    def _known_as(item: Item, held: Held) -> List[str]:
+        """The names of this place among those of the item: the same port at the same address,
+        or at the addresses that the device had before it got this one."""
+        same = {t: p.held.seen for t, p in item.places.items() if p.held.port == held.port}
+        here = held.seen
+        return [t for t, seen in same.items() if seen.ip == here.ip] or [
+            t for t, seen in same.items() if seen.ip not in here.beside
+            and here.ip not in seen.beside]
+
+    @classmethod
+    def _renew(cls, case: Case, sign: tuple, places: Dict[tuple, Place], now: Moment) -> None:
         item = case.items.get(sign)
         again = item is not None and not item.open
-        if not case.open:
+        if not any(i.open for i in case.items.values()):
             case.periods.append(Period(now, came_back=again))
         elif again:
             case.periods[-1].came_back = True
@@ -489,26 +568,28 @@ class _Replay:
             item.returns, item.gone = item.returns + 1, None
         item.last = now
         item.sample = next(iter(places.values())).reports[0]
-        for text, place in places.items():
+        for place in places.values():
+            port, known = port_text(place.held.port), cls._known_as(item, place.held)
+            name = known[0] if known else port if port not in item.places \
+                else f"{port} {place.held.seen.ip}"
+            place.since = min((item.places.pop(t).since for t in known), default=now.number)
             place.held.wanders = item.wanders
-            item.places[text] = place
-            item.pending.pop(text, None)
-        case.periods[-1].items = max(case.periods[-1].items, len(case.items) if again else sum(
-            i.open or i.first.number >= case.periods[-1].since.number
-            for i in case.items.values()))
+            item.places[name] = place
+            item.pending.pop(name, None)
 
-    def _ask_about(self, device: Device, look: Look, now: Moment, result: Optional[CheckResult],
-                   seen: bool) -> None:
+    def _ask_about(self, device: Device, looks: List[Look], now: Moment,
+                   result: Optional[CheckResult], seen: bool) -> None:
         """What does this run say about everything it did not report?"""
         for where, case in device.cases.items():
             for sign, item in case.items.items():
                 for text, place in list(item.places.items()):
-                    if place.held.seen.number == look.number:
+                    if place.held.seen.number == now.number:
                         continue                                    # just found there
                     if not seen and not str(place.held.finding.get("type")).startswith(
                             ("wifi_", "open_wifi")):
                         continue
-                    answer = ask(place.held, look, elsewhere=item.last.number == now.number)
+                    answer = ask(place.held, looks, item.last.number == now.number,
+                                 place.reports)
                     if result is not None:
                         result.answers.setdefault((where, sign), {})[text] = answer
                     if answer.value == GONE:
@@ -519,7 +600,8 @@ class _Replay:
         place = item.places.pop(text)
         item.pending[text] = answer
         if item.places:
-            if item.last.number == now.number:        # it is somewhere else in the same run
+            if any(p.since == now.number and p.held.port != place.held.port
+                   for p in item.places.values()):                          # it has moved
                 item.wanders = True
                 for other in item.places.values():
                     other.held.wanders = True
@@ -535,15 +617,11 @@ class _Replay:
     def _not_repairable(self, run: _Run) -> Tuple[Dict[str, list], Dict[str, list]]:
         """The attack chains of a run and its alarms, by device. No deed ends an alarm, but
         both count in the grade of the device."""
-        chains: Dict[str, List[dict]] = {}
-        alarms: Dict[str, List[dict]] = {}
-        for f in run.record.findings:
-            if SEVERITY_RANK.get(str(f.get("severity")).lower()) and finding_class(f) == "security":
-                into = chains if is_chain_finding(f) else alarms if \
-                    self.rules.why_left_out(f) == "events" else None
-                if into is not None:
-                    into.setdefault(run.keys.get(clean_ip(f.get("target")), ""), []).append(f)
-        return chains, alarms
+        out: Tuple[Dict[str, List[dict]], Dict[str, List[dict]]] = {}, {}
+        for into, findings in zip(out, run.digest.conclusions):
+            for f in findings:
+                into.setdefault(run.keys.get(clean_ip(f.get("target")), ""), []).append(f)
+        return out
 
     def _conclusions(self, device: Device, run: _Run, look: Look, chains: Iterable[dict]) -> None:
         for name, chain in list(device.chains.items()):
@@ -568,11 +646,6 @@ class _Replay:
                         for g in item.reports() for f in findings)}
 
 
-def _wifi_name(f: dict) -> str:
-    """The Wi-Fi, where the device behind its radio is not known."""
-    return "Your Wi-Fi"
-
-
 def _whereabouts(d: Device, runs: List[_Run], newest: float) -> str:
     """"away" when a later scan of its network looked and did not find it."""
     if d.key == SELF or d.last is None:
@@ -590,12 +663,14 @@ def _whereabouts(d: Device, runs: List[_Run], newest: float) -> str:
     return "here"
 
 
-def build(runs: Iterable[dict], rules: Optional[Rules] = None, keep: bool = False) -> Story:
+def build(runs: Iterable[dict], rules: Optional[Rules] = None, keep: bool = False,
+          escalate: bool = True) -> Story:
     """The story of all things to do from these runs (any order; none is changed). `keep`: this
-    is only a look at some of them, so what is remembered about the others stays."""
+    is only a look at some of them, so what is remembered about the others stays. `escalate`:
+    the setting that lets attack chains and used holes move a grade (``reporting.risk``)."""
     runs, rules = list(runs), rules or load_rules()
-    for gone in () if keep else _RECORDS.keys() - {str(r.get("run_id")) for r in runs}:
-        _RECORDS.pop(gone, None)
+    for gone in () if keep else _DIGESTS.keys() - {str(r.get("run_id")) for r in runs}:
+        _DIGESTS.pop(gone, None)
     replay = _Replay(runs, rules)
     replay.play()
     ordinary = [r for r in replay.runs if not r.check and r.record.run.get("finished_at")]
@@ -605,11 +680,16 @@ def build(runs: Iterable[dict], rules: Optional[Rules] = None, keep: bool = Fals
         else Counter()
     left.pop("", None)
     end = max((r.moment.when for r in replay.runs), default=0.0)
-    devices = {k: d for k, d in replay.devices.items() if d.cases}
+    # (One with nothing but an alarm has no thing to do, and counts in the grade all the same.)
+    devices = {k: d for k, d in replay.devices.items() if d.cases or d.alarms or d.chains}
     for d in devices.values():
-        d.state = _whereabouts(d, replay.runs, end)
+        d.state, d.escalate = _whereabouts(d, replay.runs, end), escalate
     return Story(devices, replay.checks, left, last_scan.moment if last_scan else None,
                  len(replay.runs), replay.filed, [r.moment for r in replay.runs])
+
+
+def escalates(config) -> bool:
+    return bool(getattr(config, "correlate_risk_escalation", True))
 
 
 _told: Dict[str, Tuple[tuple, Story]] = {}      # results folder -> (its files, the story)
@@ -626,8 +706,9 @@ def load(config, running: str = "") -> Story:
                       if path.stem != running or not running)
         known = _told.get(folder)
         if known is None or known[0] != files:
-            known = (files, build(r for r in history.load_all_runs(config)
-                                  if not running or r.get("run_id") != running))
+            known = (files, build((r for r in history.load_all_runs(config)
+                                   if not running or r.get("run_id") != running),
+                                  escalate=escalates(config)))
             _told.clear()                             # one appliance has one folder
             _told[folder] = known
         return known[1]

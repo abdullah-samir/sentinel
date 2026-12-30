@@ -56,8 +56,8 @@ def show(config, every: bool = False) -> int:
 
 
 def run_check(config, case_id: str, scan: Callable[..., int]) -> int:
-    """Check one thing to do again. `scan`: (config, workflow, target, options, run_id) -> exit
-    status, in the appliance's one slot."""
+    """Check one thing to do again. `scan`: (config, workflow, target, options, run_id,
+    started) -> exit status, in the appliance's one slot; it calls started() when it has it."""
     story = cases.load(config)
     case = story.find(case_id)
     if case is None:
@@ -73,13 +73,16 @@ def run_check(config, case_id: str, scan: Callable[..., int]) -> int:
     print(f"checking: {words.title(case, rules)}, on {board.called(device, names)} "
           f"({plan.target}). It takes {words.about(plan.seconds)}.")
     run_id = make_run_id(plan.workflow, plan.target)
-    try:
-        decisions.note_check(config, case, run_id)
-    except OSError as e:
-        print(f"note: which run checked it could not be stored: {e}", file=sys.stderr)
+
+    def started() -> None:              # not before: a check that may not start proves nothing
+        try:
+            decisions.note_check(config, case, run_id)
+        except OSError as e:
+            print(f"note: which run checked it could not be stored: {e}", file=sys.stderr)
     status = scan(launcher.config_from_options(config, plan.options, plan.target, plan.workflow),
                   plan.workflow, plan.target,
-                  launcher.enrichment_from_options(config, plan.workflow, plan.options), run_id)
+                  launcher.enrichment_from_options(config, plan.workflow, plan.options), run_id,
+                  started)
     if status:
         return status if status > UNKNOWN else UNKNOWN
     story = cases.load(config)

@@ -3,6 +3,7 @@
 front panel say the same. Plain text: whoever shows it escapes it."""
 from __future__ import annotations
 
+import math
 from collections import Counter
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
@@ -11,7 +12,7 @@ from core.baseline import _is_kev
 from core.device_kinds import describe, in_sentence, maker
 from core.device_match import SELF
 from core.identity import clean_text
-from core.schema import SEVERITY_RANK, moment
+from core.schema import NO_TIME, SEVERITY_RANK, moment
 from reporting.repairs import check
 from reporting.repairs.cases import OLD_DAYS, Case, Device, Item, port_text
 from reporting.repairs.proof import Answer
@@ -42,6 +43,8 @@ _GONE = {
     "protected": ("the network is protected with {now}", "It was heard on the air."),
     "rejoined": ("the device is in your network", "Its own hotspot is not needed any more."),
     "moved_on": ("nothing at port {port}", "The service has moved to another port."),
+    "address_left": ("nothing at {was}, in two scans",
+                     "The device answered at another address both times."),
 }
 # Not proven: the reason, and what helps.
 _WHY = {
@@ -61,8 +64,12 @@ _WHY = {
                 "it is closed. Check again in ten minutes or later: a second scan counts.",
     "cve_data": "The software is still the same version ({now}). Only the list of known holes "
                 "has changed since.",
-    "no_version": "The program did not say its version this time, so there is nothing to compare "
-                  "with {was}.",
+    "address": "It was found at {was}, another address of this device, and this scan got no "
+               "answer from there. Check again.",
+    "no_version": "The program did not say its exact version this time, so there is nothing to "
+                  "compare with {was}.",
+    "no_old_version": "The earlier scan did not learn the exact version, so there is nothing to "
+                      "compare {now} with.",
     "no_detail": "Port {port} is still open, and it could not be recognised what answers there.",
     "not_matched": "The version has changed from {was} to {now}, but it was not compared with the "
                    "list of known holes, or that list was shorter than before.",
@@ -110,7 +117,7 @@ def plural(n: int, one: str, many: str = "") -> str:
 def day(at: str, clock: bool = False) -> str:
     """"30 Dec 2026", in the time of the place."""
     when = moment(at)
-    if not when:
+    if when == NO_TIME:
         return "an unknown day"
     said = datetime.fromtimestamp(when)
     return f"{said.day} {said:%b %Y}" + (f", {said:%H:%M}" if clock else "")
@@ -118,6 +125,8 @@ def day(at: str, clock: bool = False) -> str:
 
 def lasted(seconds: float) -> str:
     """How long something was open."""
+    if not math.isfinite(seconds):                 # a scan without a readable time
+        return "an unknown time"
     minutes = max(0, int(seconds // 60))
     if minutes < 60:
         return "less than an hour"
@@ -140,8 +149,9 @@ def _services(case: Case) -> Dict[str, dict]:
     items = case.open or [i for p in case.periods for i, _t, _a in p.answers]
     out: Dict[str, dict] = {}
     for item in items:
-        for text, place in item.places.items():
-            out.setdefault(text, place.held.seen.open.get(place.held.port) or {})
+        for place in item.places.values():
+            out.setdefault(port_text(place.held.port),
+                           place.held.seen.open.get(place.held.port) or {})
     return out
 
 
@@ -197,18 +207,19 @@ def found(case: Case) -> List[dict]:
 
 
 def where(case: Case) -> List[str]:
-    """Which program at which port has the faults: "Lab httpd 2.4.1 at port 80: 14 findings"."""
+    """Which program at which port has the faults: "Lab httpd 2.4.1 at port 80: 14 findings".
+    The address is named where the device has several."""
     count: Counter = Counter()
-    for item in case.open:
-        for text, place in item.places.items():
-            rec = place.held.seen.open.get(place.held.port) or {}
-            name = " ".join(str(rec.get(k) or "") for k in ("product", "version")).strip() \
-                or str(rec.get("service") or "")
-            count[(clean_text(name, 80), text)] += len(place.reports)
-    return [" ".join(p for p in (name or ("A service" if port else "The device"),
-                                 f"at port {port.partition('/')[0]}"
-                                 f"{' (UDP)' if port.endswith('udp') else ''}" if port else "")
-                     if p) + f": {plural(n, 'finding')}" for (name, port), n in count.most_common()]
+    for place in (p for i in case.open for p in i.places.values()):
+        port, seen = place.held.port, place.held.seen
+        rec = seen.open.get(port) or {}
+        name = " ".join(str(rec.get(k) or "") for k in ("product", "version")).strip() \
+            or str(rec.get("service") or "")
+        count[(clean_text(name, 80) or ("A service" if port else "The device"),
+               f"at port {port[0]}{' (UDP)' if port[1] == 'udp' else ''}" if port else "",
+               f"of {seen.ip}" if seen.beside else "")] += len(place.reports)
+    return [f"{' '.join(filter(None, words))}: {plural(n, 'finding')}"
+            for words, n in count.most_common()]
 
 
 def known(device: Device) -> str:

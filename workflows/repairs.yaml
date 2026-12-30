@@ -13,6 +13,7 @@
 #   detail           how its text begins (recon says there what it found on a port)
 #   sign             its script, template or CVE, as core/baseline.py tells findings apart
 #   tag              one of its tags
+#   no_tag           a tag that it must not have
 #
 # An action:
 #   title            what to do; {software} is the outdated program
@@ -65,6 +66,11 @@ software:
     vnc: the screen sharing
     ms-wbt-server: the remote desktop
     ipp: the print service
+  # Where such a service usually is as well. A check looks there too, so that a program that
+  # only moved is not taken for a repaired one (http stands for every web server).
+  ports:
+    http: [80, 443, 8000, 8080, 8443, 8888]
+    ssh: [22, 2222]
 
 actions:
   - id: telnet
@@ -72,7 +78,7 @@ actions:
     per: device
     match:
       - {type: open_service, detail: "Telnet *"}
-      - {type: [cleartext_cred], tag: telnet}
+      - {type: cleartext_cred, tag: telnet, no_tag: "login:outside"}
     wrong: "Telnet lets somebody sign in to this device over the network, and it sends the password without encryption."
     who: "Anybody who is in your network, or gets into it: a guest, or another device that was taken over. They can read the password when you sign in, or try passwords until one fits. Programs that search for open Telnet do this by themselves."
     do:
@@ -112,7 +118,7 @@ actions:
     per: device
     match:
       - {type: open_service, detail: "FTP *"}
-      - {type: [cleartext_cred], tag: ftp}
+      - {type: cleartext_cred, tag: ftp, no_tag: "login:outside"}
     wrong: "FTP hands out files over the network. It sends the password and the files without encryption."
     who: "Anybody in your network can read along when you sign in. If FTP lets people in without a password, they can take the files at once."
     do:
@@ -246,7 +252,7 @@ actions:
     per: device
     match:
       - {type: open_service, detail: "SNMP *"}
-      - {type: snmp_community}
+      - {type: snmp_community, no_tag: "login:outside"}
     wrong: "SNMP tells others about this device, and sometimes changes its settings. Its older versions send their password readable."
     who: "Anybody in your network. The passwords from the factory are known: public and private."
     do:
@@ -305,13 +311,14 @@ actions:
     title: Stop sending passwords without encryption
     per: device
     match:
-      - {type: [cleartext_cred, mail_cred]}
+      - {type: [cleartext_cred, mail_cred, snmp_community]}
     wrong: "A password of yours went through the network readable, while Sentinel was listening."
     who: "Anybody who listens in your network or on the way to the server."
     do:
       any:
         - Change this password now, also in other places where you use the same one.
         - "Open the page with https:// in front. For mail choose \"SSL/TLS\" in the settings of the mail program."
+        - You sent files with FTP or signed in with Telnet? Use SFTP or SSH, if the other side offers it.
     otherwise:
       - Use a password there that you use nowhere else.
     listen_only: "A password can only be heard at the moment when somebody uses it. That none was heard proves nothing, so there is no button to check it."
