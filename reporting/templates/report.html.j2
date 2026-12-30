@@ -21,10 +21,13 @@
     --sans:"InterS", ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
     --mono:"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
     --display:"Space Grotesk", var(--sans);
+    /* the colours of the scan receipt's pictures: eight hues that can be told apart side by side */
+    --rc1:#338CED; --rc2:#E76624; --rc3:#00A888; --rc4:#D28E05; --rc5:#E24D8B; --rc6:#0AAC23; --rc7:#9887EF; --rc8:#EB6263; --rc0:#7E8CA3;
   }
   @media (prefers-color-scheme:light){html.standalone{
     --bg:#F3F5F9; --panel:#FFFFFF; --surface-1:#F7F9FC; --border:#D3DAE6; --border-strong:#A9B5C9;
     --ink:#142033; --muted:#55627A; --cyan:#0B6E8A; --bar:#1976A8; --warn:#A85A00;
+    --rc1:#257DE0; --rc2:#F47230; --rc3:#00B894; --rc4:#F2A600; --rc5:#EE7FAC; --rc6:#008A17; --rc7:#6A4CE2; --rc8:#EC4647; --rc0:#8793A8;
   }}
   *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
   body{margin:0;color:var(--ink);background:var(--bg);font-family:var(--sans);line-height:1.55;font-size:15px}
@@ -117,16 +120,34 @@
   html.js table.sortable th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
   html.js table.sortable th.sortable[data-dir=asc]::after{content:" ▲";color:var(--cyan)}
   html.js table.sortable th.sortable[data-dir=desc]::after{content:" ▼";color:var(--cyan)}
+  .num{text-align:right;font-variant-numeric:tabular-nums} .one{white-space:nowrap}
+  /* the scan receipt: marks in the picture, words and numbers beside it */
+  #receipt .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))} #receipt .kpi.look{border-color:var(--warn)} .kpi.look .n{color:var(--warn)}
+  #receipt .bar{grid-template-columns:minmax(0,1fr) 84px} #receipt .badges{margin-top:8px}
+  .rplot{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;font-size:12px;color:var(--muted)}
+  .rlevels{display:flex;flex-direction:column;justify-content:space-between;text-align:right;line-height:1;font-variant-numeric:tabular-nums}
+  .rdraw{position:relative;height:130px;border-bottom:1px solid var(--border-strong)}
+  .rdraw i{position:absolute;left:0;right:0;top:0;border-top:1px solid var(--border)} .rdraw i.half{top:50%}
+  .rdraw svg{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+  .rticks{grid-column:2;position:relative;height:16px;line-height:1.3} .rticks span{position:absolute;left:0;white-space:nowrap}
+  .rticks .mid{transform:translateX(-50%)} .rticks .end{left:auto}
+  .rplot.two .rdraw{height:64px;border:0} .rplot.two .rlevels{justify-content:space-around;text-align:left}
+  .rsilent p{margin:2px 0 8px} .rkey{flex:none;width:11px;min-width:11px;height:11px;border-radius:3px}
+  .rc0{fill:var(--rc0);background:var(--rc0)} .rc1{fill:var(--rc1);background:var(--rc1)} .rc2{fill:var(--rc2);background:var(--rc2)}
+  .rc3{fill:var(--rc3);background:var(--rc3)} .rc4{fill:var(--rc4);background:var(--rc4)} .rc5{fill:var(--rc5);background:var(--rc5)}
+  .rc6{fill:var(--rc6);background:var(--rc6)} .rc7{fill:var(--rc7);background:var(--rc7)} .rc8{fill:var(--rc8);background:var(--rc8)}
+  .rcl{fill:var(--border-strong)} .rcq{fill:var(--warn);fill-opacity:.16}
   .filtered{display:none !important}
   .print-only{display:none}
   footer{margin-top:34px;border-top:1px solid var(--border);padding-top:14px;color:var(--muted);font-size:12px}
   footer .formula{margin-top:6px}
   @media (max-width:720px){.hero{grid-template-columns:1fr}.meta{grid-template-columns:1fr}
-    header.top .rid{max-width:50%} th,td{padding:6px}}
+    header.top .rid{max-width:50%} th,td{padding:6px} .rticks .far{display:none} #receipt .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
   @media print{
     @page{margin:14mm}
     :root{--bg:#FFFFFF; --panel:#FFFFFF; --surface-1:#F7F9FC; --border:#D3DAE6; --border-strong:#A9B5C9;
-    --ink:#142033; --muted:#55627A; --cyan:#0B6E8A; --bar:#1976A8; --warn:#A85A00;}
+    --ink:#142033; --muted:#55627A; --cyan:#0B6E8A; --bar:#1976A8; --warn:#A85A00;
+    --rc1:#257DE0; --rc2:#F47230; --rc3:#00B894; --rc4:#F2A600; --rc5:#EE7FAC; --rc6:#008A17; --rc7:#6A4CE2; --rc8:#EC4647; --rc0:#8793A8;}
     body{-webkit-print-color-adjust:exact;print-color-adjust:exact;font-size:12px}
     .wrap{max-width:none;padding:0}
     .controls,.noprint,.card>.hh::before{display:none !important}
@@ -134,7 +155,9 @@
     details::details-content{display:block;content-visibility:visible}    /* paper opens nothing */
     pre{max-height:none !important;overflow:visible !important}
     .scroll{overflow:visible}
-    .finding,tr,.kpi,.gap{break-inside:avoid;page-break-inside:avoid}
+    .finding,tr,.kpi,.gap,.rsilent,.rplot{break-inside:avoid;page-break-inside:avoid}
+    #receipt .cols{display:block} #receipt .bar{break-inside:avoid} #receipt .rsilent{margin-bottom:12px}
+    #receipt .badge{white-space:nowrap}
     h2,h3{break-after:avoid;page-break-after:avoid}
   }
 </style>
@@ -262,6 +285,10 @@
     <h3>Radio</h3>
     <p{% if not exec_summary.radio.warn %} class="muted"{% endif %}>{{ exec_summary.radio.text }} <a class="noprint" href="#radio">Section Radio</a></p>
     {% endif %}
+    {% if receipt and receipt.state != 'none' %}
+    <h3>What the scan sent</h3>
+    <p{% if not receipt.warn %} class="muted"{% endif %}>{{ receipt.lead }} <a class="noprint" href="#receipt">Scan receipt</a></p>
+    {% endif %}
     {% if exec_summary.has_changes %}
     <h3>Changes since last run</h3>
     <p class="muted">{{ exec_summary.change_text }}</p>
@@ -273,6 +300,10 @@
 
   {% if coverage.present %}
   {% include '_coverage.html.j2' %}
+  {% endif %}
+
+  {% if receipt %}
+  {% include '_receipt.html.j2' %}
   {% endif %}
 
   <!-- Per-host risk strip, in address order -->

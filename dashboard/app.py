@@ -103,7 +103,7 @@ from reporting import risk, report_engine
 
 _EVENT_TOPICS = ("run.start", "step.start", "step.done", "step.skip",
                  "step.refuse", "run.done", "trigger_queued", "trigger_skipped",
-                 "trigger_done")
+                 "trigger_done", "receipt")
 
 SESSION_MAX_AGE = 12 * 3600        # the cookie; the signed token expires with it
 LIVE_TICK_SECONDS = 3.0            # counters on the live stream

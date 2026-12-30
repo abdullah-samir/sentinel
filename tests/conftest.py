@@ -102,6 +102,13 @@ def _no_processes_of_the_machine(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_witness_of_this_machine(monkeypatch):
+    """A scan of a test must not be counted by the witness of the machine it runs on. (In the
+    environment, so that it also holds for programs that a test starts.)"""
+    monkeypatch.setenv("SENTINEL_WITNESS_SOCKET", "/proc/none/witness.sock")
+
+
+@pytest.fixture(autouse=True)
 def _no_update_of_this_machine(monkeypatch):
     """Whether this machine can update its tools as root, or does so just now, is not for a
     test to depend on either."""

@@ -265,3 +265,51 @@ def test_overview_empty_state_not_broken_by_sort(tmp_path):
     login(c)
     r = c.get("/?sort=hosts&dir=desc")
     assert r.status_code == 200 and "No scans yet" in r.text
+
+
+# --- what the scan has sent so far (the event "receipt") --------------------
+SENT = {"run_id": "run-active-1", "at": "2026-12-01T09:00:02+00:00", "state": "ok",
+        "packets": 12345, "devices": 18, "now": 210, "busiest": 406, "outside": 0, "lookups": 2}
+
+
+def test_the_receipt_counts_along_without_a_line_in_the_console():
+    live = LiveRun("r", "quick_recon", "192.0.2.0/24")
+    heard = []
+
+    class Loop:
+        def call_soon_threadsafe(self, put, item):
+            put(item)
+
+    class Queue:
+        put_nowait = heard.append
+
+    live.add_listener(Loop(), Queue())
+    assert live.progress()["receipt"] is None              # no witness: the page shows nothing
+    live.on_event("receipt", SENT)
+    event, data = heard[-1]
+    assert event == "receipt" and data["fresh"] and (data["packets"], data["now"]) == (12345, 210)
+    assert live.snapshot()["receipt"]["outside"] == 0 and live.snapshot()["log"] == []
+    live._sent_at -= 60                                    # the witness has gone quiet
+    assert not live.progress()["receipt"]["fresh"]
+    live.on_event("receipt", {**SENT, "packets": "<b>", "devices": -1, "state": "?"})
+    assert (live.progress()["receipt"]["packets"], live.progress()["receipt"]["state"]) == (0, "ok")
+    live.on_event("receipt", None)                         # nonsense is no error
+    live.on_event("receipt", {"packets": [1]})
+    live.finalize()
+    assert not live.progress()["receipt"]["fresh"]
+
+
+def test_the_live_page_has_the_strip(tmp_path):
+    _, _, app = make_env(tmp_path)
+    _seed_active_live(app).on_event("receipt", {**SENT, "outside": 31})
+    client = TestClient(app)
+    login(client)
+    page = client.get("/run/run-active-1/live").text
+    assert '<div id="sent"' in page and "went somewhere else" in page
+    snap = json.loads(re.search(r'id="snap">(.*?)</script>', page, re.S).group(1))
+    assert snap["receipt"]["outside"] == 31
+
+
+def test_the_dashboard_listens_to_the_receipt():
+    from dashboard import app as app_mod
+    assert "receipt" in app_mod._EVENT_TOPICS

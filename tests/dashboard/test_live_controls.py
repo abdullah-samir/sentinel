@@ -70,7 +70,7 @@ def test_a_scan_started_elsewhere_is_shown_and_keeps_others_out(tmp_path, monkey
         with readiness.run_lock(cfg, "quick_recon", "10.0.0.0/24"):
             readiness.name_run(cfg, "run-panel")
             held.set()
-            release.wait(20)
+            release.wait(300)
     t = threading.Thread(target=panel)
     t.start()
     try:

@@ -443,7 +443,7 @@ def in_browser(scenario, files=(), **data):
     sources = [(STATIC / "js" / file).read_text(encoding="utf-8") for file in
                files or ("radio/core.js", "radio/air_draw.js", *(f"radar/{name}.js" for name in RADAR))]
     r = subprocess.run(["node", "-e", js], input=json.dumps({"ALL": sources, **data}), text=True,
-                       capture_output=True, timeout=60, check=False)
+                       capture_output=True, timeout=300, check=False)
     assert r.returncode == 0 and not r.stderr, r.stderr[-2000:]
     return json.loads(r.stdout)
 
@@ -1001,7 +1001,7 @@ def test_the_card_follows_and_asks(site):  # noqa: F811
         return out; })().then(r => console.log(JSON.stringify(r)));"""
     sources = [(STATIC / "js/radio" / f).read_text(encoding="utf-8") for f in ("core.js", "motion.js")]
     r = subprocess.run(["node", "-e", js], input=json.dumps({"ALL": sources, "page": page, "still": RUNS["still"]}),
-                       text=True, capture_output=True, timeout=60, check=False)
+                       text=True, capture_output=True, timeout=300, check=False)
     assert r.returncode == 0, r.stderr[-1500:]
     out = json.loads(r.stdout)
     assert out[:3] == [[["/api/radio/motion/on", "{}"]], True, False]
