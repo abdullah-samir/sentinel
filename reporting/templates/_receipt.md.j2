@@ -1,0 +1,92 @@
+{# The scan receipt (reporting.receipt.view) as Markdown. As in report.md.j2: every text from
+   the record goes through mdsan or mdcode, and no line ends with a block tag. #}
+{% if receipt.state == 'none' %}
+_{{ receipt.lead | mdsan }}_
+
+{% else %}
+## Scan receipt
+
+{{ receipt.lead | mdsan }}
+
+{% for w in receipt.warnings %}
+> {{ w | mdsan }}
+
+{% endfor %}
+| | | |
+|---|---:|---|
+{% for n in receipt.numbers %}
+| {{ n.label }} | {{ n.n }} | {{ n.note | mdsan }} |
+{% endfor %}
+
+{% if receipt.span %}
+{{ receipt.span }}
+
+{% endif %}
+{% for title, rows in (('Where the packets went', receipt.where), ('What they were', receipt.kinds), ('Which program sent them', receipt.programs), ('Which step sent them', receipt.picture.legend if receipt.picture else [])) if rows %}
+| {{ title }} | Packets |
+|---|---:|
+{% for b in rows %}
+| {{ b.label | mdsan }} | {{ b.n }} |
+{% endfor %}
+
+{% endfor %}
+{% if receipt.devices %}
+| Device | Name | Packets | In its fastest second | Packets back | Last answer | Not for the scan |
+|---|---|---:|---:|---:|---|---:|
+{% for d in receipt.devices.rows %}
+| {{ d.ip }} | {{ d.name | mdsan or '—' }} | {{ d.packets }} | {{ d.busiest }} | {{ d.heard }} | {{ d.last or '—' }} | {{ d.others }} |
+{% endfor %}
+
+{% if receipt.devices.more %}
+{{ receipt.devices.more }}
+
+{% endif %}
+{% endif %}
+{% if receipt.silent %}
+**Devices that fell silent**
+
+{% for s in receipt.silent %}
+- {{ s.ip }}{{ (' (' ~ (s.name | mdsan) ~ ')') if s.name else '' }}: {{ s.text }}
+{% endfor %}
+{% if receipt.silent_more %}
+- and {{ receipt.silent_more }} more
+{% endif %}
+
+{{ receipt.no_blame }}
+
+{% endif %}
+{% if receipt.outside %}
+**{{ receipt.outside.title }}**
+
+{% if receipt.outside.rows %}
+| Address | Port | Packets | What it was | Sent by | First at | Why |
+|---|---|---:|---|---|---|---|
+{% for o in receipt.outside.rows %}
+| {{ o.address }} | {{ o.port or '—' }} | {{ o.packets }} | {{ o.what }} | {{ o.by | mdsan or '—' }} | {{ o.first or '—' }} | {{ o.why }} |
+{% endfor %}
+
+{% endif %}
+{% if receipt.outside.more or receipt.outside.note %}
+{{ (receipt.outside.more ~ ' ' ~ receipt.outside.note) | trim }}
+
+{% endif %}
+{% endif %}
+{% if receipt.own %}
+**{{ receipt.own.title }}**
+
+| What for | Packets | Data |
+|---|---:|---:|
+{% for o in receipt.own.rows %}
+| {{ o.label | mdsan }} | {{ o.packets }} | {{ o.data }} |
+{% endfor %}
+
+{{ receipt.own.note }}
+
+{% endif %}
+{{ receipt.counted }}
+
+{% for c in receipt.check %}
+- {{ c.text | mdsan }}
+{% endfor %}
+
+{% endif %}

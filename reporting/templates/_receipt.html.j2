@@ -1,0 +1,121 @@
+{# "Scan receipt": what this scan has sent, counted by a witness beside it.
+   `receipt` comes from reporting.receipt.view; only its pictures are ready-made HTML. #}
+{% import '_macros.html.j2' as m with context %}
+{% if receipt.state == 'none' %}
+<p class="muted sec" id="receipt">{{ receipt.lead }}</p>
+{% else %}
+<section class="panel sec" id="receipt">
+  <h2>Scan receipt</h2>
+  <p class="lead">{{ receipt.lead }}</p>
+  {% for w in receipt.warnings %}<div class="gap warn">{{ w }}</div>{% endfor %}
+  <div class="kpis">
+    {% for n in receipt.numbers %}
+    <div class="kpi{{ ' look' if n.warn else '' }}"><div class="n">{{ n.n }}</div><div class="l">{{ n.label }}</div>{% if n.note %}<div class="l">{{ n.note }}</div>{% endif %}
+      {%- if n.warn %}<a class="noprint small" href="#receipt-outside">Where to</a>{% endif %}</div>
+    {% endfor %}
+  </div>
+
+  {% if receipt.picture %}
+  {% set p = receipt.picture %}
+  <h3>Packets a second</h3>
+  <div class="rplot">
+    <div class="rlevels">{% for l in p.levels %}<span>{{ l }}</span>{% endfor %}</div>
+    <div class="rdraw"><i></i><i class="half"></i>{{ p.svg | safe }}</div>
+    <div class="rticks">{% for t in p.ticks %}<span{% if t.pct %} class="mid"{% endif %} style="left:{{ t.pct }}%">{{ t.text }}</span>{% endfor %}</div>
+  </div>
+  <div class="badges">
+    {% for l in p.legend %}<span class="badge"><span class="rkey rc{{ l.ink }}"></span>{{ l.label }} <span class="muted">{{ l.n }}</span></span>{% endfor %}
+  </div>
+  <p class="muted small">{{ receipt.span }} {{ p.average }}{% if p.quiet %} Without a packet: {{ p.quiet | join(', ') }}.{% endif %}</p>
+  {% elif receipt.span %}
+  <p class="muted small">{{ receipt.span }}</p>
+  {% endif %}
+
+  {% if receipt.where %}
+  <details class="more">
+    <summary>Where the packets went, and what they were</summary>
+    <div class="cols">
+      <div><h3>To whom</h3>{{ m.bars(receipt.where) }}</div>
+      {% if receipt.kinds %}<div><h3>What they were</h3>{{ m.bars(receipt.kinds) }}</div>{% endif %}
+      {% if receipt.programs %}<div><h3>Which program sent them</h3>{{ m.bars(receipt.programs) }}</div>{% endif %}
+    </div>
+    {% if receipt.lookups %}<p class="muted">{{ receipt.lookups }}</p>{% endif %}
+  </details>
+  {% endif %}
+
+  {% if receipt.devices %}
+  <details class="more">
+    <summary>{{ receipt.devices.title }}</summary>
+    <div class="scroll"><table class="sortable">
+      <thead><tr><th class="sortable" data-type="num">Device</th><th class="sortable num" data-type="num">Packets</th>
+        <th class="sortable num" data-type="num">In its fastest second</th><th class="sortable num" data-type="num">Packets back</th><th>Last answer</th>
+        {%- if receipt.devices.others %}<th class="sortable num" data-type="num">Not for the scan</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for d in receipt.devices.rows %}
+        <tr><td data-num="{{ loop.index }}"><span class="mono one">{{ d.ip }}</span>{% if d.name %} {{ d.name }}{% endif %}{% if d.silent %} <span class="pill one">fell silent</span>{% endif %}</td>
+          <td class="num" data-num="{{ d.packets }}">{{ '{:,}'.format(d.packets) }}</td>
+          <td class="num" data-num="{{ d.busiest }}">{{ '{:,}'.format(d.busiest) }}{% if d.when %} <span class="muted one"{% if d.by %} title="{{ d.by }}"{% endif %}>at {{ d.when }}</span>{% endif %}</td>
+          <td class="num" data-num="{{ d.heard }}">{{ '{:,}'.format(d.heard) }}</td><td>{{ d.last or '—' }}</td>
+          {%- if receipt.devices.others %}<td class="num" data-num="{{ d.others }}">{{ '{:,}'.format(d.others) }}</td>{% endif %}</tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% if receipt.devices.more %}<p class="muted">{{ receipt.devices.more }}</p>{% endif %}
+  </details>
+  {% endif %}
+
+  {% if receipt.silent %}
+  <h3>{{ receipt.silent | length }} device{{ '' if receipt.silent | length == 1 else 's' }} fell silent</h3>
+  <div class="cols">
+    {% for s in receipt.silent %}
+    <div class="rsilent">
+      <div><strong class="mono">{{ s.ip }}</strong>{% if s.name %} {{ s.name }}{% endif %}</div>
+      <p class="small">{{ s.text }}{% if s.picture %} {{ s.picture.cut }}{% endif %}</p>
+      {% if s.picture %}
+      <div class="rplot two">
+        <div class="rlevels"><span>Asked</span><span>Answered</span></div>
+        <div class="rdraw">{{ s.picture.svg | safe }}</div>
+        <div class="rticks">{% if s.picture.zero > 25 and s.picture.from %}<span class="far">{{ s.picture.from }}</span>{% endif %}<span style="left:{{ s.picture.zero }}%">silent</span>
+          {%- if s.picture.back is not none and s.picture.back > s.picture.zero + 20 %}<span class="end" style="right:{{ 100 - s.picture.back }}%">back</span>{% endif %}</div>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if receipt.silent_more %}<p class="muted">{{ receipt.silent_more }} more fell silent, see the table of the devices.</p>{% endif %}
+  <p class="muted small">{{ receipt.no_blame }}</p>
+  {% endif %}
+
+  {% if receipt.outside %}
+  <h3 id="receipt-outside">{{ receipt.outside.title }}</h3>
+  {% if receipt.outside.rows %}
+  <div class="scroll"><table>
+    <thead><tr><th>Address</th><th>Port</th><th class="num">Packets</th><th>What it was</th><th>Sent by</th><th>First at</th><th>Why</th></tr></thead>
+    <tbody>
+      {% for o in receipt.outside.rows %}
+      <tr><td class="mono one">{{ o.address }}</td><td class="mono">{{ o.port or '—' }}</td><td class="num">{{ '{:,}'.format(o.packets) }}</td><td>{{ o.what }}</td>
+        <td>{{ o.by or '—' }}</td><td>{{ o.first or '—' }}</td><td>{{ o.why }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted">Where they went is not in the record.</p>{% endif %}
+  {% if receipt.outside.more %}<p class="muted">{{ receipt.outside.more }}</p>{% endif %}
+  {% if receipt.outside.note %}<p class="muted small">{{ receipt.outside.note }}</p>{% endif %}
+  {% endif %}
+
+  {% if receipt.own %}
+  <details class="more">
+    <summary>{{ receipt.own.title }}</summary>
+    <p class="muted">{{ receipt.own.note }}</p>
+    <div class="scroll"><table>
+      <thead><tr><th>What for</th><th class="num">Packets</th><th class="num">Data</th></tr></thead>
+      <tbody>{% for o in receipt.own.rows %}<tr><td>{{ o.label }}</td><td class="num">{{ '{:,}'.format(o.packets) }}</td><td class="num one">{{ o.data }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+  {% endif %}
+
+  <h3>Is this count right?</h3>
+  {% for c in receipt.check if c.warn %}<div class="gap warn">{{ c.text }}</div>{% endfor %}
+  <p class="muted small">{{ receipt.counted }}{% for c in receipt.check if not c.warn %} {{ c.text }}{% endfor %}</p>
+</section>
+{% endif %}
