@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, List
@@ -23,6 +25,7 @@ from home import (BOOK_AT, EAR, EAR_IP, ROUTER_IP, Box, Ear, chip, flash, invent
 OUT = Path(os.environ.get("EAR_BENCH") or Path.home() / ".cache/ear-bench")
 #: The programs: the ear's own, and the next ones that the box could send.
 KINDS = {"one": [], "two": ["-DEAR_PROGRAM=2", "-DEAR_TRIAL_MS=40000"]}
+DOGS = [f"-Wl,--wrap=esp_task_wdt_impl_timer_{what}" for what in ("feed", "reconfigure")]
 SCENES: Dict[str, Callable[[], None]] = {}
 
 
@@ -45,7 +48,7 @@ def build() -> None:
             continue
         print(f"builds {name}", flush=True)
         done = subprocess.run([str(EAR / "build.sh"), str(OUT / name),
-                               str(EAR / "test/emulator/wifi.cpp"), *flags], env=env,
+                               str(EAR / "test/emulator/wifi.cpp"), *DOGS, *flags], env=env,
                               capture_output=True, text=True)
         if done.returncode:
             raise SystemExit((done.stdout + done.stderr)[-3000:])
@@ -55,8 +58,20 @@ FRAMES = recording()
 TAPE = invented.tape.tape(FRAMES)
 
 
-def board(name: str = "one", sector: bytes = b"", box: bool = True) -> Ear:
-    return Ear(bytes(flash(OUT / name, sector or settings(), TAPE)), Box() if box else None)
+def board(sector: bytes = b"") -> Ear:
+    return Ear(bytes(flash(OUT / "one", sector or settings(), TAPE)), Box())
+
+
+def board_with_two() -> Ear:
+    """As an update leaves it (the scene of that name shows it): program 2 lies in the second place,
+    and the boot program shall try it."""
+    image = flash(OUT / "one", settings(), TAPE)
+    new = (OUT / "two/ear.bin").read_bytes()
+    image[0x190000:0x190000 + len(new)] = new
+    number, fresh = struct.pack("<I", 2), 0
+    image[0xF000:0xF020] = number + b"\xff" * 20 + struct.pack(
+        "<II", fresh, zlib.crc32(number, 0xFFFFFFFF))
+    return Ear(bytes(image), Box())
 
 
 def true_waves(ear: Ear, since: int = 0, by_air: bool = True) -> List[outpost.Wave]:
@@ -81,6 +96,13 @@ def notes(ear: Ear) -> List[tuple]:
                         number(n[14:16], "little"), n[56], number(n[20:24], "little"),
                         number(n[24:28], "little"), n[48:56].rstrip(b"\0")))
     return out
+
+
+def restarts(ear: Ear) -> List[str]:
+    """Why it began, but for "alone": on a busy Pi the invented air can pause for more than three
+    seconds, and then the ear does what it should."""
+    began = [line["say"].split()[1] for line in ear.lines if line["say"].startswith("began")]
+    return [reason for reason in began if reason != "alone"]
 
 
 # --------------------------------------------------------------------------- #
@@ -150,8 +172,8 @@ def the_access_point_goes_and_comes() -> None:
         ear.order("away 0")
         ear.turn(20)
         ear.talks()
-        assert ear.says("began") == 1
-        say("it came back without a restart; refused", ear.says("refused"), "times")
+        assert restarts(ear) == ["power"], "no fall, no hang"
+        say("it is there again; refused", ear.says("refused"), "times, began", ear.says("began"))
 
 
 @scene
@@ -179,33 +201,32 @@ def falls() -> None:
         ear.talks()
         starts = 1
         for what, reason in (("fault", "fell"), ("abort", "fell"), ("wifi", "hung"),
-                             ("dark", "hung"), ("both", "hung")):
+                             ("dark", "hung"), ("stuck", "hung")):
             true_waves(ear)
             ear.waves.clear()
             ear.order(f"worst {what}")
-            if what == "both":                 # and then our own task goes into the trap as well
-                ear.turn(2)
-                ear.order("silent 1")
             starts += 1
-            assert ear.turn(90, lambda: ear.says("began") == starts), what
+            assert ear.turn(90, lambda: len(restarts(ear)) == starts), what
             ear.waves.clear()
             ear.talks()
             state = ear.states()[-1]
-            assert outpost.REASONS[state.reason] == reason and state.starts == starts, state
-            before, *_, last = [line["ms"] for line in ear.lines[-5:]]
-            say(f"{what}: {reason}, note {notes(ear)[-1]}, waves {last} ms after the restart")
+            assert restarts(ear)[-1] == reason and state.starts == ear.says("began"), state
+            first, *_, last = [line["ms"] for line in ear.lines[-5:]]
+            say(f"{what}: {reason}, note {notes(ear)[-1]}, waves {last - first} ms after its "
+                "first word")
 
 
 @scene
 def update() -> None:
-    """A new program over a bad way, its trial, and that it stays after a power cut."""
+    """A new program over a bad way, its trial, and that it stays after a power cut. Half a megabyte
+    through the emulator's serial line takes five to ten minutes on a busy Pi."""
     new = (OUT / "two/ear.bin").read_bytes()
     with board() as ear:
         ear.talks()
         ear.update = (outpost.Update(2, len(new), 1024, hashlib.sha256(new).digest()), new)
         ear.lose = .02
         began = time.monotonic()
-        assert ear.turn(230, lambda: ear.says("began update")), ear.got[-3:]
+        assert ear.turn(1200, lambda: ear.says("began update")), ear.got[-3:]
         gives = sum(g.head.kind == outpost.GIVE for g in ear.got)
         say(f"{len(new)} bytes in {time.monotonic() - began:.0f} s, asked {gives} times")
         ear.lose = 0
@@ -222,40 +243,31 @@ def update() -> None:
         say("program 2 stays:", notes(ear))
 
 
-def _with_two(ear: Ear) -> None:
-    new = (OUT / "two/ear.bin").read_bytes()
-    ear.talks()
-    ear.update = (outpost.Update(2, len(new), 1024, hashlib.sha256(new).digest()), new)
-    assert ear.turn(230, lambda: ear.says("began update"))
-
-
 @scene
 def back_after_silence() -> None:
     """A new program that does not find the box goes, and the old one is there again."""
-    with board() as ear:
+    with board_with_two() as ear:
         def on(line: dict) -> None:
             ear.answers = line["program"] == 1
         ear.on_line = on
-        _with_two(ear)
-        ear.update = None
-        assert ear.turn(150, lambda: ear.lines[-1]["program"] == 1)
+        assert ear.turn(60, lambda: ear.says("joined")) and ear.lines[-1]["program"] == 2
+        assert ear.turn(200, lambda: ear.lines[-1]["program"] == 1)
         ear.waves.clear()
         ear.talks()
         state = ear.states()[-1]
         assert (state.program, state.slot, outpost.REASONS[state.reason]) == (1, 0, "update")
         say(notes(ear))
+        assert [n[3] for n in notes(ear)] == [2, 1]
 
 
 @scene
 def back_after_falls() -> None:
     """A new program that falls gets two more tries; a power cut is no fall."""
-    with board() as ear:
+    with board_with_two() as ear:
         def on(line: dict) -> None:
             if line["program"] == 2 and line["say"] == "joined":
                 ear.order("worst abort")
         ear.on_line = on
-        _with_two(ear)
-        ear.update = None
         assert ear.turn(120, lambda: ear.says("began fell") == 1)
         ear.stop()
         ear.start()
@@ -276,8 +288,8 @@ def power_cut_while_it_writes() -> None:
         ear.update = (outpost.Update(2, len(new), 1024, hashlib.sha256(new).digest()), new)
         for k in range(3):
             n = len(ear.got)
-            assert ear.turn(60, lambda: sum(
-                g.head.kind == outpost.GIVE for g in ear.got[n:]) > 12)
+            assert ear.turn(150, lambda: len({
+                g.says.first for g in ear.got[n:] if g.head.kind == outpost.GIVE}) > 2)
             ear.stop()
             ear.start()
             assert ear.turn(60, lambda: ear.says("began power") == k + 2)
@@ -286,7 +298,7 @@ def power_cut_while_it_writes() -> None:
         junk = bytes(20_000)
         ear.update = (outpost.Update(3, len(junk), 1024, hashlib.sha256(junk).digest()), junk)
         ear.turn(40)
-        assert ear.says("began") == 4
+        assert restarts(ear) == 4 * ["power"], ear.lines
         ear.waves.clear()
         ear.talks()
         assert ear.states()[-1].program == 1
@@ -347,7 +359,7 @@ def _flooded(seconds: float, rates=(1000, 3000, 6000, 12000)) -> None:
                     f"{len(sent) / took:.0f} waves/s sent; free {after[5]} bytes, least "
                     f"{after[6]}, largest piece {after[7]}; lost {state.lost}")
             ear.got[:-5], ear.waves[:-1] = [], []
-        assert ear.says("began") == 1, ear.lines[-5:]
+        assert restarts(ear) == ["power"], ear.lines[-5:]
         ear.order("rate 0")
         ear.turn(5)
         ear.waves.clear()

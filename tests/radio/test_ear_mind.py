@@ -464,6 +464,20 @@ def test_a_new_program_over_a_bad_way(ear):
     assert ear.do("slot", 60_000) == ["slot " + hashlib.sha256(new.data).hexdigest()]
 
 
+def test_it_asks_more_patiently_when_nothing_comes(ear):
+    """On a slow way an answer may only be late: to ask ever again would make it slower still."""
+    _ready(ear)
+    new = _Program(60_000)
+    ear.hear(ear.box.says(outpost.UPDATE, new.update()))
+    ear.run(20, step=20)
+    asked = [g.ms for g in ear.opened() if g.head.kind == GIVE]
+    waits = [b - a for a, b in zip(asked, asked[1:])]
+    assert waits == sorted(waits) and waits[0] <= 320 and 5000 <= waits[-1] <= 5020
+    assert len(asked) < 10
+    _give(ear, new, 20)
+    assert "start_other" in ear.has_done()
+
+
 @pytest.mark.parametrize("fault", ["rot", "wipe", "write", "other"])
 def test_a_damaged_program_never_starts(ear, fault):
     _ready(ear)

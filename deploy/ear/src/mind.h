@@ -197,7 +197,9 @@ class Pool {
 // program that runs now simply runs again.
 class Fetch {
  public:
-  static constexpr uint32_t AGAIN_MS = 300, GIVE_UP_MS = 60000;
+  // A piece that does not come is asked for again. On a slow way the answer may only be late: then
+  // to ask more often would only make it slower, so the patience grows with each vain question.
+  static constexpr uint32_t AGAIN_MS = 300, AGAIN_MOST_MS = 5000, GIVE_UP_MS = 60000;
   bool busy() const { return what.size != 0; }
   const Update& wanted() const { return what; }
 
@@ -209,6 +211,7 @@ class Fetch {
     what = u;
     done = wiped = checked = 0;
     here = 0;
+    again_ms = AGAIN_MS;
     sum.begin();
     asked = false;
     moved_ms = now;
@@ -221,7 +224,7 @@ class Fetch {
     if (p.index < first || k >= pieces() || p.bytes != length(k) || here >> k & 1) return true;
     memcpy(room_ + k * what.piece, p.data, static_cast<size_t>(p.bytes));
     here |= 1u << k;
-    moved_ms = now;
+    moved_ms = asked_ms = now;
     if (here != (1u << pieces()) - 1) return true;
     const uint32_t n = std::min<uint32_t>(GIVE_MAX * what.piece, what.size - done);
     while (wiped < done + n) {
@@ -232,12 +235,14 @@ class Fetch {
     done += n;
     here = 0;
     asked = false;
+    again_ms = std::max(AGAIN_MS, again_ms / 2);
     return true;
   }
   // What to ask for now: how many GIVE lie in `out`.
   int ask(Give out[GIVE_MAX], uint32_t now) {
-    if (!busy() || done >= what.size || (asked && since(now, asked_ms) < AGAIN_MS)) return 0;
+    if (!busy() || done >= what.size || (asked && since(now, asked_ms) < again_ms)) return 0;
     if (since(now, moved_ms) >= GIVE_UP_MS) { stop(); return 0; }
+    if (asked) again_ms = std::min(AGAIN_MOST_MS, 2 * again_ms);
     asked = true;
     asked_ms = now;
     int n = 0;
@@ -272,7 +277,8 @@ class Fetch {
   }
   Update what = {};                           // size 0: nothing to do
   uint32_t done = 0, wiped = 0, checked = 0;  // bytes in the flash, wiped there, read back
-  uint32_t here = 0, asked_ms = 0, moved_ms = 0;              // which of the eight are here
+  uint32_t here = 0;                          // which of the eight are here
+  uint32_t asked_ms = 0, moved_ms = 0, again_ms = AGAIN_MS;
   bool asked = false;
   Sha256 sum;
   uint8_t room_[GIVE_MAX * PIECE_BYTES];
@@ -478,10 +484,11 @@ class Mind {
     Wave out[Pool::FULL];
     const int many = pool.take(out, rate, now);
     if (!many) return;
-    const uint32_t off = listen.clock.offset(), lost = pool.lost - told_lost;
+    const uint32_t off = listen.clock.offset();
+    const uint32_t lost = std::min<uint32_t>(pool.lost - told_lost, 65535);
     const Beat beat = listen.beacon();
     Waves w = {people.version, static_cast<uint64_t>(beat.high) << 32 | beat.low,
-               beat.n ? beat.at + off : 0, us, static_cast<uint16_t>(std::min<uint32_t>(lost, 65535))};
+               beat.n ? beat.at + off : 0, us, static_cast<uint16_t>(lost)};
     int n = write(waves + HEAD_BYTES, w, many);
     for (int i = 0; i < many; i++) {
       out[i].at += off;

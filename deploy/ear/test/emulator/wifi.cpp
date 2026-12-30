@@ -1,13 +1,20 @@
 // Sentinel — © 2026 Abdullah Samir. All rights reserved.
 // Only for the emulator, which has no radio: this file is the Wi-Fi library there. The ear's
 // program is the very same one as on a board; only these functions are others, so everything above
-// them is real: both cores, FreeRTOS, the network with its own way to an address, the flash, the watchdogs.
+// them is real: both cores, FreeRTOS, the network with its own way to an address, the flash, the
+// watchdogs.
 //
 // The air is a recording in an unused part of the flash (air.h of deploy/esp-guard/test). One task
 // plays it, as the real library was read: the waves of all frames that wait come before the first
 // of these frames. The packets of the network go through the second serial line to a small Python
 // side (home.py), which is the access point, the router and the box. What goes over that line:
 // 0xC5, a letter, two bytes of length, the bytes. "E": a packet. "C": a command, see order().
+//
+// The emulator has no watchdogs either. So their part is played here as well: when nobody has fed
+// the real one for the time that the program has set, or one core has heard no interrupt for 0.3 s,
+// the alarm is raised on the very line on which it would come. All that follows is the system's own
+// code. If both cores are deaf nobody is left to do that: then only the chip's last watchdog helps,
+// and that one no test has seen.
 //
 // No frame is lost because somebody is late: the emulator's clock depends on how busy the Pi is, so
 // a loss would measure the Pi. The air waits instead.
@@ -17,8 +24,12 @@
 
 #include "driver/uart.h"
 #include "esp_event.h"
+#include "esp_freertos_hooks.h"
 #include "esp_heap_caps.h"
+#include "esp_private/esp_task_wdt_impl.h"
 #include "esp_private/wifi.h"
+#include "esp_rom_sys.h"
+#include "esp_task_wdt.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -26,6 +37,10 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "soc/interrupt_core0_reg.h"
+#include "soc/interrupts.h"
+#include "soc/soc.h"
+#include "soc/system_reg.h"
 #include "spi_flash_mmap.h"
 #include "../../../esp-guard/test/standin/src/air.h"
 #include "../wave.h"
@@ -219,21 +234,44 @@ void after_a_while(void*) {           // looking for it on all channels takes it
   else joined();
 }
 
+// ------------------------------------------------------------------ the two watchdogs
+// In the fast memory: the tick goes on while the flash is switched off.
+#define IN_THE_TICK __attribute__((section(".iram1.tick"), noinline))
+// The emulated chip is slow on a busy Pi, and its cores do not run at the same time: more patience.
+constexpr int32_t SLOWER = 5, DEAF_MS = 6000;
+volatile int32_t fed_ms, patience_ms, heard_ms[2];
+IN_THE_TICK void raise(uint32_t source, int line, int its_line, uint32_t number) {
+  esp_rom_route_intr_matrix(0, source, static_cast<uint32_t>(line));          // on core 0 ...
+  esp_rom_route_intr_matrix(1, source, static_cast<uint32_t>(its_line));      // ... and core 1
+  REG_WRITE(number, 1);
+}
+template <int CORE> IN_THE_TICK void tick() {                  // a thousand times a second
+  const int32_t now = static_cast<int32_t>(esp_timer_get_time() / 1000);
+  heard_ms[CORE] = now;
+  if (now - heard_ms[!CORE] > DEAF_MS && heard_ms[!CORE])
+    raise(ETS_FROM_CPU_INTR2_SOURCE, ETS_INT_WDT_INUM, ETS_INT_WDT_INUM,
+          SYSTEM_CPU_INTR_FROM_CPU_2_REG);
+  if (CORE && patience_ms && fed_ms && now - fed_ms > SLOWER * patience_ms) {
+    const uint32_t line = REG_READ(DR_REG_INTERRUPT_CORE0_BASE + 4 * ETS_TG0_WDT_LEVEL_INTR_SOURCE);
+    fed_ms = 0;
+    raise(ETS_FROM_CPU_INTR3_SOURCE, static_cast<int>(line & 31), ETS_INVALID_INUM,
+          SYSTEM_CPU_INTR_FROM_CPU_3_REG);
+  }
+}
+
 // ------------------------------------------------------------------ what the bench may order
-volatile bool stop_everything;
+volatile bool stuck;
 void do_the_worst(const char* what) {
   static volatile uint32_t nowhere = 4;
   if (!strcmp(what, "fault")) in_wifi_task([] {               // a fall in the Wi-Fi task
     *reinterpret_cast<volatile uint32_t*>(nowhere) = 1; return ESP_OK; });
   if (!strcmp(what, "abort")) abort();
   if (!strcmp(what, "wifi")) in_wifi_task([] {                // it hangs, with core 0
-    for (;;) { } return ESP_OK; });
+    for (volatile bool yes = true; yes;) { } return ESP_OK; });
   if (!strcmp(what, "dark")) in_wifi_task([] {                // ... with the interrupts off
     portDISABLE_INTERRUPTS();
-    for (;;) { } return ESP_OK; });
-  if (!strcmp(what, "both")) {                                // nobody hears anything any more
-    in_wifi_task([] { stop_everything = true; return ESP_OK; });
-  }
+    for (volatile bool yes = true; yes;) { } return ESP_OK; });
+  if (!strcmp(what, "stuck")) stuck = true;                   // a call that never comes back
 }
 void order(char* text) {
   const char* word = strtok(text, " ");
@@ -314,6 +352,10 @@ void begin() {
   xTaskCreatePinnedToCore(wifi_task, "wifi", 6656, nullptr, 23, &wifi, 0);
   xTaskCreatePinnedToCore(line_task, "line", 4096, nullptr, 19, nullptr, 0);
   xTaskCreatePinnedToCore(send_task, "send", 3072, nullptr, 19, nullptr, 0);
+  REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_2_REG, 0);
+  REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_3_REG, 0);
+  esp_register_freertos_tick_hook_for_cpu(tick<0>, 0);
+  esp_register_freertos_tick_hook_for_cpu(tick<1>, 1);
   write_line('B', "", 0);             // the board has begun
 }
 
@@ -325,14 +367,15 @@ esp_err_t esp_wifi_deinit(void) { return ESP_OK; }
 esp_err_t esp_wifi_set_storage(wifi_storage_t) { return ESP_OK; }
 esp_err_t esp_wifi_set_mode(wifi_mode_t) { return ESP_OK; }
 esp_err_t esp_wifi_get_mode(wifi_mode_t* m) { *m = WIFI_MODE_STA; return ESP_OK; }
-esp_err_t esp_wifi_set_country(const wifi_country_t*) { return ESP_OK; }
+esp_err_t esp_wifi_set_country(const wifi_country_t* c) {   // knows none but "everywhere"
+  return c->cc[0] == '0' ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t) { return ESP_OK; }
 esp_err_t esp_wifi_set_bandwidth(wifi_interface_t, wifi_bandwidth_t) { return ESP_OK; }
 esp_err_t esp_wifi_set_config(wifi_interface_t, wifi_config_t* c) { config = *c; return ESP_OK; }
 esp_err_t esp_wifi_get_mac(wifi_interface_t, uint8_t* m) { memcpy(m, MAC, 6); return ESP_OK; }
 esp_err_t esp_wifi_start(void) {
   started = true;
-  while (stop_everything) portDISABLE_INTERRUPTS();
   return esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_START, nullptr, 0, portMAX_DELAY);
 }
 esp_err_t esp_wifi_stop(void) {
@@ -370,6 +413,7 @@ esp_err_t esp_wifi_set_promiscuous_filter(const wifi_promiscuous_filter_t* f) {
   return in_wifi_task([=] { filter = mask; return ESP_OK; });
 }
 esp_err_t esp_wifi_get_promiscuous_filter(wifi_promiscuous_filter_t* f) {
+  while (stuck) vTaskDelay(10);
   f->filter_mask = filter; return ESP_OK;
 }
 esp_err_t esp_wifi_set_promiscuous_ctrl_filter(const wifi_promiscuous_filter_t* f) {
@@ -390,6 +434,17 @@ esp_err_t esp_wifi_set_csi_config(const wifi_csi_config_t* c) {
 }
 esp_err_t esp_wifi_set_csi(bool on) {
   return in_wifi_task([=] { waves_on = on; return ESP_OK; });
+}
+// --- the program feeds its watchdog and tells it how long to wait ---
+esp_err_t __real_esp_task_wdt_impl_timer_feed(twdt_ctx_t);
+esp_err_t __wrap_esp_task_wdt_impl_timer_feed(twdt_ctx_t c) {
+  fed_ms = static_cast<int32_t>(esp_timer_get_time() / 1000);
+  return __real_esp_task_wdt_impl_timer_feed(c);
+}
+esp_err_t __real_esp_task_wdt_impl_timer_reconfigure(twdt_ctx_t, const esp_task_wdt_config_t*);
+esp_err_t __wrap_esp_task_wdt_impl_timer_reconfigure(twdt_ctx_t c, const esp_task_wdt_config_t* t) {
+  patience_ms = static_cast<int32_t>(t->timeout_ms);
+  return __real_esp_task_wdt_impl_timer_reconfigure(c, t);
 }
 // --- the way of the network ---
 int esp_wifi_internal_tx(wifi_interface_t, void* buffer, uint16_t length) {

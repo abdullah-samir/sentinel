@@ -4,7 +4,7 @@
 # on this Pi (~/.platformio/packages). They are only read. The same source gives the same bytes.
 #
 #   build.sh                 the finished files for the repository, into image/
-#   build.sh FOLDER [WHAT]   anything else, into FOLDER: -Dname=value, or more source files (tests).
+#   build.sh FOLDER [WHAT]   anything else, into FOLDER: -Dname=value, -Wl,... or more sources.
 #                            WITHOUT="a b": leaves out these libraries (the emulator has no radio)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,8 +20,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/ear-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-sources=("$here/src/ear.cpp") flags=()
-for more in "$@"; do case $more in *.cpp) sources+=("$more");; *) flags+=("$more");; esac; done
+sources=("$here/src/ear.cpp") flags=() links=()
+for more in "$@"; do
+  case $more in *.cpp) sources+=("$more");; -Wl,*) links+=("$more");; *) flags+=("$more");; esac
+done
 objects=()
 for source in "${sources[@]}"; do
   object=$(basename "$source" .cpp).o
@@ -43,6 +45,7 @@ sed "$(for lib in ${WITHOUT:-}; do printf 's/ -l%s / /g;' "$lib"; done)" \
 "$cc-g++" @ld_flags "-L$libs/lib" "-L$libs/ld" "-L$libs/dio_qspi" "@$libs/flags/ld_scripts" \
   -Wl,--wrap=lmacProcessRxSucData -Wl,--wrap=temp_sensor_get_raw_value \
   -Wl,--wrap=panicHandler -Wl,--wrap=xt_unhandled_exception \
+  ${links[@]+"${links[@]}"} \
   "${objects[@]}" -Wl,--start-group @ld_libs -Wl,--end-group \
   -Wl,-Map=ear.map -o ear.elf
 

@@ -92,6 +92,8 @@ constexpr uint32_t ASIDE_MS = 1000;
 
 uint32_t ms() { return xTaskGetTickCount(); }
 uint32_t us() { return static_cast<uint32_t>(esp_timer_get_time()); }
+int64_t born;                                 // when the program began: the clock may run on
+uint32_t seconds() { return static_cast<uint32_t>((esp_timer_get_time() - born) / 1000000); }
 
 // ------------------------------------------------------------------ what a restart leaves alone
 RTC_NOINIT_ATTR Life life;
@@ -490,7 +492,10 @@ class Wifi {
 
  private:
   bool set_up() {
-    esp_wifi_set_country(&country);
+    if (esp_wifi_set_country(&country) != ESP_OK) {           // a country that it does not know:
+      memcpy(country.cc, "01", 3);                            // the rules that hold everywhere
+      esp_wifi_set_country(&country);
+    }
     return esp_wifi_set_config(WIFI_IF_STA, &want) == ESP_OK;
   }
   void everywhere() {                         // the hint was wrong, or is old now
@@ -551,7 +556,7 @@ struct Board : Body {
       s.rssi = ap.rssi;
     }
     s.slot = slot;
-    s.up = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+    s.up = seconds();
     s.heard = hearing.radio.c.seen;
     const size_t free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024;
     s.free = static_cast<uint16_t>(free);
@@ -625,7 +630,7 @@ void look_after_the_wifi(uint32_t now) {
     second_ms = now;
     if (flood) { wifi.narrow = true; narrow_ms = now; }
     if (wifi.narrow && since(now, narrow_ms) >= FLOOD_REST_MS) wifi.narrow = false;
-    life.up = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+    life.up = seconds();
   }
   if (now - check_ms >= CHECK_MS) { check_ms = now; wifi.check(); }
   wifi.tune(false);
@@ -715,6 +720,7 @@ GUARD_FAST void __wrap_panicHandler(void* frame) {
 }
 
 void app_main(void) {
+  born = esp_timer_get_time();
   esp_log_level_set("*", ESP_LOG_NONE);
   begin_a_life();
   settings_place = place("settings");

@@ -48,8 +48,18 @@ def wrong_ways(folder: Path) -> List[str]:
                   if not check.within(program.names[name][0], check.INSIDE[1:])]
 
 
-def version(source: str) -> int:
-    return int(re.findall(r"#define EAR_PROGRAM (\d+)", source)[0])
+def source() -> str:
+    """One sum of our own sources: a test compares it, so nobody can forget to build the files in
+    image/ anew. guard_radio.h is left out: when the box's board gets a new one, the ears keep
+    theirs, which was tried, until somebody builds and tries them again."""
+    whole = hashlib.sha256()
+    for file in (*sorted((HERE / "src").iterdir()), HERE / "partitions.csv"):
+        whole.update(file.name.encode() + b"\0" + file.read_bytes())
+    return whole.hexdigest()
+
+
+def version(text: str) -> int:
+    return int(re.findall(r"#define EAR_PROGRAM (\d+)", text)[0])
 
 
 def note(folder: Path) -> dict:
@@ -58,13 +68,13 @@ def note(folder: Path) -> dict:
         data = (folder / name).read_bytes()
         if len(data) > room:
             raise SystemExit(f"{name} is too long: {len(data)} bytes")
-        files.append({"file": name, "at": at, "size": len(data),
+        files.append({"name": name, "at": at, "size": len(data),
                       "sha256": hashlib.sha256(data).hexdigest()})
     if files[-1]["size"] > MOST:
         raise SystemExit("the program is longer than it may be")
-    return {"program": version((HERE / "src/mind.h").read_text("utf-8")), "chip": "esp32s3",
+    return {"version": version((HERE / "src/mind.h").read_text("utf-8")), "chip": "esp32s3",
             "flash": 4 * 1024 * 1024, "files": files,
-            "settings": {"at": SETTINGS_AT, "size": SETTINGS_BYTES}}
+            "settings": {"at": SETTINGS_AT, "size": SETTINGS_BYTES}, "source": source()}
 
 
 def main(folder: Path, what: str = "") -> None:
