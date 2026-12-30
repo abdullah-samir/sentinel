@@ -45,8 +45,8 @@ from core import tools as tools_mod
 from core import updates as updates_mod
 from core.device_match import device_count
 from core import notify
-from core.radio import (KEYS, NAMES, air_record, doors_words, link, motion_book, motion_sure,
-                        notices, places)
+from core.radio import (KEYS, NAMES, air_five_words, air_record, doors_words, link, motion_book,
+                        motion_sure, notices, places)
 from core.radio import settings as radio_settings
 from core.radio.about import ABOUT
 from core.schema import (host_counts, is_recheck, make_run_id, moment, run_end, run_order,
@@ -71,7 +71,7 @@ from dashboard.auth import (
 from dashboard.config import DashConfig, load_dash_config, save_dash_config
 from dashboard import radar_record
 from dashboard import radio as radio_mod
-from dashboard import radio_recording
+from dashboard import radio_recording, radio_recording_five
 from dashboard import radio_shown
 from dashboard.esp_bridge import EspBridge
 from dashboard.forms import STRANGER_BYTES, moved_switch, read_form as _parse_form, ticked
@@ -225,7 +225,8 @@ def create_app(core_config: Optional[Config] = None,
                        asset_v=_asset_v(), run_marks=RUN_MARKS)
     env.filters["workflow_title"] = workflow_title
     env.filters["module_label"] = report_engine.module_label
-    env.globals.update(downloads=radio_recording.DOWNLOADS, recordings_most=air_record.MOST)
+    env.globals.update(downloads=radio_recording.DOWNLOADS, recordings_most=air_record.MOST,
+                       five_words=air_five_words)
     env.filters.update(recorded=radio_recording.recorded, lasted=radio_recording.lasted)
 
     @asynccontextmanager
@@ -1746,16 +1747,21 @@ def create_app(core_config: Optional[Config] = None,
                           "It is not there (any more). All that there are stand on the page Radio, "
                           "below the live picture.")
 
+    def _reader(rec: Optional[dict]):
+        """The module that knows this kind of recording: the two bands hold different things."""
+        return radio_recording_five if rec and rec["band"] == "5" else radio_recording
+
     # Sync routes: reading and drawing ten minutes takes some hundred milliseconds, on a worker.
     @app.get("/radio/recording/{rec_id}")
     def recording_page(rec_id: str, request: Request):
         if not current_user(request):
             return login_redirect()
-        shown = radio_recording.page(core_config, rec_id,
-                                     request.query_params.get("against", "")[:60])
-        if shown is None:
-            return _no_recording(request)
-        return _packed(request, render("recording.html", request, nav_active="radio", **shown))
+        against = request.query_params.get("against", "")[:60]
+        for reader in (radio_recording, radio_recording_five):         # it knows its own kind
+            shown = reader.page(core_config, rec_id, against)
+            if shown is not None:
+                return _packed(request, render(reader.PAGE, request, nav_active="radio", **shown))
+        return _no_recording(request)
 
     @app.get("/api/radio/recording/{rec_id}")
     def recording_api(rec_id: str, request: Request):
@@ -1772,7 +1778,7 @@ def create_app(core_config: Optional[Config] = None,
         if not current_user(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         rec = air_record.load(core_config, rec_id)
-        found = rec and radio_recording.compared(core_config, rec, other_id)
+        found = rec and _reader(rec).compared(core_config, rec, other_id)
         return JSONResponse(found or {"error": "not found"}, status_code=200 if found else 404)
 
     @app.get("/radio/recording/{rec_id}/{file}")
@@ -1784,19 +1790,20 @@ def create_app(core_config: Optional[Config] = None,
         found = air_record.study_of(core_config, rec_id) if rec else None
         if rec is None or file == "study.html" and found is None:
             return _no_recording(request)
+        reader = _reader(rec)
         if file == "looks.csv":
-            body = radio_recording.spreadsheet(rec, found)
+            body = reader.spreadsheet(rec, found)
         elif file == "picture.png":
-            body = [radio_recording.picture(rec, found)]
+            body = [reader.picture(rec, found)]
             if not body[0]:
                 return error_page(request, 503, "No picture", "The box has no library to draw "
                                   "with: sudo apt install python3-pil. The page of the "
                                   "recording and the other downloads work without it.")
         elif file == "recording.json":
-            body = [radio_recording.everything(rec, found)]
+            body = [reader.everything(rec, found)]
         else:
-            body = [env.get_template("recording_file.html").render(
-                **radio_recording.study_page(rec, found)).encode()]
+            body = [env.get_template(reader.FILE).render(
+                **reader.study_page(rec, found)).encode()]
         how = "inline" if file == "picture.png" and "show" in request.query_params \
             else "attachment"
         name = radio_recording.file_name(rec_id, file)

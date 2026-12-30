@@ -30,6 +30,7 @@
     return W.channelOf(W.read(W.remembered("show")), own) || own;
   }
   function chosen() { return W.channelOf(W.read(W.remembered("show")), channel()) > 0; }
+  function five() { return W.remembered("band") === "5"; }     /* chosen above the picture: air_tab_five.js */
   function adapter() { return now.adapter && typeof now.adapter === "object" ? now.adapter : { free: false, why: "" }; }
 
   /* --- the closer look ---------------------------------------------------------------- */
@@ -101,7 +102,8 @@
     if (!at.begin) return;
     show(at.begin, !run); show(at.runs, !!run);
     R.text(at.quick, run ? "Stop recording" : "Record a minute");
-    at.record.disabled = at.quick.disabled = busy || now.state === "unavailable" || now.state === "error";
+    at.quick.disabled = busy || now.state === "unavailable" || now.state === "error";
+    at.record.disabled = five() ? busy || !(now.five && now.five.free === true) : at.quick.disabled;
     at.adapter.disabled = !can.free;
     if (!can.free) at.adapter.checked = false;
     R.text(at.adapterwhy, can.why || ""); show(at.adapterwhy, !can.free && !!can.why);
@@ -112,7 +114,7 @@
     R.text(at.runsfor, all === null ? "for " + clock(D.count(run.seconds) || 0) + ", until you stop it" : clock(left) + " left of " + lasted(all));
     R.text(at.quickleft, "Recording, " + (all === null ? clock(D.count(run.seconds) || 0) : clock(left) + " left"));
     at.runsbar.style.width = Math.min(100, 100 * (all ? (all - left) / all : (D.count(run.seconds) || 0) / 600)) + "%";
-    R.text(at.runswith, run.adapter ? "With the USB adapter on channel " + run.channel : "");
+    R.text(at.runswith, run.band === "5" ? "5 GHz, with the USB adapter" : run.adapter ? "With the USB adapter on channel " + run.channel : "");
     at.stop.disabled = busy;
   }
 
@@ -169,7 +171,7 @@
     show(at.all, !R.readonly || !!all.length);
     all.forEach(function (r) {
       var it = items[r.id], when = recorded(r.id), long = lasted(D.count(r.seconds) || 0);
-      R.text(it.name, r.name || when); R.text(it.note, (r.name ? when + ", " : "") + long);
+      R.text(it.name, r.name || when); R.text(it.note, (r.name ? when + ", " : "") + long + (r.band === "5" ? ", 5 GHz" : ""));
       R.text(it.line, r.line || (r.state === "studying" ? STUDIES : FAILED));
       show(it.files[3], r.state === "ready");
       it.open.setAttribute("aria-label", "Open " + (r.name || when));
@@ -212,7 +214,8 @@
         var minutes = 1, near = !!at.adapter.checked;
         e.preventDefault();
         R.each(at.begin.querySelectorAll("input"), function (box) { if (box.type === "radio" && box.checked) minutes = +box.value; });
-        ask("record", { minutes: minutes, adapter: near, channel: near ? channel() : null, name: at.name.value.trim() })
+        ask("record", five() ? { minutes: minutes, band: "5", name: at.name.value.trim() } :
+          { minutes: minutes, adapter: near, channel: near ? channel() : null, name: at.name.value.trim() })
           .then(function (a) { if (a.ok) at.name.value = ""; });
       });
     },

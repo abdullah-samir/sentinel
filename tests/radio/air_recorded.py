@@ -131,7 +131,8 @@ def folder(config) -> Path:
 def save(config, rec: dict, studied: Optional[dict] = None) -> str:
     folder(config).mkdir(parents=True, exist_ok=True)
     (folder(config) / f"{rec['id']}.json.gz").write_bytes(gzip.compress(json.dumps(rec).encode()))
-    about = {"v": 1, **{k: rec[k] for k in ("name", "at", "seconds")}, "adapter": bool(rec["air"])}
+    about = {"v": 1, **{k: rec[k] for k in ("name", "at", "seconds")}, "adapter": bool(rec["air"]),
+             "band": rec.get("band", "2.4")}
     (folder(config) / f"{rec['id']}.about.json").write_text(json.dumps(about))
     if studied is not None:
         (folder(config) / f"{rec['id']}.study.json").write_text(json.dumps(studied))

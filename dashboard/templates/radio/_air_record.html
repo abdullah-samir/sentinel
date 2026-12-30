@@ -2,6 +2,7 @@
    Part of the live picture of the air: a closer look with the USB Wi-Fi adapter, and recordings.
    js/radio/air_record.js finds its places by `data-rec`. Without JavaScript the recordings are
    there with their sentences, pages and downloads; whatever changes something needs the script. #}
+<div data-band="2.4">
 <div class="air-heard air-js" data-rec="closer" hidden>
   <h3>Closer, with the USB Wi-Fi adapter</h3>
   <p class="air-about">It listens on <span data-rec="on">this channel</span> and says how many frames it hears, how much of the time they fill, and which of your devices sends them. It reads only the first bytes of a frame, never what is in it. It ends by itself after five minutes.</p>
@@ -24,6 +25,7 @@
     <p class="r-note" data-rec="closernote"></p>
   </div>
 </div>
+</div>
 
 {% set there = v.recordings or [] %}
 <div class="air-heard air-rec" data-rec="all"{{ ' hidden' if readonly and not there }}>
@@ -35,8 +37,8 @@
         {% for n, words in ((1, '1 minute'), (5, '5 minutes'), (10, '10 minutes'), (0, 'Until I stop it')) %}<label><input type="radio" name="minutes" value="{{ n }}"{{ ' checked' if n == 1 }}><span>{{ words }}</span></label>
         {% endfor %}
       </div>
-      <label class="air-tick"><input type="checkbox" data-rec="adapter"> <span>With the USB Wi-Fi adapter: also who sends how long on <span data-rec="onto">your channel</span></span></label>
-      <p class="r-note" data-rec="adapterwhy" hidden></p>
+      <div data-band="2.4"><label class="air-tick"><input type="checkbox" data-rec="adapter"> <span>With the USB Wi-Fi adapter: also who sends how long on <span data-rec="onto">your channel</span></span></label>
+      <p class="r-note" data-rec="adapterwhy" hidden></p></div>
       <div class="r-acts">
         <label class="air-name">Name <input type="text" data-rec="name" maxlength="40" placeholder="Kitchen, oven on" autocomplete="off"></label>
         <button class="btn primary" type="submit" data-rec="record">Record</button>
@@ -48,11 +50,11 @@
       <div class="r-acts"><button class="btn" type="button" data-rec="stop">Stop and keep it</button> <span class="muted" data-rec="runswith"></span></div>
     </div>
   </div>
-  <p class="r-note">The box keeps every single look of the two small radios, for ten minutes at most, and studies them afterwards. They say yes or no for each channel, so there is no content in it. Recordings stay on the box: {{ recordings_most }} of them at most.</p>
+  <p class="r-note"><span data-band="2.4">The box keeps every single look of the two small radios, for ten minutes at most, and studies them afterwards. They say yes or no for each channel, so there is no content in it.</span> <span data-band="5">On 5 GHz it keeps how much of the time was in use at each visit to a channel, and by which device; nothing of what was sent.</span> Recordings stay on the box: {{ recordings_most }} of them at most.</p>
   {% endif %}
   <ul class="r-list air-recs" data-rec="list">
     {%- for r in there %}
-    <li data-id="{{ r.id }}"><b>{{ r.name or (r.id | recorded) }}</b><span class="muted">{{ (r.id | recorded ~ ', ') if r.name }}{{ r.seconds | lasted }}</span><p>{{ r.line or ('The box is studying it.' if r.state == 'studying' else 'The study did not work out. The picture and the numbers are there.') }}</p>
+    <li data-id="{{ r.id }}"><b>{{ r.name or (r.id | recorded) }}</b><span class="muted">{{ (r.id | recorded ~ ', ') if r.name }}{{ r.seconds | lasted }}{{ ', 5 GHz' if r.band == '5' }}</span><p>{{ r.line or ('The box is studying it.' if r.state == 'studying' else 'The study did not work out. The picture and the numbers are there.') }}</p>
       <a class="btn sm" href="/radio/recording/{{ r.id }}">Open</a>
       <details class="air-get"><summary class="btn sm">Download</summary><div>{% for file, words in downloads if r.state == 'ready' or file != 'study.html' %}<a href="/radio/recording/{{ r.id }}/{{ file }}" download>{{ words }}</a>{% endfor %}</div></details>
     </li>{% endfor -%}

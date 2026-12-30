@@ -92,3 +92,12 @@
   /* "Save" is always at the same place, and "Delete" not beside it */
   .air-examples .btn{order:1} .air-examples span,.air-examples .del{order:3}
 }
+
+/* 5 GHz: the choice of the band, the columns, and the last rounds below them. */
+.air-tabs{margin-bottom:14px} .air-tabs .air-chip-b{min-width:84px}
+.five-graph .air-plot{border-bottom:1px solid var(--border-strong)} .five-graph .air-plot canvas{height:190px;cursor:crosshair}
+.five-graph canvas{display:block;max-width:100%}
+.five-axis{grid-column:2;position:relative;height:18px;font-size:12px;line-height:16px} .five-axis span{position:absolute;transform:translateX(-50%)} .five-axis .own{color:var(--cyan);font-weight:600}
+.five-ago{display:flex;flex-direction:column;justify-content:space-between;text-align:right}
+.air-key .five-w0{background:#A5F3FC} .air-key .five-w1{background:#22D3EE} .air-key .five-w2{background:#0891B2} .air-key .five-w3{background:#0E7490}
+.air-key .five-more{height:2px;border:0;background:var(--warn);vertical-align:4px}

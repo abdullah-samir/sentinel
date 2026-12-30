@@ -1,0 +1,48 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   The study of a recording of 5 GHz as one file: no other file, no script, light, made for one or
+   two pages of A4 (dashboard/radio_recording_five.py: study_page). #}
+{% import "radio/_recording_five_parts.html" as five %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ rec.title }}, {{ rec.when }}</title>
+<style>
+@page{size:A4;margin:13mm 14mm}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:900px;padding:26px 22px;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"DejaVu Sans",sans-serif;color:#141c2a;background:#fff}
+h1{font-size:24px;line-height:1.25;margin:0} h2{font-size:15px;margin:20px 0 6px}
+p{margin:4px 0} .facts,.note{color:#4e5c70} .facts{margin-bottom:14px} .note{font-size:12.5px}
+.line{font-size:19px;line-height:1.35;font-weight:600;margin:12px 0 8px}
+img{display:block;width:100%;height:auto;margin:14px 0 4px;border:1px solid #c8d0dc}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 34px}
+table{width:100%;border-collapse:collapse;font-size:13px} th,td{text-align:left;font-weight:400;padding:3px 10px 3px 0;border-top:1px solid #e2e9f2;vertical-align:middle}
+thead th{border-top:0;color:#4e5c70;font-size:12px} .wide{width:44%} .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.calmest th{font-weight:600} small{color:#4e5c70;font-size:11.5px;font-weight:400}
+.rec-bar{display:block;width:100%;height:9px} .rec-bar .track{fill:#eef2f7} .rec-bar .fill{fill:#086e8c} .rest .rec-bar .fill{fill:#a9b6c6}
+ul{margin:0;padding:0;list-style:none} li{padding:3px 0;border-top:1px solid #e2e9f2;font-size:13.5px} li:first-child{border-top:0}
+.pill,.when,.rec-at{color:#4e5c70} .pill::before{content:"("} .pill::after{content:"),"}
+section,tr,li{break-inside:avoid}
+@media (max-width:620px){.two{grid-template-columns:1fr}}
+@media print{body{max-width:none;padding:0;font-size:10pt} h1{font-size:17pt} h2{font-size:11pt;margin-top:12pt} .line{font-size:13pt} table{font-size:8.8pt} li{font-size:9pt} .two{grid-template-columns:1fr 1fr}}
+.rec-bar .five-t0{fill:#7cc4d8} .rec-bar .five-t1{fill:#2f9dba} .rec-bar .five-t2{fill:#086e8c} .rec-bar .five-t3{fill:#043c50}
+.five-key i{display:inline-block;width:12px;height:9px} .five-k0{background:#7cc4d8} .five-k1{background:#2f9dba} .five-k2{background:#086e8c} .five-k3{background:#043c50}
+</style>
+</head>
+<body>
+<h1>{{ rec.title }}</h1>
+<p class="facts">5 GHz, {{ rec.when }}, {{ rec.long }}{% if rec.own %}, own Wi-Fi on channel {{ rec.own }}{% endif %}. Live picture of the air, recorded by Sentinel.</p>
+{% if study %}<p class="line">{{ study.sentence }}</p>
+{% for line in study.more %}<p>{{ line }}</p>
+{% endfor %}{% endif %}
+{% if image %}<img src="data:image/png;base64,{{ image }}" alt="The recording: time to the right, the channels upwards">{% endif %}
+{% if study %}<div class="two">
+<div>{% if study.bars %}<section><h2>How much each channel was used</h2>
+{{ five.channels(study.bars) }}
+<p class="note">{{ five.key() }}</p></section>{% endif %}</div>
+<div>{% if study.who %}<section><h2>Who used the air</h2>{{ five.users(study.who) }}</section>{% endif %}</div>
+</div>{% endif %}
+<p class="note">{{ five_words.AT_LEAST }} {{ five_words.ONLY_WIFI }} It reads the first bytes of each frame, never what is in it.</p>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{# Sentinel — © 2026 Abdullah Samir. All rights reserved.
+   Pieces that the page of a recording of 5 GHz and its study as a file share. A bar is a small
+   drawing, as in radio/_recording_parts.html; its layers are the widths of the frames. #}
+{% import "radio/_recording_parts.html" as parts %}
+{% macro channels(bars) %}<table class="rec-table">
+  <thead><tr><th>Channel</th><th class="wide">In use, at least <small>(the line ends at {{ bars.top }})</small></th><th></th><th class="num">Busiest round</th></tr></thead>
+  <tbody>{% for r in bars.rows %}
+    <tr><th scope="row">{{ r.channel }}{{ ', yours' if r.own }}{% if r.points %} <small>{{ r.points }}</small>{% endif %}</th><td class="wide"><svg class="rec-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/>{% for l in r.layers %}<rect class="five-t{{ l.tone }}" x="{{ l.x }}" width="{{ l.wide }}" height="10"/>{% endfor %}</svg></td><td class="num">{{ r.words }}{{ ' +' if r.more }}</td><td class="num">{{ r.worst }}</td></tr>{% endfor %}
+  </tbody>
+</table>{% endmacro %}
+{% macro key() %}<span class="five-key">Width of what was sent: <i class="five-k0"></i> 20 <i class="five-k1"></i> 40 <i class="five-k2"></i> 80 <i class="five-k3"></i> 160 MHz. A plus: more was sent there than the adapter can read.</span>{% endmacro %}
+{% macro users(who) %}<table class="rec-table rec-who">
+  <thead><tr><th>Who</th><th class="wide">Share of the time</th><th></th><th class="num">Channel</th></tr></thead>
+  <tbody>{% for r in who %}
+    <tr><th scope="row">{{ r.name }}</th><td class="wide">{{ parts.bar(r.wide) }}</td><td class="num">{{ r.words }}</td><td class="num">{{ r.where }}</td></tr>{% endfor %}
+  </tbody>
+</table>{% endmacro %}

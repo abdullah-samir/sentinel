@@ -24,7 +24,7 @@ from tests.radio.helpers import Lab
 from tests.radio.test_base_shown import _Running
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
-NAMES = ("air_draw", "air_range", "air_record", "air")            # in the order of the page
+NAMES = ("air_draw", "air_range", "air_record", "air_tab_five", "air")       # as on the page
 SCRIPTS = [(DASHBOARD / f"static/js/radio/{n}.js").read_text(encoding="utf-8") for n in NAMES]
 SCRIPT = "\n".join(SCRIPTS)
 STYLE = (DASHBOARD / "static/css/radio/air.css").read_text(encoding="utf-8")
@@ -52,6 +52,8 @@ def view(*labels, reason="", key="", active=True, own=6, new=None, saved=None, s
         "active": active, "ended": "", "own_channel": own, "labels": shown,
         "say": None if key else air_words.say(reason, bool(shown), new is not None, signals),
         "recording": None, "recordings": [], "closer": None, "adapter": {"free": True, "why": ""},
+        "five": {"active": False, "missing": "", "free": False, "why": "", "left": 0, "own": [],
+                 "headline": "", "looked": True},
         "stations": [], "example": None, "examples": [
             {"kind": k, "name": n, "hint": h, "saved": (saved or {"oven": 2}).get(k, 0)}
             for k, n, h in air_words.EXAMPLES], "model": None, "note": "", "pace_note": "",
@@ -610,7 +612,8 @@ def test_on_a_read_only_page_nothing_is_asked_and_the_way_is_named(page):
         send({ ...D.views.never, ended: "left" }); await settle();
         const said = [at("chip").words()];
         send(D.views.saving); pulse(D.minute);
-        said.push(at("chip").words(), el.all().filter(n => n.tag === "button" && !at("choices").all().includes(n)).length,
+        said.push(at("chip").words(), el.all().filter(n => n.tag === "button" &&
+            !at("choices").all().includes(n) && !page.querySelector('[data-five="tabs"]').all().includes(n)).length,
           at("examples").words().includes("42 seconds left"), asked);
         return said;""", minute=minute(row(), left=42))
     assert out == ["This dashboard is read-only. Start the picture on the front panel, then it "

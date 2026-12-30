@@ -41,6 +41,8 @@
 .rec-bar{display:block;width:100%;height:10px} .rec-bar .track{fill:var(--surface-3)} .rec-bar .fill{fill:var(--kind-network)}
 .rest .rec-bar .fill{fill:var(--surface-4)} .rec-bar.other .fill,.rec-legend .other{fill:var(--kind-computers);background:var(--kind-computers)}
 .rec-pair .rec-bar{height:7px} .rec-pair .rec-bar+.rec-bar{margin-top:2px}
+.rec-bar .five-t0{fill:#A5F3FC} .rec-bar .five-t1{fill:#22D3EE} .rec-bar .five-t2{fill:#0891B2} .rec-bar .five-t3{fill:#0E7490}       /* 5 GHz: the widths, as in air.css */
+.five-key i{display:inline-block;width:14px;height:9px;border-radius:2px} .five-k0{background:#A5F3FC} .five-k1{background:#22D3EE} .five-k2{background:#0891B2} .five-k3{background:#0E7490}
 .rec-legend{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:13px;color:var(--ink-dim)} .rec-legend i{display:inline-block;width:14px;height:9px;border-radius:2px;background:var(--kind-network)}
 .rec-against{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center} .rec-against label{flex:1 1 100%;font-size:14px;color:var(--ink-dim)} .rec-against select{max-width:100%;flex:0 1 340px}
 .rec-against+.rec-line{margin-top:18px}
