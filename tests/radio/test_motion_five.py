@@ -250,6 +250,20 @@ def test_the_switch(lab):
     assert {x.band for x in lines(lab).values()} == {"2.4", "5"}
 
 
+def test_another_band_does_not_forget_the_last_movement(lab):
+    key = next(k for k, x in lines(lab).items() if x.name == "lamp")
+    lab.signals.says = lambda lab: calm(lab, **{key: line(80, .99)})
+    lab.run(4)
+    lab.signals.says = calm
+    lab.run(15)
+    run = lab.engine.parts["motion"].run
+    before = run.moved
+    assert before is not None
+    lab.ask("motion", "bands", of="5")
+    lab.run(12)
+    assert run.moved == before
+
+
 def test_a_box_that_is_connected_on_5_ghz_measures_its_own_router_there(tmp_path):
     lab = lab_(tmp_path)
     lab.home = replace(lab.home, link=Link("wlan9", HIGH, sim.OWN_NAME, CHANNEL, 5180, -50, True))

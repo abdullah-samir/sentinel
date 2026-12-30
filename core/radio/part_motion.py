@@ -302,9 +302,11 @@ class MotionPart(Part):
             run.bands = now.radar_bands
             run.lines.only(run.bands)
             self.signals.chosen(run.lines)
+        if run.lines.simple != now.radar_simple:               # it was seen by another measure
+            run.moved = None
         run.lines.simple = now.radar_simple
         run.lines.follow()
-        run.judge, run.moved, run.listens = maths.Judge(), None, self.box.mono()
+        run.judge, run.listens = maths.Judge(), self.box.mono()
 
     def _do_watch(self, args: dict) -> Answer:
         """Which lines count: ``rings`` [1, 2, 3], ``only`` these keys ([]: the rings again),
