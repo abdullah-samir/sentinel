@@ -34,7 +34,8 @@ def view(run: dict, label: Callable[[str], str] = str,
             "where": _bars(_where(r)), "kinds": _bars((words.KINDS[k], n) for k, n in r.kinds),
             "programs": _bars(r.programs), "devices": _devices(r, label, names),
             "silent": [_silent(d, names) for d in r.silent[:SILENT]],
-            "silent_more": max(0, len(r.silent) - SILENT), "no_blame": words.NO_BLAME,
+            "silent_more": max(0, len(r.silent) - SILENT), "silent_title":
+            f"{many(len(r.silent), 'device')} fell silent", "no_blame": words.NO_BLAME,
             "outside": _outside(r, label), "own": _own(r),
             "check": [{"text": said, "warn": bad} for said, bad in words.cards(r)],
             "lookups": words.LOOKUPS if r.lookups else ""}

@@ -46,7 +46,7 @@ def show(run: dict, label: Callable[[str], str] = str, names: Optional[Dict[str,
             out += ["", title, *_table([(b["label"], b["n"], "") for b in rows])]
     out += _devices(v["devices"], every)
     if v["silent"]:
-        out += ["", "Devices that fell silent"]
+        out += ["", v["silent_title"]]
         out += [f"  {_who(s)}: {s['text']}" for s in v["silent"]]
         out += [f"  and {v['silent_more']} more"] * bool(v["silent_more"]) + ["", v["no_blame"]]
     if v["outside"]:

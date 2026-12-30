@@ -22,7 +22,8 @@ NO_BLAME = ("That a device fell silent while it was asked does not show why. It 
             "a moment.")
 OWN = "This is not part of the scan. It is listed so that nothing stays hidden."
 LOOKUPS = ("Questions for names (DNS) turn an address into a name and back. They go to the name "
-           "server of your network, which may ask others.")
+           "server of your network, which may ask others. Questions for the way to the router are "
+           "counted with them.")
 EXTERNAL = ("Switched on for this scan: checks that ask other companies on the internet. What they "
             "have sent is marked in the column Why.")
 CLOSE = 50                                          # packets; or one in a hundred
@@ -108,17 +109,20 @@ def short(r: Receipt) -> str:
 
 
 def part(r: Receipt) -> str:
-    """How much of the scan it covers, and why not all."""
+    """How much of the scan it covers, and why not all. A scan also needs some seconds before and
+    after what is counted: that is no gap."""
     if r.state != PARTLY:
         return ""
-    how = f"The witness counted {length(r.seconds)} of {length(r.took)}." \
-        if r.took > r.seconds else f"The witness counted {length(r.seconds)}."
-    return f"{how} {_sentence(r.why)}".strip()
+    how = f"The witness counted {length(r.seconds)} of {length(r.took)}. " \
+        if r.took - r.seconds > max(10, .02 * r.took) else ""
+    return how + (_sentence(r.why) or "Nobody noted what is missing.")
 
 
 def lost(r: Receipt) -> str:
-    return f"{many(r.lost, 'packet')} could not be written down, because too much happened at " \
-           "once. The real numbers are that much higher." if r.lost else ""
+    """Packets that are in the total, but nowhere else. A receipt that covers only a part says so
+    in its reason."""
+    return f"{many(r.lost, 'packet')} {'is' if r.lost == 1 else 'are'} counted without an " \
+           "address, because too much happened at once." if r.lost and r.state != PARTLY else ""
 
 
 def needs_look(r: Receipt) -> bool:

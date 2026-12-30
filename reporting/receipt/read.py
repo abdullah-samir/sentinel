@@ -105,7 +105,7 @@ class Receipt:
     own: Tuple[Tuple[str, int, int], ...] = ()      # (what, packets, bytes)
     times: Optional[Times] = None
     cards: Tuple[Tuple[str, int, int], ...] = ()    # (interface, our count, its own)
-    lost: int = 0
+    lost: int = 0                                   # in the total, but without an address
 
     @property
     def asked(self) -> int:
@@ -119,7 +119,8 @@ class Receipt:
 
     @property
     def silent(self) -> List[Device]:
-        return [d for d in self.devices if d.silent]
+        """The longest first: only the first of them have a picture."""
+        return sorted((d for d in self.devices if d.silent), key=lambda d: -d.silent.seconds)
 
 
 @dataclass(frozen=True)
@@ -221,7 +222,9 @@ def _silence(s: Any) -> Optional[Silence]:
 
 def _outside(o: dict) -> Outside:
     kind = o.get("kind")
-    return Outside(address(o.get("address")) or "unknown address",
+    # one row without an address stands for all the places beyond what a book can hold
+    return Outside(address(o.get("address")) or (
+        "other addresses" if o.get("address") == "" else "unknown address"),
                    whole(o.get("port"), 0, 65535) or 0, kind if kind in KINDS else "other",
                    text(o.get("program"), 40), text(o.get("module"), 80), _n(o.get("packets")),
                    _at(o.get("first")), o.get("why") == "external_checks")

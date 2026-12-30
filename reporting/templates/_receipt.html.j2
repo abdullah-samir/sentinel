@@ -65,7 +65,7 @@
   {% endif %}
 
   {% if receipt.silent %}
-  <h3>{{ receipt.silent | length }} device{{ '' if receipt.silent | length == 1 else 's' }} fell silent</h3>
+  <h3>{{ receipt.silent_title }}</h3>
   <div class="cols">
     {% for s in receipt.silent %}
     <div class="rsilent">

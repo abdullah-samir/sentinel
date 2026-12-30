@@ -43,7 +43,7 @@ _{{ receipt.lead | mdsan }}_
 {% endif %}
 {% endif %}
 {% if receipt.silent %}
-**Devices that fell silent**
+**{{ receipt.silent_title }}**
 
 {% for s in receipt.silent %}
 - {{ s.ip }}{{ (' (' ~ (s.name | mdsan) ~ ')') if s.name else '' }}: {{ s.text }}

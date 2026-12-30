@@ -387,7 +387,8 @@ def _scan(args, config: Config, target: str, options, should_stop,
     for line in shell.of_run({"stats": run.stats}):
         print(f"  {line}")
     from reporting.receipt import shell as receipt
-    sent = receipt.of_run(dataclasses.asdict(run))
+    sent = receipt.of_run({"stats": run.stats, "target": run.target, "started_at": run.started_at,
+                           "finished_at": run.finished_at})
     if sent:
         print(f"  {sent}")
     return 0

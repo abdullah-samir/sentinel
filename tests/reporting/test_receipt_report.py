@@ -227,6 +227,27 @@ def test_every_single_value_may_be_nonsense():
             assert "<img src=x" not in html and "<img src=x" not in text, key
 
 
+def test_what_a_partly_receipt_says_about_the_rest():
+    def notes(**more):
+        return view(run(record(state="partly", **more)))["warnings"]
+    assert notes(why="It stopped after 2 minutes, the rest was not counted.") == [
+        "The witness counted 2 min of 4 min. It stopped after 2 minutes, the rest was not counted."]
+    assert notes(why="Not counted: what left through tun0", seconds=236, lost=3) == [
+        "Not counted: what left through tun0."]                 # 4 seconds are no gap
+    assert view(run(record(lost=1)))["warnings"][0].startswith("1 packet is counted without")
+
+
+def test_the_longest_silence_comes_first():
+    rec = record(3)
+    for d, seconds in zip(rec["devices"], (30, 95, 60)):
+        d["silent"] = {**SILENT, "seconds": seconds, "points": SILENT["points"] if seconds > 50
+                       else []}
+    v = view(run(rec))
+    assert [s["ip"][-2:] for s in v["silent"]] == ["11", "12", "10"]
+    assert v["silent_title"] == "3 devices fell silent" and v["silent"][2]["picture"] is None
+    both(rec)
+
+
 def test_the_receipt_of_a_running_scan():
     assert now({"packets": 12, "now": "x", "outside": -3, "state": "odd"}) == \
         now({"packets": 12, "state": "ok"})
