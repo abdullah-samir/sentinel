@@ -43,8 +43,11 @@ def service(tmp_path_factory, monkeypatch):
 
     t = threading.Thread(target=ipc.serve, args=(sock, handle), kwargs={"stop_event": stop})
     t.start()
-    while not Path(sock).exists():
+    # Until it answers, not only until the socket is there: while that is made, the whole process
+    # makes folders that nobody can enter.
+    while not ipc.send_request(sock, {"action": "wifi"}, timeout=5).get("ok"):
         pass
+    one.asked.clear()
     monkeypatch.setenv("SENTINEL_PROV_SOCKET", sock)
     yield one
     stop.set()
