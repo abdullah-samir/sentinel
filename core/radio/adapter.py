@@ -22,6 +22,7 @@ from core.state import LOAN, get_interface_registry
 log = logging.getLogger("sentinel.radio")
 
 SYS_NET = Path("/sys/class/net")
+STANDING = "ear5"                          # the standing ear (far_ear.py) gives way to everybody
 _MONITOR = "803"                           # /sys/class/net/<name>/type in monitor mode
 
 
@@ -75,12 +76,13 @@ class Free(NamedTuple):
 
 def free(config, key: str, channels: Sequence[int] = ()) -> Free:
     """Could an adapter listen on these channels now? What this feature has itself counts as
-    free: it is on its way back. Runs programs: a job for a worker."""
+    free: it is on its way back. So does what the standing ear has: ``Box.adapter`` gets that one
+    from it. Runs programs: a job for a worker."""
     usable, why = choose(config, channels) if channels else choose(config)
     registry = get_interface_registry(config)
     held = registry.reservations()
     busy = [i for i in usable if held.get(i, {}).get("alive")
-            and held[i].get("run_id") != f"{LOAN}{key}"]
+            and held[i].get("run_id") not in (f"{LOAN}{key}", f"{LOAN}{STANDING}")]
     if len(busy) < len(usable):
         return Free(True)
     if not busy:
@@ -163,5 +165,5 @@ def put_back_strays(config) -> List[str]:
     return out
 
 
-__all__ = ["Free", "NoAdapter", "borrow", "choose", "free", "has", "put_back_strays", "tune",
+__all__ = ["Free", "NoAdapter", "STANDING", "borrow", "choose", "free", "has", "put_back_strays", "tune",
            "wanted", "wanted_back"]

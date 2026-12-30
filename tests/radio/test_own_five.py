@@ -247,8 +247,8 @@ def test_a_strength_at_5_ghz_is_not_taken_for_one_at_2_4(tmp_path, reading, ours
     assert (band == "2.4", band in ("5", "6")) == (ours, high)
 
 
-def test_what_is_looked_for_is_looked_for_where_the_board_can_be():
-    assert FindList(SimpleNamespace(home=both)).own_channels() == [6]
+def test_what_is_looked_for_is_looked_for_on_both_bands():
+    assert FindList(SimpleNamespace(home=both)).own_channels() == [6, 36]
 
 
 def test_the_air_page_marks_the_channel_of_its_own_band():

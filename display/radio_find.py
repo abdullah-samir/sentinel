@@ -26,7 +26,8 @@ from display.sheets import Choice, Sheet
 
 KEY = "find"
 SHOWS = f"radio-{KEY}"                      # what the sheets here show, for facts.look_at
-EARS = {"board": "big antenna", "adapter": "USB adapter", "link": "Pi's own Wi-Fi"}
+EARS = {"board": "big antenna", "adapter": "USB adapter", "link": "Pi's own Wi-Fi",
+        "search": "a search"}
 SETTLE_S = 3.0                              # after a start the last view can still be the old one
 LISTENING = {"word": "Listening", "hint": "Walk slowly. Stand still now and then."}
 NO_NEWS = {"word": "One moment", "hint": "No news just now. Trying again."}
@@ -46,6 +47,11 @@ def _rows(value: object) -> List[dict]:
 
 def _name(device: dict) -> str:
     return str(device.get("name") or device.get("ip") or "")
+
+
+def _ear(v: dict) -> str:
+    ear = EARS.get(str(v.get("source")), "")
+    return f"{ear}, 5 GHz" if ear and v.get("band") == "5" else ear
 
 
 def _device(v: dict, key: str) -> dict:
@@ -245,7 +251,7 @@ class MeterSheet(Sheet):
         if text_width(self.title, "title", 13) > WIDTH - 17:        # cut in the title
             out.append(parts.text("name", self.title, size=11))
         for label, value in (("Place", d.get("place")), ("Address", d.get("name") and d.get("ip")),
-                             ("What", d.get("what")), ("Ear", EARS.get(str(v.get("source"))))):
+                             ("What", d.get("what")), ("Ear", _ear(v))):
             if value and text_width(str(value), "strong", 11) > w.INNER:
                 out.append(parts.text(label, f"{label}: {value}"))
             elif value:

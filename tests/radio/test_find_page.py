@@ -39,13 +39,14 @@ DEVICES = [_device(CAMERA, "camera", "192.0.2.40", heard=True), _device(LAMP, "l
 def _view(**more) -> dict:
     return {"state": "ok", "why": "", "headline": "Choose a device and walk", "level": "none",
             "at": NOW, "active": False, "target": None, "by": "", "since": None,
-            "source": "board", "note": "The sensor board listens with its big antenna.",
+            "source": "board", "band": "", "note": "The sensor board listens with its big antenna.",
             "ended": None, "candidates": DEVICES, "places": [], "used": [], **more}
 
 
 def _search(key: str = CAMERA, name: str = "camera", ip: str = "192.0.2.40", *, id: int = 1,
             door: bool = False, **more) -> dict:
     return _view(**{"active": True, "by": "dashboard", "since": NOW, "note": "", "level": "note",
+                    "band": "2.4",
                     "target": {"id": id, "key": key, "name": name, "what": "Smart-home device",
                                "ip": ip, "place": "", "mac": key.upper(), "door": door}, **more})
 
@@ -339,8 +340,11 @@ def test_from_the_choice_to_the_word(site):  # noqa: F811
       out.at_once = [p.text(), p.can(), p.w.asked.slice(), p.on()];
       p.w.answer({ ok: true, words: "", data: { id: 1 } }); await p.settle();
       await p.view(input.search); out.begun = [p.text(), p.can()];
-      await p.pulse(input.warm); out.warm = [p.text(), p.lit(), p.f("word").attrs, p.said()];""",
-                  _page(site, _view()), camera=CAMERA, search=_search(), warm=WARM)
+      await p.pulse(input.warm); out.warm = [p.text(), p.lit(), p.f("word").attrs, p.said()];
+      await p.view(input.five); out.five = p.text();
+      await p.view(input.look); out.look = p.text();""",
+                  _page(site, _view()), camera=CAMERA, search=_search(), warm=WARM,
+                  five=_search(source="adapter", band="5"), look=_search(source="search", band="5"))
     assert out["first"] == [[], 0], "nothing is chosen by itself"
     assert out["chosen"] == ["Start", "I know where it is"]
     words, can, asked, focus = out["at_once"]
@@ -351,6 +355,8 @@ def test_from_the_choice_to_the_word(site):  # noqa: F811
     assert "camera 192.0.2.40 heard just now Warm " in words and lit == 4 and said == ""
     assert "Getting warmer. Warmest 40 s ago." in words and "-61 dBm at the big antenna" in words
     assert "1 min ago -70 to -61 dBm now" in words and attrs["role"] == "status"
+    assert "-61 dBm at the USB adapter, on 5 GHz." in out["five"]
+    assert "-61 dBm in a search for networks, on 5 GHz." in out["look"]
 
 
 @needs_node

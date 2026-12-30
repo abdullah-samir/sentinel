@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+from core import bands
 from core.radio.find_math import STEP_DB, WORD_S, WORDS, Meter, Reading
 
 GOOD, TROUBLE = "good", "trouble"
@@ -35,6 +36,8 @@ BOARD_SILENT = "The sensor board says nothing, and no USB Wi-Fi adapter is free.
                "cable of the board."
 ROUTER_ONLY = "Only the router can be looked for now. The others need the radio addition on " \
               "the sensor board, or a free USB Wi-Fi adapter."
+POINTS_ONLY = "Only access points can be looked for now. The others need the radio addition on " \
+              "the sensor board, or a free USB Wi-Fi adapter."
 
 # Why a place is not written down; "Not saved: " stands before it.
 NO_ADDRESS = "this device has no hardware address yet. Scan the network first."
@@ -52,6 +55,7 @@ FAULT = "Stopped: the radio addition on the sensor board was switched off after 
 DEAF = "Stopped: the USB Wi-Fi adapter does not listen. Is it plugged in? The dashboard's log " \
        "says why."
 IN_USE = "Not started. The USB Wi-Fi adapter is still in use."
+NO_SEARCH = "Stopped: the box cannot look for networks now."
 BROKEN = "Stopped by a fault. The dashboard's log says why."
 STOPPED = {"panel": "Stopped on the front panel.", "dashboard": "Stopped in the dashboard.",
            "": "Stopped."}
@@ -63,7 +67,13 @@ EARS = {
     "adapter": "The USB Wi-Fi adapter listens, so a scan ends the search. With the radio "
                "addition on the sensor board it would go on.",
     "link": "The Pi's own Wi-Fi listens, about 6 seconds late.",
+    "search": "The box can only look for networks now: one value every 3 seconds.",
     "": ""}
+BOTH = "Devices on 5 GHz can be followed too."
+NOT_THERE = "It was last on 5 GHz, where nothing can listen now. The box hears it when it comes " \
+            "to 2.4 GHz."
+NOW_ON = {"2.4": "Nothing was heard, so the box tries 2.4 GHz now.",
+          "5": "Nothing was heard, so the box tries 5 GHz now."}
 # ... and why nobody asks the device to answer; "The box only listens now. " stands before it.
 MOVED = "Another device has its address now."
 NO_IP = "Its address in the network is not known."
@@ -72,6 +82,7 @@ OTHER_POINT = "The box is now connected to your other access point."
 
 # Never heard: what it can be, or that nobody asks the device to speak.
 UNHEARD = "It may sleep, be far away, or use a cable, 5 GHz or another channel."
+UNHEARD_BOTH = "It may sleep, be far away, or use a cable or another channel."
 CANNOT_ASK = "The box cannot ask it now, it only listens. Walk on, or try later."
 
 Moment = Tuple[str, Optional[int], str, str, str]
@@ -82,16 +93,17 @@ def lasted(seconds: float) -> str:
 
 
 def moment(meter: Meter, reading: Reading, mono: float, *, silent: Optional[float],
-           waited: float, link: bool, offline: bool, restarted: bool, asks: bool) -> Moment:
+           waited: float, link: bool, offline: bool, restarted: bool, asks: bool,
+           five: bool = False) -> Moment:
     """(word, step, sentence, small line, mood) for now. ``silent``: seconds since its last
-    sign, None = never one; ``waited``: since the ear was opened; ``link``: the ear is the Pi's
-    own Wi-Fi; ``offline``: the Pi has lost that; ``restarted``: the board has, and has not
+    sign, None = never one; ``waited``: since the ear was opened; ``link``: the ear is slow, the
+    Pi's own Wi-Fi or a search for networks; ``offline``: the Pi has lost that; ``restarted``: the board has, and has not
     said anything about the device since; ``asks``: the device is asked to speak, or speaks
-    without that."""
+    without that; ``five``: the box has listened on 5 GHz too."""
     if meter.two_senders(mono):
         return "Unclear", None, "Two strengths", "Perhaps two devices.", TROUBLE
     if reading.step is None:
-        return _without(meter, mono, silent, waited, offline, restarted, asks)
+        return _without(meter, mono, silent, waited, offline, restarted, asks, five)
     step, word = reading.step, WORDS[reading.step]
     if meter.seldom(mono):
         return word, step, "It speaks seldom", "Wait at each spot.", TROUBLE
@@ -104,11 +116,12 @@ def moment(meter: Meter, reading: Reading, mono: float, *, silent: Optional[floa
 
 
 def _without(meter: Meter, mono: float, silent: Optional[float], waited: float, offline: bool,
-             restarted: bool, asks: bool) -> Moment:
+             restarted: bool, asks: bool, five: bool) -> Moment:
     if silent is None:
         if waited < NOT_YET_S:
             return "Listening", None, "", "Walk slowly. Stand still now and then.", ""
-        return "Not heard yet", None, "", UNHEARD if asks else CANNOT_ASK, ""
+        return "Not heard yet", None, "", CANNOT_ASK if not asks else \
+            UNHEARD_BOTH if five else UNHEARD, ""
     if silent <= WORD_S:
         return "Heard", None, "Strength unknown", "Go to another spot.", TROUBLE
     if restarted:
@@ -139,6 +152,10 @@ def other(by: str) -> str:
 def other_channel(device: int, board: Optional[int]) -> str:
     return (f"this device is on channel {device}, the sensor board hears channel {board}. No "
             "USB Wi-Fi adapter is free.")
+
+
+def not_heard_on(channel: int, point: bool, why: str) -> str:
+    return f"this {'access point' if point else 'device'} is on {bands.words(channel)}. {why}"
 
 
 def headline(name: str) -> str:

@@ -39,7 +39,7 @@ from core.state import LOAN_WAIT, boot_id
 
 log = logging.getLogger("sentinel.radio")
 
-BAND, KEY, TITLE = "5", "ear5", "Ear for 5 GHz"
+BAND, KEY, TITLE = "5", adapter.STANDING, "Ear for 5 GHz"
 ANY = 36                                   # every adapter for 5 GHz hears this channel
 LOOK_S, SETTLE_S = 2.0, 2.0                # between two looks at what is plugged in; after a change
 IDLE_S = 60.0                              # somebody has the stick, or the box has no connection

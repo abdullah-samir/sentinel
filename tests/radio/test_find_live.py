@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from core import ear
+from core import adapters, ear
 from core.radio import adapter, find_words, part_find, places
 from core.radio.find_math import NEAR, WORDS, Meter, step_of, usable
 from core.radio.known import Heard, Known, Point
@@ -22,7 +22,7 @@ from tests.radio.helpers import Lab
 
 LAMP, CAMERA, PHONE, ROUTER = (m.lower() for m in (sim.LAMP, sim.CAMERA, sim.PHONE, sim.ROUTER))
 VIEW = {"state", "why", "headline", "level", "at", "active", "target", "by", "since", "source",
-        "note", "ended", "candidates", "places", "used"}
+        "band", "note", "ended", "candidates", "places", "used"}
 PULSE = {"id", "word", "step", "say", "hint", "mood", "rssi", "ago", "series", "still"}
 
 
@@ -57,7 +57,8 @@ class Doors(Part):
 @pytest.fixture(autouse=True)
 def pi(monkeypatch):
     """Not the adapters and neighbours of the computer that runs the tests."""
-    monkeypatch.setattr(adapter, "choose", lambda config: (["wlan8"], ""))
+    monkeypatch.setattr(adapter, "choose", lambda config, channels=(): (["wlan8"], ""))
+    monkeypatch.setattr(adapters, "pick", lambda config, job, *_a, **_m: ([], "None."))
     table = []
     monkeypatch.setattr(part_find, "neighbours", lambda: table)
     return table
@@ -634,7 +635,7 @@ def test_a_scan_only_ends_the_pings_when_the_board_listens(make):
 def test_whether_an_adapter_is_free_is_asked_only_while_somebody_looks(make, monkeypatch):
     lab = make()
     asked = []
-    monkeypatch.setattr(part_find, "_free_adapter", lambda config: asked.append(1) or (
+    monkeypatch.setattr(part_find, "_free_adapter", lambda config, *_more: asked.append(1) or (
         False, "Reach test"))
     lab.run(100, step=1)
     assert not asked
