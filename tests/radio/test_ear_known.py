@@ -1,6 +1,6 @@
 # Sentinel — © 2026 Abdullah Samir. All rights reserved.
-"""An extra ear is a new device in the owner's network. Wherever the box would tell of a stranger, it
-is the ear of its room, from the first moment on."""
+"""An extra ear is a new device in the owner's network. Wherever the box would tell of a stranger,
+it is the ear of its room, from the first moment on."""
 from __future__ import annotations
 
 import logging

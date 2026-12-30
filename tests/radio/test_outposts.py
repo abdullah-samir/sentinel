@@ -92,7 +92,7 @@ def test_packets_that_are_lost_late_or_come_twice(tmp_path):
     assert all(abs(true(w) - w.at) < .05 for w in waves[200:])
 
 
-# --- who may talk -------------------------------------------------------------------------------
+# --- who may talk -----------------------------------------------------------------------------
 def test_a_recorded_hello_ends_no_talk(flat):
     flat.run(10)
     hello = next(p for _at, _who, p in flat.log if p[3:4] == o.HELLO)
@@ -170,7 +170,7 @@ def test_a_packet_with_the_kinds_of_the_box_says_nothing(flat):
     assert flat.outposts.dropped["nonsense"] == 1 and flat.outposts.there
 
 
-# --- starts and ends ------------------------------------------------------------------------------
+# --- starts and ends --------------------------------------------------------------------------
 def test_a_dashboard_that_starts_again_asks_who_is_there(flat):
     flat.run(20)
     flat.receiver()
@@ -217,7 +217,7 @@ def test_an_ear_for_which_the_box_is_silent_goes_on_by_itself(flat):
     assert flat.ear().state == "on" and flat.ears["b"].starts == 1
 
 
-# --- whom it listens to -----------------------------------------------------------------------------
+# --- whom it listens to -----------------------------------------------------------------------
 def test_a_number_that_somebody_else_has_now_is_not_mixed_up(flat):
     flat.ears["b"].rates = {LAMP: 9, PLUG: 0, ROUTER: 0}
     flat.run(10)
@@ -276,7 +276,7 @@ def test_an_ear_that_hears_nobody_says_so(flat):
     assert "hears none of your devices" in flat.ear().say
 
 
-# --- the network ------------------------------------------------------------------------------------
+# --- the network ------------------------------------------------------------------------------
 def test_in_another_network_there_is_no_ear(flat):
     flat.run(5)
     flat.net = posts.Net("02:00:00:00:00:99", "lo", LAN, "")
@@ -305,7 +305,7 @@ def test_a_router_that_was_replaced_keeps_its_ears(flat):
     assert book.load(flat.config).ear("b").network == "02:00:00:00:00:99"
 
 
-# --- to forget -------------------------------------------------------------------------------------
+# --- to forget --------------------------------------------------------------------------------
 def test_an_ear_that_is_forgotten_loses_the_password(tmp_path):
     flat = two(tmp_path)
     flat.run(10)
@@ -332,7 +332,7 @@ def test_one_that_is_unplugged_is_told_when_it_comes_back(flat):
     assert not flat.outposts.take()
 
 
-# --- a new program -------------------------------------------------------------------------------------
+# --- a new program ----------------------------------------------------------------------------
 @pytest.mark.parametrize("way", [Way(), Way(lost=.25, seed=5)], ids=["good", "bad"])
 def test_a_new_program_goes_to_the_ear_in_pieces(flat, way):
     flat.run(10)
@@ -366,7 +366,7 @@ def test_one_that_is_unplugged_meanwhile_gets_it_later(flat):
     assert flat.ear().program == 2 and flat.outposts.refused("b") == {}
 
 
-# --- the thread and the port ------------------------------------------------------------------------
+# --- the thread and the port ------------------------------------------------------------------
 def _threads():
     return [t for t in threading.enumerate() if t.name == "radio-outposts"]
 

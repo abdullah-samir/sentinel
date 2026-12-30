@@ -212,7 +212,8 @@ class GuardPart(Part):
             what = self._newcomers.look(
                 s.mac, s.bssid, now, mono, joined=joined is not False,
                 # One that has a name already is nobody new, such as an extra ear of the radar.
-                in_book=known or s.mac.lower() in self._names, book=bool(book.devices), private=private(s.mac),
+                in_book=known or s.mac.lower() in self._names,
+                book=bool(book.devices), private=private(s.mac),
                 keep=self._keeps) if learns else ""
             if what:
                 told.append((what, s.mac, joined is True, (point and point.ssid) or s.ssid

@@ -24,7 +24,7 @@ KEY = bytes(range(32))
 PROGRAM = {0x0: b"\xe9" + bytes(11) + b"\x09\0" + bytes(9000), 0x8000: b"table" * 300,
            0x9000: b"\xff" * 0x7000, 0x10000: b"\xe9" + bytes(11) + b"\x09\0" + b"ear" * 40000}
 NEW = Board("new", serial="5A00000002")
-DESKS = 5000                             # 200,000 were tried once, on 30 December 2026
+DESKS = 5000                             # 50,000 others were tried once, on 31 December 2026
 
 
 @pytest.fixture
