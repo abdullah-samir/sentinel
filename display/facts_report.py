@@ -31,8 +31,12 @@ from core.vantage import own_addresses
 from dashboard.asset_view import service_word
 from display.facts import Facts, Source, _count, _runs, _time, summary
 from display.model import (Change, Changes, Device, FirstThing, Issue, Port, RadioNote,
-                           Report)
-from reporting import risk
+                           Receipt, Report)
+from display.words import few
+from reporting import receipt, risk
+from reporting.receipt import words as sent
+from reporting.receipt.read import NONE as NO_RECEIPT
+from reporting.receipt.read import PARTLY
 from reporting.repairs import report as repairs
 from reporting.history import earlier_runs, parse_result
 from reporting.remediation import remediation_for, split_remediation
@@ -546,7 +550,7 @@ def build(run: dict, config, names: Dict[str, str], *, compare: bool = True) -> 
         devices_of(run, who, risk.grade_run(run, enabled=escalate), issues), changes,
         sum(1 for f in _findings(run) if finding_class(f) == "wireless"
             and not is_about_this_network(f) and not who.owner(f)), _radio(run),
-        _repairs(run, config))
+        _repairs(run, config), _receipt(run, who))
 
 
 def _repairs(run: dict, config) -> Tuple[FirstThing, ...]:
@@ -557,6 +561,33 @@ def _repairs(run: dict, config) -> Tuple[FirstThing, ...]:
     except Exception as e:  # noqa: BLE001 - the report is worth having without them
         log.warning("the panel has no repairs of this scan (%s)", type(e).__name__)
         return ()
+
+
+def _receipt(run: dict, who: Who) -> Optional[Receipt]:
+    """What this scan has sent; None for one from before that was counted."""
+    r = receipt.read(run)
+    if r is None:
+        return None
+    if r.state == NO_RECEIPT:
+        return Receipt(sent.lead(r), ("none was written", "none"))
+    n = r.outside
+    if not n and r.state == PARTLY:
+        line = "only a part is counted", "a part only"
+    elif not r.packets:
+        line = ("nothing was sent",)
+    elif not n and sent.needs_look(r):
+        line = ("look at the count",)
+    else:
+        line = f"{n:,} left the network", f"{n:,} outside", f"{few(n)} outside"
+    numbers = [("Packets", f"{r.packets:,}"), ("Devices", f"{r.asked:,}"),
+               ("Fastest second", f"{r.busiest:,}"), ("Left the network", f"{n:,}"),
+               ("Questions for names", f"{r.lookups:,}")]
+    return Receipt(
+        sent.lead(r), line, sent.needs_look(r),
+        tuple(filter(None, (sent.part(r), sent.lost(r), *(
+            said for said, bad in sent.cards(r) if bad)))), tuple(numbers),
+        tuple(f"{p.packets:,} to {p.address}" for p in r.places[:NOTED]),
+        tuple(f"{who.called(d.ip)}: {sent.length(d.silent.seconds)}" for d in r.silent[:NOTED]))
 
 
 def _radio(run: dict) -> Tuple[RadioNote, ...]:

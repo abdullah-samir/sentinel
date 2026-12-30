@@ -70,16 +70,19 @@ def meters(res: dict, warmth: Optional[dict] = None) -> dict:
 
 
 PANEL, UPDATES = "sentinel-panel.service", "sentinel-feeds.timer"
-UNITS = (PANEL, UPDATES)
+WITNESS = "sentinel-witness.socket"
+UNITS = (PANEL, UPDATES, WITNESS)
 
 
 def _extras(units: dict) -> List[dict]:
-    """The two services an owner may install or leave out. One that is installed but does
+    """The services an owner may install or leave out. One that is installed but does
     not run is a problem; one that is not installed is a choice."""
     said = {PANEL: ("Front panel", "running",
                     "The screen and the buttons stay off until this service is installed."),
             UPDATES: ("Daily data update", "on",
-                      "Old vulnerability data is replaced only when somebody asks for it.")}
+                      "Old vulnerability data is replaced only when somebody asks for it."),
+            WITNESS: ("Scan witness", "ready",
+                      "Scans work as usual, but no report says what the scan has sent.")}
     rows = []
     for unit, (name, works, without) in said.items():
         st = units.get(unit) if isinstance(units.get(unit), dict) else None

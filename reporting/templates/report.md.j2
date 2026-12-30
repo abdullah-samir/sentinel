@@ -95,6 +95,10 @@ Severity: {% for b in badges %}{{ b.sev }} {{ b.count }}{{ ' · ' if not loop.la
 **Radio:** {{ exec_summary.radio.text | mdsan }}
 
 {% endif %}
+{% if receipt and receipt.state != 'none' %}
+**What the scan sent:** {{ receipt.lead | mdsan }}
+
+{% endif %}
 {% if exec_summary.has_changes %}
 **Changes since last run:** {{ exec_summary.change_text | mdsan }}
 
@@ -201,6 +205,9 @@ Notes on the scan:
 
 {{ ('and ' ~ (coverage.outside | length - 200) ~ ' more') if coverage.outside | length > 200 else '' }}
 {% endif %}
+{% endif %}
+{% if receipt %}
+{% include '_receipt.md.j2' %}
 {% endif %}
 {% if topology and topology.present %}
 ## Network map

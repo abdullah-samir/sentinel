@@ -294,6 +294,8 @@ SERVICES = (
     ("sentinel-mgmt-proxy.socket", "Hotspot page", "Offers the dashboard on the hotspot."),
     ("sentinel-tripwire.service", "Tripwire", "Listens for devices that search the network, and "
      "keeps false doors. It runs, but only waits, while its switch is off."),
+    ("sentinel-witness.socket", "Scan witness", "Counts what a scan sends, for its receipt. It "
+     "waits, and works only while a scan runs."),
     ("cloudflared.service", "Web tunnel", "Makes the dashboard reachable from the internet, "
      "through Cloudflare."),
     ("sentinel-tunnel.service", "Second tunnel", "The same through ngrok."),
