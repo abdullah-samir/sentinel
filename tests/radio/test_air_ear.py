@@ -90,7 +90,7 @@ def test_everything_means_also_answers_without_a_sender_and_damaged_frames(tmp_p
         if everything:
             assert [(f.sender, f.receiver) for f in heard] == [
                 (sim.LAMP, sim.ROUTER), ("", sim.LAMP), ("", "")]
-            assert "-f" not in asked and asked[asked.index("-s") + 1] == "64"
+            assert "-f" not in asked and asked[asked.index("-s") + 1] == "128"
         else:
             assert [f.sender for f in heard] == [sim.LAMP, sim.STRANGER] and "-f" in asked
 
