@@ -92,6 +92,7 @@
 </section>
 
 {% if b.left_out %}<p class="muted rp-out">Not on this list, because nobody can repair it: {{ b.left_out|join('; ') }}. All of it is in the report of the last scan.</p>{% endif %}
+{% if b.old %}<p class="muted rp-out">{{ b.old }}</p>{% endif %}
 <script src="/static/js/repairs-page.js?v={{ asset_v }}"></script>
 {% endif %}
 </div>

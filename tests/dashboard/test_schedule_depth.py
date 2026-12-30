@@ -36,7 +36,9 @@ from display.model import Request
 from plugins.red import recon_nmap as recon
 
 REPO = Path(__file__).resolve().parents[2]
-WORKFLOWS = yaml.safe_load((REPO / "workflows" / "workflows.yaml").read_text(encoding="utf-8"))
+WORKFLOWS = {name: flow for name, flow in yaml.safe_load(
+    (REPO / "workflows" / "workflows.yaml").read_text(encoding="utf-8")).items()
+    if not flow.get("hidden")}                  # those that somebody can choose
 NET = "192.0.2.0/24"
 PW = "correct-horse-battery-staple"
 

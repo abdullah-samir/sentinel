@@ -47,6 +47,8 @@ def show(config, every: bool = False) -> int:
                 print("\n".join(_entry(e)))
         elif entries:
             print(f"\n{name}: {len(entries)} (sentinel repairs --all)")
+    if b.old:
+        print(f"\n{b.old}")
     if b.todo:
         print("\nHow each is done: page Repairs of the dashboard. After a repair: "
               "sentinel repairs check ID")
