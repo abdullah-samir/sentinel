@@ -11,7 +11,7 @@
   var WIDTHS = [20, 40, 80, 160], TONES = ["#A5F3FC", "#22D3EE", "#0891B2", "#0E7490"];
   var CARD = "#151D2C", LINE = "#31425f", WARN = "#FBBF24";
   var HIGH = 190, ROW = 7, KEPT = 40, HOLE = 8;          /* pixels; the rounds that are kept; between groups */
-  var at = {}, now = {}, five = {}, quick = null, room = null, bands = [], tabs = [], busy = false, spot = -1;
+  var at = {}, now = {}, five = {}, whole = null, quick = null, room = null, bands = [], tabs = [], busy = false, spot = -1;
 
   function show(el, yes) { if (el && el.hidden === !!yes) el.hidden = !yes; }
   function list(x) { return Array.isArray(x) ? x : []; }
@@ -109,7 +109,7 @@
       ", " + D.grouped(c.frames) + " frames a second." + (who ? " " + who + "." : "");
   }
   function bars(who) {
-    var rows = who.filter(function (w) { return w && typeof w.name === "string"; });
+    var rows = who.filter(function (w, i) { return w && typeof w.name === "string" && (!i || D.count(w.share) >= .015); });
     show(at.whos, rows.length > 0);
     rows.forEach(function (w, i) {
       var li = at.who.children[i], share = Math.min(1, D.count(w.share) || 0);
@@ -164,6 +164,7 @@
   }
   function paint() {
     var on = chosen(), missing = typeof five.missing === "string" ? five.missing : "";
+    if (whole.dataset.shows !== (on ? "5" : "2.4")) whole.dataset.shows = on ? "5" : "2.4";      /* for air.css */
     bands.forEach(function (el) { show(el, el.dataset.band === (on ? "5" : "2.4")); });
     tabs.forEach(function (b) { if (b.getAttribute("aria-pressed") !== String(b.five === on)) b.setAttribute("aria-pressed", String(b.five === on)); });
     show(at.missing, !!missing); R.text(at.missing, missing);
@@ -191,6 +192,7 @@
 
   R.part("air", {
     init: function (el) {
+      whole = el;
       R.each(el.querySelectorAll("[data-five]"), function (place) { at[place.dataset.five] = place; });
       R.each(el.querySelectorAll("[data-band]"), function (place) { bands.push(place); });
       room = D.widths(paintPicture);

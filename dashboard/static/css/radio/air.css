@@ -95,7 +95,8 @@
 
 /* 5 GHz: the choice of the band, the columns, and the last rounds below them. */
 .air-tabs{margin-bottom:14px} .air-tabs .air-chip-b{min-width:84px}
-.five-graph .air-plot{border-bottom:1px solid var(--border-strong)} .five-graph .air-plot canvas{height:190px;cursor:crosshair}
+#radio-air[data-shows="5"]>[data-why]{display:none}      /* it tells why the picture of 2.4 GHz stands still */
+.five-graph{margin-top:12px} .five-key-w{white-space:nowrap} .five-graph .air-plot{border-bottom:1px solid var(--border-strong)} .five-graph .air-plot canvas{height:190px;cursor:crosshair}
 .five-graph canvas{display:block;max-width:100%}
 .five-axis{grid-column:2;position:relative;height:18px;font-size:12px;line-height:16px} .five-axis span{position:absolute;transform:translateX(-50%)} .five-axis .own{color:var(--cyan);font-weight:600}
 .five-ago{display:flex;flex-direction:column;justify-content:space-between;text-align:right}
