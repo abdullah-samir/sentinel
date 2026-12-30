@@ -601,10 +601,32 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class Trip:
+    """An alarm of the Tripwire: a device searched the network, or tried a false door."""
+    id: str
+    name: str                                           # of the device
+    title: str                                          # the name and what it did
+    level: int = 2                                      # 2: it searched; 3: it tried to get in
+    at: float = 0.0                                     # when it became that
+
+
+@dataclass(frozen=True)
+class Tripwire:
+    """The false doors (core/tripwire). ``alarms``: those that nobody has seen yet, the worst
+    first."""
+    state: str = ""                                     # "off", "on", "waiting" for a network,
+    #                                                     "stopped"; "" = not known
+    why: str = ""
+    open: Tuple[str, ...] = ()                          # the doors that stand open
+    alarms: Tuple[Trip, ...] = ()
+
+
+@dataclass(frozen=True)
 class Prefs:
     """What the user has chosen for the panel itself (display/prefs.py)."""
     sleep_s: int = 180                                  # without a press; 0 = never
-    wake: bool = True                                   # light up when a scan has ended
+    wake: bool = True                                   # light up when a scan has ended, and
+    #                                                     for an alarm of the Tripwire
 
 
 @dataclass(frozen=True)
@@ -642,6 +664,7 @@ class Model:
     supply: Supply = Supply()                           # what is known beyond ``system.signs``
     live: Live = Live()                                 # only new while a graph is on the screen
     radio: RadioNow = RadioNow()
+    tripwire: Tripwire = Tripwire()
     powers: Tuple[str, ...] = ()                        # "off", "restart", "dashboard": allowed
     ready: bool = False                                 # everything was read at least once
     failed: Tuple[str, ...] = ()                        # the sources that cannot be read now

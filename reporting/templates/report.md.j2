@@ -370,6 +370,31 @@ Wi-Fi clients seen: {{ wireless.clients | length }}{{ (', ' ~ wireless.clients_o
 
 {% endfor %}
 {% endif %}
+{% if tripwire %}
+## Tripwire
+
+{{ tripwire.lead | mdsan }}
+
+{% if tripwire.rows %}
+|{% for c in tripwire.columns %} {{ c }} |{% endfor %}
+
+|{% for c in tripwire.columns %}---|{% endfor %}
+
+{% for row in tripwire.rows %}
+|{% for v in row %} {{ v | mdsan or '—' }} |{% endfor %}
+
+{% endfor %}
+
+{% if tripwire.more %}
+{{ tripwire.more }} more are not shown here.
+
+{% endif %}
+{% endif %}
+{% for n in tripwire.notes %}
+{{ n | mdsan }}
+
+{% endfor %}
+{% endif %}
 {% if radio_told.blocks %}
 ## Radio
 

@@ -284,7 +284,8 @@ class ScreenSheet(Sheet):
                       sub="lights up" if m.prefs.wake else "stays dark", sub_colour=INK,
                       on_ok=lambda app: app.open(Choice(
                           "After a scan", [
-                              (True, "Light up", "The dark screen shows the results."),
+                              (True, "Light up", "It shows the results, and an alarm of the "
+                               "Tripwire."),
                               (False, "Stay dark", "Until a button is pressed.")],
                           app.prefs.wake, lambda app, wake: app.set_prefs(wake=wake)))),
             parts.text("white", "All white? Hold LEFT to go to System, then hold it once more: "

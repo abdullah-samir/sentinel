@@ -477,6 +477,21 @@
   </div>
   {% endif %}
 
+  {% if tripwire %}
+  <div class="sec" id="tripwire">
+    <h2>Tripwire</h2>
+    <div class="gap{{ ' warn' if tripwire.warn }}">{{ tripwire.lead }}</div>
+    {% if tripwire.rows %}
+    <div class="scroll"><table>
+      <thead><tr>{% for c in tripwire.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in tripwire.rows %}<tr>{% for v in row %}<td>{{ v or '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% if tripwire.more %}<p class="muted">{{ tripwire.more }} more are not shown here.</p>{% endif %}
+    {% endif %}
+    {% for n in tripwire.notes %}<p class="muted small">{{ n }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
   {% if radio_told.blocks %}
   {% macro radio_body(s) %}
     {% if s.template %}{% include s.template %}{% endif %}

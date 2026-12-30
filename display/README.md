@@ -28,8 +28,9 @@ The pages, in this order:
 * **System**, where the panel starts: *All pages*, the power supply and the internet (both are
   described below), small graphs that lead to the page Live, health, stuck buttons, addresses,
   and the rows *Services* (above the graphs while one is down), *Screen* (when it goes dark, and
-  whether the end of a scan lights it up), *Set up buttons*, *About* and *Restart or off*. An alarm
-  of the radio features stands above all of it, and OK opens the feature (see below).
+  whether the end of a scan or an alarm lights it up), *Tripwire*, *Set up buttons*, *About* and
+  *Restart or off*. An alarm of the Tripwire or of the radio features stands above all of it, and OK
+  opens the feature (see below).
 * **Network**: the internet with *Restart* and *Dropouts*, another *Wi-Fi* network (both are
   described below), the *Reach test*, the Wi-Fi's signal, the addresses and every interface. The dead
   spots of a walk with the box are no dropouts.
@@ -96,11 +97,17 @@ them (the phone is the one of Provisioning), and the next planned scan. When a l
 temperature of the sensor board ("ESP") stands beside the Pi's.
 What needs somebody is large and in colour: low voltage, heat, no internet, a full disk or memory, a
 service that is down, and the alarms of the radio features. Two of them fit; the most urgent come
-first: supply, heat, attack, disturbed Wi-Fi, internet, open hotspot, second Wi-Fi with your name,
+first: supply, heat, Tripwire, attack, disturbed Wi-Fi, internet, open hotspot, second Wi-Fi with your name,
 hot sensor board, disk, memory, services, silent sensor. "radar on" says that the movement radar runs, never what it
 notices. The picture moves a little every
 minute, so that nothing burns in. It is drawn once a minute, and at once when something begins or
 ends. The press that wakes the panel does nothing else.
+
+**Tripwire.** *Break-in tried* (red) and *Search noticed* (amber) name the device. A new one lights
+up a dark screen and opens the sheet *Tripwire* with the whole sentence, unless *Screen* says that it
+stays dark; somebody who is using the panel is not interrupted. On the sheet, *I have seen it* ends
+the alarm everywhere, and the false doors are switched on or off. The rest is on the dashboard's page
+Tripwire. See [deploy/TRIPWIRE.md](../deploy/TRIPWIRE.md).
 
 **Alarms of the radio features.** Red are only three things: *Wi-Fi attack* (disconnect
 messages that carry the signs of a forgery), *Wi-Fi disturbed*, and *Open hotspot* of one of your devices. Amber are *Second Wi-Fi*,
@@ -333,6 +340,7 @@ file `preview_<name>.py` and look at it.
 | `pi_sheets.py` | links, data, tools, services, the screen, about, restart or off |
 | `report_sheets.py` | a finding, a device, a whole scan |
 | `alarms.py` | an alarm of the radio features on the idle screen, System and Overview |
+| `tripwire.py` | the Tripwire: its alarm, its row, its sheet, and what lights up the dark screen |
 | `radio_parts.py` | what the sheets of all radio features have in common, and their cards on other pages |
 | `radio_guard.py` | Radio guard: its state and the last 24 hours, who is heard now, new devices, gaps, on and off |
 | `radio_rollcall.py` | Roll call: who was heard on the Wi-Fi, but gave no answer to the last scan |

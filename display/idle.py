@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from core.radio import heat
 from core.radio.files import number
 from core.radio.words import Alarm
-from display import alarms, net_sheets
+from display import alarms, net_sheets, tripwire
 from display import widgets as w
 from display.gfx import (BLACK, CYAN, DANGER, DIM, HEIGHT, INK, MUTED, OK, WARN, WIDTH, Canvas,
                          Colour, choose, fit, grade_colour, level_colour, mix, size_for,
@@ -78,6 +78,8 @@ def warnings(m: Model) -> List[Warn]:
         out.append(Warn("heat", f"Hot: {s.temperature:.0f} °C", DANGER))
     radio = {a.kind: Warn(a.kind, alarms.SHORT[a.kind], alarms.colour(a), alarm=a)
              for a in m.radio.alarms}
+    out += [Warn(f"tripwire {t.id} {t.level}", tripwire.SHORT[t.level], tripwire.colour(t), t.name)
+            for t in m.tripwire.alarms[:1]]
     out += _those(radio, "attack", "jam")       # a disturbed Wi-Fi is why the internet is gone
     said, colour = net_sheets.alert(m)
     if said:

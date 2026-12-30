@@ -98,6 +98,7 @@ written all the same.
 | `sentinel dashboard-setpass` | Sets the admin password |
 
 | `sentinel radio [FEATURE]` | What the [radio features](../deploy/RADIO.md) hear now: one line for each, or everything about one. `--json` for programs |
+| `sentinel tripwire` | The [Tripwire](../deploy/TRIPWIRE.md): `status`, `cases`, `on`, `off`, `test`. `--json` for programs. It ends with the same status as `sentinel radio` |
 
 `sentinel -v <command>` writes a detailed log.
 

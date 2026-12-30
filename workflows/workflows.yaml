@@ -40,12 +40,13 @@ esp_monitor:
 # The radio steps stand in the same order everywhere. The guard comes right after recon: it
 # needs the run's hosts to know who is new. After the steps that listen: reach first (it notes
 # where the box stands), ears before air and jam (is a sweep to be believed?), roll call after
-# all ears, side doors last ("asked once more, silent" is its strongest sign).
+# all ears, side doors last ("asked once more, silent" is its strongest sign). The Tripwire
+# stands before the guard: it needs the run's hosts as well, and only reads what it has noted.
 full_audit:
   description: "Deep network scan with all follow-up checks, then Wi-Fi, a traffic capture and the ESP32 sensor."
   profile: paranoid
-  steps: [red.recon_nmap, blue.radio_guard, red.wifi_scan, blue.capture_tshark, blue.esp_sensor,
-          blue.reach_test, blue.ear_check, ml.air_recogniser, blue.jam_check, blue.roll_call,
+  steps: [red.recon_nmap, blue.tripwire, blue.radio_guard, red.wifi_scan, blue.capture_tshark,
+          blue.esp_sensor, blue.reach_test, blue.ear_check, ml.air_recogniser, blue.jam_check, blue.roll_call,
           blue.side_doors]
 
 # Web audit (Scan Engine v2, Phase P2) — recon finds services, then the detection
@@ -69,7 +70,8 @@ vuln_audit:
   without_radio: "Finds hosts and services, checks the web ones and matches versions with known vulnerabilities."
   profile: deep
   # Roll call comes early here: a silent device that answers late is then checked like any other.
-  steps: [red.recon_nmap, blue.radio_guard, blue.roll_call, red.detect, blue.vuln_match]
+  steps: [red.recon_nmap, blue.tripwire, blue.radio_guard, blue.roll_call, red.detect,
+          blue.vuln_match]
 
 # Passive intel (Scan Engine v3, S1) — Zeek observes a pcap or a bounded live
 # capture on the default interface (read-only, never transmits) and emits
@@ -115,8 +117,8 @@ watch:
   description: "Listens with Zeek, Suricata, a capture and the radio guard. Follow-up scans only reach hosts in your scope."
   without_radio: "Listens with Zeek, Suricata and a traffic capture. Follow-up scans only reach hosts in your scope."
   profile: standard
-  steps: [blue.radio_guard, blue.passive_intel, blue.ids_monitor, blue.capture_tshark,
-          blue.jam_check]
+  steps: [blue.tripwire, blue.radio_guard, blue.passive_intel, blue.ids_monitor,
+          blue.capture_tshark, blue.jam_check]
 
 # Wireless survey (Scan Engine L1) — the "survey wireless" goal. Observe-only
 # radio: Kismet on a capability-detected monitor adapter (never the uplink),
@@ -151,7 +153,7 @@ wireless_survey:
 full_spectrum:
   description: "Runs every module, one after the other, until nothing new turns up. The longest scan."
   profile: max
-  steps: [blue.passive_intel, blue.ids_monitor, red.recon_nmap, blue.radio_guard,
+  steps: [blue.passive_intel, blue.ids_monitor, red.recon_nmap, blue.tripwire, blue.radio_guard,
           blue.device_enrich, red.detect, red.nse_enum, red.vhost_enum,
           blue.vuln_match, red.cve_verify, blue.kismet_monitor,
           red.wifi_scan, blue.capture_tshark, blue.esp_sensor,

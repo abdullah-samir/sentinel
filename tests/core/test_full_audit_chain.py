@@ -12,8 +12,8 @@ from core import orchestrator, registry
 from core.config import Config
 from core.workflows import load_workflows
 
-CHAIN = ["red.recon_nmap", "blue.radio_guard", "red.wifi_scan", "blue.capture_tshark",
-         "blue.esp_sensor", "blue.reach_test", "blue.ear_check", "ml.air_recogniser",
+CHAIN = ["red.recon_nmap", "blue.tripwire", "blue.radio_guard", "red.wifi_scan",
+         "blue.capture_tshark", "blue.esp_sensor", "blue.reach_test", "blue.ear_check", "ml.air_recogniser",
          "blue.jam_check", "blue.roll_call", "blue.side_doors"]
 
 

@@ -1003,7 +1003,8 @@ do_services() {
   for f in "$REPO"/deploy/systemd/*; do
     u="${f##*/}"
     if [ -n "$A" ] && [ ! -e "$A/system/systemd/$u" ]; then continue; fi        # was not installed
-    if [ -z "$A" ] && [ "$u" != sentinel-dashboard.service ]; then continue; fi
+    # The Tripwire only waits until somebody switches it on, on its page.
+    if [ -z "$A" ]; then case "$u" in sentinel-dashboard.service|sentinel-tripwire.service) ;; *) continue ;; esac; fi
     if [ -n "$A" ] && ! git_repo show "$commit:deploy/systemd/$u" 2>/dev/null | cmp -s - "$A/system/systemd/$u"; then
       f="$A/system/systemd/$u"
       if ! cmp -s "$f" "$REPO/deploy/systemd/$u"; then log "$u: as it was on the old Pi, not as in the code"; fi
@@ -1062,6 +1063,7 @@ do_services() {
 
   if [ -z "$A" ]; then
     switch_on sentinel-dashboard.service
+    switch_on sentinel-tripwire.service
     # Sentinel starts Suricata itself, for a scan; all the time it would only cost memory.
     if is_new suricata.service; then quiet systemctl disable --now suricata.service || true; switched suricata.service; fi
     return 0

@@ -4,7 +4,8 @@
  * page notices when a scan starts, is being stopped, or has ended, without a
  * reload. Pages that show the run list listen for the "sentinel:status" event.
  *
- * It also shows the bar for an attack or a disturbed radio (#radio-alarm).
+ * It also shows the bar for an attack, a disturbed radio or an alarm of the Tripwire
+ * (#radio-alarm).
  *
  * Works on what base.html rendered (#live-indicator); without JavaScript that
  * markup is still a correct, if static, link + Stop form.
@@ -80,7 +81,7 @@
     }
   }
 
-  /* The bar for an attack or a disturbed radio. Writes only what changed: a screen reader
+  /* The bar for an alarm. Writes only what changed: a screen reader
    * reads every change of it aloud. */
   var bar = $("radio-alarm");
   function clock(at) {
@@ -89,16 +90,20 @@
   }
   function when(a) {
     if (!a.since) return "";
+    if (a.until === a.since) return "at " + clock(a.since);
     return a.until ? "from " + clock(a.since) + " to " + clock(a.until) : "since " + clock(a.since);
   }
   function alarm(a) {
     if (!bar) return;
+    if (a && a.href === location.pathname) a = null;       // this page shows it itself
     if (a) {
       text(bar.querySelector("[data-title]"), String(a.title || ""));
       text(bar.querySelector("[data-when]"), when(a));
       text(bar.querySelector("[data-more]"), String(a.more || ""));
       var to = bar.querySelector("a");
-      if (/^\/radio#/.test(a.href || "") && to.getAttribute("href") !== a.href) to.href = a.href;
+      bar.classList.toggle("warn", a.look === "warn");
+      bar.classList.toggle("err", a.look !== "warn");
+      if (/^\/(radio#|radar$|tripwire$)/.test(a.href || "") && to.getAttribute("href") !== a.href) to.href = a.href;
     }
     if (bar.hidden !== !a) bar.hidden = !a;
   }

@@ -65,6 +65,7 @@ from core.schema import Severity
 from core.scope import HostFilter, recording_boundary, sensor_filter
 from core.sensor import EngineRun, record_coverage, run_engine
 from core.state import hand_over
+from core.tripwire.view import own_doors
 
 # --- analysis thresholds / tables ----------------------------------------
 NX_BURST_THRESHOLD = 5            # NXDOMAIN responses to one host -> suspicious
@@ -466,6 +467,11 @@ class CaptureTshark(Module):
         # Which addresses may be named as hosts, resolved once for the whole analysis.
         hosts = sensor_filter(ctx)
         self._hosts, self._own_logins, self._logins = hosts, 0, {}
+        # Who signs in at a false door of the Tripwire is a case of its own, not a password
+        # that this network sends in the open.
+        ip, doors = own_doors(ctx.config)
+        self._not_these = f"not (ip.addr == {ip} and tcp.port in {{{','.join(map(str, doors))}}})" \
+            if doors else ""
 
         # Each check is independently guarded: a missing tshark field only skips
         # that one check (never crashes the analysis).
@@ -511,6 +517,7 @@ class CaptureTshark(Module):
         self._hosts: Optional[HostFilter] = None
         self._logins: Dict[tuple, Dict] = {}
         self._own_logins = 0
+        self._not_these = ""                           # a display filter
 
     def _is_own(self, ip: str) -> bool:
         return self._hosts is not None and self._hosts.problem(ip) == "own-address"
@@ -575,6 +582,9 @@ class CaptureTshark(Module):
             args.append("-2")
         args += ["-T", "fields", "-E", "separator=\t", "-E", "occurrence=a",
                  "-E", f"aggregator={aggregator}"]
+        display_filter = " and ".join(filter(None, (
+            f"({display_filter})" if display_filter and self._not_these else display_filter,
+            self._not_these)))
         if display_filter:
             args += ["-Y", display_filter]
         for f in fields:

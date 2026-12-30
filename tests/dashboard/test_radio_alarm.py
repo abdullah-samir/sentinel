@@ -88,13 +88,14 @@ _PAGE = """
 function el(sel){return {textContent:"",hidden:false,a:{},writes:0,
   set text(v){}, getAttribute:function(k){return k in this.a?this.a[k]:null;},
   hasAttribute:function(k){return k in this.a;}, addEventListener:function(){},
-  querySelector:function(){return null;},
+  querySelector:function(){return null;}, classList:{toggle:function(){}},
   set href(v){this.a.href=v;}, get href(){return this.a.href;}};}
 var parts={"[data-title]":el(),"[data-when]":el(),"[data-more]":el(),"a":el()};
 var bar=el(); bar.hidden=true; bar.querySelector=function(s){return parts[s];};
 var ids={"live-indicator":el(),"radio-alarm":WITH_BAR?bar:null};
 var polls=[], timers=[];
 global.window={addEventListener:function(){}}; global.CustomEvent=function(){};
+global.location={pathname:"/runs"};
 global.document={hidden:false,body:{classList:{toggle:function(){}}},
   getElementById:function(i){return ids[i]||null;}, querySelectorAll:function(){return [];},
   addEventListener:function(){}, dispatchEvent:function(){polls.push(1);}};
