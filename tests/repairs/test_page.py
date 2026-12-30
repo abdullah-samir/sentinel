@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import core.orchestrator as orch
 from core import device_names
 from core.config import Config
+from dashboard import repairs
 from dashboard.app import create_app
 from dashboard.auth import hash_password
 from dashboard.config import DashConfig
@@ -108,6 +109,22 @@ def test_before_the_first_scan_and_with_nothing_to_repair(tmp_path):
     text = clean.text("/repairs")
     assert "found nothing of medium or higher severity" in text
     assert "says nothing about what they did not look at" in text
+
+
+def test_what_is_on_a_device_that_is_long_gone_is_counted(site):
+    here = sum(c.device == TV_MAC for c in cases.load(site.config).cases)
+    site.save(scan(60 * 24 * 20, host(PC, PC_MAC, ports={22: SSH}, hostname="office")))
+    page = site.text("/repairs")
+    assert "tvbox" not in page
+    assert f"{here} more things to do are on devices that no scan has seen for 14 days." in page
+
+
+def test_the_list_is_ready_when_a_scan_has_ended(site, monkeypatch):
+    repairs.prepare(site.config)
+    monkeypatch.setattr(cases, "build", None)                   # nobody goes through them again
+    assert "Switch off Telnet" in site.text("/repairs")
+    site.save(scan(60, host()))
+    repairs.prepare(site.config)                                # it fails, and nothing happens
 
 
 def test_the_owners_name_for_a_device_is_used(site):

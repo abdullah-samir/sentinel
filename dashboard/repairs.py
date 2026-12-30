@@ -109,6 +109,15 @@ def what_if(b: Board, ticked: Sequence[str], best: bool = False) -> Dict[str, An
             "worst": max(b.here, key=lambda d: then.devices[d.key].rank, default=None)}
 
 
+def prepare(config) -> None:
+    """Go through the scans in the background when one has ended, so that the page need not.
+    Never raises."""
+    try:
+        cases.load(config)
+    except Exception as e:  # noqa: BLE001 — the page reads them itself then
+        log.debug("the repairs are not prepared: %s", e)
+
+
 def register(app: FastAPI, config, around: Around) -> Known:
     """Add the pages. Returns what the other pages ask about things to do."""
     known = Known(config, around.active)

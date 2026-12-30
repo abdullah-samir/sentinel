@@ -98,6 +98,7 @@ class Board:
     now: Outcome = field(default_factory=lambda: whatif.outcome(()))
     here: List[Device] = field(default_factory=list)           # whose grades count
     left_out: List[str] = field(default_factory=list)
+    old: str = ""                          # how many are on devices that are long gone
     runs: int = 0
     fixed: int = 0                         # things to do that are repaired and stayed so
 
@@ -158,6 +159,8 @@ def make(story: Story, data: dict, names: Mapping[str, str], running: str = "",
     board.repaired = history(story, names, rules)
     board.fixed = sum(not c.open for c in story.cases)
     board.left_out = left_out(story, rules)
+    board.old = words.old(sum(bool(c.open) for c in story.cases
+                              if story.devices[c.device].state == "old"))
     return board
 
 

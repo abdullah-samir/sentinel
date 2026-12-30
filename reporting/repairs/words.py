@@ -13,7 +13,7 @@ from core.device_match import SELF
 from core.identity import clean_text
 from core.schema import SEVERITY_RANK, moment
 from reporting.repairs import check
-from reporting.repairs.cases import Case, Device, Item, port_text
+from reporting.repairs.cases import OLD_DAYS, Case, Device, Item, port_text
 from reporting.repairs.proof import Answer
 from reporting.repairs.rules import Rules, sort_of
 from reporting.repairs.whatif import Grade
@@ -285,6 +285,12 @@ def left(accepted: Optional[Any]) -> str:
                 "since.")
     until = f"until {day(accepted.until)}" if accepted.until else "until you change it"
     return f"Left as it is {until}."
+
+
+def old(n: int) -> str:
+    """The entries that no list shows, because their devices are long gone."""
+    return "" if not n else (f"{plural(n, 'more thing')} to do {'is' if n == 1 else 'are'} on "
+                             f"devices that no scan has seen for {OLD_DAYS} days.")
 
 
 def headline(repaired: int, todo: int, accepted: int) -> str:

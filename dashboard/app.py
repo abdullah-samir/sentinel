@@ -2837,6 +2837,7 @@ def _bg_run(workflow: str, target: str, run_config: Config, run_state: RunState,
         except Exception as e:  # noqa: BLE001 — never fail a run over this
             log.warning("run %s: could not tidy up after it: %s", run_id, e)
         run_state.finish()
+    repairs_mod.prepare(run_config)
     return unsaved
 
 
