@@ -365,7 +365,7 @@ def test_the_next_one_is_taken_when_one_fails(adapters):
 
 
 def test_an_ear_for_5_ghz_is_the_one_that_can_hear_it(adapters):
-    with pytest.raises(adapter.NoAdapter, match="No ear for 5 GHz") as said:
+    with pytest.raises(adapter.NoAdapter, match="5 GHz is only searched for networks") as said:
         adapter.borrow(adapters, "find", "Find it", lambda i: i, 36)
     assert said.value.band == "5" and adapters.modes == []
     adapters.pi.plug("wlan3", NANO)
@@ -377,8 +377,9 @@ def test_an_ear_for_5_ghz_is_the_one_that_can_hear_it(adapters):
         adapter.borrow(adapters, "find", "Find it", lambda i: adapters.pi.unplug(i) or open(
             adapters.pi.net / i / "type"), 36)
     assert state.get_interface_registry(adapters).reservations() == {}
+    adapters.pi.unplug("wlan1")
     assert adapter.free(adapters, "find", [36]) == (
-        False, "", "No ear for 5 GHz: a USB stick that can listen there has to be plugged in.")
+        False, "", "No ear for 5 GHz. To listen there, plug in a USB stick for 5 GHz.")
 
 
 def test_nobody_is_disturbed_who_listens_without_having_said_so(adapters):

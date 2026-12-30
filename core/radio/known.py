@@ -522,7 +522,7 @@ def wifi_ifaces(net: Path = Path("/sys/class/net")) -> List[str]:
         return []
 
 
-def _unescape(name: str) -> str:
+def unescape(name: str) -> str:
     """iw prints a network name byte by byte: anything but plain ASCII appears as \\xNN."""
     raw = re.sub(rb"\\x([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]),
                  name.encode("utf-8", "replace"))
@@ -538,7 +538,7 @@ def parse_link(iface: str, said: str) -> Optional[Link]:
     if not bssid:
         return None
     mhz, signal = find(r"^\s*freq: ([0-9]+)"), find(r"^\s*signal: (-?[0-9]+)")
-    return Link(iface, bssid, protocol.text(_unescape(find(r"^\s*SSID: (.*)$"))),
+    return Link(iface, bssid, protocol.text(unescape(find(r"^\s*SSID: (.*)$"))),
                 bands.channel(mhz) if mhz else None, int(mhz) if mhz else None,
                 protocol.strength(int(signal)) if signal else None)
 

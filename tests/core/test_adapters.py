@@ -172,7 +172,7 @@ def test_the_least_capable_one_that_is_enough(today, config):
     assert adapters.pick(config, "listen") == (["wlan1"], "")
     assert adapters.pick(config, "listen", [6]) == (["wlan1"], "")
     assert adapters.pick(config, "listen", [36]) == ([], (
-        "No ear for 5 GHz: a USB stick that can listen there has to be plugged in."))
+        "5 GHz is only searched for networks. To listen there, plug in a USB stick for 5 GHz."))
     assert adapters.pick(config, "search", [1, 36]) == (["wlan2"], "")
     assert adapters.pick(config, "search") == (["wlan1", "wlan2"], "")
     assert adapters.pick(config, "hotspot") == (["wlan1", "wlan2"], "")

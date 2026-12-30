@@ -282,13 +282,22 @@ def hotspot_order(ifaces: Sequence[str]) -> List[str]:
                     and not (i in there and there[i].channels)]
 
 
-_NONE = {
+# What is said when no adapter here can do something at all. "ears_words.missing" uses the same.
+NO_EAR = {
+    "2.4": "No ear for 2.4 GHz. To listen there, connect the sensor board.",
+    "5": "No ear for 5 GHz. To listen there, plug in a USB stick for 5 GHz.",
+}
+ONLY_SEARCHED = {
+    "2.4": "2.4 GHz is only searched for networks. To listen there, connect the sensor board.",
+    "5": "5 GHz is only searched for networks. To listen there, plug in a USB stick for 5 GHz.",
+}
+NONE = {
     ("listen", "2.4"): "There is no second USB Wi-Fi adapter.",
-    ("listen", "5"): "No ear for 5 GHz: a USB stick that can listen there has to be plugged in.",
-    ("search", "2.4"): "No Wi-Fi adapter is free to look for networks.",
-    ("search", "5"): "No Wi-Fi adapter here can look for networks on 5 GHz.",
-    ("hotspot", "2.4"): "No Wi-Fi adapter here can open a hotspot.",
-    ("hotspot", "5"): "No Wi-Fi adapter here may open a hotspot on 5 GHz.",
+    ("listen", "5"): NO_EAR["5"],
+    ("search", "2.4"): "No free Wi-Fi adapter here can look for networks.",
+    ("search", "5"): "No free Wi-Fi adapter here can look for networks on 5 GHz.",
+    ("hotspot", "2.4"): "No free Wi-Fi adapter here can open a hotspot.",
+    ("hotspot", "5"): "No free Wi-Fi adapter here may open a hotspot on 5 GHz.",
 }
 
 
@@ -299,7 +308,8 @@ def lack(job: str, channels: Sequence[int] = (),
     wanted = bands.split(channels)
     for band in [b for b in bands.BANDS if wanted[b]] or ["2.4"]:
         if not any(band in a.bands() for a in able(job, (), there)):
-            return _NONE[job, band]
+            return ONLY_SEARCHED["5"] if (job, band) == ("listen", "5") and any(
+                band in a.bands() for a in able("search", (), there)) else NONE[job, band]
         for channel in wanted[band]:
             if not able(job, [channel], there):
                 return f"No Wi-Fi adapter here can {_VERB[job]} on {bands.words(channel)}."
@@ -308,5 +318,5 @@ def lack(job: str, channels: Sequence[int] = (),
 
 _VERB = {"listen": "listen", "search": "look for networks", "hotspot": "open a hotspot"}
 
-__all__ = ["Ability", "IW", "JOBS", "abilities", "able", "hotspot_order", "lack", "may_send",
-           "pick", "taken"]
+__all__ = ["Ability", "IW", "JOBS", "NONE", "NO_EAR", "ONLY_SEARCHED", "abilities", "able",
+           "hotspot_order", "lack", "may_send", "pick", "taken"]
