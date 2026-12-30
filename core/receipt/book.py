@@ -26,6 +26,7 @@ from core.receipt.silence import Silence
 
 VERSION = 1
 KINDS = ("who_has", "ping", "knock", "tcp", "udp", "other")
+KERNEL = "the system itself"                # stands for a program, where none has sent it
 
 # How much a record holds. All packets are counted; what goes beyond this has no line of its own.
 DEVICES, OUTSIDE_ROWS, SILENT, OWN, PROGRAMS, STEPS = 1024, 40, 20, 12, 12, 600
@@ -100,7 +101,7 @@ class Book:
                    program: str, name: int, second: int) -> None:
         self.packets += packets
         self.bytes += size
-        self._programs[_clean(program) or "the system itself"] += packets
+        self._programs[_clean(program) or KERNEL] += packets
         if not kind:                                        # the table was full
             self._kinds["other"] += packets
             self.lost += packets

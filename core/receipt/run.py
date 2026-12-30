@@ -59,11 +59,12 @@ def nothing(why: str) -> Dict[str, Any]:
 
 
 def begin(config, run_id: str, scope: Iterable[str], events=None, *,
-          connected: Iterable[str] = (), external: bool = False) -> "Receipt":
+          connected: Iterable[str] = (), external: bool = False,
+          shown: bool = True) -> "Receipt":
     """Ask the witness to count what THIS thread sends from now on, and all that it starts. Call
     it in the thread of the scan. ``connected``: the networks the box is plugged into.
-    ``external``: the scan may ask services on the internet."""
-    receipt = Receipt(config, run_id, events)
+    ``external``: the scan may ask services on the internet. ``shown``: tell ``live()``."""
+    receipt = Receipt(config, run_id, events, shown)
     try:
         receipt._begin(list(scope), list(connected), external)
     except Exception as e:  # noqa: BLE001 — a receipt can't kill a run
@@ -77,8 +78,9 @@ def begin(config, run_id: str, scope: Iterable[str], events=None, *,
 
 
 class Receipt:
-    def __init__(self, config, run_id: str, events=None) -> None:
+    def __init__(self, config, run_id: str, events=None, shown: bool = True) -> None:
         self._config, self._run_id, self._events = config, run_id, events
+        self._shown = shown
         self._line: Optional[socket.socket] = None
         self._book: Optional[Book] = None
         self._lock = threading.Lock()       # the book is filled by one thread and read by another
@@ -161,7 +163,7 @@ class Receipt:
         self._book = Book(places, int(said["group"]), start, routers=routers, sender=Senders(),
                           modules=self._modules, external=external)
         try:
-            self._folder = _folder(self._config)
+            self._folder = _folder(self._config) if self._shown else None
         except OSError as e:
             log.info("run %s: the numbers of the receipt are not shown live: %s",
                      self._run_id, e)

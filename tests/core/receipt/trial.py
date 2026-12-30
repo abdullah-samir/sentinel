@@ -604,6 +604,65 @@ def run() -> None:
           (stats["status"], stats["receipt"]["state"], stats["receipt"].get("why"), stats["receipt"].get("total")))
 
 
+def six() -> None:
+    """The same with IPv6. It is off in the other parts: the kernel then says a lot by itself."""
+    there = ["nsenter", f"--net=/proc/{ENV['GUEST']}/ns/net"]
+    for where, ip in (([], "10"), (there, "20")):
+        sh(*where, "sysctl", "-q", "-w", "net.ipv6.conf.all.disable_ipv6=0",
+           "net.ipv6.conf.default.disable_ipv6=0", "net.ipv6.conf.eth0.disable_ipv6=0")
+        sh(*where, "ip", "addr", "add", f"fd00:77::{ip}/64", "dev", "eth0", "nodad")
+    time.sleep(2.5)
+    before = got()
+    r = begin(scope=(NET, "fd00:77::/64"))
+
+    def send(ip: str, n: int, port: int = 9999) -> None:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, socket.if_nametoindex("eth0"))
+            for _ in range(n):
+                s.sendto(b"x", (ip, port))
+    send("fd00:77::20", 100)
+    send("ff02::fb", 3, 5353)
+    send("fd00:77::99", 1)                                  # nobody is there
+    nmap("-6", "-sS", "-Pn", "-p", "1-200", "--max-retries", "0", "fd00:77::20")
+    sh("ping", "-6", "-c", "4", "-i", "0.2", "fd00:77::20")
+    time.sleep(3.5)
+    record = r.finish()
+    same(record, got() - before, "IPv6")
+    d = {x["ip"]: x for x in record["devices"]}["fd00:77::20"]
+    check("100 of our own, 200 knocks of nmap, 4 pings", d["kinds"]["udp"] == 100
+          and d["kinds"]["knock"] == 200 and d["kinds"]["ping"] == 4, d["kinds"])
+    check("3 for everybody, and nothing left the network", record["total"]["to_all"] == 3
+          and record["total"]["outside"] == 0, record["total"])
+    check("who has the address where nobody is: asked for the scan",
+          record["empty"] == {"addresses": 1, "packets": record["kinds"]["who_has"]
+                              - d["kinds"]["who_has"]} and record["empty"]["packets"] >= 1,
+          record["empty"])
+
+
+TRYOUT = """
+import json, sys
+from pathlib import Path
+from core.config import Config
+from core.receipt import tryout
+print(json.dumps(tryout.run(Config(root=Path(sys.argv[1])))))
+"""
+
+
+def tryout() -> None:
+    """`sentinel receipt test`, as the user of the dashboard, while somebody else sends, too."""
+    noise = subprocess.Popen(["ping", "-q", "-i", "0.02", "192.168.77.21"], stdout=-3)
+    t = time.monotonic()
+    p = subprocess.run([sys.executable, "-c", TRYOUT, str(Path(PLACE) / "root")],
+                       capture_output=True, text=True, check=False)
+    took = time.monotonic() - t
+    noise.kill()
+    noise.wait()
+    said = json.loads(p.stdout) if p.returncode == 0 else {"ok": False, "lines": [p.stderr[-900:]]}
+    for line in said["lines"]:
+        print("       ", line)
+    check("the trial of the box itself", said["ok"], f"{took:.1f} s with the start of Python")
+
+
 def left() -> None:
     check("no group of a scan", not groups(), groups())
     check("no program in the kernel", not in_kernel(), in_kernel())

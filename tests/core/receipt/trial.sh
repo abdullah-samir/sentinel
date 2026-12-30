@@ -27,7 +27,11 @@ clean() {
 trap clean EXIT; clean; set -e
 
 # --- two computers on one cable
-ip netns add $BOX; ip netns add $GUEST
+# The kernel has sockets of its own in every network: IPv6 asks "who has this address?" through one.
+# It carries the group of whoever made the network. The real one is made by the kernel itself when
+# the machine starts, in the group above all others; so this one is made from there, too.
+bash -c 'echo $$ > /sys/fs/cgroup/cgroup.procs; ip netns add '$BOX
+ip netns add $GUEST
 for n in $BOX $GUEST; do
   ip netns exec $n sysctl -q -w net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
   ip netns exec $n sysctl -q -w net.ipv4.ping_group_range="0 2147483647" net.ipv4.icmp_ratelimit=0; ip -n $n link set lo up
@@ -51,8 +55,8 @@ systemctl daemon-reload; since=$(date '+%Y-%m-%d %H:%M:%S'); systemctl start $U.
 
 # --- the parts. Each is a service of its own in the network of the box, as the dashboard is one.
 set +e; failed=0
-for part in ${@:-rates who odd trouble groups cost run}; do
-  echo "=== $part"; [ $part = run ] && user="User=$WHO" || user=User=root
+for part in ${@:-rates who odd trouble groups cost run tryout six}; do
+  echo "=== $part"; case $part in run|tryout) user="User=$WHO";; *) user=User=root;; esac
   systemd-run --quiet --pipe --wait --collect --unit=rctrial-$part -p NetworkNamespacePath=/run/netns/$BOX \
     -p WorkingDirectory=$CODE -p $user -E PYTHONPATH=$CODE -E PYTHONDONTWRITEBYTECODE=1 -E SENTINEL_WITNESS_SOCKET=/run/$U.sock \
     -E GUEST=$SLEEP -E WHO=$WHO -E PLACE=$PLACE -E UNIT=$U -E PYTHON=$PYTHON timeout 200 $PYTHON $HERE/trial.py $part || failed=1
