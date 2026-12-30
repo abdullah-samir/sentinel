@@ -112,12 +112,15 @@ def card_of(record: dict) -> int:
     return next(c["counted"] for c in record["cards"] if c["iface"] == "eth0")
 
 
-def same(record: dict, other_end: int, what: str) -> None:
+def same(record: dict, other_end: int, what: str, after: int = 0) -> None:
+    """``after``: the other end is read a while after the receipt was closed. The kernel may have
+    sent so many packets of its own since then (it asks again who has an address)."""
     (card,) = [c for c in record["cards"] if c["iface"] == "eth0"]
     others = [(o["label"], o["packets"]) for o in record["own"]]
     everything = record["total"]["packets"] + sum(o["packets"] for o in record["own"])
     check(f"{what}: our count, the card and the other end agree",
-          everything == card["counted"] == card["card"] == other_end,
+          everything == card["counted"] == card["card"]
+          and 0 <= other_end - everything <= after,
           f"{everything:,} = {card['counted']:,} = {card['card']:,} = {other_end:,}; not the scan's: {others}")
     check(f"{what}: the parts add up", add_up(record))
 
@@ -635,7 +638,7 @@ def run() -> None:
         check("a run", False, p.stdout[-600:] + p.stderr[-600:])
         return
     record = json.loads(first.read_text())["stats"]["receipt"]
-    same(record, other_end, "quick_recon")
+    same(record, other_end, "quick_recon", after=3)
     print("       ", {k: record[k] for k in ("state", "why", "verdict", "seconds", "programs",
                                              "steps", "total", "empty", "outside", "own")})
     before, until = got(), time.monotonic() + 30
@@ -650,7 +653,7 @@ def run() -> None:
     check("Ctrl-C: the run ends with its receipt", last != first and stats["status"] == "stopped"
           and stats["receipt"]["state"] == "ok" and stats["receipt"]["total"]["packets"] > 0,
           (stats["status"], stats["receipt"]["state"], stats["receipt"].get("why"), stats["receipt"].get("total")))
-    same(stats["receipt"], got() - before, "stopped with Ctrl-C")
+    same(stats["receipt"], got() - before, "stopped with Ctrl-C", after=3)
 
 
 def six() -> None:
@@ -676,7 +679,7 @@ def six() -> None:
     sh("ping", "-6", "-c", "4", "-i", "0.2", "fd00:77::20")
     time.sleep(3.5)
     record = r.finish()
-    same(record, got() - before, "IPv6")
+    same(record, got() - before, "IPv6", after=1)
     d = {x["ip"]: x for x in record["devices"]}["fd00:77::20"]
     check("100 of our own, 200 knocks of nmap, 4 pings", d["kinds"]["udp"] == 100
           and d["kinds"]["knock"] == 200 and d["kinds"]["ping"] == 4, d["kinds"])

@@ -65,7 +65,8 @@ everybody (broadcast, multicast) have a number of their own.
 
 **Questions of the kernel.** Before a packet can go to a device, the kernel asks the network who has
 its address. No program sends that question. It counts as the scan's when the scan has sent something
-to this address within the last ten seconds.
+to this address within the last ten seconds. The same holds for the short refusals that the kernel
+sends by itself.
 
 **What root's program accepts.** One line with one number: the thread that wants to be counted. The
 kernel itself says which process is at the other end, and only a thread of that very process is taken.
@@ -77,6 +78,9 @@ There are no other orders. Only root and the group `sentinel` may open the socke
   receipt could not be written", and the scan goes on.
 - A scan waits for the witness 1.2 seconds at most when it begins, and 1.2 at most when it ends.
   Usually it is about half a second and a tenth.
+- If the witness is not ready by then, the scan goes on without it, and there is no receipt. What the
+  scan has started by then is outside of the group for good. A receipt would say "nothing was sent"
+  while nmap sends.
 - Counting costs each packet one to two millionths of a second. The adding up is done in the kernel.
 - Without a witness (not installed, switched off, another system, an older kernel) scans run as
   before, and the report says in one line why there is no receipt.
@@ -87,8 +91,8 @@ There are no other orders. Only root and the group `sentinel` may open the socke
 
 ## What it cannot see
 
-- **Packets before the witness was ready.** The scan waits for it, so there are none, unless it
-  takes longer than 1.2 seconds. Then the receipt says so.
+- **What is inside a packet to port 53.** Every packet to that port counts as a question for a name.
+  When it goes out of the network, it is in the number "Questions for names", not in "Left the network".
 - **The box talking to itself** (`lo`). Nothing of that leaves the box.
 - **What the dashboard sends for a scan.** The radio features live in the dashboard's own process and
   not in the scan. What they send counts as "its own pages". They only listen.
@@ -101,6 +105,8 @@ There are no other orders. Only root and the group `sentinel` may open the socke
   time. A step that is shorter than half a second may be counted with its neighbour.
 - **Wi-Fi frames without an address.** An adapter in monitor mode has no IP packets. If something is
   sent there, it is counted, but nobody can say to whom.
+- **For whom a packet was passed on.** When the box has a hotspot, it also sends the packets of the
+  devices there. They are never counted as the scan's, only as "what it passed on for others".
 - **Cards that stand on others,** a bridge for example: each packet is counted once, at the card
   below. What goes through a VPN is counted at the VPN, and once more, as a packet of the VPN's own
   program, at the card.
@@ -126,7 +132,9 @@ witness at the card, the card's own counter, and the counter at the other end.
 | Packets cut into pieces (`nmap -f`) | 151, four times |
 | A network card that comes later and goes again | 25 of 25 |
 | A whole run, *quick_recon* on four devices | 4,163, four times |
-| Waiting at the beginning, at the end | 0.4 to 0.7 s, 0.04 to 0.1 s |
+| Waiting at the beginning, at the end | 0.3 to 0.9 s, 0.04 to 0.1 s |
+| 24 beginnings, 12 of them with four other programs at full speed | 24 whole receipts |
+| 40 packets of somebody behind the box, to a device that is being scanned | none of them the scan's |
 | Work of the witness | about 0.3 s of one core for a scan of 7 s |
 | Cost for each packet, in the kernel | 0.6 to 0.9 millionths of a second at the card, 0.5 to 1.2 where the scan sends it |
 | 30,000 ports at 12,000 a second, without and with a receipt | 2.90 s and 2.87 s |
@@ -138,6 +146,10 @@ was left in the kernel, and no group.
 
 Repeat it (it needs root, takes about four minutes, and touches neither the real network cards nor
 the services): `sudo tests/core/receipt/trial.sh`. With names of parts, it runs only these.
+
+Once, with an earlier version, the witness was not ready within 1.2 seconds, and the receipt said that
+nothing was sent. The cause of the delay is not known. Since then a late witness gives no receipt, and
+systemd no longer slows it down.
 
 **Not proven:** a real Wi-Fi card under a long scan. There its own counter may differ by a few packets,
 because it looks at another moment than we do. Other kernels than 6.18; it needs 6.6 at least.
