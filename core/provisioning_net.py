@@ -98,21 +98,23 @@ def parse_wifi_scan(output: str) -> list:
 
 
 def build_ap_profile_args(settings: dict, con_name: str = AP_CON_NAME) -> dict:
-    """The nmcli ARG LISTS to (re)create the dedicated AP profile. mode=ap, band=bg,
-    ipv4.method=shared with the PINNED gateway, WPA2 PSK, hidden per settings,
-    autoconnect=no. Returns ``{add, modify, up}`` arg lists. The PSK is an argument,
-    never shell-interpolated. Disturbs no other connection."""
+    """The nmcli ARG LISTS to (re)create the dedicated AP profile. mode=ap, band=bg (or
+    ``ap_channel``, a number on 5 GHz), ipv4.method=shared with the PINNED gateway, WPA2
+    PSK, hidden per settings, autoconnect=no. Returns ``{add, modify, up}`` arg lists. The
+    PSK is an argument, never shell-interpolated. Disturbs no other connection."""
     ifn = str(settings.get("ap_ifname", "wlan0"))
     ssid = str(settings.get("ap_ssid", "Sentinel-Setup"))
     psk = str(settings.get("ap_password", ""))
     ap_ip = str(settings.get("ap_ip", "10.42.0.1"))
     prefix = int(settings.get("ap_prefix", 24))
     hidden = "yes" if settings.get("ap_hidden") else "no"
+    channel = int(settings.get("ap_channel") or 0)
     add = ["connection", "add", "type", "wifi", "ifname", ifn,
            "con-name", con_name, "autoconnect", "no", "ssid", ssid]
     modify = ["connection", "modify", con_name,
               "802-11-wireless.mode", "ap",
-              "802-11-wireless.band", "bg",
+              *(("802-11-wireless.band", "a", "802-11-wireless.channel", str(channel))
+                if channel else ("802-11-wireless.band", "bg")),
               "802-11-wireless.ssid", ssid,
               "802-11-wireless.hidden", hidden,
               "ipv4.method", "shared",
@@ -121,6 +123,7 @@ def build_ap_profile_args(settings: dict, con_name: str = AP_CON_NAME) -> dict:
               "wifi-sec.psk", psk,
               # Protected management frames, which NetworkManager offers by default: the USB
               # adapters' driver cannot do them and then refuses to start the hotspot at all.
+              # On 5 GHz as well: with them on offer some phones fail to join the built-in chip.
               "wifi-sec.pmf", "disable",
               "connection.autoconnect", "no"]
     up = ["connection", "up", con_name]
