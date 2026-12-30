@@ -310,6 +310,19 @@ def _second(program):
     program.store(WORD, FRAME, AT_KEY + SECOND, R0)
 
 
+def _was_asked(program, tables):
+    """The scan sends to the address in the key, now. (To find a line and write into it takes a
+    fifth of the time of setting one, and a scan sends to the same address again and again.)"""
+    program.table_call(TABLE_FIND, tables.asked, AT_KEY + ADDRESS)
+    program.jump_if(R0, "==", 0, "asked for the first time")
+    program.load(WORD, R1, FRAME, AT_KEY + SECOND)
+    program.store(WORD, R0, 0, R1)
+    program.jump("asked")
+    program.label("asked for the first time")
+    program.table_call(TABLE_SET, tables.asked, AT_KEY + ADDRESS, AT_KEY + SECOND)
+    program.label("asked")
+
+
 def _add_up(program, tables):
     """Add the packet to its line of the table. A big packet that the card will cut into pieces
     counts as so many."""
@@ -506,7 +519,7 @@ def _who(p, tables, scan, top):
     p.do(R1, "+", AT_KEY + PROGRAM)
     p.do(R2, "=", 16)
     p.call(PROGRAM_NAME)
-    p.table_call(TABLE_SET, tables.asked, AT_KEY + ADDRESS, AT_KEY + SECOND)
+    _was_asked(p, tables)
     p.label("whose")
 
 
@@ -568,7 +581,7 @@ def note_asked(tables):
     _read(p, 24, 16, AT_KEY + ADDRESS, "done")
     p.label("known")
     _second(p)
-    p.table_call(TABLE_SET, tables.asked, AT_KEY + ADDRESS, AT_KEY + SECOND)
+    _was_asked(p, tables)
     p.label("done")
     p.end(LET_IT_PASS)
     return p.load_into_kernel(b"receipt_asks", ON_GROUP_PACKET, AT_GROUP_EGRESS)
